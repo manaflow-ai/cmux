@@ -6729,8 +6729,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   trayChat.current = shownSessionId;
   const trayEnters = shownSessionId !== undefined && trayAbsentIn.current === shownSessionId;
   // Absence counts only once the chat's own rows are read: a partial snapshot during a slow switch
-  // would make a tray it already had look new.
-  if (!hasTray && snapshot.chatRead === true) trayAbsentIn.current = shownSessionId;
+  // would make a tray it already had look new. A tucked hat (the dock placement only) is also absent
+  // from the dock, so untucking it plays the same smooth entrance rather than snapping into place.
+  if ((!hasTray || (trayTucked && trayPlacement === "tray")) && snapshot.chatRead === true)
+    trayAbsentIn.current = shownSessionId;
   // A chat switch, or the tray moving to another placement (another host), is not the tray leaving:
   // its kept copy goes before the frame paints.
   useLayoutEffect(() => settleTrayExit(), [shownSessionId, trayPlacement]);

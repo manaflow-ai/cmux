@@ -8,6 +8,9 @@ export const TRAY_GHOST = "acpmux-running-tray--ghost";
 /// The card's laid-out height as it starts to enter: its entrance grows from 0 to it (subagents.css
 /// `acpmux-tray-settle-in`), so the rows over the stack follow it frame by frame.
 export const TRAY_ENTER_HEIGHT = "--acpmux-tray-enter-height";
+/// The card's laid-out height as it starts to leave: crownHat.css uses it to slide the crown down
+/// behind the composer without clamping its top corner radius below --acpmux-tray-radius.
+export const TRAY_LEAVE_HEIGHT = "--acpmux-tray-leave-height";
 
 /// Whether a change may move now: the page shows, the host lets it move, and Reduce Motion is off.
 export function motionAllowed(node: Element): boolean {
@@ -93,6 +96,7 @@ export function playTrayExit(card: HTMLElement): void {
   // transcript over the stack) moves once, continuously, as the hat goes, never a jump of its height
   // (Leo, 2026-11-08: "the hat auto removing/auto hiding stuff that's super done is maybe a bit
   // jarring?"). React removes the card right after this; the copy stays where it was.
+  ghost.style.setProperty(TRAY_LEAVE_HEIGHT, `${card.offsetHeight}px`);
   Object.assign(ghost.style, {
     height: `${card.offsetHeight}px`,
     minHeight: "0",

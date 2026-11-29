@@ -253,6 +253,44 @@ describe("Leading Pair composer crown", () => {
     }
   });
 
+  test("a header toggle rests the whole crown's hover until the pointer really moves", async () => {
+    const a1 = makeAgent("a1", "Refactor composer hat tokens");
+    const a2 = makeAgent("a2", "Audit keyboard focus traps");
+    const { tray, head, done } = await mount({ items: trayItems([a1, a2], [], [], true) });
+    const pointer = (type: string, x: number, y: number) =>
+      new dom.window.MouseEvent(type, { bubbles: true, clientX: x, clientY: y, detail: 1 });
+    try {
+      expect(tray().hasAttribute("data-hover-quiet")).toBe(false);
+      await act(async () => head().dispatchEvent(pointer("click", 40, 20)));
+      // Open: the bar and the line that lands under the still pointer stay unlit.
+      expect(tray().hasAttribute("data-hover-quiet")).toBe(true);
+      expect(tray().querySelectorAll(".acpmux-crown__row").length).toBe(2);
+      // A move event at the same point (layout moving under the pointer) keeps the rest.
+      await act(async () => tray().dispatchEvent(pointer("pointermove", 40, 20)));
+      expect(tray().hasAttribute("data-hover-quiet")).toBe(true);
+      // A sub-2px move (a fractional pointer under page zoom) keeps it too.
+      await act(async () => tray().dispatchEvent(pointer("pointermove", 41, 20)));
+      expect(tray().hasAttribute("data-hover-quiet")).toBe(true);
+      // A real move ends it, and hover tints come back.
+      await act(async () => tray().dispatchEvent(pointer("pointermove", 44, 20)));
+      expect(tray().hasAttribute("data-hover-quiet")).toBe(false);
+      // A keyboard toggle (detail 0, no point): the first move only anchors, the next real move ends it.
+      await act(async () => head().dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, detail: 0 })));
+      expect(tray().hasAttribute("data-hover-quiet")).toBe(true);
+      await act(async () => tray().dispatchEvent(pointer("pointermove", 80, 20)));
+      expect(tray().hasAttribute("data-hover-quiet")).toBe(true);
+      await act(async () => tray().dispatchEvent(pointer("pointermove", 90, 20)));
+      expect(tray().hasAttribute("data-hover-quiet")).toBe(false);
+      // A press ends it at once (a right-click right after a toggle shows the line's Stop).
+      await act(async () => head().dispatchEvent(pointer("click", 90, 20)));
+      expect(tray().hasAttribute("data-hover-quiet")).toBe(true);
+      await act(async () => tray().dispatchEvent(pointer("pointerdown", 90, 20)));
+      expect(tray().hasAttribute("data-hover-quiet")).toBe(false);
+    } finally {
+      await done();
+    }
+  });
+
   test("preserves head button identity on 1 -> 2 transition, renders fallback mark for unknown harness, and distinguishes waiting/failed/stopped states", async () => {
     scope.cmuxExperiments = {};
     resetTrayOpenMemory();

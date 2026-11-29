@@ -449,6 +449,10 @@ export const SubagentTray = memo(function SubagentTray({
   // its hover reveal on the hat's top edge read as a stray chevron popping in while the hat moved
   // (Leo, 2026-11-08: "some elements in between"). Its keyboard focus still shows it.
   const [tuckQuiet, setTuckQuiet] = useState(false);
+  // The crown's hover rests after a toggle until the pointer moves: the fold moves the bar and lines under a
+  // still pointer, and WebKit keeps a stale :hover on the bar and lights the line that lands under it.
+  const [headQuiet, setHeadQuiet] = useState(false);
+  const headQuietAt = useRef<{ x: number; y: number } | null>(null);
   const held = (headed && open) || hovered || keyboardIn;
   const holdTo = useRef(onHold);
   useLayoutEffect(() => {
@@ -721,14 +725,40 @@ export const SubagentTray = memo(function SubagentTray({
     );
   });
   // The header's click: it opens the panel (the `header` arm) or expands and folds the hat in place.
-  const toggle = () => {
+  const toggle = (event?: { detail?: number; clientX?: number; clientY?: number }) => {
     if (opensPanel === "header") {
       onOpenPanel?.();
       return;
     }
     setTuckQuiet(true);
+    setHeadQuiet(true);
+    headQuietAt.current =
+      event && event.detail && event.clientX !== undefined && event.clientY !== undefined
+        ? { x: event.clientX, y: event.clientY }
+        : null;
     setOpened(!open);
     rememberTrayOpen(chat, !open);
+  };
+  // The crown's pointer: a real move (2px or more, so a fractional pointer under page zoom or a layout
+  // move under a still pointer does not count) ends the rest. With no anchor (a keyboard or Escape
+  // toggle, a pointer that just came in) the first event sets it; while the fold collapses, a move only
+  // re-anchors it. A press ends it too, so a right-click right after a toggle shows the line's Stop.
+  const onCrownPointer = (event: ReactPointerEvent<HTMLElement>) => {
+    if (!headQuiet) return;
+    const at = headQuietAt.current;
+    if (!at || (!open && fold.present)) {
+      headQuietAt.current = { x: event.clientX, y: event.clientY };
+      return;
+    }
+    if (Math.abs(event.clientX - at.x) >= 2 || Math.abs(event.clientY - at.y) >= 2) {
+      headQuietAt.current = null;
+      setHeadQuiet(false);
+    }
+  };
+  const endCrownRest = () => {
+    if (!headQuiet) return;
+    headQuietAt.current = null;
+    setHeadQuiet(false);
   };
   // A click on a deck's mark (HatHeadDeck.tsx) opens its line as the line's own open does: a subagent's
   // view, a started chat, a command's terminal. A line with nothing to open there opens the hat on it,
@@ -894,13 +924,18 @@ export const SubagentTray = memo(function SubagentTray({
           : undefined
       }
       data-tuck-quiet={(onTuck && tuckQuiet) || undefined}
-      onPointerEnter={() => {
+      data-hover-quiet={(crownHead && headQuiet) || undefined}
+      onPointerEnter={(event) => {
         setHovered(true);
         setTuckQuiet(false);
+        if (crownHead) onCrownPointer(event);
       }}
+      onPointerMove={crownHead ? onCrownPointer : undefined}
+      onPointerDown={crownHead ? endCrownRest : undefined}
       onPointerLeave={() => {
         setHovered(false);
         setTuckQuiet(false);
+        headQuietAt.current = null;
       }}
       onKeyDown={onKeyDown}
       onFocus={(event) => setKeyboardIn(focusVisible(event))}
