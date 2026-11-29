@@ -372,6 +372,9 @@ on:
       - scripts/install-axe-ci.sh  # tests/test_base_red_excuse.py
       - .github/post-merge-batch.json  # scripts/ci/base_red_excuse.py
       - skills/cmux-extension-author/**
+      # Scripts and actions its steps run (as on push).
+      - scripts/install-rust-ci.sh
+      - scripts/install-zig-ci.sh
   push:
     branches: [main, feat-cmux-next]
     paths:
@@ -752,6 +755,9 @@ on:
       - scripts/install-axe-ci.sh  # tests/test_base_red_excuse.py
       - .github/post-merge-batch.json  # scripts/ci/base_red_excuse.py
       - skills/cmux-extension-author/**
+      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - scripts/install-rust-ci.sh
+      - scripts/install-zig-ci.sh
   # Why: note-366
   workflow_dispatch:
     inputs:

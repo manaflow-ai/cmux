@@ -15,6 +15,8 @@ on:
       - "tests/test_shell_claude_rereports_pwd.py"
       - "tests/test_zsh_git_head_watch_no_fork.py"
       - ".github/workflows/cmux-next-shell-integration.yml"
+      # Scripts and actions its steps run (as on push).
+      - "scripts/select-ci-xcode.sh"
   push:
     branches: [feat-cmux-next]
     paths:
@@ -22,6 +24,8 @@ on:
       - "tests/test_shell_claude_rereports_pwd.py"
       - "tests/test_zsh_git_head_watch_no_fork.py"
       - ".github/workflows/cmux-next-shell-integration.yml"
+      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - "scripts/select-ci-xcode.sh"
   workflow_dispatch:
 
 concurrency:

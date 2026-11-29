@@ -1139,6 +1139,12 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_workflow_paths_cover_inputs.py
 
+      # A fix to a script a push-filtered workflow runs re-runs it on the base (2026-11-29: #67615 fixed
+      # scripts/ci/r2-ephemeral-token.py and cmux-vmd host artifacts stayed red, its filter did not name it).
+      - name: Check that push-filtered workflows start for the scripts they run
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 scripts/ci/check-workflow-paths-cover-scripts.py
+
       - name: Check that a docs-only pull request starts only the allowed workflows
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_docs_only_prs.py

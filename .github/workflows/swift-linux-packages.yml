@@ -50,6 +50,13 @@ on:
       - cmux-tui/crates/**
       - cmux-tui/Cargo.lock
       - .github/workflows/swift-linux-packages.yml
+      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - .github/actions/cache-restore/action.yml
+      - .github/actions/setup-cmux-tui-rust/action.yml
+      - cmux-next-ios/rust/scripts/build-xcframework.sh
+      - scripts/ci/apt-retry.sh
+      - scripts/ci/fleet_client_fetch.py
+      - scripts/select-ci-xcode.sh
   workflow_dispatch:
 
 permissions:

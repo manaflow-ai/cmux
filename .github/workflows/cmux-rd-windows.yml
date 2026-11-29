@@ -18,6 +18,9 @@ on:
       # A README or notes file alone starts nothing here (tests/test_ci_docs_only_prs.py); no build reads them.
       - "!**/README.md"
       - "!**/COORDINATION.md"
+      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - ".github/actions/setup-cmux-tui-rust/action.yml"
+      - "scripts/e2e/require-fresh-tailnet-host.sh"
   workflow_dispatch:
 
 permissions:
