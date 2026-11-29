@@ -109,6 +109,7 @@ mod fork_through;
 mod forum;
 mod github_lane;
 mod github_prs;
+mod github_write;
 mod goal;
 mod harness_admin;
 mod harness_enable;
@@ -1399,13 +1400,13 @@ pub async fn serve_unix_with_v2(
     let mut beat = tokio::time::interval(crate::daemon::hung_holder::BEAT_EVERY);
     beat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let (mut failed, mut accepted) = (0u32, 0u32);
+    // This tick is the runtime's beat too (`daemon/runtime_stall.rs`): one timer, not two.
+    let _serving = crate::daemon::runtime_stall::serving();
     loop {
         let next = tokio::select! {
             next = listener.accept() => next,
             _ = beat.tick() => {
-                if failed == 0 || accepted > 0 {
-                    crate::daemon::hung_holder::beat(crate::daemon::hung_holder::Phase::Serving);
-                }
+                crate::daemon::hung_holder::serve_tick(failed == 0 || accepted > 0);
                 (failed, accepted) = (0, 0);
                 continue;
             }
