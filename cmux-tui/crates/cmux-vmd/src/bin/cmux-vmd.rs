@@ -3,7 +3,7 @@
 //! ```text
 //! cmux-vmd --listen 127.0.0.1:7070 --token-file /etc/cmux-vmd/token \
 //!          [--root /var/lib/cmux-vmd] [--firecracker /usr/local/bin/firecracker] \
-//!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--no-diff-pause] [--snapshot-ttl-secs N] [--disk-budget-gib N]
+//!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--no-diff-pause] [--snapshot-ttl-secs N] [--disk-budget-gib N] [--r2-env PATH] [--r2-ttl-days 14] [--r2-lifecycle-days 30] [--r2-concurrency 16]
 //! ```
 
 use std::path::PathBuf;
@@ -16,6 +16,10 @@ async fn main() -> Result<()> {
     let mut cfg = Config::default();
     let mut listen = "127.0.0.1:7070".to_owned();
     let mut token_file: Option<PathBuf> = None;
+    // The cold tier: an env file with the object store's endpoint and write key; none, no tier.
+    let mut r2_env = PathBuf::from("/etc/cmux-vmd/r2.env");
+    let mut ttl = cmux_vmd::tier::Ttl::default();
+    let mut concurrency = 16usize;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         if flag == "--no-ipv6" {
@@ -39,7 +43,7 @@ async fn main() -> Result<()> {
         }
         if flag == "-h" || flag == "--help" {
             println!(
-                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--no-diff-pause] [--snapshot-ttl-secs N] [--disk-budget-gib N]"
+                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--no-diff-pause] [--snapshot-ttl-secs N] [--disk-budget-gib N] [--r2-env PATH] [--r2-ttl-days 14] [--r2-lifecycle-days 30] [--r2-concurrency 16]"
             );
             return Ok(());
         }
@@ -61,6 +65,12 @@ async fn main() -> Result<()> {
             }
             // Past this much on disk, unheld snapshots go least recently used first.
             "--disk-budget-gib" => cfg.disk_budget_bytes = value.parse::<u64>()? << 30,
+            "--r2-env" => r2_env = value.into(),
+            // A pushed snapshot or machine stays restorable at least this long after its push.
+            "--r2-ttl-days" => ttl.ttl_days = value.parse()?,
+            // The bucket's age rule on the prefix; a push rewrites chunks older than this less the TTL.
+            "--r2-lifecycle-days" => ttl.lifecycle_days = value.parse()?,
+            "--r2-concurrency" => concurrency = value.parse::<usize>()?.max(1),
             "--dns" => cfg.dns = value.parse::<std::net::IpAddr>()?.to_string(),
             other => bail!("unknown flag {other}"),
         }
@@ -72,6 +82,13 @@ async fn main() -> Result<()> {
         .to_owned();
     if token.len() < 16 {
         bail!("the token in {} is shorter than 16 characters", token_file.display());
+    }
+    if ttl.ttl_days == 0 || ttl.ttl_days >= ttl.lifecycle_days {
+        bail!("--r2-ttl-days must be above 0 and below --r2-lifecycle-days");
+    }
+    cfg.cold = cmux_vmd::host::cold::Cold::open(&r2_env, ttl, concurrency)?;
+    if let Some(c) = &cfg.cold {
+        eprintln!("cmux-vmd: cold tier {c:?}");
     }
     let host = Host::open(cfg).await?;
     let listener =

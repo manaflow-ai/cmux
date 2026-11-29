@@ -20,6 +20,8 @@ chrono.workspace = true
 cmux-process.workspace = true
 cmux-scope.workspace = true
 cmux-tui-machine-protocol.workspace = true
+hex.workspace = true
+hmac.workspace = true
 libc.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
@@ -28,6 +30,7 @@ serde_json.workspace = true
 sha2.workspace = true
 tokio.workspace = true
 uuid.workspace = true
+zstd.workspace = true
 
 [dev-dependencies]
 cmux-egress = { workspace = true, features = ["capture"] }

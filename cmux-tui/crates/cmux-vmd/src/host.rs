@@ -29,6 +29,8 @@ use crate::net::{self, Egress, Slot};
 use crate::proto::{GuestRequest, GuestResponse};
 use crate::{cmd, diskstate, fc, vsock};
 
+pub mod cold;
+
 #[derive(Debug)]
 pub enum VmdError {
     MachineNotFound,
@@ -111,6 +113,10 @@ pub struct Config {
     /// When snapshots plus machine files pass this many bytes on disk, unheld snapshots are
     /// deleted least recently used first (0: no bound). Machines are never deleted for space.
     pub disk_budget_bytes: u64,
+    /// The cold tier (an object store, [`cold`]): snapshots and machines paused on disk pushed
+    /// there survive losing this host; the collector pushes a snapshot before deleting it and a
+    /// fork of a snapshot this host lacks pulls it. None: this host's disk is the only tier.
+    pub cold: Option<Arc<cold::Cold>>,
 }
 
 impl Default for Config {
@@ -132,6 +138,7 @@ impl Default for Config {
             diff_pause: true,
             snapshot_ttl: None,
             disk_budget_bytes: 0,
+            cold: None,
         }
     }
 }
@@ -925,6 +932,10 @@ impl Host {
             diskstate::plan_gc(&snaps, now_ms(), ttl_ms, self.cfg.disk_budget_bytes, machine_bytes);
         let mut deleted = Vec::new();
         for sid in doomed {
+            // With a cold tier, a snapshot leaves this disk only once the store holds it.
+            if !self.cold_keeps(&sid).await {
+                continue;
+            }
             // Re-check under the lock: a fork may have started reading it since.
             let gone = {
                 let mut st = self.lock_state();
@@ -1456,6 +1467,7 @@ impl Host {
         sid: &str,
         req: CreateRequest,
     ) -> Result<(MachineMeta, serde_json::Value)> {
+        self.ensure_snapshot_local(sid).await?;
         let snap = {
             let mut st = self.lock_state();
             let snap = st.snapshots.get_mut(sid).ok_or(VmdError::SnapshotNotFound)?;
