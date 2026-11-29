@@ -185,6 +185,8 @@ fn eviction_candidate<'a>(machines: impl IntoIterator<Item = &'a MachineMeta>) -
 const PAUSE_DIR: &str = "pause";
 const PAUSE_NEXT_DIR: &str = "pause.next";
 
+mod drain;
+
 /// How long a machine restored from disk has for its guest agent to answer.
 const DISK_RESUME_READY: Duration = Duration::from_secs(10);
 
@@ -265,6 +267,9 @@ struct State {
     warm: Vec<u16>,
     /// Memory held by creates and forks still on their way up.
     reserved_mib: u64,
+    /// Creates and forks still on their way up (each holds a [`Reservation`]): the starts in flight that
+    /// placement counts (`machines.starting`, place.rs `starts_in_flight`).
+    starting: u32,
     /// When each machine last ran a guest call, was made or was resumed (idle pause reads it).
     last_active: HashMap<String, Instant>,
     /// Guest calls in flight per machine; idle pause never pauses a machine with one.
@@ -315,6 +320,7 @@ impl Drop for Reservation<'_> {
     fn drop(&mut self) {
         let mut st = self.host.lock_state();
         st.reserved_mib = st.reserved_mib.saturating_sub(self.mib);
+        st.starting = st.starting.saturating_sub(1);
     }
 }
 
@@ -654,6 +660,7 @@ impl Host {
             )));
         }
         st.reserved_mib += mib;
+        st.starting += 1;
         Ok(Reservation { host: self, mib })
     }
 
@@ -701,6 +708,7 @@ impl Host {
                 "running": count(|m| m.state == RunState::Running),
                 "paused_in_memory": count(|m| m.state == RunState::Paused && !m.on_disk),
                 "paused_on_disk": count(|m| m.on_disk),
+                "starting": st.starting,
             },
             "slots": {"total": slots_total, "used": st.slots.len(), "warm": st.warm.len()},
             "disk_free_bytes": disk_free_bytes(&self.cfg.root),
