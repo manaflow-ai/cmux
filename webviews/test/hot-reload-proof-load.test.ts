@@ -2,7 +2,7 @@
 // optimizer bundled mid-load and the entry's import failed (the 2026-11-27 08:11Z probe run waited out
 // its 240 s on a page that never mounted). These check which errors count and that the wait ends.
 import { expect, test } from "bun:test";
-import { isDynamicImportFailure, optimizerSettled } from "../scripts/hot-reload-proof-load.mjs";
+import { copiedSources, isDynamicImportFailure, optimizerSettled } from "../scripts/hot-reload-proof-load.mjs";
 
 test("only a module the browser could not fetch counts as the optimizer's race", () => {
   expect(
@@ -40,4 +40,28 @@ test("a stuck optimizer ends the wait at the bound", async () => {
   const started = performance.now();
   await optimizerSettled(server, () => 30);
   expect(performance.now() - started).toBeLessThan(5_000);
+});
+
+test("the copy carries each web build input outside the proof's own directories", () => {
+  const sources = ["webviews", "config", "schemas", "web/data", "Resources/markdown-viewer"];
+  const inputs = [
+    "webviews",
+    "schemas/settings",
+    ":(glob)release-notes/next/highlights/*.md",
+    ":(glob)Packages/macOS/CmuxNext/Sources/**/*.xcstrings",
+    "Resources/markdown-viewer/marked.min.js",
+    "web/data/model-catalog/snapshot.json",
+    "web/services/upstreamError.ts",
+    "",
+  ];
+  expect(copiedSources(sources, inputs)).toEqual([
+    ...sources,
+    "release-notes/next/highlights",
+    "Packages/macOS/CmuxNext/Sources",
+    "web/services/upstreamError.ts",
+  ]);
+});
+
+test("a wider input replaces the narrower ones it holds", () => {
+  expect(copiedSources(["web/data"], ["web"])).toEqual(["web"]);
 });
