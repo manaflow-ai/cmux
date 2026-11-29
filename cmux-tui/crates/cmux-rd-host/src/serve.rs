@@ -92,7 +92,8 @@ struct Setup {
     /// Linux: `x11` or `portal` (else `--capture`, else the session type decides).
     #[serde(default)]
     capture: Option<String>,
-    /// The person sharing turned clipboard text sync on for this session (default off).
+    /// The app asks for clipboard text sync (the app and `linux-host` do for every control
+    /// session; absent: off, as from an app before it).
     #[serde(default)]
     clipboard: bool,
     /// The profile the viewer asks for (`standard` or `ultra`, the person's choice).
@@ -727,10 +728,10 @@ fn serve_session(
     }
     // The session clock (C8; the engine answers every ping) and the stage ledger (D8).
     host_caps.extend([cmux_rd_core::service::caps::CLOCK, cmux_rd_core::service::caps::LEDGER]);
-    // Clipboard text only when the app's setup turned it on and this host has a clipboard it
-    // can watch (macOS). A `view` scope session still never applies or sends one: it never
-    // holds control (clipboard.rs).
-    if crate::clipboard::offered(setup.clipboard) {
+    // Clipboard text when the app's setup asks for it and this host has a clipboard it can
+    // watch (macOS, an X display). A `view` scope session never offers it, and could never
+    // apply or send one anyway: it never holds control (clipboard.rs).
+    if crate::clipboard::offered(setup.clipboard && !view_only, display) {
         host_caps.push(cmux_rd_core::service::caps::CLIPBOARD_TEXT);
     }
     let negotiated = match negotiate(&service, &caps, &[SERVICE_DESKTOP], &host_caps) {
