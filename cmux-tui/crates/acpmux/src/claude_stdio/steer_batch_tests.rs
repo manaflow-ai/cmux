@@ -148,12 +148,15 @@ async fn the_persons_steer_and_one_read_now_are_written_at_once() {
         p["_meta"]["steerNow"] = json!(true);
     }
     let Outbound::Lines(lines) = t.outbound(&urgent).await else { panic!() };
-    assert_eq!(text_of(&lines[0]), "stop now", "the steer read now waited: {lines:?}");
+    // A read now stops the step, so its line ends with the note that no one stopped the agent
+    // (`STEP_STOPPED_NOTE`); its words go in as sent, unbatched.
+    let urgent_text = format!("stop now{}", super::steer_batch::STEP_STOPPED_NOTE);
+    assert_eq!(text_of(&lines[0]), urgent_text, "the steer read now waited: {lines:?}");
     q.take(lines);
     q.settle(&t).await;
     let texts: Vec<String> = q.waiting.iter().map(text_of).collect();
     assert_eq!(texts.len(), 3, "{texts:?}");
-    assert!(texts[0] == "use Rust" && texts[1] == "stop now", "{texts:?}");
+    assert!(texts[0] == "use Rust" && texts[1] == urgent_text, "{texts:?}");
     assert!(texts[2].starts_with("2 messages from 2 sessions"), "{texts:?}");
 }
 
@@ -542,7 +545,19 @@ async fn a_persons_send_now_stops_the_step_through_a_flood_of_helpers() {
     );
     let own: Vec<&Value> = lines.iter().filter(|l| l["type"] == "user").collect();
     assert_eq!(own.len(), 1, "{lines:#?}");
-    assert_eq!(text_of(own[0]), "Stop and answer me", "the person's words went into a batch");
+    // The person's words, as sent, then the note that the stop was the delivery
+    // (`STEP_STOPPED_NOTE`): nothing of the helpers' batch.
+    let blocks: Vec<&str> = own[0]["message"]["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|b| b["text"].as_str())
+        .collect();
+    assert_eq!(
+        blocks,
+        ["Stop and answer me", super::steer_batch::STEP_STOPPED_NOTE],
+        "the person's words went into a batch"
+    );
     q.take(lines.clone());
     q.settle(&t).await;
     assert!(
