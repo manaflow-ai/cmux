@@ -449,6 +449,14 @@ impl Mux {
             }
             ResourceOperation::TabCreateTerminal => {
                 let slots = self.effect_slots(&path)?;
+                // `after` (tab-create-terminal-after-v1) names a tab of the pane
+                // the tab lands in, as for a browser; a workspace-wide create has
+                // no strip to place it in.
+                anyhow::ensure!(
+                    slots.pane.is_some()
+                        || !fields.contains_key(crate::mux::browser_tab_create::PUBLIC_AFTER_FIELD),
+                    "bad request: after names a tab of the pane the tab lands in, and this create has no pane"
+                );
                 match slots.pane {
                     Some(pane) => self.effect_add_terminal_tab(
                         intent,
@@ -458,7 +466,7 @@ impl Mux {
                         optional_owned_string(fields, "name")?,
                         effect_cell_size(fields)?,
                         None,
-                        tab_strip::tab_place::Spot::of(fields),
+                        self.terminal_spot_after(fields, pane)?,
                     ),
                     None if slots.workspace.is_some() => self.effect_create_terminal_in_workspace(
                         intent,
