@@ -28,6 +28,8 @@ Exit 0: every launch rendered Home. 1: one did not. 3: could not run.
 from __future__ import annotations
 
 import argparse
+import ctypes
+import ctypes.util
 import datetime
 import importlib.util
 import json
@@ -240,6 +242,35 @@ def main_thread_summary(path: Path, lines: int = 120) -> list[str]:
     return [] if start is None else [line.rstrip() for line in text[start:start + lines]]
 
 
+# The launched app's own counters when Home's page is in (proc_pid_rusage, RUSAGE_INFO_V4): the cheap proxy for the
+# update arm's launch time (cmuxterm-hq NOW row app_update_launch_proxy_instructions_m, goal update-launch-under-2s).
+# Instructions retired and bytes read are the work the launch does, not how long a busy Mac took to do it, so they read
+# the same on a loaded shared Mac as on an idle measure Mac; the idle-only ms median then only confirms a move.
+# {name: index of the uint64 after ri_uuid} in struct rusage_info_v4 (<sys/resource.h>).
+RUSAGE_FIELDS = {"user_time": 0, "system_time": 1, "pageins": 4, "phys_footprint": 7, "diskio_bytesread": 16,
+                 "diskio_byteswritten": 17, "instructions": 29, "cycles": 30}
+RUSAGE_INFO_V4 = 4
+
+
+def pid_rusage(pid: int) -> dict | None:
+    """PID's rusage counters (RUSAGE_FIELDS; the times in ms), or None where proc_pid_rusage is not there or fails."""
+    try:
+        lib = ctypes.CDLL(ctypes.util.find_library("proc") or "/usr/lib/libSystem.B.dylib", use_errno=True)
+        buf = (ctypes.c_uint64 * 40)()  # ri_uuid (two uint64s) then room: rusage_info_v4 is 2 + 35
+        if lib.proc_pid_rusage(ctypes.c_int(pid), ctypes.c_int(RUSAGE_INFO_V4), ctypes.byref(buf)) != 0:
+            return None
+        info = ctypes.c_uint32 * 2
+        timebase = info()
+        ctypes.CDLL("/usr/lib/libSystem.B.dylib").mach_timebase_info(ctypes.byref(timebase))
+        to_ms = (timebase[0] / timebase[1]) / 1e6 if timebase[1] else 1e-6
+    except (OSError, AttributeError):
+        return None
+    values = {name: int(buf[2 + index]) for name, index in RUSAGE_FIELDS.items()}
+    for name in ("user_time", "system_time"):
+        values[name] = round(values[name] * to_ms, 1)
+    return values
+
+
 def page_shown(marks: dict) -> bool:
     """Whether Home's page is in, or its reveal deadline passed without it (PAGE_MARKS) (pure)."""
     return any(name in marks for name in PAGE_MARKS)
@@ -293,6 +324,7 @@ def launch(smoke, root: Path, app: Path, executable: str, home_root: Path, secon
             seen = smoke.watch(process, marks_read, marks_path, socket_path, seconds, max(seconds, 90.0))
             if seen["rendered_at"] is not None and seen["exit"] is None:
                 wait_for_page(smoke, process, marks_read, marks_path)
+            usage = pid_rusage(process.pid) if process.poll() is None else None
         finally:
             if sampler is not None:
                 sampler.join(timeout=30)
@@ -305,7 +337,8 @@ def launch(smoke, root: Path, app: Path, executable: str, home_root: Path, secon
     marks = dict(sorted(smoke.read_marks(marks_path).items(), key=lambda kv: kv[1]))
     row = {"exit": seen["exit"], "rendered_at": seen["rendered_at"], "host": seen["host"],
            "phases": phases(marks, seen["rendered_at"]), "marks": marks, "repeats": repeated_marks(marks_path),
-           "sample_main": main_thread_summary(home_root / f"sample-{name}.txt", 200) if sample else None}
+           "sample_main": main_thread_summary(home_root / f"sample-{name}.txt", 200) if sample else None,
+           "rusage": usage}
     if stream is not None and spawned_at is not None:
         row["premain_log"] = premain_log(stream.path, spawned_at, marks.get("main_start"), process.pid)
     return row
@@ -651,7 +684,7 @@ def round_once(smoke, mount_app: Path, bundle_id: str, executable: str, seconds:
         for row in rows:
             row["round"] = index
             print("NFL-LAUNCH", index, row["arm"],
-                  json.dumps({k: row[k] for k in ("exit", "rendered_at", "phases", "before") if k in row}), flush=True)
+                  json.dumps({k: row[k] for k in ("exit", "rendered_at", "phases", "before", "rusage") if k in row}), flush=True)
             print("NFL-MARKS", index, row["arm"], json.dumps(row["marks"]), flush=True)
             print("NFL-REPEATS", index, row["arm"], json.dumps(row["repeats"]), flush=True)
             for line in row.get("sample_main") or []:

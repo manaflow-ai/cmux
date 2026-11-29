@@ -491,7 +491,7 @@ jobs:
               done < <(git ls-tree --name-only "$BASE_SHA" -- tests/test-execution.toml tests/test-execution.d/ 2>/dev/null \
                 | grep -E '^tests/(test-execution\.toml|test-execution\.d/[^/]+\.toml)$' || true)
               if [ "${#registry_base_files[@]}" -gt 0 ] \
-                && git --literal-pathspecs archive "$BASE_SHA" -- "${registry_base_files[@]}" | tar -x -C "$registry_base"; then
+                && git --literal-pathspecs archive "$BASE_SHA" -- ${registry_base_files[@]+"${registry_base_files[@]}"} | tar -x -C "$registry_base"; then
                 registry_base_args=(--test-registry-base "$registry_base")
               fi
             fi
@@ -623,7 +623,7 @@ jobs:
                   trusted_inputs+=("$trusted_path")
                 done < <(git ls-tree -r --name-only "$trusted_base" -- cmux.xcodeproj/project.pbxproj Packages | grep -E '(^cmux\.xcodeproj/project\.pbxproj$|^Packages/[^/]+/[^/]+/Package\.swift$)')
                 if [ "${#trusted_inputs[@]}" -gt 0 ]; then
-                  git --literal-pathspecs archive "$trusted_base" -- "${trusted_inputs[@]}" \
+                  git --literal-pathspecs archive "$trusted_base" -- ${trusted_inputs[@]+"${trusted_inputs[@]}"} \
                     | tar -x -C "$trusted_root" || true
                 fi
               fi
