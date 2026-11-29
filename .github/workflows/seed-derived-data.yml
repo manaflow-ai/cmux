@@ -55,6 +55,9 @@ jobs:
       publisher: ${{ steps.inputs.outputs.publisher }}
       # The pools whose seed goes in the far lane (seed_decide.py).
       far: ${{ steps.inputs.outputs.far }}
+      # The trusted pool when CI_SEED_DERIVED_DATA_STEP=1 routes its seed as a
+      # fleet step, else empty; the seed job's runs-on reads this.
+      step_pool: ${{ vars.CI_SEED_DERIVED_DATA_STEP == '1' && vars.CI_SEED_TRUSTED_POOL || '' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -169,7 +172,9 @@ jobs:
     # mini of the owned width can build it. The job keeps its name and its
     # "Save seed" step, which seed_decide.py reads. Blacksmith pools keep the
     # runner route. Unset (the default) is the runner route everywhere.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_SEED_DERIVED_DATA_STEP == '1' && matrix.pool == vars.CI_SEED_TRUSTED_POOL && 'cmux-gcp-secret-jit-x64' || matrix.pool || 'cmux-gcp-secret-jit-x64' }}
+    # The flag and the trusted pool reach runs-on through decide's step_pool,
+    # not a variable (tests/test_ci_linux_runs_on_no_variable.py).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || needs.decide.outputs.step_pool != '' && matrix.pool == needs.decide.outputs.step_pool && 'cmux-gcp-secret-jit-x64' || matrix.pool || 'cmux-gcp-secret-jit-x64' }}
     # Two lanes per pool, one seed at a time in each, and never
     # cancel-in-progress. main takes several merges an hour and a cold seed
     # takes 15-20 minutes on Blacksmith (about an hour on the trusted pool), so

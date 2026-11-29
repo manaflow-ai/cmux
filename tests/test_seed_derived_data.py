@@ -921,8 +921,9 @@ def github_context(event_name, ref="refs/heads/main", **variables):
 
 # Each pool's own runner, except the trusted pool under the flagged step route
 # (CI_SEED_DERIVED_DATA_STEP=1), whose job is a thin Linux waiter.
-SEED_RUNS_ON = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_SEED_DERIVED_DATA_STEP == '1'"
-                " && matrix.pool == vars.CI_SEED_TRUSTED_POOL && 'cmux-gcp-secret-jit-x64' || matrix.pool || 'cmux-gcp-secret-jit-x64' }}")
+SEED_RUNS_ON = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || needs.decide.outputs.step_pool != ''"
+                " && matrix.pool == needs.decide.outputs.step_pool && 'cmux-gcp-secret-jit-x64' || matrix.pool || 'cmux-gcp-secret-jit-x64' }}")
+SEED_STEP_POOL = "${{ vars.CI_SEED_DERIVED_DATA_STEP == '1' && vars.CI_SEED_TRUSTED_POOL || '' }}"
 
 SEED_SAVE_KEY = ("${{ steps.fleet.outputs.save == 'true' && steps.fleet.outputs.key"
                  " || format('{0}{1}', steps.key.outputs.scoped, github.sha) }}")
@@ -1042,6 +1043,7 @@ class Wiring(unittest.TestCase):
         seed only serves the width it was built at, so both pools seed."""
         job = load("seed-derived-data.yml")["jobs"]["seed"]
         self.assertEqual(job["runs-on"], SEED_RUNS_ON)
+        self.assertEqual(load("seed-derived-data.yml")["jobs"]["decide"]["outputs"]["step_pool"], SEED_STEP_POOL)
         self.assertIs(job["strategy"]["fail-fast"], False)
         context = github_context("push", MACOS_RUNNER_PR="blacksmith-6vcpu-macos-26")
         pools = {evaluate(pool, context) for pool in seed_pools()}
