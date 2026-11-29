@@ -29,7 +29,7 @@ pub(super) fn write_json_atomic(path: &Path, value: &Value) -> Result<()> {
         return Err(e.into());
     }
     if let Some(parent) = path.parent() {
-        std::fs::File::open(parent)?.sync_all()?;
+        crate::home_fs::sync_file(parent)?;
     }
     Ok(())
 }

@@ -298,7 +298,7 @@ pub(super) fn sync_ancestors(dir: &Path) -> Result<()> {
         return Ok(());
     }
     sync_ancestors_with(dir, |path| {
-        std::fs::File::open(path)?.sync_all()?;
+        crate::home_fs::sync_file(path)?;
         Ok(())
     })
 }

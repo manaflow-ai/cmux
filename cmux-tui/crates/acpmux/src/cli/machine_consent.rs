@@ -71,11 +71,8 @@ impl Authority {
     /// join makes it the requirement it always was, for good.
     pub(super) fn enroll_as(&self, sign_in: bool) -> Result<()> {
         self.enroll_with_sync(sign_in, |path| {
-            // Windows opens no folder as a file to flush it; NTFS journals the names.
-            if cfg!(windows) && path.is_dir() {
-                return Ok(());
-            }
-            std::fs::File::open(path)?.sync_all()?;
+            // Windows: through a writable handle, and no folder (`home_fs::sync_file`).
+            crate::home_fs::sync_file(path)?;
             Ok(())
         })
     }

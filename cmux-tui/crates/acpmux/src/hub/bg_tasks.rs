@@ -214,7 +214,7 @@ impl Hub {
                 Ok(mut file) => {
                     file.write_all(command.as_bytes()).map_err(internal)?;
                     file.sync_all().map_err(internal)?;
-                    std::fs::File::open(&dir).and_then(|f| f.sync_all()).map_err(internal)?;
+                    crate::home_fs::sync_file(&dir).map_err(internal)?;
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                     return Err(RpcError::internal(

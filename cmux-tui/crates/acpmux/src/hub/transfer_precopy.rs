@@ -820,7 +820,7 @@ impl Hub {
             if !linked {
                 let tmp = events.join("000000.ndjson.history");
                 crate::home_fs::copy(file, &tmp)?;
-                std::fs::File::open(&tmp)?.sync_all()?;
+                crate::home_fs::sync_file(&tmp)?;
                 crate::home_fs::rename(&tmp, &segment)?;
             }
             adopt_index(file, &dir, &segment, linked);

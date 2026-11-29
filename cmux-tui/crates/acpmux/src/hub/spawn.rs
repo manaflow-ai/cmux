@@ -70,7 +70,7 @@ fn copy_legacy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
             let entry = entry?;
             copy_legacy_tree(&entry.path(), &dst.join(entry.file_name()))?;
         }
-        std::fs::File::open(dst)?.sync_all()?;
+        crate::home_fs::sync_file(dst)?;
     } else if meta.file_type().is_file() {
         if std::fs::symlink_metadata(dst).is_ok() {
             return Err(std::io::Error::new(
@@ -79,7 +79,7 @@ fn copy_legacy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
             ));
         }
         crate::home_fs::copy(src, dst)?;
-        std::fs::File::open(dst)?.sync_all()?;
+        crate::home_fs::sync_file(dst)?;
     } else {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
@@ -107,11 +107,11 @@ fn copy_legacy_atomic(src: &Path, dst: &Path) -> std::io::Result<()> {
     }
     copy_legacy_tree(src, &tmp)?;
     if let Some(parent) = dst.parent() {
-        std::fs::File::open(parent)?.sync_all()?;
+        crate::home_fs::sync_file(parent)?;
     }
     crate::home_fs::rename(&tmp, dst)?;
     if let Some(parent) = dst.parent() {
-        std::fs::File::open(parent)?.sync_all()?;
+        crate::home_fs::sync_file(parent)?;
     }
     Ok(())
 }

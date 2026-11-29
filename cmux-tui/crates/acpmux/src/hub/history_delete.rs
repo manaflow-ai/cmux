@@ -551,7 +551,7 @@ fn copy_tree(from: &Path, to: &Path) -> anyhow::Result<()> {
             copy_tree(&src, &dst)?;
         } else if meta.is_file() {
             crate::home_fs::copy(&src, &dst)?;
-            std::fs::File::open(&dst)?.sync_all()?;
+            crate::home_fs::sync_file(&dst)?;
         }
     }
     Ok(())

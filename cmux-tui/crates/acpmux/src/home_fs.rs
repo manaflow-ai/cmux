@@ -799,6 +799,24 @@ pub(crate) fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
     file.sync_all()
 }
 
+/// Syncs the file or folder at `path` to disk (a folder: the names in it). Windows flushes only through a handle open for writing
+/// (FlushFileBuffers answers ERROR_ACCESS_DENIED on a read-only one: every `acpmux host join`
+/// on Windows failed on it, run 46296793738), so there it opens the file for writing, which
+/// changes nothing in it. A folder is not synced on Windows: NTFS journals its names.
+pub(crate) fn sync_file(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        std::fs::File::open(path)?.sync_all()
+    }
+    #[cfg(not(unix))]
+    {
+        if path.is_dir() {
+            return Ok(());
+        }
+        std::fs::OpenOptions::new().write(true).open(path)?.sync_all()
+    }
+}
+
 /// Syncs the folder `dir` itself (a rename in it is durable once it is synced).
 pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
@@ -1364,3 +1382,7 @@ mod unix {
 #[cfg(test)]
 #[path = "home_fs_stable_copy_name_tests.rs"]
 mod stable_copy_name_tests;
+
+#[cfg(test)]
+#[path = "home_fs_sync_lint_tests.rs"]
+mod sync_lint_tests;

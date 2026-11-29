@@ -308,7 +308,7 @@ mod other {
             let to = dir.join(from.file_name().unwrap_or_default());
             if copy || crate::home_fs::hard_link(from, &to).is_err() {
                 crate::home_fs::copy(from, &to)?;
-                std::fs::File::open(&to)?.sync_all()?;
+                crate::home_fs::sync_file(&to)?;
             }
             Ok(())
         }

@@ -1025,8 +1025,8 @@ impl Hub {
             installed_journal = true;
             crate::home_fs::rename(&session_tmp, &pi_target)?;
             installed_pi = true;
-            std::fs::File::open(&journal_dir)?.sync_all()?;
-            std::fs::File::open(root)?.sync_all()?;
+            crate::home_fs::sync_file(&journal_dir)?;
+            crate::home_fs::sync_file(root)?;
             Ok(())
         })();
         if let Err(e) = install {
@@ -1094,7 +1094,7 @@ impl Hub {
             .or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) })?;
         crate::home_fs::remove_file(&state)
             .or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) })?;
-        std::fs::File::open(root)?.sync_all()?;
+        crate::home_fs::sync_file(root)?;
         Ok(())
     }
 }
