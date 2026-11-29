@@ -6,7 +6,8 @@
 # Fleet: `cmux-ci test --timeout 7200 -- bash scripts/measure/ios-internal-archive-cache.sh` (repo root, fleet Mac).
 set -uo pipefail
 export PATH="/opt/homebrew/bin:$HOME/.cargo/bin:$PATH"
-xc=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | grep -viE 'beta|rc' | sort -V | tail -1)
+xc=""; for a in /Applications/Xcode_27*.app; do [[ -d $a && ! $a =~ [Bb]eta|[Rr][Cc] ]] && xc=$a; done
+[[ -n $xc ]] || { echo "no released Xcode 27 in /Applications"; exit 1; }
 export DEVELOPER_DIR="$xc/Contents/Developer"; xcodebuild -version | head -1; hostname; sysctl -n hw.ncpu
 export CMUX_CI_CPU_BUDGET=4
 base=$(mktemp -d "$HOME/fib-measure.XXXX")
