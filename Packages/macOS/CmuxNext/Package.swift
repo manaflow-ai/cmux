@@ -197,7 +197,7 @@ let daemonSwiftSettings: [SwiftSetting] = [
 /// line together (scripts/cmux-next/repin-app-ffi.sh), never anything else.
 /// scripts/cmux-next/check-app-ffi-pin.sh fails CI when the FFI sources
 /// differ from the pinned source sha.
-// app-ffi-pin-checksum: e2b1bec03f7c9c209fadf4bd168b38306c9ad3e3cde2537f589d5e1796a3d9ff
+// app-ffi-pin-checksum: 0fc1220f17fba0e9377b2942dc7cee10a31ace38e5189db109ca9afc31a30bff
 struct AppFFIPin: Decodable {
     let url: String
     let checksum: String
@@ -472,6 +472,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextHomeModel",
                 "CmuxNextHostPressure",
                 "CmuxNextHostPressureTunables",
+                "CmuxNextHostPressureUI",
                 "CmuxNextHostedChief",
                 "CmuxNextIcons",
                 "CmuxNextImportCards",
@@ -1608,6 +1609,19 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             ],
             swiftSettings: daemonSwiftSettings
         ),
+        // Host pressure's gauges (RFD 0182 B10): the one view that draws every pressure the verdict
+        // carries (cmux-host-budget `gauges.rs` computes them), out of CmuxNextApp; the popover places it.
+        .target(
+            name: "CmuxNextHostPressureUI",
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextCompat",
+                "CmuxNextDesign",
+                "CmuxNextHostPressure",
+                "CmuxNextHostPressureTunables",
+            ],
+            resources: [.process("Resources")],
+            swiftSettings: uiSwiftSettings
+        ),
         // VS Code (Inline): the one `serve-web` server on 127.0.0.1 behind Open Folder in VS Code
         // (Inline) and Stop/Restart VS Code Inline Server. The App opens its URL in a browser tab.
         .target(
@@ -2058,7 +2072,8 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextWakeups",
                 .product(name: "CmuxEgress", package: "CmuxEgress"),
             ],
-            swiftSettings: daemonSwiftSettings
+            swiftSettings: daemonSwiftSettings,
+            plugins: ["DeviceGlyphGeneratorPlugin"]
         ),
         .testTarget(
             name: "CmuxNextDevicesTests",
@@ -2510,7 +2525,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             ],
             resources: [.process("Resources")],
             swiftSettings: uiSwiftSettings,
-            // BackdropArt+Entries.swift (the works' records), from art/manifest.json.
+            // BackdropArt.swift (the enum and titles) and BackdropArt+Entries.swift (the works' records), from art/manifest.json.
             plugins: [.plugin(name: "BackdropArtEntriesPlugin")]
         ),
         // Runs scripts/cmux-next/art/generate_backdrop_art.py --entries-out into its work directory.
@@ -3238,6 +3253,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: ["CmuxNextActions"],
             swiftSettings: uiSwiftSettings
         ),
+        .plugin(name: "DeviceGlyphGeneratorPlugin", capability: .buildTool(), path: "Plugins/DeviceGlyphGeneratorPlugin"),
     ] + [appFFI]
 
 /// Targets in the Linux shape, each with every dependency it names also in it.

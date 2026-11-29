@@ -1897,6 +1897,12 @@ button.cv-subagent > :last-child {
   height: var(--acpmux-tray-pull-band);
   margin: 0 var(--cv-inset-end, var(--cv-inset, 0px)) 0 var(--cv-inset, 0px);
 }
+/* The band never gives up its height: in a floating dock at its max-height (a short pane, the
+   composer-hat gallery stage) the column shrank it first, as it has no content of its own, and the
+   pill sank 2px into the card below the line it sits on. The card's field scrolls instead. */
+.acpmux-main[data-dock="float"] > .acpmux-dock > .acpmux-tray-pull {
+  flex: none;
+}
 .acpmux-tray-pull__tab {
   top: calc(var(--acpmux-tray-pull-band) - 8px);
   width: var(--acpmux-tray-pull-tab-width);
