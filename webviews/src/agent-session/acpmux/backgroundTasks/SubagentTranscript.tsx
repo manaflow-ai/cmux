@@ -434,14 +434,10 @@ function NestedAgent({ id, name, running, opens }: { id: string; name: string; r
   const { open: openAgent, stop } = useContext(NestedAgents);
   const open = opens ? openAgent : undefined;
   return (
-    <div className="acpmux-bg__task" data-state={running ? "running" : "done"} data-kind="agent">
-      <Button
-        variant="ghost"
-        type="button"
-        className="acpmux-bg__task-open"
-        disabled={!open}
-        onClick={() => open?.(id)}
-      >
+    // A list row (BackgroundTasksPanel.tsx ListRow's markup), hung on the list's grid: its glyph in the
+    // gutter, its name on the title's column.
+    <div className="acpmux-bg__row" data-state={running ? "running" : "done"} data-kind="agent">
+      <Button variant="ghost" type="button" className="acpmux-bg__row-open" disabled={!open} onClick={() => open?.(id)}>
         {running ? (
           <Spinner size={12} loading />
         ) : (
