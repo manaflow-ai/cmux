@@ -252,6 +252,20 @@ export function handleCmuxCommand(
     // The pending aside keeps the whole question; typing and the main turn continue.
     return true;
   }
+  if (command.action === "side" && !state.sideAvailable) {
+    // That fork takes no prompt and no files: staged files stay in the composer for a send.
+    if (attachments.length) return t("composer.cmuxSideUnavailable");
+    // No side chat opens beside this one (Quick Chat's panel, a chat on a peer Mac): Fork
+    // Conversation's own fork (`chat.forkTo`: a new tab, or Quick Chat's panel shows the fork), as /fork always did there; the
+    // refusal above allowed it only where acpmux serves it (`tabForkable`). A working chat forks as
+    // it is now and its turn goes on (cmux#59876); an idle one through its latest finished turn.
+    if (snapshot.isWorking || forkSeq === undefined) {
+      ignoreFailure(callNative("chat.forkTo", {}));
+      return true;
+    }
+    ignoreFailure(callNative("chat.fork", { throughSeq: forkSeq }));
+    return true;
+  }
   if (command.action === "side") {
     // `/side` and `/fork` (cmux#65863). A working chat forks as it is now and keeps its turn
     // (forkToTarget); `/side <prompt>` sends the prompt to the side chat once it is open beside

@@ -348,6 +348,10 @@ impl Hub {
             }
             *held = Some(credential.clone());
         };
+        if !session.read_meta(|m| m.owner_credential) {
+            session.meta.lock().unwrap_or_else(|e| e.into_inner()).owner_credential = true;
+            self.save_meta(&session);
+        }
         if self.credential_carried(&session, &credential) {
             return Ok(json!({"sessionId": session.id, "restart": "none"}));
         }
