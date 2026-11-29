@@ -571,6 +571,13 @@ mark {
   outline: none;
 }
 
+/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS OVER A PICTURE): a field's chevron read under 3:1 on the busy picture; it lays the kit field's underlay under its fill. */
+:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .field:not(.ui-input, .ui-glass *) {
+  background:
+    linear-gradient(var(--input-bg), var(--input-bg)),
+    var(--ui-input-glass-underlay);
+}
+
 .field:not(.ui-input):focus-visible {
   border-color: var(--border-strong);
   box-shadow: 0 0 0 2px var(--accent-soft);
@@ -4132,6 +4139,12 @@ button.menu-disclosure {
   text-align: left;
 }
 
+/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS OVER A PICTURE): a tile's name read 3.9:1 on the busy picture. */
+:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .font-tile {
+  color: var(--ui-picture-ink);
+  background-image: var(--ui-picture-backing);
+}
+
 .font-tile[data-on] {
   border-color: var(--text);
 }
@@ -4581,6 +4594,13 @@ button.menu-disclosure {
   border-color: var(--border);
   background: var(--accent-soft);
   color: var(--text);
+}
+
+/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS OVER A PICTURE): a picked slot read #fff on #868686; it lays the field's underlay under its fill. */
+:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .ui-button.row-layout-slot[aria-pressed="true"] {
+  background:
+    linear-gradient(var(--accent-soft), var(--accent-soft)),
+    var(--ui-input-glass-underlay);
 }
 
 .row-layout-slot-check {

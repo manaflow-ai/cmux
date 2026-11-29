@@ -78,6 +78,12 @@
   color: inherit;
   font: inherit;
 }
+
+/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS OVER A PICTURE): an answer read under 4.5:1 on the busy picture. */
+:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .khg-answer:not(.is-primary) {
+  color: var(--ui-picture-ink);
+  background-image: var(--ui-picture-backing);
+}
 .khg-answer.is-primary {
   border-color: transparent;
   background: var(--ui-fg, CanvasText);
