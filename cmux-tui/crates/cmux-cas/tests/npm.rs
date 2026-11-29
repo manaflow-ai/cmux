@@ -171,7 +171,7 @@ fn a_cached_npm_tarball_publishes_and_node_modules_becomes_refs() {
     let index = public.index().unwrap();
     let private = noise(8, 200_000);
     let tree: BTreeMap<String, (Vec<u8>, bool)> = [
-        ("app/node_modules/left-pad/index.js".to_string(), (lib.clone(), false)),
+        ("app/node_modules/left-pad/index.js".to_string(), (lib, false)),
         ("app/src/main.js".to_string(), (private, false)),
     ]
     .into_iter()
