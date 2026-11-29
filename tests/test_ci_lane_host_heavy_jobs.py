@@ -1,5 +1,5 @@
-"""The cmux-tui build jobs that timed out on lane-host runners ask for a pool VM (docs/ci/cmux-next-workflow-notes.md
-#note-lane-host-heavy): bare `cmux-fleet-linux-x64` also starts on fs-agent-lane lhr runners, which starve a long build
+"""The cmux-tui build jobs that timed out on lane-host runners ask for a pool VM (docs/ci/cmux-next-workflow-notes/
+2026-11-29-lane-host-heavy.md): bare `cmux-fleet-linux-x64` also starts on fs-agent-lane lhr runners, which starve a long build
 to its timeout."""
 import re
 import unittest
