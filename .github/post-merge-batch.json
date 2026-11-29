@@ -147,8 +147,10 @@
         "web-instant-navigation": "web-instant-navigation",
         "react-apps-check-shard": "react-apps-check",
         "diff-sidecar-check": "diff-sidecar-check",
-        "web-db-migrations": "web-db-migrations"
-      }
+        "web-db-migrations": "web-db-migrations",
+        "webviews-typecheck": "webviews-typecheck"
+      },
+      "leg_probes": ["web-tests"]
     },
     "fast-tier": {
       "workflow": "cmux-next-fast-tier-batch.yml",
