@@ -33,7 +33,7 @@ export class UpstreamError extends Data.TaggedError("UpstreamError")<{
   /** HTTP status from the provider, or null when no response arrived. */
   readonly status: number | null;
   /** A bounded, internal classification of a provider response. Never contains provider text. */
-  readonly kind?: "capacity_overloaded";
+  readonly kind?: "capacity_overloaded" | "network_full";
 }> {}
 
 /** The fields of the provider's VM record this service reads. Everything else is ignored. */

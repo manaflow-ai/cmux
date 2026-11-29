@@ -86,10 +86,12 @@ export const unavailable = (cause?: unknown): ServiceUnavailable => {
 
 /** The request conflicts with the resource's current state (for example, starting a VM that is being deleted). */
 /** Machine-readable reasons a 409 can carry; most conflicts carry none. */
-export const ConflictCode = Schema.Literal("mesh.device.intent_revoked", "creation.intent_refused").annotations({
+export const ConflictCode = Schema.Literal("mesh.device.intent_revoked", "creation.intent_refused", "capacity.network_full", "capacity.no_room").annotations({
   description:
     "mesh.device.intent_revoked: the enroll's intentId was revoked (or its device deleted); this intent never makes a device again. " +
-    "creation.intent_refused: this Idempotency-Key's recorded create refuses this attempt (its intent changed, it was cancelled or completed, or its reservation expired); retrying the same key never creates it.",
+    "creation.intent_refused: this Idempotency-Key's recorded create refuses this attempt (its intent changed, it was cancelled or completed, or its reservation expired); retrying the same key never creates it. " +
+    "capacity.network_full: the private network the VM joins has no free address; the same key's retry is welcome once one of its VMs is deleted or released. " +
+    "capacity.no_room: the provider had no room for a new VM; the same key's retry is welcome later.",
 });
 
 export class Conflict extends Schema.TaggedError<Conflict>()(

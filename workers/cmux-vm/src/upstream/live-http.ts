@@ -18,8 +18,9 @@ const MAX_RESPONSE_BYTES = 1024 * 1024;
 const MAX_FAILURE_PREFIX_CHARS = 8 * 1024;
 
 /** Read only enough of a failed create response to classify known transient provider overloads. */
-const capacityOverloaded = async (response: Response): Promise<boolean> => {
-  if (response.body === null) return false;
+/** The provider's failure text, read up to MAX_FAILURE_PREFIX_CHARS; "" when there is none. Never logged or returned. */
+const failurePrefix = async (response: Response): Promise<string> => {
+  if (response.body === null) return "";
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let prefix = "";
@@ -31,12 +32,23 @@ const capacityOverloaded = async (response: Response): Promise<boolean> => {
       if (prefix.length >= MAX_FAILURE_PREFIX_CHARS) break;
     }
   } catch {
-    return false;
+    return "";
   } finally {
     await reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
-  return /infrastructure\s+overloaded|capacity\s+queue\s+wait\s+expired/i.test(prefix);
+  return prefix;
+};
+
+/**
+ * A bounded classification of a failed create: a 429 naming infrastructure overload, or a 409 naming a private network
+ * with no free address (the provider's "no free addresses in 10.166.100.0/24", prime-interface 2026-11-28).
+ */
+const createFailureKind = async (response: Response): Promise<"capacity_overloaded" | "network_full" | undefined> => {
+  if (response.status !== 429 && response.status !== 409) return undefined;
+  const prefix = await failurePrefix(response);
+  if (response.status === 429) return /infrastructure\s+overloaded|capacity\s+queue\s+wait\s+expired/i.test(prefix) ? "capacity_overloaded" : undefined;
+  return /no\s+free\s+addresses?\b/i.test(prefix) ? "network_full" : undefined;
 };
 
 /**
@@ -128,9 +140,7 @@ export function makeUpstreamHttp(config: UpstreamConfig): UpstreamHttp {
           }),
         );
         if (!response.ok) {
-          const kind = operation === "createVm" && response.status === 429 && (await capacityOverloaded(response))
-            ? "capacity_overloaded" as const
-            : undefined;
+          const kind = operation === "createVm" ? await createFailureKind(response) : undefined;
           if (kind !== undefined) return { ok: false as const, status: response.status, kind };
           await response.body?.cancel();
           return { ok: false as const, status: response.status };

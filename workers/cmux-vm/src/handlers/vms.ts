@@ -90,7 +90,11 @@ const onCreate = (error: UpstreamError): BadRequest | Conflict | NotFound | Quot
   // The source snapshot expired upstream after it was recorded.
   if (error.status === 404) return snapshotNotFound();
   if (error.status === 400) return badRequest("The VM could not be created as asked (check its snapshot and sizes)");
-  if (error.status === 409) return conflict("No capacity is available for a new VM right now; retry later");
+  // The provider's 409s on a create are capacity, named so the platform's classifier retries them (cmux-platform#2628):
+  // a private network out of addresses (paused VMs hold theirs) or no room for a new VM.
+  if (error.status === 409 && error.kind === "network_full")
+    return new Conflict({ message: "The team's private network has no free address for a new VM; retry after one of its VMs is deleted", code: "capacity.network_full" });
+  if (error.status === 409) return new Conflict({ message: "No capacity is available for a new VM right now; retry later", code: "capacity.no_room" });
   if (error.kind === "capacity_overloaded") return unavailable(error);
   if (error.status === 429) return new QuotaExceeded({ message: "VM capacity is exhausted for now; retry later", retryAfterSeconds: 60, budget: "capacity" });
   return unavailable(error);

@@ -188,6 +188,39 @@ describe("createVm", () => {
     expect(JSON.stringify(body)).not.toContain("capacity queue wait expired");
   });
 
+  it("names a provider 409 for a full private network so the platform retries it, without its text", async () => {
+    const t = await harness();
+    const key = await t.addKey(TENANT_A, ["vm:write"]);
+    t.upstream.fail("create", 409, 1, { message: "no free addresses in 10.166.100.0/24" });
+
+    const response = await createVm(t, key);
+
+    expect(response.status).toBe(409);
+    const body = await json(response);
+    expect(body).toMatchObject({
+      _tag: "Conflict",
+      code: "capacity.network_full",
+      message: expect.stringMatching(/^The team's private network has no free address for a new VM; /),
+    });
+    expect(JSON.stringify(body)).not.toContain("10.166.100.0");
+  });
+
+  it("names any other provider 409 on a create as no room", async () => {
+    const t = await harness();
+    const key = await t.addKey(TENANT_A, ["vm:write"]);
+    t.upstream.fail("create", 409, 1, { message: "something else" });
+
+    const response = await createVm(t, key);
+
+    expect(response.status).toBe(409);
+    const body = await json(response);
+    expect(body).toMatchObject({
+      _tag: "Conflict",
+      code: "capacity.no_room",
+      message: expect.stringMatching(/^No capacity is available for a new VM right now; /),
+    });
+  });
+
   it("answers a VM call past the rate limit 429 before 404, though both are read at once", async () => {
     const t = await harness({ ratePerMinute: { write: 2 } });
     const { vmId } = t.addVm(TENANT_A, "stopped");
