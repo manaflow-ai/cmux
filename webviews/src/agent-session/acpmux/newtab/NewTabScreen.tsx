@@ -18,7 +18,7 @@ import React, {
   useSyncExternalStore,
 } from "react";
 import { useScrollEdges } from "../../../ui/scrollEdges";
-import { useKeyStyleSettings, useListKeys } from "../../../ui/useListKeys";
+import { MODIFIER_KEYS, useKeyStyleSettings, useListKeys } from "../../../ui/useListKeys";
 import type { ConnectKind } from "../environments";
 import { githubFolder, githubFolderRepo } from "../githubRepos";
 import { useSendAfterCheckout } from "../sendAfterCheckout";
@@ -46,7 +46,8 @@ import {
 } from "../sessionList";
 import { leaders } from "../leads";
 import { WorktreeFailure } from "../startFolder";
-import { NewProjectName, NewProjectFailure, NewProjectUnsupported } from "./NewProjectName";
+import { NewProjectName, NewProjectFailure } from "./NewProjectName";
+import { NewProjectUnsupported } from "./newProjectUnsupported";
 import {
   awaitProjectPreview,
   forgetProjectPreview,
@@ -117,7 +118,8 @@ import {
   attachedRows,
   commandRows,
 } from "./screenModel";
-import { SuggestionGlyph, rowGlyphName } from "./RowGlyph";
+import { SuggestionGlyph } from "./RowGlyph";
+import { rowGlyphName } from "./rowGlyphNames";
 import { Icon } from "../icons/Icon";
 import { useNoEntryMotion } from "./noEntryMotion";
 import { EnvironmentCard, SuggestionsCard } from "./StageCards";
@@ -151,8 +153,8 @@ import { StashedChip } from "../composer/StashedChip";
 import { isStashKey, useDraftStash } from "../composer/useDraftStash";
 import { ComposerListAnchor, ComposerListLayer } from "../backdropLayer";
 import { mentionQuery } from "../mentionMenuModel";
-import { toolMentionsIn, isToolCommand } from "../toolMentions";
-import { withFolderCommands, skillsFirst, folderChats } from "./folderCommands";
+import { toolMentionsIn, slashMenuCommands } from "../toolMentions";
+import { withFolderCommands, folderChats } from "./folderCommands";
 import {
   applyCommand,
   insertsText,
@@ -1289,10 +1291,7 @@ export function NewTabScreen(props: Props) {
   const [keptRead, setKeptRead] = useState<{ key: string; commands: SlashCommand[] }>();
   const keptCommands = keptRead?.key === keptKey ? keptRead.commands : undefined;
   const slashCommands = useMemo(
-    () =>
-      skillsFirst(
-        withFolderCommands(snapshot.commands ?? [], keptCommands).filter((command) => !isToolCommand(command)),
-      ),
+    () => slashMenuCommands(withFolderCommands(snapshot.commands ?? [], keptCommands)),
     [snapshot.commands, keptCommands],
   );
   // The names the field draws blue. A `/name` among them is the agent's, never a file at the disk's
@@ -2174,6 +2173,8 @@ export function NewTabScreen(props: Props) {
     submit();
   };
   const keyDown = (event: KeyboardEvent) => {
+    // Showing shortcut hints is not input: the host refreshes its lists at first use.
+    if (MODIFIER_KEYS.has(event.key)) return;
     touch();
     if (composing.current || event.isComposing || event.keyCode === 229) return;
     if (isPasteAsPlainTextKey(event)) pastedChips.plainPaste();

@@ -351,7 +351,7 @@ impl Hub {
         } else if self.agent_hosts_enabled() {
             self.spawn_hosted_child(session, profile, &meta, None, None, tap).await?
         } else {
-            ChildAgent::spawn_with(
+            ChildAgent::spawn_with_codex(
                 &meta.harness,
                 profile,
                 &meta.cwd,
@@ -360,6 +360,7 @@ impl Hub {
                 None,
                 None,
                 Some((&session.id, &meta.name)),
+                self.for_a_person(session),
             )
             .await
             .map_err(|e| {
@@ -399,6 +400,16 @@ impl Hub {
         self.harness_sandbox_recovered(session, "respawn");
         self.wake_idle_reaper();
 
+        // A sandboxed Claude Code that writes nothing is stopped, not left hanging.
+        if meta.remote_origin && is_claude {
+            let tap = session.taps.load(Ordering::SeqCst);
+            self.watch_remote_start(
+                session,
+                &child,
+                tap,
+                super::remote_start_bound::REMOTE_START_BOUND,
+            );
+        }
         // Start the inbound loop for this session once.
         self.spawn_inbound_loop(session).await;
 
