@@ -50,8 +50,8 @@ describe("KRL notices are bounded by their TTL", () => {
     expect(Object.keys(r.state.ssh_revoke_pending ?? {}).sort()).toEqual([id("fresh", 0), id("fresh", 1), id("fresh", 2)])
   })
 
-  it("keeps a server install's notice past the TTL when its host team is not known, and a notice exactly at it", () => {
-    const s = seed(0, 0, 2)
+  it("keeps a server install's notice past the TTL when its host team is not known (within KRL_NOTICE_HOSTLESS_MS), and a notice exactly at it", () => {
+    const s = { ...seed(0, 0), ssh_revoke_pending: { a: { user: USER, teams, at: NOW - KRL_NOTICE_TTL_MS - 1, server: true as const } } }
     const atEdge = { ...s, ssh_revoke_pending: { ...s.ssh_revoke_pending, edge: { user: USER, teams, at: NOW - KRL_NOTICE_TTL_MS } } }
     expect(dropStaleKrlNotices(atEdge, NOW)).toBe(atEdge)
   })
@@ -103,7 +103,7 @@ describe("KRL notices are bounded by their TTL", () => {
   })
 
   it("a revoked VM install's notice carries its host team", () => {
-    const vm = id("vm", 0)
+    const vm = id("inst", 9)
     const s = { ...seed(0, 0), installs: { [vm]: { id: vm, kind: "vm", bound_team: teams[1], grant: "g", revoked_at: null } } } as unknown as UserState
     const r = userDomain.reduce(s, "install.revoke", { install: vm }, ctx(session, 3))
     if (!r.ok) return expect(r.ok, JSON.stringify(r).slice(0, 300)).toBe(true)
