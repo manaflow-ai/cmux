@@ -63,18 +63,31 @@ enum BrowserSystemCaptureStatus: Equatable, Sendable {
                         notify: @escaping Notify, proceed: @escaping @MainActor () -> Void) {
         let captures = BrowserSystemCapture.needed(by: kind).filter { $0 != .screenRecording }
         guard captures.contains(where: { access.status($0) != .granted }) else { return proceed() }
-        let access = access
+        let gate = self
         // task-owner: one wait on macOS's own camera/microphone alert; the page's request waits on it, nothing to cancel
-        Task {
-            for capture in captures {
-                switch access.status(capture) {
-                case .granted: continue
-                case .notDetermined: if await access.requestDevice(capture) { continue }
-                case .denied: break
-                }
-                Self(access: access).tell(capture, pending: prompts(), notify: notify)
-            }
+        Task { @MainActor in
+            await gate.askDevices(captures, pending: prompts, notify: notify)
             proceed()
+        }
+    }
+
+    /// Asks macOS for each capture it has not asked yet and tells the person about each one that
+    /// is off. A plain async method rather than the Task's own body: swift-frontend 6.3.3 crashed
+    /// (signal 6, `map::at` in the SendNonSendable pass) on the loop written inline in the Task
+    /// closure, which broke every app compile on the build fleet.
+    private func askDevices(_ captures: [BrowserSystemCapture], pending prompts: @MainActor () -> [BrowserPrompt],
+                            notify: Notify) async {
+        for capture in captures where !(await isGranted(capture)) {
+            tell(capture, pending: prompts(), notify: notify)
+        }
+    }
+
+    /// True when macOS grants `capture` now, asking it first when it has never asked.
+    private func isGranted(_ capture: BrowserSystemCapture) async -> Bool {
+        switch access.status(capture) {
+        case .granted: return true
+        case .notDetermined: return await access.requestDevice(capture)
+        case .denied: return false
         }
     }
 
