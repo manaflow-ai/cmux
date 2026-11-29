@@ -18,15 +18,15 @@ const READ_TIMEOUT: Duration = Duration::from_secs(15);
 
 const QUERY: &str = "query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){squashMergeCommitMessage pullRequest(number:$n){number headRefOid body author{login} commits(first:250){totalCount nodes{commit{messageHeadline messageBody authors(first:20){nodes{name email user{login}}}}}}}}}";
 
-static TRAILER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?im)^co-authored-by:\s*(?P<name>.*?)\s*<(?P<email>[^>]+)>\s*$").unwrap()
+static TRAILER: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(r"(?im)^co-authored-by:\s*(?P<name>.*?)\s*<(?P<email>[^>]+)>\s*$").ok()
 });
-static TRAILER_LINE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[A-Za-z][A-Za-z-]*:\s").unwrap());
-static PR_URL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"github\.com/([^/]+/[^/]+)/pull/(\d+)").unwrap());
-static API_MERGE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^/?repos/([^/]+/[^/]+)/pulls/(\d+)/merge$").unwrap());
+static TRAILER_LINE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z][A-Za-z-]*:\s").ok());
+static PR_URL: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"github\.com/([^/]+/[^/]+)/pull/(\d+)").ok());
+static API_MERGE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"^/?repos/([^/]+/[^/]+)/pulls/(\d+)/merge$").ok());
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Person {
@@ -122,7 +122,7 @@ fn trailer(p: &Person) -> String {
 }
 
 fn named_emails(text: &str) -> HashSet<String> {
-    TRAILER.captures_iter(text).map(|c| c["email"].to_lowercase()).collect()
+    TRAILER.iter().flat_map(|r| r.captures_iter(text)).map(|c| c["email"].to_lowercase()).collect()
 }
 
 /// `message` with a trailer for each person it does not name yet; unchanged when it names them all.
@@ -141,7 +141,8 @@ pub(super) fn append_trailers(message: &str, people: &[Person]) -> String {
     }
     let body = message.trim_end_matches('\n');
     let last = body.rsplit("\n\n").next().unwrap_or("");
-    let in_trailers = !body.is_empty() && last.lines().all(|l| TRAILER_LINE.is_match(l));
+    let in_trailers = !body.is_empty()
+        && last.lines().all(|l| TRAILER_LINE.as_ref().is_some_and(|r| r.is_match(l)));
     let sep = if in_trailers {
         "\n"
     } else if body.is_empty() {
@@ -197,7 +198,7 @@ pub(super) fn squash_body(pr: &Pr, missing: &[Person]) -> String {
         }
     }
     for c in commits {
-        for m in TRAILER.captures_iter(&c.body) {
+        for m in TRAILER.iter().flat_map(|r| r.captures_iter(&c.body)) {
             if seen.insert(m["email"].to_lowercase()) {
                 others.push(Person {
                     name: m["name"].to_owned(),
@@ -275,9 +276,13 @@ fn pr_merge_plan(argv: &[String]) -> Option<Plan> {
     }
     let mut repo = value(&["-R", "--repo"]).unwrap_or_default();
     let mut selector = positional.first().cloned().unwrap_or_default();
-    if let Some(c) = PR_URL.captures(&selector) {
-        repo = c[1].to_owned();
-        selector = c[2].to_owned();
+    let url = PR_URL
+        .as_ref()
+        .and_then(|r| r.captures(&selector))
+        .map(|c| (c[1].to_owned(), c[2].to_owned()));
+    if let Some((r, n)) = url {
+        repo = r;
+        selector = n;
     }
     let selector = selector.trim_start_matches('#');
     if selector.is_empty() || !selector.bytes().all(|b| b.is_ascii_digit()) || !repo.contains('/') {
@@ -325,7 +330,7 @@ fn api_plan(argv: &[String]) -> Option<Plan> {
         }
         i += 1;
     }
-    let c = API_MERGE.captures(path.as_deref()?)?;
+    let c = API_MERGE.as_ref()?.captures(path.as_deref()?)?;
     if method != "PUT"
         || fields.get("merge_method").map(String::as_str) != Some("squash")
         || fields.contains_key("commit_message")
@@ -345,7 +350,8 @@ pub(super) fn plan(argv: &[String]) -> Option<Plan> {
     if argv.len() >= 2 && argv[0] == "pr" && argv[1] == "merge" {
         return pr_merge_plan(argv);
     }
-    if argv.first().map(String::as_str) == Some("api") && argv.iter().any(|w| API_MERGE.is_match(w))
+    if argv.first().map(String::as_str) == Some("api")
+        && argv.iter().any(|w| API_MERGE.as_ref().is_some_and(|r| r.is_match(w)))
     {
         return api_plan(argv);
     }
