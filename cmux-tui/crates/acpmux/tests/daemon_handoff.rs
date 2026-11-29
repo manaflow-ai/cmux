@@ -47,26 +47,25 @@ static MARKS: std::sync::Mutex<Vec<(Instant, String)>> = std::sync::Mutex::new(V
 
 /// [`start`], its store in memory or, without `memory`, the home's own on disk, logging at `log`.
 fn start_with(cmd: Command, home: &Path, socket: &Path, memory: bool, log: &str) -> (Child, Value) {
-    launch(cmd, home, socket, memory, log, true)
+    launch(cmd, home, socket, memory, log, Some("127.0.0.1:0"))
 }
 
-/// [`start_with`]; without `listen` no WebSocket listener, so the CLI's `daemon restart` has no
-/// unsaved listener setting to refuse.
+/// [`start_with`] on a chosen `listen` address.
 fn launch(
     mut cmd: Command,
     home: &Path,
     socket: &Path,
     memory: bool,
     log: &str,
-    listen: bool,
+    listen: Option<&str>,
 ) -> (Child, Value) {
     cmd.args(["daemon", "run"]);
     if memory {
         cmd.arg("--memory");
     }
     cmd.args(["--log", log]);
-    if listen {
-        cmd.args(["--listen", "127.0.0.1:0", "--token", "test-token"]);
+    if let Some(listen) = listen {
+        cmd.args(["--listen", listen, "--token", "test-token"]);
     }
     cmd.args(["--ready-fd", "1"])
         .env("ACPMUX_HOME", home)
@@ -670,8 +669,17 @@ fn a_restart_whose_answer_was_lost_still_ends_as_a_restart_in_place() {
     let dir = cmux_unix_socket::short_test_dir("amx-hofl");
     let home = dir.path();
     let socket = home.join("s.sock");
-    config(home, &["start"]);
-    let (child, _) = launch(daemon_env::acpmux(home), home, &socket, true, "warn", false);
+    // `daemon restart` refuses a listener it cannot keep: the address and token are saved.
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let listen = format!("127.0.0.1:{port}");
+    let path = home.join("config.json");
+    let saved = json!({
+        "acpmux.v2": ["start"],
+        "websocket": {"listen": listen, "token": "test-token", "tokenRotated": 1}
+    });
+    std::fs::write(&path, saved.to_string()).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let (child, _) = launch(daemon_env::acpmux(home), home, &socket, true, "warn", Some(&listen));
     let pid = u64::from(child.id());
     status_after(&socket, Duration::from_secs(30), |_| true);
     let began = Instant::now();
