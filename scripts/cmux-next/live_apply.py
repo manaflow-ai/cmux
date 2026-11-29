@@ -35,6 +35,7 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 # The path rules live in docs/benches/relevance-map.toml's [[live_rule]] table, the same map `cmux-bench for-paths`
 # reads (one table, two consumers); the block below is generated from it and a test fails when they differ.
@@ -81,7 +82,11 @@ PATH_RULES = [
 # The Swift diff-line rules and the verdict order live in live-apply-rules.json beside this file, one copy: the
 # cmux-tui daemon's save router (`cmux live auto`, cmux-tui-core src/live_auto/rules.rs) reads the same file, and
 # the path rules above from the same [[live_rule]] table.
-RULES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "live-apply-rules.json")
+# Spelled `HERE / "name"` so the fleet's hot-verify engine export (ci-client.py hot_verify_refs) ships the file
+# with this script: an os.path.join it cannot read left the engine without it, and every look failed at import
+# with FileNotFoundError from #64458 on (11-29 14:0xZ, cmux#63265).
+HERE = Path(__file__).resolve().parent
+RULES_FILE = HERE / "live-apply-rules.json"
 with open(RULES_FILE) as _rules_file:
     RULES = json.load(_rules_file)
 COMMENT = re.compile(RULES["comment"])
