@@ -4,12 +4,39 @@
 use super::*;
 
 /// What a restart would cut: the attached carrier sessions ([`carrier_busy`],
-/// bounded), then [`acpmux_busy_sessions`]. Empty only when both are idle.
+/// bounded), then [`acpmux_busy_sessions`] (an unreadable look bounded by
+/// [`unread_bounded`]). Empty only when both are idle.
 pub(super) fn busy_sessions(paths: &Paths) -> Result<Vec<String>, String> {
     let carrier = carrier_busy(paths);
-    let mut busy = acpmux_busy_sessions()?;
+    let mut busy = unread_bounded(acpmux_busy_sessions())?;
     busy.extend(carrier);
     Ok(busy)
+}
+
+/// The unread hold between looks ([`super::super::unread`]): one hold for the
+/// check's first acpmux look and its last one before the flip.
+static UNREAD: Mutex<UnreadHold> = Mutex::new(UnreadHold::new());
+
+/// One acpmux look through the unread hold: an unreadable look holds the
+/// update for at most [`UNREAD_MAX_HOLD`], then reads as no busy session
+/// (logged once).
+pub(super) fn unread_bounded(read: Result<Vec<String>, String>) -> Result<Vec<String>, String> {
+    unread_bounded_at(Instant::now(), read)
+}
+
+/// [`unread_bounded`] at `now`.
+pub(in crate::updater) fn unread_bounded_at(
+    now: Instant,
+    read: Result<Vec<String>, String>,
+) -> Result<Vec<String>, String> {
+    let look = UNREAD.lock().unwrap_or_else(|e| e.into_inner()).look(now, read);
+    if look.bound_passed {
+        log(&format!(
+            "acpmux could not be read for {} min; the update goes",
+            UNREAD_MAX_HOLD.as_secs() / 60
+        ));
+    }
+    look.busy
 }
 
 /// The carrier hold between looks ([`super::carrier`]).
