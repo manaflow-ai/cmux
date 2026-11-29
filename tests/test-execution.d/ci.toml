@@ -215,6 +215,11 @@ path = "tests/test_ci_daemon_pr_member_steps.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_db_expand_contract.py"
+lane = "manual"
+reason = "Fast gates run db_expand_contract.py on every PR; this is its own unit test. Run it yourself: python3 -m unittest tests/test_ci_db_expand_contract.py (seconds)"
+
+[[test]]
 path = "tests/test_ci_degenerate_lab_once_a_day.py"
 lane = "linux-guard"
 
@@ -530,6 +535,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_ios_verify_queue_park.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_verify_slim_refused.py"
+lane = "manual"
+reason = "No new CI tests (Lawrence 2026-10-23, AGENTS.md:214). Run python3 tests/test_ci_ios_verify_slim_refused.py after changing run_step or the slim words in scripts/ci/ios_verify.py (seconds, no build)."
 
 [[test]]
 path = "tests/test_ci_job_inputs.py"
@@ -1415,6 +1425,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_tui_build_first_attempt_cap.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_tui_fat_legs_never_one_shot.py"
 lane = "linux-guard"
 
 [[test]]

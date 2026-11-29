@@ -15,9 +15,7 @@ mod events;
 mod info;
 mod initialize;
 pub(super) use initialize::note_initialize;
-mod last;
-#[cfg(test)]
-pub(crate) use last::fit as last_fit_for_test;
+pub(crate) mod last;
 #[path = "requests/mailbox.rs"]
 mod mailbox;
 pub(super) mod person_stop;
@@ -383,18 +381,6 @@ fn peer_approve_all_allowed(
         || (approved && preset_policy == Some(PermissionPolicy::ApproveAll))
 }
 
-/// `dispatch --host auto`: the placement engine's pick for the brief
-/// (`server/place.rs`), `None` for this machine, or why no host has room.
-async fn auto_host(hub: &Arc<Hub>, brief: &str) -> Result<Option<String>, String> {
-    let v = super::place::pick(hub, super::place::brief_work(brief)).await;
-    let why = v.get("why").and_then(Value::as_str).unwrap_or_default().to_owned();
-    match v.get("pick").and_then(Value::as_str) {
-        Some(_) if v.get("local").and_then(Value::as_bool) == Some(true) => Ok(None),
-        Some(name) => Ok(Some(name.to_owned())),
-        None => Err(why),
-    }
-}
-
 /// A dispatch's `host` that is this machine: `auto`, `local`, or its own name.
 fn names_this_host(host: &str) -> bool {
     use crate::placement::canonical;
@@ -511,7 +497,9 @@ async fn dispatch_brief(
     let host = if forwarded || from_peer || selected == "local" {
         None
     } else if selected == "auto" {
-        match auto_host(hub, &brief).await {
+        match super::place::auto_host(hub, &brief, params.get("harness").and_then(Value::as_str))
+            .await
+        {
             Ok(host) => host,
             Err(why) => {
                 if let Some(replayed) = replay() {
@@ -2892,9 +2880,8 @@ async fn dispatch_method(
             let reply = cmux_tailnet_front::PlacementReply::from(&applied);
             serde_json::to_value(reply).map_err(|e| RpcError::internal(e.to_string()))
         }
-        // `listCounts`: only what `acpmux ls --json` reads (`Hub::list_counts`), without the full
-        // status's budgeted host, disk and agent reads. A daemon before it sends the full status,
-        // which holds the same fields.
+        // `listCounts`: only what `acpmux ls --json` reads (`Hub::list_counts`), skipping the full
+        // status's budgeted host, disk and agent reads; an older daemon sends the full status.
         method::MUX_STATUS if params.get(crate::rpc::LIST_COUNTS) == Some(&Value::Bool(true)) => {
             Ok(hub.list_counts())
         }
@@ -4197,8 +4184,8 @@ async fn dispatch_method(
             }
             crate::customize_run::run(&params).await.map_err(RpcError::invalid_params)
         }
-        // The pages `acpmux last` read, read here in one reply (`requests/last.rs`).
-        method::MUX_LAST => crate::qos::off_worker(|| last::last(hub, &params, conn.caller())),
+        // `acpmux last`'s pages in one reply, or the chat's reply slot (`requests/last.rs`).
+        method::MUX_LAST | method::MUX_LAST_REPLIES => last::handle(hub, m, &params, conn.caller()),
         // A read, for whoever may read the log, as `_acpmux/events` (`hub/queue_text.rs`).
         method::MUX_QUEUE_TEXT => Box::pin(queue_text(hub, &params)).await,
         method::MUX_ROWS => Box::pin(rows(hub, conn, &params)).await,
