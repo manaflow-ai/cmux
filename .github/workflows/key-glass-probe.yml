@@ -69,3 +69,4 @@ jobs:
           name: key-glass
           path: ${{ runner.temp }}/key-glass.jsonl
           if-no-files-found: ignore
+          retention-days: 3  # retention-class: report
