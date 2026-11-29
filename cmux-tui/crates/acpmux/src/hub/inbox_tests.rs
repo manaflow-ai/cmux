@@ -2529,6 +2529,7 @@ async fn a_programs_unclassed_fyi_that_waited_rides_along() {
             class,
             given,
             None,
+            None,
             Some(&provenance),
             false,
             false,
