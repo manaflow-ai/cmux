@@ -417,6 +417,32 @@ printf abcd > "$out"
     // curl retries each dead mirror (--retry 2), so three runs take several seconds.
   }, 60_000);
 
+  // Roll 46240902473 (2026-11-29): archive.ubuntu.com did not answer, each .deb spent about 60 s on it before the
+  // snapshot, and the first 20 MB batch ran past the 300 s exec cap three times.
+  test("an archive that does not answer is skipped for the rest of the batch", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "apt-deb-dead-archive-"));
+    try {
+      const debs: Record<string, { path: string; sha256: string; size: number }> = {};
+      for (const name of ["a", "b", "c"]) {
+        const body = `deb ${name}`;
+        const rel = `pool/main/${name}/${name}_1_all.deb`;
+        mkdirSync(path.join(dir, "mirror", path.dirname(rel)), { recursive: true });
+        writeFileSync(path.join(dir, "mirror", rel), body);
+        debs[`${name}=1`] = { path: rel, sha256: createHash("sha256").update(body).digest("hex"), size: body.length };
+      }
+      // Port 9 on loopback refuses the connection: curl exit 7, the way an unreachable archive fails.
+      const command = aptDebFetchCommand(debs, ["a=1", "b=1", "c=1"], `file://${dir}/mirror/`, path.join(dir, "out")).replaceAll(UBUNTU_ARCHIVE, "http://127.0.0.1:9/");
+      await bashSyntax(command);
+      const started = Date.now();
+      const fetched = await runChild("sh", ["-c", command], { timeout: 20_000, env: { PATH: "/usr/bin:/bin" } });
+      expect(fetched.status).toBe(0);
+      expect(fetched.stdout).toContain("debs 3: kept 0, archive 0, snapshot 3, archive unreachable (curl 7), skipped for 2");
+      expect(Date.now() - started).toBeLessThan(15_000);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
   test("the image carries the agent sign-in files the Mac app's Cloud sign-in sources", async () => {
     expect(bake.AGENT_SIGN_IN_FILES.map((f) => f.path)).toEqual(["/etc/cmux/agent-auth.sh", "/etc/cmux/claude-onboarding.py"]);
     await bashSyntax(bake.agentSignInCheckCommand());

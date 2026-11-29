@@ -1185,6 +1185,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/github/write",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/worktree/report",
       "params": true,
       "result": true

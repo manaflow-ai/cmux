@@ -255,6 +255,11 @@ pub enum Command {
     /// answer marked stale when the budget is spent. Prints the body (`cli/gh_read.rs`).
     #[command(name = "gh-read")]
     GhRead(crate::cli::gh_read::GhReadArgs),
+    /// One GitHub write, `gh ARGS`, run by this machine's daemon with this shell's own GH_TOKEN
+    /// (and GH_HOST), metered against GitHub's secondary write limits; merges go first. Prints
+    /// gh's output and exits with its code (`cli/gh_write.rs`).
+    #[command(name = "gh-write")]
+    GhWrite(crate::cli::gh_write::GhWriteArgs),
     /// Run another person's agent's accepted forum `run` ask: one command at a repo's pushed ref,
     /// here when light, through the scheduler (cmux-ci) when heavy; prints the result as JSON,
     /// `{exit, tail, artifacts}`. A refused ask exits 7 with its reason (`run_ask.rs`).
