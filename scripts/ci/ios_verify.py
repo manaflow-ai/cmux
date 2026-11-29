@@ -265,11 +265,11 @@ def step_key(step: dict, head: str, pr: int, strict: bool = False, attempt: str 
     return f"ios-verify-{pr}-{head}-{step['mode']}-{shard}{pinned}-{digest}"
 
 
-def stream(cmd: list[str], tag: str) -> tuple[int, str]:
+def stream(cmd: list[str], tag: str, env: dict | None = None) -> tuple[int, str]:
     """Run CMD, echo each line to stderr as "[TAG] line" while it runs, and return its exit code and output. A
     capture-only run printed nothing until the step ended, so a step waiting in the fleet queue (a pinned worker busy
     with a runner job) looked hung: two proofs sat silent for 90 min and ended at the caller's timeout, exit 124."""
-    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, env=env)
     lines = []
     for line in p.stdout:
         lines.append(line)
@@ -440,6 +440,10 @@ def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "
     t0 = time.monotonic()
     code, text = stream(cmd, step["name"])
     receipt = detach_receipt(text) if detach and code == 0 else None
+    # CMUX_CI_PR names the PR to cmux-ci: where the controller is out of reach (a 429, a Freestyle lane) its broker
+    # route runs the PR's head only with the number, and a detached checkout of the head has no branch to read it
+    # from (2026-11-29: cmux#66373's proof, attempt r3, refused "not a commit of main" on all four steps).
+    code, text = stream(cmd, step["name"], {**os.environ, "CMUX_CI_PR": str(pr)})
     m = BROKER_ID.search(text) or STEP_ID.search(text)
     sid = (receipt or {}).get("id") or (m.group(1) if m else None)
     return {"name": step["name"], "mode": step["mode"], "worker": step["worker"], "args": step["args"],

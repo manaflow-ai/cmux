@@ -84,8 +84,10 @@ public final class SettingsController {
     @ObservationIgnored private var diagnosticToasts: SettingsDiagnosticToasts?
     @ObservationIgnored private var watcher: ConfigFileWatcher?
     /// Watches the active theme file and the themes folder (`ThemeFileSetting`).
-    @ObservationIgnored private var themeWatchers: (name: String?, watchers: [ConfigFileWatcher])?
+    @ObservationIgnored var themeWatchers: (name: String?, watchers: [ConfigFileWatcher])?
     @ObservationIgnored private var reloadTask: Task<Void, Never>?
+    /// Where each reload's time went (`debug.themes` "reload"; ThemeReloadTimeline).
+    @ObservationIgnored public let reloadTimeline = ThemeReloadTimeline()
     @ObservationIgnored private var reloadRequested = false
     @ObservationIgnored private var lastSource: SettingsLoadInputs?
     @ObservationIgnored var sidebarLooksFolder = SidebarLookPreset.bundledFolder
@@ -152,8 +154,8 @@ public final class SettingsController {
             diagnosticToasts = toasts
             toasts.follow(self)
         }
-        let watcher = ConfigFileWatcher(url: file.url) { [weak self] in
-            Task { @MainActor in self?.requestReload() }
+        let watcher = ConfigFileWatcher(url: file.url) { [weak self, timeline = reloadTimeline] in
+            timeline.watcherFired(); Task { @MainActor in self?.requestReload() }
         }
         self.watcher = watcher
         watcher.start()
@@ -351,6 +353,7 @@ public final class SettingsController {
 
     /// Coalesces bursts of file events into one load of the latest content.
     func requestReload() {
+        reloadTimeline.mark(.main)
         reloadRequested = true
         guard reloadTask == nil else { return }
         reloadTask = Task { [weak self] in
@@ -365,14 +368,17 @@ public final class SettingsController {
     private func loadOnce() async {
         let (file, reader, team, lastGood, builds) = (file, managedReader, teamPolicy, fileRoot, buildDefaults)
         let (valid, lastTheme, looksFolder) = (Self.validValues, lastGoodThemeFile, sidebarLooksFolder)
-        adopt(await Task.detached {
+        let loaded = await Task.detached {
             let managed = reader.read()
             let source: Result<String, any Error>
             do { source = .success(try await file.source()) } catch { source = .failure(error) }
             return Self.loaded(source, managed: managed, team: team, lastGood: lastGood, valid: valid,
                                configDirectory: file.url.deletingLastPathComponent(), buildDefaults: builds, lastGoodTheme: lastTheme,
                                sidebarLooksFolder: looksFolder)
-        }.value)
+        }.value
+        reloadTimeline.mark(.read)
+        adopt(loaded)
+        reloadTimeline.mark(.applied)
     }
 
     /// The launch's first load, on the calling thread: the first window
@@ -640,21 +646,6 @@ extension SettingsController {
         }
     }
 
-    /// Watches the theme file `name` (every save style, as cmux-next.json) and the folder (a file
-    /// added, renamed or removed); either reloads. Nil watches the folder only.
-    private func watchThemeFiles(named name: String?) {
-        themeWatchers?.watchers.forEach { $0.stop() }
-        let directory = file.url.deletingLastPathComponent()
-        let urls = [ThemeFileSetting.folder(configDirectory: directory)] + (name.map { [ThemeFileSetting.url(named: $0, configDirectory: directory)] } ?? [])
-        let watchers = urls.map { url in
-            ConfigFileWatcher(url: url) { [weak self] in
-                Task { @MainActor in self?.requestReload() }
-            }
-        }
-        watchers.forEach { $0.start(reportInitialChange: false) }
-        themeWatchers = (name, watchers)
-    }
-
     /// Hands the active theme file's text (nil: none) to ``resolveThemeSlots`` and its answer to
     /// `DesignSettings.themeSlots` as is; the daemon reads and checks the slots.
     fileprivate func passThemeSlots(_ input: SettingsLoadInputs.ThemeFile?) {
@@ -667,9 +658,9 @@ extension SettingsController {
             design.themeSlots = [:]
             return
         }
-        themeSlotsAsked = (input, Task { @MainActor in
+        themeSlotsAsked = (input, Task { @MainActor [reloadTimeline] in
             let slots = await resolve(input.name, text)
-            if !Task.isCancelled { design.themeSlots = slots }
+            if !Task.isCancelled { design.themeSlots = slots; reloadTimeline.mark(.slots) }
         })
     }
 }
