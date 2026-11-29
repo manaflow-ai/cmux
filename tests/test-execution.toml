@@ -2625,3 +2625,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_risk_tier_freeze_status_post.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cloud_journey_prod_build_identity.py"
+lane = "linux-guard"
