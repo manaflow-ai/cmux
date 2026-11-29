@@ -74,6 +74,7 @@ pub mod claude_token;
 pub mod cli;
 pub mod cli_caller;
 pub mod client;
+pub(crate) mod client_deadline;
 pub mod clock;
 pub(crate) mod clock_text;
 pub mod close_why;
