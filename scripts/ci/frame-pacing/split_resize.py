@@ -211,9 +211,10 @@ def _cef_counters(reply) -> dict[str, float]:
 
 def _cef_engine(reply) -> dict[str, float]:
     """The engine's fork API (`fork_api`) and each shown page window's hosting (`hosted.<tab id>`: 1 hosted in the
-    window's layer tree, 0 a page window of its own) wherever they sit in a `debug.cef` reply. A resize fence joins
-    only a hosted page on an engine at `CEFLayerHosting.resizeFenceForkAPI` or later, so a gesture whose `cef.fences`
-    stayed 0 says here which of the two it lacked."""
+    window's layer tree, 0 a page window of its own) wherever they sit in a `debug.cef` reply. A resize fence is off by
+    default (`CMUX_CEF_RESIZE_FENCE=1` turns it on), and joins only a hosted page on an engine at
+    `CEFLayerHosting.resizeFenceForkAPI` or later, so a gesture whose `cef.fences` stayed 0 with the fence on says here
+    which of the two it lacked."""
     found: dict[str, float] = {}
     stack = [reply]
     while stack:
