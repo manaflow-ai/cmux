@@ -30,6 +30,35 @@ pub struct RdDocument {
     pub current_display: Option<usize>,
     /// Answer: each display's CGDirectDisplayID, in `displays` order (macOS hosts).
     pub display_ids: Vec<u32>,
+    /// Offer: the viewer's pane, so a host that owns a virtual display sizes it to the pane
+    /// (`a=cmux-rd-view-size:2880x1800@2`); a host that does not fits its picture as before.
+    pub view_size: Option<ViewSize>,
+}
+
+/// A viewer pane's size in pixels and its backing scale (`2880x1800@2`: 1440 x 900 points).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ViewSize {
+    pub width: u32,
+    pub height: u32,
+    pub scale: u32,
+}
+
+impl ViewSize {
+    /// `WxH@S`, or `WxH` (scale 1); None for anything else.
+    pub fn parse(text: &str) -> Option<ViewSize> {
+        let (size, scale) = match text.trim().split_once('@') {
+            Some((size, scale)) => (size, scale.parse().ok()?),
+            None => (text.trim(), 1),
+        };
+        let (w, h) = size.split_once('x')?;
+        Some(ViewSize { width: w.parse().ok()?, height: h.parse().ok()?, scale })
+    }
+}
+
+impl std::fmt::Display for ViewSize {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}x{}@{}", self.width, self.height, self.scale)
+    }
 }
 
 impl RdDocument {
@@ -56,6 +85,9 @@ impl RdDocument {
         }
         if let Some(p) = &self.encode_profile {
             lines.push(format!("a=cmux-rd-encode-profile:{p}"));
+        }
+        if let Some(v) = self.view_size {
+            lines.push(format!("a=cmux-rd-view-size:{v}"));
         }
         if !self.displays.is_empty() {
             let sizes: Vec<String> =
@@ -102,6 +134,7 @@ impl RdDocument {
                     };
                 }
                 "cmux-rd-encode-profile" => doc.encode_profile = Some(value.to_owned()),
+                "cmux-rd-view-size" => doc.view_size = ViewSize::parse(value),
                 "cmux-rd-current" => doc.current_display = value.parse().ok(),
                 "cmux-rd-displays" => {
                     doc.displays = value
@@ -257,8 +290,13 @@ mod tests {
             current_display: Some(0),
             display_id: Some(17),
             display_ids: vec![1, 17],
+            view_size: Some(ViewSize { width: 2880, height: 1800, scale: 2 }),
         };
         assert!(doc.text().contains("\r\na=cmux-rd-encode-profile:ultra\r\n"));
+        assert!(doc.text().contains("\r\na=cmux-rd-view-size:2880x1800@2\r\n"));
+        let plain = Some(ViewSize { width: 1920, height: 1080, scale: 1 });
+        assert_eq!(ViewSize::parse("1920x1080"), plain, "no scale: 1x");
+        assert_eq!(ViewSize::parse("1920x"), None);
         let text = doc.text();
         assert!(text.contains("a=cmux-rd-display-id:17\r\n"));
         assert!(text.contains("a=cmux-rd-display-ids:1,17\r\n"));
