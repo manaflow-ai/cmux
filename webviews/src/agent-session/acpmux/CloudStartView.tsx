@@ -35,7 +35,7 @@ import {
 import { useCloudPlanSubscribe, type CloudPlanSubscribeStore } from "./cloudPlanSubscribe";
 import { useGitHubPicker, type GitHubPickerStore, gitHubPickerStore, githubFullName } from "./githubRepos";
 import "./cloudStart.css";
-import { type ChecklistStep, type QuietStage, quietStage, startupChecklist, stageClock } from "./cloudStartViewModel";
+import { type ChecklistStep, startupChecklist, type QuietStage, quietStage, stageClock } from "./cloudStartViewModel";
 import { CLOUD_SIGN_IN_ANSWERS } from "./cloudSignIn";
 import { WithFacts } from "./chips/FactsHoverCard";
 
@@ -673,7 +673,8 @@ export function CloudStartView({
   onPickRepo?: (path: string) => void;
   onPickFolder?: () => void;
   onStartWithoutFolder?: () => void;
-  /// Opens Settings > Cloud > Cloud models for a missing connection. A held start resumes once the family is served.
+  /// Set up Cloud's buttons (`cloud_setup_required`, cloudSetup.ts): one of Settings > Models' ways in, then
+  /// the start goes again by itself once a connection serves the model; and its Not now.
   onSetUp?: (action: CloudSetupAction) => void;
   onSetUpDismiss?: () => void;
   /// A start refused because a chat is already starting in this tab (`unavailable_now`): a new Cloud chat with the
@@ -718,9 +719,7 @@ export function CloudStartView({
   const stage = look === "thinking" ? undefined : quietStage(start, rows, t);
   const openEnvironment = () => {
     const options = {
-      ...((start.environmentId ?? start.environment)
-        ? { environmentId: start.environmentId ?? start.environment }
-        : {}),
+      ...(start.environmentId ? { environmentId: start.environmentId } : {}),
       ...(start.repository ? { repository: start.repository } : {}),
       section: "script" as const,
     };
@@ -776,8 +775,6 @@ export function CloudStartView({
           need={setup}
           steps={setupStepsLook}
           waiting={!failed}
-          runHereLabel={planLabels.runHere}
-          {...(onRunHere ? { onRunHere } : {})}
           {...(onSetUp ? { onSetUp } : {})}
           {...(onSetUpDismiss ? { onDismiss: onSetUpDismiss } : {})}
           {...(onSetUpDismiss && !failed ? { onCancel: onSetUpDismiss } : {})}
@@ -955,21 +952,12 @@ export function CloudStartView({
                   {step.duration && <time className="acpmux-cloud-start__time">{step.duration}</time>}
                   {step.id === "setup" && step.action ? (
                     <span className="acpmux-cloud-start__detail">
-                      {step.detail && start.setup?.hasScript !== false && <span>{step.detail} </span>}
                       {onOpenEnvironment ? (
                         <button type="button" className="acpmux-cloud-start__link" onClick={openEnvironment}>
-                          {t(
-                            start.setup?.hasScript === false
-                              ? "cloudStartup.setupHint"
-                              : "cloudRepository.editEnvironment",
-                          )}
+                          {t("cloudStartup.setupHint")}
                         </button>
                       ) : (
-                        t(
-                          start.setup?.hasScript === false
-                            ? "cloudStartup.setupHint"
-                            : "cloudRepository.editEnvironment",
-                        )
+                        t("cloudStartup.setupHint")
                       )}
                     </span>
                   ) : step.detail ? (

@@ -7,25 +7,15 @@
 # (cmux#58989's fix for the cold-cache SwiftPM race that left a leg with no test run), so only the app
 # under test differs between the legs. The warm suite runs each of its two flows (chat, terminal) 10 times: 20 samples of
 # list_ms (process start to the workspaces list usable) per leg, the probe's first_connect samples.
-# On a pull request the after leg is the PR's head and the before leg its base commit, so a stacked PR
-# measures only its own change. (A pin to d7c99b32 predated #61655's chat_composer_ready fix, so the
-# before leg's chat flow never took its mark and failed every PR.) Each leg also launches a minimal SwiftUI app
+# On a pull request the after leg is the PR's head and the before leg #60852's head (d7c99b32; the base
+# feat-cmux-next does not compile on iOS until #60852 lands). Each leg also launches a minimal SwiftUI app
 # (scripts/ci/ios-launch-floor.sh, from this workflow's commit) 20 times warm on the same iPhone type,
 # with the same process-start clock: the runner's and the simulator's floor under list_ms. The app's
 # pre_main_init / pre_main_cpu / pre_main_pageins marks (a head that takes them) split its share.
 name: iOS launch TTI (hosted)
 
-# A pull request runs the legs only when it says it is a measurement: the label `launch-tti`, or a title
-# with `[measure`, `launch tti` or `hosted tti` in it (any case). Any other pull request that touches
-# this file (a retention-days comment, a runner label, a guard sweep over every workflow) used to start
-# both hosted macOS legs, about 50 min each, to measure the default refs again: 740 of 983 job-minutes
-# on 2026-11-27 17:19-23:58Z were such pull requests (ci-oops-fixfwd-guards-a/b, retention-days-one-source,
-# swift-out-design-tokens-2, promoted-base-red-group-d-caches, chat-drive-wheel-waits). Their legs now
-# skip with no runner. Adding the label starts the legs on the head as it is; another label starts nothing
-# and cancels nothing. (tests/test_ci_ios_launch_tti_intent.py)
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
     paths:
       - .github/workflows/ios-launch-tti-hosted.yml
   workflow_dispatch:
@@ -43,22 +33,20 @@ permissions:
   contents: read
 
 concurrency:
-  # A label other than launch-tti gets a group of its own, so it never cancels a measurement in flight.
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'launch-tti' && format('-label-{0}', github.run_id) || '' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   measure:
     name: launch TTI (${{ matrix.leg }})
-    if: ${{ github.event_name != 'pull_request' || (github.event.action == 'labeled' && github.event.label.name == 'launch-tti') || (github.event.action != 'labeled' && (contains(github.event.pull_request.labels.*.name, 'launch-tti') || contains(github.event.pull_request.title, '[measure') || contains(github.event.pull_request.title, 'launch tti') || contains(github.event.pull_request.title, 'hosted tti'))) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || fromJSON(vars.RUNNER_POOLS).macos_26 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         include:
           - leg: before
-            ref: ${{ github.event_name == 'workflow_dispatch' && inputs.before || github.event.pull_request.base.sha }}
+            ref: ${{ github.event_name == 'workflow_dispatch' && inputs.before || 'd7c99b32fe5929526e8b3895418297d765c83e9e' }}
           - leg: after
             ref: ${{ github.event_name == 'workflow_dispatch' && inputs.after || github.event.pull_request.head.sha }}
     steps:
@@ -84,24 +72,12 @@ jobs:
             scripts/ci/ios-launch-premain.sh
           sparse-checkout-cone-mode: false
 
-      # The simctl arm's script from this workflow's own commit (a leg's ref may predate it).
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-          ref: ${{ github.sha }}
-          path: .measure
-          sparse-checkout: scripts/measure/ios-first-connect-simctl.sh
-          sparse-checkout-cone-mode: false
-
       - name: One harness for both legs
         run: |
           set -euo pipefail
           cp .harness/scripts/ci/cmux-next-ios-sim.sh scripts/ci/cmux-next-ios-sim.sh
           rm -rf .harness
           mkdir -p "$RUNNER_TEMP/floor" && cp .floor/scripts/ci/ios-launch-floor.sh .floor/scripts/ci/ios-launch-premain.sh "$RUNNER_TEMP/floor/" && rm -rf .floor
-          mkdir -p "$RUNNER_TEMP/measure"
-          cp .measure/scripts/measure/ios-first-connect-simctl.sh "$RUNNER_TEMP/measure/"
-          rm -rf .measure
           echo "harness: scripts/ci/cmux-next-ios-sim.sh at 3281c18a (cmux#58989)"
 
       - name: Select Xcode
@@ -180,25 +156,6 @@ jobs:
           print()
           PY
 
-      - name: Launch floor linked like the app (its system dylibs, no code)
-        if: ${{ !cancelled() }}
-        timeout-minutes: 15
-        run: |
-          set -euo pipefail
-          app="$(find .build/ios-sim -maxdepth 6 -type d -path '*/Demo-iphonesimulator/CmuxMobileApp.app' | head -n 1)"
-          [ -n "$app" ] || { echo "no Demo app; skipped"; exit 0; }
-          CMUX_LAUNCH_FLOOR_LINK_LIKE="$app/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")" \
-            bash "$RUNNER_TEMP/floor/ios-launch-floor.sh" artifacts/ios-sim/launch-floor-linked.json artifacts/ios-sim/SUMMARY.md
-          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
-          import json
-          d = json.load(open("artifacts/ios-sim/launch-floor-linked.json"))
-          print(f"### launch floor linked like the app ({d['linked_like_app']} system dylibs, n={d['n']})\n")
-          print("| span | p50 | p90 |\n|---|---|---|")
-          for k in ("main_ms", "main_cpu_ms", "first_frame_ms"):
-              print(f"| {k} | {d[k]['p50']} | {d[k]['p90']} |")
-          print()
-          PY
-
       - name: Pre-main (dylibs, initializers, XCTest inserts; simctl launches)
         if: ${{ !cancelled() }}
         timeout-minutes: 15
@@ -216,32 +173,6 @@ jobs:
           for i in d.get("images", []):
               print(f"| {i['image']} | {i['bytes']} | {i['static_initializers']} |")
           print()
-          b = d.get("binary", {})
-          print(f"segments: {b.get('segments')}\n\ncounts: {b.get('counts')}; fixups: {b.get('fixups_lines')}\n")
-          for smp in d.get("sample", []):
-              print(f"\n#### sample {smp['n']} (top of stack)\n\n| frame | n | % |\n|---|---|---|")
-              for f, c, pc in smp.get("top_of_stack", [])[:15]:
-                  print(f"| `{f}` | {c} | {pc} |")
-          print()
-          PY
-
-      # The same app, rig and mock Mac, launched with `simctl launch` instead of XCUITest: is the ~4.9 s
-      # list_ms the app's, or XCUITest's relaunch? (scripts/measure/ios-first-connect-simctl.sh)
-      - name: First connect without XCUITest (simctl launch)
-        if: ${{ !cancelled() }}
-        timeout-minutes: 15
-        run: |
-          set -uo pipefail
-          bash "$RUNNER_TEMP/measure/ios-first-connect-simctl.sh" --runs 20 --out artifacts/ios-sim | tee artifacts/ios-sim/simctl.log
-          python3 - <<'PY' || true
-          import json, os, pathlib
-          p = pathlib.Path("artifacts/ios-sim/simctl-first-connect.json")
-          if p.exists():
-              d = json.loads(p.read_text())
-              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
-                  f.write("### first connect, simctl launch (no XCUITest)\n\n| mark | n | p50 ms | p90 ms |\n|---|---|---|---|\n")
-                  for k, v in d["marks"].items():
-                      f.write(f"| {k} | {v['n']} | {v['p50_ms']} | {v['p90_ms']} |\n")
           PY
 
       - name: Upload launch samples
@@ -253,14 +184,7 @@ jobs:
             artifacts/ios-sim/launch-tti.jsonl
             artifacts/ios-sim/first-connect.json
             artifacts/ios-sim/launch-floor.json
-            artifacts/ios-sim/launch-floor-linked.json
             artifacts/ios-sim/launch-premain.json
-            artifacts/ios-sim/premain-sample-*.txt
             artifacts/ios-sim/SUMMARY.md
-            artifacts/ios-sim/ui-tests-failures.txt
-            artifacts/ios-sim/launch-tti-error.txt
-            artifacts/ios-sim/simctl-first-connect.json
-            artifacts/ios-sim/simctl-launch-marks.ndjson
-            artifacts/ios-sim/simctl.log
           retention-days: 3
           if-no-files-found: warn
