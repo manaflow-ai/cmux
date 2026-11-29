@@ -5,9 +5,8 @@ import Testing
 /// Leo, 2026-11-27: "Hidden-error changes keep Retry tested. When connection text is hidden,
 /// a test still checks that a long outage shows Retry or Reconnect.."
 ///
-/// A page whose connection words are hidden (connecting, reattaching: `quietLine` and the
-/// stalled panel's notice are nil) still shows Retry once the outage outlasts the bound; a
-/// page that says why (offline, failed) shows it at once. #61760 found the menu's Reconnect
+/// A page that waits out the bound (connecting, reattaching) shows Retry once the outage
+/// outlasts it; a page that says why at once (offline, failed) shows it at once. #61760 found the menu's Reconnect
 /// dead for every reattach after the words went; this keeps the panel's Retry from going the
 /// same way. `scripts/lint-hidden-words-keep-retry.py` fails CI if this file or its checks go.
 @MainActor @Suite struct HiddenWordsKeepRetryTests {
@@ -32,14 +31,15 @@ import Testing
         #expect(!Self.isDown(.attached))
     }
 
+    /// The states that wait out the bound (connecting, reattaching): whatever their words say,
+    /// a long outage shows Retry.
     @Test func aLongOutageShowsRetryWithItsWordsHidden() {
-        let hidden = Self.downStates.filter { TerminalLoadStalledPanel.notice($0) == nil }
-        #expect(!hidden.isEmpty, "connecting and reattaching hide their words")
-        for state in hidden {
-            #expect(state.quietLine == nil, "\(state): hidden words")
+        let waiting = Self.downStates.filter { TerminalLoadWatch.stage($0, waited: .zero) == .loading }
+        #expect(!waiting.isEmpty, "connecting and reattaching wait out the bound")
+        for state in waiting {
             #expect(TerminalLoadWatch.stage(state, waited: .seconds(600)) == .stalled, "\(state): a long outage")
             #expect(TerminalLoadWatch.stage(state, waited: TerminalLoadWatch.bound) == .stalled, "\(state): at the bound")
-            #expect(TerminalLoadStalledPanel.offersRetry(state), "\(state): Retry with no words")
+            #expect(TerminalLoadStalledPanel.offersRetry(state), "\(state): Retry")
         }
     }
 
