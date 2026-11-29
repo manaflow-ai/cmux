@@ -758,6 +758,9 @@ pub struct HubCarrier {
     /// The services each of those machines serves, as the last Register ticket named them
     /// (`peer_services`), by key (standard base64). Empty when the ticket named none.
     peer_services: Arc<RwLock<HashMap<String, HashSet<String>>>>,
+    /// When a circuit from a key [`Self::allowed`] did not hold last asked the platform for
+    /// this machine's peers again ([`Self::admits`]); held across the ask, so one runs at a time.
+    peer_refresh: tokio::sync::Mutex<Option<Instant>>,
     timings: Timings,
     stats: Arc<Stats>,
     key_check: Option<KeyCheck>,
@@ -822,6 +825,7 @@ impl HubCarrier {
             routes: Mutex::new(HashMap::new()),
             allowed: Arc::default(),
             peer_services: Arc::default(),
+            peer_refresh: tokio::sync::Mutex::new(None),
             timings,
             stats: Arc::default(),
             key_check: None,
@@ -864,6 +868,7 @@ impl HubCarrier {
             routes: Mutex::new(HashMap::new()),
             allowed: Arc::default(),
             peer_services: Arc::default(),
+            peer_refresh: tokio::sync::Mutex::new(None),
             timings,
             stats: Arc::default(),
             key_check: Some(check),
@@ -2397,8 +2402,51 @@ impl HubCarrierSlot {
     }
 }
 
-/// The keys a circuit may come from: this person's other live machines, per the platform.
-struct PeerKeys(HashSet<[u8; 32]>);
+/// At most this often a circuit from a key the last Register answer did not list asks the
+/// platform for this machine's peers again: a machine that joined after that answer was minted
+/// (it registered a second later) is otherwise refused until this one re-registers.
+const PEER_REFRESH_EVERY: Duration = Duration::from_secs(5);
+/// The longest such an ask is waited for (capped at half the handshake's own bound).
+const PEER_REFRESH_WAIT: Duration = Duration::from_secs(5);
+
+impl HubCarrier {
+    /// Whether `key` is one of this person's machines: in the last Register answer's peers,
+    /// or, when it is not, in a fresh answer asked now (at most once per
+    /// [`PEER_REFRESH_EVERY`]). A key the platform still does not list is refused.
+    async fn admits(&self, key: &[u8; 32]) -> bool {
+        if self.allowed.read().unwrap_or_else(|e| e.into_inner()).contains(key) {
+            return true;
+        }
+        self.refresh_peers().await;
+        self.allowed.read().unwrap_or_else(|e| e.into_inner()).contains(key)
+    }
+
+    /// Ask the platform for this machine's peers again, unless an ask ran within
+    /// [`PEER_REFRESH_EVERY`]; a circuit that arrives while one runs waits for it.
+    async fn refresh_peers(&self) {
+        let mut last = self.peer_refresh.lock().await;
+        if last.is_some_and(|at| at.elapsed() < PEER_REFRESH_EVERY) {
+            return;
+        }
+        *last = Some(Instant::now());
+        let wait = PEER_REFRESH_WAIT.min(self.timings.handshake / 2);
+        match tokio::time::timeout(wait, self.tickets.register()).await {
+            Ok(Ok(answer)) => {
+                set_allowed(&self.allowed, &answer.peers);
+                set_peer_services(&self.peer_services, &answer);
+            }
+            Ok(Err(e)) => tracing::debug!("hub carrier: asking for peers again failed: {e}"),
+            Err(_) => tracing::debug!("hub carrier: asking for peers again took over {wait:?}"),
+        }
+    }
+}
+
+/// The keys a circuit may come from: this person's other live machines, per the platform
+/// ([`HubCarrier::admits`]), and the key the handshake proved once it is admitted.
+struct PeerKeys {
+    carrier: Arc<HubCarrier>,
+    proved: Mutex<Option<[u8; 32]>>,
+}
 
 #[async_trait]
 impl ServerAuthenticator for PeerKeys {
@@ -2410,9 +2458,10 @@ impl ServerAuthenticator for PeerKeys {
         if request.mode != AuthKind::Enrolled {
             return Err("the hub carrier takes a machine key only".into());
         }
-        if !self.0.contains(&request.device_public_key) {
+        if !self.carrier.admits(&request.device_public_key).await {
             return Err("not one of this person's machines".into());
         }
+        *self.proved.lock().unwrap_or_else(|e| e.into_inner()) = Some(request.device_public_key);
         Ok(AuthGrant {
             device_id: public_key_fingerprint(&request.device_public_key),
             daemon_name: DEVICE_NAME.into(),
@@ -2532,7 +2581,7 @@ impl Incoming {
     /// A circuit from the relay or a direct connection (`peer`): the Noise handshake against
     /// the admitted keys, then the service its first record names.
     async fn accept(self: Arc<Self>, link: Box<dyn FrameLink>, peer: NetworkPeer) {
-        let keys = PeerKeys(self.allowed.read().unwrap_or_else(|e| e.into_inner()).clone());
+        let keys = PeerKeys { carrier: self.carrier.clone(), proved: Mutex::new(None) };
         let identity = self.carrier.identity();
         let accepted = tokio::time::timeout(
             self.carrier.timings.handshake,
@@ -2548,10 +2597,9 @@ impl Incoming {
             Err(_) => return,
         };
         // The dialer's key as the handshake proved it (its grant names the key's fingerprint).
-        let from = keys
-            .0
-            .iter()
-            .find(|key| public_key_fingerprint(key) == accepted.grant.device_id)
+        let proved = *keys.proved.lock().unwrap_or_else(|e| e.into_inner());
+        let from = proved
+            .filter(|key| public_key_fingerprint(key) == accepted.grant.device_id)
             .map(|key| base64::engine::general_purpose::STANDARD.encode(key));
         let link = accepted.link;
         // The acpmux listener is reached at once, as before services were named: a circuit with
@@ -3268,6 +3316,10 @@ mod key_lock_tests;
 #[cfg(test)]
 #[path = "hub_carrier_services_tests.rs"]
 mod services_tests;
+
+#[cfg(test)]
+#[path = "hub_carrier_peer_refresh_tests.rs"]
+mod peer_refresh_tests;
 
 #[cfg(test)]
 #[path = "hub_carrier_silent_circuit_tests.rs"]
