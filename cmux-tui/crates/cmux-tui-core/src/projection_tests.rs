@@ -478,8 +478,20 @@ fn the_away_notice_names_the_folder_the_mac_and_the_failed_reads() {
 
 #[test]
 fn brought_back_and_release_are_projection_frames() {
-    for op in [BROUGHT_BACK, RELEASE, DETACH, LAYER, FILES, DROP, PIN, UNPIN, PINS, WARM, UNSYNCED]
-    {
+    for op in [
+        BROUGHT_BACK,
+        RELEASE,
+        DETACH,
+        LAYER,
+        FILES,
+        DROP,
+        PIN,
+        UNPIN,
+        PINS,
+        WARM,
+        UNSYNCED,
+        SYNC_STATUS,
+    ] {
         let line = json!({"id": 1, "cmd": op, "name": "a"}).to_string();
         assert_eq!(frame_command(&line), Some(op));
     }
@@ -1066,6 +1078,76 @@ fn pin_unpin_and_pins_answer_the_mounted_overlay_and_its_status() {
     let again = pin_answer(UNPIN, &pin_line(name, Some("docs"))).unwrap_err();
     assert_eq!(again.0, "projection.not_found");
     projections().lock().unwrap().remove(name);
+}
+
+/// `projection.sync_status` against a projection in the table: one file the Mac has not sent
+/// yet, so nothing is held; a path asked for joins the working set; a projection not mounted here
+/// is refused as unknown.
+#[cfg(target_os = "linux")]
+#[test]
+fn sync_status_answers_the_contract_for_the_mounted_overlay() {
+    use cmux_projection::manifest::{Item, Kind, Manifest};
+    let home = cmux_unix_socket::short_test_dir("proj");
+    let state = home.path().join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    let item = |path: &str, kind: Kind, size: u64| Item {
+        path: path.into(),
+        kind,
+        mode: 0o755,
+        size,
+        mtime_ns: 1,
+        link: None,
+    };
+    let manifest = Manifest::build(
+        1,
+        vec![
+            item("docs", Kind::Dir, 0),
+            item("docs/a.md", Kind::File, 3),
+            item("target", Kind::Dir, 0),
+            item("target/big", Kind::File, 50),
+        ],
+    )
+    .unwrap();
+    let link = Arc::new(cmux_projection::link::Link::default());
+    let fetch: Arc<dyn cmux_projection::Fetch> = link.clone();
+    let overlay =
+        cmux_projection::overlay::Overlay::open(Arc::new(manifest), &state, fetch, (0, 0)).unwrap();
+    let name = "sync-status-test";
+    let projected = Arc::new(Projected {
+        link,
+        digest: AtomicU64::new(0),
+        at: home.path().join("at"),
+        mounted: Mutex::new(None),
+        overlay: Arc::new(overlay),
+        ext: Mutex::new(None),
+        barrier: Mutex::new(None),
+        away: cmux_projection::away::Away::new(|_| {}),
+    });
+    projections().lock().unwrap().insert(name.into(), projected.clone());
+
+    let status = sync_status::answer(&pin_line(name, None)).unwrap();
+    assert_eq!(status["schema"], "cmux.sync-status.v1");
+    assert_eq!(status["state"], "syncing");
+    assert_eq!(status["working_set"]["files"], 0);
+    assert_eq!(
+        (status["full"]["files"].as_u64(), status["full"]["bytes"].as_u64()),
+        (Some(1), Some(3))
+    );
+    assert_eq!(status["full"]["held_bytes"], 0);
+    assert_eq!(status["full"]["done"], false);
+    assert_eq!(status["rebuildable_bytes"], 50);
+    assert_eq!(status["trees"][0]["name"], name);
+    assert_eq!(status["trees"][0]["at"], home.path().join("at").display().to_string());
+
+    let line = WayBackLine { paths: vec!["docs".into()], ..pin_line(name, None) };
+    let status = sync_status::answer(&line).unwrap();
+    assert_eq!(
+        (status["working_set"]["files"].as_u64(), status["working_set"]["held_files"].as_u64()),
+        (Some(1), Some(0))
+    );
+    assert_eq!(status["state"], "syncing");
+    projections().lock().unwrap().remove(name);
+    assert_eq!(sync_status::answer(&pin_line(name, None)).unwrap_err().0, "projection.unknown");
 }
 
 /// A head dial leaves the folder's sync barrier at HeadReady, an extend makes it Ready, a
