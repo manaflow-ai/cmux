@@ -44,7 +44,7 @@ os.environ["CMUX_GLAEDA_GH"] = ""
 import base_red_excuse as excuse  # noqa: E402
 import git_tree  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from cmux_next_step_text import step_run  # noqa: E402
+from cmux_next_step_text import step_body, step_run  # noqa: E402
 
 
 def tree_blob(tree):
@@ -7108,7 +7108,11 @@ class NoVerdictCompileStatus(InheritedCompileRed):
 
     def test_the_marker_is_what_cmux_next_yml_posts(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/cmux-next.yml").read_text(encoding="utf-8")
-        self.assertGreaterEqual(workflow.count(f'"{excuse.COMPILE_STATUS_NO_VERDICT_MARKER} '), 5)
+        # compile-status and compile-status-handoff run moved step scripts (#67655, #67751): their posts are the
+        # workflow's posts, read through the step text (cmux_next_step_text).
+        posted = re.sub(r"bash -e (?:\.\./)*(scripts/ci/cmux-next-steps/[A-Za-z0-9_.-]+\.sh)",
+                        lambda call: step_body(call.group(1)), workflow)
+        self.assertGreaterEqual(posted.count(f'"{excuse.COMPILE_STATUS_NO_VERDICT_MARKER} '), 5)
 
     def test_a_no_verdict_status_with_nothing_compiled_is_refused(self):
         for description in ("No compile result for this head in 40 minutes (last: running)",

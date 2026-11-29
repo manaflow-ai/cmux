@@ -1,5 +1,6 @@
 #if os(iOS)
 @testable import CmuxMobileAgentChat
+import CmuxMobileDesign
 import Foundation
 import Testing
 import UIKit
@@ -83,6 +84,25 @@ import UIKit
         #expect(SubagentFooter(agent, offline: false).glyph == .running)
         agent.state = .completed
         #expect(SubagentFooter(agent, offline: true).text == "Done", "a finished subagent's footer stays its state offline")
+    }
+
+    /// The footer a chat's store draws says "Mac offline" only once the outage has lasted the quiet
+    /// gate's threshold (Leo's quiet-connection rule): a blip keeps the subagent's own state.
+    @Test func theOfflineFooterWaitsOutTheQuietGate() {
+        let agent = AgentSubagent(id: "s", parent: nil, name: "Probe", state: .running, startedAt: Self.at)
+        let held = RigSource()
+        let waiting = AgentChatStore(source: held, quietStatus: QuietStatusGate(delay: .seconds(3600)))
+        held.offline = true
+        waiting.apply(.status(.disconnected))
+        #expect(!SubagentFooter(agent, store: waiting).offline, "a fresh outage keeps the footer's state")
+        let lasted = RigSource()
+        let shown = AgentChatStore(source: lasted, quietStatus: QuietStatusGate(delay: .zero))
+        lasted.offline = true
+        shown.apply(.status(.disconnected))
+        #expect(SubagentFooter(agent, store: shown).text == "Mac offline")
+        shown.apply(.status(.idle))
+        lasted.offline = false
+        #expect(!SubagentFooter(agent, store: shown).offline, "the link back clears it")
     }
 
     /// Streamed text growing inside the subagent's answer reaches its row: the same row, its new

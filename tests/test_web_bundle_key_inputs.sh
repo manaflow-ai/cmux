@@ -22,10 +22,14 @@ fail() { printf 'FAIL: %s\n' "$@" >&2; exit 1; }
 src="$TMP/src"
 mkdir -p "$src"
 
+# Every input the key reads (its --inputs: INPUTS and every import outside webviews/), so a new import outside
+# webviews/ (web/services/upstreamError.ts) is in the scratch repository without a hand-kept list here.
+mapfile -t key_inputs < <(python3 "$KEY" "$ROOT" --inputs)
+[ "${#key_inputs[@]}" -gt 0 ] || fail "web-bundle-key.py --inputs listed nothing"
 git -C "$ROOT" archive HEAD webviews web/data clients/ts/cloud Resources/markdown-viewer config schemas release-notes/next/highlights \
   examples/gallery examples/looks examples/setups \
   Packages/Shared/CmuxAgentQuestion Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift \
-  scripts/cmux-next/web-bundle-key.py scripts/webviews_bun_version.py README.md | tar -x -C "$src"
+  scripts/cmux-next/web-bundle-key.py scripts/webviews_bun_version.py README.md "${key_inputs[@]}" | tar -x -C "$src"
 cp "$KEY" "$src/scripts/cmux-next/web-bundle-key.py"
 git -C "$src" init -q
 git -C "$src" -c user.name=t -c user.email=t@example.com -c core.hooksPath=/dev/null add -A

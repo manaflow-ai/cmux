@@ -6688,7 +6688,8 @@ GUARD_WORKFLOWS = {
         **dict.fromkeys(("web-bundles", "same-tree-cmux-tui", "swift-canary-fleet", "app-compile-fleet",
                          "cmux-scheme-compile-fleet", "swift-canary", "fast-tier-fleet", "fast-tier", "fast-tier-cargo",
                          "swift-test", "swift-test-fleet", "fast-tier-fleet-mac",
-                         "daemon-test", "generated-files", "generated-verdict", "release-compile-fast",
+                         "daemon-test", "daemon-test-fleet", "dev-release-fleet", "generated-files",
+                         "generated-verdict", "release-compile-fast",
                          "release-compile", "swift-exports-cache", "cmux-scheme-compile", "crash-ends-app",
                          "dev-landing-compile", "release-compile-revert", "compile-status",
                          "generated-files-linux"), _PRODUCT),
@@ -6807,6 +6808,8 @@ PACKAGE_JOBS = {
                   "cmux-tui/vendor/smoltcp/",
                   # CmuxDeviceHub's glyph plugin reads the device kinds from the web (#43444)
                   "webviews/src/ui/deviceGlyphKinds.json",
+                  # cmux-mobile-link's relay_tail tests include_str! the relay Worker's constants (#57318)
+                  "cmux-next-ios/backend/src/link-relay.ts",
                   # cmux-mobile-host's tests read the Mac's lane policy to keep the two in step
                   "Packages/macOS/CmuxNext/Sources/CmuxNextMobile/DaemonLane/DaemonLanePolicy.swift",
                   # the kit's Swift tests read the shared specs from the repository root at run time

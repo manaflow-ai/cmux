@@ -62,6 +62,9 @@ enum ListStressChatScreens {
                 Task { @MainActor in
                     try? await Task.sleep(for: .seconds(settings.edgeAfter))
                     source.offline = true
+                    // As a live chat's link going down does (AcpmuxHub's linkDown): the store's
+                    // quiet gate starts, and the footer says the Mac is offline once it has lasted.
+                    store.receive(.status(.disconnected))
                 }
             case "burst":
                 // 1000 items reach the open subagent in one main-actor turn (`receive`, as a
