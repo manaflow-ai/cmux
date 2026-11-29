@@ -188,7 +188,9 @@ jobs:
 
       - name: Validate the repository variable check
         if: ${{ matrix.group == 'ci' }}
-        run: python3 tests/test_ci_check_repo_variables.py
+        run: |
+          python3 tests/test_ci_check_repo_variables.py
+          python3 tests/test_ci_repo_variables_apply.py
 
       - name: Validate no runs-on waits on one machine through a variable's value
         if: ${{ matrix.group == 'ci' }}
