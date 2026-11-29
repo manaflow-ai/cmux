@@ -327,14 +327,9 @@ def sync_merge(facts: dict | None) -> bool:
 
 def green_previous(runs: list | None) -> bool:
     """Whether a commit's Actions runs (the runs API's `workflow_runs`) are all green: the newest run of each
-    workflow ended in GREEN. No runs, or any run not completed, is not green."""
-    newest: dict = {}
-    for run in runs or []:
-        if not isinstance(run, dict):
-            return False
-        key = str(run.get("path") or run.get("workflow_id") or run.get("name") or "")
-        if key not in newest or int(run.get("id") or 0) > int(newest[key].get("id") or 0):
-            newest[key] = run
+    workflow that did anything (newest_runs: a skipped run does not hide an earlier verdict) ended in GREEN. No runs,
+    or any run not completed, is not green."""
+    newest = newest_runs(runs)
     return bool(newest) and all(run.get("status") == "completed" and run.get("conclusion") in GREEN
                                 for run in newest.values())
 
@@ -655,13 +650,20 @@ def workflow_file(ref: str | None) -> str:
 
 
 def newest_runs(runs: list | None) -> dict:
-    """{workflow path: the newest run of it} for a commit's Actions runs; {} when a run is not a dict."""
+    """{workflow path: the newest run of it} for a commit's Actions runs; {} when a run is not a dict. A run that
+    concluded `skipped` (the workflow's `if:` ruled the event out, e.g. a PR body `edited` event) did nothing, so it
+    is the newest only when no run of that workflow at the commit did anything: it never hides an earlier verdict.
+    cmux#66206 at 24e25b3f4a: pr-router.yml's run 46224822372 failed (its ios fast verdict hung), a later body edit
+    started run 46228835848, skipped, and the next base merge read "every run green" and carried cmux/land-tier and
+    cmux/ios-fast success over the failed iOS tests."""
     newest: dict = {}
     for run in runs or []:
         if not isinstance(run, dict):
             return {}
         key = str(run.get("path") or run.get("workflow_id") or run.get("name") or "")
-        if key not in newest or int(run.get("id") or 0) > int(newest[key].get("id") or 0):
+        have = newest.get(key)
+        rank = (run.get("conclusion") != "skipped", int(run.get("id") or 0))
+        if have is None or rank > (have.get("conclusion") != "skipped", int(have.get("id") or 0)):
             newest[key] = run
     return newest
 
