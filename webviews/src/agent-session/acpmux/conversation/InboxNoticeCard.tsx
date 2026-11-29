@@ -21,7 +21,8 @@
 // (incomingOpened.ts), and the row estimator (model.ts) reads it. Everything opens on the click,
 // with no fade in.
 import { useContext, useEffect, useId, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
-import { useT } from "../i18n";
+import { usePaneLanguage, useT } from "../i18n";
+import { intl } from "../../../ui/intl";
 import { useMinuteClock } from "../clock";
 import { shortAge } from "../sessionList";
 import { PromptMarksSession } from "../threadMinimap/promptMarks";
@@ -473,6 +474,7 @@ export function InboxNoticeCard({
   actions?: ReactNode;
 }) {
   const t = useT();
+  const language = usePaneLanguage();
   const look = useInboxNoticeLook();
   const session = useContext(PromptMarksSession);
   const { open, set: show } = useDisclosure({ message: rowId, sessionId: session });
@@ -532,7 +534,7 @@ export function InboxNoticeCard({
       <MessageGroupHead
         sender={lead && { ...lead, name: senders[0]! }}
         count={count}
-        senders={senders.join(", ")}
+        senders={intl.ListFormat(language, { type: "conjunction" }).format(senders)}
         open={open}
         bodyId={bodyId}
         onToggle={() => {
