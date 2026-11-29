@@ -23,6 +23,11 @@ pub const AGENTS: &[(&str, &str, &str)] = &[
 ];
 
 const CLAUDE_INSTALLER: &str = "https://claude.ai/install.sh";
+/// Every hop [`CLAUDE_INSTALLER`] takes: it redirects to its bootstrap here (2026-11-29), and
+/// the egress gate refuses a redirect to a host docs/privacy.md does not list.
+#[cfg(test)]
+const CLAUDE_INSTALLER_HOPS: &[&str] =
+    &[CLAUDE_INSTALLER, "https://downloads.claude.ai/claude-code-releases/bootstrap.sh"];
 /// Claude's installer downloads a native build: bounded so a stalled download fails with a reason.
 const CLAUDE_INSTALL_LIMIT: Duration = Duration::from_secs(600);
 
