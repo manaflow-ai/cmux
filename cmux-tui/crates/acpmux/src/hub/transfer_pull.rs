@@ -572,7 +572,9 @@ impl Hub {
             return Err(RpcError::invalid_params("listed needs a transfer id and a daemon id"));
         }
         let body = json!({"version": 1, "listed": transfer_id});
-        let key = format!("listed-{transfer_id}");
+        // A new key each ask, as `ask_hub_forget`: a repeat must reach the target again, not
+        // read the first ask's expired receipt.
+        let key = format!("listed-{transfer_id}-{}", uuid::Uuid::now_v7());
         let op = crate::mesh_relay_config::MOVE_OP;
         let wait = MOVED_LISTED_WAIT + ANSWER_WAIT;
         match self.hub_control(daemon, op, body, key, wait).await? {
@@ -743,7 +745,12 @@ impl Hub {
     ) -> super::transfer_watch::TargetSays {
         use super::transfer_watch::TargetSays;
         let body = json!({"version": 1, "transferId": transfer_id, "sessionId": session_id});
-        let key = format!("forget-{transfer_id}");
+        // A new key each ask: the hub answers a key it saw with that first message's receipt, so
+        // one forget that expired (the target offline, the hub down) read "expired" at every
+        // later lease and the chat stayed frozen for good (the 2026-11-29 ring: one move
+        // undecided 2 h, every later move refused "being moved already", every send lost). The
+        // target's forget is idempotent (a mark and a scan), so asking again is safe.
+        let key = format!("forget-{transfer_id}-{}", uuid::Uuid::now_v7());
         let op = crate::mesh_relay_config::MOVE_FORGET_OP;
         match self.hub_control(daemon, op, body, key, FORGET_WAIT).await {
             Ok(Ok(Some(result))) => serde_json::from_str::<Value>(&result)
