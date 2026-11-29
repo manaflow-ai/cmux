@@ -222,6 +222,11 @@ public final class WorkspaceTabsSource: TabsDataSource {
         flushStale()
         return shownTabs().result
     }
+
+    /// The overview's More menu owns the pane filter so the workspace title keeps its center.
+    public func overviewMenuContent() -> AnyView {
+        AnyView(PaneFilterControl.MenuContent(setting: paneFilter, result: paneFilterResult))
+    }
     private var listedTabs: [TabsKitTab] = [] {
         didSet { listVersion &+= 1 }
     }
@@ -537,6 +542,14 @@ public final class WorkspaceTabsSource: TabsDataSource {
         beginTab(Self.option(.agent(start)))
     }
 
+    public func titleAction(for kitTab: TabsKitTab) -> TabsKitMenuItem? {
+        guard let workspace, let tab = workspaceTab(kitTab.id), tab.kind == .terminal,
+              !showsChatFace(tab, in: workspace),
+              let action = terminal.titleAction(for: tab, in: workspace) else { return nil }
+        return TabsKitMenuItem(id: "terminal.fitToPhone", title: action.title, systemImage: action.systemImage,
+                               isEnabled: action.isEnabled, isSelected: action.isSelected, action: action.perform)
+    }
+
     func kitTab(_ tab: WorkspaceTab, in workspace: Workspace) -> TabsKitTab {
         switch tab.kind {
         case .agent:
@@ -552,8 +565,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             )
         case .terminal:
             let directory = tab.subtitle ?? workspace.directory
-            // "Can't connect" or "Mac offline" replaces the directory in the pill only after the quiet bound (P5);
-            // a reattach still under way says nothing (Leo, 2026-11-24).
+            // "Reattaching…" replaces the directory in the pill only after a slow reattach (P5).
             let status = terminal.statusSubtitle(for: tab)
             return TabsKitTab(
                 id: tab.id, kind: .terminal, title: tab.title, subtitle: directory,
@@ -2972,8 +2984,11 @@ struct WorkspaceTabAccessory: View {
             case .agent:
                 AgentChatBottomStack(store: source.chatStore(tab, workspace), surface: source.surface(tab.id))
             case .terminal where source.showsChatFace(tab, in: workspace):
-                // A View Only chat takes no prompt: no key bar over it (the terminal face has it).
-                EmptyView()
+                // The regular chat's composer; its prompts are typed into the terminal
+                // (`terminalChatStore`). No key bar over the chat (the terminal face has it).
+                if let store = source.terminalChatStore(tab, in: workspace) {
+                    AgentChatBottomStack(store: store, surface: source.surface("\(tab.id)#chat"))
+                }
             case .terminal:
                 let context = context
                 source.terminal.accessory(for: tab, in: workspace, context: TerminalTabContext(
@@ -3084,7 +3099,7 @@ struct WorkspaceTabCard: View {
                 AgentTabCard(feed: source.cardFeed(tab, workspace), rasterizer: source.rasterizer, cardScale: source.cardScale,
                              page: CGSize(width: source.pageWidth, height: source.pageHeight), topInset: insets.top + 8,
                              bottomInset: WorkspaceTabPage.bottomInset(surface: surface),
-                             snapshot: source.snapshotEntry(tab.id))
+                             snapshot: source.snapshotEntry(tab.id), macScreen: source.macCardEntry(tab.id)?.screen)
             case .terminal:
                 source.terminal.card(for: tab, in: workspace)
             case .browser:
