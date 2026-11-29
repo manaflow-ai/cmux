@@ -192,16 +192,12 @@ land_at "$made" > "$tmp/out" 2>&1 || fail "the files built from the exports did 
 grep -qx "CMUX_BASE_AUTOFIX_ACTION_EXPORTS_CURRENT=1" "$tmp/seen" || fail "the repair on the tip was not told the exports are current"
 
 # 9. The settings sources moved after the run's commit, and this run made no settings exports: the
-#    shortcuts land, the snapshot (it reads the settings exports too) waits, and the run leaves it to
-#    the next run: green with a warning naming it, the left file recorded so the next run's "since"
-#    still covers it (#65735: a file held because a newer push moved its inputs is no failure).
+#    shortcuts land, the snapshot (it reads the settings exports too) waits, and the run fails so the
+#    next run repairs it.
 setup_built
 lane_commit "lane edits an action and a setting" "$actions_src" "action v2" "$settings_src" "setting v2"
 made="$(remote_tip)"
-land_at "$made" CMUX_BASE_AUTOFIX_LEFT="$tmp/left" > "$tmp/out" 2>&1 \
-  || fail "a run that only leaves the snapshot to the next run failed: $(cat "$tmp/out")"
-grep -qF "::warning" "$tmp/out" || fail "the run does not warn about the left snapshot: $(cat "$tmp/out")"
-grep -qxF "$snapshot" "$tmp/left" || fail "the left snapshot is not recorded for the next run: $(cat "$tmp/left" 2>&1)"
+if land_at "$made" > "$tmp/out" 2>&1; then fail "a run whose snapshot waits passed: $(cat "$tmp/out")"; fi
 [[ "$(remote_show "$shortcuts")" == "shortcuts for surfaces new, action v2" ]] || fail "the shortcuts did not land: $(remote_show "$shortcuts")"
 [[ "$(remote_show "$snapshot")" == "snapshot old" ]] || fail "the snapshot landed though the settings sources moved"
 grep -qF "$snapshot" "$tmp/out" || fail "the run does not name the waiting snapshot: $(cat "$tmp/out")"
@@ -218,23 +214,17 @@ land_at "$made" > "$tmp/out" 2>&1 || fail "the progress and what is built from i
   || fail "the shortcuts were not made on the tip from its exports: $(remote_show "$shortcuts")"
 
 # 11. Without ACTIONS_MADE_AT the run made no action exports (the CI target graph job calls this with
-#     none, and has no bun): nothing built from them is made on the tip; it waits for the next run,
-#     which the move started, and this run ends green naming it (#65735).
+#     none, and has no bun): nothing built from them is made on the tip; it waits and the run fails.
 setup_built
 lane_commit "lane edits an action" "$actions_src" "action v2"
-land_at "" CMUX_BASE_AUTOFIX_LEFT="$tmp/left" > "$tmp/out" 2>&1 \
-  || fail "a run that only leaves what is built from the exports to the next run failed: $(cat "$tmp/out")"
-grep -qxF "$shortcuts" "$tmp/left" || fail "the left shortcuts are not recorded for the next run: $(cat "$tmp/left" 2>&1)"
+if land_at "" > "$tmp/out" 2>&1; then fail "a run with no action exports made what is built from them: $(cat "$tmp/out")"; fi
 [[ "$(remote_show "$shortcuts")" == "shortcuts old" ]] || fail "the shortcuts were made in a run with no action exports"
 grep -q "ACTION_EXPORTS_CURRENT=1" "$tmp/seen" && fail "a run with no action exports told the repair they are current"
 
-# 11b. An unproven ACTIONS_MADE_AT still holds the exports, and what is built from them waits for the
-#     run the move started (green since #65735); the run names the unproven commit as an error.
+# 11b. An unproven ACTIONS_MADE_AT still holds the exports, and what is built from them waits.
 setup_built
 lane_commit "lane edits an action" "$actions_src" "action v2"
-land_at "$(printf 'de%.0s' {1..20})" > "$tmp/out" 2>&1 || fail "a run that leaves held exports to the next run failed: $(cat "$tmp/out")"
-grep -qF "::error::the action exports were made at dededededede, which is not a commit between" "$tmp/out" \
-  || fail "the run does not name the unproven exports: $(cat "$tmp/out")"
+if land_at "$(printf 'de%.0s' {1..20})" > "$tmp/out" 2>&1; then fail "exports made at an unknown commit passed"; fi
 [[ "$(remote_show "$surfaces")" == "surfaces old" ]] || fail "exports made at an unknown commit landed"
 [[ "$(remote_show "$shortcuts")" == "shortcuts old" ]] || fail "the shortcuts were made beside held exports"
 
