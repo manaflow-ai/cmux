@@ -50,6 +50,10 @@
     "exclude": []
   },
   "files": {
+    "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AcpmuxPaneFrameRules.swift": {"count":  2, "reason":  "debt: pre-existing, under audit (send-path limits audit 2026-11-02); moved from Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AcpmuxPaneMethods+Answers.swift with the answers rule (cmux#64614): a question answer string over 4096 bytes or an annotation over 64 KiB is still refused (policy.json question_answers)"},
+    "cmux-tui/crates/acpmux/src/cited_memory.rs": {"count":  1, "reason":  "safe: how many files a folder's cited-memory index walks (200,000); a bigger folder is indexed that far and a name past it reads as unknown; nothing the person sends is read or refused"},
+    "cmux-tui/crates/acpmux/src/codex_dedupe.rs": {"count":  1, "reason":  "safe: the largest Codex hook payload the dedupe hook reads (4 MiB); a bigger tool output is not recorded for dedupe and passes through unchanged; nothing the person sends is refused"},
+    "cmux-tui/crates/acpmux/src/server/pull_request_actions.rs": {"count":  1, "reason":  "safe: how much fetched context (failing log tails, review threads) a PR chip action's prompt carries (64 KiB); past it the prompt keeps each log's tail and says what it left out, and the action always runs"},
     "cmux-tui/crates/acpmux/src/scorecard_replay.rs": {"count": 1, "reason": "platform: Claude Code's own shell output spill point (30,000 characters, RFD 0147), which the scorecard replay checks a log against; it refuses nothing"},
     "cmux-tui/crates/acpmux/src/agent_launch_choices.rs": {"count": 1, "reason": "safe: sets the Bash tool's output budget from the user's own Claude settings, behind the harness_limits output_caps switch; it trims what a tool prints to the agent, never a message, prompt or file the person sends"},
     "cmux-tui/crates/acpmux/src/claude_stdio/dir_rules.rs": {"count": 2, "reason": "safe: a derived preview budget: how much of a repo's AGENTS.md (12 KiB) and of all rules after one call (24 KiB) is shown to the agent as context; nothing the person sends is read or refused"},
@@ -193,7 +197,7 @@
     "backend/packages/protocol/src/host-network-policy.ts": {"count": 2, "reason": "debt: pre-existing, under audit (send-path limits audit 2026-11-02)"},
     "backend/packages/protocol/src/integrations.ts": {"count": 2, "reason": "debt: pre-existing, under audit (send-path limits audit 2026-11-02): the Linear issue description's 100_000; the second, actions_oidc's 8000, is a token length bound (safe)"},
     "backend/packages/protocol/src/ops-home-schemas.ts": {"count": 1, "reason": "debt: pre-existing, under audit (send-path limits audit 2026-11-02)"},
-    "backend/packages/protocol/src/sso-ops.ts": {"count": 2, "reason": "safe: SSO connection settings a team admin saves (the OIDC client_secret, 4096; the SAML IdP signing certificate, 8192, RFD 0211); no message, prompt or file a person sends goes through them"},
+    "backend/packages/protocol/src/sso-ops.ts": {"count":  2, "reason":  "safe: an org admin's SSO connection settings: an IdP signing certificate (8 KiB PEM) and an OIDC client secret (4 KiB); they validate identity-provider configuration, never a message, prompt or file the person sends"},
     "backend/packages/protocol/src/team-ssh-ops.ts": {"count": 1, "reason": "debt: pre-existing, under audit (send-path limits audit 2026-11-02)"},
     "backend/packages/protocol/src/user-confirm-ops.ts": {"count": 1, "reason": "debt: pre-existing, under audit (send-path limits audit 2026-11-02)"},
     "cmux-tui/crates/acpmux/src/acpmux_mcp_artifacts.rs": {"count": 2, "reason": "debt: 4 MiB metadata responses (cmux#33018); 200000-character text pages always include the complete local file reference"},
