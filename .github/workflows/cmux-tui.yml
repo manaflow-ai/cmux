@@ -2101,6 +2101,9 @@ jobs:
       # was ~184 Intel-Mac min/day, every full run a new tree (cmux-tui-build-package.yml planner).
       darwin_builder: ${{ inputs.mode == 'full' && 'mac-arm64' || 'linux' }}
       build_agent_plugin: ${{ inputs.mode == 'full' }}
+      # Focused: LTO off, 16 codegen units on the Linux macOS leg (cmux-tui-build-package.yml dev_profile):
+      # the lane's dogfood download, never shipped; full runs keep the release profile.
+      dev_profile: ${{ inputs.mode == 'focused' }}
       verify_linux_arm64: ${{ inputs.mode == 'full' }}
       # The macOS builds go straight to Blacksmith macOS 15 on every attempt.
       # Never the minis' side label: there they queued behind the side lane
