@@ -240,6 +240,8 @@ jobs:
           python3 tests/test_ci_step_table.py
           python3 tests/test_ci_ios_fast_verdict.py
           python3 tests/test_ci_ios_fast_dispatch.py
+          python3 tests/test_ios_app_build_agreement.py
+          python3 tests/test_ci_ios_verify_queue_park.py
           python3 tests/test_ci_mobile_old_phones.py
           python3 tests/test_indexnow_notification.py
 
@@ -450,6 +452,10 @@ jobs:
       - name: Validate advisory job names
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_advisory_job_names.py
+
+      - name: Validate the ad hoc seal re-signs the copy's bundled daemon
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_adhoc_seal_tools.py
 
       - name: Validate motion frames dispatch
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -1907,6 +1913,10 @@ jobs:
       - name: Validate label events skip CI for labels it does not read
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_label_events_skip_full_ci.py
+
+      - name: Validate the iOS verify request waits for the land handoff
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_ios_verify_auto_at_land.py
 
       - name: Validate the pull request guards list changed files from git
         if: ${{ !cancelled() && matrix.group == 'ci' }}

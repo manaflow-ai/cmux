@@ -13,26 +13,26 @@ extension UpdaterService {
     /// found update the person closed or snoozed (``updateSnooze``) stays
     /// hidden; a check they ask for clears that first (``checkForUpdates()``).
     public var card: UpdateCard? {
-        // A found update nobody asked about (downloads wait for a click) is the sidebar footer's quiet
-        // Update Available button (``availableButton``), not this card; a check they asked for shows here.
+        // A found update nobody asked about is this card under Notify Only (``foundUpdateAsksOnCard``,
+        // cmux#66319), else the footer's quiet button (``availableButton``); a check they asked for shows here.
         if let newestCard { return newestCard }
         if let cancelledDownloadCard { return cancelledDownloadCard }
         if let healthCard { return healthCard }
-        guard !stagedPulledHeld, let card = flow.card(downloadsAutomatically: true) else { return nil }
+        guard !stagedPulledHeld, let card = flow.card(downloadsAutomatically: !foundUpdateAsksOnCard) else { return nil }
         if card == .installing, installCardDismissed { return nil }
         if case .available(let version) = card, updateSnooze.hides(version: version, at: now()) { return nil }
         return card
     }
 
     /// The sidebar footer's quiet Update Available button: a found update that waits for a click
-    /// (`updates.downloadAutomatically` off, or downloads deferred on a metered network); a click
+    /// (downloads deferred on a metered network; under Notify Only the card asks); a click
     /// downloads it (``downloadClicked()``), and the staged update then asks before relaunching
     /// (with `updates.oneClickInstall`, it installs and relaunches instead).
     /// Nil otherwise, and for a version the
     /// person closed or snoozed (``updateSnooze``), and while a check the person asked for shows
     /// it on the notice card (``card``).
     public var availableButton: UpdateAvailableButton? {
-        guard !flow.userAsked, case .available(let version) = flow.phase, !updateSnooze.hides(version: version, at: now()) else { return nil }
+        guard !flow.userAsked, !foundUpdateAsksOnCard, case .available(let version) = flow.phase, !updateSnooze.hides(version: version, at: now()) else { return nil }
         return UpdateAvailableButton(version: version, restarts: preferences.oneClickInstall)
     }
 
@@ -319,6 +319,7 @@ extension UpdaterService {
         }
         // Update When Idle installs what it downloaded: it downloads found updates too.
         downloadSetting = (downloadAutomatically || installWhenIdle != nil, metered)
+        if foundUpdateAsksOnCard == downloadSetting.enabled { foundUpdateAsksOnCard = !downloadSetting.enabled }
         settingsApplied = true
         // `updates.downloadAutomatically` downloads found updates and stages them; it never installs
         // them. The app restarts only on the person's click (Restart to Update) unless the person
