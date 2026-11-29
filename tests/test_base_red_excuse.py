@@ -205,6 +205,56 @@ class FakeGitHub:
         return frame_legacy(job, self.logs[job["id"]])
 
 
+STALE_TESTED_BASE = "c" * 40
+
+
+class StaleTestedBaseGitHub(FakeGitHub):
+    """The 2026-11-29 shape (base_red_excuse.stale_tested_base): the head's run merged it into STALE_TESTED_BASE (its checkout's merge-ref line), red there;
+    the base's newest verdict, run 20 at NEW_BASE_SHA (after both that and the merge-base), passed."""
+
+    def __init__(self, merge_line=True):
+        super().__init__()
+        self.jobs[2] = {**failed_job(2, 20, NEW_BASE_SHA), "conclusion": "success"}
+        for step in self.jobs[2]["steps"]:
+            step["conclusion"] = "success"
+        self.base_runs = [{"id": 20, "event": "push", "head_branch": "feat-cmux-next", "status": "completed",
+                           "conclusion": "success", "head_sha": NEW_BASE_SHA}]
+        checkout = [f"HEAD is now at 74bb99d Merge {HEAD} into {STALE_TESTED_BASE}"] if merge_line else []
+        self.logs = {1: log(SWIFT, TEST_STEP, *checkout, ISSUE, "##[error]1 red tests: writesTheRequest()"),
+                     2: log(SWIFT, TEST_STEP, "all tests passed")}
+
+    def json(self, route, *, paginate=False):
+        if f"/compare/{STALE_TESTED_BASE}...{NEW_BASE_SHA}" in route:
+            self.routes.append(route)
+            return {"status": "ahead"}  # the base's pass is at a commit after the one the head's run tested
+        return super().json(route, paginate=paginate)
+
+
+class StaleTestedBase(unittest.TestCase):
+    """A head red whose run tested an older base than the base pass it is compared with is refused as a stale test
+    merge (merge the base and rerun), not as the head's own red, and is never excused."""
+
+    def test_a_red_on_an_older_tested_base_than_the_green_base_pass_is_a_stale_test_merge(self):
+        gh = StaleTestedBaseGitHub()
+        with self.assertRaises(excuse.Refused) as refused:
+            excuse.judge(REPO, "feat-cmux-next", HEAD, [10], gh)
+        said = str(refused.exception)
+        self.assertIn(f"'{SWIFT}' tested a stale base: its run 10 merged this head into {STALE_TESTED_BASE[:12]}, "
+                      f"behind {NEW_BASE_SHA[:12]}, the commit base run 20 passed it at", said)
+        self.assertIn("merge the feat-cmux-next base and rerun", said)
+        self.assertNotIn("is not red on", said)
+
+    def test_a_run_whose_log_names_no_merge_ref_keeps_the_heads_own_red(self):
+        with self.assertRaisesRegex(excuse.Refused, f"'{SWIFT}' is not red on feat-cmux-next run 20"):
+            excuse.judge(REPO, "feat-cmux-next", HEAD, [10], StaleTestedBaseGitHub(merge_line=False))
+
+    def test_the_merge_ref_line_names_the_tested_base_of_this_head_only(self):
+        line = f"2026-11-29T04:32:56.98Z HEAD is now at 74bb99df Merge {HEAD} into {STALE_TESTED_BASE}"
+        self.assertEqual(excuse.tested_base_of(line, HEAD), STALE_TESTED_BASE)
+        self.assertIsNone(excuse.tested_base_of(line, BASE_SHA))
+        self.assertIsNone(excuse.tested_base_of("HEAD is now at 74bb99df Some commit", HEAD))
+
+
 class TwoWorkflowGitHub(FakeGitHub):
     """FakeGitHub with a second workflow (8, its head run 11), GraphQL refused, and glaeda-gh's sweep guard on job-list
     reads: past GUARD distinct lists read live it refuses as glaeda-gh does. live_lists: the run ids read live."""
