@@ -115,6 +115,8 @@ class KnownBadCommandTests(unittest.TestCase):
         (self.work / "list.json").write_text(json.dumps(
             {"pairs": [{"bad": self.commits["bad"], "fix": self.commits["fix"], "note": "test"}]}))
 
+    extra_env: dict = {}
+
     def tearDown(self):
         self.temp.cleanup()
 
@@ -122,7 +124,8 @@ class KnownBadCommandTests(unittest.TestCase):
         output = self.work / "output"
         output.write_text("")
         env = dict(os.environ, NIGHTLY_KNOWN_BAD_GIT_URL=f"file://{self.repo}", GITHUB_STEP_SUMMARY=str(self.work / "summary"),
-                   PATH=f"{self.work / 'nogh'}:{os.environ['PATH']}")
+                   PATH=f"{self.work / 'nogh'}:{os.environ['PATH']}", NIGHTLY_KNOWN_BAD_GIT_DIRS="")
+        env.update(self.extra_env)
         (self.work / "nogh").mkdir(exist_ok=True)
         fake = self.work / "nogh" / "gh"
         fake.write_text("#!/bin/sh\necho 'HTTP 503' >&2\nexit 1\n")
@@ -144,6 +147,25 @@ class KnownBadCommandTests(unittest.TestCase):
                 result, out = self.run_guard(self.commits[name])
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(out["skip"], "false", result.stdout)
+
+    def test_a_local_history_answers_without_a_fetch(self):
+        # No reachable URL: only the local repository can answer, as the host's mirror does.
+        self.extra_env = {"NIGHTLY_KNOWN_BAD_GIT_URL": "file:///nonexistent", "NIGHTLY_KNOWN_BAD_GIT_DIRS": f"/nonexistent:{self.repo}"}
+        for name, skip in (("between", "true"), ("fix", "false"), ("base", "false")):
+            with self.subTest(name=name):
+                result, out = self.run_guard(self.commits[name])
+                self.assertEqual(out["skip"], skip, result.stdout)
+                self.assertNotIn("::warning", result.stdout)
+        self.assertTrue((self.repo / ".git").is_dir())
+
+    def test_a_local_history_missing_a_commit_or_shallow_is_skipped(self):
+        shallow = self.work / "shallow"
+        subprocess.run(["git", "clone", "-q", "--depth", "1", f"file://{self.repo}", str(shallow)], check=True)
+        other = self.work / "other"
+        subprocess.run(["git", "init", "-q", str(other)], check=True)
+        self.extra_env = {"NIGHTLY_KNOWN_BAD_GIT_DIRS": f"{shallow}:{other}"}
+        result, out = self.run_guard(self.commits["between"])
+        self.assertEqual(out["skip"], "true", result.stdout)
 
     def test_an_unreadable_list_publishes_with_a_warning(self):
         result, out = self.run_guard(self.commits["between"], list_file=str(self.work / "missing.json"))
