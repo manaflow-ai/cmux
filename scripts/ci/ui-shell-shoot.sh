@@ -70,19 +70,35 @@ else
   products=("${HOST_PRODUCTS[@]}")
 fi
 
+# Builds one product. A pass prints the last lines; a failure prints every compiler diagnostic first: a bare
+# `tail -n 5` showed only the closing braces and "Build failed" (2026-11-29, run 46275212249 at 5b9ac452), so the
+# base red named no error (tests/test_ui_shell_shoot_errors.py).
+build_product() {
+  local product="$1" log status
+  log="$(mktemp "${TMPDIR:-/tmp}/ui-shell-build.XXXXXX")"
+  status=0
+  swift build --package-path "$package" --product "$product" > "$log" 2>&1 || status=$?
+  if [ "$status" -ne 0 ]; then
+    echo "ui-shell-shoot: $product did not build (swift build exit $status); its errors:" >&2
+    grep -E -A 4 '(^|[^a-z])error:' "$log" | head -n 120 >&2 || true
+    echo "ui-shell-shoot: last lines of the build:" >&2
+    tail -n 15 "$log" >&2
+    rm -f "$log"
+    exit 1
+  fi
+  tail -n 5 "$log"
+  rm -f "$log"
+}
+
 build_args=()
 for product in "${products[@]}"; do build_args+=(--product "$product"); done
 echo "ui-shell-shoot: building ${products[*]} (swift build --package-path Prototypes/UiLayerHost)" >&2
 t=$(now)
 if [ "$mode" = build ] || [ ${#products[@]} -gt 1 ]; then
   # One product per swift build: `--product` takes one name.
-  for product in "${products[@]}"; do
-    swift build --package-path "$package" --product "$product" 2>&1 | tail -n 5
-    [ "${PIPESTATUS[0]}" -eq 0 ] || { echo "ui-shell-shoot: $product did not build" >&2; exit 1; }
-  done
+  for product in "${products[@]}"; do build_product "$product"; done
 else
-  swift build --package-path "$package" --product "${products[0]}" 2>&1 | tail -n 5
-  [ "${PIPESTATUS[0]}" -eq 0 ] || { echo "ui-shell-shoot: ${products[0]} did not build" >&2; exit 1; }
+  build_product "${products[0]}"
 fi
 build_s=$(since "$t")
 bin_dir="$(swift build --package-path "$package" --show-bin-path)"
