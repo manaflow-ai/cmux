@@ -1822,6 +1822,31 @@ class SetupTest(unittest.TestCase):
         self.assertIn("step big skipped:", out)
         self.assertIn("of the job's budget left (blocking step red failed", out)
 
+    def test_alone_on_red_holds_the_budget_on_a_green_job(self) -> None:
+        # Batch 46246862008 (11-29): no blocking step was red before the alone steps, so the budget was never read
+        # and they ran 170 min one after another, holding every later batch.
+        with tempfile.TemporaryDirectory() as tmp:
+            body = (f'[step.big]\njob = "linux"\nalone = true\nrun = "touch {tmp}/big"\n'
+                    '[step.green]\njob = "linux"\nrun = "true"\n')
+            buffer = io.StringIO()
+            code = ci_steps.run_job(table(body), "linux", None, out=buffer, alone_on_red=True,
+                                    alone_deadline=time.time() + 30)
+            out = buffer.getvalue()
+            self.assertEqual(code, 0, out)
+            self.assertFalse(Path(tmp, "big").exists(), out)
+        self.assertIn("step big skipped:", out)
+        self.assertIn("no blocking step failed yet", out)
+
+    def test_a_green_job_with_budget_left_runs_its_alone_steps(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            body = (f'[step.big]\njob = "linux"\nalone = true\nrun = "touch {tmp}/big"\n'
+                    '[step.green]\njob = "linux"\nrun = "true"\n')
+            buffer = io.StringIO()
+            code = ci_steps.run_job(table(body), "linux", None, out=buffer, alone_on_red=True,
+                                    alone_deadline=time.time() + 3600)
+            self.assertEqual(code, 0, buffer.getvalue())
+            self.assertTrue(Path(tmp, "big").exists(), buffer.getvalue())
+
     def test_alone_on_red_cuts_an_alone_step_at_the_jobs_budget(self) -> None:
         body = ('[step.big]\njob = "linux"\nalone = true\ntimeout = 600\nrun = "sleep 60"\n'
                 '[step.red]\njob = "linux"\nrun = "exit 3"\n')
