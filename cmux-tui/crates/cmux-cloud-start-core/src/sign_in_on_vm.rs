@@ -15,7 +15,9 @@
 //! (acpmux `agent_login.rs`). API keys (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, an
 //! `ANTHROPIC_AUTH_TOKEN` endpoint key) go as before.
 //!
-//! Off by default (new defaults stay flagged until tested on a real Cloud machine).
+//! Off by default (new defaults stay flagged until tested on a real Cloud machine). AutoCloud on
+//! (`cloud.autoCloud`, itself default off) turns the rule on with it ([`decide`]; hq first-run
+//! cases G1): an explicit off in [`ENV`] still keeps the Mac keychain path, the person's own opt-in.
 
 /// The flag: `1`, `true`, `on` or `yes` turns the rule on. Read by the Mac's acpmux and by
 /// `cmux link agent move`.
@@ -34,6 +36,26 @@ pub const CLAUDE_SUBSCRIPTION_PREFIX: &str = "sk-ant-oat";
 /// Whether the flag is on in this process's environment.
 pub fn enabled() -> bool {
     parse(std::env::var(ENV).ok().as_deref())
+}
+
+/// Whether the rule is on for an [`ENV`] value and AutoCloud: an explicit on or off in [`ENV`]
+/// wins; unset (or a word that is neither), AutoCloud on turns it on. Leo, 2026-11-29: "then you
+/// have your claude or chatgpt or gemini go on there. and then new chats the user starts would use
+/// that existing login and simply spin up another one."
+pub fn decide(env: Option<&str>, auto_cloud: bool) -> bool {
+    parse(env) || (!explicit_off(env) && auto_cloud)
+}
+
+/// [`decide`] with this process's [`ENV`].
+pub fn enabled_with_auto_cloud(auto_cloud: bool) -> bool {
+    decide(std::env::var(ENV).ok().as_deref(), auto_cloud)
+}
+
+/// Whether `value` turns the rule off by name: `0`, `false`, `off` or `no`.
+fn explicit_off(value: Option<&str>) -> bool {
+    value.is_some_and(|v| {
+        matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no")
+    })
 }
 
 /// [`enabled`] for a given value (tests, and callers that read the env themselves).
@@ -67,6 +89,24 @@ mod tests {
         }
         for on in ["1", "true", "ON", " yes "] {
             assert!(parse(Some(on)), "{on}");
+        }
+    }
+
+    /// AutoCloud on turns the rule on unless the env says off by name; the env on wins either way.
+    #[test]
+    fn autocloud_turns_the_rule_on_unless_the_env_says_off() {
+        assert!(!decide(None, false));
+        assert!(decide(None, true));
+        assert!(decide(Some(""), true));
+        assert!(decide(Some("maybe"), true));
+        assert!(!decide(Some("maybe"), false));
+        for off in ["0", "off", "false", " NO "] {
+            assert!(!decide(Some(off), true), "{off}");
+            assert!(!decide(Some(off), false), "{off}");
+        }
+        for on in ["1", "true", "on", "yes"] {
+            assert!(decide(Some(on), false), "{on}");
+            assert!(decide(Some(on), true), "{on}");
         }
     }
 

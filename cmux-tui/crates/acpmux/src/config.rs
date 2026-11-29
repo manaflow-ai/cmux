@@ -2230,8 +2230,17 @@ mod web_url_tests;
 
 impl Config {
     /// Whether subscription logins sign in on the Cloud machine only: `cloudSignInOnVm` in the
-    /// config, or `CMUX_CLOUD_SIGN_IN_ON_VM` on in this daemon's env.
+    /// config, `CMUX_CLOUD_SIGN_IN_ON_VM` on in this daemon's env, or AutoCloud on
+    /// (`cloud.autoCloud`, read now) unless that env says off ([`Self::cloud_sign_in_on_vm_with`]).
     pub fn cloud_sign_in_on_vm(&self) -> bool {
-        self.cloud_sign_in_on_vm || cmux_cloud_start_core::sign_in_on_vm::enabled()
+        self.cloud_sign_in_on_vm_with(
+            std::env::var(cmux_cloud_start_core::sign_in_on_vm::ENV).ok().as_deref(),
+            crate::placement::auto_cloud_on(),
+        )
+    }
+
+    /// [`Self::cloud_sign_in_on_vm`] for a given env value and AutoCloud setting.
+    pub fn cloud_sign_in_on_vm_with(&self, env: Option<&str>, auto_cloud: bool) -> bool {
+        self.cloud_sign_in_on_vm || cmux_cloud_start_core::sign_in_on_vm::decide(env, auto_cloud)
     }
 }

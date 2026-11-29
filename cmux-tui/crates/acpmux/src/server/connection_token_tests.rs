@@ -520,8 +520,53 @@ async fn subscription_device_methods_require_person_proof() {
 /// setup token is delivered: this test fails when the cut is reverted.
 #[tokio::test]
 async fn under_the_sign_in_on_machine_rule_no_subscription_login_crosses_the_machine_session() {
-    const SETUP_TOKEN: &str = "sk-ant-oat01-stub-subscription-token";
-    const API_KEY: &str = "sk-ant-api03-stub-api-key";
+    let SavedLogins { _home, config, token, key, pasted } = saved_logins();
+
+    let leaks = |reply: &Value| {
+        let text = reply.to_string();
+        ["sk-ant-oat", "CLAUDE_CODE_OAUTH_TOKEN", "CMUX_CHATGPT_ACCESS_TOKEN", SETUP_TOKEN]
+            .into_iter()
+            .filter(|needle| text.contains(needle))
+            .collect::<Vec<_>>()
+    };
+
+    let mut on = config.clone();
+    on.cloud_sign_in_on_vm = true;
+    let hub = hub_with_config(on);
+    let mut rpc = Rpc::connect(&hub, &Who::Person).await;
+    for id in [token.as_str(), "chatgpt", pasted.as_str()] {
+        let reply = rpc.call(method::MUX_CONNECTIONS_CREDENTIAL, json!({"id": id})).await;
+        assert_eq!(
+            reply["error"]["data"]["reason"],
+            cmux_cloud_start_core::sign_in_on_vm::REASON,
+            "{id}: {reply}"
+        );
+        assert!(reply.get("result").is_none(), "{id}: {reply}");
+        assert_eq!(leaks(&reply), Vec::<&str>::new(), "{id}");
+    }
+    let delivered = rpc.call(method::MUX_CONNECTIONS_CREDENTIAL, json!({"id": key})).await;
+    assert_eq!(delivered["result"]["env"], json!({"ANTHROPIC_API_KEY": API_KEY}), "{delivered}");
+
+    let hub = hub_with_config(config);
+    let mut rpc = Rpc::connect(&hub, &Who::Person).await;
+    let before = rpc.call(method::MUX_CONNECTIONS_CREDENTIAL, json!({"id": token})).await;
+    assert_eq!(before["result"]["env"], json!({"ANTHROPIC_AUTH_TOKEN": SETUP_TOKEN}), "{before}");
+}
+
+const SETUP_TOKEN: &str = "sk-ant-oat01-stub-subscription-token";
+const API_KEY: &str = "sk-ant-api03-stub-api-key";
+
+/// A config in a fresh home with a Claude setup token, an Anthropic API key, a setup token pasted
+/// as an OpenAI key, and a ChatGPT plan (`chatgpt`) saved; `cloudSignInOnVm` off.
+struct SavedLogins {
+    _home: tempfile::TempDir,
+    config: Config,
+    token: String,
+    key: String,
+    pasted: String,
+}
+
+fn saved_logins() -> SavedLogins {
     let home = tempfile::tempdir().unwrap();
     let write = |name: &str, value: &str| {
         let path = home.path().join(name);
@@ -560,34 +605,64 @@ async fn under_the_sign_in_on_machine_rule_no_subscription_login_crosses_the_mac
     }))
     .unwrap();
     crate::routes::add(dir.as_deref(), "chatgpt", &plan, false).unwrap();
+    SavedLogins { _home: home, config, token: token.id, key, pasted }
+}
 
-    let leaks = |reply: &Value| {
-        let text = reply.to_string();
-        ["sk-ant-oat", "CLAUDE_CODE_OAUTH_TOKEN", "CMUX_CHATGPT_ACCESS_TOKEN", SETUP_TOKEN]
-            .into_iter()
-            .filter(|needle| text.contains(needle))
-            .collect::<Vec<_>>()
-    };
+/// hq first-run case G1 (Leo, 2026-11-29: "then you have your claude or chatgpt or gemini go on
+/// there. and then new chats the user starts would use that existing login and simply spin up
+/// another one."): with `cloud.autoCloud` on in the settings file and `cloudSignInOnVm` off, the
+/// rule is on: the setup token is refused with `connections.sign_in_on_machine`. An explicit
+/// `CMUX_CLOUD_SIGN_IN_ON_VM=0` keeps the Mac path: the token is delivered. Each case runs in a
+/// child of this test binary with its own settings file and env
+/// ([`autocloud_turns_on_sign_in_on_the_machine_child`]); the process env is never changed here.
+#[test]
+fn autocloud_turns_on_sign_in_on_the_machine_unless_the_env_says_off() {
+    let settings = tempfile::tempdir().unwrap();
+    let file = settings.path().join("cmux-next.json");
+    std::fs::write(&file, r#"{"cloud": {"autoCloud": true}}"#).unwrap();
+    for (env, expect) in [(None, "refuse"), (Some("0"), "deliver")] {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args([
+                "--exact",
+                "server::connection_token_tests::autocloud_turns_on_sign_in_on_the_machine_child",
+            ])
+            .args(["--nocapture", "--test-threads", "1"])
+            .env(crate::user_settings::CONFIG_OVERRIDE, &file)
+            .env("ACPMUX_TEST_AUTOCLOUD_SIGN_IN_CHILD", expect)
+            .env_remove(cmux_cloud_start_core::sign_in_on_vm::ENV);
+        if let Some(value) = env {
+            child.env(cmux_cloud_start_core::sign_in_on_vm::ENV, value);
+        }
+        let output = child.output().unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{env:?} {expect}: {stdout}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
 
-    let mut on = config.clone();
-    on.cloud_sign_in_on_vm = true;
-    let hub = hub_with_config(on);
+/// [`autocloud_turns_on_sign_in_on_the_machine_unless_the_env_says_off`]'s check, in a process
+/// started with the settings file and env; outside one it has nothing to check.
+#[tokio::test]
+async fn autocloud_turns_on_sign_in_on_the_machine_child() {
+    let Some(expect) = std::env::var_os("ACPMUX_TEST_AUTOCLOUD_SIGN_IN_CHILD") else { return };
+    assert!(crate::placement::auto_cloud_on(), "the child's settings file turns AutoCloud on");
+    let SavedLogins { _home, config, token, .. } = saved_logins();
+    assert!(!config.cloud_sign_in_on_vm);
+    let hub = hub_with_config(config);
     let mut rpc = Rpc::connect(&hub, &Who::Person).await;
-    for id in [token.id.as_str(), "chatgpt", pasted.as_str()] {
-        let reply = rpc.call(method::MUX_CONNECTIONS_CREDENTIAL, json!({"id": id})).await;
+    let reply = rpc.call(method::MUX_CONNECTIONS_CREDENTIAL, json!({"id": token})).await;
+    if expect == "refuse" {
         assert_eq!(
             reply["error"]["data"]["reason"],
             cmux_cloud_start_core::sign_in_on_vm::REASON,
-            "{id}: {reply}"
+            "{reply}"
         );
-        assert!(reply.get("result").is_none(), "{id}: {reply}");
-        assert_eq!(leaks(&reply), Vec::<&str>::new(), "{id}");
+        assert!(!reply.to_string().contains(SETUP_TOKEN), "{reply}");
+    } else {
+        assert_eq!(reply["result"]["env"], json!({"ANTHROPIC_AUTH_TOKEN": SETUP_TOKEN}), "{reply}");
     }
-    let delivered = rpc.call(method::MUX_CONNECTIONS_CREDENTIAL, json!({"id": key})).await;
-    assert_eq!(delivered["result"]["env"], json!({"ANTHROPIC_API_KEY": API_KEY}), "{delivered}");
-
-    let hub = hub_with_config(config);
-    let mut rpc = Rpc::connect(&hub, &Who::Person).await;
-    let before = rpc.call(method::MUX_CONNECTIONS_CREDENTIAL, json!({"id": token.id})).await;
-    assert_eq!(before["result"]["env"], json!({"ANTHROPIC_AUTH_TOKEN": SETUP_TOKEN}), "{before}");
 }

@@ -101,9 +101,10 @@ impl Refusal {
 }
 
 /// The login on stdin, bounded by [`MAX_STDIN_BYTES`]; a subscription login is refused under
-/// [`crate::sign_in_on_vm::ENV`] ([`read_with`]).
-pub fn read(stdin: &[u8]) -> Result<Login, Refusal> {
-    read_with(stdin, crate::sign_in_on_vm::enabled())
+/// [`crate::sign_in_on_vm::ENV`], or with AutoCloud on (`auto_cloud`) unless that env says off
+/// ([`crate::sign_in_on_vm::decide`], [`read_with`]).
+pub fn read(stdin: &[u8], auto_cloud: bool) -> Result<Login, Refusal> {
+    read_with(stdin, crate::sign_in_on_vm::enabled_with_auto_cloud(auto_cloud))
 }
 
 /// [`read`] with the sign-in-on-machine rule given: `on_machine` refuses any variable that
