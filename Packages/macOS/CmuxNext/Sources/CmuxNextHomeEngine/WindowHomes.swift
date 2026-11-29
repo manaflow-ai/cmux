@@ -62,12 +62,12 @@ public final class WindowHomes {
     private var pendingClose: Set<String> = []
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "home")
 
-    /// Counts each window Home's dock move (``HomeDock``), so no caller is handed the pane it closes.
-    private let settle: HomeDockSettle?
+    /// The app's one ``HomeDockSettle``: the store's Home's dock steps and every window Home's dock move
+    /// (``HomeDock``), so no caller is handed the pane a move closes.
+    public let settle = HomeDockSettle()
 
-    public init(host: any WindowHomeHost, settle: HomeDockSettle? = nil) {
+    public init(host: any WindowHomeHost) {
         self.host = host
-        self.settle = settle
     }
 
     /// The Home window `window` shows: the store's home when the window holds it, else the

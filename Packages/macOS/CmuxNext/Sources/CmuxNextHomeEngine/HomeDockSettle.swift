@@ -11,7 +11,7 @@ public import Observation
 /// One owner for that pane id: while ``isSettling(store:)`` holds, the app's control topology is settling, so
 /// `snapshot.get` reports `loaded: false` and `settling: true` and the control router holds the methods that act on a
 /// pane (`ControlRouter.settledLayout`); once the move is applied they get the dock's pane. The app owns one
-/// (`AppServices.homeDockSettle`): its launch arms it, `HomeService.ensureHomeWorkspace` begins and ends each ensure's
+/// (``WindowHomes/settle``): its launch arms it, `HomeService.ensureHomeWorkspace` begins and ends each ensure's
 /// steps, and ``HomeDock`` counts every dock move, the store's Home's and each window Home's.
 @MainActor @Observable
 public final class HomeDockSettle {
