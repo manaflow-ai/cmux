@@ -210,7 +210,7 @@ fn only_the_person_stops_all() {
         Err(LeaseError::UserOriginRequired)
     );
     assert!(table.get("t1").is_some());
-    assert_eq!(table.apply(&LeaseOp::StopAll, &user(), 3).unwrap(), vec![]);
+    assert_eq!(table.apply(&LeaseOp::StopAll, &user(), 3).unwrap().len(), 1, "the person's ends t1");
     assert_eq!(
         table.apply(&LeaseOp::StopAll, &user(), 4).unwrap(),
         vec![],
