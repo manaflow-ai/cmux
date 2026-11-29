@@ -2751,6 +2751,7 @@ export class AcpmuxDirectClient {
     // cursor may repeat a boundary record while a page cache catches up, so merge by seq before
     // handing the replay reducer its source of truth.
     const events = new Map<number, EventRecord>();
+    // ends: `after` moves to the page's `through` each pass; a pass that moves nothing throws, and the last page returns.
     for (let after = 0; ;) {
       const page = await this.typed("_acpmux/events", {
         sessionId,
@@ -4998,6 +4999,10 @@ export class AcpmuxDirectClient {
     void this.refreshBrowserWorkspaces();
     this.recheckSenders(this.sessions);
     this.learnChatThread();
+    // A started task's chat the open could not see yet: an open drawn from its attach (#55175)
+    // replays the offer's decision before this list names that chat, so its row takes the chat's
+    // status, and a running chat its hidden attach for the latest tool call, from this list.
+    for (const child of new Set(this.offerChildIds())) this.childChanged(child);
     // Something in this page asked for every chat: a list read anew reads its later pages again.
     if (allSessionsWanted()) this.readAllSessions();
     const shown = this.selectedSessionId;
@@ -5151,6 +5156,7 @@ export class AcpmuxDirectClient {
     const unavailable = chatUnavailable({
       ...(this.missingPeer !== undefined ? { peer: this.missingPeer } : {}),
       peers: this.peerStatus,
+      links: this.peerLinks,
       waitedMs: Date.now() - this.missingSince,
       seenListed: this.missingReason === "leftListWhileShown",
       ambiguousName: this.missingAmbiguous,
@@ -7143,11 +7149,11 @@ export class AcpmuxDirectClient {
   /// lacks is answered as a plain page or asked again (`sendAttach`), so it is no miss. A hold
   /// whose switch has not answered yet is a miss too: what goes out next is unknown.
   private guessHeld(early: EarlyAttach, guess: HandshakeGuess): boolean {
-    if (this.localOrigin !== guess.local) return false;
-    if (this.chatRows.asks(guess.capabilities) === this.chatRows.asks(this.capabilities)) return true;
-    const held = early.sent.switched === true && !early.sent.hold;
-    // A hold sent to a daemon without one: the chat leaves the store, so the next attach is plain.
-    if (!held) this.chatRows.close();
+    const sameSwitch = this.chatRows.asks(guess.capabilities) === this.chatRows.asks(this.capabilities);
+    const held = this.localOrigin === guess.local && (sameSwitch || (early.sent.switched === true && !early.sent.hold));
+    // A switch guessed for a daemon without the hold: the chat leaves the store, so the next attach is
+    // plain. On an origin miss too, or the attach asked again would be the hold to that daemon.
+    if (!held && !sameSwitch) this.chatRows.close();
     return held;
   }
 
@@ -8330,6 +8336,12 @@ export class AcpmuxDirectClient {
     const outputs = [...this.streamedOutputs].filter(([key]) => keys.has(key));
     // The opener's own rows stay: a page that starts inside its turn draws them first.
     const openerSeq = opener?.seq;
+    // The prompts that leave stay on the rail as indexed ones (`shownEarlierPrompts`), as a window's top keeps
+    // them (`shedWindowTop`): count-only, each tick lost its label and its key (`pending:N`), and the turn-end
+    // commit remounted every one of them (56-104 rail entries at 6,000 rows, composer-typing bench --probe).
+    for (const head of this.promptsHeldIn(-Infinity, this.events[cut]!.seq))
+      if (head.seq !== openerSeq) this.shedPrompts.set(head.seq, head);
+    this.shedPromptsVersion += 1;
     this.dropHeldRun(
       0,
       cut,
@@ -8708,6 +8720,7 @@ export class AcpmuxDirectClient {
         at: row.at,
         text: String(row.text ?? "").slice(0, 240),
         ...(row.promptId ? { promptId: row.promptId } : {}),
+        ...(sentByPerson(row) ? {} : { others: true as const }),
       });
     }
     return prompts;
@@ -11090,10 +11103,14 @@ export class AcpmuxDirectClient {
         // Its queued line, if the result waited, gives way to this prompt's.
         if (received) this.rows.delete(`received-${received.offerId}`);
         if (received) this.receivedOffers.add(received.offerId);
-        // The steer this prompt is (its turn ended first) was never read: its row gives way to this one.
+        // The steer this prompt is (its turn ended first, unread) keeps its place and reads as read; this
+        // record opens its turn as a hidden row (`openCarriedTurn`, design S2: its place is its send).
         const steered = msg.steer !== true && promptId ? this.steerRows.get(promptId) : undefined;
+        const keptSteer = steered !== undefined && this.rows.get(steered)?.kind === "user" ? steered : undefined;
         if (promptId && steered) {
-          this.rows.delete(steered);
+          const kept = this.rows.get(steered);
+          if (kept?.kind === "user" && kept.steer !== "landed")
+            this.rows.set(steered, { ...kept, steer: "landed", version: kept.version + 1 });
           this.steerRows.delete(promptId);
           this.waitingSteers = this.waitingSteers.filter((waiting) => waiting.rowId !== steered);
         }
@@ -11112,13 +11129,17 @@ export class AcpmuxDirectClient {
         if (continues) this.continueTurn(promptId!);
         else if (this.awaiting !== undefined && msg.steer !== true) this.dropContinuation(this.awaiting);
         const durableRowId =
-          optimisticRowId ??
-          (fallbackPromptId ? this.promptRowKeys.get(fallbackPromptId) : undefined) ??
-          `user-${event.seq}`;
-        if (fallbackPromptId) this.promptRowKeys.set(fallbackPromptId, durableRowId);
+          keptSteer !== undefined
+            ? `carried-${keptSteer}`
+            : (optimisticRowId ??
+              (fallbackPromptId ? this.promptRowKeys.get(fallbackPromptId) : undefined) ??
+              `user-${event.seq}`);
+        // The row that shows the person's message: the kept steer's, when this record opens its turn.
+        const personRowId = keptSteer ?? durableRowId;
+        if (fallbackPromptId) this.promptRowKeys.set(fallbackPromptId, personRowId);
         if (incoming?.kind === "inbox")
           for (const thread of incoming.notice.threads)
-            for (const id of thread.promptIds) this.inboxClaimRows.set(id, durableRowId);
+            for (const id of thread.promptIds) this.inboxClaimRows.set(id, personRowId);
         // A new list, never one changed in place: the snapshot names its rows by the list's identity.
         if (steer === "waiting") this.waitingSteers = [...this.waitingSteers, { rowId: durableRowId, promptId }];
         if (steer === "waiting" && promptId) this.steerRows.set(promptId, durableRowId);
@@ -11131,53 +11152,59 @@ export class AcpmuxDirectClient {
         )
           this.lateSteers = [...this.lateSteers, durableRowId];
         const optimisticRow = optimisticRowId ? this.rows.get(optimisticRowId) : undefined;
-        this.rows.set(durableRowId, {
-          id: durableRowId,
-          version: (optimisticRow?.version ?? 0) + 1,
-          at: event.at,
-          kind: "user",
-          ...shown,
-          ...(untyped ? { untyped } : {}),
-          ...(sentByChief(msg) ? { from: "chief" as const } : {}),
-          ...(!untyped && promptAuthor(msg) ? { author: promptAuthor(msg) } : {}),
-          ...(!untyped && cliHost(msg.client) ? { viaCli: cliHost(msg.client) } : {}),
-          // Where it came from, under the person's prompt or another agent's message alike: a
-          // harness shell's send names its sender and carries its claim too.
-          ...((!untyped || incoming?.kind === "message") && promptId && this.sentFromPrompts.has(promptId)
-            ? { sentFrom: this.sentFromPrompts.get(promptId) }
-            : {}),
-          ...(!untyped && recordedAgentText(msg.agentText) ? { agentText: recordedAgentText(msg.agentText) } : {}),
-          ...(received ? { received } : {}),
-          ...(steer ? { steer } : {}),
-          ...(continues ? { continues } : {}),
-          ...(steer === "waiting" && promptId ? { steerPromptId: promptId } : {}),
-          ...(promptId ? { promptId } : {}),
-          ...(typeof msg.turnId === "string" ? { turnId: msg.turnId } : {}),
-          // Each image keeps the bytes and size the pane's own row drew it with, so the echo lands
-          // at the same size (imageEntries.ts withSentShapes). A prompt that waited in the queue has
-          // no row of its own: its attachments are the shape source.
-          ...(promptImages(msg.images).length > 0 && {
-            images: withSentShapes(
-              promptImages(msg.images),
-              optimisticRow?.images ??
-                (fallbackPromptId
-                  ? attachedImages(this.optimisticPromptAttachments.get(fallbackPromptId) ?? [])
-                  : undefined),
-            ),
-          }),
-          ...(inlineParts?.length ? { inlineParts } : {}),
-          // The blocks the composer sent as pastes, by where they sit in the text acpmux recorded;
-          // only while the row shows that text as recorded (a harness note it hides moves them).
-          ...(shown.text === raw &&
-            pasteRanges(msg.pasted, raw).length > 0 && { pasted: pasteRanges(msg.pasted, raw) }),
-          ...(fallbackPromptId && this.optimisticPromptAttachments.get(fallbackPromptId)?.length
-            ? { retryAttachments: this.optimisticPromptAttachments.get(fallbackPromptId) }
-            : {}),
-        });
-        if (optimisticRowId) this.rows.adoptEventOrder(durableRowId);
+        if (keptSteer !== undefined) {
+          this.openCarriedTurn(keptSteer, typeof msg.turnId === "string" ? msg.turnId : undefined, event.at);
+          if (fallbackPromptId) this.setDelivery(fallbackPromptId, { state: "read", readAt: event.at }, keptSteer);
+        }
+        if (keptSteer === undefined) {
+          this.rows.set(durableRowId, {
+            id: durableRowId,
+            version: (optimisticRow?.version ?? 0) + 1,
+            at: event.at,
+            kind: "user",
+            ...shown,
+            ...(untyped ? { untyped } : {}),
+            ...(sentByChief(msg) ? { from: "chief" as const } : {}),
+            ...(!untyped && promptAuthor(msg) ? { author: promptAuthor(msg) } : {}),
+            ...(!untyped && cliHost(msg.client) ? { viaCli: cliHost(msg.client) } : {}),
+            // Where it came from, under the person's prompt or another agent's message alike: a
+            // harness shell's send names its sender and carries its claim too.
+            ...((!untyped || incoming?.kind === "message") && promptId && this.sentFromPrompts.has(promptId)
+              ? { sentFrom: this.sentFromPrompts.get(promptId) }
+              : {}),
+            ...(!untyped && recordedAgentText(msg.agentText) ? { agentText: recordedAgentText(msg.agentText) } : {}),
+            ...(received ? { received } : {}),
+            ...(steer ? { steer } : {}),
+            ...(continues ? { continues } : {}),
+            ...(steer === "waiting" && promptId ? { steerPromptId: promptId } : {}),
+            ...(promptId ? { promptId } : {}),
+            ...(typeof msg.turnId === "string" ? { turnId: msg.turnId } : {}),
+            // Each image keeps the bytes and size the pane's own row drew it with, so the echo lands
+            // at the same size (imageEntries.ts withSentShapes). A prompt that waited in the queue has
+            // no row of its own: its attachments are the shape source.
+            ...(promptImages(msg.images).length > 0 && {
+              images: withSentShapes(
+                promptImages(msg.images),
+                optimisticRow?.images ??
+                  (fallbackPromptId
+                    ? attachedImages(this.optimisticPromptAttachments.get(fallbackPromptId) ?? [])
+                    : undefined),
+              ),
+            }),
+            ...(inlineParts?.length ? { inlineParts } : {}),
+            // The blocks the composer sent as pastes, by where they sit in the text acpmux recorded;
+            // only while the row shows that text as recorded (a harness note it hides moves them).
+            ...(shown.text === raw &&
+              pasteRanges(msg.pasted, raw).length > 0 && { pasted: pasteRanges(msg.pasted, raw) }),
+            ...(fallbackPromptId && this.optimisticPromptAttachments.get(fallbackPromptId)?.length
+              ? { retryAttachments: this.optimisticPromptAttachments.get(fallbackPromptId) }
+              : {}),
+          });
+        }
+        if (optimisticRowId && keptSteer === undefined) this.rows.adoptEventOrder(durableRowId);
         // A steer sits where the person sent it, not where acpmux heard it (`keepSentPlace`).
         if (steer === "waiting") this.rows.keepSentPlace(durableRowId);
-        if (fallbackPromptId) {
+        if (fallbackPromptId && keptSteer === undefined) {
           const attachments = this.optimisticPromptAttachments.get(fallbackPromptId);
           if (attachments?.length) this.retryAttachments.set(durableRowId, attachments);
           const input = this.optimisticPromptInputs.get(fallbackPromptId);
@@ -11243,7 +11270,7 @@ export class AcpmuxDirectClient {
         this.turnPrompt = typeof msg.promptId === "string" && msg.promptId ? promptRoot(msg.promptId) : undefined;
         if (startedTurnId) this.currentToolScope = `turn:${startedTurnId}`;
         else if (agentStarted) this.currentToolScope = `event:${event.seq}`;
-        this.carryPrompts(msg.carried, startedTurnId);
+        this.carryPrompts(msg.carried, startedTurnId, event.at);
         this.turnOpen = true;
         this.turnEndSeen = false;
         this.turnStartedAtMs = event.at;
@@ -12092,13 +12119,17 @@ export class AcpmuxDirectClient {
   }
 
   /// The prompts a turn ended without reading, which acpmux carried into this new turn
-  /// (`turn_started.carried.promptIds`): sent as steers into the turn before, they were never part
-  /// of it. Each row moves to where this turn starts and opens it, so the earlier turn's reply (one
-  /// to a background notice, say) no longer draws under the person's message as if it answered it
-  /// (Leo, 2026-11-12, on a "No change." under his "hm? what happened here").
-  private carryPrompts(carried: unknown, turnId: string | undefined): void {
+  /// (`turn_started.carried.promptIds`). A steer the person sent into the turn before keeps its
+  /// place: its place is its send, never its read (hq docs/design/transcript-steer-and-fold-order.md
+  /// S2), and the ended turn draws prompt, Worked for, steer, reply (S8, conversation/turns.ts
+  /// `lateSteersLast`). It reads as read now, and a hidden row opens the carried turn under the ended
+  /// one (`openCarriedTurn`). Moved to where this turn starts, the person's message jumped under the
+  /// reply he had sent it before (Leo, 2026-11-29, on his message dropping under a reply he sent it
+  /// during: the ordering broke entirely). A carried prompt that drew no steer row moves here as before.
+  private carryPrompts(carried: unknown, turnId: string | undefined, at: number): void {
     const ids = (carried as { promptIds?: unknown } | undefined)?.promptIds;
     if (!Array.isArray(ids)) return;
+    let opener: string | undefined;
     for (const id of ids) {
       if (typeof id !== "string") continue;
       const rowId = this.steerRows.get(id) ?? this.promptRowKeys.get(id);
@@ -12107,6 +12138,11 @@ export class AcpmuxDirectClient {
       this.steerRows.delete(id);
       this.waitingSteers = this.waitingSteers.filter((waiting) => waiting.rowId !== rowId);
       this.lateSteers = this.lateSteers.filter((late) => late !== rowId);
+      if (row.steer !== undefined) {
+        if (row.steer !== "landed") this.rows.set(rowId, { ...row, steer: "landed", version: row.version + 1 });
+        opener ??= rowId;
+        continue;
+      }
       const { steer: _steer, steerPromptId: _steerPromptId, ...rest } = row;
       this.rows.set(rowId, {
         ...rest,
@@ -12115,6 +12151,27 @@ export class AcpmuxDirectClient {
       });
       this.rows.adoptEventOrder(rowId);
     }
+    if (opener !== undefined) this.openCarriedTurn(opener, turnId, at);
+  }
+
+  /// The hidden prompt row that opens a turn carrying the person's steer `person`, which keeps its
+  /// place in the turn before (`carryPrompts`): the carried turn's rows draw as their own turn, under
+  /// the ended one's footer, with no second copy of the message. Never a silent turn
+  /// (silentTurns.ts): it answers the person.
+  private openCarriedTurn(person: string, turnId: string | undefined, at: number): void {
+    const id = `carried-${person}`;
+    const prior = this.rows.get(id);
+    this.rows.set(id, {
+      id,
+      version: (prior?.version ?? 0) + 1,
+      at,
+      kind: "user",
+      text: "",
+      untyped: true,
+      incoming: { kind: "hidden" },
+      carries: person,
+      ...(turnId !== undefined ? { turnId } : {}),
+    });
   }
 
   /// The waiting steers (or the one `promptId` names) were read: their rows say so.
@@ -17629,28 +17686,27 @@ export class AcpmuxDirectClient {
     const sessionId = this.selectedSessionId;
     if (!sessionId || !this.seqHistoryLeft() || !this.firstSeq) return NO_EARLIER_PROMPTS;
     const index = this.promptIndex;
-    if (!index || index.sessionId !== sessionId || index.generation !== this.selectionGeneration) {
-      void this.readPromptIndex(sessionId, this.firstSeq);
-      return NO_EARLIER_PROMPTS;
-    }
+    const current = index && index.sessionId === sessionId && index.generation === this.selectionGeneration;
     // A read that failed (a reconnect cut it, a peer's read deadline) is asked again by the next
     // snapshot past its back-off, PROMPT_INDEX_TRIES reads in all; the rail's hover asks past that.
-    if (index.failed && index.tries < PROMPT_INDEX_TRIES && Date.now() >= index.retryAt) {
+    if (!current) void this.readPromptIndex(sessionId, this.firstSeq);
+    else if (index.failed && index.tries < PROMPT_INDEX_TRIES && Date.now() >= index.retryAt)
       void this.readPromptIndex(sessionId, this.firstSeq, index.tries);
-      return NO_EARLIER_PROMPTS;
-    }
-    if (!index.heads) return NO_EARLIER_PROMPTS;
+    // Until the index names them, the prompts a shed let go of (`shedOlderHeld`, `shedWindowTop`) are the
+    // earlier ones the pane knows; the rest stay count-only (`promptCountAwaited`).
+    const heads = (current && !index.failed && index.heads) || NO_EARLIER_PROMPTS;
+    if (heads === NO_EARLIER_PROMPTS && this.shedPrompts.size === 0) return NO_EARLIER_PROMPTS;
     // The turn opener drawn above the held page is held: only prompts before it are earlier.
     const before = Math.min(this.firstSeq, this.turnOpener?.seq ?? Infinity);
     const kept = this.earlierShown;
-    if (kept && kept.heads === index.heads && kept.before === before && kept.shed === this.shedPromptsVersion)
+    if (kept && kept.heads === heads && kept.before === before && kept.shed === this.shedPromptsVersion)
       return kept.list;
     // Prompts a window let go of from its top (`shedWindowTop`) that the index, read at the open, does not name.
     const list =
       this.shedPrompts.size > 0
-        ? PromptHeads.merged(index.heads, this.shedPrompts.values(), -Infinity, before)
-        : PromptHeads.before(index.heads, before);
-    this.earlierShown = { heads: index.heads, before, list, shed: this.shedPromptsVersion };
+        ? PromptHeads.merged(heads, this.shedPrompts.values(), -Infinity, before)
+        : PromptHeads.before(heads, before);
+    this.earlierShown = { heads, before, list, shed: this.shedPromptsVersion };
     return list;
   }
 

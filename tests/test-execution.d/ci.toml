@@ -307,8 +307,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_fleet_client_fetch.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_fleet_client_fetch.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_fleet_compilation_cache.py"
@@ -332,6 +331,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_fleet_vs_base.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_fleet_waits_fit_the_job.py"
 lane = "linux-guard"
 
 [[test]]
@@ -481,6 +484,10 @@ path = "tests/test_ci_ios_conventions_diff.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_ios_fast_cold_mac.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_ios_fast_dispatch.py"
 lane = "linux-guard"
 
@@ -505,11 +512,19 @@ path = "tests/test_ci_ios_presence_claims.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_ios_sim_public_user_agent.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_ios_verify_auto_at_land.py"
 lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_ios_verify_auto_request.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_verify_detach.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1049,6 +1064,10 @@ path = "tests/test_ci_reload_build_cache_keys.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_reload_build_no_cold_wait.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_repo_scripts_after_checkout.py"
 lane = "linux-guard"
 
@@ -1399,6 +1418,10 @@ path = "tests/test_ci_tui_build_first_attempt_cap.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_tui_lib_changed_tests.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_tui_rerun_leg_rereads_pool.py"
 lane = "linux-guard"
 
@@ -1440,6 +1463,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_warm_sources.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_web_bundles_compiler_cache.py"
 lane = "linux-guard"
 
 [[test]]
