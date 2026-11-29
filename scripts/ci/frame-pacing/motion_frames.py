@@ -16,8 +16,9 @@ palette's panel over it too: `above`), about 30 frames at 120 Hz after the key:
 
 The judge reads two things per recording, both from the strip's own per-frame report:
 
-- `blank`: a frame in which any shown pane's content area is one flat color that is in
-  neither the frame before the key nor the last frame (frame_strip's `blank`). cmux#58266:
+- `blank`: a frame in which any cell of a shown pane's content area (GRID x GRID cells a pane)
+  is one flat color that is in neither the frame before the key nor the last frame
+  (frame_strip's `blank`). cmux#58266:
   a zoom hid the pane it covered from its first frame, so that pane's Chromium page went to
   the window's backdrop until the growing pane reached it. Judged in every run.
 - `late`: under Reduce Motion a gesture lands in one step, so every frame after the key
@@ -47,6 +48,10 @@ MIN_FRAMES = 12
 TOLERANCE = 0.002
 # Downscale of each captured frame; frame_strip compares at this size.
 SCALE = 0.25
+# Each pane is judged as GRID x GRID cells (frame_strip's `grid`): a page that goes blank keeps its
+# toolbar, and a zoom's covered pane goes blank while the pane that zooms already covers part of it
+# (cmux#58266), so the whole pane rect is never one flat color while a cell of its page area is.
+GRID = 4
 # Frames a gesture may take to land under Reduce Motion: it lands in one step.
 MAX_LATE = {"zoom": 0, "unzoom": 0, "palette": 0, "palette_close": 0}
 
@@ -55,10 +60,11 @@ PAGE = """<!doctype html><meta charset="utf-8"><title>%(title)s</title>
 main{padding:20px;line-height:1.5}</style>
 <main><h1>%(title)s</h1>%(lines)s</main>
 """
-# Two pages unlike each other, so a covered pane, its backdrop and the pane over it all differ.
+# Two pages unlike each other and unlike a dark or light window backdrop (every channel step apart),
+# so a covered pane, the backdrop under it and the pane over it all differ in every cell.
 PAGES = {
-    "left": {"title": "Left page", "background": "#20242c", "ink": "#c8ccd4"},
-    "right": {"title": "Right page", "background": "#2b2130", "ink": "#e0c8a8"},
+    "left": {"title": "Left page", "background": "#e8c547", "ink": "#3a2a00"},
+    "right": {"title": "Right page", "background": "#3fb6d8", "ink": "#06263a"},
 }
 
 
@@ -74,7 +80,7 @@ def _strip(driver, folder: Path, key: str, modifiers: list[str]) -> dict:
     folder.mkdir(parents=True, exist_ok=True)
     reply = driver.call("debug.new_tab", {
         "action": "frame_strip", "key": key, "modifiers": modifiers, "dir": str(folder), "above": True,
-        "duration_ms": DURATION_MS, "scale": SCALE, "tolerance": TOLERANCE, "content": "focused",
+        "duration_ms": DURATION_MS, "scale": SCALE, "tolerance": TOLERANCE, "content": "focused", "grid": GRID,
     }, timeout=60)
     if "error" in reply:
         return {"error": f"frame_strip {'+'.join(modifiers + [key])}: {reply['error']}"}
@@ -107,7 +113,8 @@ def drive(driver, out: Path) -> None:
         pages[name] = path
 
     def evaluate(script: str):
-        result = driver.call("browser.page.eval", {"script": script}, timeout=20)
+        # A poll: `unavailable` ("the browser page reopened ...; retry") is a page not ready yet, retried until the bound.
+        result = driver.read("browser.page.eval", {"script": script}, timeout=20)
         return result.get("value") if "error" not in result else None
 
     def open_page(name: str) -> bool:
