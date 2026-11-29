@@ -152,10 +152,23 @@ class DarwinRestore(unittest.TestCase):
         self.assertTrue((tool / "arm64.complete").exists(), out.stdout + out.stderr)
         self.assertTrue((tool / "arm64" / "bin" / "node").exists())
 
+    def test_node_restores_on_a_self_hosted_mac_without_opt_in(self):
+        # Run 46245088990: setup-node on a self-hosted Mac hit the installation API rate limit.
+        out = self.run_script("restore", "node", "9.9.9", RUNNER_ENVIRONMENT="self-hosted")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        tool = self.home / "tool" / "node" / "9.9.9"
+        self.assertTrue((tool / "arm64.complete").exists(), out.stdout + out.stderr)
+
+    def test_github_hosted_mac_is_left_alone(self):
+        out = self.run_script("restore", "node", "9.9.9", RUNNER_ENVIRONMENT="github-hosted")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("not a Freestyle or self-hosted runner", out.stdout)
+        self.assertFalse((self.home / "tool" / "node" / "9.9.9").exists())
+
     def test_mac_without_opt_in_is_left_alone(self):
         out = self.run_script("restore", "bun", "8.8.8")
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertIn("not a Freestyle runner", out.stdout)
+        self.assertIn("not a Freestyle or self-hosted runner", out.stdout)
         # No bun is put there; only the directory setup-bun's own mkdir wants.
         self.assertFalse((self.home / ".bun" / "bin" / "bun").exists())
         self.assertTrue((self.home / ".bun" / "bin").is_dir())
