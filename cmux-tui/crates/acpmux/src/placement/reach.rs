@@ -285,6 +285,18 @@ pub fn mark_unplaceable(list: &mut Value, now: u64, failures: &Failures) -> usiz
     marked.len()
 }
 
+/// `_acpmux/peers` as `machine ls` lists it: [`mark_unplaceable`] against the failures on disk now.
+pub fn marked_now(mut list: Value) -> Value {
+    mark_unplaceable(&mut list, crate::store::now_ms(), &Failures::load());
+    list
+}
+
+/// The line `machine ls` prints under a row the pick passes over ([`PASSED_OVER`]), if it is one.
+pub fn passed_over_line(row: &Value) -> Option<String> {
+    let why = row.get(PASSED_OVER).and_then(Value::as_str)?;
+    Some(format!("{:<16} machine pick passes it over: {why}", ""))
+}
+
 #[cfg(test)]
 #[path = "reach_tests.rs"]
 mod tests;

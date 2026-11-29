@@ -446,36 +446,69 @@ pub(super) async fn run_bounded_noting(
         .stderr(Stdio::piped());
     let mut child = command.spawn().map_err(|e| CliError::Failed(format!("{e}")))?;
     let text = stdin.map(str::to_owned);
+    // Who writes the end: the waiter that gave up hands `late` to the command's own blocking
+    // task, which writes how it ended after the wait. No second task outlives the call: the
+    // blocking task the child already ends with does it.
+    let phase = Arc::new(std::sync::Mutex::new(Phase::Waiting));
+    let ends = phase.clone();
     let run = tokio::task::spawn_blocking(move || {
-        if let (Some(text), Some(mut pipe)) = (text, child.stdin.take()) {
-            use std::io::Write as _;
-            // Dropping the pipe after the write is the end of the prompt.
-            pipe.write_all(text.as_bytes())?;
+        let out = (|| {
+            if let (Some(text), Some(mut pipe)) = (text, child.stdin.take()) {
+                use std::io::Write as _;
+                // Dropping the pipe after the write is the end of the prompt.
+                pipe.write_all(text.as_bytes())?;
+            }
+            child.wait_with_output()
+        })();
+        let mut phase = ends.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Phase::Late(path) = &*phase {
+            write_outcome(path, &late_outcome(&out));
         }
-        child.wait_with_output()
+        *phase = Phase::Ended;
+        out
     });
     let mut run = run;
     match tokio::time::timeout(wait, &mut run).await {
         Err(_) => {
             if let Some(path) = late {
-                write_outcome(&path, &json!({"state": "pending", "at": crate::store::now_ms()}));
-                tokio::spawn(async move {
-                    let out = match run.await {
-                        Ok(out) => out,
-                        Err(e) => Err(std::io::Error::other(e.to_string())),
-                    };
-                    let outcome = late_outcome(&out);
-                    tokio::task::spawn_blocking(move || write_outcome(&path, &outcome));
-                });
+                let mut phase = phase.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                // Ended between the timeout and this lock: its answer is the caller's, below.
+                if matches!(*phase, Phase::Waiting) {
+                    write_outcome(
+                        &path,
+                        &json!({"state": "pending", "at": crate::store::now_ms()}),
+                    );
+                    *phase = Phase::Late(path);
+                    return Err(CliError::Late);
+                }
+            } else {
+                return Err(CliError::Late);
             }
-            Err(CliError::Late)
+            match run.await {
+                Ok(out) => answer(out, program, argv),
+                Err(e) => Err(CliError::Failed(format!("{e}"))),
+            }
         }
         Ok(Err(e)) => Err(CliError::Failed(format!("{e}"))),
-        Ok(Ok(Err(e))) => Err(CliError::Failed(format!("{e}"))),
-        Ok(Ok(Ok(out))) if out.status.success() => {
-            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-        }
-        Ok(Ok(Ok(out))) => {
+        Ok(Ok(out)) => answer(out, program, argv),
+    }
+}
+
+enum Phase {
+    Waiting,
+    Late(std::path::PathBuf),
+    Ended,
+}
+
+fn answer(
+    out: std::io::Result<std::process::Output>,
+    program: &str,
+    argv: &[String],
+) -> Result<String, CliError> {
+    match out {
+        Err(e) => Err(CliError::Failed(format!("{e}"))),
+        Ok(out) if out.status.success() => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
+        Ok(out) => {
             let err = String::from_utf8_lossy(&out.stderr);
             let why = err.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("").to_owned();
             let verb = argv.iter().find(|w| !w.starts_with('-')).map_or("", String::as_str);
