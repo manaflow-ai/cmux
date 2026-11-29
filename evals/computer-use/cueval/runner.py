@@ -22,7 +22,7 @@ from . import metrics
 from . import platform_env as penv
 from . import waterfall as wf
 from .mcp import McpClient
-from .tasks import ROOT, TaskEnv, Transcript, load_tasks, task_set_digest
+from .tasks import ROOT, TaskEnv, Transcript, load_tasks, prewarm, task_set_digest
 
 PROMPT_PATH = os.path.join(ROOT, "prompts", "system.md")
 
@@ -132,7 +132,11 @@ def run_claude(arm: dict, env_vars: dict, instruction: str, model: str, max_turn
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
         json.dump(armsmod.mcp_config(arm, env_vars), f)
         cfg = f.name
+    # --bare: a lean boot. No hooks, LSP, plugin sync, auto-memory, CLAUDE.md discovery, keychain reads or
+    # background prefetches; the route still comes from managed settings. With no session file or slash commands,
+    # boot to init on a lane VM went from 14.2 s to 6.8 s median (6 runs each).
     cmd = [os.environ.get("CUEVAL_CLAUDE", "claude"), "-p", instruction,
+           "--bare", "--no-session-persistence", "--disable-slash-commands",
            "--mcp-config", cfg, "--strict-mcp-config",
            "--tools", "",  # no built-in tools: the computer-use server is the only way to act
            "--allowedTools", f"mcp__{server}",
@@ -362,6 +366,10 @@ def run(arm_ids: list[str], agent: str, model: str, trials: int, out_dir: str, t
             order = list(arm_ids)
             rng.shuffle(order)  # interleave arms so drift in the machine or the model hits both
             schedule += [(trial, task, a) for a in order]
+    if not fake and plat == "macos" and os.environ.get("CUEVAL_PREWARM", "1") != "0":
+        # setup, outside every trial: a person's apps have launched before (prewarm's docstring)
+        with open(os.path.join(out_dir, "prewarm.json"), "w") as f:
+            json.dump(prewarm(tasks, os.path.join(out_dir, "work")), f)
     for trial, task, arm_id in schedule:
         arm = arms[arm_id]
         env = TaskEnv(task, os.path.join(out_dir, "work"), trial, seed, fake=fake)
