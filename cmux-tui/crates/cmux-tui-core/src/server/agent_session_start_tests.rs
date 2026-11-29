@@ -321,6 +321,24 @@ fn a_start_whose_route_cannot_serve_it_names_the_route() {
     let StartRefused(refusal, data) = StartRefused::of_session_new(down).naming(None);
     assert_eq!(refusal, Refusal::RouteUnavailable);
     assert_eq!(data, Some(json!({"reason": "route.unavailable"})));
+    // The check that refused the route passes as a code; free text never does.
+    let down = LinkError::Rpc(
+        "x".into(),
+        json!({"reason": "route.unavailable", "detail": "team.origin_missing"}),
+    );
+    let StartRefused(_, data) = StartRefused::of_session_new(down).naming(Some("claude"));
+    assert_eq!(
+        data,
+        Some(
+            json!({"reason": "route.unavailable", "detail": "team.origin_missing", "harness": "claude"})
+        )
+    );
+    let down = LinkError::Rpc(
+        "x".into(),
+        json!({"reason": "route.unavailable", "detail": "no origin at /etc/x"}),
+    );
+    let StartRefused(_, data) = StartRefused::of_session_new(down).naming(None);
+    assert_eq!(data, Some(json!({"reason": "route.unavailable"})));
     // Naming leaves every other refusal as it was, and a sign-in's own harness stays.
     assert_eq!(
         StartRefused::from(Refusal::Refused).naming(Some("cmux")),

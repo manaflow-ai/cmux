@@ -264,7 +264,7 @@ async fn a_discovered_claude_with_no_sign_in_gets_the_team_plane() {
     let refused = hub.spawn_profile_for(&account, &flagged, &none).await.err().unwrap();
     let data = refused.data.unwrap();
     assert_eq!(data["reason"], "route.unavailable");
-    eprintln!("DETAIL265 {}", data["detail"]);
+    assert_eq!(data["detail"], "login.not_applied");
 
     // A gateway selection supersedes a machine login even when the machine preference is own.
     std::fs::write(choice.join("claude"), "own\n").unwrap();
@@ -351,7 +351,7 @@ async fn a_discovered_claude_with_no_sign_in_gets_the_team_plane() {
     let refused = hub.spawn_profile_for(&requested, &personal, &none).await.err().unwrap();
     let data = refused.data.unwrap();
     assert_eq!(data["reason"], "route.unavailable");
-    eprintln!("DETAIL350 {}", data["detail"]);
+    assert_eq!(data["detail"], "team.origin_missing");
     assert_eq!(std::fs::read_to_string(choice.join("claude")).unwrap(), "own\n");
     let _ = std::fs::remove_dir_all(&root);
 }
