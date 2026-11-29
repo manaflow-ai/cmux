@@ -85,9 +85,11 @@ python3 scripts/measure/cloud-mvp-nightly-readback.py prepare --app "$app" --con
 [[ -n "$local_only" || -s "$out/token-store-path" ]] || { echo "CMV FAIL rig: the copy was not signed in"; exit 3; }
 
 eval "$("$side" env "$name")"
+# The runner's acpmux names are not the copy's (run 46212427562: the CLI asked a daemon no one started).
+unset ACPMUX_HOME ACPMUX_SOCKET ACPMUX_SESSION_ID
 "$side" launch "$name" -- --skip-onboarding >&2 || exit 3
 python3 scripts/measure/chat-move-nightly-readback.py --app "$app" --folder "$folder" --dmg "$dmg" --out "$out" \
-  ${local_only:+--local-only} \
+  --control-socket "$("$side" socket "$name")" ${local_only:+--local-only} \
   2>&1 | tee "$out/run.log"
 status=${PIPESTATUS[0]}
 # The copy's own output: why its daemon or a chat did not start (side-instance.sh logs).
