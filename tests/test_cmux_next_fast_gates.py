@@ -18,7 +18,9 @@ Two halves:
 """
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -2716,6 +2718,82 @@ class BunTmpdir(unittest.TestCase):
         finally:
             if made:
                 made.rmdir()
+
+
+class CargoLocksGateTest(unittest.TestCase):
+    """scripts/ci/fast_gate_cargo_locks.py: only a lock the merge makes stale fails; the base's own stale lock warns."""
+
+    # Stands in for scripts/cmux-next/cargo-locks.py: names each lock listed in the checkout's STALE file as stale.
+    FAKE = (
+        "import sys, pathlib\n"
+        "p = pathlib.Path('STALE')\n"
+        "locks = p.read_text().split() if p.exists() else []\n"
+        "code = int(pathlib.Path('CODE').read_text()) if pathlib.Path('CODE').exists() else (1 if locks else 0)\n"
+        "for lock in locks: print(f'stale: {lock}: cannot update the lock file')\n"
+        "sys.exit(code)\n"
+    )
+
+    def module(self):
+        path = ROOT / "scripts" / "ci" / "fast_gate_cargo_locks.py"
+        spec = importlib.util.spec_from_file_location("fast_gate_cargo_locks_under_test", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def run_gate(self, base_stale: str, merge_stale: str, merge_code: str | None = None):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, fake = Path(tmp) / "repo", Path(tmp) / "fake-locks.py"
+            fake.write_text(self.FAKE)
+            repo.mkdir()
+            git = lambda *a: subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t",
+                                             *a], check=True, capture_output=True)
+            git("init", "-q")
+            (repo / "STALE").write_text(base_stale)
+            git("add", "-A"); git("commit", "-qm", "base")
+            base = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True,
+                                  text=True, check=True).stdout.strip()
+            (repo / "STALE").write_text(merge_stale)
+            if merge_code is not None:
+                (repo / "CODE").write_text(merge_code)
+            git("add", "-A"); git("commit", "-qm", "merge")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = self.module().main(["--repo", str(repo), "--base", base, "--script", str(fake)])
+            worktrees = subprocess.run(["git", "-C", str(repo), "worktree", "list"], capture_output=True,
+                                       text=True).stdout.strip().splitlines()
+            self.assertEqual(len(worktrees), 1, "the base worktree is removed")
+            return code, out.getvalue()
+
+    def test_clean_merge_passes(self):
+        self.assertEqual(self.run_gate("", "")[0], 0)
+
+    def test_a_lock_the_merge_makes_stale_fails(self):
+        code, out = self.run_gate("", "cmux-tui/Cargo.lock")
+        self.assertEqual(code, 1)
+        self.assertIn("cmux-tui/Cargo.lock no longer matches", out)
+
+    def test_a_lock_stale_on_the_base_too_warns_and_passes(self):
+        code, out = self.run_gate("cmux-tui/Cargo.lock", "cmux-tui/Cargo.lock")
+        self.assertEqual(code, 0)
+        self.assertIn("stale on the base", out)
+
+    def test_only_the_new_stale_lock_fails_beside_a_base_red(self):
+        code, out = self.run_gate("cmux-tui/Cargo.lock", "cmux-tui/Cargo.lock daemon/Cargo.lock")
+        self.assertEqual(code, 1)
+        self.assertIn("daemon/Cargo.lock no longer matches", out)
+        self.assertNotIn("cmux-tui/Cargo.lock no longer matches", out)
+
+    def test_a_workspace_cargo_could_not_judge_passes(self):
+        self.assertEqual(self.run_gate("", "", merge_code="2")[0], 0)
+
+    def test_the_workflow_runs_it_when_a_cargo_input_changes(self):
+        doc = workflow()
+        job = doc["jobs"]["cargo-locks"]
+        self.assertEqual(job["needs"], "compile-route")
+        self.assertIn("outputs.locks == 'true'", job["if"])
+        self.assertIn("fast_gate_cargo_locks.py --base", "\n".join(s.get("run", "") for s in job["steps"]))
+        route = "\n".join(s.get("run", "") for s in doc["jobs"]["compile-route"]["steps"])
+        self.assertIn("locks=true", route)
 
 
 if __name__ == "__main__":
