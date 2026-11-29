@@ -633,6 +633,14 @@ jobs:
     permissions:
       contents: read
 
+  cmux-next-cef-shim-compile:
+    name: cmux next cef shim compile
+    needs: route
+    if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-next-cef-shim-compile.yml') }}
+    uses: ./.github/workflows/cmux-next-cef-shim-compile.yml
+    permissions:
+      contents: read
+
   classic-api-guard:
     name: classic API guard
     needs: route
