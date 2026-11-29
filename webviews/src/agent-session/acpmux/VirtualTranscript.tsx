@@ -231,7 +231,7 @@ import { editableTarget, wheelScrollsDown } from "./conversation/wheelChain";
 import { heightLeftAbove, type NewerReserve, newerReserve, rowsReplaced } from "./conversation/newerReserve";
 import { OlderAhead } from "./conversation/olderAhead";
 import { type OlderReserve, olderReserve } from "./conversation/olderReserve";
-import { floorEnd, type HeldRoom, roomUnder } from "./conversation/roomUnder";
+import { floorEnd, type HeldRoom, roomUnder, type TailBase } from "./conversation/roomUnder";
 import { type ChatOpen, type ChatRows, drawnKey, happenedAfterOpen, openChat } from "./conversation/openBreakpoint";
 import { hasPromptTops, keepPromptTops, knownPromptTop } from "./conversation/transcriptHeights";
 import { holdWebSwap } from "../../pages/shared/webSwap";
@@ -1738,6 +1738,9 @@ function TranscriptView({
   /// own height as of the last pass, which tells a pass whose rows grew.
   const foldBase = useRef(0);
   const rowsSeen = useRef(0);
+  /// The running turn's tail as the last pass drew it, and the room held for what it gave back
+  /// (conversation/roomUnder.ts `tailHoldFor`).
+  const tailBase = useRef<TailBase | undefined>(undefined);
   /// A queued prompt left the bottom stack this frame: a sent one is about to come in as the latest
   /// row; a withdrawn one (deleted from the queue) never does.
   const queueLeft = useRef(false);
@@ -4442,6 +4445,8 @@ function TranscriptView({
       cardRest: cardRest.current,
       notice: noticeBase,
     },
+    running: working === true,
+    tailBase: tailBase.current,
   });
   const { room, lifted, lifting, lift, rowsHeight, rowsEnd, kept: readerKept } = under;
   rowsEndRef.current = rowsEnd;
@@ -5837,6 +5842,7 @@ function TranscriptView({
   // oxlint-disable-next-line react-hooks/exhaustive-deps -- runs after every commit on purpose (it stores what this pass gave the room); its one setState call is guarded by the compare with noticeBase.
   useLayoutEffect(() => {
     const next = under.next.bases;
+    tailBase.current = under.next.tail;
     foldBase.current = next.tray;
     cardBase.current = next.card;
     if (following || dockSpace <= 0) {

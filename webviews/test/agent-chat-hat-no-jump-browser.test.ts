@@ -266,15 +266,15 @@ await requireBrowserLane("agent-chat-hat-no-jump-browser.test.ts", async () => {
   type Report = { step: string; drops: string[]; moves: number; stray: number; strays: string[]; state: string };
   /// The scroller and the older history's spinner (it stands in the room above the rows), for the log.
   const viewState = (page: Page) =>
-    page.evaluate(() => {
+    page.evaluate((rowSelector) => {
       const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
       const spinner = document.querySelector<HTMLElement>(
         ".acpmux-spacer > :not(.acpmux-thread):not(.acpmux-stand-ins)",
       );
-      const rows = [...document.querySelectorAll<HTMLElement>(".acpmux-row[data-row-id]")];
+      const rows = [...document.querySelectorAll<HTMLElement>(rowSelector)];
       const first = rows[0]?.getBoundingClientRect().top ?? Number.NaN;
       return `top ${Math.round(scroller.scrollTop)} height ${scroller.scrollHeight} spinner ${spinner ? Math.round(parseFloat(spinner.style.top)) : "-"} first row ${Math.round(first)} rows ${rows.length}`;
-    });
+    }, TRANSCRIPT_ROW);
   const run = async (engine: string, seeded: boolean): Promise<Report[]> => {
     current = browsers.get(engine)!;
     const turn = `${engine}-${++serial}`;
