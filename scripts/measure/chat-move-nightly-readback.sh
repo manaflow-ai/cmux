@@ -85,13 +85,22 @@ python3 scripts/measure/cloud-mvp-nightly-readback.py prepare --app "$app" --con
 [[ -n "$local_only" || -s "$out/token-store-path" ]] || { echo "CMV FAIL rig: the copy was not signed in"; exit 3; }
 
 eval "$("$side" env "$name")"
-# The runner's acpmux names are not the copy's (run 46212427562: the CLI asked a daemon no one started).
-unset ACPMUX_HOME ACPMUX_SOCKET ACPMUX_SESSION_ID
+# The copy's CLI identity: its control socket and build key, with the runner's acpmux names unset (run 46212427562:
+# the CLI asked a daemon no one started).
+eval "$("$side" cli-env "$name")" || exit 3
 "$side" launch "$name" -- --skip-onboarding >&2 || exit 3
-python3 scripts/measure/chat-move-nightly-readback.py --app "$app" --folder "$folder" --dmg "$dmg" --out "$out" \
-  --control-socket "$("$side" socket "$name")" ${local_only:+--local-only} \
-  2>&1 | tee "$out/run.log"
-status=${PIPESTATUS[0]}
+# Fail fast when the bundled CLI can't reach the copy's daemon. Exit 2 is the step's environment (rig); exit 1, the
+# copy's own app or acpmux, goes on so the readback names it as the product's.
+ready=0; "$side" agents-ready "$name" --timeout 120 2>&1 | tee "$out/agents-ready.log" >&2 || ready=${PIPESTATUS[0]}
+if [[ "$ready" == 2 ]]; then
+  echo "CMV FAIL rig: the copy's CLI dials a daemon the copy did not start: $(tail -n 1 "$out/agents-ready.log")" | tee "$out/run.log"
+  status=3
+else
+  python3 scripts/measure/chat-move-nightly-readback.py --app "$app" --folder "$folder" --dmg "$dmg" --out "$out" \
+    --control-socket "$("$side" socket "$name")" ${local_only:+--local-only} \
+    2>&1 | tee "$out/run.log"
+  status=${PIPESTATUS[0]}
+fi
 # The copy's own output: why its daemon or a chat did not start (side-instance.sh logs).
 if [[ "$status" != 0 ]]; then
   while IFS= read -r log; do [[ -f "$log" ]] && tail -n 400 "$log" >"$out/$(basename "$log")"; done < <("$side" logs "$name")
