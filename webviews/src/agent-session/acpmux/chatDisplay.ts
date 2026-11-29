@@ -30,7 +30,7 @@ import {
 } from "./chatDetail";
 import { configureSenderIconLook } from "./subagents/senderIconLook";
 import { HARNESS_PLACEMENT_KEY, harnessPlacement, type HarnessPlacement } from "../../ui/harnessPlacement";
-import { experimentArm, isArm } from "../../experiments/experiment";
+import { isArm, experimentArm } from "../../experiments/experiment";
 import { readingLook, readingLookValues } from "./readingLook.experiment";
 import {
   HIGH_CONTRAST_CHAT_VARIABLES,
@@ -58,6 +58,7 @@ import {
   resolveChatFontFaces,
 } from "./chatFontFaces";
 import { configureStatusVerbs } from "./statusVerbs";
+import { configureLiveLineTokens } from "./conversation/liveLineTokens";
 import { hiddenSessionInfoSections, type PickableSessionInfoSection } from "./session-info/shownSections";
 import { configureKeyStyle } from "../../ui/keyStyle";
 import { configureChatLayout } from "./chatLayout";
@@ -610,6 +611,7 @@ const quoteFamily = (name: string) => (/[,\s]/.test(name) && !name.includes(",")
 let current = DEFAULT_CHAT_DISPLAY;
 let raw: Values = {};
 let minimapOn = false;
+let renderPipelineOn = false;
 let statusPillsOn = false;
 let headerBreadcrumbOn = false;
 let subagentOfOn = false;
@@ -685,6 +687,7 @@ export function chatPartAttributes(display: ChatDisplay): Record<string, string 
 export function setChatDisplay(value: unknown): void {
   raw = (value && typeof value === "object" && !Array.isArray(value) ? { ...(value as Values) } : {}) as Values;
   configureStatusVerbs(raw);
+  configureLiveLineTokens(raw);
   configureChatLayout(raw);
   configureThinkingLook(raw);
   configureStreamingStyle(raw);
@@ -695,6 +698,7 @@ export function setChatDisplay(value: unknown): void {
   const nextHighContrastArm = experimentArm(highContrastLook);
   const next = resolveChatDisplay(highContrastLookValues(readingValues, nextHighContrastArm));
   const minimap = raw[CHAT_MINIMAP_KEY] === true;
+  const renderPipeline = raw["experiments.chat_render_pipeline"] === true;
   const statusPills = raw[CHAT_LIST_STATUS_PILLS_KEY] === true;
   const headerBreadcrumb = raw[HEADER_BREADCRUMB_KEY] === true;
   const subagentOf = raw[SUBAGENT_OF_KEY] === true;
@@ -758,6 +762,7 @@ export function setChatDisplay(value: unknown): void {
     sameLook &&
     !facesChanged &&
     minimap === minimapOn &&
+    renderPipeline === renderPipelineOn &&
     statusPills === statusPillsOn &&
     headerBreadcrumb === headerBreadcrumbOn &&
     subagentOf === subagentOfOn &&
@@ -790,6 +795,7 @@ export function setChatDisplay(value: unknown): void {
   modelPickerStyle = pickerStyle;
   ownHarnessUpdatesOnly = ownUpdates;
   minimapOn = minimap;
+  renderPipelineOn = renderPipeline;
   statusPillsOn = statusPills;
   headerBreadcrumbOn = headerBreadcrumb;
   subagentOfOn = subagentOf;
@@ -956,6 +962,9 @@ export const promptCoachEnabled = (): boolean => promptCoachOn;
 const promptCoachSnapshot = () => promptCoachOn;
 export const usePromptCoachOn = (): boolean =>
   useSyncExternalStore(subscribe, promptCoachSnapshot, promptCoachSnapshot);
+const renderPipelineSnapshot = () => renderPipelineOn;
+export const useChatRenderPipeline = (): boolean =>
+  useSyncExternalStore(subscribe, renderPipelineSnapshot, renderPipelineSnapshot);
 const sessionInfoHiddenSnapshot = () => sessionInfoHidden;
 /// The Session Info sections the person turned off (`agentPane.display.sessionInfo.sections.<id>`
 /// false): SessionInfo.tsx draws none of them. Not part of ChatDisplay: no transcript row moves.

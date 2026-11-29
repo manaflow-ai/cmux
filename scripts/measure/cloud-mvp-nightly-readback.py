@@ -13,6 +13,8 @@ methods), as a person sees it:
   2 settings  both keys read back on in the copy (settings.get)
   3 auto      a terminal on the demo folder (action.run newTab cwd), Cmd-N there (the New Tab page inherits the
               folder), the page's Runs On control set to Hybrid, a prompt typed and sent: seconds to the first reply
+  3b toggle   that chat's Place chip (Where this chat runs) set to Local, AutoCloud off, then Auto, on: each face
+              read back (Auto · This Mac / Local) and the seconds it took
   4 move      that chat moved with Only in Cloud: the Moved to Cloud line and its Undo, as they appear
   5 cloud     a second New Tab page set to Only in Cloud: seconds to the first reply, and the control's start states
               (Starting Here, Cloud Ready, Moving to Cloud, In Cloud) with the second each first showed
@@ -102,21 +104,26 @@ class RigFailure(Exception):
 # CuaDriver stops a get_window_state walk after timeout_ms of wall clock, 1000 ms unless told, and answers a partial
 # tree (cmuxterm-hq docs/handbook/probe-reads-one-window.md); 8 s is the walk budget every other probe asks for.
 WALK_TIMEOUT_MS = 8000
-# A tree_markdown line: "- [12] AXButton "Runs On" ..." (the index only on rows CuaDriver indexes into `elements`).
-MARKDOWN_ROW = re.compile(r'^\s*- (?:\[\d+\] )?(AX\w+)((?: "[^"]*")*)')
+# A tree_markdown line: "- [12] AXButton "Runs On" ..." (the index only on rows CuaDriver can click). Run 46164486946
+# (NIGHTLY 4614691423701) got an empty `elements` and every row from the markdown, the composer "- [N] AXTextArea" among
+# them; dropping its [N] left nothing clickable, so it failed "no composer field in the tree" with the field on screen.
+MARKDOWN_ROW = re.compile(r'^\s*- (?:\[(\d+)\] )?(AX\w+)((?: "[^"]*")*)')
 LAST_READ: dict = {}
 
 
 def markdown_nodes(markdown: str, window_id) -> list:
-    """The nodes of a tree_markdown answer CuaDriver walked but never indexed into `elements` (page roots, rows, static
-    text): role and text, never clickable (no token)."""
+    """The nodes of a tree_markdown answer: role and text, and the row's [N] as its element_index where CuaDriver gave
+    one (that index is what its click takes); a row without [N] (page roots, static text) is never clickable."""
     found = []
     for line in markdown.splitlines():
         match = MARKDOWN_ROW.match(line)
         if match:
-            words = [w for w in re.findall(r'"([^"]*)"', match.group(2)) if w.strip()]
-            found.append({"role": match.group(1), "label": " ".join(dict.fromkeys(words)), "_window": window_id,
-                          "_markdown": True})
+            words = [w for w in re.findall(r'"([^"]*)"', match.group(3)) if w.strip()]
+            node = {"role": match.group(2), "label": " ".join(dict.fromkeys(words)), "_window": window_id,
+                    "_markdown": True}
+            if match.group(1) is not None:
+                node["element_index"] = int(match.group(1))
+            found.append(node)
     return found
 
 
@@ -311,6 +318,36 @@ def pick_runs_on(pid: int, seen: list, label: str) -> dict:
     return {"picked": label, "role": radio.get("role"), "reply": reply}
 
 
+def cloud_gate(sock: str) -> dict:
+    """What the copy's Cloud account read when AutoCloud stayed off: signed in, machine list loaded, its error.
+
+    The page asks cloud.plan.get only once the list loaded (AgentPaneCloudMachines+App.swift), so a list that
+    never loaded leaves the plan unknown and AutoCloud off even on an active plan."""
+    auth = lkr.rpc(sock, "auth.status", timeout=15)
+    machines = lkr.rpc(sock, "cloud.machines", timeout=15)
+    gate = {"auth": {k: auth.get(k) for k in ("signed_in", "restoring", "email", "team_id", "backend",
+                                               "cloud_environment", "cloud_unavailable", "error")},
+            "machines": {"loaded": machines.get("loaded"), "count": len(machines.get("machines") or []),
+                         "last_error": machines.get("last_error"), "error": machines.get("error")}}
+    if auth.get("error"):
+        cause = f"auth.status did not answer ({auth['error']})"
+    elif not auth.get("signed_in"):
+        cause = "the app is not signed in to Cloud (" + ("restoring" if auth.get("restoring") else "signed out") + ")"
+    elif auth.get("cloud_unavailable"):
+        cause = f"Cloud is unavailable to the app: {auth['cloud_unavailable']}"
+    elif machines.get("error"):
+        cause = f"cloud.machines did not answer ({machines['error']})"
+    elif not machines.get("loaded") or machines.get("last_error"):
+        cause = ("the Cloud machine list never loaded, so the page never read the plan"
+                 + (f" (last error: {machines['last_error']})" if machines.get("last_error") else ""))
+    else:
+        cause = (f"signed in as {auth.get('email')} (team {auth.get('team_id')}) with the machine list loaded, so "
+                 "cloud.plan.get answered a plan that is not active for this team")
+    gate["cause"] = cause
+    print(f"CMR cloud gate: {json.dumps(gate)}", flush=True)
+    return gate
+
+
 def step_chat(sock: str, pid: int, folder: str, out: Path, name: str, runs_on: str, starts: dict | None) -> dict:
     page = new_tab_page(sock, pid, folder)
     seen = page.pop("seen")
@@ -326,9 +363,12 @@ def step_chat(sock: str, pid: int, folder: str, out: Path, name: str, runs_on: s
         raise ProductFailure(f"{name}: the New Tab page shows {blocked}")
     if not has_text(seen, "Runs On"):
         # The control mounts only where AutoCloud is on: cloud.autoCloud and a Cloud plan the server reads as active
-        # (webviews/src/agent-session/acpmux/autoCloud.ts autoCloudOn, App.tsx newTabHybridShown).
+        # (webviews/src/agent-session/acpmux/autoCloud.ts autoCloudOn, App.tsx newTabHybridShown). The page reads the
+        # plan only signed in and after the machine list loads (AgentPaneCloudMachines+App.swift), so name which.
+        gate = cloud_gate(sock)
+        step["cloud_gate"] = gate
         raise ProductFailure(f"{name}: no Runs On control on the New Tab page with its composer read (cloudToggle and "
-                             f"autoCloud on, so AutoCloud read the account's Cloud plan as not active; {read_note()})")
+                             f"autoCloud on); {gate['cause']}; {read_note()}")
     step["pick"] = pick_runs_on(pid, seen, runs_on)
     seen = nodes(pid)
     step.update(dump(pid, out / name, "02-picked", seen))
@@ -382,6 +422,58 @@ def step_move(pid: int, out: Path) -> dict:
         step["undo_result"] = (has_text(back, "Moved to This Mac") or has_text(back, "Moved to this Mac")
                                or has_text(back, "Moved to Local")) if back else None
         step["after_undo"] = dump(pid, out / "move", "03-undo", back or None)
+    return step
+
+
+PLACE = "Where this chat runs"  # the running chat's Place chip (webviews place/PlaceControl.tsx, look "menu")
+
+
+def place_face(seen: list) -> str | None:
+    """The chip's face: Auto · This Mac / Auto · Cloud while AutoCloud is on, Local or Cloud while it is off."""
+    return has_text(seen, "Auto · ") or has_text(seen, "Local", exact=True) or has_text(seen, "Cloud", exact=True)
+
+
+def pick_place(pid: int, out: Path, name: str, label: str, on: bool) -> dict:
+    """Opens the Place chip, picks LABEL (Local turns AutoCloud off for this chat, Auto turns it back on) and waits
+    for the chip's face to say so: Auto · ... for on, no Auto · and Local for off."""
+    seen = nodes(pid)
+    chip = find(seen, lambda t: t == PLACE, "button") or find(seen, lambda t: t.startswith("Auto · "), "button") \
+        or find(seen, lambda t: t == PLACE)
+    if not chip:
+        dump(pid, out / "toggle", f"{name}-no-chip", seen)
+        raise ProductFailure(f"toggle {name}: no '{PLACE}' chip on the running chat (face {place_face(seen)})")
+    step: dict = {"face_before": place_face(seen), "chip": text_of(chip)[:80], "open": press(pid, chip)}
+    time.sleep(1)
+    seen = nodes(pid)
+    item = find(seen, lambda t: t == label, "menu") or find(seen, lambda t: t == label, "radio") \
+        or find(seen, lambda t: t == label or t.startswith(label + " "))
+    step.update(dump(pid, out / "toggle", f"{name}-menu", seen))
+    if not item:
+        lkr.cua("press_key", {"pid": pid, "key": "escape"})
+        raise ProductFailure(f"toggle {name}: no '{label}' row in the Place menu")
+    t0 = time.monotonic()
+    step["pick"] = press(pid, item)
+    done = (lambda s: has_text(s, "Auto · ")) if on else (lambda s: not has_text(s, "Auto · ") and has_text(s, "Local", exact=True))
+    after = lkr.wait_for(lambda: (lambda s: s if done(s) else None)(nodes(pid)), 60, step=0.5)
+    step["face_s"] = round(time.monotonic() - t0, 1) if after else None
+    seen = after or nodes(pid)
+    step["face_after"] = place_face(seen)
+    step["after"] = dump(pid, out / "toggle", f"{name}-after", seen)
+    blocked = blocked_label(seen)
+    if blocked:
+        raise ProductFailure(f"toggle {name}: the chat shows {blocked}")
+    return step
+
+
+def step_toggle(pid: int, out: Path) -> dict:
+    """Leo: "remember we need to be able to toggle a chat on and off of autocloud". The running auto chat's chip set to
+    Local (AutoCloud off), then back to Auto (on); each face read back."""
+    step: dict = {"step": "toggle"}
+    try:
+        step["off"] = pick_place(pid, out, "off", "Local", on=False)
+        step["on"] = pick_place(pid, out, "on", "Auto", on=True)
+    except ProductFailure as failure:
+        step["failure"] = str(failure)
     return step
 
 
@@ -445,6 +537,15 @@ def run(args) -> int:
         if not ok:
             raise ProductFailure("auto chat: no reply in 300 s")
 
+        toggle = step_toggle(pid, out)
+        receipt["steps"].append(toggle)
+        for side in ("off", "on"):
+            got = toggle.get(side) or {}
+            verdict(f"autocloud {side}", got.get("face_s") is not None,
+                    f"face {got.get('face_before')} -> {got.get('face_after')} in {got.get('face_s')} s"
+                    + (f"; {toggle['failure']}" if toggle.get("failure") and not got.get("face_s") else ""))
+        toggle_ok = all((toggle.get(side) or {}).get("face_s") is not None for side in ("off", "on"))
+
         move = step_move(pid, out)
         receipt["steps"].append(move)
         ok = bool(move.get("moved_line"))
@@ -473,6 +574,8 @@ def run(args) -> int:
         if cloud.get("reply_s") is None or "In Cloud" not in starts:
             status = 1
         if not (move.get("undo_shown") and move.get("undo_result")):
+            status = 1
+        if not toggle_ok:
             status = 1
     except ProductFailure as failure:
         if UNSIGNED and "Sign In to Use Cloud" in str(failure):
