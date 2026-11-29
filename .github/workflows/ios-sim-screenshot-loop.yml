@@ -47,7 +47,7 @@ concurrency:
 jobs:
   # The first push of each 30-minute window runs the loop; the window's other pushes skip it, no runner taken.
   coalesce:
-    if: ${{ github.repository_owner == 'manaflow-ai' && github.event_name == 'push' }}
+    if: ${{ github.event_name == 'push' && github.repository_owner == 'manaflow-ai' }}
     # actions: read: base-coalesce lists this workflow's runs to re-run a window whose run failed.
     permissions:
       actions: read

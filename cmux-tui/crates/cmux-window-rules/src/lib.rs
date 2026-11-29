@@ -47,6 +47,7 @@ pub mod restore;
 pub mod right_column;
 pub mod screen_share;
 pub mod server;
+pub mod sidebar_group_drag;
 pub mod status_alerts;
 pub mod subagent_panes;
 pub mod tabs;
