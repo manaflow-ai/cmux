@@ -378,6 +378,25 @@ export const MAP: MapEntry[] = [
     check: (run) => still(between(run, "turn_retrying 1", "tool start"), "retrying"),
   },
   {
+    id: "overload-storm",
+    when: "A long chat, then model overload storms (8 retries before the first reply, 5 mid-reply, 3 on a queued prompt); the person types through them.",
+    wrong: 'The person could not talk to the chat under overload (Leo, 2026-11-28: "cant talk to gui chats").',
+    expected:
+      "Through the first storm no row comes, goes or folds; the steer and the queued prompt stay drawn; the last turn ends.",
+    scenario: "overload-storm",
+    check: (run) => {
+      const last = rowsOf(run.traces.at(-1));
+      const said = (words: string) =>
+        last.some((row) => row.kind === "user" && row.text?.toLowerCase().startsWith(words));
+      return [
+        ...still(between(run, "turn_retrying 1", "steer"), "overload storm"),
+        ...want(said("keep it to three lines"), "the steer typed in the storm is gone"),
+        ...want(said("then post it"), "the prompt queued in the storm is gone"),
+        ...want(run.traces.at(-1)?.turnEnded === true, "the last turn never ended"),
+      ];
+    },
+  },
+  {
     id: "steer",
     when: "The person types twice while the turn runs: between commands, and while a reply streams.",
     wrong: "A steer opened a new turn, cut the streaming reply in two with text lost, or vanished when the turn ended.",

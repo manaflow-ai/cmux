@@ -127,8 +127,7 @@ test("a fling up the chat writes the rail's list offset at most twice, then plac
       ),
     );
     await railFrame();
-    // The list places itself in the frame after the commit that drew its ticks (ThreadMinimap.tsx
-    // `place`), never in the commit: run that frame, as a browser would before the rail is seen.
+    // The rail places its list in the next frame's callback, never in the commit (#54847): run that frame.
     await act(async () => {
       await new Promise((resolve) => dom.window.requestAnimationFrame(() => resolve(null)));
     });

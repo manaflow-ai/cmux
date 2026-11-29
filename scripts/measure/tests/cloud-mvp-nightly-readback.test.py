@@ -95,6 +95,38 @@ class ReadTest(unittest.TestCase):
             chat({"elements": [{"role": "AXTextArea", "label": "Type a question", "element_index": 3},
                                {"role": "AXButton", "label": "This Mac", "element_index": 4}]})
 
+
+    def test_the_plan_is_read_from_the_server_and_named_in_the_failure(self):
+        """Run 46205074618 failed "no Runs On" with no plan value, so the account and the app could not be told apart."""
+        import io
+        import json
+        import tempfile
+        import urllib.request
+        store = Path(tempfile.mkdtemp()) / "store.json"
+        store.write_text(json.dumps({"accessToken": "tok"}))
+        sent = []
+
+        class Reply(io.BytesIO):
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        def urlopen(request, timeout):
+            sent.append((request.full_url, request.headers.get("Authorization"), json.loads(request.data)))
+            return Reply(json.dumps({"value": {"plan_state": "none", "plan_id": None, "max_size": None}}).encode())
+        old = rb.lkr.rpc, urllib.request.urlopen
+        rb.lkr.rpc = lambda sock, method, timeout=0: {"backend": "https://api.example/", "team_id": None}
+        urllib.request.urlopen = urlopen
+        try:
+            plan = rb.server_plan("sock", store)
+        finally:
+            rb.lkr.rpc, urllib.request.urlopen = old
+        self.assertEqual(sent, [("https://api.example/v1/read", "Bearer tok", {"op": "cloud.plan.get", "params": {}})])
+        self.assertEqual(plan["plan_state"], "none")
+        self.assertNotIn("tok", json.dumps(plan))
+        self.assertEqual(rb.plan_text(plan), "none (plan_id None, max_size None)")
+        self.assertTrue(rb.plan_text({"error": "no backend"}).startswith("unread (no backend"))
+
     def toggle(self, screens):
         """step_toggle on a stand-in chat whose tree is SCREENS[face] for the chip's face, plus the menu once open."""
         state = {"face": "Auto · This Mac", "open": False}
@@ -139,6 +171,75 @@ class ReadTest(unittest.TestCase):
         self.assertIn('CMUX_NEXT_ACCESSIBILITY=1 "$side" launch', script)
         side = (ROOT / "scripts/cmux-next/side-instance.sh").read_text()
         self.assertIn("--env CMUX_NEXT_ACCESSIBILITY=1", side)
+
+
+class KeychainLocked(unittest.TestCase):
+    """Run 46226940184 (cmux11s): the install token mint answered keychain(-25308) and the missing Runs On control was
+    called a product failure. A locked Keychain is the rig's; any other gate cause stays the product's."""
+
+    RUN_46226940184 = {"auth": {"signed_in": True, "error": None}, "machines": {"loaded": False, "count": 0,
+        "last_error": "cloud.machine.list answered credential.mint_failed, which it does not declare: this Mac could "
+                      "not mint its cmux install token: keychain(-25308: User interaction is not allowed.)", "error": None}}
+
+    def test_a_locked_keychain_is_the_rigs(self):
+        self.assertIn("-25308", rb.keychain_locked(self.RUN_46226940184))
+
+    def test_another_gate_cause_is_not(self):
+        gate = {"auth": {"signed_in": True}, "machines": {"loaded": True, "last_error": None}}
+        self.assertEqual("", rb.keychain_locked(gate))
+        gate = {"auth": {"signed_in": True}, "machines": {"loaded": False, "last_error": "owner.unreachable"}}
+        self.assertEqual("", rb.keychain_locked(gate))
+
+    def test_the_step_makes_its_own_keychain_before_launch_scoped_to_its_home(self):
+        script = (ROOT / "scripts/measure/cloud-mvp-nightly-readback.sh").read_text()
+        self.assertLess(script.index("step_keychain ||"), script.index('"$side" launch'))
+        self.assertIn('CFFIXED_USER_HOME="${CFFIXED_USER_HOME:-$home}"', script)
+        self.assertIn("not replacing it", script)
+
+class AppTrustTest(unittest.TestCase):
+    def test_a_missing_provider_names_the_app_and_daemon_signatures_and_the_relay_log(self):
+        """Run 46228594848 failed "needs the cmux Mac app connected" with no word on which side's proof was refused."""
+        import tempfile
+        app = Path(tempfile.mkdtemp()) / "copy.app"
+        (app / "Contents/MacOS").mkdir(parents=True)
+        (app / "Contents/MacOS/cmux").write_text("")
+        (app / "Contents/Resources/bin").mkdir(parents=True)
+        (app / "Contents/Resources/bin/cmux").write_text("")
+        calls = []
+
+        def run(argv, timeout=30):
+            calls.append(argv)
+            if argv[0] == "codesign":
+                return "TeamIdentifier=7WLXT3NR37\n" if argv[-1].endswith("bin/cmux") else "TeamIdentifier=not set\n"
+            if argv[0] == "ps":
+                return f"  10 1 {app}/Contents/Resources/bin/cmux-tui --session x\n  11 1 /Applications/cmux.app/Contents/Resources/bin/cmux-tui\n"
+            return "2026-11-29 05:30:00 cmux[9] credential provider: not the verified app connection; not registered\n"
+        old = rb._run, rb.lkr.rpc, dict(rb.COPY)
+        rb._run = run
+        rb.COPY.update({"app": str(app), "pid": 9})
+        rb.lkr.rpc = lambda sock, method, timeout=0: (
+            {"signed_in": True} if method == "auth.status" else {"loaded": False, "last_error": "needs the cmux Mac app connected"})
+        try:
+            gate = rb.cloud_gate("sock")
+        finally:
+            rb._run, rb.lkr.rpc = old[0], old[1]
+            rb.COPY.clear(); rb.COPY.update(old[2])
+        trust = gate["app_trust"]
+        self.assertEqual(trust["app_team"], "not set")
+        self.assertEqual(trust["bundled_daemon_team"], "7WLXT3NR37")
+        self.assertEqual(len(trust["daemons_of_copy"]), 1)
+        self.assertEqual(trust["other_daemons"], 1)
+        self.assertIn("not the verified app connection", gate["cause"])
+        self.assertTrue(any(a[0] == "log" and "processID == 9" in " ".join(a) for a in calls))
+
+    def test_a_loaded_list_reads_no_trust(self):
+        old = rb.lkr.rpc
+        rb.lkr.rpc = lambda sock, method, timeout=0: {"signed_in": True} if method == "auth.status" else {"loaded": True, "machines": []}
+        try:
+            gate = rb.cloud_gate("sock")
+        finally:
+            rb.lkr.rpc = old
+        self.assertNotIn("app_trust", gate)
 
 
 if __name__ == "__main__":

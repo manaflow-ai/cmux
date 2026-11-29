@@ -13,12 +13,9 @@ import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import type { MeasurableRenderer, NativeRegistry, RowProps } from "../src/agent-session/acpmux/rows/rowProps";
 import { KeptLayouts, keptHeightFor } from "../src/agent-session/acpmux/conversation/keptLayouts";
 import { teardownDom } from "./support/domTeardown";
+import { actTurn, until } from "./support/until";
+import { installTranscriptScrollHeight } from "./support/transcriptScrollHeight";
 
-// A browser runs frames after the task that asked them; jsdom runs them on timers, so on a loaded
-// host a sync task longer than a frame lets every overdue frame fire before a timer the test set
-// after it. A test that models "one sync task, then the frame" holds the frames through that task.
-let framesHeld = false;
-const heldFrames: FrameRequestCallback[] = [];
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
   pretendToBeVisual: true,
@@ -46,8 +43,7 @@ const replacements: Record<string, unknown> = {
     disconnect() {}
   },
   getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
-  requestAnimationFrame: (callback: FrameRequestCallback) =>
-    framesHeld ? (heldFrames.push(callback), 0) : dom.window.requestAnimationFrame(callback),
+  requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
   cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
   IS_REACT_ACT_ENVIRONMENT: true,
 };
@@ -57,11 +53,13 @@ for (const key of Object.getOwnPropertyNames(dom.window))
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 800 });
+installTranscriptScrollHeight(dom.window);
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 760 });
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { layoutAhead } = await import("../src/agent-session/acpmux/transcriptKeptLayouts");
 const { defaultRegistry } = await import("../src/agent-session/acpmux/rows/registry");
 
 afterAll(async () => {
@@ -124,6 +122,55 @@ test("a chat shown again measures only its rows that changed while it was away",
     measured.clear();
     await render("chat-b", chat("b", 50));
     expect(measured.size).toBe(0);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+test("a chat measured ahead while the page was idle measures none of its rows at its first show", async () => {
+  // Before: a chat never shown in this page had nothing kept, so its first show measured every row's text
+  // inside the switch (settled-page bench, chat_switch), though its rows were folded and shaped ahead.
+  const measured = new Map<string, number>();
+  const counting = (kind: string): MeasurableRenderer => {
+    const Renderer = defaultRegistry[kind]!;
+    const Counted: MeasurableRenderer = (props: RowProps) => <Renderer {...props} />;
+    Counted.measure = (row: AcpmuxRow) => {
+      measured.set(row.id, (measured.get(row.id) ?? 0) + 1);
+      return 40;
+    };
+    return Counted;
+  };
+  const registry: NativeRegistry = { ...defaultRegistry, user: counting("user"), assistant: counting("assistant") };
+  const host = dom.window.document.createElement("div");
+  dom.window.document.body.append(host);
+  const root = createRoot(host);
+  const expanded = new Set<string>();
+  const render = (sessionId: string, rows: AcpmuxRow[]) =>
+    act(async () => {
+      root.render(
+        <VirtualTranscript
+          rows={rows}
+          registry={registry}
+          sessionId={sessionId}
+          onToggleActivity={() => {}}
+          expanded={expanded}
+        />,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  const measuredOf = (name: string) => [...measured].filter(([id]) => id.startsWith(`${name}-`)).length;
+  try {
+    await render("chat-ahead-a", chat("p", 30));
+    // Q is folded ahead: its rows are measured in an idle slot, not at its show.
+    await act(async () => layoutAhead("chat-ahead-q", chat("q", 120)));
+    await until(() => measuredOf("q") === 120, actTurn);
+    measured.clear();
+    // Its first show, its rows built again with the newest reply grown since.
+    const shown = chat("q", 120);
+    shown[119] = { ...shown[119]!, version: 2, text: `${shown[119]!.text} and more` };
+    await render("chat-ahead-q", shown);
+    expect([...measured.keys()]).toEqual(["q-119"]);
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -227,10 +274,7 @@ test("a switch to another chat commits once, then its reset once, deferred", asy
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     commits = 0;
-    // The switch as the app does it: one sync task, then the frame. Frames asked meanwhile wait for the
-    // task's end, as a browser runs them; under load jsdom's frame timers otherwise fire inside the
-    // reset's wait below and their own commit counts as a third (1 then 3, at load 110 on 16 cores).
-    framesHeld = true;
+    // The switch as the app does it: one sync task, then the frame.
     flushSync(() => root.render(tree("chat-f", chat("f", 40))));
     // Sync work its effects ask runs in microtasks of the same task, still before the frame.
     for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
@@ -238,15 +282,14 @@ test("a switch to another chat commits once, then its reset once, deferred", asy
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    // The reset lands in one deferred commit; as blocking state it took two whole-transcript renders.
-    expect(commits).toBe(2);
-    framesHeld = false;
-    for (const frame of heldFrames.splice(0)) dom.window.requestAnimationFrame(frame);
+    // After the frame come two deferred commits: the reset, in one (as blocking state it took two
+    // whole-transcript renders), and the thread rail's ticks, which draw in the frame after the chat's
+    // first paint (#59677: ThreadMinimap.tsx `ticksDrawn`, threadMinimap/ticksFrame.ts), a commit of
+    // the rail alone.
+    expect(commits).toBe(3);
     // The new chat shows its own rows once the transition lands.
     expect(host.textContent).toContain("f message");
   } finally {
-    framesHeld = false;
-    heldFrames.length = 0;
     await act(async () => root.unmount());
     host.remove();
   }
