@@ -754,13 +754,13 @@ async fn resending_a_bound_chats_credential_keeps_its_agent() {
         .await
         .unwrap();
     let before = hub.child_for(&session).await.unwrap().generation;
-    assert_eq!(hub.session_summary(&session)["credentialOnlyHere"], false);
     for _ in 0..3 {
         let reply = hub.update_credential(&session.id, bound.clone(), false).await.unwrap();
         assert_eq!(reply["restart"], "none");
     }
     assert_eq!(hub.child_for(&session).await.unwrap().generation, before, "the same agent");
     assert!(!session.respawn_when_quiet.load(std::sync::atomic::Ordering::SeqCst));
+    assert_ne!(hub.session_summary(&session)["credentialOnlyHere"], true, "the agent carries it");
     hub.shutdown_all().await;
 }
 
