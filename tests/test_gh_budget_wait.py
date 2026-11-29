@@ -289,6 +289,33 @@ class WrapperTests(unittest.TestCase):
         self.assertIn("past this job's 900s left to wait", result.stderr)
         self.assertIn("::error title=GitHub API::", result.stderr)
 
+    def test_a_reset_past_the_jobs_end_fails_at_once_naming_the_reset(self) -> None:
+        # JOB_END_EPOCH (the job's timeout-minutes): a reset the runner would cancel the job before is
+        # not slept toward (cmux#66762, #67021, #67174 ended cancelled with no verdict that way).
+        import time as _time
+        h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="3600", RESET_IN="1200",
+                         JOB_END_EPOCH=str(int(_time.time()) + 600))
+        fake_sleep = Path(h.env["PATH"].split(":")[0]) / "sleep"
+        fake_sleep.write_text('#!/bin/bash\necho "$1" >> "$FAKE_STATE/slept"\n')
+        fake_sleep.chmod(0o755)
+        result = h.gh("api", "repos/o/r/contents/x")
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse((h.state / "slept").exists())
+        self.assertEqual(h.waited(), 0)
+        self.assertIn("rate-limited until", result.stderr)
+        self.assertIn("JOB_END_EPOCH=", result.stderr)
+        self.assertIn("::error title=GitHub API::", result.stderr)
+
+    def test_a_reset_before_the_jobs_end_is_waited_for(self) -> None:
+        import time as _time
+        h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="3600", RESET_IN="100",
+                         JOB_END_EPOCH=str(int(_time.time()) + 600))
+        fake_sleep = Path(h.env["PATH"].split(":")[0]) / "sleep"
+        fake_sleep.write_text('#!/bin/bash\necho "$1" >> "$FAKE_STATE/slept"\n')
+        fake_sleep.chmod(0o755)
+        self.assertEqual(h.gh("api", "x").returncode, 0)
+        self.assertTrue((h.state / "slept").exists())
+
     def test_a_reset_within_the_cap_is_waited_for(self) -> None:
         h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="900", RESET_IN="100")
         fake_sleep = Path(h.env["PATH"].split(":")[0]) / "sleep"
