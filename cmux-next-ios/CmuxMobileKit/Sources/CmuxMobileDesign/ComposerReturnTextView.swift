@@ -493,13 +493,6 @@ open class ComposerReturnTextView: UITextView {
         if invalidate { invalidateIntrinsicContentSize() }
     }
 
-    /// Whether the text now wants another field height than the field has: an edit gained
-    /// or lost a line (`ComposerLineMotion`). False before the field is laid out.
-    public var lineCountChangePending: Bool {
-        guard bounds.width > 0, bounds.height > 0 else { return false }
-        return abs(fittingSize(proposedWidth: bounds.width).height - bounds.height) > 0.5
-    }
-
     /// Whether the caret's line shows in the field's visible rect: at least three quarters
     /// of the caret is inside. A field with no inset (chat) sizes to the line box, which
     /// the caret overhangs by a point or two, so "wholly inside" read "out" on a fitting

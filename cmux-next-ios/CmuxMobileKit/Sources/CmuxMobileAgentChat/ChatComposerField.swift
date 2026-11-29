@@ -24,9 +24,6 @@ struct ChatComposerField: UIViewRepresentable {
     var stripReserve: CGFloat = 0
     /// Where the screen reads the field's strip overlap (`ComposerFieldRef`).
     var fieldRef: ComposerFieldRef?
-    /// The draft gained or lost a line (typed, or set from outside): the bottom stack's next
-    /// height change moves on `ComposerLineMotion`, not the stack's slower spring.
-    var onLineChange: (() -> Void)?
 
     static var maxLines: Int { ComposerHeightCap.lines }
     static let accessibilityIdentifier = "chat.composer.field"
@@ -80,7 +77,6 @@ struct ChatComposerField: UIViewRepresentable {
         }
         if view.differs(from: text) {
             view.takeDraft(text)
-            if view.lineCountChangePending { onLineChange?() }
             view.invalidateIntrinsicContentSize()
         }
         if view.placeholder != placeholder { view.placeholder = placeholder }
@@ -126,14 +122,7 @@ struct ChatComposerField: UIViewRepresentable {
         }
 
         func textViewDidChange(_ textView: UITextView) {
-            if (textView as? ComposerReturnTextView)?.lineCountChangePending == true {
-                // A line came or went: the field grows (or shrinks) on the same short spring the
-                // stack and the transcript above it take, one motion (`ComposerLineMotion`).
-                parent.onLineChange?()
-                withAnimation(ComposerLineMotion.animation.unlessReduceMotion) { parent.text = Self.draft(of: textView) }
-            } else {
-                parent.text = Self.draft(of: textView)
-            }
+            parent.text = Self.draft(of: textView)
             (textView as? ComposerReturnTextView)?.updatePlaceholder()
             // The height is settled once per edit, and SwiftUI asked again only when it changed.
             (textView as? ComposerReturnTextView)?.settleAfterEdit()

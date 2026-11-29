@@ -419,8 +419,7 @@ struct ChatComposer: View {
                 ChatComposerField(text: $text, placeholder: placeholder, isFocused: focus, onSend: sendFromKeyboard,
                                   onPasteAttachments: pasteAttachments,
                                   stripReserve: ComposerHeightCap.stripReserve(hasAttachments: !attachments.isEmpty || preparingVideos > 0),
-                                  fieldRef: fieldRef,
-                                  onLineChange: { store.lineMotionPending = true })
+                                  fieldRef: fieldRef)
                     .onAppear { if expandRequested { focus.wrappedValue = true } }
             }
         } trailing: {
@@ -799,8 +798,7 @@ struct ChatComposer: View {
         LoadFrameProbe.shared?.event("send")
         #endif
         store.send(prompt: text, attachments: attachments, steer: steer, denyingPermission: denyingPermission)
-        // A multi-line draft shrinks to one line on the line motion, with the transcript.
-        withAnimation(ComposerLineMotion.animation.unlessReduceMotion) { text = "" }
+        text = ""
         attachments = []
         sendCount += 1
         if CmuxMobilePreferences.dismissKeyboardAfterSend() { focus.wrappedValue = false }
