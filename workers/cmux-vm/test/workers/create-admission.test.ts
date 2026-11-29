@@ -4,7 +4,7 @@
  */
 import { env } from "cloudflare:workers";
 import { afterEach, expect, it, vi } from "vitest";
-import { backgroundCap, durableObjectCreateAdmission, type CreateAdmissionSettings } from "../../src/limits/create-admission.ts";
+import { durableObjectCreateAdmission, type CreateAdmissionSettings } from "../../src/limits/create-admission.ts";
 import { bearer } from "../support/endpoints.ts";
 import { makeHarness } from "../support/harness.ts";
 
@@ -14,8 +14,8 @@ afterEach(async () => { await current?.dispose(); current = undefined; });
 
 const N = 30;
 const M = 3;
-/** One tenant holds at most its share of the M slots (#64283), so a single team's burst sends this many. */
-const SHARE = backgroundCap(M);
+/** A team alone in the queue may hold all M slots: its cap-1 share (#64283) binds only while another tenant waits. */
+const SHARE = M;
 const QUEUE_WAIT_MS = 1_000;
 
 /** One queue object per test: a fresh name, so tests never share slots. */
@@ -92,6 +92,24 @@ it(`answers a burst of ${N} creates from one team with at most its share of ${M}
   }
 });
 
+it("gives a freed slot to a start of an existing machine before a create queued ahead of it, over the queue object's RPC", async () => {
+  // A wait long enough that neither waiter is refused at once behind three fresh slots (INITIAL_HOLD_MS each).
+  const queue = admission({ cap: M, queueWaitMs: 30_000, leaseMs: 130_000 });
+  for (const holder of ["a", "b", "c"]) expect(await queue.admit(holder)).toMatchObject({ admitted: true });
+  const order: Array<string> = [];
+  const create = queue.admit("create", false, undefined, undefined, "create").then((answer) => { order.push(answer.admitted ? "create" : `create refused ${answer.reason}`); });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const start = queue.admit("start:vm", false, undefined, undefined, "start").then((answer) => { order.push(answer.admitted ? "start" : `start refused ${answer.reason}`); });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(order).toEqual([]);
+  await queue.release("a");
+  await start;
+  expect(order).toEqual(["start"]);
+  await queue.release("b");
+  await create;
+  expect(order).toEqual(["start", "create"]);
+});
+
 it("queues a create behind a full queue and sends it when a slot frees within the wait", async () => {
   const t = (current = await makeHarness({ createAdmission: admission({ cap: 1, queueWaitMs: 20_000, leaseMs: 130_000 }) }));
   const key = await t.addKey("team_alpha", ["vm:write"]);
@@ -123,4 +141,52 @@ it("refuses a create with a retryable 503 when the queue cannot be reached, and 
   } finally {
     log.restore();
   }
+});
+
+it("refuses a same-key retry the send fence will refuse before it takes a slot, and names the failed step on vm_create", async () => {
+  // Production 2026-11-28 17:25-17:55Z: 111 of 153 admitted creates failed in under 1 s at the send fence, each
+  // holding one of the 3 slots first. A patch: the root is provider latency holding sends to the 45 s cut.
+  const inner = admission({ cap: 1, queueWaitMs: QUEUE_WAIT_MS, leaseMs: 130_000 });
+  let admits = 0;
+  const counted = { ...inner, admit: (...args: Parameters<typeof inner.admit>) => { admits++; return inner.admit(...args); } };
+  const t = (current = await makeHarness({ createAdmission: counted }));
+  const key = await t.addKey("team_alpha", ["vm:write"]);
+  // The provider answers a 5xx: the outcome is unknown, so the dispatch stays sent inside the resend window.
+  t.upstream.hooks.beforeCreate = () => Promise.resolve(new Response(JSON.stringify({ message: "provider busy" }), { status: 500, headers: { "content-type": "application/json" } }));
+  const create = () => t.request("/v1/vms", { ...bearer(key), "idempotency-key": "fenced" }, { method: "POST", body: { labels: { role: "burst" } } });
+  const log = lines("vm_create");
+  try {
+    const first = await create();
+    expect(first.status).toBeGreaterThanOrEqual(500);
+    expect(admits).toBe(1);
+    const retry = await create();
+    expect(retry.status).toBe(503);
+    // The retry never asked the queue for a slot, and nothing more was sent.
+    expect(admits).toBe(1);
+    expect(t.upstream.callsTo("POST", /^\/v5\/vms$/)).toHaveLength(1);
+    expect(log.seen).toHaveLength(2);
+    expect(log.seen[0]).toMatchObject({ ok: false, failedStep: "createVm", failedStatus: 500 });
+    expect(log.seen[1]).toMatchObject({ ok: false, failedStep: "createSendUncertain", failedStatus: null });
+    expect(log.seen[1]?.["admitWaitMs"] ?? null).toBeNull();
+  } finally {
+    log.restore();
+  }
+});
+
+it("gives a create's slot back once when an accepted (202) create answers, so the next create takes it", async () => {
+  // The slot goes back at the 45 s budget or when the call ends, whichever is first (upstream/live-create.ts): once.
+  const inner = admission({ cap: 1, queueWaitMs: QUEUE_WAIT_MS, leaseMs: 130_000 });
+  let releases = 0;
+  const counted = { ...inner, release: (holder: string) => { releases++; return inner.release(holder); } };
+  const t = (current = await makeHarness({ createAdmission: counted }));
+  const key = await t.addKey("team_alpha", ["vm:write"]);
+  t.upstream.faults.slowCreates = 1;
+  const create = (name: string) => t.request("/v1/vms", { ...bearer(key), "idempotency-key": name }, { method: "POST", body: { labels: { role: "burst" } } });
+  const started = performance.now();
+  expect((await create("accepted")).status).toBe(201);
+  // At its answer, not at the 45 s slot timer (a timer fiber that could not be interrupted held every create 45 s).
+  expect(performance.now() - started).toBeLessThan(10_000);
+  expect(releases).toBe(1);
+  expect((await create("next")).status).toBe(201);
+  expect(releases).toBe(2);
 });

@@ -2,14 +2,17 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Combobox } from "../../ui/Combobox";
 import { Popover } from "../../ui/Popover";
 import { usePopoverTrigger } from "../../ui/popoverTrigger";
+import { BranchGlyph } from "./BranchGlyph";
 import type { BrowseRequest, BrowseResult } from "./browseProject";
 import { useLocationShortcut } from "./composerControls";
 import { MenuFolderIcon, PlusIcon } from "./ComposerPickers";
 import { ExtraFolderList } from "./ExtraFolderList";
 import type { ExtraFolderRows } from "./extraFolders";
+import { widestLines, type FitLine } from "./folderFit";
 import { LockIcon, GitHubGlyph } from "./GitHubIcons";
 import { folderUsedAt, mergeByRecentUse, readAddedRepos, rememberAddedRepo, type AddedRepo } from "./addedRepos";
-import { githubFolder, githubFolderRepo, type GitHubStatus } from "./githubRepos";
+import { githubFolder, githubFolderRepo, type GitHubStatus, reopenAfterConnect } from "./githubRepos";
+import { isGitHubLocation, keptRows, shownRows, type RowBlock, type ShownRows } from "./folderRows";
 import { useT } from "./i18n";
 import { FOLDER_MENU_LIST_CAP, folderMenuShortest, useLocationOpener, useLocationPopover } from "./locationPopover";
 import { ProjectBadge } from "./ProjectBadge";
@@ -56,6 +59,7 @@ export function FolderPopover({
   sources,
   cloningRepository,
   pendingRepository,
+  macPaths = false,
   remote = false,
 }: {
   label: string;
@@ -85,6 +89,9 @@ export function FolderPopover({
   cloningRepository?: string;
   /// A GitHub repository picked with This Mac picked, not checked out yet: Return checks it out (cmux#53226).
   pendingRepository?: string;
+  /// Cloud picked for a chat from this Mac, whose list is this Mac's folders (ComposerContext cloudListsThisMac):
+  /// a typed path of this Mac is offered too, as with This Mac, and the Cloud start copies it.
+  macPaths?: boolean;
 }) {
   const t = useT();
   const [query, setQuery] = useState("");
@@ -101,9 +108,10 @@ export function FolderPopover({
   const [reopenGitHub, setReopenGitHub] = useState<{ from: GitHubStatus | undefined }>();
   const githubState = sources?.github?.state;
   const githubConnectOut = githubState !== undefined && (githubState.waiting || githubState.connecting === true);
-  if (reopenGitHub && githubState?.connecting !== true && githubState?.status !== reopenGitHub.from) {
+  const reopen = reopenGitHub && githubState ? reopenAfterConnect(reopenGitHub.from, githubState) : "wait";
+  if (reopenGitHub && reopen !== "wait") {
     setReopenGitHub(undefined);
-    if (githubState?.status?.state === "ready") {
+    if (reopen === "reopen") {
       setSourcesPage("github");
       setSourcesOpen(true);
     }
@@ -212,7 +220,7 @@ export function FolderPopover({
       return next;
     });
   };
-  const typedPath = !cloud && /^(?:\/|~\/)/.test(typed) && !shown.has(typed) ? typed : undefined;
+  const typedPath = (!cloud || macPaths) && /^(?:\/|~\/)/.test(typed) && !shown.has(typed) ? typed : undefined;
   // The GitHub repositories added as projects, read as the menu opens.
   const [added, setAdded] = useState<readonly AddedRepo[]>(NO_REPOS);
   // The repositories a listed folder is a clone of: that folder is their row. Listing the account's
@@ -771,58 +779,6 @@ function orderedRows({
   return [...mergeByRecentUse(blocks, repos), ...path, ...machines];
 }
 
-/// A run of the list's rows that stays together: a repository's rows, an added repository, a machine folder. `ids`:
-/// the folders it stands for (a repository's every member, shown or folded), which name it across a late change of
-/// its repository's details.
-type RowBlock = { key: string; rows: string[]; ids: string[] };
-
-/// The rows the menu showed at its first paint with rows: each folder's place, the rows themselves, and the folded or
-/// opened repositories they were drawn with.
-export type ShownRows = { places: ReadonlyMap<string, number>; rows: ReadonlySet<string>; folds: unknown };
-
-function shownRows(blocks: readonly RowBlock[], folds: unknown): ShownRows {
-  const places = new Map<string, number>();
-  blocks.forEach((block, at) => block.ids.forEach((id) => places.has(id) || places.set(id, at)));
-  return { places, rows: new Set(blocks.flatMap((block) => block.rows)), folds };
-}
-
-/// The list as `kept` showed it, while the menu stays open with nothing typed (cmux#53226: rows moved under the
-/// pointer as chats, folders and repositories arrived or re-sorted, and the menu grows up from its chip, so even a row
-/// added at the end moved every row above it). Each block keeps its place and its rows, found by its folders, so a
-/// repository whose details arrive late is the same block. Its lead row is always the live one: a main checkout that
-/// arrives under an open repository's listed worktrees leads it, with its disclosure, and the rows under it move down
-/// one (the repository's row is the main checkout's, cmux#53226); its other rows keep their shown order. A block that arrives later waits for the next
-/// open, except the current folder's (listed after the kept ones); a block that went away leaves.
-export function keptRows(kept: ShownRows, blocks: readonly RowBlock[], current: string | undefined): string[] {
-  const placed: { at: number; rows: string[] }[] = [];
-  const late: string[] = [];
-  const keptOrder = new Map([...kept.rows].map((row, index) => [row, index]));
-  blocks.forEach((block) => {
-    let at: number | undefined;
-    for (const id of block.ids) {
-      const place = kept.places.get(id);
-      if (place !== undefined && (at === undefined || place < at)) at = place;
-    }
-    if (at === undefined) {
-      if (current !== undefined && block.ids.includes(current)) late.push(...block.rows);
-      return;
-    }
-    // The live lead first (it carries the repository's disclosure), then the other rows as they were shown.
-    const [lead, ...rest] = block.rows;
-    const others = rest.filter((row) => keptOrder.has(row)).sort((a, b) => keptOrder.get(a)! - keptOrder.get(b)!);
-    placed.push({ at, rows: lead === undefined ? others : [lead, ...others] });
-  });
-  placed.sort((left, right) => left.at - right.at);
-  return [...placed.flatMap((block) => block.rows), ...late];
-}
-
-/// The one place a location's icon is chosen: GitHub's mark only for a repository from the GitHub connection
-/// (`github:owner/name`), which is no folder here. Any folder on this Mac, or on a Cloud machine, is a folder: a
-/// clone or a worktree whose `origin` is on GitHub too (cmux#53226).
-export function isGitHubLocation(location: string | undefined): boolean {
-  return githubFolderRepo(location) !== undefined;
-}
-
 /// A row's icon for `location` (isGitHubLocation), marked with the one it drew (`data-icon`).
 export function LocationIcon({ location }: { location: string | undefined }) {
   const github = isGitHubLocation(location);
@@ -853,29 +809,6 @@ function worktreeLabel(folder: FolderChoice): string {
   return name.startsWith(prefix) && name === belowCheckout(folder) ? name.slice(prefix.length) : name;
 }
 
-/// One listed row's words and what its row draws beside them (a worktree count, a worktree's
-/// indent, a private repository's lock glyph), for the menu's width.
-export type FitLine = { text: string; kind: "row" | "count" | "worktree" | "lock" };
-
-/// The few lines that can be the widest: the longest by their letters, the room beside them counted
-/// in letters too. Thousands of folders stay a handful of measured lines.
-export function widestLines(lines: readonly FitLine[], keep = 6): FitLine[] {
-  const reach = (line: FitLine) => line.text.length + FIT_KIND_LETTERS[line.kind];
-  // One pass, the kept few in order: no sort of every folder on each render.
-  const widest: FitLine[] = [];
-  for (const line of lines) {
-    if (widest.length === keep && reach(line) <= reach(widest[keep - 1]!)) continue;
-    if (widest.some((kept) => kept.kind === line.kind && kept.text === line.text)) continue;
-    const at = widest.findIndex((kept) => reach(kept) < reach(line));
-    widest.splice(at === -1 ? widest.length : at, 0, line);
-    if (widest.length > keep) widest.pop();
-  }
-  return widest;
-}
-
-/// About how many letters wide each kind's extra room is (composerLocation.css gives the real widths).
-const FIT_KIND_LETTERS: Record<FitLine["kind"], number> = { row: 0, count: 7, worktree: 3, lock: 3 };
-
 /// An action row's value: never a path.
 const ACTION = "\u0000action:";
 const ACTION_ADD = ACTION + "add";
@@ -904,27 +837,9 @@ function CheckIcon() {
   );
 }
 
+/// The folder picker's branch glyph: the same ChatGPT/Claude one the composer draws (BranchGlyph.tsx).
 function BranchIcon() {
-  return (
-    <svg
-      className="acpmux-icon"
-      width={12}
-      height={12}
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.5}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <circle cx="4.5" cy="3.5" r="1.5" />
-      <circle cx="4.5" cy="12.5" r="1.5" />
-      <circle cx="11.5" cy="5.5" r="1.5" />
-      <path d="M4.5 5v6M11.5 7c0 2.5-2 3-7 4" />
-    </svg>
-  );
+  return <BranchGlyph className="acpmux-icon" size={12} />;
 }
 
 function ChevronRightIcon() {

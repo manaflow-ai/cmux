@@ -24,7 +24,8 @@ import { offsetRange, sliceBand, type VisibleSlice } from "../../ui/visibleSlice
 import { SceneContextMenu, SceneMenu } from "./sceneMenus";
 import { SceneReorderable } from "./SceneReorderable";
 import { SceneSymbol } from "./SceneSymbol";
-import { SceneChoreography, nodeChoreography } from "./SceneChoreography";
+import { nodeChoreography } from "./nodeChoreography";
+import { SceneChoreography } from "./SceneChoreography";
 import { SceneParticles } from "./SceneParticles";
 import { loopStyle, sceneTransitionKind, sceneTransitionVars, trimRange } from "./motionProps";
 import {
@@ -50,6 +51,7 @@ import {
 import type { SceneNode, SceneStore } from "./store";
 import { currentMotionEnv, useSceneMotion, type MotionPart } from "./useSceneMotion";
 import "./scene.css";
+import { rangeDrag } from "../../ui/rangeRelease";
 
 export type SceneDispatch = (node: string, event: string, payload?: unknown) => void;
 /** The embedding host resolves an app-relative bundle path to a trusted local resource URL.
@@ -343,15 +345,8 @@ function SceneSlider({ node, dispatch, disabled }: { node: SceneNode; dispatch: 
       value={shown}
       disabled={!live}
       aria-label={sceneText(node.props.help) || undefined}
-      onPointerDown={(event) => {
-        dragging.current = true;
-        // A release outside the track still ends the drag here.
-        event.currentTarget.setPointerCapture?.(event.pointerId);
-      }}
-      onPointerUp={endDrag}
-      onPointerCancel={endDrag}
-      onLostPointerCapture={endDrag}
-      onBlur={endDrag}
+      // No pointer capture (rangeRelease.ts): the thumb holds the mouse for its drag.
+      {...rangeDrag({ start: () => (dragging.current = true), end: endDrag })}
       onChange={(event) => {
         if (!live) return;
         const snapped = sliderSnap(Number(event.currentTarget.value), range, step);

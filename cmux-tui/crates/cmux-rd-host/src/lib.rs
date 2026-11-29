@@ -193,6 +193,23 @@ pub fn is_launch_services_open(args: &[String], executable: &std::path::Path) ->
 /// No other thread may exist yet (call it first in `main`): `set_var` and `remove_var` race
 /// any concurrent read of the environment, a C library's `getenv` included.
 pub unsafe fn prepare_process_env(args: &[String]) -> Result<(), String> {
+    #[cfg(all(feature = "link", target_os = "linux"))]
+    if args.first().is_some_and(|cmd| cmd == "linux-host") {
+        // A host on the Cloud image's agent display takes that display's cookie, the way a
+        // session's XAUTHORITY reaches a desktop host (linux_host::agent_display_xauthority).
+        let env = |k: &str| std::env::var(k).ok();
+        if let Some(cookie) = env("HOME").and_then(|home| {
+            linux_host::agent_display_xauthority(
+                env("DISPLAY").as_deref(),
+                env("XAUTHORITY").as_deref(),
+                std::path::Path::new(&home),
+            )
+        }) {
+            // SAFETY: the caller's: no other thread exists.
+            unsafe { std::env::set_var("XAUTHORITY", cookie) };
+        }
+        return Ok(());
+    }
     #[cfg(target_os = "linux")]
     {
         let Some(cmd) = args.first().filter(|cmd| matches!(cmd.as_str(), "host" | "serve")) else {

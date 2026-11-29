@@ -25,8 +25,11 @@ A run is cancelled only when every rule holds (verdict()):
         jobs moved to another workflow (the queue it waits in serves no current run);
   - main or feat-cmux-next, event push only, not a workflow that publishes per commit (BASE_KEEP_PATHS) or
     answers every push since its last success (BASE_RANGE_PATHS):
-      superseded-base: the branch tip is another commit. The tip's own run is never touched, so the newest head is
-      always tested. What a skipped commit loses: its own run of that workflow. Workflows that diff a push against
+      superseded-base: a newer push run of the same workflow (path) on the same branch is listed (queued or in
+      progress). The branch tip alone is not enough: a path-filtered workflow (cmux-mobile-ffi.yml) rarely has a
+      run at the tip, so an unrelated merge shed its queued run before it took its concurrency slot, every time
+      (runs 46232701513, 46233535519, 46234469660 on 2026-11-29: the FFI release never ran). The newest run of each
+      workflow is never touched, so the newest head that workflow was asked about is always tested. What a skipped commit loses: its own run of that workflow. Workflows that diff a push against
       github.event.before (rust-workspaces, gallery-health) then never scope that commit's change on base; it was
       tested on its pull request's merge ref before landing, and a red it causes surfaces on a later head that
       touches the same files or on the nightly. A red is found by bisecting from the next tested head (as
@@ -109,12 +112,31 @@ def unstarted(jobs: list[dict[str, Any]]) -> bool:
     return waiting > 0
 
 
+def run_order(run: dict[str, Any]) -> tuple[str, int]:
+    return (run.get("created_at") or "", int(run.get("id") or 0))
+
+
+def newest_base_runs(runs: list[dict[str, Any]]) -> dict[tuple[str, str], tuple[str, int]]:
+    """(branch, workflow path) -> run_order() of the newest listed base push run: what superseded-base compares to."""
+    newest: dict[tuple[str, str], tuple[str, int]] = {}
+    for run in runs:
+        branch = run.get("head_branch") or ""
+        if branch not in BASE_BRANCHES or run.get("event") != "push":
+            continue
+        key = (branch, run.get("path") or "")
+        if key not in newest or run_order(run) > newest[key]:
+            newest[key] = run_order(run)
+    return newest
+
+
 def verdict(run: dict[str, Any], repo: str, tips: dict[str, str],
-            jobs: dict[int, list[dict[str, Any]]] | None = None) -> str:
+            jobs: dict[int, list[dict[str, Any]]] | None = None,
+            newest: dict[tuple[str, str], tuple[str, int]] | None = None) -> str:
     """Why RUN is kept ("keep:...") or cancelled (one of SHED_VERDICTS). Pure: no I/O.
 
     tips maps branch name -> tip sha from `git ls-remote --heads`. jobs maps run id -> its latest attempt's jobs,
-    read only for in_progress runs that would otherwise be shed: such a run is shed only when unstarted()."""
+    read only for in_progress runs that would otherwise be shed: such a run is shed only when unstarted(). newest is
+    newest_base_runs() of every listed run: a base run is shed only behind a newer run of its own workflow."""
     status = run.get("status")
     if status == "in_progress":
         listed = (jobs or {}).get(run.get("id"))
@@ -145,7 +167,11 @@ def verdict(run: dict[str, Any], repo: str, tips: dict[str, str],
     if tip is None:
         return "keep:base-unread" if base else "branch-gone"
     if tip != run.get("head_sha"):
-        return "superseded-base" if base else "superseded"
+        if not base:
+            return "superseded"
+        if (newest or {}).get((branch, run.get("path") or ""), ("", 0)) > run_order(run):
+            return "superseded-base"
+        return "keep:newest-of-workflow"
     retired = RETIRED_PR_ROUTES.get(run.get("path") or "")
     if not base and event == "pull_request" and retired and (run.get("created_at") or "9") < retired:
         return "retired-route"
@@ -156,8 +182,10 @@ def needs_jobs(runs: list[dict[str, Any]], repo: str, tips: dict[str, str], cap:
     """The in_progress runs, oldest first and at most cap, that verdict() would shed if they were still queued:
     the only runs whose jobs this sweep reads."""
     out = []
+    newest = newest_base_runs(runs)
     for run in sorted({r["id"]: r for r in runs}.values(), key=lambda r: (r.get("created_at") or "", r["id"])):
-        if run.get("status") == "in_progress" and verdict({**run, "status": "queued"}, repo, tips) in SHED_VERDICTS:
+        if (run.get("status") == "in_progress"
+                and verdict({**run, "status": "queued"}, repo, tips, newest=newest) in SHED_VERDICTS):
             out.append(run)
     return out[:max(0, cap)]
 
@@ -169,8 +197,9 @@ def plan(runs: list[dict[str, Any]], repo: str, tips: dict[str, str], max_cancel
     unique = {run["id"]: run for run in runs}
     counts: dict[str, int] = {}
     picks: list[tuple[dict[str, Any], str]] = []
+    newest = newest_base_runs(list(unique.values()))
     for run in sorted(unique.values(), key=lambda r: (r.get("created_at") or "", r["id"])):
-        why = verdict(run, repo, tips, jobs)
+        why = verdict(run, repo, tips, jobs, newest)
         counts[why] = counts.get(why, 0) + 1
         if why in SHED_VERDICTS:
             picks.append((run, why))
@@ -327,7 +356,8 @@ def main(argv: list[str] | None = None) -> int:
     # most of a superseded commit's queued jobs: its jobs are read, and it is shed only when nothing of it runs.
     active, failed_active = gh.queued_runs(since, now, "in_progress")
     jobs: dict[int, list[dict[str, Any]]] = {}
-    for run in needs_jobs(active, repo, tips, args.max_job_reads):
+    # needs_jobs reads the queued runs too: a queued newer run of a workflow is what supersedes a base run.
+    for run in needs_jobs(runs + active, repo, tips, args.max_job_reads):
         listed = gh.run_jobs(run["id"])
         if listed is not None:
             jobs[run["id"]] = listed
