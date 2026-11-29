@@ -17,6 +17,8 @@
 //! GET    /v1/host                     capacity for placement: memory budget, machines by state, slots, disk
 //! GET    /healthz                     (no token)
 //! /v1/vms..., /v1/templates...        cmux-platform's own-host contract (ownhost.rs)
+//! GET    /v1/features                 {features: [...]} (FEATURES)
+//! /v1/ingress/{hostname}              the front door's rules (ingress.rs)
 //! ```
 
 use std::sync::Arc;
@@ -46,9 +48,24 @@ struct AppState {
     token: Arc<str>,
 }
 
+/// What this daemon offers beyond the base verbs, answered by `GET /v1/features`.
+/// One entry per line, so parallel additions merge.
+pub const FEATURES: &[&str] = &["ingress"];
+
 pub fn router(host: Arc<Host>, own: Arc<OwnHost>, token: String) -> Router {
+    router_with(host, own, None, token)
+}
+
+/// [`router`] plus the front door's rule API when `ingress` is given.
+pub fn router_with(
+    host: Arc<Host>,
+    own: Arc<OwnHost>,
+    ingress: Option<Arc<crate::ingress::Ingress>>,
+    token: String,
+) -> Router {
     let state = AppState { host, token: token.into() };
-    let api = Router::new()
+    let mut api = Router::new()
+        .route("/v1/features", get(|| async { Json(json!({"features": FEATURES})) }))
         .route("/v1/machines", post(create).get(list))
         .route("/v1/machines/{id}", get(get_one).delete(remove))
         .route("/v1/host", get(host_capacity))
@@ -61,8 +78,25 @@ pub fn router(host: Arc<Host>, own: Arc<OwnHost>, token: String) -> Router {
         .route("/v1/snapshots", get(snapshots))
         .route("/v1/snapshots/{id}", delete(remove_snapshot))
         .route("/v1/snapshots/{id}/fork", post(fork))
-        .merge(crate::ownhost::routes(own))
-        .layer(middleware::from_fn_with_state(state.clone(), auth));
+        .merge(crate::ownhost::routes(own));
+    if let Some(ing) = ingress {
+        // A deleted VM's ingress rules go with it.
+        let sweep = Arc::clone(&ing);
+        api = api.merge(crate::ingress::routes(ing)).layer(middleware::from_fn(
+            move |req: Request, next: Next| {
+                let sweep = Arc::clone(&sweep);
+                async move {
+                    let delete = req.method() == axum::http::Method::DELETE;
+                    let resp = next.run(req).await;
+                    if delete && resp.status().is_success() {
+                        sweep.sweep();
+                    }
+                    resp
+                }
+            },
+        ));
+    }
+    let api = api.layer(middleware::from_fn_with_state(state.clone(), auth));
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .merge(api)

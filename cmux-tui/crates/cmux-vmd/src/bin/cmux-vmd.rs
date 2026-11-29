@@ -4,7 +4,12 @@
 //! cmux-vmd --listen 127.0.0.1:7070 --token-file /etc/cmux-vmd/token \
 //!          [--root /var/lib/cmux-vmd] [--firecracker /usr/local/bin/firecracker] \
 //!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused]
+//!          [--forward-auth-config JSON] [--ingress-listen ADDR]
+//!          [--ingress-tls-listen ADDR --ingress-tls-cert PEM --ingress-tls-key PEM]
 //! ```
+//!
+//! The front door (`cmux_vmd::ingress`) serves nothing unless `--ingress-listen` (plain HTTP,
+//! behind a TLS terminator or tunnel) or `--ingress-tls-listen` is given.
 
 use std::path::PathBuf;
 
@@ -16,6 +21,11 @@ async fn main() -> Result<()> {
     let mut cfg = Config::default();
     let mut listen = "127.0.0.1:7070".to_owned();
     let mut token_file: Option<PathBuf> = None;
+    let mut forward_auth_config: Option<PathBuf> = None;
+    let mut ingress_listen: Option<String> = None;
+    let mut ingress_tls_listen: Option<String> = None;
+    let mut ingress_tls_cert: Option<PathBuf> = None;
+    let mut ingress_tls_key: Option<PathBuf> = None;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         if flag == "--no-ipv6" {
@@ -34,7 +44,7 @@ async fn main() -> Result<()> {
         }
         if flag == "-h" || flag == "--help" {
             println!(
-                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused]"
+                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--forward-auth-config JSON] [--ingress-listen ADDR] [--ingress-tls-listen ADDR --ingress-tls-cert PEM --ingress-tls-key PEM]"
             );
             return Ok(());
         }
@@ -42,6 +52,11 @@ async fn main() -> Result<()> {
         match flag.as_str() {
             "--listen" => listen = value,
             "--token-file" => token_file = Some(value.into()),
+            "--forward-auth-config" => forward_auth_config = Some(value.into()),
+            "--ingress-listen" => ingress_listen = Some(value),
+            "--ingress-tls-listen" => ingress_tls_listen = Some(value),
+            "--ingress-tls-cert" => ingress_tls_cert = Some(value.into()),
+            "--ingress-tls-key" => ingress_tls_key = Some(value.into()),
             "--root" => cfg.root = value.into(),
             "--firecracker" => cfg.firecracker = value.into(),
             "--image" => cfg.default_image = value,
@@ -62,11 +77,54 @@ async fn main() -> Result<()> {
     if token.len() < 16 {
         bail!("the token in {} is shorter than 16 characters", token_file.display());
     }
+    let tls_cert = match (&ingress_tls_listen, ingress_tls_cert, ingress_tls_key) {
+        (None, None, None) => None,
+        (Some(_), Some(cert), Some(key)) => {
+            let _ = rustls::crypto::ring::default_provider().install_default();
+            Some(cmux_vmd::ingress::ReloadingCert::open(&cert, &key)?)
+        }
+        _ => bail!("--ingress-tls-listen, --ingress-tls-cert and --ingress-tls-key go together"),
+    };
+    let auths = match &forward_auth_config {
+        Some(p) => cmux_vmd::ingress::load_forward_auth(p)?,
+        None => Default::default(),
+    };
     let host = Host::open(cfg).await?;
     let listener =
         tokio::net::TcpListener::bind(&listen).await.with_context(|| format!("bind {listen}"))?;
     eprintln!("cmux-vmd: listening on {listen}, {} machines reattached", host.list().len());
     let own = cmux_vmd::ownhost::OwnHost::open(std::sync::Arc::clone(&host)).await?;
-    axum::serve(listener, cmux_vmd::server::router(host, own, token)).await?;
+    let ingress = cmux_vmd::ingress::Ingress::open(
+        &host.config().root,
+        auths,
+        std::sync::Arc::clone(&host) as std::sync::Arc<dyn cmux_vmd::ingress::Vms>,
+        std::sync::Arc::new(cmux_vmd::ingress::NetnsDial),
+    )?;
+    ingress.spawn_sweeper();
+    if let Some(addr) = &ingress_listen {
+        let l =
+            tokio::net::TcpListener::bind(addr).await.with_context(|| format!("bind {addr}"))?;
+        eprintln!("cmux-vmd: ingress (http) on {addr}");
+        let ing = std::sync::Arc::clone(&ingress);
+        tokio::spawn(async move {
+            if let Err(e) = cmux_vmd::ingress::serve_plain(l, ing).await {
+                eprintln!("cmux-vmd: ingress (http) stopped: {e}");
+            }
+        });
+    }
+    if let (Some(addr), Some(cert)) = (&ingress_tls_listen, tls_cert) {
+        let l =
+            tokio::net::TcpListener::bind(addr).await.with_context(|| format!("bind {addr}"))?;
+        eprintln!("cmux-vmd: ingress (https) on {addr}");
+        cert.spawn_watcher();
+        let ing = std::sync::Arc::clone(&ingress);
+        tokio::spawn(async move {
+            if let Err(e) = cmux_vmd::ingress::serve_tls(l, ing, cert).await {
+                eprintln!("cmux-vmd: ingress (https) stopped: {e:#}");
+            }
+        });
+    }
+    let app = cmux_vmd::server::router_with(host, own, Some(ingress), token);
+    axum::serve(listener, app).await?;
     Ok(())
 }

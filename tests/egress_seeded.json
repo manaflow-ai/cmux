@@ -239,6 +239,9 @@
   "cmux_vm_pool::http": {
    "test": "cmux-tui/crates/cmux-vm-pool/src/http_seeded_tests.rs::the_pool_key_rides_only_in_authorization"
   },
+  "cmux_vmd::ingress_auth": {
+   "test": "cmux-tui/crates/cmux-vmd/tests/seeded_secret.rs::the_forward_auth_secret_rides_only_in_its_header"
+  },
   "cmux_vmd::provider": {
    "test": "cmux-tui/crates/cmux-vmd/tests/seeded_secret.rs::the_vmd_token_rides_only_in_authorization"
   },
