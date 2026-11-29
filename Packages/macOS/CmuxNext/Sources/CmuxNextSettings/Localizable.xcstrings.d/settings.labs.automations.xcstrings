@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "composer.cmuxForkArgs" : {
-      "comment" : "Agent pane: inline refusal for a cmux-owned slash command",
+    "settings.labs.automations" : {
+      "comment" : "Settings > Advanced > Labs: toggle that shows the cloud automations and webhook editor",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/fork لا يقبل وسيطات"
+            "value" : "الأتمتة"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/fork ne prihvata argumente"
+            "value" : "Automatizacije"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/fork tager ikke argumenter"
+            "value" : "Automatiseringer"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/fork akzeptiert keine Argumente"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "/fork does not take arguments"
+            "value" : "Automatisierungen"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/fork no acepta argumentos"
+            "value" : "Automatizaciones"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/fork n’accepte pas d’arguments"
+            "value" : "Automatisations"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/fork non accetta argomenti"
+            "value" : "Automazioni"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/fork は引数を受け取りません"
+            "value" : "自動化"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/fork មិនទទួលយកអាគុយម៉ង់"
+            "value" : "ស្វ័យប្រវត្តិកម្ម"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/fork는 인수를 받지 않습니다"
+            "value" : "자동화"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/fork tar ikke argumenter"
+            "value" : "Automatiseringer"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/fork nie przyjmuje argumentów"
+            "value" : "Automatyzacje"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/fork não aceita argumentos"
+            "value" : "Automações"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/fork не принимает аргументы"
+            "value" : "Автоматизации"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/fork ไม่รับอาร์กิวเมนต์"
+            "value" : "ระบบอัตโนมัติ"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/fork argüman kabul etmez"
+            "value" : "Otomasyonlar"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/fork не приймає аргументів"
+            "value" : "Автоматизації"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/fork không nhận đối số"
+            "value" : "Tự động hóa"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/fork 不接受参数"
+            "value" : "自动化"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/fork 不接受參數"
+            "value" : "自動化"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automations"
           }
         }
       }
