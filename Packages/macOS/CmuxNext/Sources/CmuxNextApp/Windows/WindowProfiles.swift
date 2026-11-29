@@ -64,6 +64,6 @@ enum WindowProfiles {
     static func workspaces(of daemon: DaemonService, in room: ProfileID, machines: MachineRegistry) -> [WorkspaceModel] {
         // No rooms, or none pinning or following anything while `default` shows: no workspace's session or key is read.
         guard let membership = membership(machines), room != .defaultProfile || !membership.pins.isEmpty || membership.follows.values.contains(where: { !$0.isEmpty }) else { return daemon.store.workspaces }
-        return daemon.store.workspaces.filter { shows($0.id, profile: room, machines: machines, membership: membership) }
+        return daemon.store.registryID.map { session in daemon.store.workspaces.filter { membership.contains(.init(session: session, key: $0.key?.rawValue ?? $0.id), in: room) } } ?? daemon.store.workspaces
     }
 }

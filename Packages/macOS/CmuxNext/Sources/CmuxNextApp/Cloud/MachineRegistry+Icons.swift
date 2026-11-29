@@ -14,9 +14,9 @@ extension MachineRegistry {
     /// with `put-session` (this Mac's own row included). Before that daemon
     /// loads this run (an SSH host that is down, a stopped Cloud machine, an
     /// unreachable server), the home record whose `transport` names it.
-    func sessionID(machine machineID: String) -> String? {
+    func sessionID(machine machineID: String, recorded: [String: String]? = nil) -> String? {
         if let id = anyDaemon(machine: machineID)?.store.registryID { return id }
-        return local.store.personal.sessionIcons.first { Self.machineID(transport: $0.transport) == machineID }?.id
+        return recorded.map { $0[machineID] } ?? local.store.personal.sessionIcons.first { Self.machineID(transport: $0.transport) == machineID }?.id
     }
 
     /// The machine a registry `transport` (`SessionRegistrar.transport`)
@@ -34,18 +34,19 @@ extension MachineRegistry {
 
     /// Machine `machineID`'s icon value in the home session registry; nil
     /// when it has none or is not recorded yet.
-    func icon(machine machineID: String) -> String? {
-        guard let session = sessionID(machine: machineID) else { return nil }
+    func icon(machine machineID: String, recorded: [String: String]? = nil) -> String? {
+        guard let session = sessionID(machine: machineID, recorded: recorded) else { return nil }
         return local.store.personal.sessionIcon(session)?.icon
     }
 
     /// `sections` with each machine header carrying its icon (`PersonalStore.sessionIcons`, no heartbeat; a stored asset
     /// from the home daemon), else its device (`SidebarMapping.deviceSymbol`: a Cloud machine's cloud, a Mac mini...).
     func withMachineIcons(_ sections: [SidebarRowSection]) -> [SidebarRowSection] {
-        let asset = IconAssetImages.shared.sidebarIcon(owner: local)
+        let asset = IconAssetImages.shared.sidebarIcon(owner: local) // records by machine: one parse a pass, not one a header (176 machines)
+        let recorded = local.store.personal.sessionIcons.reduce(into: [String: String]()) { if let m = Self.machineID(transport: $1.transport), $0[m] == nil { $0[m] = $1.id } }
         return sections.map { section in
             guard case .machine(var machine) = section.kind else { return section }
-            machine.icon = SidebarMapping.machineIcon(icon(machine: machine.id.rawValue), asset: asset, device: SidebarMapping.deviceSymbol(kind: machine.kind, reported: anyDaemon(machine: machine.id.rawValue)?.store.identity?.machineSymbol))
+            machine.icon = SidebarMapping.machineIcon(icon(machine: machine.id.rawValue, recorded: recorded), asset: asset, device: SidebarMapping.deviceSymbol(kind: machine.kind, reported: anyDaemon(machine: machine.id.rawValue)?.store.identity?.machineSymbol))
             var drawn = section
             drawn.kind = .machine(machine)
             return drawn
