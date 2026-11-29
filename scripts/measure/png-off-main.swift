@@ -4,12 +4,14 @@
 // After:  the CGImage taken on main, encoded on a detached task (CGImage.pngDataOffMain in CmuxNextCompat/OffMainPNG.swift);
 //         main is blocked only for the hand-off. The main thread's blocked time is measured by a 1 ms main-queue ticker:
 //         the longest gap between ticks.
-// Run on a Mac:  swift scripts/cmux-next/bench-png-off-main.swift [width height runs]
-// Under memory pressure (the field case: 20 GB swap) also run it with `memory_pressure -l warn` in another shell.
+// Run on a Mac:  swift scripts/measure/png-off-main.swift [width height runs [pressure]]
+// Fleet: scripts/bench/cmux-bench png-off-main --host fleet (scripts/measure/png-off-main.sh runs it idle and under
+// `memory_pressure -l warn`, the field case: 20 GB swap). Each sample prints a `PNG-OFF-MAIN arm=... ms=...` line.
 import AppKit
 import ImageIO
 
 let args = CommandLine.arguments.dropFirst().compactMap(Int.init)
+let pressure = CommandLine.arguments.dropFirst().first { Int($0) == nil } ?? "idle"
 let width = args.count > 0 ? args[0] : 2800, height = args.count > 1 ? args[1] : 1800, runs = args.count > 2 ? args[2] : 10
 
 func makeImage() -> CGImage {
@@ -61,6 +63,9 @@ Task { @MainActor in
         after.append(await blocked {
             _ = await Task.detached(priority: .utility) { encodeOffMain(image) }.value
         })
+    }
+    for (arm, values) in [("before", before), ("after", after)] {
+        for ms in values { print(String(format: "PNG-OFF-MAIN arm=%@ pressure=%@ ms=%.2f", arm, pressure, ms)) }
     }
     print("png \(width)x\(height), \(bytes / 1024) KiB, \(runs) runs, main thread blocked (longest gap, ms):")
     print(String(format: "  before (main-thread NSBitmapImageRep encode): median %.1f  max %.1f", median(before), before.max()!))
