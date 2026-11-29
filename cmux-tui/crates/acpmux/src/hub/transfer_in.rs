@@ -711,6 +711,10 @@ impl Hub {
         steps.step("lock");
         let dir = receive_dir(text("receiveId").unwrap_or(""))?;
         let (manifest, files) = receive_manifest(&dir)?;
+        // Only names a start here lacks, by the finish's `envAsk` (step 10,
+        // `transfer_secrets.rs`): a name this daemon does not lack, or no `envAsk`, is not set.
+        let offered = self.offers_lacking(offered, params, &manifest).await;
+        let secrets_set: Vec<String> = offered.names().map(str::to_owned).collect();
         let incoming_epoch = manifest_epoch(&manifest)?;
         let incoming_floor = incoming_epoch.unwrap_or(0);
         require_epoch(incoming_floor, parse_epoch(params.get("epoch"))?)?;
@@ -1000,6 +1004,9 @@ impl Hub {
             split.set("importSteps", import);
         }
         summary.set("finishSteps", split);
+        if !secrets_set.is_empty() {
+            summary.set(super::transfer_secrets::SET_FIELD, json!(secrets_set));
+        }
         planted.keep();
         Ok(summary)
     }
