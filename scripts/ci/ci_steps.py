@@ -30,8 +30,8 @@ here: it starts once the tools are ready, beside the other steps and not in one 
 step waits at once. Was `alone`, so the swift canary's and the test compile's fleet waits (each up to 25 min) ran one
 after the other once every other step had ended, the linux job idle for all of it: pr pipeline / linux 13.5 runner-min
 per merged PR, rolling 24 h to 11-29 01:00Z, its longest jobs 10.5-13 of their 12.8-16.3 min in swift-test-compile
-(jobs 141146873013, 141190367779). With fail-fast, a blocking step's red stops a remote wait still running (a skip
-with a notice, as an alone step's): the job is red already. Leo: "de facto, im asking for 99% fewer minutes of ci
+(jobs 141146873013, 141190367779). A blocking step's red (not in the post-merge batch) stops a remote wait still
+running (a skip with a notice, as an alone step's): the job is red already. Leo: "de facto, im asking for 99% fewer minutes of ci
 time, period."
 `--label NAME` says the event is a label change of NAME;
 then only the steps that list NAME in `labels` run. `--only NAMES` (comma or space separated)
@@ -771,19 +771,25 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
             # red (fail-fast, not the post-merge batch) stops the ones still waiting.
             remote = [s for s in steps if s.remote]
             stop_remote = threading.Event()
+            stop_name: list[str] = []
+
+            def stop_on_red(result: Result) -> None:
+                # The job is red: an alone step would be skipped now, and a remote wait still running stops.
+                if not result.ok and result.step.blocks and not alone_on_red and not stop_remote.is_set():
+                    stop_name.append(result.step.name)
+                    stop_remote.set()
 
             def run_remote(step: Step) -> Result:
                 result = run_step(step, env, stop_remote)
                 if result.code is None and stop_remote.is_set():
                     print(f"::notice title=Step table::step {step.name} stopped: blocking step "
-                          f"{red_name[0] if red_name else '?'} failed (fail-fast)", file=out)
+                          f"{stop_name[0] if stop_name else '?'} failed", file=out)
                     result = Result(step, 0, result.seconds, result.output, skipped=True)
                 print_log(result, out)
                 if fail_fast and not result.ok and result.step.blocks and not red.is_set():
                     red_name.append(result.step.name)
                     red.set()
-                    if not alone_on_red:
-                        stop_remote.set()
+                stop_on_red(result)
                 return result
             remote_pool = ThreadPoolExecutor(max_workers=len(remote)) if remote else None
             remote_runs = [remote_pool.submit(run_remote, s) for s in remote] if remote_pool else []
@@ -802,8 +808,7 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
                     if fail_fast and not result.ok and result.step.blocks and not red.is_set():
                         red_name.append(result.step.name)
                         red.set()
-                        if not alone_on_red:
-                            stop_remote.set()
+                    stop_on_red(result)
                     return result
                 parallel = [s for s in local if not s.alone]
                 if fail_fast:
@@ -822,8 +827,8 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
                 alone = alone[turn:] + alone[:turn]
             for s in alone:
                 failed = next((r.step.name for r in results if not r.ok and r.step.blocks), None)
-                if failed is None and fail_fast and red_name:
-                    failed = red_name[0]  # a remote step's red, still waiting beside these
+                if failed is None and stop_name:
+                    failed = stop_name[0]  # a remote step's red: its result joins `results` at the end
                 if failed is None:
                     results.append(run_and_print(s))
                     continue

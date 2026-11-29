@@ -1550,9 +1550,12 @@ class SetupTest(unittest.TestCase):
                 table(f'[step.a]\njob = "linux"\n{bad}\nrun = "true"')
 
     def test_remote_does_not_change_a_steps_result_key(self) -> None:
-        a = table('[step.a]\njob = "linux"\nrun = "true"').steps["a"]
-        b = table('[step.a]\njob = "linux"\nremote = true\nrun = "true"').steps["a"]
-        self.assertEqual(ci_steps.step_key(a), ci_steps.step_key(b))
+        files = [("ci/run", "100755", "bbb")]
+        keys = []
+        for extra in ("", "remote = true\n"):
+            t = table(f'[step.a]\njob = "linux"\n{extra}run = "true"')
+            keys.append(ci_steps.step_key(t.steps["a"], t, files, "t", None, {}))
+        self.assertEqual(keys[0], keys[1])
 
     def test_a_remote_step_runs_beside_the_others_not_after_them(self) -> None:
         # swift-test-compile waited 632 to 788 s on a fleet verdict after every other linux step (it was `alone`).
