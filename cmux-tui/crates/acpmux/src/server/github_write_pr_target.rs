@@ -1,5 +1,6 @@
-//! The cmux PR target check on `_acpmux/github/write` (`github_write.rs`), the Rust form of
-//! leo-workspace `tools/cmux_pr_target.py`. NEXT work belongs on `feat-cmux-next`:
+//! The cmux PR target check on `_acpmux/github/write` (`github_write.rs`), for a daemon whose
+//! owner turned it on ([`ENABLE_ENV`] set to `1`; off by default, so a person's own PRs are never
+//! retargeted). With it on, NEXT work belongs on `feat-cmux-next`:
 //!
 //! - `gh pr create` in `manaflow-ai/cmux` with no `--base` gets `--base feat-cmux-next`.
 //! - A `pr create` into `main` whose changed paths are all NEXT paths ([`NEXT_PATHS`]), or whose
@@ -8,13 +9,20 @@
 //! - [`ACK`] is taken out before `gh` runs. It is refused anywhere it would mean nothing: twice, in
 //!   another repo, or with a base that is not `main`.
 //!
-//! What the Python does that this does not: a retarget of a PR a GitHub App opened is refused
-//! there (main's CLA reads the opener), which takes a GitHub read; the Python stays in front of
-//! this path, so that read is left to it.
+//! What this does not do: refuse a retarget of a PR a GitHub App opened (main's CLA reads the
+//! opener), which takes a GitHub read; a caller that needs it checks before calling.
 
 use serde_json::json;
 
 use crate::rpc::RpcError;
+
+/// The env that turns this check on (`1`); unset or anything else leaves every call as it is.
+pub const ENABLE_ENV: &str = "ACPMUX_GH_PR_TARGET";
+
+/// Whether this daemon's owner turned the check on ([`ENABLE_ENV`]).
+pub(super) fn enabled() -> bool {
+    std::env::var_os(ENABLE_ENV).is_some_and(|v| v == "1")
+}
 
 /// The word a caller adds when main is really meant.
 pub const ACK: &str = "--ack-cmux-main";

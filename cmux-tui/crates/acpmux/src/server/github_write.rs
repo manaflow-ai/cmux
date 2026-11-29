@@ -15,9 +15,9 @@
 //! - Public text: a title, body or comment bound for a repo not known private is refused when it
 //!   names a readable agent link, a private word the caller sent (`leakWords`) or the calling
 //!   session's own id (`github_write_leaks.rs`, `github.write.leak`).
-//! - The cmux PR target: a `pr create` into cmux with no base goes to `feat-cmux-next`, and NEXT
-//!   work into `main` needs `--ack-cmux-main` (`github_write_pr_target.rs`,
-//!   `github.write.pr_target`).
+//! - The cmux PR target, off unless the daemon's owner sets `ACPMUX_GH_PR_TARGET=1`: a `pr create`
+//!   into cmux with no base goes to `feat-cmux-next`, and NEXT work into `main` needs
+//!   `--ack-cmux-main` (`github_write_pr_target.rs`, `github.write.pr_target`).
 //! - The Mac broker's five-action boundary (`github_broker.rs`) is untouched: this is not it.
 
 use super::{
@@ -143,7 +143,11 @@ async fn handle(hub: &Arc<Hub>, conn: &Arc<Conn>, params: &Value) -> Result<Valu
         guard.private = github_write_leaks::is_private(guard.private, repo.as_deref(), Some(&list));
     }
     github_write_leaks::check(&call.args, call.cwd.as_deref(), &guard, &sessions)?;
-    let target = github_write_pr_target::check(&call.args, call.cwd.as_deref()).await?;
+    let target = if github_write_pr_target::enabled() {
+        github_write_pr_target::check(&call.args, call.cwd.as_deref()).await?
+    } else {
+        github_write_pr_target::Target { args: std::mem::take(&mut call.args), warning: None }
+    };
     call.args = target.args;
     let class = github_pool::write_class_of(&call.args);
     github_pool::admit_write(&caller, class)?;

@@ -11,7 +11,7 @@
 //!
 //! Public text (`github_write_leaks.rs`): the call carries this shell's agent session ids
 //! ([`SESSION_VARS`]) and the private words listed one per line in the file
-//! `ACPMUX_GH_WRITE_LEAK_WORDS` names (a fleet's machine names); a title or body naming one, or a
+//! `ACPMUX_GH_WRITE_LEAK_WORDS` names (say, the caller's own machine names); a title or body naming one, or a
 //! readable agent link, is refused unless `--private` says the repo is private.
 
 use crate::cli::output::print_json;
