@@ -1845,6 +1845,31 @@ pub fn keys_reach_target(
     is_key || (standard_windows <= 1 && target_is_standard && !other_key_window)
 }
 
+/// One of the app's windows as the window server lists it, for
+/// [`locked_keys_reach_target`].
+#[derive(Clone, Copy, Debug)]
+pub struct ServerWindow {
+    pub id: u32,
+    pub layer: i64,
+    pub on_screen: bool,
+    pub alpha: f64,
+}
+
+/// While the screen is locked, the app's accessibility tree is empty
+/// (macOS 26, cmux-ci steps 78eda65e and 20946f7a), so which window has its
+/// keys cannot be read; keys posted to its process still land. They are sent
+/// only when the target is the app's one visible window among its normal,
+/// floating, modal and utility windows (layers 0 to 19), so no sheet, alert
+/// or panel of the app could take them instead. Menu-bar extras (layer 25)
+/// take no posted keys and are not counted.
+pub fn locked_keys_reach_target(target: u32, app_windows: &[ServerWindow]) -> bool {
+    let visible: Vec<&ServerWindow> = app_windows
+        .iter()
+        .filter(|w| w.on_screen && w.alpha > 0.0 && (0..20).contains(&w.layer))
+        .collect();
+    visible.len() == 1 && visible[0].id == target && visible[0].layer == 0
+}
+
 /// The app's focused text element when it sits in no window of its own: an
 /// inline editor (Finder's rename field, a table cell being edited) that
 /// AppKit draws as a small window of its own over its window. Measured with

@@ -232,7 +232,15 @@ impl MacDesktop {
             }
             return Ok(Route::Hid);
         }
-        let (app, win) = self.ax_window(t)?;
+        let (app, win) = match self.ax_window(t) {
+            Ok(found) => found,
+            // Locked: the tree is empty, the window server still lists the
+            // app's windows, and keys posted to its process land.
+            Err(DesktopError::TargetNotFound(_)) if crate::locked::session_screen_locked() => {
+                return locked_key_route(t);
+            }
+            Err(other) => return Err(other),
+        };
         // Read strictly: which window has the keys must be known.
         let focused = app.try_element("AXFocusedWindow").map_err(|_| focus_unread(t))?;
         let is_key = focused.as_ref().is_some_and(|f| f.same(&win));
@@ -481,6 +489,27 @@ fn menu_role_once(el: &Ax) -> DResult<Option<String>> {
 }
 
 /// The refusal when which window has the keys cannot be read.
+/// The key route on a locked screen ([`roles::locked_keys_reach_target`]).
+fn locked_key_route(t: &Target) -> DResult<Route> {
+    let windows: Vec<roles::ServerWindow> = super::cgwindows::all()
+        .into_iter()
+        .filter(|w| w.pid == t.window.pid)
+        .map(|w| roles::ServerWindow {
+            id: w.id,
+            layer: w.layer,
+            on_screen: w.on_screen,
+            alpha: w.alpha,
+        })
+        .collect();
+    if roles::locked_keys_reach_target(t.window.id, &windows) {
+        return Ok(Route::Pid { pid: t.window.pid, window: t.window.id });
+    }
+    Err(DesktopError::Unsupported(format!(
+        "this Mac is locked, so the app's key window cannot be read, and window {} is not the app's only visible window: keys sent to the app could reach another of its windows. Ask the person to unlock the Mac, or close the app's other windows",
+        t.window.id
+    )))
+}
+
 fn focus_unread(t: &Target) -> DesktopError {
     DesktopError::Unsupported(format!(
         "{FOCUS_UNREAD} for over a second, so no keys were sent to window {}; take a screenshot of the app, or use set_value or perform_action",
