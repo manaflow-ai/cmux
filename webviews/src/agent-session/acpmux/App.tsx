@@ -2953,7 +2953,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     if (chatView !== "normal" || chatPresentation === "messages" || warmed.sessionId === shownSessionId) return;
     if (chatFolds.has(warmed.sessionId) || leftChatTurns.current.has(warmed.sessionId)) return;
     const expanded = new Set<string>();
-    shapeAhead(warmed, {
+    const live = shapeAhead(warmed, {
       expanded,
       doneLines: doneLines.current,
       workflowLabsEnabled,
@@ -2965,7 +2965,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // Its rows as the transcript draws them (`turnRowsShownFrom`: no shell run or ask is known yet), measured
     // ahead in an idle slot (transcriptKeptLayouts.ts `layoutAhead`).
     const shaped = leftChatTurns.current.get(warmed.sessionId);
-    if (shaped) layoutAhead(warmed.sessionId, shaped.subagents.rows);
+    // A turn still running draws its live rows (turns.ts `warmLiveTurn`), not its folded shape: they are
+    // measured too, after the rest, so a row of both takes its live height (settled-page bench, chat_switch
+    // stream: its live rows' text was prepared in the switch).
+    if (shaped) layoutAhead(warmed.sessionId, shaped.subagents.rows, live);
     // ends: each pass deletes the oldest key, so the map holds no more chats than turns kept ahead
     while (aheadFolds.current.size > 8) aheadFolds.current.delete(aheadFolds.current.keys().next().value!);
   };

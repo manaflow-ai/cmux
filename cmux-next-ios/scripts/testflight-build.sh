@@ -436,8 +436,12 @@ else
 log "cmux-next-ios $config archive $sha -> $out"
 
 # --- Source (the commit only) ----------------------------------------------
+# A Swift package plugin's repo inputs (Plugins/*/*.swift `repo.appending`) belong here too:
+# #43444's device-glyph generator reads scripts/ and webviews/ files, and every INTERNAL archive
+# failed on them (run 46235967832). tests/test_ios_archive_inputs.py checks this list and ARCHIVE_PATHS.
 paths=(cmux-next-ios Packages vendor/stack-auth-swift-sdk-prerelease AppIcon.icon
-       cmux-tui schemas backend/catalog backend/packages plans/cmux-next skills mux samples)
+       cmux-tui schemas backend/catalog backend/packages plans/cmux-next skills mux samples
+       scripts/cmux-next/gen-device-glyph-swift.py webviews/src/ui/deviceGlyphKinds.json)
 if [[ ${CMUX_INTERNAL_SPARSE_ARCHIVE:-0} == 1 ]]; then
   # git archive can prefetch excluded blobs in a partial clone. Materialize
   # the tracked build inputs from this commit, even if the worktree is dirty.
