@@ -105,6 +105,7 @@ dependencies = [
  "cmux-usage-share",
  "cmux-vault-egress",
  "cmux-wallpaper",
+ "cmux-web-route",
  "cmux-wg",
  "cmux-worktree-care",
  "dhat",
@@ -2145,6 +2146,7 @@ dependencies = [
  "plist",
  "serde",
  "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -2413,6 +2415,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -3208,7 +3211,7 @@ dependencies = [
 name = "cmux-screen-stream"
 version = "0.1.0"
 dependencies = [
- "base64",
+ "cmux-rd-screen",
  "serde",
  "serde_json",
 ]
@@ -3763,6 +3766,7 @@ dependencies = [
  "glob",
  "ignore",
  "libc",
+ "mimalloc",
  "notify",
  "parking_lot",
  "plist",
@@ -3911,6 +3915,7 @@ dependencies = [
  "cmux-url-input",
  "cmux-usage-patterns",
  "crossbeam-channel",
+ "fancy-regex 0.16.2",
  "flate2",
  "fs4",
  "futures-util",
@@ -4421,6 +4426,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-web-route"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde_json",
+]
+
+[[package]]
 name = "cmux-weft"
 version = "0.1.0"
 dependencies = [
@@ -4488,6 +4501,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "unicode-normalization",
  "unicode-segmentation",
  "uuid",
 ]
