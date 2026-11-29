@@ -33,7 +33,6 @@ POOL_ENV = "CMUX_JOURNEY_CLAUDE_OAUTH_POOL"
 # The journey's own login (a cmux-next-cloud-journey environment secret, cloud-journey-prod's first choice). Proof run
 # 46252005432's prod job saw no pool there, only the shared login, which answered 429 ("slot 0 of 1 spent").
 JOURNEY_TOKEN_ENV = "CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN"
-ENVS = (POOL_ENV, JOURNEY_TOKEN_ENV, TOKEN_ENV)
 PREFLIGHT_URL = "https://api.anthropic.com/v1/messages"
 PREFLIGHT_MODEL = "claude-haiku-5-5"
 
