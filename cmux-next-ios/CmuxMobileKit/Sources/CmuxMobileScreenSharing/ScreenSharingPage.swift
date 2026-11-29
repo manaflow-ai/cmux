@@ -322,7 +322,7 @@ struct ScreenSharingViewerScreen: View {
         case let .refused(refusal, _):
             // retry-prompt-ok: Try Again requests a new screen share the Mac must approve.
             EmptyState(symbol: "exclamationmark.triangle", title: refusal.title(viewer.hostName), message: refusal.message,
-                       primaryTitle: refusal.isOther || refusal == .hostOffline ? "Try Again" : nil, primary: retry,
+                       primaryTitle: refusal == .other || refusal == .hostOffline ? "Try Again" : nil, primary: retry,
                        secondaryTitle: "Close", secondary: close)
         case let .ended(reason):
             // retry-prompt-ok: Connect Again starts a new screen share the Mac must approve (a dropped
@@ -353,7 +353,6 @@ extension ScreenSharingRefusal {
         case .hostOffline: "Open cmux on the Mac and make sure it's online."
         case .notShared: "Turn on Share This Mac in the Mac's Settings › Devices."
         case .notFound: nil
-        case let .other(reason?): "The device hub could not start the session: \(reason)"
         // retry-prompt-ok: starting a share asks the Mac again
         case .other: "Check your connection and try again."
         }
