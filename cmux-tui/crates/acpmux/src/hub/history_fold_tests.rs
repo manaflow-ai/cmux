@@ -128,15 +128,20 @@ async fn history_fold_cost() {
     seed(&root.0, 2000);
     let hub = open(&root.0);
     let s = hub.resolve("c").unwrap();
-    let t = std::time::Instant::now();
-    hub.history(&s, 20);
-    let first = t.elapsed();
-    let reads = 20;
-    let t = std::time::Instant::now();
+    let reads = 20u32;
+    // Before: every read folds the whole log, as `Hub::history` did (`whole` drops the fold).
+    let mut before = std::time::Duration::ZERO;
+    let mut after = std::time::Duration::ZERO;
     for i in 0..reads {
-        grow(&hub, &s, 2000 + i, 2001 + i);
-        hub.history(&s, 20);
+        grow(&hub, &s, 2000 + u64::from(i), 2001 + u64::from(i));
+        let t = std::time::Instant::now();
+        let whole_read = whole(&hub, &s, 20);
+        before += t.elapsed();
+        let t = std::time::Instant::now();
+        let folded = hub.history(&s, 20);
+        after += t.elapsed();
+        assert_eq!(folded, whole_read);
     }
-    let later = t.elapsed() / reads as u32;
-    println!("MEASURE history first_ms={:.2} later_ms={:.3}", first.as_secs_f64() * 1e3, later.as_secs_f64() * 1e3);
+    let ms = |d: std::time::Duration| d.as_secs_f64() * 1e3 / f64::from(reads);
+    println!("MEASURE history before_ms={:.2} after_ms={:.3}", ms(before), ms(after));
 }
