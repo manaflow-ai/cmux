@@ -2626,7 +2626,7 @@ jobs:
   # entry reads the API as before). Only a success or failure is saved: a skip or cancel decides nothing.
   tooling-tests-verdict:
     needs: tooling-tests
-    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && contains(fromJSON('["success","failure"]'), needs.tooling-tests.result) }}
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && contains(fromJSON('["success","failure"]'), needs.tooling-tests.result) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
