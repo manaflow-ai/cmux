@@ -2042,17 +2042,6 @@ fn run_main() {
             client_log::exit(agent_session_context::run());
         }
     }
-    // `cmux chat --cloud-token-file|--cloud-token-stdin`: the Cloud credential set for this
-    // process and its children before any thread starts (chat_start/cloud_token.rs). Arguments
-    // that are not UTF-8 are no chat start's: nothing to read.
-    #[cfg(unix)]
-    if let Ok(args) =
-        std::env::args_os().skip(1).map(|a| a.into_string()).collect::<Result<Vec<_>, _>>()
-    {
-        // SAFETY: still run_main's first statements, before this process starts any thread
-        // (as take_cloud_template_env above).
-        unsafe { cli::take_chat_cloud_token(&args) };
-    }
     // Pin the launch directory before any subsystem can move the process:
     // new terminals default to it (not $HOME) for the daemon's lifetime.
     cmux_tui_core::platform::capture_launch_cwd();
