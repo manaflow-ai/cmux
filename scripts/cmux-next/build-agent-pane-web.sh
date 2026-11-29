@@ -11,6 +11,8 @@
 #   scripts/cmux-next/build-agent-pane-web.sh          # rebuild the resource
 #   scripts/cmux-next/build-agent-pane-web.sh --check  # build into a temp dir only (the sources build)
 #   scripts/cmux-next/build-agent-pane-web.sh --out DIR  # build into DIR
+#   scripts/cmux-next/build-agent-pane-web.sh --entry FILE --out DIR  # another entry for pane.js
+#     (the web client's, webviews/src/web-host/main.ts: scripts/cmux-next/build-web-host.sh)
 set -eu
 
 ROOT="$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)"
@@ -20,6 +22,7 @@ SRC="$ROOT/webviews/src/agent-session"
 OUT="$ROOT/Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/Resources/agent-pane"
 REPORT_DIR="${CMUX_BUNDLE_REPORT_DIR:-}"
 MODE=build
+ENTRY="$SRC/acpmux/main.tsx"
 # --out DIR writes the page into DIR instead (build-web-bundles.sh --out-root, checks).
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -28,7 +31,11 @@ while [ $# -gt 0 ]; do
       [ $# -ge 2 ] || { echo "error: --out needs a directory" >&2; exit 2; }
       case "$2" in /*) OUT="$2" ;; *) OUT="$PWD/$2" ;; esac
       shift ;;
-    *) echo "usage: $0 [--check] [--out DIR]" >&2; exit 2 ;;
+    --entry)
+      [ $# -ge 2 ] || { echo "error: --entry needs a file" >&2; exit 2; }
+      case "$2" in /*) ENTRY="$2" ;; *) ENTRY="$PWD/$2" ;; esac
+      shift ;;
+    *) echo "usage: $0 [--check] [--out DIR] [--entry FILE]" >&2; exit 2 ;;
   esac
   shift
 done
@@ -47,7 +54,9 @@ if [ -n "$REPORT_DIR" ]; then mkdir -p "$REPORT_DIR"; fi
 # bundle does not inline them: they ship as locales/<code>.js beside index.html, and the <head>
 # loader runs English plus the app's language synchronously, before the module (no frame of
 # English, no fetch before first paint). The loader is a file too (locales/loader.js).
-bun scripts/pages/gen-strings.mjs agentPane
+# build-web-bundles.sh ran the full gen-strings already (CMUX_WEB_BUNDLES_PREPARED): a rerun here would
+# rewrite tables the builders beside it read.
+[ "${CMUX_WEB_BUNDLES_PREPARED:-0}" = 1 ] || bun scripts/pages/gen-strings.mjs agentPane
 LOADER="$(bun scripts/pages/split-strings.mjs "$SRC/acpmux/generated/strings.json" "$WORK/locales" __cmuxPaneStrings --loader-file)"
 
 # `shiki` resolves to a trimmed copy (acpmux/shiki): the JavaScript regex engine and
@@ -64,9 +73,9 @@ LOADER="$(bun scripts/pages/split-strings.mjs "$SRC/acpmux/generated/strings.jso
 PIDS=''
 (
   if [ -n "$REPORT_DIR" ]; then
-    bun scripts/agent-pane/bundle.mjs "$SRC/acpmux/main.tsx" "$SRC/acpmux/shiki" "$WORK/pane/pane.js" --split --classic --css-inputs "$WORK/imported-sheets" --preload-list "$WORK/preload-chunks" --frame-sites "$WORK/pane/chunks/frame-sites.js" --metafile "$REPORT_DIR/agent-pane.json" --artifact-metafile "$REPORT_DIR/agent-pane-artifact-runtime.json"
+    bun scripts/agent-pane/bundle.mjs "$ENTRY" "$SRC/acpmux/shiki" "$WORK/pane/pane.js" --split --classic --css-inputs "$WORK/imported-sheets" --preload-list "$WORK/preload-chunks" --frame-sites "$WORK/pane/chunks/frame-sites.js" --metafile "$REPORT_DIR/agent-pane.json" --artifact-metafile "$REPORT_DIR/agent-pane-artifact-runtime.json"
   else
-    bun scripts/agent-pane/bundle.mjs "$SRC/acpmux/main.tsx" "$SRC/acpmux/shiki" "$WORK/pane/pane.js" --split --classic --css-inputs "$WORK/imported-sheets" --preload-list "$WORK/preload-chunks" --frame-sites "$WORK/pane/chunks/frame-sites.js"
+    bun scripts/agent-pane/bundle.mjs "$ENTRY" "$SRC/acpmux/shiki" "$WORK/pane/pane.js" --split --classic --css-inputs "$WORK/imported-sheets" --preload-list "$WORK/preload-chunks" --frame-sites "$WORK/pane/chunks/frame-sites.js"
   fi
 ) &
 PIDS="$PIDS $!"
@@ -161,6 +170,10 @@ bun scripts/agent-pane/snapshotCss.mjs "$WORK/pane.css" "$WORK/pane-copy.css"
 content_hash() { shasum -a 256 "$1" | cut -c1-16; }
 PANE_CSS="pane.css?h=$(content_hash "$WORK/pane.css")"
 COPY_CSS="pane-copy.css?h=$(content_hash "$WORK/pane-copy.css")"
+# pane.js too: a WebKit pane reloaded onto other web (a web update, a hot-verify look's overlay) kept running
+# the pane.js it had cached under the same name, under the new index.html, and imported chunks the new web does
+# not have: New Tab drew blank ("Importing a module script failed", cmux#64758). A new pane.js is a new URL.
+PANE_JS="pane.js?h=$(content_hash "$WORK/pane/pane.js")"
 
 {
   printf '<!doctype html>\n<html lang="en">\n<head>\n'
@@ -172,7 +185,7 @@ COPY_CSS="pane-copy.css?h=$(content_hash "$WORK/pane-copy.css")"
   # warm load and never an ES module (docs: scripts/measure/pane-compile-ab.mjs). Fetch it while the locale
   # scripts and inline styles load; the script below still runs after the selected language is installed.
   # Nothing else is preloaded: the chunks it loads on use are ES modules `import()` fetches then.
-  printf '<link rel="preload" as="script" href="pane.js" />\n'
+  printf '<link rel="preload" as="script" href="%s" />\n' "$PANE_JS"
   printf '%s\n' "$LOADER"
   # The styles are a file, not a <style>: every chat page of the renderer shares one parsed sheet
   # (Blink keeps a linked sheet's parsed rules in its memory cache), where each page parsed its own
@@ -182,7 +195,7 @@ COPY_CSS="pane-copy.css?h=$(content_hash "$WORK/pane-copy.css")"
   # After the root, before the module: the host's snapshot of this page's chat (a dynamic path the
   # page host answers per page, AgentPageResources.swift; async, as a busy main thread answers it
   # late and the page must not wait), then the script that draws it.
-  printf '</head>\n<body>\n<main id="root"></main>\n<script async src="__snapshot/chat.js"></script>\n<script src="chat-snapshot.js"></script>\n<script src="pane.js"></script>\n</body>\n</html>\n'
+  printf '</head>\n<body>\n<main id="root"></main>\n<script async src="__snapshot/chat.js"></script>\n<script src="chat-snapshot.js"></script>\n<script src="%s"></script>\n</body>\n</html>\n' "$PANE_JS"
 } | perl -pe 's/[ \t]+$//' > "$WORK/index.html"
 
 # KaTeX's rules and fonts load with KaTeX, only when a reply draws math (conversation/Math.tsx,

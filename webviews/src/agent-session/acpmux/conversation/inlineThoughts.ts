@@ -1,0 +1,162 @@
+// Reasoning a model wrote into its reply's text rather than the harness's thought channel: Gemini
+// through an OpenAI-compatible endpoint wraps its thought summaries in `<thought>` tags, DeepSeek
+// R1, Qwen, MiniMax, GLM and Kimi write `<think>` blocks, and a chat template that opened the block
+// in the prompt leaves only the closing `</think>`. The pane drew those words as the reply, so a
+// finished turn's answer held the model's thinking beside its closed "Worked for", and a running
+// turn's every step drew it in the open. Read out of the text, each block draws as a thought does
+// (an activity row with a thought item: folded, under the turn's fold), whatever the harness or the
+// model, and the reply keeps only what the model said to the person.
+import type { AcpmuxRow } from "../model";
+import { RowMemo } from "../../shared/rowMemo";
+
+/// One stretch of an assistant row's text: the model's reasoning, or its words to the person.
+export type InlinePart = { thought: boolean; text: string };
+
+/// The tag names models wrap their reasoning in.
+const NAMES = "think|thinking|thought|reasoning";
+/// An opening tag at the start of a line (up to three spaces before it, as Markdown allows): a tag
+/// inside a sentence, inline code (`` `<think>` ``) or an indented code block is the model writing
+/// about tags, never one. Text may follow it on its line (Gemini's `<thought>**Heading**`) only where
+/// a block can open (``opensHere``).
+const OPEN = new RegExp(`^ {0,3}<(${NAMES})>`, "i");
+/// The same tag alone on its line, which opens a block anywhere.
+const OPEN_ALONE = new RegExp(`^ {0,3}<(${NAMES})>[ \t]*\r?\n?$`, "i");
+/// A closing tag with no opening one before it, alone on its line and followed by a blank line or
+/// the end (DeepSeek's `</think>\n\n`): the chat template opened the block, so everything before it
+/// was reasoning.
+const ORPHAN_CLOSE = new RegExp(`^ {0,3}</(${NAMES})>[ \t]*\r?\n?$`, "i");
+/// A fenced code block's fence (CommonMark): its marker run and what follows it. Tags inside one are code.
+const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+const BLANK = /^[ \t]*\r?\n?$/;
+
+/// `text` as its reasoning and its reply, in order; undefined when it holds no reasoning block. An
+/// opening tag never closed (yet) makes the rest reasoning: the model is still thinking.
+export function inlineParts(text: string): InlinePart[] | undefined {
+  if (!text.includes("<")) return undefined;
+  const parts: InlinePart[] = [];
+  const push = (thought: boolean, part: string) => {
+    if (!part) return;
+    const last = parts.at(-1);
+    if (last && last.thought === thought) last.text += part;
+    else parts.push({ thought, text: part });
+  };
+  // The open fence, by its marker character and length: only a run of the same character at least
+  // as long, with nothing after it, closes it.
+  let fence: { char: string; length: number } | undefined;
+  let at = 0;
+  let from = 0;
+  let found = false;
+  // Whether a block may open on a line with text after its tag: at the start of the text, or right
+  // after another block, with only blank lines between.
+  const opensHere = () => !text.slice(from, at).trim() && (found || from === 0);
+  while (at < text.length) {
+    const end = text.indexOf("\n", at);
+    const lineEnd = end < 0 ? text.length : end + 1;
+    const line = text.slice(at, lineEnd);
+    const fenced = FENCE.exec(line.replace(/\r?\n$/, ""));
+    if (fenced) {
+      const run = fenced[1]!;
+      if (fence === undefined) fence = { char: run[0]!, length: run.length };
+      else if (run[0] === fence.char && run.length >= fence.length && !fenced[2]!.trim()) fence = undefined;
+      at = lineEnd;
+      continue;
+    }
+    if (fence !== undefined) {
+      at = lineEnd;
+      continue;
+    }
+    if (!found && ORPHAN_CLOSE.test(line) && text.slice(0, at).trim()) {
+      const next = text.indexOf("\n", lineEnd);
+      const following = text.slice(lineEnd, next < 0 ? text.length : next + 1);
+      if (BLANK.test(following)) {
+        push(true, text.slice(from, at));
+        found = true;
+        at = from = lineEnd;
+        continue;
+      }
+    }
+    const open = OPEN.exec(line);
+    if (!open || !(OPEN_ALONE.test(line) || opensHere())) {
+      at = lineEnd;
+      continue;
+    }
+    found = true;
+    push(false, text.slice(from, at));
+    const bodyStart = at + open[0].length;
+    const close = closeOf(text, bodyStart, open[1]!);
+    if (!close) {
+      push(true, text.slice(bodyStart));
+      from = at = text.length;
+      break;
+    }
+    push(true, text.slice(bodyStart, close.at));
+    at = from = close.end;
+  }
+  if (!found) return undefined;
+  push(false, text.slice(from));
+  return parts
+    .map((part) => ({
+      thought: part.thought,
+      // A reply's leading blank lines go, never its indentation (an indented code block's).
+      text: part.thought ? part.text.trim() : part.text.replace(/^(?:[ \t]*\r?\n)+/, ""),
+    }))
+    .filter((part) => part.text.trim());
+}
+
+/// Where the block of `name` opened before `from` closes, counting the same tag opened inside it.
+function closeOf(text: string, from: number, name: string): { at: number; end: number } | undefined {
+  const tags = new RegExp(`<(/?)${name}>`, "gi");
+  tags.lastIndex = from;
+  let depth = 1;
+  for (let tag = tags.exec(text); tag; tag = tags.exec(text)) {
+    depth += tag[1] ? -1 : 1;
+    if (depth === 0) return { at: tag.index, end: tag.index + tag[0].length };
+  }
+  return undefined;
+}
+
+const split = new RowMemo<AcpmuxRow, readonly AcpmuxRow[] | null>();
+
+/// An assistant row with reasoning in its text (``inlineParts``) as the rows it draws: each block of
+/// reasoning an activity row holding one thought, each stretch of reply an assistant row, in order.
+/// The last reply keeps the row's own id, so the answer, its actions and its fold keys stay the
+/// row's; the pieces before it take ids under it. Undefined for any other row. One answer per row
+/// object.
+export function inlineThoughtRows(row: AcpmuxRow): readonly AcpmuxRow[] | undefined {
+  if (row.kind !== "assistant" || !row.text) return undefined;
+  const known = split.get(row);
+  if (known !== undefined) return known ?? undefined;
+  const parts = inlineParts(row.text);
+  const rows = parts ? piecesOf(row, parts) : null;
+  split.set(row, rows);
+  return rows ?? undefined;
+}
+
+function piecesOf(row: AcpmuxRow, parts: readonly InlinePart[]): AcpmuxRow[] {
+  // ES2022 has no findLastIndex (tsconfig `lib`).
+  let lastSaid = parts.length - 1;
+  while (lastSaid >= 0 && parts[lastSaid].thought) lastSaid--;
+  const { assistantPhase: _phase, textComplete: _complete, text: _text, ...rest } = row;
+  return parts.map((part, index) => {
+    const streaming = row.streaming === true && index === parts.length - 1;
+    if (!part.thought)
+      return {
+        ...row,
+        id: index === lastSaid ? row.id : `${row.id}:said-${index}`,
+        text: part.text,
+        // Only the last of a final answer's words is the answer; the words before its reasoning are not.
+        ...(index !== lastSaid && {
+          assistantPhase: row.assistantPhase === "final_answer" ? "commentary" : row.assistantPhase,
+        }),
+        ...(row.streaming !== undefined && { streaming }),
+      };
+    return {
+      ...rest,
+      id: `${row.id}:thought-${index}`,
+      kind: "activity",
+      toolCount: 0,
+      items: [{ kind: "thought", text: part.text }],
+      ...(row.streaming !== undefined && { streaming }),
+    };
+  });
+}

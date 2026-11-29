@@ -21,12 +21,23 @@ pub fn auto_work(host: Option<&str>) -> Option<&'static str> {
 /// and not on it (Leo, 2026-10-29, after cosmic-gray beachballed under 94 sessions);
 /// `--host local` keeps it here. A `--cwd` or `-w` names a folder on this machine, which a
 /// fleet host refuses (`remote_guard.rs`: a peer may use only a known project or its webRoots),
-/// so such a launch stays here and says how to place it (`Target::HereForFolder`). The app's
+/// so such a launch from the person's own terminal stays here and says how to place it
+/// (`Target::HereForFolder`). From an agent (`agent`: the caller runs in an acpmux session's
+/// environment, `cli_caller::in_session_env`) it is refused with the next step
+/// (`Target::FolderRefused`, `FOLDER_REFUSED`): agents on a person's machine slowed it (Leo,
+/// 2026-11-28: "no way you only need 1. no way this has to be serial"), and the folder is not
+/// re-made on a fleet host yet. The app's
 /// own chats never come through here: it creates them over its own connection (`session/new`),
 /// so they stay where they were opened.
-pub fn new_target(host: Option<&str>, interactive: bool, folder_named: bool) -> Target {
+pub fn new_target(
+    host: Option<&str>,
+    interactive: bool,
+    folder_named: bool,
+    agent: bool,
+) -> Target {
     match host {
         Some("local") => Target::Here,
+        None if interactive && folder_named && agent => Target::FolderRefused,
         None if interactive && folder_named => Target::HereForFolder,
         None if interactive => Target::Place("agent"),
         None => Target::Here,
@@ -45,6 +56,8 @@ pub enum Target {
     /// This machine, a person's, because the launch names a folder on it: warn and say how to
     /// place it (`FOLDER_HERE`).
     HereForFolder,
+    /// Not started: an agent named a folder on this machine, a person's (`FOLDER_REFUSED`).
+    FolderRefused,
     /// The peer named.
     Host(String),
     /// The placement's pick for this work (`agent`, `build`).
@@ -55,6 +68,12 @@ pub enum Target {
 pub const FOLDER_HERE: &str = "starting on this machine, which a person works at, because --cwd or \
 -w names a folder here; leave them out to place it on a fleet host (`acpmux machine pick`), or \
 pass --machine local to say this machine on purpose";
+
+/// What a `Target::FolderRefused` launch fails with: the next step.
+pub const FOLDER_REFUSED: &str = "not started: this machine is one a person works at, and an \
+agent's --cwd or -w names a folder here, which a fleet host does not have; run `acpmux new \
+--machine auto` without --cwd or -w (the fleet host picks a checkout of a known project), or \
+pass --machine local if this machine is meant";
 
 /// Whether this machine is one a person works at, by the fleet registry.
 pub fn here_is_interactive() -> bool {
@@ -74,6 +93,9 @@ pub fn here_is_interactive() -> bool {
 /// host): when that leaves none, the session starts here with a warning, as load and lane caps
 /// only warn, unless the registry holds this machine. An explicit Auto choice also falls back
 /// here so admission can wait for a provider-created machine.
+/// `skip`: the machines whose remote chain refused this start already (`try_next`), which the
+/// pick leaves out for the rest of it. `harness` (`--model`'s harness; the daemon's default when
+/// `None`): the pick leaves out the hosts that cannot sign it in (`placement::signed_in`).
 pub async fn resolve(
     client: &Client,
     work: &str,
@@ -81,6 +103,8 @@ pub async fn resolve(
     reuse: bool,
     off_interactive: bool,
     here_if_none: bool,
+    skip: &[String],
+    harness: Option<&str>,
     auto_requested: bool,
 ) -> Result<Option<String>> {
     if let Some(name) = name {
@@ -102,6 +126,12 @@ pub async fn resolve(
     if off_interactive {
         params.set("offInteractive", json!(true));
     }
+    if !skip.is_empty() {
+        params.set("skip", json!(skip));
+    }
+    if let Some(harness) = harness {
+        params.set("harness", json!(harness));
+    }
     let v = client.request("_acpmux/place", params).await?;
     let (Some(pick), Some(placed)) =
         (v.get("pick").and_then(Value::as_str), crate::placement::placed(&v))
@@ -116,6 +146,33 @@ pub async fn resolve(
     };
     eprintln!("{placed}");
     Ok((v.get("local").and_then(Value::as_bool) != Some(true)).then(|| pick.to_owned()))
+}
+
+/// The most machines one automatic `new` starts on before it gives up: the pick, then the next
+/// candidates after a refusal by the pick's own remote chain (`try_next`).
+pub const PLACE_TRIES: usize = 3;
+
+/// Whether an automatic start (`placed`: the host came from the pick, not `--machine HOST`) that
+/// failed with `error` on `host` goes on to the next candidate: the host's own remote chain refused
+/// it (`start_refusals.rs`, `remote.sandbox_refused`: its sandbox, keeper or platform), so nothing
+/// started and the same start there is refused again. The next `_acpmux/place` leaves it out of
+/// this start (`skip`), and the daemon's record puts it last for later ones. A refusal of the
+/// start's own inputs (`remote.start_refused`: its folder, session id, a profile argument or env
+/// value) would be refused on every machine, so it ends the start at once with its reason.
+/// `tried`: the hosts started on so far, this one included; at `PLACE_TRIES` it stops. A named
+/// machine is always tried, never moved off: that is how its record clears once it is fixed.
+pub fn try_next(placed: bool, host: Option<&str>, tried: usize, error: &anyhow::Error) -> bool {
+    placed
+        && host.is_some()
+        && tried < PLACE_TRIES
+        && error.downcast_ref::<crate::client::DaemonError>().is_some_and(|d| {
+            crate::start_refusals::reason(d.0.data.as_ref()) == Some(crate::start_refusals::REASON)
+        })
+}
+
+/// The line an automatic `new` prints when it moves on from `host` (`try_next`).
+pub fn next_line(host: &str) -> String {
+    format!("{host} refused the start (its remote chain): trying the next machine")
 }
 
 /// A verdict with no pick: Auto and a `new` that named no host start here with a warning,

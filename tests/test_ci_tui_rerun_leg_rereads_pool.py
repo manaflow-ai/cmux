@@ -95,18 +95,18 @@ class DaemonTestsRunner(unittest.TestCase):
         }
         return route(jobs["cmux-next-daemon-tests"]["runs-on"], context)
 
-    def test_first_attempt_keeps_the_shared_pool(self) -> None:
-        self.assertEqual(self.label(1), "cmux-linux")
-        self.assertEqual(self.label(1, "workflow_dispatch"), "cmux-linux")
-
-    def test_a_nightly_rerun_leaves_the_pool_that_failed_it(self) -> None:
-        self.assertEqual(self.label(2), RETRY_LINUX)
-        self.assertEqual(self.label(3, ref="refs/heads/nightly-next"), RETRY_LINUX)
-        self.assertEqual(self.label(2, "workflow_dispatch", "refs/heads/main"), RETRY_LINUX)
+    # #65532: the nightly path (a feat-cmux-next push, nightly-next, a dispatch) runs every attempt on a whole one-job
+    # VM, the nightly's JIT label, not a 14 GiB pool slot; so it leaves the shared pool on the first attempt already.
+    def test_the_nightly_path_takes_a_whole_vm_from_the_first_attempt(self) -> None:
+        for attempt in (1, 2, 3):
+            self.assertEqual(self.label(attempt), RETRY_LINUX_BUILD)
+            self.assertEqual(self.label(attempt, "workflow_dispatch"), RETRY_LINUX_BUILD)
+            self.assertEqual(self.label(attempt, ref="refs/heads/nightly-next"), RETRY_LINUX_BUILD)
+            self.assertEqual(self.label(attempt, "workflow_dispatch", "refs/heads/main"), RETRY_LINUX_BUILD)
 
     def test_a_pr_rerun_never_takes_the_reserved_label(self) -> None:
-        self.assertEqual(self.label(2, "pull_request", "refs/pull/1/merge"), "cmux-linux")
-
+        for attempt in (1, 2):
+            self.assertEqual(self.label(attempt, "pull_request", "refs/pull/1/merge"), "cmux-linux")
 
 if __name__ == "__main__":
     unittest.main()
