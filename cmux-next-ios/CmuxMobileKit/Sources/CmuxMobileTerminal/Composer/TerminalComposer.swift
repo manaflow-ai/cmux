@@ -11,15 +11,10 @@ import QuickLookThumbnailing
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The composer row: a + menu (Photo Library, Choose Files, Paste, Camera)
-/// in a 40 pt glass circle, then the growing field in a rounded glass
-/// container with the send circle inside it, riding the last line. Picked
-/// attachments sit inside the field, above the text and starting where it
-/// starts (Messages, ChatGPT, Claude). Voice mode has no button unless the
-/// user turns one on (Settings → Composer; Leo, 2026-11-22: "im hiding
-/// this by default"); then it is the send circle while the draft is empty, or
-/// a circle left of the field. Why each control is here, with sources:
-/// cmuxterm-hq docs/design/ios-composer-controls.md. Send delivers the draft as one
+/// The composer row (classic cmux iOS's terminal composer): a paperclip
+/// menu (Photo Library, Choose Files, Paste, Camera) and voice mode in 40 pt
+/// glass circles, then the growing field in a rounded glass container with the send
+/// circle inside it, riding the last line. Send delivers the draft as one
 /// paste plus Return (`ComposerSubmit`); Return in the field starts a new line.
 /// It sits below the key row, nearest the keyboard, and is open by default.
 /// Jump to bottom is its own row above the key row (`TerminalJumpToBottomRow`).
@@ -27,7 +22,6 @@ struct TerminalComposer: View {
     @Bindable var model: TerminalModel
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var showCamera = false
-    private let voice = AgentVoiceLauncher.shared
     /// The + menu's Autocorrect toggle, remembered across launches (off by
     /// default; Settings → Terminal shows the same key).
     @AppStorage(CmuxMobilePreferences.Key.terminalComposerAutocorrect)
@@ -72,12 +66,16 @@ struct TerminalComposer: View {
                     .padding(.leading, TerminalDockMetrics.control + 8)
                     .accessibilityIdentifier("terminal.composer.attachmentError")
             }
+            if !model.attachments.isEmpty {
+                AttachmentStrip(model: model)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
             GlassEffectContainer(spacing: 0) {
                 HStack(alignment: .bottom, spacing: 8) {
                     attachMenu
                     // Its own view: whether voice is offered reads the workspace (its agent), which every Mac
                     // push changes; read here, each push re-rendered the composer and its field mid-typing.
-                    if voice.placement == .leading, let source = model.voiceSource { TerminalComposerVoiceSlot(source: source) }
+                    if let source = model.voiceSource { TerminalComposerVoiceSlot(source: source) }
                     fieldContainer
                 }
             }
@@ -127,16 +125,8 @@ struct TerminalComposer: View {
         }
     }
 
-    /// The terminal's agent, when voice mode can run on it.
-    private var voiceSource: (any AgentVoiceSource)? {
-        guard let source = model.voiceSource, source.voiceAvailable else { return nil }
-        return source
-    }
-
-    /// + as in Messages, Slack, ChatGPT, Claude and Discord: the menu adds
-    /// photos, files, a paste and the camera, not only files (a paperclip
-    /// reads as "attach a file", Mail's meaning). Classic's order: Photo
-    /// Library, Choose Files, Paste; then Camera. Last, the Autocorrect
+    /// Classic's order: Photo Library, Choose Files, Paste; then Camera,
+    /// which cmux NEXT offers as well. Last, the Autocorrect
     /// toggle (Leo, 2026-11-24: "an autocorect toggle in the terminal
     /// composer would be good"), so the menu shows even with no Mac to take
     /// attachments.
@@ -165,7 +155,7 @@ struct TerminalComposer: View {
                 .accessibilityIdentifier("terminal.composer.autocorrect")
             }
         } label: {
-            ComposerCircleLabel(systemImage: "plus")
+            ComposerCircleLabel(systemImage: "paperclip")
         }
         .buttonStyle(.cmuxPressGlass)
         .accessibilityLabel("Add Attachment")
@@ -175,16 +165,7 @@ struct TerminalComposer: View {
     /// The field and its send circle share one rounded glass container; the
     /// circle rides the last line as the field grows (classic, iMessage).
     private var fieldContainer: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // Inside the field, where the text starts: one attachment sits
-            // over the draft's first letter, never in the far corner from send.
-            if !model.attachments.isEmpty {
-                AttachmentStrip(model: model)
-                    .padding(.leading, -AttachmentStrip.edgeInset)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-            fieldRow
-        }
+        fieldRow
         .padding(.leading, 14)
         .padding(.trailing, TerminalDockMetrics.fieldPadding)
         // No vertical padding around the text: the text view runs from the
@@ -232,39 +213,9 @@ struct TerminalComposer: View {
                 onPasteAttachments: model.attachmentsAvailable ? { pasteFromClipboard() } : nil,
                 autocorrect: autocorrect
             )
-            primaryButton
+            sendButton
                 .padding(.vertical, TerminalDockMetrics.fieldPadding)
         }
-    }
-
-
-    /// Send, or with "In Send Button" and nothing to send, voice mode (the
-    /// ChatGPT composer): one circle, never a disabled send beside a mic.
-    @ViewBuilder private var primaryButton: some View {
-        let empty = !model.composerHasText && model.attachments.isEmpty
-        if voice.placement == .sendButton, let source = voiceSource,
-           (empty && !model.isUploading) || voice.isActive(source.voiceSourceID) {
-            sendCircleVoiceButton(source)
-        } else {
-            sendButton
-        }
-    }
-
-    private func sendCircleVoiceButton(_ source: any AgentVoiceSource) -> some View {
-        let active = voice.isActive(source.voiceSourceID)
-        return Button {
-            voice.toggle(source)
-        } label: {
-            Image(systemName: "waveform")
-                .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(Color.cmuxMobileOnAccent)
-                .symbolEffect(.variableColor.iterative, isActive: active)
-                .frame(width: TerminalDockMetrics.sendDiameter, height: TerminalDockMetrics.sendDiameter)
-                .cmuxMobilePressBackground(Color.cmuxMobileAccent, in: Circle())
-        }
-        .buttonStyle(.cmuxPressFillInLabel)
-        .accessibilityLabel(active ? "End Voice Mode" : "Voice Mode")
-        .accessibilityIdentifier("terminal.composer.voice")
     }
 
     private var sendButton: some View {
@@ -288,17 +239,15 @@ struct TerminalComposer: View {
                 }
             }
             .frame(width: TerminalDockMetrics.sendDiameter, height: TerminalDockMetrics.sendDiameter)
-            // ↑ (send) is the primary action: a solid disc of the accent (the
-            // Mac's when Match Mac is on), as the Mac composer's send. Tinted
-            // glass washed it out to a pale disc (Leo, 2026-11-22: "the send
-            // button is themed/coloured slightly oddly"). Empty (disabled): a
-            // faint disc of the text color. Failed: red.
-            .cmuxMobilePressBackground(failed ? AnyShapeStyle(Color.red)
-                                       : canSend || model.isUploading ? AnyShapeStyle(Color.cmuxMobileAccent)
-                                       : AnyShapeStyle(ComposerChrome.idleFill), in: Circle())
+            // ↑ (send) is the primary action: glass tinted with the
+            // monochrome accent, never blue (design/ios.md); empty, plain glass.
+            // Empty (disabled): plain glass that does not react to a touch.
+            .glassEffect(failed ? .regular.tint(.red).interactive()
+                         : canSend || model.isUploading ? .regular.tint(Color.cmuxMobileAccent).interactive()
+                         : .regular, in: .circle)
             .animation(.smooth(duration: 0.2).unlessReduceMotion, value: canSend)
         }
-        .buttonStyle(.cmuxPressFillInLabel)
+        .buttonStyle(.cmuxPressGlass)
         .disabled(!model.isUploading && !canSend)
         .contextMenu {
             Button("Send without Return", systemImage: "arrow.up.to.line") {
@@ -524,7 +473,7 @@ struct TerminalComposer: View {
     }
 }
 
-/// A 40 pt glass circle with an icon: the composer's + and, when turned on, voice.
+/// A 40 pt glass circle with an icon: the composer's paperclip and mic (classic).
 struct ComposerCircleLabel: View {
     let systemImage: String
     var foreground = AnyShapeStyle(Color.primary.opacity(0.78))
@@ -546,10 +495,8 @@ struct ComposerCircleLabel: View {
 
 /// The composer's chrome around its glass.
 enum ComposerChrome {
-    /// The field's and the + circle's hairline, over their glass.
+    /// The field's and the paperclip circle's hairline, over their glass.
     static let border = Color.primary.opacity(0.22)
-    /// The disabled send disc.
-    static let idleFill = Color.primary.opacity(0.08)
 }
 
 extension View {
@@ -579,8 +526,6 @@ struct MovieFile: Transferable {
 /// chips for files, each with a 20 pt remove badge.
 struct AttachmentStrip: View {
     let model: TerminalModel
-    /// The strip's own inset around its tiles (room for the remove badges).
-    static let edgeInset: CGFloat = 8
 
     var body: some View {
         ScrollView(.horizontal) {
@@ -613,8 +558,8 @@ struct AttachmentStrip: View {
                         }
                 }
             }
-            .padding(.top, Self.edgeInset + 4)
-            .padding(.horizontal, Self.edgeInset)
+            .padding(.top, 8)
+            .padding(.horizontal, 8)
         }
         .scrollIndicators(.hidden)
     }
