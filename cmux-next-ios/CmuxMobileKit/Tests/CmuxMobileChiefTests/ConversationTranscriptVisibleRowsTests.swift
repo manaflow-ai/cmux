@@ -143,11 +143,19 @@ struct ConversationTranscriptVisibleRowsTests {
 
         // Scrolled up, the device rotates: the row in view stays in view.
         let shown = firstVisibleID(view, rows: rows)
+        let shownDiagnostics = "before: offset=\(view.contentOffset.y) size=\(view.contentSize.height) frame=\(shown.flatMap { rows.transcriptIndex(ofItemID: $0) }.flatMap { layout.layoutAttributesForItem(at: IndexPath(item: $0, section: 0))?.frame }.map { "\($0)" } ?? "nil")"
         view.frame.size = landscape
         view.reloadData()
         view.layoutIfNeeded()
         let stillShown = visibleIDs(view, rows: rows)
         result.keptVisibleRowOnWidthChange = shown.map { stillShown.contains($0) } ?? false
+        if !result.keptVisibleRowOnWidthChange {
+            let index = shown.flatMap { rows.transcriptIndex(ofItemID: $0) }
+            let frame = index.flatMap { layout.layoutAttributesForItem(at: IndexPath(item: $0, section: 0))?.frame }
+            print("transcript-visible-rows rotate-lost N=\(count) shown=\(shown ?? "nil") \(shownDiagnostics) "
+                + "after: offset=\(view.contentOffset.y) size=\(view.contentSize.height) bounds=\(view.bounds) "
+                + "inset=\(view.adjustedContentInset) frame=\(frame.map { "\($0)" } ?? "nil") still=\(stillShown.sorted())")
+        }
         view.frame.size = portrait
         view.reloadData()
         view.layoutIfNeeded()

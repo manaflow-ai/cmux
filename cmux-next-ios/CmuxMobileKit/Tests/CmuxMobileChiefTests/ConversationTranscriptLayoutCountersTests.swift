@@ -88,6 +88,7 @@ struct ConversationTranscriptLayoutCountersTests {
     @Test func attributesAndRowsPerWidthChangeAreBoundedAndFlat() {
         var measured: [Int] = []
         var built: [Int] = []
+        var budgets: [Int] = []
         for count in [1_000, 10_000] {
             let rows = FakeTranscript(count: count)
             let layout = ConversationTranscriptLayout()
@@ -116,9 +117,14 @@ struct ConversationTranscriptLayoutCountersTests {
             #expect(after.attributesBuilt - before.attributesBuilt <= 2 * budget, "N=\(count): attributes built \(after.attributesBuilt - before.attributesBuilt)")
             measured.append(after.rowsMeasured - before.rowsMeasured)
             built.append(after.attributesBuilt - before.attributesBuilt)
+            budgets.append(budget)
         }
-        #expect(abs(measured[0] - measured[1]) <= max(2, max(measured[0], measured[1]) / 10), "rows measured \(measured)")
-        #expect(abs(built[0] - built[1]) <= max(2, max(built[0], built[1]) / 10), "attributes built \(built)")
+        // Flat in N: the rows in view at the bottom differ between the two
+        // transcripts (heights follow the row's index), so the counts may
+        // differ by a quarter of the viewport budget, never by a factor of N.
+        let tolerance = max(2, budgets.max() ?? 0) / 4
+        #expect(abs(measured[0] - measured[1]) <= max(tolerance, max(measured[0], measured[1]) / 10), "rows measured \(measured)")
+        #expect(abs(built[0] - built[1]) <= max(tolerance, max(built[0], built[1]) / 10), "attributes built \(built)")
     }
 }
 #endif
