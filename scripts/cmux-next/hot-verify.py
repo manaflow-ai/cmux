@@ -300,21 +300,148 @@ def base_tip(repo: Path) -> str:
     return tip
 
 
+def index_stamp(index: Path, head: str) -> str:
+    """What the kept copy of INDEX was made from: the real index's identity and HEAD. Any change (a commit, a
+    checkout, a stage, git rewriting its stat data) gives a new stamp, and the copy is made again."""
+    if not index.is_file():
+        return f"none {head}"
+    st = index.stat()
+    return f"{st.st_ino} {st.st_size} {st.st_mtime_ns} {head}"
+
+
+@contextlib.contextmanager
+def kept_index(index: Path, head: str):
+    """A copy of INDEX to snapshot through, kept between runs (cache_dir()/index/<path hash>/index) while the real
+    index and HEAD stay as they were, so it carries what the last snapshot learned: the files' refreshed stat data
+    (nothing unchanged is hashed again), git's untracked cache, and a whole cache-tree (write-tree reuses every
+    unchanged tree). A throwaway copy lost all three: `cmux app try` of an unchanged tree spent its plan phase
+    re-hashing and rebuilding every tree (team-dev-build-swap's 18:50Z 2026-11-28 row: plan 4.0 s of a 7.6 s swap
+    past its 5 s bound). Yields (path, fresh). A held lock (another snapshot of this checkout) falls back to a
+    throwaway copy, as does CMUX_HOT_VERIFY_KEEP_INDEX=0 (the before arm of scripts/measure/app-try-plan.sh)."""
+    slot = cache_dir() / "index" / hashlib.sha256(str(index).encode()).hexdigest()[:16]
+    lock = None
+    if os.environ.get("CMUX_HOT_VERIFY_KEEP_INDEX", "1") != "0":
+        try:
+            slot.mkdir(parents=True, exist_ok=True)
+            lock = open(slot / "lock", "w")
+        except OSError:
+            lock = None
+    if lock is not None:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            lock.close()
+            lock = None
+    if lock is None:
+        with tempfile.TemporaryDirectory(prefix="hot-verify-index-") as scratch:
+            yield Path(scratch) / "index", True
+        return
+    try:
+        copy, stamp_file = slot / "index", slot / "stamp"
+        stamp = index_stamp(index, head)
+        try:
+            kept = copy.is_file() and stamp_file.read_text() == stamp
+        except OSError:
+            kept = False
+        if not kept:
+            copy.unlink(missing_ok=True)
+            stamp_file.unlink(missing_ok=True)
+        try:
+            yield copy, not kept
+        except BaseException:
+            copy.unlink(missing_ok=True)
+            stamp_file.unlink(missing_ok=True)
+            raise
+        # The real index may have moved while this ran: its stamp now names a copy made from an older one.
+        if index_stamp(index, head) == stamp:
+            stamp_file.write_text(stamp)
+        else:
+            copy.unlink(missing_ok=True)
+            stamp_file.unlink(missing_ok=True)
+    finally:
+        lock.close()
+
+
+def drop_ignored_additions(top: Path, copy: Path, added: Path) -> None:
+    """Takes out of the kept COPY each path an earlier snapshot added beyond HEAD (ADDED, NUL-separated) that TOP's
+    ignore rules now ignore and the real index does not track: `add -A` never removes a tracked path for being
+    ignored, so a fresh copy would lack it and the kept one would not. Only those paths are checked, not the
+    tree (`ls-files -ci` over the whole index took 48 s on a lane VM's checkout)."""
+    try:
+        paths = [p for p in added.read_text().split("\0") if p]
+    except OSError:
+        paths = []
+    if not paths:
+        return
+    done = subprocess.run(["git", "-C", str(top), "check-ignore", "--no-index", "-z", "--stdin"],
+                          input="\0".join(paths) + "\0", capture_output=True, text=True, errors="replace")
+    ignored = [p for p in done.stdout.split("\0") if p]
+    if not ignored:
+        return
+    tracked = subprocess.run(["git", "--literal-pathspecs", "-C", str(top), "ls-files", "-z", "--", *ignored],
+                             capture_output=True, text=True, errors="replace").stdout.split("\0")
+    gone = [p for p in ignored if p not in tracked]
+    if gone:
+        git(top, "--literal-pathspecs", "rm", "-q", "--cached", "--ignore-unmatch", "--", *gone,
+            env={"GIT_INDEX_FILE": str(copy)})
+
+
+def add_changed(top: Path, env: dict) -> None:
+    """`git add -A` into the index ENV names, through the paths `git status` finds changed. A bare `add -A` walks
+    the whole working tree for untracked files every time: git's untracked cache serves only status's directory
+    walk, never add's, so the kept index's cache went unread (team-dev-build-swap's 01:20Z 2026-11-29 row: a
+    repeat try's plan 2.6 s of a 5.5 s swap; on a lane VM's 79k-file checkout add's walk visited 82,908 paths in
+    11 s where status's, through the cache, visited 6,381 directories and opened none in 1.0 s). Status writes the
+    cache into the kept copy; `add -A -- PATHS` stages the same changes, its walk only under those paths, and
+    nothing changed skips it. CMUX_HOT_VERIFY_STATUS_ADD=0 is the bare `add -A` (the before arm of
+    scripts/measure/app-try-plan.py)."""
+    if os.environ.get("CMUX_HOT_VERIFY_STATUS_ADD", "1") == "0":
+        git(top, "-c", "core.untrackedCache=true", "add", "-A", env=env)
+        return
+    def run(*args: str, stdin: str | None = None) -> str:
+        done = subprocess.run(["git", "--literal-pathspecs", "-C", str(top), "-c", "core.untrackedCache=true", *args],
+                              input=stdin, capture_output=True, text=True, errors="replace", timeout=GIT_SECONDS,
+                              env={**os.environ, "GIT_TERMINAL_PROMPT": "0", **env})
+        if done.returncode != 0:
+            raise Usage(f"git {' '.join(args[:2])}: {why_failed(done.stderr, 300)}")
+        return done.stdout  # not stripped: the first status entry may start with a space
+
+    out = run("status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=normal", "--ignore-submodules=none")
+    # Each entry is "XY PATH" (--no-renames: never a second path); an untracked directory is one "DIR/" entry. Y is
+    # the working tree against the index: a blank Y is already staged in the copy (an earlier run's add), and a
+    # staged deletion named again would match nothing and fail the add.
+    paths = [entry[3:] for entry in out.split("\0") if len(entry) > 3 and entry[1] != " "]
+    if paths:
+        run("add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul", stdin="\0".join(paths) + "\0")
+
+
 def snapshot(top: Path) -> str:
     """A commit of TOP's working tree (tracked changes and new files, not ignored ones) on its HEAD, through a
-    copy of its index, so a sparse checkout's absent files stay as they are. Nothing in TOP changes."""
+    copy of its index (kept_index), so a sparse checkout's absent files stay as they are. Nothing in TOP changes."""
     head = git(top, "rev-parse", "HEAD")
     index = Path(git(top, "rev-parse", "--path-format=absolute", "--git-path", "index"))
-    with tempfile.TemporaryDirectory(prefix="hot-verify-index-") as scratch:
-        copy = Path(scratch) / "index"
-        if index.is_file():
-            shutil.copyfile(index, copy)
+    head_tree = git(top, "rev-parse", "HEAD^{tree}")
+    with kept_index(index, head) as (copy, fresh):
         env = {"GIT_INDEX_FILE": str(copy)}
-        if not index.is_file():
-            git(top, "read-tree", "HEAD", env=env)
-        git(top, "add", "-A", env=env)
+        added = copy.with_name("added")
+        if fresh:
+            added.unlink(missing_ok=True)
+            if index.is_file():
+                shutil.copyfile(index, copy)
+            else:
+                git(top, "read-tree", "HEAD", env=env)
+        else:
+            drop_ignored_additions(top, copy, added)
+        # `add -A` on a kept copy brings it to the working tree as on a fresh one: the copy differs from the real
+        # index only by earlier `add -A`s of this same HEAD and index. Those cover every path but one case, a file
+        # an earlier run added that a .gitignore now ignores, which drop_ignored_additions took out.
+        add_changed(top, env)
         tree = git(top, "write-tree", env=env)
-    if tree == git(top, "rev-parse", "HEAD^{tree}"):
+        new = git(top, "diff-tree", "-r", "-z", "--no-renames", "--name-only", "--diff-filter=A", head_tree, tree,
+                  check=False) if tree != head_tree else ""
+        if not fresh or new:
+            added.write_text(new)
+    if tree == head_tree:
         return head
     who = {"GIT_AUTHOR_NAME": "hot-verify", "GIT_AUTHOR_EMAIL": "hot-verify@localhost",
            "GIT_COMMITTER_NAME": "hot-verify", "GIT_COMMITTER_EMAIL": "hot-verify@localhost"}
@@ -1644,12 +1771,40 @@ def widen_sparse(tree: Path) -> None:
         git(tree, "sparse-checkout", "add", *missing)
 
 
-def tree_web_key(tree: Path) -> str | None:
-    """TREE's web source key as it is on disk, edits and untracked files included (web-bundle-key.py hashes
-    every file git sees under the bundle inputs), when CI published bundles for exactly that key; else None."""
-    script = tree / "scripts/cmux-next/web-bundle-key.py"
-    if not script.is_file():
+def clean_tree_identity(tree: Path) -> str | None:
+    """A name for what TREE's web source key reads when TREE is a git checkout with no edit and no untracked file:
+    its HEAD, its sparse patterns (a file outside them is not on disk, so not hashed) and the toolchain the key
+    names. Two trees with one identity have one key. None when anything is edited or git cannot say."""
+    if not (tree / ".git").exists():
         return None
+    try:
+        head = git(tree, "rev-parse", "--verify", "HEAD^{commit}")
+        dirty = git(tree, "status", "--porcelain", "-z", "--untracked-files=normal", "--ignore-submodules=all")
+    except (Usage, OSError, subprocess.SubprocessError):
+        return None
+    if not SHA.fullmatch(head) or dirty:
+        return None
+    sparse = git(tree, "sparse-checkout", "list", check=False) if git(
+        tree, "config", "--bool", "core.sparseCheckout", check=False) == "true" else ""
+    named = "\0".join([head, sparse, os.environ.get("CMUX_WEB_BUN_VERSION", ""),
+                       os.environ.get("CMUX_WEB_NODE_VERSION", "")])
+    return hashlib.sha256(named.encode()).hexdigest()
+
+
+def tree_source_key(tree: Path, script: Path) -> str | None:
+    """TREE's web source key, kept by clean_tree_identity: web-bundle-key.py reads every webviews file to find
+    its inputs and hashes them all (about 7-9 s on a loaded fleet Mac, 26 s warm on a lane VM's disk), and a
+    repeat `cmux app try dir:` of an unchanged checkout paid that again in its plan and again in its apply
+    (team-dev-build-swap 2026-11-28 22:01Z: retry plan 7.3 s, apply 9.1 s against a 5 s budget)."""
+    identity = clean_tree_identity(tree)
+    kept = cache_dir() / "web-tree-keys" / identity if identity else None
+    if kept is not None:
+        try:
+            value = kept.read_text().strip()
+            if re.fullmatch(r"[0-9a-f]{64}", value):
+                return value
+        except OSError:
+            pass
     try:
         done = subprocess.run([sys.executable, str(script), str(tree), "--source"], capture_output=True, text=True,
                               timeout=120)
@@ -1658,6 +1813,27 @@ def tree_web_key(tree: Path) -> str | None:
         return None
     key = (done.stdout or "").strip()
     if done.returncode != 0 or not re.fullmatch(r"[0-9a-f]{64}", key):
+        return None
+    if kept is not None:
+        try:
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(dir=kept.parent, prefix=".key.")
+            with os.fdopen(fd, "w") as out:
+                out.write(key + "\n")
+            os.replace(tmp, kept)
+        except OSError as error:
+            log(f"web source key of {tree} not kept: {error}")
+    return key
+
+
+def tree_web_key(tree: Path) -> str | None:
+    """TREE's web source key as it is on disk, edits and untracked files included (web-bundle-key.py hashes
+    every file git sees under the bundle inputs), when CI published bundles for exactly that key; else None."""
+    script = tree / "scripts/cmux-next/web-bundle-key.py"
+    if not script.is_file():
+        return None
+    key = tree_source_key(tree, script)
+    if key is None:
         return None
     return key if fetch_json(f"{WEB_BASE}/{key}/manifest.json") else None
 
@@ -1705,8 +1881,23 @@ def squash_landed(repo: Path, pr: object) -> bool:
     return listed.returncode == 0 and any(line.rstrip().endswith(f"(#{pr})") for line in listed.stdout.splitlines())
 
 
+def kept_web(tree_dir: Path, planned: dict, kept: dict | None) -> tuple[str | None, dict | None]:
+    """The head's tree id, and KEPT (the reused copy's last web apply, side state `web_applied`) when it put in
+    published bundles of this same tree: the copy already serves them, so a repeat try of an unchanged checkout
+    neither hashes the tree for its key again nor copies the bundles in again (goal team-dev-build-is-swap:
+    probe run 46182881121's repeat try read apply 9.1 s of its 19.3 s, for the bundles phase A put in)."""
+    try:
+        tree = git(tree_dir, "rev-parse", f"{planned['head']}^{{tree}}", check=False).strip() or None
+    except (LookError, OSError, subprocess.SubprocessError):
+        tree = None
+    if tree and isinstance(kept, dict) and kept.get("how") == "published bundles" and kept.get("tree") == tree \
+            and isinstance(kept.get("key"), str):
+        return tree, kept
+    return tree, None
+
+
 def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scratch: Path,
-              settle: bool = True, page_log: look_page_log.Sink | None = None) -> dict:
+              settle: bool = True, page_log: look_page_log.Sink | None = None, kept: dict | None = None) -> dict:
     """The head's web into the copy: published bundles as its overlay, else a dev server of the head. web-overlay.sh
     server returns once the server answers the agent pane. A look (SETTLE, whose after shot follows) then waits for
     the copy's window to repaint (Repaint, in look); a run takes no shot, so it waits for nothing more (cmux app
@@ -1716,10 +1907,19 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
     # A run (no settle) of a checkout whose web, as it is on disk, CI already published (a pushed branch, an
     # unedited clone) takes those bundles: no cold dev server stands between the command and a live copy. Its
     # dev server still starts, behind them. A look of a checkout keeps its dev server first, as before.
+    # KEPT (a run's reused copy only): the copy's overlay already holds this tree's bundles, so only the dev server
+    # behind them starts again (Side.stop turned the last one off, which left the overlay in place).
+    tree, same = (None, None) if settle or src_tree is None else kept_web(src_tree, planned, kept)
+    if same is not None:
+        applied = {"how": "published bundles", "key": same["key"], "reused": "the copy holds this tree's bundles"}
+        applied["dev_server_starter_pid"] = start_dev_server_behind(src_tree, side, env)
+        return applied
     if src_tree is None:
         key = published_web_key(repo, planned)
     else:
         key = None if settle else tree_web_key(src_tree)
+    if not settle and src_tree is not None:
+        side.remember(web_applied=None)  # until this apply finishes, the copy holds no known tree's bundles
     if key:
         bundles = fetch_bundles(key)
         if page_log is not None:
@@ -1738,6 +1938,8 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
         applied = {"how": "published bundles", "key": key}
         if page_log is not None:
             applied["page_log"] = page_log.url
+        if not settle and src_tree is not None and tree:
+            side.remember(web_applied={"how": "published bundles", "key": key, "tree": tree})
         if src_tree is not None:
             applied["dev_server_starter_pid"] = start_dev_server_behind(src_tree, side, env)
         return applied
@@ -2858,7 +3060,9 @@ def command_run(args) -> int:
                 if built_app is None and "rust" in planned["layers"]:
                     result["applied"]["rust"] = apply_rust(rules, planned, src_tree, side, scratch)
                 if built_app is None and "web" in planned["layers"]:
-                    result["applied"]["web"] = apply_web(rules, planned, src_tree, side, scratch, settle=False)
+                    kept = side.state().get("web_applied") if result.get("copy_reused") else None
+                    result["applied"]["web"] = apply_web(rules, planned, src_tree, side, scratch, settle=False,
+                                                         kept=kept)
             result["edit_to_live_s"] = round(time.monotonic() - handed, 3)
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
