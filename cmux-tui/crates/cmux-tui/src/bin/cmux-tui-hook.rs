@@ -774,15 +774,19 @@ mod detach {
         }
         let mut child =
             super::DetachedChildGuard::new(command.spawn().context("spawn detached hook child")?);
-        let mut stdin =
-            child.child_mut().and_then(|child| child.stdin.take()).context("detached hook child has no stdin")?;
+        let mut stdin = child
+            .child_mut()
+            .and_then(|child| child.stdin.take())
+            .context("detached hook child has no stdin")?;
         stdin.write_all(request_id.as_bytes())?;
         stdin.write_all(b"\n")?;
         stdin.write_all(encoded)?;
         stdin.flush()?;
         drop(stdin);
-        let mut stdout =
-            child.child_mut().and_then(|child| child.stdout.take()).context("detached hook child has no stdout")?;
+        let mut stdout = child
+            .child_mut()
+            .and_then(|child| child.stdout.take())
+            .context("detached hook child has no stdout")?;
         let (sender, receiver) = mpsc::channel();
         let reader = std::thread::spawn(move || {
             let mut byte = [0_u8; 1];
@@ -838,10 +842,14 @@ mod detach {
         configure_detached_command(&mut command);
         let mut child =
             super::DetachedChildGuard::new(command.spawn().context("spawn detached hook child")?);
-        let mut stdin =
-            child.child_mut().and_then(|child| child.stdin.take()).context("detached hook child has no stdin")?;
-        let mut stdout =
-            child.child_mut().and_then(|child| child.stdout.take()).context("detached hook child has no stdout")?;
+        let mut stdin = child
+            .child_mut()
+            .and_then(|child| child.stdin.take())
+            .context("detached hook child has no stdin")?;
+        let mut stdout = child
+            .child_mut()
+            .and_then(|child| child.stdout.take())
+            .context("detached hook child has no stdout")?;
         stdin.write_all(request_id.as_bytes())?;
         stdin.write_all(b"\n")?;
         stdin.write_all(encoded)?;
