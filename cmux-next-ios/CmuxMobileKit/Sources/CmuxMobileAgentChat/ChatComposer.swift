@@ -384,8 +384,7 @@ struct ChatComposer: View {
                 // Return starts a new line, the send button sends; a hardware
                 // keyboard's Return sends, Shift-Return starts a new line.
                 ChatComposerField(text: $text, placeholder: placeholder, isFocused: focus, onSend: sendFromKeyboard,
-                                  onPasteAttachments: pasteAttachments,
-                                  onLineChange: { store.lineMotionPending = true })
+                                  onPasteAttachments: pasteAttachments)
                     .padding(.horizontal, 16)
                     .padding(.top, 14)
                     .padding(.bottom, 6)
@@ -788,8 +787,7 @@ struct ChatComposer: View {
         LoadFrameProbe.shared?.event("send")
         #endif
         store.send(prompt: text, attachments: attachments, steer: steer, denyingPermission: denyingPermission)
-        // A multi-line draft shrinks to one line on the line motion, with the transcript.
-        withAnimation(ComposerLineMotion.animation.unlessReduceMotion) { text = "" }
+        text = ""
         attachments = []
         sendCount += 1
         if CmuxMobilePreferences.dismissKeyboardAfterSend() { focus.wrappedValue = false }
