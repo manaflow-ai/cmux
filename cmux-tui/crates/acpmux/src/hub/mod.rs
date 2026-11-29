@@ -158,7 +158,6 @@ mod harness_watch;
 mod health_view;
 // What appending a held tool output snapshot costs, small chat and god chat (manual, `--ignored`).
 #[cfg(test)]
-#[path = "held_append_bench.rs"]
 mod held_append_bench;
 mod held_asks;
 mod held_lock;
@@ -179,6 +178,7 @@ mod hybrid_hold;
 pub(super) mod idle;
 mod idle_census;
 pub(super) mod residency;
+mod wait_handoff;
 pub use residency::IdlePolicyKind;
 pub(crate) mod chat_export;
 mod idle_digest;
@@ -304,8 +304,11 @@ mod permission_groups;
 pub(crate) mod permission_modes;
 mod permissions;
 pub mod person;
+pub(crate) mod reply_slot;
 /// Four session states, never unknown (`hub/session_state.rs`).
 pub(crate) mod session_state;
+#[cfg(any(test, feature = "test-support"))]
+mod test_sessions;
 mod wait_edges;
 // The person's prompts to a held chat wait to go in together (`person_hold.rs`).
 mod person_hold;
@@ -496,6 +499,7 @@ mod transfer_in;
 mod transfer_out;
 pub mod transfer_park;
 pub mod transfer_pull;
+mod transfer_secrets;
 mod transfer_watch;
 #[cfg(test)]
 mod translator_queue_tests;
@@ -1447,6 +1451,9 @@ pub struct Hub {
     /// launcher checks) in the background. Session creation and agent
     /// spawns wait for it; every other request is answered at once.
     pub(super) startup_ready: tokio::sync::watch::Sender<bool>,
+    /// False from `begin_startup` until the model list is first read or `KEPT_LIST_PROBE_DEFER`
+    /// after startup: background probes of lists already served wait for it (`model_probe.rs`).
+    pub(super) kept_list_probes: tokio::sync::watch::Sender<bool>,
     /// The first local client reached the daemon. Deferred peer dials wait for this so remote
     /// handshakes cannot consume the runtime while the app paints its first chat.
     pub(super) local_ready: tokio::sync::watch::Sender<bool>,
@@ -2045,6 +2052,7 @@ impl Hub {
             live_binary_check: std::sync::atomic::AtomicBool::new(false),
             refused_models: StdMutex::new(HashMap::new()),
             startup_ready: tokio::sync::watch::channel(true).0,
+            kept_list_probes: tokio::sync::watch::channel(true).0,
             local_ready: tokio::sync::watch::channel(start_peers).0,
             spawn_ready: tokio::sync::watch::channel(true).0,
             startup_work_done: tokio::sync::watch::channel(true).0,
@@ -2480,10 +2488,10 @@ impl Hub {
         #[cfg(test)]
         log_load::catch_up_note(&log_load::NOTE_BEFORE_CATCH_UP_LOCK, "takes the append lock");
         let _order = session.append_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.catch_up_locked(session);
+        self.catch_up_locked(session, false);
     }
 
-    fn catch_up_locked(&self, session: &Session) {
+    fn catch_up_locked(&self, session: &Session, checked: bool) {
         // Once: every caller holds `append_lock`. Marked only once the tail is counted, since
         // `scan_events` reads the mark without that lock (review of #36022, finding 1).
         if session.caught_up.load(Ordering::SeqCst) {
@@ -2494,9 +2502,9 @@ impl Hub {
         let after =
             session.meta.lock().unwrap_or_else(|e| e.into_inner()).harness_failures.through_seq;
         let mut results = Vec::new();
-        // Under the append lock: `turn_result` is indexed, so a chat whose results are all
-        // failures reads only the index copies back, not its whole log.
-        let restored = self.store.scan_back_indexed(
+        // Under the append lock; `turn_result` is indexed: an all-failure chat reads its copies.
+        let restored = self.store.scan_back_read(
+            checked,
             &session.id,
             after,
             u64::MAX,
@@ -2626,6 +2634,7 @@ impl Hub {
             meta_writer: Default::default(),
             message_ids: StdMutex::new(None),
             log_deferral: StdMutex::new(Default::default()),
+            reply_slot: Default::default(),
             loading: AtomicBool::new(false),
             replaying: StdMutex::new(Vec::new()),
             caught_up: AtomicBool::new(true),
@@ -2782,6 +2791,7 @@ impl Hub {
             last_model_at: AtomicU64::new(0),
             silent_turn: StdMutex::new(None),
             turn_cap_timer: StdMutex::new(None),
+            last_wchan: StdMutex::new(None),
             inbox_state: Default::default(),
             inbox_loaded: AtomicBool::new(false),
             inbox_load: StdMutex::new(()),
@@ -2820,24 +2830,6 @@ impl Hub {
         // Its pull requests wait for a review verdict (`review_queue.rs`).
         self.note_session_prs(&session);
         self.restore_kept_credential(&session, hibernated_at);
-        session
-    }
-
-    /// Changes a session's metadata in place, with no record or save (tests outside the hub).
-    #[cfg(test)]
-    pub(crate) fn edit_test_meta(&self, session: &Session, edit: impl FnOnce(&mut SessionMeta)) {
-        edit(&mut session.meta.lock_or_recover());
-        // A change no record carries, as any direct metadata write is (`list_order.rs`).
-        self.events.row_changed(session);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn insert_test_session(&self, meta: SessionMeta) -> Arc<Session> {
-        let id = meta.id.clone();
-        let session = self.make_session(meta);
-        self.sessions.lock_or_recover().insert(id, session.clone());
-        self.update_live_session_index(&session);
-        self.session_came(&session);
         session
     }
 
@@ -3183,7 +3175,7 @@ impl Hub {
         }
         tool_paths::add_canonical_paths(session, "_acpmux/message", &mut msg);
         let _order = session.append_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.catch_up_locked(session);
+        self.catch_up_locked(session, false);
         // A forwarded delivery can be accepted more than once while a caller retries
         // the same id.  Keep one projection per delivery id in the durable journal,
         // including after a daemon restart. Load the id index once, not once per
@@ -3302,7 +3294,7 @@ impl Hub {
         let mut msg = msg;
         tool_paths::add_canonical_paths(session, kind, &mut msg);
         let _order = session.append_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.catch_up_locked(session);
+        self.catch_up_locked(session, false);
         self.append_at_locked(session, dir, kind, msg, None, None, false, false).0
     }
 
@@ -3327,7 +3319,7 @@ impl Hub {
         // The turn's artifact card gathers its edits, tests and PRs (`turn_artifacts.rs`).
         turn_artifacts::record(&session.id, kind, &msg);
         let _order = session.append_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.catch_up_locked(session);
+        self.catch_up_locked(session, false);
         self.append_at_locked(session, dir, kind, msg, host_seq, at, false, true)
     }
 
@@ -3522,6 +3514,8 @@ impl Hub {
                 m.harness_sandbox.observe(&record.kind, &record.msg, record.at);
             }
         }
+        // Its last replies: O(1), once a read seeded them (`reply_slot.rs`).
+        reply_slot::observe(session, &record);
         // The cost ledger's index: O(1), no IO (its writer thread writes the file).
         self.ledger.observe(session, &record);
         // Its row's sequence numbers and date moved, sent or not: its cached closed row is stale.
@@ -3973,7 +3967,7 @@ impl Hub {
         // counted first, so the cap below leaves out only a line whose record is not appended
         // yet. A caught-up chat takes no lock here (a replay never waits for an append).
         self.catch_up_tail(&session);
-        let last = session.meta().last_seq;
+        let last = session.read_meta(|m| m.last_seq);
         #[cfg(test)]
         log_load::catch_up_note(&log_load::NOTE_BEFORE_REPLAY_SCAN, "scans the log");
         self.store.scan(id, after, &mut |record| record.seq <= last && visit(record))
@@ -3988,7 +3982,7 @@ impl Hub {
         let Some(session) = live else { return self.store.newest_window(id, u64::MAX, n) };
         self.warm_chat(&session);
         self.catch_up_tail(&session);
-        let last = session.meta().last_seq;
+        let last = session.read_meta(|m| m.last_seq);
         self.store.newest_window(id, last.saturating_add(1), n)
     }
 
