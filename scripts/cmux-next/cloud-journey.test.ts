@@ -243,6 +243,20 @@ describe("cloud journey", () => {
     expect(listened).toEqual([15_000, 15_000]);
   });
 
+  test("the reserved home chat waits for a named spare: no claim-path listener, so warm-home has a spare to run on", async () => {
+    // Prod stub runs 46215818022 and 46217553049: the claim path's ready ended the wait at 5 s with no spare named.
+    const ready = async () => "vm_Ready0123456789";
+    expect(journey.spareWaitListener("reserved", ready)).toBeUndefined();
+    expect(journey.spareWaitListener("none", ready)).toBe(ready);
+    let t = 0;
+    const named = [null, null, "vm_Named0123456789"];
+    const out = await waitForReadySpare(async () => ({ spare: named.shift() ?? null }), 120_000, {
+      pollMs: 15_000, now: () => t, sleep: async (ms) => { t += ms; }, ready: journey.spareWaitListener("reserved", ready),
+    });
+    expect(out.prepared.spare).toBe("vm_Named0123456789");
+    expect(out.wait).toEqual({ waited_ms: 30_000, attempts: 3, cold_after_wait: false, ready_by: "warm" });
+  });
+
   test("a hit is read from the claim answer: a claim object and no fallback, whatever the warm named", () => {
     expect(claimTookSpare({ machine: { id: "vm_x" }, claim: { behind: false } })).toBe(true);
     expect(claimTookSpare({ machine: { id: "vm_x" }, claim: { behind: true }, spare_skips: { image: 1 } })).toBe(true);
@@ -1336,6 +1350,36 @@ describe("guest carrier timeline", () => {
 
   test("says so when the guest showed nothing", () => {
     expect(guestTimeline("", 10_000, 20_000, 20_100)).toBe("after create's answer (±50 ms): no guest clock read");
+  });
+
+  test("acpmux's daemon.log says why it stopped, on the same clock, and probe.json gets only its kind", () => {
+    // Bound at 1_000 ms after boot, create answered at 10_000; acpmux was told to stop 2 s after that.
+    const home = mkdtempSync(join(tmpdir(), "guest-acpmux-"));
+    mkdirSync(join(home, ".acpmux"));
+    writeFileSync(join(home, ".acpmux", "daemon.log"), [
+      "2026-11-29T01:00:05.000000Z  INFO acpmux listening",
+      "2026-11-29T01:00:12.000000Z  WARN \x1b[2mstopping: SIGTERM from 4242 (cmux-tui acp daemon start)\x1b[0m",
+      "2026-11-29T01:00:12.500000Z  INFO listeners handed over: stopped accepting; the next daemon serves them",
+    ].join("\n").replaceAll("\\x1b", "\x1b") + "\n");
+    try {
+      const r = spawnSync("sh", ["-c", journey.GUEST_CARRIER_TIMELINE], { env: { ...process.env, HOME: home, TZ: "UTC" }, encoding: "utf8" });
+      const acpmux = r.stdout.split("\n").filter((l) => l.startsWith("acpmux "));
+      const t0 = Date.parse("2026-11-29T01:00:10.000Z");
+      expect(acpmux).toEqual([
+        `acpmux ${t0 + 2_000} stopping: SIGTERM from 4242 (cmux-tui acp daemon start)`,
+        `acpmux ${t0 + 2_500} listeners handed over: stopped accepting; the next daemon serves them`,
+      ]);
+      // The guest's wall clock is right and it booted at t0 - 9_000; create answered at t0.
+      const out = [`guest_now ${t0 + 1_000} 10000`, ...acpmux].join("\n");
+      expect(guestTimeline(out, t0, t0 + 1_000, t0 + 1_000)).toBe(
+        "after create's answer (±0 ms): guest boot -9000 ms; "
+        + 'acpmux "stopping: SIGTERM from 4242 (cmux-tui acp daemon start)" +2000 ms; '
+        + 'acpmux "listeners handed over: stopped accepting; the next daemon serves them" +2500 ms');
+      expect(journey.guestTimelineFacts(out, t0, t0 + 1_000, t0 + 1_000).events).toEqual([
+        { event: "guest boot", ms: -9000 }, { event: "acpmux:sigterm", ms: 2000 }, { event: "acpmux:handover", ms: 2500 }]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   test("the journal field reader reads a message past its escaped quotes", () => {
@@ -3932,9 +3976,9 @@ while True:
                 done = True
                 break
             if news == 1 and mode not in ('late', 'prompt-cut'):
-                data = {'errorKind': 'daemon.restarting', 'retryable': True} if mode == 'retryable' else {'errorKind': 'refused', 'retryable': False}
-                send({'jsonrpc': '2.0', 'id': m['id'], 'error': {'code': -32000, 'message': 'acpmux is restarting', 'data': data}})
-                done = mode != 'retryable'
+                data = {'errorKind': 'daemon.restarting', 'retryable': True} if mode == 'retryable' else {'details': {}, 'errorKind': 'daemon.restarting', 'reason': 'daemon.restarting'} if mode == 'kind-only' else {'errorKind': 'refused', 'retryable': False}
+                send({'jsonrpc': '2.0', 'id': m['id'], 'error': {'code': -32603 if mode == 'kind-only' else -32000, 'message': 'acpmux is restarting', 'data': data}})
+                done = mode not in ('retryable', 'kind-only')
                 break
             send({'jsonrpc': '2.0', 'id': m['id'], 'result': {'sessionId': 's-2'}})
             done = mode != 'prompt-cut'
@@ -3947,7 +3991,7 @@ while True:
         break
 open(out, 'w').write(json.dumps(seen))
 `;
-  const runRestarting = (mode: "retryable" | "refused" | "late" | "prompt-cut" | "made-then-cut" | "taken" | "taken-resent") => {
+  const runRestarting = (mode: "retryable" | "kind-only" | "refused" | "late" | "prompt-cut" | "made-then-cut" | "taken" | "taken-resent") => {
     const home = mkdtempSync("/tmp/jr-");
     try {
       mkdirSync(join(home, ".cmux/acpmux"), { recursive: true });
@@ -3963,6 +4007,15 @@ open(out, 'w').write(json.dumps(seen))
   };
   test("a start cut by acpmux's restart (retryable) is sent again and starts", { timeout: 30_000 }, () => {
     const { r, seen } = runRestarting("retryable");
+    expect(r.stdout).toContain("@@retry ");
+    expect(r.stdout).toContain("@@session s-2");
+    expect(r.status).toBe(0);
+    expect(seen.filter((m) => m === "session/new")).toHaveLength(2);
+  });
+  // Run 46207849288 (staging journey, 2026-11-29): daemon.restarting, code -32603, no retryable key: sent once, and the
+  // deploy rolled staging back. The errorKind alone says the daemon is restarting.
+  test("a start answered daemon.restarting with no retryable key is sent again and starts", { timeout: 30_000 }, () => {
+    const { r, seen } = runRestarting("kind-only");
     expect(r.stdout).toContain("@@retry ");
     expect(r.stdout).toContain("@@session s-2");
     expect(r.status).toBe(0);
@@ -4426,5 +4479,22 @@ describe("first turn split", () => {
     const split = journey.parseFirstTurnSplit(run(JSON.stringify(log[0]) + "\n"));
     expect(journey.describeFirstTurnSplit(split!)).toBe("no split: no turn_started");
     expect(journey.parseFirstTurnSplit("nothing")).toBeNull();
+  });
+});
+
+describe("stubRouteVerdict", () => {
+  test("a Claude without the launch credential names the dropped credential, not an expired login", () => {
+    const facts = "model-plane.env present; vm-kind owner, claude choice own; settings.json base URL host: 127.0.0.1:35959; pid 812: claude --acp :: ANTHROPIC_API_KEY ANTHROPIC_BASE_URL base host coderouter.cmux.internal";
+    const v = journey.stubRouteVerdict(facts, true);
+    expect(v).toContain("holds no CLAUDE_CODE_OAUTH_TOKEN");
+    expect(v).not.toContain("settings.json's base URL");
+  });
+  test("a settings.json that lost the stub names the machine's model route", () => {
+    const facts = "settings.json base URL host: ; pid 9: claude :: CLAUDE_CODE_OAUTH_TOKEN base host ";
+    expect(journey.stubRouteVerdict(facts, true)).toBe("cause: settings.json's base URL is unset, not the stub: Claude took the machine's model route");
+  });
+  test("no Claude process, and a clean route", () => {
+    expect(journey.stubRouteVerdict("settings.json base URL host: 127.0.0.1:1", true)).toBe("cause: no Claude process was running to read");
+    expect(journey.stubRouteVerdict("settings.json base URL host: 127.0.0.1:1; pid 9: claude :: CLAUDE_CODE_OAUTH_TOKEN base host ", true)).toStartWith("cause: unknown");
   });
 });
