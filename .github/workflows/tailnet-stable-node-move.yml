@@ -120,6 +120,7 @@ jobs:
         run: |
           set -euo pipefail
           df -h "$GITHUB_WORKSPACE" "${CARGO_TARGET_DIR:-$GITHUB_WORKSPACE}" 2>/dev/null || true
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           (cd cmux-tui && cargo build -p acpmux --features tailnet --locked --bin acpmux)
           bin="$(cd cmux-tui && echo "${CARGO_TARGET_DIR:-$PWD/target}")/debug/acpmux"
           test -x "$bin"

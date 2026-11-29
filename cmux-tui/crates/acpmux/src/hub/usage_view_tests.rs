@@ -732,3 +732,101 @@ async fn a_chat_is_read_from_the_home_its_spawn_runs_it_with() {
     let stats = hub.usage_stats_of(&session, &session.meta()).expect("measured");
     assert_eq!(stats.tokens24h, Some(15));
 }
+
+/// A hub whose chats leave memory after 1 ns, reading Claude Code from an empty home (no
+/// transcript: an unprompted chat reads zeros), and closed chat `id` of today in it, unprompted
+/// when `turns` is 0.
+fn evicting_hub(home: &Path, id: &str, turns: u64) -> Arc<Hub> {
+    let mut cfg = Config::default();
+    let mut profile = cfg.harnesses.get("claude").cloned().unwrap_or_else(|| {
+        serde_json::from_value(json!({ "argv": ["claude-agent-acp"] })).unwrap()
+    });
+    profile.env.insert("CLAUDE_CONFIG_DIR".into(), home.display().to_string());
+    cfg.harnesses.insert("claude".into(), profile);
+    let hub = Hub::new(cfg, Box::new(crate::store::MemoryStore::default()));
+    hub.evicted.set_after(Some(Duration::from_nanos(1)));
+    let mut m = meta(id, "claude", Some(&format!("sid-{id}")), "closed", crate::store::now_ms());
+    m.turn_count = turns;
+    hub.store.save(&m).unwrap();
+    drop(hub.insert_test_session(m));
+    hub.warm_list_order_for_test();
+    std::thread::sleep(Duration::from_millis(2));
+    hub
+}
+
+fn evicted_row(hub: &Hub, id: &str) -> Value {
+    let row = hub.evicted_row_for_test(id).expect("evicted");
+    let (list, full) = (row.row_text(false), row.row_text(true));
+    let list: Value = serde_json::from_str(&list).unwrap();
+    let full: Value = serde_json::from_str(&full).unwrap();
+    assert_eq!(list.get("usageStats"), full.get("usageStats"), "both forms list the same");
+    list
+}
+
+/// 2026-11-29: a chat that left memory before any pass read it (a stopped chat
+/// ten minutes after a daemon restart) listed no `usageStats` for good, so its machine's hour read
+/// as unmetered. A pass reads it from its stored metadata: its row lists its stats, its usage
+/// answer carries them, and it stays out of memory.
+#[tokio::test]
+async fn a_chat_evicted_before_any_pass_lists_its_usage() {
+    let home = tempfile::tempdir().unwrap();
+    let hub = evicting_hub(home.path(), "left", 0);
+    assert_eq!(hub.evict_now_for_test("left"), None, "it leaves memory");
+    assert!(evicted_row(&hub, "left").get("usageStats").is_none(), "no pass read it yet");
+    let every = every_row_generation(&hub);
+    hub.refresh_usage_stats().await;
+    assert_eq!(hub.usage_passes_for_test(), (1, 1), "the pass read the evicted chat");
+    let stats = evicted_row(&hub, "left")["usageStats"].clone();
+    assert_eq!((stats["tokens24h"].as_u64(), stats["calls24h"].as_u64()), (Some(0), Some(0)));
+    assert_eq!(stats["subagentsLive"], json!(0));
+    assert!(every_row_generation(&hub) > every, "the list is built anew");
+    assert!(!hub.sessions.lock().unwrap().contains_key("left"), "it stayed out of memory");
+    let (usage, _) = hub.usage_by_row(true);
+    assert_eq!(usage.get("left").map(|s| &s["tokens24h"]), Some(&json!(0)));
+
+    // A pass with nothing new keeps its row (and builds no source again).
+    let row = hub.evicted_row_for_test("left").unwrap();
+    hub.usage_pass_due_for_test();
+    hub.refresh_usage_stats().await;
+    assert!(Arc::ptr_eq(&row, &hub.evicted_row_for_test("left").unwrap()));
+    assert_eq!(hub.usage_launch_envs_for_test().0, 1, "its source was built once");
+}
+
+/// A chat that left memory with stats kept them through the next pass: before, no pass read it,
+/// so the pass pruned its stats and brought it back into memory to tell its row, which then
+/// listed none until it was read again.
+#[tokio::test]
+async fn a_chat_evicted_with_stats_keeps_them_and_stays_out_of_memory() {
+    let home = tempfile::tempdir().unwrap();
+    let hub = evicting_hub(home.path(), "ran", 1);
+    stats_found(&hub, "ran");
+    hub.refresh_usage_stats().await;
+    assert_eq!(hub.evict_now_for_test("ran"), None, "it leaves memory");
+    assert!(evicted_row(&hub, "ran").get("usageStats").is_some(), "it left with its stats");
+    hub.usage_pass_due_for_test();
+    hub.refresh_usage_stats().await;
+    assert!(hub.usage_stats.stats.lock().unwrap().get("ran").is_some(), "not pruned");
+    assert!(!hub.sessions.lock().unwrap().contains_key("ran"), "not brought back");
+    assert!(evicted_row(&hub, "ran").get("usageStats").is_some(), "its row keeps them");
+}
+
+/// The row patch sets or takes out `usageStats` and keeps every other field as written.
+#[test]
+fn an_evicted_rows_usage_is_set_in_place() {
+    use super::super::evict::with_usage_field;
+    let row = r#"{"sessionId":"a","name":"x \"y\"","usageStats":{"old":1},"zeta":[1,2]}"#;
+    assert_eq!(
+        with_usage_field(row, Some(r#"{"new":2}"#)).unwrap(),
+        r#"{"sessionId":"a","name":"x \"y\"","usageStats":{"new":2},"zeta":[1,2]}"#
+    );
+    assert_eq!(
+        with_usage_field(row, None).unwrap(),
+        r#"{"sessionId":"a","name":"x \"y\"","zeta":[1,2]}"#
+    );
+    assert_eq!(
+        with_usage_field(r#"{"b":1,"a":2}"#, Some("{}")).unwrap(),
+        r#"{"b":1,"a":2,"usageStats":{}}"#
+    );
+    assert_eq!(with_usage_field("{}", Some("{}")).unwrap(), r#"{"usageStats":{}}"#);
+    assert!(with_usage_field("[1]", Some("{}")).is_none());
+}

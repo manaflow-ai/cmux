@@ -586,6 +586,12 @@ pub trait Store: Send + Sync {
     fn durability(&self) -> Option<Durability> {
         None
     }
+    /// The LSN of the last record appended so far, which [`Durability::durable`] passes once it
+    /// and every record before it is durable (a new chat's folder synced too). None: appends are
+    /// not journaled, and `flush_session` is the only way to make a chat's log durable.
+    fn appended_lsn(&self) -> Option<u64> {
+        None
+    }
     /// Why the store asks the daemon to stop with a restart, as it changes: `Some(reason)` once
     /// the store cannot go on safely (the journal store's frozen checkpoint, whose logs only a
     /// restart's replay writes again). None: a store that never asks.

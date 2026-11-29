@@ -70,5 +70,60 @@ class PublishPresignedTest(unittest.TestCase):
         self.assertNotEqual(self.run_presign('{"a PUT":"u"}', "b PUT").returncode, 0)
 
 
+class TemporaryCredentialsTest(unittest.TestCase):
+    """billing-e2e's token cannot mint API tokens (403 [9109]); the fallback asks R2 for temporary credentials."""
+
+    def test_one_bucket_object_read_write_and_a_bounded_ttl(self) -> None:
+        body = mod.temp_request(bucket="cmux-fleet-artifacts", parent="a" * 32, ttl_minutes=90)
+        self.assertEqual(body, {"bucket": "cmux-fleet-artifacts", "parentAccessKeyId": "a" * 32,
+                                "permission": "object-read-write", "ttlSeconds": 5400})
+
+    def test_refuses_bad_ttl_bucket_or_parent(self) -> None:
+        for kwargs in ({"ttl_minutes": 4}, {"ttl_minutes": 361}, {"bucket": "*"}, {"parent": ""}, {"parent": "x" * 32}):
+            args = {"bucket": "cmux-fleet-artifacts", "parent": "a" * 32, "ttl_minutes": 60, **kwargs}
+            with self.assertRaises(RuntimeError):
+                mod.temp_request(**args)
+
+    def test_mint_falls_back_only_on_403(self) -> None:
+        calls = []
+
+        def fake_api(path, method="GET", value=None, *, account_scoped=True):
+            calls.append(path)
+            if path == "tokens/permission_groups":
+                raise mod.CloudflareError(method, path, status, [9109])
+            return {}
+
+        original_api, original_temp = mod.api, mod.mint_temporary
+        mod.api, mod.mint_temporary = fake_api, lambda args, acct: calls.append("temporary")
+        os.environ.setdefault("CLOUDFLARE_ACCOUNT_ID", ACCT)
+        try:
+            status = 403
+            mod.mint(type("A", (), {"bucket": "cmux-fleet-artifacts"})())
+            self.assertEqual(calls[-1], "temporary")
+            status = 500
+            with self.assertRaises(mod.CloudflareError):
+                mod.mint(type("A", (), {"bucket": "cmux-fleet-artifacts"})())
+        finally:
+            mod.api, mod.mint_temporary = original_api, original_temp
+
+
+class PresignSessionTokenTest(unittest.TestCase):
+    def run_presign(self, session: str | None) -> str:
+        env = dict(os.environ, AWS_ACCESS_KEY_ID="ak", AWS_SECRET_ACCESS_KEY="sk",
+                   CMUX_R2_PRESIGN_AMZ_DATE="20261129T100000Z")
+        env.pop("AWS_SESSION_TOKEN", None)
+        if session is not None:
+            env["AWS_SESSION_TOKEN"] = session
+        return subprocess.run(["python3", str(ROOT / "scripts/ci/r2-presign.py"), "--endpoint-url",
+                               "https://acct.r2.cloudflarestorage.com", "--bucket", "b-ok", "--key", "k"],
+                              env=env, check=True, capture_output=True, text=True).stdout.strip()
+
+    def test_session_token_is_signed_into_the_url_only_when_set(self) -> None:
+        self.assertNotIn("X-Amz-Security-Token", self.run_presign(None))
+        with_token = self.run_presign("sess/tok+en")
+        self.assertIn("X-Amz-Security-Token=sess%2Ftok%2Ben", with_token)
+        self.assertNotEqual(with_token.split("X-Amz-Signature=")[1], self.run_presign(None).split("X-Amz-Signature=")[1])
+
+
 if __name__ == "__main__":
     unittest.main()

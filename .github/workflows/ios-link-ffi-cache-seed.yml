@@ -143,7 +143,10 @@ jobs:
     needs: [key, fleet]
     if: ${{ !cancelled() && needs.key.outputs.key != '' && needs.key.outputs.hit != 'true' && needs.fleet.outputs.saved != 'true' }}
     runs-on: ${{ vars.CI_BLACKSMITH_MACOS != 'on' && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) || fromJSON(vars.RUNNER_POOLS).macos_26 }}
-    timeout-minutes: 45
+    # 60: a Mac with no warm cargo target compiles all three targets cold, about 16 min each (job
+    # 141272505230 was cancelled at 45 min mid host build). The build below keeps a warm target on the
+    # host, so only the first seed on a host pays that.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -171,10 +174,26 @@ jobs:
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
 
+      # A runner that starts each job in a fresh workspace has no cmux-next-ios/rust/target, so every
+      # seed there rebuilt every registry crate for three targets. Without a warm target in the
+      # checkout, build in a warm per-host slot under the user's home (ios_ffi_cache.py build: flock'd,
+      # toolchain-stamped, trimmed); a reused workspace keeps its own warm target. This workflow runs
+      # only on push and dispatch, so the slot holds only landed or dispatched code.
       - name: Build CmuxMobileLinkFFI.xcframework
         env:
           JOBS: "8"
-        run: bash cmux-next-ios/rust/scripts/build-xcframework.sh
+        run: |
+          set -euo pipefail
+          build=(bash cmux-next-ios/rust/scripts/build-xcframework.sh)
+          if [[ -d cmux-next-ios/rust/target ]]; then
+            "${build[@]}"
+            exit
+          fi
+          export CMUX_CI_CACHE_DIR="${CMUX_CI_CACHE_DIR:-$HOME/.cache/cmux-ffi-seed}"
+          rc="$RUNNER_TEMP/ffi-build.rc"
+          python3 -I scripts/ci/ios_ffi_cache.py build "$GITHUB_WORKSPACE" "$rc" "${build[@]}" || true
+          code="$(cat "$rc" 2>/dev/null || echo 1)"
+          exit "$code"
 
       - name: Checked-in bindings match the generated ones
         run: |

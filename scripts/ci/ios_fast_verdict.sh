@@ -48,21 +48,45 @@ linux_pid=""
 linux_t0=$SECONDS
 linux_start() {
   [[ -n "$app" && "$linux_mode" != off ]] || return 0
-  if [[ ! -x "$linux_client" ]]; then
-    echo "app build on Linux: no build fleet client on ${RUNNER_NAME:-this Mac}; the Mac builds it"
+  local sha via
+  sha="$(git rev-parse HEAD)"
+  # A Mac off the tailnet (every Blacksmith Mac) has no client: there the job's own GitHub OIDC token submits the same
+  # build to the controller's public route (scripts/ci/fleet_ios_build.py, same exit codes). The route builds only the
+  # token's commit, so it is used only when that is the commit checked out here: a pull_request run checks out
+  # github.sha, a dispatched verdict (ios-fast-verdict-dispatch.yml) a merge commit the token does not name.
+  # Before this, 0 of 10 ios-fast runs from 05:20Z to 08:20Z on 2026-11-29 (all on Blacksmith Macs) recorded a shadow.
+  if [[ -x "$linux_client" ]]; then
+    via=client
+  elif [[ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" && "${GITHUB_SHA:-}" == "$sha" ]]; then
+    via=oidc
+  else
+    if [[ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
+      echo "app build on Linux: no build fleet client on ${RUNNER_NAME:-this Mac}, and this checkout ($sha) is not the token's commit (${GITHUB_SHA:-none}), so the public route cannot build it; the Mac builds it"
+    else
+      echo "app build on Linux: no build fleet client on ${RUNNER_NAME:-this Mac}; the Mac builds it"
+    fi
     linux_mode=off
     return 0
   fi
-  local sha
-  sha="$(git rev-parse HEAD)"
   rm -rf "$linux_dir" && mkdir -p "$linux_dir"
   # Bounded inside the job's 40 min: 300 s for a Linux worker to claim it, 1200 s to build.
-  ( "$linux_client" ios-build --what sim-products --ref "$sha" --out "$linux_dir/out" \
-      --timeout "${IOS_FAST_LINUX_TIMEOUT:-1200}" --queue-timeout "${IOS_FAST_LINUX_QUEUE_TIMEOUT:-300}" \
-      > "$linux_dir/log" 2>&1
-    echo "$?" > "$linux_dir/exit" ) &
+  if [[ "$via" == client ]]; then
+    ( "$linux_client" ios-build --what sim-products --ref "$sha" --out "$linux_dir/out" \
+        --timeout "${IOS_FAST_LINUX_TIMEOUT:-1200}" --queue-timeout "${IOS_FAST_LINUX_QUEUE_TIMEOUT:-300}" \
+        > "$linux_dir/log" 2>&1
+      echo "$?" > "$linux_dir/exit" ) &
+  else
+    ( python3 -I "${IOS_FAST_LINUX_PUBLIC:-$GITHUB_WORKSPACE_ROOT/scripts/ci/fleet_ios_build.py}" --what sim-products \
+        --out "$linux_dir/out" --timeout "${IOS_FAST_LINUX_TIMEOUT:-1200}" \
+        --queue-timeout "${IOS_FAST_LINUX_QUEUE_TIMEOUT:-300}" > "$linux_dir/log" 2>&1
+      echo "$?" > "$linux_dir/exit" ) &
+  fi
   linux_pid=$!
-  echo "app build on Linux ($linux_mode): build fleet ios-build sim-products at $sha"
+  if [[ "$via" == client ]]; then
+    echo "app build on Linux ($linux_mode): build fleet ios-build sim-products at $sha"
+  else
+    echo "app build on Linux ($linux_mode): build fleet ios-build sim-products at $sha, by this job's OIDC token (no client on ${RUNNER_NAME:-this Mac})"
+  fi
 }
 # Echoes the Linux leg's exit (0 built, 1 failed, else no answer, `wait` past the bound). Waits up to $1 s.
 linux_collect() {
@@ -85,6 +109,14 @@ trap linux_stop EXIT
 linux_start
 
 # --- CmuxMobileLinkFFI.xcframework -------------------------------------------------------------------------------
+# The kit tests need an iOS 26 iPhone simulator. A Mac without one failed the kit at once, but the job still fetched
+# the FFI and built the app cold until its 40 min limit cancelled it, a cancel, not a red (jobs 141164860816,
+# 141182027021, 2026-11-29). With tests planned, the verdict fails here, in seconds, with the cause.
+if [[ -n "$tests" ]] && ! python3 -I scripts/ci/ios_sim_udid.py >/dev/null; then
+  echo "::error title=iOS fast verdict::no available iOS 26 iPhone simulator on ${RUNNER_NAME:-this Mac}; the kit tests ($tests) cannot run here"
+  exit 1
+fi
+
 t=$SECONDS
 xcf=cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework
 stamp=cmux-next-ios/CmuxMobileKit/Frameworks/.ios-fast-verdict-ffi

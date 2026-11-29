@@ -70,7 +70,7 @@ pub(crate) fn verify_unix_peer_uid(
     stream: &UnixStream,
     expected_uid: u32,
 ) -> Result<(), UnixPeerAuthError> {
-    let peer_uid = stream.peer_cred().map_err(UnixPeerAuthError::Credentials)?.uid();
+    let peer_uid = cmux_unix_socket::peer_uid(stream).map_err(UnixPeerAuthError::Credentials)?;
     if peer_uid != expected_uid {
         return Err(UnixPeerAuthError::WrongUid { peer_uid, expected_uid });
     }

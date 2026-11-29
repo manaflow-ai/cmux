@@ -64,9 +64,14 @@ import { printRetainers, type Retainers } from "./heapRetainers";
 import { idleTrace, startIdleTrace } from "./idleTrace";
 import { describePaintWindow, paintWindow, runningAnimations } from "./paintWindow";
 import { sourceMapper } from "./sourceMapper";
-import { perfRow } from "./perfRow";
+import { perfRow as emitRow } from "./perfRow";
 import { cpuTicks, pssMB, renderers, TICK_HZ } from "./procStats";
 import { settledAt } from "./stability";
+// Off while a pairing partner launch takes its readings (pairPartner below): its rows would repeat the baseline's.
+let rowsOn = true;
+const perfRow = (row: Parameters<typeof emitRow>[0]) => {
+  if (rowsOn) emitRow(row);
+};
 
 const ROWS = Number(process.argv[2] ?? 100_000);
 const CHATS = Number(process.argv[3] ?? 20);
@@ -81,6 +86,19 @@ const PROFILE = process.env.PROFILE;
 const GROW_WAIT_MS = Number(process.env.GROW_WAIT_S ?? 900) * 1000;
 const GROW_BATCH = Number(process.env.GROW_BATCH ?? 400);
 const REPEAT = Math.max(1, Number(process.env.REPEAT ?? 3));
+// STREAM_WARM: the unmeasured streaming rounds a launch runs before its REPEAT measured ones (default 1).
+const STREAM_WARM = Math.max(0, Number(process.env.STREAM_WARM ?? 1));
+// STREAM_PAIRS: the paired streaming windows behind each stream_cpu_ratio (default 10; 0 reads the ratio from the two
+// launches' own medians, as before), after STREAM_PAIR_WARM unmeasured rounds on each side (default 2). See the
+// pairing below the launches.
+const STREAM_PAIRS = Math.max(0, Number(process.env.STREAM_PAIRS ?? 10));
+const STREAM_PAIR_WARM = Math.max(0, Number(process.env.STREAM_PAIR_WARM ?? 2));
+// The host's CPU, busy and total jiffies over every core (/proc/stat), so a window run beside other work says so.
+const hostJiffies = () => {
+  const cpu = fs.readFileSync("/proc/stat", "utf8").split("\n")[0]!.trim().split(/\s+/).slice(1).map(Number);
+  const total = cpu.reduce((a, b) => a + b, 0);
+  return { busy: total - cpu[3]! - (cpu[4] ?? 0), total };
+};
 const CASES = process.env.CASES ?? "all";
 const RESIZE = process.env.RESIZE !== "0";
 // Paint (x1 launches; PAINT=0 skips it): IDLE_S seconds of nothing with a turn open, one command in it still running
@@ -236,10 +254,16 @@ const printTop = (title: string, sites: Map<string, number>, limit: number) => {
     console.log(`    ${ms.toFixed(1).padStart(8)} ms  ${site}`);
 };
 
+type StreamWindow = { pct: number; msPerChunk: number };
 type Launch = {
   name: string;
   idlePct: number;
   streamPct: number;
+  /// Kept open (runLaunch's `keep`): one more streamed round of the shown chat, measured; and the launch's close.
+  stream?: () => Promise<StreamWindow>;
+  /// Kept open: its renderers' CPU ticks so far.
+  ticks?: () => number;
+  close?: () => Promise<void>;
   mb: number;
   heapMb: number;
   renderers: number;
@@ -301,13 +325,18 @@ try {
       grow = 0,
       runGrow = 0,
       match,
+      keep = false,
     }: {
       profile?: string;
       grow?: number;
       runGrow?: number;
       match?: Launch;
+      /// Leave the launch open after its readings, so its streaming can be paired with another launch's (row.close
+      /// closes it).
+      keep?: boolean;
     } = {},
   ): Promise<Launch> => {
+    let kept = false;
     // The stand-in daemon for this launch: `count` chats of `chat`, and what streamed into each since.
     const sessions = Array.from({ length: count }, (_, index) => ({
       ...chat.session,
@@ -398,15 +427,13 @@ try {
             params?: Record<string, unknown>;
           };
           if (message.id === undefined) return;
-          const result = answer(ws, message.method, message.params ?? {});
-          if (process.env.BENCH_LOG_ASKS) {
-            const p = message.params ?? {};
-            const n = (result as { events?: unknown[] } | null)?.events?.length;
-            console.log(
-              `ASK ${Date.now()} ${message.method} ${String(p.sessionId ?? "").slice(-6)} pi=${p.promptIndex === true} before=${p.beforeSeq ?? "-"} n=${n ?? "-"}`,
-            );
-          }
-          ws.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
+          ws.send(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: message.id,
+              result: answer(ws, message.method, message.params ?? {}),
+            }),
+          );
         },
       },
     });
@@ -447,20 +474,6 @@ try {
       args: ["--process-per-site", "--js-flags=--expose-gc"],
     });
     const root = server.process().pid!;
-    // MB_PROBE=1: the renderers' peak PSS over the launch (sampled every 2 s), printed with the probe below.
-    let peakMb = 0;
-    const peakSampler =
-      process.env.MB_PROBE === "1"
-        ? setInterval(() => {
-            try {
-              peakMb = Math.max(
-                peakMb,
-                renderers(root).reduce((sum, pid) => sum + pssMB(pid), 0),
-              );
-            } catch {}
-          }, 2000)
-        : undefined;
-    releases.push(() => clearInterval(peakSampler));
     const browser = await chromium.connect(server.wsEndpoint());
     const context = await browser.newContext({
       viewport: { width: 1200, height: 800 },
@@ -477,42 +490,6 @@ try {
       Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
       Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
     });
-    // The prompt rail's list marked kept (ThreadMinimap.tsx, off by default): BENCH_RAIL_KEPT=0 measures without it.
-    if (process.env.BENCH_RAIL_KEPT !== "0")
-      await context.addInitScript(() => {
-        try {
-          localStorage.setItem("cmux.acpmux.railKeptScroll", "1");
-        } catch {}
-      });
-    // A hidden page's composer claim waits for its show (composerFocus.ts, off by default): BENCH_HIDDEN_CLAIM=0 measures
-    // without it (a rebuilt hidden chat then takes the keyboard back and blinks its caret, 2 main frames a second).
-    if (process.env.BENCH_HIDDEN_CLAIM !== "0")
-      await context.addInitScript(() => {
-        try {
-          localStorage.setItem("cmux.acpmux.hiddenComposerClaim", "1");
-        } catch {}
-      });
-    // MB_FLAGS=a,b (diagnostic A/B): sets localStorage cmux.acpmux.a and cmux.acpmux.b to "1" in every page.
-    if (process.env.MB_FLAGS)
-      await context.addInitScript((flags: string[]) => {
-        try {
-          for (const flag of flags) localStorage.setItem(`cmux.acpmux.${flag}`, "1");
-        } catch {}
-      }, process.env.MB_FLAGS.split(","));
-    // BENCH_FOCUS_LOG=1: each focus a hidden document takes (a rebuilt one's composer kept the caret blinking), with
-    // the stack that took it, printed as `FOCUS` lines (bundle positions mapped back to source when PAINT built maps).
-    if (process.env.BENCH_FOCUS_LOG === "1")
-      await context.addInitScript(() => {
-        document.addEventListener(
-          "focusin",
-          (event) => {
-            if (!document.hidden) return;
-            const target = event.target as Element;
-            console.info(`bench.focus ${target.tagName} ${String(target.className).slice(0, 60)} ${new Error().stack}`);
-          },
-          true,
-        );
-      });
     if (WAKES)
       await context.addInitScript(() => {
         const wakes = { timers: 0, raf: 0, posts: 0, mutations: 0 };
@@ -569,26 +546,11 @@ try {
       const pages: { page: Page; cdp: CDPSession }[] = [];
       // Hidden pages that rebuilt their document (hiddenRebuild.ts), printed with the launch's numbers.
       let rebuilds = 0;
-      // And the holds that kept a grown hidden page from it (hiddenRebuild.ts `cmux.hiddenRebuildHeld`), by reason.
-      const held = new Map<string, number>();
       for (let index = 0; index < count; index++) {
         const page = await context.newPage();
         const said: string[] = [];
         page.on("console", (message) => {
-          const text = message.text();
-          if (text.startsWith("cmux.hiddenRebuild ")) rebuilds++;
-          if (text.startsWith("cmux.hiddenRebuildHeld ")) {
-            const reason = text.split(" ")[1]!;
-            held.set(reason, (held.get(reason) ?? 0) + 1);
-          }
-          if (text.startsWith("bench.focus ")) {
-            const mapped = text.replace(/\/assets\/([^/:\s)]+):(\d+):(\d+)/g, (all, file, line, column) =>
-              sources ? sources(file, Number(line) - 1, Number(column) - 1) : all,
-            );
-            console.log(`FOCUS ${index} ${mapped.replace(/\s+/g, " ").slice(0, 900)}`);
-          }
-          if (process.env.BENCH_LOG_ASKS)
-            console.log(`PAGELOG ${Date.now()} ${index} ${message.type()}: ${text.slice(0, 200)}`);
+          if (message.text().startsWith("cmux.hiddenRebuild")) rebuilds++;
           said.push(`${message.type()}: ${message.text().slice(0, 300)}`);
           if (said.length > 40) said.shift();
         });
@@ -686,57 +648,51 @@ try {
           batch += 3;
           if (batch >= GROW_BATCH) {
             batch = 0;
-            // fixed-wait: one frame between batches, so the page applies them as it would a fast stream.
+            // fixed-wait: one frame between batches, so the page applies them as it would a fast stream; and while
+            // the page's socket holds over 1 MB unread, as the daemon's writes would wait on it. Unpaced, Bun's
+            // send dropped the turn's tail and the page never showed its last step (stopped at step 31136 of 33334
+            // in pool job ed5c1d7e36c68a32549814a4; every perf-cron measurement 2026-11-24 to 11-28).
             await Bun.sleep(16);
+            while (backpressured()) await Bun.sleep(16);
           }
         }
         const lastText = `Running step ${runGrow}:`;
-        await pages.at(-1)!.page.waitForFunction((text) => document.body.textContent?.includes(text), lastText, {
-          timeout: 900_000,
-          polling: 1000,
-        });
+        const shown = pages.at(-1)!.page;
+        const seenNow = () =>
+          shown.evaluate((text) => {
+            const body = document.body.textContent ?? "";
+            const steps = [...body.matchAll(/Running step (\d+):/g)].map((m) => Number(m[1]));
+            const scroller = document.querySelector<HTMLElement>(".acpmux-scroll");
+            return {
+              done: body.includes(text),
+              steps: steps.length,
+              lastStep: steps.length ? Math.max(...steps) : 0,
+              rows: document.querySelectorAll(".acpmux-row").length,
+              top: Math.round(scroller?.scrollTop ?? -1),
+              height: scroller?.scrollHeight ?? -1,
+              view: scroller?.clientHeight ?? -1,
+              tail: body.slice(-160),
+            };
+          }, lastText);
+        for (let waited = 0; ; waited += 1000) {
+          const seen = await seenNow();
+          if (seen.done) break;
+          if (waited % 60_000 === 0) console.log(`  ${name}: waiting for step ${runGrow}: ${JSON.stringify(seen)}`);
+          // One line: the suite keeps only a failure's last few lines.
+          if (waited >= GROW_WAIT_MS)
+            throw new Error(
+              `${name}: step ${runGrow} never showed in ${GROW_WAIT_MS / 1000} s` +
+                (dropped ? `; ${dropped} records dropped on backpressure` : "") +
+                `: ${JSON.stringify(seen)}`,
+            );
+          // fixed-wait: the poll interval the wait had.
+          await Bun.sleep(1000);
+        }
         console.log(
           `  ${name}: ran ${runGrow} steps into one open turn in ${((performance.now() - began) / 1000).toFixed(1)} s`,
         );
+        if (dropped) console.log(`  ${name}: ${dropped} records dropped on backpressure during the run`);
       }
-      // MB_PROBE=1: the renderers' memory-infra allocators (top level and one below), as MB_PROBE_ALLOC lines.
-      const probeAllocators = async (label: string) => {
-        const browserCdp = await browser.newBrowserCDPSession();
-        const events: { ph?: string; pid?: number; args?: { dumps?: { allocators?: Record<string, unknown> } } }[] = [];
-        browserCdp.on("Tracing.dataCollected", (event: { value: typeof events }) => events.push(...event.value));
-        const complete = new Promise((resolve) => browserCdp.once("Tracing.tracingComplete", resolve));
-        await browserCdp.send("Tracing.start", {
-          traceConfig: { includedCategories: ["disabled-by-default-memory-infra"], memoryDumpConfig: { triggers: [] } },
-          transferMode: "ReportEvents",
-        } as never);
-        await browserCdp.send("Tracing.requestMemoryDump", {
-          deterministic: false,
-          levelOfDetail: "detailed",
-        } as never);
-        await browserCdp.send("Tracing.end");
-        await complete;
-        const rendererPids = new Set(renderers(root));
-        if (process.env.MB_PROBE_DIR)
-          fs.writeFileSync(
-            path.join(process.env.MB_PROBE_DIR, `${label.replace(/\W+/g, "-")}.json`),
-            JSON.stringify(events.filter((event) => event.ph === "v" && rendererPids.has(event.pid!))),
-          );
-        const total = new Map<string, number>();
-        for (const event of events) {
-          const allocators = event.args?.dumps?.allocators as
-            | Record<string, { attrs?: Record<string, { value?: string }> }>
-            | undefined;
-          if (event.ph !== "v" || !allocators || !rendererPids.has(event.pid!)) continue;
-          for (const [key, value] of Object.entries(allocators)) {
-            if (key.split("/").length > 3 || key.includes("0x") || key.includes("__")) continue;
-            const attr = value.attrs?.effective_size ?? value.attrs?.size;
-            total.set(key, (total.get(key) ?? 0) + (attr?.value ? parseInt(attr.value, 16) / 1048576 : 0));
-          }
-        }
-        for (const [key, size] of [...total].sort((x, y) => x[0].localeCompare(y[0])))
-          if (size >= 1) console.log(`MB_PROBE_ALLOC ${label} ${size.toFixed(1)} ${key}`);
-        await browserCdp.detach();
-      };
       if (grow > 0) {
         // Grown: each chat takes `grow` finished turns live, GROW_BATCH records at a time, a frame apart.
         const began = performance.now();
@@ -814,13 +770,6 @@ try {
             emit(id, "mux", "turn_result", { status: "completed" });
             batch += 4;
           }
-          if (process.env.MB_PROBE === "1" && turn === Math.floor(grow / 2)) {
-            await probeAllocators(`${name} mid grow`);
-            for (const { cdp } of pages) await cdp.send("HeapProfiler.collectGarbage");
-            await probeAllocators(`${name} mid grow gc`);
-            if (HEAP_RETAINERS)
-              printRetainers(`${name} mid grow`, await takeSnapshot(pages[0]!.cdp), retainerBase.get(count));
-          }
           if (batch >= GROW_BATCH) {
             batch = 0;
             // fixed-wait: one frame between batches, so the pages apply them as they would a fast stream; and while a
@@ -836,17 +785,6 @@ try {
               timeout: GROW_WAIT_MS,
               polling: 1000,
             });
-          if (process.env.MB_PROBE === "1") {
-            await probeAllocators(`${name} grow end`);
-            for (const { cdp } of pages) await cdp.send("HeapProfiler.collectGarbage");
-            await probeAllocators(`${name} grow end gc`);
-          }
-          if (process.env.MB_PROBE === "1")
-            console.log(
-              `MB_PROBE ${name}: at grow end pss ${renderers(root)
-                .reduce((sum, pid) => sum + pssMB(pid), 0)
-                .toFixed(1)}; peak so far ${peakMb.toFixed(1)}`,
-            );
           console.log(
             `  ${name}: grew ${grow} turns a chat live in ${((performance.now() - began) / 1000).toFixed(1)} s` +
               (dropped ? `; ${dropped} records dropped on backpressure` : ""),
@@ -1304,83 +1242,89 @@ try {
         // fixed-wait: the closed command's (and turn's) marks unmount before the streaming windows.
         await new Promise((resolve) => setTimeout(resolve, 1000));
       }
-      // Streaming: the shown chat (the newest) gets a reply of TPS chunks a second for STREAM_S seconds, REPEAT times.
-      // In a running launch the reply goes into the open turn; otherwise each round is a turn of its own.
+      // Streaming: the shown chat (the newest) gets a reply of TPS chunks a second for STREAM_S seconds, REPEAT times,
+      // after STREAM_WARM unmeasured rounds (default 1). In a running launch the reply goes into the open turn;
+      // otherwise each round is a turn of its own. Why the warm-up: a launch's first streamed turn also pays the
+      // streaming path's first runs (its compiles and tier-ups, the reply's first mount), so the first measured window
+      // read up to 1.5x the next two (grown_x20 63, 47, 42 % in run 9c4acea51ee9) and set the median of three apart.
       const shown = sessionId(count - 1);
       const shownCdp = pages.at(-1)!.cdp;
       const streamWindows: number[] = [];
+      const streamMsPerChunk: number[] = [];
       let sent = 0;
-      // The shown page's commit batches while it streams (MutationObserver callbacks, one per batch of DOM writes): a
-      // page the renderer's shared main thread starves applies more chunks a batch, so it commits fewer and reads less CPU.
-      await pages.at(-1)!.page.evaluate(() => {
-        const w = globalThis as unknown as { benchBatches: number };
-        w.benchBatches = 0;
-        new MutationObserver(() => w.benchBatches++).observe(document.body, {
-          childList: true,
-          subtree: true,
-          characterData: true,
-        });
-      });
-      for (let round = 0; round < REPEAT; round++) {
+      let rounds = 0;
+      // One streamed round: its renderers' CPU as % of a core over the window, and as CPU ms per streamed chunk (the
+      // chunks a window sends are fixed, TPS x STREAM_S, paced by the wall clock, so a window the feeder ran late on
+      // still sends them all: ms per chunk reads the same work whatever the window's length came to).
+      const streamRound = async (profileIt = false): Promise<StreamWindow> => {
+        rounds += 1;
         if (runGrow === 0) {
           emit(shown, "mux", "user_message", {
-            text: `Stream a reply ${round + 1}`,
+            text: `Stream a reply ${rounds}`,
           });
           emit(shown, "mux", "turn_started", {});
           setStatus(shown, "running");
           await new Promise((resolve) => setTimeout(resolve, 300));
         }
-        if (profile && round === 0) {
+        if (profileIt) {
           await shownCdp.send("Profiler.enable");
           await shownCdp.send("Profiler.start");
         }
-        streamWindows.push(
-          await window(STREAM_S, async () => {
-            const began = performance.now();
-            const total = sent + Math.ceil(TPS * STREAM_S);
-            const from = sent;
-            while (sent < total) {
-              const due = Math.min(total, from + Math.floor(((performance.now() - began) / 1000) * TPS) + 1);
-              for (; sent < due; sent++)
-                emit(shown, "in", "agent_message_chunk", {
-                  method: "session/update",
-                  params: {
-                    sessionId: "agent-1",
-                    update: {
-                      sessionUpdate: "agent_message_chunk",
-                      content: { type: "text", text: `word${sent} ` },
-                    },
+        const pids = renderers(root);
+        const ticksFrom = cpuTicks(pids);
+        const from = sent;
+        const pct = await window(STREAM_S, async () => {
+          const began = performance.now();
+          const total = sent + Math.ceil(TPS * STREAM_S);
+          while (sent < total) {
+            const due = Math.min(total, from + Math.floor(((performance.now() - began) / 1000) * TPS) + 1);
+            for (; sent < due; sent++)
+              emit(shown, "in", "agent_message_chunk", {
+                method: "session/update",
+                params: {
+                  sessionId: "agent-1",
+                  update: {
+                    sessionUpdate: "agent_message_chunk",
+                    content: { type: "text", text: `word${sent} ` },
                   },
-                });
-              // fixed-wait: the wall-clock pacing of the stream itself.
-              await Bun.sleep(5);
-            }
-          }),
-        );
-        if (profile && round === 0) {
+                },
+              });
+            // fixed-wait: the wall-clock pacing of the stream itself.
+            await Bun.sleep(5);
+          }
+        });
+        const msPerChunk = ((cpuTicks(pids) - ticksFrom) / TICK_HZ / Math.max(1, sent - from)) * 1000;
+        if (profileIt) {
           const { profile: cpu } = (await shownCdp.send("Profiler.stop")) as {
             profile: unknown;
           };
-          fs.mkdirSync(profile, { recursive: true });
-          const file = path.join(profile, `${name}-streaming.cpuprofile`);
+          fs.mkdirSync(profile!, { recursive: true });
+          const file = path.join(profile!, `${name}-streaming.cpuprofile`);
           fs.writeFileSync(file, JSON.stringify(cpu));
           console.log(`chat-100k-flat: CPU profile of ${name} streaming: ${file}`);
         }
         if (runGrow === 0) {
           emit(shown, "mux", "turn_result", { status: "completed" });
           setStatus(shown, "ready");
+          // fixed-wait: the closed turn's marks unmount before the next round.
           await new Promise((resolve) => setTimeout(resolve, 1000));
         }
+        return { pct, msPerChunk };
+      };
+      const warm: StreamWindow[] = [];
+      for (let round = 0; round < STREAM_WARM; round++) warm.push(await streamRound());
+      if (warm.length)
+        console.log(
+          `  ${name}: warm-up streaming ${warm.map((w) => `${w.pct.toFixed(2)} % (${w.msPerChunk.toFixed(2)} ms/chunk)`).join(", ")} (unmeasured)`,
+        );
+      for (let round = 0; round < REPEAT; round++) {
+        const w = await streamRound(!!profile && round === 0);
+        streamWindows.push(w.pct);
+        streamMsPerChunk.push(w.msPerChunk);
       }
       const streamPct = median(streamWindows);
-      const batches = await pages
-        .at(-1)!
-        .page.evaluate(() => (globalThis as unknown as { benchBatches: number }).benchBatches);
       console.log(
-        `  ${name}: shown page committed ${batches} DOM batches over ${REPEAT} streaming windows (${sent} chunks)`,
-      );
-      console.log(
-        `  ${name}: idle windows ${idleWindows.map((v) => v.toFixed(2)).join(", ")}; streaming ${streamWindows.map((v) => v.toFixed(2)).join(", ")}`,
+        `  ${name}: idle windows ${idleWindows.map((v) => v.toFixed(2)).join(", ")}; streaming ${streamWindows.map((v) => v.toFixed(2)).join(", ")} (ms/chunk ${streamMsPerChunk.map((v) => v.toFixed(2)).join(", ")})`,
       );
       await new Promise((resolve) => setTimeout(resolve, 1000));
       for (const { cdp } of pages) await cdp.send("HeapProfiler.collectGarbage");
@@ -1394,62 +1338,6 @@ try {
       const heapMb = usedSize / 1048576;
       const elements = await shownPage.page.evaluate(() => document.getElementsByTagName("*").length);
       console.log(`  ${name}: JS heap ${heapMb.toFixed(1)} MB; shown page ${elements} elements`);
-      if (process.env.CPU_PROFILE_S) {
-        // CPU_PROFILE_S=N: N s of the renderer's JS, by self time, from the first (hidden) page and the shown page.
-        for (const at of [0, pages.length - 1]) {
-          const { cdp } = pages[at]!;
-          await cdp.send("Profiler.enable");
-          await cdp.send("Profiler.setSamplingInterval", { interval: 500 });
-          await cdp.send("Profiler.start");
-          await new Promise((resolve) => setTimeout(resolve, Number(process.env.CPU_PROFILE_S) * 1000));
-          const { profile } = (await cdp.send("Profiler.stop")) as {
-            profile: {
-              nodes: {
-                id: number;
-                callFrame: { functionName: string; url: string; lineNumber: number };
-                parent?: number;
-                children?: number[];
-              }[];
-              samples: number[];
-              timeDeltas: number[];
-            };
-          };
-          const self = new Map<number, number>();
-          profile.samples.forEach((id, i) => self.set(id, (self.get(id) ?? 0) + (profile.timeDeltas[i] ?? 0)));
-          const byId = new Map(profile.nodes.map((n) => [n.id, n]));
-          const parentOf = new Map<number, number>();
-          for (const n of profile.nodes) for (const c of n.children ?? []) parentOf.set(c, n.id);
-          const name = (id: number) => {
-            const f = byId.get(id)!.callFrame;
-            return `${f.functionName || "(anon)"} ${f.url.split("/").pop()}:${f.lineNumber + 1}`;
-          };
-          const bySelf = new Map<string, number>();
-          const byStack = new Map<string, number>();
-          for (const [id, us] of self) {
-            bySelf.set(name(id), (bySelf.get(name(id)) ?? 0) + us);
-            const stack: string[] = [];
-            for (let at = id as number | undefined; at !== undefined && stack.length < 8; at = parentOf.get(at))
-              stack.push(name(at));
-            const key = stack.join(" < ");
-            byStack.set(key, (byStack.get(key) ?? 0) + us);
-          }
-          const total = [...self.values()].reduce((a, b) => a + b, 0);
-          console.log(`CPUPROF page ${at}: ${(total / 1000).toFixed(0)} ms sampled`);
-          for (const [k, us] of [...bySelf].sort((a, b) => b[1] - a[1]).slice(0, 25))
-            console.log(`CPUPROF self ${(us / 1000).toFixed(1)} ms ${k}`);
-          for (const [k, us] of [...byStack].sort((a, b) => b[1] - a[1]).slice(0, 12))
-            console.log(`CPUPROF stack ${(us / 1000).toFixed(1)} ms ${k}`);
-          await cdp.send("Profiler.disable");
-        }
-      }
-      if (process.env.BENCH_LOG_ASKS) {
-        for (const [i, { page }] of pages.entries()) {
-          const n = await page
-            .evaluate(() => `${document.visibilityState} ${document.getElementsByTagName("*").length}`)
-            .catch((e) => String(e).slice(0, 80));
-          console.log(`PAGEDOM ${name} ${i} ${n}`);
-        }
-      }
       if (HEAP_SNAPSHOT) {
         // HEAP_SNAPSHOT=DIR: the first page's (hidden in an xN launch) and the shown page's V8 heap, for DevTools.
         fs.mkdirSync(HEAP_SNAPSHOT, { recursive: true });
@@ -1557,31 +1445,6 @@ try {
         const summary = printRetainers(name, snapshot, base);
         if (name.startsWith("empty")) retainerBase.set(count, summary);
       }
-      if (process.env.MB_PROBE === "1") {
-        // MB_PROBE=1 (diagnostic): how much of the renderer MB a purge gives back (a critical memory-pressure signal:
-        // PartitionAlloc's purge, Blink's caches), then how much the shown page's own document holds (reloaded).
-        const pssNow = () => renderers(root).reduce((sum, pid) => sum + pssMB(pid), 0);
-        await shownPage.cdp.send("Memory.simulatePressureNotification", { level: "critical" } as never);
-        await new Promise((resolve) => setTimeout(resolve, 3000));
-        for (const { cdp } of pages) await cdp.send("HeapProfiler.collectGarbage");
-        await new Promise((resolve) => setTimeout(resolve, 1500));
-        const afterPressure = pssNow();
-        await probeAllocators(`${name} settled`);
-        await shownPage.page.reload();
-        await shownPage.page
-          .waitForFunction(() => document.querySelectorAll("[data-row-key], .cv-row, article").length > 0, undefined, {
-            timeout: 60_000,
-          })
-          .catch(() => console.log(`MB_PROBE ${name}: shown page reload drew no row in 60 s`));
-        await new Promise((resolve) => setTimeout(resolve, 10_000));
-        for (const { cdp } of pages) await cdp.send("HeapProfiler.collectGarbage");
-        await shownPage.cdp.send("Memory.simulatePressureNotification", { level: "critical" } as never);
-        await new Promise((resolve) => setTimeout(resolve, 3000));
-        await probeAllocators(`${name} shown reloaded`);
-        console.log(
-          `MB_PROBE ${name}: peak ${peakMb.toFixed(1)}; pss ${mb.toFixed(1)}; after pressure ${afterPressure.toFixed(1)}; after shown reload+pressure ${pssNow().toFixed(1)}`,
-        );
-      }
       if (count === 1 && RESIZE) {
         const { page, cdp } = pages[0]!;
         await cdp.send("Performance.enable", { timeDomain: "threadTicks" });
@@ -1614,28 +1477,6 @@ try {
         );
       }
       if (rebuilds) console.log(`  ${name}: ${rebuilds} hidden page(s) rebuilt their document`);
-      // What each hidden page holds focus on after its idle windows: a focused field blinks its caret, a main frame each
-      // blink (the blur at the hide above), so a hidden page that took focus back (a rebuilt document) reads here.
-      if (count > 1) {
-        const focused: string[] = [];
-        for (const { page } of pages.slice(0, -1))
-          focused.push(
-            await page.evaluate(() => {
-              const a = document.activeElement;
-              return a && a !== document.body
-                ? `${a.tagName.toLowerCase()}${a.getAttribute("data-testid") ? `[${a.getAttribute("data-testid")}]` : ""}`
-                : "body";
-            }),
-          );
-        const off = focused.filter((f) => f !== "body");
-        console.log(
-          `  ${name}: hidden pages focused ${off.length} of ${focused.length}${off.length ? ` (${[...new Set(off)].join(", ")})` : ""}`,
-        );
-      }
-      if (held.size)
-        console.log(
-          `  ${name}: hidden rebuild held: ${[...held].map(([reason, pages]) => `${reason} (${pages} page(s))`).join(", ")}`,
-        );
       const row: Launch = {
         name,
         idlePct,
@@ -1698,11 +1539,32 @@ try {
         p95: heapMb,
         unit: "MB",
       });
+      perfRow({
+        name: `${ROW}.${name}.stream_cpu_ms_per_chunk`,
+        p50: median(streamMsPerChunk),
+        p95: median(streamMsPerChunk),
+        unit: "ms",
+        clock: "cpu",
+      });
+      const close = async () => {
+        await context.close().catch(() => undefined);
+        await server.close().catch(() => undefined);
+        await daemon.stop(true);
+      };
+      if (keep) {
+        kept = true;
+        row.stream = () => streamRound();
+        row.ticks = () => cpuTicks(renderers(root));
+        row.close = close;
+        releases.push(close);
+      }
       return row;
     } finally {
-      await context.close().catch(() => undefined);
-      await server.close().catch(() => undefined);
-      await daemon.stop(true);
+      if (!kept) {
+        await context.close().catch(() => undefined);
+        await server.close().catch(() => undefined);
+        await daemon.stop(true);
+      }
     }
   };
 
@@ -1711,21 +1573,110 @@ try {
   // each live takes about 28 minutes on a 4-vCPU runner, so the perf cron runs it as a part of its own); CASES=all
   // runs every case. The grown-many max is chat_100k_flat.grown_many.ratio_max, and the goal reads the worse of the two.
   const pairs: [string, Launch, Launch][] = [];
+  // The streaming ratios come from paired windows, not from each launch's own median: once the big launch has its
+  // readings it stays open (`keep`), a fresh partner launch of its baseline opens beside it (pairPartner, its rows
+  // off), and the two stream in turn, empty, big, empty, ... (STREAM_PAIRS big windows, each between two empty ones,
+  // after STREAM_PAIR_WARM unmeasured rounds on each), and each big window's CPU per chunk is taken over the mean of
+  // the empty windows on either side of it. The ratio row is the mean of those STREAM_PAIRS ratios; their spread is a
+  // row of its own. The mean, not the median: the grown x20 windows alone swing 11 to 16.5 ms a chunk from one round
+  // to the next (runs 17755c6f, 60f52d1d: about every other round), so the median of 7 landed on either side of that
+  // swing (1.00x to 1.24x over three runs) where the mean read 1.08x to 1.22x. The partner opens after the big
+  // launch's readings, not before: an empty launch kept open beside grown x20 while it loaded cut grown's PSS by
+  // about 40 MB (the two browsers share pages, which PSS splits between them; grown_x20 692 MB against 728-752 MB
+  // alone), and renderer_mb_ratio read 1.12x against 1.20-1.23x. No launch's own readings run beside another launch.
+  // Why pair at all: the same streaming work
+  // (900 chunks, about 950 DOM batches, the renderers' CPU alone) read 27-73 % of a core in empty x20 from one
+  // launch to the next, and 72 % then 33 % in the same run minutes apart (run 9c4acea51ee9), while each launch's own
+  // three windows sat within a few % of each other: what a streamed chunk costs moves with the worker's load over
+  // minutes (other jobs on the host's cores slow the renderer's own instructions: shared caches, SMT siblings,
+  // clocks). Launches minutes apart sample different machines; windows seconds apart sample the same one, so the
+  // drift cancels in the pair. The stream_cpu_ratio_launch row keeps the old reading beside it.
+  const pairRatios = new Map<string, number[]>();
+  // One streamed round of `side` once `other` is quiet: the two launches are open at once, and the other one's own work
+  // (a big heap's collections after its round) on the worker's few cores would slow this one's renderer. Each window
+  // also reads the other launch's CPU and the host's, printed beside it.
+  const quiet = async (other: Launch) => {
+    for (let waited = 0; waited < 15; waited++) {
+      const from = other.ticks!();
+      // fixed-wait: a one-second sample of the other launch's renderers.
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      if (((other.ticks!() - from) / TICK_HZ) * 100 < 5) return;
+    }
+  };
+  const pairedRound = async (side: Launch, other: Launch) => {
+    await quiet(other);
+    const otherFrom = other.ticks!();
+    const hostFrom = hostJiffies();
+    const began = performance.now();
+    const w = await side.stream!();
+    const elapsed = (performance.now() - began) / 1000;
+    const host = hostJiffies();
+    return {
+      ...w,
+      otherPct: ((other.ticks!() - otherFrom) / TICK_HZ / elapsed) * 100,
+      hostPct: ((host.busy - hostFrom.busy) / Math.max(1, host.total - hostFrom.total)) * 100,
+    };
+  };
+  const pairUp = async (label: string, big: Launch, base: Launch) => {
+    if (!STREAM_PAIRS || !big.stream || !base.stream) return;
+    // Unmeasured: a launch's first paired window after a stretch idle read high (31 ms a chunk after one warm round,
+    // against 18-22 for the rest, in runs 6a1b8b26 and 64ec07aa, the empty side idle 2-25 minutes then), so each side
+    // streams STREAM_PAIR_WARM times before the pairs.
+    for (let i = 0; i < STREAM_PAIR_WARM; i++) {
+      await pairedRound(base, big);
+      await pairedRound(big, base);
+    }
+    const empties = [await pairedRound(base, big)];
+    const bigs: Awaited<ReturnType<typeof pairedRound>>[] = [];
+    for (let i = 0; i < STREAM_PAIRS; i++) {
+      bigs.push(await pairedRound(big, base));
+      empties.push(await pairedRound(base, big));
+    }
+    const ratios = bigs.map((w, i) => w.msPerChunk / ((empties[i]!.msPerChunk + empties[i + 1]!.msPerChunk) / 2));
+    pairRatios.set(label, ratios);
+    const show = (ws: typeof bigs) =>
+      ws
+        .map((w) => `${w.msPerChunk.toFixed(2)} (other ${w.otherPct.toFixed(1)} %, host ${w.hostPct.toFixed(0)} %)`)
+        .join(", ");
+    console.log(`  ${label}: paired streaming ms/chunk, ${base.name} ${show(empties)}`);
+    console.log(`  ${label}: paired streaming ms/chunk, ${big.name} ${show(bigs)}`);
+    console.log(`  ${label}: paired ratios ${ratios.map((r) => r.toFixed(2)).join(", ")}`);
+  };
+  // A fresh launch of the baseline (`count` empty chats), open beside the big launch for the paired windows only.
+  const pairPartner = async (count: number) => {
+    if (!STREAM_PAIRS) return undefined;
+    rowsOn = false;
+    try {
+      return await runLaunch(`empty_x${count}_pair`, small, count, { keep: true });
+    } finally {
+      rowsOn = true;
+    }
+  };
+  const pairWith = async (label: string, big: Launch, count: number) => {
+    const partner = await pairPartner(count);
+    if (partner) await pairUp(label, big, partner);
+    await partner?.close?.();
+    await big.close?.();
+  };
   if (CASES !== "grown-many" && CASES !== "long-many") {
     const emptyOne = await runLaunch("empty_x1", small, 1);
     if (CASES !== "running") {
       const longOne = await runLaunch("long_x1", long, 1, {
         profile: PROFILE,
         match: emptyOne,
+        keep: true,
       });
       pairs.push(["long_x1", longOne, emptyOne]);
+      await pairWith("long_x1", longOne, 1);
       if (CASES !== "long") {
         const grownOne = await runLaunch("grown_x1", small, 1, {
           profile: PROFILE,
           grow: long.turns,
           match: emptyOne,
+          keep: true,
         });
         pairs.push(["grown_x1", grownOne, emptyOne]);
+        await pairWith("grown_x1", grownOne, 1);
       }
     }
     // Running: one chat whose single open turn takes about ROWS records live (a chunk, a tool call and its update per
@@ -1735,8 +1686,10 @@ try {
         profile: PROFILE,
         runGrow: Math.ceil(ROWS / 3),
         match: emptyOne,
+        keep: true,
       });
       pairs.push(["running_x1", runningOne, emptyOne]);
+      await pairWith("running_x1", runningOne, 1);
     }
   }
   // The xN baseline brackets the launches it is compared with: empty xN runs before them and again after
@@ -1749,23 +1702,24 @@ try {
   // floor that steadied the ratio would sit on the values it compares and hide a real difference).
   const emptyMany = CASES === "running" ? undefined : await runLaunch(`empty_x${CHATS}`, small, CHATS);
   const many: [string, Launch][] = [];
-  if (emptyMany && CASES !== "grown-many")
-    many.push([
-      `long_x${CHATS}`,
-      await runLaunch(`long_x${CHATS}`, long, CHATS, {
-        profile: PROFILE,
-        match: emptyMany,
-      }),
-    ]);
-  if (emptyMany && CASES !== "main" && CASES !== "long" && CASES !== "long-many")
-    many.push([
-      `grown_x${CHATS}`,
-      await runLaunch(`grown_x${CHATS}`, small, CHATS, {
-        profile: PROFILE,
-        grow: long.turns,
-        match: emptyMany,
-      }),
-    ]);
+  if (emptyMany && CASES !== "grown-many") {
+    const big = await runLaunch(`long_x${CHATS}`, long, CHATS, {
+      profile: PROFILE,
+      match: emptyMany,
+      keep: true,
+    });
+    many.push([`long_x${CHATS}`, big]);
+    await pairWith(`long_x${CHATS}`, big, CHATS);
+  }
+  if (emptyMany && CASES !== "main" && CASES !== "long" && CASES !== "long-many") {
+    const big = await runLaunch(`grown_x${CHATS}`, small, CHATS, {
+      grow: long.turns,
+      match: emptyMany,
+      keep: true,
+    });
+    many.push([`grown_x${CHATS}`, big]);
+    await pairWith(`grown_x${CHATS}`, big, CHATS);
+  }
   if (emptyMany && many.length) {
     const after = await runLaunch(`empty_x${CHATS}_after`, small, CHATS);
     const mean = (a: number, b: number) => (a + b) / 2;
@@ -1787,9 +1741,28 @@ try {
   const cpuRatio = (a: number, b: number) => Math.max(a, CPU_FLOOR_PCT) / Math.max(b, CPU_FLOOR_PCT);
   const ratios: [string, number][] = [];
   for (const [label, big, base] of pairs) {
+    const launchRatio = cpuRatio(big.streamPct, base.streamPct);
+    const paired = pairRatios.get(label);
     ratios.push([`${label}.idle_cpu_ratio`, cpuRatio(big.idlePct, base.idlePct)]);
-    ratios.push([`${label}.stream_cpu_ratio`, cpuRatio(big.streamPct, base.streamPct)]);
+    ratios.push([
+      `${label}.stream_cpu_ratio`,
+      paired ? paired.reduce((a, b) => a + b, 0) / paired.length : launchRatio,
+    ]);
     ratios.push([`${label}.renderer_mb_ratio`, big.mb / base.mb]);
+    // Beside the ratio, never in ratio_max: the old launch-median reading, the paired ratios' median, and their
+    // spread (max - min) and ends, so a cut is judged against the run's own noise.
+    const extra: [string, number][] = [[`${label}.stream_cpu_ratio_launch`, launchRatio]];
+    if (paired)
+      extra.push(
+        [`${label}.stream_cpu_ratio_median`, median(paired)],
+        [`${label}.stream_cpu_ratio_spread`, Math.max(...paired) - Math.min(...paired)],
+        [`${label}.stream_cpu_ratio_min`, Math.min(...paired)],
+        [`${label}.stream_cpu_ratio_max`, Math.max(...paired)],
+      );
+    for (const [name, value] of extra) {
+      console.log(`chat-100k-flat: ${name} ${value.toFixed(2)}x`);
+      perfRow({ name: `${ROW}.${name}`, p50: value, p95: value, unit: "x" });
+    }
   }
   for (const [name, value] of ratios) {
     console.log(`chat-100k-flat: ${name} ${value.toFixed(2)}x`);

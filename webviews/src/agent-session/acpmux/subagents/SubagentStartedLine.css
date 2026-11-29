@@ -81,6 +81,11 @@
   color: inherit;
   border-radius: 999px;
 }
+/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS
+   OVER A PICTURE): the face keeps its tone, so it lays the stronger backing (2:1 before). */
+:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .cv-subagent-started__face {
+  background-image: var(--ui-picture-backing-strong);
+}
 .cv-subagent-started__face:disabled {
   cursor: default;
 }

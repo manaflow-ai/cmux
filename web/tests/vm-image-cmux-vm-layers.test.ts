@@ -358,10 +358,10 @@ describe("the system layer's recipe", () => {
   test("a layered system layer stops before the steps later layers run (agent tools, daemon, finalize)", () => {
     const plan = baseStepPlan({ ...flags, layered: true });
     expect(plan.at(-1)).toBe("configureRoles");
-    for (const later of ["installAgentTools", "installMachineHealth", "installChiefHost", "installHostConfig", "startDaemon", "writeModelPlane", "finalizeAndCollect"]) expect(plan).not.toContain(later);
+    for (const later of ["installAgentTools", "checkAgentToolsCmux", "installMachineHealth", "installChiefHost", "installHostConfig", "startDaemon", "writeModelPlane", "finalizeAndCollect"]) expect(plan).not.toContain(later);
   });
   test("a full bake still runs the whole recipe in order", () => {
     const plan = baseStepPlan({ ...flags, layered: false });
-    expect(plan.slice(-9)).toEqual(["installAgentTools", "installGraduated", "prefillDepCaches", "installMachineHealth", "installChiefHost", "installHostConfig", "startDaemon", "writeModelPlane", "finalizeAndCollect"]);
+    expect(plan.slice(-10)).toEqual(["installAgentTools", "checkAgentToolsCmux", "installGraduated", "prefillDepCaches", "installMachineHealth", "installChiefHost", "installHostConfig", "startDaemon", "writeModelPlane", "finalizeAndCollect"]);
   });
 });
