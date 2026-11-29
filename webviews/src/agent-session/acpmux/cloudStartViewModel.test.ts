@@ -153,3 +153,12 @@ test("a machine waking from a pause or a resume says Waking machine, on its row 
   expect(up[0].detail).toBeUndefined();
   expect(stage({ ...base, step: "machine" })).toMatchObject({ label: "Starting your Cloud machine" });
 });
+
+test("the line's clock goes on from the Send across stages, never back to 0s (cmux#66059)", () => {
+  const sent: CloudStartProgress = { ...base, startedAt: 1_000, machineStartedAt: 7_000 };
+  expect(stage({ ...sent, step: "machine" })).toMatchObject({ id: "machine", since: 1_000 });
+  expect(stage({ ...sent, step: "folder", machineFinishedAt: 12_000 })).toMatchObject({ id: "clone", since: 1_000 });
+  expect(stage({ ...sent, step: "opening", machineFinishedAt: 12_000, harnessStartedAt: 20_000 })).toMatchObject({
+    since: 1_000,
+  });
+});
