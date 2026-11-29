@@ -134,7 +134,8 @@
     "rust-workspaces": {
       "workflow": "rust-workspaces.yml",
       "paths": [],
-      "jobs": {"workspace": "workspace"}
+      "jobs": {"workspace": "workspace"},
+      "root_probe": "workspace"
     },
     "web": {
       "workflow": "ci-web.yml",
@@ -147,8 +148,10 @@
         "web-instant-navigation": "web-instant-navigation",
         "react-apps-check-shard": "react-apps-check",
         "diff-sidecar-check": "diff-sidecar-check",
-        "web-db-migrations": "web-db-migrations"
-      }
+        "web-db-migrations": "web-db-migrations",
+        "webviews-typecheck": "webviews-typecheck"
+      },
+      "leg_probes": ["web-tests"]
     },
     "fast-tier": {
       "workflow": "cmux-next-fast-tier-batch.yml",
@@ -290,6 +293,9 @@
         "cmux-tui/crates/cmux-transport/**",
         "cmux-tui/vendor/smoltcp/**",
         "scripts/ci/ios_reliability_matrix.py",
+        "scripts/ci/fleet_ios_build.py",
+        "scripts/ci/ios_sim_public.py",
+        "scripts/ci/fleet_client_fetch.py",
         "ci/steps.toml",
         "ci/run",
         "scripts/ci/ci_steps.py",
@@ -342,7 +348,7 @@
         "cmux-tui/crates/cmux-proxy/**",
         "scripts/ci/ios-sim-linux-test.sh"
       ],
-      "jobs": {"ios": "ios"}
+      "jobs": {"ios": "ios", "ios-macos": "ios macos"}
     },
     "tip-test-compile": {
       "workflow": "cmux-next-tip-test-compile.yml",
@@ -479,6 +485,7 @@
         "Packages/macOS/CmuxNext/Sources/CmuxNextResources/Resources/Localizable.xcstrings",
         "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Resources/Localizable.xcstrings",
         "web/data/model-catalog/**",
+        "web/services/upstreamError.ts",
         "release-notes/next/highlights/**",
         "first-party-apps/*/preview/scenes.json"
       ],
@@ -489,8 +496,10 @@
       "paths": [
         ".github/workflows/base-coalesce.yml",
         "scripts/ci/cmux_tui_tree_key.py",
+        "scripts/ci/cmux-next-daemon-tests.sh",
         "Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/Localizable.xcstrings.d/**",
         "schemas/agent-pane/stylesheet-guard.json",
+        "schemas/deeplinks/web-routes.json",
         "schemas/settings/source/general.json",
         "webviews/src/apps/scene/extTemplateScenes.json",
         "schemas/type-scale/scene-type.json",
@@ -662,10 +671,13 @@
         "schemas/type-scale/type-scale.json",
         "schemas/design-scale/scene-scale.json",
         "schemas/sidebar-layout-engine/vectors.json",
+        "schemas/sidebar-layout-fold/vectors.json",
         "schemas/sidebar-hover-card-rules/vectors.json",
         "schemas/sidebar-item-info/vectors.json",
         "schemas/sidebar-drag-geometry/vectors.json",
         "schemas/sidebar-region-layout/vectors.json",
+        "schemas/sidebar-row-rules/vectors.json",
+        "schemas/sidebar-drag-geometry/vectors.json",
         "backend/catalog/cloud-relay-operations.json",
         "Packages/Shared/CmuxScreenKit/Sources/CCmuxScreenKit/include/cmux_screen_kit.h",
         "schemas/settings/source/notifications.json",
@@ -677,7 +689,10 @@
         "docs/mdm/managed-preferences.md",
         "schemas/settings/source/row-facts.json",
         "schemas/settings/source/samples.json",
-        "schemas/window-registry/vectors.json"
+        "schemas/window-registry/vectors.json",
+        "scripts/ci/cmux-next-daemon-tests.sh",
+        "schemas/window-registry-store/vectors.json",
+        ".github/actions/cargo-build-r2/**"
       ],
       "jobs": {"conformance": "seven-language live conformance", "packages": "${{ matrix.language }} package", "consumers": "${{ matrix.language }} consumer", "rust-msrv": "Rust SDK MSRV (1.88)", "code-mode": "code-mode MCP cancellation"}
     },

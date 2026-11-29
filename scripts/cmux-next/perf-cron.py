@@ -39,6 +39,25 @@ Subcommands: fetch-state, plan, fleet-check, run-part, part-cleanup, run-linux-p
 replay-results (see each --help). Tests: scripts/cmux-next/tests/test_perf_cron.py (decisions) and test_perf_cron_io.py (GitHub, git, the
 fleet client and multi-tick runs, faked) (run them yourself; no CI job runs them).
 """
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__)), '../ci'))
+try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
+    import job_deadline  # noqa: E402
+except ImportError:  # a sparse or one-file checkout without the sibling: the same check, inline
+    class job_deadline:  # noqa: N801
+        _real = __import__("time").sleep
+
+        @staticmethod
+        def sleep(want, what="a GitHub API call", *, reset_at=None, sleep=None, **_kw):
+            import time as t
+            fn = sleep or t.sleep
+            end = int(float(_jd_os.environ.get("JOB_END_EPOCH") or 0))
+            if fn is job_deadline._real and end and t.time() + want > end - 90:
+                until = t.strftime("%H:%MZ", t.gmtime(reset_at or t.time() + want))
+                print(f"::error title=GitHub rate limit::{what}: rate-limited until {until}; not waiting {int(want)}s: "
+                      f"the job ends first (JOB_END_EPOCH). Rerun after {until}.", flush=True)
+                raise SystemExit(1)
+            fn(want)
 import argparse, collections, concurrent.futures, copy, datetime, hashlib, importlib.util, io, json, os, random, re, shutil, subprocess, sys, tempfile, time
 import urllib.error, urllib.parse, urllib.request, zipfile
 
@@ -193,9 +212,9 @@ PARTS = [
     {"name": "stress", "args": [*MEASURE, "--suite=pane-perf", "--layouts=stress", "--rounds=1", "--actions=split,close,column,zoom"],
      "artifact": "artifacts/split-spring/report.json", "kind": "panes", "needs": "stress", "run_seconds": 1500},
     {"name": "motion", "args": [*MEASURE, "--suite=budgets", "--only=panes,new_surfaces"],
-     "artifact": "artifacts/split-spring/report.json", "kind": "budgets"},
+     "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "goal": "tabs-keep-speed"},
     {"name": "switch", "args": [*MEASURE, "--suite=budgets", "--only=tab_switch,palette"],
-     "artifact": "artifacts/split-spring/report.json", "kind": "budgets"},
+     "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "goal": "tabs-keep-speed"},
     {"name": "perf-gate", "args": [*MEASURE, "--suite=perf-gate", "--frames=auto"],
      "artifact": "artifacts/split-spring/perf-gate.json", "kind": "perf_gate", "needs": "perf-gate"},
     {"name": "launch", "args": [*MEASURE, "--suite=launch", "--profile", "empty", "--mode", "warm", "--runs", "5", "--timeout", "20"],
@@ -235,12 +254,16 @@ PARTS = [
     # acp.own.typing.to_work). A part with a goal goes first once due (part_order): 20th of 22 Mac parts, it was dropped by
     # every measurement that ended early, so the row went without a reading from 2026-11-17 to 2026-11-25.
     {"name": "chat-anim", "args": [*MEASURE, "--suite=budgets", "--only=acp,anim"],
-     "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "goal": "typing-latency"},
+     "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "goal": "typing-latency",
+     # The product code the goal's row times (goal_product_fixed): a fix there merged after the tip in flight, before
+     # the part ran, hands the Mac to the newer tip (cmux#65109, 2026-11-29, below).
+     "product": ["webviews/src/agent-session"]},
     # Tabs and terminals as they grow (Leo 2026-11-10: "opening/closing tabs was p important to lawrence ... we defo need
     # to encode and warn sometimes if those get slow"): tab switch at 2 and 30 tabs, 20 quick Cmd-W on terminal and chat
     # tabs, Cmd-T and Ctrl-` at 10 and 30 workspaces. Not timed yet: 25 minutes, as the other multi-bench parts.
     {"name": "tabs", "args": [*MEASURE, "--suite=budgets", "--only=tab_scale,tab_close,surfaces_scale"],
-     "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "tabs", "run_seconds": 1500},
+     "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "tabs", "run_seconds": 1500,
+     "goal": "tabs-keep-speed"},
     # The app's idle memory, empty and with 10 idle agent chats open (memory-agents-cron.py, bench_memory.py on the
     # acpmux test agent): the rows behind goals ram-baseline and memory-per-chat in cmuxterm-hq's NOW (CMUX-571). Its
     # settled samples (150 s after the launch and after the last open, memory.app_agents.settled.) add about 5 minutes.
@@ -332,8 +355,11 @@ PARTS = [
     # the 1 MB chat's (chat_size.<size>.<axis>_ratio) and the worst of them (chat_size.ratio_max; missing when any size
     # crashed, stalled or read nothing). The bench configuration, as memory-agents: one build serves both. Seeding the
     # 4 GB chat and 12 launches are not timed on a fleet Mac yet, so it takes workspace-scaling's 60-minute cap.
+    # goal: NOW's infinite_chat_size_ratio_max (goal infinite-chats). Without it the part kept its PARTS place, 18th of
+    # 19 Mac parts: on 2026-11-28 a batch preempted at 14:21Z left its after number for cmux#65013 about 11 h out.
     {"name": "chat-size", "args": [*MEASURE, "--vdisplay-hold=3600", "--config=bench", "--suite=chat-size"],
-     "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "chat-size", "run_seconds": 3600},
+     "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "chat-size",
+     "goal": "infinite-chats", "goal_rows": r"chat_size\.ratio_max@", "run_seconds": 3600},
     # Leo 2026-11-25 "when you press enter, the stuff should just start playing": the agent chat's Enter to the sent
     # row's frame, its reserved turn in that frame, layout shifts per send, first token and chat switch, plain, in a
     # 1000-turn chat, with 12 other chats open and offline (scripts/measure/snappy-bench.py; chat_snappy.<duress>.*).
@@ -392,7 +418,7 @@ PARTS = [
     # Infinite items (scripts/measure/infinite-items.py, CMUX-571): a release acpmux and headless cmux-tui with 10, 100
     # and 1,000 workspaces (a terminal tab and an agent chat each) through simulated days; memory vs empty, idle CPU
     # and growth per day, the rows behind goal infinite-items-flat in cmuxterm-hq's NOW.
-    {"name": "infinite-items", "where": "linux", "kind": "webui", "needs": "infinite-items"},
+    {"name": "infinite-items", "where": "linux", "kind": "webui", "needs": "infinite-items", "feeds_goal": "infinite-items-flat"},
     # A 1,000,000-event chat (webviews/bench/million-event-chat.bench.ts, CMUX-571, cmux#37713): the pane client's open,
     # one older page and its heap, for long turns and for 4-record turns. Its own part (about 2 minutes).
     {"name": "web-ui-million", "where": "linux", "kind": "webui", "needs": "web-ui-million"},
@@ -400,14 +426,19 @@ PARTS = [
     # goal memory-per-chat in cmuxterm-hq's NOW): renderer PSS empty and at 10, MB per chat and the ratio to empty
     # (chat_pages_memory.n10.ratio_vs_empty), a Linux reading that does not wait for the one Mac measure host. Its own
     # part: the suite's default benches already fill its 30-minute cap (about 1 minute).
-    {"name": "web-ui-memory", "where": "linux", "kind": "webui", "needs": "web-ui-memory"},
+    {"name": "web-ui-memory", "where": "linux", "kind": "webui", "needs": "web-ui-memory", "feeds_goal": "memory-per-chat"},
     # A chat at any length (webviews/bench/chat-100k-flat.bench.ts, goal chats-flat-at-any-length in cmuxterm-hq's NOW):
     # a 100k-row chat opened and grown live, one and 20 at once, against empty chats: renderer idle CPU, streaming CPU
-    # and PSS, and the worst of those ratios (chat_100k_flat.ratio_max). Its own part, under a 45-minute run cap.
+    # and PSS, and the worst of those ratios (chat_100k_flat.ratio_max). Its own part, under an 80-minute run cap.
     # run_seconds: chat-100k-flat's seven launches (each about a minute of CPU settle, then three idle and three
     # streaming windows) were still in long_x20 when the suite's 1200 s timeout killed it, so no chat_100k_flat row was
-    # stored after 2026-11-17 (Actions run 45422305557). The suite's own timeoutMs sits 5 minutes under.
-    {"name": "web-ui-flat", "where": "linux", "kind": "webui", "needs": "web-ui-flat", "run_seconds": 2700},
+    # stored after 2026-11-17 (Actions run 45422305557). The suite's own timeoutMs sits 5 minutes under. The paired
+    # streaming windows of cmux#67792 (2026-11-29) then took the one-chat cases alone to about 2350 s, so the suite's
+    # 2400 s killed it in empty_x20 (Linux pool job f9503e54af39e07da36b2103): 4500 s and this cap of 4800 s.
+    # feeds_goal: the NOW goal its rows feed, for the side ask at a newer tip only (side_linux_pick); not "goal", which
+    # also moves a part that failed last time ahead of the stale ones (part_order).
+    {"name": "web-ui-flat", "where": "linux", "kind": "webui", "needs": "web-ui-flat", "run_seconds": 4800,
+     "feeds_goal": "chats-flat-at-any-length"},
     # Scrolling up a long chat page by page (webviews/bench/transcript-scroll-up-scale.bench.ts) at 1k, 10k and 100k
     # rows: each older page's ask to its drawn frame (target 50 ms p95), loading and blank frames, the anchor's shift
     # and the 100k / 1k ratio (transcript_scroll_up_scale.*.older_page_drawn_scale, target 1.2). Its own part.
@@ -415,22 +446,31 @@ PARTS = [
     # The god chat's length curve (webviews/bench/god-length-curve.bench.ts, goal god-chat-ratios): the god session
     # opened at 1k, 10k and 100k turns and one turn streamed live; per-token, per-thought ms and heap at each and the
     # 100k / 1k ratio (god_length_curve.ratio_max, target 1.2: it has to stay flat). Its own part.
-    {"name": "web-ui-god-curve", "where": "linux", "kind": "webui", "needs": "web-ui-god-curve", "run_seconds": 2700},
+    {"name": "web-ui-god-curve", "where": "linux", "kind": "webui", "needs": "web-ui-god-curve", "run_seconds": 2700,
+     "feeds_goal": "god-chat-ratios"},
     # Its 20 chats grown live to 100k rows each, about 28 minutes on its own (chat_100k_flat.grown_many.*): a 55-minute
     # run cap (run_seconds), not the 30 minutes it timed out against on 2026-11-17 (bench cap 1770 s).
-    {"name": "web-ui-flat-grown", "where": "linux", "kind": "webui", "needs": "web-ui-flat", "run_seconds": 3300},
+    {"name": "web-ui-flat-grown", "where": "linux", "kind": "webui", "needs": "web-ui-flat", "run_seconds": 3300,
+     "feeds_goal": "chats-flat-at-any-length"},
     # The sim's stress ladder (webviews/bench/sim-ladder.bench.ts, goal sim-fidelity-flat-ladder in cmuxterm-hq's NOW):
     # chats and browser tabs at 1, 10 and 100, the cost per added item at 100 over at 10 on renderer CPU, script ms/s,
-    # PSS and the focused chat's frame p95 (sim_ladder.ratio_max). Its own part, under the 30-minute run cap.
+    # PSS and the focused chat's frame p95 (sim_ladder.ratio_max). Its own part, under a 45-minute run cap (the bench's
+    # 2,400 s in web-ui-suite.ts: a noisy tabs rung reads up to 180 s of windows, sim-ladder.bench.ts CPU_WINDOWS_MAX).
     # goal: both parts feed NOW's sim_ladder_marginal_ratio_max and sim_fidelity_divergence_max, so once due they go
     # right after the build (part_order). Without it a part that failed in the newest tip went behind every stale
     # part: both failed at b4a3f5019f7f (2026-11-25, "reads visible ..., not hidden", before cmux#57063), stored no
     # row, and at tip c2b1760e0a63 sat 4th and 5th of 23 Linux parts behind one controller request a tick, so the
     # two rows read the same values from 2026-11-25 02:20Z on.
-    {"name": "web-ui-ladder", "where": "linux", "kind": "webui", "needs": "web-ui-ladder",
+    {"name": "web-ui-ladder", "where": "linux", "kind": "webui", "needs": "web-ui-ladder", "run_seconds": 2700,
      "goal": "sim-fidelity-flat-ladder"},
     {"name": "web-ui-fidelity", "where": "linux", "kind": "webui", "needs": "web-ui-ladder",
      "goal": "sim-fidelity-flat-ladder"},
+    # The ladder at 500 browser tabs (web-ui-suite.ts sim-ladder-500, goal sim-fidelity-flat-ladder-500-tabs): tabs at
+    # 50, 200 and 500, frozen once hidden as the NIGHTLY's are, the cost per tab from 200 to 500 over 50 to 200
+    # (webui.sim_ladder_500.ratio_max). Its own part: 500 renderers want the runner to themselves, and the 45-minute cap
+    # of web-ui-ladder (the suite's 2,400 s).
+    {"name": "web-ui-ladder-500", "where": "linux", "kind": "webui", "needs": "web-ui-ladder", "run_seconds": 2700,
+     "goal": "sim-fidelity-flat-ladder-500-tabs"},
     # Composer typing under load (webviews/bench/composer-typing.bench.ts, CMUX-571): 500 keys in Chromium and WebKit
     # under idle, a focused stream, ten streaming documents and a focused 100k-row stream; keydown to paint p95/p99
     # (webui.composer_typing.*) against report-only 16/33 ms targets. Its own part, under the 30-minute run cap.
@@ -442,7 +482,8 @@ PARTS = [
     # One orchestrator chat with 16 sub-sessions, local and Cloud, all streaming (webviews/bench/orchestrator-16.bench.ts,
     # RFD 0167 row 12): every frame's time with the frame limit off; webui.orchestrator.c16.frame_ms_p99 is NOW's
     # competitive.orchestrator.p99_frame_ms_16_children. Its own part.
-    {"name": "web-ui-orchestrator", "where": "linux", "kind": "webui", "needs": "web-ui-orchestrator"},
+    {"name": "web-ui-orchestrator", "where": "linux", "kind": "webui", "needs": "web-ui-orchestrator",
+     "feeds_goal": "competitive-orchestrator-16"},
     # The power-user input stress harness's long seed (webviews/bench/power-user-bursts.bench.ts, Leo 2026-11-22: "we
     # need to test like power users more often"): 150 seeded waves of overlapping input bursts in Chromium and WebKit;
     # frame p95/p99, input to paint, caret lag, dropped keys, stray layout shift and blank frames per input class
@@ -452,7 +493,8 @@ PARTS = [
     # Leo 2026-11-21: "reach a settled page (zero layout shift after first paint, streaming included) within 2x of a
     # derived bound"): webui.settled_page.score_max is NOW's settled_page_score_max. The suite marks it ownPart, so the
     # web-ui part never ran it and the row read unknown. Its own part, about 3 minutes.
-    {"name": "web-ui-settled", "where": "linux", "kind": "webui", "needs": "web-ui-settled"},
+    {"name": "web-ui-settled", "where": "linux", "kind": "webui", "needs": "web-ui-settled",
+     "feeds_goal": "settled-page-ceiling"},
     # One live chat's disk growth (scripts/measure/chat-disk-growth.py, the same goal): a release acpmux streams one
     # chat to 100k rows on simulated time against an empty chat; bytes per simulated hour and their ratio
     # (chat_disk.growth_ratio). About 30 s after the build, which runs first under its own cap.
@@ -518,6 +560,7 @@ ROW_PARTS = [
     (r"^webui\.chat_100k_flat\.grown_many\.", "web-ui-flat-grown"),
     (r"^webui\.chat_100k_flat\.", "web-ui-flat"),
     (r"^webui\.sim_ladder\.", "web-ui-ladder"),
+    (r"^webui\.sim_ladder_500\.", "web-ui-ladder-500"),
     (r"^webui\.sim_fidelity\.", "web-ui-fidelity"),
     (r"^webui\.transcript_scroll_up_scale\.", "web-ui-scroll-up"),
     (r"^webui\.god_length_curve\.", "web-ui-god-curve"),
@@ -1400,6 +1443,8 @@ def linux_bench_runs(root, part="diff-viewer"):
                           os.path.join(root, "webviews"), {})}
     if part == "web-ui-ladder":
         return {"suite": (["bun", "bench/web-ui-suite.ts", "--only", "sim-ladder"], os.path.join(root, "webviews"), {})}
+    if part == "web-ui-ladder-500":
+        return {"suite": (["bun", "bench/web-ui-suite.ts", "--only", "sim-ladder-500"], os.path.join(root, "webviews"), {})}
     if part == "web-ui-fidelity":
         return {"suite": (["bun", "bench/web-ui-suite.ts", "--only", "sim-fidelity"], os.path.join(root, "webviews"), {})}
     if part == "web-ui-scroll":
@@ -1439,11 +1484,18 @@ def linux_bench_runs(root, part="diff-viewer"):
         # infinite_items.nN.*: NOW shows what lazy start saves next to what it costs (practices gap c155dd8eab85).
         # Chat eviction off there too (the bench's default evicts at 5 s): every chat stays resident, so the arm is the
         # everything-in-memory baseline the product's lazy start and eviction are measured against.
+        # musl=1: every arm measures the binaries Linux users run, the musl flavor cmux-tui-build-package.yml ships
+        # (acpmux-standalone on mimalloc, cmux-tui on musl's malloc), not the runner's glibc build. glibc: the glibc
+        # build the board measured before, its rows named infinite_items.glibc.nN.* (built last, in a run of its own)
+        # so the old series stays comparable.
         script = os.path.join(root, INFINITE_ITEMS)
-        return {"build": (["bash", script, "build-only"], root or ".", {}),
-                "suite": (["bash", script, "pages=0", "days=1", "--window=5"], root or ".", {}),
-                "all-live": (["bash", script, "pages=0", "days=1", "--window=5", "counts=1000", "--lazy-start=off",
-                              "--evict-idle-secs=0", "--row-arm=all_live"], root or ".", {})}
+        return {"build": (["bash", script, "build-only", "musl=1"], root or ".", {}),
+                "suite": (["bash", script, "pages=0", "days=1", "--window=5", "musl=1"], root or ".", {}),
+                "all-live": (["bash", script, "pages=0", "days=1", "--window=5", "counts=1000", "musl=1",
+                              "--lazy-start=off", "--evict-idle-secs=0", "--row-arm=all_live"], root or ".", {}),
+                "glibc-build": (["bash", script, "build-only"], root or ".", {}),
+                "glibc": (["bash", script, "pages=0", "days=1", "--window=5", "counts=1000", "--row-arm=glibc"],
+                          root or ".", {})}
     return {
         "sidecar": ([os.path.join(root, "scripts/run-diff-sidecar-cargo.sh"), "run", "--quiet", "--release", "--locked",
                      "--manifest-path", os.path.join(root, "Native/DiffSidecar/Cargo.toml"), "--bin", "cmux-diff-sidecar",
@@ -1726,13 +1778,54 @@ def goal_harness_fixed(state, cur, newest, changed=None):
     return out
 
 
+PRODUCT_FIX_MARK = "has a product change to its goal's code"
+
+
+def last_tip_product_superseded(state):
+    """The newest finished tip measurement gave its Mac parts up for goal_product_fixed (pure): the tip after it, the
+    one with the fix, then runs its goal parts whatever lands after it, or a busy product path would hand every tip's
+    Mac over before the goal part ran."""
+    entry = next((e for e in reversed(state.get("history") or []) if isinstance(e, dict) and e.get("kind") == "tip"), None)
+    return bool(entry) and any(PRODUCT_FIX_MARK in str(v) for v in (entry.get("failed_why") or {}).values())
+
+
+def goal_product_fixed(state, cur, newest, changed=None):
+    """The goal parts (PARTS "goal" and "product") of the tip measurement in flight that have not run there yet, are
+    due (no stored rows, rows older than PART_STALE_HOURS at its start, or no goal row), and whose product code a
+    commit after it up to newest changed: the part would otherwise time the code from before the fix the goal waits
+    on. Empty unless it still has a Mac part to do, or when the tip before it already gave way for this
+    (last_tip_product_superseded).
+
+    2026-11-29: tip e21b12629599 (committed 2026-11-28 18:01Z) had 27 of 53 parts done when cmux#65109 (the typing
+    caret-scroll fix, 2c0e0a14, 714 commits later) merged at 02:14Z; chat-anim, which NOW's typing-latency reads, was
+    still to do at 16:00Z, so its next row would have timed the code without the fix and the goal waited a tip more."""
+    if not cur or cur.get("kind") != "tip" or not needs_mac(cur) or not newest or newest == cur.get("sha"):
+        return []
+    if last_tip_product_superseded(state):
+        return []
+    stored = state.get("part_stored") if isinstance(state.get("part_stored"), dict) else {}
+    t = parse_iso(cur.get("started_at")) if cur.get("started_at") else None
+    out = []
+    for name in cur.get("parts_todo") or []:
+        part = PART_BY_NAME.get(name, {})
+        if not (part.get("goal") and part.get("product")) or is_linux_part(name):
+            continue
+        e = stored.get(name)
+        at = parse_iso(e.get("at")) if isinstance(e, dict) else None
+        due = not at or not t or hours_between(at, t) > PART_STALE_HOURS or goal_rows_missing(state, name, e)
+        if due and (changed or harness_changed)(cur["sha"], newest, part["product"]):
+            out.append(name)
+    return out
+
+
 def wants_newest(state, cur, tip, tree_ready=lambda sha: True):
     """Whether the tick looks up newest, the newer measurable tip supersede_for_unread hands the Mac to (pure but for
     goal_harness_fixed's git diff). One predicate per supersede_for_unread branch that needs a newer tip: a part
     that never produced a reading and that the tip in flight predates (unread_missing), a tip whose app build failed
     (build_failed_tip), whose app crashed at launch (launch_dead_tip), whose Mac parts wait for a tree still
     unpublished (tree_waiting), or a goal part that stored no goal row with a harness the tip fixes
-    (goal_harness_fixed). A branch missing here never fires: newest stays None.
+    (goal_harness_fixed), or a goal part not run yet whose product code the newer tip fixes (goal_product_fixed). A
+    branch missing here never fires: newest stays None.
 
     2026-11-28: cmux#65310 added the launch-dead branch to supersede_for_unread but not to this gate; it fired on tip
     cdf458ee only because unread_missing (infinite-tabs) also held there, and a launch-dead tip with every part read
@@ -1741,7 +1834,7 @@ def wants_newest(state, cur, tip, tree_ready=lambda sha: True):
         return False
     return bool(unread_missing(state, cur) or build_failed_tip(cur) or launch_dead_tip(cur)
                 or (tree_waiting(cur) and not tree_ready(cur["sha"]))
-                or goal_harness_fixed(state, cur, tip))
+                or goal_harness_fixed(state, cur, tip) or goal_product_fixed(state, cur, tip))
 
 
 def supersede_for_unread(state, t, newest, supported_parts, changed=None):
@@ -1837,6 +1930,18 @@ def supersede_for_unread(state, t, newest, supported_parts, changed=None):
         end_yield(cur, t)
         cur["superseded"] = {"by": newest, "why": why, "at": iso(t)}
         return why
+    product = [p for p in goal_product_fixed(state, cur, newest, changed) if p in supported_parts(newest)]
+    if product:
+        # No hold, as for a harness fix: the goal's row is what the measurement is for, and the part has not run, so
+        # nothing done is lost. Once in a row (last_tip_product_superseded).
+        why = f"{', '.join(product)} {PRODUCT_FIX_MARK} at {newest[:12]}"
+        for name in [p for p in cur["parts_todo"] if not is_linux_part(p)]:
+            cur["parts"][name] = {"state": "superseded", "reason": why}
+            cur["parts_todo"].remove(name)
+        cur.pop("host_asked_since", None)
+        end_yield(cur, t)
+        cur["superseded"] = {"by": newest, "why": why, "at": iso(t)}
+        return why
     missing = unread_missing(state, cur)
     if not missing or not newest:
         return None
@@ -1864,11 +1969,12 @@ def supersede_for_unread(state, t, newest, supported_parts, changed=None):
     return why
 
 
-def part_order(state, todo, t):
+def part_order(state, todo, t, tail_by_age=False):
     """The order a tick takes a measurement's parts to do in (pure): the build first (every other Mac part reuses its
     app), then each part whose newest stored rows (state['part_stored'], store_part_rows) are older than
-    PART_STALE_HOURS, oldest first, then the rest in their PARTS order. A part with no stored rows yet goes before
-    the stale ones, and one with no row at all before those. A yielded part stays first in todo, so without this a part that keeps
+    PART_STALE_HOURS, oldest first, then the rest in their PARTS order (tail_by_age, for a batch's tail: those that
+    feed a goal first, each group oldest store first, ties in their PARTS order). A part with no stored rows yet goes
+    before the stale ones, and one with no row at all before those. A yielded part stays first in todo, so without this a part that keeps
     yielding, or a measurement dropped before its tail, starved the last parts: throughput, the 13th Mac part, went
     38 h without a row (2026-11-19), and terminal-scroll, added last, kept its place behind every stale part and never
     ran (2026-11-21)."""
@@ -1906,7 +2012,18 @@ def part_order(state, todo, t):
     lead = [n for n in unseen if n not in failing and not PART_BY_NAME.get(n, {}).get("goal")]
     goal = [n for n in first if PART_BY_NAME.get(n, {}).get("goal")]
     first = lead + goal + [n for n in first if n not in lead and n not in goal]
-    return [n for n in todo if n == "build"] + first + [n for n in todo if n != "build" and n not in first]
+    if not tail_by_age:
+        return [n for n in todo if n == "build"] + first + [n for n in todo if n != "build" and n not in first]
+    # The parts not due yet in a batch: a goal's part first, then the part furthest past its last store, so the order
+    # of a batch cut short does not decide which rows age. On 2026-11-28 every Mac part had stored at 08:05Z (870585ff),
+    # a preempted batch restarted from launch, and chat-size (goal infinite-chats) sat 18th of 19, about 11 h out.
+    rest = [(i, n) for i, n in enumerate(todo) if n != "build" and n not in first]
+    def rest_key(item):
+        i, n = item
+        e = stored.get(n)
+        at = parse_iso(e.get("at")) if isinstance(e, dict) else None
+        return (not PART_BY_NAME.get(n, {}).get("goal"), at.timestamp() if at else 0.0, i)
+    return [n for n in todo if n == "build"] + first + [n for _, n in sorted(rest, key=rest_key)]
 
 
 def goal_rows_missing(state, name, stored):
@@ -2138,8 +2255,10 @@ def commit_failed(cur):
 
 def batch_parts(state, cur, first, t):
     """The Mac parts a controller request lists after first, in part_order (pure): [first] and the measurement's
-    other Mac parts to do, at most BATCH_MAX; [first] alone when there is no other."""
-    rest = [p for p in part_order(state, cur["parts_todo"], t) if p != first and not is_linux_part(p)]
+    other Mac parts to do, at most BATCH_MAX; [first] alone when there is no other. The parts not due go goal parts
+    first, then oldest store first (tail_by_age): a batch is cut short by preemption and its bound, so its fixed tail
+    starved a part near its end (chat-size, 18th of 19, about 11 h out on 2026-11-28)."""
+    rest = [p for p in part_order(state, cur["parts_todo"], t, tail_by_age=True) if p != first and not is_linux_part(p)]
     return [first, *rest][:BATCH_MAX]
 
 
@@ -2646,26 +2765,43 @@ def read_tokens():
 
 
 def with_read_tokens(what, read):
-    """READ(token) with each read token in turn while GitHub refuses for the rate limit. The last refusal raises
-    RateLimited (its wait the soonest reset seen); any other error raises at once."""
+    """READ(token) with each read token in turn while GitHub refuses for the rate limit or refuses the token itself
+    (401). The last refusal raises RateLimited (its wait the soonest reset seen) when any token was refused for the
+    limit, else the 401; any other error raises at once."""
     tokens = read_tokens()
     if not tokens:
         # Every token was spent earlier in this process: KeyError without GH_TOKEN, as before.
         if not os.environ.get("GH_TOKEN"):
             raise KeyError("GH_TOKEN")
         raise RateLimited(f"{what}: every token spent")
-    waits = []
+    waits, limited = [], None
     for i, token in enumerate(tokens):
+        last = i == len(tokens) - 1
         try:
             return read(token)
         except urllib.error.HTTPError as error:
+            if error.code == 401:
+                # A token GitHub no longer accepts (2026-11-29: the job token's hour was spent, the first pool token
+                # answered 401 and the walk stopped there with the second pool token untried, so the report never
+                # checked the issue body, run 46213130334). It is no answer about the read:
+                # the next token goes on, and the token is not tried again in this process.
+                SPENT_TOKENS.add(token)
+                if not last:
+                    print(f"perf-cron: {what} refused token {i + 1} of {len(tokens)} itself (HTTP 401); trying the "
+                          "next", flush=True)
+                    continue
+                if limited is None:
+                    raise
+                limited.wait = min(waits) if waits else None
+                limited.args = (f"{what}: refused by each of {len(tokens)} tokens (the rate limit, HTTP 401)",)
+                raise limited from error
             if not rate_limited(error):
                 raise
             SPENT_TOKENS.add(token)
-            refused = refused_for_the_limit(what, error)
+            refused = limited = refused_for_the_limit(what, error)
             if refused.wait is not None:
                 waits.append(refused.wait)
-            if i == len(tokens) - 1:
+            if last:
                 refused.wait = min(waits) if waits else None
                 if len(tokens) > 1:
                     refused.args = (f"{what}: HTTP {error.code} with each of {len(tokens)} tokens",)
@@ -2673,6 +2809,11 @@ def with_read_tokens(what, read):
             print(f"perf-cron: {what} refused for the rate limit with token {i + 1} of {len(tokens)}; trying the next",
                   flush=True)
     raise AssertionError("unreachable")
+
+
+# GitHub answers these when it, not the request, failed; a GET reads again after each pause.
+GH_TRANSIENT = (500, 502, 503, 504)
+GH_RETRY_PAUSES = (2, 5, 10)
 
 
 def gh_request(path, method="GET", body=None, raw=False, timeout=30):
@@ -2685,9 +2826,20 @@ def gh_request(path, method="GET", body=None, raw=False, timeout=30):
         req = urllib.request.Request(url, data=data, method=method, headers={
             "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "cmux-perf-cron"})
-        GH_CALLS[what] += 1
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return r.read()
+        for attempt, pause in enumerate(GH_RETRY_PAUSES + (None,)):
+            GH_CALLS[what] += 1
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as r:
+                    return r.read()
+            except urllib.error.HTTPError as error:
+                # GitHub's own hiccup (500/502/503/504) answers nothing about the read: a GET tries again after a
+                # pause. 2026-11-29 run 46267584195: one 502 on a jobs read in github_busy failed the whole plan
+                # tick (base-red `check:cmux-next perf budgets / perf cron plan`). Writes are not retried.
+                if method != "GET" or error.code not in GH_TRANSIENT or pause is None:
+                    raise
+                print(f"perf-cron: {what} answered HTTP {error.code}; trying again in {pause}s "
+                      f"({attempt + 1} of {len(GH_RETRY_PAUSES)})", flush=True)
+                job_deadline.sleep(pause, what)
 
     if method == "GET":
         payload = with_read_tokens(what, call)
@@ -2750,6 +2902,37 @@ def frame_pacing_due(runs, now, busy):
         if created and hours_between(created, now) < FRAME_PACING_EVERY_HOURS:
             return False, f"frame pacing ran {round(hours_between(created, now), 1)} h ago (run {run.get('id')})"
     return True, f"no frame pacing run on feat-cmux-next for {FRAME_PACING_EVERY_HOURS} h"
+
+
+# The acpmux harness parity gate (cmux#65869): each harness raw and through acpmux on a quiet fleet Mac, once a day.
+# It waits in the fleet's exclusive queue itself, so no Mac check here.
+HARNESS_PARITY_WORKFLOW = "acpmux-harness-parity-nightly.yml"
+
+
+def harness_parity_due(runs, now):
+    """Whether the perf cron starts the acpmux harness parity gate now (pure): no workflow_dispatch run of it on
+    feat-cmux-next in the last 24 h and none queued or running. Returns (due, reason)."""
+    for run in runs:
+        if run.get("status") in ("queued", "in_progress", "waiting", "requested", "pending"):
+            return False, f"harness parity run {run.get('id')} is {run.get('status')}"
+        if not harness_parity_gated(run):
+            continue  # a push run (the workflow or its budgets changed), or a cancelled one, is not the day's gate
+        created = parse_iso((run.get("created_at") or "")[:19] + "Z") if run.get("created_at") else None
+        if created and hours_between(created, now) < FRAME_PACING_EVERY_HOURS:
+            return False, f"harness parity ran {round(hours_between(created, now), 1)} h ago (run {run.get('id')})"
+    return True, f"no harness parity run on feat-cmux-next for {FRAME_PACING_EVERY_HOURS} h"
+
+
+def harness_parity_gated(run):
+    """Whether `run` was a day's gate: a dispatch that finished, not one cancelled (a budgets push
+    replaces a pending dispatch in the workflow's concurrency group)."""
+    return run.get("event") == "workflow_dispatch" and run.get("status") == "completed" and run.get("conclusion") != "cancelled"
+
+
+def harness_parity_runs(repo):
+    """The newest runs of the acpmux harness parity gate on feat-cmux-next."""
+    return gh_request(f"/repos/{repo}/actions/workflows/{HARNESS_PARITY_WORKFLOW}/runs?branch=feat-cmux-next&per_page=20"
+                      ).get("workflow_runs", [])
 
 
 def frame_pacing_runs(repo):
@@ -4252,7 +4435,7 @@ def cmd_fetch_state(o):
                 raise
             print(f"perf-cron: GitHub rate limit ({error}); waiting {error.wait} s for its reset to keep this run's result",
                   flush=True)
-            time.sleep(error.wait + LIMIT_WAIT_SLACK_S)  # sleep-ok: GitHub's named rate-limit reset time
+            job_deadline.sleep(error.wait + LIMIT_WAIT_SLACK_S, "GitHub read (rate limit)")  # sleep-ok: GitHub's named rate-limit reset time
             SPENT_TOKENS.clear()  # the soonest reset has passed: each token may answer again
             fetch_state(o.repo, o.dir)
     except RateLimited as error:
@@ -4332,7 +4515,8 @@ def stand_in_outputs(tip, error):
     trusted state alone. The Mac parts need the state (the measurement in flight, the host that built the app) and wait."""
     parts = stand_in_parts(tip)
     return {"action": "part" if parts else "none", "sha": tip if parts else "", "part": "",
-            "linux_matrix": linux_matrix(parts), "linux_request": "", "mac_parts": "", "worker": "",
+            "linux_matrix": linux_matrix(parts), "linux_request": "", "side_sha": "", "side_request": "",
+            "mac_parts": "", "worker": "",
             "frame_pacing": "false", "rate_limited": "true",
             "reason": (f"GitHub rate limit ({error}); the state was not read, so the tip's {len(parts)} Linux parts "
                        "run as a stand-in and nothing is saved")}
@@ -4348,8 +4532,8 @@ def cmd_plan(o):
         try:
             out = stand_in_outputs(git("rev-parse", "--verify", "--end-of-options", f"{o.tip}^{{commit}}"), error)
         except (subprocess.SubprocessError, OSError) as failure:
-            out = {"action": "none", "sha": "", "part": "", "linux_matrix": "[]", "worker": "", "frame_pacing": "false",
-                   "rate_limited": "true", "reason": f"GitHub rate limit ({error}); no tip to measure ({failure!r})"}
+            out = {"action": "none", "sha": "", "part": "", "linux_matrix": "[]", "side_sha": "", "side_request": "",
+                   "worker": "", "frame_pacing": "false", "rate_limited": "true", "reason": f"GitHub rate limit ({error}); no tip to measure ({failure!r})"}
         print(f"perf-cron plan: {json.dumps(out)}")
         write_outputs(o.output, out)
     print_calls("plan")
@@ -4516,6 +4700,15 @@ def plan(o):
         if runners != d["linux_parts"]:
             d["reason"] += (f"; Linux: {', '.join(runners) or 'none'} on the runners, {linux_request or 'none'} asked of "
                             f"the controller, {len(waiting)} waiting for its answer")
+    side_request = ""
+    if not linux_request and not runners and not waiting:
+        side_request = side_linux_pick(state, tip, t, bool(getattr(o, "linux_controller", False)),
+                                       commit_has(tip, LINUX_SCRIPT), set(supported_parts_at(tip)))
+        if side_request:
+            side_ask(state, side_request, tip, t)
+            print(f"perf-cron: goal Linux part {side_request}: asked of the build controller at the tip {tip[:12]}, "
+                  f"beside the Mac pass of {state['current']['sha'][:12]}")
+            d["reason"] += f"; side: {side_request} asked at {tip[:12]}"
     cur = state.get("current")
     if cur and waiting and not (d.get("part") or runners or linux_request):
         # Only the controller's answer is awaited: the wait does not count against ABANDON_HOURS (review of
@@ -4536,7 +4729,8 @@ def plan(o):
             # What this file asks the part to measure with: its rows carry it (a later tick may run a newer file).
             state["current"].setdefault("configs", {})[requested] = part_config(requested)
     out = {"action": d["action"], "sha": d.get("sha", ""), "part": d.get("part", ""),
-           "linux_matrix": linux_matrix(runners), "linux_request": linux_request, "mac_parts": " ".join(mac_parts) if len(mac_parts) > 1 else "",
+           "linux_matrix": linux_matrix(runners), "linux_request": linux_request, "side_sha": tip if side_request else "", "side_request": side_request,
+           "mac_parts": " ".join(mac_parts) if len(mac_parts) > 1 else "",
            "worker": d.get("worker", ""), "reason": d["reason"], "stale_hours": round(stale_hours(state, t), 1),
            "not_measuring": state.get("not_measuring") or ""}
     if d.get("part"):
@@ -4564,6 +4758,20 @@ def plan(o):
             fp_due, fp_reason = False, f"frame pacing: GitHub did not answer ({error!r})"
     out["frame_pacing"] = "true" if fp_due else "false"
     out["frame_pacing_reason"] = fp_reason
+    seen = parse_iso(state.get("harness_parity_seen")) if isinstance(state.get("harness_parity_seen"), str) else None
+    if seen and hours_between(seen, t) < FRAME_PACING_EVERY_HOURS:
+        hp_due, hp_reason = False, f"harness parity ran {round(hours_between(seen, t), 1)} h ago (from the state)"
+    else:
+        try:
+            hp_runs = harness_parity_runs(o.repo)
+            newest = max((r.get("created_at") or "" for r in hp_runs if harness_parity_gated(r)), default="")
+            if newest:
+                state["harness_parity_seen"] = newest[:19] + "Z"
+            hp_due, hp_reason = harness_parity_due(hp_runs, t)
+        except (urllib.error.URLError, TimeoutError, ValueError) as error:
+            hp_due, hp_reason = False, f"harness parity: GitHub did not answer ({error!r})"
+    out["harness_parity"] = "true" if hp_due else "false"
+    out["harness_parity_reason"] = hp_reason
     if json.dumps(state, sort_keys=True) != before:
         state["dirty"] = True  # the report job saves it even when no part ran
     json.dump(state, open(os.path.join(o.dir, "state.json"), "w"), indent=1)
@@ -4720,6 +4928,37 @@ NO_RESULT = {"state": "yielded", "no_result": True,
                        "failed): one attempt"}
 
 
+def linux_result_dir(part_dir, part, specs):
+    """Where a Linux part's result is (reads the directories): PART_DIR, or its parent when the tick ran one Linux part.
+    The report downloads the parts' artifacts by pattern, and actions/download-artifact unpacks a pattern that matched
+    one artifact straight into the path, not into a directory named after the artifact, so PART_DIR does not exist and
+    the result is one level up. SPECS are the report's --result values: the parent is taken only when no other part's
+    directory shares it, so one part never reads another's result.
+
+    2026-11-29 (cmux#24569): runs 46244680364 (diff-viewer) and 46246349128 (infinite-items) each ran one Linux part,
+    whose job succeeded and uploaded its result; the report looked in the named directory and recorded "the runner
+    left no result"."""
+    if not (part and is_linux_part(part)) or os.path.isdir(part_dir):
+        return part_dir
+    parent = os.path.dirname(os.path.normpath(part_dir))
+    shared = [s for s in specs if os.path.dirname(os.path.normpath(s.partition("=")[2])) == parent]
+    if len(shared) == 1 and (os.path.exists(os.path.join(parent, "result.json"))
+                             or os.path.exists(os.path.join(parent, NOT_STARTED))):
+        return parent
+    return part_dir
+
+
+def download_holds(part_dir):
+    """What the report's download left where PART_DIR should be (reads the directory), for missing_result's message."""
+    parent = os.path.dirname(os.path.normpath(part_dir))
+    try:
+        names = sorted(os.listdir(parent))
+    except OSError:
+        return f"the download left no {os.path.basename(parent)} directory"
+    more = f" and {len(names) - 6} more" if len(names) > 6 else ""
+    return f"the download holds {', '.join(names[:6])}{more}" if names else "the download is empty"
+
+
 def missing_result(part_dir, part=None, linux_job="", linux_download=""):
     """The result to record for a part whose job wrote none (pure but for the file checks): None when the fleet
     check said no (not an attempt), else NO_RESULT (it counts against MAX_YIELDS, so a part whose job keeps dying
@@ -4732,9 +4971,13 @@ def missing_result(part_dir, part=None, linux_job="", linux_download=""):
         return None
     if part and is_linux_part(part) and linux_job != "cancelled" and linux_download in ("", "success"):
         job = f"the linux job ended {linux_job}" if linux_job else "the linux job's result is unknown"
+        # A job that ended success ran every step, so none of the three below happened: its result was not uploaded
+        # or the download put it elsewhere, and the message says what the download holds instead.
+        why = (f"no step failed, so the part's result was not uploaded or not unpacked into "
+               f"{os.path.basename(os.path.normpath(part_dir))}" if linux_job == "success" else
+               f"a setup step failed, it hit its {linux_job_minutes(part)}-minute timeout, or it lost its runner")
         return {"state": "failed", "no_result": True,
-                "tail": [f"perf cron: the {part} runner left no result ({job}: a setup step failed, it hit its "
-                         f"{linux_job_minutes(part)}-minute timeout, or it lost its runner)"]}
+                "tail": [f"perf cron: the {part} runner left no result ({job}: {why}; {download_holds(part_dir)})"]}
     return dict(NO_RESULT)
 
 
@@ -5333,6 +5576,60 @@ def store_part_rows(state, cur, name, p, report, mod, budgets, run_url, t):
     return len(named)
 
 
+def store_side(state, part, part_dir, run_url, t):
+    """Store a side ask's answer (side_linux_pick): a done part's rows at the side SHA (store_part_rows, state
+    ['part_rows'] and ['part_stored']); the measurement in flight is not touched. Its ask ends either way (a failed or
+    yielded answer is asked again in a later tick, LINUX_REQUESTS_MAX per tip). Each answer also notes its outcome
+    (note_part_outcomes, at the side SHA), as the measurement's own parts do: before, a failed side answer left
+    state['part_outcomes'] with the part's older outcome and NOW read no reason. Whether PART_DIR held a side answer."""
+    asks = state.get("side_asks") if isinstance(state.get("side_asks"), dict) else {}
+    ask = asks.get(part)
+    try:
+        with open(os.path.join(part_dir, "result.json")) as f:
+            result = json.load(f)
+    except (OSError, ValueError):
+        return False
+    if not (isinstance(ask, dict) and isinstance(result, dict) and result.get("sha") == ask.get("sha")
+            and not ask.get("answered_at")):
+        return False
+    ask.update({"answered_at": iso(t), "step_id": result.get("step_id"), "state": result.get("state")})
+    shim = {"kind": "tip", "sha": ask["sha"], "configs": {part: ask.get("config")} if ask.get("config") else {}}
+    tail = [str(line) for line in result.get("tail") or [] if str(line).strip()]
+
+    def outcome(state_, why=None, report=None):
+        entry = {"state": state_, "step_id": result.get("step_id"),
+                 "why": why or result.get("why") or (tail[-1] if tail else None)}
+        if result.get("timed_out"):
+            entry["timed_out"] = True
+        note_part_outcomes(state, shim, part, entry, report, result.get("worker"), t)
+    if result.get("state") != "done":
+        outcome(result.get("state"))
+        print(f"perf-cron report: side part {part} at {ask['sha'][:12]}: {result.get('state')}; asked again later")
+        return True
+    try:
+        with open(os.path.join(part_dir, "report.json")) as src:
+            report_value = json.load(src)
+    except (OSError, ValueError):
+        report_value = None
+    if not isinstance(report_value, dict):
+        ask["state"] = "failed"
+        outcome("failed", "no report artifact")
+        print(f"perf-cron report: side part {part} at {ask['sha'][:12]}: no report artifact")
+        return True
+    p = {**PART_BY_NAME[part], "worker": LINUX_FLEET_CLASS}
+    try:
+        mod, budgets = load_budgets()
+        n = store_part_rows(state, shim, part, p, report_value, mod, budgets, run_url, t)
+    except Exception as error:  # a row that does not parse never fails the tick (as the part-by-part store)
+        ask["state"] = "failed"
+        outcome("failed", f"rows not stored ({error!r})", report_value)
+        print(f"perf-cron report: side part {part}: rows not stored ({error!r})", file=sys.stderr)
+        return True
+    outcome("done", report=report_value)
+    print(f"perf-cron report: side part {part} at {ask['sha'][:12]}: {n} rows stored")
+    return True
+
+
 PART_OUTCOME_WHY = {"build_failed": "the app did not build at this tip", "yielded_out": "the fleet never ran it"}
 
 
@@ -5382,7 +5679,11 @@ def report(o, t=None):
     before_names = sorted(r["name"] for r in state.get("regressions") or [])
     for spec in o.result:
         part, _, part_dir = spec.partition("=")
+        part_dir = linux_result_dir(part_dir, part, o.result)
         path = os.path.join(part_dir, "result.json")
+        if part in PART_BY_NAME and not (cur and part in cur["parts_todo"]) and store_side(state, part, part_dir, o.run_url, t):
+            changed = True
+            continue
         if not (cur and part in PART_BY_NAME and part in cur["parts_todo"]):
             continue
         try:
@@ -5732,6 +6033,107 @@ def commit_has(sha, path):
     return bool(sha) and has_path(sha, path)
 
 
+# A goal's Linux part whose newest stored rows are older than this is asked of the controller at the newer tip while
+# the measurement in flight has only Mac parts left (side_linux_pick). From data: tip cdf458ee was picked 08:16Z on
+# 2026-11-28 and its Linux rows were stored at 10:25Z, about 2 h for a Linux pass; 4 h is twice that. A part fresher
+# than this waits for the next tip measurement as before.
+SIDE_STALE_HOURS = 4
+# Side asks unanswered in their answer windows at once, each of another part: the build controller runs up to three
+# Linux perf steps at once, each on its own pool VM (cmuxterm-hq perf_cron.go perfCronLinuxMaxSteps). One at a time,
+# on 2026-11-29 the eight goal parts stored at 03:33Z (before their fixes) waited one answer window each, about 6 h,
+# web-ui-god about ninth, beside 62 Linux pool VMs.
+SIDE_ASKS_MAX = 3
+
+
+def side_goal(name):
+    """The NOW goal a part's rows feed (PARTS "goal", or "feeds_goal" where the part keeps its place in part_order), or
+    None (pure)."""
+    p = PART_BY_NAME.get(name, {})
+    return p.get("goal") or p.get("feeds_goal")
+
+
+def side_linux_pick(state, tip, t, controller, has_script, supported=None):
+    """The goal Linux part (side_goal, where linux) asked of the build controller at TIP beside the measurement in
+    flight, or "" (pure on state; plan records the ask with side_ask). Only while that measurement is a tip with only
+    Mac parts left (its Mac pass keeps its host and its state), TIP is newer than it, the controller route is on and
+    TIP has LINUX_SCRIPT; up to SIDE_ASKS_MAX side asks in their answer windows at once (linux_answer_minutes), each of
+    another part (the controller runs that many Linux steps at once), one new ask per call, at most LINUX_REQUESTS_MAX
+    per part and tip; the part's newest stored rows are not at TIP and older
+    than SIDE_STALE_HOURS (oldest first, a part with none last, the shortest job on a tie).
+
+    2026-11-28: tip cdf458ee held the Mac with 19 Mac parts on cmux20-bench from 10:25Z, its Linux parts done; a Linux
+    part runs only for the measurement in flight, so no Linux part was planned for the rest of the day and the merged
+    fix cmux#62516 (73dd2afd, goal chats-flat-at-any-length) was unread for about 24 h."""
+    cur = state.get("current")
+    if not (controller and has_script and tip and isinstance(cur, dict) and cur.get("kind") == "tip"
+            and tip != cur.get("sha") and cur.get("parts_todo") and not cur.get("closed_at")):
+        return ""
+    if any(p not in PART_BY_NAME or is_linux_part(p) for p in cur["parts_todo"]):
+        return ""
+    asks = state.get("side_asks") if isinstance(state.get("side_asks"), dict) else {}
+    waiting = set()
+    for part, ask in asks.items():
+        asked = parse_started((ask or {}).get("asked_at")) if isinstance(ask, dict) else None
+        if (asked and not ask.get("answered_at") and part in PART_BY_NAME
+                and (t - asked).total_seconds() < linux_answer_minutes(part) * 60):
+            waiting.add(part)
+    if len(waiting) >= SIDE_ASKS_MAX:
+        return ""
+    stored = state.get("part_stored") if isinstance(state.get("part_stored"), dict) else {}
+    best = None
+    for p in PARTS:
+        name = p["name"]
+        if p.get("where") != "linux" or not side_goal(name) or name in LINUX_RUNNER_ONLY or name in waiting:
+            continue
+        if supported is not None and name not in supported:
+            continue
+        e = stored.get(name) if isinstance(stored.get(name), dict) else {}
+        if e.get("sha") == tip:
+            continue
+        at = parse_started(e.get("at"))
+        if at and hours_between(at, t) < SIDE_STALE_HOURS:
+            continue
+        ask = asks.get(name) if isinstance(asks.get(name), dict) else {}
+        if ask.get("sha") == tip and int(ask.get("tries") or 0) >= LINUX_REQUESTS_MAX:
+            continue
+        # Oldest rows first; a part that stored none (it may read no row at all) after those. On a tie the shortest
+        # job first (linux_job_minutes: its run_seconds, or the default cap): one Linux pass stores every part's rows
+        # at once, and in PARTS order web-ui-god's 145-minute job went ahead of the 40-90 minute goal parts.
+        # A part's last side ask counts as its age too, so an ask that stored nothing (yielded: no idle Linux worker,
+        # or failed) goes behind the other goal parts. 2026-11-29 11:12Z-12:00Z: infinite-items was asked at every new
+        # tip (tries start again per tip), yielded each time and kept its old rows, so it stayed oldest and
+        # web-ui-orchestrator (rows from 03:33Z, at a tip before its fix) was never asked.
+        last = parse_started(ask.get("asked_at"))
+        if last and (not at or last > at):
+            at = last
+        key = (0, iso(at), linux_job_minutes(name)) if at else (1, "", linux_job_minutes(name))
+        if best is None or key < best[0]:
+            best = (key, name)
+    return best[1] if best else ""
+
+
+def side_ask(state, part, tip, t):
+    """Record the side ask of PART at TIP (side_linux_pick): its rows carry the part config of this file. Only goal
+    parts are kept, so the map stays bounded."""
+    asks = state.get("side_asks") if isinstance(state.get("side_asks"), dict) else {}
+    asks = {n: a for n, a in asks.items() if n in PART_BY_NAME and side_goal(n) and isinstance(a, dict)}
+    prev = asks.get(part) or {}
+    tries = int(prev.get("tries") or 0) + 1 if prev.get("sha") == tip else 1
+    asks[part] = {"sha": tip, "asked_at": iso(t), "tries": tries, "config": part_config(part)}
+    state["side_asks"] = asks
+
+
+def side_ask_of(state, value):
+    """The side ask (side_ask) a controller result answers, or None (pure): the same part and SHA, not the measurement
+    in flight's."""
+    asks = state.get("side_asks") if isinstance(state.get("side_asks"), dict) else {}
+    ask = asks.get(value.get("part")) if isinstance(value, dict) else None
+    cur = state.get("current") or {}
+    if not isinstance(ask, dict) or ask.get("sha") != value.get("sha") or value.get("sha") == cur.get("sha"):
+        return None
+    return ask
+
+
 def linux_step_files(artifact, result):
     """(report, result) of a Linux part's controller step from its LINUX_STEP_ARTIFACT (pure): run-linux-part's own
     report and result, the result's worker the fleet class. An artifact without both is a failed part, no report."""
@@ -5797,6 +6199,12 @@ def result_refusal(state, value):
     cur = state.get("current") or {}
     if value is None:
         return "the controller's perf_result is not a result"
+    side = side_ask_of(state, value)
+    if side is not None:
+        # A side ask's answer (side_linux_pick): the report stores its rows and leaves the measurement in flight alone.
+        if value.get("step_id") and value["step_id"] == side.get("step_id"):
+            return f"the controller's result of side step {value['step_id']} was stored already; dropped"
+        return None
     ended, started = controller_ended_at(value), parse_started(cur.get("started_at"))
     if ended and started and ended < started:
         return (f"the controller's {value['part']} result of step {value.get('step_id') or '?'} ended "
@@ -5904,6 +6312,7 @@ def write_result(value, out):
                     json.dump(report, f)
         except (OSError, ValueError, urllib.error.URLError) as error:
             result.update(state="failed", tail=result["tail"] + [f"artifact not read: {error!r}"])
+    result["sha"] = value["sha"]  # the commit it measured: a side ask's (store_side) is not the measurement in flight's
     with open(os.path.join(out, "result.json"), "w") as f:
         json.dump(result, f)
     print(f"perf-cron fetch-result: part {value['part']} at {value['sha'][:12]}: {result['state']}")

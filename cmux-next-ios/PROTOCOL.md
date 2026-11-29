@@ -69,6 +69,13 @@ approval keys are unchanged, so a Mac keeps its approvals: it stores keys, not s
 - Devices: `deviceId` is a client-generated UUID persisted in Keychain;
   `kind` is `mac` or `phone`. A phone keeps one pair of ids (link, presence)
   per account and keeps them across sign-out (`verify/persistence.md`).
+- Model kind: optional `modelKind` on registration and device records says which
+  glyph to draw (`macbook`, `mac-mini`, `imac`, `mac-studio`, `mac-pro`, `iphone`,
+  `ipad`, or a future lowercase `word(-word)*` name, at most 32 characters).
+  It is separate from admission's `kind: mac|phone`. Omitted, null, or malformed strings
+  preserve the stored model; another non-string value is `400 bad_request`. Older rows
+  have a null model. Mac-only REST lists and signaling `hello`/`presence` expose
+  the model as optional `kind`; unknown or absent models keep the app's fallback.
 - Machine id (added 2026-10-21): each cmux build on a Mac is its own device
   (its own id in its own Application Support folder, its own identity key and
   paired phones), so a Mac running Stable and NIGHTLY, or a dev build, is on the
@@ -523,6 +530,12 @@ is forwarded, and the service never answers it.
   keys whose echo took over 150 ms; `spikes`: the six slowest, each
   `[upS at the key, ack ms or -1 when the reply had not come, echo ms]`, so a
   periodic stall shows its period.
+- `outboxUs` (added 2026-11-27; absent when the phone wrote nothing): its
+  link's outbox wait since the last stat, in µs (n, p50, p95, p99, max): a
+  frame's time from entering the outbox to the flush that handed it to the
+  transport (`cmux-mobile-link/src/outbox_wait.rs`). `echo` slow with
+  `outboxUs` slow is the phone's own writer, not the network or the Mac.
+  Clamped to 600000000.
 - Bounded: every stat is under 768 bytes; ms values are clamped to 600000.
   It names no user, device, session or address.
 - `portmap` (optional, added 2026-11-24): `{"by":"pcp"|"nat-pmp"|"upnp"|"unknown","used":bool}`,
@@ -538,7 +551,7 @@ error fails every dial in flight) a frame over 2048 bytes, a malformed one, or
 one within 5 s of the socket's last (an `end` stat excepted). It writes one
 Workers Logs line, `{"event":"link_stat",...}`: the frame's fields checked
 against fixed words or clamped (`rtt` flattened to `rttN`, `rttP50`, `rttP95`,
-`rttMax`; `echo` and `ack` the same with `P99`; `spikes` at most six clamped
+`rttMax`; `echo`, `ack` and `outboxUs` the same with `P99`; `spikes` at most six clamped
 triples), plus `kind`, `ingressColo`, `country` and `continent` (where the
 socket's upgrade entered Cloudflare, `req.cf`) and `hubColo` (where the user's
 hub runs). No user or device id is logged. `scripts/cmux-next/link-stats.py`
@@ -796,6 +809,16 @@ split wins.
   `netcheck=<region>:<ms>,...` to its signal socket's URL (and may add it to
   a relay join). Entries that fail to parse are dropped. The hub keeps the
   value with the socket and never stores it.
+- **The Rust client (added 2026-11-25, off by default, no version change):**
+  `cmux-mobile-link` (`src/netcheck.rs`) measures every region in the
+  background after its signal socket connects (3 pings each, 3 s per region,
+  cached 30 min per service, build space and network, measured again on a
+  roam), and reports the cached value on its next signal socket and on every
+  relay join. It never waits on a measurement, so a join is no slower. It is
+  off unless `CMUX_MOBILE_NETCHECK=1`. On the wire this is only the optional
+  query parameter above: a Worker before netcheck reads only `deviceId` and
+  ignores it, and a client without it gets the geolocation estimate, so old
+  and new clients and Workers mix in both directions.
 - **Prewarm (added 2026-11-24, server-only, no version change):** when the
   hub forwards a session's first `wg-init`, it creates the session's relay
   object (the same name the relay route uses) without waiting for it, placed
@@ -1799,6 +1822,7 @@ cmux-tui daemon's names hostd itself declares or checks. Printed from
 | `removal-v1` | hostd `version` | After its owner removes it (signaling 4002 `removed`) the Mac stays off until iPhone connections are allowed again on the Mac; without it the Mac may add itself back. |
 | `file-preview-v1` | hostd `version` | `file-preview` sends a size metadata frame before the file bytes, so the phone can check free storage first. |
 | `localhost-forward-v1` | hostd `version` | (2026-10-30) The host serves `localhost`: a phone browser tab reaches a port on the Mac's loopback. |
+| `localhost-hosts-v1` | hostd `version` | (2026-11-24) The host also forwards a phone browser tab to a private, tailnet or loopback host named by the phone; public and link-local addresses are refused. |
 | `cloud-directory-v1` | hostd `version` | (2026-11-01) The host lists the owner's authenticated Cloud machines through the Mac carrier (`cloud-directory`). |
 | `cloud-acpmux-v1` | hostd `version` | (2026-11-01) The host drives an owned Cloud machine's agents through the Mac carrier (`cloud-acpmux`). |
 | `needs-you-v1` | hostd `version` | The host serves `needs-you`: the Mac app's own open Feed requests. |
@@ -1816,7 +1840,7 @@ cmux-tui daemon's names hostd itself declares or checks. Printed from
 | `surface-stream-v1` | hostd `version` | (2026-10-22) The host streams the Mac's phone tabs' simulators (`surface`); listed only when the Mac app streams simulators. |
 | `cloud-desktop-v1` | hostd `version` | (2026-11-02) `surface` also streams an owned Cloud machine's desktop, view only, on the key `c~<machine_id>~<team_id>`. |
 | `mac-display-v1` | hostd `version` | (2026-11-23) `surface` also streams this Mac's own display as rd/1 on the link, view only, on the key `d~<display>` (CGDirectDisplayID, 0 the main display); served while Share This Mac is on. |
-| `try-pr-v1` | hostd `version` | (2026-11-23) The host serves `try-pr`: cmux Dev's Try a pull request picker lists the open iPhone PRs and installs one on the phones attached to this Mac (`try.sh`); listed only when the Mac has `try.sh`. |
+| `try-pr-v1` | hostd `version` | (2026-11-23) The host serves `try-pr`: cmux Dev's Try a pull request picker lists the open iPhone PRs and installs one on the phones attached to this Mac (`cmux-next-ios/scripts/try.sh`); listed only when the Mac has that script. |
 | `site-data-handoff-v1` | hostd `version` | (2026-11-24) The host serves `site-data`: on Open on iPhone, the tab's cookies and local storage for its own site only (RFD 0089); listed only while the person turned it on on the Mac. |
 | `cloud-mobile-chat-v1` | cmux-tui daemon | On a `cloud-acpmux` carrier hostd requires the Cloud daemon's `identify` to list it before declaring it (phone prompt restrictions). |
 | `conversation-tabs-v1` | cmux-tui daemon | Declared in `set-client-info`: conversation tabs read as `conversation` with their record, not `browser`. |
@@ -2295,6 +2319,48 @@ Compatibility: a daemon without the capability gets no
 history); a Mac app whose lane refuses the field gets the same attach without
 it; a phone that does not declare the capability keeps getting whole
 `resized` replays.
+
+## Hidden terminals stream nothing (phone; added 2026-11-14)
+
+Leo, 2026-11-14: "surely we don't need to stream the f***ing thing". A
+terminal page nobody looks at receives no output. The phone keeps up to 4
+warm pages (their Ghostty grids and last frames) as a cache, not as live
+streams. No wire change: the phone closes and reopens its own attach channel.
+
+- **When (phone, `terminal_stream_plan` in cmux-mobile-link-ffi,
+  `TerminalStreamGate`).** A page on screen and taking input in the
+  foreground app streams. Off screen (another tab, the tab grid, the
+  workspace list, mid-swipe) it streams for 3 s, then stops: a tab flip, a
+  peek at the grid or a swipe across tabs comes back inside it and finds the
+  page live. On screen when the app goes to the background it streams for
+  45 s (an app switch or a lock inside it changes nothing). The size claim
+  does not wait: it is released when the app leaves, so the Mac pane goes
+  back to its own size while the stream stays. Off screen and in the background: the 3 s from when it
+  left the screen.
+- **Stop (phone, `DaemonTerminalSession.setStreaming(false)`).** As a
+  session stop does: a claimed size is released (`release-surface-size`, at
+  most 2 s) before the attach channel closes, so the daemon never reads it as
+  a dropped link. The page keeps its grid and last frame and says nothing
+  (no "Reattaching…"); its grid card reads the Mac's screen (`read-screen`)
+  while the grid shows, as for a tab not started. A link that comes back
+  while stopped does not reattach it. Output with nobody watching costs the
+  phone 0 bytes. The terminal's Feed events and notifications ride other
+  channels and are unaffected.
+- **Shown again (phone, `setStreaming(true)`).** One attach, as a reattach
+  after a dropped link: sized when the page claims, the latest screen first
+  with the history the reader already had (`replay_history_rows`), the
+  mirror reset and replayed under the page's frozen last frame, and the
+  reader's place put back (`TerminalScrollRestore`). The daemon has no
+  "nothing changed since" answer for a bytes attach, so a quiet terminal is
+  replayed too (one screen); a release and a reclaim change the grid
+  generation anyway whenever the Mac shows the terminal at another size.
+
+| Path | Output stream |
+| --- | --- |
+| Tab flip, grid peek, swipe across tabs (< 3 s) | stays open: no attach, no replay |
+| Another tab, the grid or the workspace list for 3 s or more | closed; one attach and one replay when shown |
+| App in the background, the page on screen | open 45 s, then closed |
+| Tab cooled out of the warm set of 4 | session stopped (as before) |
 
 ## Push notifications (API 0.13.0)
 
