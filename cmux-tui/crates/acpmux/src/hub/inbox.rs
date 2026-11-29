@@ -102,10 +102,21 @@
 //!   continuation may still fire (`auto_resume.rs` `continuation_pending`) is not woken: the
 //!   inbox is looked at again [`REFUSED_RETRY_MS`] on, and goes in behind the continuation.
 //!
-//! An agent's `session/prompt` waits for the notice that carries it and answers with that
-//! notice's answer: a steer's (`steered`, naming the turn it went into) or its own turn's; a
-//! chat that closes answers it with the closing error ([`Inbox::carrying`] holds the waiting
-//! senders, so a close reaches them). A notice goes in once its prompt is written to the agent
+//! An agent's `session/prompt` ends once its message is in the inbox: it answers `delivered`
+//! (`heldInInbox` when nothing wakes the chat for it yet), and no request, future or connection
+//! of it is left in the daemon. Before, every one waited for the notice that carried it, which for
+//! a held message is a flush minutes on: an outbox delivery (`send --no-wait`) kept its
+//! connection and request open that long or for good, 160 MB per 1000 sends to a coordinator
+//! (2026-11-19, `tests/inbox_delivery_settles.rs`; Leo's Mac 2026-11-27: 1.5-2.4 GB daemons).
+//! Only a caller that reads the reply (`PromptOptions::reply_reader`: `acpmux send` that waits,
+//! `wakeOrFail`) waits on for the notice's answer, a steer's (`steered`, naming the turn it went
+//! into) or its own turn's, and only while its connection is open and it has not cancelled: its
+//! wait ends with its client. A chat that closes answers it with the closing error
+//! ([`Inbox::carrying`] holds the waiting senders, so a close reaches them). What happened to a
+//! message later is read from the inbox and its log (`inbox_answered`), never from a parked
+//! request.
+//!
+//! A notice goes in once its prompt is written to the agent
 //! (the writer confirmed it), as a steer or a turn of its own; only then are its messages noticed
 //! (an `inbox_noticed` record). The next notice goes no sooner than that, and behind a steer only
 //! once the agent took it at its tool step (its answer). One that does not go in (a
@@ -131,6 +142,8 @@
 //! accept answer names `dueAt`; NOW reads overdue ones from `acpmux session inbox` (`overdue`).
 //! Leo, 2026-11-25: "is there a timeout where it can always check again at some point, like a
 //! promise of "i'll respond within x minutes since this isn't urgent"".
+//!
+//! A program's FYI has no wake deadline: it rides along with the next notice (`inbox_ride_along.rs`).
 //!
 //! The timer lives in memory: a restart reviews every restored inbox that holds new messages,
 //! a sweep reviews every chat's inbox every 10 minutes, and a message still undelivered a day
@@ -162,6 +175,8 @@ pub(super) mod page_rule;
 pub(super) mod reader;
 #[path = "inbox_restore.rs"]
 mod restore;
+#[path = "inbox_ride_along.rs"]
+mod ride_along;
 #[path = "inbox_surge.rs"]
 mod surge;
 #[path = "inbox_topic.rs"]
@@ -340,6 +355,8 @@ pub struct Inbox {
     pub(super) timer: Option<tokio::task::AbortHandle>,
     /// Unix ms the chat last refused a notice; 0 since one went in or a turn started or ended.
     pub(super) refused_at: u64,
+    /// Notices refused in a row (`refused_retry_at`).
+    pub(super) refusals: u32,
     /// The notices whose prompt was written to the agent and whose task has not finished: they
     /// went in, whatever their turn's end.
     pub(super) written: Vec<String>,
@@ -381,7 +398,7 @@ pub struct Inbox {
 /// How [`Hub::inbox_route`] routes a prompt.
 pub(super) enum Route {
     /// Into the inbox: its sender and class.
-    Inbox(String, PromptClass),
+    Inbox(String, PromptClass, bool),
     /// The chat's first work, run as its prompt; the hold ends when this drops.
     First(FirstWork),
     /// As any prompt.
@@ -1082,9 +1099,10 @@ fn loudest(items: &[&Item]) -> Option<&'static str> {
 }
 
 impl Item {
-    /// When the daemon wakes an idle receiver to deliver it (module docs, "Deadlines").
+    /// When the daemon wakes an idle receiver to deliver it (module docs, "Deadlines"): never
+    /// for one that [`rides_along`](Self::rides_along).
     pub(super) fn due(&self) -> u64 {
-        crate::prompt_class::due_at(self.class, self.at, self.within)
+        if self.rides_along() { u64::MAX } else { self.expiry_due() }
     }
 }
 
@@ -1163,7 +1181,7 @@ fn quiet(session_id: &str, meta: &SessionMeta, lapsed: bool, item: &Item) -> boo
 
 /// `item`'s deadline ([`Item::due`]), or an FYI's when it is [`quiet`] (`is_quiet`).
 fn due_for(item: &Item, is_quiet: bool) -> u64 {
-    if is_quiet {
+    if is_quiet && !item.rides_along() {
         crate::prompt_class::due_at(PromptClass::Fyi, item.at, item.within)
     } else {
         item.due()
@@ -1187,6 +1205,7 @@ fn ordinary_fyi(item: &Item) -> bool {
 /// (`prompt_provenance::waited`). A waited message wakes the chat whatever its class, an FYI
 /// too: an idle chat takes no flush turn for what wakes nobody (#55196), so a message sent while
 /// the hub was down (an unclassed one files as an FYI) would otherwise never run.
+/// An FYI its sender named is never `waited` (`inbox_admit::notice_waited`): it wakes nobody.
 fn wakes_as(
     meta: &SessionMeta,
     class: PromptClass,
@@ -1315,8 +1334,8 @@ fn subagent_label(sender: &Value) -> Option<String> {
 }
 
 /// Whether `item`'s sender waits for the reply now: its caller reads it
-/// (`PromptOptions::reply_reader`) and is still connected. An open request alone is no reader:
-/// the outbox's delivery of a `--no-wait` send keeps one open (bench round 4, A5).
+/// (`PromptOptions::reply_reader`) and is still connected. Only such a caller's request stays
+/// open past delivery (bench round 4, A5: an outbox delivery's open request read nothing).
 pub(super) fn reader_waits(item: &Item) -> bool {
     item.answer.as_ref().is_some_and(|tx| tx.receiver_count() > 0)
         && item.reader.as_ref().is_some_and(|ended| !*ended.borrow())
@@ -1430,7 +1449,12 @@ pub(super) fn persons_prompt(agent: Option<&str>, provenance: Option<&Value>) ->
     let kind = provenance.and_then(|p| p.get("kind")).and_then(Value::as_str);
     let auto_resume = matches!(
         kind,
-        Some("auto_resume" | super::idle::cache_compact::KIND | super::cold_wake::KIND)
+        Some(
+            "auto_resume"
+                | super::idle::cache_compact::KIND
+                | super::cold_wake::KIND
+                | super::plan_first::GO_KIND
+        )
     );
     agent.is_none()
         && !auto_resume
@@ -1608,6 +1632,7 @@ impl Hub {
             let closed = super::queue::closing(session);
             if went_in {
                 inbox.refused_at = 0;
+                inbox.refusals = 0;
                 let answer = if closed { Err(super::queue::closing_error()) } else { result };
                 for item in inbox.items.iter_mut().filter(|i| ids.contains(&i.prompt_id)) {
                     item.answered = Some(answer.clone());
@@ -1637,6 +1662,7 @@ impl Hub {
             } else {
                 // Tried again after the backoff, or sooner when a turn starts or ends.
                 inbox.refused_at = now_ms();
+                inbox.refusals = inbox.refusals.saturating_add(1);
                 for item in inbox.items.iter_mut().filter(|i| ids.contains(&i.prompt_id)) {
                     item.noticed = false;
                 }
@@ -1742,18 +1768,6 @@ impl Hub {
         self.append(session, "mux", "inbox_answered", msg);
     }
 
-    /// Ends notice `notice_id`, carrying `ids`, as one refused before its prompt was written.
-    #[cfg(test)]
-    pub(super) fn inbox_notice_refused(
-        self: &Arc<Self>,
-        session: &Arc<Session>,
-        notice_id: &str,
-        ids: &[String],
-    ) {
-        let refused = Err(RpcError::invalid_params("steer refused"));
-        self.notice_done(session, notice_id, ids, refused);
-    }
-
     /// A turn started (`run_prompt_joined`): a refusal before it no longer holds the next try
     /// back, and its wake timer is done.
     pub(super) fn inbox_turn_started(self: &Arc<Self>, session: &Arc<Session>) {
@@ -1784,6 +1798,7 @@ impl Hub {
                 _ => None,
             };
             if let Some((id, ids)) = &landed {
+                inbox.refusals = 0;
                 inbox.written.push(id.clone());
                 for item in inbox.items.iter_mut().filter(|i| ids.contains(&i.prompt_id)) {
                     item.notice = Some(id.clone());
@@ -1829,7 +1844,10 @@ impl Hub {
         turn: u64,
         started: bool,
     ) {
-        session.inbox().refused_at = 0;
+        // Not when its agent never got its prompt (`refused_retry_at`).
+        if started {
+            session.inbox().refused_at = 0;
+        }
         self.question_replies_turn_ended(session, turn_id, turn, started);
         self.inbox_review(session);
     }

@@ -1,4 +1,5 @@
 name: cmux-next web bundle publish
+run-name: cmux-next web bundle publish ${{ inputs.pr && format('#{0}', inputs.pr) || inputs.ref || github.sha }}
 
 # Publishes the built cmux-next web bundles (agent pane, React pages, Agent
 # Activity, webviews app) per source key on files.cmux.com, like
@@ -53,6 +54,7 @@ on:
       # Files outside webviews/ that webviews sources import (web-bundle-key.py --inputs;
       # tests/test_web_bundle_key_inputs.sh keeps this list complete).
       - "web/data/model-catalog/**"
+      - "web/services/upstreamError.ts"
       - "Resources/markdown-viewer/viewer-navigation.js"
       - "clients/ts/cloud/src/generated.ts"
       - "config/vite-plus/**"
@@ -490,6 +492,7 @@ jobs:
             # cmux-tui's bin crate links the cmux VM CLI by path, and cargo loads every member
             # (tests/test_ci_sparse_cargo_path_deps.py).
             /workers/cmux-vm/cli/
+            /first-party-apps/cloud/server/
             /scripts/cmux-next/
             /.gitmodules
 
@@ -545,7 +548,7 @@ jobs:
           out="$RUNNER_TEMP/web-cas"
           bases=()
           for d in "$RUNNER_TEMP"/web-bases/*/; do [[ -d "$d" ]] && bases+=("$d"); done
-          cmux-tui/target/release/cas-publish "$RUNNER_TEMP/web-tree" "$out/objects" "${bases[@]}" > "$out.json"
+          cmux-tui/target/release/cas-publish "$RUNNER_TEMP/web-tree" "$out/objects" ${bases[@]+"${bases[@]}"} > "$out.json"
           mv "$out.json" "$out/cas.json"
           cat "$out/cas.json"
           python3 - "$out/cas.json" <<'PY'
@@ -727,7 +730,7 @@ jobs:
           # publication. Exit 3 is only meaningful for the newer-pointer no-op below.
           rc=0
           python3 "$ptr" payload --manifest "$dir/manifest.json" --abi-file webviews/src/web-abi.json --channel "$CHANNEL" \
-            --commit "$GITHUB_SHA" --committed-at "$(git show -s --format=%ct HEAD)" --out "$dir/payload.json" "${cas[@]}" || rc=$?
+            --commit "$GITHUB_SHA" --committed-at "$(git show -s --format=%ct HEAD)" --out "$dir/payload.json" ${cas[@]+"${cas[@]}"} || rc=$?
           [[ $rc == 0 ]] || exit "$rc"
           python3 "$ptr" sign --payload "$dir/payload.json" --key "$dir/key.pem" --keys "$keys" --out "$dir/$CHANNEL.json"
           rm -f "$dir/key.pem"
