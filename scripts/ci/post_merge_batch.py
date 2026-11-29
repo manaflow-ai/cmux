@@ -1403,6 +1403,15 @@ def probe_verdict(verdicts: dict[str, tuple[str, str]], probe: Probe) -> str:
     return mine.get(probe.job) or ("failure" if "failure" in mine.values() else "success" if mine and all(c in ("success", "skipped") for c in mine.values()) else "")
 
 
+# A lone probe that never reached its suite fell back to the whole suite: `cmux-tui-spec / changes` at 305547642597
+# (run 46200001292, 11-28 23:07Z) lost its post-merge plan job, no cmux-tui-spec job ran, and the judge read that as
+# "did not run alone", so the chain and its confirm round ran the whole suite, ~70 runner-min a probe instead of ~2
+# (runs 46201050135 ... 46209030544: 8 probes, ~560 runner-min in 2 h).
+def suite_ran(verdicts: dict[str, tuple[str, str]], probe: Probe) -> bool:
+    """Whether any job of probe's suite has a verdict in this run (a probe whose plan failed ran none)."""
+    return any(s == probe.suite for s, _ in verdicts.values())
+
+
 def whole_suite_skip(verdicts: dict[str, tuple[str, str]], probe: Probe, steps: dict[str, frozenset]) -> bool:
     """A whole-suite probe (only empty) whose red job was skipped while every other job of the suite finished on its
     own: none cancelled and every failed one failed a named step (a lost runner fails with none). The job's own
@@ -1862,9 +1871,10 @@ def cmd_judge(args: argparse.Namespace) -> int:
     # The probe ran one suite job (or the whole suite when the red job had no manifest id):
     # its verdict is the job with the red job's name, else the worst of the suite's jobs.
     conclusion = probe_conclusion(verdicts, probe, failing_steps(jobs))
-    if state is None and probe.only.startswith(LONE_PREFIX) and not conclusion:
+    if state is None and probe.only.startswith(LONE_PREFIX) and not conclusion and suite_ran(verdicts, probe):
         # The id-less red job did not run without the rest of its suite (it needs a gated job, or its condition wants
         # `only` empty): this probe and the rest of its chain run the whole suite, as every such probe did before.
+        # A probe that never reached the suite (suite_ran false) goes to next_step's bounded retry, still lone.
         whole = Probe(**{**probe.__dict__, "only": "", "reuse": ""})
         summary(args.summary, f"`{probe.job}` did not run alone at `{probe.sha[:11]}`; probing the whole suite there.")
         if not args.dry_run:
