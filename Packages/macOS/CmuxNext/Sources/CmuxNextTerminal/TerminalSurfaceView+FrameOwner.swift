@@ -11,14 +11,19 @@ struct TerminalFrameOwnership {
     var wanted: CGRect?
     /// The wanted size is a key press's: its host drew it ahead for the press (``TerminalHostView`` `aheadOfKeyResize`)
     /// when its placement asked it. A press whose snap shows while the last press's frame still waits for its program
-    /// keeps its grid and its hold when that frame lands (review of f7d99d41: they went with the host's mark).
+    /// keeps its grid and its hold when that frame lands (review of f7d99d41: they went with the host's mark). It stays
+    /// after the landing, so it counts only for a size asked and not shown (``followsKeyResize(hostMark:)``).
     var keyResize = false
     /// The edge a kept frame rides while the host's area moves.
     var anchor: PaneMotionAnchor = .top
     /// The size asked of Ghostty and not shown yet (one at a time).
     var inFlight: CGSize?
-    /// A size is drawn ahead or asked and not shown yet.
-    var asksSize: Bool { ahead != nil || inFlight != nil }
+    /// A key resize drives the size: the host's mark with a size drawn ahead or asked, or a key press's wanted size
+    /// asked and not shown. Not a mark left from a landed key resize: a split's, close's or zoom's size drawn ahead is
+    /// render only, its grid at its landing (review of 0851aa7d, finding 1; m58, review of #38125 finding 1).
+    func followsKeyResize(hostMark: Bool) -> Bool {
+        (hostMark && (ahead != nil || inFlight != nil)) || (keyResize && inFlight != nil)
+    }
     /// The view takes the size Ghostty already has: no new size goes to Ghostty, and the cursor box follows after the
     /// Core Animation lock (``TerminalSurfaceView/frameDidLand()``).
     var landing = false
