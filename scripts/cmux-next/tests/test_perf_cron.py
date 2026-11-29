@@ -141,15 +141,32 @@ class CloudClaimRowsTests(unittest.TestCase):
         self.assertEqual(sorted(parsed), sorted(f"cloud.{n}" for n in rows))
 
     def test_reading_stops_at_the_deadline_and_counts_unread_artifacts(self):
-        arts = {"artifacts": [{"id": i, "name": "cloud-journey-prod-stub", "created_at": "2026-11-19T0%d:00:00Z" % i,
-                               "expired": False} for i in range(1, 4)]}
+        arts = {"artifacts": [{"id": i, "name": "cloud-journey-prod-claude-stub",
+                               "created_at": "2026-11-19T0%d:00:00Z" % i, "expired": False} for i in range(1, 4)]}
         ticks = iter([0, 1, 2, 999])
-        with mock.patch.object(claim_mod, "gh_json", lambda path: arts if "name=cloud-journey-prod-stub" in path else {}), \
+        with mock.patch.object(claim_mod, "gh_json", lambda path: arts if "name=cloud-journey-prod-claude-stub&" in path else {}), \
                 mock.patch.object(claim_mod, "gh_bytes", side_effect=RuntimeError("refused")), \
                 contextlib.redirect_stderr(io.StringIO()):
-            claims, unread = claim_mod.fetch_claims("o/r", datetime.datetime(2026, 11, 18, tzinfo=datetime.timezone.utc), 24,
-                                                    deadline_s=10, clock=lambda: next(ticks))
-        self.assertEqual((claims, unread), ([], 2))  # newest first; the third waits past the deadline
+            claims, unread, listed = claim_mod.fetch_claims(
+                "o/r", datetime.datetime(2026, 11, 18, tzinfo=datetime.timezone.utc), 24, deadline_s=10,
+                clock=lambda: next(ticks))
+        self.assertEqual((claims, unread, listed), ([], 2, 3))  # newest first; the third waits past the deadline
+
+    def test_the_legs_read_are_the_artifact_names_the_journey_uploads(self):
+        # The list call filters by exact name and a name nobody uploads lists nothing without an error: the part read
+        # "-stub" and "-real" for six days after the workflow put the agent in the name (cmux#24569).
+        text = open(os.path.join(HERE, "..", "..", "..", ".github", "workflows", "cloud-journey-prod.yml")).read()
+        self.assertIn("name: cloud-journey-prod-${{ matrix.agent }}-${{ matrix.model }}", text)
+        legs = re.findall(r"- agent: (\S+)\n\s+model: (\S+)", text)
+        self.assertTrue(legs)
+        self.assertEqual(sorted(claim_mod.LEGS), sorted(f"{a}-{m}" for a, m in legs))
+
+    def test_no_artifact_under_the_names_read_is_not_reported_as_too_few_claims(self):
+        why = claim_mod.no_rows_why(0, 0, 0, 0, 72)
+        self.assertIn("no journey artifact named cloud-journey-prod-claude-stub", why)
+        self.assertNotIn("fewer than", why)
+        self.assertIn("fewer than 5 production claims reached ready in 72 h (2 ready, 1 failed before ready, "
+                      "4 of 9 artifacts not read)", claim_mod.no_rows_why(9, 2, 1, 4, 72))
 
     def test_too_few_ready_claims_make_no_rows_and_no_spare_row_without_a_spare(self):
         few = [{"ready_ms": 40000.0, "spare": False}] * (claim_mod.MIN_SAMPLES - 1) + [{"failed": "create machine"}]
@@ -1595,7 +1612,11 @@ class WebUiTests(unittest.TestCase):
     def test_the_linux_job_cap_covers_every_run_of_the_part(self):
         # 2026-11-17: the fixed 40-minute job cap cancelled infinite-items' build-only run three ticks running, so its
         # job left no result and the part ended yielded_out.
-        self.assertEqual(cron.linux_job_minutes("infinite-items"), 160)  # build, suite, all-live, glibc-build, glibc
+        # build and glibc-build at build_seconds (90 minutes each), suite, all-live and glibc at 30.
+        self.assertEqual(cron.linux_job_minutes("infinite-items"), 280)
+        self.assertEqual((cron.linux_run_seconds("infinite-items", "build"), cron.linux_run_seconds("infinite-items", "glibc-build"),
+                          cron.linux_run_seconds("infinite-items", "suite"), cron.linux_run_seconds("chat-search", "build")),
+                         (5400, 5400, 1800, 1800))
         self.assertEqual(cron.linux_job_minutes("chat-disk"), 70)
         self.assertEqual(cron.linux_job_minutes("web-ui"), 60)  # the suite\'s shared builds, then its benches
         # web-ui-god's paired rounds build the pane once, stop starting at GOD_PAIRED_DEADLINE_S, the last may run one
@@ -2171,6 +2192,23 @@ class WebUiTests(unittest.TestCase):
         self.assertNotIn("bench_versions", report)
         result, report, _ = self.run_part({"rows": [], "failed": [{"bench": "chat-open", "why": "exit 1"}]})
         self.assertEqual(result["state"], "failed", "no row at all is no measurement")
+        self.assertEqual(result["tail"][-1], "failed: suite left no rows")
+
+    def test_a_failed_linux_parts_reason_names_the_runs_that_failed_not_the_last_line_printed(self):
+        # Run 46295522453, infinite-items at ea55962b89f8: the build and the product arm timed out, two later arms
+        # ran, and the issue showed the last arm's progress line as the reason (cmux#24569).
+        runs = ["build", "suite", "all-live", "glibc-build", "glibc"]
+        exits = {"build": "timeout (1800 s)", "suite": "timeout (1800 s)", "all-live": 0, "glibc-build": 0, "glibc": 0}
+        why = cron.linux_failed_why(runs, exits, "suite", False)
+        self.assertEqual(why, "failed: suite left no rows; build: exit timeout (1800 s); suite: exit timeout (1800 s)")
+        state = cron.empty_state(T0)
+        cur = {"sha": "a" * 40, "kind": "tip", "parts_todo": ["infinite-items"], "parts": {}}
+        state["current"] = cur
+        entry = cron.record_part(cur, "infinite-items", {"state": "failed", "tail": [
+            "glibc: exit 0", '20:41:01 N=1000 day 1 (16.2 s, 176 turns): {"pss_mb": 428.88}', why]}, "r")
+        self.assertEqual(entry["why"], why)
+        self.assertEqual(cron.linux_failed_why(["sidecar", "stream"], {"sidecar": 101, "stream": 0}, None, True),
+                         "failed: sidecar: exit 101")
 
 
     def test_run_linux_part_keeps_the_paired_rounds_that_ran_before_the_suite(self):
@@ -5064,7 +5102,7 @@ class LinuxMatrixTests(unittest.TestCase):
         for name in LINUX_PARTS:
             runs = cron.linux_bench_runs("", name)
             minutes = cron.linux_job_minutes(name)
-            plain = sum(cron.linux_run_seconds(name) for n in runs if n != "paired") / 60
+            plain = sum(cron.linux_run_seconds(name, n) for n in runs if n != "paired") / 60
             self.assertGreaterEqual(minutes, cron.LINUX_SETUP_MINUTES + plain, name)
             if "paired" in runs:
                 self.assertGreaterEqual(minutes * 60, cron.GOD_PAIRED_DEADLINE_S + cron.GOD_PAIRED_ROUND_TIMEOUT_S, name)
