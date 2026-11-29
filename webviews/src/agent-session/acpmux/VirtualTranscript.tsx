@@ -3453,6 +3453,8 @@ function TranscriptView({
       // transcript keeps its last box. Taking the 0x0 as its size dropped every row's window and width,
       // so the show rebuilt and re-measured them all in its first frame (~140 ms for a 100-turn chat,
       // bench/chat-pages-memory.bench.ts SHARED=1). A zero-high box that is laid out still counts.
+      // A new box is a height the placement pass did not read (`passView`).
+      passView.current = undefined;
       if (resized && node.getClientRects().length === 0) return;
       box.height = node.clientHeight;
       box.width = node.offsetWidth;
@@ -3701,10 +3703,14 @@ function TranscriptView({
   const pointedRows = useRef<readonly AcpmuxRow[] | undefined>(undefined);
   const scrolledTo = useRef({ top: 0, atLatest: false });
   /// The scroller's offset and height as the placement pass last read them, until its next write
-  /// (`scrollWrites`) or the next frame. The checks after the pass in the same commit (the row the
-  /// view keeps from, older pages) read these: read from the scroller after the pass's own writes
-  /// (the chase's and the live line's translate), each laid the page out again, the fifth of up to
-  /// six layouts in a streaming frame (bench/orchestrator-16.bench.ts ORCH_LAYOUT=1).
+  /// (`scrollWrites`), a scroll event (`handleScroll`: the offset moved some other way) or a new box
+  /// (the observer's `measure`). The checks after the pass (the row the view keeps from, older pages)
+  /// read these: read from the scroller after the pass's own writes (the chase's and the live line's
+  /// translate), each laid the page out again, the fifth of up to six layouts in a streaming frame
+  /// (bench/orchestrator-16.bench.ts ORCH_LAYOUT=1). Kept past the frame: the passive effect's check
+  /// after a streamed chunk's commit (`checkOlder`) ran a task later, after the frame had dropped it,
+  /// and its read laid out the page the commit had just changed, ahead of the key typed under it
+  /// (20 forced layouts per 120 keys, 3 to 7 ms each, bench/composer-typing --modes stream --trace).
   const passView = useRef<{ node: HTMLElement; top: number; height: number; writes: number } | undefined>(undefined);
   /// The disclosure line the reader just clicked, held where they clicked it while its fold plays
   /// (conversation/foldAnchor.ts).
@@ -5888,11 +5894,7 @@ function TranscriptView({
     };
     if (!holding && !queueLeft.current) heldFor.current.clear();
     if (node && passTop !== undefined && passHeight !== undefined && passWrites !== undefined) {
-      const view = { node, top: passTop, height: passHeight, writes: passWrites };
-      passView.current = view;
-      requestAnimationFrame(() => {
-        if (passView.current === view) passView.current = undefined;
-      });
+      passView.current = { node, top: passTop, height: passHeight, writes: passWrites };
     } else passView.current = undefined;
     if (node && (passHeight ?? node.clientHeight) > 0 && height > 0 && didOpenAtLatest.current) {
       const settledTop = passTop ?? node.scrollTop;
