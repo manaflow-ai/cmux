@@ -33,3 +33,42 @@ struct ScheduledTimeClock: Clock {
         }
     }
 }
+
+/// Measures the time the test process was scheduled since it was made, by the rule of
+/// `ScheduledTimeClock`: a ticker charges each 20 ms slice at most 100 ms, so a runner stall does
+/// not count. A bound on a reattach (`TerminalSelfRecoveryTests.byItself`) then fails on a slow
+/// liveness check, not on a stopped runner: ios-fast run 46234294429 read a silent idle reattach
+/// at 15 853 ms wall time, over the 15 000 ms bound, where a quiet Mac reads about 2-5 s.
+final class ScheduledStopwatch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var charged = Duration.zero
+    private var ticker: Task<Void, Never>?
+
+    init(slice: Duration = .milliseconds(20), sliceCharge: Duration = .milliseconds(100)) {
+        ticker = Task.detached { [weak self] in
+            var last = ContinuousClock.now
+            while !Task.isCancelled {
+                try? await Task.sleep(for: slice)
+                let now = ContinuousClock.now
+                guard let self else { return }
+                self.add(min(last.duration(to: now), sliceCharge))
+                last = now
+            }
+        }
+    }
+
+    deinit { ticker?.cancel() }
+
+    private func add(_ duration: Duration) {
+        lock.lock()
+        charged += duration
+        lock.unlock()
+    }
+
+    /// The scheduled time so far.
+    var elapsed: Duration {
+        lock.lock()
+        defer { lock.unlock() }
+        return charged
+    }
+}
