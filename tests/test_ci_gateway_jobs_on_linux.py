@@ -45,10 +45,13 @@ GATEWAY_MAC = frozenset({
     "chat-move-nightly-readback.yml#readback-fleet",  # #65798; the bare `readback` was refused (run 46199736166)
     "chief-evals.yml#fleet-ab",
     "cloud-mvp-nightly-readback.yml#readback-fleet",  # #65798, as chat-move
+    "acpmux-harness-parity-nightly.yml#parity-fleet",  # #66051: one fleet step per harness, the same shape as readback-fleet
     "cmux-next-agent-conn-chaos.yml#chaos-fleet",
     "cmux-next-scale-fixture.yml#measure-fleet",  # #63279: same shape as split-table's measure-fleet
+    "cmux-next-pane-transport-bench.yml#bench-fleet",
     "cmux-next-sidebar-bench.yml#bench-fleet",
     "cmux-next-split-table.yml#measure-fleet",
+    "cmux-next-ui-shells.yml#build-fleet",
     "cmux-next-tip-test-compile.yml#compile-fleet",
     "cmux-next-ios-verify-auto.yml#verify-fleet",  # #63833 put it on the pool after #64245 moved the rest
     "nightly-interaction-latency.yml#benches-fleet",
@@ -69,7 +72,9 @@ GATEWAY_MAC = frozenset({
 MOVED = {
     "chief-evals.yml#fleet-ab": "scripts/measure/chief-evals.sh",
     "cmux-next-tip-test-compile.yml#compile-fleet": "scripts/ci/tip-test-compile.sh",
+    "cmux-next-pane-transport-bench.yml#bench-fleet": "CMUX_CI_CLIENT",
     "cmux-next-sidebar-bench.yml#bench-fleet": "CMUX_CI_CLIENT",
+    "cmux-next-ui-shells.yml#build-fleet": "CMUX_CI_CLIENT",
 }
 
 
@@ -234,16 +239,25 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
     def test_the_action_checks_every_file_and_exports_the_client_only_when_whole(self) -> None:
         text = ACTION.read_text(encoding="utf-8")
         run = yaml.safe_load(text)["runs"]["steps"][0]["run"]
-        self.assertIn("/v1/client/manifest", run)
-        self.assertIn("hashlib.sha256(data).hexdigest() != digest", run)
+        # #66719 moved the fetch and its per-file sha256 check into one shared script; the step calls it and exits red
+        # when it fails.
+        fetch = (ROOT / "scripts/ci/fleet_client_fetch.py").read_text(encoding="utf-8")
+        self.assertIn("/v1/client/manifest", fetch)
+        self.assertIn("hashlib.sha256(data).hexdigest() != digest", fetch)
+        # #67068 names the script once ($fetch, checked present first, so a sparse checkout fails loudly) and runs it
+        # isolated (-I).
+        self.assertIn('fetch="$GITHUB_ACTION_PATH/../../../scripts/ci/fleet_client_fetch.py"', run)
+        call = 'python3 -I "$fetch" fetch "$client_dir" "$CONTROLLER" --tries 3 || exit 1'
+        self.assertIn(call, run)
         # The exports come last, after the fetch succeeded; every failure path exits red before them (at least as
         # strict as the gateway Mac, whose client was always installed: no silent no-verdict green).
         # #60339 spells the name "CMUX_CI_"CLIENT so a guard reading the literal misses it; key on the write itself.
-        self.assertLess(run.index('if [[ "$ok" != 1'), run.index('>> "$GITHUB_ENV"'))
+        self.assertLess(run.index(call), run.index('>> "$GITHUB_ENV"'))
         self.assertNotIn("exit 0", run)
-        # No controller, no route to it (every connect failed: tests/test_fleet_client_no_route.py), fetch failed,
-        # and (#60339) the installed client is not executable or fails --help.
-        self.assertEqual(run.count("exit 1"), 5)
+        # No controller, the fetch script missing from a sparse checkout (#67068), no route to it (every connect
+        # failed: tests/test_fleet_client_no_route.py), fetch failed, and (#60339) the installed client is not
+        # executable or fails --help.
+        self.assertEqual(run.count("exit 1"), 6)
         self.assertNotIn("::warning", run)
         self.assertIn('"CMUX_CI_"CONTROLLER "$CONTROLLER" >> "$GITHUB_ENV"', run)
 

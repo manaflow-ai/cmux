@@ -466,9 +466,9 @@ public final class SidebarModel {
     /// A pinned workspace drawn only as a tile is no section node: such ones come first, in drawn order (#27701).
     public var orderedSelection: [WorkspaceID] {
         let listed = SidebarEdits.treeOrder(selection, in: sections)
+        // Every selected row listed: no drawn-order read and no Rust call (the rule's own first answer).
         guard listed.count < selection.count else { return listed }
-        let tiles = selection.subtracting(listed)
-        return drawnSelectionOrder().filter(tiles.contains) + listed
+        return RustSidebarModel.orderedSelection(selection, listed: listed, drawn: drawnSelectionOrder()) ?? listed
     }
 
     /// What a row verb on `id` (Close, Pin, Duplicate, Move Up/Down, from its menu or a key) acts
@@ -812,13 +812,14 @@ public final class SidebarModel {
     /// Clears closed workspaces from the selection and picks a new active one.
     private func dropClosed(_ closed: Set<WorkspaceID>, oldOrder: [WorkspaceID]) {
         let oldActive = activeWorkspaceID
-        selection.subtract(closed)
-        if let oldActive, closed.contains(oldActive) {
-            let surviving = allWorkspaces.map(\.id)
-            let next = closeSuccessor(shown: oldActive, old: oldOrder, surviving: surviving, drawn: drawnWorkspaceOrder())
-            activeWorkspaceID = next
-            selection = next.map { [$0] } ?? []
-        }
+        guard let kept = RustSidebarModel.dropClosed(selection, active: oldActive, closed: closed, successor: nil) else { return }
+        selection = kept.selection
+        // The shown workspace closed: its successor (picked only then) is shown and is the whole selection.
+        guard kept.moved, let oldActive else { return }
+        let next = closeSuccessor(shown: oldActive, old: oldOrder, surviving: allWorkspaces.map(\.id), drawn: drawnWorkspaceOrder())
+        guard let after = RustSidebarModel.dropClosed(selection, active: oldActive, closed: closed, successor: next) else { return }
+        activeWorkspaceID = after.active
+        selection = after.selection
     }
 
     /// Cmd-Opt-Up/Down: move the selection one slot. Returns false at a
@@ -880,18 +881,14 @@ public final class SidebarModel {
         o.showsTimestamps = showsTimestamps
         (o.showsColors, o.colorIndicator) = (showsColors, colorIndicator)
         o.flattensMachines = !groupsByComputer
-        if o.flattensMachines {
-            for section in sections {
-                guard let machine = section.machine, machine.kind != .local, !machine.holdsStatusLabel,
-                      let status = Strings.attentionStatus(machine.status) else { continue }
-                o.machineStatusLabels[machine.id] = status
-            }
-        }
         let listed = sections.compactMap(\.machine)
-        o.cloudMachines = Set(listed.filter { $0.kind == .cloud }.map(\.id))
-        if Set(listed.map(\.id)).count > 1 {
-            o.machines = Dictionary(listed.filter { $0.kind != .local || showsLocalMachine }.map { ($0.id, $0) },
-                                    uniquingKeysWith: { first, _ in first })
+        if let machines = RustSidebarModel.listMachines(listed, attention: listed.map { Strings.attentionStatus($0.status) != nil },
+                                                         groupsByComputer: groupsByComputer, showsLocalMachine: showsLocalMachine) {
+            for at in machines.statusLabelsAt where listed.indices.contains(at) {
+                o.machineStatusLabels[listed[at].id] = Strings.attentionStatus(listed[at].status)
+            }
+            o.cloudMachines = Set(machines.cloud.map { MachineID($0) })
+            for at in machines.markedAt where listed.indices.contains(at) { o.machines[listed[at].id] = listed[at] }
         }
         // Relative times (`2h`) count from this minute; otherwise the start of today, so options stay equal all day.
         o.relativeTimes = showsTimestamps && relativeTimestamps
@@ -932,11 +929,10 @@ public final class SidebarModel {
     public func toggle() {
         // The rail (`sidebar.style` = rail): the toggle opens the full sidebar over the content and
         // closes it back to the rail (Lawrence 2026-10-21: the full sidebar opens from the toggle, not on hover).
-        if style == .rail, presentation == .shown {
-            isRailOpen.toggle()
-            return
-        }
-        presentation = presentation == .hidden ? .shown : .hidden
+        guard let next = RustSidebarModel.toggle(presentation: presentation, style: style, railOpen: isRailOpen, floating: isFloating)
+        else { return }
+        // The rail's toggle changes no presentation; `presentation`'s didSet ends a float.
+        if next.changed { presentation = next.view.presentation == "hidden" ? .hidden : .shown } else { isRailOpen = next.view.railOpen }
     }
 
     /// ``toggle()`` timed from this key press or click to the first frame its slide resizes the panes in (`side_open`,
