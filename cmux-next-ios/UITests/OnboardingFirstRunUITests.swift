@@ -103,6 +103,28 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         XCTAssertEqual(ready.label, "Continue")
     }
 
+    /// A Mac the phone can't reach, or whose pairing failed, says so with Try Again (not
+    /// "Connecting…" forever, and not "didn't allow" for a failure); the button stays Not now.
+    @MainActor
+    func testFlowConnectYourMacSaysWhenItCantReachTheMac() {
+        let unreachable = launch(Self.at("pairMac", Self.approval("unreachable")))
+        let cta = unreachable.buttons["setup.pair-mac.cta"]
+        XCTAssertTrue(cta.waitForExistence(timeout: 20), "Connect your Mac\n\(unreachable.debugDescription)")
+        XCTAssertTrue(C.label(unreachable, contains: "Can't reach").waitForExistence(timeout: 5), "the page says the Mac can't be reached")
+        XCTAssertTrue(unreachable.buttons["connect-mac.try-again"].exists, "Try Again on the row\n\(unreachable.debugDescription)")
+        XCTAssertFalse(unreachable.buttons["connect-mac.ask-again"].exists, "Ask Again is for a refusal only")
+        XCTAssertEqual(cta.label, "Not now")
+        unreachable.terminate()
+
+        let failed = launch(Self.at("pairMac", Self.approval("failed")))
+        defer { failed.terminate() }
+        XCTAssertTrue(failed.buttons["setup.pair-mac.cta"].waitForExistence(timeout: 20))
+        XCTAssertTrue(C.label(failed, contains: "Couldn't connect to").waitForExistence(timeout: 5), "a failure is not a refusal")
+        XCTAssertTrue(C.label(failed, contains: "identity changed").exists, "the failure's reason shows\n\(failed.debugDescription)")
+        XCTAssertFalse(C.label(failed, contains: "didn't allow").exists)
+        XCTAssertTrue(failed.buttons["connect-mac.try-again"].exists)
+    }
+
     /// The Mac appears, asks, then allows the phone (the pair demo): the page follows each answer.
     @MainActor
     func testFlowConnectYourMacFollowsTheMacsAnswer() {
@@ -242,12 +264,21 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
                   signedIn: false, settle: 4),
             Scene(group: g, id: "pair-mac-refused", args: Self.at("pairMac", Self.approval("refused")), env: Self.mock,
                   signedIn: false, settle: 4),
+            // The link can't reach the Mac, and a pairing that failed for a reason (here a changed Mac key).
+            Scene(group: g, id: "pair-mac-unreachable", args: Self.at("pairMac", Self.approval("unreachable")), env: Self.mock,
+                  signedIn: false, settle: 4),
+            Scene(group: g, id: "pair-mac-failed", args: Self.at("pairMac", Self.approval("failed")), env: Self.mock,
+                  signedIn: false, settle: 4),
             Scene(group: g, id: "pair-mac-ready", args: Self.at("pairMac", Self.approval("allowed")), env: Self.mock,
                   signedIn: false, settle: 5),
             Scene(group: g, id: "pair-mac-two-macs-asking", args: Self.at("pairMac", Self.approval("asking,connecting")), env: Self.mock,
                   signedIn: false, settle: 4),
             Scene(group: g, id: "pair-mac-two-macs-one-ready", args: Self.at("pairMac", Self.approval("refused,allowed")), env: Self.mock,
                   signedIn: false, settle: 5),
+            Scene(group: g, id: "pair-mac-two-macs-unreachable-asking", args: Self.at("pairMac", Self.approval("unreachable,asking")),
+                  env: Self.mock, signedIn: false, settle: 4),
+            Scene(group: g, id: "pair-mac-failed-ax-text", args: Self.at("pairMac", Self.approval("failed") + Self.axText),
+                  env: Self.mock, signedIn: false, settle: 4),
             Scene(group: g, id: "pair-mac-asking-large-text", args: Self.at("pairMac", Self.approval("asking") + Self.largeText),
                   env: Self.mock, signedIn: false, settle: 4),
             Scene(group: g, id: "pair-mac-asking-ax-text", args: Self.at("pairMac", Self.approval("asking") + Self.axText),

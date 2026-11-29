@@ -62,6 +62,8 @@ import Testing
             MacApproval(id: "a", name: "Studio", state: .connecting),
             MacApproval(id: "b", name: "MacBook Pro", state: .asking),
             MacApproval(id: "c", name: "mini", state: .refused),
+            MacApproval(id: "d", name: "iMac", state: .unreachable),
+            MacApproval(id: "e", name: "Mac Pro", state: .failed("The Mac didn't answer in time.")),
         ]))
         #expect(MacApproval.anyAllowed([
             MacApproval(id: "a", name: "Studio", state: .asking),
@@ -73,6 +75,16 @@ import Testing
         let states: [MacApproval.State] = [.refused, .connecting, .allowed, .asking]
         let sorted = states.map { MacApproval(id: "\($0)", name: "Mac", state: $0) }.sorted { $0.rank < $1.rank }.map(\.state)
         #expect(sorted == [.allowed, .asking, .connecting, .refused])
+        // A Mac the phone can't reach, or whose pairing failed, needs the person as a refusal does.
+        #expect(MacApproval(id: "u", name: "Mac", state: .unreachable).rank == MacApproval(id: "r", name: "Mac", state: .refused).rank)
+        #expect(MacApproval(id: "f", name: "Mac", state: .failed("x")).rank == MacApproval(id: "r", name: "Mac", state: .refused).rank)
+    }
+
+    /// Each row's accessibility id names its state without the failure text (UI tests and rigs find
+    /// `connect-mac.mac.allowed`; a reason must not leak into an identifier).
+    @Test func eachStateHasAPlainKey() {
+        let states: [MacApproval.State] = [.connecting, .asking, .refused, .unreachable, .failed("The Mac's key changed."), .allowed]
+        #expect(states.map(\.key) == ["connecting", "asking", "refused", "unreachable", "failed", "allowed"])
     }
 
     @Test func theButtonIsContinueOnlyWhenAMacIsReady() {

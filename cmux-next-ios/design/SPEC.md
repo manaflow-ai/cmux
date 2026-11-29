@@ -719,10 +719,14 @@ Each step is a full-screen page in a `NavigationStack` with a back circle; progr
 3. "Connect your Mac" (until a Mac in the chosen space has allowed this iPhone): the welcome
    art waiting, three numbered steps (sign in to cmux on the Mac with this account; turn on
    Settings → Mobile → Allow iPhone Connections; click Allow when the Mac asks), then one status
-   row per online Mac in the space, each asked at once: "Connecting to <Mac>…", "Allow this
-   iPhone on <Mac>" / "Look for cmux on your Mac", "<Mac> didn't allow this iPhone" with "Ask
-   Again", or "<Mac> is ready". The one button is "Not now" (text) until a Mac allows the phone,
-   then "Continue" (primary), so the app is ready to use when setup ends.
+   row per online Mac in the space that the phone dials (at most `MacLinkPolicy.maxLinks`), each
+   asked at once: "Connecting to <Mac>…", "Allow this iPhone on <Mac>" / "Look for cmux on your
+   Mac", "<Mac> didn't allow this iPhone" with "Ask Again", "Can't reach <Mac>" / "Make sure cmux
+   is open on your Mac" with "Try Again" (the last dial failed), "Couldn't connect to <Mac>" with
+   the pairing's own reason and "Try Again", or "<Mac> is ready". The one button is "Not now"
+   (text) until a Mac allows the phone, then "Continue" (primary), so the app is ready to use when
+   setup ends; Continue focuses a Mac that allowed the phone (the focused one when it did), and
+   VoiceOver hears "<Mac> is ready" when the first one does.
 4. Notifications priming: a real screenshot of three cmux notifications in Notification Center
    (`OnboardingPushes`, from `OnboardingPushShotUITests` on a simulator; never a drawing), radius
    28 continuous, clipped, hairline `separator` stroke. Title "See what needs you, as it happens",

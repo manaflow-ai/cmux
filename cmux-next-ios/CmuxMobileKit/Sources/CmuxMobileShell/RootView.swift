@@ -182,6 +182,7 @@ public struct RootView: View {
                             approvals: { setupApprovals() },
                             askMacs: { askSetupMacs() },
                             askAgain: { live?.retry(macID: $0) },
+                            useAllowedMac: { live?.focusAllowedMac() },
                             planPage: setupPlanPage
                         ) {
                             setupComplete = true
@@ -404,7 +405,9 @@ public struct RootView: View {
                 case .allowed?: .allowed
                 case .asking?: .asking
                 case .refused?: .refused
-                case nil: .connecting
+                case .failed(let reason)?: .failed(reason)
+                // No answer yet: connecting, unless the last dial failed.
+                case nil: live.linkFailed(macID: mac.id) ? .unreachable : .connecting
                 }
                 return MacApproval(id: mac.id, name: mac.name, state: state)
             }
@@ -448,6 +451,8 @@ public struct RootView: View {
         case "connecting": .connecting
         case "asking": .asking
         case "refused": .refused
+        case "unreachable": .unreachable
+        case "failed": .failed(LinkPairing.identityChanged)
         case "allowed": .allowed
         default: nil
         }

@@ -340,6 +340,68 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
     }
     /// Lazy from launch: before the screens say what they show, only the
     /// focused Mac dials.
+    /// Setup's Continue on Connect your Mac (review of cmux#45856): one Mac allowing the phone is
+    /// enough to go on, so Home must open on that Mac, not on a focused Mac the phone can't use.
+    /// The focused Mac here is refused by the service (its dial fails), the other allows the phone.
+    @Test func continueFocusesTheMacThatAllowedThePhone() async {
+        let key = "cmuxMobile.live.mac.t-multimac"
+        UserDefaults.standard.removeObject(forKey: key)
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        let store = emptyStore()
+        let dialer = PerMacDialer(refused: ["m1"])
+        let live = coordinator(store: store, dialer: dialer)
+        defer { live.stop() }
+        live.showing(macIDs: nil)
+        await settle { live.macAccess["m2"] == .allowed && live.linkFailed(macID: "m1") }
+        #expect(live.focusedMacID == "m1")
+        #expect(live.macAccess["m1"] == nil)
+        // The page says the focused Mac can't be reached instead of "Connecting…" forever.
+        #expect(live.linkFailed(macID: "m1"))
+        #expect(!live.linkFailed(macID: "m2"))
+        #expect(Set(live.ownOnlineMacs.map(\.id)) == ["m1", "m2"])
+
+        live.focusAllowedMac()
+        await settle { live.focusedMacID == "m2" }
+        #expect(live.focusedMacID == "m2")
+        // The choice is remembered for the team, as a tap on the Mac would be.
+        #expect(UserDefaults.standard.string(forKey: key) == "m2")
+    }
+
+    /// The focused Mac allowed the phone: Continue keeps it.
+    @Test func continueKeepsAFocusedMacThatAllowedThePhone() async {
+        let key = "cmuxMobile.live.mac.t-multimac"
+        UserDefaults.standard.removeObject(forKey: key)
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        let store = emptyStore()
+        let dialer = PerMacDialer()
+        let live = coordinator(store: store, dialer: dialer)
+        defer { live.stop() }
+        live.showing(macIDs: nil)
+        await settle { live.macAccess["m1"] == .allowed && live.macAccess["m2"] == .allowed }
+        live.focusAllowedMac()
+        await drain()
+        #expect(live.focusedMacID == "m1")
+        #expect(UserDefaults.standard.string(forKey: key) == nil)
+    }
+
+    /// Only Macs with a link get a row on Connect your Mac: a Mac past `maxLinks` never dials, so
+    /// nothing could ever answer for it (review of cmux#45856: it spun on "Connecting…").
+    @Test func setupListsOnlyTheMacsItDials() async {
+        let key = "cmuxMobile.live.mac.t-multimac"
+        UserDefaults.standard.removeObject(forKey: key)
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        let store = emptyStore()
+        let dialer = PerMacDialer()
+        let live = coordinator(store: store, dialer: dialer)
+        defer { live.stop() }
+        live.linkPolicy = MacLinkPolicy(maxLinks: 1)
+        await settle { store.macConnection["m1"] == .connected }
+        live.showing(macIDs: nil)
+        await drain()
+        #expect(live.ownOnlineMacs.map(\.id) == ["m1"])
+        #expect(dialer.dialCount("m2") == 0)
+    }
+
     @Test func onlyTheFocusedMacDialsAtLaunch() async {
         let key = "cmuxMobile.live.mac.t-multimac"
         UserDefaults.standard.removeObject(forKey: key)

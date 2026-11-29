@@ -6,7 +6,7 @@ import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
 
-/// First-run setup's plans page, before "Start your first agent", laid out the way
+/// First-run setup's plans page, its last page when it shows, laid out the way
 /// the best AI apps' paywalls are (ChatGPT, Perplexity, Claude; Aziz 2026-11-19:
 /// "look at how other apps do billing onboarding"): one value headline, a tier
 /// switcher (Pro, Max) with Pro picked, two period cards with

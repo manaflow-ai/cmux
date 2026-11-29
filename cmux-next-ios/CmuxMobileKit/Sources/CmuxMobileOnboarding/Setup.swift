@@ -53,8 +53,11 @@ public struct SetupFlow: View {
     /// Connect your Mac is on screen: every online Mac in the space is asked to allow this
     /// iPhone, not only the one the phone would focus.
     let askMacs: () -> Void
-    /// Asks a Mac that refused this iPhone again.
+    /// Asks a Mac that refused this iPhone again, or redials one it can't reach.
     let askAgain: (String) -> Void
+    /// Continue on Connect your Mac: the shell opens on a Mac that allowed this iPhone (the
+    /// focused Mac may be one that hasn't answered).
+    let useAllowedMac: () -> Void
     let planPage: PlanPage?
     @State private var path: [Step]
     /// `steps` as of the latest update. A page's `next` can run on a copy of
@@ -76,6 +79,7 @@ public struct SetupFlow: View {
         approvals: @escaping @MainActor () -> [MacApproval] = { [] },
         askMacs: @escaping () -> Void = {},
         askAgain: @escaping (String) -> Void = { _ in },
+        useAllowedMac: @escaping () -> Void = {},
         planPage: PlanPage? = nil,
         finish: @escaping () -> Void
     ) {
@@ -91,6 +95,7 @@ public struct SetupFlow: View {
         self.approvals = approvals
         self.askMacs = askMacs
         self.askAgain = askAgain
+        self.useAllowedMac = useAllowedMac
         // DEBUG captures (`-cmux-mobile-setup-step NAME`) open on a later page with
         // the pages before it on the stack, so Back works as it does after taps.
         _path = State(initialValue: initialStep.map { Self.path(to: $0, in: steps) } ?? [])
@@ -205,7 +210,7 @@ public struct SetupFlow: View {
             }
         case .pairMac:
             PairMacStep(email: auth.user?.email, store: store, approvals: approvals, askMacs: askMacs, askAgain: askAgain,
-                        next: { advance(from: .pairMac) })
+                        useAllowedMac: useAllowedMac, next: { advance(from: .pairMac) })
         case .notifications: NotificationsStep(next: { advance(from: .notifications) })
         case .plan:
             if let planPage { planPage.view { advance(from: .plan) } } else { Color.clear.onAppear { advance(from: .plan) } }
@@ -594,6 +599,7 @@ private struct PairMacStep: View {
     let approvals: @MainActor () -> [MacApproval]
     let askMacs: () -> Void
     let askAgain: (String) -> Void
+    let useAllowedMac: () -> Void
     let next: () -> Void
     /// When a Mac allowed the phone (the art's ride starts then).
     @State private var foundAt: Date?
@@ -643,6 +649,10 @@ private struct PairMacStep: View {
             foundAt = .now
             riding = true
             theme.haptics.success()
+            // VoiceOver hears the flip the haptic marks: the row and the button changed in place.
+            if let mac = self.approvals().filter({ $0.state == .allowed }).min(by: { $0.name < $1.name }) {
+                AccessibilityNotification.Announcement(String(localized: "\(mac.name) is ready. Continue is available.")).post()
+            }
         }
         .task(id: foundAt) {
             // Stops the art's clock once the bloom has settled: a bounded
@@ -659,7 +669,10 @@ private struct PairMacStep: View {
     /// Resolved at touch-up from the state then; every state advances.
     private func perform(_ action: PairMacCallToAction.Action) {
         switch action {
-        case .advance: next()
+        case .advance:
+            // Leaving with a Mac that allowed the phone: Home opens on that Mac.
+            if MacApproval.anyAllowed(approvals()) { useAllowedMac() }
+            next()
         }
     }
 

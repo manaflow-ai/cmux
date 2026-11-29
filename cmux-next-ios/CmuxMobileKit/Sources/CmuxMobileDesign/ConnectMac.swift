@@ -12,10 +12,26 @@ public struct MacApproval: Equatable, Identifiable, Sendable {
         case connecting
         /// The Mac shows "Allow … to connect?" for this iPhone.
         case asking
-        /// The Mac's person refused this iPhone, or its pairing failed.
+        /// The Mac's person refused this iPhone.
         case refused
+        /// The link can't reach the Mac (it redials on its own).
+        case unreachable
+        /// Pairing failed for another reason; the text says why, for the person.
+        case failed(String)
         /// The Mac allowed this iPhone: its workspaces and agents are ready.
         case allowed
+
+        /// The state's name in accessibility identifiers (`connect-mac.mac.<key>`).
+        public var key: String {
+            switch self {
+            case .connecting: "connecting"
+            case .asking: "asking"
+            case .refused: "refused"
+            case .unreachable: "unreachable"
+            case .failed: "failed"
+            case .allowed: "allowed"
+            }
+        }
     }
 
     public let id: String
@@ -33,13 +49,14 @@ public struct MacApproval: Equatable, Identifiable, Sendable {
         approvals.contains { $0.state == .allowed }
     }
 
-    /// The order the page lists them in: allowed first, then asking, connecting, refused.
+    /// The order the page lists them in: allowed first, then asking, connecting, then the
+    /// ones that need the person (refused, unreachable, failed).
     public var rank: Int {
         switch state {
         case .allowed: 0
         case .asking: 1
         case .connecting: 2
-        case .refused: 3
+        case .refused, .unreachable, .failed: 3
         }
     }
 }
@@ -63,7 +80,7 @@ public struct ConnectMacSteps: View {
     /// Setup only: each online Mac's answer about this iPhone, one status row per Mac in
     /// place of "is online". Nil elsewhere (the Workspaces empty state).
     let approvals: [MacApproval]?
-    /// Asks a Mac that refused this iPhone again (setup only).
+    /// Asks a Mac that refused this iPhone again, or redials one it can't reach (setup only).
     let askAgain: ((String) -> Void)?
 
     public init(email: String?, onlineMac: String?, teamName: String? = nil,
@@ -129,12 +146,16 @@ public struct ConnectMacSteps: View {
                     CmuxSpinner().controlSize(.small)
                 case .refused:
                     Image(systemName: "xmark.circle.fill").foregroundStyle(theme.colors.danger.color)
+                case .unreachable, .failed:
+                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(theme.colors.warning.color)
                 case .allowed:
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.colors.success.color)
                 }
             }
             .frame(width: 18)
             .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
+            // The row's text says the state; the icon would be a second, unlabeled stop.
+            .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(approvalTitle(approval))
@@ -147,14 +168,14 @@ public struct ConnectMacSteps: View {
                     }
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("connect-mac.mac.\(approval.state)")
-                if approval.state == .refused, let askAgain {
-                    Button("Ask Again") { askAgain(approval.id) }
+                .accessibilityIdentifier("connect-mac.mac.\(approval.state.key)")
+                if let action = approvalAction(approval), let askAgain {
+                    Button(action.title) { askAgain(approval.id) }
                         .buttonStyle(.cmuxPressFill)
                         .font(theme.type.meta.weight(.semibold))
                         .foregroundStyle(theme.colors.label)
                         .frame(minHeight: 32)
-                        .accessibilityIdentifier("connect-mac.ask-again")
+                        .accessibilityIdentifier(action.id)
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -167,6 +188,8 @@ public struct ConnectMacSteps: View {
         case .connecting: "Connecting to \(approval.name)…"
         case .asking: "Allow this iPhone on \(approval.name)"
         case .refused: "\(approval.name) didn't allow this iPhone"
+        case .unreachable: "Can't reach \(approval.name)"
+        case .failed: "Couldn't connect to \(approval.name)"
         case .allowed: "\(approval.name) is ready"
         }
     }
@@ -176,6 +199,17 @@ public struct ConnectMacSteps: View {
         case .connecting, .allowed: nil
         case .asking: "Look for cmux on your Mac"
         case .refused: "Ask again, then click Allow on the Mac"
+        case .unreachable: "Make sure cmux is open on your Mac"
+        case .failed(let reason): "\(reason)"
+        }
+    }
+
+    /// The row's button: ask a refusing Mac again, or redial one the phone can't reach.
+    private func approvalAction(_ approval: MacApproval) -> (title: LocalizedStringKey, id: String)? {
+        switch approval.state {
+        case .refused: ("Ask Again", "connect-mac.ask-again")
+        case .unreachable, .failed: ("Try Again", "connect-mac.try-again")
+        case .connecting, .asking, .allowed: nil
         }
     }
 

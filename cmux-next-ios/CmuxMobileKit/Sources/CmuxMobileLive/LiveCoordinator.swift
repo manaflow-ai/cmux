@@ -87,8 +87,11 @@ public final class LiveCoordinator {
         case asking
         /// The Mac serves this phone: it allowed it (now or before), or it predates pairing.
         case allowed
-        /// The Mac's person refused this phone, or its pairing failed.
+        /// The Mac's person refused this phone.
         case refused
+        /// Pairing failed for another reason (no answer in time, a changed Mac key, rate
+        /// limited); the text says which, for the person.
+        case failed(String)
 
         /// What a link's pairing state says; nil while it asks again (or before it served:
         /// a Mac that serves without pairing is allowed once it serves).
@@ -96,17 +99,36 @@ public final class LiveCoordinator {
             switch pairing {
             case .waiting, .waitingAfterNewKeys: self = .asking
             case .paired: self = .allowed
-            case .denied, .failed: self = .refused
+            case .denied: self = .refused
+            case .failed(let reason): self = .failed(reason)
             case .idle: return nil
             }
         }
     }
 
-    /// The active team's online Macs this phone may link (the owner's own, one build per
-    /// computer): the ones setup's Connect your Mac asks to allow this phone.
+    /// The active team's online Macs this phone links now (the owner's own, one build per
+    /// computer, at most `linkPolicy.maxLinks`): the ones setup's Connect your Mac asks to
+    /// allow this phone. A Mac past the cap has no link, so nothing could answer for it.
     public var ownOnlineMacs: [MacDevice] {
         guard let team = store.activeTeam else { return [] }
-        return listedMacs(team).filter(\.isOnline)
+        return listedMacs(team).filter { $0.isOnline && isLinked(macID: $0.id) }
+    }
+
+    /// The phone can't reach the Mac now: its last dial failed (the link redials on its own)
+    /// or the service refused the account. Connect your Mac says so instead of "Connecting…".
+    public func linkFailed(macID: String) -> Bool {
+        switch sessions[macID]?.link.phase {
+        case .waiting?, .signedOut?: true
+        default: false
+        }
+    }
+
+    /// Setup's Continue: Home opens on a Mac that allowed this phone. The focused Mac stays
+    /// when it did; otherwise the first allowed one by name (the page's order) takes the focus.
+    public func focusAllowedMac() {
+        if let focusedMacID, macAccess[focusedMacID] == .allowed { return }
+        guard let mac = ownOnlineMacs.filter({ macAccess[$0.id] == .allowed }).min(by: { $0.name < $1.name }) else { return }
+        select(macID: mac.id)
     }
 
     /// The focused Mac's session, else the idle stand-in.
