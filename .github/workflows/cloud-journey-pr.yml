@@ -51,6 +51,7 @@ on:
       - scripts/cmux-next/cloud-journey-repo-seed.ts
       - scripts/cmux-next/cloud-journey-ci.sh
       - scripts/cmux-next/cloud-start-chat-headless.ts
+      - scripts/cmux-next/cloud-start-chat-joined.ts
       - scripts/cmux-next/cloud-journey-cargo-key.sh
       # The AutoCloud readiness step: mark, instant start, sync (the storage sync probe it runs).
       - scripts/cmux-next/autocloud-readiness.ts
@@ -158,7 +159,8 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    timeout-minutes: 50
+    # 75: a cold cmux-tui build (30 min), the joined-placement report (up to 15) and the journey with its retry.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -292,6 +294,35 @@ jobs:
           if [ "$LABELED" = true ] || gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename' 2>/dev/null | grep -x 'scripts/cmux-next/cloud-journey-repo-seed.ts' >/dev/null; then
             echo runs=3 >> "$GITHUB_OUTPUT"
           fi
+      # Joined-machine placement through the first reply (scripts/cmux-next/cloud-start-chat-joined.ts): the
+      # agent test account's own team turns joined placement on, this runner joins as its machine with this pull
+      # request's acpmux and serves pods, and `cmux cloud start-chat --wait` must land on it (placement joined, a
+      # start-<hex> slot) and reply. Placement goes back off, every credential is revoked and every slot stopped.
+      # A report, not a gate, until it has run green on staging. It runs before the journey so a slow journey retry
+      # cannot spend the job's time first.
+      - name: Build this pull request's acpmux (joined placement)
+        id: build-acpmux
+        if: ${{ !cancelled() && steps.build-cmux-tui.outcome == 'success' }}
+        continue-on-error: true
+        working-directory: cmux-tui
+        run: |
+          cargo build --locked -p acpmux --bin acpmux
+          target_dir="$(cargo metadata --format-version 1 --no-deps | jq -r .target_directory)"
+          test -x "$target_dir/debug/acpmux"
+          echo "path=$target_dir/debug/acpmux" >> "$GITHUB_OUTPUT"
+      # The pods driver runs each slot as a systemd user slice; the fleet runner has no systemd (run 46245991308:
+      # loginctl, systemctl and systemd-run not found), so the start runs in the `joined` job on a hosted VM.
+      - name: Hand the joined-placement job this pull request's CLI and acpmux
+        if: ${{ !cancelled() && steps.build-acpmux.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: joined-placement-bins-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ steps.build-cmux-tui.outputs.path }}
+            ${{ steps.build-acpmux.outputs.path }}
+          if-no-files-found: error
+          retention-days: 1
       - name: Cloud journey (staging, this pull request's CLI)
         env:
           CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
@@ -344,6 +375,56 @@ jobs:
             ${{ runner.temp }}/cloud-journey/autocloud-readiness/*.json
           if-no-files-found: warn
           retention-days: 3
+
+
+  # A report, not a gate, until it has run green on staging: a joined machine (this pull request's acpmux, pods
+  # driver) takes a start-chat through the first agent reply. Its own job on a hosted Ubuntu VM because the pods
+  # driver needs a systemd user manager and systemd-run, which the fleet runner lacks.
+  joined:
+    needs: journey
+    if: ${{ !cancelled() && needs.journey.result != 'skipped' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    environment:
+      name: cmux-next-vm-image-dev
+      deployment: false
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/cmux-next
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: joined-placement-bins-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/joined-bins
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.4"
+          no-cache: true
+      - name: Joined placement start-chat (staging, this pull request's CLI and acpmux)
+        timeout-minutes: 15
+        env:
+          CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
+          CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
+          CMUX_PATH: ${{ runner.temp }}/joined-bins/cmux-tui
+          ACPMUX_PATH: ${{ runner.temp }}/joined-bins/acpmux
+          TARGET: staging
+        run: |
+          chmod +x "$CMUX_PATH" "$ACPMUX_PATH"
+          command -v bwrap >/dev/null 2>&1 || { sudo apt-get update -q && sudo apt-get install -y -q bubblewrap; }
+          # Ubuntu 24.04 restricts unprivileged user namespaces through AppArmor; bwrap needs them.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          # A runner job has no login session: start this user's systemd manager and point systemctl --user at it.
+          uid="$(id -u)"
+          sudo loginctl enable-linger "$(id -un)"
+          sudo systemctl start "user@${uid}.service"
+          for _ in $(seq 30); do [[ -S "/run/user/${uid}/bus" ]] && break; sleep 1; done
+          export XDG_RUNTIME_DIR="/run/user/${uid}" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${uid}/bus"
+          systemctl --user show-environment >/dev/null
+          bun scripts/cmux-next/cloud-start-chat-joined.ts
 
   # Builds the journey's cmux-tui on feat-cmux-next when its key's inputs change (the push paths above) and saves
   # the compiled dependencies to R2 for every pull request's `journey` to restore: a cold build was 11 to 31
