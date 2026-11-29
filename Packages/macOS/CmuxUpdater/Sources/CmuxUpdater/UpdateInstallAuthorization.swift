@@ -20,7 +20,9 @@ enum UpdateInstallAuthorization {
     }
 
     /// Sparkle's rule without Sparkle: root needs no password; else the bundle and its folder must be writable and
-    /// the bundle this account's (only its owner can give a file that owner, which Sparkle's test does).
+    /// the bundle this account's. Sparkle's chown test passes whenever the owner matches (it then accepts a group it
+    /// could not set), and no account but root can give a file another owner. `access` checks the real user, the
+    /// effective one here (the app is not set-uid).
     static func ruleNeedsPassword(bundle: URL) -> Bool {
         let user = geteuid()
         guard user != 0 else { return false }
