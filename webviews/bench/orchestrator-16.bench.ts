@@ -753,10 +753,8 @@ type TraceEvent = {
   };
 };
 
-type CdpSession = {
-  send: (method: string, params?: Record<string, unknown>) => Promise<unknown>;
-  on: (event: string, listener: (payload: never) => void) => void;
-};
+/// The page's devtools session (Playwright's CDPSession, as `newCDPSession` returns it).
+type CdpSession = Awaited<ReturnType<Awaited<ReturnType<typeof chromium.launch>>["newBrowserCDPSession"]>>;
 
 /** Starts a devtools.timeline trace; the returned function stops it and resolves its events. */
 async function startLayoutTrace(cdp: CdpSession): Promise<() => Promise<TraceEvent[]>> {
