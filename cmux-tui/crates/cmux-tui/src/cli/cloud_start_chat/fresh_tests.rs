@@ -228,6 +228,57 @@ fn a_stuck_machine_that_is_pausing_is_deleted_once_it_can_be_and_replaced() {
     assert_eq!(answer["fresh_retry"][0]["machine_id"], "vm-stuck");
 }
 
+/// Production 2026-11-29 06:11Z: the app's list read failed ("Durable Object is overloaded") and omitted the stuck
+/// machine. It was called gone, the retry made a second machine under the same name, and the first landed as an
+/// orphan. A degraded list is waited on like a create on its way: once the machine is listed it is deleted, and only
+/// then is a fresh one made.
+#[test]
+fn a_stuck_machine_missing_from_a_degraded_list_is_waited_on_not_called_gone() {
+    let degraded = ok(json!({"account": {"signed_in": true}, "machines": [{"title": "dev"}],
+                             "last_error": "Durable Object is overloaded"}));
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        not_connected("chat-fresh", "vm-stuck"),
+        degraded,
+        listed_stuck("vm-stuck"),
+        ok(json!({"deleted": true})),
+        signed_in(),
+        started(),
+    ]);
+    let Outcome::Done(answer) = run(&mut fake, &request(CWD)) else { panic!("{:?}", fake.ran) };
+    assert!(fake.ran.contains(&kill("vm-stuck")), "{:?}", fake.ran);
+    assert_eq!(starts(&fake), 2);
+    assert_eq!(answer["fresh_retry"][0]["deleted"], true);
+    assert_eq!(answer["fresh_retry"][0]["machine_id"], "vm-stuck");
+}
+
+/// A list that stays degraded for the whole [`RELEASE_WAIT`] never makes a second machine under the same name: the
+/// run stops, says the machine was not deleted, and keeps the list's error.
+#[test]
+fn a_list_degraded_for_the_whole_release_wait_never_duplicates_the_machine() {
+    let degraded = ok(json!({"account": {"signed_in": true}, "machines": [],
+                             "last_error": "Durable Object is overloaded"}));
+    let mut answers = vec![signed_in(), not_connected("chat-fresh", "vm-stuck")];
+    answers.extend(std::iter::repeat_n(degraded, 40));
+    let mut fake = Fake::new(answers);
+    let Outcome::Failed { error, .. } = run(&mut fake, &request(CWD)) else {
+        panic!("{:?}", fake.ran)
+    };
+    assert_eq!(starts(&fake), 1, "no second machine: {:?}", fake.ran);
+    let row = &error["details"]["fresh_retry"][0];
+    assert_eq!(row["deleted"], false, "{error}");
+    assert_eq!(row["error"]["list_error"], "Durable Object is overloaded", "{error}");
+    // It read the list again (every 3 s, within the run's deadline), not gave up on the first degraded read.
+    assert!(fake.paused >= Duration::from_secs(3), "{:?}", fake.paused);
+    assert!(
+        fake.ran.iter().filter(|step| step[1] == "list-machines").count() >= 2,
+        "{:?}",
+        fake.ran
+    );
+    assert!(fake.paused <= RELEASE_WAIT, "{:?}", fake.paused);
+    assert!(error["message"].as_str().unwrap().contains("could not be deleted"), "{error}");
+}
+
 /// A machine still creating after [`RELEASE_WAIT`] is left as before: no fresh machine, and the answer says how to
 /// delete it.
 #[test]
@@ -555,6 +606,50 @@ fn a_cold_machine_that_boots_and_then_hangs_is_given_up_within_the_cold_bound() 
     // UP_BOUND on; read (running) again: given up 175 s after the start, inside COLD_BOUND. Before it the run's list,
     // after it the release's list and kill, the fresh list and start (5 s each).
     let start = START_BOUND + Duration::from_secs(5 + 10 + 5) + UP_BOUND + Duration::from_secs(5);
+    assert!(start <= COLD_BOUND, "{start:?}");
+    let spent = fake.clock.saturating_duration_since(began);
+    assert_eq!(spent, Duration::from_secs(5) + start + Duration::from_secs(20), "{spent:?}");
+}
+
+fn listed_linked(id: &str) -> Ran {
+    ok(json!({"account": {"signed_in": true},
+              "machines": [{"title": "dev"},
+                           {"title": "chat-fresh", "machine_id": id, "status": "running", "linked": true}]}))
+}
+
+/// Production 2026-11-29 (cmux `cloud-chat-proof`, run 46245954782): a cold machine was running and linked at the
+/// 90 s bound, its start (approvals keyed restart and all) under way; the run deleted it about 2 s before the app's
+/// start on it answered ok at about 100 s. A linked machine at the bound is up, not hung: it is waited on.
+#[test]
+fn a_linked_machine_still_starting_at_the_bound_is_waited_on_and_starts_on_it() {
+    let mut fake = Fake::new(vec![signed_in(), started(), listed_linked("vm-cold")]);
+    fake.slow.push((1, Duration::from_secs(100)));
+    let began = fake.clock;
+    let Outcome::Done(answer) = run(&mut fake, &request(CWD)) else { panic!("{:?}", fake.ran) };
+    assert_eq!(answer["session_id"], "sess-1");
+    assert_eq!(starts(&fake), 1, "no second machine: {:?}", fake.ran);
+    assert!(!fake.ran.iter().any(|step| step.get(1).map(String::as_str) == Some("kill-machine")));
+    assert!(answer["fresh_retry"].is_null(), "{answer}");
+    let spent = fake.clock.saturating_duration_since(began);
+    assert_eq!(spent, Duration::from_secs(5) + Duration::from_secs(100), "{spent:?}");
+}
+
+/// A linked machine whose start never answers is still given up: it gets one [`UP_BOUND`], not a wait per read.
+#[test]
+fn a_linked_machine_whose_start_never_answers_is_given_up_after_one_up_bound() {
+    let mut answers = vec![signed_in(), not_connected("chat-fresh", "vm-cold")];
+    answers.extend([listed_linked("vm-cold"), listed_linked("vm-cold")]);
+    answers.extend([listed_stuck("vm-cold"), ok(json!({"deleted": true})), signed_in(), started()]);
+    let mut fake = Fake::new(answers);
+    fake.slow.push((1, Duration::from_secs(400)));
+    let began = fake.clock;
+    let Outcome::Done(answer) = run(&mut fake, &request(CWD)) else { panic!("{:?}", fake.ran) };
+    let replaced = &answer["fresh_retry"][0];
+    assert_eq!(replaced["why"], "bound");
+    assert_eq!(replaced["deleted"], true);
+    assert_eq!(starts(&fake), 2);
+    // The bound at 90 s, read (running, linked) to 95 s, UP_BOUND on; read again: given up 160 s after the start.
+    let start = START_BOUND + Duration::from_secs(5) + UP_BOUND + Duration::from_secs(5);
     assert!(start <= COLD_BOUND, "{start:?}");
     let spent = fake.clock.saturating_duration_since(began);
     assert_eq!(spent, Duration::from_secs(5) + start + Duration::from_secs(20), "{spent:?}");

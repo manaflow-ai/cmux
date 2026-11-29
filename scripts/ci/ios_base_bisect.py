@@ -10,9 +10,9 @@ per-PR check sees that. This script finds which merge it was.
 
 Given the last green commit and the red one, it lists the first-parent merges between them
 (oldest first), confirms the red with the fleet simulator step at the red commit, then bisects:
-each probe re-runs the failing fleet step at one candidate,
+each probe re-runs the failing step at one candidate, on a warm ios-live slot first, else the fleet,
 
-    cmux-ci run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --ref SHA --arg MODE ...
+    scripts/ci/ios-sim-run --ref SHA --arg MODE ...
 
 and the first red candidate is the culprit. It prints the verdict and posts ONE comment on the
 culprit's pull request naming the failing test and the red run (a marker keeps a second run from
@@ -47,6 +47,8 @@ MARKER = "<!-- ios-base-bisect:{red} -->"
 PR_SUFFIX = re.compile(r"\(#(\d+)\)\s*$")
 PR_MERGE = re.compile(r"^Merge pull request #(\d+)\b")
 STEP_ID = re.compile(r"cmux-ci: step ([0-9a-f]{6,64})\b")
+SLOT_DONE = re.compile(r"^ios-live: test \S+ exit \d+; ", re.M)
+SIM_RUN = ["python3", "-I", str(Path(__file__).resolve().parent / "ios_sim_run.py")]
 # XCTest's and Swift Testing's failure lines.
 XCTEST_FAILED = re.compile(r"Test Case '-\[(\S+) (\S+)\]' failed")
 SWIFT_TESTING_FAILED = re.compile(r"Test (\S+?)(?:\(\))? (?:recorded an issue|failed)")
@@ -169,7 +171,7 @@ def comment_body(result: Result, *, red: str, run_url: str, failing: Sequence[st
         "",
         f"- Failing: {tests}",
         f"- Red run: {run_url or '(no run link)'}",
-        f"- Fleet step: `cmux-ci run --class simulator --script {SIM_SCRIPT} --ref {culprit.sha} "
+        f"- Rerun: `scripts/ci/ios-sim-run --ref {culprit.sha} "
         f"--arg {mode}`",
         f"- Last green probe: `{(result.good or '')[:12]}`",
         "",
@@ -220,7 +222,9 @@ class FleetRunner:
         self.logs: dict[str, str] = {}
 
     def __call__(self, sha: str) -> Verdict:
-        command = [self.client, "run", "--class", "simulator", "--script", SIM_SCRIPT, "--ref", sha,
+        # A warm ios-live slot first, the fleet when none is free (scripts/ci/ios_sim_run.py; Leo, 2026-11-29:
+        # "ios takes priority on ios"): the same step, minutes instead of the fleet queue's hours.
+        command = [*SIM_RUN, "--client", self.client, "--ref", sha,
                    "--timeout", str(self.timeout), "--arg", self.mode]
         for arg in self.args:
             command += ["--arg", arg]
@@ -231,7 +235,7 @@ class FleetRunner:
         self.log_dir.mkdir(parents=True, exist_ok=True)
         (self.log_dir / f"probe-{sha[:12]}.log").write_text(log, encoding="utf-8")
         # No step id: the step never ran (client or controller refused it): no verdict.
-        if not STEP_ID.search(log):
+        if not STEP_ID.search(log) and not SLOT_DONE.search(log):
             return None
         return proc.returncode == 0
 
