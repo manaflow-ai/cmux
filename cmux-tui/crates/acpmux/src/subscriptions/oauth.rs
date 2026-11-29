@@ -158,8 +158,8 @@ impl OAuth {
         if let Some(client) = self.http.get() {
             return Ok(client);
         }
-        // Through the egress gate: the sign-in hosts are fixed provider endpoints in hosts.txt.
-        let client = crate::happy_dial::http_client()
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let client = cmux_egress::client_builder("acpmux::subscriptions::oauth")
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(20))
             .build()
@@ -576,3 +576,7 @@ fn form(request: RequestBuilder, pairs: &[(&str, &str)]) -> RequestBuilder {
         .header("Content-Type", "application/x-www-form-urlencoded")
         .body(crate::chatgpt::oauth::form_encode(pairs))
 }
+
+#[cfg(test)]
+#[path = "oauth_seeded_tests.rs"]
+mod seeded_tests;
