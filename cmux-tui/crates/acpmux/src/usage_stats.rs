@@ -126,7 +126,9 @@ pub struct Source {
     pub env: BTreeMap<String, String>,
     /// No turn ran on this chat here and it carries no conversation from elsewhere (not
     /// adopted, watched, resumed or forked): its harness has written no transcript yet, so
-    /// none found means it spent nothing, not that it went unmeasured.
+    /// none found means it spent nothing, not that it went unmeasured. Also set when every
+    /// turn it had ended with its agent process gone before it answered (`agent.exited`,
+    /// `spawn.failed`): Claude Code and Codex write their transcript before any model call.
     pub unprompted: bool,
 }
 
