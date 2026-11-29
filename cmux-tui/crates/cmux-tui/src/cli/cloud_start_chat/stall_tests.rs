@@ -7,8 +7,7 @@ use super::*;
 /// out (Leo: "WE CANNOT AFFORD TO BE UNRELIABLE WHEN STARTING FUCKING WORK").
 #[test]
 fn a_start_that_stalls_names_the_step_it_stalled_in() {
-    // A fresh name: past the deadline the run reads its machines again for the stage, and the step named is still the
-    // one that ate the time.
+    // A fresh name, no `--wait`: the explicit `--timeout` bounds it all the same, so past the deadline nothing more runs.
     let mut answers = vec![signed_in(), started()];
     answers.extend(std::iter::repeat_with(signed_in).take(6));
     let mut fake = Fake::new(answers);
@@ -23,7 +22,7 @@ fn a_start_that_stalls_names_the_step_it_stalled_in() {
     let message = error["message"].as_str().unwrap();
     assert!(message.ends_with("(stopped in `cloud start-session`, 35s into it)"), "{message}");
     let began: Vec<&str> = fake.began.iter().map(|(step, _)| step.as_str()).collect();
-    assert_eq!(began[..3], ["cloud list-machines", "cloud start-session", "cloud list-machines"]);
+    assert_eq!(began, ["cloud list-machines", "cloud start-session"], "{error}");
     assert_eq!(fake.began[1].1, 5000);
 }
 
