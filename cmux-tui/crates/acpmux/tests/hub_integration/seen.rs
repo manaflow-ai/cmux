@@ -1,10 +1,9 @@
 //! cx-n8ou: acpmux owns what the person has seen. A client says whether it
 //! shows a chat (`_acpmux/attach` with `visible: false`, then `_acpmux/view`);
 //! a turn that ends while no attached client shows the chat leaves it
-//! `unread`, and showing it is seeing it. A person's client that never says
-//! counts as showing every chat it attaches; a prompt alone is no look at the
-//! chat (cmux#66105, `server/view.rs` `shows_person`), so a client that only
-//! prompts says `_acpmux/view` `visible: true` to show it.
+//! `unread`, and showing it is seeing it. A prompt's own attach holds the
+//! chat hidden (cmux#66105): a client shows it by `_acpmux/view` or a
+//! visible attach.
 
 use super::*;
 
@@ -58,7 +57,7 @@ async fn a_hidden_attach_does_not_mark_a_chat_seen() {
 async fn one_client_showing_a_chat_is_enough() {
     let (hub, mut c) = setup(PermissionPolicy::ApproveAll).await;
     let id = new_session(&mut c, "shared").await;
-    // The prompting client shows it by saying so: its prompt alone holds it hidden (cmux#66105).
+    // A prompt holds its chat hidden (cmux#66105, #66264): the person's client shows it.
     c.request("_acpmux/view", json!({"sessionId": id, "visible": true})).await.unwrap();
     let mut tab = connect(&hub).await;
     tab.request(method::MUX_ATTACH, json!({"sessionId": id, "limit": 0, "visible": false}))
@@ -78,7 +77,7 @@ async fn one_client_showing_a_chat_is_enough() {
 async fn a_chat_marked_unread_stays_unread_until_shown_again() {
     let (hub, mut c) = setup(PermissionPolicy::ApproveAll).await;
     let id = new_session(&mut c, "read").await;
-    // The person's pane shows the chat (cmux#66105: a prompt alone holds it hidden).
+    // A prompt holds its chat hidden (cmux#66105, #66264): the person's client shows it.
     c.request("_acpmux/view", json!({"sessionId": id, "visible": true})).await.unwrap();
     c.request(method::SESSION_PROMPT, prompt(&id, "hello", None)).await.unwrap();
     assert_eq!(unread(&hub, &id).await, false);
