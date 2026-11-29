@@ -223,7 +223,8 @@
     },
     "window_remote_screen_share": {
       "file": "ScreenShare", "method": "screenShare", "doc": "Nil means the installed app FFI does not carry this operation yet.",
-      "params": [["machineID", "String", {"wire": "machineId"}], ["kind", "String"], ["chat", "ScreenShareChat"]], "reply": "ScreenShareRoute"
+      "params": [["machineID", "String", {"wire": "machineId"}], ["kind", "String"], ["chat", "ScreenShareChat"]], "reply": "ScreenShareRoute",
+      "sample": {"machineId": "m", "kind": "local", "chat": {"expectedSessionId": "s", "sessionId": "s", "host": "local", "hostKind": "local", "localSummaryCurrent": true}}
     },
     "window_restore_order": {
       "file": "Restore", "method": "restoredLater",
