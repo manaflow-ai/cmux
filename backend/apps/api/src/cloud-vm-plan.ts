@@ -196,6 +196,9 @@ const RANK: Readonly<Record<string, number>> = { go: 1, next_plus: 1, pro: 2, fo
  */
 export const grantRank = (vmPlan: string): number => RANK[vmPlan.trim().toLowerCase()] ?? 0
 
+/** Every grant that ranks above 0: the paid Cloud plans, classic and cmux NEXT (a Chief's computer reads them). */
+export const PAID_GRANTS: readonly string[] = Object.keys(RANK).filter((plan) => (RANK[plan] ?? 0) > 0)
+
 /**
  * The person's grant read with a carried grant: their own override when it is a restriction (an operator's
  * "free" or blank still wins), else the carried grant only when it is higher than both their paid cmuxPlan and
