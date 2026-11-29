@@ -77,7 +77,9 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           path: .measure
-          sparse-checkout: scripts/measure/ios-first-connect-simctl.sh
+          sparse-checkout: |
+            scripts/measure/ios-first-connect-simctl.sh
+            .gitmodules
           sparse-checkout-cone-mode: false
 
       - name: One harness for both legs
@@ -94,7 +96,6 @@ jobs:
         run: |
           set -euo pipefail
           ./scripts/select-ci-xcode.sh
-          echo "DEVELOPER_DIR=$(xcode-select -p)" >> "$GITHUB_ENV"
 
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
