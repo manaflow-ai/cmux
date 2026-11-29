@@ -722,8 +722,10 @@ Each step is a full-screen page in a `NavigationStack` with a back circle; progr
    row per online Mac in the space that the phone dials (at most `MacLinkPolicy.maxLinks`), each
    asked at once: "Connecting to <Mac>…", "Allow this iPhone on <Mac>" / "Look for cmux on your
    Mac", "<Mac> didn't allow this iPhone" with "Ask Again", "Can't reach <Mac>" / "Make sure cmux
-   is open on your Mac" with "Try Again" (the last dial failed), "Couldn't connect to <Mac>" with
-   the pairing's own reason and "Try Again", or "<Mac> is ready". The one button is "Not now"
+   is open on your Mac" with "Try Again" (a dial failed since the link last connected; it stays
+   through the redials), "Sign in again to reach <Mac>" when the account's session ended (no
+   button: the page's Sign out), "Couldn't connect to <Mac>" with the refusal said as a sentence
+   and "Try Again" unless asking again can't help (a changed Mac key), or "<Mac> is ready". The one button is "Not now"
    (text) until a Mac allows the phone, then "Continue" (primary), so the app is ready to use when
    setup ends; Continue focuses a Mac that allowed the phone (the focused one when it did), and
    VoiceOver hears "<Mac> is ready" when the first one does.

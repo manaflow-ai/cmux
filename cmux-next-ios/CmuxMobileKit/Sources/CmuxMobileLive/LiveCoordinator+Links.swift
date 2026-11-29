@@ -472,10 +472,12 @@ extension LiveCoordinator {
     }
 
     /// The pairing state of a Mac's link; the focused Mac's is the shell's.
-    private func setPairing(_ state: LinkPairing.State, for session: MacSession) {
+    /// `access`: what Connect your Mac says when the state alone is too little (a refusal's
+    /// sentence and whether asking again helps); nil derives it from `state`.
+    private func setPairing(_ state: LinkPairing.State, for session: MacSession, access: MacAccess? = nil) {
         session.pairingState = state
         if session === focused, pairingState != state { pairingState = state }
-        let access = MacAccess(state)
+        let access = access ?? MacAccess(state)
         if macAccess[session.macID] != access { macAccess[session.macID] = access }
     }
 
@@ -517,7 +519,12 @@ extension LiveCoordinator {
                 return true
             case .refused(let error):
                 log.error("pairing refused: \(error.code, privacy: .public) \(error.message, privacy: .public)")
-                self.setPairing(error.code == "denied" ? .denied(mac: name) : .failed(LinkPairing.refusalText(error)), for: session)
+                if error.code == "denied" {
+                    self.setPairing(.denied(mac: name), for: session)
+                } else {
+                    // Connect your Mac says the failure as a sentence, with Try Again only when it can help.
+                    self.setPairing(.failed(LinkPairing.refusalText(error)), for: session, access: .failure(error))
+                }
                 self.schedulePairingRetry(session, link, after: error.code)
                 return false
             }

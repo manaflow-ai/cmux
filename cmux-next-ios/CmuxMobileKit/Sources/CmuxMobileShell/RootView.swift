@@ -405,9 +405,13 @@ public struct RootView: View {
                 case .allowed?: .allowed
                 case .asking?: .asking
                 case .refused?: .refused
-                case .failed(let reason)?: .failed(reason)
-                // No answer yet: connecting, unless the last dial failed.
-                case nil: live.linkFailed(macID: mac.id) ? .unreachable : .connecting
+                case .failed(let reason, let canRetry)?: .failed(reason, canRetry: canRetry)
+                // No answer yet: connecting, unless a dial failed or the session ended.
+                case nil: switch live.linkTrouble(macID: mac.id) {
+                    case .unreachable?: .unreachable
+                    case .signedOut?: .signedOut
+                    case nil: .connecting
+                    }
                 }
                 return MacApproval(id: mac.id, name: mac.name, state: state)
             }
@@ -452,7 +456,9 @@ public struct RootView: View {
         case "asking": .asking
         case "refused": .refused
         case "unreachable": .unreachable
-        case "failed": .failed(LinkPairing.identityChanged)
+        case "failed": .failed(LinkPairing.identityChanged, canRetry: false)
+        case "failed-retry": .failed(String(localized: "Nobody answered on the Mac in time. Try again, then click Allow there."), canRetry: true)
+        case "signed-out": .signedOut
         case "allowed": .allowed
         default: nil
         }

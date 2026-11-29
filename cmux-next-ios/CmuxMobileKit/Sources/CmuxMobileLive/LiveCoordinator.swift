@@ -90,8 +90,8 @@ public final class LiveCoordinator {
         /// The Mac's person refused this phone.
         case refused
         /// Pairing failed for another reason (no answer in time, a changed Mac key, rate
-        /// limited); the text says which, for the person.
-        case failed(String)
+        /// limited): a sentence for the person, and whether asking again on this link can help.
+        case failed(String, canRetry: Bool)
 
         /// What a link's pairing state says; nil while it asks again (or before it served:
         /// a Mac that serves without pairing is allowed once it serves).
@@ -100,10 +100,37 @@ public final class LiveCoordinator {
             case .waiting, .waitingAfterNewKeys: self = .asking
             case .paired: self = .allowed
             case .denied: self = .refused
-            case .failed(let reason): self = .failed(reason)
+            case .failed(let reason): self = .failed(reason, canRetry: reason != LinkPairing.identityChanged)
             case .idle: return nil
             }
         }
+
+        /// The Mac's refusal `error` (not "denied") said as a whole sentence for Connect your Mac.
+        /// `LinkPairing.refusalText` is a fragment that follows "Pairing failed: ".
+        public static func failure(_ error: LinkError) -> MacAccess {
+            switch error.code {
+            case "timeout":
+                .failed(String(localized: "Nobody answered on the Mac in time. Try again, then click Allow there."), canRetry: true)
+            case "rate_limited":
+                .failed(String(localized: "The Mac asked about this iPhone a moment ago. Wait a minute, then try again."), canRetry: true)
+            case "busy":
+                .failed(String(localized: "The Mac is already asking about this iPhone. Look for cmux on your Mac."), canRetry: true)
+            case "unavailable":
+                .failed(String(localized: "The Mac isn't ready to pair yet. Try again in a moment."), canRetry: true)
+            // The same proof fails again on any link: only removing the Mac in Settings helps.
+            case "mac_identity_changed":
+                .failed(LinkPairing.identityChanged, canRetry: false)
+            default:
+                .failed(error.errorDescription ?? LinkPairing.pairingFailed, canRetry: true)
+            }
+        }
+    }
+
+    /// Why the phone has no answer from a Mac it dials: the link can't reach it, or the
+    /// account's session ended (nothing redials until the person signs in again).
+    public enum LinkTrouble: Equatable, Sendable {
+        case unreachable
+        case signedOut
     }
 
     /// The active team's online Macs this phone links now (the owner's own, one build per
@@ -114,13 +141,14 @@ public final class LiveCoordinator {
         return listedMacs(team).filter { $0.isOnline && isLinked(macID: $0.id) }
     }
 
-    /// The phone can't reach the Mac now: its last dial failed (the link redials on its own)
-    /// or the service refused the account. Connect your Mac says so instead of "Connecting…".
-    public func linkFailed(macID: String) -> Bool {
-        switch sessions[macID]?.link.phase {
-        case .waiting?, .signedOut?: true
-        default: false
-        }
+    /// Why the phone can't reach the Mac now, for Connect your Mac (instead of "Connecting…").
+    /// Unreachable: a dial failed since the link last connected. That stays true through the
+    /// redials (`.connecting` between the backoff waits), so the row and its Try Again don't
+    /// flicker away while the link keeps trying. Nil: connecting for the first time, or connected.
+    public func linkTrouble(macID: String) -> LinkTrouble? {
+        guard let link = sessions[macID]?.link, link.target != nil else { return nil }
+        if link.phase == .signedOut { return .signedOut }
+        return !link.phase.isConnected && link.lastFailure != nil ? .unreachable : nil
     }
 
     /// Setup's Continue: Home opens on a Mac that allowed this phone. The focused Mac stays

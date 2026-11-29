@@ -103,8 +103,9 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         XCTAssertEqual(ready.label, "Continue")
     }
 
-    /// A Mac the phone can't reach, or whose pairing failed, says so with Try Again (not
-    /// "Connecting…" forever, and not "didn't allow" for a failure); the button stays Not now.
+    /// A Mac the phone can't reach, or whose pairing failed, says so (not "Connecting…" forever,
+    /// and not "didn't allow" for a failure); Try Again shows only where it can help, and the
+    /// button stays Not now.
     @MainActor
     func testFlowConnectYourMacSaysWhenItCantReachTheMac() {
         let unreachable = launch(Self.at("pairMac", Self.approval("unreachable")))
@@ -122,7 +123,21 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         XCTAssertTrue(C.label(failed, contains: "Couldn't connect to").waitForExistence(timeout: 5), "a failure is not a refusal")
         XCTAssertTrue(C.label(failed, contains: "identity changed").exists, "the failure's reason shows\n\(failed.debugDescription)")
         XCTAssertFalse(C.label(failed, contains: "didn't allow").exists)
-        XCTAssertTrue(failed.buttons["connect-mac.try-again"].exists)
+        // A changed Mac key fails again on any link: no Try Again, only the Settings way out.
+        XCTAssertFalse(failed.buttons["connect-mac.try-again"].exists, "no Try Again for a changed Mac key")
+        failed.terminate()
+
+        let retry = launch(Self.at("pairMac", Self.approval("failed-retry")))
+        XCTAssertTrue(retry.buttons["setup.pair-mac.cta"].waitForExistence(timeout: 20))
+        XCTAssertTrue(C.label(retry, contains: "Nobody answered").waitForExistence(timeout: 5), "the failure as a sentence")
+        XCTAssertTrue(retry.buttons["connect-mac.try-again"].exists, "Try Again where asking again can help")
+        retry.terminate()
+
+        let signedOut = launch(Self.at("pairMac", Self.approval("signed-out")))
+        defer { signedOut.terminate() }
+        XCTAssertTrue(signedOut.buttons["setup.pair-mac.cta"].waitForExistence(timeout: 20))
+        XCTAssertTrue(C.label(signedOut, contains: "Sign in again").waitForExistence(timeout: 5), "a session that ended says so")
+        XCTAssertFalse(signedOut.buttons["connect-mac.try-again"].exists, "Try Again can't sign in")
     }
 
     /// The Mac appears, asks, then allows the phone (the pair demo): the page follows each answer.
@@ -268,6 +283,10 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
             Scene(group: g, id: "pair-mac-unreachable", args: Self.at("pairMac", Self.approval("unreachable")), env: Self.mock,
                   signedIn: false, settle: 4),
             Scene(group: g, id: "pair-mac-failed", args: Self.at("pairMac", Self.approval("failed")), env: Self.mock,
+                  signedIn: false, settle: 4),
+            Scene(group: g, id: "pair-mac-failed-retry", args: Self.at("pairMac", Self.approval("failed-retry")), env: Self.mock,
+                  signedIn: false, settle: 4),
+            Scene(group: g, id: "pair-mac-signed-out", args: Self.at("pairMac", Self.approval("signed-out")), env: Self.mock,
                   signedIn: false, settle: 4),
             Scene(group: g, id: "pair-mac-ready", args: Self.at("pairMac", Self.approval("allowed")), env: Self.mock,
                   signedIn: false, settle: 5),

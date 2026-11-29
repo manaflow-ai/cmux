@@ -16,8 +16,12 @@ public struct MacApproval: Equatable, Identifiable, Sendable {
         case refused
         /// The link can't reach the Mac (it redials on its own).
         case unreachable
-        /// Pairing failed for another reason; the text says why, for the person.
-        case failed(String)
+        /// The account's session on this iPhone ended: nothing reaches a Mac until the person
+        /// signs in again (the page's Sign out).
+        case signedOut
+        /// Pairing failed for another reason; the text says why, for the person, and whether
+        /// Try Again can help (a changed Mac key can't be fixed by asking again).
+        case failed(String, canRetry: Bool)
         /// The Mac allowed this iPhone: its workspaces and agents are ready.
         case allowed
 
@@ -28,6 +32,7 @@ public struct MacApproval: Equatable, Identifiable, Sendable {
             case .asking: "asking"
             case .refused: "refused"
             case .unreachable: "unreachable"
+            case .signedOut: "signed-out"
             case .failed: "failed"
             case .allowed: "allowed"
             }
@@ -56,7 +61,7 @@ public struct MacApproval: Equatable, Identifiable, Sendable {
         case .allowed: 0
         case .asking: 1
         case .connecting: 2
-        case .refused, .unreachable, .failed: 3
+        case .refused, .unreachable, .signedOut, .failed: 3
         }
     }
 }
@@ -146,7 +151,7 @@ public struct ConnectMacSteps: View {
                     CmuxSpinner().controlSize(.small)
                 case .refused:
                     Image(systemName: "xmark.circle.fill").foregroundStyle(theme.colors.danger.color)
-                case .unreachable, .failed:
+                case .unreachable, .signedOut, .failed:
                     Image(systemName: "exclamationmark.circle.fill").foregroundStyle(theme.colors.warning.color)
                 case .allowed:
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.colors.success.color)
@@ -189,6 +194,7 @@ public struct ConnectMacSteps: View {
         case .asking: "Allow this iPhone on \(approval.name)"
         case .refused: "\(approval.name) didn't allow this iPhone"
         case .unreachable: "Can't reach \(approval.name)"
+        case .signedOut: "Sign in again to reach \(approval.name)"
         case .failed: "Couldn't connect to \(approval.name)"
         case .allowed: "\(approval.name) is ready"
         }
@@ -200,7 +206,8 @@ public struct ConnectMacSteps: View {
         case .asking: "Look for cmux on your Mac"
         case .refused: "Ask again, then click Allow on the Mac"
         case .unreachable: "Make sure cmux is open on your Mac"
-        case .failed(let reason): "\(reason)"
+        case .signedOut: "This iPhone's session ended. Sign out, then sign in again"
+        case .failed(let reason, _): "\(reason)"
         }
     }
 
@@ -208,8 +215,9 @@ public struct ConnectMacSteps: View {
     private func approvalAction(_ approval: MacApproval) -> (title: LocalizedStringKey, id: String)? {
         switch approval.state {
         case .refused: ("Ask Again", "connect-mac.ask-again")
-        case .unreachable, .failed: ("Try Again", "connect-mac.try-again")
-        case .connecting, .asking, .allowed: nil
+        case .unreachable: ("Try Again", "connect-mac.try-again")
+        case .failed(_, let canRetry): canRetry ? ("Try Again", "connect-mac.try-again") : nil
+        case .connecting, .asking, .signedOut, .allowed: nil
         }
     }
 

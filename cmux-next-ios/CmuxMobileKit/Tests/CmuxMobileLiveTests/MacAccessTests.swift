@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileTransport
 import Testing
 @testable import CmuxMobileLive
 
@@ -12,10 +13,27 @@ import Testing
         #expect(LiveCoordinator.MacAccess(.denied(mac: "Studio")) == .refused)
         // A failure is not a refusal: its reason reaches the page (a changed Mac key can't be fixed
         // by asking again; review of cmux#45856).
-        #expect(LiveCoordinator.MacAccess(.failed("timeout")) == .failed("timeout"))
-        #expect(LiveCoordinator.MacAccess(.failed(LinkPairing.identityChanged)) == .failed(LinkPairing.identityChanged))
+        #expect(LiveCoordinator.MacAccess(.failed("timeout")) == .failed("timeout", canRetry: true))
+        #expect(LiveCoordinator.MacAccess(.failed(LinkPairing.identityChanged)) == .failed(LinkPairing.identityChanged, canRetry: false))
         // Asking again (Retry) or not yet served: no answer, so the page says it is connecting.
         #expect(LiveCoordinator.MacAccess(.idle) == nil)
+    }
+
+    /// Connect your Mac says a refusal as a whole sentence (`refusalText` is a fragment that
+    /// follows "Pairing failed: "), and offers Try Again only when asking again can help.
+    @Test func aRefusalReadsAsASentence() {
+        for code in ["timeout", "rate_limited", "busy", "unavailable", "something_new"] {
+            guard case .failed(let text, let canRetry) = LiveCoordinator.MacAccess.failure(LinkError(code: code, message: "")) else {
+                Issue.record("\(code) is a failure"); continue
+            }
+            #expect(text.first?.isUppercase == true, "\(code): \(text)")
+            #expect(text.hasSuffix("."), "\(code): \(text)")
+            #expect(!text.contains("Retry"), "the button says Try Again: \(text)")
+            #expect(canRetry, "\(code)")
+        }
+        // A changed Mac key fails the same proof on any link: no Try Again, only the Settings way out.
+        #expect(LiveCoordinator.MacAccess.failure(LinkError(code: "mac_identity_changed", message: ""))
+            == .failed(LinkPairing.identityChanged, canRetry: false))
     }
 }
 #endif
