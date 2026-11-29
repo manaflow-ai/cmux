@@ -181,7 +181,9 @@ impl Hub {
         incarnation: &str,
         kind: Option<crate::config::HarnessKind>,
     ) {
-        if let Some(stored) = session.meta().idle_launch.filter(|l| l.incarnation == incarnation) {
+        if let Some(stored) =
+            session.read_meta(|m| m.idle_launch.clone()).filter(|l| l.incarnation == incarnation)
+        {
             child.record_launch(LaunchServers::Known {
                 servers: stored.servers,
                 path: stored.path,
