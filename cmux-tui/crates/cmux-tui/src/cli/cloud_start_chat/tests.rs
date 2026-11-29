@@ -69,6 +69,26 @@ fn the_model_is_taken_from_model_or_agent_and_checked() {
 }
 
 #[test]
+fn a_selected_connection_is_parsed_and_forwarded_to_start_session() {
+    let asked = request(&["--connection", "personal-1", "--prompt", "go", "--name", "dev"]);
+    assert_eq!(asked.connection.as_deref(), Some("personal-1"));
+    assert!(
+        again_command(&asked, &Machine::Named("dev".into())).contains("--connection personal-1")
+    );
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        started(),
+        exec_out("@@history\n{\"turns\":[]}\n@@send\nd\n@@exit 0\n"),
+    ]);
+    let Outcome::Done(_) = run(&mut fake, &asked) else { panic!("{:?}", fake.ran) };
+    assert!(
+        fake.ran[1].windows(2).any(|pair| pair == ["--connection", "personal-1"]),
+        "{:?}",
+        fake.ran[1]
+    );
+}
+
+#[test]
 fn explicit_provider_creates_before_starting_on_the_returned_machine() {
     for provider in ["gcp", "own-host", "freestyle"] {
         let asked = request(&["--provider", provider, "--name", "insurance", "--no-focus"]);
@@ -168,10 +188,12 @@ fn parse_takes_the_prompt_and_defaults_to_claude_on_a_new_machine() {
             environment: None,
             provider: None,
             account: None,
+            connection: None,
             machine: Machine::New,
             wait: false,
             timeout: Duration::from_secs(900),
             make_room: false,
+            topic: None,
             bounded: false,
             until: None,
             allow_large: false,
@@ -3313,10 +3335,12 @@ fn a_prompt_to_a_running_chat_on_a_vm_sends_and_waits_without_a_start() {
         environment: None,
         provider: None,
         account: None,
+        connection: None,
         machine: Machine::Target("vm-1".into()),
         wait: true,
         timeout: Duration::from_secs(60),
         make_room: false,
+        topic: None,
         bounded: false,
         until: None,
         allow_large: false,
@@ -3358,10 +3382,12 @@ fn a_send_to_a_running_chat_past_its_deadline_sends_nothing_and_says_how_to_send
         environment: None,
         provider: None,
         account: None,
+        connection: None,
         machine: Machine::Target("vm-1".into()),
         wait: true,
         timeout: Duration::from_secs(secs),
         make_room: false,
+        topic: None,
         bounded: false,
         until: None,
         allow_large: false,
@@ -4484,4 +4510,17 @@ fn a_forced_chat_name_takes_the_first_free_suffix() {
     let Outcome::Done(answer) = run(&mut fake, &asked) else { panic!("{:?}", fake.ran) };
     assert_eq!(answer["chat_name"], "fix-login-2");
     assert!(fake.ran[2][5].contains("for m in fix-login fix-login-2"), "{:?}", fake.ran[2]);
+}
+
+/// Probe cloud-chat-replies-production, 2026-11-29 11:30Z and 12:42Z: the gateway's whole Claude
+/// pool was spent and said so with a 429. The guest's acpmux continues that turn as a capacity
+/// outage, so start-chat waits for the continuation instead of answering `chat.turn_failed`.
+#[test]
+fn a_pool_exhausted_429_is_waited_out_like_a_503() {
+    let error =
+        "API Error: Request rejected (429) \u{b7} no non-exhausted claude accounts available";
+    let wait = capacity_wait(error, None, &json!({})).expect("a capacity wait");
+    assert_eq!(wait["failed_turns"], 1, "{wait}");
+    let own = "API Error: Request rejected (429) \u{b7} This request would exceed your account's rate limit";
+    assert!(capacity_wait(own, None, &json!({})).is_none());
 }

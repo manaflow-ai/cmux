@@ -88,10 +88,12 @@ const TAKES_VALUE: &[&str] = &[
     "--environment",
     "--provider",
     "--account",
+    "--connection",
     "--name",
     "--chat-name",
     "--target",
     "--timeout",
+    "--topic",
 ];
 
 /// Which machine the chat starts on.
@@ -133,6 +135,7 @@ pub(super) struct Request {
     /// nothing starts unless the app is signed in to that account, and the prompt goes only to a
     /// machine that account's list shows. The daemon's sandboxed Runs pass the Run's own.
     pub account: Option<String>,
+    pub connection: Option<String>,
     pub machine: Machine,
     pub wait: bool,
     pub timeout: Duration,
@@ -142,6 +145,8 @@ pub(super) struct Request {
     /// `--make-room`: at a machine cap, free the machine the refusal offers (cap.rs [`cap::room`])
     /// and start again once.
     pub make_room: bool,
+    /// `--topic T`: the address (`topic:T`) it claims once started (chat_start/topic.rs).
+    pub topic: Option<String>,
     /// A deadline a caller already holds (the carrier fault drill's one `--timeout`): every step is bounded by it,
     /// with or without a prompt and `--wait`. `None`: [`Deadline::of`] reads `--timeout` from the run's start.
     pub until: Option<Instant>,
@@ -266,10 +271,12 @@ pub(super) fn send_existing(
         environment: None,
         provider: None,
         account: None,
+        connection: None,
         machine: Machine::Target(machine_id.to_owned()),
         wait,
         timeout: timeout.unwrap_or(DEFAULT_TIMEOUT).min(MAX_TIMEOUT),
         make_room: false,
+        topic: None,
         bounded: false,
         until: None,
         allow_large: false,
@@ -387,7 +394,9 @@ pub(super) fn wait_on(
         wait: true,
         timeout: timeout.min(MAX_TIMEOUT),
         make_room: false,
+        topic: None,
         account: None,
+        connection: None,
         bounded: false,
         until: None,
         allow_large: false,
@@ -573,10 +582,12 @@ pub(super) fn parse(
     let mut environment = None;
     let mut provider = None;
     let mut account = None;
+    let mut connection = None;
     let mut name = None;
     let mut target = None;
     let mut wait = false;
     let mut make_room = false;
+    let mut topic = None;
     let mut allow_large = false;
     let mut timings = false;
     let mut no_focus = false;
@@ -616,10 +627,12 @@ pub(super) fn parse(
             "--environment" => environment = Some(value()?),
             "--provider" => provider = Some(provider_word(&value()?)?),
             "--account" => account = Some(value()?),
+            "--connection" => connection = Some(connection_word(value()?)?),
             "--name" => name = Some(value()?),
             "--chat-name" => chat_name = Some(value()?),
             "--force" => force = true,
             "--target" => target = Some(value()?),
+            "--topic" => topic = Some(super::chat_start::topic::address(&value()?)?),
             "--timeout" => {
                 timeout = super::chat_send::timeout_value(&value()?)?.min(MAX_TIMEOUT);
                 timeout_given = true;
@@ -741,10 +754,12 @@ pub(super) fn parse(
         environment,
         provider,
         account,
+        connection,
         machine,
         wait,
         timeout,
         make_room,
+        topic,
         bounded: timeout_given,
         until: None,
         allow_large,
@@ -755,41 +770,9 @@ pub(super) fn parse(
 }
 
 /// Refused: `--no-folder` with a folder.
-pub(super) const NO_FOLDER_WITH_FOLDER: &str = "--no-folder starts the chat in a fresh folder of its own on the machine; not with --cwd or \
-     --from-folder";
-
-/// `--effort`'s or `--mode`'s word: 1 to 64 letters, digits, `.`, `_` or `-`, not starting with
-/// `-` (the ids harnesses give their efforts and modes: `high`, `xhigh`, `acceptEdits`, `plan`).
-pub(super) fn setting_word(flag: &str, word: &str) -> Result<String, UsageError> {
-    let value = word.trim();
-    let ok = (1..=64).contains(&value.len())
-        && !value.starts_with('-')
-        && value.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
-    if ok {
-        Ok(value.to_owned())
-    } else {
-        let example = if flag == "--effort" { "low, medium, high, xhigh or max" } else { "plan" };
-        Err(UsageError::new(format!("{flag} {word:?}: a value such as {example}")))
-    }
-}
-
-/// `--model`'s word, checked as the machine's daemon checks `agent-session-start`'s `model`
-/// (cmux-tui-core agent_session_start.rs): 1 to 200 bytes, not starting with `-`, no space,
-/// control character, quote, backslash, `$` or brace.
-pub(super) fn model_word(word: &str) -> Result<String, UsageError> {
-    let model = word.trim();
-    let ok = (1..=200).contains(&model.len())
-        && !model.starts_with('-')
-        && !model.chars().any(|c| c.is_whitespace() || c.is_control())
-        // 0x22 and 0x27 are the double and single quote (as bytes: a quote character literal
-        // reads as an open string to check-resource-api-boundary.py's CLI literal scan).
-        && !model.bytes().any(|b| matches!(b, b'{' | b'}' | b'$' | b'\\' | 0x22 | 0x27));
-    if ok {
-        Ok(model.to_owned())
-    } else {
-        Err(UsageError::new(format!("--model {word:?}: a model id such as claude-haiku-5-5")))
-    }
-}
+pub(super) use setting_words::{
+    NO_FOLDER_WITH_FOLDER, connection_word, model_word, setting_word, shell_quote,
+};
 
 /// One run of this binary: its exit code and what it printed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1119,6 +1102,9 @@ pub(super) fn again_command(request: &Request, machine: &Machine) -> String {
     if let Some(model) = &request.model {
         words.push(format!("--model {}", shell_quote(model)));
     }
+    if let Some(connection) = &request.connection {
+        words.push(format!("--connection {}", shell_quote(connection)));
+    }
     if let Some(effort) = &request.effort {
         words.push(format!("--effort {}", shell_quote(effort)));
     }
@@ -1149,18 +1135,6 @@ pub(super) fn again_command(request: &Request, machine: &Machine) -> String {
     }
     words.push("--json".to_owned());
     words.join(" ")
-}
-
-/// One word for a POSIX shell. A word that starts with `=` is quoted too:
-/// zsh expands a bare `=name` to the path of `name`.
-pub(super) fn shell_quote(text: &str) -> String {
-    if !text.is_empty()
-        && !text.starts_with('=')
-        && text.chars().all(|ch| ch.is_ascii_alphanumeric() || "-_./:@=+,".contains(ch))
-    {
-        return text.to_owned();
-    }
-    format!("'{}'", text.replace('\'', "'\\''"))
 }
 
 /// Whether an app error is the cmux account being signed out. A harness's own sign-in (acpmux's `auth.*`
@@ -1752,6 +1726,9 @@ fn steps(
     if let Some(model) = &request.model {
         start.extend(["--model".to_owned(), model.clone()]);
     }
+    if let Some(connection) = &request.connection {
+        start.extend(["--connection".to_owned(), connection.clone()]);
+    }
     if let Some(cwd) = &request.cwd {
         start.extend(["--cwd".to_owned(), cwd.clone()]);
     }
@@ -1870,6 +1847,14 @@ fn steps(
         }
         Ok(None) => {}
     }
+    // `--topic`: claimed on the machine before its first prompt goes (chat_start/topic.rs).
+    super::chat_start::topic::claim(
+        runner,
+        request.topic.as_deref(),
+        machine_id,
+        session,
+        &mut answer,
+    );
 
     let Some(prompt) = request.prompt.as_deref() else {
         // No prompt: the chat is ready once start-session returned; `--wait` has no turn to wait on.
@@ -2245,10 +2230,12 @@ pub(super) fn send(
         environment: None,
         provider: None,
         account: None,
+        connection: None,
         machine: Machine::Target(machine_id.to_owned()),
         wait: false,
         timeout: DEFAULT_TIMEOUT,
         make_room: false,
+        topic: None,
         bounded: false,
         until: None,
         allow_large: false,
@@ -3465,6 +3452,7 @@ mod no_connection;
 mod recover;
 use no_connection::app_failure;
 mod refusal;
+mod setting_words;
 use refusal::{machine_not_running, machine_unknown, unknown_machine_again};
 mod settings_exec;
 use settings_exec::{apply_settings, settings_script};

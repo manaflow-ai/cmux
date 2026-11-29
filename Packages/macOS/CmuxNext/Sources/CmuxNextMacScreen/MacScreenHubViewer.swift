@@ -41,6 +41,9 @@ public final class MacScreenHubViewer {
     public internal(set) var movedSession: String?
     /// The tab hid past its grace mid-session: showing it asks again for this scope.
     public internal(set) var resumeScope: SessionScope?
+    /// How the hub approved this tab's last request (`permission`, `requested`; nil before an answer or from an
+    /// older hub): mac-screens' `hub_approval`, so a probe proves no one on the host acted.
+    @ObservationIgnored public internal(set) var hubApproval: String?
     /// The session this tab's stream failed in: its card says why (a relay's
     /// error), and the hub's revocation for it does not replace that card.
     @ObservationIgnored private(set) var failedSession: String?
@@ -127,6 +130,7 @@ public final class MacScreenHubViewer {
                          cancelled: Bool) -> Task<Void, Never>? {
         var event: [String: Any] = ["event": "request_returned", "answer": rdAnswer(answer) { $0.rd }, "scope": scope.rawValue,
                                     "cancelled": cancelled, "hub": hub != nil]
+        if !cancelled { hubApproval = (try? answer.get())?.hubApproval }
         var signaling: (any ScreenSignaling)?
         // A ticket may have come before the answer (pushes race the HTTP reply).
         if !cancelled, case .requesting = phase, case let .success(session) = answer, let hub, let ticket = hub.tickets[session.id] {
