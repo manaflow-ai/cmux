@@ -5,7 +5,12 @@ fn counts(files: u64, bytes: u64, held_files: u64, held_bytes: u64) -> Counts {
 }
 
 fn running(rate: u64, remaining: u64) -> CopyState {
-    CopyState { running: true, rate_bytes_per_s: rate, remaining_bytes: remaining, ..CopyState::default() }
+    CopyState {
+        running: true,
+        rate_bytes_per_s: rate,
+        remaining_bytes: remaining,
+        ..CopyState::default()
+    }
 }
 
 #[test]

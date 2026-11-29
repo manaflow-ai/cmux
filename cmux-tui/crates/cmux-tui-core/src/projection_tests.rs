@@ -478,8 +478,20 @@ fn the_away_notice_names_the_folder_the_mac_and_the_failed_reads() {
 
 #[test]
 fn brought_back_and_release_are_projection_frames() {
-    for op in [BROUGHT_BACK, RELEASE, DETACH, LAYER, FILES, DROP, PIN, UNPIN, PINS, WARM, UNSYNCED, SYNC_STATUS]
-    {
+    for op in [
+        BROUGHT_BACK,
+        RELEASE,
+        DETACH,
+        LAYER,
+        FILES,
+        DROP,
+        PIN,
+        UNPIN,
+        PINS,
+        WARM,
+        UNSYNCED,
+        SYNC_STATUS,
+    ] {
         let line = json!({"id": 1, "cmd": op, "name": "a"}).to_string();
         assert_eq!(frame_command(&line), Some(op));
     }
@@ -1117,7 +1129,10 @@ fn sync_status_answers_the_contract_for_the_mounted_overlay() {
     assert_eq!(status["schema"], "cmux.sync-status.v1");
     assert_eq!(status["state"], "syncing");
     assert_eq!(status["working_set"]["files"], 0);
-    assert_eq!((status["full"]["files"].as_u64(), status["full"]["bytes"].as_u64()), (Some(1), Some(3)));
+    assert_eq!(
+        (status["full"]["files"].as_u64(), status["full"]["bytes"].as_u64()),
+        (Some(1), Some(3))
+    );
     assert_eq!(status["full"]["held_bytes"], 0);
     assert_eq!(status["full"]["done"], false);
     assert_eq!(status["rebuildable_bytes"], 50);
@@ -1126,7 +1141,10 @@ fn sync_status_answers_the_contract_for_the_mounted_overlay() {
 
     let line = WayBackLine { paths: vec!["docs".into()], ..pin_line(name, None) };
     let status = sync_status(&line).unwrap();
-    assert_eq!((status["working_set"]["files"].as_u64(), status["working_set"]["held_files"].as_u64()), (Some(1), Some(0)));
+    assert_eq!(
+        (status["working_set"]["files"].as_u64(), status["working_set"]["held_files"].as_u64()),
+        (Some(1), Some(0))
+    );
     assert_eq!(status["state"], "syncing");
     projections().lock().unwrap().remove(name);
     assert_eq!(sync_status(&pin_line(name, None)).unwrap_err().0, "projection.unknown");

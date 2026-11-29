@@ -58,14 +58,10 @@ impl Overlay {
                             continue;
                         }
                         let size = entry.size;
-                        let held = !cached
-                            || folder.hidden
-                            || self.held_here(id, size)
-                            || {
-                                let path = join(&folder.path, &entry.name);
-                                hidden_at(&path)
-                                    || (folder.in_upper && self.upper.stat(&path).is_ok())
-                            };
+                        let held = !cached || folder.hidden || self.held_here(id, size) || {
+                            let path = join(&folder.path, &entry.name);
+                            hidden_at(&path) || (folder.in_upper && self.upper.stat(&path).is_ok())
+                        };
                         if folder.rebuildable {
                             rebuildable_bytes = rebuildable_bytes.saturating_add(size);
                             if !held {

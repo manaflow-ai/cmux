@@ -64,7 +64,7 @@ impl Overlay {
             return BulkReport::default();
         }
         let limit = self.bulk_limit(options);
-        self.bulk_progress.start(limit, std::time::Instant::now());
+        self.bulk_progress.start(limit, Instant::now());
         let report = self.bulk_copy_to(limit, options, stop);
         self.bulk_progress.end(crate::sync_status::CopyEnd {
             complete: report.complete,
@@ -147,7 +147,7 @@ impl Overlay {
         let live = self.replay_batch(std::mem::take(batch), &mut sent);
         report.files += sent.fetched;
         report.bytes += sent.bytes;
-        self.bulk_progress.moved(sent.bytes, std::time::Instant::now());
+        self.bulk_progress.moved(sent.bytes, Instant::now());
         report.requests += sent.batches;
         report.away |= sent.away;
         live
@@ -192,7 +192,7 @@ impl Overlay {
                     *projected += len;
                     report.bytes += len;
                     report.requests += 1;
-                    self.bulk_progress.moved(len, std::time::Instant::now());
+                    self.bulk_progress.moved(len, Instant::now());
                     fetched = true;
                 }
                 Err(FetchError::Away) => {

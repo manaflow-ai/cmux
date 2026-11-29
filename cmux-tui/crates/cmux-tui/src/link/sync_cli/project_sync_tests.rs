@@ -75,5 +75,8 @@ fn the_json_is_one_status_per_chat_and_a_line_each() {
 
 #[test]
 fn eta_reads_as_seconds_minutes_or_hours() {
-    assert_eq!((eta_text(45), eta_text(61), eta_text(3725)), ("45s".into(), "2m".into(), "1h 2m".into()));
+    assert_eq!(
+        (eta_text(45), eta_text(61), eta_text(3725)),
+        ("45s".into(), "2m".into(), "1h 2m".into())
+    );
 }

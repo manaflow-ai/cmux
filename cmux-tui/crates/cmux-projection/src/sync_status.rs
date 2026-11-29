@@ -259,7 +259,8 @@ impl SyncStatus {
             working_set.merge(&tree.working_set);
             counts.merge(&tree.full.counts());
             rebuildable_bytes = rebuildable_bytes.saturating_add(tree.rebuildable_bytes);
-            full.rate_bytes_per_s = full.rate_bytes_per_s.saturating_add(tree.full.rate_bytes_per_s);
+            full.rate_bytes_per_s =
+                full.rate_bytes_per_s.saturating_add(tree.full.rate_bytes_per_s);
             eta = match (eta, tree.full.eta_s) {
                 (Some(a), Some(b)) => Some(a.max(b)),
                 _ => None,
