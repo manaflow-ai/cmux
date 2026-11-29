@@ -463,6 +463,13 @@ try {
       Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
       Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
     });
+    // The prompt rail's list marked kept (ThreadMinimap.tsx, off by default): BENCH_RAIL_KEPT=0 measures without it.
+    if (process.env.BENCH_RAIL_KEPT !== "0")
+      await context.addInitScript(() => {
+        try {
+          localStorage.setItem("cmux.acpmux.railKeptScroll", "1");
+        } catch {}
+      });
     if (WAKES)
       await context.addInitScript(() => {
         const wakes = { timers: 0, raf: 0, posts: 0, mutations: 0 };
