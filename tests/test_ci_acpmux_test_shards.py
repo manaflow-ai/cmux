@@ -154,6 +154,18 @@ def main() -> int:
             gated += 1
             if shard.group(1) != want:
                 failures.append(f"{where}: test module `{name}` is in shard {shard.group(1)}, its top module's is {want}")
+    # A module a test module declares (`#[path = "..."] mod gates;` in a tests file) is test code too.
+    todo = list(test_files)
+    while todo:
+        f = todo.pop()
+        if not f.exists():
+            continue
+        body = f.read_text(encoding="utf-8")
+        for d in re.finditer(r"((?:\s*#\[[^\]]*\]\n)*)\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;", body):
+            child = module_file(f, d.group(2), d.group(1))
+            if child and child.resolve() not in test_files:
+                test_files.add(child.resolve())
+                todo.append(child.resolve())
     for file, want in tops.items():
         real = file.resolve()
         if any(real == t or t.with_suffix("") in real.parents or t.parent in real.parents and t.name == "mod.rs" for t in test_files):
