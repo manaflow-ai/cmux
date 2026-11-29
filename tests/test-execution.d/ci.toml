@@ -110,11 +110,11 @@ path = "tests/test_ci_cargo_affected.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_cargo_lock_members.py"
+path = "tests/test_ci_cargo_delta_matched_entry.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_cargo_delta_matched_entry.py"
+path = "tests/test_ci_cargo_lock_members.py"
 lane = "linux-guard"
 
 [[test]]
@@ -136,6 +136,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_check_repo_variables.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_check_test_struct_literals.py"
 lane = "linux-guard"
 
 [[test]]
@@ -529,11 +533,11 @@ path = "tests/test_ci_ios_presence_claims.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_ios_sim_public_user_agent.py"
+path = "tests/test_ci_ios_sim_public_requeue.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_ios_sim_public_requeue.py"
+path = "tests/test_ci_ios_sim_public_user_agent.py"
 lane = "linux-guard"
 
 [[test]]
@@ -582,11 +586,6 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_label_events_skip_full_ci.py"
 lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_staging_journey_builds_bounded.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_staging_journey_builds_bounded.py"
 
 [[test]]
 path = "tests/test_ci_label_has_provider.py"
@@ -1346,6 +1345,11 @@ path = "tests/test_ci_spec_checks.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_staging_journey_builds_bounded.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_staging_journey_builds_bounded.py"
+
+[[test]]
 path = "tests/test_ci_standalone_files.py"
 lane = "linux-guard"
 
@@ -1449,6 +1453,10 @@ path = "tests/test_ci_tree_result.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_tui_build_first_attempt_cap.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_tui_clippy_pool_warm.py"
 lane = "linux-guard"
 
@@ -1458,10 +1466,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_tui_darwin_on_linux_fat_runner.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_tui_build_first_attempt_cap.py"
 lane = "linux-guard"
 
 [[test]]
