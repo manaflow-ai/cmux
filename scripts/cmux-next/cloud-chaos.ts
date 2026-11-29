@@ -457,6 +457,23 @@ type Received = { seq: number; record: any; via: "live" | "page"; at: number };
  * gap). A live push of a seq it already holds is dropped and counted, as the app drops it (`acp tail -f` does too);
  * live pushes that arrive while it pages are held until the page is in.
  */
+/**
+ * The guest start answer's notes beside its numbers, for the phase line: `session_new_warm true`
+ * from `timings_ms.session_new_warm`, and `agent_home ok false, code agent_home.timeout, ms 5003`
+ * from `agent_home` (cmux-tui-core agent_session_home_pull.rs `Pulled::note`).
+ */
+export function startNotes(data: any): string[] {
+  const out: string[] = [];
+  const warm = data?.timings_ms?.session_new_warm;
+  if (typeof warm === "boolean") out.push(`session_new_warm ${warm}`);
+  const home = data?.agent_home;
+  if (home && typeof home === "object") {
+    const parts = ["ok", "code", "exit", "ms"].filter((k) => home[k] !== undefined).map((k) => `${k} ${home[k]}`);
+    if (parts.length) out.push(`agent_home ${parts.join(", ")}`);
+  }
+  return out;
+}
+
 export class ChatClient {
   received: Received[] = [];
   /** Indexes into `received` where a re-attach's page began. */
@@ -504,9 +521,16 @@ export class ChatClient {
    * cmux-tui-core agent_session_start.rs StartTimings::wire): its numeric steps, in the answer's order.
    */
   startSplit: Array<[string, number]> = [];
+  /**
+   * What the guest's answer says beside those numbers: `session_new_warm` (acpmux served the
+   * start from a warm agent) and `agent_home` (how the person's agent home pull ended: ok, code,
+   * the machine agent's own ms), each only when the answer carried it.
+   */
+  startNotes: string[] = [];
   phaseLine(): string {
     if (!this.phases.length) return "";
-    const split = this.startSplit.length ? `; guest start: ${this.startSplit.map(([n, ms]) => `${n} ${ms}`).join(", ")} ms` : "";
+    const notes = this.startNotes.length ? ` (${this.startNotes.join("; ")})` : "";
+    const split = this.startSplit.length ? `; guest start: ${this.startSplit.map(([n, ms]) => `${n} ${ms}`).join(", ")} ms${notes}` : "";
     return `phases: ${this.phases.map(([n, ms]) => `${n} ${ms}`).join(", ")} ms${split}`;
   }
   readonly dial: DialLike;
@@ -571,6 +595,7 @@ export class ChatClient {
     if (timings && typeof timings === "object") {
       this.startSplit = Object.entries(timings).filter((e): e is [string, number] => typeof e[1] === "number");
     }
+    this.startNotes = startNotes(reply?.data);
     return reply;
   }
 
