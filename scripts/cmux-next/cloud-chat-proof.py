@@ -143,6 +143,7 @@ ENV = {
 # The token goes to `cloud secret set` on stdin only; no CLI call inherits it.
 ENV.pop(claude_login_cache.TOKEN_ENV, None)
 ENV.pop(claude_login_cache.POOL_ENV, None)
+ENV.pop(claude_login_cache.JOURNEY_TOKEN_ENV, None)
 # The Codex login goes only to the import's 0600 file (codex_chatgpt_import.py); no CLI call inherits it.
 CODEX_AUTH = os.environ.get("CODEX_AUTH_JSON", "")
 ENV.pop("CODEX_AUTH_JSON", None)
