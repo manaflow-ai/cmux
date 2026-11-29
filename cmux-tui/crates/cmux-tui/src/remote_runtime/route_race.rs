@@ -644,9 +644,7 @@ async fn reconnect_own<T: Send>(
     let mut next_at: Option<Instant> = None;
     loop {
         while cursor < sequence.len()
-            && (in_flight.is_empty()
-                || Some(cursor) == beside_position
-                || next_at.is_some_and(|at| Instant::now() >= at))
+            && (in_flight.is_empty() || next_at.is_some_and(|at| Instant::now() >= at))
         {
             let position = cursor;
             cursor += 1;
