@@ -1788,7 +1788,7 @@ async fn direct_path_dies(
     warm: bool,
     cut: fn(&std::net::SocketAddr) -> bool,
     switch: &std::sync::atomic::AtomicBool,
-) -> (bool, usize, Duration) {
+) -> (bool, u64, Duration) {
     let leave = Some(Duration::from_secs(2));
     let mac_options =
         DialOptions { drop_udp_to: Some(cut), relay_leave_after: leave, warm_relay: warm, ..options() };
