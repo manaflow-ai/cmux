@@ -27,7 +27,7 @@ enum PersonalSidebar {
                                  newRows: newRows(daemon, machines, doc, session))
         }
         let rows = rows(of: session, personal)
-        let ordered = order(workspaces, rows: rows, orderedRows: personal.workspacesInOrder)
+        let ordered = order(workspaces, rows: rows, orderedRows: personal.workspacesInOrder(session: session))
         let known = Set(groups.map(\.id))
         let group = { (workspace: WorkspaceModel) in rows[workspace.key?.rawValue ?? workspace.id]?.group }
         var sections = [SidebarSection(group: nil, workspaces: ordered.filter { group($0).map { !known.contains($0) } ?? true })]
@@ -55,7 +55,7 @@ enum PersonalSidebar {
                 .flatMap(\.workspaces).map(\.id)
         }
         return order(daemon.store.workspaces, rows: rows(of: session, personal),
-                     orderedRows: personal.workspacesInOrder).map(\.id)
+                     orderedRows: personal.workspacesInOrder(session: session)).map(\.id)
     }
 
     /// The daemon's mixed order (`sidebar_workspace_ids` in cmux-tui
@@ -71,7 +71,7 @@ enum PersonalSidebar {
                               personal: PersonalStore, keepsEmptyGroups: Bool, newRows: NewRows = { _, _ in (.last, true) }) -> [SidebarSection] {
         let all = personal.workspacesInOrder // sorted once per change of the list, not on every pass
         let rows = rows(of: session, personal)
-        let ordered = order(workspaces, rows: rows, orderedRows: personal.workspacesInOrder)
+        let ordered = order(workspaces, rows: rows, orderedRows: personal.workspacesInOrder(session: session))
         let known = Set(groups.map(\.id))
         let byKey = Dictionary(ordered.map { (rowKey($0), $0) }, uniquingKeysWith: { first, _ in first })
         // One pass each (O(n + groups)), not a scan of every workspace per group or of every group per row.
@@ -136,7 +136,7 @@ enum PersonalSidebar {
         let personal = machines.local.store.personal
         guard personal.isLoaded, let session = daemon.store.registryID else { return workspaces }
         let rows = rows(of: session, personal)
-        let ordered = order(workspaces, rows: rows, orderedRows: personal.workspacesInOrder)
+        let ordered = order(workspaces, rows: rows, orderedRows: personal.workspacesInOrder(session: session))
         let fresh = ordered.filter { rows[rowKey($0)] == nil }, place = newRows(daemon, machines, doc, session)(ordered, fresh).place
         guard place != .last, !fresh.isEmpty else { return ordered }
         return SidebarDocSections.insertNew(fresh, place, into: ordered.filter { rows[rowKey($0)] != nil })
