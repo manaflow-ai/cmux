@@ -62,7 +62,7 @@ use rd::{RdOutcome, RdPaths};
 #[path = "host_self_update_controller.rs"]
 mod controller;
 pub(super) use controller::Controller;
-use controller::{Marker, newer_than_marker};
+use controller::marker_skip;
 
 #[path = "host_self_update_tui.rs"]
 pub(super) mod tui;
@@ -110,7 +110,7 @@ pub(crate) struct Channel {
     #[serde(default)]
     pub(super) rollout: cmux_rollout::Rollout,
     /// The commit's committer time (RFC 3339). With the controller marker's own, the
-    /// later one decides acpmux's build ([`newer_than_marker`]). Missing in channel files
+    /// later one decides acpmux's build ([`controller::newer_than_marker`]). Missing in channel files
     /// from before the field: the marker decides, as before.
     #[serde(default)]
     pub(super) committed_at: Option<String>,
@@ -396,21 +396,6 @@ pub(super) enum Step {
     Current(Option<String>),
     /// Install the checked binary in this folder (`acpmux-<target>`).
     Install(PathBuf),
-}
-
-/// Why the controller's `marker` is passed over for the channel `feed` (when it was read): the
-/// marker names a revoked build, or the channel's build is the newer one. None takes the marker.
-fn marker_skip(
-    feed: Option<&Channel>,
-    marker: &Marker,
-    target: &str,
-    installed: Option<&[u8]>,
-) -> Option<String> {
-    let feed = feed?;
-    if let Some(why) = feed.revokes(&marker.sha256, Some(marker.commit.as_str())) {
-        return Some(format!("the marker names a revoked build ({why})"));
-    }
-    newer_than_marker(feed, marker, target, installed)
 }
 
 /// Take the update lock, read the R2 channel (and refresh cmux-rd from it),

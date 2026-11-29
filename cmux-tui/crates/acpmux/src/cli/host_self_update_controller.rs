@@ -110,6 +110,21 @@ fn committed_time(at: Option<&str>) -> Option<chrono::DateTime<chrono::FixedOffs
     at.and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
 }
 
+/// Why the controller's `marker` is passed over for the channel `feed` (when it was read): the
+/// marker names a revoked build, or the channel's build is the newer one. None takes the marker.
+pub(super) fn marker_skip(
+    feed: Option<&Channel>,
+    marker: &Marker,
+    target: &str,
+    installed: Option<&[u8]>,
+) -> Option<String> {
+    let feed = feed?;
+    if let Some(why) = feed.revokes(&marker.sha256, Some(marker.commit.as_str())) {
+        return Some(format!("the marker names a revoked build ({why})"));
+    }
+    newer_than_marker(feed, marker, target, installed)
+}
+
 /// Why the R2 channel decides over a marker that is on: both name their commit's committer
 /// time, the channel's is later, and it has this host's build. feat-cmux-next lands by squash
 /// merge, so a later committer time is a later commit on the branch. On 2026-11-29 the
