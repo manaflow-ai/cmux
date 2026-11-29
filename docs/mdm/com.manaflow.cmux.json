@@ -3538,6 +3538,14 @@
       "title" : "Tint with Desktop Wallpaper",
       "type" : "boolean"
     },
+    "autocloud.localShare" : {
+      "default" : 50,
+      "description" : "How much of this Mac AutoCloud's chats and work may use. The rest runs on Cloud machines.",
+      "maximum" : 99,
+      "minimum" : 1,
+      "title" : "AutoCloud's Share of This Mac",
+      "type" : "number"
+    },
     "browser.agentMouse.maxMoveMs" : {
       "default" : 350,
       "description" : "The longest time one agent pointer move takes with human motion. Short moves take less.",

@@ -2453,6 +2453,7 @@
               "cloud.turnCheckpoints",
               "cloud.addFolderLive",
               "cloud.autoCloud",
+              "autocloud.localShare",
               "cloud.agentMemory.follow"
             ],
             "title" : {
@@ -19227,6 +19228,153 @@
       "title" : {
         "key" : "settings.cloud.autoCloud",
         "text" : "Auto Places Chats in Cloud"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        1,
+        99,
+        50
+      ],
+      "agent_refusal" : null,
+      "agent_settable" : true,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : 50,
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.cloudWorkspaces",
+        "text" : "Cloud Workspaces"
+      },
+      "help" : {
+        "key" : "settings.autocloud.localShare.help",
+        "text" : "How much of this Mac AutoCloud's chats and work may use. The rest runs on Cloud machines."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "autocloud.localShare",
+      "keywords" : [
+        "autocloud",
+        "cloud",
+        "auto",
+        "share",
+        "percent",
+        "resources",
+        "local",
+        "cpu",
+        "memory",
+        "slider"
+      ],
+      "kind" : "number",
+      "page_hidden" : false,
+      "path" : [
+        "autocloud",
+        "localShare"
+      ],
+      "placeholder" : null,
+      "range" : {
+        "max" : 99,
+        "min" : 1,
+        "placeholder" : 50,
+        "step" : 1,
+        "unit" : "percent"
+      },
+      "refuses" : [
+        -97,
+        197,
+        "1"
+      ],
+      "section" : "machines",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "options",
+          "offered" : true,
+          "operations" : [
+
+          ],
+          "reason" : null,
+          "row" : "setting:autocloud.localShare"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.autocloud.localShare",
+        "text" : "AutoCloud's Share of This Mac"
       },
       "validation" : "portable"
     },
