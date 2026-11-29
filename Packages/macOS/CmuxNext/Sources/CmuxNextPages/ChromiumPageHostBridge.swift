@@ -356,7 +356,7 @@ public final class ChromiumPageHostBridge: PageHostBridge {
 
     private func answer(_ message: ChromiumPageHostWire.Message, context: Int) async {
         guard let page else { return }
-        guard let sender = await sender(of: context) else {
+        guard let sender = await sender(of: context, keepsAsking: fireAndForget.contains(message.name)) else {
             // Answered as if from a subframe, the main frame's message was refused as untrusted and a
             // fire-and-forget one (input readiness) was lost without a word, so typing stayed held for
             // good. Dropped here instead; the page re-sends its readiness, and a call settles with null.
@@ -434,6 +434,26 @@ public final class ChromiumPageHostBridge: PageHostBridge {
 
     /// How many times the sender check is tried before its message is dropped.
     nonisolated static let senderTries = 3
+
+    /// The sender of a message the page sends once and never again (its first-paint report
+    /// `cmuxPagePainted`, its input readiness): asked again after each of ``fireAndForgetPauses``, before the message is dropped. Dropped after one round,
+    /// the first-paint report was gone for good, the pane's document counted as never drawn, and the
+    /// loading state's give-up kept the cover over a live new chat for minutes (a page busy right
+    /// after its load: 192 s, 444 s, 2026-11-29). A call has its own retry (the page asks again).
+    func sender(of context: Int, keepsAsking: Bool) async -> ChromiumPageHostWire.Sender? {
+        if let sender = await sender(of: context) { return sender }
+        guard keepsAsking else { return nil }
+        for pause in fireAndForgetPauses {
+            // concurrency-allow: a bounded async pause between sender checks of a message sent once, not a blocking wait.
+            do { try await Task.sleep(for: pause) } catch { return nil }
+            guard page != nil else { return nil }
+            if let sender = await sender(of: context) { return sender }
+        }
+        return nil
+    }
+
+    /// The pauses before each further round of a fire-and-forget message's sender check (tests shorten them).
+    var fireAndForgetPauses: [Duration] = [.milliseconds(250), .seconds(1), .seconds(4)]
 
     private func noteReached() {
         guard !reachedHost else { return }
