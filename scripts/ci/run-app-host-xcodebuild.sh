@@ -185,6 +185,7 @@ caller_result_bundle_path_normalized=""
 caller_has_test_timeouts_enabled=0
 caller_has_default_test_timeout=0
 caller_has_maximum_test_timeout=0
+caller_xctestrun_path=""
 for ((app_host_argument_index = 0; app_host_argument_index < ${#app_host_xcodebuild_arguments[@]}; app_host_argument_index++)); do
   app_host_argument="${app_host_xcodebuild_arguments[$app_host_argument_index]}"
   case "$app_host_argument" in
@@ -195,6 +196,9 @@ for ((app_host_argument_index = 0; app_host_argument_index < ${#app_host_xcodebu
       # and a stale first-attempt bundle would otherwise turn a safe retry
       # into a deterministic failure.
       caller_result_bundle_path="${app_host_xcodebuild_arguments[$((app_host_argument_index + 1))]:-}"
+      ;;
+    -xctestrun)
+      caller_xctestrun_path="${app_host_xcodebuild_arguments[$((app_host_argument_index + 1))]:-}"
       ;;
     -test-timeouts-enabled)
       caller_has_test_timeouts_enabled=1
@@ -289,6 +293,14 @@ if [ -n "${CMUX_DERIVED_DATA_PATH:-}" ]; then
       "TEST_RUNNER_DYLD_LIBRARY_PATH=$package_framework_destination:$app_framework_destination"
     )
   fi
+fi
+
+# Xcode 27.2's manifest inserts libXCTestBundleInject.dylib from inside the test
+# host, which the built product lacks; without it the app exits in dyld before the
+# test runner connects. Stage the active Xcode's copy there (a no-op otherwise).
+if [ -n "$caller_xctestrun_path" ] && [ -f "$caller_xctestrun_path" ]; then
+  python3 "$ci_script_dir/stage_xctest_bundle_inject.py" "$caller_xctestrun_path" \
+    "${DEVELOPER_DIR:-$(xcode-select -p)}"
 fi
 
 if [ "${CMUX_CI_APP_HOST_ISOLATION_REQUIRED:-0}" = "1" ]; then
