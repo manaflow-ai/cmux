@@ -411,14 +411,6 @@ struct TerminalPage: View {
                 Text("Corrects and predicts words in the terminal composer, for talking to an agent in prose. Also in the composer's + menu.")
             }
             Section {
-                Toggle(isOn: $settings.terminalChatToggle) {
-                    SettingsLabel("Terminal and Chat Toggle", symbol: "arrow.left.arrow.right")
-                }
-                .accessibilityIdentifier("settings.terminalChatToggle")
-            } footer: {
-                Text("Adds Show Chat and Show Terminal to a Claude Code or Codex tab's menu when both views can open.")
-            }
-            Section {
                 Toggle(isOn: $settings.terminalPlainScroll) {
                     SettingsLabel("Plain Scroll in Full-Screen Apps", symbol: "scroll")
                 }

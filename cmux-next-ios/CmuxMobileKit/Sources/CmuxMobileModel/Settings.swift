@@ -217,9 +217,6 @@ public final class SettingsStore {
     public var terminalComposerAutocorrect: Bool {
         didSet { save(terminalComposerAutocorrect, "terminalComposerAutocorrect") }
     }
-    /// Settings → Terminal → Terminal and Chat Toggle (off by default). Read by the workspace tabs
-    /// (`CmuxMobilePreferences.terminalChatToggle`) through the same key.
-    public var terminalChatToggle: Bool { didSet { save(terminalChatToggle, "terminalChatToggle") } }
     /// Settings → Terminal → Plain Scroll in Full-Screen Apps (on by default). Read by the terminal
     /// (`CmuxMobilePreferences.terminalPlainScroll`) at each drag through the same key.
     public var terminalPlainScroll: Bool { didSet { save(terminalPlainScroll, "terminalPlainScroll") } }
@@ -316,8 +313,6 @@ public final class SettingsStore {
             ? true : defaults.bool(forKey: "cmuxMobile.settings.terminalJumpToBottom")
         terminalComposerAutocorrect = defaults.object(forKey: "cmuxMobile.settings.terminalComposerAutocorrect") == nil
             ? false : defaults.bool(forKey: "cmuxMobile.settings.terminalComposerAutocorrect")
-        terminalChatToggle = defaults.object(forKey: "cmuxMobile.settings.terminalChatToggle") == nil
-            ? false : defaults.bool(forKey: "cmuxMobile.settings.terminalChatToggle")
         terminalPlainScroll = defaults.object(forKey: "cmuxMobile.settings.terminalPlainScroll") == nil
             ? TerminalScrollDefault.plainScroll : defaults.bool(forKey: "cmuxMobile.settings.terminalPlainScroll")
         terminalZoomFullScreenApps = bool("terminalZoomFullScreenApps", false)
