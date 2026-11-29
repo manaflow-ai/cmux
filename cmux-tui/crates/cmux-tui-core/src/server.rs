@@ -240,8 +240,6 @@ mod frontend_browser_history;
 mod history_search;
 mod icon_assets;
 mod launch_snapshot;
-#[cfg(unix)]
-pub(crate) mod machine_state_push;
 pub(crate) use launch_snapshot::{
     LAUNCH_SNAPSHOT_FILE, LaunchSnapshotFlush, MAX_LAUNCH_SNAPSHOT_BYTES,
 };
@@ -2181,6 +2179,8 @@ enum Command {
     CloudSelfhostInfo(cloud_conversations::NoParams),
     /// The cloud environment editor; the signed-in person only.
     CloudEnvironment(cloud_conversations::EnvironmentParams),
+    /// The person's own vault (`/v1/vault/env`, `/v1/vault/grants`) for Settings › Environment.
+    VaultEnv(cloud_conversations::EnvironmentParams),
     CloudConversationSnapshot(cloud_conversations::SnapshotParams),
     CloudConversationHistory(cloud_conversations::HistoryParams),
     CloudConversationThread(cloud_conversations::ThreadParams),
