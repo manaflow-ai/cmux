@@ -39,6 +39,7 @@ pub mod computer_use_host;
 pub mod first_party_dir;
 #[cfg(all(test, unix))]
 mod fork_tests;
+#[cfg(unix)]
 mod forum_owner;
 mod lock_rank;
 #[cfg(unix)]
@@ -131,6 +132,7 @@ mod resource_tab;
 mod restore_progress;
 pub mod safe_mode_flag;
 mod scripts;
+pub mod scrolled_back_anchor;
 mod serial_lanes;
 mod session_shutdown;
 mod shell_history;

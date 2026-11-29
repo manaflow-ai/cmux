@@ -514,6 +514,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_ios_fast_cold_mac.py
 
+      - name: Validate reload-build neither builds acpmux cold nor waits past its deadline
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_reload_build_no_cold_wait.py
+
       - name: Validate the cmux machine channel lane
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cmux_machine_channel_lane.py

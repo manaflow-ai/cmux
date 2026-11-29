@@ -144,7 +144,6 @@ public final class DaemonConnectingView: NSView {
         switch error {
         case .binaryNotFound: DaemonRecoveryStrings.reinstall
         case .unsupportedProtocol: RefusalStrings.restartToUpdateDaemon
-        case .appTooOld: RefusalStrings.updateAppForDaemon
         case .missingCapabilities, .sessionRestoreTimedOut: RefusalStrings.describe(error)
         case .endpointBlocked(let reason): reason
         case .wrongApp, .invalidSessionName: nil

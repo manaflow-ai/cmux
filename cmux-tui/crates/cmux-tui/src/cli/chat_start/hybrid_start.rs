@@ -73,9 +73,9 @@ const MACHINE_GRACE: Duration = Duration::from_secs(30 * 60);
 /// `--from-folder`, `--no-folder`, `--cwd` on the machine, `--wait`, `--timeout`, `--timings`,
 /// `--attach`, no prompt: each is the Cloud start's own, or its refusal).
 ///
-/// `--name` is taken: the Cloud start refuses it (a Cloud chat has no name of its own), but the
-/// chat here takes it (`agents chat new --name`), and its move carries the name to the machine
-/// (`transfer_in`'s `name`), so a named Cloud start runs at once instead of refusing.
+/// `--name` is taken: the chat here takes it (`agents chat new --name`), and its move carries the
+/// name to the machine (`transfer_in`'s `name`). `--force` is not: its `NAME-2` to `NAME-9` is the
+/// Cloud start's own (`cloud start-chat --force`).
 ///
 /// `--attach` is taken only when `attach` (the flag, [`attach_on`]) says so: the chat here gets the
 /// files with its first prompt (small ones inline, larger ones uploaded to it), and a move does not
@@ -98,7 +98,8 @@ pub(super) fn takes(start: &Start, machine: &Machine, attach: bool) -> Option<St
         // The Cloud start's own: a chat started here first would drop them.
         && start.account.is_none()
         && !start.make_room
-        && !start.no_focus;
+        && !start.no_focus
+        && !start.force;
     match machine {
         _ if !plain => None,
         Machine::New => Some("new".to_owned()),

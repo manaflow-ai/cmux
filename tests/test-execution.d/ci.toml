@@ -334,6 +334,10 @@ path = "tests/test_ci_fleet_vs_base.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_fleet_waits_fit_the_job.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_fork_runner_routing.py"
 lane = "linux-guard"
 
@@ -480,6 +484,10 @@ path = "tests/test_ci_ios_conventions_diff.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_ios_fast_cold_mac.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_ios_fast_dispatch.py"
 lane = "linux-guard"
 
@@ -570,10 +578,6 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 [[test]]
 
 path = "tests/test_ci_layout_reducer_warm_target.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_ios_fast_cold_mac.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1057,6 +1061,10 @@ reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). Fails when a
 
 [[test]]
 path = "tests/test_ci_reload_build_cache_keys.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_reload_build_no_cold_wait.py"
 lane = "linux-guard"
 
 [[test]]

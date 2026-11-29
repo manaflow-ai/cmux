@@ -330,6 +330,23 @@ jobs:
         if: ${{ steps.proved.outputs.go == 'true' }}
         with:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
+      # The record's two writes (the comment, the PR body's visual-diff line) go out on cmux-bot: the CI pool's
+      # tokens are read-only, so GitHub refused every post on them ("Resource not accessible by integration
+      # (addComment)", run 46250069353), and the gate trusts cmux-bot[bot] (proof_record.DEFAULT_BOTS), never
+      # github-actions[bot]. ios_verify.py uses it for those writes only and scrubs it from the head's scripts.
+      - name: Mint the cmux-bot post token
+        id: post-token
+        if: ${{ steps.proved.outputs.go == 'true' && vars.CMUX_BOT_APP_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-issues: write
+          permission-pull-requests: write
       - name: Run cmux ios verify and post the record
         id: verify
         if: ${{ steps.proved.outputs.go == 'true' }}
@@ -341,6 +358,7 @@ jobs:
           PR: ${{ inputs.pr }}
           SHA: ${{ inputs.sha }}
           GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN }}
+          CMUX_IOS_VERIFY_POST_TOKEN: ${{ steps.post-token.outputs.token }}
           GH_BUDGET_WAIT_MAX_SECONDS: 120
           # The CI Stack (dev) agent account (docs/ci/ios-e2e.md), so a pair-e2e step runs with
           # `cmux-ci run --sign-in agent`: without it ios_verify stops before the step (an unsigned one fails at
