@@ -1143,6 +1143,8 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     let local_app_file = local_app.as_ref().map(|a| a.path().to_owned());
     let peer_file = peer.as_ref().map(|a| a.path().to_owned());
     let carrier_file = crate::server::carrier::start(&hub, &home()).await;
+    #[cfg(unix)]
+    hung_holder::step("carrier");
     // A fleet host takes a new channel build within a minute (`cli/host_update_watch.rs`), only
     // from the daemon `acpmux.service` runs: one in another home (a test's, a second daemon's) leaves it.
     if home() == crate::config::default_home() {
@@ -1246,6 +1248,9 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // A daemon that serves for a minute resets its unit's restart delay (`daemon/restart_backoff.rs`).
     #[cfg(target_os = "linux")]
     restart_backoff::start(&hub.scope);
+    // The turn count as a file, for `host load` on a machine too busy to answer (`turns_file.rs`).
+    #[cfg(target_os = "linux")]
+    hub.start_turns_file();
     {
         let peers = hub.clone();
         hub.scope.spawn_until_cancelled("peer-start-gate", async move {

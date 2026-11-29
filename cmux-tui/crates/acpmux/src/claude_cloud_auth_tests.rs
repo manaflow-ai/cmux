@@ -156,7 +156,7 @@ async fn a_required_team_start_routes_past_a_per_home_file_without_the_origin() 
     assert_eq!(got[1], ("ANTHROPIC_API_KEY".to_owned(), PLACEHOLDER_KEY.to_owned()));
     // Another plane's per-home file still gets no team route from the image.
     std::fs::write(dir.join("model-plane.env"), "export OPENAI_BASE_URL='https://x/v1'\n").unwrap();
-    assert_eq!(required_team_pair(&inputs, |_| async { true }).await, None);
+    assert!(required_team_pair(&inputs, |_| async { true }).await.is_err());
 }
 
 #[tokio::test]
@@ -414,4 +414,15 @@ fn no_plane_drops_nothing() {
     let mut env = BTreeMap::new();
     drop_plane_pair(&mut env, &BTreeMap::new(), &BTreeMap::new());
     assert!(env.is_empty());
+}
+
+#[test]
+fn own_launch_drops_a_plane_host_base_url_in_another_form() {
+    let mut env = BTreeMap::new();
+    let effective = BTreeMap::from([
+        ("ANTHROPIC_BASE_URL".to_owned(), "https://coderouter.cmux.internal/".to_owned()),
+        ("ANTHROPIC_API_KEY".to_owned(), crate::cloud_model_plane::PLACEHOLDER.to_owned()),
+    ]);
+    drop_plane_pair(&mut env, &effective, &plane_pair());
+    assert_eq!(unset_of(&env), ["ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY"]);
 }
