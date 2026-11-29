@@ -33,6 +33,11 @@ import sys
 from pathlib import Path
 
 TEST_PATH = re.compile(r"(^|/)tests/|(^|/)tests?\.rs$|_tests?\.rs$")
+STRUCT_DEF_ANY = re.compile(r"(?m)^[ \t]*(?:pub(?:\([^)]*\))?\s+)?struct\s+([A-Z]\w*)\s*(?:<[^{;()]*>)?\s*(?:where[^{;()]*)?\{")
+# A named field at the struct body's top level: `name: Type` after `{`, `,` or a newline.
+FIELD = re.compile(r"(?:^|[{,\n])\s*(?:pub(?:\([^)]*\))?\s+)?(?:r#)?[a-z_]\w*\s*:(?!:)")
+MIN_FIELDS = 3
+OPT_OUT = "struct-literal-ok"
 STRUCT_DEF = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?struct\s+([A-Z]\w*)\s*(?:<[^{;]*>)?\s*(?:where[^{;]*)?\{")
 DERIVE_DEFAULT = re.compile(r"#\[derive\([^\]]*\bDefault\b")
 IMPL_DEFAULT = re.compile(r"\bimpl(?:\s*<[^>]*>)?\s+(?:[\w:]+::)?Default\s+for\s+([A-Z]\w*)\b")
@@ -41,6 +46,9 @@ LITERAL = re.compile(r"(?<![\w:])((?:\w+::)*)([A-Z]\w*)\s*\{")
 NOT_LITERAL_BEFORE = re.compile(r"\b(struct|enum|union|impl|trait|for|mod|type|where|dyn|as)\s+(?:[\w:<>, ]*\s)?$|->[^{;]*$|\bfn\b[^{;]*$")
 VENDORED = re.compile(r"(^|/)(vendor|third_party|generated)(/|$)")
 CFG_TEST_MOD = re.compile(r"#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{")
+HOW_NO_DEFAULT = ("give `{name}` `#[derive(Default)]` (or `#[cfg_attr(test, derive(Default))]`, or a test constructor) and "
+                  "end the literal with `..Default::default()`; if every field truly must be spelled out, add a "
+                  "`// struct-literal-ok: why` comment on its first line")
 HOW = "end it with `..Default::default()` (a pattern: `..`) so a field another change adds does not break it"
 
 
@@ -118,33 +126,41 @@ def has_rest(code: str, open_at: int, close_at: int) -> bool:
     return False
 
 
-def default_structs(repo: Path, paths: list[str]) -> set[str]:
-    """Struct names whose every named-field definition in PATHS implements Default (derive or impl)."""
-    defined: dict[str, list[bool]] = {}
+def struct_index(repo: Path, paths: list[str]) -> dict[str, tuple[bool, int, set[str]]]:
+    """Each named-field struct defined outside test code in PATHS: name -> (every definition implements Default,
+    the fewest named fields of any definition, the files that define it)."""
+    index: dict[str, tuple[bool, int, set[str]]] = {}
     impls: set[str] = set()
+    test_names: set[str] = set()
     for path in paths:
         try:
             text = (repo / path).read_text(errors="replace")
         except OSError:
             continue
-        if "struct" not in text and "Default" not in text:
+        if "struct" not in text:
+            if "Default" in text:
+                impls.update(IMPL_DEFAULT.findall(text))
             continue
         impls.update(IMPL_DEFAULT.findall(text))
-        lines = text.splitlines()
-        for i, line in enumerate(lines):
-            m = STRUCT_DEF.match(line)
-            if not m:
+        code = strip_code(text)
+        spans = test_spans(path, code)
+        for m in STRUCT_DEF_ANY.finditer(code):
+            name = m.group(1)
+            if any(a <= m.start() <= b for a, b in spans):
+                test_names.add(name)
                 continue
-            attrs = []
-            k = i - 1
-            while k >= 0 and (lines[k].lstrip().startswith(("#[", "///", "//", ")]", "#![")) or not lines[k].strip()
-                              or attrs and not lines[k].rstrip().endswith(("}", ";"))):
-                attrs.append(lines[k])
-                k -= 1
-                if len(attrs) > 40:
-                    break
-            defined.setdefault(m.group(1), []).append(bool(DERIVE_DEFAULT.search(" ".join(attrs))))
-    return {name for name, derives in defined.items() if all(d or name in impls for d in derives)}
+            # The attributes: the text since the previous item ended (`}`, `;` or `{`) in the original text.
+            cut = max(code.rfind(ch, 0, m.start()) for ch in "};{")
+            derives = bool(DERIVE_DEFAULT.search(text[cut + 1:m.start()]))
+            brace = m.end() - 1
+            body = code[brace + 1:close_brace(code, brace)]
+            fields = len(FIELD.findall(body))
+            old = index.get(name)
+            index[name] = (derives if old is None else old[0] and derives,
+                           fields if old is None else min(old[1], fields),
+                           ({path} if old is None else old[2] | {path}))
+    return {name: (all_default or name in impls, fields, files) for name, (all_default, fields, files) in index.items()
+            if name not in test_names}
 
 
 def test_spans(path: str, code: str) -> list[tuple[int, int]]:
@@ -158,9 +174,11 @@ def test_spans(path: str, code: str) -> list[tuple[int, int]]:
     return spans
 
 
-def findings(path: str, text: str, defaults: set[str], lines: set[int] | None) -> list[tuple[int, str]]:
-    """(line, name) for each literal of a Default struct in PATH's test code without `..`; LINES limits the
-    opening lines considered (None: every line)."""
+def findings(path: str, text: str, index: dict[str, tuple[bool, int, set[str]]],
+             lines: set[int] | None) -> list[tuple[int, str, bool]]:
+    """(line, name, has Default) for each literal or pattern in PATH's test code that names every field of a
+    product struct defined in another file, with MIN_FIELDS or more fields; LINES limits the opening lines
+    considered (None: every line). A line carrying OPT_OUT in a comment is left alone."""
     code = strip_code(text)
     spans = test_spans(path, code)
     if not spans:
@@ -172,7 +190,8 @@ def findings(path: str, text: str, defaults: set[str], lines: set[int] | None) -
     found = []
     for m in LITERAL.finditer(code):
         name = m.group(2)
-        if name not in defaults:
+        known = index.get(name)
+        if known is None or known[1] < MIN_FIELDS or path in known[2]:
             continue
         prefix = m.group(1).rstrip(":").rsplit("::", 1)[-1]
         if prefix[:1].isupper() or prefix == "Self":
@@ -193,7 +212,10 @@ def findings(path: str, text: str, defaults: set[str], lines: set[int] | None) -
         # A block after a condition (`if x == Name {`), not a literal: Rust forbids a bare struct literal there.
         if re.search(r"\b(if|while|match|in)\b[^;{}]*$", code[line_start:at]) and not re.search(r"[=(,]\s*$", code[line_start:at]):
             continue
-        found.append((lineno, name))
+        line_text = text.splitlines()[lineno - 1] if lineno <= text.count("\n") + 1 else ""
+        if OPT_OUT in line_text:
+            continue
+        found.append((lineno, name, known[0]))
     return found
 
 
@@ -236,25 +258,26 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     repo = Path(args.repo).resolve()
     paths = rust_files(repo)
-    defaults = default_structs(repo, paths)
+    index = struct_index(repo, paths)
     rows = []
     if args.cmd == "list":
         for path in paths:
             text = read_at(repo, None, path)
             if text and "{" in text:
-                rows += [(path, line, name) for line, name in findings(path, text, defaults, None)]
-        for path, line, name in rows:
-            print(f"{path}:{line}: {name}")
+                rows += [(path, line, name, dflt) for line, name, dflt in findings(path, text, index, None)]
+        for path, line, name, dflt in rows:
+            print(f"{path}:{line}: {name}{'' if dflt else ' (no Default)'}")
         print(f"{len(rows)} test literal(s) of a Default struct name every field", file=sys.stderr)
         return 0
     head = None if args.head == "HEAD" else args.head
     for path, lines in sorted(added_lines(repo, args.base, args.head).items()):
         text = read_at(repo, head, path)
         if text:
-            rows += [(path, line, name) for line, name in findings(path, text, defaults, lines)]
-    for path, line, name in rows:
-        print(f"::error file={path},line={line}::{path}:{line}: this test builds `{name}` (it implements Default) "
-              f"naming every field; {HOW}")
+            rows += [(path, line, name, dflt) for line, name, dflt in findings(path, text, index, lines)]
+    for path, line, name, dflt in rows:
+        how = HOW if dflt else HOW_NO_DEFAULT.format(name=name)
+        print(f"::error file={path},line={line}::{path}:{line}: this test builds `{name}` (defined in another file) "
+              f"naming every field, so a field another pull request adds breaks the build; {how}")
     if rows:
         print(f"test struct literals: {len(rows)} new literal(s) name every field of a Default struct "
               f"(cmuxterm-hq docs/handbook/test-literal-names-every-field.md)", file=sys.stderr)
