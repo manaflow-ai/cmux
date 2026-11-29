@@ -239,6 +239,7 @@ jobs:
         env:
           # GITHUB_TOKEN is gh_budget_wait.cjs's spare when the App budget runs dry.
           SPARE_READ_TOKEN: ${{ github.token }}
+          GH_BUDGET_WAIT_MAX_SECONDS: ${{ github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.event.schedule != '17 */6 * * *' && '480' || '3900' }}
           FORCE_BUILD: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.force == 'true' && 'true' || 'false' }}
           FAST_BUILD: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.fast == 'true' && 'true' || 'false' }}
           BUILD_ONLY: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.build_only == 'true' && 'true' || 'false' }}
