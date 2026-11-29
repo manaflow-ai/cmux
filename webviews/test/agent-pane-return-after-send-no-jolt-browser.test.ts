@@ -136,6 +136,10 @@ await requireBrowserLane("agent-pane-return-after-send-no-jolt-browser.test.ts",
       try {
         const page = await pane.open({ width: 900, height: 760 });
         await settle(page);
+        // Leo's condition: "my messages dont auto scroll me to the bottom" (`agentPane.scrollToBottomOnSend`
+        // off; on by default, composerSettings.ts).
+        await page.evaluate(() => window.cmuxAcpmuxComposer?.({ scrollToBottomOnSend: false }));
+        await settle(page);
         // A tall draft, so the room held when the reader scrolls up is taller than the stack after the send.
         await page.locator(COMPOSER_EDITOR).first().click();
         for (let line = 0; line < 7; line++) {
