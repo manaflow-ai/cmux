@@ -217,6 +217,7 @@ final class CEFLayerHosting {
     ///   - refreshIntervals: the shortest frame interval of each display, which cap the wait
     ///     (``CEFResizeSyncDeadline``); tests pass fixed rates.
     ///   - resizeFences: the process's open window fences (``CEFRuntime/resizeFences``) by default.
+    ///   - joinsFences: whether resizes join them; ``resizeFenceAllowed`` (off) by default, tests of the fence pass true.
     init(isEnabled: @escaping () -> Bool = { true },
          schedule: @escaping Scheduler = { CEFLayerHosting.atEndOfTurn($0) },
          makePage: @escaping (CGRect) -> CEFHostedPageView = { CEFHostedPageView(frame: $0) },
@@ -391,13 +392,13 @@ final class CEFLayerHosting {
     }
 
     /// The host view took a new size in this turn (`CEFHostView.setFrameSize`; the fork's tracker resized the page window
-    /// in that call). In a page sync (S5: a drag, a key resize or a pane spring, ``inPaneDrag``) a hosted page joins the
-    /// window's resize fence for this turn (fork API 32, ``CEFResizeFence``): the render server shows this commit with the
-    /// page's first frame at the new size, and the main thread waits for nothing. Outside a page sync, below the fork
-    /// version, or not hosted, nothing happens: the page shows its last frame until its next one, as before.
+    /// in that call). With the fence on (``joinsFences``: `CMUX_CEF_RESIZE_FENCE=1`, a measured arm; off by default,
+    /// ``ResizeNeverWaitsTests``), in a page sync (S5: a drag, a key resize or a pane spring, ``inPaneDrag``) a hosted page
+    /// joins the window's resize fence for this turn (fork API 32, ``CEFResizeFence``): the render server shows this
+    /// commit with the page's first frame at the new size, and the next step's drawing waits on the main thread for that
+    /// held commit. Otherwise nothing happens: the page shows its last frame until its next one, and trails its pane.
     /// A page that missed its frame once in this drag (``fenceMissedInDrag``) joins no more fences until the drag
-    /// ends: a page slower than the display then never holds the window's commits, and every other pane keeps the
-    /// display's rate while that page shows its last frame until its next, as a page outside a page sync does.
+    /// ends: a page slower than the display then never holds the window's commits.
     func pageViewResized() { // perf-hot: 0.05ms cef-geometry (each hosted page, each motion frame)
         // A detached page (``isDetached``: headless, off screen, in a divider drag) has no frame to present to the window's
         // fence, so joining it only costs the fence its whole deadline (nightly c6ff12463: 18 joins, 18 misses).
@@ -427,14 +428,13 @@ final class CEFLayerHosting {
     }
 
     /// A layout change that shows in one commit resizes the view next (`owed`), or no longer does (a change taken back
-    /// before it showed): the resize that shows it joins the window's resize fence (``pageViewResized()``), with the GPU's
-    /// deadline at ``commitFenceRefreshes`` refreshes. So the frame that shows a zoom of the page's pane shows the page's
-    /// own frame at the zoomed size, as Chrome shows a window's resize, not its old frame at the old size beside the
-    /// page's backdrop for the refreshes Chromium takes to lay out again (Lawrence 2026-11-20, the AWS console: two
-    /// white frames and a relayout in each zoom). The main thread waits for nothing; the render server holds the
-    /// window's commit at most the deadline and one refresh. Below fork API 34, or with a page in its own window, no
-    /// resize joins a fence (``joinsResizeFence``): the page takes the commit's size ahead instead
-    /// (`CEFTabContentView+PaneCommit`).
+    /// before it showed). With the fence on (``joinsResizeFence``: `CMUX_CEF_RESIZE_FENCE=1`, a measured arm) the resize
+    /// that shows it joins the window's resize fence (``pageViewResized()``), with the GPU's deadline at
+    /// ``commitFenceRefreshes`` refreshes: the render server holds the window's commit for the page's own frame at the
+    /// zoomed size, at most the deadline and one refresh, as Chrome shows a window's resize (Lawrence 2026-11-20, the AWS
+    /// console: two white frames and a relayout in each zoom). Off (the default: no resize waits for a page), below fork
+    /// API 34, or with a page in its own window, no resize joins a fence: the page takes the commit's size ahead instead
+    /// and trails its pane (`CEFTabContentView+PaneCommit`).
     func paneCommitWillResize(_ owed: Bool) {
         guard owed || !commitResizeEnds else { return }
         commitResizeOwed = owed

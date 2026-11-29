@@ -456,12 +456,10 @@ private final class LiveResizeWindow: NSWindow {
     }
 }
 
-/// Window frame sync (fork API 32, hq#11877), a measured arm since 2026-11-28 (`CMUX_CEF_RESIZE_FENCE=1`; off by default:
-/// no resize waits for a page, ``ResizeNeverWaitsTests``). These tests turn it on (`joinsFences: true`) and pin its
-/// mechanics: in a page sync (S5: a drag, a key resize, a pane spring) every resize of a
-/// hosted page's view hands the fork the window's Core Animation fence for this turn, one fence per window per turn,
-/// and the main thread never waits for it. Outside a page sync, or with the page in its own window, no fence is asked.
-/// The fence here is a port of the test's own (its receive right kept, so its send rights can be counted).
+/// Window frame sync (fork API 32, hq#11877), off by default since 2026-11-28 (``ResizeNeverWaitsTests``), on here
+/// (`joinsFences: true`): in a page sync (S5: a drag, a key resize, a pane spring) every resize of a hosted page's view
+/// hands the fork the window's fence for the turn, one per window per turn, never waited for on the main thread; none
+/// outside one or alone in its window. The fence is the test's own port (receive right kept: send rights are counted).
 @MainActor
 @Suite(.closesItsWindows) struct CEFResizeFenceWiringTests {
     final class FenceFork {
