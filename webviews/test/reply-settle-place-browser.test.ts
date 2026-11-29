@@ -26,7 +26,7 @@ type Sample = {
 
 type Scenario = {
   name: string;
-  /** Where the kept `worked-u` row was drawn before the turn ended, when it moves (a kept row sliding through the reply's place). */
+  /** Where the turn's header (`worked-u`) was drawn before the turn ended, when it moves (a kept row sliding through the reply's place). */
   wasTop?: number;
   after: Array<{ id: string; kind: string; top: number; height: number; className?: string }>;
 };
@@ -171,11 +171,16 @@ function page() {
 
 function runScenario(scenario: Scenario) {
   const p = page();
-  p.draw("working-u", "working", 0, 34);
+  // The running turn's header is its `worked-u` row in its running phase, the row its end keeps (#50242:
+  // one id, kind and element from the turn's start to its end), holding the ended line's chevron slot
+  // unseen (turnFold.ts `isLiveClockNode`). Where a scenario moves it, it was drawn at `wasTop`.
+  const header = p.draw("worked-u", "worked", scenario.wasTop ?? 0, 34);
+  const chevron = p.dom.window.document.createElement("span");
+  chevron.className = "cv-worked__chevron is-reserved";
+  header.append(chevron);
   p.draw("work", "activity", 34, 260);
   p.draw("answer-old", "assistant", 294, 120);
   p.draw(LIVE_THINKING, "thinking", 414, 22);
-  if (scenario.wasTop !== undefined) p.draw("worked-u", "worked", scenario.wasTop, 34);
   const capture = captureTurnEnd(p.thread, p.thread, [row("worked-u", "worked"), row("answer-old")], "chat")!;
   p.thread.replaceChildren();
   for (const item of scenario.after) p.draw(item.id, item.kind, item.top, item.height, item.className);

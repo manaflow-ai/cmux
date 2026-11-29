@@ -14,7 +14,10 @@ final class TerminalComposerDockUITests: XCTestCase {
     func testDockFollowsClassicComposerRules() throws {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle"]
+        // The key row's own rules run with it kept over the keyboard: the shipped tuck (`both`,
+        // #61378) folds it away while the composer is in use, and TerminalComposerTuckUITests covers that.
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle",
+                                "-cmuxMobileComposerTuck", "chrome"]
         app.launch()
 
         let field = app.textViews["terminal.composer.field"]

@@ -467,6 +467,16 @@ fn run_tag() -> String {
     format!("jr-{}", out.iter().rev().collect::<String>())
 }
 
+/// The client the journey's machine file writes, session mints and execs go out on.
+fn exec_client(ua: &str) -> Result<reqwest::Client, String> {
+    cmux_egress::client_builder("cmux_tui::cli::cloud_journey")
+        .default_headers(cmux_build_space::headers().map_err(|e| e.to_string())?)
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(ua)
+        .build()
+        .map_err(|e| e.to_string())
+}
+
 /// One machine's exec, through a client session minted once and reused, or through the cmux API's
 /// exec route on a provider with no client sessions (cloud_client_session.rs's two routes).
 struct Exec<'a> {
@@ -694,12 +704,7 @@ async fn journey(global: &GlobalArgs, args: &Args) -> Result<i32, String> {
         Duration::from_secs(120),
     )
     .map_err(|e| e.to_string())?;
-    let exec_client = cmux_egress::client_builder("cmux_tui::cli::cloud_journey")
-        .default_headers(cmux_build_space::headers().map_err(|e| e.to_string())?)
-        .redirect(reqwest::redirect::Policy::none())
-        .user_agent(ua)
-        .build()
-        .map_err(|e| e.to_string())?;
+    let exec_client = exec_client(ua)?;
     let scope = Scope::new(&api, args.team.as_deref()).map_err(|e| e.to_string())?;
 
     sweep_step(&mut j, &http, &base).await;
@@ -1201,13 +1206,14 @@ async fn start_stub(
         (shq(STUB_LOG), shq(STUB_READY), shq(STUB_FILE), shq(STUB_SCRIPT));
     let command = format!(
         "rm -f {log} {ready}; (nohup python3 {file} --port 0 --script {script} --nonce {n} --log {log} --ready-file {ready} >{log}.out 2>&1 &); \
-         for i in $(seq 50); do [ -s {ready} ] && break; sleep 0.2; done; \
+         for i in $(seq 300); do [ -s {ready} ] && break; sleep 0.2; done; \
          port=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[\"port\"])' {ready} 2>/dev/null); \
-         [ -n \"$port\" ] && curl -fsS -m 2 \"http://127.0.0.1:$port/__stub/info\" | grep -q {n} || {{ echo stub-down; tail -5 {log}.out; exit 1; }}; \
+         [ -n \"$port\" ] && curl -fsS -m 2 \"http://127.0.0.1:$port/__stub/info\" | grep -q {n} || {{ echo stub-down after 60 s; pgrep -af {file} || echo stub process exited; tail -5 {log}.out; exit 1; }}; \
          echo \"@@port $port\"; {point}",
         n = shq(nonce)
     );
-    let r = exec.run(&command, 60_000).await?;
+    // A cold 2-vCPU machine took 33 s for its first exec (cloud-chaos 46229505919); 10 s was too short.
+    let r = exec.run(&command, 120_000).await?;
     if !r.stdout.contains("stub-ready") {
         return Err(format!(
             "exit {} {} {}",
