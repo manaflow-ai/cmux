@@ -1887,11 +1887,11 @@ class RustWorkspacesTierTests(unittest.TestCase):
         names = list(self.steps)
         self.assertLess(names.index("CI tier of this head"), names.index("Plan the workspaces this change reaches"))
 
-    def test_only_none_skips_the_lock_check_and_the_plan(self) -> None:
-        # #61781 also skips them when the diff touches no Cargo manifest, lock or toolchain file.
+    def test_none_skips_the_plan_but_not_the_lock_check(self) -> None:
+        # #61781 skips the lock check only when the diff touches no Cargo manifest, lock or toolchain file; tier
+        # none no longer skips it (2026-11-29: #67155 merged a stale cmux-tui/Cargo.lock under tier none).
         for name in ("Set up pinned Rust (lock check)", "Every Cargo.lock matches its manifests"):
-            self.assertEqual(self.steps[name].get("if"),
-                             "${{ steps.tier.outputs.tier != 'none' && steps.diff.outputs.locks != 'false' }}", name)
+            self.assertEqual(self.steps[name].get("if"), "${{ steps.diff.outputs.locks != 'false' }}", name)
         plan = self.steps["Plan the workspaces this change reaches"]
         self.assertEqual(plan["env"]["TIER"], "${{ steps.tier.outputs.tier }}")
         self.assertIn('if [[ "$TIER" == none ]]; then\n  echo "jobs=[]" >> "$GITHUB_OUTPUT"', plan["run"])

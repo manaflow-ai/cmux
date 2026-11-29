@@ -74,6 +74,13 @@ class DiffGate(unittest.TestCase):
             self.assertLess(gate, names.index(name))
             self.assertIn(f"steps.diff.outputs.{key} != 'false'", step(name)["if"])
 
+    def test_lock_check_reads_no_tier(self):
+        # 2026-11-29 #67155: tier=none (post-merge tier) skipped the lock check on a manifest change; a stale
+        # cmux-tui/Cargo.lock merged and turned three base checks red. Only the diff gate may skip it.
+        for name in ("Set up pinned Rust (lock check)", "Every Cargo.lock matches its manifests"):
+            with self.subTest(name=name):
+                self.assertNotIn("steps.tier", step(name)["if"])
+
 
 if __name__ == "__main__":
     unittest.main()
