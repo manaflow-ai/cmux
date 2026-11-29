@@ -56,6 +56,7 @@ import Testing
     @Test func onePressOnTheTitleOpensTheRow() throws {
         let (window, row) = try chiefRow(.builtIn)
         defer { window.close() }
+        window.orderFrontRegardless() // AppKit delivers no press to a window off screen
         #expect(!window.isKeyWindow)
         var opened = 0
         row.onPress = { opened += 1 }
