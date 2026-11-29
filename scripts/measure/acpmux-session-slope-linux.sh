@@ -49,6 +49,8 @@ acpmux_exe="${acpmux_bin:-$tui_target/release/acpmux}"
 keep="${FAST_CHECKS_OUT:+$FAST_CHECKS_OUT/acpmux-slope}"
 work="$(mktemp -d /tmp/acpmux-slope.XXXXXX)"
 trap 'rm -rf "$work"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 chmod 700 "$work"
 out="${keep:-$work/out}"
 mkdir -p "$out"
