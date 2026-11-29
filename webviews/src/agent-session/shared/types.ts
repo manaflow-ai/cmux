@@ -11,6 +11,9 @@ export type AgentSessionTheme = {
   softText: string;
   accent: string;
   accentSoft: string;
+  /// The least share of `text` (a percentage) at which a tool row's ink reads at 4.5:1 on the window
+  /// (`ThemeTokens.toolRowInkFloor`); the rows draw at their instrument level or this, the higher.
+  toolRowInkFloor?: string;
   /// A lit (pressed, on) control's glyph or label: the accent lifted to at least the muted text's
   /// contrast (`ThemeTokens.litGlyph`); without it, `accent`.
   litGlyph?: string;
