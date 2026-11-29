@@ -3243,6 +3243,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/machine_echo",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/share_host_status",
       "params": true,
       "result": true
@@ -5450,14 +5456,22 @@
     },
     "HereDeviceKind": {
       "description": "The kind of device a heartbeat comes from.",
-      "enum": [
-        "mac",
-        "vm",
-        "phone",
-        "web",
-        "other"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "mac",
+            "vm",
+            "phone",
+            "web"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "Also any kind a newer client sends that this daemon doesn't know.",
+          "type": "string"
+        }
+      ]
     },
     "HereKind": {
       "enum": [
