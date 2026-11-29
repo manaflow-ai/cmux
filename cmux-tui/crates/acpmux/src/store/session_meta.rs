@@ -233,6 +233,10 @@ pub struct SessionMeta {
     /// only, never stored: after a daemon restart the agent asks the person again.
     #[serde(skip)]
     pub person_prompt: Option<String>,
+    /// For an `unshaped` start, the pool rules it failed, comma-joined (`lifecycle.rs` `failed`):
+    /// `not_person`, `session_env`, `route`, ... The answer carries it (`startPoolWhy`). Never stored.
+    #[serde(skip)]
+    pub start_pool_why: Option<String>,
     #[serde(default)]
     pub last_prompt: Option<String>,
     #[serde(default)]

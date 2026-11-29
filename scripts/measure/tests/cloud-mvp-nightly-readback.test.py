@@ -242,5 +242,40 @@ class AppTrustTest(unittest.TestCase):
         self.assertNotIn("app_trust", gate)
 
 
+class WindowPickTest(unittest.TestCase):
+    """Run 46245369027: Cmd-N and the window shot went to a window that was not the one on screen (an all-white shot,
+    the person's window still on its terminal). The pick takes an on-screen window first, then the key one."""
+
+    def pick(self, windows):
+        old = rb.lkr.cua
+        rb.lkr.cua = lambda tool, args, timeout=90: {"structuredContent": {"windows": windows}}
+        try:
+            return rb.lkr.window_of(1)
+        finally:
+            rb.lkr.cua = old
+
+    def test_a_larger_off_screen_window_loses_to_the_one_on_screen(self):
+        self.assertEqual(self.pick([
+            {"window_id": 83, "is_on_screen": False, "bounds": {"width": 1200, "height": 800}},
+            {"window_id": 72, "is_on_screen": True, "bounds": {"width": 1100, "height": 720}}]), 72)
+
+    def test_the_key_window_wins_among_those_on_screen(self):
+        self.assertEqual(self.pick([
+            {"window_id": 5, "is_on_screen": True, "bounds": {"width": 1400, "height": 900}},
+            {"window_id": 6, "is_on_screen": True, "is_key": True, "bounds": {"width": 1100, "height": 720}}]), 6)
+
+    def test_no_on_screen_field_keeps_the_largest(self):
+        self.assertEqual(self.pick([
+            {"window_id": 1, "bounds": {"width": 300, "height": 200}},
+            {"window_id": 2, "bounds": {"width": 1100, "height": 720}}]), 2)
+
+    def test_the_composer_miss_names_where_cmd_n_went(self):
+        step = {"cmd_n_window": 83, "windows": [rb.window_brief(
+            {"window_id": 83, "title": "", "is_on_screen": False, "bounds": {"width": 1100, "height": 720}})]}
+        note = rb.windows_note(step)
+        self.assertIn("window 83", note)
+        self.assertIn("'on_screen': False", note)
+
+
 if __name__ == "__main__":
     unittest.main()
