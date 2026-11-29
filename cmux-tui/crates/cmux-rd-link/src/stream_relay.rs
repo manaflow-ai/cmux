@@ -190,8 +190,8 @@ impl StreamRelay {
             if let Some(e) = self.tcp.take_error().map_err(|e| e.to_string())? {
                 return Err(format!("connect: {e}"));
             }
-            match self.tcp.peer_addr() {
-                Ok(_) => {
+            match sys::stream_connected(&self.tcp) {
+                Ok(true) => {
                     self.phase = Phase::Open { deadline_us };
                     if let Some(name) = self.tls_name.clone() {
                         let mut tls = rustls::ClientConnection::new(tls_config()?, name)
@@ -200,8 +200,10 @@ impl StreamRelay {
                         self.tls = Some(Box::new(tls));
                     }
                 }
-                Err(_) if now_us >= deadline_us => return Err("connect timed out".to_owned()),
-                Err(_) => return Ok(()),
+                Ok(false) | Err(_) if now_us >= deadline_us => {
+                    return Err("connect timed out".to_owned());
+                }
+                Ok(false) | Err(_) => return Ok(()),
             }
         }
         if !self.is_ready() && self.deadline_us().is_some_and(|at| now_us >= at) {
@@ -452,8 +454,9 @@ mod tests {
         // Windows retries the SYN after a refusal and a failed nonblocking connect may not
         // wake WSAPoll or set SO_ERROR (net_windows.rs), so there the relay's connect
         // deadline ends it ("connect timed out"): the poll gets the real clock, and the test
-        // waits past CONNECT_US. Run 46188133816 (Windows selftest) polled at 0 and never
-        // reached the deadline: "never failed" after 5 s.
+        // waits past CONNECT_US. Run 46188133816 polled at 0 and never reached the deadline;
+        // run 46206345480 reached it, but getpeername said connected, so the relay went Open
+        // (sys::stream_connected now asks SO_CONNECT_TIME there).
         let start = std::time::Instant::now();
         let bound =
             std::time::Duration::from_micros(CONNECT_US) + std::time::Duration::from_secs(5);
