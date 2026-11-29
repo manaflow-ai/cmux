@@ -8,6 +8,13 @@ final class TerminalKeyRowOnDemandUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    /// The key is laid out open (its 28 pt slot) and inside the window.
+    @MainActor
+    static func onScreen(_ key: XCUIElement, in app: XCUIApplication) -> Bool {
+        let frame = key.frame, window = app.windows.firstMatch.frame
+        return frame.height >= 27.5 && frame.minY >= window.minY && frame.maxY <= window.maxY
+    }
+
     @MainActor
     func testKeyRowShowsWithTheKeyboardUpOrDown() {
         XCUIDevice.shared.orientation = .portrait
@@ -25,7 +32,7 @@ final class TerminalKeyRowOnDemandUITests: XCTestCase {
         XCTAssertFalse(keyboard.exists)
         // Keyboard down: the key row is at the bottom (classic; Leo, 2026-11-29: "the old version
         // showed it when teh keyboard was down").
-        XCTAssertTrue(key.waitForExistence(timeout: 5) && key.isHittable, "the key row shows with the keyboard down")
+        XCTAssertTrue(key.waitForExistence(timeout: 5) && Self.onScreen(key, in: app), "the key row shows with the keyboard down (\(key.frame))")
         XCTAssertEqual(key.label, "Show Keyboard")
 
         field.tap()
@@ -50,7 +57,7 @@ final class TerminalKeyRowOnDemandUITests: XCTestCase {
         // stays (Leo, 2026-11-29: "when you scroll up it disappears").
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)))
-        XCTAssertTrue(key.exists && key.isHittable, "the key row stays when the terminal scrolls up")
+        XCTAssertTrue(key.exists && Self.onScreen(key, in: app), "the key row stays when the terminal scrolls up (\(key.frame))")
         attach("2b-scrolled-up-keys-stay")
 
         // A finger's tap in the key's middle (not `tap()`, which first asks XCUITest's hit point).
@@ -58,7 +65,7 @@ final class TerminalKeyRowOnDemandUITests: XCTestCase {
             key.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5), "a tap on the keyboard key did not reach it")
         }
-        XCTAssertTrue(key.exists && key.isHittable, "the key row stays when the keyboard goes down")
+        XCTAssertTrue(key.waitForExistence(timeout: 5) && Self.onScreen(key, in: app), "the key row stays when the keyboard goes down (\(key.frame))")
         attach("3-keyboard-down-again")
     }
 
