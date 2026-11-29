@@ -150,7 +150,7 @@ impl Hub {
             let Some(command) = st.lock().unwrap_or_else(|e| e.into_inner()).check.clone() else {
                 return;
             };
-            let cwd = PathBuf::from(session.meta().cwd.clone());
+            let cwd = PathBuf::from(session.read_meta(|m| m.cwd.clone()));
             let lock = FOLDERS
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())

@@ -168,7 +168,7 @@ impl Hub {
         if session.status() != SessionStatus::Closed {
             return false;
         }
-        if session.meta().moved_to.is_some() {
+        if session.read_meta(|m| m.moved_to.clone()).is_some() {
             return true;
         }
         // A move only begun is not: a stopped chat is closed for its whole move.
@@ -777,7 +777,8 @@ impl Hub {
         steps.step("fence");
         let mut replace_native = false;
         if let Some(g) = &guard {
-            let replaceable = old.as_ref().and_then(|o| o.meta().agent_session_id);
+            let replaceable =
+                old.as_ref().and_then(|o| o.read_meta(|m| m.agent_session_id.clone()));
             let (meta, replace) =
                 self.guard_session(&bundle, g, text("cwd"), &from, replaceable.as_deref()).await?;
             replace_native = replace;
@@ -825,7 +826,7 @@ impl Hub {
         steps.step("meta_edits");
         if let Some(old) = old.as_ref() {
             if let Some(g) = &guard
-                && g.folder(&old.meta().cwd.to_string_lossy()).await.is_none()
+                && g.folder(&old.read_meta(|m| m.cwd.clone()).to_string_lossy()).await.is_none()
             {
                 return Err(transfer_error(
                     "exists",

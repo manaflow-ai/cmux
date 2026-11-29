@@ -36,7 +36,7 @@ pub(super) async fn info(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<
     if params.get("includeLiveTree") == Some(&Value::Bool(true))
         && matches!(conn.origin, Origin::Local | Origin::LocalApp)
     {
-        let cwd = s.meta().cwd;
+        let cwd = s.read_meta(|m| m.cwd.clone());
         detail.set("liveTree", live_tree::read(&cwd).await);
     }
     if let Some(obj) = detail.as_object_mut() {
@@ -64,10 +64,13 @@ pub(super) async fn info(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<
     if conn.origin == Origin::Local
         && let Some(obj) = detail.as_object_mut()
     {
-        obj.insert("sessionEnv".into(), json!(crate::session_env::shown(&s.meta().session_env)));
+        obj.insert(
+            "sessionEnv".into(),
+            json!(crate::session_env::shown(&s.read_meta(|m| m.session_env.clone()))),
+        );
         // The cmux workspace the chat was recorded for (`workspace_purge.rs`), so the
         // daemon's phone relay can keep an incognito workspace's chats off a phone.
-        obj.insert("workspaceId".into(), json!(s.meta().workspace_id));
+        obj.insert("workspaceId".into(), json!(s.read_meta(|m| m.workspace_id.clone())));
     }
     // One message carries it whole, its largest fields trimmed if need be: a detail refused
     // as too large is refused again on every read (`hub/reply_fit.rs`).
