@@ -165,11 +165,11 @@ jobs:
 
       # A gateway Mac's own ~/.local/bin/cmux-ci can be older than the controller's; unreachable, it is used as is.
       - name: Fleet client from the controller
-        if: ${{ vars.CMUX_(github.repository_owner == 'manaflow-ai' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_SIM_LOOP_FLEET) != '0' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository))_CONTROLLER != '' }}
+        if: ${{ vars.CMUX_FLEET_CONTROLLER != '' }}
         continue-on-error: true
         uses: ./.github/actions/fleet-client
         with:
-          controller: ${{ vars.CMUX_(github.repository_owner == 'manaflow-ai' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_SIM_LOOP_FLEET) != '0' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository))_CONTROLLER }}
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
 
       - name: Drive the composer and terminal keyboard on a fleet simulator (XCUITest)
         id: run
@@ -232,5 +232,5 @@ jobs:
             artifacts/ios-sim/ui-video.mp4
             artifacts/ios-sim/SUMMARY.md
             artifacts/ios-sim/ui-tests-failures.txt
-          retention-days: 7
+          retention-days: 3
           if-no-files-found: warn
