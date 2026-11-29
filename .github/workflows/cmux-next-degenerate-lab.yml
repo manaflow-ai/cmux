@@ -63,7 +63,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      actions: read
+      actions: read  # the artifacts, runs and jobs reads of "Look for tonight's run"
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       run: ${{ steps.plan.outputs.run }}
@@ -97,14 +97,39 @@ jobs:
           echo "hit=$hit" >> "$GITHUB_OUTPUT"
           echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
 
+      # A marker miss asks this workflow's own runs (#66957): a push run today whose report marked the day done.
+      # Run 46217841615 (02:53Z) found no cache marker 29 min after 46207768846 saved one and ran the whole matrix
+      # again (590 job-min). Leo, 2026-11-28: "de facto, im asking for 99% fewer minutes of ci time, period."
+      - name: Look for tonight's run in this workflow's runs
+        id: done-api
+        if: github.event_name == 'push' && steps.done.outputs.hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          day="$(date -u +%Y-%m-%d)"
+          runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/cmux-next-degenerate-lab.yml/runs?event=push&branch=$GITHUB_REF_NAME&created=%3E%3D${day}T00:00:00Z&per_page=50" \
+            --jq ".workflow_runs[] | select(.id != $GITHUB_RUN_ID) | .id")" || { echo "the runs list failed: planning the lab"; exit 0; }
+          for id in $runs; do
+            marked="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?filter=latest&per_page=100" \
+              --jq '.jobs[] | select(.name == "report") | .steps[] | select(.name == "Mark tonight'"'"'s run done") | .conclusion' || true)"
+            if grep -qx success <<<"$marked"; then
+              echo "run $id already marked $day done: no lab run"
+              echo "hit=true" >> "$GITHUB_OUTPUT"
+              echo "run_id=$id" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "no push run marked $day done: planning the lab"
+
       # A skipped push carries tonight's result: a red night's marker used to make every later push that day a
       # plan-only success (46214298316 after 46207768846 failed 12 of 12 legs), and NOW dropped the red row while
       # nightly-next was still red. An unread or unfinished run carries nothing, as before.
       - name: Carry tonight's result
-        if: steps.done.outputs.hit == 'true' && steps.done.outputs.run_id != ''
+        if: (steps.done.outputs.hit == 'true' && steps.done.outputs.run_id != '') || (steps.done-api.outputs.hit == 'true' && steps.done-api.outputs.run_id != '')
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ steps.done.outputs.run_id }}
+          RUN_ID: ${{ steps.done.outputs.run_id || steps.done-api.outputs.run_id }}
         run: |
           set -uo pipefail
           conclusion="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq '.conclusion // ""' 2>/dev/null || true)"
@@ -118,7 +143,7 @@ jobs:
 
       - name: Plan the jobs
         id: plan
-        if: steps.done.outputs.hit != 'true'
+        if: steps.done.outputs.hit != 'true' && steps.done-api.outputs.hit != 'true'
         run: |
           set -euo pipefail
           matrix="$(python3 -I scripts/cmux-next/degenerate-lab/lab.py plan --preset "$PRESET")"
