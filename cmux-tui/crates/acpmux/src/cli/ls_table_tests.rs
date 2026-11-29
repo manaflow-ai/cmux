@@ -47,7 +47,6 @@ fn the_default_lists_only_live_named_lanes_and_counts_the_rest() {
 fn all_lists_the_hidden_rows_and_a_filter_hides_none() {
     let rows = vec![lane("a"), with(lane("old"), json!({"status": "closed", "state": "closed"}))];
     let all = render(&rows, Some(&[]), View { all: true, wide: false }, false, NOW);
-    // A closed session's STATE is done (#60668).
     let old_row = |out: &str| out.lines().any(|l| l.starts_with("old ") && l.contains(" done "));
     assert!(old_row(&all), "{all}");
     assert!(!all.contains("hidden"), "{all}");
@@ -70,7 +69,6 @@ fn a_named_session_whose_name_looks_generated_is_kept() {
 
 #[test]
 fn stuck_says_why_in_a_few_words() {
-    // STATE is one of four (#60668): a running row works, a failed or sandbox-refused one errored.
     let cases = [
         (json!({"pendingPermissions": 1}), "waiting", "permission"),
         (json!({"pendingPermissions": 2}), "waiting", "2 permissions"),

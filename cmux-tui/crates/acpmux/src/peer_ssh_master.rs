@@ -95,11 +95,9 @@ pub(crate) fn options(path: &Path) -> Option<[String; 10]> {
 impl Peer {
     /// This peer's ssh program and socket directory.
     pub(in crate::peer) fn ssh_mux(&self) -> SshMux {
-        // A test's ssh program and socket directory live on its own peer (`ssh_mux_override`),
-        // never PATH or a process-wide map: same-named peers of parallel tests stay apart. A
-        // test that set none runs no master options: no socket under a real home.
         #[cfg(test)]
         {
+            // A test that set none runs no master options: no socket under a real home.
             self.ssh_mux_override
                 .get()
                 .cloned()

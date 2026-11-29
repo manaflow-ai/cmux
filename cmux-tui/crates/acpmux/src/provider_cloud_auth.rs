@@ -306,24 +306,19 @@ where
         if provider.key_vars().iter().any(|k| own(k)) {
             return Mode::Own("key");
         }
+        // The two Google switches choose only when "true": a "false" one is no choice.
+        let switches = ["GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_GCA"];
         let google_switch = || {
-            ["GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_GCA"]
-                .iter()
-                .any(|k| var(k).is_some_and(|v| v.trim().eq_ignore_ascii_case("true")))
+            switches.iter().any(|k| var(k).is_some_and(|v| v.trim().eq_ignore_ascii_case("true")))
         };
         let switched = match provider {
             Provider::Gemini => google_switch() || gemini_selects_another(&store),
             Provider::Antigravity => google_switch(),
             Provider::Grok => false,
         };
-        // The two Google switches count only when "true" (`google_switch`): a "false" one picks
-        // the default route, which the team gateway serves.
-        let pointed = provider
-            .endpoint_vars()
-            .iter()
-            .filter(|k| !matches!(**k, "GOOGLE_GENAI_USE_VERTEXAI" | "GOOGLE_GENAI_USE_GCA"))
-            .any(|k| var(k).is_some());
-        if switched || pointed {
+        let endpoint_set =
+            provider.endpoint_vars().iter().any(|k| !switches.contains(k) && var(k).is_some());
+        if switched || endpoint_set {
             return Mode::Own("endpoint");
         }
     }
