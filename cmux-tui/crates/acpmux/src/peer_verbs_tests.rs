@@ -190,7 +190,8 @@ fn every_verb_built_for_the_beside_cmux_tui_is_called_verbs() {
     }
     assert_eq!(built_pairs(include_str!("config/discover.rs"), &scopes), ["chief acp"]);
     // Resolve the beside cmux-tui but build no verb of their own: identity checks, or a
-    // workflow script's own words.
+    // workflow script's own words. A list of names that only recognizes acpmux's own process
+    // (`sender_program.rs` SELF) resolves nothing and is not matched.
     let not_callers = ["agent/foreign_login.rs", "hub/workflow_runs.rs", "agent_tools.rs"];
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut stack = vec![root.clone()];
@@ -207,10 +208,13 @@ fn every_verb_built_for_the_beside_cmux_tui_is_called_verbs() {
             }
             let text = std::fs::read_to_string(&path).unwrap();
             let text = text.split("#[cfg(test)]").next().unwrap_or(&text);
-            let resolves =
-                ["join(\"cmux-tui\")", "\"cmux-tui\", \"cmux\"]", "\"cmux\", \"cmux-tui\"]"]
-                    .iter()
-                    .any(|needle| text.contains(needle));
+            let resolves = [
+                "join(\"cmux-tui\")",
+                "\"cmux-tui\", \"cmux\"].iter()",
+                "in [\"cmux\", \"cmux-tui\"]",
+            ]
+            .iter()
+            .any(|needle| text.contains(needle));
             assert!(
                 !resolves
                     || callers.iter().any(|(f, _)| *f == rel)
