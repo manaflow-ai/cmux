@@ -633,7 +633,14 @@ def serialized_literal_event_names(source: str) -> set[str]:
     return names
 
 
-CONTROL_EVENT_MODULES = ("server/url_open.rs", "server/clipboard_read.rs", "server/activity.rs")
+# machine_state_push.rs left server/ in #64801 (RFD 0174 step 3b); its apps-cloud-machine
+# event still goes to the app on its control connection.
+CONTROL_EVENT_MODULES = (
+    "server/url_open.rs",
+    "server/clipboard_read.rs",
+    "server/activity.rs",
+    "machine_state_push.rs",
+)
 
 
 # server/ modules (and their child directories) whose events are not in the
