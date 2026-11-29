@@ -2078,11 +2078,7 @@ async fn dispatch_method(
             let worktree = super::new_worktree::ensure(conn.origin, meta, &mut cwd).await?;
             let workspace_id = crate::session_env::workspace_id(meta, &env)?;
             // Who creates it (`hub/created_by.rs`), from what this connection proved.
-            let launch = if adopting {
-                Default::default()
-            } else {
-                creator_launch(conn).await
-            };
+            let launch = if adopting { Default::default() } else { creator_launch(conn).await };
             let created_by = (!adopting).then(|| {
                 hub.creator_of(crate::hub::created_by::Creator {
                     person: person_asks(conn),
