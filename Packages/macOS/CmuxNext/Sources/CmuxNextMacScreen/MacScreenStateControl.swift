@@ -117,6 +117,10 @@ extension MacScreenPages {
         var row: [String: JSONValue] = [
             "configured": .bool(hubConfigured), "running": .bool(hub != nil),
             "startup_error": hubStartupError.map(JSONValue.string) ?? .null,
+            // With no hub, the device list draws Sign In only when neither of these holds; either one draws
+            // "Loading your devices…" with no button (MacScreenHomeSnapshot.setupDevices). connection-reconnect
+            // runs 46314021916 and 46315089775 read a restored device list with no hub and only Close Tab.
+            "restoring": .bool(hubRestoring), "connecting": .bool(hubConnecting),
         ]
         guard let hub else { return .object(row) }
         let me = hub.identity.id
