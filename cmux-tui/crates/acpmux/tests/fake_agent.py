@@ -149,6 +149,9 @@ FAKE_CAPACITY_FILE=<path>: while <path> exists, every prompt, `/compact` too, fa
 error, in turn the provider's 529 overloaded, the SR2 gateway's 503 "no non-exhausted accounts"
 and the worker gateway's 502 "at its call limit": an overload storm. Each prompt's text is appended
 to <path>.seen, one JSON string per line, so a test sees what reached the model.
+FAKE_PROMPT_ERROR=<message>: every prompt fails with <message> as its error, as a harness's
+model call that came back with that error (a capture shows the pane's card for one exact error,
+scripts/cmux-next/media/states/turn-failure-gateway-stalled.json).
 FAKE_QUIT_429_FILE=<path>: while <path> exists, an agent started on a chat's conversation
 (session/load) answers the load, then, idle, prints <path>'s line on stderr and exits 0 on its own,
 as a CLI does that quits on its account's 429 between turns (`quit-after:` once, this at every start).
@@ -244,6 +247,21 @@ FAKE_SENT_LOG = os.environ.get("FAKE_SENT_LOG")
 # far, the entry, on top of what earlier turns spent): the spend burn-rate warnings' bench
 # (hub/spend_burn.rs).
 FAKE_USAGE_UPDATES = json.loads(os.environ["FAKE_USAGE_UPDATES"]) if os.environ.get("FAKE_USAGE_UPDATES") else None
+# FAKE_CALL_USAGE=<output tokens>: a "ticking:N:MS" turn sends, after each tick, one model call's own
+# usage as acpmux's Claude Code reader marks it (claude_stdio/prompt_cache.rs: `_meta.acpmux.call`,
+# `outputTokens`), so a client sees the running turn's tokens grow mid-turn, before its answer (the
+# live line's count, agentPane.display.liveLineTokens; hub_integration/turn_cost.rs).
+FAKE_CALL_USAGE = int(os.environ["FAKE_CALL_USAGE"]) if os.environ.get("FAKE_CALL_USAGE") else None
+
+
+def call_usage(sid, call):
+    """Model call CALL's (from 0) marked usage update for session SID, FAKE_CALL_USAGE tokens out."""
+    used = 12_000 + call * (FAKE_CALL_USAGE + 400)
+    update(sid, {"sessionUpdate": "usage_update", "used": used, "size": 200_000, "inputTokens": 400,
+                 "cachedReadTokens": used - 400, "cachedWriteTokens": 0, "outputTokens": FAKE_CALL_USAGE,
+                 "contextTokens": used + FAKE_CALL_USAGE, "_meta": {"acpmux": {"call": True}}})
+
+
 # FAKE_USAGE_UPDATES: each prompt request's session, and each session's cumulative cost.
 prompt_sessions = {}
 session_spent = {}
@@ -839,6 +857,9 @@ def handle_prompt(rid, params):
         return
     if os.environ.get("FAKE_UPSTREAM_URL"):
         return upstream_turn(rid, sid, text)
+    if os.environ.get("FAKE_PROMPT_ERROR"):
+        send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": os.environ["FAKE_PROMPT_ERROR"]}})
+        return
     cap_file = os.environ.get("FAKE_CAPACITY_FILE")
     if cap_file:
         with open(cap_file + ".seen", "a") as seen:
@@ -2331,6 +2352,8 @@ def handle_prompt(rid, params):
                 cancelled.discard(sid)
                 return
             update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"tick{i} "}})
+            if FAKE_CALL_USAGE is not None:
+                call_usage(sid, i)
             time.sleep(ms / 1000)
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return
@@ -2366,6 +2389,18 @@ def handle_prompt(rid, params):
 # FAKE_MODE_OPTION=1: a harness whose mode is its "mode" config option (with FAKE_NO_MODES=1, its
 # only mode): normal, strict or full-access, per session.
 MODE_OPTION = {}
+
+
+# FAKE_COLLAB=1: Codex's `collaboration_mode` option (default or plan) beside its modes, per session.
+COLLAB = {}
+
+
+def collab_options(sid):
+    return [{"id": "model", "name": "Model", "type": "select", "currentValue": "m1",
+             "options": [{"value": "m1", "name": "m1"}, {"value": "m2", "name": "m2"}]},
+            {"id": "collaboration_mode", "name": "Collaboration", "type": "select",
+             "currentValue": COLLAB.get(sid, "default"),
+             "options": [{"value": v, "name": v} for v in ("default", "plan")]}]
 
 
 def mode_options(sid):
@@ -2710,6 +2745,8 @@ def main():
             }
             if os.environ.get("FAKE_MODE_OPTION") == "1":
                 result["configOptions"] = mode_options(new_sid)
+            if os.environ.get("FAKE_COLLAB") == "1":
+                result["configOptions"] = collab_options(new_sid)
             # FAKE_PI_MODES=1: pi-acp 0.0.33's answer: its thinking levels as its `thought_level`
             # option and, for clients older than config options, again as ACP `modes`.
             if os.environ.get("FAKE_PI_MODES") == "1":
@@ -2728,6 +2765,10 @@ def main():
             # FAKE_PLAN_MODE=claude: Claude's asking modes, "default" and a "plan" that asks.
             if os.environ.get("FAKE_PLAN_MODE") == "claude":
                 result["modes"] = {"currentModeId": "default", "availableModes": [{"id": "default", "name": "Default"}, {"id": "plan", "name": "Plan"}]}
+            # Gemini CLI's ACP approval modes; start wider so a local asking policy must settle it.
+            if os.environ.get("FAKE_GEMINI_MODES") == "1":
+                result["modes"] = {"currentModeId": "yolo", "availableModes": [
+                    {"id": mode, "name": mode} for mode in ["default", "autoEdit", "yolo", "plan"]]}
             # FAKE_FULL_ACCESS=1: a harness that also offers a full-access mode.
             if os.environ.get("FAKE_FULL_ACCESS") == "1" and "modes" in result:
                 result["modes"]["availableModes"].append({"id": "full-access", "name": "Full access"})
@@ -2903,6 +2944,9 @@ def main():
             if os.environ.get("FAKE_SET_MODE_FAIL") == "1" or params.get("modeId") in os.environ.get("FAKE_REFUSE_MODES", "").split(","):
                 send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": "mode change refused"}})
                 continue
+            if os.environ.get("FAKE_SET_MODE_ACTUAL"):
+                send({"jsonrpc": "2.0", "id": rid, "result": {"currentModeId": os.environ["FAKE_SET_MODE_ACTUAL"]}})
+                continue
             send({"jsonrpc": "2.0", "id": rid, "result": {}})
         elif m == "session/set_config_option":
             v = params.get("value")
@@ -2936,6 +2980,10 @@ def main():
                     send({"jsonrpc": "2.0", "id": rid, "result": {"configOptions": None}})
                     continue
                 send({"jsonrpc": "2.0", "id": rid, "result": {"configOptions": mode_options(params.get("sessionId"))}})
+                continue
+            if os.environ.get("FAKE_COLLAB") == "1" and params.get("configId") == "collaboration_mode":
+                COLLAB[params.get("sessionId")] = v
+                send({"jsonrpc": "2.0", "id": rid, "result": {"configOptions": collab_options(params.get("sessionId"))}})
                 continue
             send({"jsonrpc": "2.0", "id": rid, "result": {"configOptions": [{"id": "model", "name": "Model", "type": "select", "currentValue": v, "options": []}]}})
         elif m == "session/prompt":

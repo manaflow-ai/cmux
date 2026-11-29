@@ -1,10 +1,25 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { INVENTORY_STEP_BUDGET_MS, inventoryFailure } from "../scripts/cmux-vm-image/bake";
-import { DETACHED_WAKE_AFTER_FAILED_POLLS, STEP_TIMEOUT_MS, StepLog, type Vm, wakeVm } from "../scripts/cmux-vm-image/guest";
-import { INVENTORY_SHAPE, INVENTORY_TRIES, collectWithRetries, growForInventory, retriesInventory } from "../scripts/cmux-vm-image/inventory";
+import { runChild } from "./helpers/run-child";
+import { INVENTORY_STEP_BUDGET_MS, inventoryFailure, SYFT_GOMEMLIMIT, SYFT_MEMORY_MAX, sbomScanCommand } from "../scripts/cmux-vm-image/bake";
+import { guestShellProblems } from "../scripts/cmux-vm-image/shell-check";
+import {
+  STEP_TIMEOUT_MS,
+  StepLog,
+  type Vm,
+  DETACHED_WAKE_AFTER_FAILED_POLLS,
+  wakeVm,
+} from "../scripts/cmux-vm-image/guest";
+import {
+  INVENTORY_TRIES,
+  retriesInventory,
+  collectWithRetries,
+  INVENTORY_SHAPE,
+  growForInventory,
+  INVENTORY_GROW_WAIT_MS,
+} from "../scripts/cmux-vm-image/inventory";
 import type { GuestShape } from "../scripts/cmux-vm-image/large-image";
 
 describe("image inventory retries a cut connection, not a failed step", () => {
@@ -117,6 +132,41 @@ describe("image inventory steps run detached and outlast a cut poll (rolls 45779
     const error = await L.detachedStep(guest.vm, "sbom", "true", { dir: "/tmp/x", budgetMs: 60_000, ...clock(10_000) }).catch((e: unknown) => e);
     expect((error as { name?: string }).name).toBe("TimeoutError");
     expect(retriesInventory(error, 1)).toBe(true);
+  });
+});
+
+describe("the SBOM scan cannot wedge its builder, and a silent builder is not retried (roll 46078031124)", () => {
+  test("syft runs under the Go memory limit and the cgroup cap, and the guest's /bin/sh accepts it", () => {
+    const command = sbomScanCommand("/tmp/cmux-out", ["/home/cmux/dev"]);
+    expect(guestShellProblems(command).refused).toEqual([]);
+    expect(command).toContain(`GOMEMLIMIT=${SYFT_GOMEMLIMIT}`);
+    expect(command).toContain(`-p MemoryMax=${SYFT_MEMORY_MAX} -p MemorySwapMax=0`);
+    expect(command).toContain("--exclude './home/cmux/dev/**'");
+  });
+
+  async function runScan(syftBody: string): Promise<{ status: number; stdout: string; stderr: string; gz: boolean }> {
+    const out = mkdtempSync(path.join(tmpdir(), "sbom-"));
+    mkdirSync(`${out}-syft`, { recursive: true });
+    writeFileSync(`${out}-syft/syft`, `#!/bin/sh\n${syftBody}\n`);
+    chmodSync(`${out}-syft/syft`, 0o755);
+    // No systemd-run on PATH: the guest without it still gets the Go limit.
+    const r = await runChild("/bin/sh", ["-c", sbomScanCommand(out, [])], { env: { PATH: "/usr/bin:/bin" } });
+    return { status: r.status ?? -1, stdout: r.stdout, stderr: r.stderr, gz: existsSync(`${out}/sbom.cdx.json.gz`) };
+  }
+
+  test("a scan that finishes is gzipped and timed, with the limit it ran under", async () => {
+    const r = await runScan('[ "$GOMEMLIMIT" = 1800MiB ] || exit 3; for a; do case "$a" in cyclonedx-json=*) echo "{}" > "${a#cyclonedx-json=}";; esac; done');
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("syft-cap  gomemlimit 1800MiB");
+    expect(r.stdout).toMatch(/syft-secs \d+/);
+    expect(r.gz).toBe(true);
+  });
+
+  test("a syft the cap killed fails the step at once with the reason", async () => {
+    const r = await runScan("kill -9 $$");
+    expect(r.status).toBe(137);
+    expect(r.stderr).toContain(`syft killed (status 137): its ${SYFT_MEMORY_MAX} memory cap`);
+    expect(r.stdout).not.toContain("syft-secs");
   });
 });
 
@@ -254,6 +304,11 @@ describe("collectWithRetries: a builder that stops answering (roll 46078031124)"
 describe("image inventory grows its builder before the scan (rolls 46085354594, 46090412457)", () => {
   const fakeVm = (calls: unknown[], fail = false) =>
     ({ resize: async (req: unknown) => { calls.push(req); if (fail) throw new Error("resize refused"); } }) as unknown as Vm;
+  const fakeClock = () => {
+    let t = 0;
+    const clock = { slept: 0, now: () => t, sleep: async (ms: number) => { clock.slept++; t += ms; } };
+    return clock;
+  };
 
   test("a base-size builder is grown to 4 vCPU / 8 GiB", async () => {
     const calls: unknown[] = [];
@@ -274,8 +329,29 @@ describe("image inventory grows its builder before the scan (rolls 46085354594, 
 
   test("more vCPU than the shape keeps its vCPU when only memory is short", async () => {
     const calls: unknown[] = [];
-    await growForInventory(fakeVm(calls), () => {}, async () => ({ cpu: 8, memoryMb: 3915, rootMb: 15955 }));
+    await growForInventory(fakeVm(calls), () => {}, async () => ({ cpu: 8, memoryMb: 3915, rootMb: 15955 }), fakeClock());
     expect(calls).toEqual([{ cpu: 8, memory: 8192 }]);
+  });
+
+  test("a guest that shows the new size late is waited for (roll 46230316940 read it 407 ms after the call)", async () => {
+    const lines: string[] = [];
+    const base = { cpu: 2, memoryMb: 3915, rootMb: 15955 };
+    const shapes = [base, base, base, { cpu: 4, memoryMb: 8011, rootMb: 15955 }];
+    const clock = fakeClock();
+    await growForInventory(fakeVm([]), (l) => lines.push(l), async () => shapes.shift() as GuestShape, clock);
+    expect(shapes).toEqual([]);
+    expect(clock.slept).toBe(2);
+    expect(lines[0]).toStartWith("INVENTORY shape");
+    expect(lines[0]).toContain('-> {"cpu":4');
+  });
+
+  test("a guest that never shows the new size is a WARN after the wait, and the scan still runs", async () => {
+    const lines: string[] = [];
+    const clock = fakeClock();
+    await growForInventory(fakeVm([]), (l) => lines.push(l), async () => ({ cpu: 2, memoryMb: 3915, rootMb: 15955 }), clock);
+    expect(clock.slept).toBe(INVENTORY_GROW_WAIT_MS / 1000);
+    expect(lines[0]).toStartWith("WARN INVENTORY shape");
+    expect(lines[0]).toContain("did not show the new size");
   });
 
   test("a failed resize is logged and the scan runs at the size it has", async () => {

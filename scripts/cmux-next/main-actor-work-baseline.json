@@ -11,6 +11,9 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/SettingsHistoryPage.swift": {
   "main-actor-ok without an AppKit or Core Animation type (write main-actor-ok(NSView): ...)": 3
  },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/SettingsModels.swift": {
+  "JSON / property-list encode": 1
+ },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/SettingsTailnet.swift": {
   "JSON / property-list encode": 1
  },
@@ -146,9 +149,6 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneTransport+QuestionKeys.swift": {
   "JSON / property-list decode": 1
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneTransport+RelayedAllow.swift": {
-  "JSON / property-list decode": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneTransport+Trust.swift": {
   "JSON / property-list encode": 1
  },
@@ -208,9 +208,6 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/RemoteAcpmuxWire.swift": {
   "JSON / property-list decode": 1
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/UIPointerNativeElement.swift": {
-  "main-actor-ok without an AppKit or Core Animation type (write main-actor-ok(NSView): ...)": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/AgentActivity/AgentActivityPageProvider.swift": {
   "JSON / property-list encode": 1
  },
@@ -262,9 +259,6 @@
   "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/AppControl+Updates.swift": {
-  "JSON / property-list encode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/AppControl+VMAgentKey.swift": {
   "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/AppControl.swift": {
@@ -435,9 +429,6 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Windows/IncognitoWorkspaceLedger.swift": {
   "JSON / property-list encode": 1
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApps/Customization/SidebarCustomizationService.swift": {
-  "main-actor-ok without an AppKit or Core Animation type (write main-actor-ok(NSView): ...)": 2
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApps/Render/AppFailureCopy.swift": {
   "regular expression": 3
  },
@@ -547,15 +538,17 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Link/CloudMachineWire.swift": {
   "JSON / property-list decode": 1
  },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextCloudPlace/CloudAutoSignals.swift": {
+  "JSON / property-list decode": 1
+ },
  "Packages/macOS/CmuxNext/Sources/CmuxNextCloudPlace/CloudPlaceFlows.swift": {
-  "main-actor-ok without an AppKit or Core Animation type (write main-actor-ok(NSView): ...)": 21
+  "JSON / property-list decode": 1,
+  "JSON / property-list encode": 1,
+  "main-actor-ok without an AppKit or Core Animation type (write main-actor-ok(NSView): ...)": 24
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/CloudEnvironmentsSettings.swift": {
   "JSON / property-list decode": 1,
   "JSON / property-list encode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/CloudSettingsPages.swift": {
-  "main-actor-ok without an AppKit or Core Animation type (write main-actor-ok(NSView): ...)": 3
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextControl/SessionConsent/SessionConsentResponder+Nightly.swift": {
   "main-actor-ok without an AppKit or Core Animation type (write main-actor-ok(NSView): ...)": 1
@@ -597,6 +590,9 @@
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Tooltip/TooltipContentView.swift": {
   "main-actor-ok without an AppKit or Core Animation type (write main-actor-ok(NSView): ...)": 1
+ },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Windows/PageWindowKeyLook.swift": {
+  "string scan inside a loop": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextDiff/DiffPageProvider.swift": {
   "line split of a whole input": 1
@@ -658,9 +654,6 @@
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextLayout/Views/ChiefLauncherPanel.swift": {
   "string scan inside a loop": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/CmuxRemote/CmuxRemoteService+Capture.swift": {
-  "main-actor-ok without an AppKit or Core Animation type (write main-actor-ok(NSView): ...)": 2
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/MacScreenHubDebug.swift": {
   "JSON / property-list decode": 2,
@@ -755,16 +748,12 @@
   "JSON / property-list decode": 1,
   "JSON / property-list encode": 1
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Store/SidebarDocStore+Intents.swift": {
-  "main-actor-ok without an AppKit or Core Animation type (write main-actor-ok(NSView): ...)": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Store/SidebarDocStore+PendingChief.swift": {
   "JSON / property-list decode": 2,
   "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Store/SidebarDocStore.swift": {
-  "JSON / property-list encode": 3,
-  "main-actor-ok without an AppKit or Core Animation type (write main-actor-ok(NSView): ...)": 1
+  "JSON / property-list encode": 3
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Store/SidebarMirror.swift": {
   "JSON / property-list decode": 2,
@@ -786,9 +775,6 @@
   "line split of a whole input": 1,
   "main-actor-ok without an AppKit or Core Animation type (write main-actor-ok(NSView): ...)": 1
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextTerminal/TerminalSession+Output.swift": {
-  "main-actor-ok without an AppKit or Core Animation type (write main-actor-ok(NSView): ...)": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/InstalledBuildRelaunch.swift": {
   "main-actor-ok without an AppKit or Core Animation type (write main-actor-ok(NSView): ...)": 1
  },
@@ -797,6 +783,9 @@
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/UpdateDropBack.swift": {
   "process launch": 1
+ },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/UpdaterService+SettingsStatus.swift": {
+  "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/UpdaterService+SurfaceHighlights.swift": {
   "JSON / property-list encode": 1
