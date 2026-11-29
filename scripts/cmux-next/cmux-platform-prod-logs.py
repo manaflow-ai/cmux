@@ -117,6 +117,8 @@ PLATFORM_MSGS = frozenset({
     "cloud.allotment.admit",
     "cloud.allotment.admit_failed",
     "cloud.approval.gate",
+    # cmux-platform#2614: each platform machine delete, its carrier site and the frames that asked (callers).
+    "cloud.carrier.delete",
     "cloud.approval.run",
     "cloud.billing.checkout",
     "cloud.bind.rpc",
@@ -1005,7 +1007,7 @@ def work_machine(j):
 VM_EVENTS = frozenset({"vm_create", "vm_create_admission_unavailable", "vm_start"})
 VM_EVENT_MS = ("preMs", "recoverMs", "verifyImageMs", "createMs", "recoverAfterMs", "resizeMs", "recordMs", "memberMs",
                "providerTotalMs", "totalMs", "admitWaitMs", "admitQueueMs", "admitRetryAfterMs", "admitInFlight",
-               "admitQueued", "readMs", "startMs", "ownMs", "gateMs", "rateMs", "ownReadMs")
+               "admitQueued", "readMs", "startMs", "ownMs", "gateMs", "rateMs", "ownReadMs", "dbConnectMs")
 # vm_start's fixed words: its route, and the VM's state before and after (workers/cmux-vm src/api.ts VmState).
 VM_START_ROUTES = ("start", "resume")
 VM_STATES = ("starting", "running", "pausing", "paused", "stopped", "unknown")
@@ -1158,6 +1160,34 @@ def snapshot_event(j):
     return out
 
 
+# A machine object's own cleanup lines (cmux-platform src/server/cloud/CloudCore.ts) write `{"event": ...}`, no `msg`,
+# so a read dropped them all as unlisted: staging run 46197588168 (team_of:vm_f53516..., 2026-11-28 15:14Z, 16 min)
+# named the owner team and scanned 1332 of its events, then kept 0 rows while its header counted 433 test_reaped and
+# 435 test_reap_due among the dropped. Each line keeps its event, the machine and team as tags, its object's stream
+# (`cloud:<team>`, the Durable Object the alarm ran in) as a tag, and fixed words and ints. A machine's name, its
+# origin label and every time (created_at, expires_at, deleted_at, evict_at) are dropped.
+MACHINE_EVENTS = frozenset({"cloud.machine.test_reaped", "cloud.machine.test_reap_due", "cloud.machine.purged",
+                            "cloud.machine.evict_due"})
+MACHINE_EVENT_FIELDS = {"team": ID, "machine": ID, "reason": TOKEN, "status": TOKEN, "refused": TOKEN, "hours": INT}
+
+
+def machine_event(j):
+    """The kept fields of a MACHINE_EVENTS line: its event, tagged ids, fixed words and ints only."""
+    out = {"event": j["event"]}
+    for k, kind in MACHINE_EVENT_FIELDS.items():
+        v = base.typed(kind, j.get(k))
+        if v is not None:
+            out[k] = v
+    stream = j.get("stream")
+    if isinstance(stream, str) and 0 < len(stream) <= 96:
+        out["stream"] = base.tag(stream)
+    if j.get("mode") in REAP_MODES:
+        out["mode"] = j["mode"]
+    if "expires_at" in j:
+        out["has_expiry"] = j["expires_at"] is not None
+    return out
+
+
 def public_log(j):
     """(fields, why): fields only for an allowlisted platform msg or cmux-vm event, else None and the drop reason."""
     if any(k in j for k in base.TENANT_KEYS):
@@ -1166,6 +1196,8 @@ def public_log(j):
         return vm_event(j), None
     if "msg" not in j and j.get("event") in SNAPSHOT_EVENTS:
         return snapshot_event(j), None
+    if "msg" not in j and j.get("event") in MACHINE_EVENTS:
+        return machine_event(j), None
     msg = j.get("msg")
     if not isinstance(msg, str) or msg not in PLATFORM_MSGS:
         return None, "unlisted"
@@ -1208,7 +1240,7 @@ def public_log(j):
         rev = image_rev(j.get("image"))
         if rev is not None:
             out["image_rev"] = rev
-    if msg == "cloud.rows.scan_large":
+    if msg in ("cloud.rows.scan_large", "cloud.carrier.delete"):
         callers = scan_callers(j.get("at"))
         if callers:
             out["callers"] = callers
@@ -1338,11 +1370,23 @@ def line(e, counts=None):
     when = datetime.datetime.fromtimestamp(ts / 1000, datetime.timezone.utc).strftime("%H:%M:%S.%f")[:-4] + "Z" if ts else "?"
     rec = {"_ts": ts, "t": when}
     for k, v in (("kind", dig(e, "$metadata", "type") or dig(e, "$workers", "eventType")),
-                 ("outcome", dig(e, "$workers", "outcome")), ("entry", dig(e, "$workers", "entrypoint"))):
+                 ("outcome", dig(e, "$workers", "outcome"))):
         v = base.typed(TOKEN, v)
         if v is not None:
             rec[k] = v
+    # An entrypoint is a class name (CloudDO, CloudCore): TOKEN's lowercase rule dropped every Durable Object's.
+    entry = dig(e, "$workers", "entrypoint")
+    if isinstance(entry, str) and RPC_METHOD.fullmatch(entry) and not base.ID_LIKE.search(entry):
+        rec["entry"] = entry
     ev = dig(e, "$workers", "event")
+    # A Durable Object RPC call names its method here (a fetch has none): the window ranks CloudDO CPU by it.
+    rpc = dig(ev, "rpcMethod")
+    if isinstance(rpc, str) and RPC_METHOD.fullmatch(rpc) and not base.ID_LIKE.search(rpc):
+        rec["rpc"] = rpc
+    for k, field in (("_cpu", "cpuTimeMs"), ("_wall", "wallTimeMs")):
+        v = dig(e, "$workers", field)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < 10_000_000:
+            rec[k] = v
     req = dig(ev, "request")
     if isinstance(req, dict):
         if req.get("method") in base.METHODS:
@@ -1450,7 +1494,12 @@ def publish(events, needles, ident):
 
 WINDOW = "window"
 # The fields a window total groups by: no id, no time finer than a minute, no free text.
-TOTAL_KEYS = ("kind", "entry", "outcome", "method", "path", "status")
+TOTAL_KEYS = ("kind", "entry", "rpc", "outcome", "method", "path", "status")
+# Shapes ranked by summed CPU in a window read's header (minute and log dropped): staging CloudDO answered "Durable
+# Object is overloaded" and "exceeded its CPU time limit" in drill windows, and only per-shape CPU names the hot path.
+CPU_TOP = 40
+# A JS method name (camelCase, so TOKEN's lowercase rule would drop it); one that looks like an id is dropped.
+RPC_METHOD = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]{0,63}")
 
 
 def window_totals(events, needles):
@@ -1459,6 +1508,8 @@ def window_totals(events, needles):
         raise ValueError("needles: at least one search term is required")
     counts = {}
     totals = {}
+    cpu = {}
+    shapes = {}
     for e in events:
         rec = line(e, counts)
         when = rec.get("t", "?")
@@ -1478,7 +1529,23 @@ def window_totals(events, needles):
                           if PUBLIC_FIELDS.get(k) != ID and WORK_MACHINE_FIELDS.get(k) != ID}
         k = json.dumps(key, sort_keys=True)
         totals[k] = totals.get(k, 0) + 1
-    rows = [{**json.loads(k), "n": n} for k, n in sorted(totals.items())]
+        spent = cpu.setdefault(k, [0.0, 0.0, 0.0])
+        shape = json.dumps({x: key[x] for x in TOTAL_KEYS if x in key}, sort_keys=True)
+        ranked = shapes.setdefault(shape, [0, 0.0, 0.0, 0.0])
+        ranked[0] += 1
+        if "_cpu" in rec:
+            spent[0] += rec["_cpu"]
+            spent[2] = max(spent[2], rec["_cpu"])
+            ranked[1] += rec["_cpu"]
+            ranked[3] = max(ranked[3], rec["_cpu"])
+        if "_wall" in rec:
+            spent[1] += rec["_wall"]
+            ranked[2] += rec["_wall"]
+    rows = [{**json.loads(k), "n": n, "cpu_ms": round(cpu[k][0]), "wall_ms": round(cpu[k][1]),
+             "cpu_max_ms": round(cpu[k][2])} for k, n in sorted(totals.items())]
+    top = sorted(shapes.items(), key=lambda kv: -kv[1][1])[:CPU_TOP]
+    counts["cpu_by_shape"] = [{**json.loads(k), "n": v[0], "cpu_ms": round(v[1]), "wall_ms": round(v[2]),
+                               "cpu_max_ms": round(v[3])} for k, v in top]
     rows = [r for r in rows if base.matches(r, needles)]
     head = {"needles": [base.tag(n) for n in needles], "events_scanned": len(events), "kept_any": bool(rows),
             "rows_cut": len(rows) > MAX_ROWS, **counts}
@@ -1490,7 +1557,8 @@ def window_needle(needles):
     a busy production hour holds more events than PAGES pages, and cloud.idle.kept is a few of them (cmux#54889).
     The literal is our own constant, never a tenant's word; any other needle filters only the rows, as before."""
     return needles[0] if len(needles) == 1 and (needles[0] in PLATFORM_MSGS or needles[0] in VM_EVENTS
-                                                    or needles[0] in SNAPSHOT_EVENTS) else None
+                                                    or needles[0] in SNAPSHOT_EVENTS
+                                                    or needles[0] in MACHINE_EVENTS) else None
 
 
 def query(token, service, frm, to, offset=None, needle=None):
