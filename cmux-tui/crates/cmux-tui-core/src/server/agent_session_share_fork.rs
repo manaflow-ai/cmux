@@ -10,7 +10,7 @@
 //! cuts it), the folder's git state (`head`, `branch`, a remote with no credentials, and the
 //! working tree's `git diff --binary` from a pushed commit) and `env`. Every string of the records,
 //! the title and the diff goes through the secret masker the binary installs
-//! ([`set_share_fork_masker`], acpmux's `secret_scan::mask`); with none installed a fork is
+//! ([`Mux::set_share_fork_masker`], acpmux's `secret_scan::mask`); with none installed a fork is
 //! refused. Never the machine image, the home directory, logins, environment values, spawn
 //! arguments or native harness files. A bundle over [`MAX_BUNDLE`] is refused, `share.too_large`;
 //! any other failure `share.refused`.
@@ -20,12 +20,13 @@
 
 use std::io::Read as _;
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::Duration;
 
 use cmux_json::JsonSet as _;
+use cmux_process::{Command, Stdio};
+use cmux_scope::Scope;
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::sync::mpsc;
@@ -47,11 +48,16 @@ const UPLOAD: Duration = Duration::from_secs(120);
 
 static MASK: OnceLock<fn(&str) -> String> = OnceLock::new();
 static FORKS: AtomicUsize = AtomicUsize::new(0);
+/// The owner of the forks being built: a fork is work of this daemon, not of the socket that
+/// asked (its refusal goes to whichever socket is open then).
+static WORK: LazyLock<Scope> = LazyLock::new(|| Scope::new("share-fork"));
 
-/// Installs the secret masker a fork's bundle goes through (the cmux-tui binary installs acpmux's
-/// `secret_scan::mask`). With none, every fork is refused.
-pub fn set_share_fork_masker(mask: fn(&str) -> String) {
-    let _ = MASK.set(mask);
+impl Mux {
+    /// Installs the secret masker a fork's bundle goes through (the cmux-tui binary installs
+    /// acpmux's `secret_scan::mask`). With none, every fork is refused.
+    pub fn set_share_fork_masker(&self, mask: fn(&str) -> String) {
+        let _ = MASK.set(mask);
+    }
 }
 
 fn masker() -> Option<fn(&str) -> String> {
@@ -144,7 +150,7 @@ pub(super) fn guest_fork(
     let (mux, share_id, guest, fork_id) =
         (mux.clone(), share_id.to_owned(), guest.to_owned(), fork_id.to_owned());
     let out = out.clone();
-    tokio::spawn(async move {
+    WORK.spawn_until_cancelled("share-fork", async move {
         let _slot = slot;
         let done = upload(&mux, (&share_id, &guest, &fork_id), through, ask, mask).await;
         if let Err(reason) = done {
@@ -415,9 +421,15 @@ fn line(dir: &Path, args: &[&str]) -> Option<String> {
 pub(super) fn clean_remote(raw: &str) -> Option<String> {
     if !raw.contains("://") {
         // scp-like `[user@]host:path`; anything else is a path on this machine.
-        let (host, path) = raw.split_once(':')?;
-        let fine = !host.is_empty() && !host.contains('/') && !path.is_empty();
-        return fine.then(|| raw.to_owned());
+        // Only a `git@` user stays (a `user:token@host:path` loses its user and token).
+        let (user_host, path) = raw.split_once(':')?;
+        let (user, host) = user_host.rsplit_once('@').unwrap_or(("", user_host));
+        let fine = !host.is_empty()
+            && !host.contains('/')
+            && !path.is_empty()
+            && !path.split('/').next().unwrap_or_default().contains('@');
+        let user = if user == "git" { "git@" } else { "" };
+        return fine.then(|| format!("{user}{host}:{path}"));
     }
     let mut url = url::Url::parse(raw).ok()?;
     if !matches!(url.scheme(), "https" | "http" | "ssh" | "git") {

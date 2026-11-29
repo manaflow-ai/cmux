@@ -39,7 +39,6 @@ mod relay;
 
 #[path = "agent_session_share_fork.rs"]
 mod fork;
-pub use fork::set_share_fork_masker;
 
 type Ws =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;

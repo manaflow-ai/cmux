@@ -127,6 +127,12 @@ fn a_remote_loses_its_credentials() {
     assert_eq!(clean_remote("file:///home/me/r.git"), None, "a local path names the home");
     assert_eq!(clean_remote("/home/me/r.git"), None);
     assert_eq!(clean_remote("../r.git"), None);
+    assert_eq!(
+        clean_remote(&format!("me:{secret}@github.com:o/r.git")),
+        None,
+        "a password in an scp-like remote"
+    );
+    assert_eq!(clean_remote("me@github.com:o/r.git").as_deref(), Some("github.com:o/r.git"));
     assert!(!valid_id("../x") && !valid_id("") && valid_id("f_1-a"));
 }
 
