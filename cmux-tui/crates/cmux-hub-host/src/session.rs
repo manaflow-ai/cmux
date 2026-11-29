@@ -538,6 +538,10 @@ pub fn setup_line(ticket: &Ticket, offer: &RdDocument, view_only: bool) -> Value
         "max_kbps": offer.max_kbps,
         "cursor": offer.cursor,
         "encode_profile": offer.encode_profile,
+        // Clipboard text both ways for a session that holds control (Leo, 2026-11-29: "the
+        // clipboard was not shared to the screen sharing thing"); the viewer still offers the
+        // cap only under its own clipboard setting, and a view session never syncs it.
+        "clipboard": !view_only,
     })
 }
 

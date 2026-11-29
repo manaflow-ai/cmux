@@ -154,6 +154,8 @@ mod workload;
 #[cfg(target_os = "linux")]
 mod x11;
 #[cfg(target_os = "linux")]
+mod x11_clipboard;
+#[cfg(target_os = "linux")]
 mod x11_view;
 #[cfg(target_os = "linux")]
 mod x11_window;

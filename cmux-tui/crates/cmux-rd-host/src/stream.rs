@@ -598,7 +598,7 @@ impl MediaSession {
             settle_ns: cfg.settle_us * 1000,
             timing: Timing::from_env(),
             cursor: wants_cursor(negotiated_caps).then(CursorChannel::new),
-            clipboard: crate::clipboard::open(negotiated_caps, now_us()),
+            clipboard: crate::clipboard::open(negotiated_caps, &cfg.display, now_us()),
             pacer,
             frame_interval_us: 1_000_000 / u64::from(cfg.max_fps.max(1)),
             paced: PacedFrames::default(),
