@@ -231,6 +231,21 @@ def soak_log(pid: int, seconds: float) -> list[str]:
     return soak_log_lines(out)
 
 
+def soak_log_window(pid: int, start: float, end: float, limit: int = 400) -> list[str]:
+    """Every info and debug line of the app process and of cmux's own subsystem from `start` to `end` (epoch
+    seconds), unfiltered: the notices of `soak_log` never said what opens at a late renderer's birth (RFD 0062 r5:
+    nothing at notice level near it), so the seconds before a birth are read whole."""
+    stamp = lambda t: time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))
+    try:
+        out = subprocess.run(["/usr/bin/log", "show", "--style", "compact", "--info", "--debug",
+                              "--start", stamp(start), "--end", stamp(end), "--predicate",
+                              f'processID == {int(pid)} OR subsystem BEGINSWITH "com.cmuxterm"'],
+                             capture_output=True, text=True, timeout=120).stdout
+    except (OSError, subprocess.SubprocessError) as error:
+        return [f"(log show failed: {error})"]
+    return [line[:300] for line in out.splitlines() if line.strip()][:limit]
+
+
 def renderer_pages(pages: list[dict], commands: dict, helpers: list | None = None) -> dict[int, str]:
     """{pid: page} for the cmux renderers that host `pages` (`renderers.list`, Release too, or `debug.cef_pages` on
     bench and DEV builds: origin, path, hidden, renderer_clients, owner), matched by `renderers.list`'s helper
@@ -670,6 +685,11 @@ class Run:
             # extensions), read once at the end so the soak's samples carry no extra work (RFD 0062).
             self.record(app.name, round_no, f"{prefix}-born-log", len(born_late), born=born_late,
                         lines=soak_log(mains[0], time.monotonic() - began + 30))
+            # The 25 s before the first late birth, whole (sample times are seconds after `began`, monotonic).
+            first = min(series[pid]["points"][0][0] for pid in born_late)
+            birth = time.time() - (time.monotonic() - began - first)
+            self.record(app.name, round_no, f"{prefix}-born-window", first, born=born_late,
+                        lines=soak_log_window(mains[0], birth - 25, birth + 2))
         settled = [p for p in points if p[0] >= a.settle_cut]
         self.record(app.name, round_no, f"{prefix}-memory-start", points[0][1])
         self.record(app.name, round_no, f"{prefix}-memory-end", points[-1][1], kinds=(last_memory or {}).get("kinds"))
