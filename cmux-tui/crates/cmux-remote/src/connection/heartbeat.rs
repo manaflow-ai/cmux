@@ -162,7 +162,7 @@ impl ClientConnection {
     /// the machine is asleep. Reads the gate (only when idle, unless the gate
     /// reads while busy) and records the
     /// answer as the quiet hold.
-    async fn hold_quiet(&self) -> bool {
+    pub(super) async fn hold_quiet(&self) -> bool {
         let Some(gate) = self.sleep_gate() else { return false };
         if self.idle_look().is_none() && !gate.read_while_busy() {
             self.quiet.send_if_modified(|quiet| std::mem::replace(quiet, false));
