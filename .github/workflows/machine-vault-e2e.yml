@@ -927,7 +927,8 @@ jobs:
         run: |
           set -uo pipefail
           out="$RUNNER_TEMP/machine-join-e2e/frame.png"
-          if ! sudo -n -u "$VIEWER_USER" -- /bin/cat -- "$VIEWER_HOME/frame.png" > "$out" 2>/dev/null; then
+          # Only the read runs as the viewer; the runner user writes $out (pipefail keeps a failed read a failure).
+          if ! sudo -n -u "$VIEWER_USER" -- /bin/cat -- "$VIEWER_HOME/frame.png" 2>/dev/null | cat > "$out"; then
             rm -f -- "$out"
             echo "no picture of the viewer's display"
             exit 0

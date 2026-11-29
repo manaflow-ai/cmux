@@ -52,6 +52,7 @@ scripts/web_lint_prepush.py
 scripts/measure/tests/empty-array-bash32.test.py
 scripts/ci/crash_ratchet_compare.py
 scripts/ci/egress_new_sites.py
+scripts/ci/db_expand_contract.py
 scripts/cmux-next/crash_ratchet.py
 scripts/ci/defaults_guard.py
 scripts/cmux-next/prepush-gate.py
