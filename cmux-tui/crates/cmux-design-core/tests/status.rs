@@ -160,7 +160,9 @@ const STATIC_GLYPHS: [StaticStatusGlyph; 6] = [
     StaticStatusGlyph::Error,
 ];
 
-fn static_sets() -> [(IconSet, fn(StaticStatusGlyph) -> StaticStatusGlyph); 3] {
+type GlyphMap = fn(StaticStatusGlyph) -> StaticStatusGlyph;
+
+fn static_sets() -> [(IconSet, GlyphMap); 3] {
     [
         (IconSet::Still, |g| g),
         (IconSet::StillDots, StaticStatusGlyph::dots),
@@ -357,8 +359,8 @@ fn swift_cases() -> HashMap<(String, bool), Vec<String>> {
             let key = (name.to_owned(), hinted == "true");
             cases.insert(key.clone(), Vec::new());
             current = Some(key);
-        } else if line.starts_with("path.") && current.is_some() {
-            cases.get_mut(current.as_ref().unwrap()).unwrap().push(line.to_owned());
+        } else if let (true, Some(key)) = (line.starts_with("path."), current.as_ref()) {
+            cases.get_mut(key).unwrap().push(line.to_owned());
         } else if line == "}" {
             current = None;
         }
@@ -671,8 +673,7 @@ fn settle_golden() {
     }
     assert_eq!(tint_target(&Glyph::Dot), Some(("glyph", "fillColor")));
     assert_eq!(tint_target(&vector(StaticStatusGlyph::Dot)), Some(("mark", "backgroundColor")));
-    let mut config = Config::default();
-    config.arc_length = 0.5;
+    let config = Config { arc_length: 0.5, ..Config::default() };
     assert!(layer.apply(settle_success(), config));
     assert!(!layer.scale);
     assert!(!layer.apply(settle_success(), layer.config.clone()));
@@ -938,7 +939,7 @@ fn config_defaults_golden() {
     assert_eq!(Config::BREATH_LOW, 0.3);
     assert_eq!(c.style(None), Style::Arc);
     assert_eq!(c.style(Some(Style::Dot)), Style::Dot);
-    let mut o = c.clone();
+    let mut o = c;
     o.style_override = Some(Style::Braille);
     assert_eq!(o.style(Some(Style::Dot)), Style::Braille);
     assert_eq!((Config::native_steps_from(7.5), Config::native_steps_from(7.4)), (8, 7));
