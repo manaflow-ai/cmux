@@ -643,8 +643,8 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             };
             let tree = tree.map(|t| std::path::absolute(&t).unwrap_or(t));
             let mut params = json!({"sessionId": id, "built": built});
-            if let Some(tree) = &tree {
-                params["tree"] = json!(tree.to_string_lossy());
+            if let (Some(tree), Some(obj)) = (&tree, params.as_object_mut()) {
+                obj.insert("tree".into(), json!(tree.to_string_lossy()));
             }
             let v = client.request(method::MUX_TURN_FRAMES, params).await?;
             if json_out {
