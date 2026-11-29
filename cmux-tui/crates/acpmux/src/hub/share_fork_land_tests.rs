@@ -128,7 +128,9 @@ fn the_bundle_parses_as_the_contract_writes_it() {
         serde_json::from_value(json!({"format": FORMAT, "source": {}, "records": []})).unwrap();
     assert!(bare.repo.is_none());
     let note = briefing(&bundle, true);
-    assert!(note.starts_with("this chat was forked from Ana's session at turn 14 (a claude chat \"Fix login\""));
+    assert!(note.starts_with(
+        "this chat was forked from Ana's session at turn 14 (a claude chat \"Fix login\""
+    ));
     assert!(note.contains(".git/cmux-share-fork-setup.sh and has not been run"));
     assert!(!briefing(&bundle, false).contains("setup"));
 }
@@ -148,7 +150,9 @@ fn the_guest_pages_link_names_the_fork() {
     );
     let nightly = link.replacen("cmux://", "cmux-nightly://", 1);
     assert!(Target::from_link(&nightly).is_ok());
-    let local = format!("cmux-dev://share-fork?origin=http%3A%2F%2F127.0.0.1%3A8787&share={SHARE}&fork={FORK}&claim={CLAIM}");
+    let local = format!(
+        "cmux-dev://share-fork?origin=http%3A%2F%2F127.0.0.1%3A8787&share={SHARE}&fork={FORK}&claim={CLAIM}"
+    );
     assert_eq!(Target::from_link(&local).unwrap().origin, "http://127.0.0.1:8787");
 }
 
@@ -201,6 +205,10 @@ async fn a_folder_with_no_remote_is_the_diff_alone() {
     assert_eq!(std::fs::read_to_string(setup_path(&dir)).unwrap(), "make setup");
     // A remote that is not https is never cloned.
     let other = tmp.path().join("other");
-    let bad = Repo { remote_url: Some("file:///etc".into()), head: Some("0123abc".into()), ..Repo::default() };
+    let bad = Repo {
+        remote_url: Some("file:///etc".into()),
+        head: Some("0123abc".into()),
+        ..Repo::default()
+    };
     assert!(land_folder(&other, Some(&bad), None).await.is_err());
 }

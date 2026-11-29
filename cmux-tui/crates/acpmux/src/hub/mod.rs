@@ -182,7 +182,6 @@ mod wait_handoff;
 pub use residency::IdlePolicyKind;
 pub(crate) mod chat_export;
 // A guest's fork of someone's shared chat, landed as a new chat (RFD 0115 step 4).
-pub(crate) mod share_fork_land;
 mod idle_digest;
 mod idle_governor;
 pub(crate) mod image_size;
@@ -195,6 +194,7 @@ mod journal_restore_tests;
 pub(crate) mod key_route;
 mod key_store;
 pub(crate) mod session_lifecycle;
+pub(crate) mod share_fork_land;
 // A dead lane on a peer tells its starter here (`lane_death_watch.rs`).
 mod lane_death_watch;
 // A closed session's exit record goes to its parent (`exit_notify.rs`).

@@ -399,7 +399,10 @@ async fn read_bundle(target: &Target) -> Result<Value, RpcError> {
                 ));
             }
             status => {
-                return Err(refused("share.unreachable", format!("the share room answered {status}")));
+                return Err(refused(
+                    "share.unreachable",
+                    format!("the share room answered {status}"),
+                ));
             }
         }
     }
@@ -486,7 +489,12 @@ async fn land_folder(dir: &Path, repo: Option<&Repo>, setup: Option<&str>) -> Re
 }
 
 /// Writes the new chat as an `acpmux.bundle.v1` folder `import` reads.
-fn write_import(staged: &Path, id: &str, meta: &Value, records: &[EventRecord]) -> std::io::Result<()> {
+fn write_import(
+    staged: &Path,
+    id: &str,
+    meta: &Value,
+    records: &[EventRecord],
+) -> std::io::Result<()> {
     use std::io::Write;
     std::fs::create_dir_all(staged.join("events"))?;
     std::fs::write(staged.join("session.json"), meta.to_string())?;
@@ -511,7 +519,8 @@ async fn harness_here(hub: &Hub, wanted: Option<&str>) -> Result<String, RpcErro
     if let Some(h) = wanted.filter(|h| config.harnesses.contains_key(*h)) {
         return Ok(h.to_owned());
     }
-    if let Some(h) = config.default_harness.as_deref().filter(|h| config.harnesses.contains_key(*h)) {
+    if let Some(h) = config.default_harness.as_deref().filter(|h| config.harnesses.contains_key(*h))
+    {
         return Ok(h.to_owned());
     }
     config
