@@ -1,0 +1,128 @@
+{
+  "en": {
+    "sidebar.chatHistory.earlier": "Earlier",
+    "sidebar.chatHistory.loading": "Loading chats…",
+    "sidebar.chatHistory.showMore": "Show More",
+    "sidebar.section.pinned": "Pinned"
+  },
+  "ar": {
+    "sidebar.chatHistory.earlier": "سابقًا",
+    "sidebar.chatHistory.loading": "جارٍ تحميل المحادثات…",
+    "sidebar.chatHistory.showMore": "عرض المزيد",
+    "sidebar.section.pinned": "مثبت"
+  },
+  "bs": {
+    "sidebar.chatHistory.earlier": "Ranije",
+    "sidebar.chatHistory.loading": "Učitavanje razgovora…",
+    "sidebar.chatHistory.showMore": "Prikaži više",
+    "sidebar.section.pinned": "Zakačeno"
+  },
+  "da": {
+    "sidebar.chatHistory.earlier": "Tidligere",
+    "sidebar.chatHistory.loading": "Indlæser chats…",
+    "sidebar.chatHistory.showMore": "Vis flere",
+    "sidebar.section.pinned": "Fastgjort"
+  },
+  "de": {
+    "sidebar.chatHistory.earlier": "Früher",
+    "sidebar.chatHistory.loading": "Chats werden geladen…",
+    "sidebar.chatHistory.showMore": "Mehr anzeigen",
+    "sidebar.section.pinned": "Angepinnt"
+  },
+  "es": {
+    "sidebar.chatHistory.earlier": "Antes",
+    "sidebar.chatHistory.loading": "Cargando chats…",
+    "sidebar.chatHistory.showMore": "Mostrar más",
+    "sidebar.section.pinned": "Fijado"
+  },
+  "fr": {
+    "sidebar.chatHistory.earlier": "Plus tôt",
+    "sidebar.chatHistory.loading": "Chargement des discussions…",
+    "sidebar.chatHistory.showMore": "Afficher plus",
+    "sidebar.section.pinned": "Épinglé"
+  },
+  "it": {
+    "sidebar.chatHistory.earlier": "In precedenza",
+    "sidebar.chatHistory.loading": "Caricamento delle chat…",
+    "sidebar.chatHistory.showMore": "Mostra altro",
+    "sidebar.section.pinned": "Fissate"
+  },
+  "ja": {
+    "sidebar.chatHistory.earlier": "以前",
+    "sidebar.chatHistory.loading": "チャットを読み込み中…",
+    "sidebar.chatHistory.showMore": "さらに表示",
+    "sidebar.section.pinned": "ピン留め"
+  },
+  "km": {
+    "sidebar.chatHistory.earlier": "មុននេះ",
+    "sidebar.chatHistory.loading": "កំពុងផ្ទុកការជជែក…",
+    "sidebar.chatHistory.showMore": "បង្ហាញបន្ថែម",
+    "sidebar.section.pinned": "បានខ្ទាស់"
+  },
+  "ko": {
+    "sidebar.chatHistory.earlier": "이전",
+    "sidebar.chatHistory.loading": "채팅 불러오는 중…",
+    "sidebar.chatHistory.showMore": "더 보기",
+    "sidebar.section.pinned": "고정됨"
+  },
+  "nb": {
+    "sidebar.chatHistory.earlier": "Tidligere",
+    "sidebar.chatHistory.loading": "Laster inn chatter…",
+    "sidebar.chatHistory.showMore": "Vis flere",
+    "sidebar.section.pinned": "Festet"
+  },
+  "pl": {
+    "sidebar.chatHistory.earlier": "Wcześniej",
+    "sidebar.chatHistory.loading": "Wczytywanie czatów…",
+    "sidebar.chatHistory.showMore": "Pokaż więcej",
+    "sidebar.section.pinned": "Przypięte"
+  },
+  "pt-BR": {
+    "sidebar.chatHistory.earlier": "Antes",
+    "sidebar.chatHistory.loading": "Carregando chats…",
+    "sidebar.chatHistory.showMore": "Mostrar mais",
+    "sidebar.section.pinned": "Fixadas"
+  },
+  "ru": {
+    "sidebar.chatHistory.earlier": "Ранее",
+    "sidebar.chatHistory.loading": "Загрузка чатов…",
+    "sidebar.chatHistory.showMore": "Показать ещё",
+    "sidebar.section.pinned": "Закрепленные"
+  },
+  "th": {
+    "sidebar.chatHistory.earlier": "ก่อนหน้า",
+    "sidebar.chatHistory.loading": "กำลังโหลดแชต…",
+    "sidebar.chatHistory.showMore": "แสดงเพิ่มเติม",
+    "sidebar.section.pinned": "ปักหมุดแล้ว"
+  },
+  "tr": {
+    "sidebar.chatHistory.earlier": "Daha önce",
+    "sidebar.chatHistory.loading": "Sohbetler yükleniyor…",
+    "sidebar.chatHistory.showMore": "Daha fazla göster",
+    "sidebar.section.pinned": "Sabitlenmiş"
+  },
+  "uk": {
+    "sidebar.chatHistory.earlier": "Раніше",
+    "sidebar.chatHistory.loading": "Завантаження чатів…",
+    "sidebar.chatHistory.showMore": "Показати більше",
+    "sidebar.section.pinned": "Закріплені"
+  },
+  "vi": {
+    "sidebar.chatHistory.earlier": "Trước đó",
+    "sidebar.chatHistory.loading": "Đang tải các cuộc trò chuyện…",
+    "sidebar.chatHistory.showMore": "Hiện thêm",
+    "sidebar.section.pinned": "Đã ghim"
+  },
+  "zh-Hans": {
+    "sidebar.chatHistory.earlier": "更早",
+    "sidebar.chatHistory.loading": "正在载入聊天…",
+    "sidebar.chatHistory.showMore": "显示更多",
+    "sidebar.section.pinned": "已固定"
+  },
+  "zh-Hant": {
+    "sidebar.chatHistory.earlier": "更早",
+    "sidebar.chatHistory.loading": "正在載入聊天…",
+    "sidebar.chatHistory.showMore": "顯示更多",
+    "sidebar.section.pinned": "已固定"
+  }
+}

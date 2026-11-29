@@ -1,0 +1,128 @@
+{
+  "en": {
+    "error.agentExists": "An agent with this name already exists. Choose another name.",
+    "error.disconnected": "cmux isn't connected right now.",
+    "error.generic": "Something went wrong. Try again.",
+    "error.unsupported": "This needs a newer version of cmux. Update cmux, then try again."
+  },
+  "ar": {
+    "error.agentExists": "يوجد وكيل بهذا الاسم بالفعل. اختر اسمًا آخر.",
+    "error.disconnected": "cmux غير متصل الآن.",
+    "error.generic": "حدث خطأ ما. حاول مرة أخرى.",
+    "error.unsupported": "يتطلب هذا إصدارًا أحدث من cmux. حدّث cmux، ثم حاول مرة أخرى."
+  },
+  "bs": {
+    "error.agentExists": "Agent s ovim imenom već postoji. Odaberite drugo ime.",
+    "error.disconnected": "cmux trenutno nije povezan.",
+    "error.generic": "Nešto nije u redu. Pokušajte ponovo.",
+    "error.unsupported": "Za ovo je potrebna novija verzija cmuxa. Ažurirajte cmux, pa pokušajte ponovo."
+  },
+  "da": {
+    "error.agentExists": "Der findes allerede en agent med dette navn. Vælg et andet navn.",
+    "error.disconnected": "cmux er ikke forbundet lige nu.",
+    "error.generic": "Noget gik galt. Prøv igen.",
+    "error.unsupported": "Dette kræver en nyere version af cmux. Opdater cmux, og prøv igen."
+  },
+  "de": {
+    "error.agentExists": "Es gibt bereits einen Agenten mit diesem Namen. Wähle einen anderen Namen.",
+    "error.disconnected": "cmux ist gerade nicht verbunden.",
+    "error.generic": "Etwas ist schiefgelaufen. Versuche es erneut.",
+    "error.unsupported": "Dafür ist eine neuere Version von cmux nötig. Aktualisiere cmux und versuche es dann erneut."
+  },
+  "es": {
+    "error.agentExists": "Ya existe un agente con este nombre. Elige otro nombre.",
+    "error.disconnected": "cmux no está conectado ahora.",
+    "error.generic": "Algo salió mal. Inténtalo de nuevo.",
+    "error.unsupported": "Esto requiere una versión más reciente de cmux. Actualiza cmux y vuelve a intentarlo."
+  },
+  "fr": {
+    "error.agentExists": "Un agent porte déjà ce nom. Choisissez un autre nom.",
+    "error.disconnected": "cmux n'est pas connecté pour le moment.",
+    "error.generic": "Un problème est survenu. Réessayez.",
+    "error.unsupported": "Cette action nécessite une version plus récente de cmux. Mettez cmux à jour, puis réessayez."
+  },
+  "it": {
+    "error.agentExists": "Esiste già un agente con questo nome. Scegli un altro nome.",
+    "error.disconnected": "cmux non è connesso al momento.",
+    "error.generic": "Qualcosa è andato storto. Riprova.",
+    "error.unsupported": "Serve una versione più recente di cmux. Aggiorna cmux, poi riprova."
+  },
+  "ja": {
+    "error.agentExists": "この名前のエージェントはすでに存在します。別の名前を選んでください。",
+    "error.disconnected": "cmux は現在接続されていません。",
+    "error.generic": "問題が発生しました。もう一度お試しください。",
+    "error.unsupported": "これには新しいバージョンの cmux が必要です。cmux をアップデートしてから、もう一度お試しください。"
+  },
+  "km": {
+    "error.agentExists": "មានភ្នាក់ងារដែលមានឈ្មោះនេះរួចហើយ។ សូមជ្រើសរើសឈ្មោះផ្សេង។",
+    "error.disconnected": "cmux មិនបានភ្ជាប់ទេឥឡូវនេះ។",
+    "error.generic": "មានបញ្ហាកើតឡើង។ សូមព្យាយាមម្ដងទៀត។",
+    "error.unsupported": "ការនេះត្រូវការ cmux កំណែថ្មីជាង។ សូមធ្វើបច្ចុប្បន្នភាព cmux រួចព្យាយាមម្ដងទៀត។"
+  },
+  "ko": {
+    "error.agentExists": "이 이름의 에이전트가 이미 있습니다. 다른 이름을 선택하세요.",
+    "error.disconnected": "지금은 cmux에 연결되어 있지 않습니다.",
+    "error.generic": "문제가 발생했습니다. 다시 시도하세요.",
+    "error.unsupported": "최신 버전의 cmux가 필요합니다. cmux를 업데이트한 다음 다시 시도하세요."
+  },
+  "nb": {
+    "error.agentExists": "Det finnes allerede en agent med dette navnet. Velg et annet navn.",
+    "error.disconnected": "cmux er ikke tilkoblet akkurat nå.",
+    "error.generic": "Noe gikk galt. Prøv igjen.",
+    "error.unsupported": "Dette krever en nyere versjon av cmux. Oppdater cmux, og prøv igjen."
+  },
+  "pl": {
+    "error.agentExists": "Agent o tej nazwie już istnieje. Wybierz inną nazwę.",
+    "error.disconnected": "cmux nie jest teraz połączony.",
+    "error.generic": "Coś poszło nie tak. Spróbuj ponownie.",
+    "error.unsupported": "Wymaga to nowszej wersji cmux. Zaktualizuj cmux, a potem spróbuj ponownie."
+  },
+  "pt-BR": {
+    "error.agentExists": "Já existe um agente com este nome. Escolha outro nome.",
+    "error.disconnected": "O cmux não está conectado agora.",
+    "error.generic": "Algo deu errado. Tente novamente.",
+    "error.unsupported": "Isso requer uma versão mais recente do cmux. Atualize o cmux e tente novamente."
+  },
+  "ru": {
+    "error.agentExists": "Агент с таким именем уже существует. Выберите другое имя.",
+    "error.disconnected": "cmux сейчас не подключен.",
+    "error.generic": "Что-то пошло не так. Повторите попытку.",
+    "error.unsupported": "Для этого нужна более новая версия cmux. Обновите cmux и повторите попытку."
+  },
+  "th": {
+    "error.agentExists": "มีเอเจนต์ชื่อนี้อยู่แล้ว เลือกชื่ออื่น",
+    "error.disconnected": "cmux ยังไม่ได้เชื่อมต่อในขณะนี้",
+    "error.generic": "เกิดข้อผิดพลาด ลองอีกครั้ง",
+    "error.unsupported": "ต้องใช้ cmux เวอร์ชันใหม่กว่านี้ อัปเดต cmux แล้วลองอีกครั้ง"
+  },
+  "tr": {
+    "error.agentExists": "Bu adda bir ajan zaten var. Başka bir ad seçin.",
+    "error.disconnected": "cmux şu anda bağlı değil.",
+    "error.generic": "Bir sorun oluştu. Yeniden deneyin.",
+    "error.unsupported": "Bunun için daha yeni bir cmux sürümü gerekiyor. cmux'u güncelleyin, ardından yeniden deneyin."
+  },
+  "uk": {
+    "error.agentExists": "Агент із такою назвою вже існує. Виберіть іншу назву.",
+    "error.disconnected": "cmux зараз не підключено.",
+    "error.generic": "Щось пішло не так. Спробуйте ще раз.",
+    "error.unsupported": "Для цього потрібна новіша версія cmux. Оновіть cmux і спробуйте ще раз."
+  },
+  "vi": {
+    "error.agentExists": "Đã có một tác tử có tên này. Hãy chọn tên khác.",
+    "error.disconnected": "cmux hiện chưa được kết nối.",
+    "error.generic": "Đã xảy ra lỗi. Hãy thử lại.",
+    "error.unsupported": "Cần phiên bản cmux mới hơn. Hãy cập nhật cmux rồi thử lại."
+  },
+  "zh-Hans": {
+    "error.agentExists": "已存在同名的代理。请选择其他名称。",
+    "error.disconnected": "cmux 目前未连接。",
+    "error.generic": "出了点问题。请重试。",
+    "error.unsupported": "这需要更新版本的 cmux。请更新 cmux 后重试。"
+  },
+  "zh-Hant": {
+    "error.agentExists": "已有同名的代理程式。請選擇其他名稱。",
+    "error.disconnected": "cmux 目前未連線。",
+    "error.generic": "發生問題。請再試一次。",
+    "error.unsupported": "這需要較新版本的 cmux。請更新 cmux 後再試一次。"
+  }
+}
