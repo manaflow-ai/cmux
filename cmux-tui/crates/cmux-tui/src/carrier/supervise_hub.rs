@@ -22,6 +22,12 @@
 //!   `from` line; `{"refused":S,"why":TEXT}` for an `open` whose flags
 //!   `carrier supervise` would refuse (exit 64), or whose `S` is already
 //!   open.
+//! - Each session's serve runs in this process too
+//!   ([`super::serve::in_hub`]), not as a child: with its supervisor's
+//!   lines unchanged, the app's Cloud links cost this one cmux process
+//!   however many machines it knows (2N processes for N machines before
+//!   the hub, N + 1 with child serves). `CMUX_CARRIER_SERVE_IN_HUB=0` keeps
+//!   a serve child per session.
 //! - It exits 0 once stdin ended and every session's supervisor returned.
 
 use std::collections::HashMap;
@@ -75,6 +81,10 @@ pub(super) fn takes(args: &[String]) -> bool {
     args.len() == 1 && args[0] == "supervise-hub"
 }
 
+/// `0` spawns each session's serve as a child instead of running it in the
+/// hub's process.
+pub(super) const SERVE_IN_HUB_ENV: &str = "CMUX_CARRIER_SERVE_IN_HUB";
+
 /// `cmux carrier supervise-hub`: the exit code.
 pub(super) fn run(args: &[String]) -> i32 {
     if !takes(args) {
@@ -87,8 +97,14 @@ pub(super) fn run(args: &[String]) -> i32 {
         Ok(runtime) => runtime,
         Err(code) => return code,
     };
-    let make: MakeConfig =
-        Arc::new(move |machine: &str, socket: &str| Config::serve(exe.clone(), machine, socket));
+    // Each session's serve runs as a task of this process: one cmux process
+    // for every Cloud machine. `CMUX_CARRIER_SERVE_IN_HUB=0` spawns a serve
+    // child per session instead.
+    let here = std::env::var(SERVE_IN_HUB_ENV).map_or(true, |value| value.trim() != "0");
+    let make: MakeConfig = Arc::new(move |machine: &str, socket: &str| match here {
+        true => Config::serve_here(exe.clone(), machine, socket),
+        false => Config::serve(exe.clone(), machine, socket),
+    });
     let code = runtime.block_on(async move {
         let (lines, app) = mpsc::unbounded_channel();
         let stdin = Scope::new("carrier supervise-hub stdin");
