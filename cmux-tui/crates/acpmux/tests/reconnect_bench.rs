@@ -89,6 +89,10 @@ impl Jitter {
 struct Conn {
     reader: BufReader<UnixStream>,
     writer: UnixStream,
+    /// When the dial connected, and the ms from then to each answer (initialize, status, list,
+    /// attach): where a page's time goes.
+    opened: Instant,
+    steps: [u64; 4],
 }
 
 #[derive(Debug)]
@@ -103,7 +107,12 @@ impl Conn {
     fn open(socket: &Path) -> Result<Self, Fail> {
         let s = UnixStream::connect(socket).map_err(|_| Fail::Refused)?;
         s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
-        Ok(Self { reader: BufReader::new(s.try_clone().unwrap()), writer: s })
+        Ok(Self {
+            reader: BufReader::new(s.try_clone().unwrap()),
+            writer: s,
+            opened: Instant::now(),
+            steps: [0; 4],
+        })
     }
 
     fn send(&mut self, id: u64, method: &str, params: Value) -> Result<(), Fail> {
@@ -125,6 +134,9 @@ impl Conn {
             }
             let Ok(v) = serde_json::from_str::<Value>(&text) else { continue };
             let Some(id) = v.get("id").and_then(Value::as_u64) else { continue };
+            if (1..=4).contains(&id) && self.steps[id as usize - 1] == 0 {
+                self.steps[id as usize - 1] = self.opened.elapsed().as_millis().max(1) as u64;
+            }
             if !want.contains(&id) {
                 continue;
             }
@@ -137,7 +149,7 @@ impl Conn {
     }
 
     /// The pane's open of `chat`: true when the chat is usable (its newest page and its model).
-    fn connect(socket: &Path, chat: &str) -> Result<(Self, bool), Fail> {
+    fn connect(socket: &Path, chat: &str) -> Result<(Self, Option<Instant>), Fail> {
         let mut c = Self::open(socket)?;
         c.send(
             1,
@@ -148,20 +160,31 @@ impl Conn {
         )?;
         c.answers(&[1])?;
         c.send(2, "_acpmux/status", json!({}))?;
-        c.send(3, "session/list", json!({}))?;
+        // sessionPages.ts `first`: the list as keyset pages over `_acpmux/watch`.
+        c.send(3, "_acpmux/watch", json!({"enabled": true, "limit": 200}))?;
         c.send(
             4,
             "_acpmux/attach",
             json!({"sessionId": chat, "limit": 400, "maxBytes": 128 * 1024, "kinds": ATTACH_KINDS,
                    "eventStream": true, "visible": true}),
         )?;
-        let got = c.answers(&[2, 3, 4])?;
-        let attach = &got.iter().find(|(id, _)| *id == 4).unwrap().1;
+        // direct.ts `attachedBeforeList`: the chat opens on its attach; the status and the list settle
+        // behind it, so a page is usable at its attach (their times are still read, `steps`).
+        let got = c.answers(&[4])?;
+        let attach = &got[0].1;
         let drawn = attach["events"].as_array().is_some_and(|e| !e.is_empty());
         let model = attach["session"]["configOptions"].as_array().is_some_and(|options| {
             options.iter().any(|o| o["category"] == "model" && o["currentValue"].is_string())
         });
-        Ok((c, drawn && model))
+        let usable_at = (drawn && model).then(Instant::now);
+        // The status and the list behind it: not on the way to usable, but their times and failures
+        // count (a list that fails leaves the sidebar empty).
+        if !(c.steps[1] > 0 && c.steps[2] > 0) {
+            let behind: Vec<u64> =
+                [2, 3].into_iter().filter(|id| c.steps[*id as usize - 1] == 0).collect();
+            c.answers(&behind)?;
+        }
+        Ok((c, usable_at))
     }
 }
 
@@ -172,6 +195,8 @@ struct Page {
     attempts: u32,
     broken: u32,
     last_error: Option<String>,
+    /// The usable connect's ms from its dial to each answer (initialize, status, list, attach).
+    steps: [u64; 4],
 }
 
 /// One page's dial loop from `t0` until usable or `deadline`, on the pane's schedule. `lost`: the
@@ -184,16 +209,18 @@ fn dial_until_usable(
     seed: u64,
 ) -> (Page, Option<Conn>) {
     let mut jitter = Jitter(seed | 1);
-    let mut page = Page { usable_ms: None, attempts: 0, broken: 0, last_error: None };
+    let mut page =
+        Page { usable_ms: None, attempts: 0, broken: 0, last_error: None, steps: [0; 4] };
     let mut step = RETRY_FIRST_MS;
     loop {
         page.attempts += 1;
         match Conn::connect(socket, chat) {
-            Ok((conn, true)) => {
-                page.usable_ms = Some(t0.elapsed().as_millis() as u64);
+            Ok((conn, Some(at))) => {
+                page.usable_ms = Some((at - t0).as_millis() as u64);
+                page.steps = conn.steps;
                 return (page, Some(conn));
             }
-            Ok((_, false)) => {
+            Ok((_, None)) => {
                 page.broken += 1;
                 page.last_error = Some("attach without its page or model".into());
             }
@@ -278,6 +305,19 @@ fn pages_from(
     handles.into_iter().map(|h| h.join().unwrap()).collect()
 }
 
+/// Per step (initialize, status, list, attach), the p50 over the usable pages of ms from the dial.
+fn step_p50(seen: &[Page]) -> Value {
+    let names = ["initialize", "status", "list", "attach"];
+    let mut out = serde_json::Map::new();
+    for (i, name) in names.iter().enumerate() {
+        let mut ms: Vec<u64> =
+            seen.iter().filter(|p| p.usable_ms.is_some()).map(|p| p.steps[i]).collect();
+        ms.sort_unstable();
+        out.insert((*name).to_owned(), json!(percentile(&ms, 50.0)));
+    }
+    Value::Object(out)
+}
+
 fn summarize(case: &str, round: u64, seen: &[Page], ready_ms: Option<u64>) -> Value {
     let mut usable: Vec<u64> = seen.iter().filter_map(|p| p.usable_ms).collect();
     usable.sort_unstable();
@@ -293,6 +333,7 @@ fn summarize(case: &str, round: u64, seen: &[Page], ready_ms: Option<u64>) -> Va
         "attempts_max": attempts.iter().max().copied().unwrap_or(0),
         "broken_handshakes": broken, "never_usable": never, "daemon_ready_ms": ready_ms,
         "sample_errors": errors,
+        "step_p50_ms": step_p50(seen),
     })
 }
 
