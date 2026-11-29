@@ -290,7 +290,7 @@ fn a_200_must_carry_every_field_for_the_asked_repo() {
     let read = ask(json!({ "contents": "read" }));
     let wider = Answer::Http { status: 200, body: full() };
     assert_eq!(reply_for(&read, &wider)["ok"], true, "write covers read");
-    for token in ["bearer-1", "ghs_", "ghp_personal0000", "ghs_a.b"] {
+    for token in ["bearer-1", "ghs_", "ghp_personal0000", "ghs_a b", "ghs_a/b"] {
         let mut odd = full();
         odd["token"] = json!(token);
         assert_eq!(reply(odd)["error"]["code"], "integration.bad_answer", "{token}");
