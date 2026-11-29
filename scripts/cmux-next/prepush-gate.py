@@ -241,6 +241,9 @@ SCOPES = (PKG + "/", "cmux-tui/", "webviews/")
 # The paths the trees hold: SCOPES and the Swift outside the macOS package some scanners judge (the visible-only
 # ratchet's Packages/Shared, Packages/iOS and cmux-next-ios; the App Store rules' cmux-next-ios).
 CHANGED_SCOPES = SCOPES + ("Packages/Shared/", "Packages/iOS/", "cmux-next-ios/")
+# Where a RATCHET_BASELINES row may name a file its scanner reads: CHANGED_SCOPES and the state-roots scanner's extra
+# scopes (its SCANNERS entry). ratchet_row_files puts those files in both trees so the row is judged against them.
+RATCHET_ROW_SCOPES = CHANGED_SCOPES + ("Packages/macOS/", SCRIPTS + "/")
 SWIFT_SCOPE = PKG + "/"
 # Files a scanner reads besides the changed ones: present in both trees, so they never differ.
 CONTEXT = (
@@ -253,6 +256,8 @@ CONTEXT = (
     "schemas/motion-scale/motion-scale.json",  # check-motion-tokens.py reads the scale's steps
     "backend/apps/api/wrangler.jsonc",  # check-build-spaces.py reads every Durable Object binding
     "backend/apps/api/src/build-space.ts",  # and its two lists of them
+    PKG + "/app-ffi-pin.json",  # check-app-ffi-manifest.py reads the pin
+    "scripts/ci/app_ffi_pin.py",  # through the one reader the re-pin uses
 )
 # The cloud API Worker's sources: only check-build-spaces.py reads them.
 BUILD_SPACES_SCOPE = "backend/apps/api/"
@@ -361,6 +366,10 @@ SCANNERS = (
     # Pure Python, no build: it reads the manifest and the pushed Swift files.
     ("Package dependency lists sorted",
      ["python3", "-I", "{s}/check-package-dependency-lists.py", "{pkg}/Package.swift"], (PKG + "/",)),
+    # 2026-11-29: #43444 ended the targets list `] + [appFFI, .plugin(...)]`, a shape the pin reader refuses; nothing
+    # on its pull request read it, and every FFI re-pin failed for five hours after it (run 46236175223).
+    ("Check the app FFI pin (manifest shape)", ["python3", "-I", "{s}/check-app-ffi-manifest.py", "{root}"],
+     (PKG + "/Package.swift", PKG + "/app-ffi-pin.json", "scripts/ci/app_ffi_pin.py")),
     # Dev builds do not intertwine (AGENTS.md "Dev builds are separate"): every Durable Object binding is classified
     # per build or account-wide, and no entry point or object reaches an object outside its build space.
     ("Build spaces (backend/apps/api/src/build-space.ts)",
@@ -826,7 +835,10 @@ def ratchet_row_files(repo: Path, base: str, head: str) -> list[str]:
         rows = [_ratchet_rows(blob.decode(errors="replace"), keys, count, name) if blob else {}
                 for blob in (blobs[f"{rev}:{SCRIPTS}/{name}"] for rev in (base, head))]
         files.update(key[0] for key in rows[0].keys() | rows[1].keys() if rows[0].get(key) != rows[1].get(key))
-    files = {p for p in files if p.startswith(CHANGED_SCOPES)}
+    # The scopes a ratchet's scanner reads, not just CHANGED_SCOPES: check-state-roots.sh's Classic ids check also
+    # reads Packages/macOS and scripts/cmux-next, so a row added there for an untouched script read as "no longer
+    # has ...: delete its row" (#62254, fast gates 140720698561: agent-conn-chaos/linux_daemon.py).
+    files = {p for p in files if p.startswith(RATCHET_ROW_SCOPES)}
     try:
         present = git_batch.cat_file(repo, [f"{rev}:{p}" for p in sorted(files) for rev in (base, head)])
     except git_batch.GitError as error:

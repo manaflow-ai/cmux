@@ -151,7 +151,7 @@ impl Hub {
         if session.status() != SessionStatus::Closed
             || session.purging.load(Ordering::SeqCst)
             || session.purged.load(Ordering::SeqCst)
-            || session.meta().moved_to.is_some()
+            || session.read_meta(|m| m.moved_to.clone()).is_some()
         {
             tracing::info!(session = %record.session, "supervisor restart skipped: not closed here");
             return;
