@@ -759,7 +759,7 @@ type CdpSession = Awaited<ReturnType<Awaited<ReturnType<typeof chromium.launch>>
 /** Starts a devtools.timeline trace; the returned function stops it and resolves its events. */
 async function startLayoutTrace(cdp: CdpSession): Promise<() => Promise<TraceEvent[]>> {
   const events: TraceEvent[] = [];
-  cdp.on("Tracing.dataCollected", (payload: { value: TraceEvent[] }) => events.push(...payload.value));
+  cdp.on("Tracing.dataCollected", (payload) => events.push(...(payload.value as unknown as TraceEvent[])));
   await cdp.send("Tracing.start", {
     transferMode: "ReportEvents",
     traceConfig: {
