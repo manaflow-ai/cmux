@@ -519,7 +519,13 @@ export function IncomingMessageLine({
     reveal?.repaint();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a new match opens, not a new callback
   }, [inText, inRaw, reveal]);
-  const raw = notice?.details ?? (message.raw.trim() === message.text ? undefined : message.raw);
+  // A lane's report holds its own Details (laneReport.ts `detailsText`), only what its card does not
+  // already show: its prompt as sent is the card's words again ("[name] headline · turn 2, idle"),
+  // so with none left there are no Details (Leo: "idk what this output is supposed to be trying to do").
+  const raw =
+    notice?.kind === "report"
+      ? notice.details
+      : (notice?.details ?? (message.raw.trim() === message.text ? undefined : message.raw));
   // A Chief's message names the Chief (chiefFace.ts): its name and avatar as the sidebar shows them.
   // Its turn session is no chat of the list, so no listed chat with its name stands in for it.
   const chief = useChiefFace(message.chief);
