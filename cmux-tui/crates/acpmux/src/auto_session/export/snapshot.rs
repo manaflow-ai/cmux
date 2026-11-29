@@ -143,7 +143,7 @@ pub(crate) async fn upload<C: AutoCloud>(
     captured: Captured,
     now: u64,
 ) -> Result<Stored, Failed> {
-    let cwd = session.meta().cwd;
+    let cwd = session.read_meta(|m| m.cwd.clone());
     let folder = tokio::task::spawn_blocking(move || folder::read(&cwd, SNAPSHOT_MAX_BYTES)).await;
     let folder = match folder {
         Ok(Ok(folder)) => folder,
