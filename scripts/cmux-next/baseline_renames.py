@@ -24,6 +24,9 @@ MOVED_BASELINE_PATHS = {
     # #63597 split daemon.rs's detached start into daemon/detached_spawn.rs; daemon.rs keeps a row.
     "cmux-tui/crates/acpmux/src/daemon/detached_spawn.rs":
         "cmux-tui/crates/acpmux/src/daemon.rs",
+    # #66779 moved bg_run.rs's runner and its process starts into bg_supervisor.rs; bg_run.rs keeps a file.
+    "cmux-tui/crates/acpmux/src/bg_supervisor.rs":
+        "cmux-tui/crates/acpmux/src/bg_run.rs",
 }
 
 
