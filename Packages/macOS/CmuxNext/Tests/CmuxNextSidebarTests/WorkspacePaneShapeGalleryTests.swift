@@ -4,7 +4,7 @@ import Testing
 
 /// The split miniature's four styles (Leo 2026-11-27, ask-41ab071a20: "this hover preview is a bit shit"), each as the
 /// hover card draws it over the gallery's made-up page, shell and chat (``WorkspaceHoverCardGallery/paneShapeCards``).
-/// With `PANE_SHAPE_GALLERY_OUT` set, each card is written there as a PNG, light and dark, for the PR's pictures.
+/// On a display worker (or with `PANE_SHAPE_GALLERY_OUT` set), each card is written as a PNG under `pane-shape-gallery/`, light and dark, for the PR's pictures.
 @MainActor @Suite(.serialized) struct WorkspacePaneShapeGalleryTests {
     @Test func everyStyleDrawsAtItsHeight() throws {
         let cards = WorkspaceHoverCardGallery.paneShapeCards(now: Date())
@@ -12,7 +12,9 @@ import Testing
         // A relative path is from the repository's root (`cmux-ci run --artifact` reads it there).
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let out = ProcessInfo.processInfo.environment["PANE_SHAPE_GALLERY_OUT"].map { URL(fileURLWithPath: $0, relativeTo: root) }
+        let environment = ProcessInfo.processInfo.environment
+        let onDisplay = environment["CMUX_CI_DISPLAY_ROUTED"] == "1" || environment["CMUX_TEST_REQUIRE_GUI"] == "1"
+        let out = (environment["PANE_SHAPE_GALLERY_OUT"] ?? (onDisplay ? "pane-shape-gallery" : nil)).map { URL(fileURLWithPath: $0, relativeTo: root) }
         if let out { try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true) }
         for (index, (name, view)) in cards.enumerated() {
             for (mode, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
