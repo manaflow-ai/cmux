@@ -3489,9 +3489,7 @@ mod recover;
 mod refusal;
 use refusal::{machine_not_running, machine_unknown, unknown_machine_again};
 mod settings_exec;
-use settings_exec::apply_settings;
-#[cfg(test)]
-use settings_exec::settings_script;
+use settings_exec::*;
 mod chat_name;
 pub(super) use chat_name::ChatName;
 use chat_name::{name_refused, name_script, name_tries};
