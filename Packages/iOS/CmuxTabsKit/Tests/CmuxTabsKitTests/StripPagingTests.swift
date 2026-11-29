@@ -25,6 +25,17 @@ struct StripPagingTests {
         #expect(paging.position(offset: paging.offset(2) + 20) > 2)
     }
 
+    /// The one highlight wraps the chip in the middle: a chip's width on its page, the blend of
+    /// two chips' widths between their pages, and never wider than the end chips past an end.
+    @Test func highlightTakesTheMiddleChipsWidth() {
+        #expect(paging.highlightWidth(position: 0) == 176)
+        #expect(paging.highlightWidth(position: 1) == 75)
+        #expect(paging.highlightWidth(position: 2) == 150)
+        #expect(abs(paging.highlightWidth(position: 0.5) - 125.5) < 0.001)
+        #expect(paging.highlightWidth(position: -0.3) == 176)
+        #expect(paging.highlightWidth(position: 2.4) == 150)
+    }
+
     @Test func releasePagesAtMostOneChip() {
         // A fling far past two pages still turns one.
         #expect(paging.target(start: 0, projected: paging.offset(2) + 400, velocity: 3000) == 1)

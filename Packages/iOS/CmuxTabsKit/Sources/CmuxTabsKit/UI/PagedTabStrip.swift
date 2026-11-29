@@ -52,11 +52,6 @@ struct PagedTabStrip: View {
     @GestureState private var dragLive = false
     /// When the last drag ended: a chip's tap that lands with a drag's release is the drag's.
     @State private var dragEnded = Date.distantPast
-    /// The row is moving (a drag, or its spring after one): every chip shows in full. At rest
-    /// only the active chip does; the others fade to a dim title without a capsule (Conductor).
-    @State private var moving = false
-    /// Bumped by each move, so only the last spring's end settles the row.
-    @State private var moveToken = 0
 
     private var activeIndex: Int { entries.firstIndex { $0.id == activeID } ?? 0 }
 
@@ -71,7 +66,7 @@ struct PagedTabStrip: View {
         let at = p.position(offset: x)
         HStack(spacing: theme.metrics.stripChipGap) {
             ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-                chip(entry, index: index, emphasis: moving ? 1 : max(0, 1 - abs(CGFloat(index) - at)))
+                chip(entry, index: index, emphasis: max(0, 1 - abs(CGFloat(index) - at)))
                     .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { w in
                         if widths[entry.id] != w { widths[entry.id] = w }
                     }
@@ -80,6 +75,18 @@ struct PagedTabStrip: View {
         .fixedSize()
         .offset(x: p.leadingPad - x)
         .frame(width: frame.width, height: frame.height, alignment: .leading)
+        // One glass capsule held at the anchor: the chips slide under it and it takes the width of
+        // the chip in the middle, so only that chip is lit while the row moves (Aziz, 2026-11-28:
+        // every chip lighting up during a drag looked wrong).
+        .background(alignment: .leading) {
+            Capsule()
+                .fill(.clear)
+                .frame(width: p.highlightWidth(position: at), height: theme.metrics.stripChipHeight)
+                .glassEffect(.regular, in: .capsule)
+                .offset(x: p.anchor - p.highlightWidth(position: at) / 2)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
         .contentShape(.rect)
         .clipped()
         .mask(StripEdgeFade(width: frame.width, fade: theme.metrics.stripEdgeFade))
@@ -116,8 +123,6 @@ struct PagedTabStrip: View {
                 let p = paging
                 let base = dragBase ?? x
                 if dragBase == nil { dragBase = base }
-                if !moving { withAnimation(.easeOut(duration: 0.12)) { moving = true } }
-                moveToken += 1
                 x = StripPaging.clamp(base - v.translation.width, low: 0, high: p.offset(lastDragPage))
                 onMove(p.position(offset: x))
             }
@@ -135,14 +140,8 @@ struct PagedTabStrip: View {
 
     /// Springs the row to `index` and tells the parent, which springs the page with it.
     private func go(to index: Int) {
-        moveToken += 1
-        let token = moveToken
-        if !moving { withAnimation(.easeOut(duration: 0.12)) { moving = true } }
         withAnimation(theme.motion.resolve(theme.motion.swipe)) {
             x = paging.offset(index)
-        } completion: {
-            guard token == moveToken, dragBase == nil else { return }
-            withAnimation(.easeOut(duration: 0.25)) { moving = false }
         }
         onRelease(index)
     }
@@ -212,10 +211,9 @@ struct PagedTabStrip: View {
             .contentShape(.capsule)
         }
         .buttonStyle(GlassContentButtonStyle())
-        // A drag moves the row, not one chip: only a press at rest lights the chip's glass.
-        // At rest a neighbor has no capsule, only its dim title (Conductor); it gains one as the row moves.
-        .glassEffect(isActive && !moving ? .regular.interactive() : moving ? .regular : .identity, in: .capsule)
-        .opacity(isActive || moving ? 1 : 0.38 + 0.62 * Double(emphasis))
+        // No glass of its own: the strip's one highlight sits under the chip in the middle. A chip's
+        // title brightens as it nears the middle and dims as it leaves, active or not.
+        .opacity(0.38 + 0.62 * Double(emphasis))
         .fixedSize(horizontal: true, vertical: false)
         .frame(maxWidth: chipMaxWidth)
         .accessibilityIdentifier(entry.id == Self.newTabID ? Self.newTabID : "tabs.strip.chip.\(entry.id)")

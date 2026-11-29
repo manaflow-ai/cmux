@@ -76,6 +76,17 @@ struct StripPaging: Equatable {
         max(60, min(cap, viewport - 2 * (gap + peek)))
     }
 
+    /// The width of the one highlight capsule at the anchor when the row shows `position`: the
+    /// width of the chip under it, blending into the next chip's as the row moves between them,
+    /// so the highlight always wraps the chip in the middle and nothing else lights up.
+    func highlightWidth(position: CGFloat) -> CGFloat {
+        guard !widths.isEmpty else { return 0 }
+        let p = min(max(position, 0), CGFloat(count - 1))
+        let i = Int(p.rounded(.down)), j = min(count - 1, i + 1)
+        let t = p - CGFloat(i)
+        return widths[i] + (widths[j] - widths[i]) * t
+    }
+
     /// The row's full width.
     var contentWidth: CGFloat {
         leadingPad + widths.reduce(0, +) + gap * CGFloat(max(0, count - 1)) + trailingPad
