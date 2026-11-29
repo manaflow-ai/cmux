@@ -19812,268 +19812,139 @@
         }
       }
     },
-    "onboarding.makeItYours.bundle.twoTone": {
-      "comment": "Make cmux Yours: look tile name, sidebar and tab bar in a second color.",
+    "onboarding.makeItYours.bundle.studio": {
+      "comment": "Make cmux Yours: look tile name, the Studio look (a black sidebar of threads by project, one round composer).",
       "extractionState": "manual",
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Two-Tone Studio"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "استوديو بلونين"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dvobojni studio"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tofarvet studie"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zweiton-Studio"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Estudio bicolor"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Studio bicolore"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Studio bicolore"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ツートーン"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ស្ទូឌីយោពីរពណ៌"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "투톤 스튜디오"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tofarget studio"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Studio dwukolorowe"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Estúdio bicolor"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Двухцветная студия"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "สตูดิโอสองโทน"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "İki Tonlu Stüdyo"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Двоколірна студія"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Studio hai tông"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "双色工作室"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "雙色工作室"
-          }
-        }
+        "en": {"stringUnit": {"state": "translated", "value": "Studio"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "ستوديو"}},
+        "bs": {"stringUnit": {"state": "translated", "value": "Studio"}},
+        "da": {"stringUnit": {"state": "translated", "value": "Studio"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Studio"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Studio"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Studio"}},
+        "it": {"stringUnit": {"state": "translated", "value": "Studio"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "スタジオ"}},
+        "km": {"stringUnit": {"state": "translated", "value": "ស្ទូឌីយោ"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "스튜디오"}},
+        "nb": {"stringUnit": {"state": "translated", "value": "Studio"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Studio"}},
+        "pt-BR": {"stringUnit": {"state": "translated", "value": "Studio"}},
+        "ru": {"stringUnit": {"state": "translated", "value": "Студия"}},
+        "th": {"stringUnit": {"state": "translated", "value": "สตูดิโอ"}},
+        "tr": {"stringUnit": {"state": "translated", "value": "Stüdyo"}},
+        "uk": {"stringUnit": {"state": "translated", "value": "Студія"}},
+        "vi": {"stringUnit": {"state": "translated", "value": "Studio"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "工作室"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "工作室"}}
       }
     },
-    "onboarding.makeItYours.bundle.twoTone.line": {
-      "comment": "Make cmux Yours: the Two-Tone Studio look tile's one line.",
+    "onboarding.makeItYours.bundle.studio.line": {
+      "comment": "Make cmux Yours: the Studio look tile's one line.",
       "extractionState": "manual",
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sidebar in a second color."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "شريط جانبي بلون ثانٍ."
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bočna traka u drugoj boji."
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sidebjælke i en anden farve."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Seitenleiste in einer zweiten Farbe."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Barra lateral en un segundo color."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Barre latérale d’une seconde couleur."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Barra laterale in un secondo colore."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "サイドバーを2色目に。"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "របារចំហៀងពណ៌ទីពីរ។"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "사이드바를 두 번째 색으로."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sidefelt i en annen farge."
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pasek boczny w drugim kolorze."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Barra lateral em uma segunda cor."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Боковая панель во втором цвете."
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "แถบด้านข้างเป็นสีที่สอง"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kenar çubuğu ikinci bir renkte."
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Бічна панель у другому кольорі."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Thanh bên màu thứ hai."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "侧边栏用第二种颜色。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "側邊欄用第二種顏色。"
-          }
-        }
+        "en": {"stringUnit": {"state": "translated", "value": "Dark sidebar, one round composer."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "شريط جانبي داكن ومربع كتابة دائري."}},
+        "bs": {"stringUnit": {"state": "translated", "value": "Tamna bočna traka, okruglo polje."}},
+        "da": {"stringUnit": {"state": "translated", "value": "Mørk sidebjælke, ét rundt skrivefelt."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Dunkle Seitenleiste, rundes Eingabefeld."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Barra lateral oscura, cuadro redondo."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Barre latérale sombre, saisie arrondie."}},
+        "it": {"stringUnit": {"state": "translated", "value": "Barra laterale scura, campo rotondo."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "暗いサイドバーと丸い入力欄。"}},
+        "km": {"stringUnit": {"state": "translated", "value": "របារចំហៀងងងឹត និងប្រអប់សរសេរមូល។"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "어두운 사이드바와 둥근 입력창."}},
+        "nb": {"stringUnit": {"state": "translated", "value": "Mørk sidelinje, ett rundt skrivefelt."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Ciemny pasek boczny, okrągłe pole."}},
+        "pt-BR": {"stringUnit": {"state": "translated", "value": "Barra lateral escura, caixa redonda."}},
+        "ru": {"stringUnit": {"state": "translated", "value": "Тёмная боковая панель, круглое поле."}},
+        "th": {"stringUnit": {"state": "translated", "value": "แถบข้างสีเข้ม ช่องพิมพ์ทรงกลม"}},
+        "tr": {"stringUnit": {"state": "translated", "value": "Koyu kenar çubuğu, yuvarlak yazı kutusu."}},
+        "uk": {"stringUnit": {"state": "translated", "value": "Темна бічна панель, кругле поле."}},
+        "vi": {"stringUnit": {"state": "translated", "value": "Thanh bên tối, ô soạn tròn."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "深色侧边栏，圆形输入框。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "深色側邊欄，圓形輸入框。"}}
+      }
+    },
+    "onboarding.makeItYours.bundle.codex": {
+      "comment": "Make cmux Yours: look tile name, the desktop coding agent look (chats as messages, one line per chat in the sidebar, a round composer).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Desktop Agent"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "وكيل سطح المكتب"}},
+        "bs": {"stringUnit": {"state": "translated", "value": "Desktop agent"}},
+        "da": {"stringUnit": {"state": "translated", "value": "Desktop-agent"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Desktop-Agent"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Agente de escritorio"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Agent de bureau"}},
+        "it": {"stringUnit": {"state": "translated", "value": "Agente desktop"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "デスクトップエージェント"}},
+        "km": {"stringUnit": {"state": "translated", "value": "ភ្នាក់ងារកុំព្យូទ័រ"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "데스크톱 에이전트"}},
+        "nb": {"stringUnit": {"state": "translated", "value": "Skrivebordsagent"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Agent desktopowy"}},
+        "pt-BR": {"stringUnit": {"state": "translated", "value": "Agente de desktop"}},
+        "ru": {"stringUnit": {"state": "translated", "value": "Настольный агент"}},
+        "th": {"stringUnit": {"state": "translated", "value": "เอเจนต์เดสก์ท็อป"}},
+        "tr": {"stringUnit": {"state": "translated", "value": "Masaüstü Ajanı"}},
+        "uk": {"stringUnit": {"state": "translated", "value": "Настільний агент"}},
+        "vi": {"stringUnit": {"state": "translated", "value": "Tác tử máy tính"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "桌面智能体"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "桌面代理"}}
+      }
+    },
+    "onboarding.makeItYours.bundle.codex.line": {
+      "comment": "Make cmux Yours: the desktop coding agent look tile's one line.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "One line per chat, round composer."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "سطر لكل محادثة ومربع كتابة دائري."}},
+        "bs": {"stringUnit": {"state": "translated", "value": "Jedan red po chatu, okruglo polje."}},
+        "da": {"stringUnit": {"state": "translated", "value": "Én linje pr. chat, rundt skrivefelt."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Eine Zeile pro Chat, rundes Eingabefeld."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Una línea por chat, cuadro redondo."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Une ligne par chat, saisie arrondie."}},
+        "it": {"stringUnit": {"state": "translated", "value": "Una riga per chat, campo rotondo."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "チャットごとに1行、丸い入力欄。"}},
+        "km": {"stringUnit": {"state": "translated", "value": "មួយបន្ទាត់ក្នុងមួយជជែក ប្រអប់សរសេរមូល។"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "채팅당 한 줄, 둥근 입력창."}},
+        "nb": {"stringUnit": {"state": "translated", "value": "Én linje per chat, rundt skrivefelt."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Jedna linia na czat, okrągłe pole."}},
+        "pt-BR": {"stringUnit": {"state": "translated", "value": "Uma linha por chat, caixa redonda."}},
+        "ru": {"stringUnit": {"state": "translated", "value": "Одна строка на чат, круглое поле."}},
+        "th": {"stringUnit": {"state": "translated", "value": "หนึ่งบรรทัดต่อแชต ช่องพิมพ์ทรงกลม"}},
+        "tr": {"stringUnit": {"state": "translated", "value": "Sohbet başına bir satır, yuvarlak kutu."}},
+        "uk": {"stringUnit": {"state": "translated", "value": "Один рядок на чат, кругле поле."}},
+        "vi": {"stringUnit": {"state": "translated", "value": "Mỗi chat một dòng, ô soạn tròn."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "每个对话一行，圆形输入框。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "每個對話一行，圓形輸入框。"}}
+      }
+    },
+    "onboarding.makeItYours.bundle.pick": {
+      "comment": "Make cmux Yours: a small badge on the one look tile we recommend (it is not preselected).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Our pick"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "اختيارنا"}},
+        "bs": {"stringUnit": {"state": "translated", "value": "Naš izbor"}},
+        "da": {"stringUnit": {"state": "translated", "value": "Vores valg"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Unser Tipp"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Nuestra elección"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Notre choix"}},
+        "it": {"stringUnit": {"state": "translated", "value": "La nostra scelta"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "イチオシ"}},
+        "km": {"stringUnit": {"state": "translated", "value": "ជម្រើសរបស់យើង"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "추천 픽"}},
+        "nb": {"stringUnit": {"state": "translated", "value": "Vårt valg"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Nasz wybór"}},
+        "pt-BR": {"stringUnit": {"state": "translated", "value": "Nossa escolha"}},
+        "ru": {"stringUnit": {"state": "translated", "value": "Наш выбор"}},
+        "th": {"stringUnit": {"state": "translated", "value": "ตัวเลือกของเรา"}},
+        "tr": {"stringUnit": {"state": "translated", "value": "Bizim seçimimiz"}},
+        "uk": {"stringUnit": {"state": "translated", "value": "Наш вибір"}},
+        "vi": {"stringUnit": {"state": "translated", "value": "Lựa chọn của chúng tôi"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "我们的首选"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "我們的首選"}}
       }
     },
     "onboarding.makeItYours.bundle.quietSolid": {

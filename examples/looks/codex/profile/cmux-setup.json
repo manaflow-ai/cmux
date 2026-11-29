@@ -1,9 +1,9 @@
 {
   "cmuxSetup": 1,
   "id": "manaflow-ai/codex-profile",
-  "name": "Reference desktop agent app (whole)",
-  "tagline": "The whole reference agent app.",
-  "description": "The whole reference agent app.",
+  "name": "Codex",
+  "tagline": "Like Codex.",
+  "description": "Like Codex.",
   "version": "1.0.0",
   "license": "MIT",
   "repository": "https://github.com/manaflow-ai/cmux",
@@ -112,10 +112,12 @@
     // Motion. The look's durations and curves are the reference app's own, read from its shipped
     // stylesheets and motion module (agent-pane/theme.css; README.md, Motion). cmux's fast speed and
     // every animation stay on.
-    // Its working line ("Working for 12s") shines one band half the line wide across it every 2 s.
+    // Its working line ("Working for 12s") shines one band half the line wide across it every 2 s,
+    // in 48 even jumps (the shipped build's steps(48)), not an eased glide.
     "agentPane.display.thinking.shimmer": "continuous",
     "agentPane.display.thinking.shimmerPeriod": 2000,
     "agentPane.display.thinking.shimmerBand": 0,
+    "agentPane.display.thinking.shimmerSteps": 48,
     "ui.animationSpeed": "fast",
     "ui.paneAnimations": true,
     "ui.animations.enabled": true

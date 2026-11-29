@@ -56,10 +56,6 @@ pub const PROFILE_ROUTE_KEY: &str = "ACPMUX_PROFILE_ROUTE";
 /// card (`session_status.rs`). Internal: never reaches the harness.
 pub const NAME_KEY: &str = "ACPMUX_ROUTE_NAME";
 
-/// The built-in route to the hosted cmux model router through the local relay.
-/// A route file named `cmux` replaces it; `find` resolves it, `load` does not list it.
-pub const CMUX_ROUTE_ID: &str = "cmux";
-
 /// The built-in route to the Codex CLI's own signed-in login (`~/.codex/auth.json`, or the chat's
 /// `CODEX_HOME`): no endpoint and no account home, so a chat on it runs on the login Settings shows
 /// as "ChatGPT / Codex". A codex chat whose route fails, and names no fallback of its own, moves
@@ -106,34 +102,7 @@ fn builtin_routes() -> Vec<Route> {
         },
         path: PathBuf::new(),
     };
-    vec![
-        codex_login,
-        Route {
-            id: CMUX_ROUTE_ID.into(),
-            file: RouteFile {
-                credential_instance: None,
-                name: Some("cmux model router".into()),
-                kind: RouteKind::CmuxRouter,
-                families: vec![],
-                anthropic_base_url: None,
-                openai_base_url: None,
-                auth: None,
-                secret: None,
-                claude_token_expires_at: None,
-                cloud_enabled: None,
-                headers: BTreeMap::new(),
-                health_url: None,
-                fallback: vec![],
-                auto_fallback: false,
-                notes: Some("built in: open-source models through the cmux model router".into()),
-                account_home: None,
-                shadow_of: None,
-                disabled: false,
-                provider: None,
-            },
-            path: PathBuf::new(),
-        },
-    ]
+    vec![codex_login]
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,25 +112,19 @@ pub enum RouteKind {
     DirectSubscription,
     /// The provider's API with a key.
     DirectApiKey,
-    /// cmux's local Rust CodeRouter (crate cmux-coderouter, LOCAL-CODEROUTER):
-    /// its loopback port and a per-install key come from the running router.
-    LocalCoderouter,
     /// A team subrouter.
     Subrouter,
     /// CLIProxyAPI (an Anthropic/OpenAI-compatible proxy over subscription logins).
     Cliproxyapi,
-    /// The hosted cmux model router (open-source models), reached through the
-    /// local relay (crate cmux-coderouter): the relay holds the app's upstream
-    /// bearer; a harness gets only the relay's loopback URL and a crl_ key.
-    /// Serves both families (Messages API and OpenAI chat/completions).
-    CmuxRouter,
     CustomAnthropic,
     CustomOpenai,
     /// Sign in with ChatGPT (`crate::chatgpt`): a ChatGPT plan's OAuth login this daemon holds
     /// and refreshes in `<acpmux home>/chatgpt/<id>.json`.
     ChatgptPlan,
-    /// Claude Code's long-lived token from `claude setup-token`, as a secret reference
-    /// Added by `_acpmux/connections/claude_token.add` for Cloud credential delivery.
+    /// Claude Code's long-lived token from `claude setup-token`, as a secret reference.
+    /// Added by `_acpmux/connections/claude_token.add`. Delivered to a Cloud machine's agent
+    /// (`_acpmux/connections/credential`), and to a local Claude spawn that runs on it as
+    /// `CLAUDE_CODE_OAUTH_TOKEN` ([`env_for`], cmux#59852).
     ClaudeToken,
     /// xAI device sign-in managed by acpmux.
     GrokPlan,
@@ -175,10 +138,8 @@ impl RouteKind {
     pub const ALL: &[RouteKind] = &[
         Self::DirectSubscription,
         Self::DirectApiKey,
-        Self::LocalCoderouter,
         Self::Subrouter,
         Self::Cliproxyapi,
-        Self::CmuxRouter,
         Self::CustomAnthropic,
         Self::CustomOpenai,
         Self::ChatgptPlan,
@@ -192,10 +153,8 @@ impl RouteKind {
         match self {
             Self::DirectSubscription => "direct-subscription",
             Self::DirectApiKey => "direct-api-key",
-            Self::LocalCoderouter => "local-coderouter",
             Self::Subrouter => "subrouter",
             Self::Cliproxyapi => "cliproxyapi",
-            Self::CmuxRouter => "cmux-router",
             Self::CustomAnthropic => "custom-anthropic",
             Self::CustomOpenai => "custom-openai",
             Self::ChatgptPlan => "chatgpt-plan",
@@ -210,11 +169,6 @@ impl RouteKind {
         Self::ALL.iter().copied().find(|k| k.as_str() == text)
     }
 
-    /// Kinds whose URL and key come from the running local router.
-    pub fn relayed(self) -> bool {
-        matches!(self, Self::LocalCoderouter | Self::CmuxRouter)
-    }
-
     /// The auth a preset of this kind starts with.
     fn default_auth(self) -> Auth {
         match self {
@@ -225,7 +179,6 @@ impl RouteKind {
             | Self::CopilotPlan
             | Self::KimiPlan => Auth::Subscription,
             Self::DirectApiKey => Auth::ApiKey,
-            Self::LocalCoderouter | Self::CmuxRouter => Auth::Bearer,
             Self::Subrouter | Self::Cliproxyapi | Self::CustomAnthropic | Self::CustomOpenai => {
                 Auth::None
             }
@@ -364,13 +317,6 @@ impl Route {
         self.file.auth.unwrap_or_else(|| self.file.kind.default_auth())
     }
 
-    /// Whether a spawn takes its URL and key from the local relay: always for
-    /// local-coderouter; for cmux-router unless the route file names its own
-    /// secret (a route made before the relay: it stays direct, as it was).
-    pub fn uses_relay(&self) -> bool {
-        uses_relay(&self.file)
-    }
-
     /// Native key route for a provider whose harness does not read OpenAI variables.
     pub(crate) fn native_key_provider(&self) -> Option<crate::provider_cloud_auth::Provider> {
         use crate::provider_cloud_auth::Provider;
@@ -390,16 +336,6 @@ impl Route {
     }
 
     /// Whether a launch on this machine can use the route directly.
-    pub(crate) fn check_local_launch(&self) -> Result<(), RouteError> {
-        if self.file.kind == RouteKind::ClaudeToken {
-            return Err(RouteError::Unavailable(format!(
-                "route {} is a Cloud connection: its credential goes to a Cloud machine's agent, not a chat on this Mac",
-                self.id
-            )));
-        }
-        Ok(())
-    }
-
     pub(crate) fn check_local_harness(
         &self,
         profile: Option<&crate::config::HarnessProfile>,
@@ -432,20 +368,15 @@ impl Route {
         if !self.file.families.is_empty() {
             return self.file.families.iter().any(|f| f == family || f == "*");
         }
-        // The hosted model router speaks the Messages API and OpenAI
-        // chat/completions, not the Responses API codex needs.
-        if self.file.kind == RouteKind::CmuxRouter && self.uses_relay() {
-            return is_anthropic_family(family) || matches!(family, "opencode" | "pi");
-        }
         match self.file.kind {
             RouteKind::DirectSubscription | RouteKind::DirectApiKey => true,
             RouteKind::ChatgptPlan => !is_anthropic_family(family),
             RouteKind::ClaudeToken => is_anthropic_family(family),
             _ => {
                 if is_anthropic_family(family) {
-                    self.file.anthropic_base_url.is_some() || self.file.kind.relayed()
+                    self.file.anthropic_base_url.is_some()
                 } else {
-                    self.file.openai_base_url.is_some() || self.file.kind.relayed()
+                    self.file.openai_base_url.is_some()
                 }
             }
         }
@@ -474,14 +405,6 @@ impl Route {
             "provider": self.file.provider,
             "path": self.path,
         })
-    }
-}
-
-fn uses_relay(file: &RouteFile) -> bool {
-    match file.kind {
-        RouteKind::LocalCoderouter => true,
-        RouteKind::CmuxRouter => file.secret.is_none(),
-        _ => false,
     }
 }
 
@@ -642,7 +565,7 @@ fn validate_contents(file: &RouteFile) -> Result<(), RouteError> {
         }
     }
     let auth = file.auth.unwrap_or_else(|| file.kind.default_auth());
-    if matches!(auth, Auth::ApiKey | Auth::Bearer) && file.secret.is_none() && !uses_relay(file) {
+    if matches!(auth, Auth::ApiKey | Auth::Bearer) && file.secret.is_none() {
         return Err(RouteError::BadParams(format!(
             "auth {} needs secret (keychain:ITEM, env:VAR or file:/ABSOLUTE/PATH)",
             auth.as_str()
@@ -654,7 +577,7 @@ fn validate_contents(file: &RouteFile) -> Result<(), RouteError> {
             | RouteKind::Cliproxyapi
             | RouteKind::CustomAnthropic
             | RouteKind::CustomOpenai
-    ) || (file.kind == RouteKind::CmuxRouter && !uses_relay(file));
+    );
     if needs_url && file.anthropic_base_url.is_none() && file.openai_base_url.is_none() {
         return Err(RouteError::BadParams(format!(
             "a {} route needs anthropicBaseUrl or openaiBaseUrl",
@@ -704,7 +627,8 @@ fn validate_contents(file: &RouteFile) -> Result<(), RouteError> {
     crate::route_account::validate(file)
 }
 
-const CLAUDE_TOKEN_NOTES: &str = "claude setup-token: served to Cloud machines' Claude agents";
+const CLAUDE_TOKEN_NOTES: &str =
+    "claude setup-token: serves Claude chats on this Mac and Cloud machines' Claude agents";
 
 fn file_from_toml(text: &str) -> Result<RouteFile, RouteError> {
     let mut file: RouteFile =
@@ -998,7 +922,7 @@ fn write_route_text(path: &Path, text: &str) -> Result<(), RouteError> {
     }
     let tmp = path.with_extension("toml.tmp");
     crate::home_fs::write(&tmp, text).map_err(|e| RouteError::Failed(e.to_string()))?;
-    crate::router_socket::owner_only(&tmp);
+    crate::private_file::owner_only(&tmp);
     crate::home_fs::rename(&tmp, path).map_err(|e| RouteError::Failed(e.to_string()))
 }
 
@@ -1591,7 +1515,6 @@ pub(crate) fn set_default_binding(
     let (dir, home) = places(config);
     if let Some(id) = route {
         let found = find(dir.as_deref(), id)?;
-        found.check_local_launch()?;
         // These scopes are shared by every harness they cover that can use the route.
         if found.file.kind == RouteKind::ChatgptPlan {
             for (name, profile) in &config.harnesses {
@@ -1636,26 +1559,16 @@ pub fn bound_route(
 /// else none for your own endpoint (`byo_endpoint.rs` names its provider itself), else a
 /// family or global binding. The route may be gone or not serve the family; the caller checks.
 pub fn spawn_route(
-    dir: Option<&Path>,
     b: &Bindings,
     session_id: &str,
     workspace: Option<&str>,
     family: &str,
     profile_env: &BTreeMap<String, String>,
 ) -> Option<(String, &'static str)> {
-    // Older builds could write a Cloud-only setup token as a local default.
-    let usable_default = |id: &&String| {
-        family != "claude" || !find(dir, id).is_ok_and(|route| route.check_local_launch().is_err())
-    };
     b.chats
         .get(session_id)
         .map(|id| (id, "chat"))
-        .or_else(|| {
-            workspace
-                .and_then(|w| b.workspaces.get(w))
-                .filter(usable_default)
-                .map(|id| (id, "workspace"))
-        })
+        .or_else(|| workspace.and_then(|w| b.workspaces.get(w)).map(|id| (id, "workspace")))
         .or_else(|| profile_env.get(PROFILE_ROUTE_KEY).map(|id| (id, "profile")))
         .or_else(|| {
             if crate::byo_endpoint::Kind::of_env(profile_env).is_some() {
@@ -1663,9 +1576,8 @@ pub fn spawn_route(
             }
             b.families
                 .get(family)
-                .filter(usable_default)
                 .map(|id| (id, "family"))
-                .or_else(|| b.global.as_ref().filter(usable_default).map(|id| (id, "global")))
+                .or_else(|| b.global.as_ref().map(|id| (id, "global")))
         })
         .map(|(id, scope)| (id.clone(), scope))
 }
@@ -1685,136 +1597,8 @@ fn reference_value(secret: &str) -> String {
     format!("${{{secret}}}")
 }
 
-/// The local CodeRouter's loopback base URL and a key it minted for acpmux.
-/// Read from the running router (crate cmux-coderouter: its admin socket at
-/// `cmux_coderouter::admin_socket_path`), never from a settings copy. One key
-/// per family per router run (minting the same id again would revoke the key
-/// running harnesses hold), so a spawn's env stays the same and the session
-/// pool's env key still matches.
-pub fn local_router(home: &Path, family: &str) -> Result<(String, String), RouteError> {
-    local_router_with(home, family, false)
-}
-
-/// `local_router`, and for the cmux model router also a live upstream (the app
-/// signed the relay in), else `route.unavailable` with the reason.
-pub fn local_router_with(
-    home: &Path,
-    family: &str,
-    need_upstream: bool,
-) -> Result<(String, String), RouteError> {
-    use crate::router_socket::UnixStream;
-    use std::io::{BufRead, BufReader, Write};
-    static MINTED: Mutex<BTreeMap<(u64, String), String>> = Mutex::new(BTreeMap::new());
-    let socket = cmux_coderouter::admin_socket_path(home);
-    let unavailable = |what: String| {
-        RouteError::Unavailable(format!(
-            "the local CodeRouter is not running ({what}); start it with `acpmux router serve`"
-        ))
-    };
-    let stream = UnixStream::connect(&socket).map_err(|e| unavailable(e.to_string()))?;
-    let _ = stream.set_read_timeout(Some(crate::rpc::ANSWER_WAIT));
-    let mut writer = stream.try_clone().map_err(|e| unavailable(e.to_string()))?;
-    let mut reader = BufReader::new(stream);
-    let mut ask = |line: Value| -> Result<Value, RouteError> {
-        writer.write_all(format!("{line}\n").as_bytes()).map_err(|e| unavailable(e.to_string()))?;
-        let mut answer = String::new();
-        reader.read_line(&mut answer).map_err(|e| unavailable(e.to_string()))?;
-        serde_json::from_str(&answer).map_err(|e| unavailable(e.to_string()))
-    };
-    let status = ask(json!({"op": "status"}))?;
-    let port = status
-        .get("port")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| unavailable("it is older than this acpmux: no port".into()))?;
-    if need_upstream {
-        let live = status
-            .get("upstream")
-            .and_then(|u| u.get("live"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        if !live {
-            return Err(RouteError::Unavailable(
-                "the cmux model router is not connected (open cmux to sign the local router in)"
-                    .into(),
-            ));
-        }
-    }
-    let url = format!("http://127.0.0.1:{port}");
-    let mut minted = MINTED.lock().unwrap_or_else(|p| p.into_inner());
-    if let Some(key) = minted.get(&(port, family.to_owned())) {
-        return Ok((url, key.clone()));
-    }
-    // A key id may not hold `_`, the key format's separator.
-    // A random id per daemon run keeps a restarted daemon from re-minting (and
-    // so revoking) the key of a harness a previous daemon spawned.
-    static RUN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    let run = RUN.get_or_init(|| uuid::Uuid::now_v7().simple().to_string());
-    let key_id: String = format!("acpmux-route-{family}-{run}")
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' })
-        .take(64)
-        .collect();
-    let api = if is_anthropic_family(family) { "anthropic_messages" } else { "open_ai_responses" };
-    let answer = ask(json!({
-        "op": "mint",
-        "key_id": key_id,
-        "scope": {
-            "harness": family,
-            "session": "acpmux",
-            "surfaces": [],
-            "families": [api],
-            "expires_at": 0,
-        },
-    }))?;
-    let key = answer
-        .get("key")
-        .and_then(Value::as_str)
-        .ok_or_else(|| unavailable("it minted no key".into()))?
-        .to_owned();
-    minted.insert((port, family.to_owned()), key.clone());
-    Ok((url, key))
-}
-
-/// The model router's path on a Cloud machine's model plane: the inference gateway hands
-/// `<origin>/router/v1/messages` to the model router as the machine's team (cmux-platform
-/// `RouterRoute.ts`).
-pub const CLOUD_ROUTER_PATH: &str = "/router";
-
-/// The `https://` origin of this machine's model plane when it is a cmux Cloud machine (its
-/// records under `root/etc/cmux`, or `CMUX_VM_ID`): the launch's `CMUX_CODEROUTER_URL`, else the
-/// model-plane env file the image writes (`codex_cloud_auth::Inputs::team_origin`). There the
-/// cmux model router is reached through the team's inference gateway, not a local CodeRouter
-/// (Leo, 2026-11-15: "We're doing it through the gateway."). None on a Mac.
-pub fn cloud_gateway_origin(
-    root: &Path,
-    home: &Path,
-    var: &(dyn Fn(&str) -> Option<String> + Sync),
-) -> Option<String> {
-    if !crate::cloud_host::detect(&root.join("etc/cmux"), var("CMUX_VM_ID").as_deref()) {
-        return None;
-    }
-    let inputs = crate::codex_cloud_auth::Inputs { root, home, var, broker: false };
-    let origin = inputs.team_origin()?;
-    let origin = origin.trim_end_matches('/');
-    (origin.len() > "https://".len()).then(|| origin.to_owned())
-}
-
 /// The env a route gives a spawn of `family`.
-pub fn env_for(route: &Route, family: &str, home: &Path) -> Result<RouteEnv, RouteError> {
-    env_for_on(route, family, home, None)
-}
-
-/// [`env_for`] on a machine whose model plane is at `gateway` ([`cloud_gateway_origin`]). With
-/// no local CodeRouter to carry it, the cmux model router's Claude goes to the gateway's model
-/// router path with the image's public placeholder key: the machine's edge adds its own
-/// credential, so no token is ever on the machine. A local CodeRouter, when one runs, still wins.
-pub fn env_for_on(
-    route: &Route,
-    family: &str,
-    home: &Path,
-    gateway: Option<&str>,
-) -> Result<RouteEnv, RouteError> {
-    route.check_local_launch()?;
+pub fn env_for(route: &Route, family: &str, _home: &Path) -> Result<RouteEnv, RouteError> {
     if !route.serves(family) {
         return Err(RouteError::BadParams(format!(
             "route {} does not serve the {family} harness",
@@ -1825,6 +1609,15 @@ pub fn env_for_on(
         set: BTreeMap::new(),
         unset: SCRUBBED.iter().map(|k| (*k).to_owned()).collect(),
     };
+    // A Claude setup token signs Claude Code in as the subscription it was made for: its reference
+    // goes in `CLAUDE_CODE_OAUTH_TOKEN`, resolved at the spawn like a key, with no endpoint and none
+    // of the scrubbed keys (an `ANTHROPIC_API_KEY` would win over it).
+    if route.file.kind == RouteKind::ClaudeToken {
+        if let Some(secret) = route.file.secret.as_deref() {
+            out.set.insert(crate::agent_credentials::CLAUDE_OAUTH.into(), reference_value(secret));
+        }
+        return Ok(out);
+    }
     if matches!(
         route.file.kind,
         RouteKind::ChatgptPlan | RouteKind::GrokPlan | RouteKind::CopilotPlan | RouteKind::KimiPlan
@@ -1866,7 +1659,7 @@ pub fn env_for_on(
         return Ok(out);
     }
     let anthropic = is_anthropic_family(family);
-    let (mut base, mut secret_value): (Option<String>, Option<String>) = (
+    let (base, secret_value): (Option<String>, Option<String>) = (
         if anthropic {
             route.file.anthropic_base_url.clone()
         } else {
@@ -1874,26 +1667,6 @@ pub fn env_for_on(
         },
         route.file.secret.as_deref().map(reference_value),
     );
-    if route.uses_relay() {
-        let cmux = route.file.kind == RouteKind::CmuxRouter;
-        let (relay, key) = match (local_router_with(home, family, cmux), gateway) {
-            (Ok((url, key)), _) => (if anthropic { url } else { format!("{url}/v1") }, key),
-            // The gateway's model router speaks the Messages API only.
-            (Err(RouteError::Unavailable(_)), Some(origin)) if cmux && anthropic => (
-                format!("{origin}{CLOUD_ROUTER_PATH}"),
-                crate::codex_cloud_auth::PLACEHOLDER_KEY.to_owned(),
-            ),
-            (Err(e), _) => return Err(e),
-        };
-        // The cmux model router is reached only through the relay: a URL in
-        // the file would get the relay's key, which works nowhere else.
-        if cmux || base.is_none() {
-            base = Some(relay);
-        }
-        if cmux || secret_value.is_none() {
-            secret_value = Some(key);
-        }
-    }
     let (url_key, key_key, bearer_key) = if anthropic {
         ("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
     } else {
@@ -1983,246 +1756,5 @@ pub(crate) fn resolve_reference(value: &str) -> Result<String, String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn generic_route_creation_refuses_claude_tokens_but_existing_files_still_load() {
-        let dir = tempfile::tempdir().unwrap();
-        let error = file_from_json(&json!({
-            "kind": "claude-token",
-            "families": ["claude"],
-            "secret": "keychain:fixture",
-        }))
-        .unwrap_err();
-        assert!(error.to_string().contains("cmux cloud connect claude"));
-
-        std::fs::write(
-            dir.path().join("claude-token.toml"),
-            "kind = \"claude-token\"\nfamilies = [\"claude\"]\nsecret = \"keychain:fixture\"\n",
-        )
-        .unwrap();
-        let (routes, problems) = load(Some(dir.path()));
-        assert!(problems.is_empty(), "{problems:?}");
-        assert_eq!(routes.len(), 1);
-        assert_eq!(routes[0].file.kind, RouteKind::ClaudeToken);
-    }
-
-    #[test]
-    fn failed_route_move_preserves_every_saved_binding() {
-        let root = tempfile::tempdir().unwrap();
-        let dir = root.path().join("config");
-        let home = root.path().join("state");
-        let id = "work-key";
-        let file = file_from_json(&json!({
-            "kind": "direct-api-key", "families": ["claude"], "secret": "env:WORK_KEY",
-        }))
-        .unwrap();
-        let route = add(Some(&dir), id, &file, false).unwrap();
-        let before = update_bindings(&home, |b| {
-            b.chats.insert("chat".into(), id.into());
-            b.workspaces.insert("workspace".into(), id.into());
-            b.families.insert("claude".into(), id.into());
-            b.global = Some(id.into());
-            b.connection_order = vec![id.into(), "other".into()];
-        })
-        .unwrap();
-
-        // Make the rename fail after the route has been found and validated.
-        let held = dir.join("held");
-        assert!(
-            remove_with(
-                Some(&dir),
-                &home,
-                id,
-                None,
-                |route| {
-                    std::fs::rename(&route.path, &held).unwrap();
-                    Ok(())
-                },
-                |error| error,
-            )
-            .is_err()
-        );
-        std::fs::rename(held, route.path).unwrap();
-        assert_eq!(bindings(&home), before);
-        assert!(bindings_with_disconnects(&home).disconnected_credentials.is_empty());
-    }
-
-    #[test]
-    fn legacy_opt_out_is_migrated_to_an_unresolvable_reference() {
-        let instance = uuid::Uuid::new_v4().to_string();
-        let legacy_notes = crate::agent_credentials::with_stored_instance(
-            "# cmux-cloud-enabled: false anthropic\nWork connection",
-            &instance,
-        );
-        for (fields, prior_instance) in [
-            (
-                "secret = \"env:WORK_KEY\"\nnotes = \"Work connection\"\ncloud_enabled = false\n"
-                    .to_owned(),
-                None,
-            ),
-            (
-                format!("secret = \"local-only:env:WORK_KEY\"\nnotes = '''{legacy_notes}'''\n"),
-                Some(instance.as_str()),
-            ),
-        ] {
-            let dir = tempfile::tempdir().unwrap();
-            let path = dir.path().join("work-key.toml");
-            let route_dir = Some(dir.path());
-            std::fs::write(
-                &path,
-                format!("kind = \"direct-api-key\"\nfamilies = [\"claude\"]\n{fields}"),
-            )
-            .unwrap();
-            assert_eq!(find(route_dir, "work-key").unwrap().file.cloud_enabled, Some(false));
-            let saved = for_credential(route_dir, "work-key").unwrap();
-            let saved_instance = saved.file.credential_instance.as_deref().unwrap();
-            if let Some(prior_instance) = prior_instance {
-                assert_eq!(saved_instance, prior_instance);
-            }
-            let text = std::fs::read_to_string(&path).unwrap();
-            let mut older: RouteFile = toml::from_str(&text).unwrap();
-            validate(&older).unwrap();
-            assert!(resolve_reference(older.secret.as_deref().unwrap()).is_err());
-            assert_eq!(saved.file.notes.as_deref(), Some("Work connection"));
-            assert_eq!(saved.file.secret.as_deref(), Some("env:WORK_KEY"));
-            assert_eq!(saved.file.cloud_enabled, Some(false));
-
-            older.name = Some("Renamed in the older build".into());
-            std::fs::write(&path, toml::to_string_pretty(&older).unwrap()).unwrap();
-            let renamed = find(route_dir, "work-key").unwrap();
-            assert_eq!(renamed.file.name, older.name);
-            assert_eq!(renamed.file.secret, saved.file.secret);
-            assert_eq!(renamed.file.notes, saved.file.notes);
-            assert_eq!(renamed.file.cloud_enabled, Some(false));
-            assert_eq!(renamed.file.credential_instance, saved.file.credential_instance);
-
-            let backup = remove(route_dir, dir.path(), "work-key").unwrap();
-            let restored = restore(route_dir, dir.path(), &backup).unwrap();
-            assert_eq!(restored.file.secret, saved.file.secret);
-            assert_eq!(restored.file.cloud_enabled, Some(false));
-            assert_ne!(restored.file.credential_instance, saved.file.credential_instance);
-            let older: RouteFile =
-                toml::from_str(&std::fs::read_to_string(restored.path).unwrap()).unwrap();
-            validate(&older).unwrap();
-            assert!(resolve_reference(older.secret.as_deref().unwrap()).is_err());
-        }
-    }
-
-    #[test]
-    fn older_rename_preserves_a_claude_tokens_disconnect_identity() {
-        for legacy in [false, true] {
-            let dir = tempfile::tempdir().unwrap();
-            let routes = Some(dir.path());
-            let added = add_claude_token(routes, "keychain:fixture", None).unwrap();
-            let instance = added.file.credential_instance.as_deref().unwrap();
-            if legacy {
-                // The previous writer stored the instance only in the TOML comment.
-                let legacy_text = toml::to_string_pretty(&added.file).unwrap();
-                std::fs::write(
-                    &added.path,
-                    crate::agent_credentials::with_stored_instance(&legacy_text, instance),
-                )
-                .unwrap();
-            }
-            let delivered = for_credential(routes, &added.id).unwrap();
-            assert_eq!(delivered.file.credential_instance.as_deref(), Some(instance));
-
-            let text = std::fs::read_to_string(&added.path).unwrap();
-            // The older account writer retains notes and drops all TOML comments.
-            let mut older: RouteFile = toml::from_str(&text).unwrap();
-            older.name = Some("Renamed in the older build".into());
-            std::fs::write(&added.path, toml::to_string_pretty(&older).unwrap()).unwrap();
-            let renamed = find(routes, &added.id).unwrap();
-            assert_eq!(renamed.file.name, older.name);
-            assert_eq!(renamed.file.notes.as_deref(), Some(CLAUDE_TOKEN_NOTES));
-            assert_eq!(renamed.file.credential_instance.as_deref(), Some(instance));
-
-            remove_with(routes, dir.path(), &added.id, Some(instance), |_| Ok(()), |e| e).unwrap();
-            assert!(
-                bindings_with_disconnects(dir.path()).disconnected_credentials[&added.id]
-                    .contains(instance)
-            );
-        }
-    }
-
-    #[test]
-    fn older_rename_preserves_the_instance_delivered_by_an_implicit_cloud_key() {
-        for (family, provider) in [("claude", "anthropic"), ("codex", "openai")] {
-            for comment_only in [false, true] {
-                let dir = tempfile::tempdir().unwrap();
-                let route_dir = Some(dir.path());
-                let id = "work-key";
-                let path = dir.path().join(format!("{id}.toml"));
-                let text = format!(
-                    "# Comment on this key\nkind = \"direct-api-key\"\nprovider = \"{provider}\"\nfamilies = [\"{family}\"]\nsecret = \"env:WORK_KEY\"\nnotes = \"Work connection\"\n"
-                );
-                let prior = comment_only.then(|| uuid::Uuid::new_v4().to_string());
-                let text = match &prior {
-                    Some(instance) => {
-                        crate::agent_credentials::with_stored_instance(&text, instance)
-                    }
-                    None => text,
-                };
-                std::fs::write(&path, text).unwrap();
-
-                let delivered = for_credential(route_dir, id).unwrap().file;
-                let instance = delivered.credential_instance.unwrap();
-                assert_eq!(delivered.cloud_enabled, None);
-                if let Some(prior) = prior {
-                    assert_eq!(instance, prior);
-                }
-
-                // The base account writer retains known fields, including notes, and drops comments.
-                let text = std::fs::read_to_string(&path).unwrap();
-                assert!(text.contains("# Comment on this key"));
-                let mut older: RouteFile = toml::from_str(&text).unwrap();
-                older.name = Some("Renamed in the older build".into());
-                std::fs::write(&path, toml::to_string_pretty(&older).unwrap()).unwrap();
-                let renamed = for_credential(route_dir, id).unwrap().file;
-                assert_eq!(renamed.name, older.name);
-                assert_eq!(renamed.notes.as_deref(), Some("Work connection"));
-                assert_eq!(renamed.cloud_enabled, None);
-                assert_eq!(renamed.credential_instance.as_deref(), Some(instance.as_str()));
-
-                remove_with(route_dir, dir.path(), id, Some(&instance), |_| Ok(()), |e| e).unwrap();
-                assert!(bindings(dir.path()).disconnected_credentials[id].contains(&instance));
-            }
-        }
-    }
-
-    #[test]
-    fn replacing_direct_api_key_preserves_cloud_opt_out() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path();
-        let mut file = file_from_json(&json!({
-            "kind": "direct-api-key",
-            "families": ["claude"],
-            "secret": "env:ROUTES_TEST_KEY",
-        }))
-        .unwrap();
-        file.cloud_enabled = Some(false);
-        add(Some(path), "work-key", &file, false).unwrap();
-
-        let replacement = file_from_json(&json!({
-            "kind": "direct-api-key",
-            "families": ["claude"],
-            "secret": "env:WORK_REPLACEMENT_KEY",
-            "replace": true,
-        }))
-        .unwrap();
-        add(Some(path), "work-key", &replacement, true).unwrap();
-        let saved = find(Some(path), "work-key").unwrap().file;
-        assert_eq!(saved.cloud_enabled, Some(false));
-        assert_eq!(saved.secret.as_deref(), Some("env:WORK_REPLACEMENT_KEY"));
-
-        for cloud_enabled in [None, Some(true)] {
-            file.cloud_enabled = cloud_enabled;
-            let route = add(Some(path), "default-key", &file, true).unwrap();
-            let text = std::fs::read_to_string(route.path).unwrap();
-            assert!(!text.contains("cloud_enabled"));
-            assert_eq!(file_from_toml(&text).unwrap().cloud_enabled, cloud_enabled);
-        }
-    }
-}
+#[path = "routes_tests.rs"]
+mod tests;
