@@ -648,3 +648,37 @@ fn without_start_a_restart_request_exits_as_before() {
     assert!(status.success(), "{status:?}");
     assert!(!socket.exists(), "the stop left its socket");
 }
+
+/// The restart's answer can end with the old image's connection, with the exec in place under
+/// way: the daemon then keeps its lock and serves again as the same pid. `daemon restart` took
+/// that for a stop and waited out the lock's release (16 s), then failed with "the daemon did
+/// not exit after `_acpmux/shutdown`" on a daemon that had restarted.
+#[test]
+fn a_restart_whose_answer_was_lost_still_ends_as_a_restart_in_place() {
+    let _ = HERMETIC;
+    let dir = cmux_unix_socket::short_test_dir("amx-hofl");
+    let home = dir.path();
+    let socket = home.join("s.sock");
+    config(home, &["start"]);
+    let (child, _) = start(daemon_env::acpmux(home), home, &socket);
+    let pid = u64::from(child.id());
+    status_after(&socket, Duration::from_secs(30), |_| true);
+    let began = Instant::now();
+    let out = daemon_env::acpmux(home)
+        .args(["daemon", "restart"])
+        .env("ACPMUX_SOCKET", &socket)
+        .env("ACPMUX_TEST_LOSE_SHUTDOWN_ANSWER", "1")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "restart failed after {:?}: {}{}",
+        began.elapsed(),
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(began.elapsed() < Duration::from_secs(10), "took {:?}", began.elapsed());
+    let status = status_after(&socket, Duration::from_secs(30), |s| s["handoffs"] == 1);
+    assert_eq!(status["pid"].as_u64(), Some(pid), "{status}");
+    stop(child);
+}

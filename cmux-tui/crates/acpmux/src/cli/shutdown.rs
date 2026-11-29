@@ -312,6 +312,17 @@ async fn run_on(
     let hosts = agent_host::hosts_dir();
     let before = sweep::running_hosts(&hosts).len();
     let client = connect(false).await?;
+    // A restart may exec in place, which never exits and keeps the lock: the count it starts
+    // from is read first, so an answer that never arrives can still be told from an exit.
+    let was = if restart {
+        client
+            .request(method::MUX_STATUS, json!({}))
+            .await
+            .ok()
+            .and_then(|status| status.get("handoffs").and_then(Value::as_u64))
+    } else {
+        None
+    };
     let mut params = if keep_agents { json!({}) } else { json!({"endAgents": true}) };
     if restart {
         params.set("restart", json!(true));
@@ -321,6 +332,15 @@ async fn run_on(
     // closed connection still ends with the daemon's exit, and the sweep
     // below ends whatever it left running.
     let answer = client.request(method::MUX_SHUTDOWN, params).await;
+    // Debug builds only (`tests/daemon_handoff.rs`): the answer is lost, as it is when the old
+    // image's connection ends before the answer reaches the client.
+    #[cfg(debug_assertions)]
+    let answer = match answer {
+        Ok(_) if std::env::var_os("ACPMUX_TEST_LOSE_SHUTDOWN_ANSWER").is_some() => {
+            Err(anyhow!("test: the shutdown answer was lost"))
+        }
+        other => other,
+    };
     // A refusal of this client (`exe_path::shutdown_refusal`) leaves the daemon running.
     if let Err(e) = &answer
         && e.to_string().contains("refused to stop the daemon")
@@ -343,6 +363,16 @@ async fn run_on(
         return Ok(Some(a.get("handoffs").and_then(Value::as_u64).unwrap_or(0)));
     }
     drop(client);
+    // A restart whose answer never came may still be an exec in place: that daemon keeps its lock
+    // and serves again as the same pid, so waiting for the lock to go waited out the whole
+    // [`crate::daemon::EXIT_BUDGET`] and failed ("the daemon did not exit after
+    // `_acpmux/shutdown`") on a daemon that had restarted. Only an exit removes the socket.
+    if answer.is_err()
+        && let Some(was) = was
+        && matches!(back_from_handoff(was).await, Ok(Some(_)))
+    {
+        return Ok(Some(was));
+    }
     // The daemon holds its lock until it exits, so a `daemon start` right
     // after this cannot lose the lock to the stopping one.
     if !crate::daemon::wait_for_exit().await {
