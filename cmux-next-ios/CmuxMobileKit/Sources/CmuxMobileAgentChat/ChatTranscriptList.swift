@@ -816,6 +816,32 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         lookup.layouts.prepare(jobs, urgent: urgent) { [weak self] ready in self?.layoutsReady(ready) }
     }
 
+    /// `ids` with the rows nearest the middle of what the reader sees first: after a width change
+    /// every native row waits for its layout, and its batches (`ChatNativeLayouts.batch`) reach the
+    /// rows on and around the screen before the far end of the transcript.
+    private func nearestFirst(_ ids: [String]) -> [String] {
+        let middle = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
+            + max(collectionView.bounds.height - collectionView.adjustedContentInset.top - collectionView.adjustedContentInset.bottom, 0) / 2
+        guard let center = layout.firstRow(below: middle).flatMap({ layout.row(of: $0.id) }) else { return ids }
+        return Self.nearestFirst(ids, center: center) { layout.row(of: $0) }
+    }
+
+    /// `ids` ordered by their row's distance from `center` (rows above first on a tie); rows with
+    /// no place go last, all in their order.
+    static func nearestFirst(_ ids: [String], center: Int, row: (String) -> Int?) -> [String] {
+        let placed = ids.enumerated().map { (offset: $0.offset, id: $0.element, row: row($0.element)) }
+        return placed.sorted { a, b in
+            switch (a.row, b.row) {
+            case let (x?, y?):
+                let (dx, dy) = (abs(x - center), abs(y - center))
+                return dx != dy ? dx < dy : (x != y ? x < y : a.offset < b.offset)
+            case (_?, nil): return true
+            case (nil, _?): return false
+            case (nil, nil): return a.offset < b.offset
+            }
+        }.map(\.id)
+    }
+
     /// Native layouts landed: their turns' rows take the real heights.
     private func layoutsReady(_ ids: [String]) {
         var turns = Set<String>()
@@ -1195,7 +1221,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             LaunchMarks.shared.markNextFrame("chat_latest_output_frame")
         }
         if !heldMissing.isEmpty { prepare(heldMissing, urgent: true) }
-        if !missing.isEmpty { prepare(missing, urgent: false) }
+        if !missing.isEmpty { prepare(nearestFirst(missing), urgent: false) }
         queueWarmUp(weighed)
         spillIfResting()
         // After the layout pass that places what this reload put in.

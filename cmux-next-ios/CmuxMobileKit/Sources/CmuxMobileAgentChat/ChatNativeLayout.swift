@@ -540,7 +540,17 @@ final class ChatNativeLayouts {
         return layout
     }
 
-    /// Lays out `jobs` off the main thread; `ready` gets the ids that landed (still current).
+    /// Rows in the first off-main batch; each next one is twice the last, up to `batchLimit` (few
+    /// landings, so few reloads, on a long transcript). A batch is the most a superseded environment
+    /// still lays out: a width change (a rotation, a Split View or Stage Manager resize, each step of
+    /// a drag) stops the batches of the width before it, instead of laying the whole transcript out
+    /// again for a width already gone (`ResizeReflowTests`).
+    static let batch = 48
+    static let batchLimit = 384
+
+    /// Lays out `jobs` off the main thread, in order, one batch after another; `ready` gets the ids
+    /// of each batch that landed (still current). A batch landing after the environment changed
+    /// is dropped and the batches after it are not made.
     func prepare(_ jobs: [Job], urgent: Bool, ready: @escaping @MainActor ([String]) -> Void) {
         guard let environment else { return }
         let generation = generation
@@ -548,22 +558,32 @@ final class ChatNativeLayouts {
         guard !fresh.isEmpty else { return }
         for job in fresh { queued[job.id] = Queued(generation: generation, revision: job.revision, expanded: job.expanded) }
         Task { [weak self] in
-            let made = await Task.detached(priority: urgent ? .userInitiated : .utility) {
-                fresh.map { ($0, ChatNativeLayout.make($0.kind, id: $0.id, expanded: $0.expanded, environment: environment)) }
-            }.value
-            guard let self else { return }
-            self.laidOffMain += made.count
-            for job in fresh where self.queued[job.id] == Queued(generation: generation, revision: job.revision, expanded: job.expanded) {
-                self.queued[job.id] = nil
+            var start = 0
+            var size = Self.batch
+            while start < fresh.count {
+                // A width already gone (a drag's next step came before this batch began).
+                guard self?.generation == generation else { return }
+                let chunk = Array(fresh[start..<min(start + size, fresh.count)])
+                start += chunk.count
+                size = min(size * 2, Self.batchLimit)
+                let made = await Task.detached(priority: urgent ? .userInitiated : .utility) {
+                    chunk.map { ($0, ChatNativeLayout.make($0.kind, id: $0.id, expanded: $0.expanded, environment: environment)) }
+                }.value
+                guard let self else { return }
+                self.laidOffMain += made.count
+                // A new environment emptied `queued`: nothing of this one is waited for any more.
+                guard self.generation == generation else { return }
+                for job in chunk where self.queued[job.id] == Queued(generation: generation, revision: job.revision, expanded: job.expanded) {
+                    self.queued[job.id] = nil
+                }
+                var landed: [String] = []
+                for (job, layout) in made where self.entries[job.id].map({ $0.revision < job.revision || $0.expanded != job.expanded }) ?? true {
+                    self.entries[job.id] = Entry(revision: job.revision, expanded: job.expanded, layout: layout)
+                    self.madeOffMain += 1
+                    landed.append(job.id)
+                }
+                if !landed.isEmpty { ready(landed) }
             }
-            guard self.generation == generation else { return }
-            var landed: [String] = []
-            for (job, layout) in made where self.entries[job.id].map({ $0.revision < job.revision || $0.expanded != job.expanded }) ?? true {
-                self.entries[job.id] = Entry(revision: job.revision, expanded: job.expanded, layout: layout)
-                self.madeOffMain += 1
-                landed.append(job.id)
-            }
-            if !landed.isEmpty { ready(landed) }
         }
     }
 }

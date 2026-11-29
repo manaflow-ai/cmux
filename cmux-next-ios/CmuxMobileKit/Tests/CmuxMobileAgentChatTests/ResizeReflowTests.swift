@@ -96,5 +96,34 @@ import UIKit
             + "main_p95_ms=\(Self.ms(Self.percentile(steps, 0.95))) main_max_ms=\(Self.ms(steps.max() ?? 0)) "
             + "settle_after_last_ms=\(Self.ms(settled)) laid_off_main=\(list.layoutsLaidOffMain - laid)")
     }
+
+    // MARK: Guards
+
+    /// The detector for whole-transcript layout per width step: ten width steps before any layout
+    /// lands lay out the rows once at the last width, plus at most one batch for each width gone.
+    /// Before, every step laid out every native row of the transcript off the main thread (eleven
+    /// times the rows here), and the rows on screen waited behind that work.
+    @Test func aSupersededWidthLaysOutOneBatchNotTheTranscript() async {
+        let list = await Self.list(turns: 200)
+        let laid = list.layoutsLaidOffMain
+        for i in 1...10 { _ = Self.step(list, to: 390 + CGFloat(i) * 8) }
+        _ = Self.step(list, to: 600)
+        let laidForLast = list.layoutsPending
+        _ = await Self.settle(list)
+        let spent = list.layoutsLaidOffMain - laid
+        #expect(laidForLast > 400, "the transcript has few native rows (\(laidForLast)): not a long transcript")
+        #expect(spent <= laidForLast + 10 * ChatNativeLayouts.batch,
+                "a width change laid out \(spent) rows off the main thread for \(laidForLast) rows at the last width")
+        #expect(list.layoutsPending == 0)
+        #expect(list.layout.items.filter { list.canLayOut($0.id) }.allSatisfy(\.exact), "a native row kept its estimate")
+    }
+
+    /// The rows around the screen get their layout first: a width change's batches start at the
+    /// rows nearest the middle of what the reader sees, not at the transcript's oldest row.
+    @Test func nearestRowsComeFirst() {
+        let ids = (0..<10).map { "r\($0)" }
+        let order = ChatTranscriptList.nearestFirst(ids + ["gone"], center: 7) { Int($0.dropFirst()) }
+        #expect(order == ["r7", "r6", "r8", "r5", "r9", "r4", "r3", "r2", "r1", "r0", "gone"])
+    }
 }
 #endif
