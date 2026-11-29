@@ -181,9 +181,8 @@ extension SettingsWindowService {
     /// drawn while connected never execs (or wakes the machine) once it is not.
     func vmHostReach(_ id: String) -> Bool? {
         // Either link: CloudService.machineAPI execs on a legacy and a Worker machine.
-        guard let session = services.machines.session(id), session.machine.allows(.exec) else { return nil }
-        guard !services.machines.isFeatureDisabled(.cloud) else { return false }
-        if case .connected = session.daemon.store.connectionState { return true }
-        return false
+        guard let session = services.machines.session(id), session.allows(.exec) else { return nil }
+        guard !services.machines.isFeatureDisabled(.cloud), case .connected = session.daemon.store.connectionState else { return false }
+        return true
     }
 }
