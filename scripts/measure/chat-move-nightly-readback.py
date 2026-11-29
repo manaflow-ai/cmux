@@ -20,6 +20,7 @@ import argparse
 import json
 import os
 import plistlib
+import pwd
 import subprocess
 import sys
 import time
@@ -41,10 +42,15 @@ def cli_of(app: Path) -> tuple[str, dict]:
         raise Rig(f"no bundled CLI at {cli}")
     with open(app / "Contents" / "Info.plist", "rb") as handle:
         info = plistlib.load(handle)
-    env = {k: v for k, v in os.environ.items() if k != "CMUX_CI_SIGNIN_FILE"}
+    # The copy is opened by Launch Services (side-instance.sh launch: `open`), so its daemon lives in the
+    # login user's ~/.acpmux/builds/<key> and knows nothing of this step's environment. The CLI must find that
+    # same daemon: the user's real HOME, and no inherited ACPMUX_* (a fleet step's own HOME or acpmux names
+    # sent pass 1, run 46204739404, to /tmp/acpmux-501/74fbb2fea48b27f5.sock where no daemon ever listened).
+    env = {k: v for k, v in os.environ.items()
+           if k != "CMUX_CI_SIGNIN_FILE" and not k.startswith("ACPMUX_")}
+    env["HOME"] = pwd.getpwuid(os.getuid()).pw_dir
     env.update({k: str(v) for k, v in (info.get("LSEnvironment") or {}).items()})
     env["CMUX_BUNDLE_ID"] = info["CFBundleIdentifier"]
-    env.pop("ACPMUX_SESSION_ID", None)
     return str(cli), env
 
 
