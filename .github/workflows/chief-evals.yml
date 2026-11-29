@@ -80,6 +80,7 @@ jobs:
       - name: Build the eval runner and cases
         working-directory: Native/OptChat/optchat-chief
         run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build --locked --example chief_eval
           eval_tests=()
           for file in tests/eval_*.rs; do
@@ -92,7 +93,9 @@ jobs:
         # The runner's own tests (case_counts, infra runs, baseline_diff,
         # `chief_eval diff`): no other job runs an example's tests, and they
         # went uncompiled once already.
-        run: cargo test --locked --example chief_eval
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo test --locked --example chief_eval
       - name: Deterministic cases (no model call)
         working-directory: Native/OptChat/optchat-chief
         run: evals/run.sh --no-model

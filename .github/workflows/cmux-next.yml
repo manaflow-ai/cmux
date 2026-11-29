@@ -4142,7 +4142,9 @@ jobs:
       - name: Test sidebar layout reducer
         if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'feat-cmux-next') && steps.reuse.outputs.hit != 'true' }}
         working-directory: cmux-tui
-        run: cargo test -p cmux-layout-reducer --locked
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo test -p cmux-layout-reducer --locked
 
       # Why: note-50
       - name: Script tests (bundle-server-helper)
