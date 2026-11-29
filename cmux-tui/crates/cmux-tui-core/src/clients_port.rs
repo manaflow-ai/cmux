@@ -22,6 +22,9 @@ pub(crate) trait ClientsPort: Send + Sync {
     /// The implementing table, for `server`'s `Mux::control_clients()`.
     fn as_any(&self) -> &dyn std::any::Any;
 
+    /// Connected clients, of any role.
+    fn client_count(&self) -> usize;
+
     // Attachments.
     fn contains(&self, client: u64) -> bool;
     fn client_info(&self, client: u64) -> Option<(Option<String>, Option<String>)>;
@@ -89,6 +92,13 @@ pub(crate) trait ClientsPort: Send + Sync {
     fn daemon_handoff_in_progress(&self) -> bool;
     fn daemon_handoff_committed(&self) -> bool;
     fn daemon_handoff_held_by(&self, client: u64) -> bool;
+}
+
+impl crate::mux::Mux {
+    /// Number of connected clients, of any role.
+    pub fn client_count(&self) -> usize {
+        self.clients.client_count()
+    }
 }
 
 #[cfg(test)]

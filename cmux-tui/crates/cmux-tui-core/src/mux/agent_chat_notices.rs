@@ -293,7 +293,7 @@ impl Mux {
     /// project import (`project_chats.rs`), which the watch wakes whenever it
     /// reaches acpmux.
     pub fn watch_agent_chats(self: &Arc<Self>, socket: Option<PathBuf>) {
-        self.set_acpmux_socket(socket.clone());
+        (crate::server_hooks::server_hooks().set_acpmux_socket)(self, socket.clone());
         let Some(socket) = socket else { return };
         self.start_agent_message_pump();
         self.start_project_chats(socket.clone());

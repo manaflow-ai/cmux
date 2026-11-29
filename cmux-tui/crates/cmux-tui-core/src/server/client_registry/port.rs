@@ -41,6 +41,10 @@ impl ClientsPort for ClientRegistry {
         self
     }
 
+    fn client_count(&self) -> usize {
+        ClientRegistry::client_count(self)
+    }
+
     fn contains(&self, client: u64) -> bool {
         ClientRegistry::contains(self, client)
     }

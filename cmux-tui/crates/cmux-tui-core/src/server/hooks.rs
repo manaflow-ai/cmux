@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use super::ClientRegistry;
 use crate::clients_port::ClientsPort;
+use crate::mux::Mux;
 use crate::server_hooks::ServerHooks;
 
 pub(crate) fn hooks() -> ServerHooks {
@@ -22,7 +23,26 @@ pub(crate) fn hooks() -> ServerHooks {
         #[cfg(unix)]
         machine_chats: super::machine_chats,
         cleanup: super::cleanup,
+        #[cfg(unix)]
+        acp_chat_mark_read: Mux::acp_chat_mark_read,
+        #[cfg(unix)]
+        acp_chat_pin: Mux::acp_chat_pin,
+        acp_prompt_message: Mux::acp_prompt_message,
+        acp_prompt_diff_comments: Mux::acp_prompt_diff_comments,
+        acp_withdraw_message: Mux::acp_withdraw_message,
+        acp_session_workspace_keys: Mux::acp_session_workspace_keys,
+        #[cfg(unix)]
+        conversation_principal: Mux::conversation_principal,
+        is_this_mac_connection: Mux::is_this_mac_connection,
+        #[cfg(unix)]
+        set_acpmux_socket: Mux::set_acpmux_socket,
+        feed_github_push_live,
+        shutdown_feed_client: Mux::shutdown_feed_client,
     }
+}
+
+fn feed_github_push_live(mux: &Arc<Mux>) -> bool {
+    mux.feed_client().github_push_live()
 }
 
 fn new_clients(

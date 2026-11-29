@@ -106,12 +106,12 @@ fn reason(error: crate::chat_mark_error::ChatMarkError) -> (&'static str, String
 
 #[cfg(unix)]
 fn mux_mark_read(mux: &Mux, chat: &str) -> Result<(), (&'static str, String)> {
-    mux.acp_chat_mark_read(chat).map_err(reason)
+    (crate::server_hooks::server_hooks().acp_chat_mark_read)(mux, chat).map_err(reason)
 }
 
 #[cfg(unix)]
 fn mux_pin(mux: &Mux, chat: &str, pinned: bool) -> Result<(), (&'static str, String)> {
-    mux.acp_chat_pin(chat, pinned).map_err(reason)
+    (crate::server_hooks::server_hooks().acp_chat_pin)(mux, chat, pinned).map_err(reason)
 }
 
 #[cfg(not(unix))]

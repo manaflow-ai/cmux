@@ -13,7 +13,8 @@ impl LocalResourceMachineService {
         #[cfg(unix)]
         if let Some(mux) = self.mux.upgrade()
             && let Some((publisher, records)) = mux.clients.remote_machine_catalog(&keep)
-            && mux.conversation_principal(publisher) == crate::conversation_store::LOCAL_USER
+            && (crate::server_hooks::server_hooks().conversation_principal)(&mux, publisher)
+                == crate::conversation_store::LOCAL_USER
         {
             return records;
         }

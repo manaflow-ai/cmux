@@ -105,11 +105,6 @@ impl ClientRegistry {
 }
 
 impl Mux {
-    /// Number of connected clients, of any role.
-    pub fn client_count(&self) -> usize {
-        self.control_clients().client_count()
-    }
-
     /// Number of connected clients other than the owner's own journal
     /// plugin: the clients the orphan exit waits on.
     pub fn user_client_count(&self) -> usize {
