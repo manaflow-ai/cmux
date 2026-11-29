@@ -1032,7 +1032,7 @@ impl Hub {
     }
 
     /// A page of one of a move's bundle files.
-    fn transfer_read(
+    pub(super) fn transfer_read(
         &self,
         transfer_id: &str,
         path: &str,

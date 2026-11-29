@@ -366,6 +366,8 @@ impl Timing {
                 "dialMs",
                 "pages",
                 "pageBytes",
+                "pageReads",
+                "inlinePages",
                 "pagesMs",
                 "finishMs",
                 "finishSteps",
