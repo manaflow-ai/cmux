@@ -261,6 +261,38 @@ describe("background creates (spares) behind people's creates", () => {
     await Promise.all([spare, person]);
   });
 
+  it("serves a person's start of an existing machine ahead of the people's creates queued before it, starts in arrival order", async () => {
+    const queue = new CreateAdmissionQueue(memoryLedgerStorage());
+    for (const holder of ["a", "b", "c"]) await queue.admit(holder, SETTINGS);
+    const order: Array<string> = [];
+    const wait = (holder: string, background: boolean, resume: boolean) =>
+      queue.admit(holder, SETTINGS, background, undefined, resume).then((answer) => { if (answer.admitted) order.push(holder); });
+    const waiting = [wait("spare", true, false), wait("background_start", true, true), wait("create_1", false, false), wait("create_2", false, false), wait("start_1", false, true), wait("start_2", false, true)];
+    await settle();
+    for (const holder of ["a", "b", "c", "start_1", "start_2", "create_1"]) { await queue.release(holder); await settle(); }
+    // A background start stays behind every person's create, as a spare does.
+    expect(order).toEqual(["start_1", "start_2", "create_1", "create_2", "spare", "background_start"]);
+    await Promise.all(waiting);
+  });
+
+  it("estimates a start's wait from the starts ahead only, so a queue of creates never gets a restore refused", async () => {
+    const queue = new CreateAdmissionQueue(memoryLedgerStorage());
+    for (const holder of ["a", "b", "c"]) await queue.admit(holder, SETTINGS);
+    let refused: CreateAdmission | null = null;
+    for (let index = 0; index < 100 && refused === null; index++) {
+      const answer = await Promise.race([queue.admit(`create_${index}`, SETTINGS), settle().then(() => null)]);
+      if (answer !== null && !answer.admitted) refused = answer;
+    }
+    expect(refused).toMatchObject({ admitted: false, reason: "queue_full" });
+    let start: CreateAdmission | null = null;
+    void queue.admit("start", SETTINGS, false, undefined, true).then((answer) => { start = answer; });
+    await settle();
+    expect(start).toBeNull();
+    await queue.release("a");
+    await settle();
+    expect(start).toMatchObject({ admitted: true });
+  });
+
   it("estimates a person's wait from the people ahead only, so spares queued ahead never get it refused", async () => {
     const queue = new CreateAdmissionQueue(memoryLedgerStorage());
     for (const holder of ["a", "b", "c"]) await queue.admit(holder, SETTINGS);
