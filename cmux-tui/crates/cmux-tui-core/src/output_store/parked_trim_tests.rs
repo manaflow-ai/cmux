@@ -1,4 +1,6 @@
 use super::*;
+use flate2::Compression;
+use flate2::write::GzEncoder;
 
 const MIB: u64 = 1024 * 1024;
 

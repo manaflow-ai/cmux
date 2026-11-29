@@ -1,6 +1,8 @@
 //! Segment file reads and appends: gaps, overlaps, cut tails, resume ends.
 
 use super::*;
+use flate2::Compression;
+use flate2::write::GzEncoder;
 
 /// A fresh store directory for one test.
 fn store_directory(name: &str) -> PathBuf {
