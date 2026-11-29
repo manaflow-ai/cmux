@@ -2321,6 +2321,24 @@ export class AcpmuxDirectClient {
   /// Prompts the held records no longer draw that a window shed let go of, by seq (the rail keeps their ticks).
   private shedPrompts = new Map<number, PromptHead>();
   private shedPromptsVersion = 0;
+  /// The prompts `addShedPrompts` added since `shownEarlierPrompts` last read them, oldest first; undefined once a
+  /// clear (`clearShedPrompts`) means its last list no longer holds: it appends these to that list instead of
+  /// merging every prompt shed so far again.
+  private shedAdded?: PromptHead[] = [];
+
+  /// The prompts a shed let go of join the earlier ones the rail keeps (`shownEarlierPrompts`).
+  private addShedPrompts(heads: readonly PromptHead[]): void {
+    if (heads.length === 0) return;
+    for (const head of heads) this.shedPrompts.set(head.seq, head);
+    this.shedAdded?.push(...heads);
+    this.shedPromptsVersion += 1;
+  }
+
+  private clearShedPrompts(): void {
+    this.shedPrompts.clear();
+    this.shedAdded = undefined;
+    this.shedPromptsVersion += 1;
+  }
   /// The oldest row the following view draws (`setKeepFrom`): no shed cuts above it.
   private keepFromRow?: string;
   /// When that row begins (its `at`): a drawn row the client holds under no id of its own (a closed turn's fold, a
@@ -3519,8 +3537,7 @@ export class AcpmuxDirectClient {
     this.historyExhausted = false;
     this.newerLeft = undefined;
     this.loadingNewer = undefined;
-    this.shedPrompts?.clear();
-    this.shedPromptsVersion += 1;
+    this.clearShedPrompts();
     this.nativeSeed = undefined;
     this.nativeNext = undefined;
     this.olderRetryAt = 0;
@@ -8345,9 +8362,7 @@ export class AcpmuxDirectClient {
     // The prompts that leave stay on the rail as indexed ones (`shownEarlierPrompts`), as a window's top keeps
     // them (`shedWindowTop`): count-only, each tick lost its label and its key (`pending:N`), and the turn-end
     // commit remounted every one of them (56-104 rail entries at 6,000 rows, composer-typing bench --probe).
-    for (const head of this.promptsHeldIn(-Infinity, this.events[cut]!.seq))
-      if (head.seq !== openerSeq) this.shedPrompts.set(head.seq, head);
-    this.shedPromptsVersion += 1;
+    this.addShedPrompts(this.promptsHeldIn(-Infinity, this.events[cut]!.seq).filter((head) => head.seq !== openerSeq));
     this.dropHeldRun(
       0,
       cut,
@@ -8867,8 +8882,7 @@ export class AcpmuxDirectClient {
       Object.assign(this, kept);
       const heard = left.live;
       this.newerLeft = undefined;
-      this.shedPrompts.clear();
-      this.shedPromptsVersion += 1;
+      this.clearShedPrompts();
       const sessionId = this.selectedSessionId;
       // Records heard while the read was out that its page did not bring (other kinds than the transcript's, or
       // one written between the read and its answer): read as any gap is.
@@ -8898,8 +8912,7 @@ export class AcpmuxDirectClient {
     let cut = rebuildCut(this.events, Infinity, Infinity, this.events.length - limit);
     cut = spanCut(this.events, cut, (seq) => this.spanningAt(seq));
     if (cut <= 0) return;
-    for (const head of this.promptsHeldIn(-Infinity, this.events[cut]!.seq)) this.shedPrompts.set(head.seq, head);
-    this.shedPromptsVersion += 1;
+    this.addShedPrompts(this.promptsHeldIn(-Infinity, this.events[cut]!.seq));
     this.dropHeldRun(0, cut);
     this.turnOpener = undefined;
     this.historyExhausted = false;
@@ -8950,8 +8963,7 @@ export class AcpmuxDirectClient {
       if (stale()) return;
       const heard = left.live;
       this.newerLeft = undefined;
-      this.shedPrompts.clear();
-      this.shedPromptsVersion += 1;
+      this.clearShedPrompts();
       this.events = held;
       this.turnOpener = opener;
       this.historyExhausted = false;
@@ -9015,8 +9027,7 @@ export class AcpmuxDirectClient {
     const start = older.length === 0 ? -1 : startsTurn(older[0]!) ? 0 : newerCut(older, 0, () => Infinity);
     const above = start >= 0 ? older.slice(start) : [];
     // The window's prompts stay on the rail as earlier ones.
-    for (const head of this.promptsHeldIn(-Infinity, Infinity)) this.shedPrompts.set(head.seq, head);
-    this.shedPromptsVersion += 1;
+    this.addShedPrompts(this.promptsHeldIn(-Infinity, Infinity));
     const whole = result?.hasMore !== true;
     left.prompts = left.prompts.filter((head) => head.seq > page.at(-1)!.seq);
     if (whole) this.newerLeft = undefined;
@@ -9065,8 +9076,7 @@ export class AcpmuxDirectClient {
       (head) => head.seq > after,
     );
     this.newerLeft = { after, live: heard, prompts };
-    this.shedPrompts.clear();
-    this.shedPromptsVersion += 1;
+    this.clearShedPrompts();
     this.events = window;
     this.turnOpener = undefined;
     this.historyExhausted = false;
@@ -17684,7 +17694,8 @@ export class AcpmuxDirectClient {
   /// page the request also names, which covers what it holds.
   private promptIndex?: PromptIndexRead;
   /// `shownEarlierPrompts`' last answer, by what it was read from.
-  private earlierShown?: { heads: PromptHeads; before: number; list: PromptHeads; shed: number };
+  /// `deferred`: a shed prompt was at or past `before`, so the list left it out and a later one may take it.
+  private earlierShown?: { heads: PromptHeads; before: number; list: PromptHeads; shed: number; deferred: boolean };
 
   /// The indexed prompts older than every held row (the snapshot's `earlierPrompts`). The first ask
   /// for a chat with older history starts the index's one read.
@@ -17707,13 +17718,45 @@ export class AcpmuxDirectClient {
     const kept = this.earlierShown;
     if (kept && kept.heads === heads && kept.before === before && kept.shed === this.shedPromptsVersion)
       return kept.list;
+    const added = this.shedAdded;
+    this.shedAdded = [];
+    // A chat left open sheds its oldest prompts every few turns: the ones it let go of since the last list are newer
+    // than all of it and append to it, O(them). Merged with every prompt shed so far each time, the list cost
+    // O(every prompt the chat ever had) a shed and the chat grown live to 400k rows never drew its newest turn
+    // (bench/chat-felt-scroll.bench.ts: 125k turns in, then stuck).
+    const grown = kept && added && kept.heads === heads && !kept.deferred ? this.appendedShed(kept, added, before) : undefined;
+    if (grown) {
+      this.earlierShown = { heads, before, list: grown, shed: this.shedPromptsVersion, deferred: false };
+      return grown;
+    }
     // Prompts a window let go of from its top (`shedWindowTop`) that the index, read at the open, does not name.
     const list =
       this.shedPrompts.size > 0
         ? PromptHeads.merged(heads, this.shedPrompts.values(), -Infinity, before)
         : PromptHeads.before(heads, before);
-    this.earlierShown = { heads, before, list, shed: this.shedPromptsVersion };
+    let deferred = false;
+    for (const seq of this.shedPrompts.keys()) if (seq >= before) deferred = true;
+    this.earlierShown = { heads, before, list, shed: this.shedPromptsVersion, deferred };
     return list;
+  }
+
+  /// `kept.list` with the prompts shed since (`added`), when that is what merging every shed prompt again gives: each
+  /// is newer than all of the list and older than `before`, the index names none of them, and the index has none
+  /// between the list's old bound and `before`. Undefined when not, and the list is merged again.
+  private appendedShed(
+    kept: { heads: PromptHeads; before: number; list: PromptHeads },
+    added: readonly PromptHead[],
+    before: number,
+  ): PromptHeads | undefined {
+    if (before < kept.before) return undefined;
+    if (PromptHeads.countBefore(kept.heads, before) !== PromptHeads.countBefore(kept.heads, kept.before)) return undefined;
+    let last = kept.list.length > 0 ? PromptHeads.seq(kept.list, kept.list.length - 1) : -Infinity;
+    for (const head of added) {
+      if (head.seq <= last || head.seq >= before || this.shedPrompts.get(head.seq) !== head) return undefined;
+      if (PromptHeads.indexOfSeq(kept.heads, head.seq) >= 0) return undefined;
+      last = head.seq;
+    }
+    return PromptHeads.appended(kept.list, added);
   }
 
   /// The chat's prompt count as its summary has it (`turnCount`), while the rail does not hold every
