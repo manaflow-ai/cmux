@@ -20,9 +20,9 @@ public struct ActionFailure: Error, Hashable, CustomStringConvertible {
     }
 
     /// ERROR as a failure carrying `details` too (a failed Cloud start's facts of the machine it deletes): an
-    /// ActionFailure keeps its own words and flags, any other error its text.
-    public static func of(_ error: Error, adding details: [String: String]) -> ActionFailure {
-        guard let failure = error as? ActionFailure else { return ActionFailure(message: CloudStrings.errorText(error), details: details) }
+    /// ActionFailure keeps its own words and flags, any other error `text(error)`.
+    public static func of(_ error: Error, adding details: [String: String], text: (Error) -> String) -> ActionFailure {
+        guard let failure = error as? ActionFailure else { return ActionFailure(message: text(error), details: details) }
         return failure.with(message: failure.message, details: failure.details.merging(details) { kept, _ in kept })
     }
 

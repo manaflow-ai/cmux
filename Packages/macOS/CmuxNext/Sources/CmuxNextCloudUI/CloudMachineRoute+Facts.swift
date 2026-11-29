@@ -26,7 +26,7 @@ extension CloudMachineRoute {
             return ["machine_facts_unread": "no route command"]
         }
         let plain = self.plain, command = Self.factsCommand(route: route), within = Self.factsWithin
-        let read: [String: String]? = await CloudWait.bounded(within, clock: ContinuousClock()) {
+        let read: [String: String]? = await CloudOutdatedMachine.bounded(within, clock: ContinuousClock()) {
             do { return Self.facts(in: try await plain(command, Int(within.components.seconds) * 1000).stdout) } catch {
                 return ["machine_facts_unread": String(String(describing: error).prefix(300))]
             }
