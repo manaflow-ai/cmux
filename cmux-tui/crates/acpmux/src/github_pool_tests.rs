@@ -139,8 +139,12 @@ fn writes_are_held_to_githubs_secondary_limits_with_a_merge_reserve() {
     assert_eq!(write.limit, Some(WRITES_PER_HOUR as u64));
     assert_eq!(write.top(), Some(("lane/loop", plain_hour)));
     assert_eq!(write.to_json()["pool"], "write");
-    // An hour after the first, it frees again.
-    b.admit_write("lane/other", Class::Reader, NOW + HOUR_MS).unwrap();
+    // An hour after the first, the window holds the plain hour less one and the merge's write:
+    // a plain write is still over its share (the merge's write counts, as a merge read counts
+    // toward the read floor). An hour after the second, it frees again.
+    let e = b.admit_write("lane/other", Class::Reader, NOW + HOUR_MS).unwrap_err();
+    assert_eq!(e.data.as_ref().unwrap()["reason"], "github.budget.write_hour");
+    b.admit_write("lane/other", Class::Reader, NOW + HOUR_MS + 1000).unwrap();
 }
 
 #[test]
