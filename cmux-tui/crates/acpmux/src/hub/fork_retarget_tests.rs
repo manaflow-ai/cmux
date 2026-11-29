@@ -30,7 +30,10 @@ fn hub() -> Arc<Hub> {
                                         "env": {"FAKE_NEW_MODE": "strict"}},
                         "claude-other": {"argv": ["python3", fake], "family": "claude",
                                          "env": {"FAKE_NEW_MODE": "strict"}},
-                        "codex-like": {"argv": ["python3", fake], "family": "codex",
+                        // A Codex-family fake (`Family::of_harness` reads the prefix) that has a mode
+                        // that asks: real Codex has none (`web_modes::REFUSED_FAMILIES`), so a fork of
+                        // an asking chat onto it is refused before the credential is ever weighed.
+                        "codex-like": {"argv": ["python3", fake], "family": "codex-like",
                                        "env": {"FAKE_NEW_MODE": "strict"}}},
                      "defaults": {"spawned": {"env": {"FAKE_MODEL_ARG": "${model}"}}},
                      "webAskingModes": {"fake": ["normal", "strict"],
@@ -39,7 +42,7 @@ fn hub() -> Arc<Hub> {
                                          "spawned": ["normal", "strict"],
                                          "listing": ["normal", "strict"],
                                          "claude": ["normal", "strict"],
-                                         "codex": ["normal", "strict"]},
+                                         "codex-like": ["normal", "strict"]},
                      "defaultHarness": "fake",
                      "titles": {"generate": false}});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
