@@ -485,13 +485,16 @@ impl FileTests {
 }
 
 /// What a scan learns about a checkout's layout, once per directory.
+/// A directory's `#[path]` siblings: file name to (declaring sibling, module name).
+type PathMods = Rc<HashMap<String, (PathBuf, String)>>;
+
 #[derive(Default)]
 pub struct Layout {
     crates: HashMap<PathBuf, Option<(String, String)>>,
     configs: HashMap<PathBuf, Option<Rc<Profiles>>>,
     /// Per directory: a file a sibling declares with `#[path = "file.rs"] mod name;`, mapped to
     /// that sibling and `name`.
-    path_mods: HashMap<PathBuf, Rc<HashMap<String, (PathBuf, String)>>>,
+    path_mods: HashMap<PathBuf, PathMods>,
 }
 
 impl Layout {
