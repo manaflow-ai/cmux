@@ -50,8 +50,13 @@ pub mod remote_host;
 pub(crate) mod workspace_delta;
 /// The cloud conversations proxy; its own crate, re-exported at the old path.
 pub use cmux_tui_cloud_conversations as cloud_conversations;
+mod chat_mark_error;
 pub mod chief_brains;
 mod chief_registry;
+mod client_public_id;
+mod clients_port;
+#[cfg(any(unix, windows))]
+mod clipboard_read_signal;
 mod command_context;
 mod conversation_drafts;
 mod conversation_inbox_once;
@@ -59,6 +64,8 @@ mod conversation_live;
 mod conversation_search;
 mod conversation_store;
 pub mod daemon_env;
+mod server_hooks;
+mod thread_qos;
 use cmux_tui_util::debug_spans;
 #[cfg(unix)]
 pub mod blob_fetch;
