@@ -2,7 +2,6 @@ public import CmuxNextDaemon
 public import Foundation
 import CmuxNextCompat
 import CryptoKit
-import OSLog
 import CmuxNextWakeups
 import os
 
@@ -544,7 +543,6 @@ public final class CloudAgentCredentials {
         }
     }
 
-    private nonisolated static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "cloud.credentials")
 
     /// How many more reads a picked connection gets after one answered `.unavailable` (the person line did
     /// not open, the daemon was restarting): 250 then 750 ms apart, about a second in all, then the caller's fallback.
