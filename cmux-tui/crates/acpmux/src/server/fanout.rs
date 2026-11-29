@@ -289,6 +289,6 @@ fn lagged(conn: &Conn, dropped: u64) -> serde_json::Value {
     if watch { json!({"dropped": dropped, "watch": true}) } else { json!({"dropped": dropped}) }
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "fanout_tests.rs"]
 pub(super) mod tests;
