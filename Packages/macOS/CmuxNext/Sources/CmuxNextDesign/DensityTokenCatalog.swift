@@ -175,10 +175,6 @@ public nonisolated struct DensityTokenCatalog: Sendable {
     /// The entry for `key`.
     public static func entry(_ key: String) -> Entry? { all.first { $0.key == key } }
 
-    /// The token keys the app reads from a density that the playground does not list: internal flags and ratios
-    /// a person should not tune by hand (`densityScale` scales a preset; baselines are font-metric ratios).
-    public static let unlistedKeys: Set<String> = Set(DesignCore.value("tokens.density_unlisted_keys", as: [String].self, else: []))
-
     /// Every entry, in order: vertical tabs, horizontal tabs, other.
     public static let all: [Entry] = DesignCore.value("tokens.density_entries", as: [Wire].self, else: []).map { Entry($0) }
 

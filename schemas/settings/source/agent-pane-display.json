@@ -2086,6 +2086,38 @@
           ]
         },
         {
+          "key": "agentPane.display.thinking.shimmerSteps",
+          "name": "thinkingShimmerSteps",
+          "note": "Default off: 0 keeps today's eased continuous band. A look sets it to step the band in that many even jumps a pass, as its reference app does.",
+          "title": {
+            "key": "settings.agentPane.display.thinking.shimmerSteps",
+            "text": "Shimmer Steps"
+          },
+          "help": {
+            "key": "settings.agentPane.display.thinking.shimmerSteps.help",
+            "text": "Moves the continuous shimmer in this many even steps a pass. 0 glides it smoothly."
+          },
+          "kind": "number",
+          "range": {
+            "min": 0,
+            "max": 120,
+            "step": 1,
+            "unit": "count",
+            "placeholder": 0
+          },
+          "default": 0,
+          "keywords": [
+            "agent",
+            "chat",
+            "acp",
+            "display",
+            "thinking",
+            "shimmer",
+            "steps",
+            "animation"
+          ]
+        },
+        {
           "key": "agentPane.display.thinking.jumpButton",
           "name": "thinkingJumpButton",
           "note": "What Jump to latest shows while the agent works: the arrow (today), or three small dots in the theme accent moving in turn; the arrow comes back on hover and when the agent stops.",

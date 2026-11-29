@@ -134,7 +134,12 @@ import {
   restoredPrompt,
   onDraftActionsChanged,
 } from "./composerDraft";
-import { RESTORED_CHAT_EVENT, replacedRestoredDraft, restoredDraft } from "./chatSnapshot/restoredDraft";
+import {
+  RESTORED_CHAT_EVENT,
+  replacedRestoredDraft,
+  restoredDraft,
+  restoredStripSlot,
+} from "./chatSnapshot/restoredDraft";
 import type { MarkdownFieldHandle, MarkdownFieldProps } from "./MarkdownField";
 import { useT } from "./i18n";
 import { sendsHeldForHost } from "./sendWhenReady";
@@ -2937,6 +2942,8 @@ function ComposerFrame({
     session: locationKey,
     queued: ownQueue(snapshot.queue).length > 0,
     stackAbove,
+    // The relaunch copy drew the slot: the live composer keeps it too, so the swap moves nothing.
+    restored: locationSlot.session === undefined && !locationVisible && restoredStripSlot(locationKey),
   });
   // The slot as the last render left it: kept until its session changes (a new object every render).
   if (stripNow.slot.session !== locationSlot.session) setLocationSlot(stripNow.slot);
