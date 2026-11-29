@@ -352,8 +352,8 @@ const CAPABILITIES: &[Capability] = &[
         id: "grow",
         server: None,
         places: CLOUD,
-        line: "This machine grows on demand: when a build needs more CPU, RAM or disk, just run it, or have it resized (`cmux vm resize NAME --size small|medium|large|xlarge` or `--disk GIB`, up to 16 vCPU, 24 GB RAM, 256 GB disk; the person confirms). Never call it too small.",
-        detail: "Sizes: small 2 vCPU/4 GB, medium 4/8, large 8/16, xlarge 16/24; disk 4 to 256 GB in 4 GB steps.",
+        line: "This machine grows on demand: when a build needs more CPU, RAM or disk, just run it, or have it resized (`cmux vm resize NAME --size small|medium|large|xlarge` or `--disk GIB`, up to 16 vCPU, 24 GB RAM, 256 GB disk; the person confirms). Never call it too small. To keep a size, pin it (`cmux vm pin NAME --size large`, `--off` to unpin): AutoSize never shrinks a pinned machine.",
+        detail: "Sizes: small 2 vCPU/4 GB, medium 4/8, large 8/16, xlarge 16/24; disk 4 to 256 GB in 4 GB steps. A pin is a floor: the machine still grows; each pin writes one audit line (who, why, size, until, $/h).",
     },
     Capability {
         id: "folders",

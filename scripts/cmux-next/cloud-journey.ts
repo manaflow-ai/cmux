@@ -157,6 +157,25 @@ export const CHAT_START_SIZE = Object.freeze({ cpu: 2, memory_mb: 4096, disk_mb:
 export const DEFAULT_SIZE_STEP = "default machine size";
 /** The break-glass step: the agent's `cmux machine request` answers on the machine (fits; a GPU ask is unavailable). */
 export const MACHINE_REQUEST_STEP = "break glass: machine request";
+/** The break-glass step: cloud.machine.resize with pin: true at the size it has answers size_pinned, then unpins. */
+export const PIN_STEP = "break glass: pin";
+
+/**
+ * PIN_STEP's verdict from the pin's answer (RFD 0214 section 9, "A chosen size is pinned"): pass when the answer's
+ * machine carries size_pinned with the reason sent; skip when the caller needs a person's approval (an install token)
+ * or the platform answers without the field (not deployed yet); fail on any other refusal.
+ */
+export function pinStepVerdict(answer: any, reason: string): { status: "pass" | "skip" | "fail"; detail: string } {
+  const code = answer?.error?.code ?? answer?.code;
+  if (typeof code === "string") {
+    if (code.startsWith("approval.")) return { status: "skip", detail: `${code}: a pin from this caller waits on a person` };
+    return { status: "fail", detail: `refused ${code}: ${String(answer?.error?.message ?? answer?.message ?? "").slice(0, 200)}` };
+  }
+  const pin = answer?.value?.machine?.size_pinned ?? answer?.machine?.size_pinned;
+  if (pin === undefined) return { status: "skip", detail: "answered without size_pinned (platform pin not deployed)" };
+  if (pin?.for !== reason) return { status: "fail", detail: `size_pinned ${JSON.stringify(pin).slice(0, 200)} lacks for=${reason}` };
+  return { status: "pass", detail: `pinned by ${pin.by ?? "?"} at ${pin.at ?? "?"}` };
+}
 
 /** Null when the size cloud.machine.get recorded is CHAT_START_SIZE on every axis; else what it read. */
 export function defaultSizeProblem(size: { cpu?: unknown; memory_mb?: unknown; disk_mb?: unknown } | null | undefined): string | null {
@@ -4118,7 +4137,7 @@ export const SIZE_READ = "echo journey-ok; uname -m; echo cpu=$(nproc) mem_mib=$
 export const COLD_CREATE_STEP = "cold create (asked size)";
 /** Journey-only checks whose red is recorded while the run goes on: the platform's own record of the machine. */
 export const RECORD_ONLY_STEPS = ["listed", DEFAULT_SIZE_STEP] as const;
-export const JOURNEY_ONLY_STEPS = ["listed", DEFAULT_SIZE_STEP, "first exec", COLD_CREATE_STEP, "machine facts", MACHINE_REQUEST_STEP, "GitHub connection (team status)", "GitHub on the machine (stub)", "GitHub on the machine (live)", "GitHub by the agent (live)"] as const;
+export const JOURNEY_ONLY_STEPS = ["listed", DEFAULT_SIZE_STEP, "first exec", COLD_CREATE_STEP, "machine facts", MACHINE_REQUEST_STEP, PIN_STEP, "GitHub connection (team status)", "GitHub on the machine (stub)", "GitHub on the machine (live)", "GitHub by the agent (live)"] as const;
 
 /** A Swift `static let NAME = #"""...."""#` raw string, with the closing delimiter's indentation stripped. */
 export function swiftRawString(source: string, name: string): string {
@@ -7592,6 +7611,20 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           J.record({ step: MACHINE_REQUEST_STEP, status: "fail", ms: Date.now() - askAt, detail: `outcomes ${outcomes.join(",") || "none"}: ${out.slice(0, 400)}` });
       } catch (e) {
         J.record({ step: MACHINE_REQUEST_STEP, status: "skip", ms: Date.now() - askAt, detail: `exec failed: ${String((e as Error)?.message ?? e).slice(0, 300)}` });
+      }
+
+      // Break glass: pin (RFD 0214 section 9, "A chosen size is pinned: AutoCloud never moves it and AutoSize never
+      // shrinks it"). A pin at the size it has grows nothing, so it is one row write; then it is unpinned again.
+      const pinAt = Date.now();
+      try {
+        const reason = "cloud journey";
+        const r = await api.raw("POST", "/v1/ops", { op: "cloud.machine.resize", params: { machine: created.id, size: {}, pin: true, pin_for: reason }, idempotency_key: `${tag}-pin` }, 60_000);
+        const verdict = pinStepVerdict(r.body, reason);
+        if (verdict.status === "pass")
+          await api.raw("POST", "/v1/ops", { op: "cloud.machine.resize", params: { machine: created.id, size: {}, pin: false }, idempotency_key: `${tag}-unpin` }, 60_000).catch(() => undefined);
+        J.record({ step: PIN_STEP, status: verdict.status, ms: Date.now() - pinAt, detail: verdict.detail });
+      } catch (e) {
+        J.record({ step: PIN_STEP, status: "skip", ms: Date.now() - pinAt, detail: `pin failed: ${String((e as Error)?.message ?? e).slice(0, 300)}` });
       }
 
       await readGuestDiagnostics("journey-facts");
