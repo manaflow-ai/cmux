@@ -241,7 +241,7 @@ jobs:
           # feat-cmux-next's push run instead of re-running it on the base. On by default;
           # vars.CI_GUARDS_REACHED_BASE_VERDICTS=0 re-runs every red on the base, as before, and passes no token.
           CI_GUARDS_REACHED_BASE_VERDICTS: ${{ vars.CI_GUARDS_REACHED_BASE_VERDICTS || '1' }}
-          GH_TOKEN: ${{ vars.CI_GUARDS_REACHED_BASE_VERDICTS != '0' && github.token || '' }}
+          GH_TOKEN: ${{ format('{0}', vars.CI_GUARDS_REACHED_BASE_VERDICTS) != '0' && github.token || '' }}
           # Leo, 2026-11-21: "de facto, im asking for 99% fewer minutes of ci time, period." A blocking step that went
           # red ends the launching of further steps (253 of 493 runs of this job were red 11-28 17-20Z, 3835 of 6006
           # runner-min). Off when the base is red in tooling-tests (a base red must not hide a head-only red behind
