@@ -14,6 +14,14 @@ final class MacClosableChannel: LinkChannel, @unchecked Sendable {
     private var iterator: AsyncStream<Data>.AsyncIterator
     private let pump: Task<Void, Never>
     private let sent: @Sendable (Data) -> Void
+    private let lock = NSLock()
+    private var wrote = 0
+    private var closedHere = false
+
+    /// Bytes the phone wrote on it (a bound channel's setup is its first).
+    var bytesSent: Int { lock.withLock { wrote } }
+    /// The phone closed it.
+    var closedByPhone: Bool { lock.withLock { closedHere } }
 
     init(_ inner: any LinkChannel, sent: @escaping @Sendable (Data) -> Void) {
         id = inner.id
@@ -29,6 +37,7 @@ final class MacClosableChannel: LinkChannel, @unchecked Sendable {
     }
 
     func send(_ data: Data) async throws {
+        lock.withLock { wrote += data.count }
         sent(data)
         try await inner.send(data)
     }
@@ -36,6 +45,7 @@ final class MacClosableChannel: LinkChannel, @unchecked Sendable {
     func receive() async throws -> Data? { await iterator.next() }
 
     func close(code: String, reason: String) async {
+        lock.withLock { closedHere = true }
         continuation.finish()
         pump.cancel()
         await inner.close(code: code, reason: reason)
@@ -45,19 +55,93 @@ final class MacClosableChannel: LinkChannel, @unchecked Sendable {
     func closeFromMac() { continuation.finish() }
 }
 
-/// Dials links to one Mac with one workspace in a group, whose `daemon` channels the test can end
-/// from the Mac's side. Records each `workspace_group.update` the Mac gets.
+/// Dials links to one Mac with one workspace in a group. Its `daemon` channels can be ended from
+/// the Mac's side, and the Mac can refuse new ones, hold their opens, or drop each new one in its
+/// setup. Records each link's opens and each `workspace_group.update` the Mac gets.
 final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
-    private let lock = NSLock()
-    private var channels: [MacClosableChannel] = []
-    private var updates: [[String: Any]] = []
+    private struct State {
+        var channels: [(link: ObjectIdentifier, channel: MacClosableChannel)] = []
+        var opens: [ObjectIdentifier: Int] = [:]
+        var updates: [ObjectIdentifier: Int] = [:]
+        var refusesDaemon = false
+        var holdsDaemon = false
+        var closesNewDaemonChannels = false
+        var silent = false
+        var holdsDials = false
+        var heldOpens: [CheckedContinuation<Void, Never>] = []
+        var heldDials: [CheckedContinuation<Void, Never>] = []
+    }
 
-    var daemonChannels: Int { lock.withLock { channels.count } }
-    var groupUpdates: Int { lock.withLock { updates.count } }
+    private let lock = NSLock()
+    private var state = State()
+
+    private func locked<T>(_ body: (inout State) -> T) -> T { lock.withLock { body(&state) } }
+
+    /// The Mac refuses each new `daemon` channel.
+    var refusesDaemon: Bool {
+        get { locked { $0.refusesDaemon } }
+        set { locked { $0.refusesDaemon = newValue } }
+    }
+    /// Each new `daemon` open waits for ``releaseHeld()``.
+    var holdsDaemon: Bool {
+        get { locked { $0.holdsDaemon } }
+        set { locked { $0.holdsDaemon = newValue } }
+    }
+    /// The Mac drops each new `daemon` channel at once, before its setup is answered.
+    var closesNewDaemonChannels: Bool {
+        get { locked { $0.closesNewDaemonChannels } }
+        set { locked { $0.closesNewDaemonChannels = newValue } }
+    }
+    /// The links stop answering probes.
+    var silent: Bool {
+        get { locked { $0.silent } }
+        set { locked { $0.silent = newValue } }
+    }
+    /// Each new dial waits for ``releaseAll()``.
+    var holdsDials: Bool {
+        get { locked { $0.holdsDials } }
+        set { locked { $0.holdsDials = newValue } }
+    }
+
+    /// `daemon` opens asked for, on every link (refused and held ones too).
+    var daemonOpens: Int { locked { $0.opens.values.reduce(0, +) } }
+    func daemonOpens(on link: (any MacLink)?) -> Int {
+        guard let link else { return 0 }
+        return locked { $0.opens[ObjectIdentifier(link), default: 0] }
+    }
+    var heldOpens: Int { locked { $0.heldOpens.count } }
+    func channels(on link: any MacLink) -> [MacClosableChannel] {
+        locked { state in state.channels.filter { $0.link == ObjectIdentifier(link) }.map(\.channel) }
+    }
+    func groupUpdates(on link: (any MacLink)?) -> Int {
+        guard let link else { return 0 }
+        return locked { $0.updates[ObjectIdentifier(link), default: 0] }
+    }
 
     /// Every `daemon` channel opened so far ends from the Mac's side; the link stays up.
     func closeDaemonChannels() {
-        for channel in lock.withLock({ channels }) { channel.closeFromMac() }
+        for channel in locked({ $0.channels.map(\.channel) }) { channel.closeFromMac() }
+    }
+
+    /// The held opens go on.
+    func releaseHeld() {
+        let held = locked { state in
+            defer { state.heldOpens = [] }
+            return state.heldOpens
+        }
+        held.forEach { $0.resume() }
+    }
+
+    /// Everything held goes on (the end of a test).
+    func releaseAll() {
+        holdsDaemon = false
+        holdsDials = false
+        releaseHeld()
+        let dials = locked { state in
+            defer { state.heldDials = [] }
+            return state.heldDials
+        }
+        dials.forEach { $0.resume() }
     }
 
     final class Link: MacLink, @unchecked Sendable {
@@ -71,26 +155,44 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         var states: AsyncStream<LinkState> { inner.states }
         var connectedPath: LinkPathKind? { inner.connectedPath }
         func openChannel(service: String, args: [String: String]) async throws -> any LinkChannel {
-            let channel = try await inner.openChannel(service: service, args: args)
-            guard service == "daemon", let dialer else { return channel }
-            let closable = MacClosableChannel(channel) { [weak dialer] data in dialer?.saw(data) }
-            dialer.lock.withLock { dialer.channels.append(closable) }
-            return closable
+            guard service == "daemon", let dialer else { return try await inner.openChannel(service: service, args: args) }
+            return try await dialer.openDaemon(on: self)
         }
-        func ping() async throws -> UInt32 { try await inner.ping() }
+        func ping() async throws -> UInt32 {
+            if dialer?.silent == true { throw LinkError(code: "timeout", message: "no pong") }
+            return try await inner.ping()
+        }
         func close() async { await inner.close() }
     }
 
-    fileprivate func saw(_ data: Data) {
+    fileprivate func openDaemon(on link: Link) async throws -> any LinkChannel {
+        let key = ObjectIdentifier(link)
+        let (refuses, holds) = locked { state -> (Bool, Bool) in
+            state.opens[key, default: 0] += 1
+            return (state.refusesDaemon, state.holdsDaemon)
+        }
+        if holds { await withCheckedContinuation { continuation in locked { $0.heldOpens.append(continuation) } } }
+        if refuses { throw LinkError(code: "refused", message: "the Mac refused the daemon channel") }
+        let channel = try await link.inner.openChannel(service: "daemon", args: [:])
+        let closable = MacClosableChannel(channel) { [weak self] data in self?.saw(data, on: key) }
+        let closes = locked { state -> Bool in
+            state.channels.append((key, closable))
+            return state.closesNewDaemonChannels
+        }
+        if closes { closable.closeFromMac() }
+        return closable
+    }
+
+    private func saw(_ data: Data, on link: ObjectIdentifier) {
         for line in data.split(separator: 0x0A) {
             guard let object = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
-                  object["operation"] as? String == "workspace_group.update",
-                  let params = object["params"] as? [String: Any] else { continue }
-            lock.withLock { updates.append(params) }
+                  object["operation"] as? String == "workspace_group.update" else { continue }
+            locked { $0.updates[link, default: 0] += 1 }
         }
     }
 
     func dial(_ endpoint: LinkEndpoint, transport: CmuxMobileTransport.TransportKind, accessToken: String) async throws -> any MacLink {
+        if holdsDials { await withCheckedContinuation { continuation in locked { $0.heldDials.append(continuation) } } }
         let mock = MockMacLink(transport: transport) { service, data in
             guard service == "daemon" else { return [] }
             return data.split(separator: 0x0A).compactMap { request -> Data? in
@@ -115,63 +217,338 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
 
 /// The workspace list's `daemon` channel closed under a link that stayed up (2026-11-28: the Mac's
 /// daemon dropped the phone's connection while a 505 KB list could not drain over a stalled TURN
-/// link). Nothing bound the list again: it stopped updating, and every folder tap failed at once
-/// on the closed channel ("Couldn't expand Pressure agents (Nov 28)").
+/// link). Nothing bound the list again: it stopped updating while it still read as live, and every
+/// folder tap failed at once on the closed channel ("Couldn't expand Pressure agents (Nov 28)").
+///
+/// The coordinator tests run on a ``LinkTestClock`` (no try runs unless the test moves it) and
+/// assert what the screens read: the store's phase for the list, the Mac's failure and its view's
+/// Retry. They use only what builds without the fix, so they can be shown red there.
 @MainActor
 @Suite(.serialized, .timeLimit(.minutes(2))) struct WorkspacesChannelLostTests {
-    let host = "svc-\(UUID().uuidString.prefix(8).lowercased()).cmuxMobile.test"
-    let userID = "user-\(UUID().uuidString)"
+    /// The rebind's tries after a loss (`RetryBounds.workspacesRebindDelay`, written out).
+    static let tries: [Duration] = [.milliseconds(250), .seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(15)]
+    static let mac = MacDevice(id: "m1", name: "Aziz's MacBook Pro", isOnline: true)
 
-    func coordinator(store: AppStore, dialer: ClosingDaemonDialer) -> LiveCoordinator {
+    @MainActor struct Rig {
+        let live: LiveCoordinator
+        let store: AppStore
+        let dialer: ClosingDaemonDialer
+        let clock: LinkTestClock
+        let session: MacSession
+        let pick: String
+
+        var phase: MacDataMachine.Phase { store.macDataPhase("m1") }
+        var failure: MacLinkFailure? { store.macFailure["m1"] }
+        var reachability: MacReachability { store.macReachability(WorkspacesChannelLostTests.mac) }
+
+        func stop() {
+            live.stop()
+            clock.stop()
+            dialer.releaseAll()
+            UserDefaults.standard.removeObject(forKey: pick)
+        }
+    }
+
+    /// A coordinator linked to one Mac whose list is live on its first link.
+    func rig() async throws -> Rig {
+        let userID = "user-\(UUID().uuidString)"
+        let teamID = "t-wslost-\(UUID().uuidString.prefix(8).lowercased())"
+        let pick = "cmuxMobile.live.mac.\(teamID)"
+        let host = "svc-\(UUID().uuidString.prefix(8).lowercased()).cmuxMobile.test"
         let directory = FileManager.default.temporaryDirectory.appending(path: "cmux-mobile-wslost-\(UUID().uuidString)")
         let snapshots = LiveSnapshotStore(directory: directory)
-        let saved = Date(timeIntervalSince1970: 1_000)
         snapshots.save(LiveSnapshot(
-            teamID: "t-wslost", teamName: "One",
-            macs: [MacDevice(id: "m1", name: "Aziz's MacBook Pro", isOnline: true)],
-            linkedMacID: "m1",
-            workspaces: ["m1": .init(workspaces: [], savedAt: saved)]
+            teamID: teamID, teamName: "One", macs: [Self.mac], linkedMacID: "m1",
+            workspaces: ["m1": .init(workspaces: [], savedAt: Date(timeIntervalSince1970: 1_000))]
         ), accountID: userID)
         snapshots.flush()
-        return LiveCoordinator(
+        let store = AppStore(teams: [], activeTeamID: "", workspaces: [], feed: [], tabMemory: .inMemory())
+        let dialer = ClosingDaemonDialer()
+        // No heartbeat, deadline or try fires unless the test moves this clock.
+        let clock = LinkTestClock()
+        let live = LiveCoordinator(
             store: store,
             api: LiveAPI(baseURL: URL(string: "https://\(host)")!, session: ServiceStub.session()) { _ in "token" },
             identity: DeviceIdentity(link: UUID().uuidString, presence: UUID().uuidString),
             userID: userID, deviceName: "iPhone", transport: .wireGuard, dialer: dialer,
-            feedStore: FeedStore(items: []), snapshots: snapshots
+            feedStore: FeedStore(items: []), snapshots: snapshots, clock: clock
         )
+        do {
+            try await eventually("the first link's list") {
+                store.macConnection["m1"] == .connected && store.macDataPhase("m1") == .live
+                    && live.sessions["m1"]?.workspaces.daemon != nil
+            }
+            let session = try #require(live.sessions["m1"])
+            return Rig(live: live, store: store, dialer: dialer, clock: clock, session: session, pick: pick)
+        } catch {
+            live.stop()
+            clock.stop()
+            dialer.releaseAll()
+            UserDefaults.standard.removeObject(forKey: pick)
+            throw error
+        }
     }
 
-    func settle(_ done: () -> Bool) async {
-        // No deadline of its own: the suite's time limit bounds a hang (as MultiMacLinkTests).
-        while !done(), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(1)) } // test: polls the condition
+    func eventually(_ what: String, within: Duration = .seconds(10), _ done: () -> Bool) async throws {
+        var watchdog = AwakeDeadline(within)
+        while !done(), watchdog.hasTimeLeft() { try await Task.sleep(for: .milliseconds(1)) } // test: polls the condition
+        try #require(done(), "timed out waiting for \(what)")
     }
 
-    @Test func theListBindsAgainAndAFolderTapReachesTheMac() async throws {
-        let key = "cmuxMobile.live.mac.t-wslost"
-        UserDefaults.standard.removeObject(forKey: key)
-        defer { UserDefaults.standard.removeObject(forKey: key) }
-        let store = AppStore(teams: [], activeTeamID: "", workspaces: [], feed: [], tabMemory: .inMemory())
-        let dialer = ClosingDaemonDialer()
-        let live = coordinator(store: store, dialer: dialer)
-        defer { live.stop() }
-        await settle { store.macConnection["m1"] == .connected && store.macDataPhase("m1") == .live }
-        let session = try #require(live.sessions["m1"])
-        await settle { session.workspaces.daemon != nil }
-        let first = try #require(session.workspaces.daemon)
-        let opened = dialer.daemonChannels
+    /// Waits until the rebind sleeps until its next try, `delay` from now, then moves the clock there.
+    func nextTry(_ rig: Rig, in delay: Duration, _ what: String) async throws {
+        let deadline = rig.clock.now.advanced(by: delay)
+        try await eventually("the rebind to wait for \(what), \(delay) from now") { rig.clock.isSleeping(until: deadline) }
+        rig.clock.advance(by: delay)
+    }
 
-        // The Mac's daemon drops the connection; the link stays up.
-        dialer.closeDaemonChannels()
-        await settle { session.workspaces.daemon.map { $0 !== first } ?? false }
+    /// Lets whatever a clock move woke run, for a check that nothing happened.
+    func letWokenTasksRun() async throws {
+        try await Task.sleep(for: .milliseconds(100)) // test: a negative check has no event to wait for
+    }
 
-        #expect(dialer.daemonChannels > opened, "the list never opened a new channel")
-        #expect(store.macConnection["m1"] == .connected)
-        #expect(store.macDataPhase("m1") == .live)
-        #expect(session.creation.canManage(on: "m1"))
+    /// Review H1: the loss moves the list off live at once (one owner decides it), so the rows read
+    /// as last-known while it binds again, with nothing to retry yet; the next try binds it, and a
+    /// folder tap then reaches the Mac.
+    @Test func aLostListIsLastKnownUntilItBindsAgainAndAFolderTapReachesTheMac() async throws {
+        let rig = try await rig()
+        defer { rig.stop() }
+        let first = try #require(rig.session.workspaces.daemon)
+        let opened = rig.dialer.daemonOpens
+        #expect(!rig.reachability.offersRetry)
+
+        // The Mac's daemon drops the list's channel; the link stays up.
+        rig.dialer.closeDaemonChannels()
+        try await eventually("the list to read as last-known, updating") { rig.phase == .cached(.connecting) }
+        #expect(rig.phase.isStale)
+        #expect(!rig.session.creation.canManage(on: "m1"), "edits wait for a channel")
+        #expect(rig.failure == nil, "nothing failed yet")
+        #expect(!rig.reachability.offersRetry, "a try under way offers no Retry")
+        #expect(rig.store.macConnection["m1"] == .connected, "the link is fine")
+        #expect(rig.dialer.daemonOpens == opened, "an open before the first try")
+
+        try await nextTry(rig, in: Self.tries[0], "its first try")
+        try await eventually("the list to bind again") { rig.phase == .live }
+        #expect(rig.dialer.daemonOpens == opened + 1)
+        #expect(rig.session.workspaces.daemon.map { $0 !== first } ?? false)
+        #expect(rig.failure == nil)
+        #expect(rig.session.creation.canManage(on: "m1"))
         // A folder tap now reaches the Mac on the new channel instead of failing on the closed one.
         let group = MacWorkspaceGroup(id: "grp_p", name: "Pressure agents", color: "blue")
-        try await session.creation.updateGroup(group, on: "m1", name: nil, color: nil, collapsed: true)
-        #expect(dialer.groupUpdates == 1)
+        try await rig.session.creation.updateGroup(group, on: "m1", name: nil, color: nil, collapsed: true)
+        #expect(rig.dialer.groupUpdates(on: rig.session.currentLink) == 1)
+    }
+
+    /// Review H1: Retry (the Mac's view, Recovery) binds a lost list at once, without waiting for
+    /// the next try. Before, the store still said live, so Retry only touched a link that was fine.
+    @Test func retryBindsALostListAtOnce() async throws {
+        let rig = try await rig()
+        defer { rig.stop() }
+        rig.dialer.refusesDaemon = true
+        rig.dialer.closeDaemonChannels()
+        let firstTry = rig.clock.now.advanced(by: Self.tries[0])
+        try await eventually("the rebind to wait for its first try") { rig.clock.isSleeping(until: firstTry) }
+        #expect(rig.phase == .cached(.connecting))
+
+        rig.dialer.refusesDaemon = false
+        let opened = rig.dialer.daemonOpens
+        rig.live.retry(macID: "m1")
+        try await eventually("Retry's bind") { rig.phase == .live }
+        #expect(rig.dialer.daemonOpens == opened + 1)
+        #expect(!rig.clock.isSleeping(until: firstTry), "Retry's bind leaves the rebind running")
+        #expect(rig.failure == nil)
+        #expect(rig.session.creation.canManage(on: "m1"))
+    }
+
+    /// Review M3 (the backoff stays bounded, the last try says so) and L4 (only the last try says
+    /// cmux is not answering): a Mac that refuses every new channel gets exactly one open per try,
+    /// 0.25 s, 1 s, 2 s, 4 s, 8 s and 15 s apart, with nothing said until the last; then its rows
+    /// stay, its view says cmux on it is not answering and offers Retry, nothing tries again by
+    /// itself, and Retry binds the list.
+    @Test func aListThatNeverBindsSaysSoOnlyAfterItsLastTryAndRetryBindsIt() async throws {
+        let rig = try await rig()
+        defer { rig.stop() }
+        rig.dialer.refusesDaemon = true
+        let opened = rig.dialer.daemonOpens
+        rig.dialer.closeDaemonChannels()
+        for (index, delay) in Self.tries.enumerated() {
+            let deadline = rig.clock.now.advanced(by: delay)
+            try await eventually("the rebind to wait for try \(index + 1)") { rig.clock.isSleeping(until: deadline) }
+            #expect(rig.dialer.daemonOpens == opened + index, "one open per try (before try \(index + 1))")
+            #expect(rig.failure == nil, "said before the last try (before try \(index + 1))")
+            #expect(rig.phase == .cached(.connecting), "before try \(index + 1)")
+            #expect(!rig.reachability.offersRetry, "Retry offered before the last try (before try \(index + 1))")
+            rig.clock.advance(by: delay)
+            try await eventually("try \(index + 1)'s open") { rig.dialer.daemonOpens == opened + index + 1 }
+        }
+
+        try await eventually("the last try's failure") { rig.failure == .serviceDown }
+        #expect(rig.phase == .cached(.failed("Offline")), "the rows stay, last-known")
+        #expect(rig.reachability == .serviceDown)
+        #expect(rig.reachability.offersRetry)
+        #expect(rig.dialer.daemonOpens == opened + Self.tries.count)
+
+        // Nothing tries again by itself.
+        rig.clock.advance(by: .seconds(60))
+        try await letWokenTasksRun()
+        #expect(rig.dialer.daemonOpens == opened + Self.tries.count, "a try after the last")
+
+        rig.dialer.refusesDaemon = false
+        rig.live.retry(macID: "m1")
+        try await eventually("Retry's bind") { rig.phase == .live }
+        #expect(rig.dialer.daemonOpens == opened + Self.tries.count + 1)
+        #expect(rig.failure == nil)
+        #expect(!rig.reachability.offersRetry)
+    }
+
+    /// Review M3 (single flight): a Mac that drops each new channel in its setup says a loss during
+    /// each try. Each is the running rebind's own: still one open per try, on the same schedule,
+    /// and the same end after the last.
+    @Test func channelsTheMacDropsInTheirSetupGetOneTryAtATime() async throws {
+        let rig = try await rig()
+        defer { rig.stop() }
+        rig.dialer.closesNewDaemonChannels = true
+        let opened = rig.dialer.daemonOpens
+        rig.dialer.closeDaemonChannels()
+        for (index, delay) in Self.tries.enumerated() {
+            let deadline = rig.clock.now.advanced(by: delay)
+            try await eventually("the rebind to wait for try \(index + 1) alone") { rig.clock.isSleeping(until: deadline) }
+            #expect(rig.dialer.daemonOpens == opened + index, "one open per try (before try \(index + 1))")
+            #expect(rig.failure == nil, "said before the last try (before try \(index + 1))")
+            rig.clock.advance(by: delay)
+            try await eventually("try \(index + 1)'s open") { rig.dialer.daemonOpens == opened + index + 1 }
+        }
+
+        try await eventually("the last try's failure") { rig.failure == .serviceDown }
+        #expect(rig.phase == .cached(.failed("Offline")))
+        #expect(rig.reachability.offersRetry)
+        rig.clock.advance(by: .seconds(60))
+        try await letWokenTasksRun()
+        #expect(rig.dialer.daemonOpens == opened + Self.tries.count, "a second rebind's tries")
+    }
+
+    /// Review M3 (cancel on the Mac's removal): a Mac removed while its link proves itself (a missed
+    /// probe keeps it as standby, and no close is said for it) ends its rebind at once.
+    @Test func aMacRemovedWhileItsLinkProvesItselfEndsItsRebindAtOnce() async throws {
+        let rig = try await rig()
+        defer { rig.stop() }
+        rig.dialer.refusesDaemon = true
+        let opened = rig.dialer.daemonOpens
+        rig.dialer.closeDaemonChannels()
+        try await nextTry(rig, in: Self.tries[0], "its first try")
+        try await eventually("the first try's open") { rig.dialer.daemonOpens == opened + 1 }
+        let secondTry = rig.clock.now.advanced(by: Self.tries[1])
+        try await eventually("the rebind to wait for its second try") { rig.clock.isSleeping(until: secondTry) }
+
+        // The link misses a probe and stops answering: it is kept as standby beside a redial that
+        // does not come back.
+        rig.dialer.silent = true
+        rig.dialer.holdsDials = true
+        let link = rig.session.link
+        link.send(.probeFailed(generation: link.dialGeneration, reason: "probe timed out"))
+        #expect(rig.clock.isSleeping(until: secondTry), "the rebind waits while the link proves itself")
+
+        rig.live.forgetMac("m1")
+        #expect(rig.live.sessions["m1"] == nil)
+        #expect(!rig.clock.isSleeping(until: secondTry), "the removed Mac's rebind still waits for its next try")
+        rig.clock.advance(by: Self.tries[1])
+        try await letWokenTasksRun()
+        #expect(rig.dialer.daemonOpens == opened + 1, "a removed Mac's list was opened again")
+    }
+
+    /// Review M2 (lost wakeup): the old link's rebind ends with it, so a loss on the next link starts
+    /// that link's own rebind. Before, the old loop, still stored, turned the new loss away.
+    @Test func aLossOnTheNextLinkBindsItsListAgain() async throws {
+        let rig = try await rig()
+        defer { rig.stop() }
+        let first = try #require(rig.session.currentLink)
+        rig.dialer.refusesDaemon = true
+        rig.dialer.closeDaemonChannels()
+        try await nextTry(rig, in: Self.tries[0], "the first link's first try")
+        try await eventually("the first link's try") { rig.dialer.daemonOpens(on: first) == 2 }
+        let oldTry = rig.clock.now.advanced(by: Self.tries[1])
+        try await eventually("the first link's rebind to wait for its next try") { rig.clock.isSleeping(until: oldTry) }
+
+        // The link drops; the next one comes up with the Mac answering again.
+        rig.dialer.refusesDaemon = false
+        let link = rig.session.link
+        link.send(.linkDropped(generation: link.dialGeneration, reason: "dropped"))
+        #expect(!rig.clock.isSleeping(until: oldTry), "the first link's rebind outlived it")
+        try await eventually("the next link's list") {
+            rig.session.currentLink.map { $0 !== first } ?? false && rig.phase == .live && rig.session.workspaces.daemon != nil
+        }
+        let second = try #require(rig.session.currentLink)
+        let opened = rig.dialer.daemonOpens(on: second)
+
+        // Its list's channel is lost too: its own rebind binds it again.
+        rig.dialer.closeDaemonChannels()
+        try await nextTry(rig, in: Self.tries[0], "the next link's first try")
+        try await eventually("the next link's list to bind again") { rig.phase == .live && rig.session.workspaces.daemon != nil }
+        #expect(rig.dialer.daemonOpens(on: second) == opened + 1)
+        #expect(rig.dialer.daemonOpens(on: first) == 2, "the first link was tried after it closed")
+        #expect(rig.failure == nil)
+    }
+
+    /// Review M2 (late open): a try's channel the old link opens after the next link bound its list
+    /// is closed, never bound over the next link's.
+    @Test func aChannelTheOldLinkOpensLateNeverBindsOverTheNextLinksList() async throws {
+        let rig = try await rig()
+        defer { rig.stop() }
+        let first = try #require(rig.session.currentLink)
+        rig.dialer.holdsDaemon = true
+        rig.dialer.closeDaemonChannels()
+        try await nextTry(rig, in: Self.tries[0], "its first try")
+        try await eventually("the try's open, held by the Mac") { rig.dialer.heldOpens == 1 }
+
+        // The link drops; the next one binds its list.
+        rig.dialer.holdsDaemon = false
+        let link = rig.session.link
+        link.send(.linkDropped(generation: link.dialGeneration, reason: "dropped"))
+        try await eventually("the next link's list") {
+            rig.session.currentLink.map { $0 !== first } ?? false && rig.phase == .live && rig.session.workspaces.daemon != nil
+        }
+        let second = try #require(rig.session.currentLink)
+        let bound = try #require(rig.session.workspaces.daemon)
+
+        // The old link's open comes back now.
+        rig.dialer.releaseHeld()
+        try await eventually("the old link's late channel to be closed or bound") {
+            guard let late = rig.dialer.channels(on: first).dropFirst().first else { return false }
+            return late.closedByPhone || late.bytesSent > 0
+        }
+        let late = try #require(rig.dialer.channels(on: first).dropFirst().first)
+        #expect(late.closedByPhone, "the late channel was left open")
+        #expect(late.bytesSent == 0, "the late channel was bound (its setup went out)")
+        #expect(rig.session.workspaces.daemon === bound, "the list's channel is no longer the next link's")
+        #expect(rig.phase == .live)
+        let group = MacWorkspaceGroup(id: "grp_p", name: "Pressure agents", color: "blue")
+        try await rig.session.creation.updateGroup(group, on: "m1", name: nil, color: nil, collapsed: true)
+        #expect(rig.dialer.groupUpdates(on: second) == 1, "the folder tap went to the old link")
+    }
+
+    /// The tries are the link's: a list lost again soon after a try brought it back keeps counting
+    /// them (a Mac that drops each new channel soon after its list never has it loaded over and
+    /// over); one that held 30 s gets them over.
+    @Test func aListLostAgainSoonKeepsCountingItsTries() async throws {
+        let rig = try await rig()
+        defer { rig.stop() }
+        rig.dialer.closeDaemonChannels()
+        try await nextTry(rig, in: Self.tries[0], "its first try")
+        try await eventually("the list to bind again") { rig.phase == .live && rig.session.workspaces.daemon != nil }
+
+        // Lost again at once: the next try is the second's delay away, not the first's.
+        rig.dialer.closeDaemonChannels()
+        let again = rig.clock.now.advanced(by: Self.tries[1])
+        try await eventually("the rebind to wait for its second try") { rig.clock.isSleeping(until: again) }
+        #expect(!rig.clock.isSleeping(until: rig.clock.now.advanced(by: Self.tries[0])), "the tries started over")
+        rig.clock.advance(by: Self.tries[1])
+        try await eventually("the list to bind again") { rig.phase == .live && rig.session.workspaces.daemon != nil }
+
+        // Held 30 s: a loss now starts over.
+        rig.clock.advance(by: .seconds(30))
+        rig.dialer.closeDaemonChannels()
+        try await nextTry(rig, in: Self.tries[0], "a first try again")
+        try await eventually("the list to bind again") { rig.phase == .live && rig.session.workspaces.daemon != nil }
+        #expect(rig.failure == nil)
     }
 }
