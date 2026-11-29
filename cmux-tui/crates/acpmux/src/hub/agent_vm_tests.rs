@@ -74,14 +74,35 @@ fn indexed_names_answer_as_the_walk() {
 #[test]
 #[ignore]
 fn peers_registry_cost() {
-    let (Ok(reg), Ok(names)) =
-        (std::env::var("PEERS_BENCH_REGISTRY"), std::env::var("PEERS_BENCH_NAMES"))
-    else {
-        return;
-    };
-    let registry: serde_json::Value = serde_json::from_slice(&std::fs::read(reg).unwrap()).unwrap();
-    let names: Vec<String> =
-        std::fs::read_to_string(names).unwrap().lines().map(str::to_owned).collect();
+    // The real files when given; else one the fleet's size (11-29: 191 machines, 106 aliases,
+    // 293 `peers` rows).
+    let (registry, names): (serde_json::Value, Vec<String>) =
+        match (std::env::var("PEERS_BENCH_REGISTRY"), std::env::var("PEERS_BENCH_NAMES")) {
+            (Ok(reg), Ok(names)) => (
+                serde_json::from_slice(&std::fs::read(reg).unwrap()).unwrap(),
+                std::fs::read_to_string(names).unwrap().lines().map(str::to_owned).collect(),
+            ),
+            _ => {
+                let mut machines = serde_json::Map::new();
+                for i in 0..191 {
+                    let mut m = json!({"agent_vm": i % 2 == 0, "roles": ["lanes"]});
+                    if i < 106 {
+                        m["aliases"] = json!([format!("alias-{i}")]);
+                    }
+                    if i % 3 == 0 {
+                        m["lanes"] = json!({"accept_new": i % 6 == 0});
+                    }
+                    machines.insert(format!("fs-agent-lane-{i}"), m);
+                }
+                let names =
+                    (0..293)
+                        .map(|i| {
+                            if i < 191 { format!("fs-agent-lane-{i}") } else { format!("chat-{i}") }
+                        })
+                        .collect();
+                (json!({"machines": machines}), names)
+            }
+        };
     let urls: Vec<String> = names.iter().map(|n| format!("ssh://{n}")).collect();
     let runs = 20;
     let time = |f: &mut dyn FnMut() -> Vec<serde_json::Value>| {
