@@ -6,6 +6,7 @@ import { readUnread, subscribeUnread } from "./conversation/unreadState";
 import { useHeightsSettledFor } from "./conversation/unsettledHeights";
 import { PANE_PAINTED_MARK } from "./firstLoadWatch";
 import { useStopThroughReconnect } from "./stopThroughReconnect";
+import { transcriptLoading } from "./transcript/transcriptLoading";
 import React, {
   useCallback,
   useEffect,
@@ -10595,6 +10596,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                   focusComposer={() => composerHandle.current?.focus()}
                                                                   // Quick Chat's panel stacks its composer below the transcript.
                                                                   dock={quick ? undefined : dock}
+                                                                  dockPending={
+                                                                    !quick && !childRows && !snapshot.listedSessions
+                                                                  }
                                                                   stackOutside={
                                                                     !quick && composerPlaceArm === "outside"
                                                                   }
@@ -10720,11 +10724,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                   onColdOpenShown={coldOpenShown}
                                                                   // Still reading the chat: what lands after a blank or partly blank
                                                                   // first paint fades in rather than popping (shared/loadFade.ts).
-                                                                  loading={
-                                                                    !childRows &&
-                                                                    snapshot.sessionId !== undefined &&
-                                                                    snapshot.chatRead !== true
-                                                                  }
+                                                                  loading={transcriptLoading(
+                                                                    snapshot,
+                                                                    transcriptRows.length,
+                                                                    Boolean(childRows),
+                                                                  )}
                                                                   afterLatest={
                                                                     childRows || snapshot.canLoadNewer
                                                                       ? undefined
