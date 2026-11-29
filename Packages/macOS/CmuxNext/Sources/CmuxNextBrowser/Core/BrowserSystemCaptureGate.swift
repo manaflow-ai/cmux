@@ -62,18 +62,37 @@ enum BrowserSystemCaptureStatus: Equatable, Sendable {
     func prepareDevices(for kind: BrowserPermissionKind, pending prompts: @escaping @MainActor () -> [BrowserPrompt],
                         notify: @escaping Notify, proceed: @escaping @MainActor () -> Void) {
         let captures = BrowserSystemCapture.needed(by: kind).filter { $0 != .screenRecording }
-        guard captures.contains(where: { access.status($0) != .granted }) else { return proceed() }
-        let access = access
-        // task-owner: one wait on macOS's own camera/microphone alert; the page's request waits on it, nothing to cancel
-        Task {
-            // No `continue` inside a `switch` inside this loop: that shape crashes the Linux
-            // Release compiler (signal 6 in the mandatory SIL passes).
-            for capture in captures {
-                let granted = await Self.isGranted(capture, by: access)
-                if !granted { Self(access: access).tell(capture, pending: prompts(), notify: notify) }
-            }
+        if Self.allGranted(captures, by: access) {
             proceed()
+            return
         }
+        Self.ask(captures, by: access, pending: prompts, notify: notify, proceed: proceed)
+    }
+
+    // The steps below are static functions with plain loops, not closures over the gate: Swift
+    // 6.3.3's SendNonSendable pass crashed (signal 6, map::at in its region analysis) on the
+    // Linux Release build when `prepareDevices` held the loop and its captures itself.
+
+    private static func allGranted(_ captures: [BrowserSystemCapture], by access: any BrowserSystemCaptureAccess) -> Bool {
+        for capture in captures where access.status(capture) != .granted { return false }
+        return true
+    }
+
+    private static func ask(_ captures: [BrowserSystemCapture], by access: any BrowserSystemCaptureAccess,
+                            pending prompts: @escaping @MainActor () -> [BrowserPrompt],
+                            notify: @escaping Notify, proceed: @escaping @MainActor () -> Void) {
+        // task-owner: one wait on macOS's own camera/microphone alert; the page's request waits on it, nothing to cancel
+        Task { await askEach(captures, by: access, pending: prompts, notify: notify, proceed: proceed) }
+    }
+
+    private static func askEach(_ captures: [BrowserSystemCapture], by access: any BrowserSystemCaptureAccess,
+                                pending prompts: @MainActor () -> [BrowserPrompt],
+                                notify: Notify, proceed: @MainActor () -> Void) async {
+        for capture in captures {
+            let granted = await isGranted(capture, by: access)
+            if !granted { Self(access: access).tell(capture, pending: prompts(), notify: notify) }
+        }
+        proceed()
     }
 
     /// Granted already, or granted now by macOS's own alert when it has not asked yet.
