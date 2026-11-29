@@ -28,7 +28,8 @@ import SwiftUI
 /// - `cloudmachines`: Settings → Cloud → Cloud Machines with fixed machines, plan and snapshots;
 ///   `cloudmachines-held`: the same with a start and a new machine waiting for approval in the Feed.
 /// - `vault-off`, `vault-pending`, `vault-on`: Settings → Cloud → Vault in each state, fixed data;
-///   `vault-failed`: the same page when cmux Cloud can't be reached ("Couldn't load the vault").
+///   `vault-failed`: the same page when cmux Cloud can't be reached ("Couldn't load the vault");
+///   `vault-busy`: the off page with Turn On pressed and still waiting (its busy spinner).
 /// - `theme-mocha`, `theme-solarized`, `theme-wallpaper`: the chrome under a Mac's theme (`MacThemeGallery`).
 /// - `chip`: the terminal's connection chip (Leo 2026-11-21: "a symbol or short thing,
 ///   not a sentence. stop layout shifting"): A, the top-center toast the terminal shows,
@@ -125,6 +126,8 @@ public struct RecoveryGalleryRoot: View {
             case "vault-off", "vault-pending", "vault-on", "vault-failed":
                 // Settings → Cloud → Vault, off, waiting for an approve, and on (`VaultModel.gallery`).
                 NavigationStack { VaultScreen(model: .gallery(state: String(scene.dropFirst(6)))) }
+            case "vault-busy":
+                VaultBusyGallery()
             case "cloudmachines-held":
                 NavigationStack { CloudMachinesScreen(model: .gallery(held: true), openChats: {}) }
             case "theme-mocha", "theme-solarized", "theme-wallpaper":
@@ -482,6 +485,21 @@ public struct RecoveryGalleryRoot: View {
         .padding(.top, 80)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(CmuxMobileTheme.standard.colors.bg.color)
+    }
+}
+#endif
+
+#if DEBUG
+/// `vault-busy`: Settings → Cloud → Vault, off, with Turn On pressed and its answer never coming.
+private struct VaultBusyGallery: View {
+    @State private var model = VaultModel.gallery(state: "busy")
+
+    var body: some View {
+        NavigationStack { VaultScreen(model: model) }
+            .task {
+                await model.load()
+                await model.turnOn()
+            }
     }
 }
 #endif
