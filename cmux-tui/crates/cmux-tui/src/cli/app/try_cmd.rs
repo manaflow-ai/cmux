@@ -67,6 +67,7 @@ mod helper;
 mod live;
 mod resolve;
 mod share;
+mod tip;
 
 pub(crate) use daemon_updates::spawn as spawn_daemon_updates;
 
@@ -105,6 +106,8 @@ pub(crate) enum Command {
         dry_run: bool,
     },
     Status,
+    /// `cmux app try tip ...` (try_cmd/tip.rs): the leased pool of copies at tip, behind CMUX_APP_TRY_TIP=1.
+    Tip(tip::Action),
     /// `cmux app try __swap SPEC`: the detached half of an in-place app try or undo (app_build.rs).
     Swap {
         spec: PathBuf,
@@ -129,6 +132,9 @@ pub(super) fn parse(rest: &[String]) -> Result<Command, UsageError> {
         || rest.iter().any(|word| word == "--help" || word == "-h")
     {
         return Ok(Command::Help);
+    }
+    if rest.first().map(String::as_str) == Some("tip") {
+        return tip::parse(&rest[1..]).map(Command::Tip).map_err(UsageError::new);
     }
     let mut dry_run = false;
     let mut app = None;
@@ -251,6 +257,9 @@ pub(super) fn run(global: &GlobalArgs, command: &Command) -> i32 {
     if let Command::Swap { spec } = command {
         return app_build::run_swap(spec);
     }
+    if let Command::Tip(action) = command {
+        return tip::run(global, action);
+    }
     // `status` and `undo` read the store of the app this CLI belongs to.
     let (app, _) = find_app(global, None);
     let Some(store) = store_for(app.as_deref()) else {
@@ -264,6 +273,7 @@ pub(super) fn run(global: &GlobalArgs, command: &Command) -> i32 {
         | Command::Copy { .. }
         | Command::Link { .. }
         | Command::Swap { .. }
+        | Command::Tip(_)
         | Command::Status => status(global, &store),
     }
 }
