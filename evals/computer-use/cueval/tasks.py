@@ -124,6 +124,41 @@ class PointerSampler(threading.Thread):
         return {"readable": True, "max_drift": drift, "samples": len(self.samples)}
 
 
+class AlertSampler(threading.Thread):
+    """Every macOS system alert seen while the agent runs: app_id, window_id, title, first and last second seen.
+
+    The reset wait sees only alerts up before the person is armed, and the check reads only the ones still up at
+    the end; background-person-typing t0 on NIGHTLY 6c189111 lost focus to com.apple.UserNotificationCenter after
+    Save with both lists empty, so the alert came and went mid-trial and nothing named it."""
+
+    def __init__(self, interval: float = 1.0):
+        super().__init__(daemon=True)
+        self.interval = interval
+        self.seen: dict[str, dict] = {}
+        self._halt = threading.Event()
+        self._t0 = time.monotonic()
+
+    def run(self):
+        while not self._halt.is_set():
+            try:
+                now = penv.mac_system_alerts()
+            except Exception:  # noqa: BLE001: a failed read is one missed sample, not a failed trial
+                now = []
+            at = round(time.monotonic() - self._t0, 1)
+            for w in now:
+                row = self.seen.setdefault(w["window_id"], {**w, "first_s": at})
+                row["last_s"] = at
+            self._halt.wait(self.interval)
+
+    def stop(self) -> list[dict]:
+        self._halt.set()
+        self.join(timeout=10)
+        for w in self.seen.values():
+            print(f"  system alert during trial: {w['app_id']} {w['title']!r} seen {w['first_s']}-{w['last_s']} s",
+                  flush=True)
+        return list(self.seen.values())
+
+
 class TaskEnv:
     """One trial's environment: work dir, fixtures, apps, snapshots, pointer sampler."""
 
@@ -138,6 +173,7 @@ class TaskEnv:
         self.states: dict[str, str] = {}
         self.snapshots: dict[str, str] = {}
         self.sampler: PointerSampler | None = None
+        self.alert_sampler: AlertSampler | None = None
         self.pointer: dict = {}
 
     def render(self, value: Any) -> Any:
@@ -252,6 +288,9 @@ class TaskEnv:
         if not self.fake:
             self.sampler = PointerSampler()
             self.sampler.start()
+            if self.task.get("person_present") and penv.platform_name() == "macos":
+                self.alert_sampler = AlertSampler()
+                self.alert_sampler.start()
 
     def _wait_system_alerts(self) -> list[dict]:
         """A macOS system alert (com.apple.UserNotificationCenter and kin) up before the person is armed takes
@@ -341,6 +380,11 @@ class TaskEnv:
         if self.sampler:
             self.pointer = self.sampler.stop()
             self.sampler = None
+        if self.alert_sampler:
+            during = self.alert_sampler.stop()
+            self.alert_sampler = None
+            if during:
+                self.system_alerts["during"] = during
 
     def teardown(self) -> None:
         self.stop_sampling()

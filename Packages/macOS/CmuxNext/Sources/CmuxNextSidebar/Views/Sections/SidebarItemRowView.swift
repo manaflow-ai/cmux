@@ -176,6 +176,16 @@ class SidebarItemRowView: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    /// The row's glyphs, title, badges and status only draw: a press on any of them is the row's, so it reaches the
+    /// row's `mouseDown` and the row's first-click answer (cmux#65795: a press on the Chief row's title or house icon
+    /// went to a view that refused the first mouse, and only made the window key). Hover and edit buttons keep theirs.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        guard let hit, hit !== self else { return hit }
+        let drawn: [NSView] = [pin, icon, title, badge, rowBadge, avatarView, activity]
+        return drawn.contains(where: { hit.isDescendant(of: $0) }) ? self : hit
+    }
+
     func configure(_ info: SidebarItemInfo, style: Style) {
         guard info != self.info || style != self.style else { return }
         // A selection change paints at once (SIDEBAR-SELECTION-NO-TRAVEL-ANIMATION).
