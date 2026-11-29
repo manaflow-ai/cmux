@@ -109,15 +109,29 @@ class Workflow(unittest.TestCase):
         build = yaml.safe_load(WORKFLOW.read_text())["jobs"]
         self.assertIn("check-mobile-ffi-pin.sh", json.dumps(build["rust"]["steps"]))
         self.assertIn("refs/heads/feat-cmux-next", build["release"]["if"])
-        self.assertIn("cmux-mobile-ffi-release.yml", json.dumps(build["release"]["steps"]))
-        self.assertNotIn("secrets.", WORKFLOW.read_text(), "the wildcard-push build workflow reads no secrets")
+        # Called in the same run, never dispatched: `gh workflow run` spends the
+        # shared Actions installation REST budget (HTTP 403, run 46205839614).
+        self.assertEqual(build["release"]["uses"], "./.github/workflows/cmux-mobile-ffi-release.yml")
+        self.assertEqual(sorted(build["release"]["with"]), ["checksum", "run_id", "source"])
+        self.assertNotIn("gh workflow run", json.dumps(build))
+        # The wildcard-push build workflow hands the release only the base pin's
+        # push identity; the FFI release App credentials never pass through it.
+        self.assertEqual(sorted(build["release"]["secrets"]), ["CMUX_PR_AUTOFIX_APP_ID", "CMUX_PR_AUTOFIX_APP_KEY"])
+        others = {name: job for name, job in build.items() if name != "release"}
+        self.assertNotIn("secrets.", json.dumps(others), "no other build job reads a secret")
+        self.assertNotIn("CMUX_FFI_RELEASE_APP", WORKFLOW.read_text())
         release = yaml.safe_load(RELEASE_WORKFLOW.read_text())
         on = release.get("on", release.get(True))
-        self.assertEqual(list(on), ["workflow_dispatch"])
+        self.assertEqual(sorted(on), ["push", "workflow_call", "workflow_dispatch"])
+        # The push of the file itself only registers it for a manual dispatch;
+        # both jobs need inputs.source (asserted below), so a push runs nothing.
+        self.assertEqual(on["push"]["paths"], [".github/workflows/cmux-mobile-ffi-release.yml"])
+        self.assertEqual(sorted(on["workflow_call"]["inputs"]), ["checksum", "run_id", "source"])
         self.assertEqual(sorted(on["workflow_dispatch"]["inputs"]), ["checksum", "run_id", "source"])
         jobs = release["jobs"]
         for name in ("publish", "repin"):
             self.assertEqual(jobs[name].get("environment"), "ffi-release", name)
+            self.assertIn("inputs.source != ''", jobs[name]["if"], name)
             self.assertIn("github.ref == 'refs/heads/feat-cmux-next'", jobs[name]["if"], name)
         self.assertIn("publish-mobile-ffi-repin.sh", json.dumps(jobs["repin"]["steps"]))
 

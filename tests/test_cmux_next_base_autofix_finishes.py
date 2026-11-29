@@ -575,7 +575,7 @@ sys.exit(subprocess.run(["jq", "-r", jq], input=json.dumps(body), text=True).ret
 
     def since(self, runs: list[tuple[int, str, bool]], fail: str = "", markers: list[int] | None = None
               ) -> tuple[str, list[str]]:
-        """Runs base-autofix-since.sh with a gh stand-in. `runs` lists successful push runs, newest first, as (id,
+        """Runs base-autofix-since.sh with a gh stand-in. `runs` lists completed push runs, newest first, as (id,
         head sha, whether its autofix job uploaded the own-exports marker); `markers` overrides the marker listing;
         `fail` names a listing ("runs", "artifacts" or "all") that fails. Returns its output and the calls made."""
         work = Path(tempfile.mkdtemp())
@@ -601,7 +601,8 @@ if "/artifacts?" in path:
 elif "/workflows/cmux-next-base-autofix.yml/runs?" in path:
     if fail in ("runs", "all"):
         sys.exit(1)
-    assert "status=success" in path and "event=push" in path, path
+    # Any completed run (#66777): the own-exports marker, not the run's conclusion, is the proof.
+    assert "status=completed" in path and "event=push" in path, path
     for i, sha, _ in data["runs"]:
         print(i, sha)
 else:
@@ -631,7 +632,7 @@ else:
         self.assertEqual((out, len(calls)), ("f" * 40 + "\n", 2), calls)
 
     def test_since_ignores_a_marker_of_a_run_that_did_not_succeed(self):
-        # The marker is uploaded before the run ends: a run that failed after it is not in the success listing.
+        # A run that failed after (or despite) uploading a marker is not in the success listing.
         self.assertEqual(self.since([(9, "c" * 40, False), (7, "a" * 40, True)], markers=[11, 10, 7])[0],
                          "a" * 40 + "\n")
 
@@ -655,6 +656,26 @@ else:
         # A run its batch window held (cmux#49308) skips autofix, so it uploads no marker and "since" passes it.
         self.assertIn("window", autofix["needs"])
         self.assertIn("needs.window.outputs.run == 'true'", re.sub(r"\s+", " ", str(autofix["if"])))
+
+    def test_a_run_that_left_held_files_to_the_next_run_is_green_but_uploads_no_marker(self):
+        # base-autofix-land.sh ends green when the only held files are ones a newer push moved the inputs of
+        # (that push started the run that makes them), and writes them to CMUX_BASE_AUTOFIX_LEFT. Failing
+        # for them made every run of 2026-11-28 red (46176330727). The marker steps come after the push and
+        # skip on its left output, so the next run's "since" still covers those files; the settings check
+        # after landing skips too, since the held exports are stale on the tip by design.
+        steps = DOC["jobs"]["autofix"]["steps"]
+        names = [str(s.get("name", "")) for s in steps]
+        push = names.index("Push the repairs")
+        self.assertEqual(steps[push].get("id"), "push")
+        self.assertIn("CMUX_BASE_AUTOFIX_LEFT", steps[push]["run"])
+        self.assertIn("left=true", steps[push]["run"])
+        markers = [i for i, n in enumerate(names) if "own-exports marker" in n]
+        self.assertEqual(len(markers), 2, names)
+        for i in markers:
+            self.assertGreater(i, push, names)
+            self.assertIn("steps.push.outputs.left != 'true'", str(steps[i].get("if")))
+        landed = steps[names.index("Settings exports current after landing")]
+        self.assertIn("steps.push.outputs.left != 'true'", str(landed.get("if")))
 
     def test_ci_runs_this_test(self):
         steps = DOC_NEXT["jobs"]["checks"]["steps"]

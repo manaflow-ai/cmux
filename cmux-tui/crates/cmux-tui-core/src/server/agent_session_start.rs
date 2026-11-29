@@ -69,11 +69,21 @@
 
 use crate::panic_free::JsonFields;
 
+#[path = "agent_session_start_auto.rs"]
+mod auto_mode;
+use auto_mode::{
+    begin_cloud_default_mode, cloud_default_mode, named_auto_mode, settle_cloud_default_mode,
+    without_named_mode,
+};
+
 #[path = "agent_session_prewarm.rs"]
 mod prewarm;
 pub(crate) use prewarm::chat_folder_prewarm_on;
 pub(super) use prewarm::prewarm;
-pub use prewarm::{AGENT_SESSION_PREWARM_CAPABILITY, AGENT_SESSION_PREWARM_CHAT_FOLDER_CAPABILITY};
+pub use prewarm::{
+    AGENT_SESSION_PREWARM_CAPABILITY, AGENT_SESSION_PREWARM_CHAT_FOLDER_CAPABILITY,
+    AGENT_SESSION_PREWARM_CLAUDE_AUTH_CAPABILITY,
+};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -341,24 +351,29 @@ pub(crate) struct AgentSessionStarts {
     agent_home: Mutex<Option<AgentHomePuller>>,
 }
 
+/// Each endpoint harness a cloud daemon can start, with the capability it advertises once the
+/// harness is on its PATH. The app records these in the home registry (`put-session`), so each
+/// must pass its capability rule (`validate_session_capabilities`).
+pub(crate) const ENDPOINT_HARNESS_CAPABILITIES: [(&str, &str); 2] = [
+    ("gemini", "agent-session-start-endpoint-harness:gemini"),
+    ("grok", "agent-session-start-endpoint-harness:grok"),
+];
+
 fn installed_endpoint_harnesses() -> Vec<&'static str> {
     use std::os::unix::fs::PermissionsExt;
     let path = std::env::var_os("PATH").unwrap_or_default();
-    [
-        ("gemini", "agent-session-start-endpoint-harness:gemini"),
-        ("grok", "agent-session-start-endpoint-harness:grok"),
-    ]
-    .into_iter()
-    .filter_map(|(harness, capability)| {
-        std::env::split_paths(&path)
-            .any(|dir| {
-                std::fs::metadata(dir.join(harness)).is_ok_and(|metadata| {
-                    metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+    ENDPOINT_HARNESS_CAPABILITIES
+        .into_iter()
+        .filter_map(|(harness, capability)| {
+            std::env::split_paths(&path)
+                .any(|dir| {
+                    std::fs::metadata(dir.join(harness)).is_ok_and(|metadata| {
+                        metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+                    })
                 })
-            })
-            .then_some(capability)
-    })
-    .collect()
+                .then_some(capability)
+        })
+        .collect()
 }
 
 impl AgentSessionStarts {
@@ -481,6 +496,10 @@ pub(crate) struct StartTimings {
     /// false when a pooled shape found none ready (it paid the agent boot), None when acpmux
     /// does not say or the start is one its pool never serves.
     session_new_warm: Option<bool>,
+    /// acpmux's `startPoolWhy`: for a start its pool never serves (`startPool` `unshaped`), the
+    /// first pool rule it failed (`not_person`, `session_env`, ...), so a Cloud start's row says
+    /// what kept it off a warm agent.
+    session_new_unshaped: Option<String>,
     /// The phase the start was in last ([`StartTimings::at`]): a bare `refused` names it in
     /// `data.step`, so its reader knows which call acpmux refused (the 2026-11-27T20:12Z
     /// notify-banner-click row said only "acpmux refused the request").
@@ -496,6 +515,20 @@ fn session_new_warm(created: &Value) -> Option<bool> {
     }
 }
 
+/// acpmux's `startPoolWhy` for an `unshaped` `session/new` (`StartTimings::session_new_unshaped`):
+/// the comma-joined snake_case rule names, else `unknown` (an older acpmux says only `unshaped`).
+fn session_new_unshaped(created: &Value) -> Option<String> {
+    let pool = created.pointer("/_meta/acpmux")?;
+    if pool.get("startPool").and_then(Value::as_str)? != "unshaped" {
+        return None;
+    }
+    let why = pool.get("startPoolWhy").and_then(Value::as_str).filter(|w| {
+        (1..=200).contains(&w.len())
+            && w.bytes().all(|b| b.is_ascii_lowercase() || b == b'_' || b == b',')
+    });
+    Some(why.unwrap_or("unknown").to_owned())
+}
+
 /// Milliseconds since `since`, saturating.
 fn ms_since(since: Instant) -> u64 {
     u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)
@@ -507,13 +540,20 @@ impl StartTimings {
         self.step = Some(step);
     }
 
-    /// `data` of a refusal with the phase it came from: a bare `refused` only (every other
-    /// refusal names its own cause), and never over a `step` already there.
+    /// `data` of a refusal with the phase it came from, never over a `step` already there: a bare
+    /// `refused`, and the link's own ends, `unavailable` (acpmux closed the link, or was not back
+    /// in [`RECONNECT_WAIT`]) and `timeout`, which carry no cause of their own. Those two also get
+    /// a short `reason` code, `acpmux_closed.STEP` or `acpmux_timeout.STEP`: the app prints a
+    /// refusal's reason code beside its code, so the chat probe's row names the phase (the
+    /// 2026-11-28T11:45Z cloud-chat-replies-production row said only "refused to start the agent
+    /// chat (agent_session.unavailable)", with nothing on which call lost acpmux).
     fn refusal_data(&self, refusal: Refusal, data: Option<Value>) -> Option<Value> {
-        let (Refusal::Refused | Refusal::Unavailable | Refusal::Timeout, Some(step)) =
-            (refusal, self.step)
-        else {
-            return data;
+        let Some(step) = self.step else { return data };
+        let lost = match refusal {
+            Refusal::Refused => None,
+            Refusal::Unavailable => Some("acpmux_closed"),
+            Refusal::Timeout => Some("acpmux_timeout"),
+            _ => return data,
         };
         let mut data = match data {
             Some(Value::Object(map)) => map,
@@ -521,6 +561,9 @@ impl StartTimings {
             None => serde_json::Map::new(),
         };
         data.entry("step").or_insert_with(|| json!(step));
+        if let Some(lost) = lost {
+            data.entry("reason").or_insert_with(|| json!(format!("{lost}.{step}")));
+        }
         Some(Value::Object(data))
     }
 
@@ -544,6 +587,9 @@ impl StartTimings {
         out.insert("acpmux_started".to_owned(), json!(self.acpmux_started));
         if let Some(warm) = self.session_new_warm {
             out.insert("session_new_warm".to_owned(), json!(warm));
+        }
+        if let Some(why) = &self.session_new_unshaped {
+            out.insert("session_new_unshaped".to_owned(), json!(why));
         }
         Value::Object(out)
     }
@@ -977,13 +1023,28 @@ fn ask_again(
     loop {
         match ask(link, until, method, params.clone()) {
             Ok(answer) => return Ok(answer),
-            Err(LinkError::Closed) if Instant::now() < until => link.close(),
+            Err(error) if gone_under(&error) && Instant::now() < until => link.close(),
             Err(error) => {
                 link.close();
                 return Err(Refusal::of(error));
             }
         }
         *link = reconnect(socket, until).ok_or(Refusal::Unavailable)?;
+    }
+}
+
+/// acpmux went away under a call (restarting): it closed the link, or its stop answered the
+/// call it cut with the typed `daemon.restarting` (retryable) refusal before it hung up (acpmux
+/// `shutdown_drain.rs`). The staging Cloud chat proof (cmux run 46167191461, 2026-11-28) got
+/// the typed answer to its `session/new` and refused, where a close was already sent again.
+fn gone_under(error: &LinkError) -> bool {
+    match error {
+        LinkError::Closed => true,
+        LinkError::Rpc(_, data) => {
+            data.get("errorKind").and_then(Value::as_str) == Some("daemon.restarting")
+                && data.get("retryable").and_then(Value::as_bool) == Some(true)
+        }
+        _ => false,
     }
 }
 
@@ -1057,8 +1118,11 @@ fn create_session(
             },
         );
         match sent {
-            Err(LinkError::Closed)
-                if key.is_some() && resends < CREATE_RESENDS && Instant::now() < until =>
+            Err(error)
+                if gone_under(&error)
+                    && key.is_some()
+                    && resends < CREATE_RESENDS
+                    && Instant::now() < until =>
             {
                 link.close();
                 *link = reconnect(socket, until).ok_or(LinkError::Closed)?;
@@ -1193,7 +1257,15 @@ impl StartRefused {
                 .and_then(Value::as_str)
                 .filter(|reason| ROUTE_REASONS.contains(reason))
         {
-            return Self(Refusal::RouteUnavailable, Some(json!({"reason": reason})));
+            let mut facts = json!({"reason": reason});
+            // Which of acpmux's route checks refused (`claude.team.no_origin`): a code, never text.
+            if let Some(gate) = data.get("gate").and_then(Value::as_str).filter(|gate| {
+                gate.len() <= 64
+                    && gate.bytes().all(|b| b.is_ascii_lowercase() || b == b'.' || b == b'_')
+            }) {
+                facts.insert("gate", json!(gate));
+            }
+            return Self(Refusal::RouteUnavailable, Some(facts));
         }
         // A permission policy the agent cannot keep (acpmux `policy_unenforceable`: a remote
         // start asks for `ask`, and an ACP agent with no mode that asks cannot hold it) is
@@ -1329,6 +1401,17 @@ fn start_and_bind(
     if params.claude_team_route {
         meta.insert("claudeTeamRoute", json!(true));
     }
+    // A chat the start would move to Claude Code's Auto right after it started
+    // ([`cloud_default_mode`]) starts in it: acpmux grants a plain Claude start that names Auto under a
+    // full-access start level (`start_gate.rs` `names_start_level`, `plain_own_start_is`), so the
+    // settle sends no `session/set_mode`. That call waited out its whole 5 s on a new machine
+    // (`settle 5001 ms`, cmux#66059), before the chat was bound. A session that still reports another
+    // mode gets the move as before.
+    let named_auto = owner_cloud && !phone && picked.is_none();
+    if let Some(mode) = cloud_default_mode(picked, permission_mode, &family).filter(|_| named_auto)
+    {
+        meta.insert("mode", json!(mode));
+    }
     // A chat the person starts on a Cloud machine (the app, `cmux cloud start-chat`, the phone)
     // runs at the gateways' interactive class: this daemon's unix socket proves no person to
     // acpmux, so without the tag the chat was a script's, ran `background`, and the gateway
@@ -1349,11 +1432,19 @@ fn start_and_bind(
     timings.checks = Some(ms_since(checks));
     let spawn = Instant::now();
     timings.at("session_new");
-    let created = create_session(socket, link, new, until)
-        .map_err(|error| StartRefused::of_session_new(error).naming(params.harness.as_deref()));
+    let created = match create_session(socket, link, new.clone(), until) {
+        // The Auto this start named (above) is a default, never a reason to refuse the chat: an acpmux
+        // that does not grant it answers the start again with no mode, which then moves as before.
+        Err(LinkError::Rpc(..)) if named_auto_mode(&new) && Instant::now() < until => {
+            create_session(socket, link, without_named_mode(new), until)
+        }
+        sent => sent,
+    }
+    .map_err(|error| StartRefused::of_session_new(error).naming(params.harness.as_deref()));
     timings.session_new = Some(ms_since(spawn));
     let created = created?;
     timings.session_new_warm = session_new_warm(&created);
+    timings.session_new_unshaped = session_new_unshaped(&created);
     let settle = Instant::now();
     timings.at("settle");
     let session = created
@@ -1379,6 +1470,9 @@ fn start_and_bind(
         // the bind, so the chat's first prompt runs in Auto. A session whose own family differs
         // gets the move its family takes, after the read, as before.
         let before = cloud_default_mode(picked, permission_mode, &family);
+        // Started in it already (named at `session/new` above): nothing to move.
+        let current = created.pointer("/modes/currentModeId").and_then(Value::as_str);
+        let before = before.filter(|mode| current != Some(*mode));
         let early = before.and_then(|mode| begin_cloud_default_mode(link, &session, mode));
         let read = match standard {
             Some(family) => Ok(family),
@@ -1389,7 +1483,7 @@ fn start_and_bind(
         }
         let family = read.map_err(end)?;
         let own = cloud_default_mode(picked, permission_mode, &family);
-        if let Some(mode) = own.filter(|mode| before != Some(*mode)) {
+        if let Some(mode) = own.filter(|mode| before != Some(*mode) && current != Some(*mode)) {
             settle_cloud_default_mode(link, &session, mode);
         }
         family
@@ -1443,43 +1537,6 @@ fn start_policy(
         (true, Some("fullAccess" | "standard")) => None,
         _ => Some("ask"),
     }
-}
-
-/// Claude Code's own mode, Auto (acpmux `claude_stdio::OWN_MODE`).
-const CLAUDE_AUTO: &str = "auto";
-
-/// The mode a start on the caller's own Cloud VM moves its new chat to after it started, when the
-/// person picked none and their start level is full access: Claude Code's Auto for a Claude chat
-/// (Lawrence 2026-11-20: "we need to support auto mode for cloud mode for claude harness"; the
-/// default is Auto where Claude Code takes it, else Bypass permissions). The chat starts at the
-/// machine's full-access level (Bypass permissions) and acpmux takes the move without the person
-/// (`hub/start_mode.rs` `may_move_without_person`); a Claude Code that refuses Auto keeps Bypass
-/// permissions ([`settle_cloud_default_mode`]). Any other family, a pick, and any other level: none.
-fn cloud_default_mode(
-    picked: Option<&str>,
-    permission_mode: Option<&str>,
-    family: &str,
-) -> Option<&'static str> {
-    let claude = family == "claude" || family.starts_with("claude-");
-    (picked.is_none() && permission_mode == Some("fullAccess") && claude).then_some(CLAUDE_AUTO)
-}
-
-/// Moves a new chat on the caller's own Cloud VM to `mode` ([`cloud_default_mode`]). Soft, as
-/// acpmux's start level is: a harness that does not offer it, or refuses it, keeps the mode it
-/// started in.
-fn settle_cloud_default_mode(link: &AcpmuxLink, session: &str, mode: &str) {
-    let params = json!({"sessionId": session, "modeId": mode});
-    let _ = link.call("session/set_mode", params, CALL_TIMEOUT);
-}
-
-/// [`settle_cloud_default_mode`], sent now and answered later ([`AcpmuxLink::begin`]); none when the
-/// link is closed (the family read then refuses the start).
-fn begin_cloud_default_mode<'a>(
-    link: &'a AcpmuxLink,
-    session: &str,
-    mode: &str,
-) -> Option<super::agent_session_link::InFlight<'a>> {
-    link.begin("session/set_mode", json!({"sessionId": session, "modeId": mode})).ok()
 }
 
 /// `standard` on the caller's own Cloud VM: the harness's own start mode, which for a session that
