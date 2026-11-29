@@ -129,13 +129,13 @@
   visibility: hidden;
 }
 .acpmux-next-step__answer:not(.is-primary):hover {
-  background: var(--ds-surface-hover);
+  background: color-mix(in srgb, var(--agent-text) 4%, transparent);
 }
 .acpmux-next-step__answer.is-primary .acpmux-next-step__arrow {
   visibility: visible;
 }
 .acpmux-next-step__answer:is(.is-primary, :focus-visible) .acpmux-question-number {
-  background: var(--ds-color-selection);
+  background: color-mix(in srgb, var(--agent-text) 14%, transparent);
   color: var(--agent-text);
 }
 .acpmux-next-step__answer:disabled {

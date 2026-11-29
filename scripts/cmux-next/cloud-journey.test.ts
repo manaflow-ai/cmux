@@ -243,6 +243,20 @@ describe("cloud journey", () => {
     expect(listened).toEqual([15_000, 15_000]);
   });
 
+  test("the reserved home chat waits for a named spare: no claim-path listener, so warm-home has a spare to run on", async () => {
+    // Prod stub runs 46215818022 and 46217553049: the claim path's ready ended the wait at 5 s with no spare named.
+    const ready = async () => "vm_Ready0123456789";
+    expect(journey.spareWaitListener("reserved", ready)).toBeUndefined();
+    expect(journey.spareWaitListener("none", ready)).toBe(ready);
+    let t = 0;
+    const named = [null, null, "vm_Named0123456789"];
+    const out = await waitForReadySpare(async () => ({ spare: named.shift() ?? null }), 120_000, {
+      pollMs: 15_000, now: () => t, sleep: async (ms) => { t += ms; }, ready: journey.spareWaitListener("reserved", ready),
+    });
+    expect(out.prepared.spare).toBe("vm_Named0123456789");
+    expect(out.wait).toEqual({ waited_ms: 30_000, attempts: 3, cold_after_wait: false, ready_by: "warm" });
+  });
+
   test("a hit is read from the claim answer: a claim object and no fallback, whatever the warm named", () => {
     expect(claimTookSpare({ machine: { id: "vm_x" }, claim: { behind: false } })).toBe(true);
     expect(claimTookSpare({ machine: { id: "vm_x" }, claim: { behind: true }, spare_skips: { image: 1 } })).toBe(true);
@@ -4435,5 +4449,22 @@ describe("first turn split", () => {
     const split = journey.parseFirstTurnSplit(run(JSON.stringify(log[0]) + "\n"));
     expect(journey.describeFirstTurnSplit(split!)).toBe("no split: no turn_started");
     expect(journey.parseFirstTurnSplit("nothing")).toBeNull();
+  });
+});
+
+describe("stubRouteVerdict", () => {
+  test("a Claude without the launch credential names the dropped credential, not an expired login", () => {
+    const facts = "model-plane.env present; vm-kind owner, claude choice own; settings.json base URL host: 127.0.0.1:35959; pid 812: claude --acp :: ANTHROPIC_API_KEY ANTHROPIC_BASE_URL base host coderouter.cmux.internal";
+    const v = journey.stubRouteVerdict(facts, true);
+    expect(v).toContain("holds no CLAUDE_CODE_OAUTH_TOKEN");
+    expect(v).not.toContain("settings.json's base URL");
+  });
+  test("a settings.json that lost the stub names the machine's model route", () => {
+    const facts = "settings.json base URL host: ; pid 9: claude :: CLAUDE_CODE_OAUTH_TOKEN base host ";
+    expect(journey.stubRouteVerdict(facts, true)).toBe("cause: settings.json's base URL is unset, not the stub: Claude took the machine's model route");
+  });
+  test("no Claude process, and a clean route", () => {
+    expect(journey.stubRouteVerdict("settings.json base URL host: 127.0.0.1:1", true)).toBe("cause: no Claude process was running to read");
+    expect(journey.stubRouteVerdict("settings.json base URL host: 127.0.0.1:1; pid 9: claude :: CLAUDE_CODE_OAUTH_TOKEN base host ", true)).toStartWith("cause: unknown");
   });
 });

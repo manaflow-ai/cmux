@@ -129,6 +129,12 @@
   display: flex;
   align-items: center;
 }
+/* The chat snapshot's prompt field (chatSnapshot/skeleton.ts) holds text and waits over the live prompt
+   for its editor: the live placeholder under it hides, or the two drew over each other while typing
+   (https://github.com/manaflow-ai/cmux/issues/66496). */
+:root[data-cmux-snapshot-typed] .acpmux-composer-prompt .acpmux-md-placeholder {
+  visibility: hidden;
+}
 .acpmux-md-placeholder-text {
   min-width: 0;
   overflow: hidden;
@@ -690,7 +696,7 @@
   padding-block: calc((var(--text-content--line-height) - 1.193em) / 2)
     calc((var(--text-content--line-height) - 1.193em) / 2 + var(--cmux-hairline) / 2);
   border-radius: 0;
-  background: var( /* chat-surface-allow: the host text selection colour, a role */
+  background: var(
     --cmux-selection-fill,
     var(--cmux-text-selection, color-mix(in srgb, var(--cmux-accent, CanvasText) 28%, transparent))
   );
