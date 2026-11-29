@@ -260,15 +260,15 @@ fn declined_agents_and_bridges_cannot_ask() {
     assert_eq!(again.err().map(|e| e.reason()), Some("doc_request_declined"));
     // A bridged principal either never sees the document (no read in the space) or sees it locked
     // with no way to ask; it never gets the text.
-    for who in ["slack"] {
-        match s.act(f.world(), f.p(who), &id, view(None), 4) {
-            Ok(DocAnswer::Locked(page)) => assert!(!page.can_request, "{who}"),
-            Err(e) => assert_eq!(e.reason(), "doc_not_visible", "{who}"),
-            other => panic!("{who}: expected no text, got {other:?}"),
-        }
-        let ask = s.act(f.world(), f.p(who), &id, DocAction::Request, 5);
-        assert!(ask.is_err(), "{who} cannot ask");
+    match s.act(f.world(), f.p("slack"), &id, view(None), 4) {
+        Ok(DocAnswer::Locked(page)) => assert!(!page.can_request),
+        Err(e) => assert_eq!(e.reason(), "doc_not_visible"),
+        other => panic!("a bridge got the text: {other:?}"),
     }
+    assert!(
+        s.act(f.world(), f.p("slack"), &id, DocAction::Request, 5).is_err(),
+        "a bridge cannot ask"
+    );
     // The owner's agent holds no role until granted one, then reads with it (capped by the owner's).
     locked(s.act(f.world(), f.p("bot"), &id, view(None), 5));
     let grant = DocAction::Grant {
