@@ -58,7 +58,7 @@ export const parseVmImages = (raw: string | undefined): { readonly ok: boolean; 
         ...entry, services: new Set(entry.services),
         ...(typeof inputs_sha256 === "string" && /^[0-9a-f]{64}$/u.test(inputs_sha256) ? { inputs_sha256 } : {}),
         ...(Option.isSome(sized) && sized.value.snapshotId !== entry.snapshotId ? { large: Object.freeze({ ...sized.value }) } : {}),
-        ...(Number.isInteger(rolloutPct) && (rolloutPct as number) >= 0 && (rolloutPct as number) < 100 ? { rolloutPct: rolloutPct as number } : {}),
+        ...(typeof rolloutPct === "number" && Number.isInteger(rolloutPct) && rolloutPct >= 0 && rolloutPct < 100 ? { rolloutPct } : {}),
       });
     }) };
   } catch { return { ok: false, images: [] }; }
