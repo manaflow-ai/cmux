@@ -15,12 +15,15 @@
 //! - the close's reason and closer;
 //! - what it owned: the pull requests its reports named, its goal, the role addresses it claimed,
 //!   its folder;
-//! - its checkpoint: the harness transcript id and the command that reads its log.
+//! - its checkpoint: the harness transcript id and the command that reads its log;
+//! - its death record ([`Death`], RFD 0179 idea 18): the tool call it slept on at the close
+//!   (`turn.wchan`) and the host's pressure then, kept in its own log as `mux/death_record`.
 //!
 //! A parent that is closed passes the record up to its own parent, the way an orphan reparents
 //! (at most [`MAX_HOPS`]). This module is the pure part: no hub, no clock.
 
 use crate::close_why::CloseRecord;
+use crate::protocol::session::Wchan;
 use crate::store::SessionMeta;
 use serde::Serialize;
 
@@ -94,8 +97,118 @@ impl Owned {
     }
 }
 
+/// What a session was doing and how its host stood when it ended: its death record (RFD 0179
+/// idea 18, kdump and pstore adapted). No memory image (the transcript is that, and it survives);
+/// its `/proc` row as of the close, kept. Read before the close kills its agent, which may end
+/// the turn (`turns/close.rs`); the host is read after, off the close (`Hub::exit_record_soon`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Death {
+    /// Whether a turn ran when it closed.
+    pub in_turn: bool,
+    /// Its turn's oldest tool call in flight (`turn.wchan`, idea 12); None with none in flight.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wchan: Option<Wchan>,
+    /// How many tool calls its turn had in flight.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub calls_in_flight: usize,
+    /// The host's pressure as `daemon status` reports it (`host_pressure::Meter`); None before
+    /// its first sample.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<HostAt>,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
+/// The host's pressure at a death: the fields of the meter's verdict a cause needs.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostAt {
+    /// `normal`, `warn`, `critical` or `unknown`.
+    pub pressure: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub load1: Option<f64>,
+    pub cores: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub available_ram_fraction: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub swap_mb_per_min: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_busy_pct: Option<f64>,
+    /// Why it was over budget, one phrase each; empty within it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub over: Vec<String>,
+}
+
+impl HostAt {
+    pub fn of(v: &crate::host_pressure::Verdict) -> Self {
+        Self {
+            pressure: v.pressure.to_owned(),
+            load1: v.load1,
+            cores: v.cores,
+            available_ram_fraction: v.available_ram_fraction,
+            swap_mb_per_min: v.swap_mb_per_min,
+            cpu_busy_pct: v.cpu_busy_pct,
+            over: v.over.clone(),
+        }
+    }
+}
+
+impl Death {
+    /// One sentence for the parent, or empty when it knows nothing: what the session slept on
+    /// at `closed_at` and how the host stood.
+    pub fn words(&self, closed_at: u64) -> String {
+        let mut out = String::new();
+        if let Some(w) = &self.wchan {
+            let title = w.title.as_deref().map_or_else(
+                || "an untitled tool call".to_owned(),
+                |t| format!("`{}`", cut(t, 120)),
+            );
+            let age = closed_at.saturating_sub(w.started_at);
+            out.push_str(&format!(" It died in {title}, {} in", span(age)));
+            match w.bound_ms {
+                Some(b) if age > b => out.push_str(&format!(", past its {} bound", span(b))),
+                Some(b) => out.push_str(&format!(" of its {} bound", span(b))),
+                None => out.push_str(", no bound declared"),
+            }
+            if self.calls_in_flight > 1 {
+                out.push_str(&format!(" ({} calls in flight)", self.calls_in_flight));
+            }
+            out.push('.');
+        } else if self.in_turn {
+            out.push_str(" It died mid-turn with no tool call in flight.");
+        }
+        if let Some(h) = &self.host {
+            out.push_str(&format!(" Host: {}", h.pressure));
+            if let Some(l) = h.load1 {
+                out.push_str(&format!(", load {l:.1} on {} cores", h.cores));
+            }
+            if let Some(r) = h.available_ram_fraction {
+                out.push_str(&format!(", {:.0}% RAM free", r * 100.0));
+            }
+            if !h.over.is_empty() {
+                out.push_str(&format!(" ({})", h.over.join("; ")));
+            }
+            out.push('.');
+        }
+        out
+    }
+}
+
+/// `ms` as people say it: `45s`, `12m`, `3h05m`.
+fn span(ms: u64) -> String {
+    let s = ms / 1000;
+    match s {
+        0..60 => format!("{s}s"),
+        60..3600 => format!("{}m", s / 60),
+        _ => format!("{}h{:02}m", s / 3600, s % 3600 / 60),
+    }
+}
+
 /// One session's exit record.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExitRecord {
     pub session: String,
@@ -110,6 +223,8 @@ pub struct ExitRecord {
     /// Its taint letters (`SessionMeta::taint`, RFD 0179 idea 11), sorted; empty for none.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub taint: String,
+    /// Its death record: what it slept on and the host's pressure.
+    pub death: Death,
 }
 
 /// The goal a session holds unfinished: its harness goal not done, else its `goal` tag.
@@ -139,7 +254,14 @@ impl ExitRecord {
             transcript: meta.agent_session_id.clone(),
             harness: meta.harness.clone(),
             taint: meta.taint.keys().map(String::as_str).collect(),
+            death: Death::default(),
         }
+    }
+
+    /// This record with its death record.
+    pub fn with_death(mut self, death: Death) -> Self {
+        self.death = death;
+        self
     }
 
     /// The prompt id: the same for every try of this close, so a resend never doubles it.
@@ -179,6 +301,7 @@ impl ExitRecord {
         if !self.taint.is_empty() {
             out.push_str(&format!(" Tainted `{}`: {}.", self.taint, taint_words(&self.taint)));
         }
+        out.push_str(&self.death.words(self.close.closed_at));
         out.push_str(&format!(" Folder: `{}`.", o.folder));
         if let Some(t) = &self.transcript {
             out.push_str(&format!(" Checkpoint: {} transcript `{t}`;", self.harness));
@@ -294,6 +417,65 @@ lane-a`."
             "{text}"
         );
         assert_eq!(serde_json::to_value(&r).unwrap()["taint"], "OR");
+    }
+
+    #[test]
+    fn the_death_record_names_what_it_slept_on_and_the_host() {
+        let m = meta(json!({}));
+        let close = CloseRecord::new(CloseWhy::by("ttl", "idle"), &m, 20 * 60_000);
+        let quiet = ExitRecord::new(&m, close.clone(), vec![]);
+        assert_eq!(quiet.death.words(close.closed_at), "", "nothing known, nothing said");
+        let v = serde_json::to_value(&quiet).unwrap();
+        assert_eq!(v["death"], json!({"inTurn": false}));
+        let call = |bound_ms| Wchan {
+            tool_call_id: "c1".into(),
+            title: Some("cargo test".into()),
+            started_at: 5 * 60_000,
+            bound_ms,
+        };
+        let host = HostAt {
+            pressure: "critical".into(),
+            load1: Some(41.25),
+            cores: 8,
+            available_ram_fraction: Some(0.04),
+            over: vec!["load 41.2 > 16".into()],
+            ..HostAt::default()
+        };
+        let death = Death {
+            in_turn: true,
+            wchan: Some(call(Some(10 * 60_000))),
+            calls_in_flight: 2,
+            host: Some(host),
+        };
+        let r = ExitRecord::new(&m, close.clone(), vec![]).with_death(death);
+        let text = r.text(&[]);
+        assert!(
+            text.contains(
+                " It died in `cargo test`, 15m in, past its 10m bound (2 calls in \
+flight). Host: critical, load 41.2 on 8 cores, 4% RAM free (load 41.2 > 16). Folder:"
+            ),
+            "{text}"
+        );
+        let v = serde_json::to_value(&r).unwrap();
+        assert_eq!(v["death"]["wchan"]["title"], "cargo test");
+        assert_eq!(v["death"]["callsInFlight"], 2);
+        assert_eq!(v["death"]["host"]["pressure"], "critical");
+        let within =
+            Death { in_turn: true, wchan: Some(call(Some(3_600_000))), ..Death::default() };
+        assert_eq!(
+            within.words(close.closed_at),
+            " It died in `cargo test`, 15m in of its 1h00m bound."
+        );
+        let unbound = Death { in_turn: true, wchan: Some(call(None)), ..Death::default() };
+        assert_eq!(
+            unbound.words(close.closed_at),
+            " It died in `cargo test`, 15m in, no bound declared."
+        );
+        let idle_turn = Death { in_turn: true, ..Death::default() };
+        assert_eq!(
+            idle_turn.words(close.closed_at),
+            " It died mid-turn with no tool call in flight."
+        );
     }
 
     #[test]
