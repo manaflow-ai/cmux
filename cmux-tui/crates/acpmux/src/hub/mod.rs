@@ -675,12 +675,14 @@ pub fn peer_snapshot_bound(n: usize) {
     peer_snapshot::BOUND_EVENTS.store(n, std::sync::atomic::Ordering::SeqCst);
 }
 pub(crate) use crate::questions;
+mod question_ask;
 pub use moved_forward::{MAX_MOVES_FOLLOWED, MOVED_HOPS_FIELD};
 pub(crate) use peers::{
     PEER_LAGGED, PEER_PERMISSION_PENDING, PEER_ROWS_CHANGED, PEER_SETTLE_BUDGET, is_permission_ask,
 };
 pub use permission_groups::PERMISSION_GROUP_OPERATIONS;
 pub(crate) use permissions::drop_display_lines;
+pub(crate) use question_ask::{is_question, question_prompt};
 pub(crate) use start_gate::host_label;
 pub use subsession_send::Delivery;
 pub use vm_boundary::vm_boundary_peer_approves;
@@ -757,21 +759,6 @@ impl WaitReason {
     pub(crate) fn of_request(request: &Value) -> Self {
         if is_question(request) { Self::Question } else { Self::Permission }
     }
-}
-
-/// True when a permission request is an agent's question (`questions.rs`): what tells the
-/// person about it says the agent asks, never that it needs a permission.
-pub(crate) fn is_question(request: &Value) -> bool {
-    questions::needs_person(request)
-}
-
-/// The first prompt of an agent's question: the normalized copy, else Claude Code's own input.
-pub(crate) fn question_prompt(request: &Value) -> Option<&str> {
-    questions::question(request)
-        .and_then(|q| q.pointer("/items/0/prompt"))
-        .or_else(|| request.pointer("/toolCall/rawInput/questions/0/question"))
-        .and_then(Value::as_str)
-        .filter(|p| !p.is_empty())
 }
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
