@@ -14,7 +14,7 @@ const sampler = () => {
   const vis = (el) => { const s = getComputedStyle(el); const r = el.getBoundingClientRect(); return s.visibility === "visible" && s.display !== "none" && r.width > 0.5 && s.opacity !== "0"; };
   const label = (el) => el.getAttribute("data-label") || el.textContent.trim();
   const tick = () => {
-    const chips = [...document.querySelectorAll(".acpmux-model .acpmux-picker-button, .acpmux-model")].filter((c) => !c.parentElement?.closest(".acpmux-model"));
+    const chips = [...document.querySelectorAll('button[data-menu="Model"]')];
     const out = chips.map((chip) => {
       const parts = {};
       for (const el of chip.querySelectorAll("[data-fit-part], .acpmux-model-name, .acpmux-model-detail")) {
@@ -27,8 +27,8 @@ const sampler = () => {
       }
       return { text: chip.innerText.replace(/\s+/g, " ").trim(), parts, visible: vis(chip) };
     });
-    frames.push({ t: Math.round(performance.now() - t0), chips: out, n: document.querySelectorAll(".acpmux-composer-bar").length });
-    if (frames.length < 2000) requestAnimationFrame(tick);
+    if (out.length || frames.length) frames.push({ t: Math.round(performance.now() - t0), chips: out, n: document.querySelectorAll(".acpmux-composer-bar").length });
+    if (frames.length < 4000) requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
 };
@@ -41,7 +41,8 @@ for (const c of cases) for (const motion of ["no-preference", "reduce"]) {
   const page = await browser.newPage({ viewport: { width: c.w, height: 700 }, reducedMotion: motion });
   await page.addInitScript(sampler);
   await page.goto(`http://127.0.0.1:${port}/?${c.q}`);
-  await page.waitForTimeout(c.wait ?? 6000);
+  await page.waitForSelector('button[data-menu="Model"]', { timeout: 90000 });
+  await page.waitForTimeout(c.wait ?? 5000);
   const frames = await page.evaluate(() => window.__mpoFrames);
   const bad = frames.filter((f) => f.chips.some((ch) => ch.visible && Object.values(ch.parts).some((v) => v.length > 1)));
   const texts = [...new Set(frames.flatMap((f) => f.chips.filter((ch) => ch.visible).map((ch) => JSON.stringify(ch.parts))))];
