@@ -144,6 +144,10 @@ impl Hub {
         if let Some(e) = refused {
             result = Err(e);
         }
+        // acpmux ended a turn whose model route never answered (`turn_retry.rs`).
+        if let Some(e) = result.as_ref().ok().and_then(Self::route_unanswered_error) {
+            result = Err(e);
+        }
         if let Some(e) = result.as_ref().ok().and_then(Self::capacity_retry_error) {
             result = Err(e);
         }
@@ -274,6 +278,22 @@ impl Hub {
             }
             _ => false,
         };
+        // A remote-origin Claude on a joined machine that has no sign-in of its own: resuming it
+        // never signs it in, so the turn says why and the way out (`joined_model_plane.rs`).
+        if let Err(e) = &mut result
+            && !cloud_host
+            && !cfg!(target_os = "macos")
+            && session.meta().remote_origin
+            && crate::joined_model_plane::type_remote_signed_out(
+                e,
+                &session.meta().harness,
+                true,
+                crate::joined_model_plane::now().is_some(),
+            )
+        {
+            tracing::warn!(session = %session.id, code = "joined_model_plane.remote_no_sign_in", "a remote-origin claude on this joined machine is not signed in");
+            signed_out = true;
+        }
         if let Err(e) = &mut result
             && !route_refused
             && let Some(text) =
@@ -615,7 +635,7 @@ impl Hub {
         // Who drives the turn now (a Web steer while its agent started made it a Web turn).
         let control = session.turn().filter(|t| t.turn_id == turn_id).map(|t| t.control);
         self.end_trigger_background(session, turn_id);
-        *session.turn.lock().unwrap() = None;
+        session.clear_turn();
         // It no longer reads `stopping`: a Stop that came while its agent started (`cancel.rs`)
         // ends it as stopped, also when the start then failed.
         let was_stopping = take_if_turn(&session.stopping, turn_id);
