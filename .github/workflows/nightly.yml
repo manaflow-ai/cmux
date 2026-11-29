@@ -1751,8 +1751,7 @@ jobs:
           OWNED: ${{ steps.pick.outputs.owned }}
         run: bash -e .publish-tooling/scripts/ci/nightly-steps/pick-build-runner-watch-marker.sh
 
-      - &upload-the-owned-pool-watch-ma
-        name: Upload the owned-pool watch marker
+      - name: Upload the owned-pool watch marker
         id: upload-marker
         if: steps.marker.outputs.path != ''
         continue-on-error: true
