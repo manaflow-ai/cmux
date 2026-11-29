@@ -35,17 +35,48 @@ class Rig(Exception):
     pass
 
 
-def cli_of(app: Path) -> tuple[str, dict]:
+class NoChat(Exception):
+    """`cmux chat` started nothing on the copy; app_health says whose failure it is."""
+
+
+# The step's own acpmux names (a runner's ACPMUX_HOME under _work/_temp) are never the copy's: with them the CLI
+# asked a daemon the copy never started. Run 46212427562 (a display Mac): "cannot start the chat: no acpmux
+# daemon at /tmp/acpmux-501/<hash>.sock".
+FOREIGN_KEYS = ("CMUX_CI_SIGNIN_FILE", "ACPMUX_HOME", "ACPMUX_SOCKET", "ACPMUX_SESSION_ID")
+
+
+def cli_of(app: Path, control_socket: str = "") -> tuple[str, dict]:
+    """The copy's bundled `cmux` and the environment a terminal inside the copy would give it.
+
+    CMUX_SOCKET_PATH is the copy's control socket (side-instance.sh's CMUX_NEXT_SOCKET_PATH, which the CLI does not
+    read): through it `cmux chat` asks the copy's app which acpmux its chats use (`agent.acpmux`) instead of
+    deriving one where the copy's daemon may not listen.
+    """
     cli = app / "Contents" / "Resources" / "bin" / "cmux"
     if not cli.is_file():
         raise Rig(f"no bundled CLI at {cli}")
     with open(app / "Contents" / "Info.plist", "rb") as handle:
         info = plistlib.load(handle)
-    env = {k: v for k, v in os.environ.items() if k != "CMUX_CI_SIGNIN_FILE"}
-    env.update({k: str(v) for k, v in (info.get("LSEnvironment") or {}).items()})
+    env = {k: v for k, v in os.environ.items() if k not in FOREIGN_KEYS}
+    lsenv = {k: str(v) for k, v in (info.get("LSEnvironment") or {}).items()}
+    env.update({k: v for k, v in lsenv.items() if k not in FOREIGN_KEYS})
     env["CMUX_BUNDLE_ID"] = info["CFBundleIdentifier"]
-    env.pop("ACPMUX_SESSION_ID", None)
+    socket = control_socket or lsenv.get("CMUX_NEXT_SOCKET_PATH", "")
+    if socket:
+        env["CMUX_SOCKET_PATH"] = socket
     return str(cli), env
+
+
+def app_health(cli: str, env: dict, out: Path) -> tuple[bool, str]:
+    """`cmux app health --json` of the copy: whether its app answered, and what it says about its acpmux."""
+    code, answer, text = call(cli, env, ["app", "health", "--json"], timeout=90)
+    (out / "app-health.json").write_text(text + "\n")
+    body = payload(answer)
+    checks = body.get("checks") if isinstance(body.get("checks"), list) else []
+    failed = [f"{c.get('name')}: {c.get('reason')} {str(c.get('detail') or '')[:200]}".strip()
+              for c in checks if isinstance(c, dict) and not c.get("ok")]
+    answered = code != 3 and bool(checks)
+    return answered, ("; ".join(failed) or f"exit {code}") if answered else f"no app answered (exit {code}): {text[-300:]}"
 
 
 def call(cli: str, env: dict, words: list, timeout: float = 660) -> tuple[int, dict, str]:
@@ -70,20 +101,27 @@ def payload(answer: dict) -> dict:
 
 
 def start_chat(cli: str, env: dict, folder: str, out: Path) -> str:
-    words = ["chat", "--on", "here", "--cwd", folder, "--name", "chat-move-readback", "--json",
-             "--mode", "bypassPermissions", "--prompt", "Reply with only the word ready."]
+    # Each try names its chat afresh: a try that timed out may still have made its chat, and a retry under the same
+    # name only reads "session name ... is taken" (run 46223607912), hiding what the first try met. Every try's
+    # answer is kept (start.N.json), the last also as start.json.
     deadline = time.monotonic() + 180
-    last = ""
+    first = last = ""
+    tries = 0
     while time.monotonic() < deadline:
+        tries += 1
+        words = ["chat", "--on", "here", "--cwd", folder, "--name", f"chat-move-readback-{os.getpid()}-{tries}",
+                 "--json", "--mode", "bypassPermissions", "--prompt", "Reply with only the word ready."]
         code, answer, text = call(cli, env, words, timeout=120)
+        (out / f"start.{tries}.json").write_text(f"exit {code}\n{text}\n")
         (out / "start.json").write_text(text + "\n")
         body = payload(answer)
         sid = body.get("session_id") or body.get("sessionId") or body.get("id")
         if code == 0 and sid:
             return str(sid)
-        last = text
+        first = first or text
+        last = text if tries == 1 else f"try 1: {first[-280:]} | try {tries}: {text[-280:]}"
         time.sleep(3)  # the copy's daemon may still be starting
-    raise Rig(f"no chat started on the copy: {last[-600:]}")
+    raise NoChat(last[-600:])
 
 
 def read_place(cli: str, env: dict, sid: str, place: str) -> tuple[str, dict]:
@@ -121,6 +159,19 @@ def move(cli: str, env: dict, sid: str, frm: str, to: str, out: Path, n: int, ag
     step["ok"] = status == "already" and read.get("from") == to
     if not step["ok"]:
         step["why"] = f"read back {status} from={read.get('from')} after {LAND_DEADLINE_S}s"
+    return step
+
+
+def turn(cli: str, env: dict, sid: str, place: str, out: Path, word: str) -> dict:
+    """One prompt and its reply while the chat is on PLACE: the reply must carry WORD."""
+    t0 = time.monotonic()
+    code, answer, text = call(cli, env, ["chat", "send", sid, "--wait", "--timeout", "300s", "--json",
+                                         f"Reply with only the word {word}."], timeout=330)
+    (out / f"turn-{place}-{word}.json").write_text(text + "\n")
+    step = {"turn": place, "word": word, "exit": code, "reply_ms": round((time.monotonic() - t0) * 1000)}
+    step["ok"] = code == 0 and word in (json.dumps(answer) if answer else text).lower()
+    if not step["ok"]:
+        step["why"] = f"exit {code}: {text[-600:]}"
     return step
 
 
@@ -176,6 +227,7 @@ def main() -> int:
     parser.add_argument("--folder", required=True)
     parser.add_argument("--dmg", default="")
     parser.add_argument("--out", required=True)
+    parser.add_argument("--control-socket", default="", help="side-instance.sh socket NAME")
     args = parser.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -186,11 +238,20 @@ def main() -> int:
             info = plistlib.load(handle)
         receipt.update(build=info.get("CFBundleVersion"), commit=info.get("CMUXCommit"))
         print(f"CMV app build {receipt['build']} commit {receipt['commit']}")
-        cli, env = cli_of(app)
+        cli, env = cli_of(app, args.control_socket)
         _, ver, vtext = call(cli, env, ["version"], timeout=30)
         print(f"CMV cli {vtext.splitlines()[0] if vtext else '?'}")
         t0 = time.monotonic()
-        sid = start_chat(cli, env, args.folder, out)
+        try:
+            sid = start_chat(cli, env, args.folder, out)
+        except NoChat as none:
+            answered, health = app_health(cli, env, out)
+            receipt["app_health"] = health
+            if not answered:
+                raise Rig(f"no chat started on the copy: {none}; app health: {health}") from None
+            # The copy's app answers on its socket, so the chat it could not start is the product's.
+            print(f"CMV FAIL start: no chat started on the copy: {none}; app health: {health}")
+            return finish(receipt, out, 1)
         receipt["session"] = sid
         receipt["start_ms"] = round((time.monotonic() - t0) * 1000)
         print(f"CMV chat {sid} started here in {receipt['start_ms']} ms")
@@ -210,6 +271,16 @@ def main() -> int:
         if step["ok"]:
             print(f"CMV PASS {label} {step['status']} answered {step['answered_ms']} ms, reads {step['read_back']} "
                   f"at {step['landed_ms']} ms ({step['polls']} reads)")
+            if to == "auto":
+                # AutoCloud is only done when a prompt there gets its reply (autocloud-rc journey).
+                said = turn(cli, env, sid, to, out, f"pong{n}")
+                receipt["steps"].append(said)
+                if said["ok"]:
+                    print(f"CMV PASS turn on A after {label}: replied in {said['reply_ms']} ms")
+                else:
+                    failed = True
+                    print(f"CMV FAIL turn on A after {label}: {said['why']}")
+                    break
         else:
             failed = True
             print(f"CMV FAIL {label}: {step.get('why')}")
