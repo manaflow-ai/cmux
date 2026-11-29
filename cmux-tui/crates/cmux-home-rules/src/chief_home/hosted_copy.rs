@@ -100,8 +100,9 @@ pub fn memory_batches(
     let main = sorted(main, &["i".into()]);
     let tree = sorted(tree, &["l".into(), "i".into()]);
     let skip = usize::try_from(count.max(0)).unwrap_or(usize::MAX).min(main.len());
-    let queue: Vec<(bool, String, i64)> = main[skip..]
+    let queue: Vec<(bool, String, i64)> = main
         .iter()
+        .skip(skip)
         .map(|line| (true, line.clone(), encoded_size(line) as i64))
         .chain(tree.iter().map(|line| (false, line.clone(), encoded_size(line) as i64)))
         .collect();
@@ -128,19 +129,20 @@ pub fn memory_batches(
 /// `HostedChiefCopy.batches`: the import's message counts per batch, at most 200 messages and 700 KB
 /// (the `JSONSerialization` size) each.
 pub fn batches(messages: &[Value]) -> Vec<usize> {
-    let mut out = vec![0usize];
+    let mut out = Vec::new();
+    let mut current = 0usize;
     let mut bytes = 0;
     for message in messages {
         let size = json_size(message, true);
-        let last = out.len() - 1;
-        if out[last] > 0 && (out[last] >= BATCH_MESSAGES || bytes + size > BATCH_BYTES) {
-            out.push(0);
+        if current > 0 && (current >= BATCH_MESSAGES || bytes + size > BATCH_BYTES) {
+            out.push(current);
+            current = 0;
             bytes = 0;
         }
-        let last = out.len() - 1;
-        out[last] += 1;
+        current += 1;
         bytes += size;
     }
+    out.push(current);
     out
 }
 
@@ -262,8 +264,10 @@ fn strip_final_terminator(text: &str) -> &str {
         return rest;
     }
     match text.chars().last() {
-        Some(c @ ('\n' | '\u{b}' | '\u{c}' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}')) => {
-            &text[..text.len() - c.len_utf8()]
+        Some('\n' | '\u{b}' | '\u{c}' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}') => {
+            let mut chars = text.chars();
+            chars.next_back();
+            chars.as_str()
         }
         _ => text,
     }
@@ -573,8 +577,10 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
                 r.may_continue,
             ))
             .map_err(|_| OpError::Unknown)?;
-            out["attempts"] = json!(MEMORY_ATTEMPTS);
-            out["retriesCode"] = json!("memory_retries");
+            if let Some(map) = out.as_object_mut() {
+                map.insert("attempts".into(), json!(MEMORY_ATTEMPTS));
+                map.insert("retriesCode".into(), json!("memory_retries"));
+            }
             Ok(out)
         }
         "hosted_copy_memory_refusal" => {
