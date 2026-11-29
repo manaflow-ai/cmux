@@ -577,8 +577,11 @@ struct NextStepTryView: View {
                 }
             }
             if let target {
-                SelectableText(target, textStyle: .caption1, monospaced: true, color: .secondaryLabel)
+                Text(target)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
                     .lineLimit(2)
+                    .textSelection(.enabled)
                     .accessibilityIdentifier("agentChat.nextStep.tryTarget")
             }
             if !tryIt.verify.isEmpty {

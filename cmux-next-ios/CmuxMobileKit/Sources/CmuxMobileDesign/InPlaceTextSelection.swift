@@ -7,8 +7,8 @@ import UIKit
 /// then the `extraMenu` rows) points at the selection. Nothing lifts, no block is selected whole.
 ///
 /// Leo, 2026-11-23: "holding shouldnt raise the whole bubble of a chunk of text being selected ...
-/// just hold and it should highlight text as normal then you select some bits". It replaces the
-/// context menu and Select Text sheet of CMUX-33 on chat text.
+/// just hold and it should highlight text as normal then you select some bits". The Feed's rows
+/// use it (#53267); chat text keeps its context menu and Select Text sheet (CMUX-33).
 ///
 /// The text stays drawn by its `UILabel`s (cheap to scroll). Only while a selection lives does a
 /// read-only `UITextView` with the label's text and frame stand in for the held label; it goes

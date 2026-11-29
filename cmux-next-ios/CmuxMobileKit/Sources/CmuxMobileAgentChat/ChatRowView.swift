@@ -99,7 +99,7 @@ struct ChatRowView: View {
             UserBubble(prompt: text, attachments: attachments, promptAt: at, isLast: isLast,
                        editAndResend: { context.editAndResend(turnID: turnID) },
                        editEarlier: context.canEditEarlier(turnID: turnID) ? { context.editEarlier(turnID: turnID) } : nil,
-                       polishActions: { ChatPolishMenus.promptItems(turnID: turnID, text: text, store: store) })
+                       polish: ChatPolishMenuButtons(store: context.store, turnID: turnID, prompt: text))
                 .frame(maxWidth: .infinity, alignment: .trailing)
         case .chiefContext(let text, let lines):
             ChiefContextRow(context: text, lines: lines, id: row.id)
@@ -202,18 +202,12 @@ struct MarkdownBlockRow: View {
     var body: some View {
         MarkdownBlockView(block: block, margin: 20)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .selectionMenu { source in messageSelectionActions(message, from: source) }
+            .contextMenu {
+                Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = message() }
+                Button("Select Text", systemImage: "selection.pin.in.out") { ChatSelectText.present(message()) }
+                Button("Share", systemImage: "square.and.arrow.up") { ChatShare.present(message()) }
+            }
     }
-}
-
-/// The system's Copy and Share act on the selected range. These act on the original message.
-@MainActor
-func messageSelectionActions(_ message: @escaping () -> String, from source: UIView) -> [UIMenuElement] {
-    [
-        SelectionMenu.action("Copy Message", "doc.on.doc") { UIPasteboard.general.string = message() },
-        SelectionMenu.action("Select Text", "selection.pin.in.out") { SelectableTextView(message()).present() },
-        SelectionMenu.share(message(), from: source, title: "Share Message"),
-    ]
 }
 
 /// Edit and Resend while the composer holds a draft: replace it only on a choice here, and
