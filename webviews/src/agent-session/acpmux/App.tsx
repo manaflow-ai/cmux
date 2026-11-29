@@ -4546,14 +4546,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const [newTabStartPage, setNewTabStartPage] = useState<number>();
   const newTabRetainsDraft = useRef(false);
   useNewTabPlaces(setNewTab);
-  // Whether the page knows it is a New Tab page or a chat: the host's context came with the
-  // document (WebKit), or its `newTab.context` answer did, either way. A Chromium page gets none
-  // with the document, and its window shows over the pane before the host's alpha can hide it:
-  // until then the page draws no chat screen (Lucas 2026-10-24: Cmd-T spam flashed it in New Tabs).
-  const [contextKnown, setContextKnown] = useState(
-    () => initialChat !== undefined || injectedNewTabContext() !== undefined,
-  );
-  const markContextKnown = useCallback(() => setContextKnown(true), []);
+  // The chat view is opt-in: only a page the host named as a chat (`initialChat`) draws it before the
+  // handshake. A page with no word either way draws no chat screen until a New Tab context, the
+  // handshake or a host error says what it is (ask-acaf57cddd; Lucas 2026-10-24: Cmd-T spam flashed it).
+  // A restored chat's tail drawn in the page (watchRestoredTail) names it a chat too.
+  const [optsIntoChat, setOptsIntoChat] = useState(() => initialChat !== undefined);
   // A context that came by `newTab.context` (not injected) carries the start too: drawn with it.
   const takeEarlyNewTab = useCallback((host: NewTabHost) => {
     pickedProject.current = undefined;
@@ -4566,7 +4563,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     setProjectDraft(start.projectDraft);
     setChooseFolder(start.chooseFolder);
   }, []);
-  const earlyNewTab = useEarlyNewTabContext(callNative, takeEarlyNewTab, markContextKnown);
+  const earlyNewTab = useEarlyNewTabContext(callNative, takeEarlyNewTab);
   // A context that came with no shared part while this document keeps none: asked again (newtab/sharedPart.ts).
   const checkSharedPart = useLostSharedPart(callNative, setNewTab);
   // Agent chats live in the window's one sidebar (Projects and Recents); the pane opens what it picks.
@@ -7807,9 +7804,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     clientSnapshot.rows.length === 0 &&
     !showsChatSnapshot() &&
     namedChat !== undefined;
-  // No chat screen before the page knows it is no New Tab page (`contextKnown`).
+  // No chat screen before the page is told it is one (`optsIntoChat`, the handshake): an answered or
+  // refused `newTab.context` with no New Tab in it says nothing (ask-acaf57cddd).
   const knowsWhatItIs =
-    (contextKnown || newTab !== undefined || handshaken || hostError !== undefined) && !waitsForNamedChat;
+    (optsIntoChat || newTab !== undefined || handshaken || hostError !== undefined) && !waitsForNamedChat;
   useEffect(() => {
     if (knowsWhatItIs && namedChat !== undefined && !namedChatViewShown) setNamedChatViewShown(true);
   }, [knowsWhatItIs, namedChat, namedChatViewShown]);
@@ -7942,7 +7940,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       acpmuxPerf.markLaunch("restoredTailDrawn");
       setSnapshot(next);
       setRestoredTailSession(next.sessionId);
-      setContextKnown(true);
+      setOptsIntoChat(true);
     });
   }, []);
   // What this frame drew, not only that it drew: a chat taken from a kept tail is on screen in the
