@@ -125,7 +125,7 @@ public struct VaultScreen: View {
                 HStack {
                     Text(model.state == "not_enrolled" ? "Turn On for This iPhone" : "Turn On")
                     Spacer()
-                    if model.busy { ProgressView() }
+                    if model.busy { CmuxSpinner() }
                 }
             }
             .disabled(model.busy)
@@ -468,7 +468,7 @@ struct VaultImportSheet: View {
                         }
                     }
                 } else {
-                    Section { ProgressView().frame(maxWidth: .infinity) }
+                    Section { CmuxSpinner().frame(maxWidth: .infinity) }
                 }
             }
             .navigationTitle("Import from .env")
