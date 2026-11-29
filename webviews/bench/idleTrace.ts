@@ -22,6 +22,8 @@ const CATEGORIES = [
   "disabled-by-default-cc.debug.scheduler",
   "blink.animations",
   "renderer.scheduler",
+  // TRACE_CATS=a,b: more categories (e.g. disabled-by-default-devtools.timeline.invalidationTracking, why each paint ran).
+  ...(process.env.TRACE_CATS ? process.env.TRACE_CATS.split(",") : []),
 ];
 
 type TraceEvent = {
@@ -33,11 +35,19 @@ type TraceEvent = {
   ts: number;
   dur?: number;
   tdur?: number;
-  args?: { name?: string; data?: Record<string, unknown>; [key: string]: unknown };
+  args?: {
+    name?: string;
+    data?: Record<string, unknown>;
+    [key: string]: unknown;
+  };
 };
 
 /// Traces `seconds` of the whole browser through `cdp` (Browser.newBrowserCDPSession) and returns a summary.
-export async function idleTrace(cdp: CDPSession, seconds: number, file?: string): Promise<string> {
+export async function idleTrace(
+  cdp: CDPSession,
+  seconds: number,
+  file?: string,
+): Promise<string> {
   const stop = await startIdleTrace(cdp);
   // fixed-wait: the window itself.
   await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
@@ -45,7 +55,9 @@ export async function idleTrace(cdp: CDPSession, seconds: number, file?: string)
 }
 
 /// Starts a browser-wide trace; the returned stop ends it and summarizes the time between.
-export async function startIdleTrace(cdp: CDPSession): Promise<(file?: string) => Promise<string>> {
+export async function startIdleTrace(
+  cdp: CDPSession,
+): Promise<(file?: string) => Promise<string>> {
   const events: TraceEvent[] = [];
   const collect = (payload: { value: object[] }) => {
     for (const event of payload.value) events.push(event as TraceEvent);
@@ -58,11 +70,17 @@ export async function startIdleTrace(cdp: CDPSession): Promise<(file?: string) =
   const began = performance.now();
   return async (file?: string) => {
     const seconds = (performance.now() - began) / 1000;
-    const done = new Promise<void>((resolve) => cdp.once("Tracing.tracingComplete", () => resolve()));
+    const done = new Promise<void>((resolve) =>
+      cdp.once("Tracing.tracingComplete", () => resolve()),
+    );
     await cdp.send("Tracing.end");
     await done;
     cdp.off("Tracing.dataCollected", collect);
-    if (file) fs.writeFileSync(file, zlib.gzipSync(JSON.stringify({ traceEvents: events })));
+    if (file)
+      fs.writeFileSync(
+        file,
+        zlib.gzipSync(JSON.stringify({ traceEvents: events })),
+      );
     return summarize(events, seconds);
   };
 }
@@ -72,15 +90,21 @@ export function summarize(events: TraceEvent[], seconds: number): string {
   const renderers = new Set<number>();
   for (const event of events) {
     if (event.ph !== "M") continue;
-    if (event.name === "thread_name" && event.args?.name) threads.set(`${event.pid}:${event.tid}`, event.args.name);
-    if (event.name === "process_name" && event.args?.name === "Renderer") renderers.add(event.pid);
+    if (event.name === "thread_name" && event.args?.name)
+      threads.set(`${event.pid}:${event.tid}`, event.args.name);
+    if (event.name === "process_name" && event.args?.name === "Renderer")
+      renderers.add(event.pid);
   }
-  const threadOf = (event: TraceEvent) => (threads.get(`${event.pid}:${event.tid}`) ?? "?").replace(/\d+$/, "");
+  const threadOf = (event: TraceEvent) =>
+    (threads.get(`${event.pid}:${event.tid}`) ?? "?").replace(/\d+$/, "");
   // Per thread kind (all renderers summed): thread time of the top-level tasks, and each event name's wall time.
   const taskMs = new Map<string, number>();
   const byName = new Map<string, Map<string, { ms: number; n: number }>>();
   // Per renderer: main frames, and what ran on its main thread.
-  const perRenderer = new Map<number, { mainFrames: number; draws: number; names: Map<string, number> }>();
+  const perRenderer = new Map<
+    number,
+    { mainFrames: number; draws: number; names: Map<string, number> }
+  >();
   for (const event of events) {
     if (!renderers.has(event.pid) || event.ph !== "X") continue;
     const thread = threadOf(event);
@@ -90,9 +114,13 @@ export function summarize(events: TraceEvent[], seconds: number): string {
       event.name === "ThreadPool_RunTask" ||
       event.name === "RunTask"
     ) {
-      taskMs.set(thread, (taskMs.get(thread) ?? 0) + (event.tdur ?? event.dur ?? 0) / 1000);
+      taskMs.set(
+        thread,
+        (taskMs.get(thread) ?? 0) + (event.tdur ?? event.dur ?? 0) / 1000,
+      );
     }
-    const names = byName.get(thread) ?? new Map<string, { ms: number; n: number }>();
+    const names =
+      byName.get(thread) ?? new Map<string, { ms: number; n: number }>();
     byName.set(thread, names);
     const one = names.get(event.name) ?? { ms: 0, n: 0 };
     one.ms += ms;
@@ -101,35 +129,61 @@ export function summarize(events: TraceEvent[], seconds: number): string {
   }
   for (const event of events) {
     if (!renderers.has(event.pid)) continue;
-    const row = perRenderer.get(event.pid) ?? { mainFrames: 0, draws: 0, names: new Map<string, number>() };
+    const row = perRenderer.get(event.pid) ?? {
+      mainFrames: 0,
+      draws: 0,
+      names: new Map<string, number>(),
+    };
     perRenderer.set(event.pid, row);
     const thread = threadOf(event);
     if (event.name === "DrawFrame") row.draws += 1;
     if (thread !== "CrRendererMain") continue;
     if (event.name === "BeginMainThreadFrame") row.mainFrames += 1;
-    if (event.ph === "X" || event.ph === "I" || event.ph === "i" || event.ph === "n")
+    if (
+      event.ph === "X" ||
+      event.ph === "I" ||
+      event.ph === "i" ||
+      event.ph === "n"
+    )
       row.names.set(event.name, (row.names.get(event.name) ?? 0) + 1);
   }
   // Task posting sites on the thread pool (the toplevel task's src_file/src_func), the closest a trace comes to who.
   const poolSites = new Map<string, { ms: number; n: number }>();
   for (const event of events) {
-    if (!renderers.has(event.pid) || event.ph !== "X" || !threadOf(event).startsWith("ThreadPool")) continue;
-    if (event.name !== "ThreadPool_RunTask" && event.name !== "ThreadControllerImpl::RunTask") continue;
-    const src = event.args?.src as { file_name?: string; function_name?: string } | undefined;
+    if (
+      !renderers.has(event.pid) ||
+      event.ph !== "X" ||
+      !threadOf(event).startsWith("ThreadPool")
+    )
+      continue;
+    if (
+      event.name !== "ThreadPool_RunTask" &&
+      event.name !== "ThreadControllerImpl::RunTask"
+    )
+      continue;
+    const src = event.args?.src as
+      { file_name?: string; function_name?: string } | undefined;
     const site =
       (event.args?.src_func as string | undefined) ??
       src?.function_name ??
-      (event.args?.posted_from as { function_name?: string } | undefined)?.function_name ??
+      (event.args?.posted_from as { function_name?: string } | undefined)
+        ?.function_name ??
       JSON.stringify(event.args ?? {}).slice(0, 120);
     const one = poolSites.get(site) ?? { ms: 0, n: 0 };
     one.ms += (event.tdur ?? event.dur ?? 0) / 1000;
     one.n += 1;
     poolSites.set(site, one);
   }
-  const lines: string[] = [`  trace: ${events.length} events over ${seconds}s, ${renderers.size} renderer(s)`];
+  const lines: string[] = [
+    `  trace: ${events.length} events over ${seconds}s, ${renderers.size} renderer(s)`,
+  ];
   for (const [thread, ms] of [...taskMs].sort((a, b) => b[1] - a[1]))
-    lines.push(`    thread ${thread}: tasks ${(ms / seconds).toFixed(2)} ms/s (thread time)`);
-  for (const [thread, names] of [...byName].sort((a, b) => (taskMs.get(b[0]) ?? 0) - (taskMs.get(a[0]) ?? 0))) {
+    lines.push(
+      `    thread ${thread}: tasks ${(ms / seconds).toFixed(2)} ms/s (thread time)`,
+    );
+  for (const [thread, names] of [...byName].sort(
+    (a, b) => (taskMs.get(b[0]) ?? 0) - (taskMs.get(a[0]) ?? 0),
+  )) {
     const top = [...names].sort((a, b) => b[1].ms - a[1].ms).slice(0, 14);
     lines.push(
       `    ${thread} top: ${top.map(([name, { ms, n }]) => `${name} ${(ms / seconds).toFixed(2)}ms/s x${(n / seconds).toFixed(1)}/s`).join("; ")}`,
@@ -140,7 +194,10 @@ export function summarize(events: TraceEvent[], seconds: number): string {
       `    pool tasks by site: ${[...poolSites]
         .sort((a, b) => b[1].ms - a[1].ms)
         .slice(0, 10)
-        .map(([site, { ms, n }]) => `${site} ${(ms / seconds).toFixed(2)}ms/s x${(n / seconds).toFixed(1)}/s`)
+        .map(
+          ([site, { ms, n }]) =>
+            `${site} ${(ms / seconds).toFixed(2)}ms/s x${(n / seconds).toFixed(1)}/s`,
+        )
         .join("; ")}`,
     );
   for (const [pid, row] of perRenderer) {

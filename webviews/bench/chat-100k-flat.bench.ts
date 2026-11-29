@@ -49,6 +49,11 @@
 // it; `resize cpu ms` is the renderer main thread's time over that second (the layout and the drawn rows' measures).
 // The fixture's turns are plain prose (no code blocks), so the pane's highlighter, which runs on the main thread on an
 // http: page and in a worker on cmux-page:, does no work here.
+// Streaming experiments (the shown page, first streaming window): TRACE_STREAM=DIR writes a browser-wide trace of it
+// (TRACE_CATS=a,b adds trace categories), PROFILE_EMPTY=1 profiles empty xN beside the grown launch (with PROFILE),
+// BENCH_ALLOC=DIR writes a sampling heap profile, BENCH_PROBE=1 prints rows mounted against rows shown, nodes and
+// animations, BENCH_PROBE_RESET=EXPR runs as the window starts and BENCH_PROBE_JS=FILE after it, and BENCH_CSS=TEXT
+// adds a style sheet to every page. BENCH_FLAT_FRAMES=0 runs without `cmux.acpmux.flatStreamFrames` (pinnedLiveLine.ts).
 //   bun bench/chat-100k-flat.bench.ts [rows=100000] [chats=20]
 // Linux only (it reads /proc).
 import fs from "node:fs";
@@ -62,7 +67,11 @@ import { newestPage } from "./daemonPage";
 import { takeSnapshot } from "./heapProbe";
 import { printRetainers, type Retainers } from "./heapRetainers";
 import { idleTrace, startIdleTrace } from "./idleTrace";
-import { describePaintWindow, paintWindow, runningAnimations } from "./paintWindow";
+import {
+  describePaintWindow,
+  paintWindow,
+  runningAnimations,
+} from "./paintWindow";
 import { sourceMapper } from "./sourceMapper";
 import { perfRow } from "./perfRow";
 import { cpuTicks, pssMB, renderers, TICK_HZ } from "./procStats";
@@ -115,11 +124,17 @@ const SETTLE_SPIKE_PCT = Number(process.env.SETTLE_SPIKE_PCT ?? 10);
 const SETTLE_QUIET_S = Number(process.env.SETTLE_QUIET_S ?? 45);
 const SETTLE_MAX_S = Number(process.env.SETTLE_MAX_S ?? 180);
 // A heap drop that counts as a collection: more than 2 % of the heap and more than 2 MB (a small heap's jitter).
-const heapDropped = (before: number, after: number) => before - after > Math.max(0.02 * before, 2);
+const heapDropped = (before: number, after: number) =>
+  before - after > Math.max(0.02 * before, 2);
 // A grown-many run's rows carry their own prefix: the perf cron stores them from a part of their own.
-const ROW = CASES === "grown-many" ? "chat_100k_flat.grown_many" : "chat_100k_flat";
-if (!["all", "main", "grown-many", "running", "long", "long-many"].includes(CASES)) {
-  console.error("chat-100k-flat: CASES is all, main, grown-many, running, long or long-many");
+const ROW =
+  CASES === "grown-many" ? "chat_100k_flat.grown_many" : "chat_100k_flat";
+if (
+  !["all", "main", "grown-many", "running", "long", "long-many"].includes(CASES)
+) {
+  console.error(
+    "chat-100k-flat: CASES is all, main, grown-many, running, long or long-many",
+  );
   process.exit(2);
 }
 const GROW_OPEN = process.env.GROW_OPEN === "1";
@@ -129,12 +144,21 @@ const retainerBase = new Map<number, Retainers>();
 const WAKES = process.env.WAKES === "1";
 const TRACE = process.env.TRACE;
 type Wakes = { timers: number; raf: number; posts: number; mutations: number };
-if (!Number.isInteger(ROWS) || ROWS < 2 || !Number.isInteger(CHATS) || CHATS < 2) {
-  console.error("usage: bun bench/chat-100k-flat.bench.ts [rows=100000] [chats=20]");
+if (
+  !Number.isInteger(ROWS) ||
+  ROWS < 2 ||
+  !Number.isInteger(CHATS) ||
+  CHATS < 2
+) {
+  console.error(
+    "usage: bun bench/chat-100k-flat.bench.ts [rows=100000] [chats=20]",
+  );
   process.exit(2);
 }
 if (process.platform !== "linux") {
-  console.error("chat-100k-flat: Linux only (renderer CPU and memory from /proc)");
+  console.error(
+    "chat-100k-flat: Linux only (renderer CPU and memory from /proc)",
+  );
   process.exit(2);
 }
 const webviews = path.resolve(import.meta.dir, "..");
@@ -157,15 +181,21 @@ const template = (turns: number): Template => {
   return { events: events as Rec[], session, turns };
 };
 const sessionId = (index: number) =>
-  index === 0 ? PAPERCUT_CHAT : `0190b000-0000-7000-8000-${(0x200000 + index).toString(16).padStart(12, "0")}`;
+  index === 0
+    ? PAPERCUT_CHAT
+    : `0190b000-0000-7000-8000-${(0x200000 + index).toString(16).padStart(12, "0")}`;
 // A page of records re-keyed from the template's chat to `id` (only what goes out is copied: one template per size).
 const rekey = <T>(value: T, id: string): T =>
-  id === PAPERCUT_CHAT ? value : JSON.parse(JSON.stringify(value).replaceAll(PAPERCUT_CHAT, id));
+  id === PAPERCUT_CHAT
+    ? value
+    : JSON.parse(JSON.stringify(value).replaceAll(PAPERCUT_CHAT, id));
 
 const median = (values: number[]) => {
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
+  return sorted.length % 2
+    ? sorted[mid]!
+    : (sorted[mid - 1]! + sorted[mid]!) / 2;
 };
 
 type CpuProfile = {
@@ -182,7 +212,10 @@ type CpuProfile = {
   timeDeltas?: number[];
 };
 /// A CDP CPU profile's self time per site (function and source line, through the build's maps when there are any).
-function selfTimes(cpu: CpuProfile, sources?: (file: string, line: number, column: number) => string) {
+function selfTimes(
+  cpu: CpuProfile,
+  sources?: (file: string, line: number, column: number) => string,
+) {
   const byId = new Map(cpu.nodes.map((node) => [node.id, node]));
   const out = new Map<string, number>();
   const samples = cpu.samples ?? [];
@@ -192,8 +225,11 @@ function selfTimes(cpu: CpuProfile, sources?: (file: string, line: number, colum
     if (!frame) continue;
     const file = frame.url.split("/").pop() ?? "";
     const where =
-      frame.url && sources ? sources(file, frame.lineNumber, frame.columnNumber) : `${file}:${frame.lineNumber + 1}`;
-    const site = `${frame.functionName || "(anonymous)"} ${frame.url ? where : ""}`.trim();
+      frame.url && sources
+        ? sources(file, frame.lineNumber, frame.columnNumber)
+        : `${file}:${frame.lineNumber + 1}`;
+    const site =
+      `${frame.functionName || "(anonymous)"} ${frame.url ? where : ""}`.trim();
     out.set(site, (out.get(site) ?? 0) + (deltas[i + 1] ?? 0) / 1000);
   }
   return out;
@@ -210,29 +246,39 @@ function entryTimes(
     children?: number[];
   })[];
   const parent = new Map<number, number>();
-  for (const node of nodes) for (const child of node.children ?? []) parent.set(child, node.id);
+  for (const node of nodes)
+    for (const child of node.children ?? []) parent.set(child, node.id);
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const out = new Map<string, number>();
   const samples = cpu.samples ?? [];
   const deltas = cpu.timeDeltas ?? [];
   for (let i = 0; i < samples.length; i++) {
     let entry = byId.get(samples[i]!)?.callFrame;
-    for (let id: number | undefined = samples[i]!; id !== undefined; id = parent.get(id)) {
+    for (
+      let id: number | undefined = samples[i]!;
+      id !== undefined;
+      id = parent.get(id)
+    ) {
       const frame = byId.get(id)?.callFrame;
       if (frame?.url) entry = frame;
     }
     if (!entry) continue;
     const file = entry.url.split("/").pop() ?? "";
     const where =
-      entry.url && sources ? sources(file, entry.lineNumber, entry.columnNumber) : `${file}:${entry.lineNumber + 1}`;
-    const site = `${entry.functionName || "(anonymous)"} ${entry.url ? where : ""}`.trim();
+      entry.url && sources
+        ? sources(file, entry.lineNumber, entry.columnNumber)
+        : `${file}:${entry.lineNumber + 1}`;
+    const site =
+      `${entry.functionName || "(anonymous)"} ${entry.url ? where : ""}`.trim();
     out.set(site, (out.get(site) ?? 0) + (deltas[i + 1] ?? 0) / 1000);
   }
   return out;
 }
 const printTop = (title: string, sites: Map<string, number>, limit: number) => {
   console.log(title);
-  for (const [site, ms] of [...sites].sort((a, b) => b[1] - a[1]).slice(0, limit))
+  for (const [site, ms] of [...sites]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, limit))
     console.log(`    ${ms.toFixed(1).padStart(8)} ms  ${site}`);
 };
 
@@ -260,13 +306,20 @@ const release = async () => {
 process.once("SIGINT", () => void release().then(() => process.exit(130)));
 
 try {
-  const out = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), "chat-100k-flat-"));
+  const out = fs.mkdtempSync(
+    path.join(process.env.TMPDIR ?? os.tmpdir(), "chat-100k-flat-"),
+  );
   releases.push(() => fs.rmSync(out, { recursive: true, force: true }));
   const { build } = await import("vite");
   await build({
     configFile: path.join(webviews, "vite.config.acpmux-pane.mjs"),
     // HEAP_RETAINERS: names as written, so a holder reads as its source's (the minified build's are two letters).
-    build: { outDir: out, emptyOutDir: true, sourcemap: PAINT, ...(HEAP_RETAINERS ? { minify: false } : {}) },
+    build: {
+      outDir: out,
+      emptyOutDir: true,
+      sourcemap: PAINT,
+      ...(HEAP_RETAINERS ? { minify: false } : {}),
+    },
     logLevel: "error",
   });
   // The paint windows name the sites that ask for frames by their source (the build's maps; PAINT above).
@@ -276,10 +329,15 @@ try {
     hostname: "127.0.0.1",
     async fetch(request) {
       const pathname = new URL(request.url).pathname;
-      const file = Bun.file(path.join(out, pathname === "/" ? "index.html" : pathname));
-      if (!(await file.exists())) return new Response("not found", { status: 404 });
+      const file = Bun.file(
+        path.join(out, pathname === "/" ? "index.html" : pathname),
+      );
+      if (!(await file.exists()))
+        return new Response("not found", { status: 404 });
       return new Response(file, {
-        headers: pathname.endsWith(".css") ? { "cache-control": "max-age=3600" } : {},
+        headers: pathname.endsWith(".css")
+          ? { "cache-control": "max-age=3600" }
+          : {},
       });
     },
   });
@@ -323,7 +381,8 @@ try {
     };
     // Read from the newest record, never from a copy of the chat: emit calls it once a record, and a copy a call made
     // growing a chat by n records cost O(n^2) (200k records a grown chat, about 2 min of the bench's own CPU each).
-    const lastSeqOf = (id: string) => (streamed.get(id)?.at(-1) ?? chat.events.at(-1))?.seq ?? 0;
+    const lastSeqOf = (id: string) =>
+      (streamed.get(id)?.at(-1) ?? chat.events.at(-1))?.seq ?? 0;
     const summaryOf = (id: string) => {
       const session = sessions.find((s) => s.sessionId === id) ?? sessions[0]!;
       return { ...session, lastSeq: lastSeqOf(id) };
@@ -331,7 +390,11 @@ try {
     // Methods the stand-in answered null, named when a chat never loads (a client that now waits on one it lacks).
     const asked = new Map<string, number>();
     const unanswered = new Set<string>();
-    const answer = (ws: ServerWebSocket<undefined>, method: string, params: Record<string, unknown>): unknown => {
+    const answer = (
+      ws: ServerWebSocket<undefined>,
+      method: string,
+      params: Record<string, unknown>,
+    ): unknown => {
       asked.set(method, (asked.get(method) ?? 0) + 1);
       const id = String(params.sessionId ?? PAPERCUT_CHAT);
       switch (method) {
@@ -361,8 +424,13 @@ try {
         case "_acpmux/events": {
           const records = recordsOf(id);
           if (params.promptIndex === true) {
-            const before = params.beforeSeq === undefined ? Infinity : Number(params.beforeSeq);
-            const prompts = records.filter((record) => record.kind === "user_message" && record.seq < before);
+            const before =
+              params.beforeSeq === undefined
+                ? Infinity
+                : Number(params.beforeSeq);
+            const prompts = records.filter(
+              (record) => record.kind === "user_message" && record.seq < before,
+            );
             return {
               events: rekey(prompts, id),
               hasMore: false,
@@ -388,7 +456,9 @@ try {
       port: 0,
       hostname: "127.0.0.1",
       fetch(request, server) {
-        return server.upgrade(request, { data: undefined }) ? undefined : new Response("acpmux", { status: 426 });
+        return server.upgrade(request, { data: undefined })
+          ? undefined
+          : new Response("acpmux", { status: 426 });
       },
       websocket: {
         message(ws, raw) {
@@ -414,10 +484,21 @@ try {
     // drops one, so the bench counts drops and the grow loop waits for the pages to drain (backpressured, below).
     let dropped = 0;
     const notify = (id: string, method: string, params: unknown) => {
-      if (sockets.get(id)?.send(JSON.stringify({ jsonrpc: "2.0", method, params })) === 0) dropped += 1;
+      if (
+        sockets
+          .get(id)
+          ?.send(JSON.stringify({ jsonrpc: "2.0", method, params })) === 0
+      )
+        dropped += 1;
     };
-    const backpressured = () => [...sockets.values()].some((ws) => ws.getBufferedAmount() > 1 << 20);
-    const emit = (id: string, dir: string, kind: string, msg: Record<string, unknown>) => {
+    const backpressured = () =>
+      [...sockets.values()].some((ws) => ws.getBufferedAmount() > 1 << 20);
+    const emit = (
+      id: string,
+      dir: string,
+      kind: string,
+      msg: Record<string, unknown>,
+    ) => {
       const list = streamed.get(id) ?? [];
       streamed.set(id, list);
       const record: Rec = {
@@ -460,8 +541,14 @@ try {
       } catch {
         return;
       }
-      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
-      Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => "hidden",
+      });
+      Object.defineProperty(document, "hidden", {
+        configurable: true,
+        get: () => true,
+      });
     });
     // The prompt rail's list marked kept (ThreadMinimap.tsx, off by default): BENCH_RAIL_KEPT=0 measures without it.
     if (process.env.BENCH_RAIL_KEPT !== "0")
@@ -478,6 +565,25 @@ try {
           localStorage.setItem("cmux.acpmux.hiddenComposerClaim", "1");
         } catch {}
       });
+    // Each chase frame reads the document's animations, not the thread subtree's (pinnedLiveLine.ts, off by default):
+    // BENCH_FLAT_FRAMES=0 measures without it.
+    if (process.env.BENCH_FLAT_FRAMES !== "0")
+      await context.addInitScript(() => {
+        try {
+          localStorage.setItem("cmux.acpmux.flatStreamFrames", "1");
+        } catch {}
+      });
+    // BENCH_CSS=RULES: a style sheet each page takes before its first paint (an experiment on what the pages draw).
+    if (process.env.BENCH_CSS)
+      await context.addInitScript((css: string) => {
+        const add = () => {
+          const style = document.createElement("style");
+          style.textContent = css;
+          document.head.append(style);
+        };
+        if (document.head) add();
+        else document.addEventListener("DOMContentLoaded", add, { once: true });
+      }, process.env.BENCH_CSS);
     // BENCH_FOCUS_LOG=1: each focus a hidden document takes (a rebuilt one's composer kept the caret blinking), with
     // the stack that took it, printed as `FOCUS` lines (bundle positions mapped back to source when PAINT built maps).
     if (process.env.BENCH_FOCUS_LOG === "1")
@@ -487,7 +593,9 @@ try {
           (event) => {
             if (!document.hidden) return;
             const target = event.target as Element;
-            console.info(`bench.focus ${target.tagName} ${String(target.className).slice(0, 60)} ${new Error().stack}`);
+            console.info(
+              `bench.focus ${target.tagName} ${String(target.className).slice(0, 60)} ${new Error().stack}`,
+            );
           },
           true,
         );
@@ -495,7 +603,8 @@ try {
     if (WAKES)
       await context.addInitScript(() => {
         const wakes = { timers: 0, raf: 0, posts: 0, mutations: 0 };
-        (globalThis as unknown as { __benchWakes: typeof wakes }).__benchWakes = wakes;
+        (globalThis as unknown as { __benchWakes: typeof wakes }).__benchWakes =
+          wakes;
         type Callback = (...args: unknown[]) => unknown;
         const counted = (fn: unknown) =>
           typeof fn === "function"
@@ -513,7 +622,9 @@ try {
         globalThis.setInterval = ((fn: unknown, ...rest: unknown[]) =>
           (interval as Callback)(counted(fn), ...rest)) as typeof setInterval;
         const sites = new Map<string, number>();
-        (globalThis as unknown as { __benchRafSites: typeof sites }).__benchRafSites = sites;
+        (
+          globalThis as unknown as { __benchRafSites: typeof sites }
+        ).__benchRafSites = sites;
         globalThis.requestAnimationFrame = (fn: FrameRequestCallback) => {
           const site =
             new Error().stack
@@ -527,7 +638,10 @@ try {
             fn(time);
           });
         };
-        MessagePort.prototype.postMessage = function (this: MessagePort, ...args: unknown[]) {
+        MessagePort.prototype.postMessage = function (
+          this: MessagePort,
+          ...args: unknown[]
+        ) {
           wakes.posts += 1;
           return (post as Callback).apply(this, args) as void;
         };
@@ -561,32 +675,51 @@ try {
             held.set(reason, (held.get(reason) ?? 0) + 1);
           }
           if (text.startsWith("bench.focus ")) {
-            const mapped = text.replace(/\/assets\/([^/:\s)]+):(\d+):(\d+)/g, (all, file, line, column) =>
-              sources ? sources(file, Number(line) - 1, Number(column) - 1) : all,
+            const mapped = text.replace(
+              /\/assets\/([^/:\s)]+):(\d+):(\d+)/g,
+              (all, file, line, column) =>
+                sources
+                  ? sources(file, Number(line) - 1, Number(column) - 1)
+                  : all,
             );
-            console.log(`FOCUS ${index} ${mapped.replace(/\s+/g, " ").slice(0, 900)}`);
+            console.log(
+              `FOCUS ${index} ${mapped.replace(/\s+/g, " ").slice(0, 900)}`,
+            );
           }
           if (process.env.BENCH_LOG_ASKS)
-            console.log(`PAGELOG ${Date.now()} ${index} ${message.type()}: ${text.slice(0, 200)}`);
+            console.log(
+              `PAGELOG ${Date.now()} ${index} ${message.type()}: ${text.slice(0, 200)}`,
+            );
           said.push(`${message.type()}: ${message.text().slice(0, 300)}`);
           if (said.length > 40) said.shift();
         });
-        page.on("pageerror", (error) => said.push(`pageerror: ${String(error).slice(0, 300)}`));
+        page.on("pageerror", (error) =>
+          said.push(`pageerror: ${String(error).slice(0, 300)}`),
+        );
         // A resource or socket that failed names its URL (a console 404 line does not).
         page.on("response", (response) => {
-          if (response.status() >= 400) said.push(`http ${response.status()}: ${response.url().slice(0, 200)}`);
+          if (response.status() >= 400)
+            said.push(
+              `http ${response.status()}: ${response.url().slice(0, 200)}`,
+            );
         });
         page.on("websocket", (socket) => {
           said.push(`ws open: ${socket.url().slice(0, 80)}`);
-          socket.on("socketerror", (error) => said.push(`ws error: ${String(error).slice(0, 200)}`));
+          socket.on("socketerror", (error) =>
+            said.push(`ws error: ${String(error).slice(0, 200)}`),
+          );
           socket.on("close", () => said.push("ws closed"));
         });
         await page.goto(urlFor(index));
         try {
-          await page.waitForFunction((text) => document.body.textContent?.includes(text), firstText, {
-            timeout: 180_000,
-            polling: "raf",
-          });
+          await page.waitForFunction(
+            (text) => document.body.textContent?.includes(text),
+            firstText,
+            {
+              timeout: 180_000,
+              polling: "raf",
+            },
+          );
         } catch (error) {
           // A chat that never showed its newest answer: say what the page saw before failing.
           const seen = await page
@@ -670,10 +803,16 @@ try {
           }
         }
         const lastText = `Running step ${runGrow}:`;
-        await pages.at(-1)!.page.waitForFunction((text) => document.body.textContent?.includes(text), lastText, {
-          timeout: 900_000,
-          polling: 1000,
-        });
+        await pages
+          .at(-1)!
+          .page.waitForFunction(
+            (text) => document.body.textContent?.includes(text),
+            lastText,
+            {
+              timeout: 900_000,
+              polling: 1000,
+            },
+          );
         console.log(
           `  ${name}: ran ${runGrow} steps into one open turn in ${((performance.now() - began) / 1000).toFixed(1)} s`,
         );
@@ -691,7 +830,10 @@ try {
         for (let turn = 1, batch = 0; turn <= grow; turn++) {
           for (let index = 0; index < count && GROW_OPEN; index++) {
             const id = sessionId(index);
-            const said = (sessionUpdate: string, fields: Record<string, unknown>) =>
+            const said = (
+              sessionUpdate: string,
+              fields: Record<string, unknown>,
+            ) =>
               emit(id, "in", sessionUpdate, {
                 method: "session/update",
                 params: {
@@ -714,7 +856,10 @@ try {
                 messageId: `grown-${turn}`,
                 content: {
                   type: "text",
-                  text: chunk === 0 ? `Grown answer ${turn}: ` : `the checks are green ${chunk}. `,
+                  text:
+                    chunk === 0
+                      ? `Grown answer ${turn}: `
+                      : `the checks are green ${chunk}. `,
                 },
               });
             said("tool_call", {
@@ -766,23 +911,43 @@ try {
         const lastText = `Grown answer ${grow}:`;
         try {
           for (const { page } of pages)
-            await page.waitForFunction((text) => document.body.textContent?.includes(text), lastText, {
-              timeout: GROW_WAIT_MS,
-              polling: 1000,
-            });
+            await page.waitForFunction(
+              (text) => document.body.textContent?.includes(text),
+              lastText,
+              {
+                timeout: GROW_WAIT_MS,
+                polling: 1000,
+              },
+            );
           console.log(
             `  ${name}: grew ${grow} turns a chat live in ${((performance.now() - began) / 1000).toFixed(1)} s` +
               (dropped ? `; ${dropped} records dropped on backpressure` : ""),
           );
         } finally {
-          if (dropped) console.log(`  ${name}: ${dropped} records dropped on backpressure during the grow`);
+          if (dropped)
+            console.log(
+              `  ${name}: ${dropped} records dropped on backpressure during the grow`,
+            );
           // A grow that never shows its last turn still writes its profile: what the page was busy with instead.
           if (growProfiler) {
-            const { profile: cpu } = (await growProfiler.send("Profiler.stop")) as { profile: CpuProfile };
+            const { profile: cpu } = (await growProfiler.send(
+              "Profiler.stop",
+            )) as { profile: CpuProfile };
             fs.mkdirSync(profile!, { recursive: true });
-            fs.writeFileSync(path.join(profile!, `${name}-grow.cpuprofile`), JSON.stringify(cpu));
-            printTop(`  ${name}: grow profile, self ms (the shown page's main thread):`, selfTimes(cpu, sources), 30);
-            printTop(`  ${name}: grow profile, ms by entry (outermost script frame):`, entryTimes(cpu, sources), 20);
+            fs.writeFileSync(
+              path.join(profile!, `${name}-grow.cpuprofile`),
+              JSON.stringify(cpu),
+            );
+            printTop(
+              `  ${name}: grow profile, self ms (the shown page's main thread):`,
+              selfTimes(cpu, sources),
+              30,
+            );
+            printTop(
+              `  ${name}: grow profile, ms by entry (outermost script frame):`,
+              entryTimes(cpu, sources),
+              20,
+            );
           }
         }
       }
@@ -791,7 +956,8 @@ try {
         const from = cpuTicks(pids);
         const began = performance.now();
         if (during) await during();
-        else await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+        else
+          await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
         const elapsed = (performance.now() - began) / 1000;
         return ((cpuTicks(pids) - from) / TICK_HZ / elapsed) * 100;
       };
@@ -808,10 +974,19 @@ try {
           }
           for (const task of tasks) {
             try {
-              const comm = fs.readFileSync(`/proc/${pid}/task/${task}/comm`, "utf8").trim().replace(/\d+$/, "");
-              const stat = fs.readFileSync(`/proc/${pid}/task/${task}/stat`, "utf8");
+              const comm = fs
+                .readFileSync(`/proc/${pid}/task/${task}/comm`, "utf8")
+                .trim()
+                .replace(/\d+$/, "");
+              const stat = fs.readFileSync(
+                `/proc/${pid}/task/${task}/stat`,
+                "utf8",
+              );
               const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-              out.set(comm, (out.get(comm) ?? 0) + Number(fields[11]) + Number(fields[12]));
+              out.set(
+                comm,
+                (out.get(comm) ?? 0) + Number(fields[11]) + Number(fields[12]),
+              );
             } catch {
               // Gone.
             }
@@ -819,7 +994,8 @@ try {
         }
         return out;
       };
-      for (const { page } of pages) await settledAt(page).catch(() => undefined);
+      for (const { page } of pages)
+        await settledAt(page).catch(() => undefined);
       // Before the settle, so what hiding sets off (each hidden page's visibilitychange work) drains in it, not in the
       // idle windows (run 44055105953: 20 empty chats' idle windows read 10.3/4.0/1.9 % and 7.2/5.2/3.2 % after the
       // hide, with flat 2-4 % settle samples before it and no heap drop in them).
@@ -872,7 +1048,9 @@ try {
         pct: number;
         heap: number;
       }[] = [];
-      const meanBar = match ? Math.max(SETTLE_PCT, SETTLE_K * match.idlePct) : undefined;
+      const meanBar = match
+        ? Math.max(SETTLE_PCT, SETTLE_K * match.idlePct)
+        : undefined;
       let settleS: number | undefined;
       let settledMedian: number | undefined;
       while ((performance.now() - settleFrom) / 1000 < SETTLE_MAX_S) {
@@ -883,15 +1061,23 @@ try {
         // The quiet window: the samples from the latest one that started at least SETTLE_QUIET_S seconds ago.
         const now = performance.now();
         let first = settleSamples.length - 1;
-        while (first >= 0 && (now - settleSamples[first]!.from) / 1000 < SETTLE_QUIET_S) first--;
+        while (
+          first >= 0 &&
+          (now - settleSamples[first]!.from) / 1000 < SETTLE_QUIET_S
+        )
+          first--;
         if (first < 0) continue;
         const quiet = settleSamples.slice(first);
         const pcts = quiet.map((sample) => sample.pct);
         const spikeBar = Math.max(SETTLE_SPIKE_PCT, 3 * median(pcts));
         const mean = pcts.reduce((sum, v) => sum + v, 0) / pcts.length;
-        const cpuFlat = pcts.every((v) => v <= spikeBar) && (meanBar === undefined || mean <= meanBar);
+        const cpuFlat =
+          pcts.every((v) => v <= spikeBar) &&
+          (meanBar === undefined || mean <= meanBar);
         const heapFlat = quiet.every(
-          (sample, index) => index + first === 0 || !heapDropped(settleSamples[index + first - 1]!.heap, sample.heap),
+          (sample, index) =>
+            index + first === 0 ||
+            !heapDropped(settleSamples[index + first - 1]!.heap, sample.heap),
         );
         if (cpuFlat && heapFlat) {
           settleS = (quiet[0]!.from - settleFrom) / 1000;
@@ -915,7 +1101,8 @@ try {
           spikes++;
         }
       const collections = settleSamples.filter(
-        (sample, index) => index > 0 && heapDropped(settleSamples[index - 1]!.heap, sample.heap),
+        (sample, index) =>
+          index > 0 && heapDropped(settleSamples[index - 1]!.heap, sample.heap),
       ).length;
       console.log(
         `  ${name}: CPU settled in ${settledS.toFixed(1)} s` +
@@ -924,7 +1111,9 @@ try {
           `; ${spikes} spike(s) after the load, ${spikeCpuS.toFixed(2)} cpu-s; ${collections} heap drop(s)` +
           `; samples ${settleSamples.map((v) => v.pct.toFixed(1)).join(", ")}`,
       );
-      console.log(`  ${name}: settle heap MB ${settleSamples.map((v) => v.heap.toFixed(0)).join(", ")}`);
+      console.log(
+        `  ${name}: settle heap MB ${settleSamples.map((v) => v.heap.toFixed(0)).join(", ")}`,
+      );
       if (settleProfiled.length) {
         fs.mkdirSync(profile!, { recursive: true });
         const self = new Map<string, number>();
@@ -935,20 +1124,38 @@ try {
           };
           const file = `${name}-settle${index ? `-${index}` : ""}.cpuprofile`;
           fs.writeFileSync(path.join(profile!, file), JSON.stringify(cpu));
-          for (const [site, ms] of selfTimes(cpu, sources)) self.set(site, (self.get(site) ?? 0) + ms);
-          for (const [site, ms] of entryTimes(cpu, sources)) entries.set(site, (entries.get(site) ?? 0) + ms);
+          for (const [site, ms] of selfTimes(cpu, sources))
+            self.set(site, (self.get(site) ?? 0) + ms);
+          for (const [site, ms] of entryTimes(cpu, sources))
+            entries.set(site, (entries.get(site) ?? 0) + ms);
         }
         const elapsed = (performance.now() - settleFrom) / 1000;
         const threads = [...threadTicks()]
           .map(
             ([comm, ticks]) =>
-              [comm, ((ticks - (settleThreadsFrom!.get(comm) ?? 0)) / TICK_HZ / elapsed) * 100] as const,
+              [
+                comm,
+                ((ticks - (settleThreadsFrom!.get(comm) ?? 0)) /
+                  TICK_HZ /
+                  elapsed) *
+                  100,
+              ] as const,
           )
           .filter(([, pct]) => pct > 0)
           .sort((a, b) => b[1] - a[1]);
-        console.log(`  ${name}: settle cpu % by thread: ${threads.map(([c, p]) => `${c} ${p.toFixed(1)}`).join(", ")}`);
-        printTop(`  ${name}: settle profile, self ms (the renderer's main thread):`, self, 30);
-        printTop(`  ${name}: settle profile, ms by entry (outermost script frame):`, entries, 20);
+        console.log(
+          `  ${name}: settle cpu % by thread: ${threads.map(([c, p]) => `${c} ${p.toFixed(1)}`).join(", ")}`,
+        );
+        printTop(
+          `  ${name}: settle profile, self ms (the renderer's main thread):`,
+          self,
+          30,
+        );
+        printTop(
+          `  ${name}: settle profile, ms by entry (outermost script frame):`,
+          entries,
+          20,
+        );
       }
       const shownProfiler = pages.at(-1)!.cdp;
       // Each reading is the median of REPEAT windows, so one noisy window on a shared runner cannot set the run's max
@@ -966,9 +1173,16 @@ try {
           }
           for (const task of tasks) {
             try {
-              const status = fs.readFileSync(`/proc/${pid}/task/${task}/status`, "utf8");
-              sum += Number(/^voluntary_ctxt_switches:\s+(\d+)/m.exec(status)?.[1] ?? 0);
-              sum += Number(/^nonvoluntary_ctxt_switches:\s+(\d+)/m.exec(status)?.[1] ?? 0);
+              const status = fs.readFileSync(
+                `/proc/${pid}/task/${task}/status`,
+                "utf8",
+              );
+              sum += Number(
+                /^voluntary_ctxt_switches:\s+(\d+)/m.exec(status)?.[1] ?? 0,
+              );
+              sum += Number(
+                /^nonvoluntary_ctxt_switches:\s+(\d+)/m.exec(status)?.[1] ?? 0,
+              );
             } catch {
               // Gone.
             }
@@ -979,22 +1193,37 @@ try {
         const total: Wakes = { timers: 0, raf: 0, posts: 0, mutations: 0 };
         for (const { page } of pages) {
           const one = await page.evaluate(
-            () => (globalThis as unknown as { __benchWakes?: Wakes }).__benchWakes ?? null,
+            () =>
+              (globalThis as unknown as { __benchWakes?: Wakes })
+                .__benchWakes ?? null,
           );
-          if (one) for (const key of Object.keys(total) as (keyof Wakes)[]) total[key] += one[key];
+          if (one)
+            for (const key of Object.keys(total) as (keyof Wakes)[])
+              total[key] += one[key];
         }
         return total;
       };
       const idleWakes: (Wakes & { switches: number })[] = [];
       // TRACE=DIR: one browser-wide trace over every idle window, so a burst on the thread pool is named.
-      const windowsCdp = TRACE ? await browser.newBrowserCDPSession() : undefined;
-      const stopWindowsTrace = windowsCdp ? await startIdleTrace(windowsCdp) : undefined;
+      const windowsCdp = TRACE
+        ? await browser.newBrowserCDPSession()
+        : undefined;
+      const stopWindowsTrace = windowsCdp
+        ? await startIdleTrace(windowsCdp)
+        : undefined;
       let idleGcWindows = 0;
       for (let round = 0; round < REPEAT; round++) {
         // A launch of many chats profiles every page (the hidden ones too), and names the sites that ran by their
         // source, summed over the pages.
-        const profiled = profile && round === 0 ? (count > 1 ? pages.map((p) => p.cdp) : [shownProfiler]) : [];
-        const wakesFrom = WAKES ? { ...(await pageWakes()), switches: switches() } : undefined;
+        const profiled =
+          profile && round === 0
+            ? count > 1
+              ? pages.map((p) => p.cdp)
+              : [shownProfiler]
+            : [];
+        const wakesFrom = WAKES
+          ? { ...(await pageWakes()), switches: switches() }
+          : undefined;
         // WAKES=1: the renderers' CPU in the window by thread name (main, compositor, V8 workers, ...), so a cost that
         // is not JavaScript (GC helpers, raster, IPC) is named too.
         const threadsFrom = WAKES ? threadTicks() : undefined;
@@ -1010,10 +1239,19 @@ try {
         if (threadsFrom) {
           const to = threadTicks();
           const by = [...to]
-            .map(([comm, ticks]) => [comm, ((ticks - (threadsFrom.get(comm) ?? 0)) / TICK_HZ / IDLE_S) * 100] as const)
+            .map(
+              ([comm, ticks]) =>
+                [
+                  comm,
+                  ((ticks - (threadsFrom.get(comm) ?? 0)) / TICK_HZ / IDLE_S) *
+                    100,
+                ] as const,
+            )
             .filter(([, pct]) => pct > 0)
             .sort((a, b) => b[1] - a[1]);
-          console.log(`  ${name}: idle cpu % by thread: ${by.map(([c, p]) => `${c} ${p.toFixed(1)}`).join(", ")}`);
+          console.log(
+            `  ${name}: idle cpu % by thread: ${by.map(([c, p]) => `${c} ${p.toFixed(1)}`).join(", ")}`,
+          );
         }
         if (wakesFrom) {
           const switchesTo = switches();
@@ -1045,13 +1283,26 @@ try {
             const { profile: cpu } = (await cdp.send("Profiler.stop")) as {
               profile: CpuProfile;
             };
-            const file = profiled.length > 1 ? `${name}-idle-${index}.cpuprofile` : `${name}-idle.cpuprofile`;
+            const file =
+              profiled.length > 1
+                ? `${name}-idle-${index}.cpuprofile`
+                : `${name}-idle.cpuprofile`;
             fs.writeFileSync(path.join(profile!, file), JSON.stringify(cpu));
-            for (const [site, ms] of selfTimes(cpu, sources)) self.set(site, (self.get(site) ?? 0) + ms);
-            for (const [site, ms] of entryTimes(cpu, sources)) entries.set(site, (entries.get(site) ?? 0) + ms);
+            for (const [site, ms] of selfTimes(cpu, sources))
+              self.set(site, (self.get(site) ?? 0) + ms);
+            for (const [site, ms] of entryTimes(cpu, sources))
+              entries.set(site, (entries.get(site) ?? 0) + ms);
           }
-          printTop(`  ${name}: idle profile, self ms over ${profiled.length} page(s) in ${IDLE_S}s:`, self, 25);
-          printTop(`  ${name}: idle profile, ms by entry (outermost script frame):`, entries, 15);
+          printTop(
+            `  ${name}: idle profile, self ms over ${profiled.length} page(s) in ${IDLE_S}s:`,
+            self,
+            25,
+          );
+          printTop(
+            `  ${name}: idle profile, ms by entry (outermost script frame):`,
+            entries,
+            15,
+          );
         }
       }
       // WAKES=1 in a launch of many chats: what each page draws while idle (a hidden one and the shown one traced),
@@ -1059,7 +1310,9 @@ try {
       if (stopWindowsTrace) {
         fs.mkdirSync(TRACE!, { recursive: true });
         console.log(`  ${name}: browser-wide trace of the idle windows`);
-        console.log(await stopWindowsTrace(path.join(TRACE!, `${name}-windows.json.gz`)));
+        console.log(
+          await stopWindowsTrace(path.join(TRACE!, `${name}-windows.json.gz`)),
+        );
         await windowsCdp!.detach();
       }
       if (WAKES && count > 1) {
@@ -1070,14 +1323,19 @@ try {
               `  ${name}: page ${index}${index === count - 1 ? " (shown)" : " (hidden)"} runs ${running.length} animation(s): ` +
                 running
                   .slice(0, 6)
-                  .map((a) => `${a.name} on ${a.target} [${a.properties.join(",")}]${a.onScreen ? "" : " off-screen"}`)
+                  .map(
+                    (a) =>
+                      `${a.name} on ${a.target} [${a.properties.join(",")}]${a.onScreen ? "" : " off-screen"}`,
+                  )
                   .join("; "),
             );
         }
         for (const index of [0, count - 1]) {
           const { page, cdp } = pages[index]!;
           const traced = await paintWindow(page, cdp, IDLE_S, sources);
-          console.log(describePaintWindow(`${name} page ${index} idle`, traced));
+          console.log(
+            describePaintWindow(`${name} page ${index} idle`, traced),
+          );
         }
       }
       if (TRACE) {
@@ -1103,18 +1361,33 @@ try {
                       sources(file, Number(line) - 1, Number(column) - 1),
                   )
                 : site;
-            for (const [site, n] of sites.sort((a, b) => b[1] - a[1]).slice(0, 6))
-              console.log(`  ${name}: page ${index} rAF since load x${n} from ${mapSite(site)}`);
+            for (const [site, n] of sites
+              .sort((a, b) => b[1] - a[1])
+              .slice(0, 6))
+              console.log(
+                `  ${name}: page ${index} rAF since load x${n} from ${mapSite(site)}`,
+              );
           }
         const control = await context.newPage();
         await control.goto("data:text/html,<p>control</p>");
         const controlCdp = await context.newCDPSession(control);
-        console.log(describePaintWindow(`${name} control page idle`, await paintWindow(control, controlCdp, IDLE_S)));
+        console.log(
+          describePaintWindow(
+            `${name} control page idle`,
+            await paintWindow(control, controlCdp, IDLE_S),
+          ),
+        );
         await control.close();
         fs.mkdirSync(TRACE, { recursive: true });
         const browserCdp = await browser.newBrowserCDPSession();
         console.log(`  ${name}: browser-wide idle trace`);
-        console.log(await idleTrace(browserCdp, IDLE_S, path.join(TRACE, `${name}-idle.json.gz`)));
+        console.log(
+          await idleTrace(
+            browserCdp,
+            IDLE_S,
+            path.join(TRACE, `${name}-idle.json.gz`),
+          ),
+        );
         // What has focus on each page: a focused editable blinks its caret, a frame each blink.
         const focus = new Map<string, number>();
         for (const { page } of pages) {
@@ -1127,13 +1400,24 @@ try {
           });
           focus.set(what, (focus.get(what) ?? 0) + 1);
         }
-        for (const [what, n] of focus) console.log(`  ${name}: focus on ${n} page(s): ${what}`);
+        for (const [what, n] of focus)
+          console.log(`  ${name}: focus on ${n} page(s): ${what}`);
         for (const { page } of pages)
-          await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.());
+          await page.evaluate(() =>
+            (document.activeElement as HTMLElement | null)?.blur?.(),
+          );
         // fixed-wait: the blurred fields stop their carets.
         await new Promise((resolve) => setTimeout(resolve, 1000));
-        console.log(`  ${name}: browser-wide idle trace, every page's focus blurred`);
-        console.log(await idleTrace(browserCdp, IDLE_S, path.join(TRACE, `${name}-blurred.json.gz`)));
+        console.log(
+          `  ${name}: browser-wide idle trace, every page's focus blurred`,
+        );
+        console.log(
+          await idleTrace(
+            browserCdp,
+            IDLE_S,
+            path.join(TRACE, `${name}-blurred.json.gz`),
+          ),
+        );
         await browserCdp.detach();
       }
       const idlePct = median(idleWindows);
@@ -1148,7 +1432,10 @@ try {
         const { page, cdp } = pages[0]!;
         const id = sessionId(0);
         // Each window's rows (`${window}_frames_per_s`, ...): numbers of their own, never in ratio_max.
-        const rows = (prefix: string, paint: Awaited<ReturnType<typeof paintWindow>>) => {
+        const rows = (
+          prefix: string,
+          paint: Awaited<ReturnType<typeof paintWindow>>,
+        ) => {
           const row = (key: string, value: number, unit: string) =>
             perfRow({
               name: `${ROW}.${name}.${prefix}_${key}`,
@@ -1187,7 +1474,12 @@ try {
         await new Promise((resolve) => setTimeout(resolve, 2000));
         const openPct = await window(IDLE_S);
         const paint = await paintWindow(page, cdp, IDLE_S, sources);
-        console.log(describePaintWindow(`${name} idle, turn open, ${openPct.toFixed(2)} % CPU`, paint));
+        console.log(
+          describePaintWindow(
+            `${name} idle, turn open, ${openPct.toFixed(2)} % CPU`,
+            paint,
+          ),
+        );
         perfRow({
           name: `${ROW}.${name}.idle_open_cpu_pct`,
           p50: openPct,
@@ -1212,13 +1504,17 @@ try {
         const trickled = await paintWindow(page, cdp, IDLE_S, sources);
         trickling = false;
         await trickle;
-        console.log(describePaintWindow(`${name} turn open, a chunk a second`, trickled));
+        console.log(
+          describePaintWindow(`${name} turn open, a chunk a second`, trickled),
+        );
         rows("trickle_open", trickled);
         said({
           sessionUpdate: "tool_call_update",
           toolCallId: "paint-wait",
           status: "completed",
-          content: [{ type: "content", content: { type: "text", text: "green" } }],
+          content: [
+            { type: "content", content: { type: "text", text: "green" } },
+          ],
         });
         if (runGrow === 0) {
           emit(id, "mux", "turn_result", { status: "completed" });
@@ -1257,13 +1553,42 @@ try {
           await shownCdp.send("Profiler.enable");
           await shownCdp.send("Profiler.start");
         }
+        // BENCH_ALLOC=DIR: a sampling heap profile (what the page allocates, by stack) of the first streaming window.
+        const allocDir =
+          process.env.BENCH_ALLOC && round === 0
+            ? process.env.BENCH_ALLOC
+            : undefined;
+        if (allocDir) {
+          await shownCdp.send("HeapProfiler.enable");
+          await shownCdp.send("HeapProfiler.startSampling", {
+            samplingInterval: 16384,
+            includeObjectsCollectedByMajorGC: true,
+            includeObjectsCollectedByMinorGC: true,
+          });
+        }
+        // BENCH_PROBE_RESET=EXPR: evaluated in the shown page as the first streaming window starts (zeroes a probe's counters).
+        if (process.env.BENCH_PROBE_RESET && round === 0)
+          await pages.at(-1)!.page.evaluate(process.env.BENCH_PROBE_RESET);
+        // TRACE_STREAM=DIR: a browser-wide trace of the first streaming window (style, layout, paint by name).
+        const streamTraceCdp =
+          process.env.TRACE_STREAM && round === 0
+            ? await browser.newBrowserCDPSession()
+            : undefined;
+        const stopStreamTrace = streamTraceCdp
+          ? await startIdleTrace(streamTraceCdp)
+          : undefined;
         streamWindows.push(
           await window(STREAM_S, async () => {
             const began = performance.now();
             const total = sent + Math.ceil(TPS * STREAM_S);
             const from = sent;
             while (sent < total) {
-              const due = Math.min(total, from + Math.floor(((performance.now() - began) / 1000) * TPS) + 1);
+              const due = Math.min(
+                total,
+                from +
+                  Math.floor(((performance.now() - began) / 1000) * TPS) +
+                  1,
+              );
               for (; sent < due; sent++)
                 emit(shown, "in", "agent_message_chunk", {
                   method: "session/update",
@@ -1280,6 +1605,74 @@ try {
             }
           }),
         );
+        // BENCH_PROBE=1: what the shown page holds once the first streaming window ends (rows mounted, nodes, animations).
+        if (process.env.BENCH_PROBE === "1" && round === 0)
+          console.log(
+            `  ${name}: probe ${JSON.stringify(
+              await pages.at(-1)!.page.evaluate(() => {
+                const thread = document.querySelector(".acpmux-thread");
+                const all = document.getAnimations();
+                const kinds: Record<string, number> = {};
+                for (const a of all) {
+                  const t = (a.effect as KeyframeEffect | null)
+                    ?.target as Element | null;
+                  const k = `${a.playState}:${(a as CSSAnimation).animationName ?? a.constructor.name}:${t?.className?.toString().split(" ")[0] ?? "?"}`;
+                  kinds[k] = (kinds[k] ?? 0) + 1;
+                }
+                const scroller = thread
+                  ?.closest(".acpmux-scroll")
+                  ?.getBoundingClientRect();
+                const shown = [...(thread?.children ?? [])].filter((row) => {
+                  const box = row.getBoundingClientRect();
+                  return (
+                    scroller &&
+                    box.height > 0 &&
+                    box.bottom > scroller.top &&
+                    box.top < scroller.bottom
+                  );
+                }).length;
+                return {
+                  view: scroller
+                    ? [Math.round(scroller.width), Math.round(scroller.height)]
+                    : undefined,
+                  shown,
+                  rows: thread?.children.length,
+                  threadNodes: thread?.getElementsByTagName("*").length,
+                  nodes: document.getElementsByTagName("*").length,
+                  animations: all.length,
+                  kinds,
+                };
+              }),
+            )}`,
+          );
+        // BENCH_PROBE_JS=FILE: an expression (a page-side experiment) evaluated in the shown page once the first streaming
+        // window ends, its result printed.
+        if (process.env.BENCH_PROBE_JS && round === 0)
+          console.log(
+            `  ${name}: probe_js ${JSON.stringify(await pages.at(-1)!.page.evaluate(fs.readFileSync(process.env.BENCH_PROBE_JS, "utf8")))}`,
+          );
+        if (stopStreamTrace) {
+          fs.mkdirSync(process.env.TRACE_STREAM!, { recursive: true });
+          const file = path.join(
+            process.env.TRACE_STREAM!,
+            `${name}-streaming.trace.json.gz`,
+          );
+          console.log(
+            `  ${name}: streaming trace (${file}):\n${await stopStreamTrace(file)}`,
+          );
+          await streamTraceCdp!.detach();
+        }
+        if (allocDir) {
+          const { profile: heap } = (await shownCdp.send(
+            "HeapProfiler.stopSampling",
+          )) as { profile: unknown };
+          fs.mkdirSync(allocDir, { recursive: true });
+          const file = path.join(allocDir, `${name}-streaming.heapprofile`);
+          fs.writeFileSync(file, JSON.stringify(heap));
+          console.log(
+            `chat-100k-flat: allocation profile of ${name} streaming: ${file}`,
+          );
+        }
         if (profile && round === 0) {
           const { profile: cpu } = (await shownCdp.send("Profiler.stop")) as {
             profile: unknown;
@@ -1287,7 +1680,9 @@ try {
           fs.mkdirSync(profile, { recursive: true });
           const file = path.join(profile, `${name}-streaming.cpuprofile`);
           fs.writeFileSync(file, JSON.stringify(cpu));
-          console.log(`chat-100k-flat: CPU profile of ${name} streaming: ${file}`);
+          console.log(
+            `chat-100k-flat: CPU profile of ${name} streaming: ${file}`,
+          );
         }
         if (runGrow === 0) {
           emit(shown, "mux", "turn_result", { status: "completed" });
@@ -1298,7 +1693,10 @@ try {
       const streamPct = median(streamWindows);
       const batches = await pages
         .at(-1)!
-        .page.evaluate(() => (globalThis as unknown as { benchBatches: number }).benchBatches);
+        .page.evaluate(
+          () =>
+            (globalThis as unknown as { benchBatches: number }).benchBatches,
+        );
       console.log(
         `  ${name}: shown page committed ${batches} DOM batches over ${REPEAT} streaming windows (${sent} chunks)`,
       );
@@ -1306,17 +1704,24 @@ try {
         `  ${name}: idle windows ${idleWindows.map((v) => v.toFixed(2)).join(", ")}; streaming ${streamWindows.map((v) => v.toFixed(2)).join(", ")}`,
       );
       await new Promise((resolve) => setTimeout(resolve, 1000));
-      for (const { cdp } of pages) await cdp.send("HeapProfiler.collectGarbage");
+      for (const { cdp } of pages)
+        await cdp.send("HeapProfiler.collectGarbage");
       await new Promise((resolve) => setTimeout(resolve, 1500));
       const pids = renderers(root);
       const mb = pids.reduce((sum, pid) => sum + pssMB(pid), 0);
       // heap MB: the JS heap the pages' one renderer uses after that collection (cmux-page's pages share an isolate,
       // so the shown page's reading is every page's), and its DOM.
       const shownPage = pages.at(-1)!;
-      const { usedSize } = (await shownPage.cdp.send("Runtime.getHeapUsage")) as { usedSize: number };
+      const { usedSize } = (await shownPage.cdp.send(
+        "Runtime.getHeapUsage",
+      )) as { usedSize: number };
       const heapMb = usedSize / 1048576;
-      const elements = await shownPage.page.evaluate(() => document.getElementsByTagName("*").length);
-      console.log(`  ${name}: JS heap ${heapMb.toFixed(1)} MB; shown page ${elements} elements`);
+      const elements = await shownPage.page.evaluate(
+        () => document.getElementsByTagName("*").length,
+      );
+      console.log(
+        `  ${name}: JS heap ${heapMb.toFixed(1)} MB; shown page ${elements} elements`,
+      );
       if (process.env.CPU_PROFILE_S) {
         // CPU_PROFILE_S=N: N s of the renderer's JS, by self time, from the first (hidden) page and the shown page.
         for (const at of [0, pages.length - 1]) {
@@ -1324,12 +1729,18 @@ try {
           await cdp.send("Profiler.enable");
           await cdp.send("Profiler.setSamplingInterval", { interval: 500 });
           await cdp.send("Profiler.start");
-          await new Promise((resolve) => setTimeout(resolve, Number(process.env.CPU_PROFILE_S) * 1000));
+          await new Promise((resolve) =>
+            setTimeout(resolve, Number(process.env.CPU_PROFILE_S) * 1000),
+          );
           const { profile } = (await cdp.send("Profiler.stop")) as {
             profile: {
               nodes: {
                 id: number;
-                callFrame: { functionName: string; url: string; lineNumber: number };
+                callFrame: {
+                  functionName: string;
+                  url: string;
+                  lineNumber: number;
+                };
                 parent?: number;
                 children?: number[];
               }[];
@@ -1338,10 +1749,13 @@ try {
             };
           };
           const self = new Map<number, number>();
-          profile.samples.forEach((id, i) => self.set(id, (self.get(id) ?? 0) + (profile.timeDeltas[i] ?? 0)));
+          profile.samples.forEach((id, i) =>
+            self.set(id, (self.get(id) ?? 0) + (profile.timeDeltas[i] ?? 0)),
+          );
           const byId = new Map(profile.nodes.map((n) => [n.id, n]));
           const parentOf = new Map<number, number>();
-          for (const n of profile.nodes) for (const c of n.children ?? []) parentOf.set(c, n.id);
+          for (const n of profile.nodes)
+            for (const c of n.children ?? []) parentOf.set(c, n.id);
           const name = (id: number) => {
             const f = byId.get(id)!.callFrame;
             return `${f.functionName || "(anon)"} ${f.url.split("/").pop()}:${f.lineNumber + 1}`;
@@ -1351,16 +1765,26 @@ try {
           for (const [id, us] of self) {
             bySelf.set(name(id), (bySelf.get(name(id)) ?? 0) + us);
             const stack: string[] = [];
-            for (let at = id as number | undefined; at !== undefined && stack.length < 8; at = parentOf.get(at))
+            for (
+              let at = id as number | undefined;
+              at !== undefined && stack.length < 8;
+              at = parentOf.get(at)
+            )
               stack.push(name(at));
             const key = stack.join(" < ");
             byStack.set(key, (byStack.get(key) ?? 0) + us);
           }
           const total = [...self.values()].reduce((a, b) => a + b, 0);
-          console.log(`CPUPROF page ${at}: ${(total / 1000).toFixed(0)} ms sampled`);
-          for (const [k, us] of [...bySelf].sort((a, b) => b[1] - a[1]).slice(0, 25))
+          console.log(
+            `CPUPROF page ${at}: ${(total / 1000).toFixed(0)} ms sampled`,
+          );
+          for (const [k, us] of [...bySelf]
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 25))
             console.log(`CPUPROF self ${(us / 1000).toFixed(1)} ms ${k}`);
-          for (const [k, us] of [...byStack].sort((a, b) => b[1] - a[1]).slice(0, 12))
+          for (const [k, us] of [...byStack]
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 12))
             console.log(`CPUPROF stack ${(us / 1000).toFixed(1)} ms ${k}`);
           await cdp.send("Profiler.disable");
         }
@@ -1368,7 +1792,10 @@ try {
       if (process.env.BENCH_LOG_ASKS) {
         for (const [i, { page }] of pages.entries()) {
           const n = await page
-            .evaluate(() => `${document.visibilityState} ${document.getElementsByTagName("*").length}`)
+            .evaluate(
+              () =>
+                `${document.visibilityState} ${document.getElementsByTagName("*").length}`,
+            )
             .catch((e) => String(e).slice(0, 80));
           console.log(`PAGEDOM ${name} ${i} ${n}`);
         }
@@ -1386,13 +1813,17 @@ try {
         for (const [label, { cdp }] of which) {
           await cdp.send("HeapProfiler.enable");
           const chunks: string[] = [];
-          const onChunk = (event: { chunk: string }) => chunks.push(event.chunk);
+          const onChunk = (event: { chunk: string }) =>
+            chunks.push(event.chunk);
           cdp.on("HeapProfiler.addHeapSnapshotChunk", onChunk);
           await cdp.send("HeapProfiler.takeHeapSnapshot", {
             reportProgress: false,
           } as never);
           cdp.off("HeapProfiler.addHeapSnapshotChunk", onChunk);
-          fs.writeFileSync(path.join(HEAP_SNAPSHOT, `${name}-${label}.heapsnapshot`), chunks.join(""));
+          fs.writeFileSync(
+            path.join(HEAP_SNAPSHOT, `${name}-${label}.heapsnapshot`),
+            chunks.join(""),
+          );
         }
       }
       if (HEAP_RETAINERS) {
@@ -1401,10 +1832,18 @@ try {
         // class over the empty launch of the same count (heapRetainers.ts).
         try {
           const browserCdp = await browser.newBrowserCDPSession();
-          const events: { ph?: string; pid?: number; args?: { dumps?: { allocators?: Record<string, unknown> } } }[] =
-            [];
-          browserCdp.on("Tracing.dataCollected", (event: { value: typeof events }) => events.push(...event.value));
-          const complete = new Promise((resolve) => browserCdp.once("Tracing.tracingComplete", resolve));
+          const events: {
+            ph?: string;
+            pid?: number;
+            args?: { dumps?: { allocators?: Record<string, unknown> } };
+          }[] = [];
+          browserCdp.on(
+            "Tracing.dataCollected",
+            (event: { value: typeof events }) => events.push(...event.value),
+          );
+          const complete = new Promise((resolve) =>
+            browserCdp.once("Tracing.tracingComplete", resolve),
+          );
           await browserCdp.send("Tracing.start", {
             traceConfig: {
               includedCategories: ["disabled-by-default-memory-infra"],
@@ -1423,46 +1862,86 @@ try {
             const allocators = event.args?.dumps?.allocators as
               | Record<string, { attrs?: Record<string, { value?: string }> }>
               | undefined;
-            if (event.ph !== "v" || !allocators || !rendererPids.has(event.pid!)) continue;
+            if (
+              event.ph !== "v" ||
+              !allocators ||
+              !rendererPids.has(event.pid!)
+            )
+              continue;
             const sizes = Object.entries(allocators)
               .map(([key, value]) => {
                 const attr = value.attrs?.effective_size ?? value.attrs?.size;
-                return [key, attr?.value ? parseInt(attr.value, 16) / 1048576 : 0] as const;
+                return [
+                  key,
+                  attr?.value ? parseInt(attr.value, 16) / 1048576 : 0,
+                ] as const;
               })
-              .filter(([key, size]) => key.split("/").length <= 3 && size >= 0.5 && !key.includes("0x"))
+              .filter(
+                ([key, size]) =>
+                  key.split("/").length <= 3 &&
+                  size >= 0.5 &&
+                  !key.includes("0x"),
+              )
               .sort((a, b) => a[0].localeCompare(b[0]));
-            console.log(`heap-retainers ${name}: renderer ${event.pid} allocators (MB):`);
-            for (const [key, size] of sizes) console.log(`  ${size.toFixed(1).padStart(8)}  ${key}`);
+            console.log(
+              `heap-retainers ${name}: renderer ${event.pid} allocators (MB):`,
+            );
+            for (const [key, size] of sizes)
+              console.log(`  ${size.toFixed(1).padStart(8)}  ${key}`);
           }
           await browserCdp.detach();
         } catch (error) {
-          console.log(`heap-retainers ${name}: no memory-infra dump (${String(error).slice(0, 200)})`);
+          console.log(
+            `heap-retainers ${name}: no memory-infra dump (${String(error).slice(0, 200)})`,
+          );
         }
         // Each React component on the shown page drawn from a `rows` list, with that list's length: the rows a view
         // holds, beside the rows its chat holds.
         const rowLists = await shownPage.page.evaluate(() => {
           const out: string[] = [];
           const seen = new Set<unknown>();
-          type Fiber = { child?: Fiber; sibling?: Fiber; memoizedProps?: Record<string, unknown>; type?: unknown };
+          type Fiber = {
+            child?: Fiber;
+            sibling?: Fiber;
+            memoizedProps?: Record<string, unknown>;
+            type?: unknown;
+          };
           const nameOf = (type: unknown): string =>
             typeof type === "function"
-              ? (type as { displayName?: string; name?: string }).displayName || (type as { name: string }).name
+              ? (type as { displayName?: string; name?: string }).displayName ||
+                (type as { name: string }).name
               : typeof type === "object" && type !== null
-                ? nameOf((type as { type?: unknown; render?: unknown }).type ?? (type as { render?: unknown }).render)
+                ? nameOf(
+                    (type as { type?: unknown; render?: unknown }).type ??
+                      (type as { render?: unknown }).render,
+                  )
                 : String(type);
-          const roots = [document, ...document.querySelectorAll("body, body > *")];
+          const roots = [
+            document,
+            ...document.querySelectorAll("body, body > *"),
+          ];
           for (const node of roots) {
             const key = Object.keys(node).find(
-              (k) => k.startsWith("__reactContainer$") || k.startsWith("__reactFiber$"),
+              (k) =>
+                k.startsWith("__reactContainer$") ||
+                k.startsWith("__reactFiber$"),
             );
             if (!key) continue;
-            const stack: Fiber[] = [(node as unknown as Record<string, Fiber>)[key]!];
+            const stack: Fiber[] = [
+              (node as unknown as Record<string, Fiber>)[key]!,
+            ];
             while (stack.length && out.length < 40) {
               const fiber = stack.pop()!;
               if (!fiber || seen.has(fiber)) continue;
               seen.add(fiber);
-              for (const [prop, value] of Object.entries(fiber.memoizedProps ?? {}))
-                if (Array.isArray(value) && value.length > 200 && !seen.has(value)) {
+              for (const [prop, value] of Object.entries(
+                fiber.memoizedProps ?? {},
+              ))
+                if (
+                  Array.isArray(value) &&
+                  value.length > 200 &&
+                  !seen.has(value)
+                ) {
                   seen.add(value);
                   out.push(`${nameOf(fiber.type)}.${prop}=${value.length}`);
                 }
@@ -1473,10 +1952,16 @@ try {
           return out;
         });
         console.log(`heap-retainers ${name}: row lists ${rowLists.join(" ")}`);
-        const domCounters = (await shownPage.cdp.send("Memory.getDOMCounters")) as Record<string, number>;
-        console.log(`heap-retainers ${name}: shown page DOM counters ${JSON.stringify(domCounters)}`);
+        const domCounters = (await shownPage.cdp.send(
+          "Memory.getDOMCounters",
+        )) as Record<string, number>;
+        console.log(
+          `heap-retainers ${name}: shown page DOM counters ${JSON.stringify(domCounters)}`,
+        );
         const snapshot = await takeSnapshot(shownPage.cdp);
-        const base = name.startsWith("empty") ? undefined : retainerBase.get(count);
+        const base = name.startsWith("empty")
+          ? undefined
+          : retainerBase.get(count);
         const summary = printRetainers(name, snapshot, base);
         if (name.startsWith("empty")) retainerBase.set(count, summary);
       }
@@ -1487,7 +1972,10 @@ try {
           const { metrics } = (await cdp.send("Performance.getMetrics")) as {
             metrics: { name: string; value: number }[];
           };
-          return (metrics.find((metric) => metric.name === "ThreadTime")?.value ?? 0) * 1000;
+          return (
+            (metrics.find((metric) => metric.name === "ThreadTime")?.value ??
+              0) * 1000
+          );
         };
         const resizeMs: number[] = [];
         const resizeCpuMs: number[] = [];
@@ -1498,7 +1986,9 @@ try {
           const drawn = await page.evaluate(
             () =>
               new Promise<number>((resolve) =>
-                requestAnimationFrame(() => requestAnimationFrame(() => resolve(performance.now()))),
+                requestAnimationFrame(() =>
+                  requestAnimationFrame(() => resolve(performance.now())),
+                ),
               ),
           );
           resizeMs.push(drawn - from);
@@ -1511,7 +2001,10 @@ try {
             `resize cpu ms ${resizeCpuMs.map((v) => v.toFixed(0)).join(", ")} (median ${median(resizeCpuMs).toFixed(0)})`,
         );
       }
-      if (rebuilds) console.log(`  ${name}: ${rebuilds} hidden page(s) rebuilt their document`);
+      if (rebuilds)
+        console.log(
+          `  ${name}: ${rebuilds} hidden page(s) rebuilt their document`,
+        );
       // What each hidden page holds focus on after its idle windows: a focused field blinks its caret, a main frame each
       // blink (the blur at the hide above), so a hidden page that took focus back (a rebuilt document) reads here.
       if (count > 1) {
@@ -1569,7 +2062,9 @@ try {
         p95: idleGcWindows,
         unit: "count",
       });
-      console.log(`${name} | ${row.renderers} | ${idlePct.toFixed(2)} | ${streamPct.toFixed(2)} | ${mb.toFixed(1)}`);
+      console.log(
+        `${name} | ${row.renderers} | ${idlePct.toFixed(2)} | ${streamPct.toFixed(2)} | ${mb.toFixed(1)}`,
+      );
       perfRow({
         name: `${ROW}.${name}.idle_cpu_pct`,
         p50: idlePct,
@@ -1604,7 +2099,9 @@ try {
     }
   };
 
-  console.log("launch | renderers | idle CPU % | streaming CPU % | renderer MB");
+  console.log(
+    "launch | renderers | idle CPU % | streaming CPU % | renderer MB",
+  );
   // CASES=main runs every case but grown xN; CASES=grown-many runs only empty xN and grown xN (20 chats taking 100k rows
   // each live takes about 28 minutes on a 4-vCPU runner, so the perf cron runs it as a part of its own); CASES=all
   // runs every case. The grown-many max is chat_100k_flat.grown_many.ratio_max, and the goal reads the worse of the two.
@@ -1645,7 +2142,16 @@ try {
   // chosen: alternating long and empty windows in one launch (a launch is one renderer and V8 isolate, so the two
   // would share a heap and its collections), or a floor on the xN denominator (empty xN idles at 1.7-3.3 %, so a
   // floor that steadied the ratio would sit on the values it compares and hide a real difference).
-  const emptyMany = CASES === "running" ? undefined : await runLaunch(`empty_x${CHATS}`, small, CHATS);
+  // PROFILE_EMPTY=1: profile empty xN too, so its streaming window reads beside the grown one's.
+  const emptyMany =
+    CASES === "running"
+      ? undefined
+      : await runLaunch(
+          `empty_x${CHATS}`,
+          small,
+          CHATS,
+          process.env.PROFILE_EMPTY === "1" ? { profile: PROFILE } : {},
+        );
   const many: [string, Launch][] = [];
   if (emptyMany && CASES !== "grown-many")
     many.push([
@@ -1655,7 +2161,12 @@ try {
         match: emptyMany,
       }),
     ]);
-  if (emptyMany && CASES !== "main" && CASES !== "long" && CASES !== "long-many")
+  if (
+    emptyMany &&
+    CASES !== "main" &&
+    CASES !== "long" &&
+    CASES !== "long-many"
+  )
     many.push([
       `grown_x${CHATS}`,
       await runLaunch(`grown_x${CHATS}`, small, CHATS, {
@@ -1682,11 +2193,18 @@ try {
     );
     for (const [label, big] of many) pairs.push([label, big, base]);
   }
-  const cpuRatio = (a: number, b: number) => Math.max(a, CPU_FLOOR_PCT) / Math.max(b, CPU_FLOOR_PCT);
+  const cpuRatio = (a: number, b: number) =>
+    Math.max(a, CPU_FLOOR_PCT) / Math.max(b, CPU_FLOOR_PCT);
   const ratios: [string, number][] = [];
   for (const [label, big, base] of pairs) {
-    ratios.push([`${label}.idle_cpu_ratio`, cpuRatio(big.idlePct, base.idlePct)]);
-    ratios.push([`${label}.stream_cpu_ratio`, cpuRatio(big.streamPct, base.streamPct)]);
+    ratios.push([
+      `${label}.idle_cpu_ratio`,
+      cpuRatio(big.idlePct, base.idlePct),
+    ]);
+    ratios.push([
+      `${label}.stream_cpu_ratio`,
+      cpuRatio(big.streamPct, base.streamPct),
+    ]);
     ratios.push([`${label}.renderer_mb_ratio`, big.mb / base.mb]);
   }
   for (const [name, value] of ratios) {
@@ -1712,7 +2230,9 @@ try {
     });
   }
   const [worst, max] = ratios.reduce((a, b) => (b[1] > a[1] ? b : a));
-  console.log(`chat-100k-flat: worst ratio ${max.toFixed(2)}x (${worst}); target 1.2x`);
+  console.log(
+    `chat-100k-flat: worst ratio ${max.toFixed(2)}x (${worst}); target 1.2x`,
+  );
   const maxRow = `${ROW}.ratio_max`;
   perfRow({
     name: maxRow,
@@ -1728,10 +2248,14 @@ try {
     .map(([label, big]) => [label, big.settleS] as [string, number])
     .reduce((a, b) => (b[1] > a[1] ? b : a));
   const emptySettle = Math.max(...pairs.map(([, , base]) => base.settleS));
-  const cappedLaunches = [...new Set(pairs.flatMap(([, big, base]) => [big, base]))].filter((l) => l.capped);
+  const cappedLaunches = [
+    ...new Set(pairs.flatMap(([, big, base]) => [big, base])),
+  ].filter((l) => l.capped);
   console.log(
     `chat-100k-flat: longest CPU settle ${settleMax.toFixed(1)} s (${slowest}); empty ${emptySettle.toFixed(1)} s` +
-      (cappedLaunches.length ? `; hit the ${SETTLE_MAX_S} s cap: ${cappedLaunches.map((l) => l.name).join(", ")}` : ""),
+      (cappedLaunches.length
+        ? `; hit the ${SETTLE_MAX_S} s cap: ${cappedLaunches.map((l) => l.name).join(", ")}`
+        : ""),
   );
   perfRow({
     name: `${ROW}.cpu_settle_capped`,

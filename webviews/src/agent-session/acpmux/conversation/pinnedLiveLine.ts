@@ -82,10 +82,18 @@ function clear(rows: Pinned) {
 }
 
 /// The rows over `live` (earlier siblings), nearest first, until one ends more than `reach` above it.
-function rowsAbove(live: HTMLElement, reach: number): { row: HTMLElement; bottom: number }[] {
+function rowsAbove(
+  live: HTMLElement,
+  reach: number,
+): { row: HTMLElement; bottom: number }[] {
   const out: { row: HTMLElement; bottom: number }[] = [];
-  for (let at = live.previousElementSibling; at; at = at.previousElementSibling) {
-    if (!(at instanceof HTMLElement) || !at.classList.contains("acpmux-row")) continue;
+  for (
+    let at = live.previousElementSibling;
+    at;
+    at = at.previousElementSibling
+  ) {
+    if (!(at instanceof HTMLElement) || !at.classList.contains("acpmux-row"))
+      continue;
     const bottom = at.offsetTop + at.offsetHeight;
     if (bottom < live.offsetTop - reach) break;
     if (at.offsetHeight > 0) out.push({ row: at, bottom });
@@ -96,9 +104,17 @@ function rowsAbove(live: HTMLElement, reach: number): { row: HTMLElement; bottom
 /// Whether the nearest row over `live` is the one `rows` was taken under, ending where it did. O(1).
 function sameAbove(rows: Pinned, live: HTMLElement): boolean {
   let at = live.previousElementSibling;
-  while (at && !(at instanceof HTMLElement && at.classList.contains("acpmux-row"))) at = at.previousElementSibling;
+  while (
+    at &&
+    !(at instanceof HTMLElement && at.classList.contains("acpmux-row"))
+  )
+    at = at.previousElementSibling;
   if (at !== rows.first) return false;
-  return !at || (at as HTMLElement).offsetTop + (at as HTMLElement).offsetHeight === rows.firstBottom;
+  return (
+    !at ||
+    (at as HTMLElement).offsetTop + (at as HTMLElement).offsetHeight ===
+      rows.firstBottom
+  );
 }
 
 /// The row over `from` (it, or its nearest earlier sibling row) as the next one `reachAbove` reads.
@@ -150,11 +166,14 @@ const PRECEDING = 2;
 /// A row over the line not yet listed that plays a translate of its own (a glide, tailGlide.ts) is listed
 /// now, within the pin's reach: drawn down from its place it can pass the line's top from farther up than
 /// the held place reaches, and only it can.
-function playingOn(thread: HTMLElement, rows: Pinned): Map<Element, Animation[]> {
+function playingOn(
+  thread: HTMLElement,
+  rows: Pinned,
+): Map<Element, Animation[]> {
   const out = new Map<Element, Animation[]>();
   if (typeof thread.getAnimations !== "function") return out;
   const listed = rows.listed;
-  for (const animation of thread.getAnimations({ subtree: true })) {
+  for (const animation of threadAnimations(thread)) {
     const effect = animation.effect as KeyframeEffect | null;
     const target = effect?.target;
     if (!target || effect.pseudoElement) continue;
@@ -180,6 +199,33 @@ function playingOn(thread: HTMLElement, rows: Pinned): Map<Element, Animation[]>
   return out;
 }
 
+/// Off unless `cmux.acpmux.flatStreamFrames` is "1" (a new behavior stays flagged until tried on a real phone): each
+/// chase frame reads the document's animations instead of the thread's subtree's. `getAnimations({ subtree: true })`
+/// walks every element under the thread each frame, so a streamed frame cost what the rows on screen hold: a grown
+/// chat's 72 mounted rows (850 elements) took 26.6 ms a second of the shown page's main thread against an empty chat's
+/// 6.9 (10 rows, 103 elements; chat-100k-flat grown_x2 at 2,000 rows, PROFILE=1). The document's list is the playing
+/// animations themselves (8 to 10 while a reply streams), and `playingOn` keeps only those on the thread's own rows.
+let flatFrames: boolean | undefined;
+export function flatStreamFrames(): boolean {
+  if (flatFrames !== undefined) return flatFrames;
+  try {
+    flatFrames =
+      globalThis.localStorage?.getItem("cmux.acpmux.flatStreamFrames") === "1";
+  } catch {
+    flatFrames = false;
+  }
+  return flatFrames;
+}
+
+/// The animations `playingOn` reads: the thread's subtree's, or with `flatStreamFrames` the document's (O(playing),
+/// not O(elements)); either way only those on the thread's own rows are kept.
+function threadAnimations(thread: HTMLElement): readonly Animation[] {
+  const doc = thread.ownerDocument;
+  if (flatStreamFrames() && typeof doc.getAnimations === "function")
+    return doc.getAnimations();
+  return thread.getAnimations({ subtree: true });
+}
+
 /// Draws the pinned live line of `thread` against the thread's offset `x`: the chase's frame calls
 /// it with the thread's translate. Each row over it is clipped where it would pass the line's drawn
 /// top. Nothing pinned: nothing drawn.
@@ -197,7 +243,9 @@ export function drawPinned(thread: HTMLElement, x: number): void {
   const above = rows.above.map(({ row, bottom }) => {
     const own = playing.get(row) ?? NONE;
     const slides = translatingOf(own);
-    const translate = slides.length ? row.ownerDocument.defaultView?.getComputedStyle(row).translate : undefined;
+    const translate = slides.length
+      ? row.ownerDocument.defaultView?.getComputedStyle(row).translate
+      : undefined;
     const offset = Number.parseFloat(translate?.split(" ")[1] ?? "") || 0;
     return { row, own, slides, over: bottom + held + offset - rows.top };
   });
@@ -228,7 +276,9 @@ export function drawPinned(thread: HTMLElement, x: number): void {
 
 /// The live line `thread` holds pinned now, if any: its translate is the pin's while it is held, so
 /// a motion's settle (VirtualTranscript.tsx `settleMotion`) leaves it on. O(1).
-export function pinnedLiveRow(thread: HTMLElement | null): HTMLElement | undefined {
+export function pinnedLiveRow(
+  thread: HTMLElement | null,
+): HTMLElement | undefined {
   return thread ? pinned.get(thread)?.live : undefined;
 }
 
@@ -256,13 +306,16 @@ function moving(row: HTMLElement): boolean {
 }
 
 function translating(row: HTMLElement): Animation[] {
-  return typeof row.getAnimations === "function" ? translatingOf(row.getAnimations()) : [];
+  return typeof row.getAnimations === "function"
+    ? translatingOf(row.getAnimations())
+    : [];
 }
 
 /// Of the animations on a row, those that play a translate.
 function translatingOf(animations: readonly Animation[]): Animation[] {
   return animations.filter((animation) => {
-    if (animation.playState === "finished" || animation.playState === "idle") return false;
+    if (animation.playState === "finished" || animation.playState === "idle")
+      return false;
     return keyframeKinds(animation.effect).translates;
   });
 }
@@ -270,7 +323,11 @@ function translatingOf(animations: readonly Animation[]): Animation[] {
 /// `hold`: the reader took the view. What the pin draws holds where it is (as the chase and the row
 /// glides hold, tailGlide `hold`), never played home under the reader's own scroll; the pin draws on
 /// once the view follows again.
-export function pinLiveLine(thread: HTMLElement | null, pin: boolean, hold = false): PinCarry | undefined {
+export function pinLiveLine(
+  thread: HTMLElement | null,
+  pin: boolean,
+  hold = false,
+): PinCarry | undefined {
   if (!thread) return undefined;
   const was = pinned.get(thread);
   if (was && !pin && hold && was.live.isConnected) {
@@ -278,9 +335,19 @@ export function pinLiveLine(thread: HTMLElement | null, pin: boolean, hold = fal
     return undefined;
   }
   // The line the pin holds is still the thread's live row: no query for it. O(1).
-  const still = pin && was?.live.parentElement === thread && was.live.dataset.rowId === LIVE_THINKING ? was.live : null;
+  const still =
+    pin &&
+    was?.live.parentElement === thread &&
+    was.live.dataset.rowId === LIVE_THINKING
+      ? was.live
+      : null;
   const found =
-    still ?? (pin ? thread.querySelector<HTMLElement>(`:scope > .acpmux-row[data-row-id="${LIVE_THINKING}"]`) : null);
+    still ??
+    (pin
+      ? thread.querySelector<HTMLElement>(
+          `:scope > .acpmux-row[data-row-id="${LIVE_THINKING}"]`,
+        )
+      : null);
   // A line that plays a translate of its own (a send's rise, a carry home) finishes it first: taken
   // mid-way, the pin's translate would lose to it, or cancelling it would jump the line. The next pass
   // takes it.
@@ -299,7 +366,10 @@ export function pinLiveLine(thread: HTMLElement | null, pin: boolean, hold = fal
     }
     if (was) clear(was);
     // A row over the line lies under its held place by at most the most the chase holds back.
-    const reach = Math.max(Math.abs(x), thread.ownerDocument.defaultView?.innerHeight ?? 0);
+    const reach = Math.max(
+      Math.abs(x),
+      thread.ownerDocument.defaultView?.innerHeight ?? 0,
+    );
     // Taken fresh, the line is drawn where the thread draws it (`cap` the thread's offset): the pin
     // starts from there, never jumping it by the offset the chase is still bringing home (105 px in
     // turn-transition-jumps steer-tools, the line taken again mid-chase after a steer's rise).
@@ -348,7 +418,9 @@ export function finishCarry(
   step: (px: number) => { ms: number; easing: string },
 ): void {
   if (!thread || !carry || carry.used) return;
-  const row = thread.querySelector<HTMLElement>(`:scope > .acpmux-row[data-row-id="${carry.id}"]`);
+  const row = thread.querySelector<HTMLElement>(
+    `:scope > .acpmux-row[data-row-id="${carry.id}"]`,
+  );
   if (!row || typeof row.animate !== "function") return;
   if (motionMode(thread.ownerDocument, row) !== "full") return;
   const { ms, easing } = step(carry.y);
@@ -364,7 +436,10 @@ export function finishCarry(
     const from = bottom - top + carry.y;
     if (from <= 0.25) continue;
     above.animate(
-      [{ clipPath: clipBottom(Math.ceil(from)) }, { clipPath: clipBottom(Math.floor(bottom - top)) }],
+      [
+        { clipPath: clipBottom(Math.ceil(from)) },
+        { clipPath: clipBottom(Math.floor(bottom - top)) },
+      ],
       timed,
     );
   }
