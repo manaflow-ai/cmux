@@ -330,7 +330,10 @@ impl Hub {
                     .map_err(|_| Err(super::auto_resume::retry_turn::busy()))?,
                 None => self.config.read().await,
             };
-            (QueueLimits::of(&cfg), super::person_hold::hold_ms(&cfg, &session.meta().name))
+            (
+                QueueLimits::of(&cfg),
+                super::person_hold::hold_ms(&cfg, &session.read_meta(|m| m.name.clone())),
+            )
         };
         // Claimed under the queue lock, as `restore_queue` takes them: a turn of agent messages
         // joins only a restored prompt its task claimed (`digest.rs` `take_joined`).
@@ -849,7 +852,7 @@ impl Hub {
             return Some(moving_error(session));
         }
         // A watched chat takes no prompt until it is taken over (`watch.rs`).
-        if session.meta().watching.is_some() {
+        if session.read_meta(|m| m.watching.clone()).is_some() {
             return Some(super::watch::read_only());
         }
         // A chat handing its conversation to a terminal takes no new prompt: the terminal
