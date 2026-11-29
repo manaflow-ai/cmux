@@ -1073,10 +1073,17 @@ def decide_with_facts(event_name: str, event: dict) -> tuple[tuple[str, str], di
     wanted = (pull and (idle_switch.strip() != "0" or sync_switch.strip() != "0" or green_wanted or carry_wanted
                         or rerun_wanted) and not full_ci_applies(event, one_shot))
     facts = head_facts(event) if wanted else None
+    read_runs: dict[tuple[str, str], list | None] = {}  # one actions/runs read per commit per run (green, rerun, carry)
+
+    def runs_once(repo: str, sha: str, token: str) -> list | None:
+        if (repo, sha) not in read_runs:
+            read_runs[(repo, sha)] = runs_at(repo, sha, token)
+        return read_runs[(repo, sha)]
+
     if facts and facts.get("base_merge_only") and (green_wanted or rerun_wanted):
         if idle_switch.strip() == "0" or not idle(facts, time.time()):
-            runs = runs_at(os.environ.get("GITHUB_REPOSITORY", ""), str(facts.get("previous") or ""),
-                           os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or "")
+            runs = runs_once(os.environ.get("GITHUB_REPOSITORY", ""), str(facts.get("previous") or ""),
+                             os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or "")
             facts = {**facts, "previous_green": green_previous(runs) if runs is not None else None}
             if rerun_wanted and runs is not None:
                 workflow = workflow_file(os.environ.get("GITHUB_WORKFLOW_REF"))
@@ -1090,7 +1097,7 @@ def decide_with_facts(event_name: str, event: dict) -> tuple[tuple[str, str], di
         previous = str(facts.get("previous") or "")
         token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
         landed = land_status_at(repo, previous, token) == "success"
-        runs = runs_at(repo, previous, token) if landed else None
+        runs = runs_once(repo, previous, token) if landed else None
         facts = {**facts, "previous_landed": landed and runs is not None and green_previous(runs)}
     return tier(event_name, event, switch, facts, None, idle_switch, land_switch, sync_switch, green_switch,
                 carry_switch, land_full_switch, labelled_switch, rerun_switch, "0", heavy_at_land_switch,
