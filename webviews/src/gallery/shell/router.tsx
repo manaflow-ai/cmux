@@ -149,5 +149,3 @@ export function createGalleryRouter(Layout: () => React.ReactNode, history?: Rou
   });
   return { router, variantRoute };
 }
-
-export type GalleryRouter = ReturnType<typeof createGalleryRouter>["router"];
