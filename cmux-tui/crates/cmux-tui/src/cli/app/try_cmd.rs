@@ -68,7 +68,7 @@ mod live;
 mod resolve;
 mod share;
 mod tip;
-use live::read_live;
+use resolve::read_live;
 
 pub(crate) use daemon_updates::spawn as spawn_daemon_updates;
 
@@ -1179,8 +1179,10 @@ fn try_live_checked(
 ) -> Result<live::Applied, String> {
     let t = Instant::now();
     let mut changes = Vec::new();
-    for wanted in files {
-        let to = store.fetch(wanted)?;
+    // Every file at once: on a slow link the seven downloads overlap instead of queueing.
+    let fetched = store.fetch_all(files);
+    for (wanted, to) in files.iter().zip(fetched) {
+        let to = to?;
         if let Some(path) = &to {
             check(path)?;
         }

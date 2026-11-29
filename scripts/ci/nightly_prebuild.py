@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from github_refusal import describe  # noqa: E402
 
 CONSUMER_JOB = "nightly-next-one"
 PREBUILD_JOB = "nightly-next-prebuild"
@@ -81,7 +82,9 @@ def gate(fetch: Fetch, repo: str, run_id: str) -> str:
     """'skip' when the consumer already passed its take step, else 'go'."""
     try:
         found = jobs(fetch, repo, run_id)
-    except Exception:  # noqa: BLE001 - PATCH: an unreadable API means build; a wasted compile is cheaper than a lost one
+    except Exception as error:  # noqa: BLE001 - PATCH: an unreadable API means build; a wasted compile is cheaper than a lost one
+        # Name the refusal (a spent github.token bucket answers 403 even with actions: read), never swallow it.
+        print(f"::warning title=nightly prebuild::the jobs read failed, building anyway: {describe(error)}", file=sys.stderr)
         return "go"
     return "skip" if consumer_passed_take(found.get(CONSUMER_JOB)) else "go"
 
@@ -98,7 +101,7 @@ def decide(fetch: Fetch, repo: str, run_id: str, waited: float, saw_start: bool)
             return "ready", saw_start
         job = jobs(fetch, repo, run_id).get(PREBUILD_JOB)
     except Exception as error:  # noqa: BLE001
-        return f"compile:the API failed ({error})", saw_start
+        return f"compile:the API failed ({describe(error)})", saw_start
     if job is None or job.get("conclusion") == "skipped":
         return "compile:no prebuild job in this run", saw_start
     status = job.get("status")
