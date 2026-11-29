@@ -27,29 +27,25 @@
 .cv-link-preview.ui-card{border:var(--cmux-hairline) solid transparent;--glass-elevation:var(--tooltip-shadow,var(--elevation-2))}
 .acpmux-pr-card__body{display:grid;gap:calc(var(--ds-space-2) + var(--grid-half-step));font-size:var(--text-detail);line-height:var(--text-detail--line-height);letter-spacing:var(--text-detail--letter-spacing);font-variant-numeric:tabular-nums}
 .acpmux-pr-card__titleRow{display:flex;align-items:flex-start;gap:var(--ds-space-2);min-width:0}
+.acpmux-pr-card__titleRow>.acpmux-pr-card__glyph{margin-top:4px}
 .acpmux-pr-card__title{display:-webkit-box;flex:1;min-width:0;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;color:var(--agent-text);font-size:var(--text-control);line-height:var(--text-control--line-height);font-weight:600;overflow-wrap:anywhere;letter-spacing:var(--text-control--letter-spacing)}
 /* Row 2: author left-aligned on the PR icon's rail, review & labels right. */
 .acpmux-pr-card__byline{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--ds-space-1) var(--ds-space-2);margin-top:calc(var(--grid-half-step) * -1);min-width:0}
 /* Provenance: blue owner/repo#N paired directly above the branch line. */
-.acpmux-pr-card__provenance{display:grid;grid-template-columns:minmax(0,1fr);justify-items:start;gap:var(--ds-space-1);min-width:0}
-.acpmux-pr-card__provenance .acpmux-pr-card__slot{grid-template-columns:minmax(0,1fr);justify-items:start;width:fit-content;max-width:100%}
+.acpmux-pr-card__provenance{display:grid;grid-template-columns:minmax(0,1fr);justify-items:start;gap:var(--ds-space-2);min-width:0}
+.acpmux-pr-card__provenance .acpmux-pr-card__slot{grid-template-columns:minmax(0,1fr);justify-items:start;width:100%;max-width:100%}
 .acpmux-pr-card__facts{display:inline-flex;align-items:center;gap:var(--ds-space-1);min-width:0;width:fit-content;max-width:100%;color:var(--agent-muted)}
 .acpmux-pr-card__ref{color:var(--agent-link);font-variant-numeric:tabular-nums;font-weight:500;text-decoration:underline;text-decoration-thickness:1px;text-decoration-color:color-mix(in srgb,currentColor 40%,transparent);text-underline-offset:3px;border-radius:var(--ds-radius-sm);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .acpmux-pr-card__facts:hover .acpmux-pr-card__ref{text-decoration-color:currentColor}
 .acpmux-pr-card__ref:focus-visible{outline:1.5px solid var(--agent-muted);outline-offset:1px}
-.acpmux-pr-card__copyBtn{display:inline-flex;flex:none;align-items:center;justify-content:center;width:var(--ds-control-icon);height:var(--ds-control-icon);padding:0;border:0;border-radius:var(--ds-radius-sm);background:transparent;color:var(--agent-muted);opacity:0;cursor:default}
-.acpmux-pr-card__facts:hover .acpmux-pr-card__copyBtn,.acpmux-pr-card__branches:hover .acpmux-pr-card__copyBtn,.acpmux-pr-card__copyBtn:focus-visible,.acpmux-pr-card__copyBtn[data-copied]{opacity:1}
-.acpmux-pr-card__copyBtn:hover,.acpmux-pr-card__copyBtn[data-copied]{color:var(--agent-text)}
-.acpmux-pr-card__copyBtn:hover{background:var(--ds-surface-hover)}
-.acpmux-pr-card__copyBtn:active{background:var(--ds-color-pressed)}
 /* State disc beside the title: open green, merged purple, closed red, draft grey. */
 .acpmux-pr-card__glyph{display:inline-flex;flex:none;align-items:center;justify-content:center;width:var(--ds-icon-20);height:var(--ds-icon-20);border-radius:50%;background:color-mix(in srgb,currentColor 16%,transparent);color:var(--agent-muted)}
-.acpmux-pr-card .cv-link-preview__icon{width:var(--ds-icon-20);align-self:center}
+.acpmux-pr-card .cv-link-preview__icon{width:var(--ds-icon-20);margin-top:calc(var(--grid-half-step) * 2.5)}
 .acpmux-pr-card__glyph[data-state=open]{color:var(--agent-status-success)}
 .acpmux-pr-card__glyph[data-state=merged]{color:var(--agent-status-merged)}
 .acpmux-pr-card__glyph[data-state=closed]{color:var(--agent-status-failure)}
 .acpmux-pr-card__glyph[data-state=draft]{color:var(--agent-muted)}
-/* Author + updated time, centered optically on the 20px icon disc rail (2px + 16px + 6px + 4px gap = 28px). */
+/* Author + updated time, avatar centered under the 20px PR icon, name on the title rail (2px + 16px + 6px + 4px gap = 28px). */
 .acpmux-pr-card__who{display:inline-flex;align-items:center;gap:var(--ds-space-1);min-width:0;color:var(--agent-muted)}
 .acpmux-pr-card__avatar{flex:none;width:var(--ds-icon-16);height:var(--ds-icon-16);margin-inline:var(--grid-half-step) calc(var(--ds-space-1) + var(--grid-half-step));border-radius:50%;object-fit:cover;background:var(--ds-surface-hover)}
 .acpmux-pr-card__monogram{display:inline-flex;flex:none;align-items:center;justify-content:center;width:var(--ds-icon-16);height:var(--ds-icon-16);margin-inline:var(--grid-half-step) calc(var(--ds-space-1) + var(--grid-half-step));border-radius:50%;background:var(--ds-surface-hover);color:var(--agent-text);font-size:var(--text-caption);font-weight:600;line-height:1}
@@ -87,19 +83,24 @@
 a.acpmux-pr-card__checkRow:hover{background:var(--ds-surface-hover)}
 .acpmux-pr-card__checkIcon{display:inline-flex;flex:none;align-items:center;justify-content:center;width:var(--ds-icon-12);height:var(--ds-icon-12);color:var(--agent-status-failure)}
 .acpmux-pr-card__checkRow[data-state=base] .acpmux-pr-card__checkIcon,.acpmux-pr-card__checkRow[data-state=base] .acpmux-pr-card__checkName{color:var(--agent-muted)}
-.acpmux-pr-card__checkSpin{width:var(--ds-space-2);height:var(--ds-space-2);border:1.5px solid var(--agent-status-warning);border-top-color:transparent;border-radius:50%}
+.acpmux-pr-card__checkDot{width:calc(var(--grid-half-step) * 3);height:calc(var(--grid-half-step) * 3);border-radius:50%;background:var(--agent-status-warning)}
 .acpmux-pr-card__checkName{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .acpmux-pr-card__checkArrow{flex:none;color:var(--agent-muted);opacity:0}
 a.acpmux-pr-card__checkRow:is(:hover,:focus-visible) .acpmux-pr-card__checkArrow{opacity:1}
 .acpmux-pr-card__checkMore{padding:0 calc(var(--ds-space-1) + var(--grid-half-step));color:var(--agent-muted);font-size:var(--text-caption)}
 .acpmux-pr-card__sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-/* Branch line: content-fit hover pill with a standalone copy button sitting outside it. */
-.acpmux-pr-card__branches{display:inline-flex;align-items:center;gap:var(--ds-space-1);width:fit-content;max-width:100%;min-width:0;color:var(--agent-muted);font-family:var(--cv-code-font,var(--cv-mono,ui-monospace,"SF Mono",Menlo,monospace));font-size:var(--text-caption);line-height:16px}
-.acpmux-pr-card__branchChip{display:inline-flex;align-items:center;gap:var(--ds-space-1);min-width:0;padding:var(--cmux-hairline) var(--ds-space-1);margin:calc(var(--cmux-hairline) * -1) 0 calc(var(--cmux-hairline) * -1) calc(var(--ds-space-1) * -1);border-radius:var(--ds-radius-sm)}
-.acpmux-pr-card__branches:hover .acpmux-pr-card__branchChip,.acpmux-pr-card__branches:has(.acpmux-pr-card__copyBtn:focus-visible,.acpmux-pr-card__copyBtn[data-copied]) .acpmux-pr-card__branchChip{background:var(--ds-surface-hover);color:var(--agent-text)}
-.acpmux-pr-card__branch{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.acpmux-pr-card__branchArrow{flex:none;opacity:0.6}
-.acpmux-pr-card__branchHead{color:var(--agent-soft,var(--agent-text))}
+/* Branch row: bare at rest (branch icon + head branch + subtle copy icon), full row clicks to copy. */
+.acpmux-pr-card__branches{display:inline-flex;align-items:center;gap:calc(var(--grid-half-step) * 2.5);width:fit-content;max-width:calc(100% + var(--grid-half-step) * 5);min-width:0;padding:var(--grid-half-step) calc(var(--grid-half-step) * 2.5);margin:calc(var(--grid-half-step) * -1) calc(var(--grid-half-step) * -2.5);border:0;border-radius:var(--ds-radius-sm);background:transparent;color:var(--agent-muted);font-family:var(--cv-code-font,var(--cv-mono,ui-monospace,"SF Mono",Menlo,monospace));font-size:var(--text-caption);line-height:16px;text-align:left;cursor:default}
+.acpmux-pr-card__branches[data-placeholder]{padding:0;margin:0}
+button.acpmux-pr-card__branches:hover{background:var(--ds-surface-hover);color:var(--agent-text)}
+button.acpmux-pr-card__branches:active{background:var(--ds-color-pressed)}
+button.acpmux-pr-card__branches:focus-visible{outline:var(--cmux-focus-ring-width) solid var(--agent-muted);outline-offset:1px}
+.acpmux-pr-card__branchIcon{display:inline-flex;flex:none;align-items:center;justify-content:center;color:color-mix(in srgb,var(--agent-muted) 70%,transparent)}
+button.acpmux-pr-card__branches:hover .acpmux-pr-card__branchIcon{color:var(--agent-muted)}
+.acpmux-pr-card__branch{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.acpmux-pr-card__branchCopy{display:inline-flex;flex:none;align-items:center;justify-content:center;color:color-mix(in srgb,var(--agent-muted) 65%,transparent)}
+button.acpmux-pr-card__branches:hover .acpmux-pr-card__branchCopy{color:var(--agent-text)}
+button.acpmux-pr-card__branches[data-copied] .acpmux-pr-card__branchCopy{color:var(--agent-status-success)}
 /* Review decision & soft tinted labels */
 .acpmux-pr-card__review{display:inline-flex;flex-wrap:wrap;align-items:center;gap:var(--ds-space-1);min-width:0;max-width:100%;color:var(--agent-muted)}
 .acpmux-pr-card__decision{font-size:var(--text-caption);font-weight:600}

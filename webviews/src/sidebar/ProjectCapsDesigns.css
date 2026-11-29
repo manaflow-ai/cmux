@@ -6,7 +6,7 @@
   --pcd-ink: var(--cmux-text, CanvasText);
   --pcd-ink-2: var(--cmux-text-secondary, color-mix(in srgb, var(--pcd-ink) 62%, transparent));
   --pcd-ink-3: var(--cmux-text-tertiary, color-mix(in srgb, var(--pcd-ink) 42%, transparent));
-  --pcd-yellow: var(--acpmux-needs-you-mark, var(--cmux-app-warning));
+  --pcd-yellow: var(--acpmux-attention-mark, var(--cmux-app-warning));
   --pcd-row: var(--grid-row, 28px);
   --pcd-inset: 6px;
   --pcd-pad: 10px;

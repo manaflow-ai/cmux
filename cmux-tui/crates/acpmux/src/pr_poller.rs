@@ -23,8 +23,18 @@
 //! - **Waits slow down as the budget drains**: the interval doubles under half the bucket and
 //!   quadruples under a quarter.
 //!
-//! A refresh whose REST read fails for any reason (a `gh` that takes no `--include`, a broker
-//! chain) falls back to one `gh pr view`, charged the same. Both answers have the shape
+//! - **A refresh is bounded and answers what it read.** `GET pulls/N` comes first, within
+//!   [`PULL_BOUND`]; a merged or closed pull request is answered off it alone (its checks and
+//!   comments decide nothing). The check runs, commit status and comments of an open one are read
+//!   within what is left of [`REFRESH_BOUND`]; a part that failed or ran past it is named in the
+//!   answer's `unread` (`{"checks": "why"}`), never a failure of the whole call. Before, one
+//!   refresh was up to six reads of 30 s (60 s through a lane VM's broker) each and a
+//!   `gh pr view` after, and `pr_state` on a merged 41-commit pull request answered "The operation
+//!   timed out." six times in 65 minutes (cmuxterm-hq#37533, 2026-11-29), its merge SHA one
+//!   instant read away.
+//!
+//! A refresh whose `pulls/N` read fails for any reason (a `gh` that takes no `--include`, a broker
+//! chain) falls back to one `gh pr view` in what is left of the bound, charged the same. Both answers have the shape
 //! `gh pr view --json` gives, so `pr_state`'s parse (`acpmux_mcp_pr.rs`) reads either.
 //! `gh` runs with this daemon's own login, every GitHub token removed from its env
 //! (`github_broker::login_env`); a chat whose own `gh` sees more falls back to it in the tool.
@@ -52,6 +62,11 @@ pub const MAX_ENTRIES: usize = 256;
 pub const READ_MAX_FRESH: Duration = Duration::from_secs(3600);
 /// The longest path a [`Poller::get`] takes.
 const READ_PATH_MAX: usize = 1024;
+/// The longest the `GET pulls/N` of a refresh may take.
+pub const PULL_BOUND: Duration = Duration::from_secs(10);
+/// The longest one refresh may take, every read in it: under the daemon request bound the
+/// `pr_state` tool keeps (`acpmux_mcp_pr.rs`), itself under the harnesses' tool timeouts.
+pub const REFRESH_BOUND: Duration = Duration::from_secs(20);
 /// Pages of check runs read (100 a page).
 const CHECK_PAGES: u32 = 3;
 /// The `gh pr view` fields, as `pr_state` reads them.
@@ -169,6 +184,12 @@ pub struct Counters {
     pub refreshes: u64,
     /// Calls answered from an entry with no request.
     pub cache_hits: u64,
+    /// Refreshes that read nothing (the kept answer, stale, or a refusal answered).
+    pub failed: u64,
+    /// Refreshes that answered the pull request with a part unread (`unread`).
+    pub partial: u64,
+    /// Refreshes of a merged or closed pull request answered off `pulls/N` alone.
+    pub short_circuits: u64,
 }
 
 /// When a wait is over.
@@ -191,6 +212,25 @@ struct Entry {
     pr: Option<Value>,
     at: Option<Instant>,
     pages: HashMap<String, Kept>,
+}
+
+impl Entry {
+    /// Whether the kept answer may answer a call asking for `fresh`: young enough and whole, or
+    /// merged (nothing about it changes again).
+    fn answers(&self, fresh: Duration) -> bool {
+        let (Some(pr), Some(at)) = (&self.pr, self.at) else { return false };
+        merged(pr) || (at.elapsed() < fresh && unread(pr).is_none())
+    }
+}
+
+/// Whether a `gh pr view`-shaped pull request is merged.
+fn merged(pr: &Value) -> bool {
+    pr.get("state").and_then(Value::as_str) == Some("MERGED")
+}
+
+/// The parts of an answer a refresh did not read, and why (`{"checks": "why"}`).
+pub fn unread(pr: &Value) -> Option<&serde_json::Map<String, Value>> {
+    pr.get("unread").and_then(Value::as_object).filter(|u| !u.is_empty())
 }
 
 struct Budget {
@@ -333,8 +373,8 @@ impl<F: Fetch> Poller<F> {
     pub async fn status(&self, key: &Key, fresh: Duration) -> Result<Answer, Refusal> {
         let entry = self.entry(key);
         let mut e = entry.lock().await;
-        if let (Some(pr), Some(at)) = (&e.pr, e.at)
-            && at.elapsed() < fresh
+        if e.answers(fresh)
+            && let (Some(pr), Some(at)) = (&e.pr, e.at)
         {
             lock(&self.counters).cache_hits += 1;
             return Ok(Answer {
@@ -369,15 +409,18 @@ impl<F: Fetch> Poller<F> {
                 e.at = Some(Instant::now());
                 Ok(Answer { pr, source: Source::Fetched, age: Duration::ZERO, note: None })
             }
-            Err(why) => match (&e.pr, e.at) {
-                (Some(pr), Some(at)) => Ok(Answer {
-                    pr: pr.clone(),
-                    source: Source::Stale,
-                    age: at.elapsed(),
-                    note: Some(why),
-                }),
-                _ => Err(Refusal { message: why, retry_after: None }),
-            },
+            Err(why) => {
+                lock(&self.counters).failed += 1;
+                match (&e.pr, e.at) {
+                    (Some(pr), Some(at)) => Ok(Answer {
+                        pr: pr.clone(),
+                        source: Source::Stale,
+                        age: at.elapsed(),
+                        note: Some(why),
+                    }),
+                    _ => Err(Refusal { message: why, retry_after: None }),
+                }
+            }
         }
     }
 
@@ -479,27 +522,36 @@ impl<F: Fetch> Poller<F> {
         }
     }
 
+    /// One refresh, within [`REFRESH_BOUND`]: the REST reads (`rest`), or when its `pulls/N`
+    /// read failed, one `gh pr view` in what is left. An error names each read that failed.
     async fn refresh(&self, key: &Key, e: &mut Entry) -> Result<Value, String> {
+        let deadline = Instant::now() + REFRESH_BOUND;
         let mut used = Vec::new();
-        let rest = self.rest(key, e, &mut used).await;
+        let rest = self.rest(key, e, &mut used, deadline).await;
         e.pages.retain(|path, _| used.contains(path));
-        match rest {
-            Ok(pr) => Ok(pr),
-            Err(rest_err) => {
-                lock(&self.counters).requests += 1;
-                let viewed = self.fetch.view(&key.repo, key.number).await;
-                match viewed {
-                    Ok(pr) => {
-                        lock(&self.counters).charged += 1;
-                        self.charge();
-                        Ok(pr)
-                    }
-                    Err(view_err) => Err(format!(
-                        "GitHub REST read failed ({}), and gh pr view failed ({view_err})",
-                        rest_err.text()
-                    )),
+        let rest_err = match rest {
+            Ok(pr) => return Ok(pr),
+            Err(err) => err,
+        };
+        lock(&self.counters).requests += 1;
+        let left = deadline.saturating_duration_since(Instant::now());
+        let viewed =
+            match tokio::time::timeout_at(deadline, self.fetch.view(&key.repo, key.number)).await {
+                Ok(viewed) => viewed,
+                Err(_) => {
+                    Err(format!("it did not answer in the {}s left of the bound", left.as_secs()))
                 }
+            };
+        match viewed {
+            Ok(pr) => {
+                lock(&self.counters).charged += 1;
+                self.charge();
+                Ok(pr)
             }
+            Err(view_err) => Err(format!(
+                "GitHub REST read failed ({}), and gh pr view failed ({view_err})",
+                rest_err.text()
+            )),
         }
     }
 
@@ -534,63 +586,150 @@ impl<F: Fetch> Poller<F> {
         Ok((body, reply.last_page))
     }
 
+    /// `pulls/N` within [`PULL_BOUND`], then for an open pull request its checks and comments
+    /// within `deadline`, each part that failed or ran past it named in `unread` instead.
     async fn rest(
         &self,
         key: &Key,
         e: &mut Entry,
         used: &mut Vec<String>,
+        deadline: Instant,
     ) -> Result<Value, ReadError> {
         let (repo, n) = (&key.repo, key.number);
-        let (pull, _) = self.read(e, used, format!("repos/{repo}/pulls/{n}")).await?;
-        let sha = pull.pointer("/head/sha").and_then(Value::as_str).unwrap_or_default().to_owned();
-        let mut rollup = Vec::new();
-        if !sha.is_empty() {
-            let mut page = 1;
-            loop {
-                let path =
-                    format!("repos/{repo}/commits/{sha}/check-runs?per_page=100&page={page}");
-                let (runs, last) = self.read(e, used, path).await?;
-                for r in runs.get("check_runs").and_then(Value::as_array).into_iter().flatten() {
-                    let up = |k: &str| {
-                        r.get(k).and_then(Value::as_str).unwrap_or_default().to_ascii_uppercase()
-                    };
-                    rollup.push(json!({
-                        "__typename": "CheckRun",
-                        "name": r.get("name").cloned().unwrap_or(Value::Null),
-                        "status": up("status"),
-                        "conclusion": up("conclusion"),
-                        // What `pr_state` orders runs of one name by (`newest_runs`).
-                        "databaseId": r.get("id").cloned().unwrap_or(Value::Null),
-                        "startedAt": r.get("started_at").cloned().unwrap_or(Value::Null),
-                    }));
-                }
-                if page >= last.unwrap_or(1).min(CHECK_PAGES) {
-                    break;
-                }
-                page += 1;
+        let pulls = format!("repos/{repo}/pulls/{n}");
+        let bound = deadline.min(Instant::now() + PULL_BOUND);
+        let pull = match tokio::time::timeout_at(bound, self.read(e, used, pulls.clone())).await {
+            Ok(read) => read?.0,
+            Err(_) => {
+                return Err(ReadError::Other(format!(
+                    "{pulls} did not answer in {}s",
+                    PULL_BOUND.as_secs()
+                )));
             }
-            let (status, _) = self
-                .read(e, used, format!("repos/{repo}/commits/{sha}/status?per_page=100"))
-                .await?;
-            for s in status.get("statuses").and_then(Value::as_array).into_iter().flatten() {
+        };
+        let mut unread = serde_json::Map::new();
+        let state = view_shape(&pull, Vec::new(), Vec::new());
+        if merged(&state) || closed(&state) {
+            // Its checks and comments decide nothing now: no read of them.
+            lock(&self.counters).short_circuits += 1;
+            let why = format!(
+                "not read: the pull request is {}",
+                state["state"].as_str().unwrap_or("closed").to_ascii_lowercase()
+            );
+            for part in ["checks", "comments"] {
+                unread.insert(part.to_owned(), json!(why));
+            }
+            return Ok(with_unread(state, unread));
+        }
+        let sha = pull.pointer("/head/sha").and_then(Value::as_str).unwrap_or_default().to_owned();
+        let mut at = String::new();
+        let rollup = if sha.is_empty() {
+            Vec::new()
+        } else {
+            match tokio::time::timeout_at(deadline, self.rollup(repo, &sha, e, used, &mut at)).await
+            {
+                Ok(Ok(rollup)) => rollup,
+                Ok(Err(err)) => {
+                    unread.insert("checks".to_owned(), json!(format!("{at}: {}", err.text())));
+                    Vec::new()
+                }
+                Err(_) => {
+                    unread.insert("checks".to_owned(), json!(past_bound(&at)));
+                    Vec::new()
+                }
+            }
+        };
+        let comments = match tokio::time::timeout_at(
+            deadline,
+            self.comments(repo, n, &pull, e, used, &mut at),
+        )
+        .await
+        {
+            Ok(Ok(comments)) => comments,
+            Ok(Err(err)) => {
+                unread.insert("comments".to_owned(), json!(format!("{at}: {}", err.text())));
+                Vec::new()
+            }
+            Err(_) => {
+                unread.insert("comments".to_owned(), json!(past_bound(&at)));
+                Vec::new()
+            }
+        };
+        if !unread.is_empty() {
+            lock(&self.counters).partial += 1;
+        }
+        Ok(with_unread(view_shape(&pull, rollup, comments), unread))
+    }
+
+    /// The head's check runs and commit statuses as `gh pr view`'s rollup; `at` is the path
+    /// being read, for the message when it fails or runs past the bound.
+    async fn rollup(
+        &self,
+        repo: &str,
+        sha: &str,
+        e: &mut Entry,
+        used: &mut Vec<String>,
+        at: &mut String,
+    ) -> Result<Vec<Value>, ReadError> {
+        let mut rollup = Vec::new();
+        let mut page = 1;
+        loop {
+            *at = format!("repos/{repo}/commits/{sha}/check-runs?per_page=100&page={page}");
+            let (runs, last) = self.read(e, used, at.clone()).await?;
+            for r in runs.get("check_runs").and_then(Value::as_array).into_iter().flatten() {
+                let up = |k: &str| {
+                    r.get(k).and_then(Value::as_str).unwrap_or_default().to_ascii_uppercase()
+                };
                 rollup.push(json!({
-                    "__typename": "StatusContext",
-                    "context": s.get("context").cloned().unwrap_or(Value::Null),
-                    "state": s.get("state").and_then(Value::as_str).unwrap_or_default().to_ascii_uppercase(),
+                    "__typename": "CheckRun",
+                    "name": r.get("name").cloned().unwrap_or(Value::Null),
+                    "status": up("status"),
+                    "conclusion": up("conclusion"),
+                    // What `pr_state` orders runs of one name by (`newest_runs`).
+                    "databaseId": r.get("id").cloned().unwrap_or(Value::Null),
+                    "startedAt": r.get("started_at").cloned().unwrap_or(Value::Null),
                 }));
             }
+            if page >= last.unwrap_or(1).min(CHECK_PAGES) {
+                break;
+            }
+            page += 1;
         }
+        *at = format!("repos/{repo}/commits/{sha}/status?per_page=100");
+        let (status, _) = self.read(e, used, at.clone()).await?;
+        for s in status.get("statuses").and_then(Value::as_array).into_iter().flatten() {
+            rollup.push(json!({
+                "__typename": "StatusContext",
+                "context": s.get("context").cloned().unwrap_or(Value::Null),
+                "state": s.get("state").and_then(Value::as_str).unwrap_or_default().to_ascii_uppercase(),
+            }));
+        }
+        Ok(rollup)
+    }
+
+    /// The newest page of the pull request's comments, as `gh pr view` gives them.
+    async fn comments(
+        &self,
+        repo: &str,
+        n: u64,
+        pull: &Value,
+        e: &mut Entry,
+        used: &mut Vec<String>,
+        at: &mut String,
+    ) -> Result<Vec<Value>, ReadError> {
         // The first page names the last; the newest comments (the receipts) are on it.
         let first = format!("repos/{repo}/issues/{n}/comments?per_page=100");
+        *at = first.clone();
         let (mut raw, last) = self.read(e, used, first.clone()).await?;
         // With no Link header (the broker's answers), the pull's own comment count says it.
         let counted = pull.get("comments").and_then(Value::as_u64).map(|c| c.div_ceil(100));
         let last = last.or_else(|| counted.and_then(|c| u32::try_from(c).ok()));
         if let Some(last) = last.filter(|l| *l > 1) {
-            let (tail, _) = self.read(e, used, format!("{first}&page={last}")).await?;
+            *at = format!("{first}&page={last}");
+            let (tail, _) = self.read(e, used, at.clone()).await?;
             raw = tail;
         }
-        let comments: Vec<Value> = raw
+        Ok(raw
             .as_array()
             .into_iter()
             .flatten()
@@ -600,9 +739,26 @@ impl<F: Fetch> Poller<F> {
                     "author": {"login": c.pointer("/user/login").cloned().unwrap_or(Value::Null)},
                 })
             })
-            .collect();
-        Ok(view_shape(&pull, rollup, comments))
+            .collect())
     }
+}
+
+/// Whether a `gh pr view`-shaped pull request is closed unmerged.
+fn closed(pr: &Value) -> bool {
+    pr.get("state").and_then(Value::as_str) == Some("CLOSED")
+}
+
+/// `pr` with `unread` set when a part was not read.
+fn with_unread(mut pr: Value, unread: serde_json::Map<String, Value>) -> Value {
+    if let (Some(obj), false) = (pr.as_object_mut(), unread.is_empty()) {
+        obj.insert("unread".to_owned(), Value::Object(unread));
+    }
+    pr
+}
+
+/// Why a part is unread when the refresh ran out of time reading `at`.
+fn past_bound(at: &str) -> String {
+    format!("{at} did not answer within the {}s bound", REFRESH_BOUND.as_secs())
 }
 
 /// `map`'s entry for `key`, made when there is none; past [`MAX_ENTRIES`] the least recently
@@ -721,9 +877,11 @@ pub fn summary(pr: &Value) -> String {
         .to_owned()
 }
 
-/// Whether nothing is pending: `pr_state`'s status is not `running`.
+/// Whether nothing is pending: `pr_state`'s status is neither `running` nor `unread` (a part of
+/// an open pull request not read is not known to be done).
 pub fn settled(pr: &Value) -> bool {
-    crate::acpmux_mcp::pr_state(pr).1.get("status").and_then(Value::as_str) != Some("running")
+    let status = crate::acpmux_mcp::pr_state(pr).1;
+    !matches!(status.get("status").and_then(Value::as_str), Some("running" | "unread"))
 }
 
 /// `gh api --include` output as a [`Reply`].
@@ -785,8 +943,8 @@ impl GhFetch {
 
     /// `path` through the broker when `gh` has no login here (`said`) and `lane-gh` is found;
     /// else `said`.
-    async fn or_broker(&self, path: &str, said: String) -> Result<Reply, String> {
-        if !no_login(&said) {
+    async fn or_broker(&self, path: &str, broker: bool, said: String) -> Result<Reply, String> {
+        if !broker {
             return Err(said);
         }
         let Ok(program) = crate::cli::send_relay::find_relay_program(BROKER) else {
@@ -806,9 +964,14 @@ impl Default for GhFetch {
 /// The lane VM broker's client, in `~/.local/bin` (`cli/send_relay.rs` finds it off PATH).
 const BROKER: &str = "lane-gh";
 
-/// `gh`'s answer when it has no login here (or is not here at all).
+/// `gh`'s answer when it has no login here (or is not here at all), or when this machine's `gh` is
+/// the lane VM broker's own client, which refuses the conditional `--include -H If-None-Match`
+/// form ("gh api takes one path here") before sending anything. Before, `acpmux gh-read` failed
+/// every read on a lane VM with that refusal (2026-11-28).
 fn no_login(said: &str) -> bool {
-    said.contains("gh auth login") || said.contains("gh is not installed")
+    said.contains("gh auth login")
+        || said.contains("gh is not installed")
+        || said.contains("publishes through the broker")
 }
 
 /// `repos/OWNER/REPO/REST?QUERY` as the broker's `OWNER/REPO`, `REST` and query map.
@@ -884,9 +1047,22 @@ async fn run_gh(args: Vec<String>) -> Result<(bool, Vec<u8>, String), String> {
     if out.stdout.len() > GH_MAX_OUTPUT {
         return Err("gh answered more than the poller reads".to_owned());
     }
-    let stderr = String::from_utf8_lossy(&out.stderr);
+    // All of it: the broker client's refusal names itself in its first lines and runs past 4 KB,
+    // so a tail kept here would hide it from `no_login`. Only the message shown is clipped.
+    Ok((out.status.success(), out.stdout, String::from_utf8_lossy(&out.stderr).into_owned()))
+}
+
+/// The last 400 characters of what `gh` said, for an error message.
+fn clip(stderr: &str) -> String {
+    let stderr = stderr.trim();
     let skip = stderr.chars().count().saturating_sub(400);
-    Ok((out.status.success(), out.stdout, stderr.chars().skip(skip).collect()))
+    stderr.chars().skip(skip).collect()
+}
+
+/// When `gh api` printed no HTTP answer: whether the read goes to the broker instead (judged on
+/// all of `gh`'s stderr), and the error to show (its tail).
+fn no_answer(stderr: &str) -> (bool, String) {
+    (no_login(stderr), format!("gh api gave no HTTP answer: {}", clip(stderr)))
 }
 
 impl Fetch for GhFetch {
@@ -906,13 +1082,13 @@ impl Fetch for GhFetch {
             // `gh api` exits 1 on a 304 and on HTTP errors: the status line says which.
             let (_, stdout, stderr) = match run_gh(args).await {
                 Ok(ran) => ran,
-                Err(e) => return self.or_broker(path, e).await,
+                Err(e) => return self.or_broker(path, no_login(&e), e).await,
             };
             match parse_include(&stdout) {
                 Some(reply) => Ok(reply),
                 None => {
-                    let said = format!("gh api gave no HTTP answer: {}", stderr.trim());
-                    self.or_broker(path, said).await
+                    let (broker, said) = no_answer(&stderr);
+                    self.or_broker(path, broker, said).await
                 }
             }
         })
@@ -925,7 +1101,7 @@ impl Fetch for GhFetch {
                 .into();
             let (ok, stdout, stderr) = run_gh(args).await?;
             if !ok {
-                return Err(format!("gh pr view failed: {}", stderr.trim()));
+                return Err(format!("gh pr view failed: {}", clip(&stderr)));
             }
             serde_json::from_slice(&stdout).map_err(|e| format!("gh pr view gave no JSON: {e}"))
         })

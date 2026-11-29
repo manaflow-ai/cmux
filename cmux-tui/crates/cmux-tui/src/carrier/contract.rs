@@ -342,6 +342,13 @@ pub(super) fn route_line(
 /// The longest route-line detail code.
 const MAX_DETAIL_CODE: usize = 24;
 
+/// The tunnel hop `cmux wg dial` names in ssh's stderr, and its code.
+const WG_HOPS: [(&str, &str); 2] = [
+    ("no wireguard handshake with the vm", "wg_no_handshake"),
+    // No "handshake": a cut stderr tail can end at "after the WireGuard".
+    ("tcp connect timed out after the wireguard", "wg_connect_timeout"),
+];
+
 /// Why an attempt failed, as one short code of `[a-z0-9_]` (at most
 /// [`MAX_DETAIL_CODE`]): the relay's WebSocket close code (`1013`), an HTTP
 /// status (`http_503`), the relay's error code (`slot_busy`), or a fixed
@@ -361,6 +368,22 @@ pub(super) fn detail_code(detail: &str) -> Option<String> {
     };
     if let Some(code) = digits_after("(close ") {
         return Some(code);
+    }
+    // ssh exits 255 for any failure of its own; when `cmux wg dial` (its
+    // ProxyCommand) said which tunnel hop failed (`provider::socks::
+    // hub_reply_reason`, in ssh's stderr), that hop is the code instead.
+    for (marker, word) in WG_HOPS {
+        if lower.contains(marker) {
+            return Some(word.into());
+        }
+    }
+    // How an ssh run exited when its link ended (`the ssh link ended (ssh
+    // exit 255)`): 255 is ssh's own failure, any other the remote command's.
+    if let Some(code) = digits_after("(ssh exit ") {
+        return Some(format!("exit_{code}"));
+    }
+    if let Some(signal) = digits_after("(ssh signal ") {
+        return Some(format!("signal_{signal}"));
     }
     if let Some(status) = digits_after("http status ").or_else(|| digits_after("answered ")) {
         return Some(format!("http_{status}"));
@@ -399,6 +422,8 @@ pub(super) fn detail_code(detail: &str) -> Option<String> {
         ("no transport provider handles", "no_provider"),
         ("ssh connection group is closed", "ssh_group_closed"),
         ("could not start ssh", "ssh_spawn"),
+        ("closed the link before its welcome", "no_welcome"),
+        ("closed the link before link-ready", "no_link_ready"),
         ("link closed during handshake", "handshake_closed"),
         ("link is closed", "link_closed"),
         ("did not finish within", "open_timeout"),
@@ -457,7 +482,11 @@ pub(super) enum PhasesOf {
 
 /// The per-step line, appended only to the connect log beside each route
 /// line (never on stderr, whose lines `dial` and `serve` pin):
-/// `carrier.phases machine=<vm_id> phase=<connect|reconnect|stream> carrier=relay:<i> outcome=<ok|error_code> ticket_ms=<n> relay_ms=<n> parked_ms=<n> handshake_ms=<n> mux_ms=<n> lanes=<n> ms=<n>`.
+/// `carrier.phases machine=<vm_id> phase=<connect|reconnect|stream> carrier=relay:<i> outcome=<ok|error_code> ticket_ms=<n> relay_ms=<n> parked_ms=<n> handshake_ms=<n> mux_ms=<n> lanes=<n> ms=<n> net=<wifi|wired|cell|other|unknown> region=<relay host|unknown>`.
+/// `net` and `region` (RFD 0223 row 1, Mac-side connect by network and region) come last, so
+/// readers that take the earlier fields by key read the line as before. `net` is this machine's
+/// primary interface kind ([`super::net_kind`]); `region` is the relay host the answer named
+/// (`relay+do://<host>`; the Durable Object's colo is not in the answer), or `unknown`.
 /// `carrier` is the relay's index in the answer's relay list (one relay
 /// today, so `relay:0`). It holds no `cloud.connect`, so readers of the
 /// route line (cmuxterm-hq's start matrix fails any `cloud.connect` line of
@@ -468,13 +497,29 @@ pub(super) fn phases_line(
     outcome: Option<Step>,
     times: PhaseTimes,
     elapsed: Duration,
+    relay: Option<&str>,
 ) -> String {
+    phases_line_on(machine, of, outcome, times, elapsed, super::net_kind::current(), relay)
+}
+
+/// [`phases_line`] with the `net` tag given (tests).
+pub(super) fn phases_line_on(
+    machine: &str,
+    of: PhasesOf,
+    outcome: Option<Step>,
+    times: PhaseTimes,
+    elapsed: Duration,
+    net: &str,
+    relay: Option<&str>,
+) -> String {
+    let region =
+        relay.filter(|r| !r.is_empty() && !r.contains(char::is_whitespace)).unwrap_or("unknown");
     let phase = match of {
         PhasesOf::Attempt(phase) => phase.name(),
         PhasesOf::Stream => "stream",
     };
     format!(
-        "carrier.phases machine={machine} phase={phase} carrier=relay:0 outcome={} ticket_ms={} relay_ms={} parked_ms={} handshake_ms={} mux_ms={} lanes={} ms={}\n",
+        "carrier.phases machine={machine} phase={phase} carrier=relay:0 outcome={} ticket_ms={} relay_ms={} parked_ms={} handshake_ms={} mux_ms={} lanes={} ms={} net={net} region={region}\n",
         outcome.map_or("ok", Step::error_code),
         times.ticket.as_millis(),
         times.relay.as_millis(),
@@ -484,6 +529,16 @@ pub(super) fn phases_line(
         times.lanes,
         elapsed.as_millis()
     )
+}
+
+/// `line` (a phases line, newline-ended) with ` ticket_split=<name:ms,...>` last when the
+/// platform split the ticket, so readers that take the earlier fields by key read it as before.
+pub(super) fn with_ticket_split(mut line: String, split: Option<&str>) -> String {
+    if let Some(split) = split {
+        let at = line.len() - usize::from(line.ends_with('\n'));
+        line.insert_str(at, &format!(" ticket_split={split}"));
+    }
+    line
 }
 
 /// The carriers line, appended only to the connect log after an attempt's
@@ -560,11 +615,19 @@ pub(super) fn why_codes_on(detail: &str, tried: Option<&'static str>) -> Option<
     let mut rest = detail;
     let mut text = String::new();
     while let Some((before, after)) = rest.split_once(cmux_remote::provider::SSH_STDERR_MARK) {
-        text.push_str(before);
-        rest = after
-            .strip_prefix('"')
-            .and_then(|quoted| quoted.split_once('"'))
-            .map_or("", |(_, tail)| tail);
+        let quoted = after.strip_prefix('"').and_then(|quoted| quoted.split_once('"'));
+        // The stderr stays out, but the tunnel hop it names (only the fixed
+        // marker) joins the part it explains, so `exit_255` becomes the hop.
+        let said = quoted.map_or(String::new(), |(said, _)| said.to_ascii_lowercase());
+        match WG_HOPS.iter().find(|(marker, _)| said.contains(marker)) {
+            Some((marker, _)) => {
+                text.push_str(before.trim_end().trim_end_matches(';'));
+                text.push(' ');
+                text.push_str(marker);
+            }
+            None => text.push_str(before),
+        }
+        rest = quoted.map_or("", |(_, tail)| tail);
     }
     text.push_str(rest);
     let mut codes: Vec<String> = Vec::new();

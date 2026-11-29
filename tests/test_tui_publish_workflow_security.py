@@ -135,10 +135,10 @@ def test_valgrind_build_selects_only_startup_cargo_targets() -> None:
     # The startup tests live in the cmux_tui library (src/main.rs since the
     # Windows thin-exe split); the cmux-tui bin's test binary has the same
     # cmux_tui-<hash> name and none of them.
-    cargo_toml = (ROOT / "cmux-tui/crates/cmux-tui/Cargo.toml").read_text()
-    assert re.search(r'\[lib\]\nname = "cmux_tui"\npath = "src/main.rs"', cargo_toml)
+    cargo_toml = (ROOT / "cmux-tui/crates/cmux-tui-lib/Cargo.toml").read_text()
+    assert re.search(r'\[lib\]\nname = "cmux_tui"\npath = "../cmux-tui/src/main.rs"', cargo_toml)
     assert re.search(
-        r"cargo test \\\s+-p cmux-tui --lib \\\s+"
+        r"cargo test \\\s+-p cmux-tui-lib --lib \\\s+"
         r"-p ghostty-vt --test terminal \\\s+"
         r"--locked --no-run --message-format=json",
         build,
@@ -422,7 +422,11 @@ def test_tree_request_keys_each_revision_in_its_blobless_sparse_checkout() -> No
                                               "--no-checkout", "--branch", "feat-cmux-next")
         git("sparse-checkout", "set", "--cone", "scripts/ci", cwd=checkout)
         git("checkout", "-q", "--detach", requested, cwd=checkout)
-        assert key(checkout, older).returncode != 0, "without the prefetch the older inputs list is not local"
+        # The older inputs list is not local and the script reads no object lazily, but it fetches that one blob
+        # itself: a revision keys by its own list, never the checkout's newer one (before, the newer list named an
+        # input the older revision lacks, and hot-verify plans of such commits stopped on "no cmux-tui tree key").
+        unfetched = key(checkout, older)
+        assert unfetched.returncode == 0 and unfetched.stdout == expected[older].stdout, unfetched.stderr
 
         subprocess.run(("bash", "-c", f'set -euo pipefail\n{prefetch.group(1)}\n'
                         f'prefetch_key_inputs {requested}\nprefetch_key_inputs {older}\n'),
@@ -1518,23 +1522,33 @@ def _evaluate_concurrency_group(template: str, context: dict[str, object]) -> st
 
 
 def _evaluate_branch_expression(template: str, context: dict[str, object]) -> str:
-    """As _evaluate_concurrency_group, plus !=, ! and startsWith() (the build job's branch rule)."""
+    """As _evaluate_concurrency_group, plus !=, !, startsWith(), contains(), toJSON() and
+    `.*.` object filters (the build job's branch rule and its daemon-capabilities carve-out)."""
     def lookup(match: re.Match[str]) -> str:
-        value: object = context
+        values: list[object] = [context]
         for part in match.group(0).split("."):
-            value = value.get(part) if isinstance(value, dict) else None
-        return repr(value)
+            if part == "*":
+                values = [item for value in values if isinstance(value, list) for item in value]
+            else:
+                values = [value.get(part) if isinstance(value, dict) else None for value in values]
+        projected = "*" in match.group(0).split(".")
+        return repr(values if projected else values[0])
+
+    def contains(haystack: object, needle: object) -> bool:
+        return str(needle).lower() in str(haystack).lower()
 
     def evaluate(match: re.Match[str]) -> str:
         python = match.group(1).replace("needs.tree-preflight.outputs.key", "github.key")
         python = python.replace("needs.tree-owner-wait.outputs.takeover", "github.takeover")
-        python = re.sub(r"\bgithub(?:\.[A-Za-z_]+)+", lookup, python)
+        python = re.sub(r"\bgithub(?:\.(?:[A-Za-z_]+|\*))+", lookup, python)
         python = python.replace("&&", " and ").replace("||", " or ")
         python = re.sub(r"!(?!=)", " not ", python)
-        python = python.replace("startsWith(", "_starts(")
+        python = python.replace("startsWith(", "_starts(").replace("contains(", "_contains(")
+        python = python.replace("toJSON(", "_to_json(")
         python = re.sub(r"format\('([^']*)',", r"_format('\1',", python)
         return str(eval(python, {"_format": lambda text, *args: text.format(*args),  # noqa: S307 - test-only
-                                 "_starts": lambda text, prefix: str(text).startswith(prefix)}))
+                                 "_starts": lambda text, prefix: str(text).startswith(prefix),
+                                 "_contains": contains, "_to_json": json.dumps}))
 
     return gh_expressions.EXPRESSION.sub(evaluate, template)
 
@@ -1570,6 +1584,18 @@ def test_branch_push_build_cancels_only_its_own_branch_older_build() -> None:
     assert render(concurrency["group"], "push", "refs/heads/fix/a") != render(concurrency["group"], "push", "refs/heads/fix/b")
     kept = ["refs/heads/main", "refs/heads/feat-cmux-next", "refs/heads/nightly-next", "refs/heads/release-next",
             "refs/heads/feat-cmux-next-ios", "refs/heads/next-batch/1", "refs/heads/rc/1.2", "refs/heads/cmux-tui-pin-aa"]
+    # A first-attempt trunk push shares the feat-push group, unless it changes the daemon
+    # capabilities file: that push builds its own tree in its own per-run group.
+    def render_push(commits: list[dict[str, list[str]]], attempt: int = 1) -> str:
+        return _evaluate_branch_expression(concurrency["group"], {"github": {
+            "event_name": "push", "ref": "refs/heads/feat-cmux-next", "run_id": "7", "run_attempt": attempt,
+            "key": "k" * 12, "repository": "manaflow-ai/cmux", "event": {"commits": commits}}})
+    plain = [{"modified": ["README.md"], "added": []}]
+    capabilities = "plans/cmux-next/daemon-capabilities.json"
+    assert render_push(plain) == "cmux-tui-build-feat-push"
+    assert render_push(plain, 2) == "cmux-tui-build-" + "k" * 12 + "-7"
+    assert render_push([{"modified": [capabilities], "added": []}]) == "cmux-tui-build-" + "k" * 12 + "-7"
+    assert render_push(plain + [{"modified": [], "added": [capabilities]}]) == "cmux-tui-build-" + "k" * 12 + "-7"
     for event_name, ref in [(event, ref) for ref in kept for event in ("push", "workflow_dispatch")]:
         assert render(concurrency["group"], event_name, ref) == "cmux-tui-build-" + "k" * 12 + "-7", (event_name, ref)
         assert render(concurrency["cancel-in-progress"], event_name, ref) == "False", (event_name, ref)
@@ -1599,10 +1625,17 @@ def test_branch_push_build_cancels_only_its_own_branch_older_build() -> None:
                                 "run_attempt": attempt, "takeover": takeover, "repository": "manaflow-ai/cmux"}}
         )
 
+    # SPLIT_PAIR_STARVED: only the darwin `build` shares the feat-push group; build-linux keeps one group per
+    # run, so a newer window can never replace one leg of the pair publish needs while the other runs.
+    linux = jobs["build-linux"]["concurrency"]
+    assert feat(linux["group"]) == "cmux-tui-build-linux-" + "k" * 12 + "-7"
+    assert feat(linux["group"], run_id="8") != feat(linux["group"])
+    assert feat(linux["cancel-in-progress"]) == "False"
     for name, prefix in (("build", "cmux-tui-build-"), ("build-linux", "cmux-tui-build-linux-")):
         group = jobs[name]["concurrency"]["group"]
-        assert feat(group) == prefix + "feat-push", name
-        assert feat(group, run_id="8") == feat(group), name
+        if name == "build":
+            assert feat(group) == prefix + "feat-push", name
+            assert feat(group, run_id="8") == feat(group), name
         assert feat(jobs[name]["concurrency"]["cancel-in-progress"]) == "False", name
         assert feat(group, attempt=2) == prefix + "k" * 12 + "-7", name
         assert feat(group, takeover="true") == prefix + "k" * 12 + "-7", name
@@ -1713,7 +1746,16 @@ def test_cmux_next_daemon_tests_take_linux_and_the_mac_shadow_never_the_promote_
     document = yaml.load(workflow("cmux-tui-artifacts.yml"), Loader=yaml.BaseLoader)
     jobs = document["jobs"]
     daemon_cells = workflow_jobs.runs_on_cells(jobs["cmux-next-daemon-tests"])
-    assert daemon_cells == ["${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}"]
+    # #65532: the nightly refs run on a whole one-job GCP VM (cmux-gcp-nightly-jit-x64), not a 14 GiB pool
+    # slot; the rest follow the Linux overflow switch (tests/test_cmux_tui_daemon_tests_gate.py routes every
+    # context); still never the promote pool.
+    assert daemon_cells == [
+        "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+        "(github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || "
+        "github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-jit-x64' || "
+        "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
+    ], daemon_cells
+    assert "PROMOTE" not in daemon_cells[0], daemon_cells
     assert "cmux-next-daemon-macos-shadow" not in jobs
     shadow_doc = yaml.load(workflow("cmux-next-daemon-macos-shadow.yml"), Loader=yaml.BaseLoader)
     shadow_cells = workflow_jobs.runs_on_cells(shadow_doc["jobs"]["cmux-next-daemon-macos-shadow"])

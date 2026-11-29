@@ -98,7 +98,12 @@ async fn an_own_login_keeps_own_mode() {
     std::fs::write(m.home.join(".gemini/oauth_creds.json"), "{}").unwrap();
     assert_eq!(mode(&m, Provider::Gemini, &[], Some(BOTH)).await, Mode::Own("login"));
     std::fs::create_dir_all(m.home.join(".grok")).unwrap();
-    std::fs::write(m.home.join(".grok/auth.json"), r#"{"t":"x"}"#).unwrap();
+    // The store's own shape (`agent_login::signed_in_at`): a refresh token under an x.ai key.
+    std::fs::write(
+        m.home.join(".grok/auth.json"),
+        r#"{"https://auth.x.ai::fixture":{"refresh_token":"r"}}"#,
+    )
+    .unwrap();
     assert_eq!(mode(&m, Provider::Grok, &[], Some(BOTH)).await, Mode::Own("login"));
     // GROK_HOME moves the store: an empty one there is no sign-in.
     let other = m.root.join("grok-home");
@@ -206,10 +211,16 @@ async fn a_persons_own_endpoint_or_auth_choice_keeps_own_mode() {
     ] {
         assert_eq!(mode(&m, p, &[(k, v)], Some(BOTH)).await, Mode::Own("endpoint"), "{k}");
     }
-    assert_eq!(
-        mode(&m, Provider::Gemini, &[("GOOGLE_GENAI_USE_VERTEXAI", "false")], Some(BOTH)).await,
-        team(Provider::Gemini)
-    );
+    // A switch set "false" chooses nothing, though `direct_env` still unsets it (#54956 listed
+    // both switches with the endpoint names, and any set one read as an endpoint).
+    for (k, v) in [("GOOGLE_GENAI_USE_VERTEXAI", "false"), ("GOOGLE_GENAI_USE_GCA", "0")] {
+        assert_eq!(
+            mode(&m, Provider::Gemini, &[(k, v)], Some(BOTH)).await,
+            team(Provider::Gemini),
+            "{k}"
+        );
+        assert!(Provider::Gemini.direct_env().any(|n| n == k), "{k}");
+    }
     let settings = m.home.join(".gemini/settings.json");
     std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
     for (body, own) in [

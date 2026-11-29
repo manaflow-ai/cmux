@@ -52,7 +52,6 @@ use cmux_remote::service::{EndpointRole, ServiceMultiplexer};
 use cmux_remote::services::DaemonServices;
 use cmux_remote::session::SessionLimits;
 use cmux_remote::ssh_bootstrap::{BootstrapError, SshBootstrapConfig, SshBootstrapper};
-use cmux_remote::ssh_control::SSH_MASTER_AUTH_TIMEOUT;
 use cmux_remote_protocol::{LanePolicy, SessionId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -654,6 +653,11 @@ pub struct ClientRuntimeOptions {
     pub providers: Arc<cmux_remote::provider::ProviderRegistry>,
     pub identity: StaticIdentity,
     pub expected_daemon: Option<[u8; 32]>,
+    /// The pinned daemon offered IK on its last connection ([`KnownDaemon::takes_ik`]): the
+    /// first connect runs IK instead of XX, one round trip shorter.
+    ///
+    /// [`KnownDaemon::takes_ik`]: cmux_remote::identity::KnownDaemon::takes_ik
+    pub daemon_took_ik: bool,
     pub auth: ClientAuthMode,
     pub device_name: String,
     pub session: SessionId,
@@ -696,6 +700,12 @@ pub struct ClientRuntimeHandle {
 impl ClientRuntimeHandle {
     pub fn info(&self) -> &ClientRuntimeInfo {
         &self.info
+    }
+
+    /// Whether the daemon offered IK on every link of this connection, to keep for the next cold
+    /// connect ([`ClientRuntimeOptions::daemon_took_ik`]).
+    pub fn daemon_takes_ik(&self) -> bool {
+        self.connection.daemon_takes_ik()
     }
 
     pub fn multiplexer(&self) -> &Arc<ServiceMultiplexer> {
@@ -1321,7 +1331,7 @@ impl RuntimeInitialRouteAttempt<'_> {
         let connection = tokio::select! {
             result = tokio::time::timeout_at(
                 connection_deadline,
-                ClientConnection::connect_with_reconnect_groups(
+                ClientConnection::connect_with_ik_hint(
                     group.clone(),
                     ClientConnectionConfig {
                         identity: self.options.identity.clone(),
@@ -1341,6 +1351,7 @@ impl RuntimeInitialRouteAttempt<'_> {
                         },
                     },
                     Some(reconnect_groups),
+                    self.options.daemon_took_ik,
                 ),
             ) => match result {
                 Ok(connection) => connection,
@@ -1407,7 +1418,7 @@ async fn bootstrap_initial_ssh_route(
     let (destination, port) = ssh_bootstrap_destination(endpoint)?;
     let mut config = SshBootstrapConfig::defaults(
         destination,
-        cmux_build_identity::BUILD_IDENTITY,
+        crate::build_identity::identity(),
         crate::distribution::DISTRIBUTION_VERSION,
         crate::distribution::NPM_BOOTSTRAP_VERSION,
     );
@@ -1716,27 +1727,17 @@ impl ReconnectGroupSource for RuntimeReconnectGroups {
         )
         .unwrap_or(u32::MAX);
         let ssh_bootstraps = u32::try_from(self.unprepared_ssh_probe_count()).unwrap_or(u32::MAX);
-        // Each SSH route may open its shared connection, which may prompt.
-        let ssh_authentications = if self.options.ssh.connection_share.auth_clock().is_some() {
-            u32::try_from(
-                self.options
-                    .routes
-                    .iter()
-                    .filter(|candidate| {
-                        candidate.endpoint.scheme() == "ssh" && candidate.supports_client_auth(auth)
-                    })
-                    .count(),
-            )
-            .unwrap_or(u32::MAX)
-        } else {
-            0
-        };
-        reconnect_attempt_timeout
-            .saturating_mul(provider_attempts)
-            .saturating_add(
-                self.options.ssh_bootstrap.attempt_timeout.saturating_mul(ssh_bootstraps),
-            )
-            .saturating_add(SSH_MASTER_AUTH_TIMEOUT.saturating_mul(ssh_authentications))
+        reconnect_attempt_timeout.saturating_mul(provider_attempts).saturating_add(
+            self.options.ssh_bootstrap.attempt_timeout.saturating_mul(ssh_bootstraps),
+        )
+    }
+
+    fn resolution_time_excluded(&self) -> Duration {
+        self.options
+            .ssh
+            .connection_share
+            .auth_clock()
+            .map_or(Duration::ZERO, |clock| clock.excluded(std::time::Instant::now()))
     }
 
     /// Every route this client can authenticate on but the link's own. Without the route race
@@ -1754,6 +1755,7 @@ impl ReconnectGroupSource for RuntimeReconnectGroups {
     }
 
     async fn next_group(&self) -> Result<Arc<dyn LinkGroup>, ProviderError> {
+        self.options.ssh.connection_share.retry_unavailable();
         let attempt = RuntimeReconnectRouteAttempt {
             options: &self.options,
             prepared_ssh: &self.prepared_ssh,
