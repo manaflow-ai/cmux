@@ -466,6 +466,8 @@ fn forget_on(gateway: Option<&Gateway>, home: &Path, session: &str) {
     let _ = crate::home_fs::remove_file(launch_path(home, session));
     // Its Computer Use session ends on the worker, as the stdio bridge's ended with its pipe.
     crate::computer_use::served::end(session);
+    #[cfg(unix)]
+    crate::mcp_pool::hub::forget(session);
     if let Some(gateway) = gateway {
         gateway.forget_chat(session);
     }
@@ -797,6 +799,13 @@ impl Gateway {
     pub fn server_endpoint(&self, session: &str, name: &str) -> Endpoint {
         let Endpoint { url, authorization } = self.tools_endpoint(session);
         Endpoint { url: format!("{url}/{name}"), authorization }
+    }
+
+    /// Where a harness reaches the pool's shared server `key` through the tool hub
+    /// (`mcp_pool::hub`): the chat's endpoint and token, at `/pool/<key>`.
+    pub fn pool_endpoint(&self, session: &str, key: &str) -> Endpoint {
+        let Endpoint { url, authorization } = self.endpoint(session);
+        Endpoint { url: format!("{url}/pool/{key}"), authorization }
     }
 
     /// [`register`] on this gateway.
@@ -1152,9 +1161,10 @@ impl Chat {
                 chat.forget_list();
             }
         });
-        let server = Arc::new(Server::spawn(&kept.launch, &self.scope, on_list_changed).with_context(|| {
-            format!("starting {} for {}", kept.launch.command.display(), self.id)
-        })?);
+        let server =
+            Arc::new(Server::spawn(&kept.launch, &self.scope, on_list_changed).with_context(
+                || format!("starting {} for {}", kept.launch.command.display(), self.id),
+            )?);
         if !for_initialize {
             let params = kept.initialize.unwrap_or_else(|| {
                 json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "acpmux", "version": env!("CARGO_PKG_VERSION")}})
@@ -1412,6 +1422,30 @@ async fn connection(gateway: Arc<Gateway>, mut stream: TcpStream) {
     }
     let path = request.path.split_once('?').map_or(request.path.as_str(), |(p, _)| p);
     let rest = path.strip_prefix("/mcp/").unwrap_or_default();
+    // `/mcp/<session>/pool/<key>`: a shared server of the person's, through the tool hub. The
+    // chat's token is the key: no `cmux` server of the chat is needed.
+    #[cfg(unix)]
+    if let Some((session, key)) = rest.split_once("/pool/") {
+        if !valid_session(session) || key.is_empty() || !key.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            let _ = respond(&mut stream, "404 Not Found", "text/plain", b"not found").await;
+            return;
+        }
+        if !gateway.authorized(session, request.header("authorization")) {
+            let _ = respond(&mut stream, "401 Unauthorized", "text/plain", b"unauthorized").await;
+            return;
+        }
+        match request.method.as_str() {
+            "POST" => post_pool(session, key, &request, &mut stream).await,
+            "DELETE" => {
+                let _ = respond(&mut stream, "200 OK", "text/plain", b"").await;
+            }
+            _ => {
+                let _ = respond(&mut stream, "405 Method Not Allowed", "text/plain", b"").await;
+            }
+        }
+        return;
+    }
     // `/mcp/<session>/tools/<server>`: one of acpmux's own servers, named by the path, for a
     // harness that has it as its own entry (no `cmux` server to name it in `_meta`).
     let (session, tools, server) = match rest.split_once("/tools/") {
@@ -1610,6 +1644,63 @@ async fn post(chat: &Arc<Chat>, request: &Request, stream: &mut TcpStream) {
                     Reply::None => None,
                 }
             }))
+            .await;
+            respond_batch(stream, answers).await;
+        }
+    }
+}
+
+/// A request to the pool's shared server `key` for chat `session` (`mcp_pool::hub`). With an
+/// SSE accept, a call that carries a progress token streams its progress as it comes.
+#[cfg(unix)]
+async fn post_pool(session: &str, key: &str, request: &Request, stream: &mut TcpStream) {
+    let none = |_: Value| {};
+    match body_of(request, stream).await {
+        None => {}
+        Some(Body::One(message)) => {
+            let sse = request.header("accept").is_some_and(|a| a.contains("text/event-stream"))
+                && message.pointer("/params/_meta/progressToken").is_some();
+            if !sse {
+                let answer = crate::mcp_pool::hub::call(session, key, message, &none).await;
+                respond_one(stream, answer).await;
+                return;
+            }
+            let (tx, mut rx) = watch::channel((0u64, None::<Value>));
+            let post = move |note: Value| post_progress(&tx, note);
+            let call = crate::mcp_pool::hub::call(session, key, message, &post);
+            tokio::pin!(call);
+            let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncache-control: no-store\r\nconnection: close\r\n\r\n";
+            if stream.write_all(head.as_bytes()).await.is_err() {
+                return;
+            }
+            let mut seen = 0;
+            loop {
+                tokio::select! {
+                    biased;
+                    Ok(()) = rx.changed() => {
+                        if let Some(note) = newest_progress(&mut rx, &mut seen)
+                            && stream.write_all(&sse_event(&note)).await.is_err()
+                        {
+                            return;
+                        }
+                    }
+                    answer = &mut call => {
+                        if let Some(note) = newest_progress(&mut rx, &mut seen) {
+                            let _ = stream.write_all(&sse_event(&note)).await;
+                        }
+                        if let Some(answer) = answer {
+                            let _ = stream.write_all(&sse_event(&answer)).await;
+                        }
+                        let _ = stream.shutdown().await;
+                        return;
+                    }
+                }
+            }
+        }
+        Some(Body::Batch(batch)) => {
+            let answers = futures::future::join_all(
+                batch.into_iter().map(|m| crate::mcp_pool::hub::call(session, key, m, &none)),
+            )
             .await;
             respond_batch(stream, answers).await;
         }
