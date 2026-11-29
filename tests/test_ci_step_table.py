@@ -365,6 +365,10 @@ class NightlyGateTest(unittest.TestCase):
                 (["Packages/macOS/CmuxNext/Sources/A.swift"], ["next-ffi-caller-ratchet", "next-state-roots"]),
                 (["cmux-tui/crates/x/src/lib.rs"], ["next-state-roots"]),
                 (["webviews/src/a.tsx"], ["next-state-roots"]),
+                # 11-29: #57226's merge left duplicate rows in the Classic ids baseline (read by check-state-roots.sh)
+                # and no landing head ran the check, since the baseline was not an input.
+                (["scripts/cmux-next/classic-ids-baseline.tsv"], ["next-state-roots"]),
+                (["scripts/cmux-next/state-roots-baseline.tsv"], ["next-state-roots"]),
                 (["cmux-tui/crates/x/include/x.h"], ["next-ffi-caller-ratchet"]),
                 ([".github/workflows/x.yml"], ["next-base-red-classifier"]),
                 (["webviews/src/a.test.tsx"], []),
@@ -511,13 +515,13 @@ class NightlyGateTest(unittest.TestCase):
                 self.assertIn("pr-pipeline.yml", start)
                 self.assertIn("phone speed gate", why["pr-pipeline.yml"])
                 self.assertEqual(jobs, ["linux"])
-                # A crate's Rust source also reaches the persisted-formats registry and next-state-roots (land_gate
-                # steps on every cmux-tui/crates/*/src .rs). The idle daemon tests read Cargo.lock but are tier B: post-merge.
-                # The .rs also reaches the privacy and egress registries (egress-scan-guards) and the spawn-owner
-                # ratchet (next-spawn-owner-ratchet), both land_gate.
+                # A crate's Rust source also reaches the persisted-formats registry, next-state-roots and
+                # next-crash-safety (land_gate steps on every cmux-tui/crates/*/src .rs). The idle daemon tests read
+                # Cargo.lock but are tier B: post-merge. The .rs also reaches the privacy and egress registries
+                # (egress-scan-guards) and the spawn-owner ratchet (next-spawn-owner-ratchet, #64665), both land_gate.
                 expected = {"cmux-tui/crates/cmux-terminal-projection/src/lib.rs":
                                 ["egress-scan-guards", "persisted-formats", "next-state-roots",
-                                 "next-spawn-owner-ratchet", "phone-speed-icount"],
+                                 "next-spawn-owner-ratchet", "next-crash-safety", "phone-speed-icount"],
                             "cmux-tui/Cargo.lock": ["rust-notices", "phone-speed-icount"]
                             }.get(path, ["phone-speed-icount"])
                 self.assertEqual(only, expected)
