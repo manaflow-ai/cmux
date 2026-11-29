@@ -22,7 +22,10 @@
 //              attachment ends up: the chip, in whatever look it first takes)
 //   settle_ms  the first frame after t0 from which 95% of C equals F for good (the attachment's final look: its
 //              poster, its length badge)
-// Prints DROPLAT <label> chip_ms <ms> settle_ms <ms> tiles <|C|> frames <n> hz <samples a second>, or DROPLAT <label>
+//   chip_from_release_ms  the first frame after the drag's release (its press plus duration) where 25% of C differs
+//              from B0: drop-to-chip as a person sees it, as chip_ms misses a chip drawn before the drag call returns
+// TARGET (after SETTLE_S): "chief" or "agent", the composer the drop lands on; the window middle otherwise.
+// Prints DROPLAT <label> target <t> chip_from_release_ms <ms> chip_ms <ms> settle_ms <ms> tiles <|C|> frames <n> hz <samples a second>, or DROPLAT <label>
 // blocked: <why>. Screenshots (PNG) of B0, B1, the chip frame, the settle frame and F go to SHOTS_DIR.
 
 import AppKit
@@ -122,11 +125,14 @@ if args.count >= 2, args[1] == "make" {
 }
 
 guard args.count >= 7, args[1] == "drop", let cmuxPid = pid_t(args[4]) else {
-    FileHandle.standardError.write(Data("usage: droplat make OUT SECONDS W H | droplat drop OUT_JSON SHOTS CMUX_PID FILE LABEL [SETTLE_S]\n".utf8))
+    FileHandle.standardError.write(Data("usage: droplat make OUT SECONDS W H | droplat drop OUT_JSON SHOTS CMUX_PID FILE LABEL [SETTLE_S [TARGET]]\n".utf8))
     exit(2)
 }
 let outFile = args[2], shotsDir = args[3], filePath = args[5], label = args[6]
 let settle = args.count > 7 ? Double(args[7]) ?? 10 : 10
+// TARGET: which composer the drop lands on. NIGHTLY shows two: the Chief page's (the middle column) and the agent
+// chat's (the right pane, where palette.newAgentChat opens one). "chief" or "agent"; the old window middle otherwise.
+let dropTarget = args.count > 8 ? args[8] : "middle"
 var result: [String: Any] = ["label": label, "file": (filePath as NSString).lastPathComponent]
 func finish(_ status: String) -> Never {
     result["status"] = status
@@ -456,7 +462,11 @@ result["finder_lookup"] = Array(lookupTrail.suffix(6))
 guard let itemRect else { finish("no Finder item named \(name) (finder_lookup has what the tree and the stills saw)") }
 // The icon's middle: the cluster is the icon over its name (an accessibility frame is the icon alone).
 let start = CGPoint(x: itemRect.midX, y: result["finder_locate"] as? String == "sight" ? itemRect.minY + itemRect.height * 0.35 : itemRect.midY)
-let target = CGPoint(x: cmuxRect.midX, y: cmuxRect.maxY - 70)
+// Fractions of the window read off NIGHTLY 1.0.0-nightly.4624602551001 at 1100x720: sidebar to 0.21, Chief to 0.60,
+// the agent pane after; both composers sit about 80 pt above the bottom. The chip/settle shots show where it went.
+let targetX: CGFloat = dropTarget == "chief" ? 0.405 : dropTarget == "agent" ? 0.80 : 0.5
+let target = CGPoint(x: cmuxRect.minX + cmuxRect.width * targetX, y: cmuxRect.maxY - (dropTarget == "middle" ? 70 : 84))
+result["target"] = dropTarget
 result["drag"] = ["from": [start.x, start.y], "to": [target.x, target.y], "scale": scale,
                   "finder": [finderTarget.minX, finderTarget.minY, finderTarget.width, finderTarget.height]] as [String: Any]
 if finderTarget.contains(target) { finish("the Finder window would cover the composer (cmux window too short: \(cmuxRect))") }
@@ -480,16 +490,18 @@ if !poller.shot() {
 }
 result["capture"] = ["tool": poller.tool, "crop": crop.map { [$0.minX, $0.minY, $0.width, $0.height] as Any } ?? NSNull()] as [String: Any]
 
-_ = cua("move_cursor", ["scope": "desktop", "x": px(start)["x"]!, "y": px(start)["y"]!])
+_ = cua("move_cursor", ["scope": "desktop", "delivery_mode": "foreground", "x": px(start)["x"]!, "y": px(start)["y"]!])
 poller.start(2)
 pump(1.2) // quiet window: tiles that change by themselves (a caret, a spinner) are noise
 let tQuiet = mach_absolute_time()
-pump(0.8)
+pump(2.4)  // over two caret blinks: a blinking caret is noise, not the chip
 let tDown = mach_absolute_time()
 let wallDown = Date().timeIntervalSince1970
 // One call presses on the item, drags in 14 steps over 700 ms and releases over the composer.
 let dragDuration = 700
-var dragArgs: [String: Any] = ["scope": "desktop", "steps": 14, "duration_ms": dragDuration]
+// A desktop drag from Finder (a background app to CuaDriver) is refused as background_unavailable unless it may
+// move the pointer: the step owns the console session, so foreground delivery is what a person dragging does.
+var dragArgs: [String: Any] = ["scope": "desktop", "delivery_mode": "foreground", "steps": 14, "duration_ms": dragDuration]
 dragArgs["from_x"] = px(start)["x"]; dragArgs["from_y"] = px(start)["y"]
 dragArgs["to_x"] = px(target)["x"]; dragArgs["to_y"] = px(target)["y"]
 let dragged = cua("drag", dragArgs, timeout: 30)
@@ -548,6 +560,15 @@ for i in (i1 + 1)..<frames.count {
 }
 let ms = { (i: Int?) -> Double? in i.map { ticksToMs(Int64(frames[$0].t) - Int64(t0)) } }
 let chipMs = ms(chip), settleMs = ms(settled)
+// The release comes inside the drag call (the call returns some 300 ms after it), so the chip can be drawn before t0
+// and so sit in B1. chip_from_release_ms: the first frame after tDown + the drag's duration where 25% of C differs
+// from B0 (an upper bound on drop-to-chip; negative if the chip shows during the drag's last steps).
+let tRelease = tDown + UInt64(Double(dragDuration) * 1_000_000 * Double(timebase.denom) / Double(timebase.numer))
+let chipFromRelease: Double? = ((i0 + 1)..<frames.count).first { i in
+    changed.reduce(0) { $0 + (frames[i].tiles[$1] != b0[$1] ? 1 : 0) } * 4 >= changed.count
+}.map { ticksToMs(Int64(frames[$0].t) - Int64(tRelease)) }
+result["chip_from_release_ms"] = chipFromRelease.map { $0 as Any } ?? NSNull()
+result["drag_duration_ms"] = dragDuration
 var hz = 0.0
 if frames.count > 2 { hz = Double(frames.count - 1) / (ticksToMs(Int64(frames.last!.t) - Int64(frames.first!.t)) / 1000) }
 result["chip_ms"] = chipMs.map { $0 as Any } ?? NSNull()
@@ -565,5 +586,5 @@ save(image(i0), "\(label)-b0"); save(image(i1), "\(label)-b1"); save(image(chip)
 save(image(settled), "\(label)-settle"); save(image(frames.count - 1), "\(label)-final")
 removeFrames()
 let fmt = { (v: Double?) in v.map { String(format: "%.1f", $0) } ?? "none" }
-print("DROPLAT \(label) chip_ms \(fmt(chipMs)) settle_ms \(fmt(settleMs)) tiles \(changed.count) frames \(frames.count) hz \(String(format: "%.0f", hz))")
+print("DROPLAT \(label) target \(dropTarget) chip_from_release_ms \(fmt(chipFromRelease)) chip_ms \(fmt(chipMs)) settle_ms \(fmt(settleMs)) tiles \(changed.count) frames \(frames.count) hz \(String(format: "%.0f", hz))")
 finish("ok")

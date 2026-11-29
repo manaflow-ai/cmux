@@ -24,6 +24,10 @@
 # the pull request's code, and read the event from the environment the calling workflow step sets (BODY,
 # TITLE, LABELS, PATHS_LISTED, ...).
 
+# A new step is its own file, ci/steps.d/NAME.toml, holding only `[step.NAME]` (RFD 0212: two pull requests that
+# each add a step add two files and never conflict). scripts/ci/ci_steps.py merges them into this table; a change to
+# one routes that step alone. This file takes no new step (tests/test_ci_step_table.py STEPS_TOML_MAX_STEPS).
+
 # The PR pipeline's jobs (the design's table). A step names one of these; there is no ninth.
 [jobs]
 linux = "one warm Linux VM: route, guards, lints, Rust and web unit tests, the compile check"
@@ -43,8 +47,7 @@ if python3 -c 'import sys, yaml; sys.exit(yaml.__version__ != "6.0.3")' 2>/dev/n
   echo "python3 already has PyYAML 6.0.3"
   exit 0
 fi
-python3 -m venv --system-site-packages "$CI_TOOLS"
-"$CI_TOOLS/bin/python" -m pip install --disable-pip-version-check --no-input --quiet PyYAML==6.0.3
+bash scripts/ci/venv-with-packages.sh "$CI_TOOLS" PyYAML==6.0.3
 '''
 # The iOS job's toolchain: the Xcode pr-pipeline.yml's "Select Xcode" step chose, its Swift, and
 # the iOS simulator runtimes the runner has (the steps pick an iOS 26 iPhone from them).
@@ -386,8 +389,7 @@ inputs = [
 run = '''
 if ! python3 -c 'from PIL import Image, ImageChops' 2>/dev/null; then
   detector_python="$CI_TOOLS/new-tab-split-python"
-  python3 -m venv --system-site-packages "$detector_python"
-  "$detector_python/bin/python" -m pip install --disable-pip-version-check --no-input --quiet Pillow==11.3.0
+  bash scripts/ci/venv-with-packages.sh "$detector_python" Pillow==11.3.0
   export PATH="$detector_python/bin:$PATH"
 fi
 python3 tests/test_new_tab_split_acceptance.py

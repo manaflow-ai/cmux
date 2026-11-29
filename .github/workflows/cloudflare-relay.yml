@@ -172,6 +172,7 @@ jobs:
       - name: Install pinned Rust toolchain and Worker builder
         run: |
           rustup target add wasm32-unknown-unknown
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo install --locked worker-build@0.8.5
 
       - name: Install pinned npm dependencies
@@ -180,6 +181,7 @@ jobs:
       - name: Test and lint relay
         run: |
           python3 tests/validate_wrangler_config.py
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test --locked
           python3 "$GITHUB_WORKSPACE/scripts/ci/warnings_policy.py" run -- cargo clippy --locked --all-targets -- -D warnings
 
@@ -421,6 +423,8 @@ jobs:
         if: needs.plan.outputs.mode != 'version'
         run: |
           rustup target add wasm32-unknown-unknown
+          # The release rails' copy: the relay commit being deployed can predate scripts/ci/cargo-mem-env.sh.
+          source "$GITHUB_WORKSPACE/.relay-tools/scripts/ci/cargo-mem-env.sh"
           cargo install --locked worker-build@0.8.5
       - name: Install pinned npm dependencies
         run: npm ci --no-audit --no-fund
@@ -845,6 +849,8 @@ jobs:
         if: needs.plan.outputs.mode != 'version'
         run: |
           rustup target add wasm32-unknown-unknown
+          # The release rails' copy: the relay commit being deployed can predate scripts/ci/cargo-mem-env.sh.
+          source "$GITHUB_WORKSPACE/.relay-tools/scripts/ci/cargo-mem-env.sh"
           cargo install --locked worker-build@0.8.5
       - name: Install pinned npm dependencies
         run: npm ci --no-audit --no-fund
