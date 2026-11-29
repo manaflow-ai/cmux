@@ -325,16 +325,34 @@ class LandTierTests(unittest.TestCase):
             else:
                 os.environ["CI_LAND_TIER"] = old
 
-    def test_full_ci_added_then_taken_off_still_runs_the_full_tier(self) -> None:
-        # land-judge's full-ci pulse (add, then remove a second later): GitHub built the labeled event's payload
-        # after the removal, so its labels held ready-to-land but not full-ci, and the router ran the affected tier
-        # and skipped pr-pipeline.yml (cmux#52441, router run 45831524947). The event's own label counts.
+    def test_full_ci_added_then_taken_off_runs_the_land_tier(self) -> None:
+        # land-judge's full-ci pulse on a lane VM (add, then remove a second later) on a ready-to-land head into
+        # feat-cmux-next is the land's own handoff (the land pulse rule): it routes as ready-to-land added, the
+        # affected land tier, whose cmux/land-tier is success. It once ran the full tier (cmux#52441); with
+        # CI_FULL_CI_LAND_PULSE=0 it still does.
         ev = land_event(labels=("ready-to-land",), action="labeled", added="full-ci")
-        decided = head_tier.tier("pull_request", ev, land_switch="1", land_full_switch="0")
-        self.assertEqual(decided, ("full", "full-ci label"))
-        start, _ = pr_router.route(ev, RouterTests.CALLEES, ["a.py"], decided=decided)
-        self.assertEqual(start, ["cheap.yml", "heavy.yml"])
-        self.assertEqual(head_tier.labels_of(ev), {"ready-to-land", "full-ci"})
+        self.assertTrue(head_tier.land_pulse(ev, "1"))
+        with unittest.mock.patch.dict(os.environ, {"CI_FULL_CI_LAND_PULSE": "1", "CI_LAND_TIER": "1"}):
+            decided = head_tier.tier("pull_request", ev, land_switch="1", land_full_switch="0")
+            self.assertTrue(head_tier.land_affected(decided), decided)
+            self.assertEqual(pr_router.land_status(ev, decided), "success")
+            self.assertEqual(head_tier.labels_of(ev), {"ready-to-land"})
+            self.assertFalse(head_tier.full_ci_applies(ev))
+            # it routes exactly as ready-to-land added at this head does
+            added = land_event(labels=("ready-to-land",), action="labeled", added="ready-to-land")
+            want = head_tier.tier("pull_request", added, land_switch="1", land_full_switch="0")
+            self.assertEqual(decided, want)
+            self.assertEqual(pr_router.route(ev, RouterTests.CALLEES, ["a.py"], decided=decided),
+                             pr_router.route(added, RouterTests.CALLEES, ["a.py"], decided=want))
+            # a full-ci still on when GitHub built the payload (kept on purpose) is the full tier, as before
+            kept = land_event(labels=("ready-to-land", "full-ci"), action="labeled", added="full-ci")
+            self.assertFalse(head_tier.land_pulse(kept))
+            self.assertEqual(head_tier.tier("pull_request", kept, land_switch="1", land_full_switch="0"),
+                             ("full", "full-ci label"))
+        with unittest.mock.patch.dict(os.environ, {"CI_FULL_CI_LAND_PULSE": "0"}):
+            decided = head_tier.tier("pull_request", ev, land_switch="1", land_full_switch="0")
+            self.assertEqual(decided, ("full", "full-ci label"))
+            self.assertEqual(head_tier.labels_of(ev), {"ready-to-land", "full-ci"})
         # only a labeled event adds its label: an unlabeled full-ci is gone
         gone = land_event(labels=("ready-to-land",), action="unlabeled", added="full-ci")
         self.assertEqual(head_tier.labels_of(gone), {"ready-to-land"})
@@ -497,16 +515,21 @@ class LandTierTests(unittest.TestCase):
             else:
                 os.environ["CI_LAND_TIER"] = old
 
-    def test_a_pulsed_full_ci_is_the_full_tier_though_the_payload_lost_it(self) -> None:
-        # cmux#53671 at c52da39d (14:13Z 2026-11-26): land-judge's lane VM pulse added full-ci and took it off 2 s
-        # later; the `labeled` payload listed only ready-to-land, the router read the affected cheap tier and pr
-        # pipeline (the iOS matrix land-judge waits for) never started. The event's own added label counts.
-        ev = land_event(labels=("ready-to-land",), action="labeled", added="full-ci")
-        decided = head_tier.tier("pull_request", ev, land_switch="1", land_full_switch="0")
-        self.assertEqual(decided, ("full", "full-ci label"))
-        self.assertEqual(head_tier.labels_of(ev), {"ready-to-land", "full-ci"})
-        start, _ = pr_router.route(ev, RouterTests.CALLEES, ["a.py"], decided=decided)
-        self.assertIn("heavy.yml", start)
+    def test_full_ci_without_ready_to_land_or_off_feat_is_still_the_full_tier(self) -> None:
+        # The land pulse rule only reads land's handoff: a full-ci added to a feat PR without ready-to-land, or into
+        # another base, is a request for the full tier, as before (cmux#53671 read the pulse's own label).
+        with unittest.mock.patch.dict(os.environ, {"CI_FULL_CI_LAND_PULSE": "1"}):
+            for ev in (land_event(action="labeled", added="full-ci"),
+                       land_event(labels=("ready-to-land",), action="labeled", added="full-ci", base="main"),
+                       land_event(labels=("ready-to-land",), action="labeled", added="full-ci",
+                                  head_repo="someone/fork")):
+                self.assertFalse(head_tier.land_pulse(ev))
+                self.assertIn("full-ci", head_tier.labels_of(ev))
+            ev = land_event(action="labeled", added="full-ci")
+            decided = head_tier.tier("pull_request", ev, land_switch="1", land_full_switch="0")
+            self.assertEqual(decided, ("full", "full-ci label"))
+            start, _ = pr_router.route(ev, RouterTests.CALLEES, ["a.py"], decided=decided)
+            self.assertIn("heavy.yml", start)
         # Only a `labeled` event adds its label: an unlabeled full-ci is gone.
         gone = land_event(labels=("ready-to-land",), action="unlabeled", added="full-ci")
         self.assertEqual(head_tier.labels_of(gone), {"ready-to-land"})
@@ -2195,3 +2218,104 @@ class ReadSparesTests(unittest.TestCase):
         self.assertIn("continue-on-error: true", mint)
         self.assertIn("permission-actions: read", mint)
         self.assertNotIn("write", mint)
+
+
+class RouterReadBudgetTests(unittest.TestCase):
+    """The router's reads stop once the answer is known (Leo-Ask-Trace: ask-27afebf74d): each test counts the reads
+    a fake transport sees and checks the answer is the one every read gave."""
+
+    job = staticmethod(RouterRerunPlanTests.job)
+    router_run = staticmethod(SameHeadRerunTests.router_run)
+    ENV = {"GITHUB_RUN_ID": "1000", "GITHUB_REPOSITORY": "manaflow-ai/cmux", "GH_TOKEN": "t"}
+
+    def carry(self, ev: dict, jobs_by_run: dict, candidates=None, moved=None):
+        reads = {"runs": 0, "jobs": [], "moved": []}
+        runs = [self.router_run(i) for i in jobs_by_run]
+
+        def runs_reader(*a):
+            reads["runs"] += 1
+            return runs
+
+        def jobs_reader(run, *a):
+            reads["jobs"].append(run["id"])
+            return jobs_by_run.get(run["id"])
+
+        def moved_reader(repo, base, path, since, token):
+            reads["moved"].append(path)
+            return moved(path) if moved else False
+
+        with unittest.mock.patch.dict(os.environ, self.ENV):
+            got = pr_router.same_head_carry(ev, ("full", "ready-to-land"), pr_router.load_manifest(),
+                                            runs_reader=runs_reader, jobs_reader=jobs_reader, moved=moved_reader,
+                                            candidates=candidates)
+        return got, reads
+
+    def every_callee_jobs(self, conclusion: str = "success") -> list:
+        names = pr_router.caller_names(pr_router.ENTRY.read_text())
+        return [self.job(f"{prefix} / j", conclusion) for callee, prefixes in names.items() for prefix in prefixes]
+
+    def test_older_runs_are_not_read_once_the_newest_decides_every_callee(self) -> None:
+        ev = _pr_event((), "reopened")
+        newest = self.every_callee_jobs()
+        older = self.every_callee_jobs("failure")
+        got, reads = self.carry(ev, {700: newest, 600: older, 500: older})
+        self.assertEqual(reads["jobs"], [700])  # before: [700, 600, 500]
+        self.assertIn("cmux-next-compile-preflight.yml", got)
+
+    def test_a_callee_skipped_in_the_newest_run_still_reads_further_back(self) -> None:
+        ev = _pr_event((), "reopened")
+        newer = [self.job("compile preflight / web bundle build", "skipped", 0)]
+        older = [self.job("compile preflight / web bundle build")]
+        got, reads = self.carry(ev, {600: newer, 500: older}, candidates={"cmux-next-compile-preflight.yml"})
+        self.assertEqual(got, {"cmux-next-compile-preflight.yml"})
+        self.assertEqual(reads["jobs"], [600, 500])
+
+    def test_no_candidate_reads_nothing(self) -> None:
+        ev = _pr_event((), "reopened")
+        got, reads = self.carry(ev, {500: self.every_callee_jobs()}, candidates=set())
+        self.assertEqual((got, reads["runs"], reads["jobs"], reads["moved"]), (set(), 0, [], []))
+
+    def test_the_router_workflow_history_is_asked_once_per_run(self) -> None:
+        ev = _pr_event((), "reopened")
+        got, reads = self.carry(ev, {500: self.every_callee_jobs()})
+        router = f".github/workflows/{pr_router.ENTRY.name}"
+        self.assertEqual(reads["moved"].count(router), 1)  # before: once per proved callee
+        self.assertEqual(len(reads["moved"]), len(set(reads["moved"])))
+        got_moved, _ = self.carry(ev, {500: self.every_callee_jobs()}, moved=lambda path: path == router)
+        self.assertEqual(got_moved, set())
+
+    def test_candidates_never_change_the_route(self) -> None:
+        """Offering only same_head_candidates gives route() the same start and reasons as offering every callee."""
+        callees = pr_router.load_manifest()
+        events = [_pr_event((), "reopened"), _pr_event(("ready-to-land",), "synchronize"),
+                  {**_pr_event(("ready-to-land",), "labeled"), "label": {"name": "ready-to-land"}},
+                  _pr_event((), "ready_for_review")]
+        for ev in events:
+            for files in (None, ["docs/x.md"], ["web/src/a.ts"], ["Sources/A.swift", "scripts/ci/pr_router.py"]):
+                for decided in (("full", "ready-to-land"), ("cheap", "draft"), ("none", "carried")):
+                    with self.subTest(action=ev["action"], files=files, decided=decided):
+                        wanted = pr_router.same_head_candidates(ev, callees, files, decided, False, set())
+                        every = set(callees)
+                        self.assertEqual(
+                            pr_router.route(ev, callees, files, decided=decided, same_head=every),
+                            pr_router.route(ev, callees, files, decided=decided, same_head=every & wanted))
+
+    def test_decide_reads_the_previous_heads_runs_once(self) -> None:
+        ev = {"action": "synchronize", "pull_request": {
+            "draft": False, "base": {"ref": "feat-cmux-next", "repo": {"full_name": "manaflow-ai/cmux"}},
+            "head": {"sha": "a" * 40, "repo": {"full_name": "manaflow-ai/cmux"}},
+            "labels": [{"name": "ready-to-land"}]}}
+        calls = []
+        env = {**self.ENV, "CI_LAND_FULL_PER_PR": "1", "CI_LABELLED_BASE_MERGE_SKIP": "0",
+               "CI_RED_BASE_MERGE_RERUN": "1"}
+        facts = {"base_merge_only": True, "own_last": time.time(), "previous": "b" * 40}
+        with unittest.mock.patch.dict(os.environ, env), \
+                unittest.mock.patch.object(head_tier, "head_facts", lambda *a, **k: dict(facts)), \
+                unittest.mock.patch.object(head_tier, "land_status_at",
+                                           lambda *a: calls.append(("status", a[1])) or "success"), \
+                unittest.mock.patch.object(head_tier, "same_patch_facts", lambda e: {}), \
+                unittest.mock.patch.object(head_tier, "runs_at", lambda *a: calls.append(("runs", a[1])) or [
+                    {"id": 1, "path": "ci.yml", "status": "completed", "conclusion": "success"}]):
+            decided = head_tier.decide("pull_request", ev)
+        self.assertEqual(calls.count(("runs", "b" * 40)), 1, calls)  # before: 2 (rerun rule, then carry rule)
+        self.assertTrue(head_tier.carried(decided) or decided[0] in ("none", "full", "cheap"), decided)

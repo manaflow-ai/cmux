@@ -914,7 +914,7 @@ impl Hub {
                 session_env.insert("CMUX_CLAUDE_AUTH".into(), "own".into());
             }
         }
-        // A fork opens under its parent's title, which its first prompt may refine (`titles.rs`).
+        // A fork keeps the name its chat showed, which no first prompt or harness title replaces (`titles.rs`).
         let (title, title_source) = super::titles::fork_title(&parent_meta);
         // Its parent's namespace while it works in the same folder (`session_manifest.rs`).
         let fork_manifest = crate::session_manifest::for_fork(parent_meta.manifest.as_ref(), &cwd);
@@ -1010,6 +1010,7 @@ impl Hub {
             title_asking: false,
             title_failures: 0,
             title_thin: false,
+            start_pool: None,
             last_prompt: if before.is_some() || subagent {
                 None
             } else {
@@ -1019,6 +1020,7 @@ impl Hub {
             event_count: 0,
             turn_count,
             usage: None,
+            cold_batch_due: None,
             context_breakdown: None,
             cmux_context,
             cmux_preset_prompt: parent_meta.cmux_preset_prompt.clone(),
@@ -1052,6 +1054,7 @@ impl Hub {
             placed_by: None,
             agent_behind_seq: None,
             hibernated_ms: 0,
+            idle_gaps_ms: Vec::new(),
             close: None,
             idle_launch: None,
             start_level: None,
@@ -1065,6 +1068,8 @@ impl Hub {
             // onto another harness is that device's new chat ([`Retarget::remote`]).
             remote_origin: parent_meta.remote_origin || target.as_ref().is_some_and(|t| t.remote),
             vm_boundary: parent_meta.vm_boundary,
+            // Set below, with the credential the fork carries.
+            owner_credential: false,
             session_env,
             workspace_id,
             // The fork resumes the parent from its store, and its conversation lands there.
@@ -1099,12 +1104,14 @@ impl Hub {
             pull_request_times: Default::default(),
             closed_pull_requests: vec![],
             touched_files: vec![],
+            taint: Default::default(),
             harness_cost_usd: if matches!(made, Made::ClaudeResume) {
                 parent_meta.harness_cost_usd
             } else {
                 None
             },
             task_cost_usd: None,
+            cache_rebuild: Default::default(),
             // A fork is the person's new chat, never a sub-session of the parent's parent; one
             // an agent started of its own chat is that chat's sub-session (`sub`).
             subsession,
@@ -1142,6 +1149,8 @@ impl Hub {
                     c.turns.iter().find_map(|t| t.prompt.lines().find(|l| !l.trim().is_empty()))
                 })
                 .map(|t| short_text(t.trim(), 80));
+            // The name the subagent's tab showed, kept as a chat's is (`titles.rs` `KEPT`).
+            meta.title_source = meta.title.as_ref().map(|_| super::titles::KEPT.to_owned());
             meta.last_prompt = c.turns.iter().rev().find(|t| !t.prompt.is_empty()).map(|t| {
                 short_text(&super::prompt_line::prompt_line(&t.prompt, "fork", None), 200)
             });
@@ -1179,7 +1188,18 @@ impl Hub {
             meta.cmux_preset_prompt = crate::context_inventory::preset_override(&meta, &cfg);
             meta.cmux_context = Some(crate::context_inventory::snapshot_session(&meta, &cfg));
         }
+        // A Cloud chat's launch credential lives in this daemon's memory only (`agent_credentials.rs`):
+        // a fork of it onto the same family carries it, or the fork's agent started on the machine's own
+        // route and said "Claude Code is signed out" (cmux#57418). Another family's fork goes without.
+        let carried =
+            session.credential.lock().unwrap_or_else(|e| e.into_inner()).clone().filter(|c| {
+                target.as_ref().is_none_or(|t| {
+                    crate::agent_credentials::Family::of_harness(&t.family) == Some(c.family())
+                })
+            });
+        meta.owner_credential = carried.is_some();
         let new = self.make_session(meta);
+        *new.credential.lock().unwrap_or_else(|e| e.into_inner()) = carried;
         match made {
             Made::ClaudeResume => *new.fork_from.lock().unwrap() = Some(sid.clone()),
             Made::AgentInFork => {
