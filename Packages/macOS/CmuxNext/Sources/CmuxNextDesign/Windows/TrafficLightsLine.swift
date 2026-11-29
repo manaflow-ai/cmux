@@ -45,14 +45,12 @@ public struct TrafficLightsLine {
     /// container macOS made `nativeHeight` tall at the window's top. The container grows when the line
     /// puts the buttons past its bottom, so they stay inside it and keep their clicks (a view outside
     /// its superview's frame gets no hits). A nil `centerY` is macOS's own place: centered in the
-    /// native container. Pure, so `TrafficLightsLineTests` holds it with fixed numbers.
-    public nonisolated static func placement(centerY: CGFloat?, buttonHeight: CGFloat, nativeHeight: CGFloat,
-                                             scale: CGFloat) -> Placement {
-        core.value("window.trafficLightsPlacement", ["centerY": centerY, "buttonHeight": buttonHeight, "nativeHeight": nativeHeight,
-                                                     "scale": scale], else: Placement(containerHeight: nativeHeight, centerY: nativeHeight / 2, leadingX: 0))
+    /// native container (`window.trafficLightsPlacement`), so `TrafficLightsLineTests` holds it with fixed numbers.
+    public static func placement(centerY: CGFloat?, buttonHeight: CGFloat, nativeHeight: CGFloat, scale: CGFloat) -> Placement {
+        let request = ["centerY": centerY, "buttonHeight": buttonHeight, "nativeHeight": nativeHeight, "scale": scale]
+        return Metrics.memo.core.value("window.trafficLightsPlacement", request,
+                                       else: Placement(containerHeight: nativeHeight, centerY: nativeHeight / 2, leadingX: 0))
     }
-    /// `window.trafficLightsPlacement`'s and `trafficLightsTilingMask`'s replies (a motion frame asks the same few, perf-hot).
-    nonisolated static let core = DesignCore.Cache(limit: 256)
 
     /// The line the lights take in `window`: the top row's (``WindowTitlebar/topRowLine(in:look:)``) for the
     /// variants whose line does not come from the lights, nil (macOS's place) otherwise.
@@ -248,7 +246,7 @@ public final class TrafficLightsOwner {
 
     /// The bits of `styleMask` that decide macOS's tiling of the buttons, with every button there.
     static func tilingMask(_ styleMask: NSWindow.StyleMask) -> NSWindow.StyleMask {
-        NSWindow.StyleMask(rawValue: TrafficLightsLine.core.value("window.trafficLightsTilingMask", ["mask": styleMask.rawValue], else: styleMask.rawValue))
+        NSWindow.StyleMask(rawValue: Metrics.memo.core.value("window.trafficLightsTilingMask", ["mask": styleMask.rawValue], else: styleMask.rawValue))
     }
 
     /// How far each button's left edge sits from the close button's in macOS's own tiling for `styleMask`: read from a

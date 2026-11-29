@@ -36,11 +36,10 @@ public struct TopRowSpacing {
     /// The panel toggle's point size: its ink stands about 0.95 of it tall (SidebarToggleGlyph).
     public static var toggleGlyphPointSize: CGFloat { spacing.toggleGlyphPointSize }
 
-    /// The replies of `window.topRowSpacing` and `window.topRowSlots` (cmux-design-core `window/top_row.rs`).
-    private static let core = DesignCore.Cache(limit: 256)
+    /// `window.topRowSpacing`, `window.topRowSlots` and `window.topRowLeadingGap` (cmux-design-core `window/top_row.rs`).
     private nonisolated struct Spacing: Decodable, Sendable { let groupGap, arrowIconSize, toggleGlyphPointSize: CGFloat }
     private static var spacing: Spacing {
-        core.value("window.topRowSpacing", ["buttonSide": buttonSide, "glyphExtent": glyphExtent],
+        Metrics.memo.core.value("window.topRowSpacing", ["buttonSide": buttonSide, "glyphExtent": glyphExtent],
                    else: Spacing(groupGap: 0, arrowIconSize: glyphExtent, toggleGlyphPointSize: glyphExtent))
     }
 
@@ -80,7 +79,7 @@ public struct TopRowSpacing {
     /// - Parameter glyphs: Each button's glyph, in band order.
     /// - Returns: The buttons' frames, the band's width and its first glyph's ink inset.
     public static func slots(side: CGFloat, gap: CGFloat, glyphs: [Glyph]) -> Slots {
-        core.value("window.topRowSlots", SlotsRequest(side: side, gap: gap, glyphs: glyphs), else: Slots(frames: [], width: 0, leadingInk: 0))
+        Metrics.memo.core.value("window.topRowSlots", SlotsRequest(side: side, gap: gap, glyphs: glyphs), else: Slots(frames: [], width: 0, leadingInk: 0))
     }
     private nonisolated struct SlotsRequest: Encodable { let side, gap: CGFloat; let glyphs: [Glyph] }
 
@@ -90,6 +89,6 @@ public struct TopRowSpacing {
     /// - Parameter gap: The ink gap after the lights (``glyphGap``).
     /// - Parameter leadingInk: The toggle glyph's ink inset from the band's origin (``Slots/leadingInk``).
     public static func leadingGap(gap: CGFloat, leadingInk: CGFloat) -> CGFloat {
-        core.value("window.topRowLeadingGap", ["gap": gap, "leadingInk": leadingInk, "space1": Metrics.space1], else: gap)
+        Metrics.memo.core.value("window.topRowLeadingGap", ["gap": gap, "leadingInk": leadingInk, "space1": Metrics.space1], else: gap)
     }
 }

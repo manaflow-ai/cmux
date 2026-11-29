@@ -22,3 +22,5 @@ cmux-theme-tokens = { workspace = true }
 # The two-tone pairings and the frame tone share already live in cmux-config (theme_file::two_tone,
 # theme_file::frame_tone); the tokens ops call them instead of a second copy. cmux-app-ffi links it already.
 cmux-config = { workspace = true }
+# Swift `String.prefix(_:)` counts grapheme clusters (the sidebar row decoration caps).
+unicode-segmentation = { workspace = true }
