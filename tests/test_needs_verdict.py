@@ -70,6 +70,7 @@ NOT_MERGE_GATES = {
     ("cmux-next-perf-budgets.yml", "report"): "a perf report, not a merge gate",
     ("cmux-next.yml", "compile-status-handoff"): "a status poster: cmux-next/compile carries the fallback's verdict; "
                                                  "no fallback run posts error with the no-verdict marker (exit 3)",
+    ("cmux-tui-artifacts.yml", "coalesce-failed"): "re-opens the coalescing window after a failed run; it passes publish-tree's result as `held`, never judges the change",
     ("cmux-next.yml", "generated-verdict"): "its own no-verdict line (base_red_excuse GENERATED_NO_VERDICT)",
     ("cmux-next.yml", "same-tree-status-daemon"): "a status poster: scripts/ci/cmux_next_same_tree_status.py judges "
                                                   "toJSON(needs) with needs_verdict.judge; no verdict posts error",
@@ -486,7 +487,7 @@ class Superseded(unittest.TestCase):
         for path in sorted(WORKFLOWS.glob("*.yml")):
             jobs = yaml.safe_load(path.read_text(encoding="utf-8")).get("jobs") or {}
             for job_id, name, read, carries in nv.push_queue_readers(jobs):
-                if (path.name, job_id) in NOT_MERGE_GATES:
+                if (path.name, job_id) in NOT_MERGE_GATES and not carries:
                     continue  # not a summary: the result only routes or explains (NOT_MERGE_GATES says why)
                 readers.add((path.name, job_id, name))
                 with self.subTest(workflow=path.name, job=job_id, step=name):
