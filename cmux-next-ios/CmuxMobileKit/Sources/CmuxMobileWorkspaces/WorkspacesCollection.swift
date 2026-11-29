@@ -816,13 +816,17 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     /// list makes itself (an inset, a content-size change) is not scrolling.
     func isScrolling(now: CFTimeInterval) -> Bool {
         guard let view = collectionView else { return false }
-        if view.isTracking || view.isDragging || view.isDecelerating { return true }
+        if fingerMoves(view) { return true }
         #if DEBUG
         // The rig scrolls from code, which sets no dragging flag.
         if ListApplyProbe.shared.codeDrivenScroll { return now - lastScrolled < Self.movingWindow }
         #endif
         return false
     }
+
+    /// A finger moves the list: on it, or its coast (UIKit's flags; tests stand in for a finger,
+    /// whose flags a test cannot set).
+    var fingerMoves: @MainActor (UIScrollView) -> Bool = { $0.isTracking || $0.isDragging || $0.isDecelerating }
 
     /// How long after the last offset change the list still counts as moving.
     static let movingWindow: CFTimeInterval = 0.1

@@ -222,6 +222,146 @@ import UIKit
         #expect(host.list.shownItemIDs(inSection: "recent") == next.sections[0].items)
     }
 
+    /// `base` updated with one live change: row `row` gets activity and moves to `index` of its
+    /// section (the inbox's patched model, with that one move).
+    static func patched(_ base: WorkspacesListModel, moving row: Int, to index: Int, version: Int) -> WorkspacesListModel {
+        var next = base
+        let key = WorkspacesListModel.rowID("w\(row)")
+        next.items[key] = Self.row(row, title: "busy \(version)")
+        next.sections[0].items.removeAll { $0 == key }
+        next.sections[0].items.insert(key, at: index)
+        next.version = version
+        next.patchedFrom = base.version
+        next.patchedItems = [key]
+        next.patchedMoves = [key]
+        return next
+    }
+
+    /// Where item `id` starts on screen (relative to the scroll offset).
+    private func screenY(_ host: Host, _ id: String) -> CGFloat? {
+        guard let index = host.list.shownItemIDs(inSection: "recent").firstIndex(of: id),
+              let frame = host.view.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.frame else { return nil }
+        return frame.minY - host.view.contentOffset.y
+    }
+
+    /// Scrolls near `y`, then so the first row whose top shows starts exactly at the visible top
+    /// (under the bars): that row's place in the section and its height.
+    private func alignRowToTop(_ host: Host, near y: CGFloat) throws -> (index: Int, height: CGFloat) {
+        host.view.contentOffset.y = y
+        host.view.layoutIfNeeded()
+        var index = 0
+        for _ in 0..<3 {
+            let top = host.view.contentOffset.y + host.view.adjustedContentInset.top
+            let path = try #require(host.view.indexPathsForVisibleItems.sorted().first { path in
+                (host.view.layoutAttributesForItem(at: path)?.frame.minY ?? -.infinity) >= top - 0.5
+            })
+            index = path.item
+            let frame = try #require(host.view.layoutAttributesForItem(at: path)?.frame)
+            host.view.contentOffset.y = frame.minY - host.view.adjustedContentInset.top
+            host.view.layoutIfNeeded()
+        }
+        let frame = try #require(host.view.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.frame)
+        return (index, frame.height)
+    }
+
+    /// A finger's coast holds a reorder, then a tap stops the coast: UIKit calls neither
+    /// `scrollViewDidEndDecelerating` nor `didEndDragging`. The held order still applies once the
+    /// list rests, in every build (#47342 review, finding 1; the Feed's `restTimer`).
+    @Test func aHeldOrderAppliesWhenACoastStopsWithNoEndCallback() {
+        let host = host()
+        defer { host.window.isHidden = true }
+        let base = Self.model(100, version: 1)
+        host.list.update(model: base, actions: host.actions, animated: false, membershipKey: 0)
+        turn()
+        host.view.contentOffset.y = 1500
+        host.view.layoutIfNeeded()
+        var moving = true
+        host.list.fingerMoves = { _ in moving }
+        let next = Self.patched(base, moving: 60, to: 0, version: 2)
+        host.list.update(model: next, actions: host.actions, animated: false, membershipKey: 0)
+        turn()
+        #expect(host.list.deferredReorderCount == 1)
+        #expect(host.list.shownItemIDs(inSection: "recent") == base.sections[0].items, "the reorder applied under the finger")
+        moving = false
+        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        #expect(host.list.restedApplyCount == 1, "the held order never applied at rest")
+        #expect(host.list.shownItemIDs(inSection: "recent") == next.sections[0].items)
+    }
+
+    /// A reorder held for a scroll, then, at rest, a live change that moves another row: the list
+    /// shows the model's whole order. Applying that change's own move alone left the held row
+    /// where it was while the list believed it at the top (#47342 review, finding 1).
+    @Test func aMoveAtRestAfterAHeldOrderShowsTheModelsWholeOrder() {
+        let host = host()
+        defer { host.window.isHidden = true }
+        let base = Self.model(100, version: 1)
+        host.list.update(model: base, actions: host.actions, animated: false, membershipKey: 0)
+        turn()
+        host.view.contentOffset.y = 1500
+        host.view.layoutIfNeeded()
+        var moving = true
+        host.list.fingerMoves = { _ in moving }
+        let held = Self.patched(base, moving: 80, to: 0, version: 2)
+        host.list.update(model: held, actions: host.actions, animated: false, membershipKey: 0)
+        turn()
+        #expect(host.list.deferredReorderCount == 1)
+        moving = false
+        let next = Self.patched(held, moving: 20, to: 0, version: 3)
+        host.list.update(model: next, actions: host.actions, animated: false, membershipKey: 0)
+        turn()
+        let shown = host.list.shownItemIDs(inSection: "recent")
+        #expect(shown == next.sections[0].items, "shown \(Array(shown.prefix(3))), the model \(Array(next.sections[0].items.prefix(3)))")
+    }
+
+    /// At rest below the top, the row being read gets activity and moves to the top: the rows
+    /// around it stay where they are on screen. The list never follows the moved row to the top
+    /// (#47342 review, finding 2; the Feed's travelling rows).
+    @Test func theRowBeingReadMovingToTheTopLeavesTheOthersInPlace() throws {
+        let host = host()
+        defer { host.window.isHidden = true }
+        let base = Self.model(300, version: 1)
+        host.list.update(model: base, actions: host.actions, animated: false, membershipKey: 0)
+        turn()
+        host.view.layoutIfNeeded()
+        let read = try alignRowToTop(host, near: 3000)
+        let below = WorkspacesListModel.rowID("w\(read.index + 1)")
+        let belowY = try #require(screenY(host, below))
+        let offset = host.view.contentOffset.y
+        host.list.update(model: Self.patched(base, moving: read.index, to: 0, version: 2), actions: host.actions,
+                         animated: false, membershipKey: 0)
+        turn()
+        host.view.layoutIfNeeded()
+        #expect(host.list.shownItemIDs(inSection: "recent").first == WorkspacesListModel.rowID("w\(read.index)"))
+        #expect(abs(host.view.contentOffset.y - offset) <= 0.5,
+                "the list followed the moved row: offset \(offset) -> \(host.view.contentOffset.y)")
+        let after = try #require(screenY(host, below))
+        #expect(abs(after - belowY) <= 0.5, "the row below the moved one moved \(after - belowY) pt")
+    }
+
+    /// A row only peeking under the bar (its last 8 pt show) is not the row being read: a row the
+    /// Mac moves in between it and the row below leaves the row below in place, not the sliver.
+    @Test func aRowPeekingUnderTheBarIsNotTheRowBeingRead() throws {
+        let host = host()
+        defer { host.window.isHidden = true }
+        let base = Self.model(300, version: 1)
+        host.list.update(model: base, actions: host.actions, animated: false, membershipKey: 0)
+        turn()
+        host.view.layoutIfNeeded()
+        let peeking = try alignRowToTop(host, near: 3000)
+        host.view.contentOffset.y += peeking.height - 8
+        host.view.layoutIfNeeded()
+        let read = WorkspacesListModel.rowID("w\(peeking.index + 1)")
+        let readY = try #require(screenY(host, read))
+        host.list.update(model: Self.patched(base, moving: 250, to: peeking.index + 1, version: 2), actions: host.actions,
+                         animated: false, membershipKey: 0)
+        turn()
+        host.view.layoutIfNeeded()
+        let shown = host.list.shownItemIDs(inSection: "recent")
+        #expect(shown[peeking.index + 1] == WorkspacesListModel.rowID("w250"))
+        let after = try #require(screenY(host, read))
+        #expect(abs(after - readY) <= 0.5, "the row being read moved \(after - readY) pt (kept the row peeking under the bar)")
+    }
+
     /// Rows coming or going, and a row into Needs You, apply at once even mid-scroll.
     @Test func membershipChangesApplyAtOnceWhileScrolling() {
         let host = host()
