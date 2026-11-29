@@ -153,6 +153,7 @@ public:
     [[nodiscard]] Result<DeleteSavedTabGroupResult> delete_saved_tab_group(const DeleteSavedTabGroupRequest& request, RequestOptions options = {});
     [[nodiscard]] Result<TerminalCommandDeleteResult> delete_terminal_commands(const DeleteTerminalCommandsRequest& request = {}, RequestOptions options = {});
     [[nodiscard]] Result<JsonValue> delete_workspace_group(const DeleteWorkspaceGroupRequest& request, RequestOptions options = {});
+    [[nodiscard]] Result<JsonValue> describe_api(const DescribeApiRequest& request = {}, RequestOptions options = {});
     [[nodiscard]] Result<AttachedViewOutcomeResult> detach_attached_view(const DetachAttachedViewRequest& request, RequestOptions options = {});
     [[nodiscard]] Result<EmptyResult> detach_client(const DetachClientRequest& request, RequestOptions options = {});
     [[nodiscard]] Result<JsonValue> device_setup(const DeviceSetupRequest& request, RequestOptions options = {});

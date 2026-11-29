@@ -25,6 +25,7 @@ pub(crate) const COMMAND_PARAMS: &[&str] =
 /// one shape to every daemon; dispatch ignores them (identity is the stamp).
 pub(crate) const ALLOWED_COMMANDS: &[(&str, &[&str])] = &[
     ("identify", &["machine_metadata"]),
+    ("describe-api", &[]),
     (
         "set-client-info",
         &[
