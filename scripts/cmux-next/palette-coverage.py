@@ -431,7 +431,10 @@ def read_cli(binary: str) -> list[str]:
     env = {**os.environ, "LC_ALL": "C", "LANG": "C", "LANGUAGE": "C"}
 
     def run(*args: str) -> tuple[int, str]:
-        p = subprocess.run([binary, *args], capture_output=True, text=True, timeout=60, env=env)
+        # argv[0] picks the surface (cli/surface.rs `Surface::for_program`): run as `cmux-tui` (cargo's
+        # CARGO_BIN_EXE_cmux-tui), root help lists only the public scopes, so `vm`, `customize`, `host`, ...
+        # and their 267 verbs read as gone. The verbs a person types are `cmux`'s: run it under that name.
+        p = subprocess.run(["cmux", *args], executable=binary, capture_output=True, text=True, timeout=60, env=env)
         return p.returncode, p.stdout + p.stderr
 
     # A verb that is an app action's CLI name is the action list's, not a grammar verb (`vm rename-machine` is
