@@ -1268,6 +1268,9 @@ try {
           await shownCdp.send("Profiler.enable");
           await shownCdp.send("Profiler.start");
         }
+        // TRACE_STREAM=DIR: a browser-wide trace of the first streaming window (style, layout, paint by name).
+        const streamTraceCdp = process.env.TRACE_STREAM && round === 0 ? await browser.newBrowserCDPSession() : undefined;
+        const stopStreamTrace = streamTraceCdp ? await startIdleTrace(streamTraceCdp) : undefined;
         streamWindows.push(
           await window(STREAM_S, async () => {
             const began = performance.now();
@@ -1291,6 +1294,12 @@ try {
             }
           }),
         );
+        if (stopStreamTrace) {
+          fs.mkdirSync(process.env.TRACE_STREAM!, { recursive: true });
+          const file = path.join(process.env.TRACE_STREAM!, `${name}-streaming.trace.json.gz`);
+          console.log(`  ${name}: streaming trace (${file}):\n${await stopStreamTrace(file)}`);
+          await streamTraceCdp!.detach();
+        }
         if (profile && round === 0) {
           const { profile: cpu } = (await shownCdp.send("Profiler.stop")) as {
             profile: unknown;
