@@ -5,7 +5,7 @@ use super::UsageError;
 
 /// `--effort`'s or `--mode`'s word: 1 to 64 letters, digits, `.`, `_` or `-`, not starting with
 /// `-` (the ids harnesses give their efforts and modes: `high`, `xhigh`, `acceptEdits`, `plan`).
-pub(super) fn setting_word(flag: &str, word: &str) -> Result<String, UsageError> {
+pub(in crate::cli) fn setting_word(flag: &str, word: &str) -> Result<String, UsageError> {
     let value = word.trim();
     let ok = (1..=64).contains(&value.len())
         && !value.starts_with('-')
@@ -21,7 +21,7 @@ pub(super) fn setting_word(flag: &str, word: &str) -> Result<String, UsageError>
 /// `--model`'s word, checked as the machine's daemon checks `agent-session-start`'s `model`
 /// (cmux-tui-core agent_session_start.rs): 1 to 200 bytes, not starting with `-`, no space,
 /// control character, quote, backslash, `$` or brace.
-pub(super) fn model_word(word: &str) -> Result<String, UsageError> {
+pub(in crate::cli) fn model_word(word: &str) -> Result<String, UsageError> {
     let model = word.trim();
     let ok = (1..=200).contains(&model.len())
         && !model.starts_with('-')
