@@ -28,6 +28,25 @@ Usage:
 """
 
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
+try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
+    import job_deadline  # noqa: E402
+except ImportError:  # a sparse or one-file checkout without the sibling: the same check, inline
+    class job_deadline:  # noqa: N801
+        _real = __import__("time").sleep
+
+        @staticmethod
+        def sleep(want, what="a GitHub API call", *, reset_at=None, sleep=None, **_kw):
+            import time as t
+            fn = sleep or t.sleep
+            end = int(float(_jd_os.environ.get("JOB_END_EPOCH") or 0))
+            if fn is job_deadline._real and end and t.time() + want > end - 90:
+                until = t.strftime("%H:%MZ", t.gmtime(reset_at or t.time() + want))
+                print(f"::error title=GitHub rate limit::{what}: rate-limited until {until}; not waiting {int(want)}s: "
+                      f"the job ends first (JOB_END_EPOCH). Rerun after {until}.", flush=True)
+                raise SystemExit(1)
+            fn(want)
 
 import argparse
 import email.utils
@@ -844,7 +863,7 @@ def gh_run(args: list[str], attempts: int = 3) -> str:
                 print(f"{shlex.join(args)}: GitHub rate limit; waiting {wait:.0f}s for the budget",
                       file=sys.stderr, flush=True)
                 _rate_waited += wait
-                time.sleep(wait)
+                job_deadline.sleep(wait, "GitHub read (rate limit)")
                 continue
         if limited or attempt == attempts - 1:
             if limited:
@@ -1295,14 +1314,107 @@ def event_pull_request(path: str | None, number: str, attempt: str | None = None
     return pull
 
 
+GIT_STATUS = {"A": "added", "D": "removed", "M": "modified", "R": "renamed", "C": "copied", "T": "changed"}
+NULL_OID = "0" * 40
+
+
+def git_entries(repo_dir: str | None, merge_base: str, head_sha: str, timeout: float = 60) -> list[dict] | None:
+    """The pull request's changed files as `pulls/N/files` lists them ({filename, status, previous_filename,
+    patch}), read from the clone at `repo_dir` (risk-tier.yml's blobless base history, which holds the head too):
+    the changed paths from the trees, the blobs both sides need in one fetch round trip, then one `git diff`.
+    None when git cannot answer whole (no clone, a commit it lacks, a blob the fetch did not bring, a split that
+    does not line up), so the caller reads the files API as before. The files API is on the REST budget whose
+    refusals were risk evidence's false reds: 7 of 22 cmux false reds in the 4 h to 2026-11-29 08Z, job
+    141271406208 refused `pulls/66571/files` (HTTP 403). Git's fetch is not on that budget."""
+    if not repo_dir or not re.fullmatch(r"[0-9a-f]{40}", merge_base or "") or not re.fullmatch(
+            r"[0-9a-f]{40}", head_sha or ""):
+        return None
+    env = {**os.environ, "GIT_NO_LAZY_FETCH": "1"}
+    spec = ["-M", "--no-ext-diff", "--no-textconv", "--no-color", "--ignore-submodules=none", merge_base, head_sha]
+    try:
+        raw = subprocess.run(["git", "-C", repo_dir, "diff", "--raw", "-z", "--no-abbrev", *spec],
+                             capture_output=True, text=True, env=env, timeout=timeout)
+        if raw.returncode != 0:
+            return None
+        fields = raw.stdout.split("\0")
+        entries: list[dict] = []
+        oids: set[str] = set()
+        i = 0
+        while i < len(fields) and fields[i]:
+            meta = fields[i].lstrip(":").split()
+            if len(meta) != 5:
+                return None
+            old_mode, new_mode, old_oid, new_oid, status = meta
+            letter = status[:1]
+            if letter in ("R", "C"):
+                if i + 2 >= len(fields):
+                    return None
+                entry = {"filename": fields[i + 2], "previous_filename": fields[i + 1]}
+                i += 3
+            else:
+                if i + 1 >= len(fields):
+                    return None
+                entry = {"filename": fields[i + 1]}
+                i += 2
+            if letter not in GIT_STATUS:
+                return None
+            entry["status"] = GIT_STATUS[letter]
+            entries.append(entry)
+            for mode, oid in ((old_mode, old_oid), (new_mode, new_oid)):
+                if oid != NULL_OID and mode != "160000":
+                    oids.add(oid)
+        if not entries:
+            return entries
+        promisors = subprocess.run(["git", "-C", repo_dir, "config", "--get-regexp", r"^remote\..*\.promisor$"],
+                                   capture_output=True, text=True, timeout=10).stdout.split()
+        remote = next((key[len("remote."):-len(".promisor")] for key in promisors[::2]), None)
+        if remote and oids:
+            have = subprocess.run(["git", "-C", repo_dir, "cat-file", "--batch-check=%(objectname)"],
+                                  input="\n".join(sorted(oids)) + "\n", capture_output=True, text=True, env=env,
+                                  timeout=timeout).stdout.split("\n")
+            missing = [oid for oid, line in zip(sorted(oids), have) if line.strip() != oid]
+            if missing:
+                subprocess.run(["git", "-C", repo_dir, "-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q",
+                                "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none",
+                                "--stdin", remote], input="\n".join(missing) + "\n", capture_output=True, text=True,
+                               timeout=timeout)
+        diff = subprocess.run(["git", "-C", repo_dir, "-c", "core.quotePath=false", "diff", "--patch", "-U3", *spec],
+                              capture_output=True, env=env, timeout=timeout)
+        if diff.returncode != 0:
+            return None
+        text = diff.stdout.decode("utf-8", errors="replace")
+        chunks = re.split(r"^diff --git ", text, flags=re.M)[1:]
+        if len(chunks) != len(entries):
+            return None
+        for entry, chunk in zip(entries, chunks):
+            lines = chunk.split("\n")
+            start = next((n for n, line in enumerate(lines) if line.startswith("@@ ")), None)
+            body = [] if start is None else lines[start:]
+            while body and body[-1] == "":
+                body.pop()
+            entry["patch"] = "\n".join(body)
+        return entries
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
 def pr_mode(args: argparse.Namespace) -> int:
     base = f"repos/{args.repo}/pulls/{args.number}"
-    entries = gh_items(f"{base}/files?per_page=100")
+    # With the clone, the changed files come from git (git_entries), off the REST budget; else, or when git
+    # cannot answer whole, from the files API as before (and in the old order: files, then the pull request).
+    pr = git_base = entries = None
+    if args.repo_dir:
+        pr = event_pull_request(getattr(args, "event", None), args.number) or gh_json("api", base)
+        git_base = merge_base_of(args.repo, pr, args.repo_dir)
+        entries = git_entries(args.repo_dir, git_base, pr["head"]["sha"])
+    if entries is None:
+        entries = gh_items(f"{base}/files?per_page=100")
+    if pr is None:
+        pr = event_pull_request(getattr(args, "event", None), args.number) or gh_json("api", base)
     files = [f["filename"] for f in entries]
     patches = {f["filename"]: f.get("patch") or "" for f in entries}
     # A rename moves the old path too: grade both ends.
     files += [f["previous_filename"] for f in entries if f.get("previous_filename")]
-    pr = event_pull_request(getattr(args, "event", None), args.number) or gh_json("api", base)
     # Rust product files that add or remove a delete: read on that side, they place each line in or
     # out of a test module.
     rust = {e["filename"]: e for e in entries if e["filename"].endswith(".rs") and in_delete_scope(e["filename"])}
@@ -1310,7 +1422,8 @@ def pr_mode(args: argparse.Namespace) -> int:
     removes = {path: e.get("previous_filename") or path for path, e in rust.items()
                if e.get("status") != "added" and delete_lines(patches[path], "-")}
     # The patches' line numbers are relative to the merge base, not the base branch's tip.
-    merge_base = merge_base_of(args.repo, pr, args.repo_dir) if removes or args.repo_dir else pr["base"]["sha"]
+    merge_base = git_base or (merge_base_of(args.repo, pr, args.repo_dir) if removes or args.repo_dir
+                              else pr["base"]["sha"])
     grade = classify(files, patches, rust_sources(args.repo, pr["head"]["sha"], adds, args.repo_dir),
                      rust_sources(args.repo, merge_base, removes, args.repo_dir))
     undone: dict[int, list[str]] = {}
