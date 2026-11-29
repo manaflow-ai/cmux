@@ -9,6 +9,7 @@ pub mod glass;
 pub mod pane;
 pub mod popup;
 pub mod quit;
+pub mod quit_flush;
 
 use crate::menu::color::ThemeRgb;
 use crate::ops::{OpError, OpResult, parse, reply};
@@ -348,6 +349,25 @@ pub fn call(name: &str, request: &Value) -> OpResult {
             let r: UnsavedRequest = parse(request)?;
             reply(&quit::unsaved(&r.participants))
         }
+        "quitFlushReason" => {
+            let r: FlushReasonRequest = parse(request)?;
+            reply(&quit_flush::outcome_reason(&r.result))
+        }
+        "quitFlushErrorReason" => {
+            let r: FlushErrorRequest = parse(request)?;
+            reply(&quit_flush::error_reason(&r.error))
+        }
+        "quitParticipantDeadline" => reply(&quit_flush::DEFAULT_PARTICIPANT_DEADLINE),
         _ => Err(OpError::Unknown),
     }
+}
+
+#[derive(Deserialize)]
+struct FlushReasonRequest {
+    result: quit_flush::FlushResult,
+}
+
+#[derive(Deserialize)]
+struct FlushErrorRequest {
+    error: quit_flush::FlushError,
 }

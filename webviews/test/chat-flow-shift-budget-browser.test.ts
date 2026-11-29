@@ -512,9 +512,15 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
   beforeAll(async () => {
     for (const [name, engine] of engines) browsers.set(name, await engine.launch({ headless: true }));
     const first = browsers.values().next().value!;
+    // Ready on the newest row, not the seeded Answer 10: every flow before this one sent its turns to the
+    // same chat, and past the transcript's mounted history (four windows) Answer 10 is not in the DOM at all,
+    // so a later flow's page waited out its 120 s for it (base web-browser, webkit typing and reload, once the
+    // typing flow's long replies landed).
     pane = await papercutPane(() => current ?? first, {
       turns: 10,
       running: false,
+      ready: TRANSCRIPT_ROW,
+      readyNewest: true,
     });
   });
   afterAll(async () => {
@@ -576,9 +582,9 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
         // The tracker starts on the new document's DOMContentLoaded; the clock stops once the chat is
         // back and has held still.
         await page.reload();
-        // Attached: by the reload flow the earlier flows' turns push Answer 10 a window up, where the
-        // followed view shelves it (#58987, content-visibility: hidden reads as not visible).
-        await page.getByText("Answer 10:", { exact: false }).first().waitFor({ state: "attached", timeout: 120_000 });
+        // The newest row, not Answer 10: by the reload flow the earlier flows' turns push Answer 10 past the
+        // transcript's mounted history, and a shelved row (#58987) reads as not visible.
+        await page.locator(TRANSCRIPT_ROW).last().waitFor({ state: "attached", timeout: 120_000 });
         await settle(page);
         const shift: BoxShift = await page.evaluate(() => window.cmuxBoxTracker!.stop());
         const follow = shift.follow!;
