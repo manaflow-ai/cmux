@@ -276,7 +276,7 @@
     "setting.agentPane.display.rail.control": false,
     "setting.agentPane.display.rail.show": "prompts",
     "setting.agentPane.display.rail.side": "left",
-    "setting.agentPane.display.senderIcon.badge": "none",
+    "setting.agentPane.display.senderIcon.badge": "diamond",
     "setting.agentPane.display.senderIcon.corner": "bottom-right",
     "setting.agentPane.display.senderIcon.lead": "family",
     "setting.agentPane.display.sessionInfo.placement": "overlay",
