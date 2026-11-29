@@ -543,7 +543,7 @@ jobs:
             fi
           done
           if [ "${#variants[@]}" -gt 0 ]; then
-            printf '%s\n' "${variants[@]}" > "$RUNNER_TEMP/outer-variants"
+            printf '%s\n' ${variants[@]+"${variants[@]}"} > "$RUNNER_TEMP/outer-variants"
           else
             : > "$RUNNER_TEMP/outer-variants"
           fi
@@ -821,7 +821,7 @@ jobs:
             fi
           done
           if [ "${#variants[@]}" -gt 0 ]; then
-            printf '%s\n' "${variants[@]}" > "$RUNNER_TEMP/outer-variants"
+            printf '%s\n' ${variants[@]+"${variants[@]}"} > "$RUNNER_TEMP/outer-variants"
           else
             : > "$RUNNER_TEMP/outer-variants"
           fi
@@ -1183,7 +1183,7 @@ jobs:
               # one file it reads): a shallow checkout cannot prove ancestry.
               unshallow=()
               if [ "$(git rev-parse --is-shallow-repository)" = true ]; then unshallow=(--unshallow); fi
-              git fetch --no-tags --filter=blob:none "${unshallow[@]}" origin "$SOURCE_HEAD_SHA" "$published_sha"
+              git fetch --no-tags --filter=blob:none ${unshallow[@]+"${unshallow[@]}"} origin "$SOURCE_HEAD_SHA" "$published_sha"
               if [ "$CHANNEL" = rc ]; then
                 marketing_version() {
                   local project versions
@@ -1520,7 +1520,7 @@ jobs:
           fi
           python3 scripts/ci/publish-release-assets.py \
             --repo "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG" \
-            "${deltas[@]}" --replace-feeds "${feeds[@]}"
+            ${deltas[@]+"${deltas[@]}"} --replace-feeds ${feeds[@]+"${feeds[@]}"}
           echo "publish=true" >> "$GITHUB_OUTPUT"
 
       - name: Upload revised appcasts to R2
