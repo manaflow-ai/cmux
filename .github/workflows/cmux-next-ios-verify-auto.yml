@@ -31,7 +31,7 @@ name: cmux ios verify (auto)
 # cache keyed ios-verify-parked-PR-HEAD-IDS. cmux-next-ios-verify-requeue.yml (scripts/ci/ios_verify_requeue.py) runs every 20
 # min on cmux-linux and dispatches the verify for each parked head still open; that run attaches to the steps by key,
 # posts the record if they ran, and parks again after 120 s if not.
-run-name: ${{ github.event_name == 'workflow_dispatch' && format('cmux ios verify #{0} {1}', inputs.pr, inputs.sha) || 'cmux ios verify (auto)' }}
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('cmux ios verify PR {0} at {1}', inputs.pr, inputs.sha) || 'cmux ios verify (auto)' }}
 on:
   pull_request:
     branches: [feat-cmux-next]
