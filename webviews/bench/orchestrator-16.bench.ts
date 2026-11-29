@@ -746,7 +746,10 @@ type TraceEvent = {
   tid: number;
   args?: {
     beginData?: { stackTrace?: { functionName: string; url: string; lineNumber: number; columnNumber: number }[] };
-    data?: { type?: string; stackTrace?: { functionName: string; url: string; lineNumber: number; columnNumber: number }[] };
+    data?: {
+      type?: string;
+      stackTrace?: { functionName: string; url: string; lineNumber: number; columnNumber: number }[];
+    };
   };
 };
 
@@ -821,4 +824,32 @@ function printLayoutTrace(
     `LAYOUT scroll events: ${scrolls.length} (${(scrolls.length / frameCount).toFixed(2)}/frame, ` +
       `${(scrolls.reduce((s, e) => s + (e.dur ?? 0), 0) / 1000 / SECONDS).toFixed(2)} ms/s)`,
   );
+  // Per painted frame (Layouts between two main-thread Commits, one a frame): a frame laid out twice reads geometry after a
+  // write that a later write dirtied again; one forced Layout and none from the frame is the frame's own
+  // layout run early, not a second one.
+  const where = (e: TraceEvent) => {
+    const stack = e.args?.beginData?.stackTrace;
+    return stack?.length ? stack[0]!.functionName || "(anon)" : "frame";
+  };
+  const seq = on
+    .filter((e) => (e.name === "Layout" && (e.ph === "X" || e.ph === "B")) || (e.name === "Commit" && e.ph !== "E"))
+    .sort((a, b) => a.ts - b.ts);
+  const perFrame = new Map<number, number>();
+  const patterns = new Map<string, number>();
+  let current: string[] = [];
+  for (const e of seq) {
+    if (e.name === "Commit") {
+      perFrame.set(current.length, (perFrame.get(current.length) ?? 0) + 1);
+      if (current.length > 1) patterns.set(current.join(" > "), (patterns.get(current.join(" > ")) ?? 0) + 1);
+      current = [];
+    } else current.push(where(e));
+  }
+  console.log(
+    `LAYOUT layouts per painted frame: ${[...perFrame.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([n, c]) => `${n}:${c}`)
+      .join(" ")}`,
+  );
+  for (const [key, count] of [...patterns.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10))
+    console.log(`  ${count}x ${key}`);
 }
