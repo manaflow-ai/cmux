@@ -836,7 +836,6 @@ export default agentPaneEntry({
     "agent-session/acpmux/conversation/icons.tsx#Clock",
     "agent-session/acpmux/ComposerPickers.tsx#ComposerPickers",
     "agent-session/acpmux/ComposerPickers.tsx#Picker",
-    "agent-session/acpmux/FastToggle.tsx",
     // The `/` menu's Fast row (slash-menu-fast-on, slash-menu-fast-off).
     "agent-session/acpmux/BoltIcon.tsx#BoltIcon",
     "agent-session/acpmux/ComposerContext.tsx#ComposerContext",
@@ -3201,8 +3200,24 @@ export default agentPaneEntry({
         );
       },
     },
+    "slash-fork-side-always-listed": {
+      note: 'Play: in a chat that cannot fork right now (no fork served here, no finished turn yet), /fork and /side are both still listed (cmux#65863: /fork read "No matching commands"); sending one says why.',
+      snapshot: chat([user("hello", 2)], { canFork: false, commands: [] }),
+      play: async (ctx) => {
+        await ctx.click({ selector: "[contenteditable='true']" });
+        for (const name of ["fork", "side"]) {
+          await ctx.type(`/${name}`);
+          await ctx.waitFor(() =>
+            Array.from(ctx.document.querySelectorAll(".acpmux-slash-name")).some(
+              (node) => node.textContent === `/${name}`,
+            ),
+          );
+          for (let index = 0; index <= name.length; index += 1) await ctx.press("Backspace");
+        }
+      },
+    },
     "slash-menu-cmux-descriptions": {
-      note: "Play: type /; import starts a new chat with the transcript as its first prompt, fork opens a new chat, and side reads as fork does (a side chat, no argument hint).",
+      note: "Play: type /; import starts a new chat with the transcript as its first prompt, and fork and side both fork into a side chat (one command, the same words, no argument hint).",
       snapshot: chat([...finished.slice(0, -1), summary(9, { status: "completed", seq: 12 })], { commands: [] }),
       play: async (ctx) => {
         await ctx.click({ selector: "[contenteditable='true']" });
@@ -3218,12 +3233,11 @@ export default agentPaneEntry({
           row(name)?.getAttribute("aria-description");
         if (said("import") !== "Start a new chat with this transcript as its first prompt")
           throw new Error("/import description does not explain the transcript's first prompt");
-        if (said("fork") !== "Fork this turn into a new chat tab")
-          throw new Error("/fork description does not describe its new chat");
-        // /side reads as /fork does (#43977): the same wording, and no dim argument hint between
-        // its name and its description.
-        if (said("side") !== "Fork this turn into a side chat")
-          throw new Error("/side description does not match /fork's wording");
+        // /fork is /side by another name (cmux#65863), and /side reads as /fork does (#43977): the
+        // same wording, and no dim argument hint between its name and its description.
+        for (const name of ["fork", "side"])
+          if (said(name) !== "Fork this turn into a side chat")
+            throw new Error(`/${name} does not say it forks into a side chat`);
         for (const name of ["fork", "side"])
           if (row(name)?.querySelector(".acpmux-slash-hint"))
             throw new Error(`/${name} shows an argument hint the other row does not`);
@@ -3485,6 +3499,23 @@ export default agentPaneEntry({
         title: "Switching harness",
         switching: { harness: "codex", name: "Codex", phase: "starting" },
       }),
+    },
+    "model-switching-menu": {
+      note: "Play: the same switch to Codex, its menu opened: the rail's Codex tab is selected and lists Codex's models, none of them checked, the harness the chip names (cmux#66540: the chip read Codex over Claude Code's tab with Opus 5.5 checked).",
+      snapshot: chat(finished, {
+        harness: "claude",
+        model: "claude-opus-5-5",
+        title: "Switching harness",
+        switching: { harness: "codex", name: "Codex", phase: "starting" },
+      }),
+      play: async (ctx) => {
+        await ctx.click(MODEL_BUTTON);
+        await ctx.waitFor(
+          () =>
+            ctx.document.querySelector('.acpmux-cols-tab[aria-label="Codex"][aria-selected="true"]') !== null &&
+            ctx.document.querySelector(".acpmux-cols [role=listbox] [role=option]") !== null,
+        );
+      },
     },
     "access-menu": {
       note: "A Claude chat's mode menu is Claude Code's own: Mode, then Auto (Recommended), Manual, Accept edits, Plan and Bypass permissions with their descriptions and keys 1 to 5, tight rows, the accent check on the chosen one. The button is the mode's symbol and its name, no pill at rest. Manual is hovered with a neutral wash; Bypass keeps only its check.",
