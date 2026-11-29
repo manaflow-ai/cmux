@@ -100,10 +100,10 @@ public final class ChiefUsagePageProvider: PageProvider {
     }
 
     static var failed: String {
-        t("chiefUsage.failed", "The Chief's usage could not be read.")
+        t("chiefUsage.failed", "The Chief's usage could not be read. Try again.")
     }
 
     private static func t(_ key: StaticString, _ value: String.LocalizationValue) -> String {
-        String(localized: key, defaultValue: value, bundle: .localizedModule)
+        String(localized: key, defaultValue: value, bundle: .module)
     }
 }

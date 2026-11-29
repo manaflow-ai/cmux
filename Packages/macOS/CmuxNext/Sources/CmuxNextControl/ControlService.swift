@@ -35,25 +35,6 @@ public final class ControlService {
 
     public var socketPath: String { server.configuration.path }
 
-    /// Binds after the first window frame, so the launch probe can observe that frame without waiting for
-    /// ``LaunchSettle``'s post-frame warm-up work.
-    public static func startAfterFirstFrame(
-        firstFrame: @escaping @MainActor () async -> Void,
-        registry: ActionRegistry,
-        settings: SettingsController?,
-        launch: LaunchIdentity,
-        environment: [String: String] = ProcessInfo.processInfo.environment,
-        bundle: Bundle = .main,
-        accessMode explicitMode: ControlAccessMode? = nil,
-        frameSource: any ControlFrameSource = MainQueueFrameSource(),
-        watchdog: MainThreadWatchdog? = nil,
-        sessionConsent: SessionConsentResponder? = nil
-    ) async throws -> ControlService {
-        await firstFrame()
-        return try start(registry: registry, settings: settings, launch: launch, environment: environment, bundle: bundle,
-                         accessMode: explicitMode, frameSource: frameSource, watchdog: watchdog, sessionConsent: sessionConsent)
-    }
-
     /// Resolves path and access mode, binds, and starts serving.
     public static func start(
         registry: ActionRegistry,
@@ -64,7 +45,7 @@ public final class ControlService {
         accessMode explicitMode: ControlAccessMode? = nil,
         frameSource: any ControlFrameSource = MainQueueFrameSource(),
         watchdog: MainThreadWatchdog? = nil,
-        sessionConsent: SessionConsentResponder? = nil,
+        sessionHandoff: SessionHandoffResponder? = nil,
         classicMode: String? = ControlService.classicStoredMode(.standard)
     ) throws -> ControlService {
         let configuredMode = settings?.snapshot.root.value(at: ["automation", "socketControlMode"])?.stringValue
@@ -91,7 +72,7 @@ public final class ControlService {
             identity: identity,
             frameSource: frameSource,
             watchdog: watchdog,
-            sessionConsent: sessionConsent
+            sessionHandoff: sessionHandoff
         )
     }
 
@@ -104,7 +85,7 @@ public final class ControlService {
         identity: ControlIdentity,
         frameSource: any ControlFrameSource = MainQueueFrameSource(),
         watchdog: MainThreadWatchdog? = nil,
-        sessionConsent: SessionConsentResponder? = nil
+        sessionHandoff: SessionHandoffResponder? = nil
     ) throws -> ControlService {
         let bridge = RegistryControlBridge(registry: registry)
         let router = ControlRouter(identity: identity, executor: bridge, settings: settingsStore, settingsWriter: settingsWriter,
@@ -112,7 +93,7 @@ public final class ControlService {
         router.attach(watchdog: watchdog)
         bridge.attach(to: router)
         let server = ControlSocketServer(configuration: configuration, router: router)
-        server.setSessionConsent(sessionConsent)
+        server.setSessionHandoff(sessionHandoff)
         try server.start()
         return ControlService(server: server, router: router, bridge: bridge)
     }

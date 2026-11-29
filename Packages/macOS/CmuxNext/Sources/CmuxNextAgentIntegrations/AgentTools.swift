@@ -1,29 +1,23 @@
 public import Foundation
 
-/// Whether agents cmux starts get cmux's tools: the settings key `agents.cmuxMcp`
-/// (schemas/settings/source/agent-defaults.json). `on` is the default (cmux's tools come with the
-/// app): each agent cmux starts (a Claude Code or Codex typed into a cmux terminal, the app's agent
-/// chats) gets cmux's server, named `cmux`, through its launch (the `claude` and `codex` shims,
-/// acpmux's session tools). Only an explicit `off` turns it off. cmux never writes an agent's own
-/// config.
+/// The person's answer to "should agents you start in cmux get cmux's tools?": the settings key
+/// `agents.cmuxMcp` (schemas/settings/source/agent-defaults.json). `ask` is no answer yet and `off`
+/// is no: agents cmux starts (a Claude Code or Codex typed into a cmux terminal, the app's agent
+/// chats) get no cmux MCP server, and the app asks at launch. `on`: each gets cmux's server, named
+/// `cmux`, through its launch (the `claude` and `codex` shims, acpmux's session tools). cmux never
+/// writes an agent's own config.
 public enum AgentToolsChoice: String, Sendable, CaseIterable {
-    case on, off
+    case ask, on, off
 
     /// The settings key's path.
     public static let path = ["agents", "cmuxMcp"]
-
-    /// The choice a settings value means: only `"off"` is off; no value, or any other value
-    /// (an old `"ask"` too), is the default `on`. cmux-tui's `AgentsCmuxMcp` reads it the same way.
-    public init(settingsValue value: String?) {
-        self = value == Self.off.rawValue ? .off : .on
-    }
 }
 
 /// One coding agent on this Mac and whether it gets cmux's tools when cmux starts it, as `cmux
 /// setup mcp` reports it.
-public nonisolated struct AgentToolsAgent: Sendable, Equatable {
+public struct AgentToolsAgent: Sendable, Equatable {
     public enum State: String, Sendable {
-        /// Installed; it gets no cmux tools in cmux (the choice is `off`).
+        /// Installed; it gets no cmux tools in cmux yet (the answer is not `on`).
         case ready
         /// Started in cmux (its terminals, agent chats), it gets cmux's server.
         case terminals
@@ -52,7 +46,7 @@ public nonisolated struct AgentToolsAgent: Sendable, Equatable {
     }
 }
 
-public nonisolated extension AgentToolsAgent {
+public extension AgentToolsAgent {
     /// The installed agents of a `cmux --json setup mcp` report (stdout, also of a failed run):
     /// `terminals` gets cmux's tools in cmux, `failed` could not be read, any other state is
     /// ready. An agent not installed is left out. Nil for no report.
@@ -83,7 +77,7 @@ public nonisolated extension AgentToolsAgent {
     }
 }
 
-/// What Settings' cmux Tools card reads and runs that only the App has: the setting, and the bundled
+/// What the cmux Tools step reads and runs that only the App has: the setting, and the bundled
 /// CLI's `cmux setup mcp` report (the same code a person or an agent runs in a terminal). Nothing
 /// here writes an agent's own config.
 @MainActor
@@ -107,14 +101,14 @@ public protocol AgentToolsSource: AnyObject {
 /// What Remove did: the entry is gone (or there was none), cmux kept it because it holds settings it
 /// could not put back (the CLI's `user_action.text`, which names them, never their values), or the
 /// run failed.
-public nonisolated enum AgentToolsRemoval: Sendable, Equatable {
+public enum AgentToolsRemoval: Sendable, Equatable {
     case removed
     case kept(String)
     case failed
 }
 
 /// One `cmux setup mcp` report: the installed agents and the manual lines.
-public nonisolated struct AgentToolsReport: Sendable, Equatable {
+public struct AgentToolsReport: Sendable, Equatable {
     public let agents: [AgentToolsAgent]
     public let manual: [String]
 
@@ -124,7 +118,7 @@ public nonisolated struct AgentToolsReport: Sendable, Equatable {
     }
 }
 
-nonisolated extension AgentToolsRemoval {
+extension AgentToolsRemoval {
     /// From `cmux setup mcp --remove ID`'s report: `changed` or `ok` removed it (or there was
     /// none); `needs_user` kept it, with the text that says why.
     public init(removeReport data: Data) {

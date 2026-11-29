@@ -30,11 +30,7 @@ public final class CmuxRemoteService {
     public private(set) var available = false
     /// The hub made with cmux Remote's device identity, while it is the one running.
     var remoteHub: DeviceHub?
-    /// The switches the daemon took, and the connection that took them (held weakly, compared by
-    /// identity): a new daemon (one not ready at launch, restarted or reconnected) gets them again,
-    /// so its saved `config.json` never keeps Computer Use off while this app has it on.
     private var lastConfig: (computerUse: Bool, screenSharing: Bool, headless: Bool)?
-    private weak var lastConfigConnection: AnyObject?
     /// The anchor's hourly refresh (PROTOCOL.md, Device renewal).
     private let anchorTimer = DemandTimer(owner: "cmux-remote.anchor")
     /// The person's switches now (``follow`` sets it once the settings load): Computer Use on with
@@ -77,16 +73,15 @@ public final class CmuxRemoteService {
     /// The person's switches to the daemon (it saves them and starts or stops the host).
     public func apply(computerUse: Bool, screenSharing: Bool, headless: Bool) async {
         let next = (computerUse, screenSharing, headless)
+        if let lastConfig, lastConfig == next { return }
         guard let connection else {
             available = false
             return
         }
-        if let lastConfig, lastConfig == next, let sent = lastConfigConnection, sent === connection { return }
         do {
             _ = try await connection.request(RemoteHostConfigRequest(computerUse: computerUse, screenSharing: screenSharing,
                                                                      headless: headless))
             lastConfig = next
-            lastConfigConnection = connection
             available = true
         } catch {
             remoteLogger.notice("cmux Remote config refused: \(String(describing: error), privacy: .public)")
@@ -124,8 +119,9 @@ public final class CmuxRemoteService {
         }
         try Task.checkCancellation()
         guard let config = currentConfig?() else { return false }
-        // Skipped when this connection already took these switches; sent to a new daemon.
-        await apply(computerUse: config.computerUse, screenSharing: config.screenSharing, headless: config.headless)
+        if lastConfig == nil {
+            await apply(computerUse: config.computerUse, screenSharing: config.screenSharing, headless: config.headless)
+        }
         // Both switches off (Computer Use off, and signed out): nothing runs in cmux Remote.
         return available && (config.computerUse || config.screenSharing)
     }
@@ -167,10 +163,7 @@ public final class CmuxRemoteService {
 
     /// Tells the daemon this app's own grants (`remote-host-config` `app_permissions` only, no
     /// switch: nothing saved, started or stopped). Where no cmux Remote is bundled (Release and
-    /// NIGHTLY), `cmux remote-host grants` reads these. A build with the Screen Sharing helper
-    /// captures in the helper and its children (the cmux.rd/1 host and the iPhone viewer's WebRTC
-    /// host), whose grants are the helper's (`MacScreenHelper.permissions`); this app's own matter
-    /// for a build without the helper, and for the Accessibility tap of `MacScreenSystemShortcuts`.
+    /// NIGHTLY) the app captures the screen itself, so `cmux remote-host grants` reads these.
     public func reportAppPermissions() async {
         guard let connection else { return }
         do {
@@ -213,14 +206,21 @@ public final class CmuxRemoteService {
                 close(descriptor)
                 throw CmuxRemoteError.notTheHost
             }
-            let lines = RdUI.call("service.channelOpen", ["channel": channel, "secret": grant.secret, "extra": extra]) as? String ?? ""
-            let line = RemoteSocket.writeAll(descriptor, Data(lines.utf8)) ? RemoteSocket.readLine(descriptor) : nil
-            let answer = RdUI.answer("service.channelAnswer", ["line": line.flatMap { String(data: $0, encoding: .utf8) } ?? NSNull(),
-                                                              "hostPid": grant.hostPID])
-            guard let pid = ((answer.ok as? [String: Any])?["pid"] as? Int).map({ pid_t($0) }) else {
+            var open: [String: String] = ["channel": channel]
+            for (key, value) in extra { open[key] = value }
+            let hello = try JSONSerialization.data(withJSONObject: ["type": "hello", "secret": grant.secret]) + Data([0x0A])
+            let request = try JSONSerialization.data(withJSONObject: ["id": 1].merging(open) { $1 } as [String: Any]) + Data([0x0A])
+            guard RemoteSocket.writeAll(descriptor, hello + request), let line = RemoteSocket.readLine(descriptor),
+                  let answer = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else {
                 close(descriptor)
-                throw CmuxRemoteError.refused(answer.err ?? "refused")
+                throw CmuxRemoteError.refused("cmux Remote closed the channel")
             }
+            guard answer["ok"] as? Bool == true else {
+                close(descriptor)
+                let message = (answer["error"] as? [String: Any])?["message"] as? String ?? "refused"
+                throw CmuxRemoteError.refused(message)
+            }
+            let pid = ((answer["result"] as? [String: Any])?["pid"] as? Int).map { pid_t($0) } ?? pid_t(grant.hostPID)
             return (descriptor, pid)
         }.value
     }
@@ -272,8 +272,7 @@ public final class CmuxRemoteService {
         Task {
             do {
                 _ = try await hub.client.anchorDevice()
-                // The space the device was anchored in: the worker renews there with the app quit.
-                await devices.anchored(userID: userID, hubURL: hubURL, buildSpace: hub.client.buildSpace.headerValue)
+                await devices.anchored(userID: userID, hubURL: hubURL)
             } catch {
                 remoteLogger.notice("cmux Remote anchor failed: \(String(describing: error), privacy: .public)")
             }
