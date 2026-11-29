@@ -64,6 +64,17 @@ export const CloudMachineOrigin = Schema.Struct({
   lane: Schema.optionalKey(OriginText(200))
 }).annotate({ identifier: "CloudMachineOrigin" })
 
+/** Bounded free text naming why a machine is pinned, shown in audit rows as given. */
+const PinReason = OriginText(500)
+
+/** A pinned size (RFD 0214 section 9, "A chosen size is pinned"): who pinned it, when, why, and until when. */
+export const CloudMachinePinState = Schema.Struct({
+  at: Millis,
+  by: UserId,
+  for: Schema.optionalKey(PinReason),
+  until: Schema.optionalKey(Millis)
+}).annotate({ identifier: "CloudMachinePinState" })
+
 export const CloudMachine = Schema.Struct({
   id: MachineId,
   team: TeamId,
@@ -152,6 +163,12 @@ export const CloudMachine = Schema.Struct({
   origin: Schema.optionalKey(CloudMachineOrigin),
   /** When the platform deletes it (ms): its create's `ttl_seconds` after its create. Absent: no ttl. */
   expires_at: Schema.optionalKey(Millis),
+  /**
+   * Its size is pinned (cloud.machine.pin, or cloud.machine.resize with pin: true): AutoSize never shrinks it and
+   * AutoCloud never moves it; a grow under pressure still happens (a pin is a floor). `until` (ms): the pin lapses
+   * then. Absent: not pinned, AutoSize owns its size (RFD 0214 section 9).
+   */
+  pinned: Schema.optionalKey(CloudMachinePinState),
   revision: Revision
 }).annotate({ identifier: "CloudMachine" })
 
@@ -379,7 +396,12 @@ export const CloudMachinePause = cloudMutation("cloud.machine.pause", "mutate-sh
 export const CloudMachineResize = cloudMutation(
   "cloud.machine.resize",
   "money",
-  Schema.Struct({ machine: MachineId, size: CloudMachineSize }),
+  Schema.Struct({
+    machine: MachineId,
+    size: CloudMachineSize,
+    /** true also pins the new size (cloud.machine.pin): AutoSize never shrinks or moves it. */
+    pin: Schema.optionalKey(Schema.Boolean)
+  }),
   MachineResult,
   ["cloud.machine.not_found", "cloud.machine.not_running", "cloud.machine.busy", "cloud.size.grow_only", "cloud.size.locked", "cloud.plan.required", ...LIMITED, ...PROVIDER, ...APPROVAL],
   "Grow a machine: vCPU, memory and disk only go up (cloud.size.grow_only {size}); vCPU and memory grow on a running or paused machine (on resume), the disk only on a running one (cloud.machine.not_running {machine, state}); within the plan (cloud.size.locked {plan, ...}). One change at a time (cloud.machine.busy). The answer carries the target size; a final provider failure restores the old size with the error. A money op: a signed-in person only; limited per team." + KEY + APPROVAL_DOC,
@@ -404,6 +426,25 @@ export const CloudMachineIdlePolicySet = cloudMutation(
   ["cloud.machine.not_found"],
   "Set this machine's idle policy (ours only; Freestyle's own timer is always off). It applies only with the team policy cloud.idlePause on, from the VM's own activity reports. 0 means no early pause. The 24 h backstop pauses every machine idle for 24 h by its reports, so any value above 24 h acts as 24 h.",
   "cloud machine idle-policy set"
+)
+/**
+ * cloud.machine.pin: the agent's or person's break-glass "keep this size" (RFD 0214 section 9; Leo, 2026-11-29: "the
+ * agent being able to know it can just not care about the size of the machine it uses by default, but that it has a
+ * few break in case of glass type things if it needs").
+ */
+export const CloudMachinePin = cloudMutation(
+  "cloud.machine.pin",
+  "mutate-shared",
+  Schema.Struct({
+    machine: MachineId,
+    pinned: Schema.Boolean,
+    for: Schema.optionalKey(PinReason),
+    until: Schema.optionalKey(Millis)
+  }),
+  MachineResult,
+  ["cloud.machine.not_found", "auth.forbidden"],
+  "Pin a machine's size: AutoSize never shrinks it and AutoCloud never moves it; grows under pressure still happen (a pin is a floor). pinned: false unpins. `for` says why, `until` (ms) lapses the pin. One audit line per call (who, for, size, until, $/h). The machine's creator or a team admin only.",
+  "cloud machine pin"
 )
 /** cloud.machine.keep: pin a machine so nothing deletes it automatically (keep: false unpins it). */
 export const CloudMachineKeep = cloudMutation(
@@ -811,6 +852,7 @@ export const cloudMachineOps = [
   CloudMachineStart,
   CloudMachinePause,
   CloudMachineResize,
+  CloudMachinePin,
   CloudMachineDelete,
   CloudMachineIdlePolicySet,
   CloudMachineKeep,

@@ -5,6 +5,24 @@
 use super::*;
 
 wire_enum! {
+    SsoConnectionState {
+        Draft = "draft",
+        Active = "active",
+        Disabled = "disabled",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SsoConnectionOidc {
+    pub issuer: String,
+    pub client_id: String,
+    pub scopes: Vec<String>,
+    pub authorization_endpoint: Option<String>,
+    pub token_endpoint: Option<String>,
+    pub jwks_uri: Option<String>,
+}
+
+wire_enum! {
     SsoConnectionJitDefaultRole {
         Member = "member",
         Admin = "admin",
@@ -878,22 +896,4 @@ wire_enum! {
         Store = "store",
         Task = "task",
     }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TriggerInputEvent {
-    pub r#type: LitEvent,
-    pub source: TriggerInputEventSource,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub connection: Option<String>,
-    pub event: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub filter: Option<BTreeMap<String, String>>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TriggerInputMessage {
-    pub r#type: LitMessage,
-    pub conversation: String,
-    pub rule: String,
 }

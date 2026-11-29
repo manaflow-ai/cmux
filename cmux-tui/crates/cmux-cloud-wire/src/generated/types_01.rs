@@ -683,6 +683,8 @@ pub struct CloudMachine {
     pub origin: Option<CloudMachineOrigin>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned: Option<CloudMachinePinState>,
     pub revision: Revision,
 }
 
@@ -735,6 +737,16 @@ wire_enum! {
         Agent = "agent",
         Person = "person",
     }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CloudMachinePinState {
+    pub at: i64,
+    pub by: UserId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r#for: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<i64>,
 }
 
 /// A machine size. The plan decides which sizes are allowed (cloud.size.locked).
@@ -889,15 +901,5 @@ wire_enum! {
     CloudSessionKind {
         Workspace = "workspace",
         Chat = "chat",
-    }
-}
-
-wire_enum! {
-    CloudSessionMachineState {
-        Running = "running",
-        Asleep = "asleep",
-        Waking = "waking",
-        Unresponsive = "unresponsive",
-        Gone = "gone",
     }
 }

@@ -381,6 +381,7 @@ export type CloudMachine = {
   readonly spend_cap_pause_at?: number
   readonly origin?: CloudMachineOrigin
   readonly expires_at?: number
+  readonly pinned?: CloudMachinePinState
   readonly revision: Revision
 }
 
@@ -391,6 +392,13 @@ export type CloudMachineOrigin = {
   readonly run?: string
   readonly workflow?: string
   readonly lane?: string
+}
+
+export type CloudMachinePinState = {
+  readonly at: number
+  readonly by: UserId
+  readonly for?: string
+  readonly until?: number
 }
 
 /** A machine size. The plan decides which sizes are allowed (cloud.size.locked). */
@@ -2453,6 +2461,18 @@ export interface CloudOps {
       readonly machine: CloudMachine
     }
   }
+  /** Pin a machine's size: AutoSize never shrinks it and AutoCloud never moves it; grows under pressure still happen (a pin is a floor). pinned: false unpins. `for` says why, `until` (ms) lapses the pin. One audit line per call (who, for, size, until, $/h). The machine's creator or a team admin only. */
+  readonly "cloud.machine.pin": {
+    readonly params: {
+      readonly machine: MachineId
+      readonly pinned: boolean
+      readonly for?: string
+      readonly until?: number
+    }
+    readonly result: {
+      readonly machine: CloudMachine
+    }
+  }
   /** Rename a machine. */
   readonly "cloud.machine.rename": {
     readonly params: {
@@ -2468,6 +2488,7 @@ export interface CloudOps {
     readonly params: {
       readonly machine: MachineId
       readonly size: CloudMachineSize
+      readonly pin?: boolean
     }
     readonly result: {
       readonly machine: CloudMachine
@@ -4887,6 +4908,7 @@ export const cloudOpMeta = {
   "cloud.machine.link_token": { class: "mutation", idempotency: "none", owner: "cloud:CloudDO", risk: "execute" },
   "cloud.machine.list": { class: "read", idempotency: "forbidden", owner: "cloud:CloudDO", risk: "read" },
   "cloud.machine.pause": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "mutate-shared" },
+  "cloud.machine.pin": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "mutate-shared" },
   "cloud.machine.rename": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "mutate-shared" },
   "cloud.machine.resize": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "money" },
   "cloud.machine.start": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "mutate-shared" },

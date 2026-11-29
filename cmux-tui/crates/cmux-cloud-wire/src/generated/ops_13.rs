@@ -5,6 +5,50 @@
 use super::*;
 
 wire_errors! {
+    /// The error codes title.set declares.
+    TitleSetError {
+        Archived = "archived",
+        AuthForbidden = "auth.forbidden",
+        AuthUnauthenticated = "auth.unauthenticated",
+        Forbidden = "forbidden",
+        IdempotencyConflict = "idempotency.conflict",
+        InvalidTitle = "invalid_title",
+        KindForbids = "kind_forbids",
+        NotParticipant = "not_participant",
+        OwnerUnreachable = "owner.unreachable",
+        UnknownConversation = "unknown_conversation",
+        ValidationInvalid = "validation.invalid",
+    }
+}
+
+wire_op! {
+    /// Attach an owned WireGuard tunnel to an owned private network.
+    TunnelAttachOp {
+        name: "tunnel.attach",
+        class: Mutation,
+        idempotency: Required,
+        owner: "cloud:UserDO",
+        risk: "mutate-own",
+        principals: [Session],
+        params: TunnelAttachParams,
+        result: TunnelAttachResult,
+        error: TunnelAttachError,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TunnelAttachParams {
+    pub device_fingerprint: String,
+    pub network_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TunnelAttachResult {
+    pub tunnel_id: String,
+    pub network_id: String,
+}
+
+wire_errors! {
     /// The error codes tunnel.attach declares.
     TunnelAttachError {
         AuthForbidden = "auth.forbidden",

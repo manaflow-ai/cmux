@@ -4,6 +4,38 @@
 #[allow(unused_imports)]
 use super::*;
 
+wire_enum! {
+    ConversationSettingsSetParamsWakePolicy {
+        Auto = "auto",
+        Mentions = "mentions",
+        All = "all",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ConversationSettingsSetParamsAgentBudget {
+    pub turns: i64,
+    pub gap_ms: i64,
+}
+
+wire_enum! {
+    ConversationSettingsSetParamsHistoryVisible {
+        All = "all",
+        SinceJoin = "since_join",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ConversationSettingsSetParams {
+    pub conversation: ConversationId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wake_policy: Option<ConversationSettingsSetParamsWakePolicy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_budget: Option<ConversationSettingsSetParamsAgentBudget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_visible: Option<ConversationSettingsSetParamsHistoryVisible>,
+}
+
 wire_errors! {
     /// The error codes conversation.settings.set declares.
     ConversationSettingsSetError {
@@ -859,43 +891,5 @@ wire_op! {
         params: FeedPrefsSetParams,
         result: FeedPrefsSetResult,
         error: FeedPrefsSetError,
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct FeedPrefsSetParamsPushDelay {
-    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
-    pub urgent: Option<Option<i64>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
-    pub high: Option<Option<i64>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
-    pub normal: Option<Option<i64>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
-    pub low: Option<Option<i64>>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct FeedPrefsSetParams {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub push_enabled: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub push_delay: Option<FeedPrefsSetParamsPushDelay>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub push_skip_when_mac_active: Option<bool>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct FeedPrefsSetResult {
-    pub prefs: FeedPrefs,
-}
-
-wire_errors! {
-    /// The error codes feed.prefs.set declares.
-    FeedPrefsSetError {
-        AuthForbidden = "auth.forbidden",
-        AuthUnauthenticated = "auth.unauthenticated",
-        IdempotencyConflict = "idempotency.conflict",
-        RevisionConflict = "revision.conflict",
-        ValidationInvalid = "validation.invalid",
     }
 }
