@@ -402,6 +402,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AgentPageChats.wirePager(services.agentTabs, environment: acpmux, opener: services.chatsOpener)
         AgentPageChats.wireSandbox(services.agentTabs, services: services)
         NewTabClosed.wire(services.agentTabs, services: services)
+        // An untagged toast in an agent's, a script's or the CLI's run is a background notice: the log, not a toast.
+        CmuxToastCenter.shared.causeOfUntagged = { ActionRunScope.isPersonsAction() ? .person : .background }
         // Settings > Advanced > Experiments > Toasts v2 (`experiments.toastsV2`) follows into the one toast center.
         Task { [weak settings] in
             guard let settings else { return }
