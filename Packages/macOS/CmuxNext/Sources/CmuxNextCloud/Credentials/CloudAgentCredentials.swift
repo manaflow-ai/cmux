@@ -1,7 +1,9 @@
 public import CmuxNextDaemon
 public import Foundation
+import CmuxNextCompat
 import CryptoKit
 import CmuxNextWakeups
+import os
 
 /// One model connection's credential as this Mac's acpmux gives it for a Cloud chat
 /// (`_acpmux/connections/credential {id}` -> `{family, kind, env, expires_at}`,
@@ -252,32 +254,44 @@ public final class CloudAgentCredentials {
         return withdrawn.sorted()
     }
 
-    private func reconcile(_ chat: ChatKey, delivery: KeyDelivery, state: ConnectionState) async {
-        guard keyDeliveries[chat]?.id == delivery.id, let separator = delivery.binding.firstIndex(of: ":") else { return }
+    /// Whether it delivered the connection's credential now.
+    @discardableResult
+    private func reconcile(_ chat: ChatKey, delivery: KeyDelivery, state: ConnectionState) async -> Bool {
+        guard keyDeliveries[chat]?.id == delivery.id, let separator = delivery.binding.firstIndex(of: ":") else { return false }
         let id = String(delivery.binding[..<separator])
         let connection = state.connections.first { binding(connection: $0.id, instance: $0.credentialInstance) == delivery.binding }
         let disconnected = state.disconnected[id]?.contains { binding(connection: id, instance: $0) == delivery.binding } == true
         if disconnected || connection.map({ $0.canServeCloud && !$0.servesCloud }) == true {
             stopRefresh(chat)
             let outcome = await send(nil, to: chat, delivery: delivery)
-            guard keyDeliveries[chat]?.id == delivery.id else { return }
+            guard keyDeliveries[chat]?.id == delivery.id else { return false }
             keyDeliveries[chat]?.withdrawalPending = outcome == .failed
             if outcome == .delivered && disconnected { keyDeliveries[chat] = nil }
             // Keep an opted-out connection tracked so the same open chat resumes on re-enable.
-            return
+            return false
         }
-        guard let connection, connection.servesCloud else { return }
+        guard let connection, connection.servesCloud else { return false }
         keyDeliveries[chat]?.withdrawalPending = false
-        guard connection.enabled, connection.signedIn else { return }
+        guard connection.enabled, connection.signedIn else { return false }
         do {
-            guard let credential = try await boundCredential(delivery.binding, model: delivery.model, harness: delivery.harness) else { return }
+            // A Cloud machine back from a pause (a new link) or a pane reattached reads the credential again from this
+            // Mac's acpmux, which may not answer for a moment: read again within the bound, as a start does (cmux#64262).
+            guard let credential = try await Self.retryingUnavailable({
+                try await self.boundCredential(delivery.binding, model: delivery.model, harness: delivery.harness)
+            }) else { return false }
             guard await send(credential, to: chat, delivery: delivery) == .delivered,
-                  keyDeliveries[chat]?.id == delivery.id else { return }
+                  keyDeliveries[chat]?.id == delivery.id else { return false }
             trackRefresh(credential, chat: chat, delivery: delivery)
             delivery.onDelivered()
+            return true
+        } catch Failure.unavailable(_) {
+            // Still unread: no notice ("temporarily unavailable" over an idle chat's composer was a dead end, cmux#66354).
+            // The next key sync reads it again (a minute later, or on the next connection change or link).
+            if keyDeliveries[chat]?.id == delivery.id { keyReadPending = true }
         } catch let failure as Failure {
             if keyDeliveries[chat]?.id == delivery.id { delivery.onRefusal(failure) }
         } catch {}
+        return false
     }
 
     private func send(_ credential: CloudAgentCredential?, to chat: ChatKey, delivery: KeyDelivery) async
@@ -339,6 +353,62 @@ public final class CloudAgentCredentials {
                                          withdrawalPending: sameBinding && previous?.withdrawalPending == true)
         credentialConnectionsChanged()
         await keySync?.value
+    }
+
+    /// One Cloud machine's live daemon handshake as the app sees it (nil while none is live).
+    public struct MachineLink: Sendable, Equatable {
+        public let machine: String
+        public let handshake: String?
+        public init(machine: String, handshake: String?) { (self.machine, self.handshake) = (machine, handshake) }
+    }
+
+    /// The last live handshake seen per machine (``linked(machine:handshake:)``).
+    private var handshakes: [String: String] = [:]
+    private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "cloud.credentials")
+
+    /// Follows the app's Cloud machines' handshakes (`links`, read under observation) until the app quits, and
+    /// sends each machine's chats their credentials again on every new one (cmux#57418): a VM that paused and
+    /// resumed, a daemon an update, crash or rollback restarted. The machine's acpmux keeps a launch
+    /// credential only in memory, so one restarted while the chat's agent slept lost it and the next turn ran
+    /// signed out ("Not logged in · Please run /login"). A refused daemon (`refused`) is no link.
+    @discardableResult
+    public func resendOnNewLinks(_ links: @escaping @MainActor @Sendable () -> [MachineLink]) -> Task<Void, Never> {
+        // task-owner: app lifetime (AppServices.afterFirstFrame); follows the Cloud machines' handshakes
+        Task { [weak self] in
+            for await snapshot in ObservationStream(links) {
+                guard let self else { return }
+                for link in snapshot where self.linked(machine: link.machine, handshake: link.handshake) {
+                    let sent = await self.resend(machine: link.machine)
+                    Self.logger.info("cloud machine \(link.machine, privacy: .public): new link, sent \(sent) chat credential(s) again")
+                }
+            }
+        }
+    }
+
+    /// Machine `machine`'s daemon answered handshake `handshake`: whether it is a new one (the first seen
+    /// counts too, as the app cannot know what the machine kept meanwhile) with chats whose credentials are due
+    /// again (``resend(machine:)``). Nil or `refused` is no link.
+    package func linked(machine: String, handshake: String?) -> Bool {
+        guard let handshake, handshake != "refused", handshakes[machine] != handshake else { return false }
+        handshakes[machine] = handshake
+        return keyDeliveries.keys.contains { $0.machine == machine }
+    }
+
+    /// Sends every chat on `machine` its bound connection's credential again, read now, by the same
+    /// reconciliation as a connection change (a connection turned off or disconnected is withdrawn, not sent).
+    /// How many were delivered; nothing when the connection list cannot be read (the next link tries again).
+    @discardableResult
+    package func resend(machine: String) async -> Int {
+        guard let readCredentialConnections, let state = await readCredentialConnections() else { return 0 }
+        var sent = 0
+        for (chat, delivery) in keyDeliveries where chat.machine == machine {
+            if await reconcile(chat, delivery: delivery, state: state) { sent += 1 }
+        }
+        // A credential this Mac's acpmux did not give yet is read again by a key sync, as a connection change would.
+        if keyReadPending, keySync == nil {
+            withdrawalRetry.scheduleIfIdle(after: CloudAgentCredentialRefresher.retry) { @MainActor [weak self] in self?.queueKeySync() }
+        }
+        return sent
     }
 
     public private(set) lazy var refresher = CloudAgentCredentialRefresher { [weak self] id in
@@ -447,18 +517,60 @@ public final class CloudAgentCredentials {
            selection.harness == nil || selection.harness == harness,
            selection.claudeAuth == nil || CloudSetup.family(of: harness) == "claude" {
             guard let connection = selection.connection else { return nil }
-            return try await launchCredential(for: connection, harness: harness, model: model)
+            return try await launchCredentialOrMachineRoute(for: connection, harness: harness, model: model)
         }
         guard let choice = await setup?.choose(harness: harness, model: model, account: nil),
               let picked = choice.connectionID else { return nil }
         if choice.requiresCredentialInstance {
-            return try await launchCredential(for: choice, harness: harness, model: model)
+            // Gemini and Grok have no other Cloud route, so their pick must be read. Any other family
+            // picked for the person (a Claude token from Settings > Models) falls back to the machine's
+            // own route when the read keeps failing, as a pick with no saved instance does. Since #54956
+            // a failed read here refused the whole start (cloud-chat-999, cmuxterm-hq run 46117963202).
+            return try await launchCredentialOrMachineRoute(for: choice, harness: harness, model: model)
         }
         let connection = await setup?.launchConnection(picked)
         if connection?.endpointCredentials == true || connection?.kind == CloudAgentCredential.chatGPTPlan {
             return try await credential(forConnection: picked, model: model, harness: harness)
         }
         return try? await credential(forConnection: picked, model: model, harness: harness)
+    }
+
+    /// The credential for a connection Cloud first use picked (``CloudSetup/launchReadiness(harness:model:account:readyClaude:)``),
+    /// whether the start recorded it (``use(choice:chat:machine:harness:claudeAuth:)``: `cmux cloud start-session`,
+    /// a chat's first send) or not: and for the prewarm beside such a start. A pick that must match its saved instance
+    /// (a Claude token from Settings > Models) is read again within ``unavailableRetries``; when it still cannot be read
+    /// the chat starts on the machine's own route, unless its family has no other route (Gemini, Grok: read once, as
+    /// before). Since #64262 only a chat no start chose for fell back; every CLI and app start records its pick, so
+    /// its read still refused the start: "The connection is temporarily unavailable"
+    /// (production probe, 2026-11-28 06Z to 21Z). The read's failure is logged with the connection and its reason.
+    package func launchCredentialOrMachineRoute(for choice: CloudSetup.Choice, harness: String?, model: String?) async throws -> CloudAgentCredential? {
+        guard choice.requiresCredentialInstance, !choice.hasNoOtherRoute else { return try await launchCredential(for: choice, harness: harness, model: model) }
+        do {
+            return try await Self.retryingUnavailable { try await self.launchCredential(for: choice, harness: harness, model: model) }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            Self.logger.notice("cloud credential read failed, starting on the machine's route: \(String(describing: error), privacy: .public) harness=\(harness ?? "-", privacy: .public)")
+            return nil
+        }
+    }
+
+
+    /// How many more reads a picked connection gets after one answered `.unavailable` (the person line did
+    /// not open, the daemon was restarting): 250 then 750 ms apart, about a second in all, then the caller's fallback.
+    nonisolated static let unavailableRetries = 2
+
+    /// Runs `read`, again after a backoff each time it throws `.unavailable`, up to ``unavailableRetries`` more
+    /// times; a refusal or the last failure is thrown as is.
+    static func retryingUnavailable<T>(_ read: () async throws -> T) async throws -> T {
+        var backoff = Backoff(initial: .milliseconds(250), maximum: .milliseconds(750), multiplier: 3, jitter: 0.2)
+        for _ in 0..<unavailableRetries {
+            do { return try await read() } catch Failure.unavailable(_) {
+                // concurrency-allow: Backoff.wait is an async sleep after a failed read, not a blocking wait.
+                try await backoff.wait(owner: "cloud-credentials.launch-read")
+            }
+        }
+        return try await read()
     }
 
     /// Reads the launch credential for a choice already made, including when prewarming the agent.

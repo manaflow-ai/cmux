@@ -38,6 +38,9 @@
 # --vmmap-kinds): where its footprint is, MALLOC against frameworks and stacks.
 # settings=JSON: cmux settings the app launches with (bench_memory.py --config), e.g.
 # settings={"appearance":{"wallpaperLighting":true}} for a before/after of one setting on the same build.
+# fs_usage=1: each idle window also runs `sudo -n fs_usage -w -f filesys,diskio` on the app's processes (where the host
+# lets the bench account run it) and prints bytes written per process and path (PERF-IDLE-FSUSAGE): the writes no mtime
+# names (unlinked files, rewrites in place, sqlite WAL frames). Without root it says so and measures as before.
 # adblock=off: browser.builtInAdBlocker false on top of settings= (merged, either order), for a controller that
 # refuses JSON in an arg. print_settings=1: print the --config JSON the app would launch with, then exit.
 # (an A/B of the built-in uBlock Origin's writes; the app's default is unchanged).
@@ -86,6 +89,7 @@ for arg in "$@"; do
     attribute=1) attribute=(--attribute) ;;
     attribute=*) attribute=(--attribute --attribute-kinds "${arg#attribute=}") ;;
     chat_renderer_crash=1) crash_env=(CMUX_BENCH_CHAT_RENDERER_CRASH=1) ;;
+    fs_usage=1) export CMUX_BENCH_FS_USAGE=1 ;;
     vmmap=*) vmmap=(--vmmap-kinds "${arg#vmmap=}") ;;
     settings=*) settings_json="${arg#settings=}" ;;
     adblock=off) adblock_off=1 ;;
@@ -284,6 +288,8 @@ for s in data.get("samples", []):
             print(f"PERF-IDLE-WRITER app-agents {s['label']} kind={p['kind']} pid={p['pid']} "
                   f"disk_write_mb_per_h={p.get('disk_write_mb_per_h')} logical_write_mb_per_h={p.get('logical_write_mb_per_h')} "
                   f"command={json.dumps(p.get('command', ''))}")
+    if s.get("fs_usage"):
+        print(f"PERF-IDLE-FSUSAGE app-agents {s['label']} {json.dumps(s['fs_usage'])}")
     if s.get("files_written"):
         print(f"PERF-IDLE-FILES app-agents {s['label']} {json.dumps(s['files_written'])}")
     if "chat_renderers" in s:

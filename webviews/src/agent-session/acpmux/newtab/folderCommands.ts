@@ -4,9 +4,7 @@
 // chat's last list, and every page can read it (`sessionCommands`), unlike the page's own memory,
 // which a New Tab (a new page) starts without.
 import type { SlashCommand } from "../slashCommands";
-import { shownName } from "../slashCommands";
 import type { AcpmuxSessionEntry } from "../sessionList";
-import { intl } from "../../../ui/intl";
 
 /// How many of the newest chats are tried for a list, the newest first.
 const MAX_CHATS = 3;
@@ -47,14 +45,4 @@ export function withFolderCommands(
 ): readonly SlashCommand[] {
   if (!kept?.length || listed.some(agentsOwn)) return listed;
   return [...listed, ...kept.filter(agentsOwn)];
-}
-
-/// The menu's order (Lucas 2026-11-25): the skills and prompts first, A to Z by the name the menu
-/// shows, then every other command in its own order.
-export function skillsFirst(commands: readonly SlashCommand[]): SlashCommand[] {
-  const skills = commands.filter((command) => command.source === "skill" || command.source === "prompt");
-  if (skills.length === 0) return [...commands];
-  const byName = intl.Collator(undefined, { sensitivity: "base", numeric: true });
-  skills.sort((a, b) => byName.compare(shownName(a), shownName(b)));
-  return [...skills, ...commands.filter((command) => command.source !== "skill" && command.source !== "prompt")];
 }

@@ -17,18 +17,26 @@ on:
   # Started only by pr-router.yml (one router per push, RFD 0023).
   workflow_call:
   workflow_dispatch:
+  # A push of this file to feat-cmux-next registers the workflow with GitHub, so a dispatch of it does not
+  # answer 404 (tests/test_ci_workflows_registered.py); that run benches the merged tip.
+  push:
+    branches: [feat-cmux-next]
+    paths: [.github/workflows/cmux-next-sidebar-bench.yml]
 
 permissions: {}
 
 concurrency:
-  group: cmux-next-sidebar-bench-${{ github.event.pull_request.number || github.ref }}
+  group: cmux-next-sidebar-bench-${{ github.event.pull_request.number || github.ref }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
-  bench:
+  bench-fleet:
     name: sidebar benches with Chiefs (build fleet)
     if: ${{ github.repository == 'manaflow-ai/cmux' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    # The fleet controller is tailnet-only and the cmux-linux pool's VMs are not on the tailnet ("runner NAME has no route
+    # to the controller"), so a job that fetches the fleet client runs on the gateway runner.
+    # tests/test_ci_gateway_jobs_on_linux.py fails a fleet-client job that names only cmux-linux.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
     permissions:
       contents: read
     # The client's queue wait (20 min) and run limit (25 min), and the report.
@@ -44,8 +52,10 @@ jobs:
           fetch-depth: 1
           sparse-checkout: |
             .github/actions/fleet-client
+            /scripts/ci/fleet_client_fetch.py
             Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarChiefLagTests.swift
             Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ChiefFaceFlushBenchTests.swift
+            .gitmodules
           sparse-checkout-cone-mode: false
 
       - uses: ./.github/actions/fleet-client
@@ -73,12 +83,25 @@ jobs:
             if [[ -f "$tests/$suite.swift" ]]; then suites+=("$suite"); else echo "$suite is not on $REF: skipped"; fi
           done
           if [[ ${#suites[@]} -eq 0 ]]; then echo "no sidebar bench on $REF"; exit 0; fi
-          filter="$(IFS=,; echo "${suites[*]}")"
+          filter="$(IFS=,; echo "${suites[*]-}")"
           status=0
+          # Detached: the controller posts the check run "Sidebar bench (fleet)" on $REF when the step ends (success,
+          # failure, or neutral for no verdict; report_check.go), so the verdict survives the light queue. Waiting with
+          # --queue-timeout 1200 against that queue's 76-116 min p90 cancelled the step unrun and left this job green:
+          # its only run, 46141002045 (step f2775bfa, cancelled), measured nothing (ask-de9083cb60).
+          detach=()
+          if [[ "$("$client" run --help 2>/dev/null || true)" == *--detach* ]]; then
+            detach=(--report-check "Sidebar bench (fleet)" --detach)
+          fi
           "$client" run --class light --script scripts/ci/package-test-lane.sh --ref "$REF" \
             --arg=suite --arg=Packages/macOS/CmuxNext --arg="$filter" --no-supersede \
-            --env=CMUX_SWIFT_PACKAGE_TEST_TIMEOUT_SECONDS=600 \
+            --env=CMUX_SWIFT_PACKAGE_TEST_TIMEOUT_SECONDS=600 ${detach[@]+"${detach[@]}"} \
             --timeout 1500 --queue-timeout 1200 > "$RUNNER_TEMP/sidebar-bench.log" 2>&1 || status=$?
+          if [[ "$status" == 0 && ${#detach[@]} -gt 0 ]] && grep -q ') detached; check run' "$RUNNER_TEMP/sidebar-bench.log"; then
+            cat "$RUNNER_TEMP/sidebar-bench.log"
+            echo "$filter submitted at $REF; the check \"Sidebar bench (fleet)\" carries the verdict" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           step_re='^cmux-ci: step ([0-9a-f]{6,64}) '
           state_re='"state": *"([a-z_]*)"'
           code_re='"exit_code": *(-?[0-9]+)'

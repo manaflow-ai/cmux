@@ -63,6 +63,9 @@ const COMMANDS: &[&str] = &[
     "agent-session-share-request-decline",
     // The owner's `/btw` on its Cloud chat (`agent-session-btw-v1`): owner-only in its handler.
     "agent-session-btw",
+    // The owner's app answers a call an agent in its Cloud chat made (`agent-session-host-call-v1`,
+    // cmux#66086). The call itself (`agent-session-host-call`) is this machine's processes' only.
+    "agent-session-host-reply",
     "agent-transfer-receive",
     "agent-transfer-write",
     "agent-transfer-finish",
@@ -180,6 +183,7 @@ const CAPABILITIES: &[&str] = &[
     agent_session_attach::AGENT_SESSION_ATTENTION_CAPABILITY,
     agent_session_attach::AGENT_SESSION_CONTEXT_CAPABILITY,
     agent_session_attach::AGENT_SESSION_BTW_CAPABILITY,
+    agent_session_attach::AGENT_SESSION_HOST_CALL_CAPABILITY,
     agent_session_attach::AGENT_SESSION_PAGE_BYTES_CAPABILITY,
     agent_session_attach::agent_session_children::AGENT_SESSION_CHILDREN_CAPABILITY,
     agent_session_attach::member::AGENT_SESSION_MEMBER_CAPABILITY,
@@ -192,6 +196,7 @@ const CAPABILITIES: &[&str] = &[
     agent_transfer::AGENT_TRANSFER_CREDENTIALS_CAPABILITY,
     agent_transfer::AGENT_TRANSFER_BUNDLE_FILE_CAPABILITIES[0],
     agent_transfer::AGENT_TRANSFER_BUNDLE_FILE_CAPABILITIES[1],
+    agent_transfer::AGENT_TRANSFER_UPLOADS_CAPABILITY,
     agent_inventory::CAPABILITY,
     agent_inventory::OWNER_CAPABILITY,
     agent_inventory::REFRESH_CAPABILITY,
@@ -218,6 +223,8 @@ const CAPABILITIES: &[&str] = &[
     // A projected folder on the owner's own machine: its stream dial passes
     // `fs_wire::remote_dial_admits` for the owner's Native dial only.
     crate::projection::PROJECTION_CAPABILITY,
+    // An AutoCloud chat's live folder sync (`sync.live`): a data frame, owner's dial only.
+    crate::live_sync::CAPABILITY,
     crate::shell_runs::CAPABILITY,
 ];
 
