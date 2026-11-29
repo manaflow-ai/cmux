@@ -23,7 +23,7 @@ import { canonicalKey, carrierDial, carrierTicketProblem, claimToBoundSplit, cla
 import { http as journeyHttp, socketDropped } from "./cloud-journey";
 import { sameSurgeSlots, surgeMachineIds, SURGE_PROOF_REQUEST } from "./cloud-journey";
 import { idleHeldBy, idlePauseDeadlineMs, machineIdleSeconds } from "./cloud-journey";
-import { parseClaimedMarkers, parseWarmHomeAnswer } from "./cloud-journey";
+import { parseClaimedMarkers, parseWarmHomeAnswer, poolViewLine } from "./cloud-journey";
 import { platformVerdict, waitRunning } from "./cloud-journey";
 import { preclaimPhasesText } from "./cloud-journey";
 import { OWN_LOGIN_CHECK, preclaimInstallCommand } from "./cloud-journey";
@@ -69,6 +69,20 @@ describe("cloud journey", () => {
   test("parses claimed reserved-home markers", () => {
     expect(parseClaimedMarkers(".claimed-surface-2\nnoise\n.claimed-surface-1\n.claimed-surface-2\n")).toEqual([".claimed-surface-1", ".claimed-surface-2"]);
     expect(parseClaimedMarkers("\nno marker\n")).toEqual([]);
+  });
+
+  test("the pool view line names each pooled agent's harness, roles, state and folder kind, never its path", () => {
+    const status = JSON.stringify({ pool: { entries: [
+      { harness: "claude", preset: null, cwd: "/home/cmux/chats/r0123456789abcdef0123456789abcdef", roles: ["reserved"], state: "ready" },
+      { harness: "codex", preset: "fast", cwd: "/home/cmux/chats/7", roles: ["spare"], state: "starting" },
+      { harness: "claude", cwd: "/home/cmux/work", roles: [], state: "ready" },
+    ] } }, null, 2);
+    const line = poolViewLine(`slow notice\n${status}\n`);
+    expect(line).toBe("claude reserved ready in reserved; codex/fast spare starting in chat; claude plain ready in other");
+    expect(line).not.toContain("/home/cmux");
+    expect(poolViewLine(JSON.stringify({ pool: { entries: [] } }))).toBe("no pooled agents");
+    expect(poolViewLine("{\"sessions\": []}")).toBeNull();
+    expect(poolViewLine("not json")).toBeNull();
   });
 
   test("parses warm-home answers and unsupported images", () => {
@@ -241,6 +255,20 @@ describe("cloud journey", () => {
     expect(out.prepared.spare).toBeNull();
     expect(out.wait).toEqual({ waited_ms: 30_000, attempts: 2, cold_after_wait: false, ready_by: "claim_path" });
     expect(listened).toEqual([15_000, 15_000]);
+  });
+
+  test("the reserved home chat waits for a named spare: no claim-path listener, so warm-home has a spare to run on", async () => {
+    // Prod stub runs 46215818022 and 46217553049: the claim path's ready ended the wait at 5 s with no spare named.
+    const ready = async () => "vm_Ready0123456789";
+    expect(journey.spareWaitListener("reserved", ready)).toBeUndefined();
+    expect(journey.spareWaitListener("none", ready)).toBe(ready);
+    let t = 0;
+    const named = [null, null, "vm_Named0123456789"];
+    const out = await waitForReadySpare(async () => ({ spare: named.shift() ?? null }), 120_000, {
+      pollMs: 15_000, now: () => t, sleep: async (ms) => { t += ms; }, ready: journey.spareWaitListener("reserved", ready),
+    });
+    expect(out.prepared.spare).toBe("vm_Named0123456789");
+    expect(out.wait).toEqual({ waited_ms: 30_000, attempts: 3, cold_after_wait: false, ready_by: "warm" });
   });
 
   test("a hit is read from the claim answer: a claim object and no fallback, whatever the warm named", () => {
@@ -1336,6 +1364,36 @@ describe("guest carrier timeline", () => {
 
   test("says so when the guest showed nothing", () => {
     expect(guestTimeline("", 10_000, 20_000, 20_100)).toBe("after create's answer (±50 ms): no guest clock read");
+  });
+
+  test("acpmux's daemon.log says why it stopped, on the same clock, and probe.json gets only its kind", () => {
+    // Bound at 1_000 ms after boot, create answered at 10_000; acpmux was told to stop 2 s after that.
+    const home = mkdtempSync(join(tmpdir(), "guest-acpmux-"));
+    mkdirSync(join(home, ".acpmux"));
+    writeFileSync(join(home, ".acpmux", "daemon.log"), [
+      "2026-11-29T01:00:05.000000Z  INFO acpmux listening",
+      "2026-11-29T01:00:12.000000Z  WARN \x1b[2mstopping: SIGTERM from 4242 (cmux-tui acp daemon start)\x1b[0m",
+      "2026-11-29T01:00:12.500000Z  INFO listeners handed over: stopped accepting; the next daemon serves them",
+    ].join("\n").replaceAll("\\x1b", "\x1b") + "\n");
+    try {
+      const r = spawnSync("sh", ["-c", journey.GUEST_CARRIER_TIMELINE], { env: { ...process.env, HOME: home, TZ: "UTC" }, encoding: "utf8" });
+      const acpmux = r.stdout.split("\n").filter((l) => l.startsWith("acpmux "));
+      const t0 = Date.parse("2026-11-29T01:00:10.000Z");
+      expect(acpmux).toEqual([
+        `acpmux ${t0 + 2_000} stopping: SIGTERM from 4242 (cmux-tui acp daemon start)`,
+        `acpmux ${t0 + 2_500} listeners handed over: stopped accepting; the next daemon serves them`,
+      ]);
+      // The guest's wall clock is right and it booted at t0 - 9_000; create answered at t0.
+      const out = [`guest_now ${t0 + 1_000} 10000`, ...acpmux].join("\n");
+      expect(guestTimeline(out, t0, t0 + 1_000, t0 + 1_000)).toBe(
+        "after create's answer (±0 ms): guest boot -9000 ms; "
+        + 'acpmux "stopping: SIGTERM from 4242 (cmux-tui acp daemon start)" +2000 ms; '
+        + 'acpmux "listeners handed over: stopped accepting; the next daemon serves them" +2500 ms');
+      expect(journey.guestTimelineFacts(out, t0, t0 + 1_000, t0 + 1_000).events).toEqual([
+        { event: "guest boot", ms: -9000 }, { event: "acpmux:sigterm", ms: 2000 }, { event: "acpmux:handover", ms: 2500 }]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   test("the journal field reader reads a message past its escaped quotes", () => {
@@ -3038,6 +3096,32 @@ except probe.OutOfTime as cut:
     }
   });
 
+  test("a read stuck past the budget still answers: the probe names the gap and exits, never outliving its exec", () => {
+    // A FIFO where a process's environ should be: opening it blocks until a writer comes, which none does.
+    const root = plant({ "proc/9/comm": "bash\n", "proc/9/cmdline": "bash\0", "home/cmux/notes": "x" });
+    try {
+      spawnSync("mkfifo", [join(root, "proc/9/environ")]);
+      const t0 = Date.now();
+      const r = spawnSync("python3", ["-I", KEY_PROBE_PY, "--root", root, "--as-root", "--budget-s", "1", "--stuck-grace-s", "1"], { encoding: "utf8", timeout: 30_000 });
+      expect(r.status).toBe(0);
+      expect(Date.now() - t0).toBeLessThan(15_000);
+      const p = parseKeyProbe(r.stdout);
+      expect(p.complete).toBe(false);
+      expect(p.truncated).toBe(true);
+      expect(p.gaps).toEqual(["a read was stuck past the 1 s budget, so the probe stopped there"]);
+      expect(keyProbeStatus(p, true)).toBe("fail");
+      expect(keyProbeDetail(p)).toContain("unknown");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("the probe yields CPU and I/O to the guest's own work while it reads the disk", () => {
+    const r = spawnSync("bash", ["-c", keyProbeCommand("import os, sys\nprint(os.nice(0))")], { encoding: "utf8" });
+    expect(r.status).toBe(0);
+    expect(r.stdout.trim()).toBe("19");
+  });
+
   test("scrub removes provider keys from any text the journey records", () => {
     const text = `probe printed ${OAUTH} and ${PROJ} at /x/${GEMINI_SHAPE} and /cache/prefix_${GEMINI_SHAPE}_${tok("hf_", 30)}`;
     const out = scrub(text);
@@ -4410,7 +4494,7 @@ describe("first turn split", () => {
   const log = [
     { seq: 1, at: 900, dir: "out", kind: "claude.user", msg: {} },
     { seq: 2, at: 1000, dir: "out", kind: "turn_started", msg: {} },
-    { seq: 3, at: 1400, dir: "in", kind: "claude.system.init", msg: {} },
+    { seq: 3, at: 1400, dir: "in", kind: "claude.system.init", msg: { method: "claude.system.init", params: { type: "system", subtype: "init", mcp_servers: [{ name: "cmux", status: "connected" }, { name: "github", status: "pending" }] } } },
     { seq: 4, at: 2000, dir: "in", kind: "claude.system.api_retry", msg: { method: "claude.system.api_retry", params: { type: "system", subtype: "api_retry", attempt: 1, error_status: 429 } } },
     { seq: 5, at: 9000, dir: "in", kind: "agent_message_chunk", msg: { params: { update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "I'm on Earth." } } } } },
     { seq: 6, at: 9100, dir: "in", kind: "usage_update", msg: { params: { update: { sessionUpdate: "usage_update", cachedWriteTokens: 15610, cachedReadTokens: 0, _meta: { acpmux: { call: true, timing: { requestAt: 3500, firstTokenAt: 8990, lastTokenAt: 9100 } } } } } } },
@@ -4425,9 +4509,9 @@ describe("first turn split", () => {
 
   test("splits the turn into agent init, request out, the API's wait and retries on the record clock", () => {
     const split = journey.parseFirstTurnSplit(run(log.map((l) => JSON.stringify(l)).join("\n") + "\nnot json\n"));
-    expect(split).toEqual({ retries: 1, retry_status: "429", agent_first: 400, agent_init: 400, first_text: 8000, first_token: 7990, request: 2500, ttft: 5490, cache_write: 15610, cache_read: 0 });
+    expect(split).toEqual({ retries: 1, retry_status: "429", agent_first: 400, agent_init: 400, first_text: 8000, first_token: 7990, request: 2500, ttft: 5490, cache_write: 15610, cache_read: 0, gap: { ms: 1500, after: "claude.system.api_retry", before: "request out", at: 1000 }, mcp: ["cmux:connected", "github:pending"] });
     expect(journey.describeFirstTurnSplit(split!)).toBe(
-      "from turn start: agent's first line +400 ms, Claude Code init +400 ms, model request out +2500 ms, first token +7990 ms, first text +8000 ms; API wait 5490 ms; 1 retried call(s) (last 429); prompt 15610 written + 0 read from cache",
+      "from turn start: agent's first line +400 ms, Claude Code init +400 ms, model request out +2500 ms, first token +7990 ms, first text +8000 ms; API wait 5490 ms; 1 retried call(s) (last 429); prompt 15610 written + 0 read from cache; longest quiet 1500 ms from +1000 ms, after claude.system.api_retry until request out; MCP at init cmux:connected, github:pending",
     );
   });
 
@@ -4435,5 +4519,22 @@ describe("first turn split", () => {
     const split = journey.parseFirstTurnSplit(run(JSON.stringify(log[0]) + "\n"));
     expect(journey.describeFirstTurnSplit(split!)).toBe("no split: no turn_started");
     expect(journey.parseFirstTurnSplit("nothing")).toBeNull();
+  });
+});
+
+describe("stubRouteVerdict", () => {
+  test("a Claude without the launch credential names the dropped credential, not an expired login", () => {
+    const facts = "model-plane.env present; vm-kind owner, claude choice own; settings.json base URL host: 127.0.0.1:35959; pid 812: claude --acp :: ANTHROPIC_API_KEY ANTHROPIC_BASE_URL base host coderouter.cmux.internal";
+    const v = journey.stubRouteVerdict(facts, true);
+    expect(v).toContain("holds no CLAUDE_CODE_OAUTH_TOKEN");
+    expect(v).not.toContain("settings.json's base URL");
+  });
+  test("a settings.json that lost the stub names the machine's model route", () => {
+    const facts = "settings.json base URL host: ; pid 9: claude :: CLAUDE_CODE_OAUTH_TOKEN base host ";
+    expect(journey.stubRouteVerdict(facts, true)).toBe("cause: settings.json's base URL is unset, not the stub: Claude took the machine's model route");
+  });
+  test("no Claude process, and a clean route", () => {
+    expect(journey.stubRouteVerdict("settings.json base URL host: 127.0.0.1:1", true)).toBe("cause: no Claude process was running to read");
+    expect(journey.stubRouteVerdict("settings.json base URL host: 127.0.0.1:1; pid 9: claude :: CLAUDE_CODE_OAUTH_TOKEN base host ", true)).toStartWith("cause: unknown");
   });
 });
