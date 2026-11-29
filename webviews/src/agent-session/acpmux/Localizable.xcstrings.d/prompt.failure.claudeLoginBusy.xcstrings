@@ -32,7 +32,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Switching to this machine's Claude sign-in. Send again when it finishes."
+            "value" : "Switching to this machine's Claude sign-in. Resend after background work ends."
           }
         },
         "es" : {

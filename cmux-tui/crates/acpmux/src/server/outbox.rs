@@ -178,7 +178,10 @@ pub(super) async fn queue(
         let mut hop_tried: Vec<Value> = vec![];
         if !hop_in {
             match super::send_hop::try_hop(hub, conn, &request, &target).await {
-                super::send_hop::Hop::Sent(answer) => return Ok(answer),
+                super::send_hop::Hop::Sent(mut answer) => {
+                    super::send_check::note(&mut answer, &asked, &target, None);
+                    return Ok(answer);
+                }
                 super::send_hop::Hop::Failed(e) => return Err(e),
                 super::send_hop::Hop::NoRoute(tried) => hop_tried = tried,
             }
@@ -187,7 +190,14 @@ pub(super) async fn queue(
             && hub.mesh_may_route(&target)
         {
             match super::mesh_send::post_or_queue(hub, conn, &mesh, &request, &target).await {
-                super::mesh_send::Posted::Answered(answer) => return answer,
+                // Taken at once: the answer still says when it went to another session than
+                // the one asked for (a link, an heir, a chat found where it moved on to).
+                super::mesh_send::Posted::Answered(answer) => {
+                    return answer.map(|mut row| {
+                        super::send_check::note(&mut row, &asked, &target, None);
+                        row
+                    });
+                }
                 super::mesh_send::Posted::Queue { post, why, unreached } => {
                     hub_post = Some((post, why));
                     hub_unreached = unreached;
@@ -898,7 +908,16 @@ async fn deliver(hub: &Arc<Hub>, id: &str) {
                         wake_on_ready = true;
                         (error, Next::Retry)
                     }
+                    // A chat that moved on from where this delivery was sent keeps its id, and
+                    // the hub's book lists where it is now: a closed copy here keeps only its
+                    // first hop (`movedTo`), so the old host's "no session" is not the end.
                     Next::NoSession => {
+                        if let Some(to) = moved_on(hub, &delivery.target).await
+                            && follow_move(hub, id, &to, moves_followed)
+                        {
+                            moves_followed += 1;
+                            continue;
+                        }
                         let (text, _) = hub.no_session_text(&delivery.target);
                         (format!("{NO_SESSION_PREFIX}{text}"), Next::NoSession)
                     }
@@ -1036,10 +1055,40 @@ async fn deliver(hub: &Arc<Hub>, id: &str) {
                     .get(id)
                     .is_some_and(|d| d.error.as_deref().is_some_and(|e| e.contains(UNLISTED)));
                 let on_open = !delivery.projection_only() && (by_hub || behind_gate) && !unlisted;
+                // A wake for the gate (its reopening, or its opening) tries only as the gate's
+                // probe (`Gate::claim_ahead`); the rest of the queue waits again with no attempt.
+                // A hub that fails most posts and answers something else between them (a 4xx
+                // for one name opens the gate too) opens and shuts it every few seconds, and
+                // each wake was an attempt by every delivery it carries, all but one kept by the
+                // gate: 2026-11-28, a hub at 503 mesh.unavailable for hours, acpmux-outbox at
+                // 250-280 requests a minute and the daemon at 150% CPU on six machines.
+                let own_at = sleep.deadline() + own.saturating_sub(wait);
+                let gate_next = || match hub.mesh.gate().reopens_at() {
+                    Some(at) => own_at.min(at + GATE_JITTER.mul_f64(crate::peer_link::jitter())),
+                    None => own_at,
+                };
                 loop {
                     tokio::select! {
-                        () = &mut sleep => break,
-                        () = &mut opened, if on_open => break,
+                        () = &mut sleep => {
+                            if tokio::time::Instant::now() >= own_at
+                                || hub.mesh.gate().claim_ahead()
+                            {
+                                break;
+                            }
+                            sleep.as_mut().reset(gate_next());
+                        }
+                        () = &mut opened, if on_open => {
+                            opened.set(hub.mesh.gate().opened.notified());
+                            opened.as_mut().enable();
+                            // Spread, so the first post the hub fails shuts the gate before the
+                            // rest of the queue asks it.
+                            tokio::time::sleep(GATE_JITTER.mul_f64(crate::peer_link::jitter()))
+                                .await;
+                            if hub.mesh.gate().claim_ahead() {
+                                break;
+                            }
+                            sleep.as_mut().reset(gate_next());
+                        }
                         () = &mut ready, if on_ready => {
                             // `peer_ready` is one signal for every peer. Another peer's link
                             // coming back leaves this one's as it was: waking for it retried
@@ -1745,6 +1794,19 @@ fn follow_move(hub: &Hub, id: &str, to: &str, followed: u32) -> bool {
     })
 }
 
+/// Where the chat `target` (`HOST/ID`) names is now, by the mesh hub's book: the one live
+/// session with that id, when it is on another `HOST/ID`. None without the relay, when the book
+/// does not answer within [`BOOK_WAIT`], or lists no such session or several.
+async fn moved_on(hub: &Hub, target: &str) -> Option<String> {
+    let (_, id) = target.split_once('/').filter(|(h, id)| !h.is_empty() && !id.is_empty())?;
+    let mesh = hub.mesh.get()?;
+    let book = tokio::time::timeout(BOOK_WAIT, mesh.sessions()).await.ok()?.ok()?;
+    super::send_check::qualified(&book, id).filter(|to| to != target)
+}
+
+/// How long a delivery that found no session waits for the hub's book (`moved_on`).
+const BOOK_WAIT: Duration = Duration::from_secs(3);
+
 /// Whether `d` settled by handing its message to a sibling daemon its chat moved to
 /// (`hand_to_socket`), so a hand-back of the same prompt id reopens it rather than reading it as
 /// delivered.
@@ -1755,6 +1817,10 @@ fn handed_away(d: &Delivery) -> bool {
 #[cfg(test)]
 #[path = "outbox_moved_next_tests.rs"]
 mod moved_next_tests;
+
+#[cfg(test)]
+#[path = "outbox_book_follow_tests.rs"]
+mod book_follow_tests;
 
 #[cfg(test)]
 #[path = "outbox_no_session_next_tests.rs"]
