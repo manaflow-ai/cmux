@@ -585,10 +585,10 @@ extension LiveCoordinator {
         // the Mac's removal (`closeSession`), through `endWorkspacesRebind`
         let task = Task { [weak self, weak session, clock] in
             /// Clears the slot only while it is still this loop's.
-            func finished() { if session?.workspacesRebind?.id == id { session?.workspacesRebind = nil } }
+            @MainActor func finished() { if session?.workspacesRebind?.id == id { session?.workspacesRebind = nil } }
             /// Whether this loop still has the list to bind: its Mac is kept, `link` is still the served
             /// link, and the list did not come back.
-            func owns(_ coordinator: LiveCoordinator, _ owner: MacSession) -> Bool {
+            @MainActor func owns(_ coordinator: LiveCoordinator, _ owner: MacSession) -> Bool {
                 coordinator.sessions[macID] === owner && owner.currentLink === link && owner.servedLink === link
                     && coordinator.store.macData[macID]?.source != .live
             }
