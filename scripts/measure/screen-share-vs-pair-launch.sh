@@ -21,7 +21,7 @@
 set -uo pipefail
 [[ $# -ge 2 ]] || { sed -n '3,4p' "$0" >&2; exit 2; }
 host_mac=$1 viewer_mac=$2; shift 2
-[[ "$host_mac" =~ ^[a-z0-9-]+$ && "$viewer_mac" =~ ^[a-z0-9-]+$ && "$host_mac" != "$viewer_mac" ]] \
+[[ "$host_mac" =~ ^[A-Za-z0-9.-]+$ && "$viewer_mac" =~ ^[A-Za-z0-9.-]+$ && "$host_mac" != "$viewer_mac" ]] \
   || { echo "HOST_MAC and VIEWER_MAC are two different fleet Mac names" >&2; exit 2; }
 ref="" viewer_ip="" run_args=() host_labels=() queue_anyway=
 while [[ $# -gt 0 ]]; do
@@ -54,7 +54,7 @@ common=(--class exclusive --measurement --label measure --script "$script" --ref
 # "still queued"). A paused Mac frees up when its runner job ends; a reservation does not, so only pauses queue.
 for mac in "$host_mac" "$viewer_mac"; do
   table=$(cmux-ci workers --name "$mac" --table 2>&1); rc=$?
-  line=$(grep -E "^$mac " <<<"$table" | head -1)
+  line=$(awk -v m="$mac" '$1 == m' <<<"$table" | head -1)
   why=""
   # A slow controller is not a missing Mac: say so, so the caller retries instead of picking another Mac.
   (( rc == 0 )) || { echo "launch: could not read the worker list for $mac (cmux-ci workers exit $rc): $(tail -1 <<<"$table"); retry, raise CMUX_CI_READ_TIMEOUT, or pass --queue-anyway" >&2; exit 7; }
