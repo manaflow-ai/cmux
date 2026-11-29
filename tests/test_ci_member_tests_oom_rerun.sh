@@ -52,5 +52,6 @@ run "an OOM kill reruns once at one job and passes" 1 1 0 "2 1 "
 run "a second OOM kill fails" 2 1 101 "2 1 "
 run "a SIGKILL with no OOM kill is not rerun" 1 0 101 "2 "
 run "a slot whose memory holds one job starts at one job" 0 0 0 "1 " 8
-run "a slot whose memory holds two jobs keeps two" 0 0 0 "2 " 16
+run "a slot whose memory holds two 16 GiB rustc keeps two" 0 0 0 "2 " 32  # 16 GiB a rustc (cmux#65020)
+run "a 16 GiB slot runs one rustc" 0 0 0 "1 " 16
 exit "$fail"

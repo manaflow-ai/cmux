@@ -1095,6 +1095,11 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_tui_clippy_pool_warm.py
 
+      # The cmux_next_ member tests' OOM rerun (scripts/ci/cmux-next-member-tests.sh, cmux#65293): stub cargo, Linux.
+      - name: Check the member tests rerun an OOM-killed rustc once
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: bash tests/test_ci_member_tests_oom_rerun.sh
+
       - name: Check that every workflow file is under GitHub's 500 KB limit, with room
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_workflow_file_size.py
