@@ -235,7 +235,7 @@ benches = ["ChiefFaceFlushBenchTests"]
 name = "Agent pane transport (daemon → pane)"
 paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane"]
 situations = ["main-thread"]
-benches = ["AgentPaneTransportBench", "AgentPaneTransportBenchParse", "AgentPaneBridgeHopBench", "AgentPageProviderBridgeGapBench", "ChatTailJSONPathBench", "AcpmuxPaneInboundScanBench", "app-stream-bytes"]
+benches = ["AgentPaneTransportBudgets", "AgentPaneTransportBench", "AgentPaneTransportBenchParse", "AgentPaneBridgeHopBench", "AgentPageProviderBridgeGapBench", "ChatTailJSONPathBench", "AcpmuxPaneInboundScanBench", "app-stream-bytes"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextAgentPaneTests"]
 # The local-chat probe (a local chat gets its first reply in the pane) is this area's red.
 probes = ["local-chat-replies-nightly", "local-chat-probe"]
@@ -248,8 +248,9 @@ benches = ["v2", "icount", "turn_overhead", "acpmux-watch-bytes", "agent-turn", 
 tests = [
   "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux",
   "cargo bench --manifest-path cmux-tui/Cargo.toml --profile gate -p acpmux --bench icount --locked -- check",
+  "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux --lib -- link_v2::gates::v2_pr08_ --ignored --nocapture --test-threads=1",
 ]
-budget = "icount within 2% of benches/icount_baseline.json; AcpmuxChatRowsBench 100k-row p95 within 1.2x of 100 rows"
+budget = "icount within 2% of benches/icount_baseline.json; AcpmuxChatRowsBench 100k-row p95 within 1.2x of 100 rows; v2 row 8 (20 live chats against 11k/500, 30 peers) within 1.2x, RSS rise under 20 MB, the three gates under 180 s on a pull request"
 
 [[area]]
 name = "acpmux core"
@@ -3420,6 +3421,12 @@ tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-api-compat", "c
 dependents = ["acpmux", "cmux-mobile-host", "cmux-tui", "cmux-tui-core", "cmux-tui-lib"]
 
 [[unit]]
+name = "rust:cmux-app-closed-tabs"
+paths = ["cmux-tui/crates/cmux-app-closed-tabs/**"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-app-closed-tabs", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-layout-reducer-ffi"]
+dependents = ["cmux-layout-reducer-ffi"]
+
+[[unit]]
 name = "rust:cmux-app-feed"
 paths = ["cmux-tui/crates/cmux-app-feed/**"]
 tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-app-feed", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-layout-reducer-ffi"]
@@ -4349,8 +4356,8 @@ dependents = ["cmux-tui", "cmux-tui-lib"]
 [[unit]]
 name = "rust:cmux-rollout"
 paths = ["cmux-tui/crates/cmux-rollout/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-rollout", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-host -p cmux-tui -p cmux-tui-lib"]
-dependents = ["acpmux", "cmux-host", "cmux-tui", "cmux-tui-lib"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-rollout", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-host -p cmux-tui -p cmux-tui-lib", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-app-ffi"]
+dependents = ["acpmux", "cmux-app-ffi", "cmux-host", "cmux-tui", "cmux-tui-lib"]
 
 [[unit]]
 name = "rust:cmux-scope"
@@ -4745,6 +4752,12 @@ tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-web-pieces", "c
 dependents = ["cmux-tui", "cmux-tui-lib"]
 
 [[unit]]
+name = "rust:cmux-web-route"
+paths = ["cmux-tui/crates/cmux-web-route/**"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-web-route", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux"]
+dependents = ["acpmux"]
+
+[[unit]]
 name = "rust:cmux-weft"
 paths = ["cmux-tui/crates/cmux-weft/**"]
 tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-weft"]
@@ -4763,8 +4776,8 @@ tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-wg-tun"]
 [[unit]]
 name = "rust:cmux-window-rules"
 paths = ["cmux-tui/crates/cmux-window-rules/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-window-rules", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-launch-shell -p cmux-layout-reducer-ffi", "cargo test --manifest-path cmux-next-ios/rust/Cargo.toml -p cmux-mobile-link-ffi"]
-dependents = ["cmux-launch-shell", "cmux-layout-reducer-ffi", "cmux-mobile-link-ffi"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-window-rules", "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-app-closed-tabs", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-launch-shell -p cmux-layout-reducer-ffi", "cargo test --manifest-path cmux-next-ios/rust/Cargo.toml -p cmux-mobile-link-ffi"]
+dependents = ["cmux-app-closed-tabs", "cmux-launch-shell", "cmux-layout-reducer-ffi", "cmux-mobile-link-ffi"]
 
 [[unit]]
 name = "rust:cmux-worktree-care"
@@ -5374,6 +5387,10 @@ name = "schemas:automation-lease"
 paths = ["schemas/automation-lease/**"]
 
 [[unit]]
+name = "schemas:browser-tab-rules"
+paths = ["schemas/browser-tab-rules/**"]
+
+[[unit]]
 name = "schemas:build-identity"
 paths = ["schemas/build-identity/**"]
 
@@ -5640,6 +5657,10 @@ paths = ["schemas/tab-layout-rules/**"]
 [[unit]]
 name = "schemas:tab-selection"
 paths = ["schemas/tab-selection/**"]
+
+[[unit]]
+name = "schemas:tab-side-rules"
+paths = ["schemas/tab-side-rules/**"]
 
 [[unit]]
 name = "schemas:tab-strip-commands"
@@ -6342,6 +6363,11 @@ tests = ["bash scripts/ci/run-webviews-tests.sh src/ui"]
 name = "web:viewer-empty"
 paths = ["webviews/src/viewer-empty/**"]
 tests = ["bash scripts/ci/run-webviews-tests.sh src/viewer-empty"]
+
+[[unit]]
+name = "web:web-host"
+paths = ["webviews/src/web-host/**"]
+tests = ["bash scripts/ci/run-webviews-tests.sh src/web-host"]
 
 [[unit]]
 name = "webviews:test"

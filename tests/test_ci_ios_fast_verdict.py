@@ -572,6 +572,46 @@ class LandAffectedRouteTest(unittest.TestCase):
         # Off iOS it still starts nothing.
         self.assertNotIn("pr-pipeline.yml", self.route(["docs/a.md"], decided=asked)[0])
 
+    def test_at_land_defers_a_later_push_to_the_land_label(self) -> None:
+        # vars.CI_IOS_FAST_AT_LAND=1: a later push of a ready-to-land PR (land-ask or affected tier) starts no verdict;
+        # cmux/ios-fast says the label gate's words, so land-judge re-adds ready-to-land (land_tier.GATE_SAID) and
+        # that event runs it. Never a carried success there. Leo, 2026-11-29: "whatever we need to cut, we cut."
+        import head_tier
+        asked = ("cheap", head_tier.LAND_ASK_REASON + ": a later push of a ready-to-land pull request runs the cheap tier")
+        gate = re.compile(r"runs? when\b.{0,120}?(?<![\w-])ready-to-land(?![\w-]).{0,120}?\bis added\b", re.I)
+        with mock.patch.dict(os.environ, {"CI_IOS_FAST_AT_LAND": "1"}):
+            for decided in (asked, self.affected):
+                with self.subTest(decided=decided[1][:20]):
+                    start, why = self.route([KIT + "Package.swift"], decided=decided)
+                    # The pipeline may still start for a landing gate's steps; never for the verdict, whose runner
+                    # the route skips (ios_fast_skip below).
+                    self.assertNotIn("ios fast verdict", why.get("pr-pipeline.yml", ""))
+                    state, desc = self.router.ios_status(self.event(), [KIT + "Package.swift"], start, "success",
+                                                         decided)
+                    self.assertEqual(state, "pending")
+                    self.assertRegex(desc, gate)
+                    self.assertIn("iOS-affecting", desc)
+                    self.assertLessEqual(len(desc), 140)
+            self.assertTrue(self.router.ios_fast_skip([KIT + "Package.swift"], self.event())[0])
+            # The handoff itself (ready-to-land or full-ci added) still runs it.
+            for label in ("ready-to-land", "full-ci"):
+                handoff = dict(self.event(), action="labeled", label={"name": label})
+                self.assertIn("pr-pipeline.yml",
+                              self.router.route(handoff, self.callees, [KIT + "Package.swift"],
+                                                decided=self.affected)[0])
+                self.assertFalse(self.router.ios_fast_skip([KIT + "Package.swift"], handoff)[0])
+            # No ready-to-land label, a fork, another base: unchanged.
+            bare = self.event()
+            bare["pull_request"]["labels"] = []
+            self.assertFalse(self.router.ios_fast_at_land(bare))
+            fork = self.event()
+            fork["pull_request"]["head"]["repo"]["full_name"] = "x/r"
+            self.assertFalse(self.router.ios_fast_at_land(fork))
+        for value in ("", "0"):
+            with mock.patch.dict(os.environ, {"CI_IOS_FAST_AT_LAND": value}):
+                self.assertIn("pr-pipeline.yml", self.route([KIT + "Package.swift"], decided=asked)[0])
+                self.assertFalse(self.router.ios_fast_skip([KIT + "Package.swift"], self.event())[0])
+
     def test_a_cheap_head_not_landing_still_waits(self) -> None:
         start, why = self.route([KIT + "Package.swift"], decided=("cheap", "ready head before ready-to-land"))
         self.assertNotIn("pr-pipeline.yml", start)
@@ -721,6 +761,12 @@ class WorkflowTest(unittest.TestCase):
         self.assertTrue(runs("skipped", ["pr-pipeline.yml"]))
         self.assertTrue(runs("success", ["pr-pipeline.yml"]))
         self.assertFalse(runs("skipped", ["cmux-next-fast-gates.yml"]))
+        # A runner the route skipped (CI_IOS_FAST_AT_LAND) keeps the route's label-gate pending: no error post.
+        context = {"needs": {"route": {"outputs": {"ios_status": "pending", "ios_fast_skip": "true",
+                                                   "start": json.dumps(["pr-pipeline.yml"])}},
+                             "pipeline": {"result": "success"}},
+                   "github": {"repository": "o/r", "event": {"pull_request": {"head": {"repo": same}}}}}
+        self.assertFalse(gh_expr.truthy(gh_expr.evaluate(cond, context, {"cancelled": False})))
         post = next(s for s in router["ios-fast-status"]["steps"] if s.get("name") == "Post the verdict")
         self.assertEqual(post["env"]["PIPELINE"], "${{ needs.pipeline.result }}")
         out = subprocess.run(["bash", "-c", post["run"].replace("python3 -I scripts/ci/ios_fast_verdict.py status",
@@ -801,7 +847,8 @@ class LinuxAppBuildTest(unittest.TestCase):
 
     SCRIPT = (ROOT / "scripts/ci/ios_fast_verdict.sh").read_text()
 
-    def harness(self, mode: str | None, client_exit: int | None, mac_exit: int = 0) -> tuple[int, str, str]:
+    def harness(self, mode: str | None, client_exit: int | None, mac_exit: int = 0,
+                oidc_exit: int | None = None, token_sha: str | None = "HEAD") -> tuple[int, str, str]:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         d = Path(tmp.name)
@@ -821,6 +868,14 @@ class LinuxAppBuildTest(unittest.TestCase):
             f'app_build() {{ echo MAC_APP_BUILD; mac_app={mac_exit}; return {mac_exit}; }}',
             f"summary={summary}", leg, verdict, "status=0", "app_verdict || status=1", shadow, 'exit "$status"'])
         env = {"PATH": os.environ["PATH"], "CMUX_CI_CLIENT": str(client), "HOME": str(d)}
+        if oidc_exit is not None:
+            public = d / "fleet_ios_build.py"
+            public.write_text(f"import sys\nprint('PUBLIC_ROUTE_CALLED', *sys.argv[1:])\nsys.exit({oidc_exit})\n")
+            env["IOS_FAST_LINUX_PUBLIC"] = str(public)
+            env["ACTIONS_ID_TOKEN_REQUEST_URL"] = "https://token.invalid/"
+            head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+            if token_sha is not None:
+                env["GITHUB_SHA"] = head if token_sha == "HEAD" else token_sha
         if mode is not None:
             env["CMUX_IOS_APP_BUILD_LINUX"] = mode
         r = subprocess.run(["bash", "-c", body], cwd=ROOT, env=env, capture_output=True, text=True, timeout=60)
@@ -875,6 +930,53 @@ class LinuxAppBuildTest(unittest.TestCase):
                 self.assertEqual(code, 0)
                 self.assertIn("MAC_APP_BUILD", out)
                 self.assertNotIn("IOS_APP_BUILD_AGREEMENT", out)
+
+    def test_no_client_with_a_token_builds_by_oidc(self) -> None:
+        # Every Blacksmith Mac is off the tailnet: 0 of 10 ios-fast runs from 05:20Z to 08:20Z on 2026-11-29 had a shadow.
+        code, out, _ = self.harness("shadow", client_exit=None, oidc_exit=0, mac_exit=0)
+        self.assertEqual(code, 0)
+        self.assertIn("MAC_APP_BUILD", out)
+        self.assertIn("by this job's OIDC token", out)
+        a = self.agreement(out)
+        self.assertEqual((a["linux"], a["mac"], a["agree"]), ("pass", "pass", "yes"))
+
+    def test_oidc_shadow_never_changes_the_verdict(self) -> None:
+        code, out, _ = self.harness("shadow", client_exit=None, oidc_exit=1, mac_exit=0)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.agreement(out)["agree"], "no")
+        # fleet_ios_build.py's 2 is no answer (no token, route down, deadline): not counted.
+        code, out, _ = self.harness("shadow", client_exit=None, oidc_exit=2, mac_exit=0)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.agreement(out)["agree"], "none")
+
+    def test_oidc_on_no_answer_falls_back_to_the_mac(self) -> None:
+        code, out, _ = self.harness("on", client_exit=None, oidc_exit=2, mac_exit=0)
+        self.assertEqual(code, 0)
+        self.assertIn("MAC_APP_BUILD", out)
+
+    def test_a_checkout_that_is_not_the_tokens_commit_is_the_mac_only(self) -> None:
+        # A dispatched verdict checks out the PR's merge commit; its token names the branch tip, which the route builds.
+        code, out, _ = self.harness("shadow", client_exit=None, oidc_exit=0, token_sha="0" * 40)
+        self.assertEqual(code, 0)
+        self.assertIn("is not the token's commit", out)
+        self.assertNotIn("by this job's OIDC token", out)
+        self.assertNotIn("IOS_APP_BUILD_AGREEMENT", out)
+
+    def test_the_client_wins_over_oidc(self) -> None:
+        _, out, _ = self.harness("shadow", client_exit=0, oidc_exit=1)
+        self.assertNotIn("OIDC", out)
+        self.assertEqual(self.agreement(out)["linux"], "pass")
+
+    def test_the_ios_fast_job_may_mint_an_oidc_token(self) -> None:
+        wf = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
+        self.assertEqual(wf["jobs"]["ios-fast"]["permissions"].get("id-token"), "write")
+        # A reusable workflow's job gets only what every caller grants.
+        for caller in ("pr-router.yml", "ios-fast-verdict-dispatch.yml"):
+            jobs = yaml.safe_load((ROOT / ".github/workflows" / caller).read_text())["jobs"]
+            for job in jobs.values():
+                if job.get("uses") == "./.github/workflows/pr-pipeline.yml":
+                    with self.subTest(caller=caller):
+                        self.assertEqual(job.get("permissions", {}).get("id-token"), "write")
 
     def test_off_starts_no_linux_build(self) -> None:
         code, out, _ = self.harness("off", client_exit=0)
