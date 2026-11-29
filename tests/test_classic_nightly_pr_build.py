@@ -64,16 +64,16 @@ class ClassicNightlyPrBuildTest(unittest.TestCase):
         # -fleet (run 45709828984: "refused: the gateway runner takes only thin
         # cmux-ci client jobs" for the job id `swift`).
         jobs = re.findall(r"^  ([A-Za-z0-9_-]+):\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)", WORKFLOW.split("\njobs:\n", 1)[1], re.M | re.S)
-        gateway = [job for job, body in jobs if "CI_EVAL_STEP_GATEWAY" in body]
+        gateway = [job for job, body in jobs if "'mac-gateway'" in body]
         self.assertTrue(gateway)
         for job in gateway:
             self.assertTrue(job.endswith("-fleet"), job)
 
-    def test_gateway_job_keeps_the_runner_fallback_reachable(self) -> None:
+    def test_gateway_job_names_its_gateway_literally(self) -> None:
         match = re.search(r"(?ms)^  app-compile-fleet:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)", WORKFLOW)
         self.assertIsNotNone(match)
         self.assertIn("if: ${{ needs.route.outputs.swift == 'true' }}", match.group(1))
-        self.assertIn("vars.CI_EVAL_STEP_GATEWAY || vars.CI_OVERFLOW_LINUX || 'cmux-linux'", match.group(1))
+        self.assertIn("|| 'mac-gateway' }}", match.group(1))
 
     def test_helper_check_matches_nightly_build(self) -> None:
         self.assertIn("cargo build -p cmux-tui --bin cmux-tui --release --locked", NIGHTLY)
