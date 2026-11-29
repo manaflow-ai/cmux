@@ -302,7 +302,7 @@ jobs:
               # 6 false reds in 24 h on 2026-11-29 (job 141397102153: resets 15:46Z and 15:52Z, 343 s left).
               pool_verdict=""
               if [ -n "$job_reset" ] && { [ -z "${READ_TOKEN:-}" ] || [ -n "$app_reset" ]; }; then
-                pool=(${POOL_TOKENS:-})
+                read -r -a pool <<< "${POOL_TOKENS:-}"
                 if [ "${#pool[@]}" = 2 ] && [ $(( ${GITHUB_RUN_ID:-0} % 2 )) = 1 ]; then pool=("${pool[1]}" "${pool[0]}"); fi
                 for p in "${pool[@]}"; do
                   echo "::notice::risk evidence: the App's and GITHUB_TOKEN's budgets refused the grade; grading on a CI pool token"
