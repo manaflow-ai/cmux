@@ -1,18 +1,18 @@
-public import AppKit
+package import AppKit
 import QuartzCore
 
 /// One Chromium page a window shows, as a window image paints it: its area (window coordinates), what its page window
 /// leaves uncovered, its shape, and how to ask Chromium for its image and its docked DevTools' (nil with none docked).
 /// The app lists them (`AppWindowImage.pageSources`); `debug.window_snapshot` and the launch recorder paint them.
-public struct ChromiumPageSource {
-    public let id: ObjectIdentifier
-    public let rect: NSRect
-    public let holes: [NSRect]
-    public let clip: CGPath?
-    public let image: @MainActor () async -> CGImage?
-    public let devTools: @MainActor () async -> (area: CGRect, image: CGImage?)?
+package struct ChromiumPageSource {
+    package let id: ObjectIdentifier
+    package let rect: NSRect
+    package let holes: [NSRect]
+    package let clip: CGPath?
+    package let image: @MainActor () async -> CGImage?
+    package let devTools: @MainActor () async -> (area: CGRect, image: CGImage?)?
 
-    public init(id: ObjectIdentifier, rect: NSRect, holes: [NSRect], clip: CGPath?, image: @escaping @MainActor () async -> CGImage?,
+    package init(id: ObjectIdentifier, rect: NSRect, holes: [NSRect], clip: CGPath?, image: @escaping @MainActor () async -> CGImage?,
                 devTools: @escaping @MainActor () async -> (area: CGRect, image: CGImage?)? = { nil }) {
         (self.id, self.rect, self.holes, self.clip, self.image, self.devTools) = (id, rect, holes, clip, image, devTools)
     }
@@ -29,16 +29,16 @@ public struct ChromiumPageSource {
 /// most ``minimumGap`` apart, so a frame shows a page as of at most one capture ago. A page with no image yet is
 /// shown and unpainted: launch_shift.py counts that frame as blind, never as pixels.
 @MainActor
-public final class PagePictures {
+package final class PagePictures {
     /// What one frame paints over the window server's image, and how many pages the window showed and painted.
-    public struct Frame {
-        public let layers: [WindowImageLayer]
-        public let shown: Int
-        public let painted: Int
+    package struct Frame {
+        package let layers: [WindowImageLayer]
+        package let shown: Int
+        package let painted: Int
     }
 
     /// Fifteen requests a second per page: Chromium encodes each, and they must not crowd out the launch they measure.
-    public static let minimumGap: CFTimeInterval = 1.0 / 15
+    package static let minimumGap: CFTimeInterval = 1.0 / 15
 
     private struct Entry {
         var image: CGImage?
@@ -49,12 +49,12 @@ public final class PagePictures {
     private let sources: @MainActor (NSWindow) -> [ChromiumPageSource]
     private var entries: [ObjectIdentifier: Entry] = [:]
 
-    public init(sources: @escaping @MainActor (NSWindow) -> [ChromiumPageSource]) {
+    package init(sources: @escaping @MainActor (NSWindow) -> [ChromiumPageSource]) {
         self.sources = sources
     }
 
     /// This frame's page layers for `window` at host time `now`, asking anew for the pages due a request.
-    public func frame(of window: NSWindow, now: CFTimeInterval = CACurrentMediaTime()) -> Frame {
+    package func frame(of window: NSWindow, now: CFTimeInterval = CACurrentMediaTime()) -> Frame {
         let shown = sources(window)
         var layers: [WindowImageLayer] = []
         var painted = 0
