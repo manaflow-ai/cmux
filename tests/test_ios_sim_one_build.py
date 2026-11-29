@@ -67,6 +67,19 @@ class OneBuildTests(unittest.TestCase):
         self.assertIn("ui_prebuild_status=0", one)
         self.assertIn("- one build:", one)
 
+    def test_one_build_status_reaches_the_ui_tests(self):
+        # The simulator section's wait reset ui_prebuild_status, so the UI tests ran `test` (a build)
+        # after the one build instead of test-without-building. Run that section's real text.
+        script = script_text()
+        start = script.index("# --- Simulator ---")
+        snippet = script[start:script.index("compile_close", start)]
+        for one_build, pid_status, want in (("1", "0", "0"), ("0", "", "")):
+            out = subprocess.run(
+                ["bash", "-c", 'note() { :; }; ui_one_build=$1; ui_prebuild_status=$2; ui_prebuild_pid=""\n'
+                 + snippet + '\nprintf "%s" "$ui_prebuild_status"', "x", one_build, pid_status],
+                capture_output=True, text=True, check=True).stdout
+            self.assertEqual(out, want, f"ui_one_build={one_build}")
+
     def test_kit_tests_keep_the_main_build_and_side_prebuild(self):
         section = build_section(script_text())
         rest = section[section.index("\nelse\n", section.index("if [[ $ui_one_build -eq 1 ]]; then\n  set +e")):]
