@@ -192,6 +192,9 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     }
     let timings = ask.timings;
     let began = std::time::Instant::now();
+    // Named sessions are moved by the acpmux that holds them (the app's own when this shell's
+    // HOME reaches another one); `--all-idle` means this shell's own acpmux, as before.
+    let held = request.sessions.first().cloned();
     let words = acpmux_words(request);
     let refs: Vec<&str> = words.iter().map(String::as_str).collect();
     let executable = match std::env::current_exe() {
@@ -206,7 +209,10 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     };
     let mut command = Command::new(executable);
     command.arg0("cmux");
-    let command = joined::acp_command(command, &refs);
+    let mut command = joined::acp_command(command, &refs);
+    if let Some(session) = held {
+        command = joined::toward_session(command, &global, &session);
+    }
     match joined::run_acp(command, &refs, None, MOVE_DEADLINE) {
         Ok(mut value) => {
             if timings && let Some(object) = value.as_object_mut() {

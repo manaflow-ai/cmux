@@ -302,6 +302,19 @@ pub(in crate::cli) fn app_acpmux(global: &GlobalArgs) -> Option<PathBuf> {
     (same(&acp::own_socket()) != same(&app)).then_some(app)
 }
 
+/// The acpmux socket a `cmux acp` child acting on the chat `session` is pointed at
+/// (`ACPMUX_SOCKET`): None when the acpmux `cmux acp` reaches from here holds it, else the app's
+/// own (`agent.acpmux`) when that is another one. `chat new` starts chats in the app's acpmux, so
+/// a shell whose HOME is not the app's (a side copy's, a CI step's) reaches another home's,
+/// where the chat is not, and `cmux acp` would start a daemon there (`connect(true)`) instead of
+/// reaching the one that holds it (chat move readback: "Permission denied (os error 13)").
+pub(in crate::cli) fn acpmux_holding(global: &GlobalArgs, session: &str) -> Option<PathBuf> {
+    if acp::lookup(session, None).is_ok() {
+        return None;
+    }
+    app_acpmux(global)
+}
+
 /// The peers of the acpmux `chat new` starts chats in (the app's own, else the one `cmux acp`
 /// reaches): its `_acpmux/peers` answer, the machines New Agent Chat's Environment picker lists.
 pub(in crate::cli) fn chat_peers(global: &GlobalArgs) -> Result<Value, String> {

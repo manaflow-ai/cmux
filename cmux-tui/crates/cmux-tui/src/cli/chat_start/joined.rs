@@ -914,6 +914,20 @@ pub(in crate::cli) fn acp_command(mut command: Command, words: &[&str]) -> Comma
     command
 }
 
+/// `command` (`cmux acp …`) pointed at the acpmux that holds `session`
+/// ([`super::super::agents::chat::acpmux_holding`]): the app's own when the one this shell
+/// reaches does not hold it. Unchanged otherwise.
+pub(in crate::cli) fn toward_session(
+    mut command: Command,
+    global: &GlobalArgs,
+    session: &str,
+) -> Command {
+    if let Some(socket) = super::super::agents::chat::acpmux_holding(global, session) {
+        command.env("ACPMUX_SOCKET", socket);
+    }
+    command
+}
+
 /// Runs `command` (`cmux acp WORDS`), with `stdin` on its stdin, for at most `limit`: its
 /// stdout's JSON answer, or the failure. A child still running at `limit` is ended with its
 /// process group (dropping its `Child` sends SIGTERM, then SIGKILL) and the answer is

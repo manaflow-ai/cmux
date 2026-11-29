@@ -114,7 +114,8 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
             ));
         }
     };
-    let mut words = vec!["session".to_owned(), "place".to_owned(), session, "--on".to_owned(), on];
+    let mut words =
+        vec!["session".to_owned(), "place".to_owned(), session.clone(), "--on".to_owned(), on];
     if let Some(reason) = reason {
         words.extend(["--reason".to_owned(), reason]);
     }
@@ -132,7 +133,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     };
     let mut command = Command::new(executable);
     command.arg0("cmux");
-    let command = joined::acp_command(command, &refs);
+    let command = joined::toward_session(joined::acp_command(command, &refs), &global, &session);
     match joined::run_acp(command, &refs, None, MOVE_DEADLINE) {
         Ok(value) => Some(wire::print_local_success(&value, global.output)),
         Err(error) => Some(wire::print_local_error(&error, global.output, 1)),
