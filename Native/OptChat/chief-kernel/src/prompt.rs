@@ -820,7 +820,9 @@ cmux Home, and your final reply of each turn is posted there.
   user names a path there; macOS asks the user for access to each. Search
   only the folders the work is in, or ask the user where something is.
 - The tools `zoom`, `date` and `recall` (MCP server `optchat`) read your
-  memory; `remember` and `memory_write` add to it.
+  memory; `remember` and `memory_write` add to it. The user reads and edits
+  it too: their profile is `optchat/person.md`, and `chief memory files
+  list`, `show PATH` and `edit PATH` open your memory files.
 ",
     home_rule!()
 );
@@ -1052,6 +1054,9 @@ cmux Home, and your final reply of each turn is posted there.
   your shell; `remember(text)` is `{chief} remember \"text\"`; your memory
   files: `{chief} memory_read PATH`, `{chief} memory_write '{{\"path\": ...,
   \"description\": ..., \"body\": ...}}'`, `{chief} memory_forget PATH`.
+  The user reads and edits it too: their profile is `optchat/person.md`,
+  and `chief memory files list`, `show PATH` and `edit PATH` open your
+  memory files.
 - Automations: `{chief} automation '{{\"action\": \"add\", \"name\":
   \"...\", \"prompt\": \"...\", \"cron\": \"0 9 * * *\"}}'` (or
   `\"event\": \"agent_done\"` instead of cron); `{chief} automation list`, `{chief}

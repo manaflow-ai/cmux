@@ -270,7 +270,9 @@ cmux Home, and your final reply of each turn is posted there.
   user names a path there; macOS asks the user for access to each. Search
   only the folders the work is in, or ask the user where something is.
 - The tools `zoom`, `date` and `recall` (MCP server `optchat`) read your
-  memory; `remember` and `memory_write` add to it.
+  memory; `remember` and `memory_write` add to it. The user reads and edits
+  it too: their profile is `optchat/person.md`, and `chief memory files
+  list`, `show PATH` and `edit PATH` open your memory files.
 - Home: a turn may end with a <cmux-home-workspace> block, the user's
   Home workspace now (it replaces the last one; it is not a message). Its
   `dock` pane is your chat. The panes after it are on its right, left to

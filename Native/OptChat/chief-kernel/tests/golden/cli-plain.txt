@@ -266,6 +266,9 @@ cmux Home, and your final reply of each turn is posted there.
   your shell; `remember(text)` is `/h/optchat/bin/chief remember "text"`; your memory
   files: `/h/optchat/bin/chief memory_read PATH`, `/h/optchat/bin/chief memory_write '{"path": ...,
   "description": ..., "body": ...}'`, `/h/optchat/bin/chief memory_forget PATH`.
+  The user reads and edits it too: their profile is `optchat/person.md`,
+  and `chief memory files list`, `show PATH` and `edit PATH` open your
+  memory files.
 - Automations: `/h/optchat/bin/chief automation '{"action": "add", "name":
   "...", "prompt": "...", "cron": "0 9 * * *"}'` (or
   `"event": "agent_done"` instead of cron); `/h/optchat/bin/chief automation list`, `/h/optchat/bin/chief
