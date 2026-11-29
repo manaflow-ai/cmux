@@ -550,9 +550,12 @@ class NightlyGateTest(unittest.TestCase):
         # Keep it out of their shared pool, as the other integration suites already are.
         self.assertTrue(hooks.alone)
         self.assertFalse(types.alone)
-        for step in (hooks, types):
+        # The typecheck's bound fits two whole-tree passes (the merge, then the base worktree when the merge is red)
+        # under load: at 360 s that second pass ran out with no verdict and the rerun went green (jobs 141123081239,
+        # 141217465638, 141297814681).
+        for step, bound in ((hooks, 360), (types, 900)):
             self.assertTrue(step.blocks)
-            self.assertEqual((step.job, step.tier, step.timeout), ("linux", "push", 360))
+            self.assertEqual((step.job, step.tier, step.timeout), ("linux", "push", bound))
             self.assertEqual(step.needs, ("bun", "node"))
         # The hook tests run on throwaway repositories and read only the hook's own files of the real tree, so a
         # webviews source change routes the typecheck alone (Leo, 2026-11-23: "de facto, im asking for 99% fewer
@@ -1687,6 +1690,47 @@ class SetupTest(unittest.TestCase):
         self.assertTrue(step.remote)
         self.assertFalse(step.alone)
 
+    def test_a_step_that_times_out_beside_others_runs_again_alone(self) -> None:
+        # webviews-typecheck ran past its 360 s beside six steps and passed on a rerun (jobs 141297814681,
+        # 141217465638, 141123081239): the first try takes too long while a neighbour runs, the second, alone, passes.
+        with tempfile.TemporaryDirectory() as tmp:
+            body = (f'[step.slow]\njob = "linux"\ntimeout = 1\n'
+                    f'run = "if test -e {tmp}/tried; then echo second; else touch {tmp}/tried; sleep 5; fi"\n'
+                    f'[step.other]\njob = "linux"\nrun = "sleep 0.2"\n')
+            code, out = self.run_job(table(body), "linux", workers=2)
+        self.assertEqual(code, 0, out)
+        self.assertIn("step slow ran past its 1 s beside other steps, then passed alone", out)
+        self.assertIn("second", out)
+        self.assertNotIn("::error", out)
+
+    def test_a_step_that_times_out_alone_too_is_red(self) -> None:
+        body = ('[step.slow]\njob = "linux"\ntimeout = 1\nrun = "sleep 5"\n'
+                '[step.other]\njob = "linux"\nrun = "true"\n')
+        start = time.monotonic()
+        code, out = self.run_job(table(body), "linux", workers=2)
+        self.assertEqual(code, 1, out)
+        self.assertLess(time.monotonic() - start, 30, out)
+        self.assertEqual(out.count("::group::slow"), 2, out)
+        self.assertIn("::error title=slow::step slow ran past its 1 s", out)
+
+    def test_a_contended_timeout_does_not_run_again_once_a_step_failed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            body = (f'[step.slow]\njob = "linux"\ntimeout = 1\nrun = "echo x >> {tmp}/runs; sleep 5"\n'
+                    '[step.red]\njob = "linux"\nrun = "exit 3"\n')
+            code, out = self.run_job(table(body), "linux", workers=2)
+            self.assertEqual(code, 1, out)
+            self.assertEqual(Path(tmp, "runs").read_text().split(), ["x"], out)
+
+    def test_contended_retries_run_at_most_the_cap(self) -> None:
+        t = table("".join(f'[step.s{i}]\njob = "linux"\nrun = "true"\n' for i in range(4)))
+        results = [ci_steps.Result(t.steps[f"s{i}"], None, 1.0, "") for i in range(4)]
+        ran = []
+        got = ci_steps.contended_retries(results, lambda s: ran.append(s.name) or ci_steps.Result(s, 0, 0.1, ""),
+                                         io.StringIO())
+        self.assertEqual(ran, ["s0", "s1"][:ci_steps.CONTENDED_RETRY_MAX])
+        self.assertEqual([r.code for r in got], [0] * ci_steps.CONTENDED_RETRY_MAX
+                         + [None] * (4 - ci_steps.CONTENDED_RETRY_MAX))
+
     def test_an_alone_step_is_skipped_once_a_blocking_step_failed(self) -> None:
         # The job is red already and its re-run runs every step: a 15 to 65 minute alone step would only
         # spend the machine (4 of 30 long red linux jobs on 11-24, 16% of their time).
@@ -1778,6 +1822,31 @@ class SetupTest(unittest.TestCase):
         self.assertIn("step big skipped:", out)
         self.assertIn("of the job's budget left (blocking step red failed", out)
 
+    def test_alone_on_red_holds_the_budget_on_a_green_job(self) -> None:
+        # Batch 46246862008 (11-29): no blocking step was red before the alone steps, so the budget was never read
+        # and they ran 170 min one after another, holding every later batch.
+        with tempfile.TemporaryDirectory() as tmp:
+            body = (f'[step.big]\njob = "linux"\nalone = true\nrun = "touch {tmp}/big"\n'
+                    '[step.green]\njob = "linux"\nrun = "true"\n')
+            buffer = io.StringIO()
+            code = ci_steps.run_job(table(body), "linux", None, out=buffer, alone_on_red=True,
+                                    alone_deadline=time.time() + 30)
+            out = buffer.getvalue()
+            self.assertEqual(code, 0, out)
+            self.assertFalse(Path(tmp, "big").exists(), out)
+        self.assertIn("step big skipped:", out)
+        self.assertIn("no blocking step failed yet", out)
+
+    def test_a_green_job_with_budget_left_runs_its_alone_steps(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            body = (f'[step.big]\njob = "linux"\nalone = true\nrun = "touch {tmp}/big"\n'
+                    '[step.green]\njob = "linux"\nrun = "true"\n')
+            buffer = io.StringIO()
+            code = ci_steps.run_job(table(body), "linux", None, out=buffer, alone_on_red=True,
+                                    alone_deadline=time.time() + 3600)
+            self.assertEqual(code, 0, buffer.getvalue())
+            self.assertTrue(Path(tmp, "big").exists(), buffer.getvalue())
+
     def test_alone_on_red_cuts_an_alone_step_at_the_jobs_budget(self) -> None:
         body = ('[step.big]\njob = "linux"\nalone = true\ntimeout = 600\nrun = "sleep 60"\n'
                 '[step.red]\njob = "linux"\nrun = "exit 3"\n')
@@ -1816,6 +1885,23 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(job["timeout-minutes"], "${{ matrix.minutes }}")
         leg = next(leg for leg in job["strategy"]["matrix"]["include"] if leg["job"] == "linux")
         self.assertLessEqual(budgets[1] + 5, leg["minutes"])
+
+    def test_the_post_merge_linux_batch_gives_its_alone_steps_a_budget(self) -> None:
+        # Batch linux rows ran every alone step serially on a red job: 176 and 207+ min, the second cancelled with
+        # no verdict (jobs 141198680755, 141246839536).
+        wf = yaml.safe_load((ROOT / ".github/workflows/cmux-next-pr-pipeline-linux-batch.yml").read_text())
+        job = wf["jobs"]["linux"]
+        run = next(s for s in job["steps"] if str(s.get("name", "")).startswith("Run the routed"))
+        self.assertEqual(job["env"]["CI_RUN_ALONE_ON_RED"], "1")
+        self.assertEqual(run["env"]["CI_ALONE_TURN"], "${{ github.run_number }}")
+        self.assertIn("CI_ALONE_DEADLINE=$(( $(date +%s) + CI_ALONE_BUDGET_MINUTES * 60 ))", run["run"])
+        m = re.search(r"\|\| '(\d+)' \}\}$", run["env"]["CI_ALONE_BUDGET_MINUTES"])
+        self.assertIsNotNone(m, run["env"]["CI_ALONE_BUDGET_MINUTES"])
+        # Inside post_merge_batch.py's bound for a running batch with no judge, with the parallel steps' time to spare.
+        sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+        import post_merge_batch
+        self.assertLessEqual(int(m.group(1)) + 60, post_merge_batch.RUNNING_STALL_MINUTES)
+        self.assertLess(ci_steps.ALONE_MIN_LEFT, int(m.group(1)) * 60)
 
     def test_a_failed_alone_step_skips_the_alone_steps_after_it(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2147,7 +2233,9 @@ class PipelineTest(unittest.TestCase):
 
     def test_the_router_checks_out_the_table(self) -> None:
         wf = yaml.safe_load((ROOT / ".github/workflows/pr-router.yml").read_text())
-        sparse = wf["jobs"]["route"]["steps"][0]["with"]["sparse-checkout"].split()
+        # The checkout, wherever it sits (the job-deadline step, #67214, comes first).
+        checkout = next(s for s in wf["jobs"]["route"]["steps"] if s.get("uses", "").startswith("actions/checkout"))
+        sparse = checkout["with"]["sparse-checkout"].split()
         self.assertIn("ci/steps.toml", sparse)
         self.assertIn("scripts/ci/ci_steps.py", sparse)
 
@@ -2192,7 +2280,10 @@ class PipelineTest(unittest.TestCase):
             with self.subTest(workflow=name, job=job):
                 wf = yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
                 self.assertIn("pull_request", wf.get("on", wf.get(True)))
-                self.assertTrue(wf["jobs"][job]["if"].startswith(
+                # An agent gate (#67787) may wrap it: `${{ (<agent author>) && (<the condition>) }}`.
+                cond = re.sub(r"^\$\{\{ \(!startsWith\(github\.event_name, 'pull_request'\) \|\| \(.*?\)\)\) && \(",
+                              "${{ ", wf["jobs"][job]["if"])
+                self.assertTrue(cond.startswith(
                     "${{ (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next') && "),
                     wf["jobs"][job]["if"])
                 self.assertEqual(steps[step].job, "linux")
@@ -2518,6 +2609,8 @@ class PipelineTest(unittest.TestCase):
         shared = [s for s in linux if not s.alone and not s.remote]
         waves = (-(-len(shared) // 2) * max((s.timeout for s in shared), default=0)
                  + sum(s.timeout for s in linux if s.alone))
+        # A contended timeout runs again alone: the CONTENDED_RETRY_MAX longest shared steps, once more each.
+        waves += sum(sorted((s.timeout for s in shared), reverse=True)[:ci_steps.CONTENDED_RETRY_MAX])
         need = ci_steps.SETUP_TIMEOUT + ci_steps.TOOL_TIMEOUT + max(
             [waves] + [s.timeout for s in linux if s.remote])
         wf = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
@@ -3527,6 +3620,35 @@ class FailFastTest(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertFalse(ran, out)
         self.assertIn("step heavy skipped: blocking step cheap-red failed (fail-fast)", out)
+
+    def test_a_red_stops_a_step_already_running(self) -> None:
+        # #67181's linux job (141274038697): red at 07:52:27, then 4.7 min more for a step already running.
+        steps = {
+            "red-soon": ci_steps.Step(name="red-soon", job="linux", run="sleep 1; exit 3", timeout=10, reuse=False),
+            "long": ci_steps.Step(name="long", job="linux", run="sleep 60; touch ran-long", timeout=900, reuse=False),
+        }
+        tbl = ci_steps.Table(jobs={"linux": "x"}, steps=steps, setup={})
+        for alone_on_red in (False, True):
+            with self.subTest(alone_on_red=alone_on_red), tempfile.TemporaryDirectory() as d:
+                out = io.StringIO()
+                old = os.getcwd()
+                os.chdir(d)
+                started = time.monotonic()
+                try:
+                    with mock.patch.object(ci_steps, "route", return_value={"linux": ["long", "red-soon"]}):
+                        code = ci_steps.run_job(tbl, "linux", None, out=out, workers=2, fail_fast=True,
+                                                alone_on_red=alone_on_red)
+                finally:
+                    os.chdir(old)
+                took = time.monotonic() - started
+                self.assertEqual(code, 1, out.getvalue())
+                if alone_on_red:
+                    # The post-merge batch is that commit's only run: every step runs to its end.
+                    self.assertGreaterEqual(took, 55, out.getvalue())
+                    self.assertNotIn("stopped", out.getvalue())
+                else:
+                    self.assertLess(took, 20, out.getvalue())
+                    self.assertIn("step long stopped: blocking step red-soon failed (fail-fast)", out.getvalue())
 
     def test_off_runs_every_step(self) -> None:
         code, out, ran = self.run_it(False)
