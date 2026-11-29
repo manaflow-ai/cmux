@@ -19,7 +19,12 @@ if [ "$target" = x86_64-unknown-linux-musl ] && ! command -v musl-gcc >/dev/null
 fi
 export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
   CARGO_PROFILE_RELEASE_DEBUG=line-tables-only CARGO_PROFILE_RELEASE_STRIP=none
-cargo build --release --locked --target "$target" -p acpmux-standalone --bin acpmux-standalone
+cargo --version
+echo "target=$target"
+# Not --locked: a fleet worker's cargo may refresh the lock's git sources, which moves no allocation site.
+# shellcheck disable=SC2046 # the features script prints whole cargo flags
+cargo build --release --target "$target" -p acpmux-standalone --bin acpmux-standalone \
+  $(../scripts/ci/acpmux-build-features.sh crates/acpmux-standalone/Cargo.toml "$target" acpmux-standalone)
 bin=target/$target/release/acpmux-standalone
 "$bin" --version
 xz -T0 -3 -c "$bin" > "$out/acpmux-symbolized-$target.xz"
