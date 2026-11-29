@@ -199,7 +199,7 @@ pub fn unpark_windows(windows: &[UnparkWindow]) -> Vec<usize> {
 /// `unparkForPerson`'s screens: the park screen (the test screen, when it is the park display)
 /// and the first other screen; `None` when the copy does not unpark.
 pub fn unpark_screens(test: Option<TestScreen>, names: &[String]) -> Option<(usize, usize)> {
-    let park = screen_index(test?, None, names.len() as i64)? as usize;
+    let park = screen_index(Some(test?), None, names.len() as i64)? as usize;
     if !is_park_display(&names[park]) {
         return None;
     }
