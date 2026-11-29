@@ -76,7 +76,11 @@ pub fn on(env: &BTreeMap<String, String>, settings: Option<&str>) -> bool {
 }
 
 /// Chat `session`'s seat at server `key`: a per-call server runs its calls with `per_call`.
-pub fn seat(session: &str, key: &str, per_call: Option<(BTreeMap<String, String>, Option<PathBuf>)>) {
+pub fn seat(
+    session: &str,
+    key: &str,
+    per_call: Option<(BTreeMap<String, String>, Option<PathBuf>)>,
+) {
     let mut seats = seats().lock().unwrap_or_else(PoisonError::into_inner);
     seats.entry((session.to_owned(), key.to_owned())).or_default().per_call = per_call;
 }
@@ -170,8 +174,7 @@ pub(crate) async fn call_on(
         if method.as_deref() != Some("initialize") && st.init_answer.is_none() {
             // A server that started since the chat's `initialize` hears it again first.
             let params = seat.and_then(|s| s.initialize).unwrap_or_else(default_initialize);
-            let init =
-                json!({"jsonrpc": "2.0", "id": REPLAY_ID, "method": "initialize", "params": params});
+            let init = json!({"jsonrpc": "2.0", "id": REPLAY_ID, "method": "initialize", "params": params});
             on_client(&mut st, client, init);
             waiting_init = true;
         } else {

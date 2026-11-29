@@ -46,7 +46,7 @@ pub enum Share {
 }
 
 impl Share {
-    fn takes(&self, name: &str) -> bool {
+    pub(crate) fn takes(&self, name: &str) -> bool {
         match self {
             Share::None => false,
             Share::All => true,

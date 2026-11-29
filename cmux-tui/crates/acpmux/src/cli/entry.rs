@@ -110,6 +110,11 @@ pub fn main(args: Vec<OsString>, invocation: Invocation) -> Result<()> {
     if args.first().is_some_and(|a| a == crate::mcp_pool::SHIM_ARG) {
         return crate::mcp_pool::shim_main(args.get(1..).unwrap_or_default());
     }
+    // The pool and its HTTP route alone, for `tool_hub_bench.py` (`mcp_pool/bench.rs`).
+    #[cfg(unix)]
+    if args.first().is_some_and(|a| a == crate::mcp_pool::bench::ARG) {
+        return crate::mcp_pool::bench::main(args.get(1..).unwrap_or_default());
+    }
     // Claude Code's PreToolUse hook for background shells (`bg_hook.rs`).
     if args.first().is_some_and(|a| a == crate::bg_hook::HOOK_ARG) {
         return crate::bg_hook::main(args.get(1).map(std::path::PathBuf::from));

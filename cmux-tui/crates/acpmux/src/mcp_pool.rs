@@ -139,7 +139,12 @@ static POOL: OnceLock<Arc<Pool>> = OnceLock::new();
 /// Listen on [`socket_path`]. Servers start on their first chat. Called once, before any
 /// session starts; a socket that cannot be bound leaves every server unshared.
 pub async fn start(home: &Path) {
-    let path = socket_path();
+    start_at(home, &socket_path()).await;
+}
+
+/// [`start`] on `path`: the bench's pool (`bench.rs`) listens in its own folder.
+async fn start_at(home: &Path, path: &Path) {
+    let path = path.to_path_buf();
     match bind(&path) {
         Ok(listener) => {
             let pool = new_pool(home);
@@ -208,7 +213,8 @@ struct Pending {
 
 /// The list methods whose answers the pool keeps per server start, so the next chat's ask is
 /// answered without the server (the Python tool-hub's static answers, RFD 0233).
-const LISTS: [&str; 4] = ["tools/list", "prompts/list", "resources/list", "resources/templates/list"];
+const LISTS: [&str; 4] =
+    ["tools/list", "prompts/list", "resources/list", "resources/templates/list"];
 
 /// A list request's key in [`State::lists`]: its method and params (a cursor names a page).
 fn list_key(method: &str, params: Option<&Value>) -> Option<String> {
@@ -851,6 +857,7 @@ fn shim<I: std::io::BufRead + Send, O: std::io::Write + Send>(
     })
 }
 
+pub mod bench;
 pub mod hub;
 
 #[cfg(test)]

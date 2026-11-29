@@ -791,7 +791,13 @@ pub fn acp_servers_for(
         (Some(_), Value::Array(mut list)) => {
             let taken: std::collections::BTreeSet<String> =
                 list.iter().filter_map(|s| s["name"].as_str().map(str::to_owned)).collect();
-            list.extend(shared_servers::codex(env, cwd, &taken, &crate::config::home(), session_id));
+            list.extend(shared_servers::codex(
+                env,
+                cwd,
+                &taken,
+                &crate::config::home(),
+                session_id,
+            ));
             Value::Array(list)
         }
         (_, servers) => servers,

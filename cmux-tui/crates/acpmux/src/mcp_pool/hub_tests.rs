@@ -56,7 +56,10 @@ async fn sessions_share_one_server_and_lists_come_from_the_pool() {
         let list = ask(&pool, &session, &key, req(json!("l"), "tools/list")).await;
         assert_eq!(list["id"], "l");
         // The server saw one initialize and one tools/list, whatever the number of chats.
-        assert_eq!(list["result"]["seen"], 2, "chat {n}: list answered by the pool after the first");
+        assert_eq!(
+            list["result"]["seen"], 2,
+            "chat {n}: list answered by the pool after the first"
+        );
         let ping = ask(&pool, &session, &key, req(json!(9), "ping")).await;
         assert_eq!(ping["result"], json!({}));
         let call = ask(&pool, &session, &key, req(json!(n + 100), "tools/call")).await;
