@@ -27,6 +27,11 @@ import type { TenantOwnsResource } from "../proofs/tenant-owns-resource.ts";
 
 /** The operation a create refused by the provider create queue fails with (limits/create-admission.ts); nothing was sent. */
 export const CREATE_QUEUE_FULL = "createQueueFull";
+/**
+ * The operation a create refused by the provider create queue for its own deadline fails with (create-admission.ts
+ * `past_deadline`): nothing was sent, and no retry under the same deadline can finish, so the platform stops.
+ */
+export const CREATE_PAST_DEADLINE = "createPastDeadline";
 /** The operation a create fails with when the VM it took over had none of its TLS edge rule and was deleted (live-create.ts). */
 export const CREATE_EDGE_RULE_MISSING = "createVmEdgeRuleMissing";
 /**

@@ -207,6 +207,16 @@ export function WorkedFor({
   controls?: string;
   onToggle: () => void;
 }) {
+  // A failed turn with nothing to fold keeps its time's line, "Failed after 6s", as words alone: no
+  // chevron, no toggle, so it never opens to nothing (turns.ts, c-763204aef8).
+  if (row.foldEmpty)
+    return (
+      <div className="cv-worked has-divider" data-alone={row.workedAlone ? "" : undefined} data-empty="">
+        <span className="cv-worked__label">
+          <WorkedLabel row={row} />
+        </span>
+      </div>
+    );
   return (
     <Button
       bare
