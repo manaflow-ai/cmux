@@ -232,6 +232,10 @@ lane = "manual"
 reason = "Fast gates run db_expand_contract.py on every PR; this is its own unit test. Run it yourself: python3 -m unittest tests/test_ci_db_expand_contract.py (seconds)"
 
 [[test]]
+path = "tests/test_ci_dead_label_reaper.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_degenerate_lab_once_a_day.py"
 lane = "linux-guard"
 
