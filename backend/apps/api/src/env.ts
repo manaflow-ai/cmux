@@ -85,6 +85,20 @@ export interface WorkerBindings {
   readonly HAND_RELEASE_BASE?: string
   /** Secret: the hands-only Freestyle key (hand-sandbox.ts is its only reader). Never logged. */
   readonly HAND_FREESTYLE_API_KEY?: string
+  /** Secret: the hands-only E2B key (providers/e2b/hand.ts is its only reader). Set: Chief can make E2B hand sandboxes. Never logged. */
+  readonly HAND_E2B_API_KEY?: string
+  /** The E2B template hand sandboxes start from (default `base`). */
+  readonly HAND_E2B_TEMPLATE?: string
+  /** E2B's API base (default https://api.e2b.dev) and sandbox domain (default e2b.app); a test or a self-hosted E2B sets them. */
+  readonly HAND_E2B_API_URL?: string
+  readonly HAND_E2B_DOMAIN?: string
+  /** Secret: the hands-only Daytona key (providers/daytona/hand.ts is its only reader). Set: Chief can make Daytona hand sandboxes. Never logged. */
+  readonly HAND_DAYTONA_API_KEY?: string
+  /** The Daytona snapshot hand sandboxes start from (unset: Daytona's default) and its target region. */
+  readonly HAND_DAYTONA_SNAPSHOT?: string
+  readonly HAND_DAYTONA_TARGET?: string
+  /** Daytona's API base (default https://app.daytona.io/api). */
+  readonly HAND_DAYTONA_API_URL?: string
   /** The mac-hand classifier's model (hand-classify.ts; default claude-haiku-5-5, else the route's model). */
   readonly HAND_CLASSIFIER_MODEL?: string
   /** The classifier's time limit in ms (at most and by default 8000); a test sets it low to prove the timeout path. */
