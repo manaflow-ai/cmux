@@ -414,6 +414,8 @@ public final class AgentChatStore {
         }
     }
     /// A prompt or Stop `terminalRoute` could not hand to its terminal (not attached now).
+    // retry-prompt-ok: typing it later would land in whatever the terminal shows by then (a menu, another prompt);
+    // the text goes back to the composer and the person sends it when they see the terminal again.
     public static let terminalNotTakingPromptNotice = "Not sent: the terminal isn't connected. Try again in a moment."
     /// Attachments on a terminal's Chat face: the terminal's own composer uploads them.
     public static let terminalAttachmentsNotice = "Not sent: attach files from the Terminal face."
@@ -517,10 +519,11 @@ public final class AgentChatStore {
     /// nothing, however long it takes: the kept rows stay, sends show at once and wait for it
     /// (Leo, 2026-11-22: "i dont wanna see connecting to cosmic-gray... with the spinner, i want
     /// it to just work"). Only a call that still could not reach the Mac after
-    /// ``sendDeadline`` says so, here, until the next send or the link is back. A message that
+    /// ``sendDeadline`` says so, here, until the next send or the link is back. It asks nothing: the link keeps
+    /// reconnecting on its own (check-retry-prompts). A message that
     /// could not go says so on its own bubble instead (``AgentTurn/LocalSend/notSent``).
     public var connectionLine: String? {
-        unreachable ? String(localized: "mobile.agentChat.couldntReach", defaultValue: "Couldn't reach \(summary.macName). Try again in a moment.", bundle: .module) : nil
+        unreachable ? String(localized: "mobile.agentChat.couldntReach", defaultValue: "Couldn't reach \(summary.macName).", bundle: .module) : nil
     }
 
     // MARK: Sends before the Mac has them

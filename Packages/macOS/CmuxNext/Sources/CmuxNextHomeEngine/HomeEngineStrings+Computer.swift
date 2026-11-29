@@ -20,9 +20,6 @@ extension HomeEngineStrings {
     static func computerPlanUnreadable(_ detail: String) -> String {
         String(localized: "home.engine.computer.planUnreadable", defaultValue: "Couldn’t check your cmux plan. \(detail)", table: "Home", bundle: .localizedModule)
     }
-    static var computerRetryPlan: String {
-        String(localized: "home.engine.computer.planRetry", defaultValue: "Try Again", table: "Home", bundle: .localizedModule)
-    }
     static var computerUpgrade: String {
         String(localized: "home.engine.computer.upgrade", defaultValue: "Upgrade", table: "Home", bundle: .localizedModule)
     }
@@ -41,6 +38,7 @@ extension HomeEngineStrings {
     static func computerProvisioning(_ chief: String) -> String {
         String(localized: "home.engine.computer.provisioning", defaultValue: "Setting up \(chief)’s computer. This takes a few minutes.", table: "Home", bundle: .localizedModule)
     }
+    // retry-prompt-ok: asking again makes a new Cloud machine, which the plan bills; the person chooses Set Up Computer.
     static func computerProvisionFailed(_ chief: String) -> String {
         String(localized: "home.engine.computer.provision.failed", defaultValue: "\(chief)’s computer couldn’t be set up. Try again.", table: "Home", bundle: .localizedModule)
     }

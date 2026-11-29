@@ -31,9 +31,9 @@ extension HomeChiefProfileView {
             gateLabel.stringValue = HomeEngineStrings.computerOnMachine(name())
             gateButton.isHidden = true
         case .planUnreadable:
+            // The plan reads again on its own (``planRetry``); there is nothing to press.
             gateLabel.stringValue = HomeEngineStrings.computerPlanUnreadable(planError() ?? "")
-            gateButton.title = HomeEngineStrings.computerRetryPlan
-            gateButton.isHidden = false
+            gateButton.isHidden = true
         case nil:
             break
         }

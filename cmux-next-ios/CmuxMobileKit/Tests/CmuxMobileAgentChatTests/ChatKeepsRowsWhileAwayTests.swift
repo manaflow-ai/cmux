@@ -48,7 +48,7 @@ import Testing
         store.apply(.status(.disconnected))
         store.apply(.clientError(AgentChatStore.unreachableNotice))
         #expect(store.clientError == nil, "never a toast")
-        #expect(store.connectionLine == "Couldn't reach m. Try again in a moment.")
+        #expect(store.connectionLine == "Couldn't reach m.")
         store.apply(.status(.idle))
         #expect(store.connectionLine == nil)
     }
