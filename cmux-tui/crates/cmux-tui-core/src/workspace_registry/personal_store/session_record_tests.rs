@@ -433,6 +433,7 @@ fn cloud_machines_save_and_restore_across_an_update_handoff() {
     // The daemon after the update opens the same registry: both machines restore as written.
     let mut registry = WorkspaceRegistry::open(&root, "session-record").unwrap();
     let rows_before_resend = session_put_rows(&registry);
+    assert_eq!(rows_before_resend, 2, "both machines' journal rows survive the reopen");
     let sessions = read_sessions(&registry.connection.get()).unwrap();
     for (session, name) in machines {
         let restored = sessions
