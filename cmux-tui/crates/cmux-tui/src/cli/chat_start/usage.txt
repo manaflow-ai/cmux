@@ -79,7 +79,9 @@ names another target:
   --repo URL         A chat here in a clone of URL: OWNER/NAME on GitHub or any https
                      git URL (GitLab's too), @REF for a branch, tag or commit. Cloned
                      with your git into ~/cmux/repos/HOST/OWNER/NAME, or --cwd DIR;
-                     a clone of it already there is used as it is
+                     a clone of it already there is used as it is. A Cloud chat
+                     (--on cloud|vm|vm:...) starts in the VM's clone of OWNER/NAME on
+                     GitHub (~/chats/<chat>/NAME) before its first prompt
   --name NAME        The chat's name, here or on a Cloud VM (the VM's own name is
                      --on vm:NAME or vm:new:NAME); a name another chat on that VM
                      holds is refused
@@ -118,6 +120,7 @@ EXAMPLES
   cmux chat --on studio-mac 'Run the tests'
   cmux chat --on vm:new --prompt 'Summarize README.md' --wait --json
   cmux chat --on vm:new --from-folder . --prompt 'Run the tests' --wait
+  cmux chat --on cloud --repo manaflow-ai/cmux --prompt 'pwd; git log -1' -w --json
   cmux chat --on cloud --environment staging-db --prompt 'Run the migrations' --wait
   cmux chat --on cloud --no-folder --harness codex --effort high --prompt 'What is 1+1?' -w
   cmux chat --on cloud --from-folder . --model claude-sonnet-5-5 --effort max -p 'Run the tests'

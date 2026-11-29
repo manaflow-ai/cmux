@@ -233,6 +233,10 @@ jobs:
       group: cmux-ios-verify-auto-verify-${{ inputs.pr || github.event.pull_request.number }}
       cancel-in-progress: true
     steps:
+      - name: Record the job's deadline
+        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now. ios_verify.py stops a slot
+        # test before it, so the job falls back to the fleet and detaches instead of being cancelled at 150 min.
+        run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 150 * 60 ))" >> "$GITHUB_ENV"'
       - name: Check the pull request
         id: resolve
         env:
@@ -350,6 +354,12 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        # A Mac runner behind the egress front has HTTPS_PROXY in its env, and this action (Node 24) refuses to start
+        # without Node's proxy switch ("Set NODE_USE_ENV_PROXY=1 for this action step"): the token came back empty,
+        # the comment went out on a read-only pool token and GitHub refused it, 19 "proof was made but its post
+        # failed" reds in 24 h to 2026-11-29 21Z (job 141487489165). Without a proxy set the switch changes nothing.
+        env:
+          NODE_USE_ENV_PROXY: "1"
         with:
           app-id: ${{ vars.CMUX_BOT_APP_ID }}
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
@@ -562,8 +572,14 @@ jobs:
             # conclusion decides, not the run's.
             [[ "$conclusion" =~ ^(failure|cancelled)$ && "$attempt" -lt 3 && "$id" != "$GITHUB_RUN_ID" ]] || continue
             (( n + v < CATCH_UP_MAX )) || break
-            job="$(gh api "repos/$REPO/actions/runs/$id/jobs" \
-              --jq '.jobs[] | select(.name == "cmux ios verify" and .conclusion == "failure") | .id' 2>/dev/null | head -n 1)"
+            # Guarded and pipe-free: under the runner's `bash -e` with pipefail, a failed jobs read inside a bare
+            # `job="$(gh api ... 2>/dev/null | head -n 1)"` ended the step with exit 1 and no output (run 46298059257,
+            # job 141456450312), turning the base red. One unreadable run is skipped, not fatal.
+            if ! job="$(gh api "repos/$REPO/actions/runs/$id/jobs" \
+                 --jq 'first(.jobs[] | select(.name == "cmux ios verify" and .conclusion == "failure") | .id) // empty' 2>/dev/null)"; then
+              echo "::warning title=cmux ios verify (auto)::could not read the jobs of run $id; skipped it"
+              continue
+            fi
             [[ "$job" =~ ^[0-9]+$ ]] || continue
             if gh run rerun "$id" --job "$job" --repo "$REPO"; then
               v=$((v + 1))

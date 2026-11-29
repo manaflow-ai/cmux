@@ -2796,6 +2796,32 @@ const FIRST_TURN_SPLIT_PY = [
   "print('@@split ' + json.dumps(out if t0 is not None else {'retries': 0, 'none': 'no turn_started'}))",
 ].join("\n");
 
+/**
+ * Where the guest's agent daemon `pid` runs and what its unit says, as one `@@unit` line: the pid's cgroup (is it
+ * acpmux.service, whose Restart=always is what brings a killed daemon back, or a keyed start's scope or a detached
+ * autostart, which nothing restarts) and acpmux.service's state. The "daemon restart keeps the session" step reads it
+ * before the kill and again when no new daemon came: staging chaos run 46312014298 (2026-11-29) failed "no new daemon
+ * within 60 s" on a claimed spare with nothing else to go on. The exec may run as root or as the daemon user.
+ */
+export function daemonUnitFactsCommand(pid: number): string {
+  const show = "show acpmux.service -p ActiveState -p SubState -p Result -p MainPID -p NRestarts --no-pager";
+  return (
+    `cg=$(tr '\\n' ' ' < /proc/${Math.trunc(pid)}/cgroup 2>/dev/null); ` +
+    `if [ "$(id -u)" = 0 ] && id cmux >/dev/null 2>&1; then u=$(timeout 10 systemctl --user -M cmux@ ${show} 2>&1); ` +
+    `else u=$(XDG_RUNTIME_DIR="\${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" timeout 10 systemctl --user ${show} 2>&1); fi; ` +
+    `printf '@@unit cgroup=%s|%s\\n' "\${cg:-gone}" "$(printf '%s' "$u" | tr '\\n' ' ')"`
+  );
+}
+
+/** The `@@unit` line of daemonUnitFactsCommand, short: "cgroup ...; ActiveState=... ...", or a note that none came. */
+export function describeDaemonUnitFacts(stdout: string): string {
+  const line = stdout.split("\n").find((l) => l.startsWith("@@unit "));
+  if (!line) return `no unit facts (${stdout.trim().slice(-120) || "no output"})`;
+  const [cg, unit] = line.slice(7).replace(/^cgroup=/, "").split("|", 2);
+  const where = /acpmux\.service/.test(cg) ? "in acpmux.service" : cg.trim() === "gone" ? "process gone" : `outside acpmux.service (${cg.trim().slice(0, 160)})`;
+  return `${where}; ${(unit ?? "").trim().replace(/\s+/g, " ").slice(0, 200)}`;
+}
+
 /** The `@@split` line of firstTurnSplitCommand, or null. */
 export function parseFirstTurnSplit(stdout: string): (FirstTurnSplit & { none?: string }) | null {
   const line = stdout.split("\n").find((l) => l.startsWith("@@split "));
@@ -6555,7 +6581,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     J.guestDiagnostics.push(observation);
     try {
       J.record({ step: `guest updater (${phase})`, status: "skip", ms: observation.duration_ms,
-        detail: `${observation.status}; updater=${observation.updater.look.outcome}; first_ready=${observation.updater.first_ready.outcome}; full evidence: guest-updater.json` });
+        detail: `${observation.status}; updater=${observation.updater.look.outcome}${observation.updater.last_failed_step ? `(${observation.updater.last_failed_step})` : ""}; first_ready=${observation.updater.first_ready.outcome}; full evidence: guest-updater.json` });
     } catch { console.warn("Guest updater evidence could not be written; continuing cleanup"); }
   };
   // The journey-only checks, once the machine runs: after the reply, or after the failure that cut the chat off.
@@ -8415,6 +8441,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           };
           const old = await pidOf();
           if (!old) throw new Error("acp daemon status names no pid");
+          const before = describeDaemonUnitFacts((await exec(daemonUnitFactsCommand(old), 30_000)).stdout);
           const k = await exec(`kill -KILL ${old} 2>&1; echo "@@kill $?"`);
           if (!/@@kill 0/.test(k.stdout)) throw new Error(`kill ${old}: ${k.stdout.slice(-200)}`);
           const t0 = Date.now();
@@ -8424,7 +8451,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
             now = await pidOf();
             if (now && now !== old) break;
           }
-          if (!now || now === old) throw new Error(`no new daemon within 60 s of killing pid ${old}`);
+          if (!now || now === old) {
+            const after = describeDaemonUnitFacts((await exec(daemonUnitFactsCommand(old), 30_000)).stdout);
+            throw new Error(`no new daemon within 60 s of killing pid ${old}; before the kill: ${before}; after: ${after}`);
+          }
           const back = Math.round((Date.now() - t0) / 100) / 10;
           // A daemon names its pid in `daemon status` before it answers `ls`: on 11-28 prod twice (runs 46093719678,
           // 46098236710) the first ls after the restart stalled ("request step stalled after 4s ... the daemon is not

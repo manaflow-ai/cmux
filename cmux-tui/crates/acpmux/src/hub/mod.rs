@@ -2784,7 +2784,6 @@ impl Hub {
             sign_in_refused_turn: StdMutex::new(None),
             queued_prompt: StdMutex::new(Default::default()),
             last_model_at: AtomicU64::new(0),
-            adopted_host: AtomicBool::new(false),
             silent_turn: StdMutex::new(None),
             turn_cap_timer: StdMutex::new(None),
             last_wchan: StdMutex::new(None),
