@@ -425,6 +425,8 @@ NATIVE_SCRIPT_INPUTS = (
     "scripts/ci/macho_minos.py", "scripts/ci/cmux_tui_tree_key.py",
     "scripts/ci/lib/signing-runtime-guard.sh", "scripts/ci/signing-keychain.sh",
     "scripts/ci/nightly_version.py", "scripts/ci/swift_incremental_diagnostics.py",
+    # The job deadline pin-cmux-tui.sh sources for its rate-limit waits (#67214).
+    "scripts/ci/job_deadline.sh",
     # The app's daemon capability list, which a build phase checks the bundled daemon against (also a
     # daemon input), and the Rust cache helper the Chief build phase runs.
     "plans/cmux-next/daemon-capabilities.json", "scripts/ci/fleet-rust-cache.sh",
