@@ -14,6 +14,7 @@ import io
 import json
 import re
 import os
+import plistlib
 import subprocess
 import sys
 import tempfile
@@ -548,6 +549,47 @@ class PlanTest(unittest.TestCase):
         self.fx.git("commit", "-q", "-m", "one")
         self.assertEqual(hv.snapshot(repo), self.fx.git("rev-parse", "HEAD"))
         self.assertEqual(self.fx.git("status", "--porcelain", "--untracked-files=no"), "")  # nothing staged
+
+    def test_the_lean_plan_plans_as_the_one_call_per_question_plan(self):
+        # team-dev-build-swap's probe: a repeat `app try` of a clean checkout at the app's commit ran 17 git
+        # processes in its plan. The lean plan must give every field the before arm gives, with fewer spawns.
+        repo = self.fx.repo
+        app = Path(self.tmp.name) / "Fake.app"
+        (app / "Contents").mkdir(parents=True)
+        plist = {"CMUXCommit": self.fx.base[:9]}
+        with open(app / "Contents/Info.plist", "wb") as fh:
+            plistlib.dump(plist, fh)
+        self.fx.git("checkout", "-q", "--detach", self.fx.base)
+        real = subprocess.run
+        # A dirty tree's snapshot is a new commit each time: one date makes the two arms' the same commit.
+        same_date = {"GIT_AUTHOR_DATE": "2026-11-29T00:00:00Z", "GIT_COMMITTER_DATE": "2026-11-29T00:00:00Z"}
+
+        def planned(arm: str) -> tuple[dict, int]:
+            spawned = []
+
+            def counted(cmd, *args, **kwargs):
+                spawned.append(cmd)
+                return real(cmd, *args, **kwargs)
+            with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_LEAN_PLAN": arm, **same_date}), \
+                    unittest.mock.patch.object(subprocess, "run", counted):
+                return hv.plan(repo, f"dir:{repo}", str(app), None), len(spawned)
+        for case in ("clean at the app's commit", "a dirty tree", "a commit on the app's"):
+            if case == "a dirty tree":
+                (repo / "webviews/src/app.tsx").write_text("export const title = 'dirty'\n")
+            elif case == "a commit on the app's":
+                self.fx.git("add", "-A")
+                self.fx.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "on the app")
+            (before, spawned_before), (after, spawned_after) = planned("0"), planned("1")
+            self.assertEqual(after, before, case)
+            self.assertLess(spawned_after, spawned_before, case)
+            if case == "clean at the app's commit":
+                self.assertEqual(after["head"], self.fx.base)
+                self.assertEqual(after["layers"], [])
+                self.assertFalse(after["needs_build"])
+                self.assertIn("the app already contains SHA", after["notes"])
+            else:
+                self.assertNotEqual(after["head"], self.fx.base, case)
+                self.assertTrue(after["needs_build"], (case, after))  # the web change planned in full: a web ABI check
 
     def test_the_status_led_add_stages_what_a_bare_add_all_stages(self):
         # team-dev-build-swap's 01:20Z 2026-11-29 row: a repeat try's plan was 2.6 s, add -A's untracked walk,
