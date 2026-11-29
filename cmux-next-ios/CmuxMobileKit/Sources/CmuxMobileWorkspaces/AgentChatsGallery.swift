@@ -47,7 +47,7 @@ final class GalleryChatsBackend: AgentChatsBackend {
     init(scenario: String) { self.scenario = scenario }
 
     struct Refused: LocalizedError {
-        var errorDescription: String? { "The gallery's Mac did not answer." }
+        var errorDescription: String? { "The gallery's Mac couldn't list its chats." }
     }
 
     func canListAgentChats(on macID: String) -> Bool { true }
