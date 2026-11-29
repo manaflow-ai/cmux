@@ -144,6 +144,44 @@ import Testing
         #expect(engine.operations.isEmpty)
     }
 
+    /// Leo, 2026-11-28 (d-39f32830de): "Allow in CI test builds only". A test build whose CI
+    /// launcher set the key captures; a release build refuses even with the key; no key refuses.
+    @Test func onlyACITestBuildAllowsRawCaptures() {
+        let key = BrowserPageService.ciTestCaptureKey
+        #expect(BrowserPageService.allowsCITestCapture(environment: [key: "1"], debugBuild: true))
+        #expect(!BrowserPageService.allowsCITestCapture(environment: [key: "1"], debugBuild: false))
+        #expect(!BrowserPageService.allowsCITestCapture(environment: [:], debugBuild: true))
+        #expect(!BrowserPageService.allowsCITestCapture(environment: [key: "0"], debugBuild: true))
+        #expect(!BrowserPageService.allowsCITestCapture(environment: [:], debugBuild: false))
+    }
+
+    /// The public init, as the app builds it: with the CI key in this (test) build the
+    /// screenshot reaches the engine; without it the call is refused before the page runs.
+    @Test func thePublicInitCapturesOnlyWithTheCITestKey() async throws {
+        func installPublic(_ environment: [String: String]) -> (ControlRouter, ScriptedEngine) {
+            let router = ControlRouter(identity: testIdentity(), executor: RecordingExecutor(), configuration: .loadTolerant)
+            let engine = ScriptedEngine { _, _ in ["png_base64": "iVBO", "width": 800, "height": 600] }
+            BrowserPageService(engine: engine, environment: environment).install(on: router)
+            var snapshot = ControlSnapshot.sample()
+            let browser = ControlTabInfo(id: "tab_0123abcd", surface: "12", kind: "browser", title: "Example", url: "https://example.com/")
+            snapshot.topology.workspaces[0].screens[0].panes[0].tabs.append(browser)
+            router.snapshots.publish { $0 = snapshot }
+            return (router, engine)
+        }
+        let request = ControlRequest(method: "browser.page.screenshot", params: ["tab": "tab_0123"])
+        let (refusing, untouched) = installPublic([:])
+        #expect(await refusing.handle(request).failure?.code == "unavailable")
+        #expect(untouched.operations.isEmpty)
+        let (ci, engine) = installPublic([BrowserPageService.ciTestCaptureKey: "1"])
+        if BrowserPageService.isTestBuild {
+            #expect(try await ci.handle(request).get()["png_base64"] == "iVBO")
+            #expect(engine.operations == [.screenshot(.viewport)])
+        } else {
+            #expect(await ci.handle(request).failure?.code == "unavailable")
+            #expect(engine.operations.isEmpty)
+        }
+    }
+
     @Test func screenshotsTheViewportByDefaultAndTheWholePageOnRequest() async throws {
         let (router, engine) = install(allowsUnsafeCapture: true) { _, _ in ["png_base64": "iVBO", "width": 800, "height": 600] }
         let shot = try await router.handle(ControlRequest(method: "browser.page.screenshot", params: ["tab": "tab_0123"])).get()

@@ -17,9 +17,31 @@ public struct BrowserPageService: Sendable {
     let mirrors: (any BrowserTabMirrorHost)?
     /// `browser.agentMouse.*` as it is now, read per click.
     let agentMouse: @Sendable () async -> AgentMouseSetting.Value
-    /// Test-only seam for the direct pixel-capture contract. Production leaves this false because
-    /// only cmux-browser-host has the cross-session secret masker required before agent captures.
+    /// Whether `browser.page.screenshot` captures. Production leaves this false because only
+    /// cmux-browser-host has the cross-session secret masker required before agent captures; a CI
+    /// test build turns it on (``allowsCITestCapture(environment:debugBuild:)``).
     let allowsUnsafeCapture: Bool
+
+    /// Set by a CI test run (scripts/cmux-next/gallery-mac-reference.py) on the app it launches, so
+    /// the run can screenshot the webview gallery's fake pages. Leo, 2026-11-28 (d-39f32830de):
+    /// "Allow in CI test builds only".
+    public static let ciTestCaptureKey = "CMUX_NEXT_CI_TEST_CAPTURE"
+
+    /// Whether this build is a test build: Debug, where `DEBUG` is defined. Release, bench and
+    /// nightly builds are not, so they refuse raw captures whatever the environment says.
+    public static var isTestBuild: Bool {
+        #if DEBUG
+        true
+        #else
+        false
+        #endif
+    }
+
+    /// Whether raw page captures are allowed: only in a test build (`debugBuild`) whose launcher set
+    /// ``ciTestCaptureKey`` to `1`. A release build always refuses.
+    public static func allowsCITestCapture(environment: [String: String], debugBuild: Bool = isTestBuild) -> Bool {
+        debugBuild && environment[ciTestCaptureKey] == "1"
+    }
 
     /// - Parameters:
     ///   - engine: runs page operations in the app's tabs.
@@ -29,11 +51,14 @@ public struct BrowserPageService: Sendable {
     ///     (hosts without settings) uses the defaults, human motion with a 350 ms cap.
     ///   - mirrors: lists a tab in a second pane (``BrowserTabMirrorHost``); nil serves
     ///     `browser.page.mirror` as unavailable and mirrors no agent tab into Home.
+    ///   - environment: the process environment; raw captures are allowed only when
+    ///     ``allowsCITestCapture(environment:debugBuild:)`` says so (a CI test build).
     public init(engine: any BrowserPageEngine, passkeys: BrowserPasskeyRequests? = nil,
                 agentMouse: (@Sendable () async -> AgentMouseSetting.Value)? = nil,
-                mirrors: (any BrowserTabMirrorHost)? = nil) {
+                mirrors: (any BrowserTabMirrorHost)? = nil,
+                environment: [String: String] = ProcessInfo.processInfo.environment) {
         self.init(engine: engine, leases: BrowserTabLeases(), passkeys: passkeys, agentMouse: agentMouse,
-                  allowsUnsafeCapture: false, mirrors: mirrors)
+                  allowsUnsafeCapture: Self.allowsCITestCapture(environment: environment), mirrors: mirrors)
     }
 
     init(engine: any BrowserPageEngine, leases: BrowserTabLeases, passkeys: BrowserPasskeyRequests? = nil,
