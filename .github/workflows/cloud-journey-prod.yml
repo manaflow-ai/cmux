@@ -83,8 +83,11 @@ on:
 permissions:
   contents: read
 
+# A schedule queues behind its own cron. A dispatch queues only behind a dispatch asking the same thing: GitHub keeps one
+# pending run per group and cancels the older one, so one shared 'dispatch' group let any newer dispatch (a different
+# journey_ref, model or preclaim) silently cancel another lane's queued measurement (run 46233985782).
 concurrency:
-  group: cloud-journey-prod-${{ github.event.schedule || 'dispatch' }}
+  group: cloud-journey-prod-${{ github.event.schedule || format('dispatch-{0}-{1}-{2}-{3}-{4}', inputs.model, inputs.agent, inputs.preclaim, inputs.ensure_bench, inputs.journey_ref) }}
   cancel-in-progress: false
 
 env:
