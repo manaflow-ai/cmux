@@ -98,7 +98,7 @@ pub fn of_refusal(refusal: &Refusal) -> Compatibility {
             vec![format!("protocol {version} (need {PROTOCOL_VERSION})")]
         }
         Refusal::AppTooOld { min } => {
-            vec![format!("app protocol {PROTOCOL_VERSION} (daemon needs {min}): update the app")]
+            vec![format!("protocol {PROTOCOL_VERSION} (daemon needs {min})")]
         }
         Refusal::WrongApp(app) => vec![format!("app {app} (need {DAEMON_APP})")],
     };

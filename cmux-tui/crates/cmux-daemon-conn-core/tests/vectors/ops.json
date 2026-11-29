@@ -93,7 +93,7 @@
    "expect": {"compatibility": {"level": "incompatible", "version": "", "build_commit": null, "session_id": null, "session_name": null, "protocol": null, "missing_required": ["protocol 11 (need 12)"], "missing_optional": [], "version_label": ""}}},
   {"source": "compat-rules-capabilities: a daemon past this app's protocol names the app update", "op": "compatibility_refusal",
    "request": {"kind": "appTooOld", "min_protocol": 13},
-   "expect": {"compatibility": {"level": "incompatible", "version": "", "build_commit": null, "session_id": null, "session_name": null, "protocol": null, "missing_required": ["app protocol 12 (daemon needs 13): update the app"], "missing_optional": [], "version_label": ""}}},
+   "expect": {"compatibility": {"level": "incompatible", "version": "", "build_commit": null, "session_id": null, "session_name": null, "protocol": null, "missing_required": ["protocol 12 (daemon needs 13)"], "missing_optional": [], "version_label": ""}}},
   {"source": "DaemonCompatibility(refusal:) .wrongApp", "op": "compatibility_refusal",
    "request": {"kind": "wrongApp", "app": "zsh"},
    "expect": {"compatibility": {"level": "incompatible", "version": "", "build_commit": null, "session_id": null, "session_name": null, "protocol": null, "missing_required": ["app zsh (need cmux-tui)"], "missing_optional": [], "version_label": ""}}},
