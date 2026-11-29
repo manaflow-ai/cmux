@@ -1602,6 +1602,7 @@ fn tail(path: &Path, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::health::LostReason;
 
     pub(super) fn machine(
         id: &str,
