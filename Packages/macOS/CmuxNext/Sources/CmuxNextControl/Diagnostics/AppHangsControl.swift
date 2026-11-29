@@ -11,7 +11,8 @@ import Darwin
 /// in a frame the build's names do not cover, its image file name and offset for the dSYM), its
 /// verdict and the scheduled task's owner and class. No stack text, page, title or path: nothing
 /// a person typed or opened. It clears nothing (`debug.hangs` `clear` stays DEV-only).
-public enum AppHangsControl {
+public struct AppHangsControl {
+    public init() {}
     /// The control method (`APP_HANGS_METHOD` in cmux-tui's cli/app.rs; a test holds the two equal).
     public static let method = "app.hangs"
     /// The stall lengths counted on their own (`over_100ms`, `over_250ms`).
