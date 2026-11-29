@@ -1,4 +1,5 @@
 public import CmuxNextDaemon
+import CmuxNextWakeups
 public import Foundation
 
 /// A Cloud machine session's own redial after its link was refused as not up yet (`CloudLinkError.notUp`, the
@@ -41,7 +42,9 @@ public final class CloudNotUpRedial {
         refusals += 1
         // task-owner: pending; the one redial of this session, cancelled by the next connect or end
         pending = Task { [weak self] in
-            try? await Task.sleep(for: wait)
+            // A wait after a failure, its length Rust's (`redial_after_not_up`): one fixed step, no jitter.
+            var backoff = Backoff(initial: wait, maximum: wait, multiplier: 1, jitter: 0)
+            do { try await backoff.wait(owner: "cloud.notUpRedial") } catch { return }
             guard let self, !Task.isCancelled else { return }
             pending = nil
             redial()
