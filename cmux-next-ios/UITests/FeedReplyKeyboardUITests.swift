@@ -103,7 +103,8 @@ final class FeedReplyKeyboardUITests: XCTestCase {
         for _ in 0..<2 { drag(app, list, by: 340) }
         let area = visibleArea(app)
         let half = app.frame.height * 0.5
-        guard let row = placeUnderBar(app, list, area: area, where: { $0.minY + 46 < half }) else {
+        // Its Reply clear of the bar: the field opens 6 pt under it and needs no move down to show.
+        guard let row = placeUnderBar(app, list, area: area, where: { $0.minY > area.minY + 30 && $0.minY + 46 < half }) else {
             return XCTFail("no row with its top under the bar and its Reply in the upper half\n\(app.debugDescription)")
         }
         let rowTop = list.cells[row.id].frame.minY
