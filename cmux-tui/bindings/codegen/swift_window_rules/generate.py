@@ -16,6 +16,10 @@ cmux-layout-reducer-ffi's tests/window_rules_spec.rs calls every op of the spec 
            package's Sources (SwiftPM would compile a second copy).
 --check    render in a temporary folder and refuse a generated type that hand-written Swift in the target still declares,
            or an op the hand-written Swift still calls with `call("window_...")` itself.
+
+A type marked `"hand": true` stays hand-written (a custom decoder or init is logic, not a mirror): it is not rendered,
+and its `fields` or `cases` describe only its wire shape, for the ops that carry it and the Rust check. An op with
+`or` and no `returns` answers its whole reply, `or` when the FFI does not.
 """
 
 from __future__ import annotations
@@ -137,10 +141,22 @@ def validate(spec: dict[str, Any]) -> None:
         else:
             raise SpecError(f"op {op} needs a reply: a type name or {{field: type}}")
         returns = decl.get("returns")
+        if "or" in decl and isinstance(returns, list):
+            raise SpecError(f"op {op}: `or` needs one returned field or the whole reply, not a tuple")
         fields = reply_fields(spec, decl)
         for name in [returns] if isinstance(returns, str) else (returns or []):
             if name not in fields:
                 raise SpecError(f"op {op} returns {name}, which its reply does not carry")
+
+
+def hand(spec: dict[str, Any], name: str) -> bool:
+    """Whether NAME (or the type it nests in) stays hand-written."""
+    while True:
+        if spec["types"][name].get("hand"):
+            return True
+        if "." not in name:
+            return False
+        name = name.rsplit(".", 1)[0]
 
 
 def reply_fields(spec: dict[str, Any], decl: dict[str, Any]) -> dict[str, str]:
@@ -225,7 +241,9 @@ def render_op(spec: dict[str, Any], op: str, decl: dict[str, Any], indent: str) 
     reply_type = reply if isinstance(reply, str) else "Reply"
     fields = reply_fields(spec, decl)
     returns = decl.get("returns")
-    if returns is None:
+    if returns is None and "or" in decl:
+        result, tail = reply_type, f" ?? {swift_literal(decl['or'])}"
+    elif returns is None:
         result, tail = f"{reply_type}?", ""
     elif isinstance(returns, list):
         result = "(" + ", ".join(f"{name}: {fields[name]}" for name in returns) + ")?"
@@ -266,7 +284,7 @@ def render(spec: dict[str, Any]) -> dict[str, str]:
     for group, doc in spec["files"].items():
         lines = [HEADER_MARK, HEADER_EDIT] + [f"// {line}" for line in doc] + ["extension WindowRules {"]
         blocks = [render_type(spec, name, "    ") for name, decl in spec["types"].items()
-                  if "." not in name and decl["file"] == group]
+                  if "." not in name and decl["file"] == group and not decl.get("hand")]
         blocks += [render_op(spec, op, decl, "    ") for op, decl in spec["ops"].items() if decl["file"] == group]
         for at, block in enumerate(blocks):
             lines += ([""] if at else []) + block
@@ -303,7 +321,7 @@ def check(spec: dict[str, Any], sources: Path) -> list[str]:
     files = render(spec)
     with tempfile.TemporaryDirectory(prefix="cmux-window-rules-front-") as temporary:
         write(files, Path(temporary))
-    generated = {name.rsplit(".", 1)[-1] for name in spec["types"]}
+    generated = {name.rsplit(".", 1)[-1] for name, decl in spec["types"].items() if not hand(spec, name)}
     problems = []
     for path in sorted(sources.rglob("*.swift")) if sources.is_dir() else []:
         text = path.read_text(encoding="utf-8")

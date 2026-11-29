@@ -28,6 +28,16 @@
     "Restore": [
       "Which saved windows a launch makes before its front window is live (cmux-window-rules `restore`;",
       "cmuxterm-hq docs/design/launch-shell-first.md, stage 1: only what is visible)."
+    ],
+    "Files": ["The file and viewer open rules and the appearance verbs (cmux-window-rules `files`, `appearance`)."],
+    "Browser": ["The browser tab rules and the SSH machine rules (cmux-window-rules `browser`, `remote`)."],
+    "Spaces": [
+      "The space verbs' rules (cmux-window-rules `workspaces`): `space.setDefaults` arguments and the",
+      "questions of Delete Space and Clear Space Terminal Defaults."
+    ],
+    "UpdateIdle": [
+      "Update When Idle (`updates.installWhenIdle`): whether a staged app update installs now, or why it",
+      "waits (cmux-window-rules `update_idle`). The updater asks once a second while an update waits."
     ]
   },
   "types": {
@@ -134,7 +144,130 @@
       "conforms": ["Encodable", "Equatable", "Sendable"], "init": true,
       "init_doc": "`open`: open in the saved registry; `made`: it already has its window (the launch window took its id).",
       "fields": [["id", "String", {"access": "internal"}], ["open", "Bool", {"access": "internal"}], ["made", "Bool", {"access": "internal"}]]
-    }
+    },
+    "Open": {
+      "file": "Files", "doc": "What an open decided: `decision` names it; the other fields are that decision's.",
+      "conforms": ["Decodable", "Equatable", "Sendable"],
+      "fields": [
+        ["decision", "String", {"doc": "markdown: `open`, `picker`, `refused`; diff: `chatPatch`, `folder`, `picker`, `refused`; VS Code: `panel`, `serve`, `thisMacOnly`, `notInstalled`, `noFolder`; Open With: `app`, `choose`, `noSuchApp`, `noSelection`."}],
+        ["place", "String?", {"doc": "Markdown: `remote`, `besideChat` or `pane`."}], ["path", "String?"], ["folder", "String?"],
+        ["focus", "Bool?"], ["app", "String?"], ["refusal", "String?", {"doc": "`pathNotAbsolute` or `pickerNeedsFocus`."}]
+      ]
+    },
+    "DiffAsk": {
+      "file": "Files", "doc": "Open Diff Viewer.", "conforms": ["Encodable", "Equatable", "Sendable"], "init": true,
+      "fields": [["patch", "Bool"], ["path", "String?"], ["paneFolder", "String?"], ["allowsViewChange", "Bool"], ["besideCaller", "Bool"]]
+    },
+    "EditorAction": {
+      "file": "Files", "doc": "A code editor page action; `runsEditorCommand`: it is named by its `text` argument.",
+      "conforms": ["Encodable", "Equatable", "Sendable"], "init": true,
+      "fields": [["action", "String"], ["runsEditorCommand", "Bool"]]
+    },
+    "EditorBinding": {
+      "file": "Files", "conforms": ["Decodable", "Equatable", "Sendable"],
+      "fields": [["action", "String"], ["needsText", "Bool", {"doc": "The run is refused without a `text` argument."}]]
+    },
+    "VSCodeFacts": {
+      "file": "Files", "doc": "What Open Folder in VS Code (Inline) reads.", "conforms": ["Encodable", "Equatable", "Sendable"], "init": true,
+      "fields": [["local", "Bool"], ["installed", "Bool"], ["byPerson", "Bool"], ["terminal", "Bool"], ["cwd", "String?"]]
+    },
+    "AppearanceAsk": {
+      "file": "Files", "doc": "An `appearance.set|reset` run (Rust owns the levels each property is set at).",
+      "conforms": ["Encodable", "Equatable", "Sendable"], "init": true,
+      "fields": [["scope", "String?"], ["property", "String?"], ["set", "Bool"]]
+    },
+    "AppearanceVerb": {
+      "file": "Files", "conforms": ["Decodable", "Equatable", "Sendable"],
+      "doc": "What an appearance verb does: `refusal` (`badProperty`, `notAtLevel`), else the level, the theme action its theme goes through, and the properties it writes (only those set at the level).",
+      "fields": [["refusal", "String?"], ["level", "String?"], ["themeAction", "String?"], ["properties", "[String]?"]]
+    },
+    "RingEdit": {"file": "Files", "hand": true, "fields": [["path", "[String]"]]},
+    "KeymapToast": {
+      "file": "Files", "doc": "The Base Keymap toast: its lines (`title`, `noChanges`, `iTerm2Numbers`), Undo, its seconds.",
+      "conforms": ["Decodable", "Equatable", "Sendable"],
+      "fields": [["lines", "[String]"], ["undo", "Bool"], ["seconds", "Int"]]
+    },
+    "FitAction": {
+      "file": "Browser", "doc": "A fit action: the fit it toggles, nil for `browserFit` (its argument names the fit).",
+      "conforms": ["Decodable", "Equatable", "Sendable"], "fields": [["action", "String"], ["fit", "String?"]]
+    },
+    "FitChange": {
+      "file": "Browser", "conforms": ["Decodable", "Equatable", "Sendable"],
+      "doc": "A fit action's change: the tab's fit after it (nil: off) and the daemon capability it needs (`browserFit` or `browserFitWidth`); nil when no fit was named.",
+      "fields": [["fit", "String?"], ["capability", "String"]]
+    },
+    "Emulation": {
+      "file": "Browser", "doc": "Emulate Device: nil shows the device menu; else the device (nil clears, empty keeps it) and orientation.",
+      "conforms": ["Decodable", "Equatable", "Sendable"], "fields": [["device", "String?"], ["orientation", "String?"]]
+    },
+    "PipFacts": {
+      "file": "Browser", "doc": "What the app knows of the pages Picture in Picture may act on.",
+      "conforms": ["Encodable", "Equatable", "Sendable"], "init": true,
+      "fields": [["named", "Bool"], ["namedPage", "Bool"], ["card", "Bool"], ["shownVideo", "Bool"], ["focused", "Bool"], ["focusedVideo", "Bool"]]
+    },
+    "PipPage": {
+      "file": "Browser", "doc": "The page Picture in Picture acts on.", "conforms": ["Decodable", "Sendable"],
+      "cases": ["named", "shown", "focused", "needsPage", "noVideo"]
+    },
+    "PipRowFacts": {
+      "file": "Browser", "doc": "A Picture in Picture menu row: `target` is `card` (no target), `tab` or `other`.",
+      "conforms": ["Encodable", "Equatable", "Sendable"], "init": true, "sample": {"enabled": true, "target": "tab", "video": true, "floating": false},
+      "fields": [["enabled", "Bool"], ["target", "String"], ["video", "Bool"], ["floating", "Bool"]]
+    },
+    "PipRow": {
+      "file": "Browser", "conforms": ["Decodable", "Equatable", "Sendable"],
+      "fields": [["hidden", "Bool"], ["exit", "Bool", {"doc": "Reads Exit Picture in Picture."}]]
+    },
+    "Machine": {
+      "file": "Browser", "doc": "One SSH machine: its id and the names a person may call it by.",
+      "conforms": ["Encodable", "Equatable", "Sendable"], "init": true, "fields": [["id", "String"], ["names", "[String]"]]
+    },
+    "ConnectFacts": {
+      "file": "Browser", "doc": "What a connect's observation reads on each change.", "conforms": ["Encodable", "Equatable", "Sendable"], "init": true,
+      "fields": [["loaded", "Bool"], ["hasWindow", "Bool"], ["offline", "Bool"], ["needsRecovery", "Bool"], ["failureAttempt", "UInt64?"], ["currentAttempt", "UInt64"]]
+    },
+    "ConnectStep": {
+      "file": "Browser", "conforms": ["Decodable", "Equatable", "Sendable"],
+      "doc": "What the observation after Connect does: show the first workspace, end, open a window for the recovery sheet, show the sheet (a daemon failure counts only for the current attempt).",
+      "fields": [["showWorkspace", "Bool"], ["end", "Bool"], ["openWindow", "Bool"], ["recovery", "Bool"]]
+    },
+    "CwdChange": {"file": "Spaces", "hand": true, "fields": [["kind", "String"]]},
+    "DefaultsPatch": {
+      "file": "Spaces", "doc": "The fields a `space.setDefaults` run names; nil leaves a field as the space has it.",
+      "conforms": ["Decodable", "Equatable", "Sendable"], "init": true,
+      "fields": [["cwd", "CwdChange?"], ["env", "[String: String]?", {"doc": "Empty clears the environment."}]]
+    },
+    "DefaultsRefusal": {
+      "file": "Spaces", "doc": "Why a `space.setDefaults` run is refused.", "conforms": ["Decodable", "Error", "Sendable"],
+      "cases": ["defaultsMustBeText", "cwdMustBeAbsolute", "envMustBeObject"]
+    },
+    "SpaceArgument": {
+      "file": "Spaces", "doc": "One argument of a `space.setDefaults` run: its text, nil when it is not text.", "access": "internal",
+      "conforms": ["Encodable"], "init": true, "fields": [["text", "String?"]]
+    },
+    "SpaceDelete": {"file": "Spaces", "hand": true, "fields": [["ask", "String"]]},
+    "HeldDefaults": {
+      "file": "Spaces", "doc": "What the daemon said of a space's held defaults.", "conforms": ["Encodable", "Sendable"],
+      "cases": ["notAsked", "unanswered", "held", "empty"]
+    },
+    "ClearDefaults": {
+      "file": "Spaces", "doc": "What a Clear Space Terminal Defaults run does.", "conforms": ["Decodable", "Sendable"],
+      "cases": ["ask", "run", "readDaemon"]
+    },
+    "UpdateIdleFacts": {
+      "file": "UpdateIdle", "hand": true,
+      "fields": [["enabled", "Bool"], ["idleMinutes", "Double"], ["inputIdleSeconds", "Double?"], ["unsentDrafts", "Int?"], ["screenLocked", "Bool?"], ["declinedInstalls", "Int"], ["secondsSinceDecline", "Double?"]]
+    },
+    "UpdateIdleHold": {
+      "file": "UpdateIdle", "doc": "Why the update waits.", "conforms": ["Decodable", "Equatable", "Sendable"],
+      "cases": ["off", "notIdle", "unsentDraft", "unknown", ["backoff", "The last automatic install was declined; the next try waits out a backoff."]]
+    },
+    "UpdateIdleAnswer": {
+      "file": "UpdateIdle", "doc": "`window_update_idle_install`'s reply.", "access": "internal", "conforms": ["Decodable"],
+      "fields": [["install", "Bool"], ["hold", "UpdateIdleAnswer.Hold?"], ["away", "UpdateIdleAnswer.Away?"]]
+    },
+    "UpdateIdleAnswer.Hold": {"access": "internal", "conforms": ["Decodable"], "fields": [["reason", "String"]]},
+    "UpdateIdleAnswer.Away": {"access": "internal", "conforms": ["Decodable"], "fields": [["kind", "String"], ["seconds", "Double?"]]}
   },
   "ops": {
     "window_target_ordinal": {
@@ -230,6 +363,91 @@
       "file": "Restore", "method": "restoredLater",
       "doc": "The saved windows the launch makes after its front window, front to back: every open one without a window but the front (`adopted`, the window the launch window became, else the front open one). None when the FFI does not answer: then every window is made with the restore, as before.",
       "params": [["_ windows", "[SavedWindow]"], ["adopted", "String?"]], "reply": {"later": "[String]"}, "returns": "later", "or": []
+    },
+    "window_files_open_markdown": {
+      "file": "Files", "method": "openMarkdown", "doc": "Open Markdown File.",
+      "params": [["path", "String?"], ["local", "Bool"], ["showsChat", "Bool"], ["allowsViewChange", "Bool"]], "reply": "Open"
+    },
+    "window_files_open_diff": {"file": "Files", "method": "openDiff", "params": [["_ ask", "DiffAsk"]], "request": "whole", "reply": "Open"},
+    "window_files_diff_failed": {
+      "file": "Files", "method": "diffFailed", "doc": "A diff of the pane's folder did not open: `reason`, `picker` or `pickerNeedsFocus`.",
+      "params": [["local", "Bool"], ["allowsViewChange", "Bool"]], "reply": {"failed": "String"}, "returns": "failed"
+    },
+    "window_files_editor_bindings": {
+      "file": "Files", "method": "editorBindings", "doc": "The editor actions the file page handler binds (every one but the shared find actions).",
+      "params": [["_ actions", "[EditorAction]"]], "reply": {"bindings": "[EditorBinding]"}, "returns": "bindings"
+    },
+    "window_files_vscode": {"file": "Files", "method": "vscodeOpen", "params": [["_ facts", "VSCodeFacts"]], "request": "whole", "reply": "Open"},
+    "window_files_open_with": {
+      "file": "Files", "method": "openWith", "doc": "The file explorer's Open With.",
+      "params": [["app", "String?"], ["byPerson", "Bool"], ["selection", "Bool"]], "reply": "Open"
+    },
+    "window_appearance_verb": {"file": "Files", "method": "appearance", "params": [["_ ask", "AppearanceAsk"]], "request": "whole", "reply": "AppearanceVerb"},
+    "window_appearance_focus_ring_style": {
+      "file": "Files", "method": "focusRingStyle", "doc": "Choosing a focus ring style (it also turns a ring that was off on).",
+      "params": [["_ style", "String"], ["wasEnabled", "Bool"]], "sample": {"style": "glow", "wasEnabled": false},
+      "reply": {"edits": "[RingEdit]"}, "returns": "edits"
+    },
+    "window_appearance_keymap_toast": {
+      "file": "Files", "method": "keymapToast", "params": [["preset", "String"], ["changed", "[String]"]], "reply": "KeymapToast"
+    },
+    "window_browser_fit_actions": {
+      "file": "Browser", "method": "fitActions", "params": [], "reply": {"actions": "[FitAction]"}, "returns": "actions"
+    },
+    "window_browser_fit": {
+      "file": "Browser", "method": "fitDecision", "access": "internal",
+      "params": [["fixed", "String?"], ["asked", "String?"], ["current", "String?"]],
+      "reply": {"decision": "String", "fit": "String?", "capability": "String?"}, "returns": ["decision", "fit", "capability"]
+    },
+    "window_browser_menu_fits": {
+      "file": "Browser", "method": "menuFitActions", "access": "internal",
+      "params": [["fit", "Bool"], ["fitWidth", "Bool"]], "reply": {"fits": "[FitAction]"}, "returns": "fits"
+    },
+    "window_browser_device": {
+      "file": "Browser", "method": "deviceDecision", "access": "internal",
+      "params": [["_ device", "String?"], ["orientation", "String?"]],
+      "reply": {"decision": "String", "device": "String?", "orientation": "String?"}, "returns": ["decision", "device", "orientation"]
+    },
+    "window_browser_pip_page": {
+      "file": "Browser", "method": "pipPage", "params": [["_ facts", "PipFacts"]], "request": "whole", "reply": {"decision": "PipPage"}, "returns": "decision"
+    },
+    "window_browser_pip_row": {"file": "Browser", "method": "pipRow", "params": [["_ facts", "PipRowFacts"]], "request": "whole", "reply": "PipRow"},
+    "window_remote_machine": {
+      "file": "Browser", "method": "machineIndex", "access": "internal",
+      "params": [["target", "String?"], ["machines", "[Machine]"], ["active", "String?"]],
+      "reply": {"index": "Int?", "refusal": "String?"}, "returns": ["index", "refusal"]
+    },
+    "window_remote_terminal_here": {
+      "file": "Browser", "method": "terminalHereDecision", "access": "internal",
+      "params": [["direction", "String?"], ["sameMachine", "Bool"], ["cwd", "Bool"]],
+      "reply": {"decision": "String", "split": "String?"}, "returns": ["decision", "split"]
+    },
+    "window_remote_connect_step": {
+      "file": "Browser", "method": "connectStep", "params": [["_ facts", "ConnectFacts"]], "request": "whole", "reply": "ConnectStep"
+    },
+    "window_workspace_space_defaults": {
+      "file": "Spaces", "method": "spaceDefaultsAnswer", "access": "internal",
+      "params": [["cwd", "SpaceArgument?"], ["env", "SpaceArgument?"]],
+      "reply": {"patch": "DefaultsPatch?", "refusal": "DefaultsRefusal?"}, "returns": ["patch", "refusal"]
+    },
+    "window_workspace_space_delete": {
+      "file": "Spaces", "method": "spaceDelete", "doc": "Delete Space asks only while a closing terminal runs a program and `warn` is on; a move never asks.",
+      "params": [["warn", "Bool"], ["resolved", "Bool"], ["defaultSpace", "Bool"], ["moves", "Bool"], ["programs", "[String]?"]],
+      "reply": "SpaceDelete", "or": ".runs"
+    },
+    "window_workspace_space_clear_defaults": {
+      "file": "Spaces", "method": "spaceClearDefaults",
+      "doc": "Clear asks while the space has defaults (`shown` in the mirror, a run `inFlight`, or `held` by the daemon); one with none runs. An FFI that does not answer asks.",
+      "params": [["resolved", "Bool"], ["shown", "Bool"], ["inFlight", "Bool"], ["connected", "Bool"], ["held", "HeldDefaults"]],
+      "reply": {"clear": "ClearDefaults"}, "returns": "clear", "or": ".ask"
+    },
+    "window_update_idle_install": {
+      "file": "UpdateIdle", "method": "updateIdleAnswer", "access": "internal",
+      "params": [["_ facts", "UpdateIdleFacts"]], "request": "whole", "reply": "UpdateIdleAnswer"
+    },
+    "window_update_next_check": {
+      "file": "UpdateIdle", "method": "nextCheckSeconds", "access": "internal",
+      "params": [["secondsSinceLastCheck", "Double?"], ["intervalSeconds", "Double"]], "reply": {"inSeconds": "Double?"}, "returns": "inSeconds"
     }
   }
 }

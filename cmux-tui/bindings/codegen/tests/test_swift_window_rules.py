@@ -63,6 +63,28 @@ class SwiftWindowRulesTest(unittest.TestCase):
             problems = generate.check(SPEC, Path(folder))
         self.assertEqual(len(problems), 2, problems)
 
+    def test_a_hand_type_is_not_rendered_and_may_stay_declared(self):
+        spaces = render(SPEC)["WindowRules+Spaces.generated.swift"]
+        self.assertNotIn("enum SpaceDelete", spaces)
+        self.assertNotIn("enum CwdChange", spaces)
+        self.assertIn("public var cwd: CwdChange?", spaces)
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "Hand.swift").write_text("extension WindowRules {\n    public enum SpaceDelete {}\n}\n", encoding="utf-8")
+            self.assertEqual(generate.check(SPEC, Path(folder)), [])
+
+    def test_a_whole_reply_with_a_fallback_and_a_tuple_return(self):
+        files = render(SPEC)
+        self.assertIn("as: SpaceDelete.self) ?? .runs", files["WindowRules+Spaces.generated.swift"])
+        browser = files["WindowRules+Browser.generated.swift"]
+        self.assertIn("-> (decision: String, fit: String?, capability: String?)? {", browser)
+        self.assertIn(".map { ($0.decision, $0.fit, $0.capability) }", browser)
+
+    def test_a_fallback_with_a_tuple_return_is_refused(self):
+        spec = copy.deepcopy(SPEC)
+        spec["ops"]["window_browser_fit"]["or"] = []
+        with self.assertRaises(SpecError):
+            generate.validate(spec)
+
     def test_the_tree_checks_clean(self):
         self.assertEqual(generate.check(SPEC, generate.SOURCES_ROOT), [])
 

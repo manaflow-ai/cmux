@@ -1,5 +1,5 @@
-/// Update When Idle (`updates.installWhenIdle`): whether a staged app update installs now, or why it
-/// waits (cmux-window-rules `update_idle`). The updater asks once a second while an update waits.
+/// The update ops' methods and types are generated from cmux-tui/spec/window-rules-ops.json
+/// (WindowRulesFrontPlugin); these are the facts' cleaning init and the decision's reading.
 extension WindowRules {
     /// What the app knows now.
     public nonisolated struct UpdateIdleFacts: Encodable, Equatable, Sendable {
@@ -29,13 +29,6 @@ extension WindowRules {
         }
     }
 
-    /// Why the update waits.
-    public nonisolated enum UpdateIdleHold: String, Decodable, Equatable, Sendable {
-        case off, notIdle, unsentDraft, unknown
-        /// The last automatic install was declined; the next try waits out a backoff.
-        case backoff
-    }
-
     /// The decision: nil installs now. A pinned FFI without the op (or a reply this build cannot
     /// read) holds as unknown: Update When Idle never installs on a guess.
     public func updateIdleHold(_ facts: UpdateIdleFacts) -> UpdateIdleHold? {
@@ -45,10 +38,7 @@ extension WindowRules {
     /// The decision and, when it installs, the away reading it acted on ("screen locked",
     /// "no input for 14 min") for the updater's log.
     public func updateIdleDecision(_ facts: UpdateIdleFacts) -> (hold: UpdateIdleHold?, away: String?) {
-        struct Hold: Decodable { var reason: String }
-        struct Away: Decodable { var kind: String; var seconds: Double? }
-        struct Reply: Decodable { var install: Bool; var hold: Hold?; var away: Away? }
-        guard let reply = call("window_update_idle_install", facts, as: Reply.self) else { return (.unknown, nil) }
+        guard let reply = updateIdleAnswer(facts) else { return (.unknown, nil) }
         if reply.install {
             let away = reply.away.map { away in
                 away.kind == "screenLocked" ? "screen locked" : "no input for \(Int((away.seconds ?? 0) / 60)) min"
@@ -61,9 +51,6 @@ extension WindowRules {
     /// Settings > Updates' Next Check: seconds from now until the updater's next scheduled check (0 when
     /// due), nil when automatic checks are off or the FFI cannot answer.
     public func updateNextCheck(secondsSinceLastCheck: Double?, intervalSeconds: Double) -> Double? {
-        struct Facts: Encodable { var secondsSinceLastCheck: Double?; var intervalSeconds: Double }
-        struct Reply: Decodable { var inSeconds: Double? }
-        let since = secondsSinceLastCheck.flatMap { $0.isFinite ? $0 : nil }
-        return call("window_update_next_check", Facts(secondsSinceLastCheck: since, intervalSeconds: intervalSeconds), as: Reply.self)?.inSeconds
+        nextCheckSeconds(secondsSinceLastCheck: secondsSinceLastCheck.flatMap { $0.isFinite ? $0 : nil }, intervalSeconds: intervalSeconds)
     }
 }
