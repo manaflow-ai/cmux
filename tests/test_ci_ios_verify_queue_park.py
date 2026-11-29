@@ -64,6 +64,30 @@ class DispatchStepTest(unittest.TestCase):
         self.assertNotIn("--queue-timeout", cmd)
 
 
+class StepQueueBoundTest(unittest.TestCase):
+    """The others' queue bound: the flag, or the 60-min fallback beside a signed step, never unbounded."""
+    steps = [{"name": "sim1", "mode": "test"}, {"name": "sim2", "mode": "pair-e2e"}]
+    env = {"IOS_VERIFY_QUEUE_TIMEOUT_S": "3600"}
+
+    def bound(self, flag, signed: bool, reused=None, env=None) -> int:
+        with mock.patch.object(ios_verify, "sign_in", lambda s: "agent" if signed and s["mode"] == "pair-e2e" else None):
+            return ios_verify.step_queue_bound(self.steps, reused or {}, flag, self.env if env is None else env)
+
+    def test_flag_without_a_signed_step(self) -> None:
+        self.assertEqual(self.bound(600, signed=False), 600)
+        self.assertEqual(self.bound(None, signed=False), 3600)
+
+    def test_signed_step_keeps_the_others_bounded(self) -> None:
+        # Run 46229212428: a signed step beside it left an unsigned shard queued 130 min, to the job's timeout.
+        self.assertEqual(self.bound(600, signed=True), 3600)
+
+    def test_reused_signed_step_does_not_count(self) -> None:
+        self.assertEqual(self.bound(600, signed=True, reused={"sim2": {}}), 600)
+
+    def test_no_fallback_set_is_the_old_wait(self) -> None:
+        self.assertEqual(self.bound(600, signed=True, env={}), 0)
+
+
 class RequeueDecideTest(unittest.TestCase):
     now = dt.datetime(2026, 11, 28, 23, 0, tzinfo=dt.timezone.utc)
 
