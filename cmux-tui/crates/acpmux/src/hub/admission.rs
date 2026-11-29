@@ -230,9 +230,9 @@ fn registry_path() -> Option<(PathBuf, bool)> {
 static LAST: StdMutex<Option<Kept>> = StdMutex::new(None);
 
 /// A registry read well: where from, the file's (mtime, length) when read, and the parse.
-/// The fleet registry is 1.75 MB (2026-11-29); `_acpmux/peers` (`acpmux machine ls`, the
-/// connection bench's daemon probe), each wake's placement and each create read it, so an
-/// unchanged file answers this copy after one stat instead of a read, a parse and a deep clone.
+/// A registry can run to megabytes, and `_acpmux/peers` (`acpmux machine ls`), each wake's
+/// placement and each create read it, so an unchanged file answers this copy after one stat
+/// instead of a read, a parse and a deep clone.
 #[derive(Debug)]
 pub(super) struct Kept {
     path: PathBuf,
@@ -1041,7 +1041,7 @@ mod tests {
     fn an_unchanged_registry_is_parsed_once() {
         let dir = std::env::temp_dir().join(format!("acpmux-reg-{}", uuid::Uuid::now_v7()));
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("fleet-registry.json");
+        let path = dir.join("machines.json");
         std::fs::write(&path, br#"{"machines":{"m":{"max_lanes":1}}}"#).unwrap();
         let mut last = None;
         let before = PARSES.with(|n| n.get());
