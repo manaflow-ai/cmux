@@ -97,6 +97,9 @@ def stray_test_fns(file: pathlib.Path, text: str, want: str, test_spans: list[tu
     for m in TEST_ATTR.finditer(text):
         if any(lo <= m.start() <= hi for lo, hi in test_spans):
             continue
+        line_end = text.find("\n", m.start())
+        if "\\n" in text[m.start() : line_end if line_end >= 0 else len(text)]:
+            continue  # a `#[test]` inside a string literal (a fixture crate's source)
         before = text[: m.start()].rstrip().rsplit("\n", 1)[-1].strip()
         shard = FN_SHARD.fullmatch(before)
         where = f"{file.relative_to(ROOT)}:{text.count(chr(10), 0, m.start()) + 1}"
@@ -154,6 +157,20 @@ def main() -> int:
             gated += 1
             if shard.group(1) != want:
                 failures.append(f"{where}: test module `{name}` is in shard {shard.group(1)}, its top module's is {want}")
+    # Files the crate compiles: lib.rs and every `mod x;` or `include!` reached from another file.
+    # One no module declares (an orphan `summary_tests.rs`) never builds, so it holds no test.
+    declared: set[pathlib.Path] = set()
+    for f in tops:
+        body = f.read_text(encoding="utf-8")
+        for d in re.finditer(r"((?:\s*#\[[^\]]*\]\n)*)\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;", body):
+            child = module_file(f, d.group(2), d.group(1))
+            if child:
+                declared.add(child.resolve())
+        for inc in re.finditer(r'include!\("([^"]+)"\)', body):
+            child = (f.parent / inc.group(1)).resolve()
+            declared.add(child)
+            if any(lo <= inc.start() <= hi for lo, hi in spans.get(f, [])):
+                test_files.add(child)
     # A module a test module declares (`#[path = "..."] mod gates;` in a tests file) is test code too.
     todo = list(test_files)
     while todo:
@@ -166,9 +183,13 @@ def main() -> int:
             if child and child.resolve() not in test_files:
                 test_files.add(child.resolve())
                 todo.append(child.resolve())
+    # A test file's own directory (`tests.rs` -> `tests/`, `x/mod.rs` -> `x/`) holds test code too.
+    test_dirs = {t.parent if t.name == "mod.rs" else t.with_suffix("") for t in test_files}
     for file, want in tops.items():
         real = file.resolve()
-        if any(real == t or t.with_suffix("") in real.parents or t.parent in real.parents and t.name == "mod.rs" for t in test_files):
+        if real in test_files or any(d in test_dirs for d in real.parents):
+            continue
+        if real not in declared and file.name not in ("lib.rs", "main.rs"):
             continue
         failures.extend(stray_test_fns(file, file.read_text(encoding="utf-8"), want, spans.get(file, [])))
     if gated < 1000:

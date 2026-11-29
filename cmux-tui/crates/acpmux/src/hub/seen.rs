@@ -1,8 +1,14 @@
 //! What the person has seen (cx-n8ou). A client attached to a chat says
-//! whether it shows it (`_acpmux/attach` `visible`, `_acpmux/view`); one that
-//! never says counts as showing it (the TUI, `acpmux attach`). A turn that
+//! whether it shows it (`_acpmux/attach` `visible`, `_acpmux/view`); a person's
+//! client that never says counts as showing it (the phone). A turn that
 //! ends while no attached client shows the chat leaves it `unread`, and
 //! showing it is seeing it, so every client draws the same dot.
+//!
+//! Only the person shows a chat (cmux#66105, `server/view.rs` `shows_person`): an agent's CLI or
+//! tool, another daemon's link, an acpmux CLI's read that does not say `visible: true`, and every
+//! prompt, load, resume or fork attach are held hidden. None of them reads the chat or makes a
+//! turn that ends while it is attached a seen one: a chief reading or messaging a finished chat
+//! (`acpmux last`, `send`, `cmux agents chat ...`) once cleared its dot a second after it showed.
 //!
 //! Where the person left off (Leo, 2026-11-08: "go think of things/look at things, esp valuable
 //! things that people would think \"wow this is awesome\""): when the last client showing the

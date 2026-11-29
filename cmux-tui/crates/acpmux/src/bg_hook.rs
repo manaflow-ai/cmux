@@ -688,7 +688,10 @@ pub(crate) fn answer(home: &std::path::Path, session: &str, input: Value) -> Opt
     };
     // Under the aggressive pause policy a foreground `sleep N` waits outside the machine
     // (`parked_wait.rs`): rewritten into the parked waiter, which returns what `sleep` would.
-    if crate::parked_wait::aggressive(std::path::Path::new("/")) {
+    // Only such a call reads the policy file: its stat is the slow part of every other `Bash`.
+    if crate::parked_wait::parkable(&input).is_some()
+        && crate::parked_wait::aggressive(std::path::Path::new("/"))
+    {
         if let Some(answer) = crate::parked_wait::rewrite(&input, &self_words()) {
             let marked = answer.pointer("/hookSpecificOutput/updatedInput").and_then(|updated| {
                 let mut call = input.clone();

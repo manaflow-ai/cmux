@@ -25,11 +25,11 @@
 //! milliseconds and a seed replays a run draw for draw.
 
 // Test-only as the whole module is; said here too, for check-spawn-owner.py's file walk.
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod god_chat;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod ingest;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod outbox;
 mod reconnect;
 mod store;
