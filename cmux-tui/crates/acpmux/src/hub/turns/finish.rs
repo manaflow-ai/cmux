@@ -253,7 +253,23 @@ impl Hub {
             }
             _ => false,
         };
+        // A joined machine's Claude on the hub's model route: a 401 is the hub refusing a
+        // credential this machine still holds (2026-11-29 02:08Z, fs-agent-lane-28), not a
+        // sign-in to renew. It says so, is not typed signed out, and the turn continues once the
+        // route answers (`turn_errors::is_hub_route_refusal`, cause `transport`).
+        let hub_refused = match &mut result {
+            Err(e)
+                if crate::claude_auth::on_hub_route(&session.id)
+                    && crate::recovery::auth_kind(&e.message).is_some() =>
+            {
+                tracing::warn!(session = %session.id, "the hub refused this joined machine's credential: the turn continues once the route answers");
+                e.message = crate::joined_model_plane::refused_text(&e.message);
+                true
+            }
+            _ => false,
+        };
         if let Err(e) = &mut result
+            && !hub_refused
             && let Some(text) =
                 crate::claude_auth::explain(&session.id, &e.message, cloud_host, gateway)
         {
