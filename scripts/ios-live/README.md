@@ -52,8 +52,16 @@ Leo, 2026-11-25: "he needs to be able to test on his phone, as well as have his 
 simulator... always-on simulators are capable of having code changes reflect fast if they stay on".
 One device with one driver made agents queue, so the default is slots:
 
-- `IOS_LIVE_HOSTS` (default `aws-m4pro-1,aws-m4pro-7,cmux25,cmux26,cmux27,cmux28,cmux29,cmux30,cmux31,cmux32,cmux33`, the reserved ios pool) each carry
-  `IOS_LIVE_SLOTS_PER_HOST` (default 3) iPhones, `cmux-ios-live-1..N`.
+- `IOS_LIVE_HOSTS` (default: the preview hosts `aws-m4pro-1,cmux10s-mac-mini,cmux11s-mac-mini` first,
+  then the reserved ios pool `aws-m4pro-7,cmux25,cmux26,cmux27,cmux28,cmux29,cmux30,cmux31,cmux32,cmux33`)
+  each carry `IOS_LIVE_SLOTS_PER_HOST` iPhones, `cmux-ios-live-1..N`. The count is `N` for every
+  host or `HOST=N,...[,*=N]` per host; unnamed, a preview host has 6 and any other host 3. host.sh
+  keeps the count in `~/ios-live/host.conf`, so the launchd supervisor uses it too.
+- Preview hosts run nothing else (no CI steps, no runner lending; pool `tip-preview` in the build
+  fleet), so a `lease take`, and with it every proof run, lands on one of their warm phones; the
+  pool is the fallback when every preview slot is held. Their warm keeper keeps every slot at the
+  tip (`IOS_LIVE_WARM_SLOTS` = the slot count, `IOS_LIVE_WARM_EVERY` 600 s; a held slot is never
+  touched). `IOS_LIVE_PREVIEW_HOSTS=0` gives the old default: the ios pool alone.
 - `ios-live lease take` holds the first free slot on any host (your own first, so a second take
   renews it) and prints `HOST/SLOT`. Every other command then drives that slot. The client
   remembers it in `~/.cache/ios-live/held-OWNER`.
@@ -187,3 +195,14 @@ the new phone. Agents never type anyone's credentials.
 1. Install one iOS simulator runtime: `xcodebuild -downloadPlatform iOS`.
 2. Copy the FFI, unless the host has Rust iOS targets: `ios-live ffi-sync FLEET_HOST`.
 3. `ios-live lease take && ios-live up`. The first build is cold, about 4 min of app build plus the FFI.
+
+## Your phone, with no build on your Mac
+
+`ios-live phone build` makes the slot's base a live code build for a real iPhone on the slot's Mac
+and pulls the app here. `ios-live phone run UDID` signs it with this Mac's Apple Development identity,
+installs it on the attached phone and launches it linked. From then on `ios-live phone patch` sends your
+Swift edits to the slot's Mac, which compiles them unsigned (`patch.py --unsigned`); this Mac signs the
+patch with the identity that signed the app and puts it in the live folder its cmux NEXT host serves on
+the link's `live-code` service (`scripts/live-code/ios-device.sh place`). The phone loads it with no
+rebuild, reinstall or relaunch. Same limits as `ios-live swift`: a new or deleted file, or a stored
+property added, needs `ios-live phone build` again.
