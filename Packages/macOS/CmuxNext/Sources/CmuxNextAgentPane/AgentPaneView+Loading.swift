@@ -245,8 +245,9 @@ extension AgentPaneView {
     }
 
     /// Shows the loading state over a page that has not painted; the page's first frame ends it.
-    func beginLoadingState() {
+    func beginLoadingState(openKind: AgentPaneOpenTiming.Kind = .cold) {
         guard !model.hasPainted else { return }
+        beginOpenTiming(kind: openKind)
         pageContent.alphaValue = 0
         loadingView.frame = topBar.contentFrame(in: bounds)
         addSubview(loadingView, positioned: .above, relativeTo: nil)
@@ -287,6 +288,7 @@ extension AgentPaneView {
 
     /// The page shows and the loading state goes (``AgentPaneLoadingView/leave(over:fades:)``).
     func endLoadingState() {
+        endOpenTiming()
         ground.isHidden = false // a picture that stood in below (``standOverPicture()``) ends with the page's paint
         #if DEBUG || CMUX_BENCH_HOOKS
         // The handshake's painted answer ends the loading state in the same turn.
