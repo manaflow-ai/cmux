@@ -21043,5 +21043,126 @@ class CalledWorkflowStepNames(unittest.TestCase):
         self.assertIs(names, excuse.STEP_NAMES_UNKNOWN)
 
 
+
+class TestCompileBaseVerdict(unittest.TestCase):
+    """2026-11-29 (lane ci-wall-resource-signal; cmux#66643 made fleet/test-compile a PR-only job): fleet/test-compile was
+    red on cmux PRs that touch none of the failing test files (cmux#64269: LaunchSnapshotKeepsModelsTests.swift:57:23,
+    fixed by cmux#66621), and with no feat-cmux-next run of the workflow every one was refused as having no base verdict.
+    test_compile_base_verdict reads the same pool's compile of the same packages at the merge-base. The head text is
+    cmux#64269's run's failed step (job 141248764836), trimmed."""
+
+    HEAD = "a07bde0100584554b92607e4602dac64c531e54a"
+    BASE = "be5826ec06b" + "0" * 29
+    FILE = "Packages/macOS/CmuxNext/Tests/CmuxNextDaemonTests/LaunchSnapshotKeepsModelsTests.swift"
+    ERROR = (f"/home/cmux/lanes/pool/cmux/{FILE}:57:23: error: mutation of captured var 'changed' in concurrently-"
+             "executing code [#SendableClosureCaptures]")
+    WORKFLOW = {"path": ".github/workflows/fleet-test-compile.yml@refs/pull/64269/merge"}
+
+    def text(self, more=14, packages="CmuxNext"):
+        return "\n".join([
+            "2026-11-29T06:02:50.9868592Z \x1b[36;1m    echo \"::error title=fleet test-compile::A test target this "
+            "change reaches does not compile: ${why:-no reason given}\"\x1b[0m",
+            f"2026-11-29T06:02:50.9902662Z   REF: {self.HEAD}",
+            f"2026-11-29T06:02:50.9903146Z   PACKAGES: {packages}",
+            "2026-11-29T06:03:56.9862757Z ##[error]A test target this change reaches does not compile: tip check fail: "
+            f"build fleet job 3675c00073215ac8a770d154: {self.ERROR} (and {more} more)",
+            "2026-11-29T06:03:56.9874097Z ##[error]Process completed with exit code 1."])
+
+    def github(self, changed=("scripts/ci/x.py",)):
+        case = self
+
+        class Fake:
+            def json(self, route):
+                case.assertEqual(route, f"repos/{excuse.HOME_REPO}/compare/feat-cmux-next...{case.HEAD}")
+                return {"files": [{"filename": name} for name in changed], "commits": [{"sha": case.HEAD}],
+                        "total_commits": 1, "merge_base_commit": {"sha": case.BASE}}
+        return Fake()
+
+    class Evidence:
+        def merge_base(self, sha):
+            return TestCompileBaseVerdict.BASE
+
+    def reader(self, word, reason=""):
+        calls = []
+
+        def read(repo, sha, packages):
+            calls.append((repo, sha, packages))
+            return word, reason
+        return read, calls
+
+    def verdict(self, read, *, text=None, changed=("scripts/ci/x.py",), name="fleet/test-compile",
+                base="feat-cmux-next", workflow=None):
+        return excuse.test_compile_base_verdict(
+            excuse.HOME_REPO, base, self.HEAD, name, workflow or self.WORKFLOW, self.text() if text is None else text,
+            self.github(changed), self.Evidence(), read=read)
+
+    def base_fail(self, error=None, more=14):
+        return f"tip check fail: build fleet job 9f: {error or self.ERROR} (and {more} more)"
+
+    def test_parses_the_real_failed_step(self):
+        packages, error = excuse.test_compile_head_red(self.text())
+        self.assertEqual(packages, ["CmuxNext"])
+        self.assertEqual((error["path"], error["line"], error["col"], error["more"]), (self.FILE, 57, 23, 14))
+
+    def test_same_red_at_the_merge_base_is_excused(self):
+        read, calls = self.reader("fail", self.base_fail())
+        excused, why = self.verdict(read)
+        self.assertTrue(excused, why)
+        self.assertIn(self.FILE, why)
+        self.assertEqual(calls, [(excuse.HOME_REPO, self.BASE, ["CmuxNext"])])
+
+    def test_merge_base_that_compiles_refuses(self):
+        read, _ = self.reader("pass", "tip check pass")
+        with self.assertRaisesRegex(excuse.Refused, "merge-base be5826ec06b0 compiles"):
+            self.verdict(read)
+
+    def test_pr_changing_the_failing_file_refuses_without_a_read(self):
+        read, calls = self.reader("fail", self.base_fail())
+        with self.assertRaisesRegex(excuse.Refused, "this PR changes"):
+            self.verdict(read, changed=(self.FILE,))
+        self.assertEqual(calls, [])
+
+    def test_more_errors_than_the_merge_base_refuses(self):
+        read, _ = self.reader("fail", self.base_fail(more=3))
+        with self.assertRaisesRegex(excuse.Refused, "15 compiler errors"):
+            self.verdict(read)
+
+    def test_fewer_errors_than_the_merge_base_is_excused(self):
+        read, _ = self.reader("fail", self.base_fail(more=20))
+        self.assertTrue(self.verdict(read)[0])
+
+    def test_another_first_error_has_no_verdict(self):
+        other = self.ERROR.replace(":57:23:", ":12:5:")
+        read, _ = self.reader("fail", self.base_fail(error=other))
+        excused, why = self.verdict(read)
+        self.assertFalse(excused)
+        self.assertIn("not the head's first error", why)
+
+    def test_no_record_yet_has_no_verdict(self):
+        for word in ("pending", "none", "down"):
+            read, _ = self.reader(word, "no record")
+            excused, why = self.verdict(read)
+            self.assertFalse(excused)
+            self.assertIn("no verdict yet", why)
+
+    def test_other_jobs_and_bases_are_untouched(self):
+        read, calls = self.reader("fail", self.base_fail())
+        self.assertEqual(self.verdict(read, name="fleet/build")[1], "not a fleet/test-compile red")
+        self.assertEqual(self.verdict(read, base="main")[1], "not a fleet/test-compile red")
+        self.assertEqual(self.verdict(read, workflow={"path": ".github/workflows/ci.yml"})[1],
+                         "not a fleet/test-compile red")
+        self.assertEqual(calls, [])
+
+    def test_unreadable_log_has_no_verdict(self):
+        read, calls = self.reader("fail", self.base_fail())
+        self.assertFalse(self.verdict(read, text="##[error]Process completed with exit code 1.")[0])
+        self.assertEqual(calls, [])
+
+    def test_judge_asks_before_the_peer_heuristics(self):
+        source = inspect.getsource(excuse.judge)
+        self.assertLess(source.index("test_compile_base_verdict("), source.index("other_pr_setup_verdict("))
+        self.assertLess(source.index("retargeted_red("), source.index("test_compile_base_verdict("))
+
+
 if __name__ == "__main__":
     unittest.main()
