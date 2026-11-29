@@ -283,7 +283,6 @@ test("Return in the outcome field leaves multiline and IME input to the textarea
 const refuseCommand = (command: CmuxCommand, args?: string) => {
   const reason = cmuxCommandRefusal(command, args, {
     summary: true,
-    forkable: false,
     sideAvailable: false,
     canContinue: false,
     sideSessions: false,
@@ -300,7 +299,8 @@ test("a refused cmux-owned command keeps its draft and shows the inline reason",
   await dispatch(field, key({ key: "Enter", keyCode: 13 }));
   expect(sent).toEqual([]);
   expect(field.textContent).toContain("/fork");
-  expect(host.querySelector(".acpmux-attachment-note")?.textContent).toContain("Fork is unavailable");
+  // /fork is /side by another name (cmux#65863): it refuses with /side's reason.
+  expect(host.querySelector(".acpmux-attachment-note")?.textContent).toContain("Use /side in a chat on this Mac");
 });
 
 test("a cmux-owned command with an invalid target keeps its draft and explains the refusal", async () => {

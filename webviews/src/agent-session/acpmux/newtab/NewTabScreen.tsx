@@ -153,8 +153,8 @@ import { StashedChip } from "../composer/StashedChip";
 import { isStashKey, useDraftStash } from "../composer/useDraftStash";
 import { ComposerListAnchor, ComposerListLayer } from "../backdropLayer";
 import { mentionQuery } from "../mentionMenuModel";
-import { toolMentionsIn, isToolCommand } from "../toolMentions";
-import { withFolderCommands, skillsFirst, folderChats } from "./folderCommands";
+import { toolMentionsIn, slashMenuCommands } from "../toolMentions";
+import { withFolderCommands, folderChats } from "./folderCommands";
 import {
   applyCommand,
   insertsText,
@@ -693,6 +693,7 @@ export function NewTabScreen(props: Props) {
     place: (chips, kind) => inlinePlace.current?.(chips, kind),
     allowImages: snapshot.summary?.promptCapabilities?.image !== false,
     dropZone: () => fieldElement()?.closest(".acpmux-main") ?? null,
+    dropTarget: () => fieldElement()?.closest(".nt-box") ?? null,
     locked: () => props.cloudStarting === true,
     // Shell mode turns the page into a terminal, which takes no attachment: the paste stays text.
     pasteTarget: (target) => (!shell && fieldElement()?.contains(target) ? { uploads: false } : undefined),
@@ -1291,10 +1292,7 @@ export function NewTabScreen(props: Props) {
   const [keptRead, setKeptRead] = useState<{ key: string; commands: SlashCommand[] }>();
   const keptCommands = keptRead?.key === keptKey ? keptRead.commands : undefined;
   const slashCommands = useMemo(
-    () =>
-      skillsFirst(
-        withFolderCommands(snapshot.commands ?? [], keptCommands).filter((command) => !isToolCommand(command)),
-      ),
+    () => slashMenuCommands(withFolderCommands(snapshot.commands ?? [], keptCommands)),
     [snapshot.commands, keptCommands],
   );
   // The names the field draws blue. A `/name` among them is the agent's, never a file at the disk's
