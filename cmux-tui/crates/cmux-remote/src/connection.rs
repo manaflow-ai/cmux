@@ -1842,8 +1842,8 @@ impl ClientConnection {
                     return Ok(());
                 }
                 Err(error) if retryable_connection_error(&error) => {
-                    // A round nobody answered (a freeze, a black hole).
-                    let silent = matches!(error, ConnectionError::ReconnectAttemptTimedOut { .. });
+                    // A round nobody answered for its whole bound (a freeze, a black hole).
+                    let silent = attempt_started.elapsed() >= attempt_bound;
                     // A route opened after it: the network is back, redial at once (RFD 0164 A8).
                     let mut answered = false;
                     if policy.maximum_attempts.is_some_and(|maximum| attempt >= maximum) {
