@@ -64,9 +64,14 @@ import { printRetainers, type Retainers } from "./heapRetainers";
 import { idleTrace, startIdleTrace } from "./idleTrace";
 import { describePaintWindow, paintWindow, runningAnimations } from "./paintWindow";
 import { sourceMapper } from "./sourceMapper";
-import { perfRow } from "./perfRow";
+import { perfRow as emitRow } from "./perfRow";
 import { cpuTicks, pssMB, renderers, TICK_HZ } from "./procStats";
 import { settledAt } from "./stability";
+// Off while a pairing partner launch takes its readings (pairPartner below): its rows would repeat the baseline's.
+let rowsOn = true;
+const perfRow = (row: Parameters<typeof emitRow>[0]) => {
+  if (rowsOn) emitRow(row);
+};
 
 const ROWS = Number(process.argv[2] ?? 100_000);
 const CHATS = Number(process.argv[3] ?? 20);
@@ -83,10 +88,10 @@ const GROW_BATCH = Number(process.env.GROW_BATCH ?? 400);
 const REPEAT = Math.max(1, Number(process.env.REPEAT ?? 3));
 // STREAM_WARM: the unmeasured streaming rounds a launch runs before its REPEAT measured ones (default 1).
 const STREAM_WARM = Math.max(0, Number(process.env.STREAM_WARM ?? 1));
-// STREAM_PAIRS: the paired streaming windows behind each stream_cpu_ratio (default 7; 0 reads the ratio from the two
+// STREAM_PAIRS: the paired streaming windows behind each stream_cpu_ratio (default 10; 0 reads the ratio from the two
 // launches' own medians, as before), after STREAM_PAIR_WARM unmeasured rounds on each side (default 2). See the
 // pairing below the launches.
-const STREAM_PAIRS = Math.max(0, Number(process.env.STREAM_PAIRS ?? 7));
+const STREAM_PAIRS = Math.max(0, Number(process.env.STREAM_PAIRS ?? 10));
 const STREAM_PAIR_WARM = Math.max(0, Number(process.env.STREAM_PAIR_WARM ?? 2));
 // The host's CPU, busy and total jiffies over every core (/proc/stat), so a window run beside other work says so.
 const hostJiffies = () => {
@@ -1536,11 +1541,18 @@ try {
   // each live takes about 28 minutes on a 4-vCPU runner, so the perf cron runs it as a part of its own); CASES=all
   // runs every case. The grown-many max is chat_100k_flat.grown_many.ratio_max, and the goal reads the worse of the two.
   const pairs: [string, Launch, Launch][] = [];
-  // The streaming ratios come from paired windows, not from each launch's own median: the empty launch stays open
-  // (`keep`) while the launch it is compared with runs, and once that one has its readings the two stream in turn,
-  // empty, big, empty, ... (STREAM_PAIRS big windows, each between two empty ones, after STREAM_PAIR_WARM unmeasured rounds on each),
-  // and each big window's CPU per chunk is taken over the mean of the empty windows on either side of it. The ratio
-  // row is the median of those STREAM_PAIRS ratios; their spread is a row of its own. Why: the same streaming work
+  // The streaming ratios come from paired windows, not from each launch's own median: once the big launch has its
+  // readings it stays open (`keep`), a fresh partner launch of its baseline opens beside it (pairPartner, its rows
+  // off), and the two stream in turn, empty, big, empty, ... (STREAM_PAIRS big windows, each between two empty ones,
+  // after STREAM_PAIR_WARM unmeasured rounds on each), and each big window's CPU per chunk is taken over the mean of
+  // the empty windows on either side of it. The ratio row is the mean of those STREAM_PAIRS ratios; their spread is a
+  // row of its own. The mean, not the median: the grown x20 windows alone swing 11 to 16.5 ms a chunk from one round
+  // to the next (runs 17755c6f, 60f52d1d: about every other round), so the median of 7 landed on either side of that
+  // swing (1.00x to 1.24x over three runs) where the mean read 1.08x to 1.22x. The partner opens after the big
+  // launch's readings, not before: an empty launch kept open beside grown x20 while it loaded cut grown's PSS by
+  // about 40 MB (the two browsers share pages, which PSS splits between them; grown_x20 692 MB against 728-752 MB
+  // alone), and renderer_mb_ratio read 1.12x against 1.20-1.23x. No launch's own readings run beside another launch.
+  // Why pair at all: the same streaming work
   // (900 chunks, about 950 DOM batches, the renderers' CPU alone) read 27-73 % of a core in empty x20 from one
   // launch to the next, and 72 % then 33 % in the same run minutes apart (run 9c4acea51ee9), while each launch's own
   // three windows sat within a few % of each other: what a streamed chunk costs moves with the worker's load over
@@ -1575,9 +1587,9 @@ try {
   };
   const pairUp = async (label: string, big: Launch, base: Launch) => {
     if (!STREAM_PAIRS || !big.stream || !base.stream) return;
-    // Unmeasured: the empty launch sat idle while the big one loaded and settled, 2-25 minutes (its first paired
-    // window read 31 ms a chunk after one warm round, against 18-22 for the rest, in runs 6a1b8b26 and 64ec07aa), so
-    // each side streams STREAM_PAIR_WARM times before the pairs.
+    // Unmeasured: a launch's first paired window after a stretch idle read high (31 ms a chunk after one warm round,
+    // against 18-22 for the rest, in runs 6a1b8b26 and 64ec07aa, the empty side idle 2-25 minutes then), so each side
+    // streams STREAM_PAIR_WARM times before the pairs.
     for (let i = 0; i < STREAM_PAIR_WARM; i++) {
       await pairedRound(base, big);
       await pairedRound(big, base);
@@ -1598,8 +1610,24 @@ try {
     console.log(`  ${label}: paired streaming ms/chunk, ${big.name} ${show(bigs)}`);
     console.log(`  ${label}: paired ratios ${ratios.map((r) => r.toFixed(2)).join(", ")}`);
   };
+  // A fresh launch of the baseline (`count` empty chats), open beside the big launch for the paired windows only.
+  const pairPartner = async (count: number) => {
+    if (!STREAM_PAIRS) return undefined;
+    rowsOn = false;
+    try {
+      return await runLaunch(`empty_x${count}_pair`, small, count, { keep: true });
+    } finally {
+      rowsOn = true;
+    }
+  };
+  const pairWith = async (label: string, big: Launch, count: number) => {
+    const partner = await pairPartner(count);
+    if (partner) await pairUp(label, big, partner);
+    await partner?.close?.();
+    await big.close?.();
+  };
   if (CASES !== "grown-many" && CASES !== "long-many") {
-    const emptyOne = await runLaunch("empty_x1", small, 1, { keep: true });
+    const emptyOne = await runLaunch("empty_x1", small, 1);
     if (CASES !== "running") {
       const longOne = await runLaunch("long_x1", long, 1, {
         profile: PROFILE,
@@ -1607,8 +1635,7 @@ try {
         keep: true,
       });
       pairs.push(["long_x1", longOne, emptyOne]);
-      await pairUp("long_x1", longOne, emptyOne);
-      await longOne.close?.();
+      await pairWith("long_x1", longOne, 1);
       if (CASES !== "long") {
         const grownOne = await runLaunch("grown_x1", small, 1, {
           profile: PROFILE,
@@ -1617,8 +1644,7 @@ try {
           keep: true,
         });
         pairs.push(["grown_x1", grownOne, emptyOne]);
-        await pairUp("grown_x1", grownOne, emptyOne);
-        await grownOne.close?.();
+        await pairWith("grown_x1", grownOne, 1);
       }
     }
     // Running: one chat whose single open turn takes about ROWS records live (a chunk, a tool call and its update per
@@ -1631,10 +1657,8 @@ try {
         keep: true,
       });
       pairs.push(["running_x1", runningOne, emptyOne]);
-      await pairUp("running_x1", runningOne, emptyOne);
-      await runningOne.close?.();
+      await pairWith("running_x1", runningOne, 1);
     }
-    await emptyOne.close?.();
   }
   // The xN baseline brackets the launches it is compared with: empty xN runs before them and again after
   // (empty_xN_after), and each xN ratio is taken over the two launches' mean. One empty xN launch's steady idle moved
@@ -1644,7 +1668,7 @@ try {
   // chosen: alternating long and empty windows in one launch (a launch is one renderer and V8 isolate, so the two
   // would share a heap and its collections), or a floor on the xN denominator (empty xN idles at 1.7-3.3 %, so a
   // floor that steadied the ratio would sit on the values it compares and hide a real difference).
-  const emptyMany = CASES === "running" ? undefined : await runLaunch(`empty_x${CHATS}`, small, CHATS, { keep: true });
+  const emptyMany = CASES === "running" ? undefined : await runLaunch(`empty_x${CHATS}`, small, CHATS);
   const many: [string, Launch][] = [];
   if (emptyMany && CASES !== "grown-many") {
     const big = await runLaunch(`long_x${CHATS}`, long, CHATS, {
@@ -1653,8 +1677,7 @@ try {
       keep: true,
     });
     many.push([`long_x${CHATS}`, big]);
-    await pairUp(`long_x${CHATS}`, big, emptyMany);
-    await big.close?.();
+    await pairWith(`long_x${CHATS}`, big, CHATS);
   }
   if (emptyMany && CASES !== "main" && CASES !== "long" && CASES !== "long-many") {
     const big = await runLaunch(`grown_x${CHATS}`, small, CHATS, {
@@ -1663,10 +1686,8 @@ try {
       keep: true,
     });
     many.push([`grown_x${CHATS}`, big]);
-    await pairUp(`grown_x${CHATS}`, big, emptyMany);
-    await big.close?.();
+    await pairWith(`grown_x${CHATS}`, big, CHATS);
   }
-  await emptyMany?.close?.();
   if (emptyMany && many.length) {
     const after = await runLaunch(`empty_x${CHATS}_after`, small, CHATS);
     const mean = (a: number, b: number) => (a + b) / 2;
@@ -1691,13 +1712,17 @@ try {
     const launchRatio = cpuRatio(big.streamPct, base.streamPct);
     const paired = pairRatios.get(label);
     ratios.push([`${label}.idle_cpu_ratio`, cpuRatio(big.idlePct, base.idlePct)]);
-    ratios.push([`${label}.stream_cpu_ratio`, paired ? median(paired) : launchRatio]);
+    ratios.push([
+      `${label}.stream_cpu_ratio`,
+      paired ? paired.reduce((a, b) => a + b, 0) / paired.length : launchRatio,
+    ]);
     ratios.push([`${label}.renderer_mb_ratio`, big.mb / base.mb]);
-    // Beside the ratio, never in ratio_max: the old launch-median reading, and the paired ratios' spread (max - min)
-    // and ends, so a cut is judged against the run's own noise.
+    // Beside the ratio, never in ratio_max: the old launch-median reading, the paired ratios' median, and their
+    // spread (max - min) and ends, so a cut is judged against the run's own noise.
     const extra: [string, number][] = [[`${label}.stream_cpu_ratio_launch`, launchRatio]];
     if (paired)
       extra.push(
+        [`${label}.stream_cpu_ratio_median`, median(paired)],
         [`${label}.stream_cpu_ratio_spread`, Math.max(...paired) - Math.min(...paired)],
         [`${label}.stream_cpu_ratio_min`, Math.min(...paired)],
         [`${label}.stream_cpu_ratio_max`, Math.max(...paired)],
