@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, memo } from "react";
 import { useT } from "./i18n";
 import { Notice } from "./NoticeSlot";
 import type { HostOverload } from "./overloadNoticeModel";
@@ -6,7 +6,7 @@ import type { HostOverload } from "./overloadNoticeModel";
 /// "This Mac is overloaded: load 290 on 15 cores, swap 95%" above the composer, dismissible. A
 /// dismissal holds while the machine stays overloaded; once it has been within its limits, the next
 /// overload warns again. Its words only: acpmux decided (host_overload.rs).
-export function OverloadNotice({ state }: { state: HostOverload | undefined }) {
+function OverloadNoticeView({ state }: { state: HostOverload | undefined }) {
   const t = useT();
   const [dismissed, setDismissed] = useState(false);
   const over = state?.overloaded === true;
@@ -34,3 +34,7 @@ export function OverloadNotice({ state }: { state: HostOverload | undefined }) {
     </Notice>
   );
 }
+
+// The pane draws again on every streamed token (its snapshot is new each time); these take no props that change
+// with it, so they draw only when their own props or state do (bench/transcript-scroll-roundtrip.bench.ts, STREAM=1).
+export const OverloadNotice = memo(OverloadNoticeView);
