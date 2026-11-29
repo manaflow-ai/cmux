@@ -1,4 +1,4 @@
-@testable import CmuxNextDesign
+@testable import CmuxNextSettings
 import Foundation
 import Testing
 
@@ -12,14 +12,17 @@ import Testing
         timeline.watcherFired(now: Self.at(0))
         timeline.mark(.main, now: Self.at(0.010))
         timeline.mark(.read, now: Self.at(0.030))
-        timeline.repaintCommitted(started: Self.at(0.035), now: Self.at(0.060))
         timeline.mark(.applied, now: Self.at(0.070))
+        timeline.mark(.slots, now: Self.at(0.120))
         let entry = try #require(timeline.recent.last)
-        let stamps: [ThemeReloadTimeline.Step: Double] = [.watcher: 0, .main: 0.010, .read: 0.030, .repaint: 0.060, .applied: 0.070]
+        let stamps: [ThemeReloadTimeline.Step: Double] = [.watcher: 0, .main: 0.010, .read: 0.030, .applied: 0.070, .slots: 0.120]
         #expect(entry.at == stamps.mapValues { Self.at($0).timeIntervalSince1970 })
-        #expect(abs((entry.repaintMilliseconds ?? 0) - 25) < 0.001)
-        #expect(entry.report["repaint_ms"] != nil)
-        #expect(entry.report["watcher"] == 1000)
+        guard case .array(let rows) = timeline.report, case .object(let row) = rows.first else {
+            Issue.record("report is not an array of objects")
+            return
+        }
+        #expect(row["watcher"] == .number(1000))
+        #expect(row["coalesced"] == .number(0))
     }
 
     @Test func foldsEventsWaitingForMainIntoOneReload() {
@@ -38,7 +41,6 @@ import Testing
     @Test func ignoresStepsWithNoSaveAndKeepsTheLastFew() {
         let timeline = ThemeReloadTimeline()
         timeline.mark(.read)
-        timeline.repaintCommitted(started: Date())
         #expect(timeline.recent.isEmpty)
         for index in 0..<(ThemeReloadTimeline.capacity + 3) {
             timeline.watcherFired(now: Self.at(Double(index)))
@@ -48,12 +50,15 @@ import Testing
         #expect(timeline.recent.first?.at[.watcher] == 1003)
     }
 
-    @Test func aRepaintLongAfterTheReadIsNotItsRepaint() {
+    @Test func stampsNothingOnAnAppliedReloadButALateSlotAnswer() {
         let timeline = ThemeReloadTimeline()
         timeline.watcherFired(now: Self.at(0))
-        timeline.mark(.read, now: Self.at(0.02))
+        timeline.mark(.slots, now: Self.at(0.01))  // before applied: not this reload's answer yet
         timeline.mark(.applied, now: Self.at(0.03))
-        timeline.repaintCommitted(started: Self.at(5), now: Self.at(5.01))
-        #expect(timeline.recent[0].at[.repaint] == nil)
+        timeline.mark(.read, now: Self.at(0.04))
+        #expect(timeline.recent[0].at[.read] == nil)
+        #expect(timeline.recent[0].at[.slots] == nil)
+        timeline.mark(.slots, now: Self.at(5))  // past the window
+        #expect(timeline.recent[0].at[.slots] == nil)
     }
 }
