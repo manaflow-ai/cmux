@@ -77,7 +77,8 @@ final class MacScreenViewerOverlay: MacScreenThemedView {
     private let toolbar: MacScreenToolbarView
     private let edge = CALayer()
     private let pill = MacScreenPictureMark()
-    /// The handle a hidden bar leaves at the top center (``MacScreenTopBarRules/handle``); it takes its own clicks.
+    /// The handle a hidden bar leaves at the top center (``MacScreenTopBarRules/handle``). It lives in the pane beside the
+    /// toolbar, not in this overlay: the overlay takes no clicks, and a glass inside it blanked the picture in captures.
     private let handle = MacScreenTopBarHandle()
     /// The keyboard went to the other Mac when last seen (a release brings the bar back, ``MacScreenTopBarRules/releaseReveals``).
     private var wasCapturing = false
@@ -110,17 +111,11 @@ final class MacScreenViewerOverlay: MacScreenThemedView {
         addSubview(statsPanel)
         handle.isHidden = true
         handle.onReveal = { [weak self] in self?.reveal() }
-        addSubview(handle)
         track()
     }
 
     override var isFlipped: Bool { true }
-    /// Only the shown handle takes a click; everything else goes to the picture.
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        guard !handle.isHidden, let superview else { return nil }
-        let local = convert(point, from: superview)
-        return handle.frame.contains(local) ? handle : nil
-    }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     /// The handle or a keyboard release brings the bar back, and it fades again after the idle delay.
     private func reveal() {
@@ -326,12 +321,21 @@ final class MacScreenViewerOverlay: MacScreenThemedView {
     /// Whether the top-center handle shows now (tests).
     var handleShown: Bool { !handle.isHidden }
 
+    /// Puts the handle in the pane right above the toolbar (the overlay's frame is the pane's bounds, so one rect serves).
+    private func placeHandle() {
+        guard !handle.isHidden, let pane = toolbar.superview else { return }
+        if handle.superview !== pane { pane.addSubview(handle, positioned: .above, relativeTo: toolbar) }
+        let size = MacScreenTopBarHandle.size
+        handle.frame = CGRect(x: (paneBounds.width - size.width) / 2, y: Metrics.space1, width: size.width, height: size.height).integral
+        handle.resolveColors()
+    }
+
     /// The handle shows while the bar is hidden over a live picture, where the reveal has one.
     private func syncHandle(barShown: Bool) {
         let hidden = barShown || !model.topBarReveal.rules.handle || !model.viewerLook.style.toolbarAutoHide || !model.isLive
         guard handle.isHidden != hidden else { return }
         handle.isHidden = hidden
-        if !hidden { needsLayout = true }
+        if !hidden { placeHandle() }
     }
 
     // MARK: Layout
@@ -346,10 +350,7 @@ final class MacScreenViewerOverlay: MacScreenThemedView {
         edge.cornerCurve = .continuous
         edge.isHidden = mark != .controlling || picture.isEmpty
         CATransaction.commit()
-        if !handle.isHidden {
-            let size = MacScreenTopBarHandle.size
-            handle.frame = CGRect(x: (paneBounds.width - size.width) / 2, y: Metrics.space1, width: size.width, height: size.height).integral
-        }
+        placeHandle()
         if !statsPanel.isHidden, !picture.isEmpty {
             let size = statsPanel.fittingSize
             let inset = Metrics.space4
