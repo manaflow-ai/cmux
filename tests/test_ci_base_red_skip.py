@@ -86,12 +86,17 @@ class BaseRedSkip(unittest.TestCase):
                          ["base_red=false"])
 
     def test_workflows_pass_a_fallback_token(self):
-        for name in ("cmux-next-guards.yml", "cloud-journey-pr.yml", "cmux-next.yml"):
+        sites = {"cmux-next-guards.yml": 1, "cloud-journey-pr.yml": 1, "cmux-next.yml": 2, "pr-pipeline.yml": 1,
+                 "cmux-next-pr-pipeline-linux-batch.yml": 1}
+        for name, count in sites.items():
             with open(os.path.join(WORKFLOWS, name), encoding="utf-8") as fh:
                 text = fh.read()
-            # The App token reads first: its own quota keeps the base-red walk off GITHUB_TOKEN.
-            self.assertIn("GH_TOKEN: ${{ steps.base-red-token.outputs.token || github.token }}", text, name)
-            self.assertIn("GH_TOKEN_FALLBACK: ${{ steps.base-red-token.outputs.token && github.token || '' }}", text, name)
+            # Their own App's pushed token reads first (leo-workspace quota-goblin-9021, actions_only): not
+            # GITHUB_TOKEN's bucket, and not the routing App installation the controller and 57 steps share.
+            self.assertEqual(text.count("GH_TOKEN: ${{ secrets.BASE_RED_READ_TOKEN || github.token }}"), count, name)
+            self.assertEqual(
+                text.count("GH_TOKEN_FALLBACK: ${{ secrets.BASE_RED_READ_TOKEN && github.token || '' }}"), count, name)
+            self.assertNotIn("id: base-red-token", text, name)
 
     def test_cmux_next_reads_the_base_only_when_cargo_is_routed(self):
         """The walk reads up to 61 pages on github.token; a PR run that does not route cargo (its only reader)
@@ -99,7 +104,7 @@ class BaseRedSkip(unittest.TestCase):
         with open(os.path.join(WORKFLOWS, "cmux-next.yml"), encoding="utf-8") as fh:
             lines = fh.read().splitlines()
         gate = "steps.route.outputs.fast_tier_cargo != 'false'"
-        for step_id in ("base-red-token", "base-red"):
+        for step_id in ("base-red",):
             at = lines.index(f"        id: {step_id}")
             cond = lines[at + 1]
             self.assertTrue(cond.lstrip().startswith("if:"), step_id)
