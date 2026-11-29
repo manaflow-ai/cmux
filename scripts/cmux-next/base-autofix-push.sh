@@ -116,6 +116,8 @@ output_areas() {
       # The Cargo locks (base-autofix.sh --locks) follow every Cargo manifest (autofix-areas.sh locks); before
       # cmux-tui/*, which would claim cmux-app-ffi's lock for formatting.
       Cargo.lock | */Cargo.lock) echo locks ;;
+      # The phone's app-level API contract (base-autofix.sh 5b2); unclaimed, it would never land on a moved tip.
+      cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.json | cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.surface.json) echo phoneapi ;;
       # The iPhone app's uniffi Swift bindings (base-autofix.sh 5a).
       cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/*) echo iosffi ;;
       # Undeclared jobs recorded as runs-always (base-autofix.sh 6, job_inputs.py fix).
