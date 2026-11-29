@@ -68,6 +68,9 @@ await requireBrowserLane("agent-pane-paste-anywhere.test.ts", async () => {
     await page.locator(PROMPT).waitFor();
     await page.waitForFunction(() => document.activeElement?.classList.contains("ProseMirror"));
     await page.keyboard.type("compare the retry policies");
+    // Send stays disabled while the chat's sign-in preflight reads (App.tsx authBlock, "Checking…"),
+    // and a Return then keeps the draft: press it once Send takes it, as a person does.
+    await page.locator("button.acpmux-send:not([disabled])").waitFor();
     await page.keyboard.press("Enter");
     const bubble = page.locator(".cv-user__bubble", { hasText: "compare the retry policies" });
     await bubble.waitFor();
