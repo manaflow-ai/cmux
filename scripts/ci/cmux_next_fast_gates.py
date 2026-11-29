@@ -147,7 +147,7 @@ def web_needed(repo: Path, base: str, merge: str) -> bool:
 # first (11 of the gate's 13 checks; typecheck and the bundle matrix are the gate's own). 2026-11-28: web lint 220 s
 # beside webviews checks 280 s on the same runner, the same scripts twice. The post-merge workflow keeps the full run.
 WEB_LINT_RUNS = ("check:effect-cleanup", "check:browser-lanes", "check:fixed-waits", "check:whole-list-rows",
-                 "check:design-tokens", "check:ui-review", "check:catalog-keys", "check:catalog-unused",
+                 "check:unbounded-list-maps", "check:design-tokens", "check:ui-review", "check:catalog-keys", "check:catalog-unused",
                  "check:popup-hover-reveals", "check:surface-bypass", "check:status-outside-dot")
 
 
@@ -170,12 +170,14 @@ def web_lint_runs_webviews(repo: Path, base: str, merge: str) -> bool:
 # base merge's webviews type check is this gate's or no one's: cmux#49052 merged at 01:27Z on 2026-11-22 (66beef47)
 # on webview checks run 12 h earlier, before #48989 moved the code its new `foldsPrompt` read sat in, and the merged
 # tree's `Cannot find name 'foldsPrompt'` failed 13 of 23 Nightly runs (cmuxterm-hq#19108). About 1-2 minutes.
-CHECK_INPUTS = re.compile(r"^webviews/|\.xcstrings$|^cmux-tui/crates/acpmux/spec/")
+# schemas/: the generated-block drift checks' sources (fast_gate_webviews_checks.py GENERATED_DRIFT), so a schema
+# edit without its regeneration fails here too.
+CHECK_INPUTS = re.compile(r"^webviews/|\.xcstrings$|^cmux-tui/crates/acpmux/spec/|^schemas/")
 
 
 def checks_needed(repo: Path, event: str, base: str, merge: str) -> bool:
     """Whether the webviews checks gate runs: on a dispatch, or a pull request that changes one of their inputs
-    (CHECK_INPUTS: webviews/, a string catalog, the acpmux protocol spec)."""
+    (CHECK_INPUTS: webviews/, a string catalog, the acpmux protocol spec, schemas/)."""
     if event == "workflow_dispatch":
         return True
     changed = git(repo, "diff", "--name-only", base, merge).stdout.split()

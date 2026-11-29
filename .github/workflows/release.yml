@@ -972,6 +972,8 @@ jobs:
         if: steps.guard_release_assets.outputs.skip_all != 'true'
         env:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          STABLE_DELTA_BASES: ${{ vars.STABLE_DELTA_BASES || '3' }}
         run: |
           if [ -z "$SPARKLE_PRIVATE_KEY" ]; then
             echo "Missing SPARKLE_PRIVATE_KEY secret" >&2
@@ -985,7 +987,49 @@ jobs:
           if [ -f scripts/cmux-next/legacy-appcast-item.xml ]; then
             export SPARKLE_LEGACY_APPCAST_ITEM_FILE=scripts/cmux-next/legacy-appcast-item.xml
           fi
-          ./scripts/sparkle_generate_appcast.sh cmux-macos.dmg "$GITHUB_REF_NAME" appcast.xml
+          # Sparkle deltas from the last STABLE_DELTA_BASES stable releases (Leo, 2026-11-29: "and are we
+          # doing hte incremental downloads for ios and mac app?"). Until now every stable update was the
+          # whole DMG; NIGHTLY has had deltas since hq#13299. A base whose app embeds another Sparkle key is
+          # dropped (a delta from it can never install). Any failure here publishes full-only, as before:
+          # a Mac without a matching delta downloads the DMG.
+          rm -f cmux-macos-*.delta
+          previous="${RUNNER_TEMP:-/tmp}/previous-stable-dmgs"
+          rm -rf "$previous"
+          bases=0
+          if bases="$(python3 scripts/ci/previous_stable_dmgs.py --repo "$GITHUB_REPOSITORY" --tag "$GITHUB_REF_NAME" \
+              --count "$STABLE_DELTA_BASES" --asset cmux-macos.dmg --out "$previous")"; then
+            bash scripts/ci/drop-previous-nightlies-with-other-sparkle-key.sh "$previous" "$SPARKLE_PUBLIC_KEY" || true
+            bases="$(find "$previous" -maxdepth 1 -name '*.dmg' | wc -l | tr -d ' ')"
+          else
+            echo "::warning title=stable deltas::could not fetch earlier stable DMGs; this release is full-only"
+            bases=0
+          fi
+          with_deltas=false
+          if [ "$bases" != 0 ]; then
+            if SPARKLE_PREVIOUS_ARCHIVES_DIR="$previous" SPARKLE_MAXIMUM_DELTAS="$bases" SPARKLE_KEEP_ONLY_ARCHIVE_ITEM=1 \
+                ./scripts/sparkle_generate_appcast.sh cmux-macos.dmg "$GITHUB_REF_NAME" appcast.xml; then
+              with_deltas=true
+            else
+              echo "::warning title=stable deltas::building deltas from $bases earlier release(s) failed; this release is full-only"
+              rm -f cmux-macos-*.delta appcast.xml
+            fi
+          fi
+          if [ "$with_deltas" != true ]; then
+            ./scripts/sparkle_generate_appcast.sh cmux-macos.dmg "$GITHUB_REF_NAME" appcast.xml
+            if grep -q 'sparkle:deltas' appcast.xml; then
+              echo "ERROR: a full-only appcast must contain the full archive only" >&2
+              exit 1
+            fi
+          fi
+          {
+            echo "### Stable Sparkle deltas"
+            echo "full DMG: $(wc -c < cmux-macos.dmg | tr -d ' ') bytes; bases: $bases"
+            for delta in cmux-macos-*.delta; do
+              [ -f "$delta" ] || continue
+              echo "- $delta: $(wc -c < "$delta" | tr -d ' ') bytes"
+            done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          rm -rf "$previous"
           # macOS /bin/bash 3.2 can report "unbound variable" from a script with
           # an EXIT trap and still exit 0; dry run 34227505375 (2026-09-08)
           # uploaded a DMG with no appcast that way. The feed must exist, carry
@@ -1022,6 +1066,7 @@ jobs:
             appcast.xml
             appcast-arm64.xml
             appcast-x86_64.xml
+            cmux-macos-*.delta
             remote-daemon-assets/cmuxd-remote-*
             docs/mdm/com.manaflow.cmux.*
             docs/mdm/cmux-example.mobileconfig
@@ -1043,6 +1088,7 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --tag "$GITHUB_REF_NAME" \
             --github-output "$GITHUB_OUTPUT" \
             --immutable cmux-macos.dmg \
+            --optional-immutable 'cmux-macos-*.delta' \
             --immutable 'remote-daemon-assets/cmuxd-remote-*' \
             --immutable 'docs/mdm/com.manaflow.cmux.*' \
             --immutable docs/mdm/cmux-example.mobileconfig \
