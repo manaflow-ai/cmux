@@ -190,6 +190,9 @@ struct AAMacScreenViewerGalleryTests {
         if state.barFaded, state.reveal?.rules.autoHide == true {
             // What the idle timer does after 2.5 s live (it runs only in a key window): the bar fades, the handle shows.
             pane.view.chrome.overlay.fadeForGallery()
+            // The reveals with a handle leave it at the top center; the others leave nothing.
+            let rules = try #require(state.reveal).rules
+            #expect(pane.view.chrome.overlay.handleShown == rules.handle, "\(state.name): handle shown")
         }
         pane.view.chrome.toolbar.resolveColors()
         pane.view.chrome.card.resolveColors()

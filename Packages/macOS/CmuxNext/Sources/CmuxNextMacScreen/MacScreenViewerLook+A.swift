@@ -319,6 +319,8 @@ final class MacScreenViewerOverlay: MacScreenThemedView {
         showToolbar(false)
         toolbar.autoHidden = true
         toolbar.alphaValue = 0
+        needsLayout = true
+        layoutSubtreeIfNeeded()
     }
 
     /// Whether the top-center handle shows now (tests).
