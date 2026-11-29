@@ -4,6 +4,7 @@
 Each case builds a two-commit repo (HEAD^1 the base, HEAD the change) whose checker prints what the file `out`
 holds and exits red when it holds a line, and runs the wrapper in it.
 """
+import fnmatch
 import os
 import re
 import shutil
@@ -112,7 +113,9 @@ class OptOutsTest(unittest.TestCase):
         users = [k for k, v in t.items() if "new_red_only.sh" in v["run"]]
         self.assertGreaterEqual(len(users), 14)
         for k in users:
-            self.assertIn("scripts/ci/new_red_only.sh", t[k]["inputs"], k)
+            # a step's inputs cover the wrapper by its path, a glob, or its generated inputs_from list
+            listed = t[k]["inputs"] + ((ROOT / t[k]["inputs_from"]).read_text().split() if t[k].get("inputs_from") else [])
+            self.assertTrue(any(fnmatch.fnmatchcase("scripts/ci/new_red_only.sh", g) for g in listed), k)
 
 
 if __name__ == "__main__":
