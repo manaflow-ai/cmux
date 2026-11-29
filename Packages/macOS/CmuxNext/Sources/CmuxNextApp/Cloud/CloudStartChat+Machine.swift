@@ -56,7 +56,7 @@ extension CloudStartChat {
     /// Connects the send's pinned machine or creates and pins one sized for the chat.
     func machine(for start: AgentPaneCloudStart, from origin: Origin, cli: CloudMoveCLI, invocation: ActionInvocation,
                  direct: Bool = true, unreachable: [String] = [], goneAttempt: Int = 1, pick: () async -> CloudWorkPick?) async throws -> (CloudMachineSession, CloudMoveCLI.StartChatPlan, AgentSessionAttachClient.ClaudeAuth?) {
-        let (machines, cloud, account, workspace, connection) = (services.machines, services.cloud, origin.account, origin.workspace, origin.connection)
+        let (machines, cloud, account, workspace) = (services.machines, services.cloud, origin.account, origin.workspace)
         await CloudWait.firstList(loaded: { cloud.hasLoadedCurrentMachines }, signedIn: { cloud.isSignedIn }) { _ = await cloud.refresh() } // Rust's `list_wait`; the card shows the machine step meanwhile
         try await importKeptSends(cli)
         try Self.checkAccount(account, now: cloud.account, listCurrent: cloud.hasLoadedCurrentMachines)
@@ -110,7 +110,14 @@ extension CloudStartChat {
             invocation.arguments["machine"] = .string(created.machineID)
         }
         let id = invocation.arguments["machine"]?.stringValue, text = CloudStartCore().accountText(account)
-        do { return try await cloud.startGate.entering(id ?? "") { try await cli.releasing(made: plan.madeForStart ? id : nil, key: start.key, account: text, sameAccount: { account == cloud.account }, delete: { try await cloud.deleteMachine($0) }) { // held from before its connect, so its handshake's automatic update never restarts it under the start (cmux#55519); a failed pin, attach or route deletes a machine made for this start
+        do { return try await connect(planned: id, account: text, plan: plan, for: start, from: origin, cli: cli, invocation: invocation, pick: pick)
+        } catch let failure as CloudMove.Failure where plan.fallsBack && start.machine == nil && failure.retry?.machineID != nil && failure.retry?.machineID == id && !Task.isCancelled { // Rust's `falls_back`: the automatic pick's reused machine (paused, stuck starting) never connected or resumed, so it plans again without it (a new one, or another of the person's)
+            cloud.logger.info("cloud start chat: reused machine \(id ?? "", privacy: .public) did not connect; planning without it"); return try await machine(for: start, from: origin, cli: cli, invocation: invocation, direct: direct, unreachable: unreachable + [id ?? ""], pick: pick) }
+    }
+
+    /// `machine(for:)`'s pin, connect and route of `id` under its start gate (one call, so the fallback's `catch where` never wraps the closure: that crashed the Release -Onone frontend, signal 6).
+    private func connect(planned id: String?, account text: String, plan: CloudMoveCLI.StartChatPlan, for start: AgentPaneCloudStart, from origin: Origin, cli: CloudMoveCLI, invocation: ActionInvocation, pick: () async -> CloudWorkPick?) async throws -> (CloudMachineSession, CloudMoveCLI.StartChatPlan, AgentSessionAttachClient.ClaudeAuth?) {
+        let (machines, cloud, account, workspace, connection) = (services.machines, services.cloud, origin.account, origin.workspace, origin.connection); return try await cloud.startGate.entering(id ?? "") { try await cli.releasing(made: plan.madeForStart ? id : nil, key: start.key, account: text, sameAccount: { account == cloud.account }, delete: { try await cloud.deleteMachine($0) }) { // held from before its connect, so its handshake's automatic update never restarts it under the start (cmux#55519); a failed pin, attach or route deletes a machine made for this start
             // Beside the link's connect (nothing on the machine, cmux#45953): the pin, this Mac's own record, and a new machine's route report (no spare read it ahead), whose exec (1.9-2.5 s) ran after the 8-11 s connect until 2026-11-25; one that does not say the chat starts is read again after (leo: "when you press enter, the stuff should just start playing").
             let pinMachine = plan.machine == nil ? id : nil, key = start.key
             async let pinned: Void = { @MainActor in if let pinMachine { _ = try Self.checked(await cli.startChatPin(key: key, account: text, machine: pinMachine, workspace: workspace)) } }()
@@ -126,16 +133,8 @@ extension CloudStartChat {
             session.machine = cloud.setup.machineEnvironment(session.machine, ensured: plan.ensuredEnvironment, account: account, defaults: cloud.move.ledger)
             let launchConnection = await cloud.setup.launchConnection(connection)
             let endpoint = launchConnection?.endpointCredentials == true, subscription = launchConnection?.subscriptionCredentials == true
-            let capability = AgentSessionAttachClient.credentialsCapability(harness: start.harness, nativeKey: endpoint,
-                                                                                      subscription: subscription)
-            if endpoint {
-                try await CloudOutdatedMachine.requireCapability(
-                    holds: { services.agentTabs.holdsTabs(session.daemon) && session.daemon.supports(capability) },
-                    lacks: { !session.daemon.supports(capability) },
-                    update: { await CloudMachineUpdates.updateNow(machineID, services: services) },
-                    missing: CloudMove.Failure(message: CloudMachineRoute.tooOld, retry: .move(machineID: machineID))
-                )
-            }
+            let capability = AgentSessionAttachClient.credentialsCapability(harness: start.harness, nativeKey: endpoint, subscription: subscription)
+            if endpoint { try await CloudOutdatedMachine.requireCapability(holds: { services.agentTabs.holdsTabs(session.daemon) && session.daemon.supports(capability) }, lacks: { !session.daemon.supports(capability) }, update: { await CloudMachineUpdates.updateNow(machineID, services: services) }, missing: CloudMove.Failure(message: CloudMachineRoute.tooOld, retry: .move(machineID: machineID))) }
             try Self.requireEndpointHarness(launchConnection?.launchHarness, on: session, subscription: subscription)
             let (choice, refusal): (CloudSetup.Choice, CloudSetup.Refusal?) = origin.readiness.choice.claudeAuth == .team
                 ? (origin.readiness.choice, nil)
@@ -155,9 +154,7 @@ extension CloudStartChat {
                 requiresCredentialCapability: endpoint) { @MainActor [services] in _ = await CloudMachineUpdates.updateNow(machineID, services: services) } // checked first: updated only when it lacks what a start uses
             timeline?.mark("machine.route")
             return (session, plan, choice.claudeAuth == .team && connection == nil ? .team : nil)
-        } } } catch let failure as CloudMove.Failure where plan.fallsBack && start.machine == nil && failure.retry?.machineID != nil && failure.retry?.machineID == id && !Task.isCancelled { // Rust's `falls_back`: the automatic pick's reused machine (paused, stuck starting) never connected or resumed, so it plans again without it (a new one, or another of the person's)
-            cloud.logger.info("cloud start chat: reused machine \(id ?? "", privacy: .public) did not connect; planning without it"); return try await machine(for: start, from: origin, cli: cli, invocation: invocation, direct: direct, unreachable: unreachable + [id ?? ""], pick: pick) }
-    }
+        } } }
 
     /// A current daemon can report that an endpoint's runner is missing from this machine.
     static func requireEndpointHarness(_ harness: String?, on session: CloudMachineSession, subscription: Bool) throws {
