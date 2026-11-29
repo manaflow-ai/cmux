@@ -404,7 +404,12 @@ publish_pointer() { # <prefix> <work dir> <archive generation>
         echo "r2-cache: pointer $prefix names a newer save (generation $current > $generation); left as is"
         return 0
       fi
-      (( 10#$current == 10#$generation )) && return 0
+      # The same run already published it: done only if the pointer names this key. A second key that
+      # run saves under the prefix (another leg, a later step) still moves the pointer to itself.
+      if (( 10#$current == 10#$generation )); then
+        [[ "$(request_to "$work/current" "$url")" == 200 ]] || return 1
+        [[ "$(head -c 512 "$work/current" | tr -d '[:space:]')" == "$(tr -d '[:space:]' < "$work/pointer")" ]] && return 0
+      fi
       etag="$(header etag "$work/headers")"
       [[ -n "$etag" ]] || return 1
       condition="If-Match: $etag"

@@ -892,6 +892,10 @@ jobs:
     outputs:
       state: ${{ steps.status.outputs.state }}
     steps:
+      - name: Record the job's deadline for rate-limit waits
+        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
+        run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 15 * 60 ))" >> "$GITHUB_ENV"'
+
       # The cmux-bot App's own REST budget, as pr-router.yml's cmux/land-tier and cmux-next.yml's same-tree statuses
       # post with. The job's GITHUB_TOKEN draws on the repository's budget, which every workflow drains: on
       # 2026-11-25 run 45554419892 judged cmux#46179 green, its post was refused for that budget and ended green,
@@ -1015,6 +1019,12 @@ jobs:
               exit 1
             fi
             echo "::warning title=GitHub API budget::$CONTEXT ($state) refused for the rate limit on every token (try $tries); posting again in ${soonest}s"
+            # The job's deadline (JOB_END_EPOCH, scripts/ci/job_deadline.sh): a wait the runner would cut off is a named red, not a cancel.
+            if [ -n "${JOB_END_EPOCH:-}" ] && [ "${soonest:-0}" -gt $((JOB_END_EPOCH - 90 - $(date +%s))) ]; then
+              until_z="$(date -u -d "@$(($(date +%s) + soonest))" +%H:%MZ 2>/dev/null || date -u -r "$(($(date +%s) + soonest))" +%H:%MZ)"
+              echo "::error title=GitHub rate limit::rate-limited until $until_z; not waiting ${soonest}s: the job ends first (JOB_END_EPOCH). Rerun after $until_z."
+              exit 1
+            fi
             sleep "$soonest"
           done
 
