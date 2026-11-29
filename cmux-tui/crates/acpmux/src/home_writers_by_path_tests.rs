@@ -106,6 +106,14 @@ const ALLOWED: &[(&str, &str, &str, &str)] = &[
      `home_fs` makes folders 0700 and files 0600, which would lock qemu out of the overlays.",
     ),
     (
+        "src/cli/chats.rs",
+        "*",
+        "fs::write",
+        "`chats export --output PATH` writes the export where the person named, a path of theirs \
+     from the command line, not the home (the taint's over-approximation), and `home_fs::write` \
+     would narrow their file to 0600.",
+    ),
+    (
         "src/agent_host/scope_kill.rs",
         "end_own_scope",
         "fs::write",

@@ -17,17 +17,17 @@ pub(super) const STEER: &str = "After a compaction, call chat_history with a ran
 pub(super) fn tool() -> Value {
     json!({
         "name": NAME,
-        "description": "Read this chat's earlier history from its pack, e.g. after a compaction (10 to 50 ms; seconds the first time on a large chat). No range or seq: the OUTLINE, one line a turn (range id <session>@<first>-<last>, start ms, records, the first 160 bytes asked), newest first, at most 200 turns. range: that turn's DIGEST, at most 32 KiB: asks, replies, each tool call's input and the first 600 bytes of its result, a cut result naming its seq. seq: ONE RECORD whole as JSON, 64 KiB a call (pass nextOffset as offset for the rest). Read-only; the newest records may not be packed yet (packedThroughSeq; fresh=true packs them first, slow).",
+        "description": "This chat's earlier history from its pack, e.g. after a compaction (10 to 50 ms; seconds first on a large chat). No range or seq: the OUTLINE, a line a turn (range id <session>@<first>-<last>, start ms, records, the first 160 bytes asked), newest first, at most 200 turns. range: that turn's DIGEST, at most 32 KiB: asks, replies, each tool call's input and its result's first 600 bytes (a cut one names its seq). seq: ONE RECORD as JSON, 64 KiB a call (nextOffset as offset for more). Read-only; the newest records may not be packed (packedThroughSeq; fresh=true packs them, slow).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "range": {"type": "string", "description": "A range id from the outline or your summary: <session>@<first>-<last>."},
+                "range": {"type": "string", "description": "An outline or summary range id: <session>@<first>-<last>."},
                 "seq": {"type": "integer", "minimum": 1, "description": "A record's seq, as a digest names it."},
                 "offset": {"type": "integer", "minimum": 0, "description": "With seq: a previous answer's nextOffset."},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Outline: how many turns (default 50)."},
-                "before": {"type": "integer", "minimum": 0, "description": "Outline: the turns before this line (an older-turns note gives it)."},
+                "before": {"type": "integer", "minimum": 0, "description": "Outline: turns before this line (an older-turns note gives it)."},
                 "compacted": {"type": "boolean", "description": "Outline: only the turns the newest compaction summarized."},
-                "fresh": {"type": "boolean", "description": "Pack the newest records first (slow on a large chat)."}
+                "fresh": {"type": "boolean", "description": "Pack the newest records first (slow if large)."}
             }
         }
     })
