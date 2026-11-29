@@ -912,10 +912,12 @@ export const APT_ARCHIVE_DOWN_MARK = "/tmp/apt-deb-archive-down";
  * changes nothing in the image; a version the archive dropped only costs the slower mirror. Safe to re-run: a file
  * already in `dir` with the locked sha256 is kept. POSIX sh: the browser role's phases run under dash.
  *
- * An archive that does not connect (curl 6, 7 or 28) is marked down (APT_ARCHIVE_DOWN_MARK) and skipped after that,
- * instead of costing every file its connect timeout and retries. Each curl is bounded by what is left of
- * `budgetSeconds`; when the budget is spent the run exits 1 naming the pin and the curl log, and a run again keeps
- * every .deb it verified.
+ * An archive that does not answer (curl 6, 7 or 28) is skipped for the rest of the batch: each .deb would otherwise
+ * spend about 60 s (a 20 s connect timeout, retried twice) on it before the snapshot, and roll 46240902473
+ * (2026-11-29, archive.ubuntu.com not answering on port 80) timed out apt-ubuntu-download-1-of-5 at 300 s three times.
+ * The skip is recorded in APT_ARCHIVE_DOWN_MARK, so later batches and retry runs on the VM skip it too (roll
+ * 46244050158 paid the stall again in batches 1 and 2). Each curl is bounded by what is left of `budgetSeconds`; when
+ * the budget is spent the run exits 1 naming the pin and the curl log, and a run again keeps every .deb it verified.
  */
 export function aptDebFetchCommand(debs: Readonly<Record<string, AptDeb>>, pins: readonly string[], snapshotUri: string, dir: string, budgetSeconds = APT_DEB_FETCH_BUDGET_S): string {
   const log = "/tmp/apt-deb-fetch.log";
@@ -924,14 +926,16 @@ export function aptDebFetchCommand(debs: Readonly<Record<string, AptDeb>>, pins:
     'fetch_deb() { pin="$1"; f="$2"; sha="$3"; size="$4"; shift 4;',
     `if printf '%s  %s\\n' "$sha" "$f" | sha256sum -c --quiet - >/dev/null 2>&1; then kept=$((kept+1)); return 0; fi;`,
     'for u in "$@"; do',
-    `case "$u" in ${UBUNTU_ARCHIVE}*) if [ -e ${down} ]; then continue; fi;; esac;`,
+    // A mark left by an earlier file or run (it holds the curl code) skips the archive without trying it again.
+    `case "$u" in ${UBUNTU_ARCHIVE}*) if [ -e ${down} ]; then archive_dead=\${archive_dead:-$(cat ${down})}; skipped=$((skipped+1)); continue; fi;; esac;`,
     'left=$((deadline - $(date +%s)));',
     `if [ "$left" -le 5 ]; then tail -20 ${log}; echo "apt-deb: the ${budgetSeconds} s fetch budget ran out at $pin ($u); a run again keeps the $((kept+archive+snapshot)) .debs verified"; exit 1; fi;`,
     'rm -f "$f.part"; rc=0;',
     `curl -fsSL --retry 2 --connect-timeout 20 --max-time "$left" --retry-max-time "$left" --speed-limit 4096 --speed-time 60 -o "$f.part" "$u" 2>>${log} || rc=$?;`,
     `if [ "$rc" = 0 ] && [ "$(stat -c %s "$f.part")" = "$size" ] && printf '%s  %s\\n' "$sha" "$f.part" | sha256sum -c --quiet - >/dev/null 2>&1; then`,
     `mv -f "$f.part" "$f"; case "$u" in ${UBUNTU_ARCHIVE}*) archive=$((archive+1));; *) snapshot=$((snapshot+1));; esac; return 0; fi;`,
-    `case "$u:$rc" in ${UBUNTU_ARCHIVE}*:6|${UBUNTU_ARCHIVE}*:7|${UBUNTU_ARCHIVE}*:28) : >${down}; echo "apt-deb: the archive did not connect (curl $rc) at $u; the snapshot serves the rest" | tee -a ${log} >&2;; esac;`,
+    // Resolve (6), connect (7) or timeout/stall (28): the archive is not answering, not missing one file (a 404 is 22).
+    `case "$u:$rc" in ${UBUNTU_ARCHIVE}*:6|${UBUNTU_ARCHIVE}*:7|${UBUNTU_ARCHIVE}*:28) archive_dead=$rc; echo $rc >${down}; echo "apt-deb: the archive did not answer (curl $rc) at $u; the snapshot serves the rest" | tee -a ${log} >&2;; esac;`,
     `echo "apt-deb: $u did not serve the locked file (curl $rc)" >>${log}; done; rm -f "$f.part"; return 1; }`,
   ].join(" ");
   const snapshot = snapshotUri.endsWith("/") ? snapshotUri : `${snapshotUri}/`;
@@ -940,7 +944,7 @@ export function aptDebFetchCommand(debs: Readonly<Record<string, AptDeb>>, pins:
     const urls = [`${UBUNTU_ARCHIVE}${deb.path}`, `${snapshot}${deb.path}`].map(sq).join(" ");
     return `fetch_deb ${sq(pin)} ${sq(aptDebFile(dir, deb))} ${deb.sha256} ${deb.size} ${urls} || { tail -20 ${log}; echo ${sq(`no mirror served ${pin} with its locked sha256`)}; exit 1; }`;
   });
-  return [`mkdir -p ${sq(dir)}`, "kept=0; archive=0; snapshot=0", `deadline=$(($(date +%s) + ${budgetSeconds}))`, fetchDeb, ...calls, `echo "debs ${pins.length}: kept $kept, archive $archive, snapshot $snapshot"`].join("; ");
+  return [`mkdir -p ${sq(dir)}`, "kept=0; archive=0; snapshot=0; skipped=0; archive_dead=", `deadline=$(($(date +%s) + ${budgetSeconds}))`, fetchDeb, ...calls, `echo "debs ${pins.length}: kept $kept, archive $archive, snapshot $snapshot\${archive_dead:+, archive unreachable (curl $archive_dead), skipped for $skipped}"`].join("; ");
 }
 
 /**
