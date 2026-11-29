@@ -861,10 +861,28 @@ jobs:
       # A hand push compiles on its own commit, inside a taken window too (base-coalesce.yml); lander merges coalesce.
       run_direct_pushes: true
 
+  # CI_POSTMERGE_BATCH (cmuxterm-hq RFD 0200's post-merge row, hq#40428; off unless the repo variable is 'on'):
+  # the feat-cmux-next push's heavy jobs run on the first push of each CI_POSTMERGE_BATCH_MINUTES window (default
+  # 30, tools/postmerge_batch_shadow.py's EVERY_MIN), covering every merge since the last tip that ran; base-red-watch
+  # bisects a red over that range (base-coalesce.yml). A coalesced push reads as superseded (push-head-preflight
+  # current=false), the state every push already takes when a newer one lands. Unset or any other value: this job
+  # is skipped, its output is empty and push-head-preflight answers as before.
+  postmerge-batch:
+    if: ${{ vars.CI_POSTMERGE_BATCH == 'on' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && inputs.same_tree_sha == '' }}
+    permissions:
+      actions: read
+    uses: ./.github/workflows/base-coalesce.yml
+    with:
+      key: cmux-next-postmerge-batch
+      hold_minutes: ${{ fromJSON(vars.CI_POSTMERGE_BATCH_MINUTES || '30') }}
+      # A hand push still runs on its own commit (base-coalesce.yml); lander merges batch.
+      run_direct_pushes: true
+
   # Why: 2026-11-26-push-head-preflight.md
   push-head-preflight:
     # Why: note-87. A pull request skips it (its step only asks on a feat-cmux-next push; dependents take a
     # pull request as current): about 7,000 PR runs a day held a runner to print current=true.
+    needs: [postmerge-batch]
     if: ${{ !cancelled() && (inputs.same_tree_sha == '') && github.event_name != 'pull_request' }}
     name: cmux-next push head preflight
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && github.run_attempt == 1 && 'cmux-linux' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt == 1 && 'cmux-linux' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
@@ -884,10 +902,14 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           SERVER_URL: ${{ github.server_url }}
           GH_TOKEN: ${{ github.token }}
+          POSTMERGE_BATCH_RUN: ${{ needs.postmerge-batch.outputs.run }}
         run: |
           set -euo pipefail
           current=true
-          if [[ "$EVENT_NAME" == push && "$REF" == refs/heads/feat-cmux-next ]]; then
+          if [[ "$EVENT_NAME" == push && "$REF" == refs/heads/feat-cmux-next && "$POSTMERGE_BATCH_RUN" == false ]]; then
+            current=false
+            echo "CI_POSTMERGE_BATCH: $SHA is inside a taken batch window; its window's run covers it."
+          elif [[ "$EVENT_NAME" == push && "$REF" == refs/heads/feat-cmux-next ]]; then
             authorization="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
             remote_sha="$(timeout 15 git -c "http.extraHeader=Authorization: Basic $authorization" \
               ls-remote "${SERVER_URL}/${REPOSITORY}.git" "$REF" 2>/dev/null | awk 'NR==1{print $1}')" || remote_sha=""
