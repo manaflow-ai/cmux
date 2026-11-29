@@ -27,6 +27,13 @@ pub struct LinkTimings {
     pub handshake: Duration,
     /// A ping goes out this often; any byte from the peer counts as an answer.
     pub ping_every: Duration,
+    /// A quiet link (`Peer::link_quiet`: ready, nothing waiting on it, unused for
+    /// `peer_demand::QUIET_AFTER`) waits this long after each answered ping for its next one,
+    /// not `ping_every` (`ACPMUX_PEER_QUIET_PING_MS`, 0 off). The wait past `ping_every` is not
+    /// counted as the peer's silence, and any use, frame or request puts the link back on
+    /// `ping_every` at once: a link in use is checked exactly as before. Under `DOUBT_AFTER`
+    /// (`peer_paths.rs`) with room for a round trip, so the path never reads in doubt.
+    pub quiet_ping_every: Option<Duration>,
     /// The link is dropped after this many intervals without a byte from the peer, at first:
     /// a link to a peer that answers late gets more (`SilenceBudget`).
     pub ping_misses: u32,
@@ -82,6 +89,10 @@ impl Default for LinkTimings {
             // sub-second type things". At 6 s, detection was 93% of a dead host's recovery
             // (scripts/measure/fleet-recovery-bench.py, N=20: detect 6256 of 6761 ms p50).
             ping_every: Duration::from_millis(500),
+            // Each ping costs this daemon about 150 us of CPU (sessions_scale, cmux#66462): at
+            // 500 ms that was 6.2% idle CPU at 200 machines nobody used. A quiet link pings each
+            // 2 s instead; one in use, at 500 ms.
+            quiet_ping_every: Some(Duration::from_secs(2)),
             ping_misses: 4,
             fixed_silence: false,
             rtt_adaptive: true,
@@ -108,7 +119,16 @@ impl LinkTimings {
         if let Some(n) = secs("ACPMUX_PEER_PING_SECS") {
             t.ping_every = Duration::from_secs(n);
             t.fixed_silence = true;
+            // A fixed ping is the ping: no quieter one unless that is set too.
+            t.quiet_ping_every = None;
         }
+        if let Some(ms) = std::env::var("ACPMUX_PEER_QUIET_PING_MS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+        {
+            t.quiet_ping_every = (ms > 0).then(|| Duration::from_millis(ms));
+        }
+        t.quiet_ping_every = t.quiet_ping_every.filter(|every| *every > t.ping_every);
         if let Some(n) = std::env::var("ACPMUX_PEER_REPLACE_SECS")
             .ok()
             .and_then(|v| v.trim().parse::<f64>().ok())

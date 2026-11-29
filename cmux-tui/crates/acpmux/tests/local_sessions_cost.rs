@@ -36,6 +36,7 @@ const HERMETIC: daemon_env::Process = daemon_env::Process::deny().keep(&[
     "ACPMUX_COST_SETTLE_SECS",
     "ACPMUX_COST_DAEMON_BIN",
     "ACPMUX_COST_DHAT_DIR",
+    "ACPMUX_COST_DHAT_TOP",
 ]);
 
 use serde_json::{Value, json};
@@ -215,6 +216,15 @@ struct Daemon {
 
 impl Drop for Daemon {
     fn drop(&mut self) {
+        // SIGTERM first: a `dhat-heap` daemon writes its profile on the way out (SIGKILL loses it).
+        if std::env::var_os("ACPMUX_COST_DHAT_DIR").is_some()
+            && matches!(self.child.try_wait(), Ok(None))
+        {
+            use wait_timeout::ChildExt as _;
+            // SAFETY: the pid is this test's own child, not yet reaped.
+            unsafe { libc::kill(self.child.id() as i32, libc::SIGTERM) };
+            let _ = self.child.wait_timeout(Duration::from_secs(60));
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
         let _ = std::fs::remove_file(&self.socket);
@@ -481,6 +491,15 @@ fn duress(daemon: &Daemon, ids: &[String], k: usize) -> Value {
 
 #[test]
 #[ignore = "manual: minutes of chats made per N; run on a fleet Mac or Linux CI"]
+/// With `ACPMUX_COST_DHAT_DIR` (a `dhat-heap` daemon), the heap of the daemon `tag` by
+/// acpmux allocation site: `COST-DHAT {"tag", "heap"}` (gb held at its peak, eb at its exit).
+fn heap_sites(tag: &str) {
+    let Some(dir) = std::env::var_os("ACPMUX_COST_DHAT_DIR") else { return };
+    let top = env_or("ACPMUX_COST_DHAT_TOP", 40);
+    let heap = dhat_sites::attribute(&PathBuf::from(dir).join(format!("dhat-{tag}.json")), top);
+    println!("COST-DHAT {}", json!({"tag": tag, "heap": heap}));
+}
+
 fn daemon_cost_per_local_chat() {
     let ns: Vec<usize> = std::env::var("ACPMUX_COST_NS")
         .unwrap_or_else(|_| "0,25,100,300".into())
@@ -506,6 +525,7 @@ fn daemon_cost_per_local_chat() {
             warm["makeMs"] = json!(make_ms);
             warm["watchBytes"] = json!(bytes.load(Ordering::Relaxed));
             drop(daemon);
+            heap_sites(&format!("{n}w"));
             let daemon = Daemon::start(home.scratch.path(), &home.home, &format!("{n}c"));
             let started = Instant::now();
             let (lines, bytes) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
@@ -521,6 +541,7 @@ fn daemon_cost_per_local_chat() {
             let under = (n == largest && n > 0).then(|| duress(&daemon, &ids, streaming.min(n)));
             (warm, cold, under)
         };
+        heap_sites(&format!("{n}c"));
         let row = json!({"n": n, "attached": attached.min(n), "warm": warm, "cold": cold, "duress": under});
         println!("COST-ROW {row}");
         rows.push(row);
