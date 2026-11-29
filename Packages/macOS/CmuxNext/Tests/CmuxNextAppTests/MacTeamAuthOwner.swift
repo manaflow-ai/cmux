@@ -75,3 +75,14 @@ actor MacTeamAuthOwner: InstallAuthTransport {
                           "team": team, "grant": "grant_1", "expires_at": Date().addingTimeInterval(600).timeIntervalSince1970 * 1000])
     }
 }
+
+extension Data {
+    /// Decodes base64url without padding (RFC 4648 section 5). The tests' owner reads the Mac's
+    /// keys and signatures with it; it came from CmuxInstallAuthCore, which the Mac no longer
+    /// links (#57047), so CmuxNextAppTests stopped compiling.
+    init?(base64URLEncoded text: String) {
+        var base64 = text.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        base64 += String(repeating: "=", count: (4 - base64.count % 4) % 4)
+        self.init(base64Encoded: base64)
+    }
+}
