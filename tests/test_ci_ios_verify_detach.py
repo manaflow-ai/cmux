@@ -50,7 +50,9 @@ class Detach(unittest.TestCase):
 
     def test_controller_without_check_runs_waits_and_its_exit_is_the_verdict(self):
         self.assertEqual(dispatch([], out=(0, "cmux-ci: step c0ffee12 (simulator)\n"))[0]["result"], "pass")
-        self.assertEqual(dispatch([], out=(1, "boom\n"))[0]["result"], "fail")
+        self.assertEqual(dispatch([], out=(1, "cmux-ci: step c0ffee12 (simulator)\nboom\n"))[0]["result"], "fail")
+        # No step id: the controller never took it (run_result), so it is not a test red.
+        self.assertEqual(dispatch([], out=(1, "boom\n"))[0]["result"], "error")
 
     def test_open_step_is_not_sent_again(self):
         run, seen = dispatch([{"id": "j1", "step_key": key(), "state": "queued"}])
