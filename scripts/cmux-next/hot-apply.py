@@ -313,14 +313,16 @@ def git(repo: Path, *args: str, check: bool = True) -> str:
 
 
 def have_commit(repo: Path, sha: str) -> bool:
-    """SHA is in REPO, fetched from origin when it is not yet."""
+    """SHA is in REPO, fetched when it is not yet: from origin, else the public repository (fetch_remotes), one commit
+    deep in a shallow checkout. A fleet step's source is shallow with no origin, so an origin-only fetch never found
+    a commit there (ui-proof-look.sh, 2026-11-29); a fetch without a depth into it pulls the whole history behind SHA."""
     def present() -> bool:
         return subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{sha}^{{commit}}"],
                               capture_output=True).returncode == 0
     if present():
         return True
-    git_fetch(repo, "origin", sha)
-    return present()
+    depth = ["--depth=1"] if git(repo, "rev-parse", "--is-shallow-repository", check=False) == "true" else []
+    return any(git_fetch(repo, "--no-tags", *depth, remote, sha) and present() for remote in fetch_remotes(repo))
 
 
 def is_ancestor(repo: Path, older: str, newer: str) -> bool:
@@ -482,9 +484,12 @@ BUNDLE_COMMIT_FILES = ("cmux-tui.version", "acpmux.version")
 
 def git_fetch(repo: Path, *args: str) -> bool:
     """`git fetch -q ARGS` in REPO, bounded by FETCH_SECONDS: False when it failed or hung. Not `fetch`: that name is
-    the HTTP read fetch_kept uses, and a second def of it replaced the first (tests/test_hot_apply_fetch_names.py)."""
+    the HTTP read fetch_kept uses, and a second def of it replaced the first (tests/test_hot_apply_fetch_names.py).
+    Auto-gc off: a fetch's detached `gc --auto` rewrites a shallow checkout's .git/shallow while the caller's next
+    fetch reads it, which then dies "shallow file has changed since we read it" (scripts/measure/fetch-commit.sh)."""
     try:
-        return subprocess.run(["git", "-C", str(repo), "fetch", "-q", *args], capture_output=True,
+        return subprocess.run(["git", "-C", str(repo), "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+                               "fetch", "-q", *args], capture_output=True,
                               timeout=FETCH_SECONDS).returncode == 0
     except subprocess.TimeoutExpired:
         return False
