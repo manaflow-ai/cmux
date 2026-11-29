@@ -3,7 +3,7 @@
 //! the command in help and errors, and `daemon_prefix` is what the detached
 //! daemon is started with (`<current exe> <prefix…> daemon run`).
 
-use crate::cli::command::{Cli, Command, RouterCmd, aliases, flatten};
+use crate::cli::command::{Cli, Command, aliases, flatten};
 use crate::cli::errors;
 use crate::cli::run::run_client;
 use crate::daemon::{DaemonOptions, connect};
@@ -323,21 +323,24 @@ fn parse(args: Vec<OsString>, invocation: Invocation) -> Parsed {
     let build_grammar = |front_door| {
         crate::cli::help_examples::attach(Cli::command(), front_door).name(name).bin_name(name)
     };
-    let mut grammar = build_grammar(false);
+    // A call that parses never shows help, so it parses with the bare grammar: walking the
+    // examples onto every command (`help_examples::attach`) was most of what an `acpmux ls`,
+    // `send` or `register` spent before its first syscall, and on a host at load 10x its cores
+    // each millisecond of CPU waits its turn (the duress bench's cpu leg: `start` 750 ms of a
+    // 1,099 ms `ls` p99). Help, a refusal or a recovery reparses with the examples attached.
+    let mut grammar = Cli::command().name(name).bin_name(name);
     let json_out = argv.iter().take_while(|a| *a != "--").any(|a| a == "--json");
     let matches = match grammar.try_get_matches_from_mut(argv.clone()) {
         Ok(matches) => matches,
+        // `--version` reads no example.
+        Err(e) if e.kind() == clap::error::ErrorKind::DisplayVersion => e.exit(),
         // A flag another command takes says which, and what this one does instead; a root word
         // a command group takes names that command; under --json any other is the envelope.
         Err(e) => {
             // Only help and errors need front-door spellings. Normal calls use the
             // unchanged engine grammar, including its canonical variant names.
-            let e = if name == "cmux agent" {
-                grammar = build_grammar(true);
-                grammar.try_get_matches_from_mut(argv.clone()).err().unwrap_or(e)
-            } else {
-                e
-            };
+            grammar = build_grammar(name == "cmux agent");
+            let e = grammar.try_get_matches_from_mut(argv.clone()).err().unwrap_or(e);
             let refusal = crate::cli::unknown_flag::explain(&e, &grammar, &argv, at, name)
                 .or_else(|| crate::cli::unknown_command::explain(&e, &grammar, &argv, at, name));
             if let Some(refusal) = refusal {
@@ -423,18 +426,6 @@ async fn async_main(parsed: Parsed) -> Result<()> {
         None => {
             let client = connect(true).await?;
             crate::tui_entry::run(client, None).await
-        }
-        #[cfg(unix)]
-        Some(Command::Router(RouterCmd::Serve)) => {
-            cmux_coderouter::serve(crate::config::home()).await
-        }
-        // Windows: the router's folder owner-only, its admin socket a local
-        // socket that refuses peers of another user (server/windows_socket.rs).
-        #[cfg(windows)]
-        Some(Command::Router(RouterCmd::Serve)) => {
-            let home = crate::config::home();
-            crate::owner_only::private_dir(&home.join("router"))?;
-            cmux_coderouter::serve_with_admin(home, crate::server::router_admin).await
         }
         Some(Command::DaemonRun {
             listen,
