@@ -58,6 +58,7 @@ import json, os, pathlib, signal, socket as net, sys, threading
 home = {home}
 socket = {socket}
 args = sys.argv[1:]
+{master}
 # session_move.rs PLAIN_SCRIPT, the folder a move makes on the target, by its exact text:
 # other scripts (the carry's APPLY_SCRIPT) also read `d` and `mkdir -p`.
 PLAIN = 'read -r d || exit 2; mkdir -p -- "$d"'
@@ -102,6 +103,7 @@ else:
 "#,
         home = serde_json::to_string(&target.home.to_string_lossy()).unwrap(),
         socket = serde_json::to_string(&target.socket.to_string_lossy()).unwrap(),
+        master = super::session_move::FAKE_MASTER,
     );
     let ssh = bin.join("ssh");
     std::fs::write(&ssh, script).unwrap();

@@ -2,6 +2,49 @@
 use super::*;
 use std::os::unix::fs::PermissionsExt;
 
+/// The host's master as real ssh keeps it, for the fake `ssh`s here (Python, run right after
+/// `args` is read). A daemon's stream to an ssh peer rides its host's master since #66464
+/// (`peer_ssh_channel.rs`): it logs the master in (`-f -N`, which leaves the `-S` ControlPath)
+/// and asks it for a forward (`-O forward -L SOCK:127.0.0.1:PORT`), then connects to SOCK. The
+/// forward binds SOCK before it returns and carries each connection as this same script's
+/// `-W 127.0.0.1:PORT`, so every fake's tunnel (its delay, its port) is the stream's either way.
+/// Without it the login exits 1, the link reads it as a failed login and never comes up.
+/// The listener ends with the daemon that asked for it.
+pub(super) const FAKE_MASTER: &str = r#"
+def fake_master():
+    import socket as net, subprocess
+    if '-f' in args and '-N' in args:
+        if '-S' in args:
+            open(args[args.index('-S') + 1], 'a').close()
+        sys.exit(0)
+    if '-O' not in args or args[args.index('-O') + 1] != 'forward':
+        return
+    local, to = args[args.index('-L') + 1].split(':', 1)
+    owner = os.getppid()
+    listener = net.socket(net.AF_UNIX, net.SOCK_STREAM)
+    listener.bind(local)
+    listener.listen(64)
+    if os.fork():
+        os._exit(0)
+    os.setsid()
+    listener.settimeout(1)
+    while os.path.exists(local):
+        try:
+            os.kill(owner, 0)
+        except OSError:
+            break
+        try:
+            conn, _ = listener.accept()
+        except OSError:
+            continue
+        conn.settimeout(None)
+        subprocess.Popen([sys.executable, os.path.abspath(sys.argv[0]), '-W', to],
+                         stdin=conn.fileno(), stdout=conn.fileno(), stderr=subprocess.DEVNULL)
+        conn.close()
+    os._exit(0)
+fake_master()
+"#;
+
 /// Stand in only for the SSH operations the CLI needs. No host SSH, credentials or network are
 /// used; the socket symlink reaches the other test daemon's real RPC server.
 ///
@@ -24,6 +67,7 @@ home = {home}
 socket = {socket}
 link = {link}
 args = sys.argv[1:]
+{master}
 # session_move.rs PLAIN_SCRIPT, the folder a move makes on the target, by its exact text:
 # other scripts (the carry's APPLY_SCRIPT) also read `d` and `mkdir -p`.
 PLAIN = 'read -r d || exit 2; mkdir -p -- "$d"'
@@ -162,6 +206,7 @@ else:
         home = serde_json::to_string(&target_home.to_string_lossy()).unwrap(),
         socket = serde_json::to_string(&target_socket.to_string_lossy()).unwrap(),
         link = link.map_or("None".to_owned(), |(port, delay)| format!("({port}, {delay})")),
+        master = FAKE_MASTER,
     );
     let ssh = bin.join("ssh");
     std::fs::write(&ssh, script).unwrap();
