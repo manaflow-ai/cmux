@@ -3,7 +3,7 @@
 //! ```text
 //! cmux-vmd --listen 127.0.0.1:7070 --token-file /etc/cmux-vmd/token \
 //!          [--root /var/lib/cmux-vmd] [--firecracker /usr/local/bin/firecracker] \
-//!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused]
+//!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--raw-guest-io]
 //!          [--block-smtp] [--conn-rate N] [--egress-mbit N] [--egress-pool IP,IP] [--quarantine-smtp N] [--quarantine-rate N]
 //!          [--forward-bind 127.0.0.1]   # where port forwards listen; loopback unless set
 //! cmux-vmd fleet fill|place VxG [--host NAME=ORIGIN]... [--registry PATH] ...   (see cmux_vmd::fleet)
@@ -49,9 +49,14 @@ async fn main() -> Result<()> {
             cfg.limits.block_smtp = true;
             continue;
         }
+        // Files and exec output cross the vsock as raw bytes, not base64 in JSON (Config::raw_guest_io).
+        if flag == "--raw-guest-io" {
+            cfg.raw_guest_io = true;
+            continue;
+        }
         if flag == "-h" || flag == "--help" {
             println!(
-                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--credproxy-rules PATH] [--credproxy-port N] [--block-smtp] [--conn-rate N] [--egress-mbit N] [--egress-pool IP,IP] [--quarantine-smtp N] [--quarantine-rate N] [--forward-bind IP]\n       cmux-vmd fleet fill|place VxG ... (cmux-vmd fleet --help)"
+                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--credproxy-rules PATH] [--credproxy-port N] [--block-smtp] [--conn-rate N] [--egress-mbit N] [--egress-pool IP,IP] [--quarantine-smtp N] [--quarantine-rate N] [--forward-bind IP] [--raw-guest-io]\n       cmux-vmd fleet fill|place VxG ... (cmux-vmd fleet --help)"
             );
             return Ok(());
         }

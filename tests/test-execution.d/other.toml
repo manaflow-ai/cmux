@@ -344,6 +344,10 @@ path = "tests/test_feature_flag_review_lead_time.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_fetch_no_recurse_submodules.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_fetch_run_artifact.py"
 lane = "linux-guard"
 
@@ -884,6 +888,10 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 path = "tests/test_prepush_no_verdict_never_subtracts.py"
 lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). Pins that each layer of scripts/cmux-next/prepush-gate.py that subtracts the base's findings never subtracts a run that gave no verdict (a crash or a timeout alike on both sides); run python3 tests/test_prepush_no_verdict_never_subtracts.py yourself after changing one (a few seconds, no build)."
+
+[[test]]
+path = "tests/test_previous_stable_dmgs.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_privacy_hosts_from_gate.py"
