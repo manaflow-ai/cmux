@@ -95,6 +95,38 @@ class ReadTest(unittest.TestCase):
             chat({"elements": [{"role": "AXTextArea", "label": "Type a question", "element_index": 3},
                                {"role": "AXButton", "label": "This Mac", "element_index": 4}]})
 
+
+    def test_the_plan_is_read_from_the_server_and_named_in_the_failure(self):
+        """Run 46205074618 failed "no Runs On" with no plan value, so the account and the app could not be told apart."""
+        import io
+        import json
+        import tempfile
+        import urllib.request
+        store = Path(tempfile.mkdtemp()) / "store.json"
+        store.write_text(json.dumps({"accessToken": "tok"}))
+        sent = []
+
+        class Reply(io.BytesIO):
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        def urlopen(request, timeout):
+            sent.append((request.full_url, request.headers.get("Authorization"), json.loads(request.data)))
+            return Reply(json.dumps({"value": {"plan_state": "none", "plan_id": None, "max_size": None}}).encode())
+        old = rb.lkr.rpc, urllib.request.urlopen
+        rb.lkr.rpc = lambda sock, method, timeout=0: {"backend": "https://api.example/", "team_id": None}
+        urllib.request.urlopen = urlopen
+        try:
+            plan = rb.server_plan("sock", store)
+        finally:
+            rb.lkr.rpc, urllib.request.urlopen = old
+        self.assertEqual(sent, [("https://api.example/v1/read", "Bearer tok", {"op": "cloud.plan.get", "params": {}})])
+        self.assertEqual(plan["plan_state"], "none")
+        self.assertNotIn("tok", json.dumps(plan))
+        self.assertEqual(rb.plan_text(plan), "none (plan_id None, max_size None)")
+        self.assertTrue(rb.plan_text({"error": "no backend"}).startswith("unread (no backend"))
+
     def toggle(self, screens):
         """step_toggle on a stand-in chat whose tree is SCREENS[face] for the chip's face, plus the menu once open."""
         state = {"face": "Auto · This Mac", "open": False}
