@@ -95,6 +95,7 @@ fn the_watch_checks_at_most_every_two_and_a_half_seconds() {
 
 #[tokio::test(start_paused = true)]
 async fn the_own_beat_rests_while_the_serve_loop_beats() {
+    // test-hook-allow: holds no hook; this test's own runtime_stall::Gate (two counters and a Notify), read by nothing else
     static TEST_GATE: Gate = Gate::new();
     let serving = TEST_GATE.serving();
     let _beat = tokio::spawn(TEST_GATE.own_beat());
