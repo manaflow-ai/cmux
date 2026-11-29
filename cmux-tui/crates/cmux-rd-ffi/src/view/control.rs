@@ -58,6 +58,8 @@ pub const CONTROL_TAGS: &[&str] = &[
     "cursor_shape",
     "clipboard",
     "stats",
+    "view_size",
+    "resized",
 ];
 
 fn default_class() -> String {

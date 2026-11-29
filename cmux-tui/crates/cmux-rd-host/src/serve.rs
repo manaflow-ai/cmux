@@ -744,6 +744,11 @@ fn serve_session(
     if crate::clipboard::offered(setup.clipboard && !view_only, display) {
         host_caps.push(cmux_rd_core::service::caps::CLIPBOARD_TEXT);
     }
+    // The desktop follows the viewer's pane while the session runs, where this host owns it
+    // (a Linux host's own virtual display; stream_resize.rs).
+    if crate::stream::offers_view_resize(&cfg) {
+        host_caps.push(cmux_rd_core::service::caps::VIEW_RESIZE);
+    }
     let negotiated = match negotiate(&service, &caps, &[SERVICE_DESKTOP], &host_caps) {
         Ok(n) => n,
         Err(refusal) => {
