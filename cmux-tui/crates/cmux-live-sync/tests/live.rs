@@ -1,6 +1,8 @@
 //! Both sides for real: two folders, two watchers, the leader dialing the follower over a
 //! socketpair a test can cut (a paused VM, a dropped network, a Mac asleep) and restore.
 
+#![cfg(unix)] // cmux-live-sync is unix-only (src/lib.rs).
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::net::UnixStream;
