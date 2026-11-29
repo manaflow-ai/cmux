@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46205617646",
+  "recorded_at": "2026-11-29T00:38:24Z",
+  "reason": "cmux-tui abc24123ced0 changes the image's cmux-tui (pinned 3a1c1bf8475a)",
+  "dry_run": false,
+  "cmux_tui": "abc24123ced0b60df1e21294a49ded41b861ac50",
+  "fixes": [
+    {
+      "sha": "5f47fe06f5192c059b0543af70ed4cf67a565fac",
+      "mergedAt": "2026-11-28T23:03:04Z",
+      "subject": "egress: seed cloud_wire_watch and cloud_pair_invite_watch (fixes base's red seeded check) (#65666)"
+    },
+    {
+      "sha": "892c26980bff99cf6bf4c1da16c4c8d34d45f8a7",
+      "mergedAt": "2026-11-28T23:00:10Z",
+      "subject": "cmux cloud start-chat: one trace id per start, with phase spans (#65555)"
+    },
+    {
+      "sha": "5a33dd035cb88cf32a441bd1cb942924c5514a9b",
+      "mergedAt": "2026-11-28T14:58:55-08:00",
+      "subject": "agent chat: /fork while a turn runs; chat new skips the read barrier (#59876) (#62810)"
+    },
+    {
+      "sha": "3133e4c583be5afe51d48c4af2de64b5b160ac9a",
+      "mergedAt": "2026-11-28T22:58:34Z",
+      "subject": "base red fix: regenerate merged schema index and linux licenses (#65679)"
+    },
+    {
+      "sha": "f74ab2a2212ade07db7f8fe4bafb8ff29957a660",
+      "mergedAt": "2026-11-28T22:57:55Z",
+      "subject": "acpmux test: the setup-token withdrawal test's fake sends system/init only on a turn, as Claude Code does (#65214)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-29T00:38:24Z",
+    "snapshot_id": "sh-fd73f70ef1de4bcbbe746a98f68dfd16",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46205617646): 35 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "e7b6536a41bbfbcb8758f1579776a57cb83f3d6e",
+    "image": "cloud-native-auto-abc24123-46205617646-1",
+    "revision": "ci-46205617646-1",
+    "at": "2026-11-29T00:38:24Z"
+  },
+  "rolled_back": false
+}
