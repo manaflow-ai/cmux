@@ -347,6 +347,18 @@ public final class MockAgentSession: AgentSessionSource {
                             createdAt: second.addingTimeInterval(41), branch: summary.branch, head: "4d81e0c", files: 5,
                             complete: false, skipped: 1),
         ]
+        // Shots-only fixture (cmux#56949 Visual-diff): who_else and wrap_up under the cmux-agent server name.
+        let renamed = Date().addingTimeInterval(-60)
+        emit(.userMessage(text: "Who else is on frame.rs?", promptId: "p-ca", turnId: "cmux-agent-1", attachments: [], at: renamed))
+        emit(.turnStarted(turnId: "cmux-agent-1", at: renamed))
+        replayWhoElseCall(id: "ca-who", title: "mcp__cmux-agent__who_else")
+        emit(.update(.agentMessageChunk(text: "transport-switch is editing frame.rs.", messageId: "ca-m1")))
+        emit(.update(.toolCall(ACPToolCall(
+            id: "ca-wrap", title: "mcp__cmux-agent__wrap_up", kind: .other, status: .completed,
+            rawInput: .object(["recap": .string("Renamed the agent server to cmux-agent."), "ask": .string("Land it?"),
+                               "actions": .array([.string("Land"), .string("Hold")])])
+        ))))
+        emit(.turnResult(turnId: "cmux-agent-1", status: .completed, errorText: nil, at: renamed.addingTimeInterval(20)))
     }
 
     // MARK: List stress rig
