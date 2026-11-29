@@ -26,8 +26,8 @@ import type { RetryModel } from "./retryModelSections";
 import type { QueuedMessageActionsValue } from "./QueuedMessageCard";
 
 export type TurnActions = {
-  /// Cloud chats can fork their current machine and transcript into one sibling. The action is
-  /// intentionally latest-turn-only until platform checkpoint inputs are available.
+  /// Try another approach under the latest finished turn: the chat forks through it on its own machine
+  /// into a side chat beside it, which is asked at once to take another route (TRY_ANOTHER_APPROACH_PROMPT).
   tryAnotherApproach?: (throughSeq: number) => Promise<void>;
   /// Back to before this turn (a sent prompt's rewind, MessageActions.tsx RewindButton): `ready`, the
   /// prompt row ids whose turn has a whole-machine Cloud checkpoint taken before it ran, and `before`,
@@ -155,6 +155,12 @@ export const TurnActionsContext = createContext<TurnActions>({});
 /// (App.tsx). Unset where a footer or a prompt draws on its own (a test, a gallery entry): a footer
 /// that offers Retry draws it, and a prompt draws none outside the Messages view.
 export const RetryTargetContext = createContext<{ promptId?: string; footerId?: string } | undefined>(undefined);
+
+/// What Try another approach asks the fork: the fork holds the conversation through the reply, and its folder what
+/// the reply did, so the agent knows the route it took and goes another way from there (cmux#66587).
+/// l10n-allow: a prompt to the agent, not UI
+export const TRY_ANOTHER_APPROACH_PROMPT =
+  "Try another approach to my last request: take a different route from the one you took above, and say briefly how it differs.";
 
 /// Text continuation for harnesses without empty-input resume and for failed-turn recovery.
 /// l10n-allow: a prompt to the agent, not UI

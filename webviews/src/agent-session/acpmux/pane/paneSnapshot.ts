@@ -116,7 +116,6 @@ import {
   forkRefusal,
   forksOnMachine,
   forkToTarget,
-  latestForkSeq,
   messageMenuSessionMatches,
   messageMenuTarget,
   openReportedImage,
@@ -283,7 +282,6 @@ export type PaneSnapshotArgs = {
   setLocalMachineName: React.Dispatch<React.SetStateAction<string | undefined>>;
   setAutoCloudStartKey: React.Dispatch<React.SetStateAction<string | undefined>>;
   setCloudMachineID: React.Dispatch<React.SetStateAction<string | undefined>>;
-  cloudMachineIDRef: React.RefObject<string | undefined>;
   setCloudRepositoryAvailable: React.Dispatch<React.SetStateAction<boolean>>;
   setCloudChatIdentity: React.Dispatch<React.SetStateAction<CloudChatIdentity | undefined>>;
   cloudIdentityBound: React.RefObject<boolean>;
@@ -478,7 +476,6 @@ export function paneSnapshotEffect({
   setLocalMachineName,
   setCloudMachineID,
   setAutoCloudStartKey,
-  cloudMachineIDRef,
   setCloudRepositoryAvailable,
   setCloudChatIdentity,
   cloudIdentityBound,
@@ -2578,14 +2575,6 @@ export function paneSnapshotEffect({
             persist: persistSession,
             focus: () => focusComposer(),
           });
-        },
-        // Cloud's Try another approach is native-owned: it snapshots the current machine,
-        // then asks the child acpmux to fork its latest transcript before opening a sibling.
-        // postNative, never callNative: callNative would pick this same page action again.
-        "chat.tryAnotherApproach": async ({ throughSeq }) => {
-          if (!cloudMachineIDRef.current || Number(throughSeq) !== latestForkSeq(snapshotRef.current?.rows ?? []))
-            return undefined;
-          return postNative("chat.tryAnotherApproach", { throughSeq: Number(throughSeq) });
         },
         // Edit and resend (cx-ncc.60): a fork through the turn before the prompt, which then gets the
         // edited text with the prompt's attachments; the original chat stays as it was.
