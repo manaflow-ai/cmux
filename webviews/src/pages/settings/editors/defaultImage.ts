@@ -1,5 +1,5 @@
 import type { CloudEnvironmentRow } from "../ops";
-import { STATUS } from "../components/CloudEnvironmentsCard";
+import { STATUS } from "../components/cloudEnvironmentStatus";
 
 /** Settings > Cloud > Default Image's value that sends no environment (the chat page's AUTO_ENVIRONMENT). */
 export const DEFAULT_IMAGE_AUTO = "auto";

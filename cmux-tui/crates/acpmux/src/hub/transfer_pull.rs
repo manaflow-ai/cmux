@@ -47,6 +47,9 @@ use super::*;
 use cmux_json::JsonSet as _;
 use futures::future::BoxFuture;
 
+#[path = "transfer_inline.rs"]
+mod transfer_inline;
+
 /// The file in a move's directory naming the target daemon of a hub move.
 pub(super) const TO_HUB: &str = "to-hub";
 /// The page a pull asks for: its base64 fits a circuit frame ([`MAX_FRAME`]) with room.
@@ -320,7 +323,8 @@ impl Hub {
             landed |= e.kind == "transferred_in" && *field(&e.msg, "transferId") == transfer_id;
             !landed
         });
-        landed.then(|| json!({"sessionId": session.id, "cwd": session.meta().cwd}))
+        landed
+            .then(|| json!({"sessionId": session.id, "cwd": session.read_meta(|m| m.cwd.clone())}))
     }
 
     /// The guard of a hub move landing here: this daemon's `webRoots`, and the home folder too
@@ -444,9 +448,11 @@ impl Hub {
             }
         };
         let paging = std::time::Instant::now();
+        // The small files the source sent in the body answer their reads here: no round trip.
+        let mut pages = transfer_inline::Ahead::new(pages, transfer_id, body);
         let manifest = match (inline, pull) {
             (Some(manifest), _) => manifest.clone(),
-            (None, Some(pull)) => pull_manifest(&mut *pages, pull).await?,
+            (None, Some(pull)) => pull_manifest(&mut pages, pull).await?,
             (None, None) => return Err(other_move()),
         };
         if !names_this_move(&manifest) {
@@ -454,6 +460,9 @@ impl Hub {
         }
         let manifest = &manifest;
         let epoch = manifest.get("epoch").and_then(Value::as_u64).unwrap_or(0);
+        // The recorded env a start here would lack (RFD 0181 B7, `transfer_env_ask.rs`): said in
+        // the answer, never a refusal.
+        let env_lacking = self.env_lacking_for_move(body, manifest).await;
         // Op `move` comes only from this person's own daemons (`sameUser`,
         // `mesh_relay_config.rs`), so the chat keeps the origin it had there: their own chat
         // stays theirs, and its local prompts here are owner prompts.
@@ -465,17 +474,27 @@ impl Hub {
             .await?;
         let receive_id = received.get("receiveId").cloned().unwrap_or(Value::Null);
         let (page_count, page_bytes) =
-            self.pull_files(&mut *pages, manifest, transfer_id, &receive_id, Some(epoch)).await?;
+            self.pull_files(&mut pages, manifest, transfer_id, &receive_id, Some(epoch)).await?;
         let mut from = json!({"sessionId": session_id, "via": "hub", "daemonId": source});
         if let Some(host) = source_host.filter(|h| !h.is_empty()) {
             from.set("host", json!(host));
         }
         let pages_ms = paging.elapsed().as_millis() as u64;
+        let (page_reads, inline_pages) = (pages.reads, pages.inline);
         let mut finish = json!({"receiveId": receive_id, "from": from, "epoch": epoch, "cwd": cwd});
         // The source's folder plan: the chat's own folder here, so its manifest rebinds to it.
         if body.get("sameFolder") == Some(&Value::Bool(true)) {
             finish.set("sameFolder", json!(true));
         }
+        // Values the source holds for names a start here lacks (`session move --send-env`,
+        // `transfer_secrets.rs`), asked over the circuit, never the hub: in the in-process finish
+        // only, whose `envAsk` it checks again.
+        let offered = self.pull_offers(&mut pages, transfer_id, body, &env_lacking).await;
+        if let Some(values) = offered.to_finish() {
+            finish.set(crate::chat_secrets::MOVE_FIELD, values);
+            finish.set("envAsk", body.get("envAsk").cloned().unwrap_or(Value::Null));
+        }
+        drop(offered);
         let finishing = std::time::Instant::now();
         let moved = self.transfer_finish(&finish).await?;
         let finish_ms = finishing.elapsed().as_millis() as u64;
@@ -495,15 +514,23 @@ impl Hub {
         };
         let listed_ms = listing.elapsed().as_millis() as u64;
         let finish_steps = moved.get("finishSteps").cloned();
+        let secrets_set = moved.get(super::transfer_secrets::SET_FIELD).cloned();
         let mut moved =
             json!({"sessionId": moved.get("sessionId").cloned().unwrap_or(json!(session_id))});
         moved.set("cwd", json!(cwd));
+        if let Some(set) = secrets_set {
+            moved.set(super::transfer_secrets::SET_FIELD, set);
+        }
+        if !env_lacking.is_empty() {
+            moved.set("envLacking", json!(env_lacking));
+        }
         if pending {
             moved.set("listPending", json!(true));
         }
         moved.set(
             "timings",
             json!({"dialMs": dial_ms, "pages": page_count, "pageBytes": page_bytes,
+                   "pageReads": page_reads, "inlinePages": inline_pages,
                    "pagesMs": pages_ms, "finishMs": finish_ms, "via": via,
                    "listedMs": listed.then_some(listed_ms),
                    "finishSteps": finish_steps}),
@@ -566,7 +593,9 @@ impl Hub {
             return Err(RpcError::invalid_params("listed needs a transfer id and a daemon id"));
         }
         let body = json!({"version": 1, "listed": transfer_id});
-        let key = format!("listed-{transfer_id}");
+        // A new key each ask, as `ask_hub_forget`: a repeat must reach the target again, not
+        // read the first ask's expired receipt.
+        let key = format!("listed-{transfer_id}-{}", uuid::Uuid::now_v7());
         let op = crate::mesh_relay_config::MOVE_OP;
         let wait = MOVED_LISTED_WAIT + ANSWER_WAIT;
         match self.hub_control(daemon, op, body, key, wait).await? {
@@ -643,7 +672,8 @@ impl Hub {
 
     /// A page request of the `TransferSource` circuit from the machine whose Noise-proven hub
     /// key is `from`: served only for a move whose `to-hub` names that machine, and only
-    /// `read`, `renew` and `manifest` (a pulled manifest, [`pull_manifest`]).
+    /// `read`, `renew`, `manifest` (a pulled manifest, [`pull_manifest`]) and `secrets` (values
+    /// its person offered, `transfer_secrets.rs`).
     pub async fn transfer_source_page(
         self: &Arc<Self>,
         from: &str,
@@ -664,6 +694,8 @@ impl Hub {
                 self.transfer_request(&format!("_acpmux/transfer_{m}"), params).await
             }
             "manifest" => manifest_page(&dir, params),
+            // The values this move's person offered, for names the target says it lacks.
+            "secrets" => super::transfer_secrets::serve(transfer_id, params),
             _ => Err(RpcError::method_not_found(m)),
         }
     }
@@ -737,7 +769,12 @@ impl Hub {
     ) -> super::transfer_watch::TargetSays {
         use super::transfer_watch::TargetSays;
         let body = json!({"version": 1, "transferId": transfer_id, "sessionId": session_id});
-        let key = format!("forget-{transfer_id}");
+        // A new key each ask: the hub answers a key it saw with that first message's receipt, so
+        // one forget that expired (the target offline, the hub down) read "expired" at every
+        // later lease and the chat stayed frozen for good (the 2026-11-29 ring: one move
+        // undecided 2 h, every later move refused "being moved already", every send lost). The
+        // target's forget is idempotent (a mark and a scan), so asking again is safe.
+        let key = format!("forget-{transfer_id}-{}", uuid::Uuid::now_v7());
         let op = crate::mesh_relay_config::MOVE_FORGET_OP;
         match self.hub_control(daemon, op, body, key, FORGET_WAIT).await {
             Ok(Ok(Some(result))) => serde_json::from_str::<Value>(&result)
@@ -756,8 +793,8 @@ impl Hub {
     ///   remote source daemon to run its own hub move, and waits for its move JSON row. `DAEMON`
     ///   is the source's hub-stamped id, so this local request never trusts a host or session
     ///   field as authority;
-    /// - `{sessionId, transferId, epoch, manifest, folder, host?, branch?, commit?}`: sends op `move` for
-    ///   that move, begun with `to.hub`, to the daemon it names, and waits for its answer:
+    /// - `{sessionId, transferId, epoch, manifest, folder, host?, branch?, commit?, envAsk?}`:
+    ///   sends op `move` for that move, begun with `to.hub`, to the daemon it names, and waits for its answer:
     ///   `{moved: {sessionId, cwd, ...}}`. A refusal is an error with `data.refused`; no answer in
     ///   time is one with `data.unknown` (the move stays frozen; its watch ends it).
     pub(super) async fn transfer_hub(self: &Arc<Self>, params: &Value) -> Result<Value, RpcError> {
@@ -796,18 +833,51 @@ impl Hub {
                 body.set(key, json!(v));
             }
         }
+        // The recorded env names the target answers about (`transfer_env_ask.rs`).
+        if let Some(ask) = params.get("envAsk").filter(|a| a.is_object()) {
+            body.set("envAsk", ask.clone());
+        }
         if params.get("listAfter") == Some(&Value::Bool(true)) {
             body.set("listAfter", json!(true));
         }
+        // Values the person's CLI offers for the move (`session move --send-env`): held here
+        // for the move only, named in the body and given to the target over the circuit once it
+        // names them lacking (`transfer_secrets.rs`); no value goes in the body.
+        let offer = crate::chat_secrets::Offered::from_finish(
+            crate::chat_secrets::move_offers_on(),
+            params,
+        )
+        .map_err(|refused| pull_error("secrets", refused))?;
+        if !offer.0.is_empty() {
+            body.set(
+                super::transfer_secrets::OFFERS_FIELD,
+                json!(offer.names().collect::<Vec<_>>()),
+            );
+        }
+        let _held = super::transfer_secrets::hold(transfer_id, offer);
         super::transfer_watch::note_activity(&dir, None);
         // A pre-copied move whose target parked its stage's circuit goes over that circuit, its
-        // manifest inline up to a frame (`transfer_park.rs`); else over the hub.
+        // manifest inline up to a frame (`transfer_park.rs`), and its small files with it
+        // (`transfer_inline.rs`: no page round trip in the freeze); else over the hub.
         if let Some(stage_id) = params.get("stageId").and_then(Value::as_str)
             && body.to_string().len() <= MAX_FRAME / 2
-            && let Some(answered) =
-                self.move_over_circuit(&daemon, stage_id, body.clone(), MOVE_WAIT).await
         {
-            return answered;
+            let mut ahead = body.clone();
+            let budget = transfer_inline::INLINE_PAGES_BUDGET;
+            // Read only for a parked circuit: a move the hub carries pulls its pages.
+            let parked = self.has_parked_move(stage_id);
+            let pages = parked.then(|| self.inline_pages(transfer_id, &body["manifest"], budget));
+            if let Some(pages) = pages.filter(|p| !p.is_empty()) {
+                ahead.set("pages", Value::Array(pages));
+            }
+            if ahead.to_string().len() > MAX_FRAME / 2 {
+                ahead = body.clone();
+            }
+            if let Some(answered) =
+                self.move_over_circuit(&daemon, stage_id, ahead, MOVE_WAIT).await
+            {
+                return answered;
+            }
         }
         // A manifest past one hub message goes by reference: the target pulls it.
         let inline_bytes = body.to_string().len();
