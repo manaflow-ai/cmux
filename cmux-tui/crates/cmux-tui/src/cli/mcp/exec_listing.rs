@@ -8,8 +8,10 @@
 //! and, when it differs, the client is told to list the tools again
 //! (`notifications/tools/list_changed`), so a stale entry lasts one answer.
 //!
-//! An entry is keyed by what decides the answer besides the app's catalog: this cmux's version,
-//! the chat's other servers (names and prefixes, not their env: tokens and session ids),
+//! An entry is keyed by what decides the answer besides the app's catalog: this cmux build (its
+//! executable's size and modification time, as every Nightly and DEV build has one version), the
+//! chat's other servers (names, prefixes and what decides each one's tools, `upstream_listing`'s
+//! key: not their env's values, tokens and session ids),
 //! whether its client keeps its own Computer Use first, and Computer Use only. It sits in the
 //! folder of `upstream_listing.rs` (a DEV build's own), with that folder's checks: the person's
 //! own (`0700`, files `0600`), written whole, and a torn or foreign entry reads as none.
@@ -21,10 +23,16 @@ use sha2::{Digest as _, Sha256};
 
 use super::upstream_listing::{private, write_entry};
 
-/// The entry name for a chat whose other servers are `upstreams` (name, prefix).
-pub(super) fn key(upstreams: &[(String, String)], defer: bool, computer_use_only: bool) -> String {
+/// The entry name for a chat whose other servers are `upstreams` (name, prefix, what decides its
+/// tools).
+pub(super) fn key(
+    upstreams: &[(String, String, Option<String>)],
+    defer: bool,
+    computer_use_only: bool,
+) -> String {
     let what = json!({
         "cmux": env!("CARGO_PKG_VERSION"),
+        "build": build(),
         "upstreams": upstreams,
         "defer": defer,
         "computer_use_only": computer_use_only,
@@ -32,6 +40,21 @@ pub(super) fn key(upstreams: &[(String, String)], defer: bool, computer_use_only
     let digest = Sha256::digest(what.to_string().as_bytes());
     let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
     format!("exec-{hex}")
+}
+
+/// This build: its executable's real path, size and modification time, so any rebuild or update
+/// is a new key; the commit it was built from when it says.
+fn build() -> Value {
+    let exe = std::env::current_exe().ok().and_then(|exe| exe.canonicalize().ok());
+    let stamp = exe.as_ref().and_then(|exe| std::fs::metadata(exe).ok()).map(|meta| {
+        let modified = meta
+            .modified()
+            .ok()
+            .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|at| at.as_nanos().to_string());
+        json!([meta.len(), modified])
+    });
+    json!({"exe": exe, "stamp": stamp, "commit": option_env!("CMUX_TUI_BUILD_COMMIT")})
 }
 
 /// The stored answer under `key`, if there is a whole one.
