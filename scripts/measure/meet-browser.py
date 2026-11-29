@@ -870,11 +870,33 @@ class Driver:
         return out
 
 
+def open_failure_evidence(cmux: Cmux, run: str, log) -> None:
+    """What the app held when its first browser open failed (run 7: "new-frontend-browser-tab failed: unknown
+    pane", a pane id the daemon did not know): the app's snapshot, which names the panes and the focused one, and
+    the app's own log for the last 3 minutes, both in report.tgz as open-failure-RUN-*."""
+    base = Path(OPTS.out) / f"open-failure-{run}"
+    try:
+        base.with_name(base.name + "-snapshot.json").write_text(json.dumps(cmux.rpc("snapshot.get", timeout=10), indent=1))
+    except (OSError, TypeError, ValueError) as error:
+        log(f"open failure snapshot: {error}")
+    if not cmux.pid:
+        return
+    try:
+        shown = subprocess.run(["log", "show", "--last", "3m", "--style", "compact", "--info", "--debug",
+                                "--predicate", f"processID == {cmux.pid}"], capture_output=True, text=True, timeout=120)
+        base.with_name(base.name + "-app.log").write_text(shown.stdout[-4_000_000:] + shown.stderr[-2000:])
+        hits = [line for line in shown.stdout.splitlines() if re.search(r"pane|new-frontend|daemon|reconnect", line, re.I)]
+        log(f"open failure: {len(hits)} pane/daemon log lines; last: " + " | ".join(hits[-5:])[:1500])
+    except (OSError, subprocess.SubprocessError) as error:
+        log(f"open failure log show: {error}")
+
+
 def run_cmux(cmux: Cmux, run: str, engine: str, full: bool, meet: bool, log) -> dict:
     out: dict = {"browser": f"cmux {engine}"}
     tab = cmux.open(engine, f"{BASE}/t?run={run}")
     if not tab:
         out["error"] = "tab was not created"
+        open_failure_evidence(cmux, run, log)
         return out
     out["tab"] = tab
     wait_result(run, "info", 30, done=lambda v: True)

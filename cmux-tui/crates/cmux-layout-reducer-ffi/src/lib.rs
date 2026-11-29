@@ -236,6 +236,13 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                 serde_json::to_vec(&sidebar_row_layout::respond(&request))
                     .map_err(|_| ERR_INVALID)?
             }
+            b"sidebar_row_rules" => {
+                use cmux_layout_reducer::sidebar_row_rules;
+                let request: sidebar_row_rules::Request =
+                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
+                serde_json::to_vec(&sidebar_row_rules::respond(&request))
+                    .map_err(|_| ERR_INVALID)?
+            }
             b"sidebar_drag_geometry" => {
                 use cmux_layout_reducer::sidebar_drag_geometry;
                 let request: sidebar_drag_geometry::Request =
@@ -248,6 +255,13 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                 let request: sidebar_region_layout::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
                 serde_json::to_vec(&sidebar_region_layout::respond(&request))
+                    .map_err(|_| ERR_INVALID)?
+            }
+            b"sidebar_region_drop" => {
+                use cmux_layout_reducer::sidebar_region_layout;
+                let request: sidebar_region_layout::DropRequest =
+                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
+                serde_json::to_vec(&sidebar_region_layout::respond_drop(&request))
                     .map_err(|_| ERR_INVALID)?
             }
             b"sidebar_band_heights" => {
@@ -496,6 +510,21 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
                 serde_json::to_vec(&cmux_cloud_start_core::recover::pane_step(&failure))
                     .map_err(|_| ERR_INVALID)?
+            }
+            b"cloud_start_pane_surface" => {
+                #[derive(serde::Deserialize)]
+                struct Request {
+                    #[serde(default)]
+                    code: String,
+                    #[serde(default)]
+                    message: String,
+                }
+                let request: Request = serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
+                serde_json::to_vec(&cmux_cloud_start_core::surface::surface(
+                    &request.code,
+                    &request.message,
+                ))
+                .map_err(|_| ERR_INVALID)?
             }
             b"cloud_start_list_wait" => {
                 #[derive(serde::Deserialize)]
