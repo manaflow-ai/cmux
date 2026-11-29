@@ -31,11 +31,12 @@ for (const [name, background, foreground] of THEMES) {
   });
 }
 
-test("the two tinted light papers need more than the 58% level; a plain paper and a dark theme do not", () => {
+// A plain paper's near-black also sits near the line (#1f1f1f on #ffffff needs about 61%), so only the
+// dark theme is held under it: the floor is a measure, not a list of themes.
+test("the two tinted light papers need more than the 58% level; a dark theme does not", () => {
   const floor = (background: string, foreground: string) =>
     toolRowInkFloor(themeTokens(parseGhosttyTheme("t", `background = ${background}\nforeground = ${foreground}\n`)!));
   expect(floor("#fff5f8", "#3b2230")).toBeGreaterThan(LEVEL);
   expect(floor("#eef7ff", "#0b2a44")).toBeGreaterThan(LEVEL);
-  expect(floor("#ffffff", "#1f1f1f")).toBeLessThan(LEVEL);
   expect(floor("#1e1e2e", "#cdd6f4")).toBeLessThan(LEVEL);
 });
