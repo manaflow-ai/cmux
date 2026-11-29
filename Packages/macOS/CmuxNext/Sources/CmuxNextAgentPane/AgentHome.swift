@@ -25,7 +25,31 @@ public nonisolated struct AgentHome: Sendable, Equatable {
 
     /// `~/Library/Application Support/cmux-next/agent-home`, a DEV build's own folder in a DEV build
     /// (``BuildStatePaths/agentHome``).
-    public static var standard: AgentHome? { AgentHome(base: BuildStatePaths.current.agentHome.path) }
+    public static var standard: AgentHome? {
+        AgentHome(base: anchored(BuildStatePaths.current.agentHome.path))
+    }
+
+    /// The folders a base is built under that the account itself names (HOME, a state root), not
+    /// cmux: one of them may be spelled through a symlink (a walk's `HOME=/tmp/...` is
+    /// `/private/tmp/...` on disk; a home folder on a linked volume), and the base keeps that
+    /// spelling, so ``ensure(_:)`` found a symlink in every path and gave no folder: every new chat
+    /// in a folderless workspace was refused with `transport.path_invalid` (feature-flows
+    /// agent-chat and customize-composer, 2026-11-29). Only that prefix is resolved; a symlink
+    /// at or under the cmux-made folders still gives no folder.
+    static var anchors: [String] {
+        [NextSupport.currentStateRoot?.path, NSHomeDirectory()].compactMap { $0 }
+    }
+
+    /// `base` with its leading anchor (``anchors``) in canonical form, else as given.
+    static func anchored(_ base: String, anchors: [String] = AgentHome.anchors) -> String {
+        for anchor in anchors {
+            let root = (anchor as NSString).standardizingPath
+            guard root.hasPrefix("/"), root != "/", base == root || base.hasPrefix(root + "/"),
+                  let canonical = AcpmuxPathPolicy.canonical(root) else { continue }
+            return canonical + base.dropFirst(root.count)
+        }
+        return base
+    }
 
     /// A workspace id that names a folder: 1 to 128 characters of `[A-Za-z0-9_-]` (the app's
     /// workspace keys are lowercased UUIDs, the store's home workspace is `home`).
