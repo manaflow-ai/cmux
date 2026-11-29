@@ -231,7 +231,7 @@ final class DiffCommentsBridge: NSObject, WKScriptMessageHandlerWithReply {
     /// Resolves a diff path (repository-relative) to a file URL inside
     /// `repoRoot`. Returns nil for empty paths and for paths that escape the
     /// repository root (`..`, absolute paths elsewhere).
-    static func fileURL(repoRoot: String, relativePath: String) -> URL? {
+    nonisolated static func fileURL(repoRoot: String, relativePath: String) -> URL? {
         let trimmed = relativePath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !trimmed.contains("\0") else { return nil }
         let root = URL(fileURLWithPath: repoRoot, isDirectory: true).standardizedFileURL
