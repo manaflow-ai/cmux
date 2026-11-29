@@ -481,6 +481,8 @@ def test_a_partial_in_flight_read_skips_the_tick() -> None:
         runs=[],
         comparison=APP_CHANGE,
         fail_after_first_page_status="in_progress",
+        # A later tick of the hour: the hour's first tick builds uncounted.
+        now_ms=AT_0917,
     )
     assert not should_build(result)
     assert "finish enumerating main nightly runs" in result["warnings"][0]
@@ -493,6 +495,8 @@ def test_a_first_page_in_flight_read_skips_the_tick() -> None:
         runs=[],
         comparison=APP_CHANGE,
         fail_status="in_progress",
+        # A later tick of the hour: the hour's first tick builds uncounted.
+        now_ms=AT_0917,
     )
     assert not should_build(result)
     assert "finish enumerating main nightly runs" in result["warnings"][0]
