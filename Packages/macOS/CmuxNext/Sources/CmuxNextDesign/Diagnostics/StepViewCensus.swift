@@ -51,9 +51,10 @@ enum StepViewCensus {
         let pixels = t.displays.values.reduce(0) { $0 + $1.pixels }
         let shown = t.displays.sorted { $0.value.pixels > $1.value.pixels }.prefix(18)
             .map { "\(name($0.key)):\($0.value.calls):\(Int($0.value.pixels / 1000))" }.joined(separator: ",")
-        logger.debug("\(kind, privacy: .public) step=\(step, privacy: .public) census_layout ms=0.000 n=\(layouts, privacy: .public) top=\(top(t.layouts), privacy: .public)")
-        logger.debug("\(kind, privacy: .public) step=\(step, privacy: .public) census_resize ms=0.000 n=\(resizes, privacy: .public) top=\(top(t.resizes), privacy: .public)")
-        logger.debug("\(kind, privacy: .public) step=\(step, privacy: .public) census_display ms=0.000 n=\(displays, privacy: .public) kpx=\(Int(pixels / 1000), privacy: .public) top=\(shown, privacy: .public)")
+        let layoutTop = top(t.layouts), resizeTop = top(t.resizes), kpx = Int(pixels / 1000)
+        logger.debug("\(kind, privacy: .public) step=\(step, privacy: .public) census_layout ms=0.000 n=\(layouts, privacy: .public) top=\(layoutTop, privacy: .public)")
+        logger.debug("\(kind, privacy: .public) step=\(step, privacy: .public) census_resize ms=0.000 n=\(resizes, privacy: .public) top=\(resizeTop, privacy: .public)")
+        logger.debug("\(kind, privacy: .public) step=\(step, privacy: .public) census_display ms=0.000 n=\(displays, privacy: .public) kpx=\(kpx, privacy: .public) top=\(shown, privacy: .public)")
     }
 
     nonisolated private static func key(_ object: AnyObject) -> ObjectIdentifier {
