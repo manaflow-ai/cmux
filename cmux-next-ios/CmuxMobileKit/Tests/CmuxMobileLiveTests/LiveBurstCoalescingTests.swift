@@ -71,6 +71,78 @@ import Testing
         await sync.bind(nil, macID: "mac")
     }
 
+    /// A rig workspace's terminal title (the flood daemon's rows have one tab each).
+    static func title(_ tree: DaemonTree?, _ surface: Int) -> String? {
+        tree?.workspaces.first { $0.id == "rig-ws-\(surface)" }?.tabs.first?.title
+    }
+
+    /// A `catch-up` reply's whole tree for the flood daemon's first `count` workspaces.
+    static func catchUpTree(_ count: Int, titles: [Int: String]) throws -> Data {
+        let rows: [[String: Any]] = (1...count).map { surface in
+            ["id": surface, "key": "rig-ws-\(surface)", "name": "Agent \(surface)",
+             "screens": [["id": surface, "active": true, "active_pane": surface,
+                          "panes": [["id": surface, "active_tab": 0,
+                                     "tabs": [["surface": surface, "kind": "pty", "title": titles[surface] ?? "idle \(surface)",
+                                               "cwd": "/Users/aziz/Development/cmux"]]]]]]]
+        }
+        return try JSONSerialization.data(withJSONObject: ["tree_revision": "catch-up", "workspace_revision": 99, "workspaces": rows])
+    }
+
+    /// A foreground catch-up's tree lands before the frame that holds the events applied before it:
+    /// that frame never publishes its older tree over the catch-up (#47342 review, finding 3).
+    @Test(.timeLimit(.minutes(1))) func aCatchUpIsNeverOverwrittenByTheFrameBeforeIt() async throws {
+        let daemon = LiveFloodDaemon(load: LiveFloodRig.Load(workspaces: 5))
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        await sync.bind(daemon, macID: "mac")
+        await sync.refresh()
+        await sync.waitForUpdates()
+        var frames: [@MainActor () -> Void] = []
+        sync.nextFrame = { frames.append($0) }
+        var published: [String?] = []
+        sync.onRows = { tree, _, _ in published.append(Self.title(tree, 2)) }
+        sync.onTree = { tree in published.append(Self.title(tree, 2)) }
+        sync.handle(.titleChanged(surface: 2, title: "before the catch-up"))
+        await sync.waitForUpdates()
+        #expect(frames.count == 1, "the event waits for the frame")
+        #expect(published.isEmpty)
+        let start = try #require(await sync.catchUpStart())
+        let applied = await sync.applyCatchUp(try Self.catchUpTree(5, titles: [2: "caught up"]), unchanged: false,
+                                              coveredThrough: start.coveredThrough)
+        #expect(applied)
+        #expect(published == ["caught up"])
+        for frame in frames { frame() }
+        #expect(published == ["caught up"], "the frame published the tree from before the catch-up: \(published)")
+        #expect(Self.title(sync.tree, 2) == "caught up")
+        await sync.bind(nil, macID: "mac")
+    }
+
+    /// The line goes (an unbind, a failed setup) with a frame's row changes still waiting: they
+    /// reach the store then, so a row that changed in that frame shows its last state while the Mac
+    /// is away. No whole tree goes out: the store would read it as a live list (#47342 review, finding 5).
+    @Test(.timeLimit(.minutes(1))) func theLastFramesRowsArePublishedWhenTheLineGoes() async throws {
+        let daemon = LiveFloodDaemon(load: LiveFloodRig.Load(workspaces: 5))
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        await sync.bind(daemon, macID: "mac")
+        await sync.refresh()
+        await sync.waitForUpdates()
+        var frames: [@MainActor () -> Void] = []
+        sync.nextFrame = { frames.append($0) }
+        var rows: [String?] = []
+        var trees = 0
+        sync.onRows = { tree, ids, _ in if ids.contains("rig-ws-3") { rows.append(Self.title(tree, 3)) } }
+        sync.onTree = { _ in trees += 1 }
+        sync.handle(.titleChanged(surface: 3, title: "last word"))
+        await sync.waitForUpdates()
+        #expect(frames.count == 1)
+        #expect(rows.isEmpty)
+        await sync.bind(nil, macID: "mac")
+        #expect(rows == ["last word"], "the frame's rows never reached the store")
+        #expect(trees == 0)
+        #expect(Self.title(sync.tree, 3) == "last word")
+        for frame in frames { frame() }
+        #expect(rows == ["last word"], "published once")
+    }
+
     // MARK: Feed (FEED-6)
 
     static func ledger(_ range: ClosedRange<Int>) -> [String: Any] {
