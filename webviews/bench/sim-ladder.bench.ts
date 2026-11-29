@@ -90,6 +90,9 @@ const AXIS_RUNGS = {
   chats: parseRungs(flag("--chats-rungs") ?? RUNGS.join(",")),
   tabs: parseRungs(flag("--tabs-rungs") ?? RUNGS.join(",")),
 };
+// --row-prefix NAME: the PERF_ROW names' prefix (default sim_ladder). The 500-tab ladder (web-ui-suite.ts sim-ladder-500)
+// publishes as sim_ladder_500.*, its own series beside the 10/50/100 ladder's, so neither run's rows rebase the other's.
+const ROW = flag("--row-prefix") ?? "sim_ladder";
 const PROFILE_FILE = flag("--profile");
 /// A profile's value by key, wherever its schema nests it (v0 and v1 group keys under pages, sessions, metrics, ...).
 type Json = Record<string, unknown>;
@@ -1241,14 +1244,14 @@ async function runAxis(axis: "chats" | "tabs", mix?: Mix): Promise<Scene | undef
     );
     if (ci)
       perfRow({
-        name: `sim_ladder.${axis}.${metric}.ratio_ci`,
+        name: `${ROW}.${axis}.${metric}.ratio_ci`,
         p50: r2(ci.lo),
         p95: r2(ci.hi),
         unit: "x",
         version: VERSION,
       });
     perfRow({
-      name: `sim_ladder.${axis}.${metric}.ratio`,
+      name: `${ROW}.${axis}.${metric}.ratio`,
       p95: ratio,
       unit: "x",
       target: 1.2,
@@ -1415,7 +1418,7 @@ try {
     );
   if (worst && worstJudged && !unread.length)
     perfRow({
-      name: "sim_ladder.ratio_max",
+      name: `${ROW}.ratio_max`,
       p50: worst[1],
       p95: worstJudged[1],
       unit: "x",
