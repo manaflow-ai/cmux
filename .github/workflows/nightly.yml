@@ -424,8 +424,11 @@ jobs:
             // The same read counts main app builds in flight. Leo, 2026-11-25: "shouldnt we have
             // like a 10 or 15 or 20 or 30 minute timer per?". A tick starts at most one build every
             // 15 minutes, and while MAX_IN_FLIGHT main runs are already building, the tick builds
-            // nothing: the next tick takes the newest commit. Any incomplete
-            // read skips this tick so it cannot undercount the cap.
+            // nothing: the next tick takes the newest commit. An incomplete read cannot count the cap,
+            // so it never builds on the hour's later three ticks; the hour's first tick (UTC minute
+            // under 15) builds anyway, at most one uncounted build an hour. Before, every incomplete
+            // read skipped: 11-29 03:11Z-05:19Z every tick skipped on "API rate limit exceeded for
+            // installation" and NIGHTLY sat at 90570a1 (02:04Z) while main moved on.
             const mainTickSchedule = context.eventName === 'schedule' &&
               ['2,17,32,47 * * * *', '5 8 * * *'].includes(context.payload?.schedule);
             const dailyBackstopSchedule = context.payload?.schedule === '5 8 * * *';
@@ -482,7 +485,9 @@ jobs:
             const overInFlightCap = shouldBuild && Number.isFinite(maxInFlight) && maxInFlight > 0 &&
               inFlight.length >= maxInFlight;
             if (overInFlightCap) shouldBuild = false;
-            if (inFlightUnknown && shouldBuild) shouldBuild = false;
+            const firstTickOfHour = new Date(Date.now()).getUTCMinutes() < 15;
+            const uncountedBuild = inFlightUnknown && shouldBuild && firstTickOfHour;
+            if (inFlightUnknown && shouldBuild && !firstTickOfHour) shouldBuild = false;
             // The six-hour schedule only warms caches downstream, and keeps
             // its eligibility outputs as they are so that routing still works.
             // It is named here because the build-input check below leaves it
@@ -600,8 +605,10 @@ jobs:
               decisionReason = 'Manual cache-only run: refresh compilation caches without building or publishing an app.';
             } else if (scheduledCacheOnly) {
               decisionReason = 'Scheduled cache warmup: refresh compilation caches only. The 15-minute schedule is the app run.';
-            } else if (inFlightUnknown) {
-              decisionReason = 'Skipping this tick: the Actions API did not return a complete main-run list for the timer cap. The next 15-minute tick retries the newest main commit.';
+            } else if (inFlightUnknown && !uncountedBuild) {
+              decisionReason = 'Skipping this tick: the Actions API did not return a complete main-run list for the timer cap. The hour\'s first tick builds the newest main commit without the count (at most one such build an hour).';
+            } else if (uncountedBuild) {
+              decisionReason = 'Building without the timer cap\'s count: the Actions API did not return a complete main-run list, and this is the hour\'s first tick (at most one uncounted build an hour).';
             } else if (unchangedBuildInputs) {
               decisionReason =
                 `Skipping this build: nothing that reaches the app changed since ${nightlySha.slice(0, 7)} ` +

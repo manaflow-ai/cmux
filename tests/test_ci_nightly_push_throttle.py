@@ -707,7 +707,28 @@ def test_a_failed_in_flight_read_skips_the_tick() -> None:
                         fail_status="queued")
     assert not should_build(result)
     assert "complete main-run list" in summary_values(result)["reason"]
+    assert "hour's first tick builds" in summary_values(result)["reason"]
     assert result["warnings"]
+
+
+def test_a_failed_in_flight_read_still_builds_on_the_hours_first_tick() -> None:
+    """11-29 03:11Z-05:19Z: every tick's run list hit "API rate limit exceeded for installation",
+    each skipped, and NIGHTLY sat at 90570a1 for 3 h. A spent REST budget must not stop it: the
+    hour's first tick builds without the count, at most one uncounted build an hour."""
+    at_0902 = AT_0917 - 15 * 60_000
+    first = run_decide(event="schedule", schedule=TICK, now_ms=at_0902,
+                       runs=in_flight((1, "c" * 40))["runs"],
+                       jobs={"1": in_flight((1, "c" * 40))["jobs"]["1"]},
+                       fail_status="queued")
+    assert should_build(first)
+    assert "without the timer cap's count" in summary_values(first)["reason"]
+    later = [run_decide(event="schedule", schedule=TICK, now_ms=at_0902 + m * 60_000,
+                        fail_status="queued") for m in (15, 30, 45)]
+    assert [should_build(r) for r in later] == [False, False, False]
+    # An already published commit still builds nothing, counted or not.
+    published = run_decide(event="schedule", schedule=TICK, now_ms=at_0902, tag_sha=HEAD_SHA,
+                           fail_status="queued")
+    assert not should_build(published)
 
 
 def test_an_unavailable_in_flight_read_does_not_change_non_tick_liveness() -> None:
