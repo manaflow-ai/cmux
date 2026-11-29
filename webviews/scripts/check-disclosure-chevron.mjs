@@ -3,7 +3,7 @@
 // glyph sits on the baseline with the fallback font's side bearing, so its room after the label
 // changes per font and per machine, and two shipped chips drew it on their last letter (Leo,
 // 2026-11-27: "these chevrons are too close dont we have any guidelines for these yet?"). Draw the
-// registry chevron: DisclosureFace / DisclosureChevron (agent-session/acpmux/DisclosureFace.tsx).
+// registry chevron: DisclosureFace (agent-session/acpmux/DisclosureFace.tsx) or the .ui-disclosure-chevron class.
 // Galleries, tests and comments may name the glyph.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -30,7 +30,7 @@ const walk = (dir) => {
 walk(root);
 if (bad.length > 0) {
   console.error(
-    `A text "⌄" draws a disclosure chevron; use DisclosureFace or DisclosureChevron (docs/cmux-next/ui-guidelines.md):\n${bad.join("\n")}`,
+    `A text "⌄" draws a disclosure chevron; use DisclosureFace or the .ui-disclosure-chevron class (docs/cmux-next/ui-guidelines.md):\n${bad.join("\n")}`,
   );
   process.exit(1);
 }
