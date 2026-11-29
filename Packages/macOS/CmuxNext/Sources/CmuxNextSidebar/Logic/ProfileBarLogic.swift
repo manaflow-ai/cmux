@@ -17,7 +17,7 @@ public nonisolated enum ProfileBarLogic {
     /// current space in `order` (none yet, or it was just deleted) the strip
     /// is entered from its ends: Next lands on the first space and Previous
     /// on the last, so no step skips the first space or does nothing.
-    public static func step(from current: ProfileKey?, by delta: Int, in order: [ProfileKey]){
+    public static func step(from current: ProfileKey?, by delta: Int, in order: [ProfileKey]) -> ProfileKey? {
         struct Request: Encodable { let op = "step"; var current: Int?, delta: Int, count: Int }
         guard !order.isEmpty, delta != 0 else { return nil }
         let request = Request(current: current.flatMap { order.firstIndex(of: $0) }, delta: delta, count: order.count)
@@ -102,6 +102,15 @@ public nonisolated enum ProfileBarLogic {
         struct Request: Encodable { let op = "final_index"; var from, index, count: Int }
         return RowContentFFI.call(Request(from: from, index: index, count: count), as: RowContentFFI.Index.self)?.index
     }
+
+    /// `strip`'s request and answer.
+    private struct StripWire: Encodable {
+        struct Slot: Decodable { var x, width: Double }
+        struct Reply: Decodable { var slots: [Slot], plus: Slot, compact, scrolled: Bool }
+        let op = "strip"
+        var count: Int, active: Int?, width, center, min_leading, slot, plus, full_minimum, compact_minimum: Double
+        var plus_rides_content: Bool
+    }
 }
 
 /// Where each space and the "+" sit in the bar (`ProfileBarLogic.strip`).
@@ -130,6 +139,9 @@ public nonisolated struct ProfileSwipeTracker: Sendable {
     public enum Phase: String, Sendable { case began, changed, ended, momentum }
 
     public var threshold: Double
+    /// A swipe's travel so far (`sidebar_row_content::profile_bar::Swipe`).
+    private struct SwipeWire: Codable, Sendable { var dx = 0.0, dy = 0.0, fired = false, active = false }
+
     private var swipe = SwipeWire()
 
     public init(threshold: Double = 60) { self.threshold = threshold }
@@ -154,18 +166,4 @@ public nonisolated struct ProfileSwipeTracker: Sendable {
         (swipe, isHorizontal, isVertical) = (reply.swipe, reply.horizontal, reply.vertical)
         return reply.step
     }
-}
-
-/// A swipe's travel so far (`sidebar_row_content::profile_bar::Swipe`).
-private nonisolated struct SwipeWire: Codable, Sendable {
-    var dx = 0.0, dy = 0.0, fired = false, active = false
-}
-
-/// `ProfileBarLogic.strip`'s request and answer.
-private nonisolated struct StripWire: Encodable {
-    struct Slot: Decodable { var x, width: Double }
-    struct Reply: Decodable { var slots: [Slot], plus: Slot, compact, scrolled: Bool }
-    let op = "strip"
-    var count: Int, active: Int?, width, center, min_leading, slot, plus, full_minimum, compact_minimum: Double
-    var plus_rides_content: Bool
 }
