@@ -396,6 +396,7 @@ pub(super) fn prepare(
             size: wanted.file.size,
         }),
         fetch_url: Some(wanted.fetch_url.clone()),
+        zst_size: None,
     };
     let zip = store.fetch(&zip)?.ok_or("the helper zip was not fetched")?;
     let staging = staging_for(&installed)?;

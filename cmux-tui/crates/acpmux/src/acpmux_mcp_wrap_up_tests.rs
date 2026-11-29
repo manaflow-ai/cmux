@@ -287,3 +287,87 @@ fn the_schema_says_what_a_typed_action_is() {
             .contains("customize")
     );
 }
+
+fn gated<R>(f: impl FnOnce() -> R) -> R {
+    let env = std::collections::HashMap::from([(ask_gate::SWITCH_ENV.to_owned(), "1".to_owned())]);
+    crate::tool_env::sync_scope(env, f)
+}
+
+/// Asks that hand the person a reversible decision, paraphrased from agent asks that drew a
+/// correction (2026-11-28/29).
+const OURS: &[&str] = &[
+    "Should I merge the fix now or wait for the nightly?",
+    "May we restart the gateway on the second host?",
+    "Should CI run the full suite on every push?",
+    "Want me to open the follow-up PR?",
+    "Which option do you prefer: the cached read or a fresh one?",
+    "OK to roll the beta to the new image?",
+    "Still yours to decide: keep the old route or drop it.",
+    "I can move the lane to the cloud machine if you'd rather.",
+    "Choices: ship it behind the flag, or hold until Monday",
+    "Merge #4512 now?",
+    "Approve the rerun on the failed job?",
+    "Should the key get a second holder?",
+];
+
+/// Asks only the person can answer: irreversible, money, outward, physical, or a fact.
+const THEIRS: &[&str] = &[
+    "Should I delete the 40 GB of old builds on the shared disk?",
+    "OK to erase the test phone and reinstall?",
+    "Should we buy the larger plan for the team?",
+    "Can you plug the Mac mini back in at the office?",
+    "Merge it? The migration can't be undone.",
+    "Should I post this publicly on the forum?",
+    "Which Apple ID is the test account on that phone?",
+    "Restart now? [irreversible] it drops the live call.",
+];
+
+#[test]
+fn the_gate_refuses_a_reversible_decision_and_keeps_the_persons_asks() {
+    assert!(ask_gate::compiles());
+    gated(|| {
+        for ask in OURS {
+            let err = check(&json!({"recap": "Done.", "ask": ask, "actions": ["Yes", "No"]}))
+                .expect_err(ask);
+            assert!(err.starts_with("ask refused: decide it yourself"), "{ask}: {err}");
+            assert_eq!(call(&json!({"recap": "Done.", "ask": ask}))["isError"], true, "{ask}");
+            assert!(box_of(&json!({"recap": "Done.", "ask": ask})).is_none(), "{ask}");
+        }
+        for ask in THEIRS {
+            assert_eq!(shown(json!({"recap": "Done.", "ask": ask}))["ask"], *ask, "{ask}");
+        }
+        // No ask: nothing to gate.
+        assert_eq!(shown(json!({"recap": "Done."}))["ask"], Value::Null);
+    });
+}
+
+#[test]
+fn the_gate_is_off_unless_its_switch_is_on() {
+    // Not on() itself: a fleet host's settings file may turn it on (agents.wrapUpAskGate.enabled).
+    assert!(!ask_gate::on_in(None, None));
+    let off = std::collections::HashMap::from([(ask_gate::SWITCH_ENV.to_owned(), "0".to_owned())]);
+    crate::tool_env::sync_scope(off, || {
+        assert!(!ask_gate::on());
+        for ask in OURS {
+            assert_eq!(shown(json!({"recap": "Done.", "ask": ask}))["ask"], *ask, "{ask}");
+        }
+    });
+}
+
+#[test]
+fn the_gate_turns_on_from_the_settings_file_and_the_env_wins() {
+    let on = json!({"agents": {"wrapUpAskGate": {"enabled": true}}});
+    let flat = json!({"agents.wrapUpAskGate.enabled": true});
+    let off = json!({"agents": {"wrapUpAskGate": {"enabled": false}}});
+    assert!(ask_gate::on_in(Some(&on), None));
+    assert!(ask_gate::on_in(Some(&flat), None), "a flat key counts too");
+    assert!(!ask_gate::on_in(Some(&off), None));
+    assert!(!ask_gate::on_in(None, None), "off with neither");
+    assert!(!ask_gate::on_in(Some(&json!({})), None));
+    assert!(!ask_gate::on_in(Some(&on), Some("0")), "the env's off wins over the setting");
+    assert!(ask_gate::on_in(Some(&off), Some("1")), "the env's on wins over the setting");
+    assert!(
+        ask_gate::on_in(Some(&on), Some("maybe")),
+        "an env that is neither falls to the setting"
+    );
+}
