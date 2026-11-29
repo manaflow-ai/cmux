@@ -4,10 +4,12 @@ use super::*;
 use crate::heap_future::heap;
 use crate::no_panic::{JsonExt, LockExt};
 
+mod brief_start;
 mod briefs;
 pub(super) mod cancel_refused;
 mod composer;
 mod context;
+mod create_marks;
 mod events;
 mod info;
 mod initialize;
@@ -53,31 +55,9 @@ pub(super) use time_breakdown_gate::without as without_time_breakdown;
 mod turn_opener;
 mod workflow_dispatch;
 pub use workflow_dispatch::FEATURE as DURABLE_DISPATCH_FEATURE;
+mod disallowed_tools;
 #[path = "watches.rs"]
 mod watches;
-
-/// `_meta.acpmux.disallowedTools`: Claude Code built-in tools the new chat
-/// never gets (`acpmux new --worktree` sends `["AskUserQuestion"]`). Each is
-/// a tool's name, letters, digits and `_`, so none is a permission rule
-/// (`Bash(rm *)`) or a flag; it only takes tools away, from any origin.
-fn disallowed_tools(meta: Option<&Value>) -> Result<Vec<String>, RpcError> {
-    let refused = || RpcError::invalid_params("disallowedTools must be a list of tool names");
-    match meta.and_then(|m| m.get("disallowedTools")) {
-        None | Some(Value::Null) => Ok(Vec::new()),
-        Some(Value::Array(names)) => names
-            .iter()
-            .map(|n| {
-                n.as_str()
-                    .filter(|n| {
-                        !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-                    })
-                    .map(str::to_owned)
-                    .ok_or_else(refused)
-            })
-            .collect(),
-        Some(_) => Err(refused()),
-    }
-}
 
 /// Validate the read-free `_acpmux/attach {hold:true}` shape and return its exact-kind filter.
 fn hold_attach_filter(params: &Value) -> Result<crate::hub::EventFilter, RpcError> {
@@ -455,6 +435,7 @@ async fn dispatch_brief(
     hub: &Arc<Hub>,
     conn: &Arc<Conn>,
     mut params: Value,
+    start: &mut Option<(brief_start::Pending, Value)>,
 ) -> Result<Value, RpcError> {
     if hub.briefs.load_failed() {
         return Err(RpcError::internal(
@@ -604,7 +585,11 @@ async fn dispatch_brief(
             &params,
         );
         crate::hub::cmux_tools_answer::stamp(&mut params, answer);
-        let mut result = match peer.request_on(method::MUX_DISPATCH, params, epoch).await {
+        let sent = peer.request_on(method::MUX_DISPATCH, params, epoch).await;
+        // As for a forwarded `session/new`: the dispatch's start there is refused by that
+        // machine's own remote chain, or worked (`start_refusals.rs`).
+        hub.start_refusals.note(&peer_name, &sent, crate::store::now_ms());
+        let mut result = match sent {
             Ok(result) => result,
             Err(e) => {
                 if !durable {
@@ -788,102 +773,23 @@ async fn dispatch_brief(
         }
         return Box::pin(workflow_dispatch::local(hub, conn, &params, &id, new_params, row)).await;
     }
-    let created =
-        match Box::pin(dispatch_request(hub, conn, method::SESSION_NEW, new_params, None)).await {
-            Ok(created) => created,
-            Err(error) => {
-                hub.briefs.release(&id);
-                return Err(error);
-            }
-        };
-    let sid = created
-        .get("sessionId")
-        .and_then(Value::as_str)
-        .ok_or_else(|| RpcError::internal("dispatch session/new returned no sessionId"))?
-        .to_owned();
-    let session = hub.resolve(&sid)?;
-    let mut record = json!({"briefId":id,"title":title,"brief":brief,"from":from,"to":to,"target":selected,"host":match params.get("host").and_then(Value::as_str) { None => json!("local"), Some("auto") if !forwarded => json!("local"), Some(h) => json!(h) },"stopCondition":stop,"status":"running","sessionId":sid,"harness":session.meta().harness,"model":session.meta().model_request});
-    if let Some(key) = idempotency {
-        record.set("idempotencyKey", json!(key));
-    }
-    if let Some(caller) = conn.caller() {
-        record.set("fromSession", json!(caller)); // its result card's chat (`hub/tasks.rs`)
-    }
-    let row = hub.briefs.put(record);
-    let mut prompt = json!({"sessionId":session.id,"text":row.get("brief"),"_meta":{"acpmux":{"briefId":id,"fromAgent":row.get("from")}}});
-    if let Some(via) = params.pointer("/_meta/acpmux/via").cloned() {
-        prompt.set_path(&["_meta", "acpmux", "via"], via);
-    }
-    let task_hub = hub.clone();
-    let task_conn = conn.clone();
-    let task_id = id.clone();
-    let task_session = session.clone();
-    let task_via = params.pointer("/_meta/acpmux/via").cloned();
-    let task_agent = row.get("from").and_then(Value::as_str).map(str::to_owned);
-    let task_device = super::remote_guard::sending_device(conn, &prompt);
-    tokio::spawn(async move {
-        let mut blocks =
-            vec![json!({"type":"text","text":prompt.get("text").cloned().unwrap_or(Value::Null)})];
-        let web = super::trust_gate::for_web(task_conn.origin, &prompt);
-        if let Err(error) = task_hub
-            .prompt_with(
-                &task_session,
-                std::mem::take(&mut blocks),
-                &task_conn.label(),
-                false,
-                crate::hub::PromptOptions {
-                    control: super::remote_guard::control_of(
-                        task_conn.origin,
-                        task_conn.auth,
-                        &prompt,
-                    ),
-                    trust_gate: task_via.is_some() || web,
-                    agent: task_agent,
-                    full_access_device: task_device,
-                    ..Default::default()
-                },
-            )
-            .await
-        {
-            let _ = task_hub.briefs.update(&task_id, |r| {
-                r["status"] = json!("reported");
-                r["error"] = json!(error.message);
-            });
-        }
-    });
-    let pressure = hub
-        .status()
-        .await
-        .pointer("/host_pressure/warning")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    // Another host only when it has room: an overloaded pick is no better a place (`placement.rs`).
-    // A peer daemon's connection hears that this host is over its budget, and of no other host.
-    let suggestion = match &pressure {
-        Some(_) if !from_peer => {
-            let v = super::place::pick(hub, super::place::brief_work(&brief)).await;
-            let flag = |k: &str| v.get(k).and_then(Value::as_bool) == Some(true);
-            (!flag("overloaded") && !flag("local"))
-                .then(|| v.get("pick").and_then(Value::as_str).map(str::to_owned))
-                .flatten()
-        }
-        _ => None,
-    }
-    .filter(|host| row.get("host").and_then(Value::as_str) != Some(host));
-    let row = hub
-        .briefs
-        .update(&id, |r| {
-            if let Some(warning) = &pressure {
-                r["warning"] = json!(warning);
-            }
-            if let Some(host) = &suggestion {
-                r["suggestedHost"] = json!(host);
-            }
-        })
-        .unwrap_or(row);
-    Ok(
-        json!({"brief":row,"event":crate::hub::dispatch::event("dispatch", &row),"status":"running","warning":pressure,"suggestedHost":suggestion}),
-    )
+    *start = Some((
+        brief_start::Pending {
+            idempotency: idempotency.map(str::to_owned),
+            id,
+            title,
+            brief,
+            from,
+            to,
+            selected,
+            stop,
+            forwarded,
+            from_peer,
+            params,
+        },
+        new_params,
+    ));
+    Ok(Value::Null)
 }
 
 // The tag that marks a side chat, valued with its chat's session (`hub/btw.rs`).
@@ -1080,16 +986,20 @@ async fn new_on_peer(
     // own chat, asking, as before the start level was carried (`Carried::Person`).
     let asking = (carried == crate::hub::full_access_children::Carried::Person)
         .then(|| crate::hub::full_access_children::without_carried_policy(&p));
-    let mut result = match super::remote_guard::hint::new_on(&peer, params, p).await {
+    let started = match super::remote_guard::hint::new_on(&peer, params, p).await {
         Err(e)
             if asking.is_some()
                 && e.data.as_ref().is_some_and(|d| d.get("fullAccessRefusedBy").is_some()) =>
         {
             let asking = asking.unwrap_or_default();
-            super::remote_guard::hint::new_on(&peer, params, asking).await?
+            super::remote_guard::hint::new_on(&peer, params, asking).await
         }
-        r => r?,
+        r => r,
     };
+    // A refusal by its own remote chain keeps the machine out of the automatic pick
+    // for a while; a start that works there clears it (`start_refusals.rs`).
+    hub.start_refusals.note(&peer.name, &started, crate::store::now_ms());
+    let mut result = started?;
     if let Some(approved) = &unattended {
         let id = result.get("sessionId").and_then(Value::as_str);
         hub.log_unattended_start(approved, &peer.name, conn.caller(), id);
@@ -1615,7 +1525,7 @@ async fn dispatch_request_with_identity(
     // These methods can dispatch session/new or session/prompt while their poll is on the worker
     // stack. Enter the large method match only for the child, after ordinary routing above.
     match m {
-        method::MUX_DISPATCH => heap(|| dispatch_brief(hub, conn, params)).await,
+        method::MUX_DISPATCH => brief_start::run(hub, conn, params).await,
         method::MUX_STEER => heap(|| briefs::steer(hub, conn, params)).await,
         method::SESSION_FORK => heap(|| fork_session(hub, conn, params, resolved)).await,
         method::CHAT_FIX_FROM_LINK => {
@@ -1624,6 +1534,7 @@ async fn dispatch_request_with_identity(
         method::CHAT_FIX_FROM_LINK_PREPARE => {
             heap(|| super::fix_from_link::handle(hub, conn, params, true)).await
         }
+        m if composer::handles(m) => heap(|| composer::handle(hub, conn, m, &params)).await,
         other => {
             heap(|| dispatch_method(hub, conn, other, params, resolved, fixed_id, received)).await
         }
@@ -1947,13 +1858,9 @@ async fn dispatch_method(
             };
             hub.person.enroll(key, verified)
         }
-        // Computer Use on another of the person's machines (`computer_use_relay.rs`).
-        method::MUX_COMPUTER_USE_CALL => super::computer_use_relay::call(hub, conn, &params).await,
-        method::MUX_COMPUTER_USE_MACHINES => super::computer_use_relay::machines(hub, conn).await,
-        method::MUX_COMPUTER_USE_STATE => super::computer_use_relay::state(hub, conn).await,
-        // A file or command action on another of the person's machines (`machine_files_relay.rs`).
-        method::MUX_MACHINE_FILES_CALL => {
-            super::machine_files_relay::call(hub, conn, &params).await
+        // Calls that reach another of the person's machines (`machine_relays.rs`).
+        m if super::machine_relays::handles(m) => {
+            super::machine_relays::dispatch(hub, conn, m, &params).await
         }
         // A scoped key from the machine that keeps its provider's bootstrap (`keys_relay.rs`).
         method::MUX_KEYS_MINT => super::keys_relay::mint(hub, conn, &params).await,
@@ -2097,7 +2004,7 @@ async fn dispatch_method(
             if claude_team_route {
                 env.insert(crate::claude_cloud_auth::REQUIRED_TEAM.into(), "1".into());
             }
-            let disallowed_tools = disallowed_tools(meta)?;
+            let disallowed_tools = disallowed_tools::disallowed_tools(meta)?;
             let additional_directories = crate::hub::additional_dirs::requested(&params).await?;
             let stop_condition = crate::hub::stop_condition::requested(meta)?;
             // Read-only work in a folder not trusted (`hub/restricted.rs`): review, or narrower.
@@ -2309,15 +2216,7 @@ async fn dispatch_method(
                 summary.set("admission", w);
             }
             successor::warn(hub, succ.as_ref(), &s, &mut summary).await;
-            // The stop condition it keeps (`hub/stop_condition.rs`): a caller that asked for one
-            // and does not see it here knows its agent can stop at any turn end.
-            if meta.stop_condition.is_some() {
-                summary.set(crate::hub::stop_condition::FIELD, Value::Bool(true));
-            }
-            // Read-only in a folder not trusted (`hub/restricted.rs`).
-            if meta.restricted {
-                summary.set(crate::hub::restricted::FIELD, Value::Bool(true));
-            }
+            create_marks::mark(&meta, &mut summary);
             Ok(json!({
                 "sessionId": s.id,
                 "modes": crate::hub::permission_modes::of_session(&meta),
@@ -3017,12 +2916,12 @@ async fn dispatch_method(
             Ok(hub.list_counts())
         }
         method::MUX_STATUS => Ok(hub.status().await),
-        // A dhat-heap build's profile, written now (`heap_profile.rs`); the local socket only.
+        // A heap profile (`heap_profile.rs`); the local socket only.
         method::MUX_HEAP_PROFILE => {
             if conn.origin != Origin::Local {
                 return Err(RpcError::method_not_found(m));
             }
-            Ok(crate::heap_profile::dump())
+            crate::heap_profile::serve(params.clone()).await
         }
         // The felt-latency histograms (`cmux-felt`): names and numbers only, but this machine's
         // own clients only, like the perf watch beside it.
@@ -3528,7 +3427,6 @@ async fn dispatch_method(
                 .await
                 .map_err(|e| RpcError::internal(format!("review brief stopped: {e}")))?
         }
-        m if composer::handles(m) => heap(|| composer::handle(hub, conn, m, &params)).await,
         // Only the person writes the library: an agent's or a remote client's save could
         // replace a prompt the person types, or shadow one from `agentPane.savedPrompts`.
         method::MUX_PROMPTS_SAVE | method::MUX_PROMPTS_DELETE if !conn.is_person() => {
@@ -4277,13 +4175,25 @@ async fn dispatch_method(
         }
         // A read, for whoever may read the log; `look` captures the page now (the `look` tool).
         method::MUX_TURN_FRAMES => {
+            // A `cmux live` loop's build is in place (`acpmux frame @ --built SOURCE --tree PATH`):
+            // a frame in the loop's chat and each chat that worked in its tree. A loop started from
+            // a plain terminal names no chat, only its tree.
+            if let Some(source) = str_param(&params, "built") {
+                if conn.origin != Origin::Local {
+                    return Err(RpcError::new(-32003, "a build frame requires the local socket"));
+                }
+                let tree = str_param(&params, "tree").map(std::path::Path::new);
+                let s = match str_param(&params, "sessionId").filter(|k| !k.is_empty()) {
+                    Some(key) => Some(hub.resolve(key)?),
+                    None if tree.is_some() => None,
+                    None => Some(hub.resolve(session_key(&params)?)?),
+                };
+                let id = s.as_ref().map(|s| s.id.as_str());
+                return Ok(crate::hub::turn_frames::built(id, source, tree));
+            }
             let s = hub.resolve(session_key(&params)?)?;
             if params.get("look").and_then(Value::as_bool) == Some(true) {
                 return Ok(crate::hub::turn_frames::look(&s.id).await);
-            }
-            // A `cmux live` loop's build is in place (`acpmux frame @ --built SOURCE`): a frame.
-            if let Some(source) = str_param(&params, "built") {
-                return Ok(crate::hub::turn_frames::built(&s.id, source));
             }
             Ok(crate::hub::turn_frames::turn_frames(&s.id, &params).await)
         }
