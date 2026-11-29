@@ -464,7 +464,7 @@ fn duress_whole_pack_of_a_real_chat() {
         );
         session
     };
-    super::super::transfer_history::PRODUCTION_SIZES.with(|c| c.set(true));
+    super::PRODUCTION_SIZES.with(|c| c.set(true));
     let through = session.read_meta(|m| m.last_seq);
     let store = hub.pack_store(&id).unwrap();
     let work = root.path().join("work");

@@ -226,3 +226,19 @@ impl Hub {
 #[cfg(test)]
 #[path = "pack_as_it_grows_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+thread_local! {
+    /// Set by the duress test (`duress_whole_pack_of_a_real_chat`): the sizes a daemon uses, not
+    /// the small ones the other tests use to reach every branch.
+    pub(in crate::hub) static PRODUCTION_SIZES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// Whether the pack uses the small test sizes: every test but the duress one.
+#[cfg(test)]
+pub(super) fn test_sizes() -> bool {
+    !PRODUCTION_SIZES.with(|c| c.get())
+}
+#[cfg(not(test))]
+pub(super) fn test_sizes() -> bool {
+    false
+}
