@@ -2,6 +2,7 @@
 // zooms. A GIF is not placed here; it keeps its motion and is drawn centered.
 import { useRef } from "react";
 import { cropSquare, dragCrop, MAX_ZOOM, type PictureCrop as Crop } from "./picture";
+import { rangeDrag } from "../../ui/rangeRelease";
 
 const VIEW = 160;
 
@@ -58,6 +59,8 @@ export function PictureCrop({
         <span className="lg-form-label">{labels.zoom}</span>
         <input
           type="range"
+          // Ends a drag whose release the page never hears (rangeRelease.ts).
+          {...rangeDrag()}
           min={1}
           max={MAX_ZOOM}
           step={0.01}
