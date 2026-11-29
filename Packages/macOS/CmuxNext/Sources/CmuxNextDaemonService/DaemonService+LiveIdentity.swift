@@ -14,7 +14,7 @@ extension DaemonService {
     /// and ``connection`` stays set while it reconnects, also when that reconnect fails; neither is
     /// the daemon there now (review of #38130: an update skipped a machine on an old reading).
     public var liveIdentity: DaemonIdentity? {
-        Self.liveIdentity(identity, connected: connection != nil, state: store.connectionState)
+        isLive ? identity : nil
     }
 
     /// ``liveIdentity`` from the identity the store holds (the current or last handshake's),
