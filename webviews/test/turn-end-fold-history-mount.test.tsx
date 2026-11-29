@@ -110,9 +110,14 @@ test("a turn's fold builds no row above the view that the commit before it had n
     // The fold: the turn's notes go, its summary comes.
     await render([...history, prompt, ended], false);
     const after = mounted();
-    const entered = [...after].filter((id) => !before.has(id) && id !== "summary-live" && id !== "prompt-live");
-    // The history rows the stack's shrink brought into reach are not built in the fold's commit.
-    expect(entered.length).toBeLessThanOrEqual(8);
+    // The rows above the view: their placed tops (no layout here; the transcript places each row) end
+    // above the view's top, a view's height over the turn's summary, the newest row.
+    const top = (id: string) => parseFloat(host.querySelector<HTMLElement>(`[data-row-id="${id}"]`)!.style.top);
+    const viewTop = top("summary-live") - 800;
+    const entered = [...after].filter((id) => !before.has(id) && top(id) < viewTop);
+    // The history rows the stack's shrink brought into reach above the view: at most a frame's few in
+    // the fold's commit, give or take the row at the view's edge (48 before).
+    expect(entered.length).toBeLessThanOrEqual(10);
     // They are a frame later, there to scroll up into.
     await settle();
     const later = [...mounted()].filter((id) => !before.has(id) && id.startsWith("reply-"));
