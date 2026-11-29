@@ -2906,6 +2906,42 @@ fn size_ratios(base: &Value, size: &Value) -> (Value, Option<(String, f64)>) {
     (Value::Object(ratios), max)
 }
 
+/// The 1 MB baseline every ratio divides by: each ratio metric's median over `ACPMUX_CHAT_BASE_RUNS`
+/// runs (default 3), in the first run's result. One run's RSS moves by about 10% on the same host
+/// and head (1M peakRss 108-118 MB over four fleet runs at one head, 1G steady at 131-133 MB), so
+/// a single low baseline moved the goal's max as much as the fixes it judged. Each run prints its
+/// own `CHAT-SIZE-BASE-RUN` line; a failed run is the result, so the sweep still reports it.
+fn baseline_run(label: &str) -> Value {
+    let runs = std::env::var("ACPMUX_CHAT_BASE_RUNS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|n| *n >= 1)
+        .unwrap_or(3);
+    let all: Vec<Value> = (0..runs).map(|_| size_run(label, parse_size(label))).collect();
+    for (i, run) in all.iter().enumerate() {
+        println!("CHAT-SIZE-BASE-RUN {i} {run}");
+    }
+    if let Some(failed) = all.iter().find(|r| size_failure(r).is_some()) {
+        return failed.clone();
+    }
+    let mut base = all[0].clone();
+    for key in SIZE_RATIO_KEYS.iter().chain(SIZE_LOAD_KEYS.iter()) {
+        let mut values: Vec<f64> =
+            all.iter().filter_map(|r| r.pointer(key).and_then(Value::as_f64)).collect();
+        if values.is_empty() {
+            continue;
+        }
+        values.sort_by(f64::total_cmp);
+        let n = values.len();
+        let median =
+            if n % 2 == 1 { values[n / 2] } else { (values[n / 2 - 1] + values[n / 2]) / 2.0 };
+        if let Some(slot) = base.pointer_mut(key) {
+            *slot = if slot.is_u64() { json!(median.round() as u64) } else { json!(median) };
+        }
+    }
+    base
+}
+
 /// The sweep: `CHAT-SIZE {...}` per size, `CHAT-SIZE-RATIO {...}` per size against the first,
 /// and `infinite_chat_size_ratio_max <ratio> <key> <size>` (the daemon's part of the goal).
 /// Manual, on Linux CI (release): `ACPMUX_CHAT_SIZES=1M,100M,1G,4G cargo test -p acpmux --release
@@ -2918,7 +2954,11 @@ fn chat_size_sweep() {
     let mut results: Vec<Value> = vec![];
     let mut worst: Option<(String, f64, String)> = None;
     for label in sizes.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-        let result = size_run(label, parse_size(label));
+        let result = if results.is_empty() {
+            baseline_run(label)
+        } else {
+            size_run(label, parse_size(label))
+        };
         println!("CHAT-SIZE {result}");
         println!("{}", page_cost_line(label, &result));
         // Its own line: the result above is cut short in a CI log, and these say which fold
