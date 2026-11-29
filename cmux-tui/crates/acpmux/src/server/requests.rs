@@ -2541,13 +2541,7 @@ async fn dispatch_method(
         // `listCounts`: only what `acpmux ls --json` reads (`Hub::list_counts`), without the full
         // status's budgeted host, disk and agent reads. A daemon before it sends the full status,
         // which holds the same fields.
-        method::MUX_STATUS if params.get(crate::rpc::LIST_COUNTS) == Some(&Value::Bool(true)) => {
-            Ok(hub.list_counts())
-        }
-        method::MUX_STATUS if params.get(crate::rpc::APP_FIELDS) == Some(&Value::Bool(true)) => {
-            Ok(hub.app_status().await)
-        }
-        method::MUX_STATUS => Ok(hub.status().await),
+        method::MUX_STATUS => Ok(hub.status_for(&params).await),
         // A heap profile (`heap_profile.rs`); the local socket only.
         method::MUX_HEAP_PROFILE => {
             if conn.origin != Origin::Local {

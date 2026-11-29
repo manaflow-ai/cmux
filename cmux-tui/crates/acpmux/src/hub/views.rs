@@ -1290,6 +1290,19 @@ impl Hub {
         })
     }
 
+    /// `_acpmux/status` by its params: `listCounts` or `appFields` answers that projection,
+    /// else the full status.
+    pub async fn status_for(&self, params: &Value) -> Value {
+        let on = |key: &str| params.get(key) == Some(&Value::Bool(true));
+        if on(crate::rpc::LIST_COUNTS) {
+            self.list_counts()
+        } else if on(crate::rpc::APP_FIELDS) {
+            self.app_status().await
+        } else {
+            self.status().await
+        }
+    }
+
     pub async fn status(&self) -> Value {
         let loading = !self.store_loaded() || !self.startup_complete();
         let low = self
