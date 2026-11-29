@@ -5107,6 +5107,42 @@ class LinuxMatrixTests(unittest.TestCase):
         self.assertNotIn("chat-disk", cur["parts_todo"], "a second missing result ends it as failed")
         self.assertEqual(cur["parts"]["chat-disk"]["state"], "failed")
 
+    def test_one_linux_part_reads_its_result_from_the_download_path(self):
+        # download-artifact unpacks a pattern that matched one artifact straight into the path (runs 46244680364 and
+        # 46246349128, cmux#24569): the part's named directory does not exist and the result is one level up.
+        with tempfile.TemporaryDirectory() as d:
+            root = os.path.join(d, "perf-cron-linux")
+            os.makedirs(root)
+            with open(os.path.join(root, "result.json"), "w") as f:
+                json.dump({"state": "done"}, f)
+            named = os.path.join(root, "perf-cron-linux-1-diff-viewer")
+            spec = f"diff-viewer={named}"
+            self.assertEqual(cron.linux_result_dir(named, "diff-viewer", [spec]), root)
+            self.assertEqual(cron.linux_result_dir(named, "diff-viewer", ["launch=/x/perf-cron-part", spec]), root)
+            # Two Linux parts share the path: a stray result.json there is neither's.
+            other = f"chat-disk={os.path.join(root, 'perf-cron-linux-1-chat-disk')}"
+            self.assertEqual(cron.linux_result_dir(named, "diff-viewer", [spec, other]), named)
+            # A Mac part's directory is never moved, and a named directory that exists is the result's.
+            self.assertEqual(cron.linux_result_dir(named, "launch", [f"launch={named}"]), named)
+            os.makedirs(named)
+            self.assertEqual(cron.linux_result_dir(named, "diff-viewer", [spec]), named)
+
+    def test_a_missing_result_after_a_successful_job_says_what_the_download_holds(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = os.path.join(d, "perf-cron-linux")
+            os.makedirs(os.path.join(root, "perf-cron-linux-1-web-ui-scale"))
+            named = os.path.join(root, "perf-cron-linux-1-chat-disk")
+            why = cron.missing_result(named, "chat-disk", "success", "success")["tail"][0]
+            self.assertIn("the chat-disk runner left no result (the linux job ended success: no step failed", why)
+            self.assertIn("not unpacked into perf-cron-linux-1-chat-disk", why)
+            self.assertIn("the download holds perf-cron-linux-1-web-ui-scale", why)
+            self.assertNotIn("timeout", why)
+            self.assertRegex(why, cron.SETUP_FAILURE_RE)
+            failed = cron.missing_result(named, "chat-disk", "failure", "success")["tail"][0]
+            self.assertIn(f"{cron.linux_job_minutes('chat-disk')}-minute timeout", failed)
+        gone = cron.missing_result(os.path.join(d, "perf-cron-linux", "x"), "chat-disk", "success")["tail"][0]
+        self.assertIn("the download left no perf-cron-linux directory", gone)
+
     def test_a_failed_download_counts_one_attempt_not_a_failure(self):
         result = cron.missing_result("/nonexistent", "chat-disk", "success", "failure")
         self.assertEqual((result["state"], result.get("no_result")), ("yielded", True))

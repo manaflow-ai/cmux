@@ -4861,6 +4861,37 @@ NO_RESULT = {"state": "yielded", "no_result": True,
                        "failed): one attempt"}
 
 
+def linux_result_dir(part_dir, part, specs):
+    """Where a Linux part's result is (reads the directories): PART_DIR, or its parent when the tick ran one Linux part.
+    The report downloads the parts' artifacts by pattern, and actions/download-artifact unpacks a pattern that matched
+    one artifact straight into the path, not into a directory named after the artifact, so PART_DIR does not exist and
+    the result is one level up. SPECS are the report's --result values: the parent is taken only when no other part's
+    directory shares it, so one part never reads another's result.
+
+    2026-11-29 (cmux#24569): runs 46244680364 (diff-viewer) and 46246349128 (infinite-items) each ran one Linux part,
+    whose job succeeded and uploaded its result; the report looked in the named directory and recorded "the runner
+    left no result"."""
+    if not (part and is_linux_part(part)) or os.path.isdir(part_dir):
+        return part_dir
+    parent = os.path.dirname(os.path.normpath(part_dir))
+    shared = [s for s in specs if os.path.dirname(os.path.normpath(s.partition("=")[2])) == parent]
+    if len(shared) == 1 and (os.path.exists(os.path.join(parent, "result.json"))
+                             or os.path.exists(os.path.join(parent, NOT_STARTED))):
+        return parent
+    return part_dir
+
+
+def download_holds(part_dir):
+    """What the report's download left where PART_DIR should be (reads the directory), for missing_result's message."""
+    parent = os.path.dirname(os.path.normpath(part_dir))
+    try:
+        names = sorted(os.listdir(parent))
+    except OSError:
+        return f"the download left no {os.path.basename(parent)} directory"
+    more = f" and {len(names) - 6} more" if len(names) > 6 else ""
+    return f"the download holds {', '.join(names[:6])}{more}" if names else "the download is empty"
+
+
 def missing_result(part_dir, part=None, linux_job="", linux_download=""):
     """The result to record for a part whose job wrote none (pure but for the file checks): None when the fleet
     check said no (not an attempt), else NO_RESULT (it counts against MAX_YIELDS, so a part whose job keeps dying
@@ -4873,9 +4904,13 @@ def missing_result(part_dir, part=None, linux_job="", linux_download=""):
         return None
     if part and is_linux_part(part) and linux_job != "cancelled" and linux_download in ("", "success"):
         job = f"the linux job ended {linux_job}" if linux_job else "the linux job's result is unknown"
+        # A job that ended success ran every step, so none of the three below happened: its result was not uploaded
+        # or the download put it elsewhere, and the message says what the download holds instead.
+        why = (f"no step failed, so the part's result was not uploaded or not unpacked into "
+               f"{os.path.basename(os.path.normpath(part_dir))}" if linux_job == "success" else
+               f"a setup step failed, it hit its {linux_job_minutes(part)}-minute timeout, or it lost its runner")
         return {"state": "failed", "no_result": True,
-                "tail": [f"perf cron: the {part} runner left no result ({job}: a setup step failed, it hit its "
-                         f"{linux_job_minutes(part)}-minute timeout, or it lost its runner)"]}
+                "tail": [f"perf cron: the {part} runner left no result ({job}: {why}; {download_holds(part_dir)})"]}
     return dict(NO_RESULT)
 
 
@@ -5577,6 +5612,7 @@ def report(o, t=None):
     before_names = sorted(r["name"] for r in state.get("regressions") or [])
     for spec in o.result:
         part, _, part_dir = spec.partition("=")
+        part_dir = linux_result_dir(part_dir, part, o.result)
         path = os.path.join(part_dir, "result.json")
         if part in PART_BY_NAME and not (cur and part in cur["parts_todo"]) and store_side(state, part, part_dir, o.run_url, t):
             changed = True
