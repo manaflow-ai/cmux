@@ -610,6 +610,12 @@ export function chatDisplayVariables(
       : isDefault("width")
         ? null
         : `clamp(calc(${Math.min(720, display.width)}px / var(--cmux-ui-scale, 1)), 100%, calc(${display.width}px / var(--cmux-ui-scale, 1)))`,
+    // Its twin over the spacer's width (conversation.css --cv-column-cq, `cmux.acpmux.rowInsetPx`).
+    "--cv-column-cq": display.fullWidth
+      ? "100cqi"
+      : isDefault("width")
+        ? null
+        : `clamp(calc(${Math.min(720, display.width)}px / var(--cmux-ui-scale, 1)), 100cqi, calc(${display.width}px / var(--cmux-ui-scale, 1)))`,
     // The transcript look's primitives (conversation/transcriptLook.ts); every one null for cmux.
     ...transcriptLookVariables(display.transcriptLook),
   };

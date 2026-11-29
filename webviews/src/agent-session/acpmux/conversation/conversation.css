@@ -58,9 +58,15 @@
      on-screen measure remains the same when Interface Scale or Agent Chat Zoom changes. */
   --cv-ui-scale: var(--cmux-ui-scale, 1);
   --cv-column: clamp(calc(720px / var(--cv-ui-scale)), 100%, calc(800px / var(--cv-ui-scale)));
+  /* Each column token that reads 100% has a -cq twin beside it, the same over 100cqi: the rows' insets
+     resolved once on the thread under `cmux.acpmux.rowInsetPx` (.acpmux-spacer[data-row-inset-px] below).
+     A custom property is text until a property reads it, so the twin's 100cqi is the spacer's width
+     wherever it is declared. test/row-inset-cq-twins.test.ts holds every twin to its source. */
+  --cv-column-cq: clamp(calc(720px / var(--cv-ui-scale)), 100cqi, calc(800px / var(--cv-ui-scale)));
   --cv-edge: var(--grid-icon-box);
   /* Keep fractional CSS pixels: rounding here makes the on-screen edges wobble as page zoom changes. */
   --cv-inset: max(var(--cv-edge), calc((100% - var(--cv-column)) / 2));
+  --cv-inset-cq: max(var(--cv-edge), calc((100cqi - var(--cv-column-cq)) / 2));
   /* The transcript's lead: its rows start the composer's + in from the composer card's left edge, so
      prose, thinking, tool and message rows share one left edge with the composer's inner content, as
      Claude Code tucks its transcript (ask-2351b8cf41). A row's 16 icon box centers on the + glyph's
@@ -77,6 +83,11 @@
   --cv-lead-outset: clamp(
     0px,
     calc((297.5px - (100% - var(--cv-inset) - var(--cv-inset-end, var(--cv-inset)))) * 1000),
+    8px
+  );
+  --cv-lead-outset-cq: clamp(
+    0px,
+    calc((297.5px - (100cqi - var(--cv-inset-cq) - var(--cv-inset-end-cq, var(--cv-inset-cq)))) * 1000),
     8px
   );
   --cv-font: var(--instrument-type-chat-family, var(--font-ui));
@@ -2662,6 +2673,41 @@ pre.cv-math-source {
 .acpmux-row {
   left: calc(var(--cv-inset) + var(--cv-lead) - var(--cv-lead-outset));
   right: var(--cv-inset-end, var(--cv-inset));
+}
+/* `cmux.acpmux.rowInsetPx` (transcript/RowInsetPx.ts, off by default): the rows' insets resolved once.
+   The rule above leaves a calc tree in each row's computed style: after substitution, three copies of
+   the column's max()/clamp() over 100%, a percentage until layout (a 20k-row x2 grow held 15.7k
+   blink::CalculationValues, about 370k nodes, 19.6 MB). With the flag the spacer is the size container,
+   the thread computes the insets from the -cq twins (100cqi: the spacer's width, which is the rows'
+   containing block's) into registered lengths, which compute to px there, and each row inherits a
+   plain length. Same boxes to the layout unit, at every width in the same frame, with no script. A
+   flowing thread (a live drag, below) keeps its own placement. */
+@property --acpmux-row-left-px {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+@property --acpmux-row-right-px {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+@property --acpmux-inset-px {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+.acpmux-spacer[data-row-inset-px] {
+  container-type: inline-size;
+}
+.acpmux-spacer[data-row-inset-px] > :is(.acpmux-thread, .acpmux-stand-ins) {
+  --acpmux-row-left-px: calc(var(--cv-inset-cq) + var(--cv-lead) - var(--cv-lead-outset-cq));
+  --acpmux-row-right-px: var(--cv-inset-end-cq, var(--cv-inset-cq));
+  --acpmux-inset-px: var(--cv-inset-cq);
+}
+.acpmux-spacer[data-row-inset-px] > .acpmux-thread:not(.acpmux-thread--flow) > .acpmux-row {
+  left: var(--acpmux-row-left-px);
+  right: var(--acpmux-row-right-px);
 }
 /* A live drag (a pane divider or window edge) flows the mounted rows (VirtualTranscript FLOW_CLASS):
    they leave their placed tops and sit in normal flow, each with the gap under it as a margin, so

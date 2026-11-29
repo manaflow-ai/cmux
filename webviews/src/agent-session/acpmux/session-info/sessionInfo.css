@@ -163,6 +163,11 @@
     calc((100% - var(--acpmux-session-info-shift) - var(--acpmux-session-info-column, var(--cv-column))) / 2)
   );
   --cv-inset-end: calc(100% - var(--cv-inset) - var(--acpmux-session-info-column, var(--cv-column)));
+  --cv-inset-cq: max(
+    var(--cv-edge),
+    calc((100cqi - var(--acpmux-session-info-shift) - var(--acpmux-session-info-column, var(--cv-column-cq))) / 2)
+  );
+  --cv-inset-end-cq: calc(100cqi - var(--cv-inset-cq) - var(--acpmux-session-info-column, var(--cv-column-cq)));
 }
 /* What keeps the column with one inset on both sides takes the column's end inset on its right while
    it pushes: the composer, the cards and lines over and under it. */
