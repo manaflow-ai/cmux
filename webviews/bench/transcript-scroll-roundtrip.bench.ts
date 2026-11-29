@@ -14,7 +14,7 @@
 //   TURNS=1000 STEPS=60 STEP=120 bun bench/transcript-scroll-roundtrip.bench.ts
 /// <reference types="bun" />
 import path from "node:path";
-import { chromium, type Page } from "playwright";
+import { chromium, webkit, type Page } from "playwright";
 import { servePane } from "./composer-arms";
 import { devHighlightWorker } from "../test/support/devHighlightWorker";
 import {
@@ -33,6 +33,12 @@ const LIGHT = process.env.LIGHT === "1";
 /// Uncounted round trips first: a measured trip over rows already drawn once tells first-visit corrections
 /// (estimates replaced by drawn heights) from heights the caches lost.
 const WARMUP = Number(process.env.WARMUP ?? 0);
+/// BROWSER=webkit: Playwright's WebKit, the engine the Mac app's WKWebView runs; default Chromium.
+const BROWSER = process.env.BROWSER === "webkit" ? "webkit" : "chromium";
+/// STREAM=1: a reply streams into the chat's last turn through the mock daemon for the whole counted window
+/// (round trip, then a HOLD_MS still read while it goes on), as when Leo scrolls a chat whose agent is writing.
+const STREAM = process.env.STREAM === "1";
+const HOLD_MS = Number(process.env.HOLD_MS ?? 3000);
 const webviews = path.resolve(import.meta.dir, "..");
 
 export type RoundTrip = {
@@ -47,6 +53,12 @@ export type RoundTrip = {
   anchorDrift: number | null;
   scrollDrift: number;
   movedPx: number;
+  /// STREAM=1: renders and remounts while the view holds still, scrolled up, and the reply streams below it.
+  hold?: RenderCounts;
+  againHold?: number;
+  blankHold?: number;
+  holdDrift?: number | null;
+  deltas?: number;
 };
 
 // fixed-wait: a wheel event has no completion signal; two frames and a task after it are the settle.
@@ -183,7 +195,7 @@ export async function roundTrip(
   // The pane served over http starts no highlight worker (usesHighlightWorker): Pierre's own worker stands in,
   // so code cards highlight as in the app and `plain` counts frames a card drew before its highlight.
   const port = await servePane(webviews, { unminified: true, plugins: [devHighlightWorker()] }, releases);
-  const browser = await chromium.launch({ headless: true });
+  const browser = await (BROWSER === "webkit" ? webkit : chromium).launch({ headless: true });
   releases.push(() => browser.close());
   const page = await (await browser.newContext({ viewport: { width: 1200, height: 800 } })).newPage();
   await addRenderCountProbe(page);
@@ -209,6 +221,14 @@ export async function roundTrip(
       }
   await settleScroll(page);
   await watch(page);
+  if (STREAM) {
+    const started = (await page.evaluate(
+      (seconds) => (window as any).cmuxAcpmuxDebug.loadStreamStart({ seconds }),
+      Math.ceil((HOLD_MS + steps * 2 * 120) / 1000) + 5,
+    )) as Record<string, unknown>;
+    if (started.error) throw new Error(`loadStreamStart: ${String(started.error)}`);
+    await settle(page, 300); // fixed-wait: the turn's first rows land below before the counted window.
+  }
   const start = await anchor(page);
 
   await setPhase(page, "up");
@@ -229,9 +249,24 @@ export async function roundTrip(
   }
   await settleScroll(page);
   const down = await renderCountsTake(page);
-  await setPhase(page, "idle");
   const end = await anchor(page);
   const back = await rowTop(page, start.id);
+  let hold: RenderCounts | undefined;
+  let holdDrift: number | null | undefined;
+  let deltas: number | undefined;
+  if (STREAM) {
+    await setPhase(page, "hold");
+    const before = await anchor(page);
+    await renderCountsReset(page);
+    const deltasAt = () => page.evaluate(() => (window as any).__cmuxStreamDeltas?.() ?? 0);
+    const first = await deltasAt();
+    await settle(page, HOLD_MS);
+    hold = await renderCountsTake(page);
+    deltas = (await deltasAt()) - first;
+    const after = await rowTop(page, before.id);
+    holdDrift = after === null ? null : Math.round((after - before.top) * 10) / 10;
+  }
+  await setPhase(page, "idle");
   const counts = await phaseCounts(page);
   if (process.env.GAPS === "1") console.log(`GAPS ${JSON.stringify((counts as any).gaps)}`);
   return {
@@ -246,6 +281,11 @@ export async function roundTrip(
     anchorDrift: back === null ? null : Math.round((back - start.top) * 10) / 10,
     scrollDrift: Math.round((end.scrollTop - start.scrollTop) * 10) / 10,
     movedPx: Math.round(start.scrollTop - top),
+    hold: hold && perEvent(hold, 1),
+    againHold: counts.again.hold ?? 0,
+    blankHold: counts.blank.hold ?? 0,
+    holdDrift,
+    deltas,
   };
 }
 
@@ -256,7 +296,7 @@ if (import.meta.main) {
     console.log(formatRenderCounts(`up (per ${STEP}px wheel, ${TURNS} turns)`, result.up));
     console.log(formatRenderCounts(`down (per ${STEP}px wheel, ${TURNS} turns)`, result.down));
     console.log(
-      `ROUNDTRIP turns=${TURNS} steps=${STEPS} step=${STEP} warmup=${WARMUP} moved_px=${result.movedPx}` +
+      `ROUNDTRIP browser=${BROWSER} stream=${STREAM ? 1 : 0} turns=${TURNS} steps=${STEPS} step=${STEP} warmup=${WARMUP} moved_px=${result.movedPx}` +
         ` renders_up=${result.up.renders} renders_down=${result.down.renders}` +
         ` mounts_up=${result.up.mounts} mounts_down=${result.down.mounts}` +
         ` again_up=${result.againUp} again_down=${result.againDown}` +
@@ -264,6 +304,14 @@ if (import.meta.main) {
         ` plain_code_frames_up=${result.plainUp} plain_code_frames_down=${result.plainDown}` +
         ` anchor_drift_px=${result.anchorDrift} scroll_drift_px=${result.scrollDrift}`,
     );
+    if (result.hold) {
+      console.log(formatRenderCounts(`hold (${HOLD_MS} ms still while streaming)`, result.hold));
+      console.log(
+        `HOLD browser=${BROWSER} ms=${HOLD_MS} deltas=${result.deltas} renders=${result.hold.renders}` +
+          ` renders_per_delta=${result.deltas ? Math.round((result.hold.renders / result.deltas) * 100) / 100 : "n/a"}` +
+          ` mounts=${result.hold.mounts} again=${result.againHold} blank=${result.blankHold} anchor_drift_px=${result.holdDrift}`,
+      );
+    }
   } finally {
     for (const release of releases.reverse()) await release();
   }
