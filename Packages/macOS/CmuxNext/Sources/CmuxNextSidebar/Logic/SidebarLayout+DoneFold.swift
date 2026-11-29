@@ -74,9 +74,15 @@ nonisolated extension SidebarLayout {
     static func foldingDone(_ drawn: [(index: Int, depth: Int)], workspace: (Int) -> SidebarWorkspace?, fold id: SidebarDoneFoldID,
                             limits: (Int) -> Bool = { _ in true }, options o: SidebarLayoutOptions) -> [(index: Int, depth: Int)] {
         guard o.filterMatches == nil else { return drawn }
+        // Only this list's entries cross (hang 0d177a2cec): Rust reads a workspace and a limit by a drawn entry's
+        // index only, and `settled` for those workspaces only, so an index no entry draws sends null and the settled
+        // set is this list's members, not every settled chat (each list's call sent all of them, sorted).
         let indices = 0..<((drawn.map { $0.index }.max() ?? -1) + 1)
-        let rule = ListRule(rule: "fold", drawn: entries(drawn), workspaces: indices.map { workspace($0).map(ListWorkspace.init) },
-                            limits: indices.map(limits), options: ListOptions(o, list: id))
+        var members = [SidebarWorkspace?](repeating: nil, count: indices.count)
+        for entry in drawn where entry.index >= 0 { members[entry.index] = workspace(entry.index) }
+        let settled = o.settled.isEmpty ? [] : members.compactMap { $0.flatMap { o.settled.contains($0.id) ? $0.id.rawValue : nil } }
+        let rule = ListRule(rule: "fold", drawn: entries(drawn), workspaces: members.map { $0.map(ListWorkspace.init) },
+                            limits: indices.map(limits), options: ListOptions(o, list: id, settled: settled))
         return rules(rule)?.drawn?.map { ($0.index, $0.depth) } ?? drawn
     }
 
