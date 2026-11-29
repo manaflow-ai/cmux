@@ -5935,6 +5935,11 @@ def commit_has(sha, path):
 # 2026-11-28 and its Linux rows were stored at 10:25Z, about 2 h for a Linux pass; 4 h is twice that. A part fresher
 # than this waits for the next tip measurement as before.
 SIDE_STALE_HOURS = 4
+# Side asks unanswered in their answer windows at once, each of another part: the build controller runs up to three
+# Linux perf steps at once, each on its own pool VM (cmuxterm-hq perf_cron.go perfCronLinuxMaxSteps). One at a time,
+# on 2026-11-29 the eight goal parts stored at 03:33Z (before their fixes) waited one answer window each, about 6 h,
+# web-ui-god about ninth, beside 62 Linux pool VMs.
+SIDE_ASKS_MAX = 3
 
 
 def side_goal(name):
@@ -5948,8 +5953,9 @@ def side_linux_pick(state, tip, t, controller, has_script, supported=None):
     """The goal Linux part (side_goal, where linux) asked of the build controller at TIP beside the measurement in
     flight, or "" (pure on state; plan records the ask with side_ask). Only while that measurement is a tip with only
     Mac parts left (its Mac pass keeps its host and its state), TIP is newer than it, the controller route is on and
-    TIP has LINUX_SCRIPT; one side ask at a time (its answer window, linux_answer_minutes; the controller runs one Linux
-    step at once), at most LINUX_REQUESTS_MAX per part and tip; the part's newest stored rows are not at TIP and older
+    TIP has LINUX_SCRIPT; up to SIDE_ASKS_MAX side asks in their answer windows at once (linux_answer_minutes), each of
+    another part (the controller runs that many Linux steps at once), one new ask per call, at most LINUX_REQUESTS_MAX
+    per part and tip; the part's newest stored rows are not at TIP and older
     than SIDE_STALE_HOURS (oldest first, a part with none last, the shortest job on a tie).
 
     2026-11-28: tip cdf458ee held the Mac with 19 Mac parts on cmux20-bench from 10:25Z, its Linux parts done; a Linux
@@ -5962,16 +5968,19 @@ def side_linux_pick(state, tip, t, controller, has_script, supported=None):
     if any(p not in PART_BY_NAME or is_linux_part(p) for p in cur["parts_todo"]):
         return ""
     asks = state.get("side_asks") if isinstance(state.get("side_asks"), dict) else {}
+    waiting = set()
     for part, ask in asks.items():
         asked = parse_started((ask or {}).get("asked_at")) if isinstance(ask, dict) else None
         if (asked and not ask.get("answered_at") and part in PART_BY_NAME
                 and (t - asked).total_seconds() < linux_answer_minutes(part) * 60):
-            return ""
+            waiting.add(part)
+    if len(waiting) >= SIDE_ASKS_MAX:
+        return ""
     stored = state.get("part_stored") if isinstance(state.get("part_stored"), dict) else {}
     best = None
     for p in PARTS:
         name = p["name"]
-        if p.get("where") != "linux" or not side_goal(name) or name in LINUX_RUNNER_ONLY:
+        if p.get("where") != "linux" or not side_goal(name) or name in LINUX_RUNNER_ONLY or name in waiting:
             continue
         if supported is not None and name not in supported:
             continue
