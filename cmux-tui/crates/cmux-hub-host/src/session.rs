@@ -5,19 +5,19 @@
 //! candidates both ways, report the path, and end on `bye`, the process ending, or the hub's
 //! revocation.
 
-use crate::Res;
 use crate::b64;
 use crate::hub::Hub;
 use crate::net::Message;
 use crate::rd_doc::{self, RdDocument};
+use crate::Res;
 use cmux_process::{Child, Command, Stdio};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::ChildStdin;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// A `session.ticket` push for the host role.

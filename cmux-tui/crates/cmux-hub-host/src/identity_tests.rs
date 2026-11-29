@@ -71,11 +71,9 @@ fn relay_secrets_sealed_to_the_agreement_key_open() {
     let opened = device.open_sealed(&ciphertext, &encapsulated, info).unwrap();
     assert_eq!(opened, secret);
     // Another relay's info, another device, or a changed byte opens nothing.
-    assert!(
-        device
-            .open_sealed(&ciphertext, &encapsulated, b"cmux-device-hub relay v1 relay-2")
-            .is_err()
-    );
+    assert!(device
+        .open_sealed(&ciphertext, &encapsulated, b"cmux-device-hub relay v1 relay-2")
+        .is_err());
     let other = Device::generate("other").unwrap();
     assert!(other.open_sealed(&ciphertext, &encapsulated, info).is_err());
     let mut tampered = ciphertext.clone();

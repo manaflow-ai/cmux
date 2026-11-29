@@ -3,11 +3,11 @@
 //! renewal of a host-scoped session; or a joined machine's sign-in with its machine
 //! credential), and the hub's two WebSockets.
 
-use crate::Res;
 use crate::b64;
 use crate::identity::{Device, Signer};
 use crate::net::{self, Url, WebSocket};
-use serde_json::{Value, json};
+use crate::Res;
+use serde_json::{json, Value};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
