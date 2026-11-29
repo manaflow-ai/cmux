@@ -103,7 +103,14 @@ test("a link still down past the grace shows down; writes refuse during it", asy
   expect(store.getSnapshot().connected).toBe(true);
   const write = await store.set(KEY, true);
   expect(write.ok).toBe(false);
-  await new Promise((resolve) => setTimeout(resolve, 60));
+  // The grace's end is an emit: wait for it, not for a fixed time.
+  await new Promise<void>((resolve) => {
+    const stop = store.subscribe(() => {
+      if (store.getSnapshot().connected) return;
+      stop();
+      resolve();
+    });
+  });
   expect(store.getSnapshot().connected).toBe(false);
   o.connection(true);
   await settle();
