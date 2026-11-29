@@ -304,6 +304,36 @@ extension CloudWait {
         return await up()
     }
 
+    /// How long to pause before the next try of a start whose `attempt`-th failure (0 for the first) was its machine's
+    /// acpmux refusing it as restarting (Rust `wait::restart_pause_ms`), or nil: another failure, or the pauses are spent.
+    public nonisolated static func restartPause(_ error: any Error, attempt: Int) -> Duration? {
+        struct Request: Encodable { var failure: StartFailure, attempt: Int }
+        struct Reply: Decodable { var pauseMs: Int? }
+        return CloudMoveCore().call("restart_pause", Request(failure: StartFailure(error), attempt: attempt), as: Reply.self)?
+            .pauseMs.map { .milliseconds($0) }
+    }
+
+    /// ``retriedOnce(_:closed:relinkAfter:)`` that waits out the machine's acpmux restarting: a start refused
+    /// `daemon.restarting` is tried again after each of ``restartPause(_:attempt:)``'s growing pauses (`pause`), not once
+    /// at once. The app keys a machine's acpmux by restarting it, and the start sent right after that restart answered
+    /// went to the old acpmux while it stopped (Cloud chat proof run 46245954782, prod, 2026-11-29: the start 6 ms after
+    /// "remote approvals on" and its one more try were both refused, and the new machine was deleted). Any other dropped
+    /// link keeps its one relink and one more try; a cancellation or the pauses spent throws the last failure.
+    public static func retriedThroughRestart<T>(_ start: () async throws -> T, closed: (any Error) -> Bool,
+                                                relinkAfter relink: (any Error) async -> Bool,
+                                                pause: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) async throws -> T {
+        var attempt = 0
+        while true {
+            do {
+                return try await retriedOnce(start, closed: { closed($0) && restartPause($0, attempt: 0) == nil }, relinkAfter: relink)
+            } catch where !Task.isCancelled {
+                guard let wait = restartPause(error, attempt: attempt) else { throw error }
+                attempt += 1
+                try await pause(wait)
+            }
+        }
+    }
+
     /// A start's failure as Rust's `wait::StartFailure` reads it.
     private struct StartFailure: Encodable {
         var kind: String, code: Int32?, what: String?, reason: String?

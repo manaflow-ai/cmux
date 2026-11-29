@@ -228,6 +228,48 @@ struct CloudMachineUpdateTargetTests {
         #expect(tries == 2)
     }
 
+    /// Cloud chat proof run 46245954782 (prod, 2026-11-29): the app's keyed acpmux restart answered, the start went out
+    /// 6 ms later, and the old acpmux, still stopping, refused it and the one more try sent at once (`daemon.restarting`
+    /// twice), so the new machine was deleted. Here the old acpmux refuses every start for its first 1.5 s: the one try
+    /// at once fails as it did, and the start that waits out the restart pauses, growing, and starts on the new acpmux.
+    @Test func aStartSentIntoTheAppsOwnAcpmuxRestartWaitsItOut() async throws {
+        let restarting = AgentRemoteStartRefusal(code: "agent_session.refused", machine: "ccp", reason: "daemon.restarting")
+        var now = Duration.milliseconds(6) // sent 6 ms after the keyed restart answered
+        let stopping = Duration.milliseconds(1_500) // the old acpmux's stop
+        func start() throws -> String { if now < stopping { throw restarting }; return "session" }
+
+        var tries = 0
+        await #expect(throws: AgentRemoteStartRefusal.self) {
+            _ = try await CloudWait.retriedOnce({ tries += 1; return try start() }, closed: CloudWait.linkDropped, relink: { true })
+        }
+        #expect(tries == 2, "the one try at once lands in the same stop")
+
+        tries = 0
+        var pauses: [Duration] = [], relinks = 0
+        let started = try await CloudWait.retriedThroughRestart({ tries += 1; return try start() }, closed: CloudWait.linkDropped,
+                                                                relinkAfter: { _ in relinks += 1; return true },
+                                                                pause: { pauses.append($0); now += $0 })
+        #expect(started == "session")
+        #expect(pauses == [.milliseconds(250), .milliseconds(500), .milliseconds(1_000)])
+        #expect(tries == 4)
+        #expect(relinks == 0, "a restarting refusal waits, it does not relink a link that held")
+
+        // A restart that never ends is given up once the pauses are spent, with the refusal.
+        now = .zero; tries = 0; pauses = []
+        await #expect(throws: AgentRemoteStartRefusal.self) {
+            _ = try await CloudWait.retriedThroughRestart({ tries += 1; throw restarting } as () async throws -> String,
+                                                          closed: CloudWait.linkDropped, relinkAfter: { _ in true }, pause: { pauses.append($0) })
+        }
+        #expect(tries == 6)
+        #expect(pauses.count == 5)
+        // An EOF keeps its one relink and one more try.
+        tries = 0; relinks = 0
+        let reopened = try await CloudWait.retriedThroughRestart({ tries += 1; if tries == 1 { throw DaemonError.connectionClosed(reason: "EOF") }; return "session" },
+                                                                 closed: CloudWait.linkDropped, relinkAfter: { _ in relinks += 1; return true }, pause: { _ in Issue.record("no pause for an EOF") })
+        #expect(reopened == "session")
+        #expect((tries, relinks) == (2, 1))
+    }
+
     /// cosmic-gray 2026-11-27: 2 AutoCloud starts failed "started but its agent didn't (timed out: identify (no progress
     /// for 10.0 s))": the retry's relink took the stale link the app still held. A first-request timeout is a stale link,
     /// and the relink sees that failure so it can make a new link; a closed or missing link is dropped, not stale.

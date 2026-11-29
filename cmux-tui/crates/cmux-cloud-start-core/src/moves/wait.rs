@@ -201,6 +201,27 @@ pub fn link_dropped(failure: &StartFailure) -> bool {
     }
 }
 
+/// The pauses before each try again of a start the machine's acpmux refused as restarting, in
+/// milliseconds: about 7.75 s in all, well inside [`Deadlines::relink_ms`].
+pub const RESTART_PAUSES_MS: [u64; 5] = [250, 500, 1_000, 2_000, 4_000];
+
+/// How long to pause before the next try of a start whose `attempt`-th refusal (0 for the
+/// first) was its machine's acpmux restarting (`daemon.restarting`), or None: another failure,
+/// or the pauses are spent. The app keys a machine's acpmux (remote approvals) by restarting it,
+/// and a start sent right after the keyed restart answered went to the old acpmux while it
+/// stopped: Cloud chat proof run 46245954782 (prod, 2026-11-29), whose second machine's start
+/// came 6 ms after "remote approvals on" and was refused `daemon.restarting` twice in a row,
+/// the one more try sent at once, and the new machine was deleted. The stop ends in seconds, so
+/// the start waits a growing pause before each try instead of one try at once.
+pub fn restart_pause_ms(failure: &StartFailure, attempt: usize) -> Option<u64> {
+    match failure {
+        StartFailure::Refused { reason } if reason.as_deref() == Some(DAEMON_RESTARTING) => {
+            RESTART_PAUSES_MS.get(attempt).copied()
+        }
+        _ => None,
+    }
+}
+
 /// Whether a start's failure says the link the app holds is stale: a fresh connection's first
 /// request got no reply, so the link takes the bytes and answers nothing (one left from before
 /// the machine's daemon restarted). The app still holds that link as connected, so waiting for
