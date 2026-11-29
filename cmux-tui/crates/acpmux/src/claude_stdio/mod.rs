@@ -317,8 +317,12 @@ pub(crate) use dedupe::enabled_with as dedupe_enabled_with;
 pub(crate) use dedupe::{CodexShell as DedupeCodexShell, enabled_now as dedupe_enabled_now};
 mod dedupe_shell;
 mod dir_rules;
+mod hook_bytes;
+#[cfg(test)]
+mod hook_bytes_tests;
 /// Whether path rules are on now, for the harness-magic stamp (`hub/harness_magic.rs`).
 pub(crate) use dir_rules::enabled as dir_rules_enabled;
+pub use hook_bytes::unlogged as hook_line_unlogged;
 #[cfg(test)]
 mod dedupe_tests;
 // Harness magic `pathRules`: a repo's rule loads when a session touches its paths.
@@ -518,6 +522,7 @@ pub struct SpawnPlan {
 /// Moves Claude Code's per-machine system prompt sections into the first user message, so
 /// every chat on every folder shares one cached system prompt (`spawn_plan`).
 pub const EXCLUDE_DYNAMIC_FLAG: &str = "--exclude-dynamic-system-prompt-sections";
+pub const HOOK_EVENTS_FLAG: &str = "--include-hook-events";
 
 /// Build the claude command line. `resume` reopens an existing Claude
 /// session (or forks it); `fresh_id` pins the id of a brand-new one so acpmux
@@ -584,6 +589,12 @@ pub fn spawn_plan(
     // 2026-11-09: "if we're doing th eproper cutting edge stuff"). A profile may pin it itself.
     if !profile.argv.iter().any(|a| a == EXCLUDE_DYNAMIC_FLAG) {
         args.push(EXCLUDE_DYNAMIC_FLAG.into());
+    }
+    // Each command hook's run as a `system/hook_response` line, so a turn's result can say how
+    // many bytes hooks added to its context (RFD 0179 build 10, hook_bytes.rs); the lines
+    // themselves stay out of the log and the client stream.
+    if !profile.argv.iter().any(|a| a == HOOK_EVENTS_FLAG) {
+        args.push(HOOK_EVENTS_FLAG.into());
     }
     // A later --model wins over one the profile pins in its argv.
     if let Some(m) = model.filter(|m| !m.is_empty() && *m != "default") {
@@ -669,6 +680,8 @@ pub struct Translator {
     path_rules: Arc<path_rules::PathRules>,
     /// Harness magic `dirRules` (dir_rules.rs).
     dir_rules: Arc<dir_rules::DirRules>,
+    /// RFD 0179 build 10: the bytes hooks added to this turn's context (hook_bytes.rs).
+    hook_bytes: hook_bytes::HookBytes,
     next_control: AtomicI64,
     pub session_id: Mutex<Option<String>>,
     pub acp_session_id: String,
@@ -895,6 +908,7 @@ impl Translator {
             stop_continue: Default::default(),
             path_rules: Default::default(),
             dir_rules: Default::default(),
+            hook_bytes: Default::default(),
             next_control: AtomicI64::new(1),
             session_id: Mutex::new(None),
             acp_session_id,
@@ -1068,7 +1082,14 @@ impl Translator {
     }
 
     pub async fn take_stdin_replies(&self) -> Vec<Value> {
-        std::mem::take(&mut *self.stdin_replies.lock().await)
+        let replies = std::mem::take(&mut *self.stdin_replies.lock().await);
+        // What acpmux's own callback hooks add to the context (hook_bytes.rs).
+        for reply in &replies {
+            if let Some(counted) = hook_bytes::reply_bytes(reply) {
+                self.hook_bytes.add(counted);
+            }
+        }
+        replies
     }
 
     /// Fires (keeping a permit when nobody waits) each time an answer worked out off the
