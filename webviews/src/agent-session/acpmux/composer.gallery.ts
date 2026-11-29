@@ -3201,7 +3201,7 @@ export default agentPaneEntry({
       },
     },
     "slash-fork-side-always-listed": {
-      note: "Play: in a chat that cannot fork right now (no fork served here, no finished turn yet), /fork and /side are both still listed (cmux#65863: /fork read \"No matching commands\"); sending one says why.",
+      note: 'Play: in a chat that cannot fork right now (no fork served here, no finished turn yet), /fork and /side are both still listed (cmux#65863: /fork read "No matching commands"); sending one says why.',
       snapshot: chat([user("hello", 2)], { canFork: false, commands: [] }),
       play: async (ctx) => {
         await ctx.click({ selector: "[contenteditable='true']" });
