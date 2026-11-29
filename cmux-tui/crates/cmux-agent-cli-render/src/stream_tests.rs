@@ -33,7 +33,10 @@ fn a_still_frame_changes_no_cell_and_resumes_like_any_frame() {
     let still = stream.still(100);
     assert_eq!((still.frame, still.base), (a.frame + 1, Some(a.frame)));
     assert_eq!(viewer(&[&a, &still]).parity(&screen(&["> hi"])), (80, 80));
-    assert!(stream.update(&screen(&["> hi"]), 150).is_none(), "the still frame kept the row hashes");
+    assert!(
+        stream.update(&screen(&["> hi"]), 150).is_none(),
+        "the still frame kept the row hashes"
+    );
     let b = stream.update(&screen(&["> hi", "there"]), 200).unwrap();
     assert_eq!(b.base, Some(still.frame));
     let resumed = stream.resume(a.frame, 300).expect("the stream holds frame a");
