@@ -304,6 +304,9 @@ class HotApplyRust(unittest.TestCase):
     def test_a_short_stamp_missing_here_fetches_the_branch(self):
         clone = self.tmp / "clone"
         subprocess.run(["git", "init", "-q", str(clone)], check=True)
+        # fetch_remotes tries a clone's origin first, then the public repository: without an origin the first fetch
+        # would name the public URL.
+        subprocess.run(["git", "-C", str(clone), "remote", "add", "origin", "https://example.invalid/cmux.git"], check=True)
         objects = run_git("rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip() + "/objects"
         with open(self.app / "Contents/Info.plist", "wb") as handle:
             plistlib.dump({"CMUXCommit": self.base[:11]}, handle)
@@ -315,7 +318,7 @@ class HotApplyRust(unittest.TestCase):
         real = hot.subprocess.run
 
         def run(argv, **kwargs):
-            if argv[:4] == ["git", "-C", str(clone), "fetch"]:
+            if argv[:3] == ["git", "-C", str(clone)] and "fetch" in argv:
                 fetched.append(argv)
                 # The fetch brings the nightly's commit: here, this checkout's objects.
                 (clone / ".git/objects/info/alternates").write_text(objects + "\n")
