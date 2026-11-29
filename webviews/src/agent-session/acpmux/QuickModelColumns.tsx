@@ -17,7 +17,7 @@ import { AgentMark } from "../shared/AgentMark";
 import { Popover, type UiVirtualAnchor } from "../../ui/Popover";
 import { usePopoverTrigger } from "../../ui/popoverTrigger";
 import { focusRoute } from "../../ui/focusRoute";
-import { DrivenList, DrivenRow, InlineCard } from "../../ui/DrivenList";
+import { DrivenList, DrivenRow } from "../../ui/DrivenList";
 import { asPlainKey, useListKeys } from "../../ui/useListKeys";
 import type { ListCommand } from "../../ui/keyStyle";
 import { isMousePress } from "../../ui/pressRelease";
@@ -36,7 +36,6 @@ import { ClaudeConnectRow } from "./ClaudeConnectRow";
 import { droppedOrder, orderTabs, setModelPickerOrder, useModelPickerOrder } from "./modelPickerOrder";
 import { startRailDrag } from "./railReorder";
 import { CHAT_COLUMN } from "./modelPickerLayout";
-import { declareMove } from "../../layout/motionContract";
 import { startPopupResize, type PopupResizeAxes } from "../../ui/popupResizeDrag";
 import {
   effortColumnWidth,
@@ -355,6 +354,7 @@ function Columns({
   const [chosenLevel, setChosenLevel] = useState<string>();
   const [tuneKeys, setTuneKeys] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const profileButton = useRef<HTMLButtonElement | null>(null);
   // The running model's level or Fast shows at once, until the session reports its own.
   const [held, setHeld] = useState<{ key: string; effort?: string; fast?: boolean }>();
   // A pick of another model (with its level, Fast or provider) lands at once; its check shows until
@@ -444,56 +444,6 @@ function Columns({
     sizeHold.current = observer;
   }, []);
   const modelsList = useRef<HTMLDivElement | null>(null);
-  // The account card opens in the flow above the lists (cmux#63167: drawn over them, it hid the
-  // checked model). The menu grows by the card's height, away from the chip, as far as it has room
-  // (heightOf), so the lists keep theirs; past the room the card scrolls and the lists keep a floor
-  // (quickModelColumns.css). Its height is its content's, whatever room it was given.
-  // Read from the card's content (its body), which keeps its height while the card scrolls, plus the
-  // rule under the card; the observer goes with the body as the card closes.
-  const [cardHeight, setCardHeight] = useState(0);
-  const cardWatch = useRef<ResizeObserver | null>(null);
-  const cardBodyRef = useCallback((body: HTMLDivElement | null) => {
-    cardWatch.current?.disconnect();
-    cardWatch.current = null;
-    if (!body) {
-      setCardHeight(0);
-      return;
-    }
-    const measure = () => {
-      const rule = body.parentElement?.nextElementSibling?.getBoundingClientRect().height ?? 0;
-      setCardHeight(body.scrollHeight + rule);
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    cardWatch.current = new ResizeObserver(measure);
-    cardWatch.current.observe(body);
-  }, []);
-  // The card opening, growing as its accounts load, or closing grows or shrinks the whole menu by
-  // design: the rail and the models move down with its grips and the effort foot (or back up). An
-  // expand on the menu, so the motion judge and the gallery's shift score relate those moves to it
-  // (cmux#63232 moved the card into the flow).
-  const cardShown = useRef({ open: profileOpen, height: cardHeight });
-  useLayoutEffect(() => {
-    const was = cardShown.current;
-    cardShown.current = { open: profileOpen, height: cardHeight };
-    const menu = popupRef.current;
-    if ((was.open === profileOpen && was.height === cardHeight) || !menu) return;
-    declareMove({ event: "expand", scope: "targets", targets: [menu], by: "account card" }, { ms: 500 });
-  }, [profileOpen, cardHeight]);
-  // With the card open, the highlighted model (else the checked one) is scrolled back into the list's
-  // view if the shorter list hid it, within the list alone: nothing around the menu scrolls.
-  useLayoutEffect(() => {
-    const list = modelsList.current;
-    if (!profileOpen || !list) return;
-    const row =
-      list.querySelector<HTMLElement>("[data-hl]") ??
-      list.querySelector<HTMLElement>('[role="option"][aria-selected="true"]');
-    if (!row) return;
-    const view = list.getBoundingClientRect();
-    const box = row.getBoundingClientRect();
-    if (box.top < view.top) list.scrollTop -= view.top - box.top;
-    else if (box.bottom > view.bottom) list.scrollTop += box.bottom - view.bottom;
-  }, [profileOpen, cardHeight]);
   // A search or a tab removes rows: the rows that stay would jump up to their new slots in one frame.
   // A row that moves a short way (two rows at most) keeps its old place for the frame it lands and
   // glides to the new one on one clock (a CSS keyframe, see quickModelColumns.css). A row that moves
@@ -600,10 +550,8 @@ function Columns({
     (popup: HTMLElement | null | undefined) => {
       const frame = popup?.querySelector<HTMLElement>(":scope > .acpmux-cols-frame");
       if (!frame || dragging.current) return;
-      // The open account card's height on top of the menu's own (cmux#63167), never past the room.
-      const card = profileOpen ? cardHeight : 0;
       if (ownHeight) {
-        const size = `min(${ownHeight + card}px, var(--available-height, ${ownHeight + card}px))`;
+        const size = `min(${ownHeight}px, var(--available-height, ${ownHeight}px))`;
         delete frame.dataset.fitHeight;
         frame.style.minHeight = "";
         frame.style.height = size;
@@ -613,8 +561,7 @@ function Columns({
       // The default: the tallest effort column whole, from the search row to Fast (fitMenuHeight),
       // never past the room; before it is measured, the stylesheet's cap.
       if (natural?.height) {
-        const tall = natural.height + card;
-        const size = `min(${tall}px, var(--available-height, ${tall}px))`;
+        const size = `min(${natural.height}px, var(--available-height, ${natural.height}px))`;
         // The measured default, also readable where the style's min() is not (a test, an inspector).
         frame.dataset.fitHeight = String(natural.height);
         frame.style.minHeight = "";
@@ -626,7 +573,7 @@ function Columns({
       frame.style.height = "";
       frame.style.maxHeight = "";
     },
-    [ownHeight, natural, profileOpen, cardHeight],
+    [ownHeight, natural],
   );
   useLayoutEffect(() => heightOf(popupRef.current), [heightOf, popupNode]);
 
@@ -1348,7 +1295,9 @@ function Columns({
       ? ownerName
       : t("picker.signInToUse", { harness: ownerName })
     : [onChatTab && activeAccount ? kindLabel(activeAccount.kind) : undefined, accountHarness]
-        .filter(Boolean)
+        // Never the name again under itself ("Claude Code / Claude Code", cmux#66053): a harness
+        // whose default route is named as the harness has nothing more to say there.
+        .filter((part) => !!part && part !== faceName)
         .join(" · ");
   const chatChoices = (accounts.list?.accounts ?? []).filter(
     (choice) =>
@@ -1427,14 +1376,32 @@ function Columns({
   const accountsLoading = onChatTab && !!account && !accounts.list;
   const canSignIn = signedOut && (!!owner?.logIn || (onChatTab && !!auth?.onLogin));
 
-  const card = profileOpen && (
-    <InlineCard className="acpmux-cols-card" label={`${ownerName} · ${t("picker.account")}`}>
-      <div ref={cardBodyRef} className="acpmux-cols-card-body">
+  // The account card is its own popover, right under the avatar, floating over the menu (cmux#66053):
+  // the menu keeps its size and every model and provider stays in reach. In the menu's flow
+  // (cmux#63232) it took the lists' room and cut them off. Rendered inside the frame, so its presses
+  // and keys reach the frame's handlers as before.
+  const card = (
+    <Popover
+      open={open && profileOpen && avatarShown}
+      onOpenChange={(next, details) => {
+        // A press elsewhere in the menu closes it through the frame (a press on the avatar toggles it);
+        // one outside the menu closes the menu. Escape closes the card alone.
+        if (!next && details?.escape) setProfileOpen(false);
+      }}
+      anchor={open && profileOpen ? profileButton.current : null}
+      label={`${ownerName} · ${t("picker.account")}`}
+      className="acpmux-cols-card"
+      side="bottom"
+      align="start"
+      initialFocus={false}
+      finalFocus={false}
+    >
+      <div className="acpmux-cols-card-body">
         <div className="acpmux-cols-card-head">
           <Avatar face={face} size={32} {...(badge ? { badge } : {})} />
           <span className="acpmux-cols-card-who">
             <span className="acpmux-cols-card-name">{faceName}</span>
-            <span className="acpmux-cols-detail">{faceDetail}</span>
+            {faceDetail && <span className="acpmux-cols-detail">{faceDetail}</span>}
           </span>
         </div>
         {canSignIn && (
@@ -1511,7 +1478,7 @@ function Columns({
           </>
         )}
       </div>
-    </InlineCard>
+    </Popover>
   );
 
   const modelRow = (model: QuickModel, index: number) => {
@@ -1767,6 +1734,7 @@ function Columns({
               <span className="acpmux-cols-corner">
                 {avatarShown && (
                   <button
+                    ref={profileButton}
                     type="button"
                     className="acpmux-cols-profile"
                     aria-haspopup="dialog"
@@ -1779,6 +1747,7 @@ function Columns({
                     <Avatar face={face} size={24} {...(badge ? { badge } : {})} />
                   </button>
                 )}
+                {card}
               </span>
               <SearchIcon size={14} />
               <input
@@ -1801,15 +1770,6 @@ function Columns({
             </div>
             <div className="acpmux-cols-strips">
               <hr className="acpmux-cols-sep" />
-              {/* The account card opens here, in the flow over the rail and the models: they move down
-                  and stay whole, never under it (cmux#63167: drawn over the list, it hid the checked
-                  model). */}
-              {card && (
-                <>
-                  {card}
-                  <hr className="acpmux-cols-sep" />
-                </>
-              )}
               {/* The chat's own readiness (an expired login, a route that needs sign-in, an unreachable
               machine), whatever tab or search shows: the avatar is the account, not the readiness. */}
               {auth && authNote && (
