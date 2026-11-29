@@ -2482,8 +2482,15 @@ fn a_talk_guests_fork_uploads_its_masked_bundle_and_a_view_guests_is_refused() {
     // A fork id unfit for the upload's path is not answered.
     room.send(json!({"v": 1, "t": "guest_fork", "fork_id": "../x", "guest_id": ann}));
     room.send(json!({"v": 1, "t": "guest_fork", "fork_id": "f3", "guest_id": ann, "through": 11}));
-    let (path, bearer, body) = room.request("PUT");
-    assert_eq!(path, format!("/v1/chat-shares/{id}/forks/f3"));
+    // The share's own PUTs (its create) come first; the fork's is the one at its path.
+    let fork_path = format!("/v1/chat-shares/{id}/forks/f3");
+    let (path, bearer, body) = loop {
+        let (path, bearer, body) = room.request("PUT");
+        if path.contains("/forks/") {
+            break (path, bearer, body);
+        }
+    };
+    assert_eq!(path, fork_path);
     assert_eq!(bearer, "host-token-1");
     let mut keys: Vec<&str> = body.as_object().unwrap().keys().map(String::as_str).collect();
     keys.sort_unstable();
