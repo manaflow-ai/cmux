@@ -79,7 +79,7 @@ const METERS: { meter: UsageMeter; label: string; unit: string; rate: string }[]
 /** This month's usage and its cost, and the payment method on file. */
 /** The plan's machine minutes this month, as the server counted them (`cloud.usage.current` `plan`). */
 function Allowance({ allowance, strings }: { allowance: UsageAllowance; strings: Strings }) {
-  const { t, format, language } = strings;
+  const { t, language } = strings;
   const m = (value: number) => minutes(value, language);
   const { included, used, remaining, released, nextReleaseAt, endsAt, overageMinutes, overageUsd } = allowance;
   return (

@@ -31,6 +31,10 @@ const EN: Record<string, string> = {
   "payment.change": "Change",
   "payment.off": "Payments aren’t open yet",
   "page.retry": "Retry",
+  "usage.allowanceUsed": "{used} of {included} min · {left} left",
+  "usage.allowanceReleased": "{released} min released so far · more on {date}",
+  "usage.allowanceOverage": "{minutes} min past the plan · {price}",
+  "usage.allowanceEnds": "Pass ends {date}",
 };
 const strings: Strings = { language: "en", t: (key) => EN[key] ?? key, format: (key) => key };
 
@@ -230,10 +234,12 @@ test("with the switch on, This month shows the plan's minutes, the release and t
     const { store, unsubscribe } = await open(provider);
     const html = panel(store);
     expect(html).toContain("cloud-month-allowance");
-    expect(html).toContain("usage.allowanceUsed");
-    expect(html).toContain("usage.allowanceReleased");
-    expect(html).toContain("usage.allowanceOverage");
-    expect(html).not.toContain("usage.allowanceEnds");
+    expect(html).toContain("of 90,000 min");
+    expect(html).toContain("22,500 min released so far");
+    expect(html).toContain("3,600 min past the plan");
+    expect(html).not.toContain("Pass ends");
+    // Every placeholder is filled; none reaches the screen.
+    expect(html).not.toMatch(/\{(used|included|left|released|date|minutes|price)\}/);
     unsubscribe();
   });
 });
