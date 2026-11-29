@@ -80,6 +80,9 @@
 //!   cmux.json, parsed, with each bad value's diagnostic.
 //! - [`notification_keys`]: the key a machine's workspace's mute or sound
 //!   rule is saved under, and the legacy bare ids a remote one still reads.
+//! - [`onboarding_first_run`]: the first run's project scan ranking and
+//!   folder rules, the Set Up card's launch route and Chief form, the
+//!   Opacity slider's step and the classic migration's next step.
 //! - [`naming`]: the names a workspace takes (from a moved tab, its front
 //!   tab while no one named it, Name from Activity's prompt and reply).
 //! - [`onboarding_steps`]: the onboarding window's Computer Use step (which
@@ -122,6 +125,7 @@ pub mod notification_settings;
 pub mod notifications;
 pub mod notifications_panel;
 pub mod onboarding;
+pub mod onboarding_first_run;
 pub mod onboarding_steps;
 pub mod remote;
 pub mod restore;

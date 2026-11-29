@@ -1314,7 +1314,7 @@ impl Hub {
             // the fork's own `forked` record below.
             self.ledger.suppress(&new.id);
             let order = new.append_lock.lock().unwrap_or_else(|e| e.into_inner());
-            self.catch_up_locked(&new);
+            self.catch_up_locked(&new, false);
             let copied = self.scan_kinds_off(&session.id, COPIED, &mut |e: EventRecord| {
                 if empty || e.seq > fork_seq {
                     return false;
@@ -1843,30 +1843,9 @@ impl Drop for Reserved<'_> {
 }
 
 #[cfg(test)]
-mod same_folder_tests {
-    use super::same_folder;
-
-    #[test]
-    fn the_same_folder_spelled_another_way_is_not_a_move() {
-        let dir = tempfile::tempdir().unwrap();
-        let other = tempfile::tempdir().unwrap();
-        assert!(same_folder(dir.path(), &dir.path().join(".")));
-        assert!(!same_folder(dir.path(), other.path()));
-    }
-}
+#[path = "fork_same_folder_tests.rs"]
+mod same_folder_tests;
 
 #[cfg(test)]
-mod parent_side_servers_tests {
-    use super::parent_side_servers;
-    use serde_json::json;
-
-    /// OpenCode's parent process gets no servers with its `session/fork` (they would replace the
-    /// parent's own); every other agent gets the fork's list as before.
-    #[test]
-    fn only_opencode_forks_without_servers() {
-        let servers =
-            json!([{"name": "acpmux", "type": "http", "url": "http://x/mcp/fork/tools/acpmux"}]);
-        assert_eq!(parent_side_servers(true, servers.clone()), json!([]));
-        assert_eq!(parent_side_servers(false, servers.clone()), servers);
-    }
-}
+#[path = "fork_parent_side_servers_tests.rs"]
+mod parent_side_servers_tests;
