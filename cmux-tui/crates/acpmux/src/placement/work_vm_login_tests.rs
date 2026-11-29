@@ -74,12 +74,11 @@ fn no_login_variable_reaches_a_work_vm() {
 }
 
 /// Every place acpmux forks a machine, and what runs there. `workload`: the fork runs a command
-/// through `acpmux sub-fork-job`, which scrubs first. `sub-agent`: a sub-agent's harness runs on
-/// the fork, behind the hidden `cloud.autoCloud` key (default off); it moves back to the agent
-/// VM before that key ships. A new fork call fails here until it is listed.
+/// through `acpmux sub-fork-job`, which scrubs first. `own`: the trait's own default and
+/// delegation. A new fork call fails here until it is listed.
 const FORK_SITES: &[(&str, &str, &str)] = &[
     ("run_vm.rs", "machines.fork_sized(machine, &key, call.size)", "workload"),
-    ("sub_fork.rs", "machines.fork(&machine, &client_key)", "sub-agent"),
+    ("sub_fork.rs", "machines.fork(&machine, &client_key)", "workload"),
     ("sub_fork.rs", "self.fork(machine, client_key)", "own"),
     ("sub_fork.rs", "self.fork_sized(machine, client_key, None)", "own"),
 ];
@@ -112,11 +111,24 @@ fn every_fork_call_is_listed_and_every_command_fork_scrubs_before_it_runs() {
     for site in FORK_SITES {
         assert!(found.contains(&site), "{site:?} is listed but no longer in the source");
     }
-    // The fork side of a command job scrubs before the command starts.
+    // The fork side of every job scrubs before the job starts, a harness's included.
     let run = std::fs::read_to_string(dir.join("sub_fork_run.rs")).unwrap();
     let main = &run[run.find("pub async fn job_main").unwrap()..];
     let scrub = main.find("work_vm_login::scrub()").expect("job_main does not scrub");
-    let shell = main.find("ShellHarness").unwrap();
-    assert!(scrub < shell, "job_main runs the command before it scrubs");
+    let first_run = main.find("run_job(").unwrap();
+    assert!(scrub < first_run, "job_main runs a job before it scrubs");
+    assert_eq!(main.matches("run_job(").count(), 2, "a new job kind: scrub it first");
     assert!(main.contains("workload.login_scrub_failed"));
+}
+
+#[test]
+fn a_sub_agent_harness_never_starts_on_a_work_vm() {
+    use super::super::sub_fork::{StartPlan, start_plan};
+    for on in [true, false] {
+        for working in [true, false] {
+            for machine in [Some("m"), None] {
+                assert_eq!(start_plan(on, working, machine), StartPlan::Today);
+            }
+        }
+    }
 }
