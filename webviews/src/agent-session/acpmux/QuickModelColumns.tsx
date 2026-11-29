@@ -1376,11 +1376,10 @@ function Columns({
   const accountsLoading = onChatTab && !!account && !accounts.list;
   const canSignIn = signedOut && (!!owner?.logIn || (onChatTab && !!auth?.onLogin));
 
-  // The account card is its own popover off the avatar, beside the menu (cmux#66053): the menu keeps
-  // its size and every model and provider stays in view. In the menu's flow (cmux#63232) it took the
-  // lists' room and cut them off; drawn over them, it hid the checked model (cmux#63167). It opens to
-  // the menu's start side and only crosses the menu when the window has no room there. Rendered
-  // inside the frame, so its presses and keys reach the frame's handlers as before.
+  // The account card is its own popover, right under the avatar, floating over the menu (cmux#66053):
+  // the menu keeps its size and every model and provider stays in reach. In the menu's flow
+  // (cmux#63232) it took the lists' room and cut them off. Rendered inside the frame, so its presses
+  // and keys reach the frame's handlers as before.
   const card = (
     <Popover
       open={open && profileOpen && avatarShown}
@@ -1392,7 +1391,7 @@ function Columns({
       anchor={open && profileOpen ? profileButton.current : null}
       label={`${ownerName} · ${t("picker.account")}`}
       className="acpmux-cols-card"
-      side="inline-start"
+      side="bottom"
       align="start"
       initialFocus={false}
       finalFocus={false}

@@ -146,10 +146,10 @@
     inset 0 0 0 var(--cmux-hairline, 0.5px) color-mix(in srgb, var(--agent-text) 18%, transparent);
 }
 
-/* The account card: its own popover off the avatar, beside the menu (QuickModelColumns, cmux#66053).
-   In the menu's flow it took the lists' room and cut the models and the rail off; drawn over them, it
-   hid the checked model (cmux#63167). It brings the menu's tokens, since it is not inside it, and
-   scrolls inside itself past the room the window has. */
+/* The account card: its own popover right under the avatar, over the menu (QuickModelColumns,
+   cmux#66053). In the menu's flow it took the lists' room and cut the models and the rail off. It
+   brings the menu's tokens, since it is not inside it, and scrolls inside itself past the room the
+   window has. */
 .acpmux-cols-card.ui-popup {
   --acpmux-cols-line: var(--ui-line, color-mix(in srgb, var(--agent-text) 11%, transparent));
   --acpmux-cols-pad: var(--ui-popup-padding, 4px);

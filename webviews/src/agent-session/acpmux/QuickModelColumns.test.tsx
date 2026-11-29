@@ -281,7 +281,7 @@ async function openMenu(
 }
 
 const popup = () => document.querySelector<HTMLElement>(".acpmux-cols")!;
-// The account card is its own popover beside the menu (cmux#66053), not inside it.
+// The account card is its own popover under the avatar (cmux#66053), not inside the menu.
 const accountCard = () => document.querySelector<HTMLElement>(".acpmux-cols-card");
 const tabs = () => [...popup().querySelectorAll<HTMLElement>(".acpmux-cols-tab[role=tab]")];
 const tab = (name: string) => tabs().find((node) => node.getAttribute("aria-label") === name)!;
@@ -999,8 +999,8 @@ test("an account switch folds the card back to the avatar and keeps the menu ope
 
 // cmux#66053: the account card opened in the menu's flow, above the rail and the models (cmux#63232),
 // and took their room: the models and the provider icons were cut off at the bottom. It is its own
-// popover off the avatar, beside the menu: the menu, its rail and its models keep every pixel.
-test("the account card is its own popover beside the menu, never inside it (#66053)", async () => {
+// popover right under the avatar, over the menu: the menu, its rail and its models keep every pixel.
+test("the account card is its own popover under the avatar, never inside the menu (#66053)", async () => {
   await openMenu();
   const frame = popup().querySelector<HTMLElement>(".acpmux-cols-frame")!;
   const lists = popup().querySelector<HTMLElement>(".acpmux-cols-lists")!;
@@ -1013,6 +1013,9 @@ test("the account card is its own popover beside the menu, never inside it (#660
   // Its own surface, outside the menu's: nothing in the menu moves or shrinks for it.
   expect(card.classList.contains("ui-popup")).toBe(true);
   expect(card.getAttribute("role")).toBe("dialog");
+  // Right under the avatar, as it always hung (not off to the menu's side).
+  expect(card.getAttribute("data-side")).toBe("bottom");
+  expect(card.getAttribute("data-align")).toBe("start");
   expect(popup().contains(card)).toBe(false);
   expect(card.contains(popup())).toBe(false);
   expect(card.contains(lists)).toBe(false);
