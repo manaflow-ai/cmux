@@ -43,6 +43,9 @@ ALLOWED: dict[tuple[str, str], tuple[int, str]] = {
         1, "safe: `sudo -n` installs Rosetta only when x86_64 code cannot run, which an owned mini never hits"),
     ("ios-streamed-validate.yml", "validate"): (
         4, "safe: every sudo mkdir/ln falls back to the same call without sudo"),
+    ("screen-share-remote-commands-timing.yml", "viewer"): (
+        1, "safe: the Accessibility TCC grant is `sudo -n sqlite3 ... || echo ::warning::` in a continue-on-error "
+        "step; the AX driver checks AXIsProcessTrusted and stops with a clear reason if the grant did not take"),
 }
 
 SCRIPTS: dict[str, tuple[int, str]] = {

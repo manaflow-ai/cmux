@@ -1115,6 +1115,31 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_actionlint_covers_every_workflow.py
 
+      # The cmux-tui clippy pool warm-target guard (cmux-next.yml, machine-channel-warm-target.sh): Linux, no build.
+      - name: Check the cmux-tui clippy pool keeps its warm target
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_tui_clippy_pool_warm.py
+
+      # The cmux_next_ member tests' OOM rerun (scripts/ci/cmux-next-member-tests.sh, cmux#65293): stub cargo, Linux.
+      - name: Check the member tests rerun an OOM-killed rustc once
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: bash tests/test_ci_member_tests_oom_rerun.sh
+
+      # The degenerate lab runs once a day (cmux-next-degenerate-lab.yml, cmux#67416): reads the workflow, Linux.
+      - name: Check the degenerate lab runs once a day
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_degenerate_lab_once_a_day.py
+
+      # No step runs a repo script before the job's checkout (cmux#63768): reads the workflows, Linux.
+      - name: Check no step runs a repo script before checkout
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_no_repo_script_before_checkout.py
+
+      # cmux-tui build jobs stay off lane-host runners (cmux#67343): reads the workflows, Linux.
+      - name: Check cmux-tui build jobs stay off lane-host runners
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_lane_host_heavy_jobs.py
+
       - name: Check that every workflow file is under GitHub's 500 KB limit, with room
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_workflow_file_size.py
@@ -1221,6 +1246,12 @@ jobs:
       - name: Validate the Cargo.lock merge driver
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_merge_cargo_lock.py
+
+      # A path crate's version bump moves every Cargo.lock that lists it (#67155 left cmux-tui/Cargo.lock behind
+      # cmux-rd-host 0.2.11, and every `--locked` cmux-tui build on feat-cmux-next stopped).
+      - name: Check every Cargo.lock records each in-repo crate at its Cargo.toml version
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_cargo_lock_local_versions.py
 
       # cmux#55547: string catalogs change in place (the checker, the in-place editor and the pre-push gate's check).
       - name: Validate string catalogs are edited in place
@@ -1407,6 +1438,12 @@ jobs:
         # cluster (78 of 465 in 24 h, 2026-11-27): 1 B/s for 60 s, a timeout and a bounded retry, per
         # cmuxterm-hq docs/handbook/network-transfer-stalls-the-whole-job.md.
         run: python3 tests/test_ci_workflow_git_fetch_bounds.py
+
+      - name: Validate that every cargo compile a memory-capped runner can take sources cargo-mem-env.sh
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        # A 14 GiB cmux-linux slot SIGKILLed the acpmux and cmux-tui-core rustc of a step that did not source it
+        # (seven-language live conformance, run 46181076635); #65402 and #65573 each fixed a step by hand.
+        run: python3 tests/test_ci_cargo_mem_env_sourced.py
 
       - name: Validate that no cache is saved under a run- or commit-scoped key
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2256,6 +2293,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cmux_vmd_host_artifacts.py
 
+      - name: Validate the cmux-vmd patch-reboot drain gate
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_cmux_vmd_patch_reboot.py
+
       - name: Validate the Actions artifact pruner
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_actions_artifact_prune.py
@@ -2410,6 +2451,10 @@ jobs:
       - name: Validate iOS live lease ownership
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_live_lease_owner.py
+
+      - name: Validate iOS live lease history log
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_live_lease_log.py
 
       - name: Validate opaque App Store screenshots
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
