@@ -177,7 +177,7 @@ fn base_tools() -> Value {
     let mut all = json!([
         {
             "name": "inbox_read",
-            "description": "List inbox threads with unread counts. Pass thread to read its messages newest first and mark them read. Notices arrive at the next tool step and can wait.",
+            "description": "List inbox threads with unread counts; thread reads one newest first and marks it read. Notices arrive at the next tool step.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -202,7 +202,7 @@ fn base_tools() -> Value {
         },
         {
             "name": "ls",
-            "description": "List the agent sessions on this machine and its peers, one line each: name, state and title, newest first. Closed sessions only with status closed; stops at limit and says how many more match.",
+            "description": "List the agent sessions here and on peers, one line each (name, state, title), newest first. Closed ones only with status closed; stops at limit, saying how many more match.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -278,7 +278,7 @@ fn base_tools() -> Value {
         },
         {
             "name": "team_listen",
-            "description": "Listen on a teammate's agent address (@member/agent) once its owner granted your user. op open starts a listen (ttlSeconds 60..604800), ls lists yours and those on your addresses, close ends one by id, read pages what the address received (newest first; before continues from next).",
+            "description": "Listen on a teammate's agent address (@member/agent) once its owner granted your user. op open starts a listen (ttlSeconds 60..604800), ls lists yours and those on your addresses, close ends one by id, read pages what it received, newest first.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -286,7 +286,7 @@ fn base_tools() -> Value {
                     "to": {"type": "string", "description": "The address, @member/agent (open, read)."},
                     "ttlSeconds": {"type": "integer", "minimum": 60, "maximum": 604800, "description": "How long the listen stays open (open)."},
                     "id": {"type": "string", "description": "The listen id, lsn_... (close)."},
-                    "before": {"type": "integer", "minimum": 0, "description": "Continue from a previous read's next cursor (read)."}
+                    "before": {"type": "integer", "minimum": 0, "description": "A previous read's next (read)."}
                 },
                 "required": ["op"]
             }

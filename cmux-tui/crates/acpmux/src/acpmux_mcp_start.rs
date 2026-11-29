@@ -36,7 +36,7 @@ pub(super) fn tools() -> Vec<Value> {
     vec![
         json!({
             "name": MACHINES,
-            "description": "List the machines cmux reaches from here: this machine, the person's paired machines and their cmux Cloud machines, each with its connection state and live sessions. Name one as new's machine.",
+            "description": "List the machines cmux reaches: this one, the person's paired and Cloud machines, each with its state and live sessions. Name one as new's machine.",
             "inputSchema": {"type": "object", "properties": {}}
         }),
         json!({
@@ -58,8 +58,8 @@ pub(super) fn tools() -> Vec<Value> {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "prompt": {"type": "string", "description": "The task, self-contained: the new chat has none of this chat's context."},
-                    "machine": {"type": "string", "description": "A machine from machines, local for this one, or auto for the one with the most room. Default: as acpmux new places it."},
+                    "prompt": {"type": "string", "description": "The task, self-contained: the new chat has none of this context."},
+                    "machine": {"type": "string", "description": "From machines, local, or auto (the most room). Default: as acpmux new places it."},
                     "harness": {"type": "string", "description": "The harness, optionally with a model (claude/opus, codex/gpt-5.5). Default: as acpmux new picks it."},
                     "folder": {"type": "string", "description": "The folder to work in, on that machine. Default: a scratch folder there."},
                     "name": {"type": "string", "description": "A short readable name, 2 to 5 words (spaces become -)."}
@@ -69,7 +69,7 @@ pub(super) fn tools() -> Vec<Value> {
         }),
         json!({
             "name": FORK,
-            "description": "Fork a chat into a new one that shares its history so far, on the machine the chat is on: a name here, or HOST/CHAT for a chat on a peer. Returns the fork's name.",
+            "description": "Fork a chat into a new one sharing its history, on the chat's machine: a name here, or HOST/CHAT on a peer. Returns the fork's name.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

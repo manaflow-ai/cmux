@@ -1676,6 +1676,8 @@ fn every_tool_schema_fits_its_byte_budget() {
         // wrap_up's customize answers (#54952), 31.1 KiB in all on 11-25. machine_request (#56624,
         // 970 B) merged without that count: 32,836 B on 11-26, so its own text was cut to fit
         // (32,745 B).
+        // chat_history (#53921), matchIn (#60876), filler (#60454) and more took it to 35,680 B by
+        // 11-28 with no count; the text was cut to fit again rather than the cap raised.
         ("acpmux", tools(), 32 * 1024),
         ("cmux-subsessions", crate::subsession_mcp::tools(), 11 * 1024),
     ] {

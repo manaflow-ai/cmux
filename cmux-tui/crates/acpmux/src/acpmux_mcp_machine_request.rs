@@ -25,7 +25,7 @@ const MAX_REPLY: u64 = 1 << 20;
 pub(super) fn tool() -> Value {
     json!({
         "name": NAME,
-        "description": "Ask for more vCPU or memory for THIS cmux Cloud machine (`cmux machine request`). Answers at once: fits (has it), grow (resizing now, within the plan), over_plan (the plan's largest, and what lifts it), fanout (past 32 vCPU / 64 GiB: K machines made now, a handle with each id), or unavailable. Cloud machines only.",
+        "description": "Ask for more vCPU or memory for THIS cmux Cloud machine (`cmux machine request`). Answers at once: fits, grow (resizing now), over_plan (the plan's largest, and what lifts it), fanout (past 32 vCPU / 64 GiB: K machines made now, with ids), or unavailable.",
         "inputSchema": {
             "type": "object",
             "properties": {

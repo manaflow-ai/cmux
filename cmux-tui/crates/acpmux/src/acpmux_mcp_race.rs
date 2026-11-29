@@ -25,9 +25,9 @@ pub(super) fn tools() -> Vec<Value> {
                 "properties": {
                     "prompt": {"type": "string", "description": "The task every attempt works on."},
                     "models": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "HARNESS[/MODEL] per candidate, e.g. [\"codex\"] or [\"claude/opus\", \"codex/gpt-5.5\"]."},
-                    "attempts": {"type": "integer", "minimum": 1, "maximum": MAX_ATTEMPTS, "description": "Attempts of each model (default 1; one model needs 2 or more)."},
-                    "reviewer": {"type": "string", "description": "HARNESS[/MODEL] of the reviewer that picks the winner."},
-                    "effort": {"type": "string", "description": "Thinking effort of the attempts (default: each harness's)."},
+                    "attempts": {"type": "integer", "minimum": 1, "maximum": MAX_ATTEMPTS, "description": "Attempts of each model (default 1)."},
+                    "reviewer": {"type": "string", "description": "HARNESS[/MODEL] of the reviewer that picks."},
+                    "effort": {"type": "string", "description": "Effort of the attempts."},
                     "hints": {"type": "array", "items": {"type": "string"}, "description": "A plan hint per candidate (each model's attempts together), put before the task so attempts diverge; \"\" for none."},
                     "reviewer_effort": {"type": "string", "description": "Thinking effort of the reviewer."}
                 },

@@ -19,7 +19,7 @@ pub(super) fn tools() -> Vec<Value> {
     vec![
         json!({
             "name": "machine_read",
-            "description": "Read on another of the person's signed-in machines (their Mac, from an agent on a VM): a file's text, a folder's entries, files matching a glob, or lines matching a regex. For this machine use your own tools. Paths are absolute, in that machine's home or temp folders. That machine must allow control (Settings > Devices); a refusal says what is missing.",
+            "description": "Read on another of the person's signed-in machines (their Mac, from a VM): a file, a folder, a glob or a regex grep; not for this machine. Absolute paths in its home or temp folders. It must allow control (Settings > Devices); a refusal says what is missing.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -37,7 +37,7 @@ pub(super) fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "machine_edit",
-            "description": "Change a file on another of the person's signed-in machines: write its whole text, replace exact strings, or apply a unified diff. An edit names machine_read's sha256, so a file changed since is not overwritten. Its cmux files, system paths, credentials and startup files are refused.",
+            "description": "Change a file on another signed-in machine: write it whole, replace exact strings, or apply a unified diff. An edit names machine_read's sha256, so a file changed since is not overwritten. Its cmux files, system paths, credentials and startup files are refused.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -45,7 +45,7 @@ pub(super) fn tools() -> Vec<Value> {
                     "path": {"type": "string", "description": "The file (write, edits)."},
                     "text": {"type": "string", "description": "Write: the file's whole new text."},
                     "edits": {"type": "array", "items": {"type": "object", "properties": {"old": {"type": "string"}, "new": {"type": "string"}}, "required": ["old", "new"]}, "description": "Edit: each old string, found once, becomes new."},
-                    "expect_sha256": {"type": "string", "description": "The file's sha256 from machine_read: required with edits, optional with text."},
+                    "expect_sha256": {"type": "string", "description": "machine_read's sha256: required with edits."},
                     "patch": {"type": "string", "description": "A unified diff, applied under cwd."},
                     "cwd": {"type": "string", "description": "Patch: the folder its paths are relative to."}
                 },

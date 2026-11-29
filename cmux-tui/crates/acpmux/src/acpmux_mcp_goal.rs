@@ -26,10 +26,10 @@ pub(super) fn tools() -> Vec<Value> {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "objective": {"type": "string", "description": "What to get done, in one sentence (\"Make the webviews test suite pass on feat-cmux-next\")."},
-                    "doneWhen": {"type": "string", "description": "How anyone can check it is done, concretely (\"bun test in webviews exits 0\", \"PR 123 is merged\"). Not \"when it looks good\"."},
-                    "tokenBudget": {"type": "integer", "minimum": 1, "description": "Optional: stop once the goal's turns spent this many tokens (counted where the harness reports usage)."},
-                    "timeBudgetMinutes": {"type": "integer", "minimum": 1, "description": "Optional: stop once this many minutes passed since goal_set."}
+                    "objective": {"type": "string", "description": "What to get done, in one sentence."},
+                    "doneWhen": {"type": "string", "description": "How anyone can check it is done (\"bun test exits 0\", \"PR 123 merged\"), not \"looks good\"."},
+                    "tokenBudget": {"type": "integer", "minimum": 1, "description": "Stop once the goal's turns spent this many tokens (where the harness reports usage)."},
+                    "timeBudgetMinutes": {"type": "integer", "minimum": 1, "description": "Stop this many minutes after goal_set."}
                 },
                 "required": ["objective", "doneWhen"]
             }
