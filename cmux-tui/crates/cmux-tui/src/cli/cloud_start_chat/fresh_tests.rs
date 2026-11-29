@@ -655,3 +655,70 @@ fn a_rolled_back_machine_is_not_named_for_the_caller_to_delete() {
     assert!(error["details"]["new_machine"].is_null(), "{error}");
     assert!(error["details"]["machine_id"].is_null(), "{error}");
 }
+
+/// 2026-11-29 06:09Z (cmuxterm-hq `reaper-ends-live-work-it-cannot-see`): a loaded but short list let a
+/// `--name lane-x` start take a live lane machine for one it makes. Stuck, it is deleted only when it is this run's:
+/// a look that counts chats on it keeps it, and the run names it instead of starting another.
+#[test]
+fn a_stuck_machine_with_chats_on_it_is_kept_not_deleted() {
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        not_connected("chat-fresh", "vm-stuck"),
+        listed_stuck("vm-stuck"),
+    ]);
+    fake.look =
+        Some(ok(json!({"exit_code": 0, "stdout": "cmux-host: active\nchats: 2\n", "stderr": ""})));
+    let Outcome::Failed { error, .. } = run(&mut fake, &request(CWD)) else {
+        panic!("{:?}", fake.ran)
+    };
+    assert!(!fake.ran.contains(&kill("vm-stuck")), "never deleted: {:?}", fake.ran);
+    assert_eq!(starts(&fake), 1, "no fresh machine in its place");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("It was kept, not deleted: it has 2 chat(s) on it"), "{message}");
+    assert!(!message.contains("cmux deleted it"), "{message}");
+    let row = &error["details"]["fresh_retry"][0];
+    assert_eq!(
+        (row["deleted"].as_bool(), row["error"]["kept"].is_string()),
+        (Some(false), true),
+        "{row}"
+    );
+    assert!(fake.said.iter().any(|said| said.contains("it was kept")), "{:?}", fake.said);
+}
+
+/// The same, read from the service's list: a machine made before this run began is not this run's.
+#[test]
+fn a_stuck_machine_made_before_the_run_is_kept_not_deleted() {
+    let old = ok(json!({"account": {"signed_in": true},
+                        "machines": [{"title": "chat-fresh", "machine_id": "vm-old", "status": "running",
+                                      "createdAt": 1_795_000_000.0}]}));
+    let mut fake = Fake::new(vec![signed_in(), not_connected("chat-fresh", "vm-old"), old]);
+    let Outcome::Failed { error, .. } = run(&mut fake, &request(CWD)) else {
+        panic!("{:?}", fake.ran)
+    };
+    assert!(!fake.ran.contains(&kill("vm-old")), "never deleted: {:?}", fake.ran);
+    assert!(error["message"].as_str().unwrap().contains("made before this run began"), "{error}");
+}
+
+/// A stuck machine the service lists as made during this run, with no chats on it, is still deleted and replaced.
+#[test]
+fn a_stuck_machine_made_by_this_run_with_no_chats_is_still_deleted() {
+    let now =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
+    let fresh = || {
+        ok(json!({"account": {"signed_in": true},
+                  "machines": [{"title": "chat-fresh", "machine_id": "vm-stuck", "status": "running",
+                                "createdAt": now}]}))
+    };
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        not_connected("chat-fresh", "vm-stuck"),
+        fresh(),
+        ok(json!({"deleted": true})),
+        signed_in(),
+        started(),
+    ]);
+    fake.look = Some(ok(json!({"exit_code": 0, "stdout": "chats: 0\n", "stderr": ""})));
+    let Outcome::Done(answer) = run(&mut fake, &request(CWD)) else { panic!("{:?}", fake.ran) };
+    assert_eq!(fake.ran[3], kill("vm-stuck"));
+    assert_eq!(answer["fresh_retry"][0]["deleted"], true);
+}
