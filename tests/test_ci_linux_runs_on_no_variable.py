@@ -39,10 +39,7 @@ MATRIX_REF = re.compile(r"\bmatrix\.([A-Za-z_][\w-]*)")
 WRAPPED = re.compile(r"^\$\{\{\s*(.*?)\s*}}$", re.S)
 
 # file -> Linux runs-on values that still read a variable on main. Only shrinks.
-REMAINING: dict[str, int] = {
-    "cla-policy-guard.yml": 1,  # CI_TRUSTED_RUNNER, pinned by scripts/ci/validate-cla-policy.rb
-    "cla.yml": 1,
-}
+REMAINING: dict[str, int] = {}
 
 
 def _indent(line: str) -> int:
