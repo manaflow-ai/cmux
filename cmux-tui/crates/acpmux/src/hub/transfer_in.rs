@@ -701,11 +701,20 @@ impl Hub {
         // machine has none of: held on the chat before its queue runs, so the turn the move
         // continues starts signed in. Never recorded; a bad one fails the finish before anything.
         let credential = crate::agent_credentials::requested(Some(params))?;
+        // Env values the target said it lacks, offered by the person moving the chat (RFD 0181
+        // B7 step 9): its chat secrets here (`chat_secrets.rs`), in memory only, never recorded.
+        let on = crate::chat_secrets::move_offers_on();
+        let offered = crate::chat_secrets::Offered::from_finish(on, params)
+            .map_err(|refused| transfer_error("secrets", refused))?;
         let mut steps = super::transfer_out::transfer_live::MoveSteps::new("finish");
         let _receives = RECEIVES.lock().await;
         steps.step("lock");
         let dir = receive_dir(text("receiveId").unwrap_or(""))?;
         let (manifest, files) = receive_manifest(&dir)?;
+        // Only names a start here lacks, by the finish's `envAsk` (step 10,
+        // `transfer_secrets.rs`): a name this daemon does not lack, or no `envAsk`, is not set.
+        let offered = self.offers_lacking(offered, params, &manifest).await;
+        let secrets_set: Vec<String> = offered.names().map(str::to_owned).collect();
         let incoming_epoch = manifest_epoch(&manifest)?;
         let incoming_floor = incoming_epoch.unwrap_or(0);
         require_epoch(incoming_floor, parse_epoch(params.get("epoch"))?)?;
@@ -747,6 +756,9 @@ impl Hub {
         if let Some(credential) = &credential {
             self.credential_serves(&bundle_meta.harness, credential).await?;
         }
+        // Set before the import, so the start the move continues has them; dropped again on
+        // any refusal below.
+        let planted = offered.plant(id).map_err(|refused| transfer_error("secrets", refused))?;
         let old = self.session_get(id);
         let old = old.filter(|s| self.moved_away(s));
         steps.step("moved_away");
@@ -992,6 +1004,10 @@ impl Hub {
             split.set("importSteps", import);
         }
         summary.set("finishSteps", split);
+        if !secrets_set.is_empty() {
+            summary.set(super::transfer_secrets::SET_FIELD, json!(secrets_set));
+        }
+        planted.keep();
         Ok(summary)
     }
 
