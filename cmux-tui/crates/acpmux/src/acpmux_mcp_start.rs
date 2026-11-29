@@ -36,12 +36,12 @@ pub(super) fn tools() -> Vec<Value> {
     vec![
         json!({
             "name": MACHINES,
-            "description": "List the machines cmux reaches from here: this machine, the person's paired machines and their cmux Cloud machines, each with its connection state and live sessions. Name one as new's machine.",
+            "description": "List the machines cmux reaches: this one, the person's paired machines and cmux Cloud machines, each with its connection state and live sessions. Name one as new's machine.",
             "inputSchema": {"type": "object", "properties": {}}
         }),
         json!({
             "name": MACHINE_START,
-            "description": "Start a cmux Cloud machine: resume a paused one by name, or make a new one. Returns once it answers (or says it is still starting); then start chats on it with new. With the cmux app, the app may ask the person to confirm.",
+            "description": "Start a cmux Cloud machine: resume a paused one by name, or make one. Returns once it answers (or says it is still starting); then start chats on it with new. The cmux app may ask the person to confirm.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -54,14 +54,14 @@ pub(super) fn tools() -> Vec<Value> {
         }),
         json!({
             "name": NEW,
-            "description": "Start an agent chat with a task, on this machine or another (machines lists them), and return at once with its name and link; use it instead of acpmux new in a shell. It keeps working after this turn; read it with last or info, message it with send.",
+            "description": "Start an agent chat with a task, here or on another machine (machines lists them); returns at once with its name and link. Use it, not acpmux new in a shell. It keeps working after this turn; read it with last or info, message it with send.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "prompt": {"type": "string", "description": "The task, self-contained: the new chat has none of this chat's context."},
-                    "machine": {"type": "string", "description": "A machine from machines, local for this one, or auto for the one with the most room. Default: as acpmux new places it."},
-                    "harness": {"type": "string", "description": "The harness, optionally with a model (claude/opus, codex/gpt-5.5). Default: as acpmux new picks it."},
-                    "folder": {"type": "string", "description": "The folder to work in, on that machine. Default: a scratch folder there."},
+                    "prompt": {"type": "string", "description": "The task, self-contained: the new chat has none of this context."},
+                    "machine": {"type": "string", "description": "A machine from machines, local for this one, or auto for the most room. Default: as acpmux new places it."},
+                    "harness": {"type": "string", "description": "Harness, optionally with model (claude/opus, codex/gpt-5.5). Default: as acpmux new picks."},
+                    "folder": {"type": "string", "description": "The folder there. Default: a scratch folder."},
                     "name": {"type": "string", "description": "A short readable name, 2 to 5 words (spaces become -)."}
                 },
                 "required": ["prompt"]
@@ -69,7 +69,7 @@ pub(super) fn tools() -> Vec<Value> {
         }),
         json!({
             "name": FORK,
-            "description": "Fork a chat into a new one that shares its history so far, on the machine the chat is on: a name here, or HOST/CHAT for a chat on a peer. Returns the fork's name.",
+            "description": "Fork a chat into a new one sharing its history so far, on the chat's machine: a name here, or HOST/CHAT on a peer. Returns the fork's name.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -197,7 +197,7 @@ async fn fork(daemon: &Arc<Client>, args: &Value) -> Value {
     match daemon.request(method::SESSION_FORK, fork_params(&id, args)).await {
         Ok(v) => {
             let name = v.pointer("/_meta/acpmux/name").and_then(Value::as_str).unwrap_or("?");
-            let session = v["sessionId"].as_str().unwrap_or_default();
+            let session = v.get("sessionId").and_then(Value::as_str).unwrap_or_default();
             let peer = chat.split_once('/').map(|(host, _)| host);
             let at = peer.map(|p| format!(" on {p}")).unwrap_or_default();
             let mut structured = json!({"name": name, "sessionId": session, "from": chat});
@@ -241,7 +241,7 @@ async fn machine_start(args: &Value) -> Value {
             let record = serde_json::from_str::<Value>(out.trim()).unwrap_or(json!({}));
             let shown = ["name", "id", "machine"]
                 .iter()
-                .find_map(|k| record[*k].as_str())
+                .find_map(|k| record.get(*k).and_then(Value::as_str))
                 .or_else(|| arg(args, "machine"))
                 .unwrap_or("the machine")
                 .to_owned();

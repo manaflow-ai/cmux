@@ -13,8 +13,9 @@ whose private-store writer, hashing and typed projection this reuses. On top of 
   only when its parsed log line names that id in every identity field of that kind (ID_KEYS) and names it at
   least once: a missing, duplicate, non-string or conflicting identity drops the event, before counting. A URL or
   search term never proves ownership.
-- `team_of:vm_...` first reads that machine's own lines and then reads the one team they name (TEAM_OF); none or
-  several refuse. A machine read's header lists its lines' team tags (`teams`).
+- `team_of:vm_...` first reads that machine's own lines and then reads the one team they name (TEAM_OF); when they
+  name none or several, the machine's own lines are the read (its header counts the teams in `team_of_teams`).
+  A machine read's header lists its lines' team tags (`teams`).
 - Needles are required and only refine the kept rows; the private header says only whether any row was kept.
 - A Worker console line keeps its fields only when its `msg` is exactly one of PLATFORM_MSGS, the constant msg
   literals of cmux-platform's src/server; ids print as `h:` plus a sha256 prefix.
@@ -24,6 +25,9 @@ whose private-store writer, hashing and typed projection this reuses. On top of 
   An id-scoped read keeps nothing when the platform's own request events name no id (most do not): cmux-platform#1442,
   2026-11-16, ten scoped reads kept 0 of 105-208 events while journeys failed with 503 owner.unreachable, 502
   vm_unavailable and ECONNRESET, and only the window's outcomes could say which side failed.
+- The id `count` walks 1-7 whole days (`days`, from `start` or `days` ago) in one run, each needle one of the reader's
+  own msg literals read server-side chunk by chunk, and keeps only counts by UTC day and fixed fields, ints summed:
+  no id, no time finer than a day. A window is capped at 60 minutes, so a 7-day count took about 168 dispatches.
 
   python3 -I cmux-platform-prod-logs.py --from 2026-11-11T13:20:00Z --minutes 30 --from-event "$GITHUB_EVENT_PATH" < token
   python3 -I cmux-platform-prod-logs.py --from ... --service cmux-platform-production --id vm_x --needles "spare" < token
@@ -317,6 +321,8 @@ PLATFORM_MSGS = frozenset({
     "machine.reap_deferred",
     "machine.reap_protected",
     "machine.reaped",
+    # Reaper.ts strandedHold: an expired machine the reaper held (or, in warn mode, would hold) because work was left.
+    "machine.reap_stranded",
     "machine.rejoin_retire_failed",
     "machine.repo_fetch",
     "machine.resize.guest_shape",
@@ -483,6 +489,10 @@ PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm":
                  "spares": INT, "wanted": INT, "live": INT, "total": INT, "failure": TOKEN, "reason": TOKEN,
                  "mode": TOKEN, "attempt": INT, "total_ms": INT, "path": TOKEN, "fallback": TOKEN, "behind": INT,
                  "paused_for_ms": INT, "why": TOKEN, "exit": INT,
+                 # cloud.machine.mesh_enroll (cmux-platform MeshEnroll.ts): a real join says whether the guest's daemon
+                 # restarted (restarted, deferred, restart_failed) and how many older credentials it revoked; an
+                 # already-joined machine logs the same outcome "joined" with neither, so these two tell them apart.
+                 "restart": TOKEN, "superseded": INT,
                  # cloud.approval.run's split (cmux-platform#2295): queued, re-admission, delivery and the run itself.
                  "queued_ms": INT, "admit_ms": INT, "delivery_ms": INT, "run_ms": INT,
                  # machines.spare.fill's refill timing (cmux-platform lane/spare-fill-log-timing, hq#31487): the create
@@ -497,11 +507,14 @@ PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm":
                  # cloud.rows.scan_large (cmux-platform#2511, AllRows.ts eachRow): the table a scan walked, rows it
                  # read and kept; its `at` frames are kept only as function names (scan_callers). cmux-platform#2546
                  # adds the call site (the shared `site` above) and the pages it read.
-                 "table": TOKEN, "rows": INT, "yielded": INT, "pages": INT}
+                 "table": TOKEN, "rows": INT, "yielded": INT, "pages": INT,
+                 # cloud.machine.exec_wake (cmux-platform#2791, CloudDO.ts execWake): the wake's budget, the machine's
+                 # status before and after, and where it ended (running, a refusal step, or timeout:STEP).
+                 "budget_ms": INT, "from": TOKEN, "to": TOKEN, "ended": TOKEN}
 # Booleans a kept line may keep, only as true or false (cloud.spare.gateway_read, cmux-platform#1629: what a spare
 # claim's gateway check read: the shared route, a gateway host here, and whether the team's creates lack a rule;
 # cloud.machine.start_overdue and power_overdue: whether the machine's create or call was still running).
-PUBLIC_BOOLS = ("lacks", "shared", "host", "create_running", "call_running", "recycled", "found")
+PUBLIC_BOOLS = ("lacks", "shared", "host", "create_running", "call_running", "recycled", "found", "ok")
 
 # The step names a create or start trace marks (cmux-platform CloudCore.ts `trace.mark("...")`), each kept with its
 # ms. Any other name is dropped, so a step a newer platform adds prints nothing until it is listed here.
@@ -725,6 +738,14 @@ PROVIDER_ERROR_PHRASES = frozenset({
     "an orphan-report transport is unavailable", "no transport for the census",
 })
 PROVIDER_HTTP = re.compile(r"^HTTP ([1-5][0-9]{2})(?![0-9])")
+# The fixed refusal cmux-platform vmapi/CloudProvider.ts transientCause appends to a transient "HTTP <status>": the VM
+# API's error tag and its budget or dependency name, both matched there by the same shapes as here (QUOTA_BUDGET,
+# UNAVAILABLE_DEPENDENCY). Staging 2026-11-29: creates failed "VM API: HTTP 429" and "HTTP 503" and the class could
+# not say whether the 429 was the team's write rate or the provider's capacity, nor which dependency the 503 named.
+PROVIDER_REFUSAL = re.compile(
+    r"^: (?:QuotaExceeded(?: \(([a-zA-Z][a-zA-Z0-9.]{0,40})\))?"
+    r"|ServiceUnavailable(?: \(([a-zA-Z][a-zA-Z0-9._-]{0,63}(?: \((?:HTTP [0-9]{3}|no response)\))?)\))?"
+    r"|ForkIncomplete)$")
 # Every provider module prefixes its messages with its name (vmapi/CloudProvider.ts unavailable: "VM API: ...",
 # vmapi/Network.ts "VM API network: ...", gce "GCE: ...", ownhost "own-host: "); the class keeps the prefix.
 PROVIDER_SOURCES = ("VM API network: ", "VM API: ", "GCE: ", "own-host: ")
@@ -792,7 +813,8 @@ def _provider_phrase_class(message):
         return "boot image is not listed yet"
     m = PROVIDER_HTTP.match(message)
     if m:
-        return f"HTTP {m.group(1)}"
+        refusal = PROVIDER_REFUSAL.match(message[m.end():])
+        return f"HTTP {m.group(1)}" + (message[m.end():] if refusal else "")
     m = PROVIDER_STEP_HTTP.match(message)
     if m:
         return f"{m.group(1)} HTTP {m.group(2)}"
@@ -1007,7 +1029,8 @@ def work_machine(j):
 VM_EVENTS = frozenset({"vm_create", "vm_create_admission_unavailable", "vm_start"})
 VM_EVENT_MS = ("preMs", "recoverMs", "verifyImageMs", "createMs", "recoverAfterMs", "resizeMs", "recordMs", "memberMs",
                "providerTotalMs", "totalMs", "admitWaitMs", "admitQueueMs", "admitRetryAfterMs", "admitInFlight",
-               "admitQueued", "readMs", "startMs", "ownMs", "gateMs", "rateMs", "ownReadMs")
+               "admitQueued", "readMs", "startMs", "ownMs", "gateMs", "rateMs", "ownReadMs", "dbConnectMs",
+               "admitMs")
 # vm_start's fixed words: its route, and the VM's state before and after (workers/cmux-vm src/api.ts VmState).
 VM_START_ROUTES = ("start", "resume")
 VM_STATES = ("starting", "running", "pausing", "paused", "stopped", "unknown")
@@ -1020,6 +1043,18 @@ VM_ADMISSION_REASONS = ("queue_full", "wait_expired")
 VM_SEND_INTS = ("sendMs", "polls", "pollFails", "lastPollStatus")
 VM_SEND_ERRORS = ("timeout", "network")
 VM_FAIL_KINDS = ("capacity_overloaded",)
+# vm_create's failedStep (handlers/vms.ts createFailureOf): an UpstreamError operation ("vm-provider.createVm",
+# "createSendUncertain", "persistCreateIntent: <reason>") or an error _tag. Only the name before any ":" is kept, and
+# only when it is a short identifier: the fast create 503s carried their step, but the reader dropped it.
+VM_FAILED_STEP = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,63}$")
+
+
+def vm_failed_step(v):
+    """failedStep's operation name (text before any ":"), or None when it is not a short identifier."""
+    if not isinstance(v, str):
+        return None
+    name = v.split(":", 1)[0].strip()
+    return name if VM_FAILED_STEP.match(name) else None
 
 
 def http_status_or_none(v):
@@ -1078,6 +1113,13 @@ def vm_event(j):
         out["failStatus"] = fail_status
     if j.get("failKind") in VM_FAIL_KINDS:
         out["failKind"] = j["failKind"]
+    step = vm_failed_step(j.get("failedStep"))
+    if step is not None:
+        out["failedStep"] = step
+    if "failedStep" in j:
+        failed_status = http_status_or_none("none" if j.get("failedStatus") is None else j.get("failedStatus"))
+        if failed_status is not None:
+            out["failedStatus"] = failed_status
     return out
 
 
@@ -1141,6 +1183,97 @@ REAP_MODES = ("off", "warn", "on")
 SWEEP_CODE = re.compile(r"^[a-z][a-z_]{0,31}(?:\.[a-z][a-z_]{0,31}){0,4}$")
 
 
+# cmux-vm's address census (workers/cmux-vm src/upstream/address-census.ts censusLogLines, cmux#66133): every 5 minutes
+# `cmux_vm_address_census` counts the provider account's VMs by state, splits the address holders into ours and
+# customers' (paused apart), and lists every private network's held addresses against its usable size;
+# `cmux_vm_address_alert` is one network at or over 80%. Unlisted, a read kept 0 rows (cmux run 46220753998,
+# production 11-29 03:01-03:41Z), so nobody could say how full any network was. Kept: counts, ratios, flags, the
+# environment word, and a network's CIDR only when it is a private IPv4 block; a network's provider id and slug never.
+CENSUS_EVENTS = frozenset({"cmux_vm_address_census", "cmux_vm_address_alert", "cmux_vm_address_census_failed"})
+CENSUS_ACCOUNT = ("total", "running", "starting", "paused", "pausing", "stopped", "holding")
+CENSUS_OWNERS = ("internal", "customer", "internalPaused", "customerPaused", "listed")
+CENSUS_ALERT_INTS = ("held", "capacity", "internal", "customer", "internal_paused", "customer_paused")
+CENSUS_ENVIRONMENTS = ("production", "staging", "development", "preview")
+CENSUS_NETWORKS_MAX = 400
+PRIVATE_CIDR = re.compile(r"^(?:10\.(?:25[0-5]|2[0-4]\d|1?\d?\d)|172\.(?:1[6-9]|2\d|3[01])|192\.168)"
+                          r"(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){2}/(?:[89]|[12]\d|3[0-2])$")
+
+
+def census_ratio(v):
+    """A fill ratio 0..2 rounded to 3 places, else None."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 2:
+        return None
+    return round(float(v), 3)
+
+
+def census_cidr(v):
+    """A private IPv4 CIDR block, else None: 10/8, 172.16/12 or 192.168/16, prefix /8-/32."""
+    if not isinstance(v, str):
+        return None
+    return v if PRIVATE_CIDR.match(v) else None
+
+
+def census_ints(src, keys):
+    out = {}
+    if isinstance(src, dict):
+        for k in keys:
+            v = base.typed(INT, src.get(k))
+            if v is not None:
+                out[k] = v
+    return out
+
+
+def census_network(n):
+    """One network's use: CIDR (private only), held, capacity, ratio; `default` named as such; never its id or slug."""
+    if not isinstance(n, dict):
+        return None
+    out = census_ints(n, ("held", "capacity"))
+    cidr = census_cidr(n.get("cidr"))
+    if cidr is not None:
+        out["cidr"] = cidr
+    if n.get("id") == "default":
+        out["default"] = True
+    ratio = census_ratio(n.get("ratio"))
+    if ratio is not None:
+        out["ratio"] = ratio
+    return out or None
+
+
+def census_event(j):
+    """The kept fields of a CENSUS_EVENTS line: counts, ratios, flags, fixed words and private CIDRs only."""
+    out = {"event": j["event"]}
+    if j.get("environment") in CENSUS_ENVIRONMENTS:
+        out["environment"] = j["environment"]
+    account = census_ints(j.get("account"), CENSUS_ACCOUNT)
+    if account:
+        out["account"] = account
+    owners = census_ints(j.get("owners"), CENSUS_OWNERS)
+    if isinstance(j.get("owners"), dict) and isinstance(j["owners"].get("complete"), bool):
+        owners["complete"] = j["owners"]["complete"]
+    if owners:
+        out["owners"] = owners
+    networks = j.get("networks")
+    if isinstance(networks, list):
+        kept = [x for x in (census_network(n) for n in networks[:CENSUS_NETWORKS_MAX]) if x is not None]
+        out["networks"] = sorted(kept, key=lambda x: (-x.get("ratio", 0), x.get("cidr", "")))
+    if isinstance(j.get("networksComplete"), bool):
+        out["networksComplete"] = j["networksComplete"]
+    alerts = base.typed(INT, j.get("alerts"))
+    if alerts is not None:
+        out["alerts"] = alerts
+    out.update(census_ints(j, CENSUS_ALERT_INTS))
+    cidr = census_cidr(j.get("cidr"))
+    if cidr is not None:
+        out["cidr"] = cidr
+    if j.get("network") == "default":
+        out["default"] = True
+    for k in ("ratio", "threshold"):
+        v = census_ratio(j.get(k))
+        if v is not None:
+            out[k] = v
+    return out
+
+
 def snapshot_event(j):
     """The kept fields of a SNAPSHOT_EVENTS line: its event, counts, flags and fixed words only."""
     out = {"event": j["event"]}
@@ -1167,8 +1300,12 @@ def snapshot_event(j):
 # (`cloud:<team>`, the Durable Object the alarm ran in) as a tag, and fixed words and ints. A machine's name, its
 # origin label and every time (created_at, expires_at, deleted_at, evict_at) are dropped.
 MACHINE_EVENTS = frozenset({"cloud.machine.test_reaped", "cloud.machine.test_reap_due", "cloud.machine.purged",
-                            "cloud.machine.evict_due"})
+                            "cloud.machine.evict_due", "cloud.machine.evicted"})
 MACHINE_EVENT_FIELDS = {"team": ID, "machine": ID, "reason": TOKEN, "status": TOKEN, "refused": TOKEN, "hours": INT}
+# Whose machine the line is about, no id (cmux-platform CloudCore.ownerKind): `ours` (a test machine, a spare, or one a
+# company-grant account made: our fleet, lanes and tests) or `user` (a customer's). The interim coordinator,
+# 2026-11-29: split each 7-day delete count into our machines and customers', with no ids; another word reads `other`.
+OWNER_KINDS = frozenset({"ours", "user"})
 
 
 def machine_event(j):
@@ -1183,6 +1320,8 @@ def machine_event(j):
         out["stream"] = base.tag(stream)
     if j.get("mode") in REAP_MODES:
         out["mode"] = j["mode"]
+    if "owner_kind" in j:
+        out["owner_kind"] = j["owner_kind"] if j["owner_kind"] in OWNER_KINDS else "other"
     if "expires_at" in j:
         out["has_expiry"] = j["expires_at"] is not None
     return out
@@ -1198,6 +1337,8 @@ def public_log(j):
         return snapshot_event(j), None
     if "msg" not in j and j.get("event") in MACHINE_EVENTS:
         return machine_event(j), None
+    if "msg" not in j and j.get("event") in CENSUS_EVENTS:
+        return census_event(j), None
     msg = j.get("msg")
     if not isinstance(msg, str) or msg not in PLATFORM_MSGS:
         return None, "unlisted"
@@ -1244,6 +1385,10 @@ def public_log(j):
         callers = scan_callers(j.get("at"))
         if callers:
             out["callers"] = callers
+    # cmux-platform lane/reap-carrier-owner-kind: whose machine a carrier delete or a reapOne deleted, ours or a user's
+    # (no id); a word outside the two reads `other`, so nothing the line carries passes through unread.
+    if msg in ("cloud.carrier.delete", "machine.reaped") and "owner_kind" in j:
+        out["owner_kind"] = j["owner_kind"] if j["owner_kind"] in OWNER_KINDS else "other"
     if msg == "cloud.machine.bind_late" and j.get("kicked") in BIND_LATE_KICKED:
         out["kicked"] = j["kicked"]
     if msg in SPARE_COUNT_MSGS:
@@ -1281,7 +1426,12 @@ VM_MSGS = frozenset({
     "cmux-vm store query failed",
     "cmux-vm upstream call failed",
     "cmux-vm upstream response unreadable",
+    # The agent-key reaper's run report (workers/cmux-vm src/agents/reaper.ts runAgentReaper): VMs it deleted for keys
+    # that expired or were revoked. A user's machine that vanished could be one of them, and no read counted them.
+    "cmux-vm agent reaper",
 })
+# The agent reaper report's counts (ReapReport), kept as ints.
+VM_REAPER_COUNTS = ("agentKeys", "vmsDeleted", "identitiesRevoked", "failures")
 VM_LEVELS = frozenset({"DEBUG", "INFO", "WARN", "ERROR", "FATAL"})
 VM_OPERATION = re.compile(r"^[A-Za-z][A-Za-z0-9_.]{0,47}$")
 VM_STATUS = re.compile(r"^[1-5][0-9]{2}$")
@@ -1350,6 +1500,10 @@ def vm_log(text):
     # Why a dependency call threw, as one of workers/cmux-vm/src/handlers/common.ts failureClass's fixed words.
     if pairs.get("cause_class") in VM_CAUSE_CLASSES:
         out["cause_class"] = pairs["cause_class"]
+    if msg == "cmux-vm agent reaper":
+        for k in VM_REAPER_COUNTS:
+            if re.fullmatch(r"[0-9]{1,6}", pairs.get(k) or ""):
+                out[k] = int(pairs[k])
     return out, None
 
 
@@ -1552,13 +1706,163 @@ def window_totals(events, needles):
     return head, rows[:MAX_ROWS]
 
 
+# The shortest piece of one of the reader's own error phrases a window read sends to the query as its needle.
+PHRASE_NEEDLE_MIN = 12
+
+
 def window_needle(needles):
     """A window read asks the query for one msg's events when its only needle is an allowlisted platform msg literal:
     a busy production hour holds more events than PAGES pages, and cloud.idle.kept is a few of them (cmux#54889).
-    The literal is our own constant, never a tenant's word; any other needle filters only the rows, as before."""
-    return needles[0] if len(needles) == 1 and (needles[0] in PLATFORM_MSGS or needles[0] in VM_EVENTS
-                                                    or needles[0] in SNAPSHOT_EVENTS
-                                                    or needles[0] in MACHINE_EVENTS) else None
+    A piece of one of the reader's own error phrases (PROVIDER_ERROR_PHRASES) is asked the same way: matched only
+    after the page cap, staging "tenant read did not answer" read 0 in four 15-minute windows of 20,000 events each,
+    a sampled zero, not a count (cmuxterm-hq#41390-41393, 2026-11-29). The phrase input cannot carry its apostrophe
+    or semicolon, so a piece of at least PHRASE_NEEDLE_MIN characters is enough. The literal is our own constant,
+    never a tenant's word; any other needle filters only the rows, as before."""
+    if len(needles) != 1:
+        return None
+    needle = needles[0]
+    if (needle in PLATFORM_MSGS or needle in VM_EVENTS or needle in SNAPSHOT_EVENTS or needle in MACHINE_EVENTS
+            or needle in CENSUS_EVENTS):
+        return needle
+    if len(needle) >= PHRASE_NEEDLE_MIN and any(needle in phrase for phrase in PROVIDER_ERROR_PHRASES):
+        return needle
+    return None
+
+
+COUNT = "count"
+# Workers Logs keep 7 days, so a count reads at most that far back.
+COUNT_DAYS_MAX = 7
+COUNT_NEEDLES_MAX = 8
+# A count walks its days in chunks of COUNT_CHUNK_MINUTES and halves a chunk whose read filled PAGES pages, down to
+# COUNT_SPLIT_MIN_MINUTES (then that chunk counts as cut). A window read is capped at 60 minutes, so a 7-day count of
+# the machines each delete path removed (2026-11-29, Leo: "damn we cant be having machines vanish esp from users")
+# needed about 168 dispatches per msg.
+COUNT_CHUNK_MINUTES = 360
+COUNT_SPLIT_MIN_MINUTES = 5
+
+
+def count_needle_ok(needle):
+    """A count asks the query for each needle's events, so each must be one of the reader's own msg literals."""
+    return (needle in PLATFORM_MSGS or needle in VM_EVENTS or needle in SNAPSHOT_EVENTS or needle in MACHINE_EVENTS
+            or needle in CENSUS_EVENTS or needle in VM_MSGS)
+
+
+def count_chunks(frm, to, minutes=COUNT_CHUNK_MINUTES):
+    """[frm, to) as consecutive (start, end) millisecond chunks of at most `minutes`."""
+    step = minutes * 60_000
+    return [(a, min(a + step, to)) for a in range(frm, to, step)]
+
+
+def fetch_split(read, frm, to, needle, min_ms=COUNT_SPLIT_MIN_MINUTES * 60_000):
+    """(events, reads, cut): one chunk's events, halving a chunk whose read was not complete, down to min_ms."""
+    events, complete = read(frm, to, needle)
+    if complete or to - frm <= min_ms:
+        return events, 1, 0 if complete else 1
+    mid = frm + (to - frm) // 2
+    left = fetch_split(read, frm, mid, needle, min_ms)
+    right = fetch_split(read, mid, to, needle, min_ms)
+    return left[0] + right[0], 1 + left[1] + right[1], left[2] + right[2]
+
+
+def count_key(log):
+    """A kept line's grouping fields (fixed words, booleans, caller names) and its int fields to sum; ids dropped."""
+    key, sums = {}, {}
+    for k, v in log.items():
+        if PUBLIC_FIELDS.get(k) == ID or WORK_MACHINE_FIELDS.get(k) == ID:
+            continue
+        if isinstance(v, str) and v.startswith("h:"):
+            # A tagged value (a machine object's stream) would split the count per object.
+            continue
+        if isinstance(v, (bool, str)):
+            key[k] = v
+        elif isinstance(v, int):
+            sums[k] = v
+        elif isinstance(v, list) and all(isinstance(x, str) for x in v):
+            key[k] = " < ".join(v)
+    return key, sums
+
+
+def count_totals(by_needle, days):
+    """(header, rows): each needle's events by UTC day and fixed fields, ids and times dropped, ints summed."""
+    rows, per_needle = {}, {}
+    for needle, (events, reads, cut) in by_needle.items():
+        seen, kept, other = set(), 0, 0
+        for e in events:
+            # Adjacent chunks may both return an event on their shared edge: count it once.
+            eid = base.dig(e, "$metadata", "id")
+            if isinstance(eid, str):
+                if eid in seen:
+                    continue
+                seen.add(eid)
+            rec = line(e)
+            log = rec.get("log") or {}
+            if needle not in (log.get("msg"), log.get("event")):
+                # The needle matched another line's text (a longer msg that contains it): not this msg's event.
+                other += 1
+                continue
+            kept += 1
+            day = (datetime.datetime.fromtimestamp(rec["_ts"] / 1000, datetime.timezone.utc).strftime("%Y-%m-%d")
+                   if rec.get("_ts") else "?")
+            fields, sums = count_key(log)
+            row = rows.setdefault(json.dumps({**fields, "day": day, "needle": needle}, sort_keys=True),
+                                  {"n": 0, "sums": {}})
+            row["n"] += 1
+            for s, v in sums.items():
+                row["sums"][s] = row["sums"].get(s, 0) + v
+        per_needle[needle] = {"events": kept, "other_text": other, "reads": reads, "chunks_cut": cut}
+    out = [{**json.loads(k), "n": r["n"], **({"sums": r["sums"]} if r["sums"] else {})}
+           for k, r in sorted(rows.items())]
+    by_day = {}
+    for r in out:
+        day = by_day.setdefault(r["needle"], {})
+        day[r["day"]] = day.get(r["day"], 0) + r["n"]
+    head = {"days": days, "per_needle": per_needle, "by_day": by_day, "kept_any": bool(out),
+            "rows_cut": len(out) > MAX_ROWS}
+    return head, out[:MAX_ROWS]
+
+
+def count_main(args, service, needles):
+    """`count`: each needle's events over whole days, by UTC day and fixed fields, in one run."""
+    raw = args.days if args.days is not None else base.event_input(args.from_event, "days") if args.from_event else ""
+    try:
+        days = int(raw or COUNT_DAYS_MAX)
+    except (TypeError, ValueError):
+        sys.exit(f"days: 1-{COUNT_DAYS_MAX}")
+    if not 1 <= days <= COUNT_DAYS_MAX:
+        sys.exit(f"days: 1-{COUNT_DAYS_MAX}")
+    now = int(time.time()) // 60 * 60_000
+    # The workflow fills an empty start with 30 minutes ago for a window; a count's empty start means `days` ago.
+    given_start = base.event_input(args.from_event, "start") if args.from_event else args.frm
+    if given_start:
+        start = datetime.datetime.strptime(given_start, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+        frm = int(start.timestamp() * 1000)
+    else:
+        frm = now - days * 86_400_000
+    to = min(frm + days * 86_400_000, now)
+    if to <= frm:
+        sys.exit("logs: the count's start is in the future")
+    private_token = base.private_destination()
+    token = sys.stdin.readline().strip()
+
+    def read(a, b, needle):
+        return fetch(token, service, a, b, needle)
+
+    by_needle = {}
+    for needle in needles:
+        events, reads, cut = [], 0, 0
+        for a, b in count_chunks(frm, to):
+            got, n, c = fetch_split(read, a, b, needle)
+            events += got
+            reads += n
+            cut += c
+        by_needle[needle] = (events, reads, cut)
+    head, rows = count_totals(by_needle, days)
+    started = datetime.datetime.fromtimestamp(frm / 1000, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    pointer = base.private_upload(private_token, {
+        "service": service, "id_kind": COUNT, "id": COUNT, "range_utc": [started, days],
+        "truncated": any(v[2] for v in by_needle.values()), **head}, rows)
+    print(json.dumps({"row_count": len(rows), "pointer": pointer}))
+    return 0
 
 
 def query(token, service, frm, to, offset=None, needle=None):
@@ -1605,6 +1909,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--from", dest="frm", default="", help="UTC start, e.g. 2026-11-11T13:20:00Z")
     ap.add_argument("--minutes", type=int, default=30)
+    ap.add_argument("--days", type=int, default=None, help="count only: days to walk from --from (1-7)")
     ap.add_argument("--from-event", default="", help="read inputs.service, inputs.id and inputs.needles from this event file")
     ap.add_argument("--service", default=None)
     ap.add_argument("--id", dest="ident", default=None)
@@ -1622,16 +1927,20 @@ def main():
     ident = given(args.ident, "id")
     team_of = TEAM_OF.fullmatch(ident) if isinstance(ident, str) else None
     resolve_from = team_of.group(1) if team_of else None
-    kind = WINDOW if ident == WINDOW else "team" if team_of else id_kind(ident)
-    if service in VM_SERVICES and kind != WINDOW:
-        sys.exit("id: cmux-vm's lines name no machine or team; read it with `window`")
+    kind = WINDOW if ident == WINDOW else COUNT if ident == COUNT else "team" if team_of else id_kind(ident)
+    if service in VM_SERVICES and kind not in (WINDOW, COUNT):
+        sys.exit("id: cmux-vm's lines name no machine or team; read it with `window` or `count`")
     if kind is None:
-        sys.exit("id: an exact vm_ or team_ id, team_of:vm_..., or `window`, is required")
+        sys.exit("id: an exact vm_ or team_ id, team_of:vm_..., `window` or `count`, is required")
     needles = [n.strip() for n in given(args.needles, "needles").split(",") if n.strip()]
     if not needles:
         sys.exit("needles: at least one search term is required")
     if any(not base.NEEDLE_OK.match(n) for n in needles):
         sys.exit("needles: each 3-80 chars of letters, digits, _ . / : - and space")
+    if kind == COUNT:
+        if len(needles) > COUNT_NEEDLES_MAX or not all(count_needle_ok(n) for n in needles):
+            sys.exit(f"needles: a count takes 1-{COUNT_NEEDLES_MAX} of the reader's own msg literals")
+        return count_main(args, service, needles)
     if not args.frm:
         sys.exit("logs: --from is required")
     start = datetime.datetime.strptime(args.frm, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
@@ -1641,14 +1950,22 @@ def main():
     private_token = base.private_destination()
     token = sys.stdin.readline().strip()
     resolved = {}
+    fetched = None
     if resolve_from:
-        teams = machine_teams(fetch(token, service, frm, to, resolve_from)[0], resolve_from)
-        if len(teams) != 1:
-            # A count only: the public log never names an id.
-            sys.exit(f"id: the machine's own lines name {len(teams)} teams in this window, not one; read the vm itself")
-        ident = teams.pop()
-        resolved = {"team_of": base.tag(resolve_from)}
-    events, complete = fetch(token, service, frm, to, window_needle(needles) if kind == WINDOW else ident)
+        fetched = fetch(token, service, frm, to, resolve_from)
+        teams = machine_teams(fetched[0], resolve_from)
+        if len(teams) == 1:
+            ident, fetched = teams.pop(), None
+            resolved = {"team_of": base.tag(resolve_from)}
+        else:
+            # The machine's lines name no one team in this window: publish them as the vm read the old refusal told the
+            # caller to rerun by hand (run 46216484085, 2026-11-29, a 1-minute window named 0 teams and failed the run,
+            # which NOW then listed as a base red). The private header says how many teams were named.
+            ident, kind = resolve_from, "vm"
+            resolved = {"team_of": base.tag(resolve_from), "team_of_teams": len(teams)}
+            print(f"id: the machine's own lines name {len(teams)} teams in this window, not one; publishing the vm read",
+                  file=sys.stderr)
+    events, complete = fetched or fetch(token, service, frm, to, window_needle(needles) if kind == WINDOW else ident)
     head, rows = window_totals(events, needles) if kind == WINDOW else publish(events, needles, ident)
     pointer = base.private_upload(private_token, {
         "service": service, "id_kind": kind, "id": WINDOW if kind == WINDOW else base.tag(ident), **resolved,

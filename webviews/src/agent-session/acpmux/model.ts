@@ -501,6 +501,11 @@ export type AcpmuxTurnRetry = {
   host?: string;
   /// When the harness tries again, epoch ms (acpmux adds the harness's delay to its own clock).
   retryAt?: number;
+  /// What the live line says (hub/turn_retry.rs `retry_line`): a full or rate-limited model, or one
+  /// out of reach.
+  line?: "busy" | "unavailable";
+  /// How long the retries go on before the live line says so, ms from the first.
+  showAfterMs?: number;
 };
 
 /// The client's row that carries the running turn's retries (direct.ts): kind "typing", so no
@@ -895,10 +900,17 @@ export type AcpmuxRow = {
   /// A prompt sent into a running turn: `waiting` until the agent reads it (it reads a steer when
   /// the step it is on ends), then `landed`.
   steer?: "waiting" | "landed";
+  /// The steer came while the agent's reply streamed, and acpmux never said the agent read it there
+  /// (`steer_read`, direct.ts `landSteer`): the reply held open over it is the one the steer came
+  /// into, so an ended turn draws the bubble over the whole reply (turns.ts `lateSteersLast`).
+  steerOverReply?: true;
   /// A prompt sent now that ended the turn it went into (acpmux cancels it, or the agent ends it
   /// with `end_turn`) and runs next: accepted, drawn inside that turn (turnStart.ts
   /// ``continuesTurn``), with no mark of its own.
   continues?: boolean;
+  /// A hidden prompt row that opens the turn acpmux carried the person's unread steer into: the row
+  /// id of that steer, which keeps its place in the turn before (direct.ts `openCarriedTurn`).
+  carries?: string;
   /// The summary of a turn a prompt sent now ended, not Stop or Esc (direct.ts): the turn goes on
   /// under that prompt, so it draws no "You stopped after" (conversation/turns.ts).
   continued?: boolean;
@@ -1475,6 +1487,8 @@ export type AcpmuxSnapshot = {
     branch?: string;
     worktree?: string;
     title?: string;
+    /** Where the title came from (acpmux `titleSource`): `kept` is a fork's, the name its chat showed. */
+    titleSource?: string;
     name?: string;
     /** The name it was given (acpmux `displayName`, "Mango"): the header shows it first. */
     displayName?: string;
@@ -1744,6 +1758,11 @@ export type AcpmuxSnapshot = {
       effort?: string;
       modelSource?: StartSource;
       effortSource?: StartSource;
+      /** The person's own level (Settings row, else saved pick) that `model` does not offer, so the
+       * chat starts on `effort` instead: shown on the chip, never dropped quietly (Leo 2026-11-28:
+       * "Never silently change the model when reasoning effort is unsupported; show the
+       * incompatibility and keep the human's choice."). */
+      effortUnfit?: { effort: string; model: string };
       /** New Tab's own start model when it differs from `model`: the same chain without the saved
        * default a pick in a chat rewrites (Leo 2026-11-27: "it should purely just be new tab").
        * Empty when nothing below that pick names a model. */
