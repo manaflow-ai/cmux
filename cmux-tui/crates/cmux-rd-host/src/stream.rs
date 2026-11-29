@@ -1281,7 +1281,7 @@ mod tests {
         assert!(stats_held(5_000_000));
         assert!(stats_held(300_000_000));
         // At most one line per 100 ms (`send_stats`' floor) before the hold: under the window.
-        assert!(super::STATS_HOLD_AFTER_US / 100_000 < 128);
+        const _: () = assert!(super::STATS_HOLD_AFTER_US / 100_000 < 128);
     }
 
     #[cfg(feature = "link")]
