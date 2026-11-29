@@ -30,7 +30,8 @@ import { shippedLooks } from "../customizeLooks";
 import { Switch } from "../editors/ToggleEditor";
 import { Icon } from "../icons";
 import type { LibraryRun } from "../ops";
-import { rowsByKey, schema } from "../schema";
+import { schema } from "../schema";
+import { turnOffTargets } from "./turnOffTargets";
 import type { Standup } from "../ops";
 import { LIBRARY_KEY, libraryQuery, STANDUP_KEY, standupQuery, type LibraryRead } from "../sectionQueries";
 import { Button } from "../../../ui/Button";
@@ -161,19 +162,6 @@ export function CustomizeChecklistCard() {
       refusal={refusal}
       standup={standup.data ?? null}
     />
-  );
-}
-
-/** Only opt-in groups offer recovery; default-on and managed switches stay unchanged. */
-const TURN_OFF_GROUPS: ReadonlySet<ChecklistGroupId> = new Set(["code", "experiments", "labs", "library"]);
-
-export function turnOffTargets(group: ChecklistGroup): ChecklistItem[] {
-  if (!TURN_OFF_GROUPS.has(group.id)) return [];
-  return group.items.filter(
-    (item) =>
-      item.on &&
-      item.locked === null &&
-      (group.id === "library" || group.id === "code" || rowsByKey.get(item.id)?.default !== true),
   );
 }
 

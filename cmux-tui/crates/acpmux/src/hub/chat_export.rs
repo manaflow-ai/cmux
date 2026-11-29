@@ -232,7 +232,7 @@ fn add_live_session(
     seen: &mut std::collections::HashSet<String>,
     chats: &mut Vec<PortableChat>,
 ) -> std::result::Result<(), RpcError> {
-    let id = session.meta().id;
+    let id = session.read_meta(|m| m.id.clone());
     if seen.insert(format!("acpmux:{id}")) {
         if !hub.store_deferred(&session) {
             return Err(RpcError::internal("could not store the chat's newest tool output"));
