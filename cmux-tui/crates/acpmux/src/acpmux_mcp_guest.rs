@@ -227,25 +227,86 @@ pub(super) async fn new(app: &str, args: &Value) -> Value {
         Ok(v) => v,
         Err(e) => return error_result(e),
     };
-    match run_cli(app, &argv, Some(&prompt), CLI_WAIT).await {
+    let outcome = late_outcome_path(&name);
+    match run_cli(app, &argv, Some(&prompt), CLI_WAIT, Some(outcome.clone())).await {
         Ok(out) => match serde_json::from_str::<Value>(out.trim()) {
             Ok(record) => new_result(&name, &record),
             Err(_) => ok(format!("Started {name}. {}", out.trim()), json!({"name": name})),
         },
-        Err(CliError::Late) => ok(
-            format!(
-                "{name} is still starting (over {} s); check it with info or ls in a minute.",
-                CLI_WAIT.as_secs()
-            ),
-            json!({"name": name, "starting": true}),
-        ),
+        Err(CliError::Late) => still_starting(&name, &outcome, CLI_WAIT),
         Err(CliError::Failed(why)) => error_result(why),
+    }
+}
+
+/// Where a `new` the tool stopped waiting on ([`CliError::Late`]) writes how it ended: one file
+/// per name in acpmux's home, `{"state": "pending"}` at once, then `started` with its
+/// `sessionId` or `failed` with why ([`run_bounded_noting`]).
+pub(super) fn late_outcome_path(name: &str) -> std::path::PathBuf {
+    let safe: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') { c } else { '_' })
+        .collect();
+    crate::config::home().join("new-outcomes").join(format!("{safe}.json"))
+}
+
+/// The answer for a `new` still running past the tool's wait. It never says the session
+/// started: nothing confirmed one (`confirmed: false`), and `outcome` names the file its end
+/// lands in. Before, it read `{"name": ..., "starting": true}` and the CLI's end was dropped: a
+/// start through the hub refused after the wait left no session, no error and no way to learn
+/// it, and a caller briefed a chat that never existed (2026-11-29 10:2xZ, a named lane host).
+pub(super) fn still_starting(name: &str, outcome: &std::path::Path, wait: Duration) -> Value {
+    let file = outcome.display();
+    ok(
+        format!(
+            "{name} is not confirmed started: the start ran past {} s and is still going. No \
+             session exists until it ends; how it ends (its session id, or why it failed) is \
+             written to {file}. Read that before you brief {name}.",
+            wait.as_secs()
+        ),
+        json!({"name": name, "starting": true, "confirmed": false, "outcome": file.to_string()}),
+    )
+}
+
+/// How a late `new` ended, as [`late_outcome_path`]'s file holds it: the CLI's JSON record when
+/// it exited 0 (`started`), else its last stderr line (`failed`).
+pub(super) fn late_outcome(out: &std::io::Result<std::process::Output>) -> Value {
+    let at = crate::store::now_ms();
+    match out {
+        Ok(out) if out.status.success() => {
+            let text = String::from_utf8_lossy(&out.stdout);
+            let record = serde_json::from_str::<Value>(text.trim()).unwrap_or(Value::Null);
+            match record.get("sessionId").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                Some(id) => {
+                    json!({"state": "started", "at": at, "sessionId": id, "record": record})
+                }
+                None => json!({"state": "failed", "at": at, "record": record,
+                    "why": "the start ended with no session id"}),
+            }
+        }
+        Ok(out) => {
+            let err = String::from_utf8_lossy(&out.stderr);
+            let why = err.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("").to_owned();
+            json!({"state": "failed", "at": at, "exit": out.status.code(), "why": why})
+        }
+        Err(e) => json!({"state": "failed", "at": at, "why": e.to_string()}),
+    }
+}
+
+fn write_outcome(path: &std::path::Path, outcome: &Value) {
+    let write = || -> anyhow::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        crate::config::write_atomic(path, outcome.to_string().as_bytes())
+    };
+    if let Err(e) = write() {
+        tracing::warn!(path = %path.display(), "could not write a late new's outcome: {e:#}");
     }
 }
 
 pub(super) async fn machines(app: &str) -> Value {
     let argv = ["--json", "machine", "ls"].map(str::to_owned);
-    match run_cli(app, &argv, None, MACHINES_WAIT).await {
+    match run_cli(app, &argv, None, MACHINES_WAIT, None).await {
         Ok(out) => match serde_json::from_str::<Value>(out.trim()) {
             Ok(list) => {
                 let rows = machine_rows(&list);
@@ -279,6 +340,16 @@ pub(super) fn machine_rows(list: &Value) -> Vec<Value> {
                     row.set(key, v.clone());
                 }
             }
+            // A connected machine `new` should not be sent to by the pick, and why
+            // (`placement::reach::mark_unplaceable`); one reached only through the hub says so.
+            if let Some(why) = m.get(crate::placement::reach::PASSED_OVER).filter(|v| !v.is_null())
+            {
+                row.set("placeable", json!(false));
+                row.set("notPlaceable", why.clone());
+            }
+            if m["via"] == "hub" {
+                row.set("via", json!("hub"));
+            }
             Some(row)
         })
         .collect()
@@ -291,9 +362,14 @@ pub(super) fn machines_text(rows: &[Value]) -> String {
         let name = m["name"].as_str().unwrap_or("?");
         let state =
             m["link"].as_str().unwrap_or(if m["connected"] == true { "connected" } else { "down" });
-        match m["liveSessions"].as_u64() {
-            Some(n) => format!("{name}  [{state}]  {n} live sessions"),
-            None => format!("{name}  [{state}]"),
+        let via = if m["via"] == "hub" { ", via hub" } else { "" };
+        let line = match m["liveSessions"].as_u64() {
+            Some(n) => format!("{name}  [{state}{via}]  {n} live sessions"),
+            None => format!("{name}  [{state}{via}]"),
+        };
+        match m["notPlaceable"].as_str() {
+            Some(why) => format!("{line}  (not placeable now: {why})"),
+            None => line,
         }
     }));
     lines.join("\n")
@@ -325,6 +401,7 @@ async fn run_cli(
     argv: &[String],
     stdin: Option<&str>,
     wait: Duration,
+    late: Option<std::path::PathBuf>,
 ) -> Result<String, CliError> {
     let me = crate::self_command::SelfCommand::current()
         .map_err(|e| CliError::Failed(format!("{e}")))?;
@@ -335,18 +412,32 @@ async fn run_cli(
             None => command.env_remove(key),
         };
     }
-    run_bounded(command, "acpmux", argv, stdin, wait).await
+    run_bounded_noting(command, "acpmux", argv, stdin, wait, late).await
 }
 
 /// Run `command` (its argv `argv`, for the refusal's verb) with `stdin` on its stdin, its stdout
 /// on success, else its last stderr line; [`CliError::Late`] past `wait`, the command going on
 /// (its owned child is waited to its end on a blocking thread, then dropped).
 pub(super) async fn run_bounded(
+    command: cmux_process::Command,
+    program: &str,
+    argv: &[String],
+    stdin: Option<&str>,
+    wait: Duration,
+) -> Result<String, CliError> {
+    run_bounded_noting(command, program, argv, stdin, wait, None).await
+}
+
+/// [`run_bounded`], and past `wait` with `late` named: `{"state": "pending"}` is written there at
+/// once and the command's end ([`late_outcome`]) once it exits, so the result of a command the
+/// caller stopped waiting on is kept, not dropped.
+pub(super) async fn run_bounded_noting(
     mut command: cmux_process::Command,
     program: &str,
     argv: &[String],
     stdin: Option<&str>,
     wait: Duration,
+    late: Option<std::path::PathBuf>,
 ) -> Result<String, CliError> {
     use cmux_process::Stdio;
     command
@@ -355,22 +446,69 @@ pub(super) async fn run_bounded(
         .stderr(Stdio::piped());
     let mut child = command.spawn().map_err(|e| CliError::Failed(format!("{e}")))?;
     let text = stdin.map(str::to_owned);
+    // Who writes the end: the waiter that gave up hands `late` to the command's own blocking
+    // task, which writes how it ended after the wait. No second task outlives the call: the
+    // blocking task the child already ends with does it.
+    let phase = Arc::new(std::sync::Mutex::new(Phase::Waiting));
+    let ends = phase.clone();
     let run = tokio::task::spawn_blocking(move || {
-        if let (Some(text), Some(mut pipe)) = (text, child.stdin.take()) {
-            use std::io::Write as _;
-            // Dropping the pipe after the write is the end of the prompt.
-            pipe.write_all(text.as_bytes())?;
+        let out = (|| {
+            if let (Some(text), Some(mut pipe)) = (text, child.stdin.take()) {
+                use std::io::Write as _;
+                // Dropping the pipe after the write is the end of the prompt.
+                pipe.write_all(text.as_bytes())?;
+            }
+            child.wait_with_output()
+        })();
+        let mut phase = ends.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Phase::Late(path) = &*phase {
+            write_outcome(path, &late_outcome(&out));
         }
-        child.wait_with_output()
+        *phase = Phase::Ended;
+        out
     });
-    match tokio::time::timeout(wait, run).await {
-        Err(_) => Err(CliError::Late),
-        Ok(Err(e)) => Err(CliError::Failed(format!("{e}"))),
-        Ok(Ok(Err(e))) => Err(CliError::Failed(format!("{e}"))),
-        Ok(Ok(Ok(out))) if out.status.success() => {
-            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    let mut run = run;
+    match tokio::time::timeout(wait, &mut run).await {
+        Err(_) => {
+            if let Some(path) = late {
+                let mut phase = phase.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                // Ended between the timeout and this lock: its answer is the caller's, below.
+                if matches!(*phase, Phase::Waiting) {
+                    write_outcome(
+                        &path,
+                        &json!({"state": "pending", "at": crate::store::now_ms()}),
+                    );
+                    *phase = Phase::Late(path);
+                    return Err(CliError::Late);
+                }
+            } else {
+                return Err(CliError::Late);
+            }
+            match run.await {
+                Ok(out) => answer(out, program, argv),
+                Err(e) => Err(CliError::Failed(format!("{e}"))),
+            }
         }
-        Ok(Ok(Ok(out))) => {
+        Ok(Err(e)) => Err(CliError::Failed(format!("{e}"))),
+        Ok(Ok(out)) => answer(out, program, argv),
+    }
+}
+
+enum Phase {
+    Waiting,
+    Late(std::path::PathBuf),
+    Ended,
+}
+
+fn answer(
+    out: std::io::Result<std::process::Output>,
+    program: &str,
+    argv: &[String],
+) -> Result<String, CliError> {
+    match out {
+        Err(e) => Err(CliError::Failed(format!("{e}"))),
+        Ok(out) if out.status.success() => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
+        Ok(out) => {
             let err = String::from_utf8_lossy(&out.stderr);
             let why = err.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("").to_owned();
             let verb = argv.iter().find(|w| !w.starts_with('-')).map_or("", String::as_str);

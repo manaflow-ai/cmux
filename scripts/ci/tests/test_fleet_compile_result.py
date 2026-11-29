@@ -77,6 +77,18 @@ class ReadTest(unittest.TestCase):
         word, _, _, _ = run([(200, rec("running")), (404, None)], wait=600, no_record=60)
         self.assertEqual(word, "none")
 
+    def test_a_record_that_goes_away_ends_at_the_no_record_bound(self):
+        # hosted#1534: a record seen once, then 404 on every read, held fleet/test-compile its whole 3600 s.
+        word, why, _, t = run([(200, rec("running")), (404, None)], wait=3600, no_record=120)
+        self.assertEqual(word, "none")
+        self.assertIn("went away", why)
+        self.assertLess(t, 300)
+
+    def test_a_record_that_comes_back_is_still_waited_for(self):
+        answers = [(200, rec("running")), (404, None), (404, None), (200, rec("running")), (200, rec("pass"))]
+        word, _, _, _ = run(answers, wait=3600, no_record=120)
+        self.assertEqual(word, "pass")
+
     def test_service_down_two_minutes_hands_back(self):
         word, why, _, t = run([(530, None)])
         self.assertEqual(word, "none")
