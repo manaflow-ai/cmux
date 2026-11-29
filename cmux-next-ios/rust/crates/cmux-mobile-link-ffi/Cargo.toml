@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+workspace = "../../../../cmux-tui"
 description = "uniffi bindings of cmux-mobile-link for the cmux-next-ios app"
 
 [lints]
