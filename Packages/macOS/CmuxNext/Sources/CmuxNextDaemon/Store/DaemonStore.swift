@@ -501,7 +501,7 @@ public final class DaemonStore: StateResourceQueries {
 
     /// Marks the connection failed: no retry can fix it, or it outlived the startup deadline (`DaemonStartupState.showsFailure`).
     public func markFailed(_ message: String) {
-        connectionState = .failed(message)
+        if connectionState != .failed(message) { connectionState = .failed(message) } // a retry's same failure notifies nobody
     }
 
     /// A remote machine's reconnect spent its timed retries and waits for an event only
