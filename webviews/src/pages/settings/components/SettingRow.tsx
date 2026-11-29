@@ -16,6 +16,7 @@ import { FontPreview } from "./FontPreview";
 import { Highlight } from "./Highlight";
 import { RowNotes } from "./RowNotes";
 import { RowNotice } from "./RowNotice";
+import { useGatedOff } from "../rowGates";
 
 /**
  * The menu of a setting's title and summary (right-click): copy its cmux.json key, or reset it. The
@@ -70,7 +71,8 @@ export const SettingRow = memo(function SettingRow({
   const state = useRowState(row.key);
   const store = useStore();
   const labelId = useId();
-  const disabled = inactive || !state.connected || !state.readable || state.managed !== null;
+  const gatedOff = useGatedOff(row.key);
+  const disabled = inactive || gatedOff || !state.connected || !state.readable || state.managed !== null;
   const menu = rowMenu(row.key, state, store);
   const beta = useBetaChips() && isExperimentalRow(row);
   const consent = asksConsent(row);
