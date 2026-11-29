@@ -316,7 +316,10 @@ async fn a_chat_that_moved_on_past_its_last_hop_here_is_found_by_its_id_on_the_b
     .unwrap();
     hub.insert_test_session(meta);
     let sent = call(&hub, send("coord/cuts")).await.unwrap();
-    assert_eq!(sent["redirectedFrom"], "coord/cuts", "{sent}");
+    // The daemon reads the closed chat's name as its id before the outbox sees it: the answer
+    // names that id as where the send was asked to go, and the live address it went to.
+    assert_eq!(sent["redirectedFrom"], MUX_ID, "{sent}");
+    assert_eq!(sent["target"], format!("far/{MUX_ID}"), "{sent}");
     let posts = stub.posts.lock().unwrap();
     assert_eq!(posts.len(), 1, "posted through the hub");
     assert_eq!(posts[0].to.host.as_deref(), Some("far"), "{:?}", posts[0].to);
