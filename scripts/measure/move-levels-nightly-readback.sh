@@ -44,6 +44,7 @@ mnt="$work/mnt"; mkdir -p "$mnt"
 hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || { echo "MLV FAIL rig: attach failed"; exit 3; }
 app="$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)"
 info="$app/Contents/Info.plist"
+[[ -f "$info" ]] || { echo "MLV FAIL rig: no Info.plist in the DMG's app"; exit 3; }
 echo "MLV app build $(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$info" 2>/dev/null) commit $(/usr/libexec/PlistBuddy -c 'Print :CMUXCommit' "$info" 2>/dev/null)"
 bin="$(find "$app/Contents" -type f -name acpmux -perm -u+x | head -1)"
 [[ -n "$bin" ]] || { echo "MLV FAIL rig: no acpmux in the app"; exit 3; }
