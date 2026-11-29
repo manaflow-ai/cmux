@@ -247,6 +247,11 @@ jobs:
           # the session here and drops both keys from the head's scripts env (SCRUBBED, --scripts-at).
           CMUX_UITEST_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_UITEST_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
+          # The outer bound for a run --queue-timeout does not park (a signed-in pair-e2e step): still queued at
+          # 60 min, it frees this runner (exit 75, parked below, the gate stays pending) instead of holding it to the
+          # 150 min job timeout: 39 runs, 4657 min in 12 h to 11-29 01:24Z; none that verified anything took over
+          # 60 min (cmux#66134). The step keeps its queue place, so the requeue's run at the head dedupes onto it.
+          IOS_VERIFY_QUEUE_TIMEOUT_S: "3600"
         run: |
           set -uo pipefail
           # ios_verify.py calls `cmux-ci` by name: the checked client from the controller.

@@ -194,6 +194,10 @@ UNSIGNED_EXIT = 3  # main(): a pair-e2e would go unsigned; nothing ran and nothi
 # main(): a simulator step was still in the fleet queue at --queue-timeout; it keeps its place, nothing is posted.
 # cmux-ci's own code for the same thing (ci-client.py: "the step stays queued and keeps its place").
 QUEUED_EXIT = 75
+# cmux-ci run exits 75 when --queue-timeout passes before the step leaves the queue. Over 12 h to 01:24Z 11-29, 39
+# auto runs held a mac-gateway runner to the 150 min job timeout waiting on the simulator class (p90 queue wait
+# 273-295 min), 4657 runner-minutes; no run that verified anything took over 60 min. A queued step is no verdict:
+# a failing record would turn the cmux/ios-fast gate red for a head nothing judged, so the gate stays pending.
 
 
 STALE_TOOLING_EXIT = 4  # main(): --no-merge-base on a head older than a fix to the simulator tooling it would run
@@ -302,6 +306,13 @@ def run_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "1",
     return run
 
 
+def env_queue_timeout(environ=os.environ) -> int | None:
+    """The outer bound on a step's fleet-queue wait (IOS_VERIFY_QUEUE_TIMEOUT_S) for a step --queue-timeout does not
+    park: a signed-in pair-e2e step, or a run with no --queue-timeout. Unset or not a positive int: no bound."""
+    raw = (environ.get("IOS_VERIFY_QUEUE_TIMEOUT_S") or "").strip()
+    return int(raw) if raw.isdigit() and int(raw) > 0 else None
+
+
 def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "1", queue_timeout: int = 0) -> dict:
     cmd = ["cmux-ci", "run", "--class", "simulator", "--script", SIM_SCRIPT, "--ref", head,
            "--key", step_key(step, head, pr, strict, attempt),
@@ -322,14 +333,17 @@ def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "
               "~/.secrets/cmuxterm-dev.env (CMUX_UITEST_STACK_EMAIL/_PASSWORD)", file=sys.stderr, flush=True)
     for a in step["args"]:
         cmd += ["--arg", a]
-    if queue_timeout > 0 and not sign_in(step):
-        cmd += ["--queue-timeout", str(queue_timeout)]
+    # A signed-in step parks at no --queue-timeout (its client follows it to the end), but it still frees the runner
+    # at the outer bound rather than holding it to the 150 min job timeout (cmux#66134).
+    wait = queue_timeout if queue_timeout > 0 and not sign_in(step) else env_queue_timeout() or 0
+    if wait:
+        cmd += ["--queue-timeout", str(wait)]
     t0 = time.monotonic()
     code, text = stream(cmd, step["name"])
     m = BROKER_ID.search(text) or STEP_ID.search(text)
     return {"name": step["name"], "mode": step["mode"], "worker": step["worker"], "args": step["args"],
             "step": m.group(1) if m else None,
-            "result": "pass" if code == 0 else "queued" if code == QUEUED_EXIT and queue_timeout > 0 else "fail",
+            "result": "pass" if code == 0 else "queued" if wait and code == QUEUED_EXIT else "fail",
             "exit": code, "seconds": round(time.monotonic() - t0), "tail": text.strip()[-400:]}
 
 
@@ -812,7 +826,7 @@ def main(argv: list[str] | None = None) -> int:
         if queued:
             for r in queued:
                 print(f"ios verify: {r['name']}: step {r.get('step') or '?'} still in the fleet queue after "
-                      f"{queue_timeout} s; it keeps its place", file=sys.stderr, flush=True)
+                      f"{queue_timeout or env_queue_timeout()} s; it keeps its place", file=sys.stderr, flush=True)
             print(f"ios verify: nothing posted at {head[:10]}; the same command at this head attaches to the same "
                   "steps and posts once they ran", file=sys.stderr, flush=True)
             if a.queued_out:
