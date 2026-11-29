@@ -30,6 +30,9 @@ const TURNS = Number(process.env.TURNS ?? 1000);
 const STEPS = Number(process.env.STEPS ?? 60);
 const STEP = Number(process.env.STEP ?? 120);
 const LIGHT = process.env.LIGHT === "1";
+/// Uncounted round trips first: a measured trip over rows already drawn once tells first-visit corrections
+/// (estimates replaced by drawn heights) from heights the caches lost.
+const WARMUP = Number(process.env.WARMUP ?? 0);
 const webviews = path.resolve(import.meta.dir, "..");
 
 export type RoundTrip = {
@@ -198,6 +201,13 @@ export async function roundTrip(
   // Leave the followed end first, outside the counted window.
   await page.mouse.wheel(0, -40);
   await settleScroll(page);
+  for (let round = 0; round < WARMUP; round += 1)
+    for (const dir of [-1, 1])
+      for (let i = 0; i < steps; i += 1) {
+        await page.mouse.wheel(0, dir * step);
+        await settle(page);
+      }
+  await settleScroll(page);
   await watch(page);
   const start = await anchor(page);
 
@@ -246,7 +256,7 @@ if (import.meta.main) {
     console.log(formatRenderCounts(`up (per ${STEP}px wheel, ${TURNS} turns)`, result.up));
     console.log(formatRenderCounts(`down (per ${STEP}px wheel, ${TURNS} turns)`, result.down));
     console.log(
-      `ROUNDTRIP turns=${TURNS} steps=${STEPS} step=${STEP} moved_px=${result.movedPx}` +
+      `ROUNDTRIP turns=${TURNS} steps=${STEPS} step=${STEP} warmup=${WARMUP} moved_px=${result.movedPx}` +
         ` renders_up=${result.up.renders} renders_down=${result.down.renders}` +
         ` mounts_up=${result.up.mounts} mounts_down=${result.down.mounts}` +
         ` again_up=${result.againUp} again_down=${result.againDown}` +
