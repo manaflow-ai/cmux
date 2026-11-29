@@ -84,7 +84,7 @@ restore() {
 # request's base is often an hour or two behind the tip, and the newest verdict is then from after the base's red
 # was fixed (green, so nothing is left out). 2026-11-29: 6 of 16 sampled base-red fleet steps read a verdict newer
 # than their base (bbe4f3192df2: base b10258ae7f72 at 01:13Z red on router_socket, read bde6ea8075e4 at 03:20Z,
-# green). Each candidate is one HEAD on the public URL, CMUX_CLIPPY_VERDICT_DEPTH (400) commits back, in parallel;
+# green). Each candidate is one HEAD on the public URL, CMUX_CLIPPY_VERDICT_DEPTH (400) commits back, from one parallel curl;
 # none found falls back to the newest (trusted_base_reds() then uses it only when it is an ancestor of BASE).
 verdict_key_for() { # BASE: the key of the newest recorded verdict at or before BASE, or nothing
   local base="$1" depth="${CMUX_CLIPPY_VERDICT_DEPTH:-400}" url shas found
@@ -92,11 +92,13 @@ verdict_key_for() { # BASE: the key of the newest recorded verdict at or before 
   url="${CI_CACHE_R2_PUBLIC_URL%/}/v1/$CI_CACHE_R2_NAMESPACE/objects/cmux-tui-clippy-verdict-v1-"
   shas="$(git -C "$repo" rev-list --first-parent -n "$depth" "$base" 2>/dev/null)" || return 0
   [[ -n "$shas" ]] || return 0
-  # Each found sha with its position, then the lowest position (the newest commit) wins.
-  found="$(nl -ba -w1 -s' ' <<<"$shas" | xargs -P 32 -n 2 sh -c '
-      for ext in tar.zst tar.gz; do
-        curl -sfI --connect-timeout 5 --max-time 10 -o /dev/null "$0$2.$ext" && { echo "$1 $2"; exit 0; }
-      done; exit 0' "$url" 2>/dev/null | sort -n | head -n 1 | cut -d' ' -f2)"
+  # One curl, its HEADs in parallel over one connection; the first sha in first-parent order that has one wins.
+  # The writer (cache-save on the cmux-linux runner) packs .tar.zst.
+  found="$(sed "s|.*|url = \"$url&.tar.zst\"|" <<<"$shas" \
+      | curl -sI --parallel --parallel-max 64 --connect-timeout 5 --max-time 20 -o /dev/null \
+          -w '%{http_code} %{url_effective}\n' --config - 2>/dev/null \
+      | awk -v pre="$url" '$1 == 200 { sub(".*" pre, "", $2); sub("[.]tar[.]zst$", "", $2); print $2 }' \
+      | grep -Fx -f - <(cat <<<"$shas") | head -n 1)"
   [[ -n "$found" ]] && echo "cmux-tui-clippy-verdict-v1-$found"
   return 0
 }
