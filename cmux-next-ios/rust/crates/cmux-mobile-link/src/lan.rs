@@ -270,6 +270,10 @@ pub struct LanAccepted {
     /// The phone's device id, from its enrollment (never from the LAN).
     pub device_id: String,
     pub dialed: Dialed,
+    /// The phone's address on the path that carries it now, as the mesh
+    /// last heard it (`None` when the mesh has no path yet). A tailnet
+    /// address here means the phone came over Tailscale (RFD 0164 T5).
+    pub remote: Option<SocketAddr>,
 }
 
 struct HostState {
@@ -438,7 +442,17 @@ impl LanHost {
                     tunnel_keys: None,
                     overlay: None,
                 };
-                if tx.send(LanAccepted { device_id, dialed }).await.is_err() {
+                let remote = match main_mesh.upgrade() {
+                    Some(mesh) => mesh.peer_paths(key).await.ok().flatten().and_then(|paths| {
+                        paths
+                            .iter()
+                            .find(|path| path.current)
+                            .or_else(|| paths.first())
+                            .map(|path| path.address)
+                    }),
+                    None => None,
+                };
+                if tx.send(LanAccepted { device_id, dialed, remote }).await.is_err() {
                     return;
                 }
             }
