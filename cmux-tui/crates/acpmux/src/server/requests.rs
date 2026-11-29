@@ -2015,8 +2015,6 @@ async fn dispatch_method(
                     hub.resolve(id).ok().filter(|from| from.id == id).map(|from| from.meta())
                 })
             });
-            // A time watch's wake names its due time (`hub/cold_wake.rs` `due_wake`).
-            let provenance = crate::hub::cold_wake::stamp_due(provenance, &params);
             // Who the daemon knows sent it, apart from what the sender claims
             // (`prompt_provenance.rs` `verified`, `transport`, `claimed`): the proven person's
             // prompt carries none; one no proof attributes is `unverified`, never the person's.
@@ -2050,6 +2048,8 @@ async fn dispatch_method(
                     &params,
                 )),
             };
+            // Watch wake due stamp (`cold_wake.rs`), on the provenance just built.
+            let provenance = crate::hub::cold_wake::stamp_due(provenance, &params);
             // A named sender whose send matched this host's sender token is `verified` by it
             // (`sender_token::label`). A label only: nothing above (the person, the owner's
             // terminal, who may do what) read it, and it makes no prompt the person's.
