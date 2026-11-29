@@ -6,12 +6,14 @@
 pub mod center;
 pub mod copy;
 pub mod model;
+pub mod route;
 pub mod stores;
 pub mod undo_step;
 
 pub use center::*;
 pub use copy::*;
 pub use model::*;
+pub use route::*;
 pub use stores::*;
 
 use crate::ops::{OpError, OpResult, parse, reply};
@@ -189,6 +191,10 @@ pub fn call(name: &str, request: &Value) -> OpResult {
             reply(&r.row.spacing(r.has_secondary, r.has_action, r.has_never_show))
         }
         "normalize" => reply(&parse::<ToastRequest>(request)?.toast.normalized()),
+        "route" => {
+            let route = parse::<RouteRequest>(request)?.route();
+            reply(&json!({"shows": route.shows(), "route": route, "why": route.why()}))
+        }
         "offersNeverShow" => reply(&parse::<ToastRequest>(request)?.toast.offers_never_show()),
         "shownDuration" => {
             let r = parse::<ShownDurationRequest>(request)?;
