@@ -1573,6 +1573,12 @@ function shapedTurn(
     const sent = last && liveLine.length === 0 ? sentAfterTurn(held) : undefined;
     const sentRow = sent ? sentLine(sent) : undefined;
     const line = sent && sentRow ? [...sentHeader(sent, sentRow, expanded), sentRow] : liveLine;
+    // Its date line comes in the send's frame too, as the turn it opens draws it (`showsTimestamp`
+    // against this turn's answer): drawn only once that turn opened, it came a frame after the
+    // prompt and moved it down.
+    if (sent && sentDated(sent, user, rows, start, end)) {
+      held.splice(held.length - 1, 0, { id: `${DATE}-${sent.id}`, version: 1, at: sent.at, kind: DATE });
+    }
     // Other agents' messages that started a finished turn are its "Worked for"'s first entries
     // (``isAgentPrompt``): out of sight while it is closed, right under its line while it is open,
     // in time order before the work. While the turn runs, or when it did nothing to fold (a reply
@@ -1801,6 +1807,15 @@ const fold = (body: readonly AcpmuxRow[], user: AcpmuxRow) =>
 /// The person's latest prompt held after a turn that ended, still sending or taken but not yet
 /// written by acpmux (`pending`), or none: a failed one waits for Retry, and another session's
 /// message draws in the group of waiting messages.
+/// Whether `sent`, held after the turn at `rows[start]` (`sentAfterTurn`), shows the date line the
+/// turn it opens will show (`dated` in ``turnView``), with this turn as the one before it.
+function sentDated(sent: AcpmuxRow, user: AcpmuxRow, rows: readonly AcpmuxRow[], start: number, end: number): boolean {
+  let answerAt: number | undefined;
+  for (let at = start + 1; at < end; at += 1) if (isAnswer(rows[at]!)) answerAt = rows[at]!.at;
+  // `now` only counts for a chat's first turn, which this is not.
+  return showsTimestamp({ promptAt: sent.at }, { promptAt: user.at, answerAt }, 0, false);
+}
+
 function sentAfterTurn(held: readonly AcpmuxRow[]): AcpmuxRow | undefined {
   const sent = held.at(-1);
   return sent?.pending && !sent.failed && !sent.incoming && !sent.received ? sent : undefined;
@@ -1915,14 +1930,16 @@ export function lateSteersLast(rows: AcpmuxRow[], live = false): AcpmuxRow[] {
   if (late < 0) return rows;
   const answerIndex = answerAt(rows.slice(0, end));
   // The agent's text just over the first late steer moves with the answer: the reply it was writing
-  // when the steer came, held open in its row over the steer while the agent had not read it. Once
-  // the agent read the steer its next words start a row under it (direct.ts `steer_read`), so an
-  // answer already under the steer leaves the words over it in place: those were written before the
-  // read (Leo, 2026-11-17: "the message you sent after my steer... shot up. instead of landing after
-  // my steer prompt"; carriedSteerOrder.test.ts).
+  // when the steer came, held open in its row over the steer while the agent had not read it, so the
+  // bubble draws over the whole reply (#56293, agent-pane-steer-split.test.ts, `steerOverReply`).
+  // A reply that had ended before the steer came, or one acpmux said the agent read the steer under
+  // (direct.ts `steer_read`), stays over it when the answer is already under it: those words were
+  // written before the read (Leo, 2026-11-17: "the message you sent after my steer... shot up.
+  // instead of landing after my steer prompt"; carriedSteerOrder.test.ts,
+  // transcript-completed-fold.test.ts).
   let from = late;
   // ends: from walks back to the first row or the preceding change of author
-  if (answerIndex < late) while (from > 0 && isOwnText(rows[from - 1]!)) from -= 1;
+  if (answerIndex < late || rows[late]!.steerOverReply) while (from > 0 && isOwnText(rows[from - 1]!)) from -= 1;
   const region = rows.slice(from, end);
   const steers = region.filter(isLateSteer);
   const said = region.filter(isOwnText);
@@ -1984,8 +2001,10 @@ const isOwnSteer = (row: AcpmuxRow) => !row.incoming && !row.received;
 /// fold above it would close onto the next one with nothing between them, so it folds in place, the
 /// nearest fold's entry. The default `answer` arm keeps one work disclosure across received
 /// messages, with only the turn's answer beside it; only a personal steer splits that disclosure.
+/// Under the `umbrella` arm the person's steer splits only after such a reply too (`umbrellaSteers`).
 const startsFold = (row: AcpmuxRow, replied: boolean) =>
-  splitsFold(row) && (isOwnSteer(row) || (replied && experimentArm(turnFoldReplies) !== "answer"));
+  splitsFold(row) &&
+  (isOwnSteer(row) ? replied || !umbrellaSteers() : replied && experimentArm(turnFoldReplies) !== "answer");
 /// A reply that lets another agent's message start a fold (`startsFold`), read the same way off the
 /// drawn body (foldSegments) and the raw rows (`foldStarts`): one the turn draws (a bare "." only
 /// where it answers the person, `answeringPerson`), and not a background turn's.
@@ -2532,7 +2551,7 @@ function shapeTurn(
   if (isVisiblyEmptyMessage(user) && body.length === 0 && summary.status === "completed") return [];
   // Each message that came in mid-turn ends a fold of its own (`inOrder`, foldSegments), so the work
   // after it folds below it and nothing draws above a message it came after.
-  const inOrder = style.conclusion && experimentArm(turnFoldSteered) === "in-order";
+  const inOrder = style.conclusion && foldsInOrder();
   const segments = foldSegments(user, body, inOrder);
   const answer = segments.find((segment) => segment.takeaway)?.takeaway;
   // The turn's one clock (`turnClock`): the "Worked for" reads what its "Working for" read, from the
@@ -3029,6 +3048,23 @@ function shapeTurn(
   // The chat's last turn, ended, whose GitHub call found no connection for this chat: its footer
   // draws one Connect GitHub card (githubConnect.ts), gone once a prompt follows the turn.
   const githubConnect = offers ? githubConnectNeed(body) : undefined;
+  // A failed turn with nothing to fold still says how long it ran: "Failed after 6s" over its card,
+  // as a turn with work reads (Leo, 2026-11-29: "these failed things probably still need some kind
+  // of worked for otherwise the empty thing is weird"). The line holds nothing (`foldEmpty`), so it
+  // draws no chevron and opens to nothing (c-763204aef8). It takes the running header's id, so the
+  // "Working for" that stood there swaps its words in place at the end.
+  const failedTime = workedDurationMs ?? summary.durationMs;
+  if (isFailed(summary) && failedTime !== undefined && !shaped.some((row) => row.kind === WORKED))
+    shaped.unshift({
+      id: turnHeaderId(user.id),
+      version,
+      at: user.at,
+      kind: WORKED,
+      status: summary.status,
+      durationMs: failedTime,
+      foldEmpty: true,
+      workedAlone: true,
+    });
   shaped.push({
     ...summary,
     folded,
@@ -4182,6 +4218,22 @@ const ownSteerIn = (row: AcpmuxRow) =>
   !isVisiblyEmptyMessage(row) &&
   (continuesTurn(row) || sentSteer(row));
 
+/// The index in `turn` of the last steer that splits its fold under the `umbrella` arm: one the agent
+/// drew a reply before, since the last split (`startsFold`). -1 when every steer came into silence,
+/// so the running turn draws whole under one "Working for", each steer in it where it arrived.
+function lastSplittingSteer(turn: readonly AcpmuxRow[]): number {
+  let at = -1;
+  let replied = false;
+  for (let index = 0; index < turn.length; index += 1) {
+    const row = turn[index]!;
+    if (ownSteerIn(row) && replied) {
+      at = index;
+      replied = false;
+    } else if (repliesInFold(row)) replied = true;
+  }
+  return at;
+}
+
 /// A running turn the person sent a message into, drawn as it will end (cmux#66217). The ended turn
 /// folds in order (turnFoldSteered.experiment.ts `in-order`): a closed "Worked for" over the work
 /// before the message, the reply before it in sight, the message, then the work after it under a
@@ -4211,7 +4263,8 @@ function steeredLiveTurn(
   if (!turnFoldStyle(agentFamily).conclusion || !foldsInOrder()) return undefined;
   let at = -1;
   // ES2022 has no findLastIndex (tsconfig `lib`).
-  for (let index = turn.length - 1; index >= 0 && at < 0; index -= 1) if (ownSteerIn(turn[index]!)) at = index;
+  if (umbrellaSteers()) at = lastSplittingSteer(turn);
+  else for (let index = turn.length - 1; index >= 0 && at < 0; index -= 1) if (ownSteerIn(turn[index]!)) at = index;
   if (at < 0) return undefined;
   // A call still going when the person sent stays in the stretch it started in, folded where the
   // ended turn keeps it: moved under the message (`afterSends`), it went back up at the end.
@@ -5375,7 +5428,13 @@ export function turnFoldFor(rows: readonly AcpmuxRow[], index: number): string |
 /// Whether a finished turn's folds split at each message that came in mid-turn
 /// (turnFoldSteered.experiment.ts `in-order`, foldSegments). A family with no turn fold draws every
 /// fold open, so its keys never matter.
-const foldsInOrder = () => experimentArm(turnFoldSteered) === "in-order";
+const foldsInOrder = () => {
+  const arm = experimentArm(turnFoldSteered);
+  return arm === "in-order" || arm === "umbrella";
+};
+/// The `umbrella` arm (turnFoldSteered.experiment.ts): a steer splits the turn's fold only after a
+/// reply the agent drew since the fold started; a silent stretch stays under one Working for.
+const umbrellaSteers = () => experimentArm(turnFoldSteered) === "umbrella";
 
 /// The rows a turn's fold anchored at `start` holds: from `from` up to `end` (exclusive), the next
 /// prompt that opens a turn, or, split in order, the next fold's start (`foldStarts`). Another agent's

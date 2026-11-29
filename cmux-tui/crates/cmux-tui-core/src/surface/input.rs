@@ -143,7 +143,7 @@ impl Surface {
         bytes: &[u8],
         reply: InputReply,
     ) -> Option<std::io::Result<()>> {
-        if !pty.mux.upgrade().is_some_and(|mux| mux.control_clients.input_lane.on()) {
+        if !pty.mux.upgrade().is_some_and(|mux| mux.input_lane.on()) {
             return None;
         }
         match pty.input_route.load().as_deref() {

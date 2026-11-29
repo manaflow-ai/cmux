@@ -259,7 +259,9 @@ pub(super) fn arm(mux: &Arc<Mux>, directory: PathBuf, root: String) {
                 let next = {
                     let Some(mux) = mux.upgrade() else { break };
                     pass(&store, &root, now, bound, |session, prompt_id, text, meta| {
-                        mux.acp_prompt_diff_comments(session, prompt_id, text, meta)
+                        (crate::server_hooks::server_hooks().acp_prompt_diff_comments)(
+                            &mux, session, prompt_id, text, meta,
+                        )
                     })
                 };
                 let Some(next) = next else { break };

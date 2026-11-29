@@ -63,6 +63,7 @@ import datetime as dt
 import os
 import re
 import sys
+import subprocess
 import time
 from pathlib import Path
 from typing import Callable
@@ -108,6 +109,8 @@ VERDICT_JOBS = ("cmux-next checks (god files, concurrency, crash safety, l10n)",
 # A run in one of these states has not finished.
 OPEN = ("queued", "in_progress", "waiting", "pending", "requested")
 SHA = re.compile(r"^[0-9a-f]{40}$")
+# How long the git read of the branch tip (remote_tip, after a spent quota or the deadline) may take.
+LS_REMOTE_S = 20
 # cmux-next-base-tier-kick.yml's timeout-minutes (a test reads it), and what the job's one deadline keeps
 # back from it for the runner's start, the checkout and the token mint before this process starts.
 JOB_TIMEOUT_S = 20 * 60
@@ -543,6 +546,32 @@ def kick(api: Api, repo: str, patterns: list[str], *, window: float = WINDOW_S,
     return tip
 
 
+def remote_tip(repo: str) -> str | None:
+    """The branch's tip read over git's smart HTTP (git ls-remote, anonymous: the repository is public),
+    which spends no REST quota; None when git gives no sha within LS_REMOTE_S."""
+    try:
+        out = subprocess.run(["git", "ls-remote", f"https://github.com/{repo}.git", f"refs/heads/{BRANCH}"],
+                             capture_output=True, text=True, timeout=LS_REMOTE_S, check=False,
+                             env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    sha = out.split()[0] if out.split() else ""
+    return sha if SHA.match(sha) else None
+
+
+def handed_on(repo: str, pushed: str | None) -> str | None:
+    """The branch tip when a push came after PUSHED, else None. A kick that ends on a spent quota or on its
+    deadline has dispatched nothing; with a newer push its kick waits behind this one in the concurrency
+    group and judges a tip that contains PUSHED, so this push loses no base tier run and the kick is not
+    red. 2026-11-29: the cmux-bot App budget ran dry and kicks 46257005448, 46272748447 and 46278134114
+    went red after their window wait while the next push's kick was already queued. Only the push
+    with nothing behind it (the tip is still PUSHED, or git could not say) stays red."""
+    if not pushed:
+        return None
+    tip = remote_tip(repo)
+    return tip if tip and tip != pushed else None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -581,15 +610,18 @@ def main(argv: list[str] | None = None) -> int:
     patterns = push_paths(args.workflow_file.read_text(encoding="utf-8")) if args.workflow_file.is_file() else []
     # The job's one deadline, from when this process started; every wait below reads what is left of it.
     deadline = Deadline(JOB_TIMEOUT_S - MARGIN_S - (time.monotonic() - STARTED))
+    pushed = event_tip(dict(os.environ))
     try:
         kick(QuotaGitHub(token, deadline=deadline), args.repo, patterns, window=max(0.0, args.window),
-             pushed=event_tip(dict(os.environ)), deadline=deadline)
-    except QuotaExhausted as error:
+             pushed=pushed, deadline=deadline)
+    except (QuotaExhausted, PastDeadline) as error:
         # One line, no traceback: the quota is another workflow's spend, not a bug here.
-        print(f"error: the base tier kick could not reach GitHub: {error}", file=sys.stderr)
-        return 1
-    except PastDeadline as error:
-        print(f"error: the base tier kick ran out of job time: {error}", file=sys.stderr)
+        what = ("could not reach GitHub" if isinstance(error, QuotaExhausted) else "ran out of job time")
+        if (moved := handed_on(args.repo, pushed)) is not None:
+            print(f"::notice title=base tier kick::{what} ({error}); {BRANCH} is already at {moved[:12]}, past "
+                  f"{pushed[:12]}, so that push's kick, pending behind this one, judges a tip that contains it")
+            return 0
+        print(f"error: the base tier kick {what}: {error}", file=sys.stderr)
         return 1
     except DispatchUnknown as error:
         print(f"error: {error}", file=sys.stderr)
