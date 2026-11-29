@@ -1,45 +1,39 @@
 # iOS E2E gate
 
 [.github/workflows/ios-e2e.yml](../../.github/workflows/ios-e2e.yml) builds the
-Mac app and iOS simulator app on one macOS runner while a Blacksmith Linux
-runner serves a fresh per-run backend. The apps sign into the CI Stack account,
-pair, are forced to Iroh relay-only transport through the per-run relay, and
-run the six-step streamed-terminal driver in
-[scripts/e2e/README.md](../../scripts/e2e/README.md).
+tagged DEBUG cmux NEXT Mac app and the cmux-next-ios phone app on one macOS
+runner, pairs them, and runs the six streamed-terminal steps from the phone
+(`scripts/ci/cmux-next-ios-sim.sh pair-e2e terminal`). The NEXT apps pair over
+their own link and read none of the per-run backend's settings, so a client run
+does not start the backend; it starts only on a `backend_only` dispatch, which
+checks the backend alone.
 
 ## Topology
 
 ```
                       GitHub Actions run (environment ios-e2e, OIDC)
-  route (Linux) --+---------------------------------+
-                  |                                 |
-     backend (Linux, tag:e2e-backend)     mac-ios-e2e (macOS, tag:ci)
-     iroh-v2 + presence (workerd),        builds Mac + iOS apps,
-     Postgres, iroh-relay                 fresh simulator, 6 steps
-                  ^                                 |
-                  +-- HTTPS :8443 iroh-v2 ----------+
-                  +-- HTTPS :8444 presence ---------+
-                  +-- HTTPS :10000 relay (terminal) +
-                  +-- SSH :22 as runner (release) --+
+  route (Linux) --+------------------------------------------+
+                  |                                          |
+     backend (Linux, tag:e2e-backend)            mac-ios-e2e (macOS)
+     backend_only dispatch only:                 client runs: builds the
+     iroh-v2 + presence (workerd),               NEXT Mac + phone apps,
+     Postgres, iroh-relay                        fresh simulator, 6 steps
 ```
 
-The Mac and simulator share the runner's operating system. Their terminal
-traffic is forced relay-only, so it rides the per-run relay and local
-networking cannot turn this into a direct-path test.
+The two jobs never run in one run, so neither waits on or releases the other.
 
 ## Job graph
 
 | Job | Runner | Timeout | Does |
 | --- | --- | --- | --- |
 | `route` | Linux | 5m | Chooses `run_e2e`, `run_clients` (false for a `backend_only` dispatch) and the app tag. |
-| `backend` | Linux (`LINUX_RUNNER`) | 150m | Starts the per-run backend ([Per-run backend](#per-run-backend)), then holds until the macOS job releases it. |
-| `mac-ios-e2e` | macOS (Blacksmith: the `RUNNER_POOLS` `macos_26` member when it is a Blacksmith label, else `blacksmith-6vcpu-macos-26`) | 120m | Waits for the backend, then runs the cmux NEXT pair-e2e rig's terminal leg (`scripts/ci/cmux-next-ios-sim.sh pair-e2e terminal`): it builds the tagged DEBUG Mac app and the cmux-next-ios phone app, pairs them by the Mac's dev auto-approve, and runs the six terminal steps from the phone (echo round trip, burst, alternate screen, Ctrl-C, replay after a relaunch, input after it), each checked on the phone's screen rows and on the Mac. Uploads the summary and the leg's screens, and releases the backend. Since #42780 removed the iroh phone listener the legacy `ios/` app and `scripts/e2e/ios-e2e-run.sh` no longer pair, so the job no longer drives them; the backend's iroh-v2 and presence origins are read only by that legacy app. |
+| `backend` | Linux (`LINUX_RUNNER`) | 150m | On a `backend_only` dispatch only: starts the per-run backend ([Per-run backend](#per-run-backend)) and checks it. A client run skips it. |
+| `mac-ios-e2e` | macOS (Blacksmith: the `RUNNER_POOLS` `macos_26` member when it is a Blacksmith label, else `blacksmith-6vcpu-macos-26`) | 120m | Runs the cmux NEXT pair-e2e rig's terminal leg (`scripts/ci/cmux-next-ios-sim.sh pair-e2e terminal`): it builds the tagged DEBUG Mac app and the cmux-next-ios phone app, pairs them by the Mac's dev auto-approve, and runs the six terminal steps from the phone (echo round trip, burst, alternate screen, Ctrl-C, replay after a relaunch, input after it), each checked on the phone's screen rows and on the Mac. Uploads the summary and the leg's screens. Since #42780 removed the iroh phone listener the legacy `ios/` app and `scripts/e2e/ios-e2e-run.sh` no longer pair, so the job no longer drives them; the backend's iroh-v2 and presence origins are read only by that legacy app. |
 | `ios-e2e-status` | Linux | 5m | Always-run aggregate that reports the routed conclusion. |
 
-`backend` and `mac-ios-e2e` start together after `route`. The macOS job does
-not `needs: backend`, because the backend must stay alive for it; it polls the
-backend's health endpoints right before sign-in, by which time the app builds
-have hidden the backend's start-up. Pull requests into `feat-cmux-next` run
+After `route`, a client run starts only `mac-ios-e2e` and a `backend_only`
+dispatch only `backend`; `ios-e2e-status` lets the job the route did not ask
+for skip. Pull requests into `feat-cmux-next` run
 the workflow (Leo, 2026-11-14: "ios e2e yes on feat next"), and
 `workflow_dispatch` still runs it on any allowed branch. On a pull request,
 `route` skips the Mac job when the diff only touches prose and images
@@ -164,11 +158,11 @@ repository variables `TS_E2E_OIDC_CLIENT_ID` and `TS_E2E_OIDC_AUDIENCE`.
 
 ## Runners that already run Tailscale
 
-Both jobs join the tailnet as ephemeral CI nodes and log out at the end, so
-they must run on ephemeral runners (the macOS job is pinned to Blacksmith
-labels; `MACOS_RUNNER_IOS` names fleet Macs and is not read here). On a host that already runs Tailscale, such as a
+The backend job joins the tailnet as an ephemeral CI node and logs out at the
+end, so it must run on an ephemeral runner. The macOS job no longer joins the
+tailnet. On a host that already runs Tailscale, such as a
 self-hosted fleet Mac mini, the join would re-register that host's own node
-under the CI tag, and the logout would drop the host from the tailnet. Each job
+under the CI tag, and the logout would drop the host from the tailnet. The backend job
 therefore runs `scripts/e2e/require-fresh-tailnet-host.sh` first and fails,
 labeled `[infra-preflight]`, if it finds a `tailscaled`, the Tailscale app or
 a running backend.
@@ -194,16 +188,13 @@ policy test for each rule:
   as `runner`, and it cannot SSH anywhere.
 - No access to the shared dev VM is needed.
 
-The relay-only setting is enforced in both app configurations:
-
-- Mac defaults: `cmux.iroh.debug.transport-mode=relayOnly` and
-  `cmux.iroh.v2.force-relay=true`.
-- iOS simulator defaults: `cmux.iroh.debug.transport-mode=relayOnly` and
-  `cmux.iroh.v2.config.CMUX_IROH_V2_FORCE_RELAY=1`.
-
-The workflow reads both values back before pairing and after launch. The E2E
-driver also asserts the tagged Mac socket and simulator rendering for every
-terminal step.
+These rules serve the backend job's own checks on a `backend_only` dispatch;
+the macOS job no longer reaches the backend. The legacy relay-only defaults
+(`cmux.iroh.debug.transport-mode`, `cmux.iroh.v2.force-relay`,
+`CMUX_IROH_V2_FORCE_RELAY`) were read only by the legacy `ios/` app and are no
+longer set; the NEXT phone app's relay-only mode is the
+`-cmuxMobile.dev.relayOnly YES` launch argument the rig's relay legs pass. The
+rig checks every terminal step on the phone's screen rows and on the Mac.
 
 ## Infra-preflight failure labeling
 

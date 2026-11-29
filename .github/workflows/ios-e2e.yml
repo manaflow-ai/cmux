@@ -196,11 +196,11 @@ jobs:
     # A fresh backend for this run (scripts/e2e/backend-up.sh): iroh-v2 and
     # presence in local workerd, Postgres, and iroh-relay, published on the
     # tailnet by Tailscale Serve. Nothing is compiled, so bring-up is process
-    # start, and it overlaps the macOS job's app builds. It holds until the
-    # macOS job touches its done-file; the macOS job therefore does not
-    # `needs:` it and waits on its health endpoints instead.
+    # start. It runs only on a backend_only dispatch: the cmux NEXT apps the
+    # macOS job drives read none of its settings, so a client run skips it
+    # rather than bring it up and hold it for the macOS job.
     needs: route
-    if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && ( (!cancelled() && !failure() && needs.route.result == 'success') && needs.route.outputs.run_e2e == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) ) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && ( (!cancelled() && !failure() && needs.route.result == 'success') && needs.route.outputs.run_e2e == 'true' && needs.route.outputs.run_clients != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) ) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 150
     environment: ios-e2e
@@ -396,11 +396,11 @@ jobs:
         run: ./scripts/e2e/backend-up.sh down
 
   mac-ios-e2e:
-    # The Mac and simulator share one runner. That removes the runner-to-runner
-    # network shortcut while relay-only policy keeps terminal traffic on the
-    # same Iroh path the gate is meant to exercise.
-    # Deliberately not `needs: backend`: the backend holds until this job
-    # releases it, so waiting for its completion would deadlock.
+    # The Mac and simulator share one runner; the rig (scripts/ci/cmux_next_pair_e2e.py)
+    # pairs the two NEXT apps and drives the terminal leg.
+    # No backend: the cmux NEXT apps read none of the per-run backend's settings
+    # (iroh-v2, presence, forced relay, cmux.iroh.* defaults) and pair over their
+    # own link, so a client run no longer brings the backend up or holds it.
     needs: route
     if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && ( (!cancelled() && !failure() && needs.route.result == 'success') && needs.route.outputs.run_clients == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) ) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     # Blacksmith only: the tailnet join needs an ephemeral host. MACOS_RUNNER_IOS and
@@ -481,44 +481,6 @@ jobs:
             printf 'CMUX_UITEST_STACK_PASSWORD=%s\n' "$CMUX_DOGFOOD_STACK_PASSWORD"
           ) > "$HOME/.secrets/cmuxterm-dev.env"
           chmod 600 "$HOME/.secrets/cmuxterm-dev.env"
-
-      # A runner that already runs Tailscale (a self-hosted fleet host) would
-      # have its own node re-registered and then logged out by the join below.
-      - name: Refuse a runner that already runs Tailscale
-        run: ./scripts/e2e/require-fresh-tailnet-host.sh
-
-      - name: Join tailnet
-        uses: tailscale/github-action@d1b6cd204f8dceda5b3eaad7f1f767be390056cd # v4
-        with:
-          oauth-client-id: ${{ vars.TS_E2E_OIDC_CLIENT_ID }}
-          audience: ${{ vars.TS_E2E_OIDC_AUDIENCE }}
-          tags: tag:ci
-          # The macOS install dominated this step (44 s); reuse it across runs.
-          use-cache: "true"
-
-      - name: Point the apps at this run's backend
-        run: |
-          set -euo pipefail
-          # iroh-v2 and presence come from this run's backend and are baked
-          # into both apps by the reload scripts. web/ is not on the path under
-          # test: its side paths (device registry, push, What's New, the Mac
-          # compatibility policy, the legacy broker) use shared staging.
-          ./scripts/e2e/backend-env.sh env >> "$GITHUB_ENV"
-          {
-            echo "CMUX_DEV_BACKEND_MODE=local"
-            echo "CMUX_DEV_API_BASE_URL=https://cmux-staging.vercel.app"
-            echo "CMUX_IROH_BROKER_BASE_URL=https://cmux-staging.vercel.app"
-          } >> "$GITHUB_ENV"
-
-      - name: Configure Mac relay-only policy
-        run: |
-          set -euo pipefail
-          source scripts/lib/mobile-attach.sh
-          mac_bundle_id="$(cmux_attach_mac_bundle_id "$CMUX_E2E_TAG")"
-          defaults write "$mac_bundle_id" cmux.iroh.debug.transport-mode -string relayOnly
-          defaults write "$mac_bundle_id" cmux.iroh.v2.force-relay -bool true
-          # reload.sh bakes no presence origin; the Mac reads this default.
-          defaults write "$mac_bundle_id" presenceServiceURL -string "$CMUX_PRESENCE_BASE_URL"
 
       - name: Boot fresh named simulator
         run: |
@@ -624,14 +586,6 @@ jobs:
           (umask 077; cp "$HOME/.secrets/cmuxterm-dev.env" "$RUNNER_TEMP/pair-home/.secrets/cmuxterm-dev.env")
           chmod 600 "$RUNNER_TEMP/pair-home/.secrets/cmuxterm-dev.env"
 
-      - name: Wait for the per-run backend
-        # Normally already up: it started while the apps were compiling.
-        timeout-minutes: 11
-        run: |
-          set -euo pipefail
-          ./scripts/e2e/backend-env.sh hosts 300
-          ./scripts/e2e/backend-env.sh wait 300
-
       - name: Run iOS E2E (pair-e2e terminal)
         id: pair
         timeout-minutes: 95
@@ -695,18 +649,6 @@ jobs:
           xcrun simctl shutdown "$CMUX_E2E_SIM_UDID" 2>/dev/null || true
           xcrun simctl delete "$CMUX_E2E_SIM_UDID" || true
 
-      - name: Release the backend
-        # Always, pass or fail: this touch ends the backend job's hold. It rides
-        # Tailscale SSH as `runner`, the only SSH the ACL grants into
-        # tag:e2e-backend. Best-effort: a missed signal only costs the backend
-        # its own bounded wait. The /etc/hosts line goes too.
-        if: always()
-        run: |
-          ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 \
-            "runner@${CMUX_E2E_BACKEND_TAILNET_HOSTNAME}" "touch '${CMUX_E2E_BACKEND_DONE_FILE}'" \
-            || echo "::warning::[infra-preflight] could not release ${CMUX_E2E_BACKEND_TAILNET_HOSTNAME}; its hold expires at its own bound"
-          ./scripts/e2e/backend-env.sh unhosts
-
       - name: Remove CI auth profile
         if: always()
         run: |
@@ -765,8 +707,9 @@ jobs:
           # One verdict over the route, backend and client jobs (scripts/ci/needs_verdict.py): a job that judged nothing
           # (cancelled, abandoned, skipped though the route said run) is no verdict, never a pass and never this change's red,
           # and any failure wins. A job the route did not ask for may skip ("job?="); with no route verdict nothing is asked for.
+          # The backend runs only on a backend_only dispatch (the NEXT apps never use it), so it skips when the Mac job runs.
           backend=backend mac=mac-ios-e2e
-          if [ "$RUN_E2E" != "true" ]; then backend+="?"; mac+="?"; elif [ "$RUN_CLIENTS" != "true" ]; then mac+="?"; fi
+          if [ "$RUN_E2E" != "true" ]; then backend+="?"; mac+="?"; elif [ "$RUN_CLIENTS" != "true" ]; then mac+="?"; else backend+="?"; fi
           verdict=0
           needs_verdict "iOS E2E" "route=$ROUTE_RESULT" "$backend=$BACKEND_RESULT" "$mac=$MAC_IOS_RESULT" || verdict=$?
           case "$verdict" in
