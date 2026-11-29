@@ -1,5 +1,6 @@
-"""cmux ios verify (auto)'s request step, run against a fake `gh`: a spent installation rate limit
-waits for its reset (bounded) and dispatches once more; a dispatch it cannot start fails the job, so
+"""cmux ios verify (auto)'s request step, run against a fake `gh`: a spent pool on one token tries the next
+token's at once; every pool spent waits for the soonest reset (bounded by a whole hourly window) and dispatches
+once more; a dispatch it cannot start fails the job, so
 cmux/ios-fast never waits on a proof no run will post behind a green request (#65473 at f875e016)."""
 
 import os
@@ -36,7 +37,7 @@ echo "$1" >> "$FAKE_DIR/slept"
 
 
 class IosVerifyAutoRequestTest(unittest.TestCase):
-    def run_step(self, dispatches, reset_in=60):
+    def run_step(self, dispatches, reset_in=60, tokens="ghs_github_token"):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             bin_dir = tmp / "bin"
@@ -51,7 +52,7 @@ class IosVerifyAutoRequestTest(unittest.TestCase):
             summary.write_text("")
             env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", FAKE_DIR=str(tmp),
                        GITHUB_STEP_SUMMARY=str(summary), REPO="manaflow-ai/cmux", PR="65473",
-                       SHA="f875e01622cc290358bd7fd772af709e183f2ab2",
+                       SHA="f875e01622cc290358bd7fd772af709e183f2ab2", TOKENS=tokens,
                        IOS_VERIFY_RESET_WAIT_S=STEP["env"]["IOS_VERIFY_RESET_WAIT_S"])
             proc = subprocess.run(["bash", "-e", "-c", STEP["run"]], env=env, capture_output=True, text=True)
             slept = (tmp / "slept").read_text().split() if (tmp / "slept").exists() else []
@@ -72,11 +73,34 @@ class IosVerifyAutoRequestTest(unittest.TestCase):
         self.assertTrue(55 <= int(slept[0]) <= 66, slept)
 
     def test_rate_limit_past_bound_fails_the_job(self):
-        proc, summary, slept, count = self.run_step(["ratelimit"], reset_in=3000)
+        proc, summary, slept, count = self.run_step(["ratelimit"], reset_in=4000)
         self.assertEqual(proc.returncode, 1)
         self.assertIn("::error", proc.stdout)
-        self.assertIn("past the 1500s bound", proc.stdout)
+        self.assertIn("past the 3660s bound", proc.stdout)
         self.assertEqual((slept, count, summary), ([], 1, ""))
+
+    def test_a_reset_most_of_an_hour_away_waits_instead_of_failing(self):
+        # #65985 at 9285c3b1 (run 46206389886): the GITHUB_TOKEN pool reset 3560 s away; the 1500 s bound went red.
+        proc, summary, slept, count = self.run_step(["ratelimit", "ok"], reset_in=3560)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("requested for #65473", summary)
+        self.assertTrue(3555 <= int(slept[0]) <= 3566, slept)
+
+    def test_a_spent_github_token_pool_tries_the_app_at_once(self):
+        proc, summary, slept, count = self.run_step(["ratelimit", "ok"], tokens="ghs_github_token ghs_app")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("requested for #65473", summary)
+        self.assertEqual((slept, count), ([], 2))
+
+    def test_both_pools_spent_wait_once_then_dispatch(self):
+        proc, summary, slept, count = self.run_step(["ratelimit", "ratelimit", "ok"], tokens="ghs_github_token ghs_app")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual((len(slept), count), (1, 3))
+
+    def test_a_missing_app_token_uses_the_github_token_alone(self):
+        proc, summary, slept, count = self.run_step(["ok"], tokens="ghs_github_token ")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(count, 1)
 
     def test_rate_limit_still_refused_after_reset_fails_the_job(self):
         proc, _, slept, count = self.run_step(["ratelimit", "ratelimit"], reset_in=60)
@@ -158,9 +182,8 @@ class IosVerifyAutoCatchUpTest(unittest.TestCase):
         proc, _, reran = self.run_step(runs)
         self.assertEqual((proc.returncode, len(reran)), (0, int(CATCH_UP_STEP["env"]["CATCH_UP_MAX"])))
 
-    def test_the_pull_request_job_holds_no_secret(self):
-        # The request runs the pull request's copy of this file: the App key stays in the dispatched jobs.
-        self.assertNotIn("secrets.", yaml.safe_dump(JOB))
+    def test_the_catch_up_reruns_on_the_bot_app_token(self):
+        # The rerun spends the cmux bot App's own hour, not the job token's spent pool.
         self.assertIn("secrets.CMUX_BOT_APP_KEY", yaml.safe_dump(CATCH_UP))
 
 
