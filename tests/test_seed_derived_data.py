@@ -921,8 +921,8 @@ def github_context(event_name, ref="refs/heads/main", **variables):
 
 # Each pool's own runner, except the trusted pool under the flagged step route
 # (CI_SEED_DERIVED_DATA_STEP=1), whose job is a thin Linux waiter.
-SEED_RUNS_ON = ("${{ vars.CI_SEED_DERIVED_DATA_STEP == '1' && matrix.pool == vars.CI_SEED_TRUSTED_POOL"
-                " && (vars.CI_OVERFLOW_LINUX || 'cmux-linux') || matrix.pool }}")
+SEED_RUNS_ON = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_SEED_DERIVED_DATA_STEP == '1'"
+                " && matrix.pool == vars.CI_SEED_TRUSTED_POOL && 'cmux-gcp-secret-jit-x64' || matrix.pool }}")
 
 SEED_SAVE_KEY = ("${{ steps.fleet.outputs.save == 'true' && steps.fleet.outputs.key"
                  " || format('{0}{1}', steps.key.outputs.scoped, github.sha) }}")
@@ -1825,7 +1825,17 @@ class StepRoute(unittest.TestCase):
             name = step.get("name")
             if name is None or name in waiter_steps:
                 continue
-            self.assertTrue(str(step.get("if", "")).startswith("env.SEED_VIA_STEP != '1'"), name)
+            condition = str(step.get("if", ""))
+            # Gated through a gated step, or by the trusted-pool exclusion the
+            # step route implies; other guards pin these two conditions as is.
+            implied = {"Save Swift packages": "steps.swift-package-collect.outcome == 'success'",
+                       "Save git object seed": "github.ref == 'refs/heads/main' && matrix.pool != vars.CI_SEED_TRUSTED_POOL"}
+            if name in implied:
+                self.assertEqual(condition, implied[name], name)
+                continue
+            self.assertTrue(condition.startswith("env.SEED_VIA_STEP != '1'"), name)
+        self.assertTrue(named(job["steps"], "Collect resolved Swift packages")[1]["if"].startswith("env.SEED_VIA_STEP != '1'"))
+        self.assertTrue(job["if"].startswith("github.repository_owner == 'manaflow-ai' && "))
         _, fleet = named(job["steps"], "Build the seed on a fleet Mac")
         self.assertEqual(fleet["if"], "env.SEED_VIA_STEP == '1'")
         self.assertIn("--script scripts/ci/seed-derived-data-step.sh", fleet["run"])
