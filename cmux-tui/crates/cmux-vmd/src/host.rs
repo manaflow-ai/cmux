@@ -1319,7 +1319,11 @@ impl Host {
         let call = InFlight { host: self, id: id.to_owned() };
         if m.state == RunState::Paused {
             // A machine written to disk has no Firecracker left to resume: restore it instead.
-            let resumed = if m.on_disk { self.resume_from_disk(id, &m).await } else { self.resume_locked(id).await };
+            let resumed = if m.on_disk {
+                self.resume_from_disk(id, &m).await
+            } else {
+                self.resume_locked(id).await
+            };
             let t = resumed.map_err(|e| match e {
                 VmdError::Backend(e) => {
                     VmdError::Backend(e.context(format!("resume to {operation} it")))
