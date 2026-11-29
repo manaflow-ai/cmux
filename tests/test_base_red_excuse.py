@@ -19116,7 +19116,7 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "cmux-next-media.yml", "cmux-next-hot-verify.yml", "cmux-next-motion-golden.yml", "cmux-next-remote-daemon.yml",
             "cmux-next-shell-integration.yml", "cmux-next-shim-cpp.yml", "cmux-tui-sdks.yml", "cmux-tui-spec.yml",
             "cmux-tui-windows-check.yml", "cmux-vm-clients.yml", "cmux-vm-cloud.yml", "cmux-vm.yml", "cmux-vnc.yml",
-            "fleet-rd-host-macos.yml", "gallery-advisory.yml",
+            "fleet-test-compile.yml", "fleet-rd-host-macos.yml", "gallery-advisory.yml",
             "gallery-health.yml",
             "ios-e2e.yml", "ios-reliability-matrix.yml", "ios-review-gate.yml", "iroh-v2.yml", "mux.yml",
             "nightly-next-canary.yml", "nightly-next-launch-smoke.yml",
@@ -19142,11 +19142,15 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "measure-swift-typecheck.yml",
             # The Nightly auto-update e2e (#62005): a PR touching it runs it against the live Nightly feed.
             "nightly-next-update-e2e.yml",
+            # Its stable-channel twin (ask-3683): the same harness, --channel stable, against the live Stable feed.
+            "stable-next-update-e2e.yml",
             # The chat-size ladder (#63929): the 1 MB and 1 GB chats' ratio, base vs head in one job (advisory).
             "chat-size-ladder.yml",
             # iOS product UI on a fleet simulator: the gesture-conflict suite (#52373) and the composer and terminal
             # keyboard screenshot loop (#62182).
             "cmux-next-ios-gestures.yml", "ios-sim-screenshot-loop.yml",
+            # The vault proven on staging with no Mac (cmux#56893): a product end-to-end run, not a guard.
+            "vault-e2e.yml",
             # Push-only checks that also run, advisory and path-gated, on PRs into feat-cmux-next (#47445): the
             # acpmux simulator sweep, Chief's evals, the mobile FFI, the cmux-next terminal and the Windows RD host.
             "acpmux-sim-sweep.yml", "chief-evals.yml", "cmux-mobile-ffi.yml", "cmux-next-terminal.yml",

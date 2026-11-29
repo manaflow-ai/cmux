@@ -190,7 +190,7 @@ public struct CloudStartSessionStrings {
 
     /// A team launch would expose a credential from the machine's Claude settings file.
     package static var claudeSettingsSecret: String {
-        String(localized: "cloud.startSession.claudeSettingsSecret", defaultValue: "Claude can't use the team route: its settings file has a credential the launch would copy. Remove it and try again.", table: "CloudSessions", bundle: .localizedModule)
+        String(localized: "cloud.startSession.claudeSettingsSecret", defaultValue: "Claude couldn't start on the team route: its settings file holds a credential the launch would copy. Remove it from the file and try again.", table: "CloudSessions", bundle: .localizedModule)
     }
 
     /// A named refusal (`namedRefusals`) in the run's words. `agentName`: the agent as a person reads it; `expired`:
@@ -277,6 +277,12 @@ public struct CloudStartSessionStrings {
 
     public static func targetUnread(_ asked: Asked) -> String {
         String(format: String(localized: "cloud.startSession.targetUnread", defaultValue: "Couldn't read the Cloud machines of the account signed in now, so %2$@ didn't start on %1$@. Check `cmux cloud list-machines`, then run `%3$@` again.", table: "CloudSessions", bundle: .localizedModule), asked.machine, asked.agent, asked.command)
+    }
+
+    /// The list read itself failed (`reason`), so the start stopped before any create: name that failure, not a guess
+    /// that a machine by the name exists.
+    public static func listFailed(_ asked: Asked, reason: String) -> String {
+        String(format: String(localized: "cloud.startSession.listFailed", defaultValue: "Couldn't read Cloud machines, so %2$@ didn't start on %1$@: %4$@. Check `cmux cloud list-machines`, then run `%3$@` again.", table: "CloudSessions", bundle: .localizedModule), asked.machine, asked.agent, asked.command, reason)
     }
 
     public static func listUnread(_ asked: Asked) -> String {

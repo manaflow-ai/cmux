@@ -348,6 +348,10 @@ impl Hub {
             }
             *held = Some(credential.clone());
         };
+        if !session.read_meta(|m| m.owner_credential) {
+            session.meta.lock().unwrap_or_else(|e| e.into_inner()).owner_credential = true;
+            self.save_meta(&session);
+        }
         if self.credential_carried(&session, &credential) {
             return Ok(json!({"sessionId": session.id, "restart": "none"}));
         }
@@ -556,7 +560,7 @@ pub(super) fn claude_login_needs_restart(meta: &SessionMeta) -> bool {
 
 pub(super) fn claude_login_busy() -> RpcError {
     RpcError::invalid_params(
-        "Moving to this machine's Claude sign-in. Resend when background work ends.",
+        "Switching to this machine's Claude sign-in. Resend after background work ends.",
     )
     .with_data(json!({"reason": "credentials.claude_login_busy"}))
 }
