@@ -94,6 +94,8 @@ pub(crate) mod pr;
 pub(crate) use pr::pr_state;
 #[path = "acpmux_mcp_control.rs"]
 mod control;
+#[path = "acpmux_mcp_keep_warm.rs"]
+mod keep_warm;
 #[path = "acpmux_mcp_look.rs"]
 mod look;
 #[path = "acpmux_mcp_machine.rs"]
@@ -141,6 +143,7 @@ pub(crate) fn tools() -> Value {
         list.extend(control::tools());
         list.extend(machine::tools());
         list.push(machine_request::tool());
+        list.push(keep_warm::tool());
         for tool in list.iter_mut() {
             let named = tool.get("name").and_then(Value::as_str);
             if named.is_some_and(|n| ALWAYS_LOADED.contains(&n)) {
@@ -549,6 +552,7 @@ async fn call_as(daemon: &Arc<Client>, params: &Value, sub: Option<&Value>) -> V
         name if race::TOOLS.contains(&name) => race::call(daemon, name, &args).await,
         name if machine::TOOLS.contains(&name) => machine::call(daemon, name, &args).await,
         machine_request::NAME => machine_request::call(&args).await,
+        keep_warm::NAME => keep_warm::call(&args).await,
         "last" => {
             let Some(name) = arg(&args, "name") else {
                 return error_result("name is required".to_owned());

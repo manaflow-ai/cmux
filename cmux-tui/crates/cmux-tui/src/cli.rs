@@ -311,10 +311,11 @@ mod machine_doctor;
 #[cfg(unix)]
 mod machine_join;
 #[cfg(unix)]
+mod machine_keep_warm;
+#[cfg(unix)]
 mod machine_link;
 #[cfg(unix)]
 mod machine_list_reads;
-#[cfg(unix)]
 mod machine_request;
 #[cfg(unix)]
 mod mobile_pair_requests;
@@ -1230,6 +1231,7 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| cloud_auth_handoff_relay::run_if_requested(args))
         .or_else(|| cloud_install_post::run_if_requested(args))
         .or_else(|| machine_request::run_if_requested(args))
+        .or_else(|| machine_keep_warm::run_if_requested(args))
         .or_else(|| machine_link::run_if_requested(args))
         .or_else(|| mobile_pair_requests::run_if_requested(args))
         .or_else(|| machine_join::run_if_requested(args))
