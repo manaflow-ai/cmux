@@ -104,7 +104,7 @@ public final class CloudAutoSignals {
     }
 
     /// A JSON value passed through as it came.
-    struct RawJSON: Encodable {
+    nonisolated struct RawJSON: Encodable {
         let data: Data
         func encode(to encoder: any Encoder) throws {
             var container = encoder.singleValueContainer()

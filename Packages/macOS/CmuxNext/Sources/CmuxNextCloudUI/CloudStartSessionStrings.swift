@@ -163,6 +163,7 @@ public struct CloudStartSessionStrings {
         } else if let tick = before.lastIndex(of: "`") {
             kept = message[..<tick].trimmingCharacters(in: .whitespaces)
         } else { return nil }
+        // retry-prompt-ok: a new chat makes a new Cloud machine, which costs; the person chooses to start one
         return kept + " " + String(format: String(localized: "cloud.startSession.newMachineDeleted", defaultValue: "Its new machine `%1$@` was deleted. Start a new chat to try again on a new machine.", table: "CloudSessions", bundle: .localizedModule), name)
     }
 
@@ -190,6 +191,7 @@ public struct CloudStartSessionStrings {
 
     /// A team launch would expose a credential from the machine's Claude settings file.
     package static var claudeSettingsSecret: String {
+        // retry-prompt-ok: the person must remove a credential from their own settings file first
         String(localized: "cloud.startSession.claudeSettingsSecret", defaultValue: "Claude couldn't start on the team route: its settings file holds a credential the launch would copy. Remove it from the file and try again.", table: "CloudSessions", bundle: .localizedModule)
     }
 
@@ -282,7 +284,7 @@ public struct CloudStartSessionStrings {
     /// The list read itself failed (`reason`), so the start stopped before any create: name that failure, not a guess
     /// that a machine by the name exists.
     public static func listFailed(_ asked: Asked, reason: String) -> String {
-        String(format: String(localized: "cloud.startSession.listFailed", defaultValue: "Couldn't read your Cloud machines, so %2$@ didn't start on %1$@: %4$@. Check `cmux cloud list-machines`, then run `%3$@` again.", table: "CloudSessions", bundle: .localizedModule), asked.machine, asked.agent, asked.command, reason)
+        String(format: String(localized: "cloud.startSession.listFailed", defaultValue: "Couldn't read your Cloud machines, so %2$@ didn't start on %1$@: %4$@. Check `cmux cloud list-machines`, then rerun `%3$@`.", table: "CloudSessions", bundle: .localizedModule), asked.machine, asked.agent, asked.command, reason)
     }
 
     public static func listUnread(_ asked: Asked) -> String {

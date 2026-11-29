@@ -190,7 +190,7 @@ impl Adapter {
             return Ok(error(
                 id,
                 -32000,
-                "Cloud chat is not in this machine's directory; reconnect to refresh",
+                "Cloud chat is not in this machine's directory",
             ));
         };
         let surface = tab.surface;
