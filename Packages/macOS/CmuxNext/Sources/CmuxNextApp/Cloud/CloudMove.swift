@@ -281,11 +281,8 @@ struct CloudMove {
         let retry = CloudMoveRetries.Retry.show(shown)
         services.cloud.place.begin(session: shown.session, toCloud: true, trigger: invocation["trigger"]?.stringValue, from: CloudPlaceFlows.thisMac,
                                    to: services.machines.machineName(shown.machineID) ?? "", cargo: .init())
-        let lookup = await services.cloud.confirmedLookup(shown.machineID)
-        guard case .held(let session) = lookup else {
-            // An unread record is not a deleted machine: say why, and keep the Retry.
-            if case .unread(let reason) = lookup { throw Failure(message: reason, retry: retry) }
-            // Gone by its own record: deleted, so a Retry could never reach it and none is kept.
+        guard let session = try await services.cloud.confirm.session(shown.machineID, unread: { Failure(message: $0, retry: retry) }) else {
+            // Gone by its own record (an unread one is no deleted machine: it throws, Retry kept): deleted, so a Retry could never reach it.
             if services.cloud.hasLoadedCurrentMachines { throw Failure(message: CloudMoveStrings.machineDeleted) }
             throw Failure(message: CloudMoveStrings.noSuchMachine(shown.machineID), retry: retry)
         }
@@ -361,7 +358,7 @@ struct CloudMove {
         // The machine a chat leaves is never its target (an update of it names it as the machine to rerun on).
         if let named, (named.hasPrefix("machine:") ? String(named.dropFirst("machine:".count)) : named) != except {
             let id = named.hasPrefix("machine:") ? String(named.dropFirst("machine:".count)) : named
-            guard let session = await services.cloud.confirmedSession(id) else { throw Failure(message: CloudMoveStrings.noSuchMachine(id), retry: .move(machineID: id)) }
+            guard let session = await services.cloud.confirm.session(id) else { throw Failure(message: CloudMoveStrings.noSuchMachine(id), retry: .move(machineID: id)) }
             progress?.reaching(session.machine)
             return try await Self.connected(session, invocation)
         }

@@ -96,7 +96,7 @@ final class CloudService {
     /// The machines the loaded list named (and machines made since for that account): a session the
     /// store keeps while an omission waits on a newer read (``reconcile(_:read:connectsAtRead:)``)
     /// may be another team's, and is not one of them.
-    private(set) var listedMachineIDs: Set<String> = []
+    var listedMachineIDs: Set<String> = [] // CloudMachineConfirm adds a machine its record found
     /// Whether the store holds a list the server answered for the user and team signed in now
     /// (``CloudMachineListFacts/hasLoadedCurrentMachines`` owns the rule and why a team switch matters).
     var hasLoadedCurrentMachines: Bool { listFacts.hasLoadedCurrentMachines }
@@ -464,19 +464,12 @@ final class CloudService {
     /// Orders every read of machine records (a list, Machine Status's one record) by when it was asked.
     @ObservationIgnored private var recordReads = 0
     /// Per machine, the read whose record it holds: an older read's answer that lands later changes nothing.
-    @ObservationIgnored private var recordReadApplied: [String: Int] = [:]
+    @ObservationIgnored var recordReadApplied: [String: Int] = [:]
     /// Only one-record reads protect their own machine from an older list's removal.
     @ObservationIgnored private(set) var recordReadsOutstanding: [Int: String] = [:]
     /// Omitted machines awaiting a newer status read; retired as soon as that read finishes.
     @ObservationIgnored private var deferredRecordRemovals: [String: Int] = [:]
-    /// Omitted machines whose record is being read before they go (``confirmRecord(_:)``): a list
-    /// omission alone never removes a machine.
-    @ObservationIgnored private(set) var omissionChecks: [String: Task<Void, Never>] = [:]
-    /// Reads one machine's record; nil reads it with ``machineRecord(_:)`` (a test answers here).
-    @ObservationIgnored var recordReader: (@MainActor (String) async throws -> CloudMachine)?
-    /// The id ``CloudHandlers/machine(_:_:)`` last missed: a bound Cloud run clears it before its body and
-    /// takes it right after the body throws (``CloudHandlers/bind(_:_:_:reason:_:)``), so it never outlives a run.
-    @ObservationIgnored var machineMiss: String?
+    @ObservationIgnored private(set) lazy var confirm = CloudMachineConfirm(self) // a machine the app doesn't hold, asked of its own record
 
     /// Lists the app server's machines and reconciles sessions: new live machines connect,
     /// gone machines disconnect, records update in place. A stale list (see
@@ -517,12 +510,7 @@ final class CloudService {
             changes.listed(machines.cloud.map(\.machine)) { [weak self] in _ = await self?.refresh() }
             hasLoadedMachines = true
             loadedAccount = account
-            // A machine this list left out stays listed while the app still holds it: its own record decides
-            // (``confirmRecord(_:)``), so the sidebar and every send or start agree on which machines exist.
-            // A row the list marks destroyed is never listed, held or not.
-            let destroyed = Set(list.filter { $0.status == .destroyed }.map(\.id))
-            listedMachineIDs = Set(list.filter { $0.status != .destroyed }.map(\.id))
-                .union(listedMachineIDs.filter { machines.session($0) != nil && !destroyed.contains($0) })
+            listedMachineIDs = CloudMachineConfirm.listed(list, previous: listedMachineIDs) { machines.session($0) != nil }
             listLoadedAt = .now
             return true
         } catch {
@@ -637,133 +625,14 @@ final class CloudService {
             // A status request for another machine cannot delay this removal.
             guard !recordReadsOutstanding.contains(where: { $0.key > read && $0.value == machineID }) else { continue }
             deferredRecordRemovals[machineID] = nil
-            // No read-order bump here: an omission removes nothing itself, and a bump above an omission check
-            // already in flight would make that check's not_found land as stale and keep a gone machine.
-            // A list omission is not proof the machine is gone: a list read during a relaunch or a
-            // backend blip can leave out a running machine (06:09Z, 2026-11-29: the app forgot a running
-            // machine and refused a send to it). Its own record decides: not_found or destroyed removes
-            // it, a live record keeps it, an unread record keeps it until the next list asks again.
-            // An omission while this machine's check runs adds nothing: that check's answer decides, and the
-            // next list that leaves it out asks again.
-            guard omissionChecks[machineID] == nil, machines.session(machineID) != nil else { continue }
-            // task-owner: one record read per omitted machine, cancelled with the account (dropAllMachines).
-            // main-hop-allow: one network record read per omitted machine (not per frame); its only main work is
-            // the one model apply ``confirmRecord(_:)`` makes, the same as a refresh's reconcile.
-            omissionChecks[machineID] = Task { @MainActor [weak self] in
-                guard let self else { return }
-                let check = await confirmRecord(machineID)
-                guard !Task.isCancelled else { return }
-                omissionChecks[machineID] = nil
-                // An omitted machine stays only while its record says it runs, starts or sleeps: a failed,
-                // deleting or unknown record (a retired provider row) goes, as the list's omission said.
-                if check == .live, let status = machines.session(machineID)?.machine.status, !Self.keptWhenOmitted(status) {
-                    removeConfirmedMachine(machineID, destructionConfirmed: false)
-                }
-                if case .unread(let reason) = check {
-                    logger.error("omitted machine kept, its record unread: \(reason, privacy: .public)")
-                }
-            }
+            confirm.omitted(machineID) // its own record decides, never the omission alone
         }
-    }
-
-    /// The record states an omitted machine is kept in: running, paused, or on its way to one.
-    nonisolated static func keptWhenOmitted(_ status: CloudMachine.Status) -> Bool {
-        [.running, .paused, .pausing, .starting, .provisioning].contains(status)
-    }
-
-    /// The session for `machineID`, confirmed by the machine's own record when the app does not hold or
-    /// list it: the app's machines are whatever its last list showed, and just after a relaunch that list
-    /// may not have loaded, or may have left out a machine that runs (2026-11-29: the app refused a send
-    /// to a running machine as "No Cloud machine has the id" seven seconds after it relaunched). So this
-    /// waits for the first list, then reads the record (``confirmRecord(_:)``); nil only when the platform
-    /// says the machine is gone or its record cannot be read. Every path that would refuse a named machine
-    /// (a send, a start, a move, a bring back, an effect handler) asks this first. `listed`: the session must
-    /// also be on this account's list (``listedMachineIDs``), as a send's and a start's are.
-    func confirmedSession(_ machineID: String, listed: Bool = false) async -> CloudMachineSession? {
-        if case .held(let session) = await confirmedLookup(machineID, listed: listed) { return session }
-        return nil
-    }
-
-    /// What ``confirmedSession(_:listed:)`` found: the session, or why there is none (the platform says the
-    /// machine is gone, or its record could not be read), so a refusal never calls an unread machine deleted.
-    enum ConfirmedLookup {
-        case held(CloudMachineSession)
-        case gone
-        case unread(String)
-    }
-
-    func confirmedLookup(_ machineID: String, listed: Bool = false) async -> ConfirmedLookup {
-        let held = { [weak self] () -> CloudMachineSession? in
-            guard let self, let session = machines.session(machineID), !listed || listedMachineIDs.contains(machineID) else { return nil }
-            return session
-        }
-        if let session = held() { return .held(session) }
-        await CloudWait.firstList(loaded: { [weak self] in self?.hasLoadedCurrentMachines ?? true },
-                                  signedIn: { [weak self] in self?.isSignedIn ?? false }, read: { [weak self] in _ = await self?.refresh() })
-        if let session = held() { return .held(session) }
-        switch await confirmRecord(machineID) {
-        case .live: return held().map(ConfirmedLookup.held) ?? .gone
-        case .gone: return .gone
-        case .unread(let reason): return .unread(reason)
-        }
-    }
-
-    /// What one machine's own record said (``confirmRecord(_:)``).
-    enum RecordCheck: Equatable {
-        /// The machine is live and the app has its session.
-        case live
-        /// The platform answered not_found or destroyed: the app holds no session for it.
-        case gone
-        /// The record could not be read; `reason` says why.
-        case unread(String)
-    }
-
-    /// Reads `machineID`'s record where it was made (`cloud.machine.get`) and applies it as a newer read
-    /// than any list asked before: a live record adds or updates its session, and only not_found or
-    /// destroyed removes it. The one confirmation a list omission (``reconcile(_:read:connectsAtRead:)``)
-    /// and an action naming a machine the app does not hold (``CloudHandlers/machine(_:_:)``) wait on.
-    func confirmRecord(_ machineID: String) async -> RecordCheck {
-        guard !policyDisabled else { return .unread(unavailableReason ?? CloudStrings.noMachine) }
-        let account = listAccount
-        let read = beginRecordRead(machineID: machineID)
-        defer { finishRecordRead(read) }
-        var record: CloudMachine?
-        do {
-            record = try await (recordReader ?? { [weak self] id in
-                guard let self else { throw CancellationError() }
-                return try await self.machineRecord(id)
-            })(machineID)
-        } catch let failure as CloudAppOpFailure where failure.code == "cmux.cloud.not_found" {
-            record = nil // not this account's machine either way
-        } catch {
-            return .unread(CloudStrings.errorText(error))
-        }
-        // A read that outlived its account (a sign-out, a team switch) changes nothing.
-        guard !Task.isCancelled, !policyDisabled, account == listAccount else { return .unread(CloudStrings.signInFirst) }
-        guard let record, record.status != .destroyed else {
-            // A newer read that saw the machine (a list asked after this read) keeps it.
-            if read > recordReadApplied[machineID, default: 0] {
-                recordReadApplied[machineID] = read
-                removeConfirmedMachine(machineID, destructionConfirmed: true)
-            }
-            return machines.session(machineID) == nil ? .gone : .live
-        }
-        if let session = machines.session(machineID) {
-            apply(record, to: session, read: read)
-            listedMachineIDs.insert(machineID)
-        } else if read > recordReadApplied[machineID, default: 0] {
-            listedMachineIDs.insert(machineID)
-            recordReadApplied[machineID] = read
-            addSession(changes.applyingPending(to: setup.machineEnvironment(record, account: account, defaults: move.ledger), read: read))
-        }
-        return machines.session(machineID) == nil ? .unread(unavailableReason ?? CloudStrings.noMachine) : .live
     }
 
     /// Remove the app session after an authoritative omission or destroyed detail; an omission may be a
     /// filtered retired-provider row while the VM survives.
-    private func removeConfirmedMachine(_ machineID: String, destructionConfirmed _: Bool) {
-        deferredRecordRemovals[machineID] = nil
-        listedMachineIDs.remove(machineID)
+    func removeConfirmedMachine(_ machineID: String, destructionConfirmed _: Bool) {
+        deferredRecordRemovals[machineID] = nil; listedMachineIDs.remove(machineID)
         guard machines.session(machineID) != nil else { return }
         changes.removed(machineID)
         creations.machineRemoved(machineID)
@@ -791,7 +660,7 @@ final class CloudService {
     }
 
     @discardableResult
-    private func addSession(_ machine: CloudMachine) -> CloudMachineSession? {
+    func addSession(_ machine: CloudMachine) -> CloudMachineSession? {
         guard !policyDisabled else { return nil }
         // The carrier: one `cmux carrier serve` for the session; the record's creator is a platform user id (`user_…`).
         let serve = spareReadiness.link(for: machine.id, team: machine.team) ?? CloudCarrierDial.Connector(machine: machine.id, service: .mux, cli: binary, auth: auth, platform: configuration.relayAPIBaseURL(),
@@ -826,10 +695,7 @@ final class CloudService {
         for session in machines.cloud { machines.remove(session.machineID)?.disconnect() }
         recordReadApplied = [:]
         recordReadsOutstanding = [:]
-        deferredRecordRemovals = [:]
-        for check in omissionChecks.values { check.cancel() }
-        omissionChecks = [:]
-        listedMachineIDs = []
+        deferredRecordRemovals = [:]; confirm.reset(); listedMachineIDs = []
         machines.cloudLimits = nil; planReadError = nil
         hasLoadedMachines = false
         listLoadedAt = nil
