@@ -146,14 +146,14 @@ for attempt in 1 2 3; do
   status=${PIPESTATUS[0]}
   set -e
   if [ "$status" -ne 0 ] && python3 ../scripts/cmux-next/cargo-locks.py explain "$log"; then break; fi
-  # OOM_RERUN_ONE_JOB, ahead of the SIGKILL error below (cmux#65020 put that first, so the rerun never ran): a kill
-  # ends the step only when the kernel counted no OOM kill, or on the second. acpmux (936k lines) and cmux-tui-core
-  # (674k) compile at once when a change reaches both (a
+  # OOM_RERUN_ONE_JOB: acpmux (936k lines) and cmux-tui-core (674k) compile at once when a change reaches both (a
   # Cargo.lock change does), and at CARGO_BUILD_JOBS=2 their two rustc outgrow a w4b pool slot's memory: the kernel
   # SIGKILLed the acpmux rustc twice on cmux#59165 (run 46165310642, jobs 141041525983 and 141052004120, 2026-11-28),
   # and "could not compile" below read it as a compile error. cargo lets the survivor finish, so one rerun at one job
   # keeps its units and compiles the killed crate alone (cargo-groups.sh's OOM_RERUN_ALONE). Once; a second kill fails.
-  if [ "$oom_rerun_done" -eq 0 ] && grep -q 'signal: 9, SIGKILL' "$log"; then
+  # It runs before the SIGKILL error below, which breaks on any SIGKILL (cmux#65020 put that break ahead of this rerun
+  # and left it unreachable: 6 false reds on 11-28/29 that passed on rerun).
+  if [ "$status" -ne 0 ] && [ "$oom_rerun_done" -eq 0 ] && grep -q 'signal: 9, SIGKILL' "$log"; then
     oom_now=$(oom_kills)
     if [ -z "$oom_before" ] || [ -z "$oom_now" ] || [ "$oom_now" -gt "$oom_before" ]; then
       echo "::warning::cmux_next_ tests of $member: the kernel OOM-killed a rustc (oom_kill ${oom_before:-?} -> ${oom_now:-?}); rerunning once at CARGO_BUILD_JOBS=1, its finished units kept"
