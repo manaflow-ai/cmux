@@ -283,7 +283,17 @@ export function App({ config, initialStatus }: ConfigProps) {
         reportFirstHunk(diffPageClient(), latestState.current.items.length);
     }) as any;
     return options;
-  }, [addCommentLabel, appearance, gutterClick, lineClick, drawnOptions, bulkBarRoom, latestState, codeLineHeight, headerHeight]);
+  }, [
+    addCommentLabel,
+    appearance,
+    gutterClick,
+    lineClick,
+    drawnOptions,
+    bulkBarRoom,
+    latestState,
+    codeLineHeight,
+    headerHeight,
+  ]);
   const closeActiveSession = useCallback(() => {
     const activeSession = activeSessionRef.current;
     if (!transport) {
