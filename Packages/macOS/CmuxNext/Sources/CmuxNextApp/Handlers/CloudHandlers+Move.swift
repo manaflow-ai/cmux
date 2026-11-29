@@ -282,6 +282,6 @@ extension AppServices: CloudPlaceHost {
     func placeIdentity() -> CloudPlaceIdentity? { CloudPlaceIdentity(signedIn: cloud.auth) }
 
     func placeIdentityChangedReason() -> String { CloudMoveStrings.identityChanged }
-    func placeVerdict() async -> Data? { await QuitAgents.environment(self)?.hostPressure(deadline: .seconds(5)) }
+    func placeVerdict() async -> Data? { await QuitAgents.environment(self)?.hostPressure(deadline: .seconds(5)) } // timeout: one Auto pass's read; a slower daemon gives no verdict and the next tick asks again.
     func placeShadow(_ line: String) { QuitAgents.environment(self).map { CloudPlaceShadowLog.appendDetached(line, home: $0.home) } }
 }

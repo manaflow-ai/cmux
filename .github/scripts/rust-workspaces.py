@@ -44,11 +44,14 @@ from fnmatch import fnmatch
 import json
 import os
 from pathlib import Path, PurePosixPath
+import queue
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tomllib
 
@@ -238,9 +241,13 @@ class Tree:
                 # A concat! prefix may stop inside a file name: watch its directory.
                 read = [(PurePosixPath(source).parent, literal if not prefix or literal.endswith("/")
                          else str(PurePosixPath(literal).parent)) for prefix, literal in INCLUDE.findall(text)]
-                read += [(PurePosixPath(directory), literal) for literal in MANIFEST_DIR.findall(text)]
+                joined = MANIFEST_DIR.findall(text)
+                read += [(PurePosixPath(directory), literal) for literal in joined]
                 paths = {os.path.normpath(str(base / literal.lstrip("/"))) for base, literal in read}
-                for literal in PARENT_LITERAL.findall(text):
+                # A CARGO_MANIFEST_DIR join is read from the package above; read again from the source's own
+                # directories, its "../../.." named whole trees (cmux-tui, cmux-next-ios) no file reads, so every
+                # change under them planned the workspace on a landing head.
+                for literal in set(PARENT_LITERAL.findall(text)) - set(joined):
                     for base in (PurePosixPath(source).parent, *PurePosixPath(source).parent.parents):
                         path = os.path.normpath(str(base / literal))
                         if path in self.tracked:
@@ -380,17 +387,77 @@ def job(tree: Tree, entry: dict, reach: set[str]) -> dict:
 STALE_LOCK_HINT = "--locked was passed"
 
 
+# A test binary that prints nothing for this long is hung, not slow: cmux-next-ios/rust's services_over_webrtc and
+# roaming.rs's blackout tests printed "has been running for over 60 seconds" and then nothing until the job's
+# 45-minute timeout cancelled it (jobs 141040688725, 141077610801, 141103478077, 141220251141; 2026-11-28/29). The
+# slowest green binary in those logs took 131 s. Only the test phase is watched: a cold compile can be quiet longer.
+TEST_STALL_S = 600
+TEST_PHASE = re.compile(r"^\s*(Running|Doc-tests) ")
+LONG_TEST = re.compile(r"^test (\S+) has been running for over \d+ seconds")
+TEST_DONE = re.compile(r"^test (\S+) \.\.\. ")
+
+
+def test_stall_s(env: dict[str, str]) -> float:
+    try:
+        return float(env.get("RUST_WORKSPACES_TEST_STALL_S", "") or TEST_STALL_S)
+    except ValueError:
+        return TEST_STALL_S
+
+
 def run_cargo(command: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, list[str]]:
-    """Run COMMAND with its output passed on as it comes. Returns its exit code and the stderr lines that name a
-    lock cargo refused to update under --locked: the only lines a failed run's cause needs."""
-    refusals = []
-    with subprocess.Popen(command, cwd=cwd, env=env, stderr=subprocess.PIPE, text=True, errors="replace") as proc:
-        for line in proc.stderr:
+    """Run COMMAND with its output passed on as it comes. Returns its exit code and the lines that name a lock cargo
+    refused to update under --locked: the only lines a failed run's cause needs. Once cargo runs test binaries, a
+    silence of test_stall_s() ends it red, naming the tests still running, instead of waiting out the job."""
+    refusals: list[str] = []
+    stall_s = test_stall_s(env)
+    lines: queue.Queue[str | None] = queue.Queue()
+    with subprocess.Popen(command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                          errors="replace", start_new_session=True) as proc:
+        def pump() -> None:
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                lines.put(line)
+            lines.put(None)
+        threading.Thread(target=pump, daemon=True).start()
+        testing = False
+        long_running: dict[str, None] = {}
+        while True:
+            try:
+                line = lines.get(timeout=stall_s if testing else None)
+            except queue.Empty:
+                names = ", ".join(long_running) or "the test binary that was running"
+                print(f"::error title=rust-workspaces test hang::no output for {stall_s:.0f} s while testing; "
+                      f"still running: {names}. Stopped so the job ends red instead of at its timeout.", flush=True)
+                stop_group(proc)
+                proc.wait()
+                return 124, refusals
+            if line is None:
+                break
             sys.stderr.write(line)
             sys.stderr.flush()
             if STALE_LOCK_HINT in line:
                 refusals.append(line)
+            if TEST_PHASE.match(line):
+                testing = True
+            if long := LONG_TEST.match(line):
+                long_running[long.group(1)] = None
+            elif done := TEST_DONE.match(line):
+                long_running.pop(done.group(1), None)
         return proc.wait(), refusals
+
+
+def stop_group(proc: subprocess.Popen) -> None:
+    """SIGTERM COMMAND's process group (cargo and the test binary it runs), SIGKILL whatever is left after 10 s."""
+    for sig, grace in ((signal.SIGTERM, 10), (signal.SIGKILL, 5)):
+        try:
+            os.killpg(proc.pid, sig)
+        except ProcessLookupError:
+            return
+        try:
+            proc.wait(timeout=grace)
+            return
+        except subprocess.TimeoutExpired:
+            continue
 
 
 def warnings_soft(command: list[str], repo: Path) -> list[str]:
@@ -435,6 +502,54 @@ def short_tmpdir():
     raise last if last else RuntimeError("no scratch directory")
 
 
+GIB = 1024 ** 3
+# One cargo job (a rustc, or a GNU ld linking a test binary) per this many GiB of memory budget.
+GIB_PER_JOB = 2
+
+
+def cgroup_mem_bytes(proc_self_cgroup: Path = Path("/proc/self/cgroup"),
+                     cgroup_root: Path = Path("/sys/fs/cgroup")) -> int | None:
+    """The smallest memory.max on this process's cgroup v2 path, or None when none is set."""
+    try:
+        line = next((l for l in proc_self_cgroup.read_text().splitlines() if l.startswith("0::")), None)
+    except OSError:
+        return None
+    if line is None:
+        return None
+    path = cgroup_root
+    limits = []
+    for part in [""] + [p for p in line[3:].strip().split("/") if p]:
+        path = path / part if part else path
+        try:
+            value = (path / "memory.max").read_text().strip()
+        except OSError:
+            continue
+        if value.isdigit():
+            limits.append(int(value))
+    return min(limits) if limits else None
+
+
+def mem_available_bytes(meminfo: Path = Path("/proc/meminfo")) -> int | None:
+    try:
+        for line in meminfo.read_text().splitlines():
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
+def cargo_jobs(cores: int, cgroup_bytes: int | None, available_bytes: int | None) -> int:
+    """Cargo jobs that fit memory: cores, capped at one per GIB_PER_JOB GiB of the smaller of memory.max and
+    MemAvailable. cmux-app-ffi's 122 cmux-layout-reducer-ffi test binaries linked at once with GNU ld lost
+    `ld terminated with signal 9 [Killed]` on a pool runner (post-merge batch run 46181076635, 2026-11-28);
+    scripts/ci/cargo-groups.sh caps its builds the same way (cmux#65281)."""
+    budgets = [b for b in (cgroup_bytes, available_bytes) if b]
+    if not budgets:
+        return max(1, cores)
+    return max(1, min(cores, min(budgets) // (GIB_PER_JOB * GIB)))
+
+
 def run(repo: Path, root: str) -> int:
     entry = next((entry for entry in load_list(repo) if entry.get("root") == root and entry.get("run") is True), None)
     if entry is None:
@@ -450,6 +565,15 @@ def run(repo: Path, root: str) -> int:
     # Tests that bind Unix sockets under TMPDIR need a path shorter than SUN_LEN.
     with short_tmpdir() as short_tmp:
         env = {**os.environ, "TMPDIR": short_tmp}
+        if not env.get("CARGO_BUILD_JOBS"):
+            cgroup_bytes, available_bytes = cgroup_mem_bytes(), mem_available_bytes()
+            cores = os.cpu_count() or 1
+            jobs = cargo_jobs(cores, cgroup_bytes, available_bytes)
+            env["CARGO_BUILD_JOBS"] = str(jobs)
+            def gib(b: int | None) -> str:
+                return f"{b / GIB:.1f}" if b else "none"
+            print(f"{root}: CARGO_BUILD_JOBS={jobs} ({cores} cores, memory.max {gib(cgroup_bytes)} GiB, "
+                  f"MemAvailable {gib(available_bytes)} GiB, {GIB_PER_JOB} GiB per job)", flush=True)
         for name, command in commands:
             print(f"::group::{root}: {' '.join(command)}", flush=True)
             # From the workspace so rustup uses the nearest rust-toolchain.toml.

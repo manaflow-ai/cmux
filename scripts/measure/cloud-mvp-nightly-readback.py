@@ -62,6 +62,20 @@ def prepare(app: Path, config: Path, out: Path) -> int:
     print(f"CMR settings {' '.join(f'{k}={json.dumps(v)}' for k, v in SETTINGS.items())} in the copy's own cmux-next.json")
     sys.path.insert(0, str(ROOT / "scripts" / "ci"))
     import cmux_next_pair_e2e as e2e  # noqa: E402  (the Mac token store's path and format)
+    with open(app / "Contents" / "Info.plist", "rb") as handle:
+        bundle = plistlib.load(handle)["CFBundleIdentifier"]
+    # The copy's own file keychain, before its first launch. A fleet step runs with its own empty HOME, so the
+    # copy (launched with that HOME) has no default keychain; its install key's first Keychain add, made with no
+    # UI, then answered -25308 (errSecInteractionNotAllowed) and the Cloud machine list failed credential.mint_failed
+    # (run 46226940184, NIGHTLY 4621784168701: "no Runs On control"). The pair rig met the same and keeps a
+    # keychain of its own (RigKeychain); the readback takes it. A person's own shell (the account's HOME) keeps the
+    # account's keychains, as before.
+    if os.path.realpath(os.path.expanduser("~")) != os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir):
+        try:
+            print(f"CMR keychain: {rig_keychain(e2e, app, bundle).start()}")
+        except SystemExit as stop:
+            print(f"CMR FAIL rig: keychain: {stop.code}")
+            return 3
     try:
         session = e2e.signin_session()
         if session is None:
@@ -81,6 +95,24 @@ def prepare(app: Path, config: Path, out: Path) -> int:
     (out / "token-store-path").write_text(store + "\n")
     print(f"CMR sign-in: the step's agent session in the copy's own token store ({session['email'].split('@')[-1]} account)")
     return 0
+
+
+def rig_keychain(e2e, app: Path, bundle: str):
+    """The copy's own keychain (cmux_next_pair_e2e.RigKeychain), in a folder next to the copy."""
+    return e2e.RigKeychain(str(app), bundle=bundle, label="cloudmvp")
+
+
+def keychain_end(app: Path) -> int:
+    """The copy's keychain goes and the step HOME's search list and default come back (a no-op when prepare set
+    none up); before the copy's folder is removed."""
+    sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+    import cmux_next_pair_e2e as e2e  # noqa: E402
+    try:
+        with open(app / "Contents" / "Info.plist", "rb") as handle:
+            bundle = plistlib.load(handle)["CFBundleIdentifier"]
+    except (OSError, KeyError, plistlib.InvalidFileException):
+        return 0  # no copy, so prepare never made its keychain
+    return 0 if rig_keychain(e2e, app, bundle).end() else 1
 
 
 BLOCKED = ["Sign In to Use Cloud", "Start Free Trial", "Set Up Cloud", "Cloud Hours Used Up", "Trial Ended",
@@ -104,21 +136,26 @@ class RigFailure(Exception):
 # CuaDriver stops a get_window_state walk after timeout_ms of wall clock, 1000 ms unless told, and answers a partial
 # tree (cmuxterm-hq docs/handbook/probe-reads-one-window.md); 8 s is the walk budget every other probe asks for.
 WALK_TIMEOUT_MS = 8000
-# A tree_markdown line: "- [12] AXButton "Runs On" ..." (the index only on rows CuaDriver indexes into `elements`).
-MARKDOWN_ROW = re.compile(r'^\s*- (?:\[\d+\] )?(AX\w+)((?: "[^"]*")*)')
+# A tree_markdown line: "- [12] AXButton "Runs On" ..." (the index only on rows CuaDriver can click). Run 46164486946
+# (NIGHTLY 4614691423701) got an empty `elements` and every row from the markdown, the composer "- [N] AXTextArea" among
+# them; dropping its [N] left nothing clickable, so it failed "no composer field in the tree" with the field on screen.
+MARKDOWN_ROW = re.compile(r'^\s*- (?:\[(\d+)\] )?(AX\w+)((?: "[^"]*")*)')
 LAST_READ: dict = {}
 
 
 def markdown_nodes(markdown: str, window_id) -> list:
-    """The nodes of a tree_markdown answer CuaDriver walked but never indexed into `elements` (page roots, rows, static
-    text): role and text, never clickable (no token)."""
+    """The nodes of a tree_markdown answer: role and text, and the row's [N] as its element_index where CuaDriver gave
+    one (that index is what its click takes); a row without [N] (page roots, static text) is never clickable."""
     found = []
     for line in markdown.splitlines():
         match = MARKDOWN_ROW.match(line)
         if match:
-            words = [w for w in re.findall(r'"([^"]*)"', match.group(2)) if w.strip()]
-            found.append({"role": match.group(1), "label": " ".join(dict.fromkeys(words)), "_window": window_id,
-                          "_markdown": True})
+            words = [w for w in re.findall(r'"([^"]*)"', match.group(3)) if w.strip()]
+            node = {"role": match.group(2), "label": " ".join(dict.fromkeys(words)), "_window": window_id,
+                    "_markdown": True}
+            if match.group(1) is not None:
+                node["element_index"] = int(match.group(1))
+            found.append(node)
     return found
 
 
@@ -313,6 +350,36 @@ def pick_runs_on(pid: int, seen: list, label: str) -> dict:
     return {"picked": label, "role": radio.get("role"), "reply": reply}
 
 
+def cloud_gate(sock: str) -> dict:
+    """What the copy's Cloud account read when AutoCloud stayed off: signed in, machine list loaded, its error.
+
+    The page asks cloud.plan.get only once the list loaded (AgentPaneCloudMachines+App.swift), so a list that
+    never loaded leaves the plan unknown and AutoCloud off even on an active plan."""
+    auth = lkr.rpc(sock, "auth.status", timeout=15)
+    machines = lkr.rpc(sock, "cloud.machines", timeout=15)
+    gate = {"auth": {k: auth.get(k) for k in ("signed_in", "restoring", "email", "team_id", "backend",
+                                               "cloud_environment", "cloud_unavailable", "error")},
+            "machines": {"loaded": machines.get("loaded"), "count": len(machines.get("machines") or []),
+                         "last_error": machines.get("last_error"), "error": machines.get("error")}}
+    if auth.get("error"):
+        cause = f"auth.status did not answer ({auth['error']})"
+    elif not auth.get("signed_in"):
+        cause = "the app is not signed in to Cloud (" + ("restoring" if auth.get("restoring") else "signed out") + ")"
+    elif auth.get("cloud_unavailable"):
+        cause = f"Cloud is unavailable to the app: {auth['cloud_unavailable']}"
+    elif machines.get("error"):
+        cause = f"cloud.machines did not answer ({machines['error']})"
+    elif not machines.get("loaded") or machines.get("last_error"):
+        cause = ("the Cloud machine list never loaded, so the page never read the plan"
+                 + (f" (last error: {machines['last_error']})" if machines.get("last_error") else ""))
+    else:
+        cause = (f"signed in as {auth.get('email')} (team {auth.get('team_id')}) with the machine list loaded, so "
+                 "cloud.plan.get answered a plan that is not active for this team")
+    gate["cause"] = cause
+    print(f"CMR cloud gate: {json.dumps(gate)}", flush=True)
+    return gate
+
+
 def step_chat(sock: str, pid: int, folder: str, out: Path, name: str, runs_on: str, starts: dict | None) -> dict:
     page = new_tab_page(sock, pid, folder)
     seen = page.pop("seen")
@@ -328,9 +395,12 @@ def step_chat(sock: str, pid: int, folder: str, out: Path, name: str, runs_on: s
         raise ProductFailure(f"{name}: the New Tab page shows {blocked}")
     if not has_text(seen, "Runs On"):
         # The control mounts only where AutoCloud is on: cloud.autoCloud and a Cloud plan the server reads as active
-        # (webviews/src/agent-session/acpmux/autoCloud.ts autoCloudOn, App.tsx newTabHybridShown).
+        # (webviews/src/agent-session/acpmux/autoCloud.ts autoCloudOn, App.tsx newTabHybridShown). The page reads the
+        # plan only signed in and after the machine list loads (AgentPaneCloudMachines+App.swift), so name which.
+        gate = cloud_gate(sock)
+        step["cloud_gate"] = gate
         raise ProductFailure(f"{name}: no Runs On control on the New Tab page with its composer read (cloudToggle and "
-                             f"autoCloud on, so AutoCloud read the account's Cloud plan as not active; {read_note()})")
+                             f"autoCloud on); {gate['cause']}; {read_note()}")
     step["pick"] = pick_runs_on(pid, seen, runs_on)
     seen = nodes(pid)
     step.update(dump(pid, out / name, "02-picked", seen))
@@ -578,7 +648,7 @@ def run(args) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=["prepare", "run"])
+    parser.add_argument("mode", choices=["prepare", "run", "keychain-end"])
     parser.add_argument("--app", required=True)
     parser.add_argument("--config", required=True)
     parser.add_argument("--out", required=True)
@@ -591,6 +661,8 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     if args.mode == "prepare":
         return prepare(Path(args.app), Path(args.config), out)
+    if args.mode == "keychain-end":
+        return keychain_end(Path(args.app))
     return run(args)
 
 

@@ -351,12 +351,13 @@ pin_on_base() { # pin_on_base SHA CHECKSUM [PROVEN_PIN]: sets base_result
 }
 # The re-pin PR's head proves its pin when the build fleet's compile of that head passed (the tip check's Release
 # compile, scripts/ci/fleet_compile_result.py: no GitHub quota, and no --pr, which would submit a compile) and its
-# cmux-next fast tier, which runs HandlerCoverageTests, succeeded with none of its jobs failed. The PR's whole rollup
+# fast tier, which runs HandlerCoverageTests, passed: a cmux-next fast tier check at the head with none of its jobs
+# failed, or else the build fleet's fast tier verdict for that head. The PR's whole rollup
 # is not the proof: on 2026-11-25 release b6be67e4 changed a declaration over the pin (run 45645816280), went to
 # #55633, whose rollup never went green on infra reds while base merges restarted its CI, and the pin sat about 11
 # hours behind. A head that pins the base's own pin proves nothing new.
 proven_pr_pin() {
-  local verdict runs
+  local verdict runs fast
   [[ -n "$pr_pin" && "$pr_pin" != "$current" && -n "$previous" ]] || return 1
   verdict="$(python3 -I scripts/ci/fleet_compile_result.py --sha "$previous" --repo "$GITHUB_REPOSITORY" \
     --wait 45 --no-record 0)" || verdict=none
@@ -366,9 +367,23 @@ proven_pr_pin() {
   fi
   runs="$(GH_TOKEN="${READ_TOKEN:?READ_TOKEN reads the checks at the head}" \
     gh_retry python3 scripts/ci/gh_pages.py "repos/$GITHUB_REPOSITORY/commits/$previous/check-runs")" || return 1
-  if ! jq -e '[.[] | select(.name | startswith("cmux-next fast tier"))]
-      | any(.conclusion == "success") and all(.conclusion == "success" or .conclusion == "skipped")' <<<"$runs" >/dev/null; then
-    echo "the re-pin branch's head ${previous:0:12} has no passing cmux-next fast tier yet; its pin stays on the pull request"
+  if jq -e '[.[] | select(.name | startswith("cmux-next fast tier"))]
+      | any(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out")' <<<"$runs" >/dev/null; then
+    echo "the re-pin branch's head ${previous:0:12} has a failed cmux-next fast tier; its pin stays on the pull request"
+    return 1
+  fi
+  if jq -e '[.[] | select(.name | startswith("cmux-next fast tier"))] | any(.conclusion == "success")' <<<"$runs" >/dev/null; then
+    return 0
+  fi
+  # Since #53487 (2026-11-24) the cmux-next fast tier runs only on feat-cmux-next pushes, and pr-router's nightly gate
+  # leaves pr-pipeline's mac-fast-tier out of a landing re-pin head, so no check-run at the head ever proved it:
+  # #64944's proven head dd754ec6 (fleet compile pass) sat held 17:24Z-18:48Z until the PR landed whole, with every
+  # fast tier check skipped. Ask the build fleet for the re-pin's own fast tier at the head instead (HandlerCoverageTests,
+  # scripts/ci/fleet_fast_tier_result.py --ffi-repin): the read submits it, and a later release run reads its pass.
+  fast="$(python3 -I scripts/ci/fleet_fast_tier_result.py --sha "$previous" --repo "$GITHUB_REPOSITORY" --ffi-repin \
+    --wait "${REPIN_FAST_TIER_WAIT_S:-600}" --queue-wait 300 --no-record 120)" || fast=unavailable
+  if [[ "$fast" != pass ]]; then
+    echo "the re-pin branch's head ${previous:0:12} has no passing fast tier yet (build fleet: ${fast:-unavailable}); its pin stays on the pull request"
     return 1
   fi
 }
@@ -442,6 +457,20 @@ held_pr() {
     echo "#$number's head ${previous:0:12} is $age min old (hold $hold_min min): moving it" >&2
     return 1
   fi
+  # A head far behind the tip is rebuilt at the tip on the newest release, not held. 2026-11-28: cmux#65686 sat at
+  # c55f0e5b, 53 commits behind feat-cmux-next, its fleet compile red on the drift, and the hold kept it while the
+  # app FFI pin fell 251 min behind (goal cloud-merge-to-live-5min, bound 120). A few commits behind still holds:
+  # moving a head on every base commit is the cancel loop the hold exists to stop. An unreadable count holds.
+  # The count only moves a head past REPIN_BEHIND_MIN_AGE: feat-cmux-next took 111 commits from 05:00Z to 05:46Z on
+  # 2026-11-29, so 20 commits came every 8 minutes, and #66334 was moved at 04:11Z, 05:18Z, 05:22Z and 05:38Z
+  # ("b3d87ee6 is 33 commits behind", 16 min after its push) before any head finished its app compile, while the pin
+  # fell 225 min behind (goal fix-running-ffi-pin, bound 120). A head the drift broke fails a check, which moves it.
+  local behind
+  behind="$(git rev-list --count "$previous..$tip" 2>/dev/null)" || behind=""
+  if [[ "$behind" =~ ^[0-9]+$ ]] && (( behind >= ${REPIN_BEHIND_MAX:-20} && age >= ${REPIN_BEHIND_MIN_AGE:-40} )); then
+    echo "#$number's head ${previous:0:12} is $behind commits behind feat-cmux-next (max ${REPIN_BEHIND_MAX:-20}) and $age min old (min ${REPIN_BEHIND_MIN_AGE:-40}): moving it" >&2
+    return 1
+  fi
   # Every page of check runs, at the head and at the base commit it was staged on: a check that fails the same way
   # on the base is not the head's own, so it does not move the head. One page, any failure counted: #44074
   # (2026-11-16) had about 200 check runs and the cmux-next checks job red on base reds, so every publish moved it
@@ -505,6 +534,7 @@ held_pr() {
   [[ "$running" =~ ^[0-9]+$ ]] || return 2
   if (( failed > 0 && running > 0 )); then
     echo "kept #$number at ${previous:0:12}: pushed $age min ago (hold $hold_min min), $failed failed check(s) with $running still running; it moves once they finish or the hold ends"
+    ask_compile "$number"
     return 0
   fi
   if (( failed > 0 )); then
@@ -512,6 +542,19 @@ held_pr() {
     return 1
   fi
   echo "kept #$number at ${previous:0:12}: pushed $age min ago (hold $hold_min min), no check failed; it lands first and its merge re-pins $TAG (app-ffi-repin.yml)"
+  ask_compile "$number"
+}
+# A kept head lands only after the build fleet's app compile of it (cmux-next/compile, the last required check), and
+# that compile is never asked for again once the head is kept. 2026-11-28: release run 46198581574 kept cmux#65686 at
+# c55f0e5b ("no check failed; it lands first") while the fleet had no record of that head ("fleet compile result ...
+# none"), no land row held it, and the app FFI pin fell 125 min behind (goal fix-running-ffi-pin, bound 120). A read
+# that names the pull request submits the compile when none is recorded (scripts/ci/fleet_compile_result.py), so each
+# keep asks for it; a head already compiled or compiling answers its record and nothing runs twice.
+ask_compile() {
+  local verdict
+  verdict="$(python3 -I scripts/ci/fleet_compile_result.py --sha "$previous" --repo "$GITHUB_REPOSITORY" --pr "$1" \
+    --wait "${REPIN_KEEP_COMPILE_WAIT_S:-20}" --no-record 10 2>/dev/null)" || verdict=none
+  echo "asked the build fleet for #$1's app compile at ${previous:0:12} (cmux-next/compile): ${verdict:-none}"
 }
 # The labels (why: at label_open_repin's call before the pin push below) go on a kept PR too: the hold exits before
 # that push, and cmux#60965 was kept from 06:59Z with neither label, so its compile sat in the background tier.

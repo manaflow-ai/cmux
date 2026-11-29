@@ -348,7 +348,7 @@
   transform-origin: var(--transform-origin);
 }
 /* An agent reports as many modes as it has: a list taller than this scrolls inside, as the + menu's
-   does (styles.css), and only its rows near view draw (menuWindow.tsx). --popup-scroll-cap is the
+   does (styles.css), and only its rows near view draw (menuWindow.ts). --popup-scroll-cap is the
    bound for popupHost.ts. Claude Code's and Codex's few modes never reach it. */
 .ui-popup.acpmux-access-menu {
   --popup-scroll-cap: 420px;
@@ -484,6 +484,13 @@
   width: var(--acpmux-composer-chevron);
   height: var(--acpmux-composer-chevron);
 }
+/* The location chips' chevron box is the chevron's size, as the picker chips' bare chevron is: in the
+   glyph-sized box the smaller chevron sat centered, 2 px further from its words than the mode chip's
+   and past the 8 px rule (Leo, 2026-11-27: "these chevrons are too close dont we have any guidelines
+   for these yet?"; test/composer-chevron-after-label.test.ts). */
+:is(.acpmux-composer, .nt-composer) .acpmux-location-button > .ui-ghost-icon:last-child:not(:first-child) {
+  width: var(--acpmux-composer-chevron);
+}
 /* A leading glyph that changed size stays on the column it stood on. The mode's shield drew 18 px:
    it keeps that box's center, under + (composer-alignment-centers.test.ts). The margins take up the
    difference on each side, so its label does not move. */
@@ -607,8 +614,7 @@
   :is(.acpmux-composer-bar, .nt-pickers) .acpmux-plan:hover,
   :is(.acpmux-composer-bar, .nt-pickers) .acpmux-steer:hover,
   :is(.acpmux-composer-bar, .nt-pickers) .acpmux-mic:not([data-state="starting"], [data-state="listening"], [data-state="finalizing"]):hover,
-  :is(.acpmux-composer-bar, .nt-pickers) .acpmux-send.acpmux-resume:not(:disabled):hover,
-  :is(.acpmux-composer-bar, .nt-pickers) .acpmux-fast:hover {
+  :is(.acpmux-composer-bar, .nt-pickers) .acpmux-send.acpmux-resume:not(:disabled):hover {
     background: var(--acpmux-row-hover);
     color: var(--agent-text);
   }
@@ -620,8 +626,7 @@
     .acpmux-picker-button,
     .acpmux-plan,
     .acpmux-steer,
-    .acpmux-mic:not([data-state="starting"], [data-state="listening"], [data-state="finalizing"]),
-    .acpmux-fast
+    .acpmux-mic:not([data-state="starting"], [data-state="listening"], [data-state="finalizing"])
   ):focus-visible {
   background: var(--acpmux-row-hover);
   box-shadow: none;
@@ -641,12 +646,12 @@
     background: var(--acpmux-pill-hover, var(--acpmux-row-hover));
   }
 }
-:is(.acpmux-composer-bar, .nt-pickers) :is(.acpmux-picker-button, .acpmux-plan, .acpmux-steer, .acpmux-mic, .acpmux-fast):focus-visible {
+:is(.acpmux-composer-bar, .nt-pickers) :is(.acpmux-picker-button, .acpmux-plan, .acpmux-steer, .acpmux-mic):focus-visible {
   outline: 2px solid color-mix(in srgb, var(--agent-text) 72%, transparent);
   outline-offset: 0;
 }
 @media (prefers-contrast: more) {
-  :is(.acpmux-composer-bar, .nt-pickers) :is(.acpmux-picker-button, .acpmux-plan, .acpmux-steer, .acpmux-mic, .acpmux-fast):focus-visible {
+  :is(.acpmux-composer-bar, .nt-pickers) :is(.acpmux-picker-button, .acpmux-plan, .acpmux-steer, .acpmux-mic):focus-visible {
     outline-offset: 2px;
   }
 }
@@ -1342,7 +1347,9 @@
   order: -1;
   flex: 0 0 var(--cmux-menu-icon-size);
 }
-.acpmux-folder-choices .acpmux-location-row[data-no-folder] { color: var(--agent-muted); }
+/* Add project… and No folder share one muted color, label and icon. */
+.acpmux-folder-choices .acpmux-location-row[data-no-folder],
+.acpmux-folder-choices .acpmux-location-action:not([data-choose]) { color: var(--agent-muted); }
 /* A project's badge takes the icon column the actions use, so badges, icons and labels share one left edge. */
 .acpmux-folder-choices .acpmux-project-badge { --acpmux-project-badge-size: var(--cmux-menu-icon-size); }
 /* Match the environment picker (#33137): hover/search/arrow navigation is neutral; the check
@@ -1405,34 +1412,6 @@
    the GitHub mark in the badge column and a quiet lock for a private one. */
 .acpmux-location-lock { display: inline-flex; flex: none; align-items: center; margin-left: auto; color: var(--agent-muted); }
 .acpmux-location-lock + .acpmux-location-check { margin-left: 0; }
-
-/* Codex's speed bolt (FastToggle.tsx; Leo 2026-10-21: "KEEP it for Codex"), just left of the mic and
-   drawn as the mic is: a 28 px button with no bezel and no disc, a plain 16 px outline glyph in muted
-   ink, the soft pill only on hover or keyboard focus. On, the glyph takes the theme accent; nothing
-   fills. It never leaves a row (Codex has no menu row for it): the prompt gives way, as for the mic. */
-.acpmux-fast {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  place-items: center;
-  width: auto;
-  height: 28px;
-  padding: 0 6px;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: var(--agent-muted);
-}
-.acpmux-speed { display: inline-flex; flex: none; align-items: center; font-size: var(--text-detail); letter-spacing: var(--text-detail--letter-spacing); }
-.acpmux-speed-choices { min-width: 16px; width: 16px; height: 28px; border: 0; border-radius: 6px; padding: 0; background: none; color: var(--agent-muted); font: inherit; }
-.acpmux-fast .acpmux-icon { width: 16px; height: 16px; }
-.acpmux-fast:focus-visible { outline: 1.5px solid var(--agent-text); outline-offset: 2px; }
-@media (hover: hover) and (pointer: fine) {
-  .acpmux-fast:hover { background: var(--acpmux-row-hover, var(--acpmux-composer-hover)); color: var(--agent-text); }
-}
-.acpmux-fast[aria-pressed="true"],
-.acpmux-fast[aria-pressed="true"]:hover { color: var(--agent-lit-glyph, var(--agent-accent, var(--agent-text))); }
 
 /* Claude Code's split (Leo 2026-10-19, "stick it to the bottom"; ComposerFoot.tsx): under the plain
    footer look the box keeps +, the prompt, the mic and Send or Stop, and the mode, model and effort
@@ -2180,10 +2159,9 @@
   height: var(--ui-ghost-icon-size);
 }
 
-/* A location menu sized by a drag (ui/PopupResize.tsx, cmux#51745): its list takes the height the
-   person gave it, not its own cap, and scrolls inside it; the search field and the actions keep theirs.
-   A popover only: a location menu that is a menu (Branch, Cloud environment) scrolls its rows in the
-   menu's own scroller (popupSurface.css). */
+/* The folder location menu sized by a drag (ui/PopupResize.tsx, cmux#51745): its list takes the
+   height the person gave it, not its own cap, and scrolls inside it; the search field and the actions
+   keep theirs. A popover only: a location menu that is a menu (Branch) does not resize. */
 .acpmux-menu.acpmux-location-menu[data-resized-height]:not(.ui-menu, .acpmux-folder-popover) {
   display: flex;
   flex-direction: column;
