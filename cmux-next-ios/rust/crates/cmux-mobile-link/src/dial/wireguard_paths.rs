@@ -304,6 +304,29 @@ impl Paths {
         self.route_of_id(self.current_id())
     }
 
+    /// The fastest other alive path that does not share the current one's
+    /// way out (RFD 0229 Next 2): a relay, TURN or hop path beside a direct
+    /// one, or the other way round. Plain UDP to a second address of the
+    /// peer leaves through the same socket and network, so it is no second
+    /// path. `None` without a current path.
+    pub fn second_live(&self) -> Option<Route> {
+        let current = self.current_id()?;
+        let current_direct = self.selector.path(current)?.kind.class().is_direct();
+        let current_carrier = self.route_of_id(Some(current))?.carrier;
+        self.entries
+            .iter()
+            .filter(|entry| entry.id != current)
+            .filter_map(|entry| {
+                let view = self.selector.path(entry.id)?;
+                let independent =
+                    entry.route.carrier != current_carrier || view.kind.class().is_direct() != current_direct;
+                (view.state == PathState::Alive && independent)
+                    .then_some((view.rtt_us.unwrap_or(u64::MAX), entry.route))
+            })
+            .min_by_key(|(rtt_us, _)| *rtt_us)
+            .map(|(_, route)| route)
+    }
+
     /// The path the selector sends on has a send unanswered for
     /// [`QUIET_RTTS`] of its round trips: the underlay sends through the
     /// relays too until it answers or the selector judges it.
