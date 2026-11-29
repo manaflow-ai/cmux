@@ -909,9 +909,10 @@ pub(crate) fn snapshot_cwd(
     // belongs to this host. Use only the authenticated spawn fallback.
     let _ = term;
     let path = spawn_cwd.and_then(crate::platform::spawn_cwd_to_local_path)?;
-    // Only the negotiated current protocol understands authenticated
-    // provenance markers. Treat legacy and unknown values as legacy wire
-    // format so peers never receive a marker they cannot decode.
+    // Authenticated provenance markers arrived with
+    // SPAWN_CWD_MARKER_PROTOCOL_VERSION; every later version keeps them.
+    // Older peers get the legacy wire format, so they never receive a marker
+    // they cannot decode.
     if protocol_version < SPAWN_CWD_MARKER_PROTOCOL_VERSION {
         return Some(path.to_string_lossy().into_owned());
     }
