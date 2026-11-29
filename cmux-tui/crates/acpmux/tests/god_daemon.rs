@@ -1327,6 +1327,11 @@ async fn run_with(shape: Shape, dhat: bool, batches: bool) -> Value {
             "settledSendLongestLine": settled_send_longest,
             "reconnectMs": reconnect_ms, "reconnectMedianMs": reconnect_median_ms,
             "restartChatAttachMs": restart_chat_attach_ms, "shutdownMs": shutdown_ms,
+            // The restarted daemon's own startup phases and marks (also in `restartSplit`),
+            // beside the first start's: a slow restart names its phase (store load, the journal's
+            // replay among it, or another) without reading the split.
+            "restartStartupPhasesMs": restart_split["startupPhasesMs"],
+            "restartMarksMs": restart_split["marksMs"],
             "restartSplit": restart_split,
             "rss": rss, "peakRss": peak_rss,
             "fixtureBytes": fixture_bytes, "homeBytes": home_bytes,
