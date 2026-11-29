@@ -181,7 +181,7 @@ def ax_elements(pid: int) -> list:
             markdown = state.get("tree_markdown") if isinstance(state, dict) else None
             if isinstance(markdown, str):
                 seen = {(str(e.get("role")), e.get("element_index")) for e in found[before:]}
-                found += [n for n in markdown_nodes(markdown, window["window_id"], state.get("snapshot_id"))
+                found += [n for n in markdown_nodes(markdown, window["window_id"], snapshot_of(state))
                           if "element_index" not in n or (n["role"], n["element_index"]) not in seen]
     if not found:
         AX_EMPTY_RAW[:] = raw
@@ -212,9 +212,63 @@ def refused(reply) -> str | None:
     return str(reply["error"]) if reply.get("error") else None
 
 
+def fresh_row(pid: int, element: dict) -> dict:
+    """ELEMENT as the window's newest snapshot names it. A snapshot token lasts only until the next walk of that
+    pid: ax_elements walks every window, so a row read from one window held a token the driver had already
+    dropped (cmux-austin-mini-1, step 7772838f, 11-29: "call get_window_state again to refresh; pid ... has no
+    current snapshot", so Mango was never right-clicked). The window is read again just before the click and the
+    row matched by role and label in that same answer."""
+    state = lkr.cua("get_window_state", {"pid": pid, "window_id": element["_window"], "include_screenshot": False,
+                                         "include_accessibility_tree": True, "timeout_ms": WALK_TIMEOUT_MS,
+                                         "max_depth": 80, "max_elements": 8000}, timeout=60)
+    if isinstance(state, dict) and isinstance(state.get("structuredContent"), dict):
+        state = dict(state["structuredContent"], **{k: v for k, v in state.items() if k != "structuredContent"})
+    markdown = state.get("tree_markdown") if isinstance(state, dict) else None
+    if not isinstance(markdown, str):
+        return element
+    rows = markdown_nodes(markdown, element["_window"], snapshot_of(state))
+    same = [r for r in rows if "element_index" in r and r["role"] == element.get("role")
+            and r["label"] == element.get("label")]
+    if not same:
+        return element
+    best = min(same, key=lambda r: abs(r["element_index"] - int(element.get("element_index") or 0)))
+    return dict(element, **{k: best[k] for k in ("element_index", "element_token") if k in best})
+
+
+SNAPSHOT_ID = re.compile(r'snapshot[_ ]id\W{0,3}([\w.-]+)')
+
+
+def snapshot_of(state) -> str | None:
+    """A get_window_state answer's snapshot id: a snapshot_id key at any depth, or "snapshot_id: X" in its text
+    (the same read scripts/ci/startup_paths.py makes)."""
+    stack = [state]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            if node.get("snapshot_id"):
+                return str(node["snapshot_id"])
+            stack += list(node.values())
+        elif isinstance(node, list):
+            stack += node
+    stack = [state]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            stack += list(node.values())
+        elif isinstance(node, list):
+            stack += node
+        elif isinstance(node, str) and "snapshot" in node:
+            m = SNAPSHOT_ID.search(node)
+            if m:
+                return m.group(1)
+    return None
+
+
 def press(pid: int, element: dict, button: str = "left") -> dict:
     """Click ELEMENT by its token, then its index, then the index as a token; a refusal names the arguments the
     driver accepts, so a key it does not take is skipped. Falls back to the frame's middle (desktop scope)."""
+    if element.get("_markdown") and element.get("_window") is not None:
+        element = fresh_row(pid, element)
     candidates = []
     if "element_token" in element:
         candidates.append({"element_token": element["element_token"]})
@@ -231,14 +285,14 @@ def press(pid: int, element: dict, button: str = "left") -> dict:
         why = refused(reply)
         if not why:
             return reply
-        tried.append(f"{next(iter(token))}: {why[-160:]}")
+        tried.append(f"{next(iter(token))}: {why[:200]}")
         listed = ACCEPTED_ARGS.search(why)
         if listed:
             accepted = {k.strip() for k in listed.group(1).split(",") if k.strip()}
     f = frame_of(element)
     if not f:
         if candidates:
-            return {"error": "refused: " + " | ".join(tried)[-400:], "role": element.get("role")}
+            return {"error": "refused: " + " | ".join(tried)[:700], "role": element.get("role")}
         return {"error": "not clickable: no index, token or frame", "role": element.get("role")}
     return lkr.cua("click", {"x": f["x"] + f["w"] / 2, "y": f["y"] + f["h"] / 2, "scope": "desktop",
                              **({"button": button} if button != "left" else {})})
