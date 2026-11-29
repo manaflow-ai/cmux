@@ -124,6 +124,49 @@ class Jobs(unittest.TestCase):
         self.assertIn("LAB-FAIL daemon x0.1 idle: god attach p95 over budget", fails)
         self.assertTrue(all(len(line) <= lab.LOG_LINE for line in fails))
 
+    def _run_part_recording(self, build_code: int):
+        """run_part for chat under `mem`, with cargo and the load replaced by recorders: the call order."""
+        events = []
+
+        class FakeLoad:
+            def __init__(self, kind, *_):
+                self.detail = {"kind": kind}
+
+            def start(self):
+                events.append("load start")
+
+            def stop(self):
+                events.append("load stop")
+
+        def fake_run(cmd, env, cwd, out, timeout):
+            events.append("build" if "--no-run" in cmd else "run")
+            return (build_code if "--no-run" in cmd else 0), "error: could not compile `acpmux`"
+
+        saved = lab.Load, lab.run_logged
+        lab.Load, lab.run_logged = FakeLoad, fake_run
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                args = type("A", (), {"heap": False, "timeout": 60, "target_dir": None, "out": d, "cpu_load": 1,
+                                       "mem_headroom": 0, "churn": 1, "flap": 1, "streams": 1, "profile": False})()
+                results = lab.run_part(args, "chat", 0.1, "mem", Path(d))
+        finally:
+            lab.Load, lab.run_logged = saved
+        return events, results
+
+    def test_a_rust_part_compiles_before_its_load_starts(self):
+        # nightly-next run 46207768846: the mem hog held the machine while cargo compiled, so rustc was SIGKILLed.
+        events, results = self._run_part_recording(0)
+        self.assertEqual(events, ["build", "load start", "run", "load stop", "run"])
+        self.assertEqual([r["load"] for r in results], ["mem", "recovered"])
+        self.assertEqual(lab.cargo_test_cmd(type("A", (), {"heap": True})(), "daemon")[-3:], ["dhat-heap", "--test", "god_daemon"])
+
+    def test_a_failed_build_is_the_parts_result_and_starts_no_load(self):
+        events, results = self._run_part_recording(101)
+        self.assertEqual(events, ["build"])
+        self.assertEqual(len(results), 1)
+        self.assertEqual((results[0]["exit"], results[0]["phase"], results[0]["load"]), (101, "build", "mem"))
+        self.assertIn("error: could not compile `acpmux`", results[0]["failure"])
+
     def test_the_plan_is_one_job_per_part_scale_and_load(self):
         jobs = lab.plan(lab.PRESETS["nightly"])
         names = [j["name"] for j in jobs]

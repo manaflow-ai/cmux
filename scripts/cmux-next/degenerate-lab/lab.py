@@ -208,6 +208,32 @@ def missing(path: Path, what: str) -> str | None:
     return None if path.exists() else f"{what} is not in this tree ({path.relative_to(ROOT)})"
 
 
+def cargo_test_cmd(args, part: str) -> list[str]:
+    """The cargo test a Rust part runs, up to its filter: `prebuild` compiles the same target with --no-run."""
+    if part == "daemon":
+        features = ["--features", "dhat-heap"] if args.heap else []
+        return ["cargo", "test", "-p", "acpmux", "--release", *features, "--test", "god_daemon"]
+    return ["cargo", "test", "-p", "acpmux", "--release", "--lib"]
+
+
+def prebuild(args, part: str, scale: float, load: str, out_root: Path) -> dict | None:
+    """Compile a Rust part's test binary before its load starts; a failed build as the part's result, else None.
+
+    The load is what the run is measured under, not the compile: the `mem` hog holds all but --mem-headroom of
+    the machine, and the acpmux lib test rustc alone peaks at 18.3 GB, so a build under it was SIGKILLed on any
+    runner (nightly-next run 46207768846: chat and daemon x0.1/x1 mem cells). The part's own `cargo test` then
+    finds the binary fresh and only runs it."""
+    harness = {"daemon": "crates/acpmux/tests/god_daemon.rs", "chat": "crates/acpmux/src/stress/god_chat.rs"}.get(part)
+    if not harness or not (TUI / harness).exists():
+        return None
+    out = out_root / f"{part}-x{scale:g}-build"
+    out.mkdir(parents=True, exist_ok=True)
+    code, text = run_logged([*cargo_test_cmd(args, part), "--no-run"], cargo_env(args), TUI, out / "build.log", args.timeout)
+    if code == 0:
+        return None
+    return {"part": part, "scale": scale, "load": load, "exit": code, "phase": "build", "failure": failure_lines(code, text)}
+
+
 def part_daemon(args, scale: float, load: str, out: Path) -> dict:
     why = missing(TUI / "crates/acpmux/tests/god_daemon.rs", "the daemon god bench")
     if why:
@@ -216,10 +242,9 @@ def part_daemon(args, scale: float, load: str, out: Path) -> dict:
     env.update({"ACPMUX_GOD_SHAPES": "small,god", "ACPMUX_GOD_SCALE": str(min(scale, 1.0)),
                 "ACPMUX_GOD_CHURN_SECS": str(args.churn), "ACPMUX_GOD_FLAP_SECS": str(args.flap),
                 "ACPMUX_GOD_STREAMS": str(args.streams)})
-    features = ["--features", "dhat-heap"] if args.heap else []
     if args.heap:
         env["ACPMUX_GOD_DHAT"] = "1"
-    cmd = ["cargo", "test", "-p", "acpmux", "--release", *features, "--test", "god_daemon", "--", "--ignored", "--nocapture"]
+    cmd = [*cargo_test_cmd(args, "daemon"), "--", "--ignored", "--nocapture"]
     perf = start_perf_watch(args, out) if args.profile else None
     code, text = run_logged(cmd, env, TUI, out / "daemon.log", args.timeout)
     if perf:
@@ -238,7 +263,7 @@ def part_chat(args, scale: float, load: str, out: Path) -> dict:
         return {"part": "chat", "scale": scale, "load": load, "exit": 0, "skipped": why}
     env = cargo_env(args)
     env["ACPMUX_STRESS_GOD_MB"] = str(max(8, int(1024 * scale)))
-    cmd = ["cargo", "test", "-p", "acpmux", "--release", "--lib", "stress::god_chat", "--", "--ignored", "--nocapture"]
+    cmd = [*cargo_test_cmd(args, "chat"), "stress::god_chat", "--", "--ignored", "--nocapture"]
     code, text = run_logged(cmd, env, TUI, out / "chat.log", args.timeout)
     rows = [line for line in text.splitlines() if line.startswith("STRESS")]
     return {"part": "chat", "scale": scale, "load": load, "exit": code, "stress": rows,
@@ -357,6 +382,9 @@ def run_part(args, part: str, scale: float, load: str, out_root: Path) -> list[d
     phases = [load] if load == "idle" else [load, "recovered"]
     results = []
     held = Load(load, args.cpu_load, args.mem_headroom) if load != "idle" else None
+    if (failed := prebuild(args, part, scale, load, out_root)) is not None:
+        print_result(failed)
+        return [failed]
     for phase in phases:
         out = out_root / f"{part}-x{scale:g}-{phase}"
         out.mkdir(parents=True, exist_ok=True)
