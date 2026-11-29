@@ -497,9 +497,13 @@ fn kite_bitmap(image: bool) -> Option<(Vec<u8>, Option<CFTypeRef>)> {
             CGContextClosePath(ctx);
         };
         // A soft shadow under the kite, so it reads on light and dark content alike.
+        // Shadow offset and blur are in device pixels (not scaled by the CTM): SCALE times the points.
         let shadow = CGColorCreateGenericRGB(0.0, 0.05, 0.2, 0.45);
         CGContextSaveGState(ctx);
-        CGContextSetShadowWithColor(ctx, NsSize { width: 0.0, height: -0.5 }, 1.5, shadow);
+        if !shadow.is_null() {
+            let (offset, blur) = (NsSize { width: 0.0, height: -0.5 * SCALE }, 1.5 * SCALE);
+            CGContextSetShadowWithColor(ctx, offset, blur, shadow);
+        }
         let (deep, _) = KITE_STOPS[KITE_STOPS.len() - 1];
         let [r, g, b] = deep.map(|c| f64::from(c) / 255.0);
         CGContextSetRGBFillColor(ctx, r, g, b, 1.0);
@@ -507,7 +511,9 @@ fn kite_bitmap(image: bool) -> Option<(Vec<u8>, Option<CFTypeRef>)> {
         // kCGPathFill.
         CGContextDrawPath(ctx, 0);
         CGContextRestoreGState(ctx);
-        CFRelease(shadow);
+        if !shadow.is_null() {
+            CFRelease(shadow);
+        }
         // The logo's gradient, clipped to the kite.
         let mut components = Vec::with_capacity(KITE_STOPS.len() * 4);
         let mut locations = Vec::with_capacity(KITE_STOPS.len());
