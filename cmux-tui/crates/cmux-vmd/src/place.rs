@@ -18,6 +18,18 @@
 //! here buys a host; the per-class fill record ([`ClassFill`], schema `vmd-fill/v1`) is what a buy trigger
 //! reads.
 //!
+//! A record can be up to `--max-age-s` old, and starts the fleet sent since are not in it: placing many at
+//! once from one stale read put them all on the host with the most free memory (nine lanes on one 8-core
+//! host, 2026-11-29). The [`Ledger`] keeps each start this fleet placed until it is reported started,
+//! refused or failed, and [`Ledger::apply`] counts the ones a record does not show yet. A host also counts
+//! its own creates on their way up (`starts_in_flight`).
+//!
+//! A refused start teaches a limit: [`Ledger::refused`] sets the host's `start_limit` to the starts it took
+//! at once before refusing, and the placer never sends it more than that in flight until the limit times
+//! out ([`LEARNED_TTL_MS`]) or grows back by one for each `start_limit` starts it takes (additive increase).
+//! With [`Policy::steer_pct`], a host past that share of any limit (memory, vCPUs, a learned start limit)
+//! after this start is used only when no host under it fits.
+//!
 //! Pure functions only: the daemon serves its own [`HostCapacity`], and `cmux-vmd fleet` reads them.
 
 use serde::{Deserialize, Serialize};
@@ -25,6 +37,14 @@ use serde::{Deserialize, Serialize};
 pub const CAPACITY_SCHEMA: &str = "vmd-capacity/v1";
 pub const FILL_SCHEMA: &str = "vmd-fill/v1";
 pub const DECISION_SCHEMA: &str = "vmd-place/v1";
+pub const LEDGER_SCHEMA: &str = "vmd-ledger/v1";
+
+/// A placed start nobody reported is dropped from the ledger after this long (a caller that died).
+pub const PENDING_TTL_MS: u64 = 5 * 60 * 1000;
+/// A learned start limit is forgotten this long after its last refusal.
+pub const LEARNED_TTL_MS: u64 = 30 * 60 * 1000;
+/// The steer line the brief names: a host past 80% of any limit is the last choice.
+pub const DEFAULT_STEER_PCT: u8 = 80;
 
 /// The overflow tiers, in the order a caller tries them once owned hosts answer [`Decision::Overflow`].
 pub const OVERFLOW_TIERS: [&str; 2] = ["vendor", "cold-standby"];
@@ -52,6 +72,13 @@ pub struct HostCapacity {
     pub machines_running: u32,
     pub machines_paused: u32,
     pub net_slots_free: u32,
+    /// Creates on their way up: the host's own count, plus starts the fleet placed that the record does not
+    /// show yet ([`Ledger::apply`]).
+    #[serde(default)]
+    pub starts_in_flight: u32,
+    /// Starts this host takes at once, learned from a refusal ([`Ledger::refused`]); None: no limit known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_limit: Option<u32>,
 }
 
 fn yes() -> bool {
@@ -119,6 +146,7 @@ impl HostCapacity {
         let paused = num(view, &["machines", "paused_in_memory"])
             + num(view, &["machines", "paused_on_disk"]);
         let threads = f.threads;
+        let starting = num(view, &["machines", "starting"]);
         Self {
             schema: CAPACITY_SCHEMA.to_owned(),
             host: f.name.clone(),
@@ -135,6 +163,8 @@ impl HostCapacity {
                 .unwrap_or(u32::MAX),
             machines_paused: u32::try_from(paused).unwrap_or(u32::MAX),
             net_slots_free: u32::try_from(slots_left).unwrap_or(u32::MAX),
+            starts_in_flight: u32::try_from(starting).unwrap_or(u32::MAX),
+            start_limit: None,
         }
     }
 }
@@ -147,6 +177,26 @@ impl HostCapacity {
     /// Slots of `class` this host's free memory and network slots hold.
     pub fn slots_free(&self, class: &Class) -> u64 {
         (self.free_mib() / class.mem_mib.max(1)).min(u64::from(self.net_slots_free))
+    }
+
+    /// Whether a learned start limit lets one more start in now.
+    pub fn takes_a_start(&self) -> bool {
+        self.start_limit.is_none_or(|l| self.starts_in_flight < l)
+    }
+
+    /// The fullest of this host's limits, in percent, once one more `class` start is on it: memory, vCPUs
+    /// and a learned start limit. A limit the record does not carry (0 total) does not count.
+    pub fn peak_pct_after(&self, class: &Class) -> u64 {
+        let pct = |used: u64, total: u64| (used * 100).checked_div(total).unwrap_or(0);
+        let mem = pct(self.committed_mib + class.mem_mib, self.max_mem_mib);
+        let cpu = pct(
+            u64::from(self.vcpus_committed) + u64::from(class.vcpus),
+            u64::from(self.vcpus_total),
+        );
+        let starts = self
+            .start_limit
+            .map_or(0, |l| pct(u64::from(self.starts_in_flight) + 1, u64::from(l.max(1))));
+        mem.max(cpu).max(starts)
     }
 
     /// Slots of `class` the whole budget would hold on an empty host.
@@ -185,11 +235,14 @@ impl Class {
 pub struct Policy {
     /// Free slots of a class the fleet keeps however many hosts it has (at least 1).
     pub min_spare: u64,
+    /// Steer away from a host past this share of any limit after the start ([`HostCapacity::peak_pct_after`]):
+    /// it is used only when no host under the line fits. None: no steering (most free memory wins).
+    pub steer_pct: Option<u8>,
 }
 
 impl Default for Policy {
     fn default() -> Self {
-        Self { min_spare: 1 }
+        Self { min_spare: 1, steer_pct: None }
     }
 }
 
@@ -209,6 +262,8 @@ pub enum OverflowReason {
     Full,
     /// A host has room, but taking it would spend the N+1 reserve.
     Reserve,
+    /// Every host with room is at the start limit it taught us by refusing ([`Ledger::refused`]).
+    StartLimit,
 }
 
 fn accepting(hosts: &[HostCapacity]) -> Vec<&HostCapacity> {
@@ -265,17 +320,160 @@ pub fn place(hosts: &[HostCapacity], class: &Class, policy: Policy) -> Decision 
     if live.is_empty() {
         return overflow(OverflowReason::NoHosts);
     }
-    let mut fits: Vec<(usize, &HostCapacity)> =
+    let roomy: Vec<(usize, &HostCapacity)> =
         live.iter().copied().enumerate().filter(|(_, h)| h.slots_free(class) >= 1).collect();
-    if fits.is_empty() {
+    if roomy.is_empty() {
         return overflow(OverflowReason::Full);
     }
+    let mut fits: Vec<(usize, &HostCapacity)> =
+        roomy.into_iter().filter(|(_, h)| h.takes_a_start()).collect();
+    if fits.is_empty() {
+        return overflow(OverflowReason::StartLimit);
+    }
+    // Under the steer line first, then most free memory, then name.
+    let over =
+        |h: &HostCapacity| policy.steer_pct.is_some_and(|p| h.peak_pct_after(class) > u64::from(p));
     fits.sort_by(|(_, a), (_, b)| {
-        b.free_mib().cmp(&a.free_mib()).then_with(|| a.host.cmp(&b.host))
+        over(a)
+            .cmp(&over(b))
+            .then_with(|| b.free_mib().cmp(&a.free_mib()))
+            .then_with(|| a.host.cmp(&b.host))
     });
     match fits.into_iter().find(|&(i, _)| holds_reserve(&live, class, Some(i), policy)) {
         Some((_, h)) => Decision::Place { host: h.host.clone() },
         None => overflow(OverflowReason::Reserve),
+    }
+}
+
+/// A start the fleet placed and nobody has reported back yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pending {
+    pub id: String,
+    pub host: String,
+    pub vcpus: u32,
+    pub mem_mib: u64,
+    pub at_unix_ms: u64,
+}
+
+/// A start limit a host taught us by refusing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Learned {
+    pub host: String,
+    /// Starts the host takes at once.
+    pub start_limit: u32,
+    pub refusals: u32,
+    /// Starts taken since the limit last moved; at `start_limit` of them it grows by one.
+    #[serde(default)]
+    pub taken: u32,
+    pub last_refusal_unix_ms: u64,
+    pub reason: String,
+}
+
+/// Starts in flight and learned limits, kept between `cmux-vmd fleet` runs (schema `vmd-ledger/v1`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ledger {
+    pub schema: String,
+    #[serde(default)]
+    pub pending: Vec<Pending>,
+    #[serde(default)]
+    pub learned: Vec<Learned>,
+}
+
+impl Default for Ledger {
+    fn default() -> Self {
+        Self { schema: LEDGER_SCHEMA.to_owned(), pending: Vec::new(), learned: Vec::new() }
+    }
+}
+
+impl Ledger {
+    /// Drops starts nobody reported within [`PENDING_TTL_MS`] and limits past [`LEARNED_TTL_MS`].
+    pub fn expire(&mut self, now_ms: u64) {
+        self.pending.retain(|p| now_ms.saturating_sub(p.at_unix_ms) <= PENDING_TTL_MS);
+        self.learned.retain(|l| now_ms.saturating_sub(l.last_refusal_unix_ms) <= LEARNED_TTL_MS);
+    }
+
+    /// Counts on each record the starts placed after it was read, and sets each learned start limit.
+    pub fn apply(&self, hosts: &mut [HostCapacity]) {
+        for h in hosts.iter_mut() {
+            for p in self.pending.iter().filter(|p| p.host == h.host && p.at_unix_ms > h.at_unix_ms)
+            {
+                h.committed_mib += p.mem_mib;
+                h.vcpus_committed = h.vcpus_committed.saturating_add(p.vcpus);
+                h.net_slots_free = h.net_slots_free.saturating_sub(1);
+                h.starts_in_flight = h.starts_in_flight.saturating_add(1);
+            }
+            if let Some(l) = self.learned.iter().find(|l| l.host == h.host) {
+                h.start_limit = Some(l.start_limit.max(1));
+            }
+        }
+    }
+
+    /// Records a start [`place`] sent to `host`.
+    pub fn placed(&mut self, id: &str, host: &str, class: &Class, now_ms: u64) {
+        self.pending.push(Pending {
+            id: id.to_owned(),
+            host: host.to_owned(),
+            vcpus: class.vcpus,
+            mem_mib: class.mem_mib,
+            at_unix_ms: now_ms,
+        });
+    }
+
+    fn take(&mut self, host: &str, id: Option<&str>) -> Option<Pending> {
+        let i = match id {
+            Some(id) => self.pending.iter().position(|p| p.id == id && p.host == host),
+            None => self.pending.iter().position(|p| p.host == host),
+        }?;
+        Some(self.pending.remove(i))
+    }
+
+    /// `host` started the machine: it leaves the ledger, and a learned limit grows by one after
+    /// `start_limit` starts taken in a row.
+    pub fn started(&mut self, host: &str, id: Option<&str>) {
+        self.take(host, id);
+        if let Some(l) = self.learned.iter_mut().find(|l| l.host == host) {
+            l.taken += 1;
+            if l.taken >= l.start_limit {
+                l.start_limit += 1;
+                l.taken = 0;
+            }
+        }
+    }
+
+    /// The start failed for a reason that is not capacity: it leaves the ledger, nothing is learned.
+    pub fn failed(&mut self, host: &str, id: Option<&str>) {
+        self.take(host, id);
+    }
+
+    /// `host` refused a start for capacity (a 429, a 409 placement memory, a full host): the limit it
+    /// taught is the starts it held at once besides this one, at least 1, and never more than one known.
+    /// Returns that limit.
+    pub fn refused(&mut self, host: &str, id: Option<&str>, reason: &str, now_ms: u64) -> u32 {
+        self.take(host, id);
+        let held = u32::try_from(self.pending.iter().filter(|p| p.host == host).count())
+            .unwrap_or(u32::MAX)
+            .max(1);
+        match self.learned.iter_mut().find(|l| l.host == host) {
+            Some(l) => {
+                l.start_limit = l.start_limit.min(held);
+                l.refusals += 1;
+                l.taken = 0;
+                l.last_refusal_unix_ms = now_ms;
+                reason.clone_into(&mut l.reason);
+                l.start_limit
+            }
+            None => {
+                self.learned.push(Learned {
+                    host: host.to_owned(),
+                    start_limit: held,
+                    refusals: 1,
+                    taken: 0,
+                    last_refusal_unix_ms: now_ms,
+                    reason: reason.to_owned(),
+                });
+                held
+            }
+        }
     }
 }
 
@@ -325,7 +523,9 @@ pub fn placeable(hosts: &[HostCapacity], class: &Class, policy: Policy) -> u64 {
         let Decision::Place { host } = place(&sim, class, policy) else { break };
         let Some(h) = sim.iter_mut().find(|h| h.host == host) else { break };
         h.committed_mib += class.mem_mib;
+        h.vcpus_committed = h.vcpus_committed.saturating_add(class.vcpus);
         h.net_slots_free = h.net_slots_free.saturating_sub(1);
+        h.starts_in_flight = h.starts_in_flight.saturating_add(1);
         n += 1;
     }
     n
@@ -397,6 +597,8 @@ mod tests {
             machines_running: 0,
             machines_paused: 0,
             net_slots_free: 16_000,
+            starts_in_flight: 0,
+            start_limit: None,
         }
     }
 
@@ -408,7 +610,7 @@ mod tests {
     fn a_record_from_the_daemons_books() {
         let view = serde_json::json!({
             "mem_mib": {"budget": 40960, "resident": 12288, "reserved": 4096, "free": 24576},
-            "machines": {"running": 2, "paused_in_memory": 1, "paused_on_disk": 3},
+            "machines": {"running": 2, "paused_in_memory": 1, "paused_on_disk": 3, "starting": 2},
             "slots": {"total": 16384, "used": 12, "warm": 8},
         });
         // One 4 GiB machine paused in memory is evictable, so the contract counts it free.
@@ -427,6 +629,7 @@ mod tests {
         assert_eq!((h.vcpus_total, h.vcpus_committed), (96, 4));
         assert_eq!((h.machines_running, h.machines_paused), (2, 4));
         assert_eq!(h.net_slots_free, 16384 - 12 + 8);
+        assert_eq!((h.starts_in_flight, h.start_limit), (2, None));
         assert_eq!(h.slots_free(&c24()), 7);
         // No MemTotal: the budget stands in, and the reserve reads 0 rather than wrapping.
         let h = HostCapacity::from_books(&view, &contract, &HostFacts { mem_total_mib: None, ..f });
@@ -502,7 +705,7 @@ mod tests {
         assert_eq!(placeable(&hosts, &c24(), Policy::default()), 2);
         let f = fill(&hosts, &c24(), Policy::default(), 0);
         assert_eq!((f.slots_free, f.placeable_slots, f.reserve_slots), (3, 2, 1));
-        let p = Policy { min_spare: 2 };
+        let p = Policy { min_spare: 2, ..Policy::default() };
         assert_eq!(placeable(&hosts, &c24(), p), 1);
         let mut one_left = hosts;
         one_left[0].committed_mib = 8 * GIB;
@@ -580,6 +783,242 @@ mod tests {
         );
         let back: ClassFill = serde_json::from_value(v).unwrap();
         assert_eq!(back, f);
+    }
+
+    fn steer() -> Policy {
+        Policy { steer_pct: Some(DEFAULT_STEER_PCT), ..Policy::default() }
+    }
+
+    #[test]
+    fn the_ledger_counts_starts_a_stale_record_does_not_show() {
+        let mut hosts = vec![host("a", 64, 0), host("b", 32, 0)];
+        hosts[0].at_unix_ms = 1_000;
+        hosts[1].at_unix_ms = 1_000;
+        let mut l = Ledger::default();
+        // Four starts after the read land on a (most free memory) as the ledger fills it up.
+        for i in 0..4 {
+            let mut view = hosts.clone();
+            l.apply(&mut view);
+            let Decision::Place { host } = place(&view, &c24(), Policy::default()) else {
+                panic!()
+            };
+            l.placed(&format!("s{i}"), &host, &c24(), 2_000 + i);
+        }
+        let mut view = hosts.clone();
+        l.apply(&mut view);
+        assert_eq!((view[0].committed_mib, view[0].starts_in_flight), (16 * GIB, 4));
+        // A record read after a start already counts it, so the ledger does not count it twice.
+        let mut fresh = hosts.clone();
+        fresh[0].at_unix_ms = 2_002;
+        fresh[0].committed_mib = 12 * GIB;
+        l.apply(&mut fresh);
+        assert_eq!(fresh[0].committed_mib, 16 * GIB);
+        // Unreported starts age out.
+        l.expire(2_000 + PENDING_TTL_MS + 10);
+        assert!(l.pending.is_empty());
+    }
+
+    #[test]
+    fn a_refusal_teaches_a_start_limit_that_grows_back() {
+        let hosts = vec![host("a", 128, 0), host("b", 64, 0)];
+        let mut l = Ledger::default();
+        for i in 0..3 {
+            l.placed(&format!("s{i}"), "a", &c24(), 10);
+        }
+        // The third start is refused with two others in flight: a takes two at once.
+        assert_eq!(l.refused("a", Some("s2"), "429 start capacity queue", 20), 2);
+        let mut view = hosts.clone();
+        l.apply(&mut view);
+        assert_eq!((view[0].starts_in_flight, view[0].start_limit), (2, Some(2)));
+        // a is at its limit, so b takes the next start though a has more free memory.
+        assert_eq!(place(&view, &c24(), Policy::default()), Decision::Place { host: "b".into() });
+        // Every host with room at its limit: overflow says so.
+        l.placed("t", "b", &c24(), 30);
+        l.refused("b", Some("t"), "409 placement memory", 30);
+        l.placed("u", "b", &c24(), 31);
+        let mut view = hosts;
+        l.apply(&mut view);
+        assert!(matches!(
+            place(&view, &c24(), Policy::default()),
+            Decision::Overflow { reason: OverflowReason::StartLimit, .. }
+        ));
+        // Two starts taken at a limit of 2 grow it to 3; a later refusal never raises a limit.
+        l.started("a", Some("s0"));
+        l.started("a", Some("s1"));
+        assert_eq!(l.learned[0].start_limit, 3);
+        assert_eq!(l.refused("a", None, "429", 40), 1);
+        // A failure that is not capacity teaches nothing.
+        l.placed("v", "a", &c24(), 41);
+        l.failed("a", Some("v"));
+        assert_eq!((l.learned[0].start_limit, l.learned[0].refusals), (1, 2));
+        l.expire(40 + LEARNED_TTL_MS + 1);
+        assert!(l.learned.is_empty());
+        let back: Ledger = serde_json::from_value(serde_json::to_value(&l).unwrap()).unwrap();
+        assert_eq!(back, l);
+    }
+
+    #[test]
+    fn steering_keeps_hosts_under_eighty_percent_first() {
+        // a has the most free memory but its CPUs are 75% committed; one more 2-vCPU start puts it past 80.
+        let mut a = host("a", 100, 0);
+        a.vcpus_total = 8;
+        a.vcpus_committed = 6;
+        let b = host("b", 60, 0);
+        assert_eq!(
+            place(&[a.clone(), b.clone()], &c24(), Policy::default()),
+            Decision::Place { host: "a".into() }
+        );
+        assert_eq!(place(&[a.clone(), b], &c24(), steer()), Decision::Place { host: "b".into() });
+        // Nothing under the line: the fullest still places, steering never refuses.
+        let mut c = host("c", 60, 0);
+        c.vcpus_total = 2;
+        c.vcpus_committed = 2;
+        assert_eq!(place(&[a, c], &c24(), steer()), Decision::Place { host: "a".into() });
+    }
+
+    /// Before/after harness: bursts of parallel starts on hosts with a start limit the records do not
+    /// show (the vendor's start queue, a small host's CPUs). Before: no ledger, no steer, so each start reads
+    /// the same stale records. After: the ledger, steer at 80%, and limits learned from refusals.
+    /// Each start gets 3 tries; a refused try is reported before the next.
+    fn burst(seed: u64, with_ledger: bool) -> (u32, u32, u32) {
+        let mut r = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let mut next = |n: u64| {
+            r = r.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (r >> 33) % n
+        };
+        let n_hosts = 2 + next(4) as usize;
+        let mut hosts = Vec::new();
+        let mut caps = Vec::new();
+        for i in 0..n_hosts {
+            let gib = [32, 48, 64, 96, 128][next(5) as usize];
+            let mut h = host(&format!("h{i}"), gib, gib * next(30) / 100);
+            h.vcpus_total = u32::try_from(gib / 4).unwrap();
+            h.at_unix_ms = 1;
+            hosts.push(h);
+            caps.push([2u32, 3, 4, 6, 8][next(5) as usize]);
+        }
+        let policy = if with_ledger { steer() } else { Policy::default() };
+        let mut ledger = Ledger::default();
+        let mut actual = vec![0u32; n_hosts];
+        let (mut refusals, mut failed, mut overflow) = (0, 0, 0);
+        for s in 0..18u64 {
+            let mut done = false;
+            for t in 0..3u64 {
+                let mut view = hosts.clone();
+                if with_ledger {
+                    ledger.apply(&mut view);
+                }
+                let Decision::Place { host } = place(&view, &c24(), policy) else {
+                    overflow += 1;
+                    done = true;
+                    break;
+                };
+                let i = hosts.iter().position(|h| h.host == host).unwrap();
+                let id = format!("s{s}t{t}");
+                ledger.placed(&id, &host, &c24(), 10 + s * 3 + t);
+                if actual[i] < caps[i] {
+                    actual[i] += 1;
+                    done = true;
+                    break;
+                }
+                refusals += 1;
+                ledger.refused(&host, Some(&id), "429", 10 + s * 3 + t);
+            }
+            if !done {
+                failed += 1;
+            }
+        }
+        (refusals, failed, overflow)
+    }
+
+    fn pctl(v: &mut [u32], p: usize) -> u32 {
+        v.sort_unstable();
+        v[(v.len() - 1) * p / 100]
+    }
+
+    #[test]
+    fn harness_parallel_starts_before_and_after() {
+        let trials = 32u64;
+        let mut table = Vec::new();
+        for with in [false, true] {
+            let runs: Vec<_> = (0..trials).map(|seed| burst(seed, with)).collect();
+            let mut refused: Vec<u32> = runs.iter().map(|r| r.0).collect();
+            let mut failed: Vec<u32> = runs.iter().map(|r| r.1).collect();
+            let starts = 18 * trials as u32;
+            let failed_all: u32 = failed.iter().sum();
+            let refused_all: u32 = refused.iter().sum();
+            let overflow_all: u32 = runs.iter().map(|r| r.2).sum();
+            let owned_all = starts - failed_all - overflow_all;
+            table.push((
+                with,
+                pctl(&mut refused, 50),
+                pctl(&mut refused, 95),
+                pctl(&mut failed, 50),
+                pctl(&mut failed, 95),
+                failed_all * 1000 / starts,
+                refused_all * 1000 / starts,
+                overflow_all * 1000 / starts,
+                owned_all * 1000 / starts,
+            ));
+        }
+        println!(
+            "ledger | refusals/burst p50 p95 | failed/burst p50 p95 | failed | refusals per start | to overflow tier | placed on owned"
+        );
+        for t in &table {
+            println!(
+                "{:5} | {} {} | {} {} | {}.{}% | {}.{}% | {}.{}% | {}.{}%",
+                t.0,
+                t.1,
+                t.2,
+                t.3,
+                t.4,
+                t.5 / 10,
+                t.5 % 10,
+                t.6 / 10,
+                t.6 % 10,
+                t.7 / 10,
+                t.7 % 10,
+                t.8 / 10,
+                t.8 % 10
+            );
+        }
+        let (before, after) = (&table[0], &table[1]);
+        assert!(after.5 < before.5, "failed share must drop: {before:?} -> {after:?}");
+        assert!(after.6 < before.6, "refusals must drop: {before:?} -> {after:?}");
+        assert!(
+            after.8 > before.8,
+            "more starts must land on owned hosts: {before:?} -> {after:?}"
+        );
+    }
+
+    #[test]
+    fn nine_parallel_lanes_spread_across_hosts() {
+        // 2026-11-29 10:2xZ: nine starts at once from one read all went to gcp-codex-lane-5 (8 cores).
+        let mut hosts: Vec<HostCapacity> =
+            ["lane-5", "lane-6", "lane-7"].iter().map(|n| host(n, 28, 0)).collect();
+        hosts[0].max_mem_mib = 32 * GIB;
+        for h in &mut hosts {
+            h.vcpus_total = 8;
+        }
+        let place_nine = |with_ledger: bool| {
+            let mut l = Ledger::default();
+            let mut per = std::collections::BTreeMap::<String, u32>::new();
+            for i in 0..9 {
+                let mut view = hosts.clone();
+                let policy = if with_ledger {
+                    l.apply(&mut view);
+                    steer()
+                } else {
+                    Policy::default()
+                };
+                let Decision::Place { host } = place(&view, &c24(), policy) else { continue };
+                l.placed(&format!("{i}"), &host, &c24(), 10 + i);
+                *per.entry(host).or_default() += 1;
+            }
+            per.values().copied().max().unwrap_or(0)
+        };
+        assert_eq!(place_nine(false), 9);
+        assert_eq!(place_nine(true), 3);
     }
 
     #[test]
