@@ -64,6 +64,27 @@ export async function againOnTransient<T>(what: string, call: () => Promise<T>, 
   }
 }
 
+/** A create that never reached running (no host before the bound, or failed by the platform): a stuck create, not the check's. */
+export const stuckCreate = (error: unknown) => /^timed out after .* host (null|undefined)|^machine failed:/.test(String((error as Error)?.message ?? error));
+
+/**
+ * Create a machine and wait for it, up to `tries` creates: one stuck before running is deleted (best effort) and a
+ * fresh one made under a new name and key. Any other error, or the last try's, passes through.
+ */
+export async function startRunning(label: string, tries: number, create: (attempt: number) => Promise<string>, wait: (id: string) => Promise<void>, remove: (id: string) => Promise<void>): Promise<string> {
+  for (let attempt = 1; ; attempt++) {
+    const id = await create(attempt);
+    try {
+      await wait(id);
+      return id;
+    } catch (error) {
+      if (!stuckCreate(error) || attempt >= tries) throw error;
+      say(`${label}: ${id} stuck (${redact(String((error as Error)?.message ?? error)).slice(0, 160)}); deleting it, create ${attempt + 1} of ${tries}`);
+      await remove(id).catch((e) => say(`${label}: delete ${id}: ${redact(String((e as Error)?.message ?? e)).slice(0, 160)}`));
+    }
+  }
+}
+
 async function must(exec: Exec, cmd: string, timeoutMs = 120_000): Promise<string> {
   const r = await exec(cmd, timeoutMs);
   if (r.code !== 0) throw new Error(`exit ${r.code}: ${redact((r.stderr || r.stdout).trim().slice(-800))}`);
@@ -132,8 +153,12 @@ async function backend(api: Api, run: string, side: "a" | "b", loginServer: stri
   const name = machineName(run, side);
   const label = side.toUpperCase();
   const t0 = Date.now();
-  const machine = await createMachine(api, name, `tailnet-move-${run}-${side}`, label);
-  await waitMachine(api, machine, (m) => m?.status === "running" && Boolean(m?.host), 300_000);
+  // Staging can leave a create at `provisioning, host null` until the platform fails it create_overdue (runs
+  // 46235357004-1 and -2: one VM each, the other up in 38 s). Waiting that out is a red; a fresh create is not.
+  const machine = await startRunning(label, 3,
+    (attempt) => createMachine(api, attempt === 1 ? name : `${name}-${attempt}`, `tailnet-move-${run}-${side}-${attempt}`, label),
+    async (id) => { await waitMachine(api, id, (m) => m?.status === "running" && Boolean(m?.host), 240_000); },
+    async (id) => { await api.deleteMachine(id, `tailnet-move-${run}-stuck-${id}`); });
   const exec = retryTransient(directExec(api, machine, { secrets }));
   for (let i = 0; ; i++) {
     const r = await exec("true", 30_000).catch((e) => ({ code: -1, stdout: "", stderr: String((e as Error).message) }));
@@ -208,7 +233,7 @@ async function up(run: string): Promise<void> {
 
 async function down(run: string): Promise<void> {
   const api = await signIn(run);
-  const rows = (await listAllMachines((p) => api.read("cloud.machine.list", p))).filter((r) => live(r) && (r?.name === machineName(run, "a") || r?.name === machineName(run, "b")));
+  const rows = (await listAllMachines((p) => api.read("cloud.machine.list", p))).filter((r) => live(r) && [machineName(run, "a"), machineName(run, "b")].some((n) => r?.name === n || String(r?.name ?? "").startsWith(`${n}-`)));
   for (const r of rows) {
     const exec = retryTransient(directExec(api, idOf(r), { secrets }), 60_000);
     const lo = await exec(asRoot(`[ -S ${SOCK} ] && ${DIR}/bin/tailscale --socket=${SOCK} logout; rm -f ${KEY}; true`), 60_000).catch((e) => ({ code: -1, stdout: "", stderr: String((e as Error).message) }));
