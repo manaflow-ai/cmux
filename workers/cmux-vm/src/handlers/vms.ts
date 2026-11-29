@@ -266,7 +266,8 @@ const FAILED_DEPENDENCY = /\(([A-Za-z][A-Za-z0-9._-]{0,63})(?: \((?:HTTP (\d{3})
  * Why a sent create failed, numbers and fixed tokens only: `failStatus` the provider's HTTP status ("none": no answer),
  * `failKind` its classification (capacity_overloaded), `createCut` given up unanswered at CREATE_SEND_TIMEOUT_MS, and
  * `send` what the provider answered the POST (live-http.ts CallTrail: first status and ms, a cut's timeout or network
- * error, a 202's polls). A recovered create keeps the failure it recovered from.
+ * error, a 202's polls). A recovered create keeps the failure it recovered from. `growStartReads`: the reads a VM found
+ * at its slug took to stop "starting" before its disk grow (live-create.ts grow).
  * A failed create also names the step that failed: `failedStep` (createSendUncertain, createQueueFull, createVm, ...)
  * and `failedStatus`, including a failure before any provider call.
  */
@@ -290,6 +291,7 @@ const vmCreateLine = (phases: TimedPhases, request: { readonly ok: boolean; read
   ...("failStatus" in phases ? { failStatus: phases["failStatus"], ...(phases["failKind"] === undefined ? {} : { failKind: phases["failKind"] }), createCut: phases["createCut"] ?? false } : {}),
   recoverAfterMs: phases["recoverAfterMs"] ?? null,
   resizeMs: phases["resizeMs"] ?? null,
+  ...("growStartReads" in phases ? { growStartReads: phases["growStartReads"] } : {}),
   recordMs: phases["recordMs"] ?? null,
   ...("recordConflict" in phases ? { recordConflict: phases["recordConflict"] } : {}),
   meshAtCreate: request.meshId !== null,
@@ -614,7 +616,7 @@ const createDeadlineOf = (raw: string | undefined): number | undefined =>
   raw !== undefined && /^[0-9]{13}$/u.test(raw.trim()) ? Number(raw.trim()) : undefined;
 
 const createVm = (requested: CreateVmRequest, idempotencyKey: string | undefined, background = false, deadlineAt?: number) =>
-  withCaller("vm:write", "write", (caller, scope) =>
+  withCaller("vm:write", "create", (caller, scope) =>
     Effect.flatMap(Clock.currentTimeMillis, (entered) =>
     Effect.gen(function* () {
       const principal = caller.value;
@@ -780,7 +782,7 @@ const FORK_INCOMPLETE_MESSAGE =
  *   leaves it to expire.
  */
 const forkVm = (rawVmId: string, payload: ForkVmRequest, idempotencyKey: string | undefined) =>
-  withCaller("vm:write", "write", (caller, scope) =>
+  withCaller("vm:write", "create", (caller, scope) =>
     Effect.gen(function* () {
       const parsedSource = parseVmId(rawVmId);
       if (Option.isNone(parsedSource)) return yield* Effect.fail(vmNotFound());

@@ -571,6 +571,15 @@ def first_exec_log(since: float, until: float) -> dict:
     return {"count": len(lines), "by_process": counts, "lines": lines[:400]}
 
 
+def link_count(path: Path) -> int:
+    """PATH's hard-link count; 0 when it cannot be read (no file there: the exec after it records its own error, as
+    every other pre-warm step does, instead of the round dying on the stat)."""
+    try:
+        return path.stat().st_nlink
+    except OSError:
+        return 0
+
+
 def extra_arm(smoke, mount_app: Path, bundle_id: str, executable: str, seconds: float, arm: str,
               log_premain: bool = False) -> dict:
     """One EXTRA_ARMS, PREWARM_ARMS, ADHOC_ARMS or PREMAIN_ARMS launch, on its own new copy and a new home."""
@@ -610,9 +619,9 @@ def extra_arm(smoke, mount_app: Path, bundle_id: str, executable: str, seconds: 
                     # --cmux-prewarm-launch, so that wait is paid here. prewarm-chromium-moved stays without it.
                     main = app / "Contents" / "MacOS" / executable
                     started = time.monotonic()
-                    while main.stat().st_nlink > 1 and time.monotonic() - started < 10:
+                    while link_count(main) > 1 and time.monotonic() - started < 10:
                         time.sleep(0.05)
-                    before["clone_link_gone"] = main.stat().st_nlink <= 1
+                    before["clone_link_gone"] = link_count(main) <= 1
                     before["clone_link_wait_s"] = round(time.monotonic() - started, 3)
                     started = time.monotonic()
                     try:
