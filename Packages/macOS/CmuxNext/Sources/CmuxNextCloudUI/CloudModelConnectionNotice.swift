@@ -5,7 +5,7 @@ extension CloudAgentCredentials.Failure {
     /// Localizes a model-connection refusal using the hosting app's catalog.
     package func modelConnectionNotice(harness: String?, bundle: Bundle) -> String {
         guard case .refused(let reason) = self else {
-            return String(localized: "cloud.modelConnection.unavailable", defaultValue: "The connection is temporarily unavailable.", bundle: bundle)
+            return generic(bundle: bundle)
         }
         switch reason {
         case "connections.disabled", "connections.not_cloud":
@@ -21,7 +21,14 @@ extension CloudAgentCredentials.Failure {
             if requiresSignIn || reason == "connections.expired" {
                 return String(localized: "cloud.modelConnection.expired", defaultValue: "This connection has expired. Reconnect it in Settings > Models.", bundle: bundle)
             }
-            return String(localized: "cloud.modelConnection.unavailable", defaultValue: "The connection is temporarily unavailable.", bundle: bundle)
+            return generic(bundle: bundle)
         }
+    }
+
+    /// The generic text covers every reason the cases above do not name, so the reason's code goes beside it: a
+    /// person (or a probe) can tell `connections.secret_unresolved` from `acpmux.person_line_closed` (2026-11-29:
+    /// production starts failed for hours with only this sentence).
+    private func generic(bundle: Bundle) -> String {
+        String(localized: "cloud.modelConnection.unavailable", defaultValue: "The connection is temporarily unavailable.", bundle: bundle) + " (\(reasonCode))"
     }
 }
