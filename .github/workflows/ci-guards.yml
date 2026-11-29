@@ -2620,6 +2620,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_gh_budget_wait.py
 
+      - name: Validate no rate-limit wait sleeps past the job's deadline (JOB_END_EPOCH)
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_ratelimit_waits_honor_deadline.py
+
       - name: Validate the nightly build stops once its run cannot publish
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_stop_if_publish_doomed.py

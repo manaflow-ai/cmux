@@ -1050,6 +1050,9 @@
       "/session/tags/*": {
         "ty": "string"
       },
+      "/session/taint": {
+        "ty": "string"
+      },
       "/session/timeBreakdown": {
         "ty": "object",
         "nullable": true
@@ -25368,6 +25371,9 @@
       "/data/session/tags/*": {
         "ty": "string"
       },
+      "/data/session/taint": {
+        "ty": "string"
+      },
       "/data/session/timeBreakdown": {
         "ty": "object",
         "nullable": true
@@ -27042,6 +27048,9 @@
       "/data/sessions/*/tags/*": {
         "ty": "string"
       },
+      "/data/sessions/*/taint": {
+        "ty": "string"
+      },
       "/data/sessions/*/timeBreakdown": {
         "ty": "object",
         "nullable": true
@@ -28354,6 +28363,9 @@
         "required": true
       },
       "/data/sessions/*/tags/*": {
+        "ty": "string"
+      },
+      "/data/sessions/*/taint": {
         "ty": "string"
       },
       "/data/sessions/*/timeBreakdown": {
