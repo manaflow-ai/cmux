@@ -123,6 +123,7 @@ jobs:
             /.github/
             /config/vite-plus/
             /schemas/
+            /web/services/upstreamError*
             /design/icons/neko-candidates/
             /first-party-apps/*/preview/**
             /Resources/ghostty/themes/
@@ -239,6 +240,7 @@ jobs:
             /.github/
             /config/vite-plus/
             /schemas/
+            /web/services/upstreamError*
             /design/icons/neko-candidates/
             /first-party-apps/*/preview/**
             /Resources/ghostty/themes/
@@ -482,6 +484,7 @@ jobs:
             /.github/
             /config/vite-plus/
             /schemas/
+            /web/services/upstreamError*
             /design/icons/neko-candidates/
             /first-party-apps/*/preview/**
             /Resources/ghostty/themes/
