@@ -51,6 +51,53 @@ claim_mod = importlib.util.module_from_spec(_claim_spec)
 _claim_spec.loader.exec_module(claim_mod)
 
 
+class CloudClaimTokenWalkTests(unittest.TestCase):
+    """cmux#24569, 2026-11-29 (run 46213130334): the run's github.token was spent ("API rate limit exceeded for
+    installation"), the part had no other token and stored no rows for over 24 h."""
+
+    def setUp(self):
+        claim_mod.SPENT_TOKENS.clear()
+        self.addCleanup(claim_mod.SPENT_TOKENS.clear)
+        patcher = mock.patch.dict(os.environ, {"GH_TOKEN": "job", "PERF_CRON_POOL_TOKENS": "pool1 pool2"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.seen = []
+
+    def gh(self, answers):
+        def run(cmd, env=None, **kw):
+            token = env.get("GH_TOKEN")
+            self.seen.append(token)
+            self.assertNotIn("PERF_CRON_POOL_TOKENS", env)
+            code, err = answers.get(token, (0, ""))
+            return subprocess.CompletedProcess(cmd, code, stdout=b'{"ok": "%s"}' % token.encode(), stderr=err.encode())
+        return run
+
+    LIMIT = (1, "gh: API rate limit exceeded for installation ID 1 (HTTP 403)")
+    DEAD = (1, "gh: Bad credentials (HTTP 401)")
+
+    def test_a_spent_job_token_and_a_refused_pool_token_read_with_the_next_and_are_not_tried_again(self):
+        run = self.gh({"job": self.LIMIT, "pool1": self.DEAD})
+        with mock.patch.object(claim_mod.subprocess, "run", run):
+            self.assertEqual(claim_mod.gh_json("repos/o/r/actions/artifacts?name=x"), {"ok": "pool2"})
+            self.assertEqual(claim_mod.gh_bytes("repos/o/r/actions/artifacts/1/zip"), b'{"ok": "pool2"}')
+        self.assertEqual(self.seen, ["job", "pool1", "pool2", "pool2"])
+
+    def test_every_token_refused_raises_the_last_refusal(self):
+        run = self.gh({"job": self.LIMIT, "pool1": self.LIMIT, "pool2": self.LIMIT})
+        with mock.patch.object(claim_mod.subprocess, "run", run):
+            with self.assertRaises(RuntimeError) as caught:
+                claim_mod.gh_json("repos/o/r/actions/artifacts?name=x")
+        self.assertIn("token 3 of 3", str(caught.exception))
+        self.assertIn("rate limit", str(caught.exception))
+
+    def test_an_error_that_is_no_token_refusal_does_not_walk(self):
+        run = self.gh({"job": (1, "gh: Not Found (HTTP 404)")})
+        with mock.patch.object(claim_mod.subprocess, "run", run):
+            with self.assertRaises(RuntimeError):
+                claim_mod.gh_bytes("repos/o/r/actions/artifacts/1/zip")
+        self.assertEqual(self.seen, ["job"])
+
+
 class CloudClaimRowsTests(unittest.TestCase):
     """scripts/cmux-next/cloud-claim-rows.py: production journey probe rows to the cloud-claim part's rows."""
 
