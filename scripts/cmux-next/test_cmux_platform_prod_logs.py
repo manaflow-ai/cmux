@@ -637,6 +637,21 @@ class ProjectionTests(unittest.TestCase):
                                       "ms": 812})
         self.assertNotIn("10.0.0.2", json.dumps(row))
 
+    def test_a_mesh_acl_backoff_keeps_its_member_count_budget_and_retry_after(self):
+        # cmux-platform vmapi/Network.ts backoff(): the 2026-11-29 19:20Z team read kept only outcome "backoff", so
+        # a mesh whose every ACL write was refused (HTTP 429) could not name the limit it hit.
+        row = logs.line(event({"msg": "cloud mesh acl", "outcome": "backoff", "team": TEAM, "mesh": "mesh_secret",
+                               "vms": 21, "budget": "firewallRule.perMesh", "retry_after_s": 60}))
+        self.assertEqual(row["log"], {"msg": "cloud mesh acl", "outcome": "backoff", "team": logs.base.tag(TEAM),
+                                      "vms": 21, "budget": "firewallRule.perMesh", "retry_after_s": 60})
+        for budget in ("has space", "x" * 65, "1abc"):
+            row = logs.line(event({"msg": "cloud mesh acl", "outcome": "backoff", "budget": budget}))
+            self.assertNotIn("budget", row["log"])
+        row = logs.line(event({"msg": "cloud mesh acl", "outcome": "kept", "acl_version": 4, "vms": 13,
+                               "unreached": 13}))
+        self.assertEqual(row["log"], {"msg": "cloud mesh acl", "outcome": "kept", "acl_version": 4, "vms": 13,
+                                      "unreached": 13})
+
     def test_a_dropped_token_msg_is_named_and_free_text_is_not(self):
         counts = {}
         for msg in ("cloud.someday.new_line", "cloud.someday.new_line", "the merger closes friday",
