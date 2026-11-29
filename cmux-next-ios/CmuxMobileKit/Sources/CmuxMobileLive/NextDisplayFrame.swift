@@ -16,7 +16,7 @@ final class NextDisplayFrame: NSObject {
         #if os(iOS)
         // A display link does not tick in the background or on a locked screen; a link to the
         // Mac stays up there, so its updates go on at the next main-actor turn.
-        guard UIApplication.shared.applicationState != .background else {
+        guard !isInBackground() else {
             Task { @MainActor in work() }
             return
         }
@@ -38,9 +38,14 @@ final class NextDisplayFrame: NSObject {
     }
 
     #if os(iOS)
+    /// Whether the app is in the background, where display links do not tick (tests stand in).
+    static var isInBackground: @MainActor () -> Bool = { UIApplication.shared.applicationState == .background }
+
     /// Frames scheduled and not yet run: going to the background runs them, since their links
     /// stop ticking until the app is active again.
     private static var waiting: [NextDisplayFrame] = []
+    /// Frames scheduled and not yet run (tests).
+    static var waitingCount: Int { waiting.count }
     private static var backgroundObserver: (any NSObjectProtocol)?
     private var link: CADisplayLink?
 
@@ -49,11 +54,14 @@ final class NextDisplayFrame: NSObject {
         backgroundObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
         ) { _ in
-            MainActor.assumeIsolated {
-                let frames = waiting
-                for frame in frames { frame.run() }
-            }
+            MainActor.assumeIsolated { runWaiting() }
         }
+    }
+
+    /// Runs every frame still waiting for its link, now (going to the background).
+    static func runWaiting() {
+        let frames = waiting
+        for frame in frames { frame.run() }
     }
 
     /// The link holds its target until invalidated: one tick, then both go.

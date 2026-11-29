@@ -343,6 +343,8 @@ private final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
     private var heldSnapshot: Data?
     private let failIdentify: Bool
     private let capabilities: [String]
+    /// The ledger's rows (`list-notifications`), as `ask(surface:)` writes them.
+    private let notifications: [String]
     private let dropCommand: String?
     private var snapshotBody: String?
     private let lock = NSLock()
@@ -361,13 +363,14 @@ private final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
 
     init(replayOnRequest: Int? = nil, failIdentify: Bool = false, snapshotBody: String? = nil, captureRaceOnRequest: Int? = nil,
          holdSnapshotRequests: Set<Int> = [], onSnapshotHeld: (@Sendable () -> Void)? = nil, dropCommand: String? = nil,
-         capabilities: [String] = []) {
+         capabilities: [String] = [], notifications: [String] = []) {
         self.replayOnRequest = replayOnRequest
         self.captureRaceOnRequest = captureRaceOnRequest
         self.holdSnapshotRequests = holdSnapshotRequests
         self.onSnapshotHeld = onSnapshotHeld
         self.failIdentify = failIdentify
         self.capabilities = capabilities
+        self.notifications = notifications
         self.dropCommand = dropCommand
         self.snapshotBody = snapshotBody
     }
@@ -416,6 +419,8 @@ private final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
                 push(Self.withID(id, body: #"{"ok":true,"data":{"capabilities":["# + listed + "]}}"))
             } else if command == "list-agents" {
                 push(Self.withID(id, body: #"{"ok":true,"data":{"agents":[]}}"#))
+            } else if command == "list-notifications" {
+                push(Self.withID(id, body: #"{"ok":true,"data":{"notifications":["# + notifications.joined(separator: ",") + "]}}"))
             } else {
                 push(Self.withID(id, body: #"{"ok":true,"data":{}}"#))
             }
@@ -463,6 +468,12 @@ private final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
         }
     }
 
+    /// A ledger row: Codex on `surface` waits for an approval in the terminal (a needs-input card,
+    /// `term-m1-ntf_1` in the Feed; `TerminalFeed`'s ledger row format).
+    fileprivate static func ask(surface: Int) -> String {
+        #"{"id":"ntf_1","title":"Codex needs approval","subtitle":null,"body":"","level":"warning","terminal_id":"term_x","surface":\#(surface),"created_at_ms":1000000,"source":"agent","acknowledged":false}"#
+    }
+
     fileprivate static func snapshot(title: String) -> String {
         #"{"ok":true,"data":{"workspace_revision":1,"registry_id":"r","workspaces":[{"id":1,"key":"one","name":"One","screens":[{"id":1,"panes":[{"id":1,"tabs":[{"surface":1,"kind":"pty","title":"\#(title)"},{"surface":2,"kind":"pty","title":"snapshot-tab"}]}]}]}]}}"#
     }
@@ -483,36 +494,44 @@ extension WorkspaceSyncReplayTests {
     @MainActor
     @Suite(.serialized, .timeLimit(.minutes(1))) struct Store {
         /// 64 coarse invalidations with an agent's change among them, then 64 more once the first
-        /// recovery's list is on its way. The agent's state reaches the store while the second
-        /// recovery's list is still in flight: an invalidation burst never holds an agent's change
-        /// behind a network trip (it waits at most a display frame, `WorkspaceSync.publish`). Each
-        /// burst costs one recovery list.
+        /// recovery's list is on its way. The agent's change, applied once that list lands, waits
+        /// for its frame, and the frame fires only after the second recovery has started (its list
+        /// asked), as a display link's frame (about 16 ms) does: it still shows the agent in the
+        /// store while that list is in flight. A starting recovery never holds the frame's agent
+        /// change for its own tree, behind a network trip (the change waits at most a display
+        /// frame, `WorkspaceSync.publish`). It reaches the Feed in the same publication: the ask
+        /// Codex showed on that terminal reads "Answered in the terminal" once the Workspaces row
+        /// shows it working again. Each burst costs one recovery list, and the last recovery's
+        /// whole tree keeps the agent.
         @Test func coarseEventBurstsCoalesceWithoutStarvingAgentUpdates() async throws {
             let team = Self.team()
             defer { UserDefaults.standard.removeObject(forKey: "cmuxMobile.live.mac.\(team)") }
             let (held, heldContinuation) = AsyncStream<Void>.makeStream()
-            let channel = ReplayDaemonChannel(holdSnapshotRequests: [3, 4], onSnapshotHeld: { heldContinuation.yield(()) })
+            let channel = ReplayDaemonChannel(holdSnapshotRequests: [3, 4], onSnapshotHeld: { heldContinuation.yield(()) },
+                                              notifications: [ReplayDaemonChannel.ask(surface: 1)])
             let store = AppStore(teams: [], activeTeamID: "", workspaces: [], feed: [], tabMemory: .inMemory())
-            let live = Self.coordinator(store: store, channel: channel, team: team)
+            let feed = FeedStore(items: [])
+            let live = Self.coordinator(store: store, channel: channel, team: team, feed: feed)
             defer { live.stop() }
             let (ready, readyContinuation) = AsyncStream<Void>.makeStream()
-            let (agentShown, agentContinuation) = AsyncStream<Void>.makeStream()
             let (settled, settledContinuation) = AsyncStream<Void>.makeStream()
             defer {
-                for continuation in [heldContinuation, readyContinuation, agentContinuation, settledContinuation] { continuation.finish() }
+                for continuation in [heldContinuation, readyContinuation, settledContinuation] { continuation.finish() }
                 channel.finish()
             }
             var fullPublications = 0
             var agentInStoreAtPublication: Int?
             var agentInStoreVia = ""
+            var askWhenTheAgentShowed: String??
             var afterLastRecovery: WorkspaceTab.AgentStatus??
-            _ = try Self.observe(live) { whole in
+            let session = try Self.observe(live) { whole, agentChanged in
                 if whole { fullPublications += 1 }
                 let tab = Self.storeTab(store)
                 if tab?.agentStatus == .working, agentInStoreAtPublication == nil {
                     agentInStoreAtPublication = fullPublications
-                    agentInStoreVia = "\(whole ? "a whole tree" : "rows") with \(channel.listWorkspaceRequests) lists asked"
-                    agentContinuation.yield(())
+                    agentInStoreVia = "\(whole ? "a whole tree" : "rows (agent changed: \(agentChanged))") with \(channel.listWorkspaceRequests) lists asked"
+                    // The Feed as the same publication left it, beside the Workspaces row.
+                    askWhenTheAgentShowed = .some(feed.item(id: Self.askID)?.resolution)
                 }
                 if tab?.title == "bursts-settled" { settledContinuation.yield(()) }
                 guard whole else { return }
@@ -525,26 +544,40 @@ extension WorkspaceSyncReplayTests {
             }
             _ = try await replayValue(ready) { _ in true }
             #expect(Self.storeTab(store) != nil, "the store never got the Mac's tree")
+            try await Self.askShown(feed)
+            #expect(feed.item(id: Self.askID)?.waitsInTerminal == true, "the Feed does not show Codex's ask open")
             let personalBefore = channel.listPersonalRequests
             let layoutBefore = channel.sidebarLayoutRequests
+            let sync = session.workspaces
+            var heldFrames: [@MainActor () -> Void] = []
+            var holdingFrames = false
+            sync.nextFrame = { work in
+                if holdingFrames { heldFrames.append(work) } else { Task { @MainActor in work() } }
+            }
             let coarse = #"{"event":"tab-changed","workspace":1,"screen":1,"pane":1,"surface":1}"#
             let agent = #"{"event":"agent-changed","surface":1,"state":"working","agent":"codex"}"#
             channel.emitBatch(Array(repeating: coarse, count: 64) + [agent])
+            // The first recovery's list (the third) is on its way.
             _ = try await replayValue(held) { _ in true }
-            #expect(channel.listWorkspaceRequests == 3)
             // A second burst lands after the first recovery request has begun;
             // its changes legitimately require one further recovery snapshot.
             channel.emitBatch(Array(repeating: coarse, count: 64))
+            // From here the frames wait until the second recovery has asked for its list.
+            holdingFrames = true
             channel.releaseHeldSnapshot()
-            // The second recovery's list stays on its way until the store shows the agent: a change
-            // held behind that list never shows, and the wait fails.
             _ = try await replayValue(held) { _ in true }
-            #expect(channel.listWorkspaceRequests == 4)
-            _ = try await replayValue(agentShown) { _ in true }
+            holdingFrames = false
+            let framesHeld = heldFrames.count
+            for frame in heldFrames { frame() }
+            #expect(agentInStoreAtPublication != nil,
+                    "the store did not show the agent while the second recovery's list was in flight (\(framesHeld) frames held): the recovery held the frame's agent change for its own tree")
             channel.releaseHeldSnapshot()
             _ = try await replayValue(settled) { _ in true }
-            print("COARSEBURST agent in the store after publication \(agentInStoreAtPublication.map(String.init) ?? "never"), from \(agentInStoreVia)")
-            #expect((agentInStoreAtPublication ?? Int.max) <= 3, "the agent reached the store only with the second recovery's tree")
+            print("COARSEBURST agent in the store after publication \(agentInStoreAtPublication.map(String.init) ?? "never"), from \(agentInStoreVia), \(framesHeld) frames held; its ask then: \(String(describing: askWhenTheAgentShowed))")
+            #expect(askWhenTheAgentShowed == .some("Answered in the terminal"),
+                    "the Workspaces row showed Codex working while the Feed still showed its ask open: \(String(describing: askWhenTheAgentShowed))")
+            #expect(feed.item(id: Self.askID)?.resolution == "Answered in the terminal")
+            #expect(feed.item(id: Self.askID)?.needsYou == false, "the answered ask is still in Needs you")
             // The second recovery's whole tree replaced the store's rows: it still shows the agent.
             #expect(afterLastRecovery == .some(.working), "the last recovery's tree lost the agent's state: \(String(describing: afterLastRecovery))")
             #expect(Self.storeTab(store)?.agentStatus == .working)
@@ -552,6 +585,55 @@ extension WorkspaceSyncReplayTests {
             #expect(channel.listWorkspaceRequests == 4)
             #expect(channel.listPersonalRequests - personalBefore <= 2)
             #expect(channel.sidebarLayoutRequests - layoutBefore <= 2)
+        }
+
+        /// One frame's rows carry an agent's change to the Feed, alone or with a title that came after
+        /// it in the same frame (a spinner title, from any terminal): Codex works again, so the ask it
+        /// showed is "Answered in the terminal", in the Feed and out of Needs you. Rows published as
+        /// a title-only change repaint the Workspaces row and leave the ask open (`onRows`' flag,
+        /// `LiveCoordinator`: only an agent change runs `TerminalFeed.treeChanged`).
+        @Test(arguments: ["alone", "with a title after it"])
+        func aFramesAgentChangeAnswersTheAskInTheFeed(_ frame: String) async throws {
+            let team = Self.team()
+            defer { UserDefaults.standard.removeObject(forKey: "cmuxMobile.live.mac.\(team)") }
+            let channel = ReplayDaemonChannel(notifications: [ReplayDaemonChannel.ask(surface: 1)])
+            let store = AppStore(teams: [], activeTeamID: "", workspaces: [], feed: [], tabMemory: .inMemory())
+            let feed = FeedStore(items: [])
+            let live = Self.coordinator(store: store, channel: channel, team: team, feed: feed)
+            defer { live.stop() }
+            let (ready, readyContinuation) = AsyncStream<Void>.makeStream()
+            defer {
+                readyContinuation.finish()
+                channel.finish()
+            }
+            var fullPublications = 0
+            var rows: [Bool] = []
+            let session = try Self.observe(live) { whole, agentChanged in
+                guard whole else { return rows.append(agentChanged) }
+                fullPublications += 1
+                if fullPublications == 2 { readyContinuation.yield(()) }
+            }
+            let sync = session.workspaces
+            _ = try await replayValue(ready) { _ in true }
+            try await Self.askShown(feed)
+            await sync.waitForUpdates()
+            #expect(feed.item(id: Self.askID)?.waitsInTerminal == true, "the Feed does not show Codex's ask open")
+            #expect(Self.storeTab(store)?.agentStatus != .working)
+            var frames: [@MainActor () -> Void] = []
+            sync.nextFrame = { frames.append($0) }
+            rows = []
+            sync.handle(.agentChanged(surface: 1, state: "working", agent: "codex"))
+            if frame != "alone" { sync.handle(.titleChanged(surface: 2, title: "after the agent")) }
+            await sync.waitForUpdates()
+            #expect(frames.count == 1, "one frame for the frame's changes")
+            #expect(rows.isEmpty)
+            #expect(feed.item(id: Self.askID)?.resolution == nil, "the ask resolved before the frame")
+            for frame in frames { frame() }
+            #expect(rows == [true], "the frame's rows lost the agent's change: \(rows)")
+            #expect(Self.storeTab(store)?.agentStatus == .working)
+            #expect(feed.item(id: Self.askID)?.resolution == "Answered in the terminal",
+                    "Codex works again and its ask is still open in the Feed")
+            #expect(feed.item(id: Self.askID)?.needsYou == false, "the answered ask is still in Needs you")
         }
 
         /// Finding 3's guard (#47342 review), in the store: an agent's change waits for its frame, and
@@ -576,7 +658,7 @@ extension WorkspaceSyncReplayTests {
                 channel.finish()
             }
             var fullPublications = 0
-            let session = try Self.observe(live) { whole in
+            let session = try Self.observe(live) { whole, _ in
                 if whole { fullPublications += 1 }
                 if whole, fullPublications == 2 { readyContinuation.yield(()) }
             }
@@ -614,13 +696,34 @@ extension WorkspaceSyncReplayTests {
 
         static func team() -> String { "t-replay-\(UUID().uuidString.prefix(8).lowercased())" }
 
+        /// The Feed item of `ReplayDaemonChannel.ask` on the Mac `m1`.
+        static let askID = "term-m1-ntf_1"
+
         /// The tab of surface 1 as the store holds it (`s1` on the Mac `m1`).
         static func storeTab(_ store: AppStore) -> WorkspaceTab? {
             store.workspaces.first { $0.macID == "m1" }?.tabs.first { $0.id == "s1" }
         }
 
-        /// A coordinator signed in to `team`, whose one Mac, `m1`, answers on `channel`.
-        fileprivate static func coordinator(store: AppStore, channel: ReplayDaemonChannel, team: String) -> LiveCoordinator {
+        /// Returns once the Feed holds the ask (the coordinator's first ledger read).
+        static func askShown(_ feed: FeedStore) async throws {
+            guard feed.item(id: askID) == nil else { return }
+            let (shown, continuation) = AsyncStream<Void>.makeStream()
+            let itemsChange = feed.onItemsChange
+            feed.onItemsChange = { items in
+                itemsChange?(items)
+                if items.contains(where: { $0.id == askID }) { continuation.yield(()) }
+            }
+            defer {
+                feed.onItemsChange = itemsChange
+                continuation.finish()
+            }
+            _ = try await replayValue(shown) { _ in true }
+        }
+
+        /// A coordinator signed in to `team`, whose one Mac, `m1`, answers on `channel`. The Feed's
+        /// derived pass runs at the next main-actor turn, as on a host without a display.
+        fileprivate static func coordinator(store: AppStore, channel: ReplayDaemonChannel, team: String,
+                                            feed: FeedStore = FeedStore(items: [])) -> LiveCoordinator {
             let host = "svc-\(UUID().uuidString.prefix(8).lowercased()).cmuxMobile.test"
             let userID = "user-\(UUID().uuidString)"
             let snapshots = LiveSnapshotStore(directory: FileManager.default.temporaryDirectory
@@ -632,30 +735,37 @@ extension WorkspaceSyncReplayTests {
                 workspaces: ["m1": .init(workspaces: [], savedAt: Date(timeIntervalSince1970: 1_000))]
             ), accountID: userID)
             snapshots.flush()
-            return LiveCoordinator(
+            let live = LiveCoordinator(
                 store: store,
                 api: LiveAPI(baseURL: URL(string: "https://\(host)")!, session: ServiceStub.session()) { _ in "token" },
                 identity: DeviceIdentity(link: UUID().uuidString, presence: UUID().uuidString),
                 userID: userID, deviceName: "iPhone", transport: .wireGuard, dialer: ReplayLinkDialer(channel: channel),
-                feedStore: FeedStore(items: []), snapshots: snapshots
+                feedStore: feed, snapshots: snapshots
             )
+            feed.derivedScheduler = { work in Task { @MainActor in work() } }
+            return live
         }
 
         /// The coordinator's session for `m1`, its `WorkspaceSync` consumers wrapped so `after` runs
-        /// once each publication went through them (`whole`: an `onTree`). The coordinator makes the
-        /// session as it starts, before its link dials, so no publication goes by unseen.
-        static func observe(_ live: LiveCoordinator, after: @escaping @MainActor (_ whole: Bool) -> Void) throws -> MacSession {
+        /// once each publication went through them (`whole`: an `onTree`, which hands the Feed every
+        /// agent; else `onRows`, with its `agentChanged` flag). Its frames run at the next main-actor
+        /// turn, as on a host without a display: no display link, whose ticks a test cannot order. The
+        /// coordinator makes the session as it starts, before its link dials, so no publication goes
+        /// by unseen.
+        static func observe(_ live: LiveCoordinator,
+                            after: @escaping @MainActor (_ whole: Bool, _ agentChanged: Bool) -> Void) throws -> MacSession {
             let session = try #require(live.sessions["m1"], "the coordinator made no session for its linked Mac")
             let sync = session.workspaces
+            sync.nextFrame = { work in Task { @MainActor in work() } }
             let consumeTree = sync.onTree
             let consumeRows = sync.onRows
             sync.onTree = { tree in
                 consumeTree?(tree)
-                after(true)
+                after(true, true)
             }
             sync.onRows = { tree, ids, agentChanged in
                 consumeRows?(tree, ids, agentChanged)
-                after(false)
+                after(false, agentChanged)
             }
             return session
         }

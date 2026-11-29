@@ -45,6 +45,39 @@ import Testing
         await sync.bind(nil, macID: "mac")
     }
 
+    /// An agent's change and a title after it, in one frame: the frame's one publication still says
+    /// an agent changed, so the coordinator hands the rows to the Feed's agent check (an ask the
+    /// person answered in the Mac's terminal resolves, `TerminalFeed.treeChanged`). A frame that
+    /// kept only its last event's flag let a spinner title erase the agent's change.
+    @Test(.timeLimit(.minutes(1))) func aFramesAgentChangeSurvivesATitleAfterIt() async throws {
+        let daemon = LiveFloodDaemon(load: LiveFloodRig.Load(workspaces: 5))
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        await sync.bind(daemon, macID: "mac")
+        await sync.refresh()
+        await sync.waitForUpdates()
+        var frames: [@MainActor () -> Void] = []
+        sync.nextFrame = { frames.append($0) }
+        var rows: [(ids: Set<String>, agentChanged: Bool)] = []
+        var trees = 0
+        sync.onRows = { _, ids, agentChanged in rows.append((ids, agentChanged)) }
+        sync.onTree = { _ in trees += 1 }
+        // The rig's agents all work: surface 2's asks for approval.
+        sync.handle(.agentChanged(surface: 2, state: "blocked", agent: "codex"))
+        sync.handle(.titleChanged(surface: 3, title: "after the agent"))
+        await sync.waitForUpdates()
+        #expect(frames.count == 1, "one frame for both changes")
+        #expect(rows.isEmpty)
+        for frame in frames { frame() }
+        #expect(trees == 0)
+        #expect(rows.count == 1)
+        #expect(rows.first?.ids == ["rig-ws-2", "rig-ws-3"])
+        #expect(rows.first?.agentChanged == true, "the title after it cleared the frame's agent change")
+        #expect(sync.tree?.workspaces.first { $0.id == "rig-ws-2" }?.tabs.first?.agentStatus == .waiting)
+        #expect(Self.title(sync.tree, 3) == "after the agent")
+        await sync.daemon?.close()
+        await sync.bind(nil, macID: "mac")
+    }
+
     /// A caller that lists right after a change (create, duplicate) reads the change, even when
     /// it still waits for the frame and the Mac answers the list with `unchanged`.
     @Test(.timeLimit(.minutes(1))) func aListReadsWhatWaitsForTheFrame() async throws {
