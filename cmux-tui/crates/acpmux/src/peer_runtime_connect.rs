@@ -123,7 +123,7 @@ impl Peer {
 
     /// What one connect attempt's end means ([`crate::peer_link::link_end_class`]), from typed
     /// facts the attempt left: a refused ssh login or token, a `LinkTimings` deadline passed.
-    pub(super) fn link_end_class(&self, outcome: &Result<LinkEnd, String>) -> ResumeErrorClass {
+    pub(in crate::peer) fn link_end_class(&self, outcome: &Result<LinkEnd, String>) -> ResumeErrorClass {
         let refused =
             self.login_refused.load(Ordering::SeqCst) || self.facts.lock_or_recover().refused;
         let timed_out = self.link_timed_out.load(Ordering::SeqCst);
@@ -132,7 +132,7 @@ impl Peer {
 
     /// Publish the link ending before settling requests. Restart neither increments failed
     /// attempts nor draws from backoff; it starts backoff over when the previous link was stable.
-    pub(super) fn finish_link(
+    pub(in crate::peer) fn finish_link(
         &self,
         outcome: Result<LinkEnd, String>,
         backoff: &mut Backoff,
@@ -180,7 +180,7 @@ impl Peer {
     }
 
     /// The `initialize` this peer link opens with.
-    pub(super) fn initialize_hello(&self) -> Value {
+    pub(in crate::peer) fn initialize_hello(&self) -> Value {
         let mut hello = json!({"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": CLIENT_NAME, "version": crate::hub::VERSION},
             // Large replies (the session list) may come compressed (`frame_compress.rs`).
             "_meta": {"acpmux": {"compression": crate::frame_compress::offer(),
@@ -210,7 +210,7 @@ impl Peer {
 
     /// One link: dial this peer's paths (`peer_carriers.rs`), the one that carried it last
     /// first and each other one `STAGGER` later, and serve the first that opens until it ends.
-    pub(super) async fn connect_once(
+    pub(in crate::peer) async fn connect_once(
         self: &Arc<Self>,
         out_rx: &mut mpsc::Receiver<Outbound>,
     ) -> Result<LinkEnd, String> {
