@@ -127,16 +127,15 @@ fn owned_socket(path: &Path) -> bool {
         m.file_type().is_socket() && m.uid() == unsafe { libc::geteuid() }
     })
 }
-/// Windows: the daemon's AF_UNIX socket file (`cmux::local_socket`, uds_windows), not a reparse
-/// point (a symlink or junction put in its place), owned by this process's token user, the same
-/// owner rule `connect_same_user` applies when the circuit connects (`hub_carrier`).
+/// Windows: the daemon's AF_UNIX socket file (`cmux::local_socket`, uds_windows), not a link put
+/// in its place, owned by this process's token user, the same owner rule `connect_same_user`
+/// applies when the circuit connects (`hub_carrier`). A socket file is itself a reparse point
+/// (`IO_REPARSE_TAG_AF_UNIX`), so the refusal is by tag: std's `is_symlink` is a symlink or
+/// junction tag, which is never followed here.
 #[cfg(windows)]
 fn owned_socket(path: &Path) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    /// `FILE_ATTRIBUTE_REPARSE_POINT`.
-    const REPARSE_POINT: u32 = 0x400;
     let Ok(meta) = std::fs::symlink_metadata(path) else { return false };
-    if meta.is_dir() || meta.file_attributes() & REPARSE_POINT != 0 {
+    if meta.is_dir() || meta.file_type().is_symlink() {
         return false;
     }
     let (Ok(me), Ok(owner)) =
