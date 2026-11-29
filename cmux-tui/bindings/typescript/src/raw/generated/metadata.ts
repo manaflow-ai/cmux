@@ -4,7 +4,7 @@
 
 export const SDK_SCHEMA_VERSION = 2 as const;
 export const MUX_PROTOCOL_VERSION = 12 as const;
-export const SDK_IR_SHA256 = "b4ce05d94d9c691c0cd1804e70e359550b231bca9565382a75c1c2196b92522a" as const;
+export const SDK_IR_SHA256 = "64aa62eb8cf3eb6a5cd287781acaa28718ad6cd64ab0de762b755cfbf657e3ab" as const;
 export const PROTOCOL = {
   "id_type": "uint64",
   "javascript_id_policy": "All protocol identifiers are uint64 JSON numbers. JavaScript and TypeScript SDKs must decode them losslessly as bigint (or validated decimal strings at their public boundary), and must not expose IEEE-754 number ids. Pairing request ids, revisions, timestamps, frame sequences, and reservation ids follow the same rule.",
@@ -1394,6 +1394,16 @@ export const COMMAND_METADATA = {
     "stream": null,
     "constraints": [
       "See spec/commands.md for the result object."
+    ]
+  },
+  "describe-api": {
+    "authority": "control",
+    "since": 12,
+    "capability": "api-describe-v1",
+    "fields": {},
+    "stream": null,
+    "constraints": [
+      "Answers {registry, surfaces: [{id, protocol, version, min_version, capabilities, digest, counts}]} for the api-registry surfaces this daemon serves (mux and resource-api-v2); digest and counts are cmux-tui/spec/api-registry.json's. See spec/commands.md."
     ]
   },
   "detach-attached-view": {
@@ -23879,6 +23889,17 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
           }
         }
       },
+      "kind": "object"
+    },
+    "result": {
+      "kind": "ref",
+      "name": "JsonValue"
+    }
+  },
+  "describe-api": {
+    "request": {
+      "additional_properties": false,
+      "fields": {},
       "kind": "object"
     },
     "result": {

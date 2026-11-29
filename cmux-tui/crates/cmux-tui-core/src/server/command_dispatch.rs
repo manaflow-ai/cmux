@@ -169,7 +169,7 @@ fn dispatch_command(
             if_idle,
         ),
         Command::Ping => cmd_server::ping(),
-        Command::DescribeApi => describe_api::describe_api(),
+        Command::DescribeApi => cmd_server::describe_api::describe_api(),
         Command::SetClientInfo {
             name,
             kind,

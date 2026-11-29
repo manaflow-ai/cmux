@@ -4,6 +4,9 @@
 //! Each function is one `Command` arm of `handle_command_with_cancellation`.
 //! `identify` is built in the cmux-tui binary crate (identify_reply.rs).
 
+#[path = "describe_api.rs"]
+pub(super) mod describe_api;
+
 use crate::panic_free::JsonFields;
 use anyhow::Context;
 

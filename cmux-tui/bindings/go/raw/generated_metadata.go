@@ -6,7 +6,7 @@ package raw
 const (
 	SDKSchemaVersion   = 2
 	MuxProtocolVersion = 12
-	SDKIRSHA256        = "b4ce05d94d9c691c0cd1804e70e359550b231bca9565382a75c1c2196b92522a"
+	SDKIRSHA256        = "64aa62eb8cf3eb6a5cd287781acaa28718ad6cd64ab0de762b755cfbf657e3ab"
 )
 
 type Authority string
@@ -174,6 +174,7 @@ var commandMetadata = map[string]CommandMetadata{
 	"delete-saved-tab-group":             {Name: "delete-saved-tab-group", GoMethod: "DeleteSavedTabGroup", Authority: AuthorityControl, Since: 12, Capability: "saved-tab-groups-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"delete-terminal-commands":           {Name: "delete-terminal-commands", GoMethod: "DeleteTerminalCommands", Authority: AuthorityLocalAdmin, Since: 12, Capability: "terminal-command-history-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"delete-workspace-group":             {Name: "delete-workspace-group", GoMethod: "DeleteWorkspaceGroup", Authority: AuthorityControl, Since: 12, Capability: "workspace-groups-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
+	"describe-api":                       {Name: "describe-api", GoMethod: "DescribeAPI", Authority: AuthorityControl, Since: 12, Capability: "api-describe-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"detach-attached-view":               {Name: "detach-attached-view", GoMethod: "DetachAttachedView", Authority: AuthorityFrontend, Since: 10, Capability: "view-attachment-detach-v1", Stream: "", FieldSince: map[string]uint32{"view": 12}, FieldCapabilities: map[string]string{"view": "shared-sizing-v1"}},
 	"detach-client":                      {Name: "detach-client", GoMethod: "DetachClient", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: map[string]uint32{"by": 12, "surface": 12}, FieldCapabilities: map[string]string{"by": "shared-sizing-v1", "surface": "shared-sizing-v1"}},
 	"device-setup":                       {Name: "device-setup", GoMethod: "DeviceSetup", Authority: AuthorityLocalAdmin, Since: 12, Capability: "device-setup-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
@@ -530,7 +531,7 @@ func ProfileInfo(name Profile) (ProfileMetadata, bool) {
 }
 
 func AllCommandMetadata() []CommandMetadata {
-	result := make([]CommandMetadata, 0, 318)
+	result := make([]CommandMetadata, 0, 319)
 	result = append(result, cloneCommandMetadata(commandMetadata["ack-tab-notifications"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["add-screens-to-screen-group"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["add-tabs-to-tab-group"]))
@@ -643,6 +644,7 @@ func AllCommandMetadata() []CommandMetadata {
 	result = append(result, cloneCommandMetadata(commandMetadata["delete-saved-tab-group"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["delete-terminal-commands"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["delete-workspace-group"]))
+	result = append(result, cloneCommandMetadata(commandMetadata["describe-api"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["detach-attached-view"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["detach-client"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["device-setup"]))
