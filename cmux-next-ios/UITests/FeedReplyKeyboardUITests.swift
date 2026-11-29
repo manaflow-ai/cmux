@@ -98,32 +98,59 @@ final class FeedReplyKeyboardUITests: XCTestCase {
     /// being read stays where it is. Before, the list kept the row below in place and the row grew
     /// upward: the list moved up by the field's height (its trace's `restore`), and the text jumped up
     /// until the table's update ended and put the old offset back. The settled frames match either way,
-    /// so the case also reads the list's DEBUG trace: the tap must move nothing.
+    /// so the case also reads the list's DEBUG trace: the tap must move nothing. Then two new lines in
+    /// the reply, with the field already clear of the keyboard, move nothing either (kept from the row
+    /// below, the row's text went up a line with each line).
     @MainActor
     func testRowUnderTheBarKeepsItsText() {
         let (app, list) = launch()
-        for _ in 0..<2 { drag(app, list, by: 340) }
-        let area = visibleArea(app)
-        let half = app.frame.height * 0.5
-        // Its Reply clear of the bar: the field opens 6 pt under it and needs no move down to show.
-        guard let row = placeUnderBar(app, list, area: area, where: { $0.minY > area.minY + 30 && $0.minY + 46 < half }) else {
-            return XCTFail("no row with its top under the bar and its Reply in the upper half\n\(app.debugDescription)")
-        }
-        let rowTop = list.cells[row.id].frame.minY
-        let traced = Set(trace(list))
-        attach(app, "under-before")
-
-        list.cells[row.id].buttons["Reply"].firstMatch.tap()
-        let (field, keyboard) = openField(app, list, row.id)
-        attach(app, "under-open")
-        note("under-open", ["row": row.frame, "reply": row.reply ?? .zero, "field": field, "keyboard": keyboard, "list": list.frame],
-             extra: "row top \(rowTop) -> \(list.cells[row.id].frame.minY)\n\(list.value as? String ?? "")")
-        let moves = trace(list).filter { !traced.contains($0) && $0.contains(" restore ") }
-        XCTAssertTrue(moves.isEmpty, "Reply moved the list on the tap, the row's text jumping by the field's height: \(moves)")
-        assertAboveKeyboard(field, keyboard, area: area, "under the bar")
-        XCTAssertEqual(list.cells[row.id].frame.minY, rowTop, accuracy: 1,
-                       "Reply moved the text of a row whose top is under the bar by \(list.cells[row.id].frame.minY - rowTop) pt")
+        guard let opened = openUnderBar(app, list, "under") else { return }
+        let (row, rowTop, field, area) = opened
         assertHoldsStill(app, list, row.id, field: field, "under the bar")
+
+        let traced = Set(trace(list))
+        list.cells[row.id].textViews.firstMatch.typeText("one\ntwo\nthree")
+        let (grown, keyboard) = settledField(app, list, row.id)
+        attach(app, "under-three-lines")
+        note("under-three-lines", ["field": grown, "keyboard": keyboard, "row": list.cells[row.id].frame],
+             extra: "row top \(rowTop) -> \(list.cells[row.id].frame.minY)\n\(list.value as? String ?? "")")
+        let moves = trace(list).filter { !traced.contains($0) && ($0.contains(" restore ") || $0.contains(" reply ")) }
+        XCTAssertTrue(moves.isEmpty, "a new line moved the list though its field showed, the row's text going up a line each: \(moves)")
+        XCTAssertGreaterThan(grown.height, field.height + 30, "the draft did not grow the field")
+        XCTAssertEqual(list.cells[row.id].frame.minY, rowTop, accuracy: 1,
+                       "a new line moved the text of a row whose top is under the bar by \(list.cells[row.id].frame.minY - rowTop) pt")
+        assertAboveKeyboard(grown, keyboard, area: area, "under the bar, three lines")
+        assertHoldsStill(app, list, row.id, field: grown, "under_the_bar_three_lines")
+    }
+
+    /// The same row, its reply closed with Reply again (cancelled): the field goes from under the row's
+    /// text and the row keeps its top, so that text stays where it was read. Kept from the row below (as a
+    /// shrinking Show less row is), the text went down by the field's height.
+    @MainActor
+    func testRowUnderTheBarKeepsItsTextWhenCancelled() {
+        let (app, list) = launch()
+        guard let opened = openUnderBar(app, list, "cancel") else { return }
+        let (row, rowTop, _, _) = opened
+        let traced = Set(trace(list))
+        list.cells[row.id].buttons["Reply"].firstMatch.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard stayed up after the reply closed")
+        assertClosedInPlace(app, list, row.id, rowTop: rowTop, since: traced, "cancel")
+    }
+
+    /// The same row, its reply sent: the field closes (the mock Feed's send fails and says so under the
+    /// row) and the row keeps its top, as when cancelled.
+    @MainActor
+    func testRowUnderTheBarKeepsItsTextWhenSent() {
+        let (app, list) = launch()
+        guard let opened = openUnderBar(app, list, "sent") else { return }
+        let (row, rowTop, _, _) = opened
+        list.cells[row.id].textViews.firstMatch.typeText("ok")
+        let traced = Set(trace(list))
+        let send = list.cells[row.id].buttons["Send reply"].firstMatch
+        XCTAssertTrue(send.isHittable, "Send is not on screen\n\(app.debugDescription)")
+        send.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard stayed up after the reply closed")
+        assertClosedInPlace(app, list, row.id, rowTop: rowTop, since: traced, "sent")
     }
 
     /// Mid-list, a row low on the screen, its footer where the keyboard will be: the list moves just
@@ -232,6 +259,49 @@ final class FeedReplyKeyboardUITests: XCTestCase {
         let early = trace(list).filter { $0.contains(" reply ") && $0.contains("keyboard none") }
         XCTAssertTrue(early.isEmpty, "the list moved for the field before the keyboard's frame: \(early)")
         return settled
+    }
+
+    /// Two drags down, then the first row on screen with its top under the bar and its Reply in the upper
+    /// half, clear of the bar (the field opens 6 pt under it and needs no move down to show): taps Reply
+    /// and checks the tap moved nothing (no `restore` in the list's trace, the row's top where it was).
+    /// The row, its top, the settled field and the visible area; nil after a failure.
+    @MainActor private func openUnderBar(_ app: XCUIApplication, _ list: XCUIElement, _ name: String) -> (Row, CGFloat, CGRect, CGRect)? {
+        for _ in 0..<2 { drag(app, list, by: 340) }
+        let area = visibleArea(app)
+        let half = app.frame.height * 0.5
+        guard let row = placeUnderBar(app, list, area: area, where: { $0.minY > area.minY + 30 && $0.minY + 46 < half }) else {
+            XCTFail("no row with its top under the bar and its Reply in the upper half\n\(app.debugDescription)")
+            return nil
+        }
+        let rowTop = list.cells[row.id].frame.minY
+        let traced = Set(trace(list))
+        attach(app, "\(name)-before")
+
+        list.cells[row.id].buttons["Reply"].firstMatch.tap()
+        let (field, keyboard) = openField(app, list, row.id)
+        attach(app, "\(name)-open")
+        note("\(name)-open", ["row": row.frame, "reply": row.reply ?? .zero, "field": field, "keyboard": keyboard, "list": list.frame],
+             extra: "row top \(rowTop) -> \(list.cells[row.id].frame.minY)\n\(list.value as? String ?? "")")
+        let moves = trace(list).filter { !traced.contains($0) && $0.contains(" restore ") }
+        XCTAssertTrue(moves.isEmpty, "Reply moved the list on the tap, the row's text jumping by the field's height: \(moves)")
+        assertAboveKeyboard(field, keyboard, area: area, "under the bar")
+        XCTAssertEqual(list.cells[row.id].frame.minY, rowTop, accuracy: 1,
+                       "Reply moved the text of a row whose top is under the bar by \(list.cells[row.id].frame.minY - rowTop) pt")
+        return (row, rowTop, field, area)
+    }
+
+    /// A reply just closed on a row whose top is under the bar: nothing moved the list (no `restore` since
+    /// `since`) and the row's top, with the text being read, is where it was, also after the keyboard left.
+    @MainActor private func assertClosedInPlace(_ app: XCUIApplication, _ list: XCUIElement, _ id: String, rowTop: CGFloat,
+                                                since: Set<String>, _ name: String) {
+        settle { [list.cells[id].frame, list.frame] }
+        attach(app, "\(name)-closed")
+        note("\(name)-closed", ["row": list.cells[id].frame, "list": list.frame],
+             extra: "row top \(rowTop) -> \(list.cells[id].frame.minY)\n\(list.value as? String ?? "")")
+        let moves = trace(list).filter { !since.contains($0) && $0.contains(" restore ") }
+        XCTAssertTrue(moves.isEmpty, "\(name): closing the reply moved the list, the row's text going down by the field's height: \(moves)")
+        XCTAssertEqual(list.cells[id].frame.minY, rowTop, accuracy: 1,
+                       "\(name): closing the reply moved the text of a row whose top is under the bar by \(list.cells[id].frame.minY - rowTop) pt")
     }
 
     /// The field's frame and the keyboard's, both settled. XCUITest's keyboard element is only its keys
