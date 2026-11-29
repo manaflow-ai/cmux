@@ -1273,7 +1273,13 @@ fn a_clone_token_is_an_installation_token_for_that_repository_reading_only() {
     }
     assert_eq!(clone_token(None, "acme/web"), None);
     assert!(is_installation_token(&format!("ghs_{}", "a".repeat(251))));
-    assert!(!is_installation_token(&format!("ghs_{}", "a".repeat(252))));
+    // GitHub's newer format (cmux#66109): ~390 bytes with `-` and `.`.
+    assert!(is_installation_token(&format!("ghs_{}.{}-{}", "a".repeat(200), "B".repeat(120), "c9_".repeat(20))));
+    assert!(is_installation_token(&format!("ghs_{}", "a".repeat(2044))));
+    assert!(!is_installation_token(&format!("ghs_{}", "a".repeat(2045))));
+    assert!(!is_installation_token("ghs_"));
+    assert!(!is_installation_token("ghs_a b"));
+    assert!(!is_installation_token("ghs_a/b"));
 }
 
 // MARK: transport
