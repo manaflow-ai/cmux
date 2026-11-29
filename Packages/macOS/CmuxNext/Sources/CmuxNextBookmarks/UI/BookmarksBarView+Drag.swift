@@ -31,7 +31,8 @@ extension BookmarksBarView: NSDraggingSource {
 
     public override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation { // perf-hot: drag-frame
         var drag = barDrag.flatMap { $0.sequence == sender.draggingSequenceNumber ? $0 : nil }
-            ?? (sender.draggingSequenceNumber, sender.draggingPasteboard.string(forType: Self.dragType) != nil, nil)
+            ?? BarDrag(sequence: sender.draggingSequenceNumber,
+                       isBarItem: sender.draggingPasteboard.string(forType: Self.dragType) != nil)
         let index = insertionIndex(at: convert(sender.draggingLocation, from: nil))
         if drag.shownIndex != index || dropLayer.isHidden {
             showIndicator(at: index)
