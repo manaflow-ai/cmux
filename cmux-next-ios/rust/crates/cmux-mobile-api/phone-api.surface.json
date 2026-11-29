@@ -185,6 +185,9 @@
         "ty": "string",
         "nullable": true
       },
+      "/session/capacityWaitCount": {
+        "ty": "uint64"
+      },
       "/session/children": {
         "ty": "uint32",
         "required": true
@@ -24456,6 +24459,9 @@
         "ty": "string",
         "nullable": true
       },
+      "/data/session/capacityWaitCount": {
+        "ty": "uint64"
+      },
       "/data/session/children": {
         "ty": "uint32",
         "required": true
@@ -26149,6 +26155,9 @@
         "ty": "string",
         "nullable": true
       },
+      "/data/sessions/*/capacityWaitCount": {
+        "ty": "uint64"
+      },
       "/data/sessions/*/children": {
         "ty": "uint32",
         "required": true
@@ -27462,6 +27471,9 @@
       "/data/sessions/*/capacityWait/turnId": {
         "ty": "string",
         "nullable": true
+      },
+      "/data/sessions/*/capacityWaitCount": {
+        "ty": "uint64"
       },
       "/data/sessions/*/children": {
         "ty": "uint32",
