@@ -240,7 +240,26 @@ jobs:
           Write-Output "OIDC sub: $($claims.sub)"
           Write-Output "OIDC aud: $($claims.aud)"
 
+      # Same rule as the macOS viewer below: a runner already on the tailnet keeps its own node, since the join would
+      # re-register it under the CI tag and the post-step logout would drop the host (a fleet runner host, 2026-11-29).
+      - name: Preserve an existing runner tailnet identity
+        id: tailnet
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $existing = 'false'
+          if (Get-Command tailscale -ErrorAction SilentlyContinue) {
+            $state = tailscale status --json 2>$null | ConvertFrom-Json -ErrorAction SilentlyContinue
+            if ($state) {
+              if ($state.BackendState -ne 'Running' -or -not $state.Self.Online -or -not $state.Self.TailscaleIPs) {
+                throw "runner $env:COMPUTERNAME runs Tailscale but is not online; leave its identity unchanged"
+              }
+              $existing = 'true'
+            }
+          }
+          Add-Content $env:GITHUB_OUTPUT "existing=$existing"
+
       - name: Join the CI tailnet
+        if: steps.tailnet.outputs.existing == 'false'
         uses: tailscale/github-action@d1b6cd204f8dceda5b3eaad7f1f767be390056cd # v4
         with:
           oauth-client-id: ${{ vars.TS_RD_WINDOWS_OIDC_CLIENT_ID }}

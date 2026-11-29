@@ -73,8 +73,10 @@ import {
   rootCtx,
   serializerCtx,
 } from "@milkdown/kit/core";
-import { commonmark } from "@milkdown/kit/preset/commonmark";
 import { gfm } from "@milkdown/kit/preset/gfm";
+// The commonmark preset with its heading id and list order syncs walking only the edited blocks, not
+// the whole draft on every key (goal typing-latency); the Markdown viewer's editor runs the same.
+import { boundedCommonmark } from "../../pages/markdown/commonmarkSync";
 import { history } from "@milkdown/kit/plugin/history";
 import { clipboard } from "@milkdown/kit/plugin/clipboard";
 import { baseKeymap, chainCommands, lift, selectAll } from "@milkdown/kit/prose/commands";
@@ -1653,7 +1655,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
         // The field's height moves to its text's on one motion; a value from outside lands at once.
         .use($prose(() => fieldGrowth(() => applyingValue.current)))
         .use(blockKeys)
-        .use(commonmark)
+        .use(boundedCommonmark)
         .use(gfm)
         .use(history)
         .use(clipboard)
