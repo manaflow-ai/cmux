@@ -40,8 +40,8 @@ jobs:
     # The batch is this commit's only run of the `alone` steps (nothing re-runs it): they run on a red job too.
     env:
       CI_RUN_ALONE_ON_RED: "1"
-      # ci_steps.py CI_STEP_KEY_JOB_BLOCK: key pr-pipeline.yml by this job's block, so a batch reuses passes (default off).
-      CI_STEP_KEY_JOB_BLOCK: ${{ vars.CI_STEP_KEY_JOB_BLOCK || '0' }}
+      # ci_steps.py CI_STEP_KEY_JOB_BLOCK: key pr-pipeline.yml by this job's block, so a batch reuses passes (default on; the variable at 0 turns it off).
+      CI_STEP_KEY_JOB_BLOCK: ${{ vars.CI_STEP_KEY_JOB_BLOCK || '1' }}
     if: ${{ (inputs.only == '' || inputs.only == 'linux') && github.repository == 'manaflow-ai/cmux' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     # pr-pipeline.yml's fixed ceiling for the same job (every linux step runs here); ci/run bounds each step.
@@ -156,7 +156,8 @@ jobs:
         continue-on-error: true
         timeout-minutes: 2
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.BASE_RED_READ_TOKEN || github.token }}
+          GH_TOKEN_FALLBACK: ${{ secrets.BASE_RED_READ_TOKEN && github.token || '' }}
         run: |
           trap 'rm -rf .base-red-verdict' EXIT
           python3 -I scripts/ci/base_red_skip.py decide --workflow cmux-next-guards.yml --job "tooling-tests" \

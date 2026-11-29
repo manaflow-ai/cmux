@@ -688,6 +688,14 @@ def land_affected(decided: tuple[str, str]) -> bool:
     return decided[0] == "cheap" and str(decided[1]).startswith(LAND_AFFECTED_REASON)
 
 
+def land_ask_held(decided: tuple[str, str]) -> bool:
+    """Whether DECIDED is the land-ask rule's cheap tier: a later push of a ready-to-land pull request, whose full
+    tier waits for land's pulse. land-judge's iOS gate (rules/ios_tier.py, before land_tier) refuses a pending
+    `cmux/ios-fast` and never reaches that pulse, so the iOS fast verdict alone must still run at such a head
+    (pr_router.route; 2026-11-29: cmux#64037 sat pending 50+ min at 61cd686c)."""
+    return decided[0] == "cheap" and str(decided[1]).startswith(LAND_ASK_REASON)
+
+
 HEAVY_AT_LAND_REASON = "heavy at land (CI_HEAVY_AT_LAND=1)"
 
 
