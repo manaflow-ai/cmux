@@ -474,6 +474,17 @@ export async function makeHarness(options: HarnessOptions = {}) {
       if (found === undefined) throw new Error("expireKey: no such key");
       keys[index] = { ...found, expiresAt: new Date(Date.now() - 1000) };
     },
+    /** Moves an API key's expiry and revoke `ms` further into the past, as time passing would. */
+    ageKey(id: string, ms: number) {
+      const index = keys.findIndex((key) => key.id === id);
+      const found = keys[index];
+      if (found === undefined) throw new Error("ageKey: no such key");
+      keys[index] = {
+        ...found,
+        expiresAt: found.expiresAt === null ? null : new Date(found.expiresAt.getTime() - ms),
+        ...(found.revokedAt === undefined ? {} : { revokedAt: new Date(found.revokedAt.getTime() - ms) }),
+      };
+    },
     /** Whether the ownership row for `cmuxId` is marked deleted. */
     isDeleted: (cmuxId: string) => deleted.has(cmuxId),
     audit,
