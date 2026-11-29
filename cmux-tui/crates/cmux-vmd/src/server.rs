@@ -114,6 +114,7 @@ impl From<VmdError> for ApiError {
             VmdError::InvalidState { .. } => Self(StatusCode::CONFLICT, "invalid_state", msg),
             VmdError::InvalidInput(_) => Self(StatusCode::BAD_REQUEST, "invalid_input", msg),
             VmdError::HostFull(_) => Self(StatusCode::SERVICE_UNAVAILABLE, "host_full", msg),
+            VmdError::StartFailed(_) => Self(StatusCode::SERVICE_UNAVAILABLE, "start_failed", msg),
             VmdError::Backend(_) => Self(StatusCode::INTERNAL_SERVER_ERROR, "backend", msg),
         }
     }

@@ -40,6 +40,9 @@ pub enum VmdError {
     InvalidInput(String),
     /// No room for this machine: network slots or the memory budget are spent.
     HostFull(String),
+    /// A start that failed for a passing reason (its Firecracker exited before serving, or was
+    /// slow past the bound): the same request can succeed when retried.
+    StartFailed(String),
     Backend(anyhow::Error),
 }
 
@@ -53,6 +56,7 @@ impl std::fmt::Display for VmdError {
             }
             Self::InvalidInput(m) => write!(f, "invalid input: {m}"),
             Self::HostFull(m) => write!(f, "host full: {m}"),
+            Self::StartFailed(m) => write!(f, "start failed, retry: {m}"),
             Self::Backend(e) => write!(f, "{e:#}"),
         }
     }
@@ -972,14 +976,7 @@ impl Host {
         // Until its API socket is up the handle owns it: an early return drops (ends) it.
         let mut child = c.spawn().context("spawn firecracker")?;
         let pid = child.id();
-        let sock = dir.join("api.sock");
-        let start = Instant::now();
-        while !sock.exists() {
-            if start.elapsed() > Duration::from_secs(5) {
-                return Err(anyhow!("firecracker made no API socket in 5 s").into());
-            }
-            tokio::time::sleep(Duration::from_millis(1)).await;
-        }
+        wait_api_socket(&dir.join("api.sock"), &mut child, API_SOCKET_BOUND).await?;
         child.detach(
             "a microVM outlives a daemon restart; its API socket's peer pid finds it again",
         );
@@ -1729,6 +1726,40 @@ impl Host {
     }
 }
 
+/// The outer bound on a new Firecracker's API socket. The process's own exit ends the wait
+/// sooner; this only catches one that lives but never serves. A loaded host (load average 12)
+/// took longer than the old fixed 5 s, so the bound is generous.
+const API_SOCKET_BOUND: Duration = Duration::from_secs(30);
+
+/// Wait until `sock` exists, the child exits, or `bound` passes. An exit before the socket is a
+/// retryable start failure that names the exit status.
+async fn wait_api_socket(
+    sock: &Path,
+    child: &mut cmux_process::Child,
+    bound: Duration,
+) -> Result<()> {
+    let start = Instant::now();
+    let mut nap = Duration::from_millis(1);
+    loop {
+        if sock.exists() {
+            return Ok(());
+        }
+        if let Some(status) = child.try_wait()? {
+            return Err(VmdError::StartFailed(format!(
+                "firecracker exited ({status}) before it made its API socket"
+            )));
+        }
+        if start.elapsed() > bound {
+            return Err(VmdError::StartFailed(format!(
+                "firecracker made no API socket in {} s",
+                bound.as_secs()
+            )));
+        }
+        tokio::time::sleep(nap).await;
+        nap = (nap * 2).min(Duration::from_millis(20));
+    }
+}
+
 fn tail(path: &Path, max: usize) -> String {
     let b = std::fs::read(path).unwrap_or_default();
     String::from_utf8_lossy(b.get(b.len().saturating_sub(max)..).unwrap_or_default()).into_owned()
@@ -1737,6 +1768,35 @@ fn tail(path: &Path, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sh(script: &str, dir: &Path) -> cmux_process::Child {
+        let mut c = cmux_process::Command::new("sh");
+        c.args(["-c", script]).current_dir(dir).stdin(cmux_process::Stdio::null());
+        c.spawn().unwrap()
+    }
+
+    #[tokio::test]
+    async fn api_socket_wait_ends_on_the_process_exit_not_the_bound() {
+        let dir = std::env::temp_dir().join(format!("cmux-vmd-sock-wait-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("api.sock");
+        let _ = std::fs::remove_file(&sock);
+        let mut died = sh("exit 3", &dir);
+        let start = Instant::now();
+        let e = wait_api_socket(&sock, &mut died, Duration::from_secs(30)).await.unwrap_err();
+        assert!(start.elapsed() < Duration::from_secs(5), "waited {:?}", start.elapsed());
+        assert!(matches!(e, VmdError::StartFailed(_)), "{e}");
+        assert!(e.to_string().contains("exit"), "{e}");
+
+        let mut slow = sh("sleep 0.2; : > api.sock; sleep 5", &dir);
+        wait_api_socket(&sock, &mut slow, Duration::from_secs(30)).await.unwrap();
+        let _ = std::fs::remove_file(&sock);
+
+        let mut silent = sh("sleep 5", &dir);
+        let e = wait_api_socket(&sock, &mut silent, Duration::from_millis(100)).await.unwrap_err();
+        assert!(matches!(e, VmdError::StartFailed(_)), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn machine(id: &str, state: RunState, on_disk: bool, since: u64, created: u64) -> MachineMeta {
         MachineMeta {
