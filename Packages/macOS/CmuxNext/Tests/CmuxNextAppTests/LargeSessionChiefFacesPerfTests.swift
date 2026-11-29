@@ -17,7 +17,7 @@ import Testing
 @MainActor @Suite(.serialized) struct LargeSessionChiefFacesPerfTests {
     static let rows = 1_104
     static let chiefs = [HomeChiefAvatars.defaultChief, "agent_scout01", "agent_build02", "agent_docs03"]
-    /// One flush of `rows` rows. Fixed (no scaling by machine). Measured on one fleet Mac (aws-m4pro-2,
+    /// One flush of `rows` rows. Fixed (no scaling by machine). Measured on one fleet Mac (M4 Pro,
     /// feat-cmux-next 577423906c): the whole-root read took 279 ms (default Chief every row) and 294 ms
     /// (mixed); the narrowed read took 6.9 ms and 4.2 ms. 100 ms puts the whole-root read ~3x over and the
     /// fix ~14x under. 500 ms passed the whole-root read too, so it caught nothing.
