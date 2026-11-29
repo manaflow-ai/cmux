@@ -50,6 +50,7 @@ import {
 } from "./conversation/queuedMessages";
 import { pendingMessagesRow, searchablePendingRows, withWaitingRows } from "./conversation/pendingMessages";
 import { type QueuedMessageActionsValue } from "./conversation/QueuedMessageCard";
+import { earlySnapshot } from "./pane/earlyClient";
 import { AcpmuxDirectClient, type HarnessBlock, isTrustRefusal, type WarmedChat } from "./direct";
 import { restoredChatSession, watchRestoredTail } from "./restoredTail";
 import { useHeldFork } from "./forkHold";
@@ -1313,7 +1314,15 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const [githubRepository, setGithubRepository] = useState<string | undefined>();
   /// What the direct client (or the host) last reported; `snapshot` draws a pending harness or
   /// model switch over it (harnessSwitch.ts).
-  const [clientSnapshot, setSnapshot] = useState<AcpmuxSnapshot>(() => initialChat?.snapshot ?? cachedSnapshot());
+  const [clientSnapshot, setSnapshot] = useState<AcpmuxSnapshot>(
+    // The attach answer the early client holds, when the first render waited for it (earlyClient.ts).
+    // The stored one is still read: its read is what marks this view's snapshot as saved from here on.
+    () => {
+      if (initialChat) return initialChat.snapshot;
+      const stored = cachedSnapshot();
+      return (paneView === null ? earlySnapshot() : undefined) ?? stored;
+    },
+  );
   const [harnessSwitch] = useState(() => new HarnessSwitch());
   const switchView = useSyncExternalStore(harnessSwitch.subscribe, harnessSwitch.view, harnessSwitch.view);
   const switchViewRef = useRef(switchView);
@@ -6746,7 +6755,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     void callNative(QUICK_MESSAGES.dismiss).catch(() => undefined);
   });
   // The rows as a store (pane/rowsStore.ts): every `rowsRef.current =` publishes to the transcript.
-  const [rowsRef] = useState(() => createRowsStore(initialChat?.snapshot.rows ?? []));
+  const [rowsRef] = useState(() =>
+    createRowsStore(initialChat?.snapshot.rows ?? (firstShown.current?.chatAttached ? firstShown.current.rows : [])),
+  );
   /// The direct client's snapshot the pane last drew; a newer one that only grows the streaming
   /// reply's text goes to that row instead (streamingRow.ts).
   const drawnSnapshot = useRef<AcpmuxSnapshot | undefined>(undefined);

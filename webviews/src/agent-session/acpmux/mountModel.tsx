@@ -24,7 +24,8 @@ import { chatUnderHoverCard, hostGlassCover } from "./chatUnderGlass";
 import { installUiPointer, type UiPointerControl } from "./uiPointer/picker";
 import { reportChatSnapshot } from "./chatSnapshot/live";
 import { PaneViewContext } from "./paneViewStore";
-import { startEarlyClient } from "./pane/earlyClient";
+import { earlyRows, startEarlyClient } from "./pane/earlyClient";
+import { SNAPSHOT_SHOWN_GLOBAL } from "./chatSnapshot/shared";
 
 // The chat's snapshot drew in the document's first frame (chatSnapshot/boot.ts): the host shows the
 // page now, before the handshake, instead of keeping its loading state until the rows are read.
@@ -99,24 +100,33 @@ export function mountAcpmux(initialChat?: InitialChat): void {
   const mounts = Math.max(1, Math.min(64, Number(new URLSearchParams(location.search).get("mounts")) || 1));
   // One pane, one chat: its client starts now, before the pane's first render (pane/earlyClient.ts).
   if (mounts === 1) startEarlyClient();
-  for (let index = 0; index < mounts; index += 1) {
-    let container = root;
-    if (mounts > 1) {
-      container = document.createElement("div");
-      container.dataset.paneMount = String(index);
-      root.append(container);
+  const render = () => {
+    for (let index = 0; index < mounts; index += 1) {
+      let container = root;
+      if (mounts > 1) {
+        container = document.createElement("div");
+        container.dataset.paneMount = String(index);
+        root.append(container);
+      }
+      createRoot(container).render(
+        <PaneViewContext.Provider value={mounts > 1 ? `mount-${index}` : null}>
+          <UiProvider container={container} popupHost={popupHost}>
+            <PaneBoundary
+              onRetry={() => window.location.reload()}
+              onFailed={() => void postNative("pane.renderFailed").catch(() => undefined)}
+            >
+              <AcpmuxApp initialChat={initialChat} />
+            </PaneBoundary>
+          </UiProvider>
+        </PaneViewContext.Provider>,
+      );
     }
-    createRoot(container).render(
-      <PaneViewContext.Provider value={mounts > 1 ? `mount-${index}` : null}>
-        <UiProvider container={container} popupHost={popupHost}>
-          <PaneBoundary
-            onRetry={() => window.location.reload()}
-            onFailed={() => void postNative("pane.renderFailed").catch(() => undefined)}
-          >
-            <AcpmuxApp initialChat={initialChat} />
-          </PaneBoundary>
-        </UiProvider>
-      </PaneViewContext.Provider>,
-    );
-  }
+  };
+  // While the saved copy covers the page, the pane's first render waits a short bound for the early
+  // client's attach answer, so its first commit holds the rows: one render of the chat, not an empty
+  // pane and then the chat. With no copy drawn, no early client, or no answer coming, it renders now;
+  // with no answer inside the bound, at the bound, as it did before.
+  const copy = (globalThis as unknown as Record<string, { at?: unknown } | undefined>)[SNAPSHOT_SHOWN_GLOBAL];
+  if (mounts === 1 && !initialChat && typeof copy?.at === "number") void earlyRows().then(render);
+  else render();
 }

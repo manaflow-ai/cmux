@@ -78,9 +78,34 @@ type Started = {
   closed: boolean;
   taken: boolean;
   keep?: ReturnType<typeof setTimeout>;
+  /// Waiters of `earlyRows`: called once the chat's attach answered here, or it never will.
+  rowsWaiters: (() => void)[];
+  /// No attach answer is coming to this start before a pane takes it (not a plain chat, a failed
+  /// connect, a lost socket, a closed start).
+  noRows: boolean;
 };
 
 let started: Started | undefined;
+
+/// How long the pane's first render waits for the early attach's rows (`earlyRows`). From the
+/// restart harness (scripts/measure/restart-settled-linux.sh): on a local link the answer is there
+/// within about 20 ms of the bundle's run, and the render it saves costs about 85 ms; on a link with
+/// a round trip of 50 ms or more it comes later than this, and the pane renders as it did before.
+export const EARLY_ROWS_WAIT_MS = 40;
+
+/// The attach answered: this snapshot is the chat as acpmux has it, not a page still waiting.
+function attached(snapshot: Snapshot | undefined): snapshot is Snapshot {
+  return snapshot?.chatAttached === true && snapshot.chatRead === true;
+}
+
+function rowsSettled(start: Started): void {
+  for (const done of start.rowsWaiters.splice(0)) done();
+}
+
+function noRows(start: Started): void {
+  start.noRows = true;
+  rowsSettled(start);
+}
 
 function plainChat(host: unknown): host is AcpmuxHostConfig & { sessionId: string } {
   const answer = host as { transport?: unknown; sessionId?: unknown; newSession?: unknown } | null;
@@ -98,6 +123,7 @@ function close(start: Started): void {
   if (start.keep !== undefined) clearTimeout(start.keep);
   start.keep = undefined;
   if (started === start) started = undefined;
+  noRows(start);
   // A connect that failed closed its own client (direct.ts `connect`).
   if (!start.adopted) void start.connected?.then((client) => client.close()).catch(() => undefined);
 }
@@ -123,12 +149,15 @@ export function startEarlyClient(deps: EarlyClientDeps = pageDeps): void {
     adopted: false,
     closed: false,
     taken: false,
+    rowsWaiters: [],
+    noRows: false,
   };
   started = start;
   keepFor(start, deps.keepMs);
   void start.ready.then(
     (host) => {
-      if (start.closed || !plainChat(host)) return;
+      if (start.closed) return;
+      if (!plainChat(host)) return noRows(start);
       start.host = host;
       // As `connectHost` does before its connect: the client draws the kept tail while it connects.
       deps.readTail(host.sessionId);
@@ -143,12 +172,14 @@ export function startEarlyClient(deps: EarlyClientDeps = pageDeps): void {
       start.connected = deps.connect(
         host,
         (snapshot) => {
-          if (start.listener) start.listener(snapshot);
-          else start.held = snapshot;
+          if (start.listener) return start.listener(snapshot);
+          start.held = snapshot;
+          if (attached(snapshot)) rowsSettled(start);
         },
         () => {
-          if (start.onLost) start.onLost();
-          else start.lost = true;
+          if (start.onLost) return start.onLost();
+          start.lost = true;
+          noRows(start);
         },
         deps.openSocket,
         "native",
@@ -157,10 +188,37 @@ export function startEarlyClient(deps: EarlyClientDeps = pageDeps): void {
         hidden,
       );
       // A failed connect is the taker's to hear (`clientFor`); untaken, it is nobody's.
-      start.connected.catch(() => undefined);
+      start.connected.catch(() => noRows(start));
     },
-    () => undefined,
+    () => noRows(start),
   );
+}
+
+/// Resolves once the early client holds the chat's attach answer (`earlySnapshot` then gives it),
+/// or no answer is coming, or `boundMs` passed: whichever is first. At once when nothing started.
+/// The pane's first render waits on this while the saved copy covers the page (mountModel.tsx), so
+/// its first commit already holds the rows instead of drawing an empty pane and then the chat.
+export function earlyRows(boundMs: number = EARLY_ROWS_WAIT_MS): Promise<void> {
+  const start = started;
+  if (!start || start.closed || start.noRows || start.lost || start.adopted || attached(start.held))
+    return Promise.resolve();
+  return new Promise((resolve) => {
+    // timeout: the bound past which the pane renders without the rows, as it did before.
+    const bound = setTimeout(resolve, boundMs);
+    start.rowsWaiters.push(() => {
+      clearTimeout(bound);
+      resolve();
+    });
+  });
+}
+
+/// The attach answer the early client holds for the pane that has not taken it yet: what the pane's
+/// first render draws (App.tsx). Not taken here: the pane's connect gets it again, as its listener's
+/// first snapshot. Undefined when there is none, or the client is lost or closed.
+export function earlySnapshot(): Snapshot | undefined {
+  const start = started;
+  if (!start || start.closed || start.lost || start.adopted) return undefined;
+  return attached(start.held) ? start.held : undefined;
 }
 
 /// The early handshake for the pane's first connect, once (again after a `settle(true)`); undefined
