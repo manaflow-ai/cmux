@@ -272,7 +272,7 @@ struct PanesScreen: View {
                 }
             }
             if tab.kind == .agent {
-                Menu("Fork Conversation", image: CmuxSymbol.forkImage) {
+                Menu("Fork Conversation", systemImage: "arrow.triangle.branch") {
                     ForEach(ChatForkDestination.allCases) { destination in
                         Button(destination.title) { Task { await source.fork(tab.id, to: destination) } }
                     }
