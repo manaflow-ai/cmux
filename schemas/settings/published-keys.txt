@@ -356,6 +356,7 @@ appearance.wallpaperLighting
 appearance.wallpaperTint
 browser.agentMouse.maxMoveMs
 browser.agentMouse.motion
+browser.agents.driveIndicator
 browser.agents.openSignedOut
 browser.builtInAdBlocker
 browser.customSearchEngine.search
