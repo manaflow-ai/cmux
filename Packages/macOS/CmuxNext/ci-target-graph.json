@@ -2801,6 +2801,12 @@
       "path": "Packages/macOS/CmuxNext/Plugins/StringCatalogsPlugin",
       "targets": [],
       "packages": []
+    },
+    "WindowRulesFrontPlugin": {
+      "kind": "plugin",
+      "path": "Packages/macOS/CmuxNext/Plugins/WindowRulesFrontPlugin",
+      "targets": [],
+      "packages": []
     }
   }
 }

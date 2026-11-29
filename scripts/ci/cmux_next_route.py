@@ -203,6 +203,9 @@ SWIFT_JOB_INPUTS = (
     # CmuxNextAgentPane's relay policy tables are generated from it at build time (AgentPanePolicyPlugin).
     "cmux-tui/crates/cmux-agent-pane-policy/policy.json",
     "scripts/cmux-next/gen-agent-pane-policy-swift.py",
+    # CmuxNextWindowRules' typed front is generated from it at build time (WindowRulesFrontPlugin).
+    "cmux-tui/spec/window-rules-ops.json",
+    "cmux-tui/bindings/codegen/swift_window_rules/",
     "cmux-tui/rust-toolchain.toml",
     "scripts/cmux-next/build-app-ffi.sh",
 )

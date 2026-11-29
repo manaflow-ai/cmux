@@ -1223,8 +1223,13 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextCompat",
                 "CmuxNextDaemon",
             ],
-            swiftSettings: daemonSwiftSettings
+            swiftSettings: daemonSwiftSettings,
+            // Each window_* op's typed method and its request and reply types, generated from
+            // cmux-tui/spec/window-rules-ops.json by every build (never committed).
+            plugins: [.plugin(name: "WindowRulesFrontPlugin")]
         ),
+        // Runs cmux-tui/bindings/codegen/swift_window_rules/generate.py --out into its work directory.
+        .plugin(name: "WindowRulesFrontPlugin", capability: .buildTool()),
         .target(
             name: "CmuxNextFocusUI",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py

@@ -1,0 +1,234 @@
+{
+  "doc": [
+    "CmuxNextWindowRules' Swift front over the app FFI's JSON channel (`cmux_layout_reducer_json`, ops `window_*`): each op's typed",
+    "method and its request and reply types. cmux-tui/bindings/codegen/swift_window_rules/generate.py writes the Swift from it at",
+    "build time (WindowRulesFrontPlugin, never committed); cmux-layout-reducer-ffi's tests/window_rules_spec.rs calls every op with",
+    "a request built from its params and checks the reply against its declared fields, so a Rust change that drifts from it fails",
+    "cargo test. Types: String Int Double Bool UInt64, T?, [T], [K: V], and the names under `types` (a dot nests one in another).",
+    "A field or param is [name, type] or [name, type, {doc, wire, default, access}]; a param's name may carry a Swift label",
+    "(`_ number`, `among candidates`), and its wire key is its last word unless `wire` names one."
+  ],
+  "files": {
+    "Targets": [
+      "How an action finds what it acts on (cmux-window-rules `targets`): the one \"9 is the last\"",
+      "ordinal pick, the one wrapping step, the one \"id, then folded name\" lookup, the explicit target,",
+      "a tab group action's tab list, and the refusal a handler's failure becomes."
+    ],
+    "Panes": [
+      "A split's plan, Auto Layout's direction, the tab bar refusals and the terminal tables",
+      "(cmux-window-rules `tabs::panes`). Directions are `left`, `right`, `up`, `down`; edges",
+      "`left`, `right`, `top`, `bottom`."
+    ],
+    "Editors": [
+      "The code editors Open in Editor knows and which one opens a folder (cmux-window-rules `editors`).",
+      "The App only asks the system which bundle ids resolve; the table, its order and the pick are Rust's."
+    ],
+    "Notifications": ["The notification verbs and the history actions (cmux-window-rules `notifications`, `history`)."],
+    "ScreenShare": ["Remote screen share's route (cmux-window-rules `remote`)."],
+    "Restore": [
+      "Which saved windows a launch makes before its front window is live (cmux-window-rules `restore`;",
+      "cmuxterm-hq docs/design/launch-shell-first.md, stage 1: only what is visible)."
+    ]
+  },
+  "types": {
+    "PastEnd": {
+      "file": "Targets", "doc": "What a number past the end of the list picks.", "conforms": ["Encodable", "Sendable"],
+      "cases": [["clamp", "The last one (tabs, spaces)."], ["refuse", "Nothing (screens); 9 is still the last."]]
+    },
+    "Named": {
+      "file": "Targets", "doc": "One candidate of a named lookup: its id and its name folded by the app (case, diacritics).",
+      "conforms": ["Encodable", "Equatable", "Sendable"], "init": true,
+      "fields": [["id", "String"], ["folded", "String"]]
+    },
+    "TargetRef": {
+      "file": "Targets", "doc": "An object an invocation names, as the explicit target rule reads it.",
+      "conforms": ["Encodable", "Equatable", "Sendable"], "init": true,
+      "fields": [["kind", "String"], ["id", "String"]]
+    },
+    "Refusal": {
+      "file": "Targets", "doc": "How a refusal reaches the person and the caller.", "conforms": ["Decodable", "Sendable"],
+      "cases": ["notFound", "quiet", "shown"]
+    },
+    "Index": {
+      "file": "Targets", "doc": "An answer naming one index, nil for none.", "access": "internal", "conforms": ["Decodable"],
+      "fields": [["index", "Int?"]]
+    },
+    "SplitFolders": {
+      "file": "Panes", "doc": "The folder facts of a new pane, each as the app read it.",
+      "conforms": ["Encodable", "Equatable", "Sendable"], "init": true,
+      "fields": [["explicit", "String?"], ["uninherited", "String?"], ["inherited", "String?"], ["selected", "String?"], ["first", "String?"]]
+    },
+    "SplitFacts": {
+      "file": "Panes", "doc": "The facts of one split.", "conforms": ["Encodable", "Equatable", "Sendable"], "init": true,
+      "sample": {"direction": "right", "folders": {}, "tool": "split", "page": false, "shown": true},
+      "fields": [
+        ["direction", "String"], ["folders", "SplitFolders"],
+        ["tool", "String", {"doc": "What the tool-split rule said: `split`, `refused`, `tab`, `besideDock`."}],
+        ["page", "Bool"], ["shown", "Bool"]
+      ]
+    },
+    "SplitPlan": {
+      "file": "Panes", "doc": "The plan of one split.", "conforms": ["Decodable", "Equatable", "Sendable"],
+      "fields": [
+        ["action", "String", {"wire": "do", "doc": "`pageSplit`, `refuse`, `stripPage`, `stripTerminal`, `dockPage`, `dockColumn`, `split`."}],
+        ["edge", "String"], ["horizontal", "Bool"],
+        ["daemonDirection", "String", {"doc": "`right` or `down`: the daemon splits only that way."}],
+        ["swapTowards", "String?", {"doc": "Left and up swap the original toward this direction afterwards."}],
+        ["splitAction", "String"], ["cwd", "String?"], ["tabCwd", "String?"]
+      ]
+    },
+    "TabBar": {
+      "file": "Panes", "doc": "The refusals (`appPaneHasNoTabBar`, `chiefPaneHasNoTabBar`) of Hide/Show Tab Bar and New Horizontal Tab.",
+      "conforms": ["Decodable", "Equatable", "Sendable"],
+      "fields": [["toggle", "String?"], ["newTab", "String?"]]
+    },
+    "Editor": {
+      "file": "Editors", "conforms": ["Decodable", "Equatable", "Sendable"], "init": true,
+      "doc": "One editor of the table: its id (`vscode`), name, bundle ids in preference order, menu symbol, and the URL scheme of its Remote-SSH open when it has one.",
+      "fields": [["id", "String"], ["name", "String"], ["bundleIds", "[String]"], ["symbol", "String"], ["remoteScheme", "String?", {"default": null}]]
+    },
+    "EditorPick": {
+      "file": "Editors", "doc": "Which editor opens a folder: `default`, then every installed one in table order, default first.",
+      "conforms": ["Decodable", "Equatable", "Sendable"], "init": true,
+      "fields": [["default", "String?"], ["ordered", "[String]"]]
+    },
+    "UnreadVerb": {
+      "file": "Notifications", "doc": "A verb over the unread tabs.", "conforms": ["Encodable", "Sendable"],
+      "cases": ["jumpToUnread", "markOldestAndJumpNext", "markAllRead", "readLatest"]
+    },
+    "UnreadPlan": {
+      "file": "Notifications", "doc": "What an unread verb does: indices into the unread tabs sent.", "conforms": ["Decodable", "Equatable", "Sendable"],
+      "fields": [
+        ["acknowledge", "[Int]", {"doc": "Acknowledged, in this order."}],
+        ["open", "Int?", {"doc": "Shown, and its notification opened."}],
+        ["refusal", "String?", {"doc": "`noUnread`: there is no unread tab."}]
+      ]
+    },
+    "UnreadTab": {
+      "file": "Notifications", "doc": "One unread tab as `window_notifications_plan` reads it.", "access": "internal", "conforms": ["Encodable"],
+      "fields": [["createdAtMs", "UInt64?"]]
+    },
+    "HistoryActions": {
+      "file": "Notifications", "doc": "The history actions' table.", "conforms": ["Decodable", "Equatable", "Sendable"],
+      "fields": [["walks", "[HistoryActions.Walk]"], ["pages", "[HistoryActions.Page]"], ["historyPage", "[String]", {"doc": "The actions that open the History page."}]]
+    },
+    "HistoryActions.Walk": {
+      "conforms": ["Decodable", "Equatable", "Sendable"],
+      "fields": [["action", "String"], ["direction", "String", {"doc": "`back`, `forward` or `last`."}], ["nowhere", "String", {"doc": "`nothingBack`, `nothingForward` or `nothingLast`."}]]
+    },
+    "HistoryActions.Page": {
+      "conforms": ["Decodable", "Equatable", "Sendable"],
+      "fields": [["action", "String"], ["page", "String", {"doc": "`locations`, `closed`, `search` or `commands`."}]]
+    },
+    "ScreenShareChat": {
+      "file": "ScreenShare", "doc": "Native host facts for one chat. Rust decides the route; the page supplies no machine identity.",
+      "conforms": ["Encodable", "Sendable"], "init": true,
+      "fields": [["expectedSessionId", "String"], ["sessionId", "String"], ["host", "String"], ["hostKind", "String"], ["peer", "String?"], ["registryHost", "String?"], ["localSummaryCurrent", "Bool"]]
+    },
+    "ScreenShareRoute": {
+      "file": "ScreenShare", "conforms": ["Decodable", "Sendable"],
+      "fields": [["decision", "String"], ["machineId", "String?"], ["deviceId", "String?"], ["reason", "String?"]]
+    },
+    "SavedWindow": {
+      "file": "Restore", "doc": "One saved window, in the registry's recency order (front first).",
+      "conforms": ["Encodable", "Equatable", "Sendable"], "init": true,
+      "init_doc": "`open`: open in the saved registry; `made`: it already has its window (the launch window took its id).",
+      "fields": [["id", "String", {"access": "internal"}], ["open", "Bool", {"access": "internal"}], ["made", "Bool", {"access": "internal"}]]
+    }
+  },
+  "ops": {
+    "window_target_ordinal": {
+      "file": "Targets", "method": "ordinal", "doc": "The index `number` (1-based; 9 is the last) picks among `count`; nil picks nothing.",
+      "params": [["_ number", "Int"], ["count", "Int"], ["pastEnd", "PastEnd"]], "reply": "Index", "returns": "index"
+    },
+    "window_target_step": {
+      "file": "Targets", "method": "step", "doc": "The index `offset` steps from `index` among `count`, wrapping around; nil for an empty list.",
+      "params": [["_ index", "Int"], ["by offset", "Int"], ["count", "Int"]], "reply": "Index", "returns": "index"
+    },
+    "window_target_named": {
+      "file": "Targets", "method": "named", "doc": "The candidate `text` names: by id, else by `folded` name; nil when none does.",
+      "params": [["_ text", "String"], ["folded", "String"], ["among candidates", "[Named]"]], "reply": "Index", "returns": "index"
+    },
+    "window_target_explicit": {
+      "file": "Targets", "method": "explicitTarget", "doc": "The first of `candidates` (target, then arguments; nil where absent) of one of `kinds`.",
+      "params": [["_ candidates", "[TargetRef?]"], ["kinds", "[String]"]], "reply": "Index", "returns": "index"
+    },
+    "window_target_tab_ids": {
+      "file": "Targets", "method": "tabIDs", "doc": "The tab ids a `tabs` argument names (comma-separated, trimmed, no empty entry).",
+      "params": [["_ list", "String"]], "reply": {"ids": "[String]"}, "returns": "ids", "or": []
+    },
+    "window_target_one_pane": {
+      "file": "Targets", "method": "onePaneRefusal", "doc": "Why tabs found in `panes` cannot act together (`noTab`, `tabsInDifferentPanes`); nil: they can.",
+      "params": [["_ panes", "[String]"]], "reply": {"refusal": "String?"}, "returns": "refusal"
+    },
+    "window_target_refusal": {
+      "file": "Targets", "method": "refusal", "doc": "The refusal a thrown failure becomes (not found first, then quiet); shown when the FFI does not answer.",
+      "params": [["notFound", "Bool"], ["quiet", "Bool"]], "reply": {"refusal": "Refusal"}, "returns": "refusal", "or": ".shown"
+    },
+    "window_panes_split": {
+      "file": "Panes", "method": "split", "params": [["_ facts", "SplitFacts"]], "request": "whole", "reply": "SplitPlan"
+    },
+    "window_panes_auto_direction": {
+      "file": "Panes", "method": "autoDirection", "doc": "Auto Layout's direction for a new pane: the longer side, and the side that has room (nil: neither).",
+      "params": [["width", "Double"], ["height", "Double"], ["roomRight", "Bool"], ["roomDown", "Bool"]],
+      "reply": {"preferred": "String", "fitting": "String?"}, "returns": ["preferred", "fitting"]
+    },
+    "window_panes_tab_bar": {
+      "file": "Panes", "method": "tabBar", "params": [["appPane", "Bool"], ["pinnedDock", "Bool"], ["pinnedDockHidesTabBar", "Bool"]], "reply": "TabBar"
+    },
+    "window_panes_clear_failure": {
+      "file": "Panes", "method": "clearFailureKind", "doc": "A Cmd-K clear's refusal without user content: the known reason it contains, else `other`.",
+      "params": [["_ message", "String", {"wire": "text"}]], "reply": {"kind": "String"}, "returns": "kind", "or": "other"
+    },
+    "window_panes_shell_quote": {
+      "file": "Panes", "method": "shellQuoted", "doc": "`path` as one single-quoted shell word; nil when the FFI does not answer.",
+      "params": [["_ path", "String", {"wire": "text"}]], "reply": {"text": "String"}, "returns": "text"
+    },
+    "window_panes_go_to_directory": {
+      "file": "Panes", "method": "goToDirectoryInput",
+      "doc": "Go to Directory's input for a terminal: Ctrl-U, `cd -- PATH`, Return; nil for an empty path, one with a control character, or when the FFI does not answer.",
+      "params": [["_ path", "String", {"wire": "text"}]], "reply": {"text": "String?"}, "returns": "text"
+    },
+    "window_panes_terminal_bindings": {
+      "file": "Panes", "method": "terminalBindingPairs", "access": "internal",
+      "doc": "The terminal actions that run one Ghostty binding action, as [action id, binding] pairs.",
+      "params": [], "reply": {"bindings": "[[String]]"}, "returns": "bindings", "or": []
+    },
+    "window_editors_table": {
+      "file": "Editors", "method": "editorsTable", "doc": "The editor table (`window_editors_table`); nil when the FFI does not answer.",
+      "params": [], "reply": {"editors": "[Editor]"}, "returns": "editors"
+    },
+    "window_editors_pick": {
+      "file": "Editors", "method": "pickEditor", "doc": "The pick among `installed` editor ids, with the person's `editor.default` (`configured`).",
+      "params": [["installed", "[String]"], ["configured", "String?"]], "encode_null": true, "reply": "EditorPick"
+    },
+    "window_notifications_plan": {
+      "file": "Notifications", "method": "unreadPlan", "access": "internal", "doc": "What `verb` does with the unread tabs (tree order).",
+      "params": [["_ verb", "UnreadVerb"], ["unread", "[UnreadTab]"]], "reply": "UnreadPlan"
+    },
+    "window_notifications_last_prompt": {
+      "file": "Notifications", "method": "lastPrompt", "doc": "The prompted tab whose agent was prompted last (an index into `prompts`); nil when none was.",
+      "params": [["_ prompts", "[UInt64]"]], "reply": "Index", "returns": "index"
+    },
+    "window_notifications_toggle_mute": {
+      "file": "Notifications", "method": "toggleMute", "doc": "Mute Workspace: the muted keys after toggling `key` (a `legacy` key unmutes with it), sorted.",
+      "params": [["_ muted", "[String]"], ["key", "String"], ["legacy", "String?"]], "reply": {"muted": "[String]"}, "returns": "muted"
+    },
+    "window_notifications_toggle_banners": {
+      "file": "Notifications", "method": "toggleBanners", "doc": "Toggle Banners: `notifications.desktop` after the toggle.",
+      "params": [["_ desktop", "String"]], "sample": {"desktop": "on"}, "reply": {"desktop": "String"}, "returns": "desktop"
+    },
+    "window_history_actions": {
+      "file": "Notifications", "method": "historyActions", "params": [], "reply": "HistoryActions"
+    },
+    "window_remote_screen_share": {
+      "file": "ScreenShare", "method": "screenShare", "doc": "Nil means the installed app FFI does not carry this operation yet.",
+      "params": [["machineID", "String", {"wire": "machineId"}], ["kind", "String"], ["chat", "ScreenShareChat"]], "reply": "ScreenShareRoute"
+    },
+    "window_restore_order": {
+      "file": "Restore", "method": "restoredLater",
+      "doc": "The saved windows the launch makes after its front window, front to back: every open one without a window but the front (`adopted`, the window the launch window became, else the front open one). None when the FFI does not answer: then every window is made with the restore, as before.",
+      "params": [["_ windows", "[SavedWindow]"], ["adopted", "String?"]], "reply": {"later": "[String]"}, "returns": "later", "or": []
+    }
+  }
+}
