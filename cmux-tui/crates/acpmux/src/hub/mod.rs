@@ -400,6 +400,8 @@ pub(crate) mod session_pages;
 mod session_usage;
 mod settings_watch;
 pub(crate) mod settled_view;
+mod shared;
+pub use shared::Shared;
 #[cfg(test)]
 mod shared_row_tests;
 mod shutdown;
@@ -800,12 +802,12 @@ pub struct HubEvent {
     /// origin but a peer daemon's), built by the first connection that sends it and shared by the
     /// rest (`server::deliver`). HOT PATH AUDIT area F, row A4: a streamed token is copied and
     /// encoded once, not once per attached connection.
-    pub update_line: Arc<std::sync::OnceLock<Option<Arc<str>>>>,
+    pub update_line: Arc<Shared<String>>,
     /// The record's `_acpmux/event` params (`server::event_value`) for an event stream of a chat
     /// of this daemon's own, built by the first connection that sends it and shared by the rest
     /// (`server::deliver`): a streamed token's message is copied and converted once, not once per
     /// attached connection, and a client that asked for compact chunks reads it in place.
-    pub event_params: Arc<std::sync::OnceLock<serde_json::Value>>,
+    pub event_params: Arc<Shared<serde_json::Value>>,
     /// The session's row as a watcher's `_acpmux/session_changed` carries it, without and with
     /// its tools, built by the first watching connection that sends it and shared by the rest
     /// (`server::deliver`): one build per record, not one per watching connection. The ring
@@ -2582,9 +2584,10 @@ impl Hub {
     }
 
     pub(super) fn make_session(&self, mut meta: SessionMeta) -> Arc<Session> {
-        // Hibernated before a restart: marked again, so it draws no row; it wakes on its next
-        // turn or typing, never on an open alone (`idle.rs` `wake_for`).
+        // Hibernated before a restart: marked again; a turn, not an open, wakes it (`wake_for`).
         let hibernated_at = if meta.hibernated_ms != 0 { self.clock_now().max(1) } else { 0 };
+        // Its gaps between turns, kept across the restart (`residency.rs` `Rhythm`).
+        let idle_rhythm = self.restored_rhythm(&meta);
         // A Claude chat saved without `steering` (an older build) still steers once adopted.
         meta.steering |= crate::claude_stdio::steers_by_info(meta.agent_info.as_ref());
         let steering = meta.steering;
@@ -2790,7 +2793,7 @@ impl Hub {
             evict_tried_at: AtomicU64::new(0),
             start_for: std::sync::atomic::AtomicU8::new(0),
             hibernated_at: AtomicU64::new(hibernated_at),
-            idle_rhythm: StdMutex::new(Default::default()),
+            idle_rhythm: StdMutex::new(idle_rhythm),
             wake_cause: StdMutex::new(None),
             policy_refusal: Default::default(),
             launch_backoff: Default::default(),
@@ -2819,6 +2822,7 @@ impl Hub {
         self.child_tags.note(&session);
         // Its pull requests wait for a review verdict (`review_queue.rs`).
         self.note_session_prs(&session);
+        self.restore_kept_credential(&session, hibernated_at);
         session
     }
 
