@@ -67,6 +67,10 @@ path = "tests/test_ios_internal_notes.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ios_internal_wait_handoff.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ios_internal_runner.py"
 lane = "linux-guard"
 

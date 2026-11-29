@@ -358,7 +358,8 @@ def slot_owner(step: dict, pr: int, attempt: str) -> str:
 def slot_step(step: dict, head: str, pr: int, attempt: str = "1") -> dict | None:
     """STEP run as `ios-live test` on a slot of its own, or None when it could not run there (no free slot, a slot
     tooling failure before the test ran): the caller then sends it to the fleet."""
-    if step["mode"] != "test" or not IOS_LIVE.is_file():
+    # test and build (the plan's only modes a slot takes; pair-e2e needs two signed-in apps, the fleet's).
+    if step["mode"] not in ("test", "build") or not IOS_LIVE.is_file():
         return None
     env = {**os.environ, "IOS_LIVE_OWNER": slot_owner(step, pr, attempt)}
     t0 = time.monotonic()
