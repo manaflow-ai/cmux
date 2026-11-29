@@ -87,11 +87,12 @@ describe("an ask card the person answered", () => {
       inbound("m2", "CI is green."),
       reply("a3", "Built.\n\n[taste] Which look should ship?\n- Box\n- Inline"),
       done("s3"),
-      prompt("p2", "Inline. And go ahead on d-7ba2b722d3"),
+      prompt("p2", "Inline"),
+      prompt("p3", "And go ahead on d-7ba2b722d3"),
     ];
     const [first, again, look] = cards(turnView(rows, new Set()));
-    expect(first?.nextStep?.answer).toBeDefined();
-    expect(again?.nextStep?.answer).toBeDefined();
+    expect(first?.nextStep?.answer).toBe("And go ahead on d-7ba2b722d3");
+    expect(again?.nextStep?.answer).toBe("And go ahead on d-7ba2b722d3");
     expect(look?.nextStep?.answer).toBe("Inline");
   });
 });
