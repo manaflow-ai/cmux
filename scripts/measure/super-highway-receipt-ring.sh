@@ -6,7 +6,9 @@ ROOT=$(git rev-parse --show-toplevel)
 source "$ROOT/scripts/measure/fetch-commit.sh"
 BASE=${1:-d791e3d82b912327ad85091cbe24aa861d8a03bb}  # pass the merge's parent: --arg SHA
 measure_fetch_commit "$ROOT" "$BASE" || exit 1
-BASE_TREE=$(mktemp -d)/base
+BASE_TMP=$(mktemp -d)
+BASE_TREE=$BASE_TMP/base
+trap 'git -C "$ROOT" worktree remove --force "$BASE_TREE" 2>/dev/null; rm -rf "$BASE_TMP"' EXIT
 git -C "$ROOT" worktree add -q --detach "$BASE_TREE" "$BASE" || exit 1
 git -C "$BASE_TREE" submodule update --init --depth 1 ghostty 2>/dev/null || true
 export CARGO_TARGET_DIR="$ROOT/cmux-tui/target"
