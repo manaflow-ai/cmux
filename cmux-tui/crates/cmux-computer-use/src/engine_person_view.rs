@@ -62,10 +62,7 @@ impl Engine {
 
     /// Whether `window_id` is still open (a done preview card's window).
     pub fn preview_window_open(&self, window_id: &str) -> bool {
-        !matches!(
-            self.desktop.window(window_id),
-            Ok(None) | Err(DesktopError::TargetNotFound(_))
-        )
+        !matches!(self.desktop.window(window_id), Ok(None) | Err(DesktopError::TargetNotFound(_)))
     }
 
     /// Show Window (the person's menu bar row): raises `window_id` within
