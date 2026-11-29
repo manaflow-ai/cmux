@@ -193,7 +193,7 @@ impl Hub {
         items: &[&Item],
     ) {
         let Some(sender) = self.session_get(from) else { return };
-        if sender.meta().status == SessionStatus::Closed {
+        if sender.read_meta(|m| m.status) == SessionStatus::Closed {
             return;
         }
         let late = if grace == 0 {
@@ -229,11 +229,12 @@ impl Hub {
                 from: CLIENT.to_owned(),
                 from_session: None,
                 asker: None,
-                sender: sender_identity.clone(),
+                sender: sender_identity.clone().into(),
                 class,
                 report: false,
                 waited: false,
                 gather: false,
+                watch_due: false,
                 at: now_ms(),
                 within: None,
                 text: text.clone(),
@@ -265,7 +266,7 @@ impl Hub {
             if self.shutting_down() {
                 break;
             }
-            if session.meta().status == SessionStatus::Closed {
+            if session.read_meta(|m| m.status) == SessionStatus::Closed {
                 continue;
             }
             self.inbox_review(&session);

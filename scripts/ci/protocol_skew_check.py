@@ -59,6 +59,9 @@ SOURCE_COMMIT = re.compile(r"<cmux:sourceCommit[^>]*>\s*([0-9a-f]{40})\s*</cmux:
 STRICT = re.compile(r"deny_unknown_fields|additionalProperties\"?\s*:\s*false|\.strict\(\)")
 STRICT_PATHS = re.compile(r"^(cmux-tui/.*\.rs|webviews/src/.*\.(ts|tsx)|cmux-tui/spec/.*\.json)$")
 ESCAPE = "skew: strict"
+# A test or bench file decodes nothing a peer sends: its fixtures and detectors (cmux-api-compat's
+# tolerant_readers.rs) name `deny_unknown_fields` as text. Same set that ratchet skips.
+TEST_PATH = re.compile(r"(_tests\.rs|/tests\.rs|\.test\.tsx?|\.spec\.tsx?)$|/(tests|benches|__tests__)/")
 # A comment that names a strict decoder (prose about why a hello stays fixed) refuses nothing.
 COMMENT = re.compile(r"^\s*(//|/\*|\*)")
 
@@ -247,7 +250,7 @@ def judge_decoders(base: str, head: str) -> list[str]:
     for path, number, text, above in added_lines(base, head):
         if path == RESOURCE_SPEC:
             continue
-        if COMMENT.match(text):
+        if COMMENT.match(text) or TEST_PATH.search(path):
             continue
         if STRICT.search(text) and ESCAPE not in text and ESCAPE not in above:
             fail.append(f"{path}:{number}: a new decoder refuses unknown fields ({text.strip()[:80]}); "

@@ -42,7 +42,7 @@ import {
   withoutHeldRows,
 } from "../conversation/turnEndHold";
 import { retryFailedPrompt, sendUntilTaken } from "../conversation/turnRetry";
-import { NO_MESSAGE_BREAKS, trayWaitAgents, turnViewFrom, type TurnView } from "../conversation/turns";
+import { NO_MESSAGE_BREAKS, trayWaitAgents, turnViewFrom, warmLiveTurn, type TurnView } from "../conversation/turns";
 import type { Folds } from "../conversation/viewFolds";
 import type { AcpmuxDirectClient, WarmedChat } from "../direct";
 import { currentTranslator, translate } from "../i18n";
@@ -194,8 +194,8 @@ export function shapeAhead(
     clockOffset: number | undefined;
     pastTurns: Map<string, { sessionId: string | undefined; turns: TurnView; subagents: SubagentRows }>;
   },
-): void {
-  if (pastTurns.has(warmed.sessionId)) return;
+): readonly AcpmuxRow[] {
+  if (pastTurns.has(warmed.sessionId)) return [];
   // App.tsx `allSourceRows` and `sourceRows` of a chat that is not working.
   // Its thoughts as its own level draws them (chatDetail.ts `showsThoughts`).
   const all = shapeThoughts(oneRecap([...warmed.rows]), false, showsThoughts(chatDetailOf(warmed.sessionId)));
@@ -213,8 +213,23 @@ export function shapeAhead(
   const subagents = subagentRowsFrom(projectInboxRows(turns.rows, undefined, turns.reusedRows), expanded);
   pastTurns.set(warmed.sessionId, { sessionId: warmed.sessionId, turns, subagents });
   readRunningCommands(warmed.rows);
+  // Its last turn as a running one is shaped (turns.ts `warmLiveTurn`): a switch to a chat that streams
+  // shapes its live turn first, and that first run on a page is cold. While that turn has not ended (no
+  // summary after its prompt) its rows go back to the caller, which measures them ahead with the rest
+  // (App.tsx `shapeAheadFrom`): a switch to it draws them, not the folded turn above.
+  const shapedLive = warmLiveTurn(warmed.rows);
+  const live = lastTurnEnded(warmed.rows) ? [] : shapedLive;
   // ends: each pass deletes the oldest key, so the map shrinks to PAST_TURNS_KEPT
   while (pastTurns.size > PAST_TURNS_KEPT) pastTurns.delete(pastTurns.keys().next().value!);
+  return live;
+}
+
+/// Whether the last prompt's turn has its summary (it ended), or there is no prompt.
+function lastTurnEnded(rows: readonly AcpmuxRow[]): boolean {
+  // ends: `at` falls by one each pass and stops at the last prompt or below 0
+  for (let at = rows.length - 1; at >= 0 && rows[at]!.kind !== "user"; at -= 1)
+    if (rows[at]!.kind === "turnSummary") return true;
+  return !rows.some((row) => row.kind === "user");
 }
 
 /// A chat folded ahead is shaped as it rests, so the live line of a turn it still runs is first read

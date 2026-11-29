@@ -1,6 +1,6 @@
 {
  "about": "Every egress gate site and the seeded-secret test that covers it (tests/test_egress_seeded.py). todo_max only goes down.",
- "todo_max": 4,
+ "todo_max": 0,
  "sites": {
   "acpmux::cmux_rd::fetch": {
    "none": "one header-less GET of the pinned public cmux-rd release archive on github.com (and the object store it redirects to): no auth, cookie or person data"
@@ -126,7 +126,7 @@
    "test": "cmux-tui/crates/cmux-tui/src/cli/autocloud_tests.rs::seeded_secrets_ride_only_where_the_platform_needs_them"
   },
   "cmux_tui::cli::automation_webhook_fire": {
-   "test": "cmux-tui/crates/cmux-tui/src/cli/automation_webhook_fire.rs::the_seeded_secret_never_leaves_the_machine"
+   "test": "cmux-tui/crates/cmux-tui/src/cli/automation_webhook_fire_tests.rs::the_seeded_secret_never_leaves_the_machine"
   },
   "cmux_tui::cli::cloud_client_session": {
    "test": "cmux-tui/crates/cmux-tui/src/cli/cloud_client_session/tests.rs::seeded_secrets_ride_only_in_authorization_the_team_header_and_the_exec_body"
@@ -186,7 +186,7 @@
    "none": "a GET of the URL the person typed (cmux video open URL): it sends nothing but that URL"
   },
   "cmux_tui::cloud_conversations_backend": {
-   "todo": true
+   "test": "cmux-tui/crates/cmux-tui/src/cloud_conversations_backend_seeded_tests.rs::the_cloud_bearer_rides_only_in_authorization"
   },
   "cmux_tui::devices::setup::verbs": {
    "test": "cmux-tui/crates/cmux-tui/src/devices/setup_tests.rs::seeded_feed_read_sends_no_credential"
@@ -195,7 +195,7 @@
    "test": "cmux-tui/crates/cmux-tui/src/link/sync_cli/memory_http_tests.rs::seeded_secrets_beside_the_carried_files_never_reach_the_wire"
   },
   "cmux_tui::link::sync_cli::store": {
-   "todo": true
+   "test": "cmux-tui/crates/cmux-tui/src/link/sync_cli/store_seeded_tests.rs::the_store_credential_rides_only_in_authorization"
   },
   "cmux_tui::nightly::feed": {
    "none": "GETs of the public nightly release notes and their signatures under files-next.cmux.com with the cmux user-agent: no token, cookie or person data"
@@ -207,7 +207,7 @@
    "test": "cmux-tui/crates/cmux-tui/src/owner_start/crash_forward_tests.rs::seeded_secrets_never_reach_the_wire"
   },
   "cmux_tui::remote_cli::acpmux_peer": {
-   "todo": true
+   "test": "cmux-tui/crates/cmux-tui/src/remote_cli/acpmux_peer_seeded_tests.rs::the_peer_tokens_ride_only_in_their_headers"
   },
   "cmux_tui::vm_tailnet": {
    "test": "cmux-tui/crates/cmux-tui/src/cli/vm_tailnet/tests.rs::seeded_credentials_ride_only_to_the_server_that_mints"
@@ -228,7 +228,7 @@
    "none": "a GET of the pack URL from the signed manifest, no auth, no redirect: the request carries only the pack name"
   },
   "cmux_tui_core::server::agent_session_share_room": {
-   "todo": true
+   "test": "cmux-tui/crates/cmux-tui-core/src/server/agent_session_share_room_seeded_tests.rs::the_share_token_rides_only_in_authorization"
   },
   "cmux_tui_core::server::forum_routed": {
    "test": "cmux-tui/crates/cmux-tui-core/src/server/forum_routed_tests.rs::seeded_secrets_ride_only_where_the_forum_needs_them"
@@ -238,6 +238,12 @@
   },
   "cmux_vm_pool::http": {
    "test": "cmux-tui/crates/cmux-vm-pool/src/http_seeded_tests.rs::the_pool_key_rides_only_in_authorization"
+  },
+  "cmux_vmd::credproxy": {
+   "test": "cmux-tui/crates/cmux-vmd/tests/seeded_secret.rs::the_credproxy_secret_rides_only_in_the_upstream_authorization"
+  },
+  "cmux_vmd::fleet": {
+   "test": "cmux-tui/crates/cmux-vmd/tests/seeded_secret.rs::each_fleet_token_rides_only_to_its_own_host"
   },
   "cmux_vmd::provider": {
    "test": "cmux-tui/crates/cmux-vmd/tests/seeded_secret.rs::the_vmd_token_rides_only_in_authorization"

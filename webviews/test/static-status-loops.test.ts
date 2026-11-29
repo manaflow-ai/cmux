@@ -47,6 +47,7 @@ await requireBrowserLane("static-status-loops.test.ts", async () => {
   const bootstrap = readWebThemeBootstrap();
   const diagnosticBundle = await Bun.build({
     entrypoints: [path.join(import.meta.dir, "support/installPageLoops.entry.ts")],
+    format: "iife",
     target: "browser",
   });
   if (!diagnosticBundle.success) throw new Error(diagnosticBundle.logs.join("\n"));
