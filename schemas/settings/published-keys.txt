@@ -608,6 +608,7 @@ imessage.automationSkipped
 imessage.enabled
 labs.agentCustomization
 labs.appStore
+labs.automations
 labs.bundledCodexAppServer
 labs.chatMultiplayer
 labs.classicHome
@@ -673,6 +674,7 @@ markdown.theme
 media.pictureInPicture.enabled
 mobile.allowIPhoneConnections
 mobile.autoApprovePhones
+mobile.siteDataHandoff
 mobile.terminalSizing
 mobile.terminalSizingOrder
 models.spreadUsage
