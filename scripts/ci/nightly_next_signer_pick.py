@@ -115,6 +115,17 @@ def pin_for(runner: str) -> str:
     return json.dumps([SIGNER_LABEL, label], separators=(",", ":"))
 
 
+GUEST_POOL_LABEL = "glaeda-trusted-next-compile-guest"
+
+
+def guest_pin_for(host: str, pin: str) -> str:
+    """The compile-only guest runner on the Mac the signer pick took, or "" when the pick is the label-alone fallback
+    (no known Mac: a guest could compile on a different Mac than the one that signs). hq compile-guest-runner.sh installs it."""
+    if host not in HOSTS or pin == FALLBACK_PIN:
+        return ""
+    return json.dumps([GUEST_POOL_LABEL, f"glaeda-host-{host}-compile-guest"], separators=(",", ":"))
+
+
 def labels_of(runner: Mapping[str, Any]) -> set[str]:
     return pool.runner_labels(runner)
 
@@ -306,11 +317,13 @@ def main(env: Mapping[str, str] = os.environ) -> int:
         hedge_host, hedge_pin, hedge_why = "", "", "no hedge: the pick was refused"
     if hedge_pin and (hedge_host not in HOSTS or hedge_host == host or not hedge_pin.startswith(f'["{SIGNER_LABEL}",')):
         hedge_host, hedge_pin, hedge_why = "", "", f"no hedge: refused an unexpected hedge ({hedge_host!r}, {hedge_pin!r})"
+    guest_pin = guest_pin_for(host, pin)
     print(f"nightly-next signer: host={host} pin={pin} ({why}); hedge: {hedge_host or 'none'} ({hedge_why})")
     if env.get("GITHUB_OUTPUT"):
         with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
             handle.write(f"host={host}\npin={pin}\nreason={why}\n"
-                         f"hedge_host={hedge_host}\nhedge_pin={hedge_pin}\nhedge_reason={hedge_why}\n")
+                         f"hedge_host={hedge_host}\nhedge_pin={hedge_pin}\nhedge_reason={hedge_why}\n"
+                         f"guest_pin={guest_pin}\n")
     if env.get("GITHUB_STEP_SUMMARY"):
         with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:
             handle.write(f"\nnightly-next signer: `{host}`, runs-on `{pin}` ({why})\n"

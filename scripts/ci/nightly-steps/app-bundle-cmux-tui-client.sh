@@ -11,6 +11,22 @@ set -euo pipefail
 # nightly-next compiles arm64 only (NIGHTLY_COMPILE_ARCHS); thin-app-bundle.sh drops any x86_64 slice
 # before signing, so fetch only the slices the variants ship. Run 42675465011 failed on an x86_64 slice
 # files.cmux.com trickled at 6 KB/s, a slice that build would have thrown away.
+# nightly-next-prebuild already bundled the client into the app (nightly_prebuild.py take sets CMUX_PREBUILT_APP=1):
+# re-emit what the later steps read from the app's own version file.
+if [[ "${CMUX_PREBUILT_APP:-}" == 1 ]]; then
+  version="build-universal/Build/Products/Release/cmux.app/Contents/Resources/bin/cmux-tui.version"
+  [[ -f "$version" ]] || { echo "::error::the prebuilt app has no $version" >&2; exit 1; }
+  prebuilt_commit="$(sed -n 's/^commit=//p' "$version" | head -n 1)"
+  prebuilt_key="$(sed -n 's/^key=//p' "$version" | head -n 1)"
+  [[ -n "$prebuilt_commit" ]] || { echo "::error::$version names no commit" >&2; exit 1; }
+  echo "cmux-tui client: kept the prebuilt app's tree ${prebuilt_key:-none} from $prebuilt_commit"
+  {
+    echo "commit=$prebuilt_commit"
+    echo "key=$prebuilt_key"
+    echo "tree=exact"
+  } >> "$GITHUB_OUTPUT"
+  exit 0
+fi
 client_arch=universal
 [[ "${NIGHTLY_COMPILE_ARCHS:-}" == arm64 ]] && client_arch=arm64
 app="build-universal/Build/Products/Release/cmux.app"
