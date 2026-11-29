@@ -138,8 +138,12 @@ function Footer({
           data-size="md"
           data-primary={footer.primary}
           disabled={!footer.primaryEnabled}
+          // The same call Return makes (primaryParity.test.tsx): Make cmux Yours names its screen,
+          // 0 on the default single screen.
           onClick={() =>
-            walkNext ? walk.go(walk.screen + 1) : store.call(OPS.next, walk != null ? { screen: walk.screen } : {})
+            walkNext
+              ? walk.go(walk.screen + 1)
+              : store.call(OPS.next, step === "makeItYours" ? { screen: walk?.screen ?? 0 } : {})
           }
         >
           <StableLabel label={primaryLabel(strings, footer.primary)} alternatives={primaryLabels(strings, step)} />

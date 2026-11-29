@@ -20,8 +20,6 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD_LABEL = "cmux-gcp-build-jit-x64"
 SHARED = re.compile(r"cmux-fleet-linux-x64|'cmux-linux'|RUNNER_POOLS|LINUX_RUNNER")
 HEAVY = {
-    ".github/workflows/cloud-journey-pr.yml": ("journey", "seed"),
-    ".github/workflows/migrate-journey-pr.yml": ("migrate",),
     ".github/workflows/vault-e2e.yml": ("proof",),
 }
 

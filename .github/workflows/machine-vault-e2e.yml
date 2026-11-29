@@ -63,7 +63,7 @@ on:
         default: ""
         type: string
       bench:
-        description: "deps: while joined, time cold and warm Cargo and bun installs through acpmux machine deps warm; deps-slow: the same over a link with 150 ms more latency"
+        description: "deps: while joined, time cold and warm Cargo and bun installs through acpmux machine deps warm; deps-slow: the same over a link with 150 ms more latency; remote-commands-hold: stay joined (and shared) for a Mac viewer's Run Command timing, screen-share-remote-commands-timing.yml"
         required: false
         default: none
         type: choice
@@ -71,6 +71,7 @@ on:
           - none
           - deps
           - deps-slow
+          - remote-commands-hold
       share:
         description: While joined, share the machine and require a viewer frame plus guest refusal
         required: false
@@ -164,6 +165,8 @@ jobs:
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
+        env:
+          TOOLCHAIN_R2_ALL: "1"
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
 
       - name: Set up Bun
@@ -832,6 +835,15 @@ jobs:
             fi
           fi
 
+      # With bench=remote-commands-hold: the hold script (root-owned) the harness runs as the joined user while
+      # the machine is joined and shared, so a Mac viewer on another runner signed in to the same account can open
+      # its screen and run commands on it (screen-share-remote-commands-timing.yml). No secret here.
+      - name: Prepare the remote commands hold
+        if: inputs.bench == 'remote-commands-hold'
+        env:
+          JOIN_BASE: ${{ steps.user.outputs.base }}
+        run: sudo install -o root -g root -m 0755 scripts/measure/remote-commands-timing-hold.sh "$JOIN_BASE/bin/remote-commands-timing-hold.sh"
+
       # The only step that sees the stack secrets, through env. No `set -x`: the script prints its own lines.
       - name: Mint, join, verify and revoke
         timeout-minutes: 60
@@ -854,7 +866,10 @@ jobs:
         # exec: bun is the step's process, so a cancel's SIGINT reaches it and it revokes at once.
         run: |
           bench=()
-          case "$BENCH" in deps | deps-slow) bench=(--bench "$JOIN_BASE/bin/deps-bench.sh") ;; esac
+          case "$BENCH" in
+            deps | deps-slow) bench=(--bench "$JOIN_BASE/bin/deps-bench.sh") ;;
+            remote-commands-hold) bench=(--bench "$JOIN_BASE/bin/remote-commands-timing-hold.sh") ;;
+          esac
           share=()
           if [ "$SHARE" = true ]; then
             share=(--share-cmux-rd "$JOIN_BASE/bin/cmux-rd" --viewer-user "$VIEWER_USER" --viewer-home "$VIEWER_HOME" --device-hub "$DEVICE_HUB")
