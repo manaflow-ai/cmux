@@ -99,6 +99,19 @@ seconds_to_reset() {
   fi
 }
 
+# Whether the core or GraphQL budget reads exhausted right now (the read costs nothing). Some gh
+# commands report a refused call as another error: `gh release view` runs a REST and a GraphQL
+# lookup and, when both fail, prefers saying "release not found", so a REST lookup refused for the
+# rate limit read as a missing release and failed the job at once (run 46240257631, 2026-11-29).
+budget_exhausted() {
+  local reset
+  reset="$("$REAL_GH" api rate_limit --jq \
+    '[.resources.core, .resources.graphql] | map(select(.remaining == 0) | .reset) | max // 0' \
+    2>/dev/null || echo 0)"
+  case "$reset" in '' | *[!0-9]*) return 1 ;; esac
+  [ "$reset" -gt "$(date +%s)" ]
+}
+
 # Seconds until the core budget resets, for --reserve.
 seconds_to_reset_core() {
   local now reset
@@ -156,11 +169,24 @@ log_refusal() {
   fi
 }
 
+# Seconds this job may still wait: its total, and (when the job set JOB_END_EPOCH from its
+# timeout-minutes) the time to 90 s before the runner cancels it. Inline, not sourced from
+# job_deadline.sh: --install copies this file alone. A wait past the job's end is not a wait,
+# it is a cancel with no verdict.
+room_left() {
+  local left=$((max_total - $(waited_so_far))) end="${JOB_END_EPOCH:-}"
+  case "$end" in '' | *[!0-9]*) ;; *)
+    end=$((end - ${JOB_DEADLINE_LEAVE_SECONDS:-90} - $(date +%s)))
+    [ "$end" -ge "$left" ] || left="$end" ;;
+  esac
+  echo "$left"
+}
+
 # Sleep for $1 seconds within this job's total, logging why. Fails when the total is spent.
 wait_for_budget() {
   local want="$1" why="$2" spent remaining
   spent="$(waited_so_far)"
-  remaining=$((max_total - spent))
+  remaining="$(room_left)"
   [ "$remaining" -gt 0 ] || return 1
   [ "$want" -le "$remaining" ] || want="$remaining"
   # Reserved before sleeping, so a caller's timeout that kills this mid-wait still leaves it counted.
@@ -235,16 +261,26 @@ while :; do
   fi
   rc=$?
   [ "$rc" -ne 0 ] || { gave_up=""; break; }
+  limited=""
   if grep -qiE 'rate limit exceeded|secondary rate limit|abuse detection|too many requests|HTTP 429' "$work/err" "$work/out"; then
-    gave_up="was refused for the API rate limit"
+    limited="was refused for the API rate limit"
+  elif ! grep -qE 'HTTP 5[0-9][0-9]|(502 Bad Gateway|503 Service Unavailable|504 Gateway Time-?out)' "$work/err" &&
+    budget_exhausted; then
+    # Any other failure while a budget reads exhausted is taken for a refusal gh reported as
+    # something else; a real error comes back the same after the reset and fails then.
+    limited="failed while the API budget was exhausted (gh can report a refusal as another error)"
+  fi
+  if [ -n "$limited" ]; then
+    gave_up="$limited"
     [ "$try" -lt "$attempts" ] || { gave_up="$gave_up on all $attempts tries"; break; }
     log_refusal "$@"
     read -r want kind <<<"$(seconds_to_reset "$try")"
-    remaining=$((max_total - $(waited_so_far)))
+    remaining="$(room_left)"
     # A budget that resets later than this job may still wait gains nothing from a partial
-    # wait: fail now, naming the reset, instead of sleeping into the same refusal.
+    # wait: fail now, naming the reset, instead of sleeping into the same refusal (or the runner's cancel).
     if [ "$kind" = reset ] && [ "$want" -gt "$remaining" ]; then
-      gave_up="$gave_up; the budget resets in ${want}s, past this job's ${remaining}s left to wait (GH_BUDGET_WAIT_MAX_SECONDS=$max_total)"
+      until_z="$(date -u -d "@$(( $(date +%s) + want ))" +%H:%MZ 2>/dev/null || date -u -r "$(( $(date +%s) + want ))" +%H:%MZ 2>/dev/null || echo "in ${want}s")"
+      gave_up="$gave_up; rate-limited until $until_z, past this job's ${remaining}s left to wait (GH_BUDGET_WAIT_MAX_SECONDS=$max_total, JOB_END_EPOCH=${JOB_END_EPOCH:-unset}). Rerun after $until_z"
       break
     fi
     wait_for_budget "$want" "gh ${1:-} ${2:-} $gave_up (try $try of $attempts)" ||
