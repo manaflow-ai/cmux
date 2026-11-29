@@ -5818,6 +5818,62 @@ class UnreadPartFirstTests(unittest.TestCase):
                              "a store from another tip says nothing of this one")
             self.assertEqual(cron.goal_harness_fixed(self.goal_tip(), state["current"], self.OLD), [], "no newer tip")
 
+    def product_tip(self, stored_at=None):
+        """Tip OLD mid-way with chat-anim (goal typing-latency) still to do, as tip e21b12629599 on 2026-11-29 when the
+        typing fix cmux#65109 merged after it."""
+        state = cron.empty_state(T0)
+        cron.decide(state, T0, self.OLD, None, lambda sha: ALL, None)
+        cur = state["current"]
+        for name in [n for n in cur["parts_todo"] if n not in ("wake", "power", "coord-sim", "chat-anim")]:
+            cron.record_part(cur, name, {"state": "done", "worker": cron.BENCH_WORKER}, "u", T0)
+        when = cron.iso(stored_at or (T0 - datetime.timedelta(hours=cron.PART_STALE_HOURS + 1)))
+        state["part_stored"] = {n: {"sha": "c" * 40, "at": when if n == "chat-anim" else cron.iso(T0), "rows": 1}
+                                for n in ALL if n != "build"}
+        self.assertIn("chat-anim", cur["parts_todo"])
+        return state
+
+    def test_a_goal_part_not_run_yet_gives_way_to_a_product_fix_at_once(self):
+        # 2026-11-29: tip e21b12629599 had chat-anim still to do when cmux#65109 (2c0e0a14) fixed typing latency in
+        # webviews/src/agent-session; chat-anim would have timed the code without it.
+        state = self.product_tip()
+        seen = []
+        with mock.patch.object(cron, "harness_changed", lambda a, b, paths: seen.append((a, b, tuple(paths))) or True):
+            self.assertTrue(cron.wants_newest(state, state["current"], self.NEW))
+            self.assertEqual(cron.goal_product_fixed(state, state["current"], self.NEW), ["chat-anim"])
+            cron.decide(state, at(1), None, None, lambda sha: ALL, None, newest=self.NEW)
+        cur = state["current"]
+        self.assertEqual(seen[0], (self.OLD, self.NEW, ("webviews/src/agent-session",)))
+        self.assertIn("superseded", cur, "no SUPERSEDE_AFTER_HOURS hold")
+        self.assertIn("chat-anim", cur["superseded"]["why"])
+        self.assertFalse([n for n in cur["parts_todo"] if not cron.is_linux_part(n)], "its Mac parts gave way")
+        self.assertEqual(cur["parts"]["chat-anim"]["state"], "superseded")
+        # The next tip runs chat-anim first, and gives way to no later product change before it has.
+        cron.record_part(cur, "coord-sim", {"state": "done", "worker": cron.LEGACY_LINUX_CLASS}, "u", at(2))
+        d = cron.decide(state, at(3), None, None, lambda sha: ALL, None, newest=self.NEW)
+        self.assertEqual(d["action"], "finish")
+        cron.finish_measurement(state, {}, 16.67, "bench", "r", at(3), None)
+        cron.decide(state, at(3), self.NEW, None, lambda sha: ALL, None)
+        nxt = state["current"]
+        self.assertEqual(nxt["sha"], self.NEW)
+        self.assertEqual([p for p in cron.part_order(state, nxt["parts_todo"], at(3)) if p != "build"][0], "chat-anim")
+        with mock.patch.object(cron, "harness_changed", lambda a, b, paths: True):
+            self.assertEqual(cron.goal_product_fixed(state, nxt, "d" * 40), [], "once in a row: no thrash")
+
+    def test_a_goal_part_keeps_the_rotation_without_a_product_change_or_once_fresh_or_run(self):
+        state = self.product_tip()
+        with mock.patch.object(cron, "harness_changed", lambda a, b, paths: False):
+            self.assertFalse(cron.wants_newest(state, state["current"], self.NEW))
+            cron.decide(state, at(1), None, None, lambda sha: ALL, None, newest=self.NEW)
+        self.assertNotIn("superseded", state["current"], "no product change: the tip's reading is as good")
+        with mock.patch.object(cron, "harness_changed", lambda a, b, paths: True):
+            state = self.product_tip(stored_at=T0)
+            self.assertEqual(cron.goal_product_fixed(state, state["current"], self.NEW), [],
+                             "a fresh store is not due: a busy product path would hand over every tip's Mac")
+            state = self.product_tip()
+            cron.record_part(state["current"], "chat-anim", {"state": "done", "worker": cron.BENCH_WORKER}, "u", T0)
+            self.assertEqual(cron.goal_product_fixed(state, state["current"], self.NEW), [], "it ran already")
+            self.assertEqual(cron.goal_product_fixed(self.product_tip(), state["current"], self.OLD), [], "no newer tip")
+
     def test_an_unread_linux_part_gives_the_tip_in_flight_up_too(self):
         # 2026-11-24: web-ui-orchestrator (cmux#54205) merged after tip b76703549055, 13 of 45 parts in 229 h; as a
         # Linux part it never counted as unread, so it could not run until that tip ended.
