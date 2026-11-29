@@ -854,12 +854,18 @@ FAKE_GH = """#!/usr/bin/env bash
 # gh api repos/R/actions/variables/NAME --jq .value, answered from $FAKE_VARS.
 name="${2##*/}"
 if [ -e "$FAKE_VARS/$name.error" ]; then echo "HTTP 500: server error" >&2; exit 1; fi
+# NAME.flaky holds how many reads fail (a TLS timeout) before the value answers.
+if [ -e "$FAKE_VARS/$name.flaky" ]; then
+  left="$(cat "$FAKE_VARS/$name.flaky")"
+  if [ "$left" -gt 0 ]; then echo $((left - 1)) > "$FAKE_VARS/$name.flaky"; echo 'Get "x": net/http: TLS handshake timeout' >&2; exit 1; fi
+fi
 if [ ! -e "$FAKE_VARS/$name" ]; then echo "HTTP 404: Not Found" >&2; exit 1; fi
 cat "$FAKE_VARS/$name"
 """
 
 
-def run_gate(variables: dict, *, token: str = "app-token", track: str = "nightly-next", source: str = "own"):
+def run_gate(variables: dict, *, token: str = "app-token", track: str = "nightly-next", source: str = "own",
+             flaky: dict | None = None):
     """Run the real Final publication gate against a fake gh: each key of
     variables is a live cmux variable; the value None makes it unreadable."""
     gate = step(workflow()["jobs"]["publish-nightly"], "Final publication gate")
@@ -872,6 +878,8 @@ def run_gate(variables: dict, *, token: str = "app-token", track: str = "nightly
         gh.chmod(0o755)
         for name, value in variables.items():
             (work / "vars" / (name if value is not None else f"{name}.error")).write_text(value or "")
+        for name, failures in (flaky or {}).items():
+            (work / "vars" / f"{name}.flaky").write_text(str(failures))
         output = work / "output"
         output.touch()
         env = dict(
@@ -896,6 +904,7 @@ def run_gate(variables: dict, *, token: str = "app-token", track: str = "nightly
             SHELF_CHECK="success",
             SHELF_CHECK_SHA="a" * 40,
             NIGHTLY_KNOWN_BAD_LIST_FILE=str(work / "known-bad.json"),
+            VAR_READ_BACKOFF="0",
         )
         (work / "known-bad.json").write_text('{"pairs": []}')
         result = subprocess.run(["bash", "-c", gate["run"]], cwd=ROOT, env=env, capture_output=True, text=True)
@@ -958,6 +967,14 @@ class WriterGateTests(unittest.TestCase):
     def test_an_unreadable_writer_refuses(self):
         self.assert_refused(run_gate({"NIGHTLY_NEXT_WRITER": None}), "NIGHTLY_NEXT_WRITER read live is unreadable")
         self.assert_refused(run_gate({"NIGHTLY_NEXT_WRITER": "mac"}, token=""), "could not be minted")
+
+    def test_a_transient_read_failure_is_retried(self):
+        # Run 46222275131: one TLS handshake timeout on this read refused the build and left NIGHTLY stale.
+        result = run_gate({"NIGHTLY_NEXT_WRITER": "mac"}, flaky={"NIGHTLY_NEXT_WRITER": 2})
+        self.assertNotIn("refused", result.output, result.stdout + result.stderr)
+        self.assertIn("Variable read retried", result.stderr)
+        self.assert_refused(run_gate({"NIGHTLY_NEXT_WRITER": "mac"}, flaky={"NIGHTLY_NEXT_WRITER": 9}),
+                            "NIGHTLY_NEXT_WRITER read live is unreadable")
 
     def test_a_recovered_build_is_refused_before_its_lineage_check(self):
         result = run_gate({"NIGHTLY_NEXT_WRITER": "linux"}, source="recovered")

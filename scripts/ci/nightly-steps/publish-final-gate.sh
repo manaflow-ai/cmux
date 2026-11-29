@@ -23,12 +23,22 @@ stand_down() {
 # var NAME: the live value without whitespace (status 0), nothing when the
 # variable does not exist (404, status 3), or the error (status 1). The status,
 # not the value, says unset, so no value can pass for a missing variable.
+# A failed read is retried (VAR_READ_TRIES, default 4, VAR_READ_BACKOFF seconds
+# times the try between them): one TLS handshake timeout refused build
+# 4622227513101 (run 46222275131) and left NIGHTLY 2 h stale. A 404 is an
+# answer, not a failure, so it is not retried.
 var() {
-  local out
-  if out="$(GH_TOKEN="$WRITER_TOKEN" gh api "repos/$GITHUB_REPOSITORY/actions/variables/$1" --jq .value 2>"$RUNNER_TEMP/var.err")"; then
-    tr -d '[:space:]' <<<"$out"; return 0
-  fi
-  if grep -q "HTTP 404" "$RUNNER_TEMP/var.err"; then return 3; fi
+  local out try=1 tries="${VAR_READ_TRIES:-4}"
+  while :; do
+    if out="$(GH_TOKEN="$WRITER_TOKEN" gh api "repos/$GITHUB_REPOSITORY/actions/variables/$1" --jq .value 2>"$RUNNER_TEMP/var.err")"; then
+      tr -d '[:space:]' <<<"$out"; return 0
+    fi
+    if grep -q "HTTP 404" "$RUNNER_TEMP/var.err"; then return 3; fi
+    [ "$try" -lt "$tries" ] || break
+    echo "::warning title=Variable read retried::$1 read $try of $tries failed: $(tr '\n' ' ' < "$RUNNER_TEMP/var.err")" >&2
+    sleep "$(( ${VAR_READ_BACKOFF:-3} * try ))"
+    try=$((try + 1))
+  done
   tr '\n' ' ' < "$RUNNER_TEMP/var.err"; return 1
 }
 if [ "$TRACK" = nightly-next ]; then
