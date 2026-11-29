@@ -65,4 +65,7 @@ pub use search_index::{
 };
 pub use search_syntax::SearchFilter;
 pub use visit_stores::{Removal, VisitStores, profile_file_name, profile_from_file_name};
-pub use visits::{MAX_VISITS, NewVisit, RETENTION_MS, Visit, VisitActor, VisitStore, VisitSummary};
+pub use visits::{
+    AppliedSync, LocalVisitChange, MAX_VISITS, NewVisit, RETENTION_MS, RemoteVisitChange,
+    SyncedVisit, Visit, VisitActor, VisitStore, VisitSummary, is_visit_uid,
+};

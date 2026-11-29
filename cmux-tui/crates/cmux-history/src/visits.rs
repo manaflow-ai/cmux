@@ -26,7 +26,7 @@ const MAX_IMPORT_URL_BYTES: i64 = 8_192;
 const MAX_IMPORT_TITLE_BYTES: i64 = 1_024;
 const MAX_IMPORT_TAB_BYTES: i64 = 1_024;
 
-const SCHEMA_VERSION: i64 = 7;
+const SCHEMA_VERSION: i64 = 8;
 
 /// SQL for a new stable visit id: 128 bits from SQLite's CSPRNG, as lowercase hex.
 const NEW_UID_SQL: &str = "lower(hex(randomblob(16)))";
@@ -208,6 +208,8 @@ impl VisitStore {
                WHEN NEW.uid IS NULL
                BEGIN UPDATE visits SET uid = {NEW_UID_SQL} WHERE id = NEW.id; END;"
         ))?;
+        // Schema 8: the history sync change feed (RFD 0125 D8 step 3).
+        sync::prepare(&transaction)?;
         let searchable = transaction
             .prepare("SELECT 1 FROM pragma_table_info('visits') WHERE name = 'search'")?
             .exists([])?;
@@ -591,6 +593,7 @@ impl VisitStore {
         // A backup never outlives normal history (ff, 2026-10-06).
         transaction
             .execute("DELETE FROM removed_visits WHERE visit_time_ms < ?1", params![cutoff])?;
+        sync::prune(&transaction, cutoff)?;
         let mut removed =
             transaction.execute("DELETE FROM visits WHERE visit_time_ms < ?1", params![cutoff])?;
         removed += transaction.execute(
@@ -891,10 +894,14 @@ fn move_aside(path: &Path) -> Result<(), HistoryError> {
 
 #[path = "visits_search.rs"]
 mod search;
+
+#[path = "visits_sync.rs"]
+mod sync;
 use search::{
     INDEX_DRIVE_CAP, URL_STATS_BUILD_SQL, URL_STATS_PAGE_SQL, URL_STATS_READ_SQL, URL_STATS_SQL,
     VISITS_FTS_SQL, VISITS_TAIL_SQL, VISITS_VOCAB_SQL, settle_url_stats,
 };
+pub use sync::{AppliedSync, LocalVisitChange, RemoteVisitChange, SyncedVisit, is_visit_uid};
 
 #[cfg(test)]
 #[path = "visits_summaries_tests.rs"]

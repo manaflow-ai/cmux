@@ -12,8 +12,13 @@
 //!   Whether the server may also hold an escrowed copy is Leo's call (RFD item [irreversible] 2), so it is a
 //!   switch, [`keys::EscrowPolicy`], whose default is [`keys::EscrowPolicy::None`]. Nothing here stores tabs on a
 //!   server yet.
+//! - [`sealed`] and [`history`] (order step 3): sealed records over cmux-platform `POST /v1/sync/browser/sealed`,
+//!   which reads only their headers. Page visits travel there named by their stable uid, the actor with them;
+//!   [`history::sync_history_once`] is one round. It runs only when `browser.sync.history` is on (off by default).
 
 pub mod envelope;
+pub mod history;
 pub mod keys;
 pub mod records;
+pub mod sealed;
 pub mod settings;
