@@ -176,9 +176,9 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
             root = Path(tmp)
             call = "on:\n  workflow_call:\njobs:\n"
             (root / "fast-tier.yml").write_text(call + "  swift:\n    runs-on: ${{ vars.CI_COMPILE_CHECK_GATEWAY }}\n")
-            (root / "tip.yml").write_text(call + "  compile:\n    runs-on: glaeda-gateway-xcode-26.6\n")
-            (root / "ok.yml").write_text(call + "  swift-fleet:\n    runs-on: glaeda-gateway-xcode-26.6\n")
-            (root / "direct.yml").write_text("on:\n  workflow_dispatch:\njobs:\n  bench:\n    runs-on: glaeda-gateway-xcode-26.6\n")
+            (root / "tip.yml").write_text(call + "  compile:\n    runs-on: glaeda-gateway-xcode-27.2\n")
+            (root / "ok.yml").write_text(call + "  swift-fleet:\n    runs-on: glaeda-gateway-xcode-27.2\n")
+            (root / "direct.yml").write_text("on:\n  workflow_dispatch:\njobs:\n  bench:\n    runs-on: glaeda-gateway-xcode-27.2\n")
             self.assertEqual(reusable_gateway_jobs_the_hook_refuses(root), ["fast-tier.yml#swift", "tip.yml#compile"])
 
     def test_moved_jobs_run_on_linux_with_the_checked_client(self) -> None:

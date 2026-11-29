@@ -18,7 +18,7 @@ from test_ci_tui_routes_avoid_nightly_label import route  # noqa: E402
 
 WORKFLOW = ROOT / ".github" / "workflows" / "cmux-tui-build-package.yml"
 CALLER = ROOT / ".github" / "workflows" / "cmux-tui-artifacts.yml"
-RETRY_MAC = "glaeda-side-std-xcode-26.6"
+RETRY_MAC = "glaeda-side-std-xcode-27.2"
 RETRY_LINUX = "cmux-gcp-nightly-x64"
 # The build legs' retry: the nightly's on-demand one-job JIT label, off the spot pool (cmuxterm-hq#36618).
 RETRY_LINUX_BUILD = "cmux-gcp-nightly-jit-x64"

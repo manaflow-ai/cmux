@@ -351,7 +351,7 @@ jobs:
     # stalled or full label. Without one, and for rescue=owned (the switch off), it takes its rescue_pool, another
     # owned pool than the one the earlier build sat on. A rescue never reaches Blacksmith macOS any other way.
     # FFI_POOL: vars.CI_FFI_RELEASE_POOL, when set, is this build's own owned pool (one trusted runner that
-    # refuses PR jobs: glaeda-promote-trusted-light-xcode-26.6), every attempt, push or dispatch. Only this
+    # refuses PR jobs: glaeda-promote-trusted-light-xcode-27.2), every attempt, push or dispatch. Only this
     # workflow reads it, so cmux-next.yml's push Release compile keeps vars.CI_NEXT_PROMOTE_POOL. Unset keeps
     # the routes below.
     # RELEASE_FIRST (claude-sr2-coord, 2026-11-16: "release and pin jobs ...

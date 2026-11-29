@@ -19,7 +19,7 @@ class XcodePinAudit(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             apps_dir = Path(temporary)
             old = apps_dir / "Xcode_26.3.app"
-            new = apps_dir / "Xcode_26.6.app"
+            new = apps_dir / "Xcode_27.2.app"
             for app in (old, new):
                 (app / "Contents" / "Developer").mkdir(parents=True)
             with patch.object(audit, "version", side_effect=lambda app: "26.3" if app == old else "26.5"):
@@ -31,7 +31,7 @@ class XcodePinAudit(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             apps_dir = Path(temporary)
             actual = apps_dir / "Xcode.app"
-            newer = apps_dir / "Xcode_26.6.app"
+            newer = apps_dir / "Xcode_27.2.app"
             for app in (actual, newer):
                 (app / "Contents" / "Developer").mkdir(parents=True)
             link = apps_dir / "Xcode_26.3.app"
@@ -52,7 +52,7 @@ class XcodePinAudit(unittest.TestCase):
     def test_exact_reports_every_xcode_off_the_pin(self):
         with tempfile.TemporaryDirectory() as temporary:
             apps_dir = Path(temporary)
-            pinned, old = apps_dir / "Xcode_27.2.app", apps_dir / "Xcode_26.6.app"
+            pinned, old = apps_dir / "Xcode_27.2.app", apps_dir / "Xcode_27.2.app"
             for app in (pinned, old):
                 (app / "Contents" / "Developer").mkdir(parents=True)
             (apps_dir / "Xcode.app").symlink_to(pinned, target_is_directory=True)
