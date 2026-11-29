@@ -10,7 +10,7 @@
 //! client shows as "update available"; the next upgrade, a rerun of this verb or a reboot applies it.
 //! A reply it cannot read counts as busy (fails closed), as in the updater.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -57,7 +57,7 @@ pub trait Machine {
     /// Every logged-in user's busy acpmux sessions; Err when one could not be read.
     fn busy(&mut self) -> Result<Vec<String>, String>;
     /// Restart what runs replaced code: cmux-host.service if active, each user's acpmux.service
-    /// whose executable the upgrade replaced. The names of what it restarted.
+    /// whose ExecStart is the package's acpmux (the binary the upgrade replaced). The names of what it restarted.
     fn restart(&mut self) -> Result<Vec<String>, String>;
     fn sleep(&mut self, d: Duration);
     fn elapsed(&self) -> Duration;
@@ -183,9 +183,14 @@ pub fn logins_in(out: &str) -> Vec<Login> {
         .collect()
 }
 
-/// Whether `/proc/PID/exe` (its link text) is the package's `path` that an upgrade replaced.
-pub fn replaced(exe_link: &str, path: &str) -> bool {
-    exe_link.strip_suffix(" (deleted)") == Some(path)
+/// Whether a unit's `ExecStart` (`systemctl show -p ExecStart --value`: `{ path=/usr/bin/acpmux ;
+/// argv[]=... }`) runs the package's `path`, the binary the upgrade replaced. A unit of another
+/// build (an app's bundled acpmux, the Cloud store's) is not the package's to restart.
+pub fn runs_package_binary(exec_start: &str, path: &str) -> bool {
+    exec_start
+        .split(';')
+        .filter_map(|f| f.trim().trim_start_matches('{').trim().strip_prefix("path="))
+        .any(|p| p.trim() == path)
 }
 
 struct Real {
@@ -247,16 +252,6 @@ fn user_busy(login: &Login) -> Result<Vec<String>, String> {
     Ok(busy.into_iter().map(|s| format!("{who}/{s}")).collect())
 }
 
-fn exe_link(pid: &str) -> Option<String> {
-    let pid = pid.trim();
-    if pid.is_empty() || pid == "0" {
-        return None;
-    }
-    std::fs::read_link(PathBuf::from(format!("/proc/{pid}/exe")))
-        .ok()
-        .map(|p| p.to_string_lossy().into_owned())
-}
-
 impl Machine for Real {
     fn busy(&mut self) -> Result<Vec<String>, String> {
         let mut all = Vec::new();
@@ -270,13 +265,13 @@ impl Machine for Real {
         let mut done = Vec::new();
         // Each user's acpmux first, so the new cmux-host sees the new acpmux.
         for login in logins()? {
-            let Some((_, pid)) = as_user(
+            let Some((_, exec)) = as_user(
                 &login,
-                &["systemctl", "--user", "show", "-p", "MainPID", "--value", ACPMUX_UNIT],
+                &["systemctl", "--user", "show", "-p", "ExecStart", "--value", ACPMUX_UNIT],
             ) else {
                 continue;
             };
-            if !exe_link(&pid).is_some_and(|l| replaced(&l, PACKAGE_ACPMUX)) {
+            if !runs_package_binary(&exec, PACKAGE_ACPMUX) {
                 continue;
             }
             match as_user(&login, &["systemctl", "--user", "try-restart", ACPMUX_UNIT]) {
@@ -429,8 +424,10 @@ mod tests {
             logins_in(out),
             vec![Login { uid: 1000, name: "leo".into() }, Login { uid: 999, name: "cmux".into() }]
         );
-        assert!(replaced("/usr/bin/acpmux (deleted)", PACKAGE_ACPMUX));
-        assert!(!replaced("/usr/bin/acpmux", PACKAGE_ACPMUX));
-        assert!(!replaced("/opt/cmux/current/bin/acpmux (deleted)", PACKAGE_ACPMUX));
+        let ours = "{ path=/usr/bin/acpmux ; argv[]=/usr/bin/acpmux daemon run ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }";
+        assert!(runs_package_binary(ours, PACKAGE_ACPMUX));
+        let store = "{ path=/opt/cmux/current/bin/acpmux ; argv[]=/opt/cmux/current/bin/acpmux daemon run ; ignore_errors=no }";
+        assert!(!runs_package_binary(store, PACKAGE_ACPMUX));
+        assert!(!runs_package_binary("", PACKAGE_ACPMUX));
     }
 }
