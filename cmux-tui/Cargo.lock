@@ -17,6 +17,7 @@ dependencies = [
  "arc-swap",
  "async-trait",
  "axum",
+ "backtrace",
  "base64",
  "blake2",
  "bytes",
@@ -2155,6 +2156,7 @@ dependencies = [
 name = "cmux-design-core"
 version = "0.1.0"
 dependencies = [
+ "cmux-motion",
  "serde",
  "serde_json",
 ]
@@ -3171,6 +3173,15 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+]
+
+[[package]]
+name = "cmux-screen-stream"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
