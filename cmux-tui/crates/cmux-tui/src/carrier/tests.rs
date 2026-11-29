@@ -903,3 +903,30 @@ async fn a_park_allocated_before_any_key_asks_once_more_and_pins_only_a_key() {
     let failure = park_for_key(allocated(), keyless, every).await.unwrap_err();
     assert_eq!(failure, Failure::fatal(Step::Ticket, "the machine has no daemon key"));
 }
+
+#[test]
+fn ticket_split_reads_the_platforms_server_timing_into_the_phases_line() {
+    use super::answer::ticket_split;
+    use super::contract::with_ticket_split;
+    assert_eq!(
+        ticket_split("auth;dur=3, resume;dur=0, scope;dur=1400, sign;dur=5").as_deref(),
+        Some("auth:3,resume:0,scope:1400,sign:5")
+    );
+    // Fractions keep their whole ms; a desc-only, oddly named or unparsable entry is left out.
+    assert_eq!(
+        ticket_split(
+            r#"auth;dur=2.7, calls;desc="3", Bad;dur=1, x y;dur=1, scope;dur=-1, sign;dur=4"#
+        )
+        .as_deref(),
+        Some("auth:2,sign:4")
+    );
+    assert_eq!(ticket_split(""), None);
+    assert_eq!(ticket_split("calls;desc=\"1\""), None);
+    let line =
+        "carrier.phases machine=vm_x phase=connect outcome=ok ticket_ms=1 ms=2 net=wifi region=r\n";
+    assert_eq!(
+        with_ticket_split(line.to_owned(), Some("auth:3,scope:1400")),
+        "carrier.phases machine=vm_x phase=connect outcome=ok ticket_ms=1 ms=2 net=wifi region=r ticket_split=auth:3,scope:1400\n"
+    );
+    assert_eq!(with_ticket_split(line.to_owned(), None), line);
+}
