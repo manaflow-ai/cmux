@@ -89,7 +89,9 @@ pub(super) fn shown_name(m: &SessionMeta) -> Option<String> {
         })
     };
     let raw_id = is_raw_id(bare);
+    // A Chief's machine names (`optchat-sub-…`) are no one's name (sessionList.ts `isOpaqueName`).
     if !m.name.trim().is_empty()
+        && !bare.starts_with("optchat-")
         && !generated(Some(m.harness.as_str()))
         && !generated(m.family.as_deref())
         && !raw_id

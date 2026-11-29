@@ -16,9 +16,12 @@ fn a_fork_keeps_the_name_its_chat_showed() {
     let kept = |m: &SessionMeta| fork_title(m);
     let title = "GitHub Screen Layout";
     // An opaque or generated name: the chat showed its title.
-    for (name, harness) in
-        [("antigravity-4", "claude"), ("claude-3", "claude"), ("codex-fork", "codex")]
-    {
+    for (name, harness) in [
+        ("antigravity-4", "claude"),
+        ("claude-3", "claude"),
+        ("codex-fork", "codex"),
+        ("optchat-sub-home", "claude"),
+    ] {
         assert_eq!(
             kept(&meta(name, harness, Some(title), Some(GENERATED))),
             (Some(title.to_owned()), Some(KEPT.to_owned())),
