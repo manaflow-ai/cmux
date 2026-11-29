@@ -76,7 +76,9 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 # Text in a runs-on expression that means "this can be a Mac". Owned Mac pools
 # are glaeda-* labels and the repository variables that name them.
 MACOS_HINT = re.compile(
-    r"macos|glaeda-|MACOS_RUNNER|CI_SIDE_LANE_RUNNER|CI_LIGHT_LANE_RUNNER"
+    # mac-*: RFD 0185's unified Mac labels (mac-gateway, mac-gui, mac-std, mac-nightly, mac-dev; cmux#61222 renamed
+    # glaeda-gateway-xcode-26.6 and the rest to them).
+    r"macos|glaeda-|\bmac-[a-z]|MACOS_RUNNER|CI_SIDE_LANE_RUNNER|CI_LIGHT_LANE_RUNNER"
     # inputs.nightly_runner is a boolean (cmux-tui-build-package.yml: take the nightly Linux pool), not a label.
     r"|CI_NEXT_[A-Z_]*POOL|CI_SEED_TRUSTED_POOL|(?<!inputs\.)NIGHTLY_[A-Z_]*(RUNNER|POOL)"
     r"|pr_[a-z_]*runner|macos_runner|mini_runner|pick-nightly-build-runner\.outputs\.helper"
@@ -140,7 +142,8 @@ POOL_FLEET_MEMBERS = ("cmux-fleet-linux-x64",)
 
 # Nightlies never run on Blacksmith (user, 2026-10-30): a nightly route's overflow is our own
 # nightly-only pool, the nightly build slot, or an ephemeral hosted Ubuntu runner.
-NIGHTLY_OVERFLOW = ("'glaeda-nightly-only-m4pro'", "'glaeda-nightly-std-xcode-26.6'", "'ubuntu-24.04'")
+# 'mac-nightly' is RFD 0185's name for 'glaeda-nightly-std-xcode-26.6' (cmux#61222 renamed it in nightly.yml).
+NIGHTLY_OVERFLOW = ("'glaeda-nightly-only-m4pro'", "'glaeda-nightly-std-xcode-26.6'", "'mac-nightly'", "'ubuntu-24.04'")
 
 
 def nightly_overflow_term(term: str) -> bool:
