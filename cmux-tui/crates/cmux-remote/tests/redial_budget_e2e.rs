@@ -510,7 +510,9 @@ async fn silent_link_gap(suspect_after: Option<Duration>) -> (Duration, Harness)
         .await
         .expect("the silent link was never replaced")
         .unwrap();
-    (start.elapsed(), h)
+    let gap = start.elapsed();
+    eprintln!("suspect_after {suspect_after:?}: the silent link carried nothing for {gap:?}");
+    (gap, h)
 }
 
 /// The gap RFD 0164 A4 closes: without make before break a silent link carries nothing until
