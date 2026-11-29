@@ -95,6 +95,8 @@ OWN_REPOSITORY = {
     "scripts/cmux-next/swift-logic-pr-status.py":
         "merge_base and swift_trees fetch only into `git init --bare` repositories partial_repo just made in its work dir",
     "scripts/ci/ci_receipt.py": "the compare read fetches only into a `git init --bare` temporary repository it just made",
+    "scripts/cmux-next/media/whats-new-clips.py":
+        "pr_media_git_files fetches only into a `git init --bare` TemporaryDirectory it just made (#67261)",
     "scripts/ci/cmux-next-steps/dev-landing-place-place-the-compile.sh":
         "fetches only into the `git init --bare` $GAP_REPO it just made",
     "webviews/src/agent-session/acpmux/session-info/commandRules.ts":
