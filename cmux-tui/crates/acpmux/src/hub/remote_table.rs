@@ -92,6 +92,7 @@ impl RemoteTable {
 
     /// How many takings of the writer lock found it held and waited off the worker, since
     /// start (a gauge for `daemon status`-style reads and the tests).
+    #[cfg(test)]
     pub(crate) fn contended() -> u64 {
         CONTENDED.load(std::sync::atomic::Ordering::Relaxed)
     }

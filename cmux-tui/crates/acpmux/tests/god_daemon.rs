@@ -2210,12 +2210,13 @@ fn paired_rounds(
     let (mut sized, mut low) = (Rounds::default(), Rounds::default());
     for round in 0..rounds {
         let floor_asks = floor_params(floor, round);
+        // Which side asks first alternates per round, so neither always pays the cold start.
         let ok = if round % 2 == 0 {
-            low.take(&mut floor.rpc, method, round, &floor.prepared, floor_asks)
-                && sized.take(rpc, method, round, prepared, params(round))
+            let floor_ok = low.take(&mut floor.rpc, method, round, &floor.prepared, floor_asks);
+            floor_ok && sized.take(rpc, method, round, prepared, params(round))
         } else {
-            sized.take(rpc, method, round, prepared, params(round))
-                && low.take(&mut floor.rpc, method, round, &floor.prepared, floor_asks)
+            let sized_ok = sized.take(rpc, method, round, prepared, params(round));
+            sized_ok && low.take(&mut floor.rpc, method, round, &floor.prepared, floor_asks)
         };
         if !ok {
             break;
@@ -2601,7 +2602,7 @@ fn size_run(label: &str, bytes: u64) -> Value {
     };
     let (forward_us, _, forward_error) = paired_rounds(
         &mut rpc,
-        floor.as_deref_mut(),
+        floor,
         "_acpmux/events",
         rounds,
         &prepared,

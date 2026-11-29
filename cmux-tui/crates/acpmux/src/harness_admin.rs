@@ -661,17 +661,6 @@ fn existing_endpoint(text: &str) -> Option<ExistingEndpoint> {
     })
 }
 
-/// Give an older endpoint profile an identity before it first delivers a Cloud credential.
-pub(crate) fn identify_endpoint(path: &Path) -> Result<(), AdminError> {
-    let dir = path.parent().ok_or_else(|| AdminError::Invalid("missing endpoint folder".into()))?;
-    let _one = lock_endpoint_adds(dir)?;
-    let text = std::fs::read_to_string(path).map_err(failed)?;
-    if existing_endpoint(&text).is_some_and(|endpoint| endpoint.credential_instance.is_none()) {
-        write_endpoint_instance(path, &text)?;
-    }
-    Ok(())
-}
-
 fn write_endpoint_instance(path: &Path, text: &str) -> Result<(), AdminError> {
     let text =
         crate::agent_credentials::with_stored_instance(text, &uuid::Uuid::new_v4().to_string());

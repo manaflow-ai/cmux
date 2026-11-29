@@ -1144,7 +1144,6 @@ impl OutboxState {
             Ok(())
         };
         let written = crate::qos::off_worker(|| write(&lines));
-        drop(write);
         // Failed writes never advance saved. A retry of the same in-memory intent
         // must try the write again before it can report success.
         if let Err(e) = written {

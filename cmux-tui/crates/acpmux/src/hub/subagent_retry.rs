@@ -304,6 +304,7 @@ const MAX_HINTED_WAIT_MS: u64 = 3_600_000;
 /// The wait before attempt `attempts + 1`: the configured `delay`, staggered per chat, or the
 /// failure's own `retry after Ss` when later (jittered as a turn's capacity continuation, at
 /// most [`MAX_HINTED_WAIT_MS`]).
+#[cfg(test)]
 fn retry_wait(delay: u64, failure: &Failure, session_id: &str, attempts: usize) -> u64 {
     let base = super::auto_resume::staggered(delay, session_id);
     with_reset_hint(base, failure, session_id, attempts, crate::store::now_ms())

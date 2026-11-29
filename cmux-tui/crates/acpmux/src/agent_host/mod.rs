@@ -446,7 +446,7 @@ impl SpawnSpec {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum BootstrapReply {
-    Ready { record: HostRecord },
+    Ready { record: Box<HostRecord> },
     SpawnFailed { message: String },
 }
 

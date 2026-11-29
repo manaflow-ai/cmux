@@ -294,8 +294,6 @@ where
     R: Fn() -> Option<(Duration, String)>,
 {
     let mut kept_after_owner = false;
-    // Whether the last wait was a relaunch's: its stop says the relaunch did not come.
-    let mut waited_relaunch: Option<String> = None;
     loop {
         let gone = *owner_gone.borrow_and_update();
         // The guard `wait_for` returns is a lock: read from it and drop it before any await.
@@ -311,6 +309,8 @@ where
             _ = owner_exits => continue,
         };
         let Ok(seen) = seen else { return std::future::pending().await };
+        // Whether this wait is a relaunch's: its stop says the relaunch did not come.
+        let waited_relaunch: Option<String>;
         let wait = if gone {
             let short = if kept_after_owner {
                 owner_exit::OWNER_KEPT_RECHECK

@@ -3,6 +3,9 @@
 
 pub(crate) mod grok_hook;
 mod oauth;
+// OpenRouter sign-in (#54956) has no caller in the daemon yet; its tests run it. Wiring a
+// caller drops these cfg(test) gates.
+#[cfg(test)]
 pub(crate) mod openrouter;
 #[cfg(test)]
 mod tests;
@@ -16,6 +19,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex as AsyncMutex, watch};
+#[cfg(test)]
 use tokio::time::Instant;
 
 use crate::routes::{self, RouteFile, RouteKind};
@@ -111,18 +115,7 @@ impl Provider {
         self.store(home).delete(id).map_err(|error| error.code())
     }
 
-    #[cfg(unix)]
-    pub(crate) fn copilot_access_matches(
-        home: &Path,
-        id: &str,
-        token: &str,
-    ) -> Result<bool, Failure> {
-        Ok(Self::Copilot
-            .read(home, id)?
-            .is_some_and(|record| !record.access_token.is_empty() && record.access_token == token))
-    }
-
-    #[cfg(unix)]
+    #[cfg(all(unix, test))]
     pub(crate) async fn forget_lapsed_copilot(
         home: PathBuf,
         id: String,
@@ -232,12 +225,14 @@ pub(crate) struct Begun {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SignIn {
     Device(Provider),
+    #[cfg(test)]
     OpenRouter,
 }
 
 struct Attempt {
     sign_in: SignIn,
     request: Option<DeviceRequest>,
+    #[cfg(test)]
     started: Instant,
     cancel: watch::Sender<bool>,
     state: watch::Receiver<Status>,
@@ -291,6 +286,7 @@ impl Service {
         lock
     }
 
+    #[cfg(test)]
     fn previous_pending(&self, sign_in: SignIn) -> Option<Arc<Attempt>> {
         let mut attempts = self.attempts.lock().unwrap_or_else(|poison| poison.into_inner());
         attempts.retain(|_, attempt| {
@@ -367,6 +363,7 @@ impl Service {
         let attempt = Arc::new(Attempt {
             sign_in,
             request: Some(request),
+            #[cfg(test)]
             started: Instant::now(),
             cancel,
             state: receiver,
@@ -448,6 +445,7 @@ impl Service {
         Ok(Self::stop(self.attempt(id)?.as_ref()).await)
     }
 
+    #[cfg(test)]
     pub async fn token(
         &self,
         provider: Provider,
