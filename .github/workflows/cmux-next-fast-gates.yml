@@ -817,6 +817,7 @@ jobs:
     outputs:
       swift: ${{ steps.route.outputs.swift }}
       rust: ${{ steps.route.outputs.rust }}
+      locks: ${{ steps.route.outputs.locks }}
     steps:
       - name: Checkout the merge ref
         if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
@@ -844,18 +845,21 @@ jobs:
         timeout-minutes: 1
         run: |
           set -euo pipefail
-          swift=false rust=false
+          swift=false rust=false locks=false
           if base="$(git rev-parse -q --verify 'HEAD^2^{commit}' >/dev/null && git rev-parse HEAD^1)"; then
             changed="$(git diff --no-renames --name-only "$base" HEAD)"
             # The app the build fleet's Debug compile builds is CmuxNext and the macOS packages it links.
             grep -qE '^Packages/macOS/.+(\.swift|/Package\.resolved)$' <<<"$changed" && swift=true
             # What cmux-tui-clippy-changed.py reads as a member change, the lock, the pin or the cargo config.
             grep -qE '^cmux-tui/.+\.rs$|^cmux-tui/(.+/)?Cargo\.(toml|lock)$|^cmux-tui/(rust-toolchain\.toml|clippy\.toml|\.cargo/config\.toml)$|^\.cargo/config\.toml$' <<<"$changed" && rust=true
+            # Any Cargo manifest, lock, toolchain pin or cargo config in any of the tracked workspaces: what
+            # cargo-locks.py check reads (a manifest reaches other workspaces' locks through path dependencies).
+            grep -qE '(^|/)Cargo\.(toml|lock)$|(^|/)rust-toolchain(\.toml)?$|(^|/)\.cargo/' <<<"$changed" && locks=true
           else
             echo "no merge commit (the head conflicts with its base): nothing to route"
           fi
-          echo "swift=$swift rust=$rust"
-          { echo "swift=$swift"; echo "rust=$rust"; } >> "$GITHUB_OUTPUT"
+          echo "swift=$swift rust=$rust locks=$locks"
+          { echo "swift=$swift"; echo "rust=$rust"; echo "locks=$locks"; } >> "$GITHUB_OUTPUT"
 
   # The build fleet's Debug compile of the app at the pull request's head (fleet_compile_result.py --phase app-debug,
   # the swift-canary step's record; naming the pull request submits it, so this read starts it at the push, not when
