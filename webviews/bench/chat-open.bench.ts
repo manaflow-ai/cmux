@@ -667,6 +667,18 @@ try {
               trace.push(
                 `${now.toFixed(0)} drawn: ${count("[data-row-id]")} rows, ${count(".acpmux-minimap__entry")} rail entries, ${count("*")} elements, ${count(".acpmux-composer *, .acpmux-header *")} in composer and header`,
               );
+              nextFrame(() => {
+                const sc = document.querySelector<HTMLElement>(".acpmux-scroll");
+                const box = sc?.getBoundingClientRect();
+                const rows = [...document.querySelectorAll("[data-row-id]")];
+                const inView = box
+                  ? rows.filter((r) => {
+                      const b = r.getBoundingClientRect();
+                      return b.bottom > box.top && b.top < box.bottom && b.height > 0;
+                    }).length
+                  : -1;
+                trace.push(`${performance.now().toFixed(0)} painted: ${rows.length} rows mounted, ${inView} in view (scroller ${box?.height.toFixed(0)} px)`);
+              });
             }
             nextFrame(() => {
               if (state.latest) return;
