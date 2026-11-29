@@ -323,8 +323,33 @@ describe("image inventory grows its builder before the scan (rolls 46085354594, 
 
   test("more vCPU than the shape keeps its vCPU when only memory is short", async () => {
     const calls: unknown[] = [];
-    await growForInventory(fakeVm(calls), () => {}, async () => ({ cpu: 8, memoryMb: 3915, rootMb: 15955 }));
+    let t = 0;
+    await growForInventory(fakeVm(calls), () => {}, async () => ({ cpu: 8, memoryMb: 3915, rootMb: 15955 }), { now: () => t, sleep: async (ms) => { t += ms; } });
     expect(calls).toEqual([{ cpu: 8, memory: 8192 }]);
+  });
+
+  test("the scan waits for the guest to show the grown size (roll 46230316940 read it 407 ms after the call, still 2 vCPU)", async () => {
+    const lines: string[] = [];
+    let t = 0;
+    const base = { cpu: 2, memoryMb: 3915, rootMb: 15955 };
+    const shapes = [base, base, base, { cpu: 4, memoryMb: 3915, rootMb: 15955 }, { cpu: 4, memoryMb: 8011, rootMb: 15955 }];
+    let reads = 0;
+    await growForInventory(fakeVm([]), (l) => lines.push(l), async () => { reads += 1; return shapes.shift() as GuestShape; }, { now: () => t, sleep: async (ms) => { t += ms; } });
+    expect(reads).toBe(5);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toStartWith("INVENTORY shape");
+    expect(lines[0]).toContain('"memoryMb":8011');
+  });
+
+  test("a guest that never shows the size is logged after the wait and the scan runs as it is", async () => {
+    const lines: string[] = [];
+    let t = 0;
+    await growForInventory(fakeVm([]), (l) => lines.push(l), async () => ({ cpu: 2, memoryMb: 3915, rootMb: 15955 }), { now: () => t, sleep: async (ms) => { t += ms; }, waitMs: 5_000 });
+    expect(t).toBeGreaterThanOrEqual(5_000);
+    expect(t).toBeLessThan(6_000);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toStartWith("WARN INVENTORY shape");
+    expect(lines[0]).toContain("did not show 4 vCPU");
   });
 
   test("a failed resize is logged and the scan runs at the size it has", async () => {
