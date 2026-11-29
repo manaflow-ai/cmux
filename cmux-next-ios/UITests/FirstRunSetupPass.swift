@@ -1,21 +1,25 @@
 import XCTest
 
 extension XCUIApplication {
-    /// Mock data's first run, the way a person passes it: "Here's how cmux works" → Continue,
-    /// "Choose a space" → `team` (or `pick`), "Start your first agent" → Skip for now. Returns at
-    /// once when setup is already done (no setup page within `appearTimeout`).
+    /// Mock data's first run, the way a person passes it: the intro → Continue, "Choose a space"
+    /// → `team` (or `pick`), then Connect your Mac and notifications → their quiet button when
+    /// they show. Setup ends on Home. Returns at once when setup is already done (no setup page
+    /// within `appearTimeout`).
     @MainActor
     func passFirstRunSetup(team: String = "Manaflow", appearTimeout: TimeInterval = 10,
                            pick: ((XCUIApplication) -> Void)? = nil) {
         let intro = buttons["setup.intro.continue"]
         let choose = scrollViews["setup.teams.choose"]
-        let skip = buttons["setup.first-chat.skip"]
-        guard intro.waitForExistence(timeout: appearTimeout) || choose.exists || skip.exists else { return }
+        guard intro.waitForExistence(timeout: appearTimeout) || choose.exists else { return }
         if intro.exists { intro.tap() }
         if choose.waitForExistence(timeout: 10) {
             if let pick { pick(self) } else { buttons[team].firstMatch.tap() }
         }
-        if skip.waitForExistence(timeout: 10) { skip.tap() }
+        // Whatever setup still asks, until Home shows.
+        let deadline = Date().addingTimeInterval(8)
+        while !tabBars.firstMatch.exists, Date() < deadline {
+            if !tapLaterSetupPage() { _ = tabBars.firstMatch.waitForExistence(timeout: 0.5) }
+        }
     }
 
     /// One poll of ``passFirstRunSetup``'s pages, for a wait that taps whichever shows.
@@ -23,9 +27,18 @@ extension XCUIApplication {
     func tapFirstRunSetupPage(team: String = "Manaflow") {
         let intro = buttons["setup.intro.continue"]
         let team = buttons[team].firstMatch
-        let skip = buttons["setup.first-chat.skip"]
         if intro.exists, intro.isHittable { intro.tap() }
         else if scrollViews["setup.teams.choose"].exists, team.exists, team.isHittable { team.tap() }
-        else if skip.exists, skip.isHittable { skip.tap() }
+        else { _ = tapLaterSetupPage() }
+    }
+
+    /// Connect your Mac's button (Continue or Not now) or notifications' Not now, when on screen.
+    @MainActor
+    private func tapLaterSetupPage() -> Bool {
+        let pair = buttons["setup.pair-mac.cta"]
+        let notNow = buttons["setup.notifications.not-now"]
+        if pair.exists, pair.isHittable { pair.tap(); return true }
+        if notNow.exists, notNow.isHittable { notNow.tap(); return true }
+        return false
     }
 }

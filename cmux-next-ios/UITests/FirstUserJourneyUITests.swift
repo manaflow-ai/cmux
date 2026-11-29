@@ -103,10 +103,6 @@ final class FirstUserJourneyUITests: XCTestCase {
                 seen.append("intro")
                 judge(cell, where: "onboarding/intro", step: "how cmux works page", app: app)
                 app.buttons["setup.intro.continue"].tap()
-            } else if app.buttons["setup.first-chat.skip"].exists {
-                seen.append("first-chat")
-                judge(cell, where: "onboarding/first-chat", step: "first agent page", app: app)
-                app.buttons["setup.first-chat.skip"].tap()
             } else if app.scrollViews["setup.teams.choose"].exists, app.buttons["Manaflow"].exists {
                 seen.append("team")
                 judge(cell, where: "onboarding/team", step: "team page", app: app)
@@ -129,7 +125,7 @@ final class FirstUserJourneyUITests: XCTestCase {
             } else {
                 _ = waitForAny([app.tabBars.firstMatch, app.scrollViews["setup.teams.choose"],
                                 app.buttons["setup.pair-mac.cta"], app.buttons["Not now"],
-                                app.buttons["setup.intro.continue"], app.buttons["setup.first-chat.skip"]], timeout: 10)
+                                app.buttons["setup.intro.continue"]], timeout: 10)
             }
             stepCount += 1
         }

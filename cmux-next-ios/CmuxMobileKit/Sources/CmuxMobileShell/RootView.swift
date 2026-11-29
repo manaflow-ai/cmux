@@ -35,13 +35,18 @@ public struct ShellLaunchOptions: Sendable {
     /// few seconds in (the presence flip, for recordings).
     public var setupPairDemo = false
     /// DEBUG: open setup on this page (`SetupFlow.Step` case name), the pages
-    /// before it under it (`-cmux-mobile-setup-step firstChat`).
+    /// before it under it (`-cmux-mobile-setup-step notifications`).
     public var setupStep: String?
     /// DEBUG: setup's active space has no Mac online (`-cmux-mobile-setup-no-mac`).
     public var setupNoMac = false
     /// DEBUG: setup's account has never connected a Mac (`-cmux-mobile-setup-never-paired`;
     /// implies `-cmux-mobile-setup-no-mac`).
     public var setupNeverPaired = false
+    /// DEBUG: where mock setup's online Macs stand on this iPhone
+    /// (`-cmux-mobile-setup-approval STATE[,STATE…]`, one per online Mac: connecting, asking,
+    /// refused, allowed; default allowed). `demo`: connecting until Connect your Mac shows, then
+    /// the Mac asks and allows the phone a few seconds later (recordings).
+    public var setupApproval: String?
     /// DEBUG: Welcome shows a failed sign-in's message (`-cmux-mobile-welcome-error`).
     public var welcomeError = false
     /// DEBUG: open Settings on this page (`SettingsRoute` case name).
@@ -66,6 +71,7 @@ public struct ShellLaunchOptions: Sendable {
         setupStep = value("-cmux-mobile-setup-step")
         setupNeverPaired = arguments.contains("-cmux-mobile-setup-never-paired")
         setupNoMac = setupNeverPaired || arguments.contains("-cmux-mobile-setup-no-mac")
+        setupApproval = value("-cmux-mobile-setup-approval")
         if setupStep != nil || setupNoMac { forceSetup = true }
         welcomeError = arguments.contains("-cmux-mobile-welcome-error")
         settingsPage = value("-cmux-mobile-settings-page")
@@ -115,8 +121,10 @@ public struct RootView: View {
     @State private var machineInvite: MachineInvite?
     /// The signed-in shell's one model, kept across this view's updates (`ShellView.init`).
     @State private var shellModel = KeptModel<ShellModel>()
-    /// The task picked on setup's "Start your first agent", for the shell to send to Chief.
-    @State private var firstChat = FirstChatHandoff()
+    #if DEBUG
+    /// The pair demo's mock approval (`runSetupPairDemo`), over `-cmux-mobile-setup-approval`.
+    @State private var mockApproval: String?
+    #endif
     /// App Store plans (Settings → Plan), built once for the process so its
     /// `Transaction.updates` listener outlives every screen; nil hides Plan.
     @State private var billing: BillingModel?
@@ -171,12 +179,9 @@ public struct RootView: View {
                             personalPicked: { live?.selectPersonal() },
                             teamCreated: teamCreated,
                             initialStep: setupInitialStep,
-                            startChat: { prompt, mac in
-                                firstChat.prompt = prompt
-                                firstChat.macID = mac
-                                setupComplete = true
-                                setupFinished = true
-                            },
+                            approvals: { setupApprovals() },
+                            askMacs: { askSetupMacs() },
+                            askAgain: { live?.retry(macID: $0) },
                             planPage: setupPlanPage
                         ) {
                             setupComplete = true
@@ -184,8 +189,7 @@ public struct RootView: View {
                             theme.haptics.success()
                         }
                     case .shell:
-                        ShellView(store: store, auth: auth, settings: settings, sidebar: sidebar, live: live, options: options, kept: shellModel,
-                                  firstChat: firstChat)
+                        ShellView(store: store, auth: auth, settings: settings, sidebar: sidebar, live: live, options: options, kept: shellModel)
                     }
                 }
                 // The launch-to-Welcome swap is a cut on both sides (an
@@ -278,6 +282,11 @@ public struct RootView: View {
                 store.teams[index].macs = []
             }
             if options.setupNeverPaired { store.accountMacCount = 0 }
+            // Several approval states: as many of the space's Macs come online, for captures of the list.
+            let approvalStates = options.setupApproval?.split(separator: ",").count ?? 0
+            if auth.isMock, approvalStates > 1, let index = store.teams.firstIndex(where: { $0.id == store.activeTeamID }) {
+                for mac in store.teams[index].macs.indices.prefix(approvalStates) { store.teams[index].macs[mac].isOnline = true }
+            }
             if options.welcomeError, !auth.isSignedIn {
                 auth.errorMessage = CmuxMobileAuthModel.message(for: URLError(.notConnectedToInternet), provider: .google)
             }
@@ -364,7 +373,7 @@ public struct RootView: View {
         // Until the team list loads, the team step shows its loading state
         // (and a failed list still lets the user choose Personal). The intro
         // is the root from the first frame, so the plan never swaps it.
-        return setupPlan ?? SetupFlow.plan(teamCount: 0, macOnline: false, asksNotifications: asksNotifications == true)
+        return setupPlan ?? SetupFlow.plan(teamCount: 0, macReady: false, asksNotifications: asksNotifications == true)
     }
 
     /// Setup's plans page over this account's billing model; none (and no page) without one
@@ -385,12 +394,72 @@ public struct RootView: View {
         #endif
     }
 
+    /// The active space's online Macs and where each stands on this iPhone, for Connect your
+    /// Mac: live, each Mac's answer on its own link (`LiveCoordinator.macAccess`); mock, allowed,
+    /// unless a DEBUG launch argument or the pair demo says otherwise.
+    private func setupApprovals() -> [MacApproval] {
+        if let live {
+            return live.ownOnlineMacs.map { mac in
+                let state: MacApproval.State = switch live.macAccess[mac.id] {
+                case .allowed?: .allowed
+                case .asking?: .asking
+                case .refused?: .refused
+                case nil: .connecting
+                }
+                return MacApproval(id: mac.id, name: mac.name, state: state)
+            }
+        }
+        let macs = store.activeTeam?.listedMacs.filter(\.isOnline) ?? []
+        #if DEBUG
+        // `demo` starts connecting from the first frame, so setup plans Connect your Mac whenever
+        // the team list arrives (its flip runs once the page shows, `askSetupMacs`).
+        let spec = mockApproval ?? (options.setupApproval == "demo" ? "connecting" : options.setupApproval)
+        let states = spec?.split(separator: ",").compactMap(Self.mockApprovalState) ?? []
+        #else
+        let states: [MacApproval.State] = []
+        #endif
+        return macs.enumerated().map { index, mac in
+            MacApproval(id: mac.id, name: mac.name, state: states.isEmpty ? .allowed : states[min(index, states.count - 1)])
+        }
+    }
+
+    /// Connect your Mac is on screen: every online Mac of the space dials, so each one asks
+    /// about this iPhone (only the focused Mac dials during setup otherwise).
+    private func askSetupMacs() {
+        if let live {
+            live.showing(macIDs: nil)
+            return
+        }
+        #if DEBUG
+        guard options.setupApproval == "demo", mockApproval == nil else { return }
+        mockApproval = "connecting"
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            mockApproval = "asking"
+            try? await Task.sleep(for: .seconds(3.5))
+            mockApproval = "allowed"
+        }
+        #endif
+    }
+
+    #if DEBUG
+    private static func mockApprovalState(_ name: Substring) -> MacApproval.State? {
+        switch name {
+        case "connecting": .connecting
+        case "asking": .asking
+        case "refused": .refused
+        case "allowed": .allowed
+        default: nil
+        }
+    }
+    #endif
+
     /// Fixes setup's steps once the account's teams are known.
     private func planSetup() {
         guard auth.teamList.isLoaded, setupPlan == nil, let asksNotifications else { return }
         let count = auth.isMock ? store.teams.count : auth.teamList.teams.count
         let steps = SetupFlow.plan(teamCount: count,
-                                   macOnline: store.activeTeam?.macs.contains(where: \.isOnline) ?? false,
+                                   macReady: MacApproval.anyAllowed(setupApprovals()),
                                    asksNotifications: asksNotifications,
                                    sellsPlans: billing != nil)
         setupPlan = steps
@@ -459,7 +528,6 @@ public struct RootView: View {
         shellModel.discard { $0.cloudChats = nil }
         setupPlan = nil
         setupFinished = false
-        _ = firstChat.take()
         asksNotifications = nil
         if auth.isMock {
             // The next account starts on Home, not in this one's workspace.
@@ -570,7 +638,11 @@ public struct RootView: View {
         }
         try? await Task.sleep(for: .seconds(4))
         guard elsewhere else {
+            // The Mac appears and asks about this iPhone; its person allows it a few seconds later.
+            mockApproval = "asking"
             store.teams[index].macs = macs
+            try? await Task.sleep(for: .seconds(3.5))
+            mockApproval = "allowed"
             return
         }
         guard let other = store.teams.first(where: { $0.id != store.activeTeamID }) else { return }
@@ -594,21 +666,6 @@ public struct RootView: View {
             guard let windowScene = scene as? UIWindowScene else { continue }
             for window in windowScene.windows { window.overrideUserInterfaceStyle = style }
         }
-    }
-}
-
-/// The task setup's "Start your first agent" picked, held from setup's last
-/// page until the shell that sends it is up (setup and the shell are siblings).
-@MainActor
-final class FirstChatHandoff {
-    var prompt: String?
-    /// The Mac the first-agent page named, nil when none was online.
-    var macID: String?
-
-    /// The task and its Mac, once: a rebuilt shell never sends it twice.
-    func take() -> (prompt: String, macID: String?)? {
-        defer { prompt = nil; macID = nil }
-        return prompt.map { ($0, macID) }
     }
 }
 
@@ -645,11 +702,8 @@ struct ShellView: View {
     /// model is built (and wired to `live`, which writes the shared Feed and browser wiring) once, by
     /// the first creation; later ones get the same model, so no throwaway model overwrites that wiring
     /// with closures that die with it.
-    /// The task setup's "Start your first agent" picked, sent once the shell is up.
-    private let firstChat: FirstChatHandoff?
-
     init(store: AppStore, auth: CmuxMobileAuthModel, settings: SettingsStore, sidebar: SidebarModel, live: LiveCoordinator?,
-         options: ShellLaunchOptions, kept: KeptModel<ShellModel>, firstChat: FirstChatHandoff? = nil) {
+         options: ShellLaunchOptions, kept: KeptModel<ShellModel>) {
         let shell = kept.model {
             let shell = ShellModel(store: store, auth: auth, settings: settings, sidebar: sidebar)
             shell.attach(live: live)
@@ -674,7 +728,6 @@ struct ShellView: View {
         _shell = State(initialValue: shell)
         self.options = options
         self.live = live
-        self.firstChat = firstChat
     }
 
     var body: some View {
@@ -686,8 +739,6 @@ struct ShellView: View {
             content: ShellTabs(shell: shell).environment(shell.store).environment(billing)
         )
         .ignoresSafeArea()
-        // Setup's last page picked a task: Chief gets it and opens on Home.
-        .task { if let task = firstChat?.take() { shell.startFirstChat(task.prompt, macID: task.macID) } }
         #if DEBUG
         .modifier(BillingDemoSheet(billing: billing))
         #endif

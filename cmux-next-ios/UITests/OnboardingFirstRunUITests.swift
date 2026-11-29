@@ -1,13 +1,13 @@
 import XCTest
 
 /// The first-run onboarding, end to end on mock data: Welcome, email sign-in,
-/// "Here's how cmux works", the space choice, Connect your Mac, notifications
-/// and "Start your first agent", which hands its task to Chief.
+/// the intro's strip of real cmux screens, the space choice, Connect your Mac
+/// (which waits until a Mac allows this iPhone) and notifications, then Home.
 ///
-/// `testFlow*` check behavior (each fails without the onboarding's last page
-/// or its hand-off). `testCapture*` attach every page in light and dark, at the
-/// default text size and at accessibility sizes, with its error, waiting,
-/// typed, back and skip states (`uistate~~…` attachments, `UIStateCapture.swift`).
+/// `testFlow*` check behavior. `testCapture*` attach every page in light and
+/// dark, at the default text size and at accessibility sizes, with its error,
+/// waiting, asking, refused, ready and back states (`uistate~~…` attachments,
+/// `UIStateCapture.swift`).
 final class OnboardingFirstRunUITests: UIStateCaptureCase {
     typealias C = UIStateCaptureCase
     private static let signedOut = ["CMUX_MOBILE_MOCK_AUTH": "1", "CMUX_MOBILE_CLEAR_AUTH": "1"]
@@ -21,6 +21,8 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         firstRun + ["-cmux-mobile-setup-step", step] + extra
     }
 
+    private static func approval(_ states: String) -> [String] { ["-cmux-mobile-setup-approval", states] }
+
     // MARK: - Behavior
 
     @MainActor
@@ -33,15 +35,15 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         return app
     }
 
-    /// A first run ends on "Start your first agent"; a starter opens Chief on
-    /// Home with that task sent.
+    /// A first run opens on the intro and ends on Home after the last question: no
+    /// "Start your first agent" page (Aziz 2026-11-28: it was redundant).
     @MainActor
-    func testFlowStarterOpensChiefWithTheTask() {
+    func testFlowSetupEndsOnHome() {
         let app = launch(Self.firstRun)
         defer { app.terminate() }
         var seen: [String] = []
-        let starter = app.buttons["setup.first-chat.starter.tour"]
-        for _ in 0..<10 where !starter.exists {
+        let tabBar = app.tabBars.firstMatch
+        for _ in 0..<10 where !tabBar.exists {
             if app.buttons["setup.intro.continue"].exists {
                 seen.append("intro")
                 app.buttons["setup.intro.continue"].tap()
@@ -55,61 +57,87 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
                 seen.append("not-now")
                 app.buttons["Not now"].tap()
             } else {
-                _ = waitForAny(app, ["setup.intro.continue", "setup.first-chat.starter.tour", "setup.pair-mac.cta", "Not now", "Manaflow"])
+                _ = waitForAny(app, ["setup.intro.continue", "setup.pair-mac.cta", "Not now", "Manaflow"])
             }
         }
-        XCTAssertEqual(seen.first, "intro", "setup must open with Here's how cmux works (pages: \(seen))")
-        XCTAssertTrue(starter.waitForExistence(timeout: 15), "setup must end on Start your first agent (pages: \(seen))\n\(app.debugDescription)")
-        attachShot(group: "flow", id: "first-chat-before-tap", look: .dark, miss: nil)
-        starter.tap()
-        let sent = C.label(app, contains: "Give me a short tour")
-        XCTAssertTrue(sent.waitForExistence(timeout: 20), "Chief must open with the starter's task\n\(app.debugDescription)")
-        attachShot(group: "flow", id: "chief-after-starter", look: .dark, miss: nil)
-        XCTAssertFalse(app.buttons["setup.first-chat.skip"].exists, "setup must be gone after a starter")
+        XCTAssertEqual(seen.first, "intro", "setup must open with the intro (pages: \(seen))")
+        XCTAssertTrue(tabBar.waitForExistence(timeout: 15), "setup must end on Home (pages: \(seen))\n\(app.debugDescription)")
+        XCTAssertFalse(C.label(app, contains: "Start your first agent").exists, "the first agent page is gone")
+        attachShot(group: "flow", id: "home-after-setup", look: .dark, miss: nil)
     }
 
-    /// Skip for now leaves setup on Home and sends nothing.
+    /// The intro is a strip of pages: a swipe moves to the next screenshot, and a dot moves to its page.
     @MainActor
-    func testFlowSkipLandsOnHome() {
-        let app = launch(Self.at("firstChat"))
+    func testFlowIntroStripPages() {
+        let app = launch(Self.firstRun)
         defer { app.terminate() }
-        let skip = app.buttons["setup.first-chat.skip"]
-        XCTAssertTrue(skip.waitForExistence(timeout: 20), "first agent page\n\(app.debugDescription)")
-        skip.tap()
-        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 15), "Skip for now must land on Home\n\(app.debugDescription)")
-        XCTAssertFalse(C.label(app, contains: "Give me a short tour").exists, "Skip must send nothing")
-        attachShot(group: "flow", id: "home-after-skip", look: .dark, miss: nil)
+        let tour = app.scrollViews["setup.intro.tour"].firstMatch
+        XCTAssertTrue(tour.waitForExistence(timeout: 20), "intro strip\n\(app.debugDescription)")
+        let first = app.buttons["setup.intro.dot.terminal"]
+        XCTAssertTrue((first.value as? String)?.hasPrefix("Current page") == true, "the strip opens on its first page: \(String(describing: first.value))")
+        tour.swipeLeft()
+        let agent = app.buttons["setup.intro.dot.agent"]
+        XCTAssertTrue(waitForValue(agent, prefix: "Current page"), "a swipe moves to the second page: \(String(describing: agent.value))")
+        attachShot(group: "flow", id: "intro-after-swipe", look: .dark, miss: nil)
+        app.buttons["setup.intro.dot.browser"].tap()
+        XCTAssertTrue(waitForValue(app.buttons["setup.intro.dot.browser"], prefix: "Current page"), "a dot moves to its page")
+        XCTAssertTrue(app.buttons["setup.intro.continue"].isHittable, "Continue stays on every page")
     }
 
-    /// A typed task is sent only once there is text, and opens Chief with it.
+    /// Connect your Mac offers Continue only once a Mac in the space allows this iPhone; while the
+    /// Mac asks, the page says so and the button is Not now.
     @MainActor
-    func testFlowTypedTaskSends() {
-        let app = launch(Self.at("firstChat"))
-        defer { app.terminate() }
-        let send = app.buttons["setup.first-chat.send"]
-        XCTAssertTrue(send.waitForExistence(timeout: 20), "send button\n\(app.debugDescription)")
-        XCTAssertFalse(send.isEnabled, "send must wait for text")
-        let field = app.textFields["setup.first-chat.field"]
-        field.tap()
-        field.typeText("Rename the README title to cmux NEXT")
-        XCTAssertTrue(send.isEnabled, "send must enable with text")
-        send.tap()
-        XCTAssertTrue(C.label(app, contains: "Rename the README title").waitForExistence(timeout: 20),
-                      "Chief must open with the typed task\n\(app.debugDescription)")
+    func testFlowConnectYourMacWaitsForTheMacToAllowThePhone() {
+        let asking = launch(Self.at("pairMac", Self.approval("asking")))
+        let cta = asking.buttons["setup.pair-mac.cta"]
+        XCTAssertTrue(cta.waitForExistence(timeout: 20), "Connect your Mac\n\(asking.debugDescription)")
+        XCTAssertTrue(C.label(asking, contains: "Allow this iPhone on").waitForExistence(timeout: 5), "the page says the Mac is asking")
+        XCTAssertEqual(cta.label, "Not now", "no Continue while the Mac asks")
+        asking.terminate()
+
+        let allowed = launch(Self.at("pairMac", Self.approval("allowed")))
+        defer { allowed.terminate() }
+        let ready = allowed.buttons["setup.pair-mac.cta"]
+        XCTAssertTrue(ready.waitForExistence(timeout: 20))
+        XCTAssertTrue(C.label(allowed, contains: "is ready").waitForExistence(timeout: 5), "the page says the Mac is ready")
+        XCTAssertEqual(ready.label, "Continue")
     }
 
-    /// Back from the last page returns to the page before it, and Continue on
-    /// the intro moves forward.
+    /// The Mac appears, asks, then allows the phone (the pair demo): the page follows each answer.
+    @MainActor
+    func testFlowConnectYourMacFollowsTheMacsAnswer() {
+        let app = launch(["-cmux-mobile-setup-pair"] + Self.firstRun)
+        defer { app.terminate() }
+        let cta = app.buttons["setup.pair-mac.cta"]
+        XCTAssertTrue(cta.waitForExistence(timeout: 20), "Connect your Mac\n\(app.debugDescription)")
+        XCTAssertTrue(C.label(app, contains: "Waiting for your Mac").waitForExistence(timeout: 5), "no Mac yet")
+        XCTAssertTrue(C.label(app, contains: "Allow this iPhone on").waitForExistence(timeout: 10), "the Mac asks")
+        XCTAssertEqual(cta.label, "Not now")
+        XCTAssertTrue(C.label(app, contains: "is ready").waitForExistence(timeout: 10), "the Mac allowed the phone")
+        XCTAssertEqual(cta.label, "Continue")
+    }
+
+    /// Back from the last page returns to the page before it.
     @MainActor
     func testFlowBackReturnsToThePreviousPage() {
-        let app = launch(Self.at("firstChat"))
+        let app = launch(Self.at("notifications"))
         defer { app.terminate() }
-        XCTAssertTrue(app.buttons["setup.first-chat.skip"].waitForExistence(timeout: 20), "first agent page\n\(app.debugDescription)")
+        XCTAssertTrue(app.buttons["Turn on notifications"].waitForExistence(timeout: 20), "notifications page\n\(app.debugDescription)")
         let back = app.navigationBars.buttons.firstMatch
-        XCTAssertTrue(back.waitForExistence(timeout: 5), "Back on the first agent page\n\(app.debugDescription)")
+        XCTAssertTrue(back.waitForExistence(timeout: 5), "Back on the notifications page\n\(app.debugDescription)")
         back.tap()
-        XCTAssertTrue(app.buttons["Turn on notifications"].waitForExistence(timeout: 10),
-                      "Back must return to the notifications page\n\(app.debugDescription)")
+        XCTAssertTrue(app.buttons["setup.pair-mac.cta"].waitForExistence(timeout: 10),
+                      "Back must return to Connect your Mac\n\(app.debugDescription)")
+    }
+
+    @MainActor
+    private func waitForValue(_ element: XCUIElement, prefix: String, timeout: TimeInterval = 6) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if (element.value as? String)?.hasPrefix(prefix) == true { return true }
+            Self.pause(0.25)
+        }
+        return false
     }
 
     @MainActor
@@ -157,6 +185,18 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
             Scene(group: g, id: "intro", args: Self.firstRun, env: Self.mock, signedIn: false, settle: 3) { app in
                 C.wait(app.buttons["setup.intro.continue"], "intro")
             },
+            Scene(group: g, id: "intro-page-agent", args: Self.firstRun + ["-cmux-mobile-intro-page", "agent"], env: Self.mock,
+                  signedIn: false, settle: 3),
+            Scene(group: g, id: "intro-page-chief", args: Self.firstRun + ["-cmux-mobile-intro-page", "chief"], env: Self.mock,
+                  signedIn: false, settle: 3),
+            Scene(group: g, id: "intro-page-browser", args: Self.firstRun + ["-cmux-mobile-intro-page", "browser"], env: Self.mock,
+                  signedIn: false, settle: 3),
+            Scene(group: g, id: "intro-after-swipe", args: Self.firstRun, env: Self.mock, signedIn: false, settle: 3) { app in
+                C.steps([
+                    { C.wait(app.scrollViews["setup.intro.tour"].firstMatch, "intro strip") },
+                    { app.scrollViews["setup.intro.tour"].firstMatch.swipeLeft(); return nil },
+                ])
+            },
             Scene(group: g, id: "intro-large-text", args: Self.firstRun + Self.largeText, env: Self.mock, signedIn: false, settle: 3) { app in
                 C.wait(app.buttons["setup.intro.continue"], "intro")
             },
@@ -169,9 +209,13 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
                     { C.wait(app.scrollViews["setup.teams.choose"], "team chooser") },
                 ])
             },
-            Scene(group: g, id: "pair-mac-waiting", args: Self.at("pairMac", ["-cmux-mobile-setup-no-mac"]), env: Self.mock, signedIn: false, settle: 4),
-            Scene(group: g, id: "pair-mac-found", args: Self.at("pairMac"), env: Self.mock, signedIn: false, settle: 4),
             Scene(group: g, id: "notifications", args: Self.at("notifications"), env: Self.mock, signedIn: false, settle: 3),
+            Scene(group: g, id: "after-not-now-home", args: Self.at("notifications"), env: Self.mock, signedIn: false, settle: 3) { app in
+                C.steps([
+                    { C.tap(app.buttons["setup.notifications.not-now"], "Not now") },
+                    { C.wait(app.tabBars.firstMatch, "Home tab bar") },
+                ])
+            },
             Scene(group: g, id: "signout-confirm", args: Self.firstRun, env: Self.mock, signedIn: false, settle: 3) { app in
                 C.tap(C.any(app, "setup.sign-out"), "setup sign-out")
             },
@@ -182,46 +226,45 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         ])
     }
 
+    /// Connect your Mac in every state: no Mac yet, a Mac signed in elsewhere, connecting,
+    /// asking, refused, ready, several Macs, and what Continue and Back lead to.
     @MainActor
-    func testCaptureFirstChat() {
-        let g = "C Start your first agent"
+    func testCaptureConnectYourMac() {
+        let g = "C Connect your Mac"
         capture([
-            Scene(group: g, id: "first-chat-mac-online", args: Self.at("firstChat"), env: Self.mock, signedIn: false, settle: 3),
-            Scene(group: g, id: "first-chat-waiting-for-mac", args: Self.at("firstChat", ["-cmux-mobile-setup-no-mac"]), env: Self.mock,
-                  signedIn: false, settle: 3),
-            Scene(group: g, id: "first-chat-never-paired", args: Self.at("firstChat", ["-cmux-mobile-setup-never-paired"]), env: Self.mock,
-                  signedIn: false, settle: 3),
-            Scene(group: g, id: "after-connect-mac", args: Self.at("firstChat", ["-cmux-mobile-setup-never-paired"]), env: Self.mock,
-                  signedIn: false, settle: 3) { app in
+            Scene(group: g, id: "pair-mac-waiting", args: Self.at("pairMac", ["-cmux-mobile-setup-no-mac"]), env: Self.mock,
+                  signedIn: false, settle: 4),
+            Scene(group: g, id: "pair-mac-other-account", args: Self.at("pairMac", ["-cmux-mobile-setup-never-paired"]), env: Self.mock,
+                  signedIn: false, settle: 4),
+            Scene(group: g, id: "pair-mac-connecting", args: Self.at("pairMac", Self.approval("connecting")), env: Self.mock,
+                  signedIn: false, settle: 4),
+            Scene(group: g, id: "pair-mac-asking", args: Self.at("pairMac", Self.approval("asking")), env: Self.mock,
+                  signedIn: false, settle: 4),
+            Scene(group: g, id: "pair-mac-refused", args: Self.at("pairMac", Self.approval("refused")), env: Self.mock,
+                  signedIn: false, settle: 4),
+            Scene(group: g, id: "pair-mac-ready", args: Self.at("pairMac", Self.approval("allowed")), env: Self.mock,
+                  signedIn: false, settle: 5),
+            Scene(group: g, id: "pair-mac-two-macs-asking", args: Self.at("pairMac", Self.approval("asking,connecting")), env: Self.mock,
+                  signedIn: false, settle: 4),
+            Scene(group: g, id: "pair-mac-two-macs-one-ready", args: Self.at("pairMac", Self.approval("refused,allowed")), env: Self.mock,
+                  signedIn: false, settle: 5),
+            Scene(group: g, id: "pair-mac-asking-large-text", args: Self.at("pairMac", Self.approval("asking") + Self.largeText),
+                  env: Self.mock, signedIn: false, settle: 4),
+            Scene(group: g, id: "pair-mac-asking-ax-text", args: Self.at("pairMac", Self.approval("asking") + Self.axText),
+                  env: Self.mock, signedIn: false, settle: 4),
+            Scene(group: g, id: "pair-mac-ready-ax-text", args: Self.at("pairMac", Self.approval("allowed") + Self.axText),
+                  env: Self.mock, signedIn: false, settle: 5),
+            Scene(group: g, id: "after-continue-notifications", args: Self.at("pairMac", Self.approval("allowed")), env: Self.mock,
+                  signedIn: false, settle: 4) { app in
                 C.steps([
-                    { C.tap(C.any(app, "setup.first-chat.connect-mac"), "Connect your Mac") },
-                    { C.wait(app.staticTexts["Connect your Mac"], "Connect your Mac page") },
+                    { C.tap(app.buttons["setup.pair-mac.cta"], "Continue") },
+                    { C.wait(app.buttons["Turn on notifications"], "notifications page") },
                 ])
             },
-            Scene(group: g, id: "first-chat-typing", args: Self.at("firstChat"), env: Self.mock, signedIn: false, settle: 3) { app in
-                C.steps([
-                    { C.showKeyboard(app, field: C.any(app, "setup.first-chat.field"), "first agent field") },
-                    { app.typeText("Rename the README title to cmux NEXT"); return nil },
-                ])
-            },
-            Scene(group: g, id: "first-chat-large-text", args: Self.at("firstChat", Self.largeText), env: Self.mock, signedIn: false, settle: 3),
-            Scene(group: g, id: "first-chat-ax-text", args: Self.at("firstChat", Self.axText), env: Self.mock, signedIn: false, settle: 3),
-            Scene(group: g, id: "after-starter-chief", args: Self.at("firstChat"), env: Self.mock, signedIn: false, settle: 3) { app in
-                C.steps([
-                    { C.tap(app.buttons["setup.first-chat.starter.tour"], "Explain my project starter") },
-                    { C.wait(C.label(app, contains: "Give me a short tour"), "the task in Chief") },
-                ])
-            },
-            Scene(group: g, id: "after-skip-home", args: Self.at("firstChat"), env: Self.mock, signedIn: false, settle: 3) { app in
-                C.steps([
-                    { C.tap(app.buttons["setup.first-chat.skip"], "Skip for now") },
-                    { C.wait(app.tabBars.firstMatch, "Home tab bar") },
-                ])
-            },
-            Scene(group: g, id: "after-back-notifications", args: Self.at("firstChat"), env: Self.mock, signedIn: false, settle: 3) { app in
+            Scene(group: g, id: "after-back-pair-mac", args: Self.at("notifications"), env: Self.mock, signedIn: false, settle: 3) { app in
                 C.steps([
                     { C.tap(app.navigationBars.buttons.firstMatch, "Back") },
-                    { C.wait(app.buttons["Turn on notifications"], "notifications page") },
+                    { C.wait(app.buttons["setup.pair-mac.cta"], "Connect your Mac") },
                 ])
             },
         ])
@@ -266,22 +309,22 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
             Scene(group: g, id: "plans-ax-text", args: Self.at("plan", Self.axText), env: free, signedIn: false, settle: 3) { app in
                 C.wait(C.any(app, "setup.plans.subscribe"), "Subscribe button")
             },
-            Scene(group: g, id: "after-subscribe-first-agent", args: Self.at("plan"), env: free, signedIn: false, settle: 3) { app in
+            Scene(group: g, id: "after-subscribe-home", args: Self.at("plan"), env: free, signedIn: false, settle: 3) { app in
                 C.steps([
                     { C.tap(C.any(app, "setup.plans.subscribe"), "Subscribe") },
-                    { C.wait(C.any(app, "setup.first-chat.skip"), "first agent page after the purchase") },
+                    { C.wait(app.tabBars.firstMatch, "Home after the purchase") },
                 ])
             },
-            Scene(group: g, id: "after-not-now-first-agent", args: Self.at("plan"), env: free, signedIn: false, settle: 3) { app in
+            Scene(group: g, id: "after-not-now-home", args: Self.at("plan"), env: free, signedIn: false, settle: 3) { app in
                 C.steps([
                     { C.tap(C.any(app, "setup.plans.free"), "Not now") },
-                    { C.wait(C.any(app, "setup.first-chat.skip"), "first agent page") },
+                    { C.wait(app.tabBars.firstMatch, "Home") },
                 ])
             },
             // Billed on the web: nothing to buy here, so setup moves on by itself.
             Scene(group: g, id: "web-billed-skips", args: Self.at("plan"), env: Self.mock.merging(["CMUX_MOBILE_BILLING_DEMO": "stripe"]) { $1 },
                   signedIn: false, settle: 3) { app in
-                C.wait(C.any(app, "setup.first-chat.skip"), "first agent page")
+                C.wait(app.tabBars.firstMatch, "Home")
             },
         ])
     }

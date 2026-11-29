@@ -102,10 +102,6 @@ final class AppReviewGateUITests: XCTestCase {
                 seen.append("intro")
                 capture("onboarding-\(step)-intro", app)
                 app.buttons["setup.intro.continue"].tap()
-            } else if app.buttons["setup.first-chat.skip"].exists {
-                seen.append("first-chat")
-                capture("onboarding-\(step)-first-chat", app)
-                app.buttons["setup.first-chat.skip"].tap()
             } else if app.scrollViews["setup.teams.choose"].exists, app.buttons["Manaflow"].exists {
                 seen.append("team")
                 capture("onboarding-\(step)-team", app)
@@ -123,7 +119,7 @@ final class AppReviewGateUITests: XCTestCase {
             } else {
                 _ = waitForAny([app.tabBars.firstMatch, app.scrollViews["setup.teams.choose"],
                                 app.buttons["setup.pair-mac.cta"], app.buttons["Not now"],
-                                app.buttons["setup.intro.continue"], app.buttons["setup.first-chat.skip"]], timeout: 10)
+                                app.buttons["setup.intro.continue"]], timeout: 10)
             }
         }
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 10),

@@ -15,10 +15,10 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "shell")
 /// a `NavigationStack`; progress is implicit.
 public struct SetupFlow: View {
     /// A setup step. `createTeam` is pushed from the space choice, never planned.
-    /// `intro` ("Here's how cmux works") opens setup and `firstChat` ("Start
-    /// your first agent") ends it, whenever setup has anything else to ask.
+    /// `intro` ("Your Mac, live on your phone") opens setup whenever setup has
+    /// anything else to ask; the last planned page ends it on Home.
     public enum Step: String, Hashable, Sendable, CaseIterable {
-        case intro, team, pairMac, notifications, plan, firstChat, createTeam
+        case intro, team, pairMac, notifications, plan, createTeam
     }
 
     /// The billing page, drawn by the host (CmuxMobileShell owns billing): planned only for
@@ -47,9 +47,14 @@ public struct SetupFlow: View {
     /// Signs out to Welcome, to start over with another account.
     let signOut: () -> Void
     let finish: () -> Void
-    /// The first-agent page's task and the Mac the page named (nil: none online): setup ends
-    /// and Chief opens with it.
-    let startChat: (String, String?) -> Void
+    /// The chosen space's online Macs and where each stands on this iPhone, read on
+    /// Connect your Mac (it waits until one allows the phone).
+    let approvals: @MainActor () -> [MacApproval]
+    /// Connect your Mac is on screen: every online Mac in the space is asked to allow this
+    /// iPhone, not only the one the phone would focus.
+    let askMacs: () -> Void
+    /// Asks a Mac that refused this iPhone again.
+    let askAgain: (String) -> Void
     let planPage: PlanPage?
     @State private var path: [Step]
     /// `steps` as of the latest update. A page's `next` can run on a copy of
@@ -68,7 +73,9 @@ public struct SetupFlow: View {
         personalPicked: @escaping () -> Void = {},
         teamCreated: @escaping (AppStore.AccountTeam) -> Void = { _ in },
         initialStep: Step? = nil,
-        startChat: @escaping (String, String?) -> Void = { _, _ in },
+        approvals: @escaping @MainActor () -> [MacApproval] = { [] },
+        askMacs: @escaping () -> Void = {},
+        askAgain: @escaping (String) -> Void = { _ in },
         planPage: PlanPage? = nil,
         finish: @escaping () -> Void
     ) {
@@ -81,7 +88,9 @@ public struct SetupFlow: View {
         self.teamCreated = teamCreated
         self.signOut = signOut
         self.finish = finish
-        self.startChat = startChat
+        self.approvals = approvals
+        self.askMacs = askMacs
+        self.askAgain = askAgain
         // DEBUG captures (`-cmux-mobile-setup-step NAME`) open on a later page with
         // the pages before it on the stack, so Back works as it does after taps.
         _path = State(initialValue: initialStep.map { Self.path(to: $0, in: steps) } ?? [])
@@ -194,36 +203,12 @@ public struct SetupFlow: View {
                 path.removeAll { $0 == .createTeam }
                 advance(from: .team)
             }
-        case .pairMac: PairMacStep(email: auth.user?.email, store: store, next: { advance(from: .pairMac) })
+        case .pairMac:
+            PairMacStep(email: auth.user?.email, store: store, approvals: approvals, askMacs: askMacs, askAgain: askAgain,
+                        next: { advance(from: .pairMac) })
         case .notifications: NotificationsStep(next: { advance(from: .notifications) })
         case .plan:
             if let planPage { planPage.view { advance(from: .plan) } } else { Color.clear.onAppear { advance(from: .plan) } }
-        case .firstChat:
-            let mac = store.activeTeam?.macs.first(where: \.isOnline)
-            FirstChatStep(onlineMac: mac?.name,
-                          accountHasMac: store.accountMacCount.map { $0 > 0 },
-                          connectMac: { connectMac() },
-                          start: { prompt in
-                              log.info("setup: first agent task chosen")
-                              startChat(prompt, mac?.id)
-                          },
-                          skip: {
-                              log.info("setup: first agent skipped")
-                              finish()
-                          })
-        }
-    }
-
-    /// "Connect your Mac" on the first-agent page: back to the pair page when it is on the
-    /// stack (it is whenever no Mac was online at planning), else pushed.
-    private func connectMac() {
-        log.info("setup: first agent, connect your Mac")
-        if let index = path.lastIndex(of: .pairMac) {
-            path = Array(path[...index])
-        } else if steps.first == .pairMac {
-            path = []
-        } else {
-            path.append(.pairMac)
         }
     }
 
@@ -254,22 +239,22 @@ public struct SetupFlow: View {
     }
 
     /// Setup's pages in the order they can appear.
-    public nonisolated static let order: [Step] = [.intro, .team, .createTeam, .pairMac, .notifications, .plan, .firstChat]
+    public nonisolated static let order: [Step] = [.intro, .team, .createTeam, .pairMac, .notifications, .plan]
 
     /// Setup's plan for an account: the space choice when it has no team or
-    /// several, Connect your Mac while no Mac is online, notifications while
-    /// the system has not asked. When any of those is asked, setup opens with
-    /// "Here's how cmux works" and ends with "Start your first agent"; when
-    /// none is, there is no setup at all (a returning account on this phone).
-    /// `sellsPlans`: the build sells plans in the app; the plans page then comes
-    /// before the first agent, never on its own.
-    public nonisolated static func plan(teamCount: Int, macOnline: Bool, asksNotifications: Bool, sellsPlans: Bool = false) -> [Step] {
+    /// several, Connect your Mac until a Mac in the space has allowed this
+    /// iPhone (`macReady`), notifications while the system has not asked. When
+    /// any of those is asked, setup opens with the intro and ends on Home after
+    /// the last of them; when none is, there is no setup at all (a returning
+    /// account on this phone). `sellsPlans`: the build sells plans in the app;
+    /// the plans page then comes last, never on its own.
+    public nonisolated static func plan(teamCount: Int, macReady: Bool, asksNotifications: Bool, sellsPlans: Bool = false) -> [Step] {
         var core: [Step] = []
         if teamCount != 1 { core.append(.team) }
-        if !macOnline { core.append(.pairMac) }
+        if !macReady { core.append(.pairMac) }
         if asksNotifications { core.append(.notifications) }
         guard !core.isEmpty else { return [] }
-        return [.intro] + core + (sellsPlans ? [.plan] : []) + [.firstChat]
+        return [.intro] + core + (sellsPlans ? [.plan] : [])
     }
 
     /// The stack that shows `step` with the planned pages before it under it
@@ -597,49 +582,58 @@ private struct CreateTeamPage: View {
 
 /// "Connect your Mac": no pairing code. A Mac signed in to the same account
 /// with iPhone connections allowed appears by itself, in whichever team or
-/// personal space it uses: live discovery moves the phone to that team, the
-/// status line flips, and Continue appears. The welcome's art waits with it:
-/// a 1.5 s faint thread and dot every 2.4 s, then the ride and the chevron's bloom
-/// when the Mac shows up.
+/// personal space it uses: live discovery moves the phone to that team. The
+/// page then asks every online Mac in the space to allow this iPhone, lists
+/// each one's answer, and offers Continue once one has allowed it, so the app
+/// is ready to use when setup ends. The welcome's art waits with it: a 1.5 s
+/// faint thread and dot every 2.4 s, then the ride and the chevron's bloom
+/// when a Mac allows the phone.
 private struct PairMacStep: View {
     let email: String?
     let store: AppStore
+    let approvals: @MainActor () -> [MacApproval]
+    let askMacs: () -> Void
+    let askAgain: (String) -> Void
     let next: () -> Void
-    /// When the Mac showed up (the art's ride starts then).
+    /// When a Mac allowed the phone (the art's ride starts then).
     @State private var foundAt: Date?
-    /// A Mac was already online when the page opened: the art starts settled.
+    /// A Mac had already allowed the phone when the page opened: the art starts settled.
     @State private var foundAtStart = false
     @State private var waitingSince = Date.now
     /// The ride and bloom are playing.
     @State private var riding = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var onlineMac: String? {
-        store.activeTeam?.macs.first(where: \.isOnline)?.name
-    }
-
     var body: some View {
+        // Read here, so the page follows each Mac's answer (live state is observable).
+        let approvals = approvals()
+        let ready = MacApproval.anyAllowed(approvals)
         SetupPage(title: "Connect your Mac") {
-            art
+            art(ready: ready)
         } content: {
-            ConnectMacSteps(email: email, onlineMac: onlineMac, teamName: store.teams.count > 1 ? store.activeTeam?.name : nil,
-                            noMacsForAccount: store.accountMacCount == 0)
+            ConnectMacSteps(email: email, onlineMac: approvals.first?.name,
+                            teamName: store.teams.count > 1 ? store.activeTeam?.name : nil,
+                            noMacsForAccount: store.accountMacCount == 0,
+                            approvals: approvals, askAgain: askAgain)
         } actions: {
             // One button for both states (D6): see `PairMacCallToAction`. Its
             // label and style change in place; nothing is inserted or removed,
-            // so a press in flight when the Mac shows up still fires.
-            let cta = PairMacCallToAction(macOnline: onlineMac != nil)
-            Button { perform(PairMacCallToAction(macOnline: onlineMac != nil).action) } label: {
+            // so a press in flight when a Mac allows the phone still fires.
+            let cta = PairMacCallToAction(macReady: ready)
+            Button { perform(cta.action) } label: {
                 Text(LocalizedStringKey(cta.title))
             }
             .buttonStyle(PairMacCTAStyle(emphasis: cta.emphasis))
             .accessibilityIdentifier(PairMacCallToAction.accessibilityIdentifier)
             .animation(theme.motion.snappy.animation.unlessReduceMotion, value: cta.emphasis)
         }
-        .onAppear { foundAtStart = onlineMac != nil }
-        .onChange(of: onlineMac != nil) { _, found in
-            guard found else {
-                // The Mac went away again: back to waiting.
+        .onAppear {
+            foundAtStart = ready
+            askMacs()
+        }
+        .onChange(of: ready) { _, ready in
+            guard ready else {
+                // No Mac allows the phone now (it went offline, or refused on a retry): back to waiting.
                 foundAt = nil
                 foundAtStart = false
                 waitingSince = .now
@@ -671,8 +665,8 @@ private struct PairMacStep: View {
 
     /// The settled devices while waiting (Reduce Motion: no pulses), then
     /// the ride and the bloom from the welcome's intro.
-    private var art: some View {
-        let settled = foundAtStart || (reduceMotion && onlineMac != nil)
+    private func art(ready: Bool) -> some View {
+        let settled = foundAtStart || (reduceMotion && ready)
         let waiting = !settled && foundAt == nil && !reduceMotion
         // Frames only while something moves: every display frame during the
         // ride, the 1.5 s pulse of each 2.4 s wait cycle (none in the 0.9 s

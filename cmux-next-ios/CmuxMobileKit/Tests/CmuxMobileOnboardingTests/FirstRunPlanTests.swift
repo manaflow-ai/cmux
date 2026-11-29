@@ -1,47 +1,49 @@
 #if os(iOS)
+import CmuxMobileDesign
 import Testing
 @testable import CmuxMobileOnboarding
 
-/// The first-run plan: "Here's how cmux works" opens setup and "Start your
-/// first agent" ends it whenever setup asks anything; a returning account with
-/// everything settled sees no setup.
+/// The first-run plan: the intro opens setup whenever setup asks anything, and
+/// the last question ends it on Home (Aziz 2026-11-28: "Start your first agent"
+/// was redundant and is gone); a returning account with everything settled
+/// sees no setup.
 @Suite struct FirstRunPlanTests {
     @Test func aNewAccountGetsTheWholeFlow() {
-        #expect(SetupFlow.plan(teamCount: 0, macOnline: false, asksNotifications: true)
-            == [.intro, .team, .pairMac, .notifications, .firstChat])
+        #expect(SetupFlow.plan(teamCount: 0, macReady: false, asksNotifications: true)
+            == [.intro, .team, .pairMac, .notifications])
     }
 
     @Test func onlyWhatIsUnsettledIsAsked() {
-        #expect(SetupFlow.plan(teamCount: 1, macOnline: false, asksNotifications: false) == [.intro, .pairMac, .firstChat])
-        #expect(SetupFlow.plan(teamCount: 2, macOnline: true, asksNotifications: false) == [.intro, .team, .firstChat])
-        #expect(SetupFlow.plan(teamCount: 1, macOnline: true, asksNotifications: true) == [.intro, .notifications, .firstChat])
+        #expect(SetupFlow.plan(teamCount: 1, macReady: false, asksNotifications: false) == [.intro, .pairMac])
+        #expect(SetupFlow.plan(teamCount: 2, macReady: true, asksNotifications: false) == [.intro, .team])
+        #expect(SetupFlow.plan(teamCount: 1, macReady: true, asksNotifications: true) == [.intro, .notifications])
     }
 
-    @Test func aBuildThatSellsPlansShowsThemBeforeTheFirstAgentButNeverAlone() {
-        #expect(SetupFlow.plan(teamCount: 0, macOnline: false, asksNotifications: true, sellsPlans: true)
-            == [.intro, .team, .pairMac, .notifications, .plan, .firstChat])
-        #expect(SetupFlow.plan(teamCount: 1, macOnline: true, asksNotifications: false, sellsPlans: true).isEmpty)
-        let plan = SetupFlow.plan(teamCount: 1, macOnline: true, asksNotifications: true, sellsPlans: true)
+    @Test func aBuildThatSellsPlansShowsThemLastButNeverAlone() {
+        #expect(SetupFlow.plan(teamCount: 0, macReady: false, asksNotifications: true, sellsPlans: true)
+            == [.intro, .team, .pairMac, .notifications, .plan])
+        #expect(SetupFlow.plan(teamCount: 1, macReady: true, asksNotifications: false, sellsPlans: true).isEmpty)
+        let plan = SetupFlow.plan(teamCount: 1, macReady: true, asksNotifications: true, sellsPlans: true)
         #expect(SetupFlow.step(after: .notifications, in: plan) == .plan)
-        #expect(SetupFlow.step(after: .plan, in: plan) == .firstChat)
+        #expect(SetupFlow.step(after: .plan, in: plan) == nil)
     }
 
     @Test func nothingToAskMeansNoSetup() {
-        #expect(SetupFlow.plan(teamCount: 1, macOnline: true, asksNotifications: false).isEmpty)
+        #expect(SetupFlow.plan(teamCount: 1, macReady: true, asksNotifications: false).isEmpty)
     }
 
-    @Test func theIntroLeadsToTheFirstPlannedPage() {
-        let plan = SetupFlow.plan(teamCount: 1, macOnline: true, asksNotifications: true)
+    @Test func theIntroLeadsToTheFirstPlannedPageAndTheLastOneEndsSetup() {
+        let plan = SetupFlow.plan(teamCount: 1, macReady: true, asksNotifications: true)
         #expect(SetupFlow.step(after: .intro, in: plan) == .notifications)
-        #expect(SetupFlow.step(after: .notifications, in: plan) == .firstChat)
-        #expect(SetupFlow.step(after: .firstChat, in: plan) == nil)
+        #expect(SetupFlow.step(after: .notifications, in: plan) == nil)
+        #expect(SetupFlow.step(after: .pairMac, in: [.intro, .pairMac]) == nil)
     }
 
     @Test func aCapturedPageHasThePagesBeforeItOnTheStack() {
         let all = SetupFlow.order.filter { $0 != .createTeam }
         #expect(SetupFlow.path(to: .intro, in: all) == [])
-        #expect(SetupFlow.path(to: .firstChat, in: all) == [.team, .pairMac, .notifications, .plan, .firstChat])
-        #expect(SetupFlow.path(to: .pairMac, in: [.intro, .pairMac, .firstChat]) == [.pairMac])
+        #expect(SetupFlow.path(to: .plan, in: all) == [.team, .pairMac, .notifications, .plan])
+        #expect(SetupFlow.path(to: .pairMac, in: [.intro, .pairMac]) == [.pairMac])
         #expect(SetupFlow.path(to: .team, in: [.intro, .pairMac]) == [])
     }
 
@@ -50,43 +52,49 @@ import Testing
     }
 }
 
-@Suite struct FirstChatSuggestionTests {
-    @Test func fourDistinctStarters() {
-        let starters = FirstChatSuggestion.starters
-        #expect(starters.count == 4)
-        #expect(Set(starters.map(\.id)).count == 4)
-        #expect(starters.allSatisfy { !$0.prompt.isEmpty && !$0.title.isEmpty && !$0.symbol.isEmpty })
+/// Connect your Mac waits until a Mac in the chosen space allows this iPhone
+/// (Aziz 2026-11-28: "ensure that the phone is approved ... so that the user can
+/// be ready to use the app after onboarding").
+@Suite struct MacApprovalTests {
+    @Test func setupGoesOnOnlyOnceAMacAllowsThePhone() {
+        #expect(!MacApproval.anyAllowed([]))
+        #expect(!MacApproval.anyAllowed([
+            MacApproval(id: "a", name: "Studio", state: .connecting),
+            MacApproval(id: "b", name: "MacBook Pro", state: .asking),
+            MacApproval(id: "c", name: "mini", state: .refused),
+        ]))
+        #expect(MacApproval.anyAllowed([
+            MacApproval(id: "a", name: "Studio", state: .asking),
+            MacApproval(id: "b", name: "MacBook Pro", state: .allowed),
+        ]))
     }
 
-    @Test func aTypedTaskIsTrimmedAndBlankSendsNothing() {
-        #expect(FirstChatSuggestion.typedPrompt("  fix the build \n") == "fix the build")
-        #expect(FirstChatSuggestion.typedPrompt(" \n\t ") == nil)
-        #expect(FirstChatSuggestion.typedPrompt("") == nil)
+    @Test func theReadyMacIsListedFirstAndARefusalLast() {
+        let states: [MacApproval.State] = [.refused, .connecting, .allowed, .asking]
+        let sorted = states.map { MacApproval(id: "\($0)", name: "Mac", state: $0) }.sorted { $0.rank < $1.rank }.map(\.state)
+        #expect(sorted == [.allowed, .asking, .connecting, .refused])
     }
 
-    @Test func thePageSaysWhereTheTaskRuns() {
-        let online = FirstChatDestination(onlineMac: "Aziz's MacBook Pro")
-        #expect(online.isOnline)
-        #expect(online.status == "Aziz's MacBook Pro")
-        #expect(online.subtitle.contains("Aziz's MacBook Pro"))
-        let waiting = FirstChatDestination(onlineMac: nil)
-        #expect(!waiting.isOnline)
-        #expect(waiting.status == "Waiting for your Mac")
-        #expect(FirstChatDestination(onlineMac: "") == waiting)
-        #expect(!online.offersConnect)
-        #expect(waiting.offersConnect)
+    @Test func theButtonIsContinueOnlyWhenAMacIsReady() {
+        let asking = [MacApproval(id: "a", name: "Studio", state: .asking)]
+        #expect(PairMacCallToAction(macReady: MacApproval.anyAllowed(asking)).title == "Not now")
+        let allowed = [MacApproval(id: "a", name: "Studio", state: .allowed)]
+        #expect(PairMacCallToAction(macReady: MacApproval.anyAllowed(allowed)).title == "Continue")
+    }
+}
+
+/// The intro's strip: four pages, each with its own screenshot in the module's catalog.
+@Suite struct IntroTourTests {
+    @Test func fourPagesWithDistinctIDsAndImages() {
+        let pages = IntroTourPage.all
+        #expect(pages.map(\.id) == ["terminal", "agent", "chief", "browser"])
+        #expect(Set(pages.map(\.image)).count == pages.count)
     }
 
-    @Test func anAccountWithNoMacIsToldSoAndOfferedTheWayToConnectOne() {
-        let none = FirstChatDestination(onlineMac: nil, accountHasMac: false)
-        #expect(none.kind == .noMac)
-        #expect(none.status == "No Mac connected")
-        #expect(none.subtitle.contains("connect your Mac"))
-        #expect(none.offersConnect)
-        // An unknown Mac count never claims there is none; an online Mac wins.
-        #expect(FirstChatDestination(onlineMac: nil, accountHasMac: nil).kind == .waiting)
-        #expect(FirstChatDestination(onlineMac: nil, accountHasMac: true).kind == .waiting)
-        #expect(FirstChatDestination(onlineMac: "Mac mini", accountHasMac: false).isOnline)
+    @Test func everyScreenshotIsInTheAssetCatalog() {
+        for page in IntroTourPage.all {
+            #expect(page.hasImage, "missing \(page.image)")
+        }
     }
 }
 #endif

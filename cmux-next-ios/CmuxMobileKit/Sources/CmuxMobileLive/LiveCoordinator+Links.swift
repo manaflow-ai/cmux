@@ -258,6 +258,8 @@ extension LiveCoordinator {
             return
         }
         guard session.currentLink === link, sessions[macID] === session else { return }
+        // Served: allowed, also by a Mac that predates pairing or a phone without keys.
+        if macAccess[macID] != .allowed { macAccess[macID] = .allowed }
         for relay in session.cloudChats.values { relay.bind(link) }
         #if DEBUG
         UploadProbe.start(on: link, macName: session.name)  // the pair-e2e rig's upload leg; inert without its launch argument
@@ -473,6 +475,8 @@ extension LiveCoordinator {
     private func setPairing(_ state: LinkPairing.State, for session: MacSession) {
         session.pairingState = state
         if session === focused, pairingState != state { pairingState = state }
+        let access = MacAccess(state)
+        if macAccess[session.macID] != access { macAccess[session.macID] = access }
     }
 
     /// Proves this phone's keys on `auth`, starting at once off the main actor

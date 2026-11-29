@@ -32,6 +32,10 @@ public final class LiveCoordinator {
     /// Pairing with the linked Mac (verify/phone-approvals.md): the Mac asks the
     /// user the first time; Allow then signs with the approval key.
     public internal(set) var pairingState: LinkPairing.State = .idle
+    /// Where each linked Mac stands on this phone (every Mac's, not only the focused one's):
+    /// setup's Connect your Mac waits until one of the team's Macs allows the phone. No entry
+    /// while a Mac's link is still coming up.
+    public internal(set) var macAccess: [String: MacAccess] = [:]
     /// The last time the phone moved to another team because one of the
     /// account's Macs is there (the shell shows a toast).
     public private(set) var followed: Followed?
@@ -76,6 +80,34 @@ public final class LiveCoordinator {
     @ObservationIgnored private var blockUDP: Bool
     @ObservationIgnored private let dialer: any MacLinkDialer
     @ObservationIgnored let feedStore: FeedStore
+
+    /// One Mac's answer about this phone (verify/phone-approvals.md).
+    public enum MacAccess: Equatable, Sendable {
+        /// The Mac shows "Allow … to connect?" for this phone.
+        case asking
+        /// The Mac serves this phone: it allowed it (now or before), or it predates pairing.
+        case allowed
+        /// The Mac's person refused this phone, or its pairing failed.
+        case refused
+
+        /// What a link's pairing state says; nil while it asks again (or before it served:
+        /// a Mac that serves without pairing is allowed once it serves).
+        public init?(_ pairing: LinkPairing.State) {
+            switch pairing {
+            case .waiting, .waitingAfterNewKeys: self = .asking
+            case .paired: self = .allowed
+            case .denied, .failed: self = .refused
+            case .idle: return nil
+            }
+        }
+    }
+
+    /// The active team's online Macs this phone may link (the owner's own, one build per
+    /// computer): the ones setup's Connect your Mac asks to allow this phone.
+    public var ownOnlineMacs: [MacDevice] {
+        guard let team = store.activeTeam else { return [] }
+        return listedMacs(team).filter(\.isOnline)
+    }
 
     /// The focused Mac's session, else the idle stand-in.
     var focused: MacSession { focusedMacID.flatMap { sessions[$0] } ?? idleSession }
@@ -797,6 +829,7 @@ public final class LiveCoordinator {
     private func closeSession(_ id: String) {
         guard let session = sessions.removeValue(forKey: id) else { return }
         session.pairingRetry?.cancel()
+        macAccess[id] = nil
         for relay in session.cloudChats.values { relay.retire() }
         session.cloudChats.removeAll()
         session.link.send(.target(nil))

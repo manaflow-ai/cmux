@@ -706,17 +706,23 @@ and code boxes would vanish:
 Each step is a full-screen page in a `NavigationStack` with a back circle; progress is implicit
 (no dots). Skippable steps have a "Not now" `TextCTA` under the primary.
 
-1. "Your Mac, live on your phone": the welcome art at rest, then four rows (icon + title + detail)
-   naming what the phone does on the Mac, never what a signed-in person already knows: "Type in
-   your Mac's terminals", "Run agent sessions", "Hand work to Chief", "Use your Mac's browser"
-   (its tabs stream here). Primary "Continue".
+1. "Your Mac, live on your phone": a horizontally paged strip of real cmux screenshots (light
+   and dark, from `OnboardingTourShotsUITests` on mock data; never a drawing), one per thing the
+   phone does on the Mac: its terminals, its agent sessions, Chief and its browser. Each page is
+   the screenshot (radius 26 continuous, hairline `separator` stroke) over a semibold title and
+   one short line ("Your terminals" / "Type, scroll back, stop a process."). The next page peeks
+   in at the edge; dots under the strip mark the page and move to it on a tap. Primary
+   "Continue" on every page. At accessibility sizes the page scrolls and the screenshots keep a
+   readable height.
 2. Team (only if the user has 2+ teams and none chosen): list of `SidebarTeamRow`s, tap to pick.
    Zero teams: "Create your team" with a name field and the color/emoji editor inline.
-3. Pair a Mac (only if the team has no Macs owned by the user): the Codex setup screen
-   (`chatgpt-10-codex-setup-onboarding`): 48 pt `desktopcomputer` glyph, title "Set up cmux on
-   your Mac", two explanatory rows (icon 22 + `body`): "Install cmux on your Mac and sign in with
-   this account." / "Your Mac appears here when it's online." Primary "I'm signed in on my Mac"
-   (goes to 5.6), secondary glass "Email me a download link".
+3. "Connect your Mac" (until a Mac in the chosen space has allowed this iPhone): the welcome
+   art waiting, three numbered steps (sign in to cmux on the Mac with this account; turn on
+   Settings → Mobile → Allow iPhone Connections; click Allow when the Mac asks), then one status
+   row per online Mac in the space, each asked at once: "Connecting to <Mac>…", "Allow this
+   iPhone on <Mac>" / "Look for cmux on your Mac", "<Mac> didn't allow this iPhone" with "Ask
+   Again", or "<Mac> is ready". The one button is "Not now" (text) until a Mac allows the phone,
+   then "Continue" (primary), so the app is ready to use when setup ends.
 4. Notifications priming: a real screenshot of three cmux notifications in Notification Center
    (`OnboardingPushes`, from `OnboardingPushShotUITests` on a simulator; never a drawing), radius
    28 continuous, clipped, hairline `separator` stroke. Title "See what needs you, as it happens",
@@ -729,7 +735,8 @@ Each step is a full-screen page in a `NavigationStack` with a back circle; progr
    disclosure. One primary "Subscribe to <plan>" with the charge under it; "Not now" in the
    navigation bar. No trial toggle (App Review 3.1.2). At accessibility sizes the primary scrolls
    with the page.
-6. "Start your first agent", then Shell, Home tab, with a one-time crossfade (`gentle`).
+After the last planned page: Shell, Home tab, with a one-time crossfade (`gentle`). There is no
+"first agent" page (Aziz 2026-11-28: redundant).
 
 ### 5.6 Pairing a Mac (Codex flow, `chatgpt-05` to `chatgpt-11`)
 
