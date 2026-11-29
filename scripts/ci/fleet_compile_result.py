@@ -22,6 +22,10 @@ Prints one word on stdout and exits 0:
          controller may answer its own address.
   awaiting_land  (--tier only) a pull request head with no `ready-to-land` or `full-ci` label: the controller
          runs no check for it now, and the Release compile at land compiles it. The caller ends neutral at once.
+  handed_off  (--handoff only) a pull request head's test-target compile is still running and the controller
+         posts its verdict itself as the commit status cmux-next/test-compile (the receipt's "status_poster":
+         "controller"; cmuxterm-hq test_compile_status_poster.go). The caller ends green at once and holds no
+         runner through the compile; the status gates the merge. A caller that does not know the word waits.
   superseded  a feat-cmux-next push tip (no --pr) the controller will not check because a newer push
          tip is checked instead (its check covers this push's commits, and a red there names them).
          The caller confirms the branch head moved before it skips; a caller that does not know the
@@ -133,7 +137,8 @@ def fetch(url, timeout):
 
 
 def read(sha, repo, pr="", wait=1500, no_record=600, results=RESULTS, fetch=fetch, now=time.monotonic,
-         sleep=time.sleep, gap=30, down_after=DOWN_AFTER, phase="", packages="", seen=None, tier=False):
+         sleep=time.sleep, gap=30, down_after=DOWN_AFTER, phase="", packages="", seen=None, tier=False,
+         handoff=False):
     """Wait up to `wait` s for this head's verdict; (word, reason). `seen`, a dict, gets the last record's job_id."""
     start = now()
     deadline = start + wait
@@ -146,6 +151,8 @@ def read(sha, repo, pr="", wait=1500, no_record=600, results=RESULTS, fetch=fetc
         q["packages"] = packages
     if tier:
         q["tier"] = "1"  # the controller may answer awaiting_land for an unlabeled head (cmux_next_tip_land_tier.go)
+    if handoff:
+        q["handoff"] = "status"  # the controller may post the verdict itself (test_compile_status_poster.go)
     base = f"{results}/{sha}?{urllib.parse.urlencode(q)}"
     down_since = None
     down_unanswered = None  # every failed read since down_since was the controller not answering
@@ -171,6 +178,8 @@ def read(sha, repo, pr="", wait=1500, no_record=600, results=RESULTS, fetch=fetc
                 seen["job_id"] = str(body["job_id"])
             if word != "pending":
                 return word, last
+            if handoff and body.get("status_poster") == "controller":
+                return "handed_off", f"{last}; the controller posts cmux-next/test-compile"
             if after:
                 wait_next = after  # answered at once because the long-poll slots were full
         elif code == 404:
@@ -212,6 +221,8 @@ def main(argv=None):
     p.add_argument("--packages", default="", help="comma or space separated; phase test-compile only")
     p.add_argument("--tier", action="store_true",
                    help="accept awaiting_land: an unlabeled pull request head is compiled at land, not now")
+    p.add_argument("--handoff", action="store_true",
+                   help="phase test-compile with --pr: accept handed_off, the controller posts the verdict as a status")
     p.add_argument("--job-out", default="", help="write the matching record's fleet job id to this file")
     a = p.parse_args(argv)
     if len(a.sha) != 40 or any(c not in "0123456789abcdef" for c in a.sha):
@@ -225,7 +236,8 @@ def main(argv=None):
         return 0
     seen = {}
     word, why = read(a.sha, a.repo, a.pr if a.pr.isdigit() else "", a.wait, a.no_record, phase=a.phase,
-                     packages=packages if a.phase == "test-compile" else "", seen=seen, tier=a.tier)
+                     packages=packages if a.phase == "test-compile" else "", seen=seen, tier=a.tier,
+                     handoff=a.handoff and a.phase == "test-compile" and a.pr.isdigit())
     if a.job_out:
         with open(a.job_out, "w") as f:
             f.write(seen.get("job_id", "") + "\n")
