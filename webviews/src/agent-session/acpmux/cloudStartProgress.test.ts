@@ -1,6 +1,7 @@
 // l10n-allow-file: test fixture prompts and host words, not shipped UI.
 import { expect, test } from "bun:test";
 import type { CloudStartAsk, CloudStartProgress } from "./cloudStartProgress";
+import type { CloudStartAnswer } from "./cloudRun";
 import { translate } from "./i18n";
 import {
   cloudRefusalText,
@@ -557,4 +558,21 @@ test("one clock from the Send: the host's machine push and each later stage neve
   );
   expect(held.startedAt).toBeUndefined();
   expect(cloudStartSignedIn(held, "s", 30_000)).toMatchObject({ startedAt: 30_000, machineStartedAt: 30_000 });
+});
+
+test("a needs-GitHub answer keeps what the start did with the person's GitHub login, and only that answer", () => {
+  const current = { key: "k", task: "t", state: "starting" } as CloudStartProgress;
+  const ended = (code: string, details: unknown) =>
+    cloudStartEnded(current, "k", { ok: false, code, message: "m", retryable: true, details } as CloudStartAnswer);
+  expect(ended("seed.needs_github", { repo: "acme/api", githubLogin: "not_carried" })?.githubLogin).toBe("not_carried");
+  expect(ended("seed.needs_github", { githubLogin: "carried", githubUser: "octo" })?.githubLogin).toBe("carried");
+  expect(ended("seed.needs_github", { githubLogin: "yes" })?.githubLogin).toBeUndefined();
+  expect(ended("cloud_start_failed", { githubLogin: "not_carried" })?.githubLogin).toBeUndefined();
+  // A later failure of another kind drops an earlier answer's login.
+  const again = cloudStartEnded({ ...current, githubLogin: "not_carried" }, "k", {
+    ok: false,
+    code: "cloud_start_failed",
+    message: "m",
+  } as CloudStartAnswer);
+  expect(again?.githubLogin).toBeUndefined();
 });

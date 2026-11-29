@@ -52,6 +52,7 @@ extension AgentPaneRequest: CustomStringConvertible, CustomDebugStringConvertibl
         case .cloudSetUp: "cloudSetUp"
         case .cloudSetupState: "cloudSetupState"
         case .cloudConnect: "cloudConnect"
+        case .cloudUseMyGitHubLogin: "cloudUseMyGitHubLogin"
         case .cloudPickerSetupState: "cloudSetupState"
         case .cloudSignInCancel: "cloudSignInCancel"
         case .cloudPlanSubscribe: "cloudPlanSubscribe"

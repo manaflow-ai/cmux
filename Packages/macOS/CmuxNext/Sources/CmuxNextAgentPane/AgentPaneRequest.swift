@@ -214,6 +214,9 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// `cloud.connect {family}`: the picker's Connect row opens Settings > Cloud > Cloud models on its click.
     /// Unlike `cloud.setUp` it belongs to no start: it keeps no click and waits for nothing.
     case cloudConnect(family: String, machine: String?, environment: String?)
+    /// `cloud.useMyGitHubLogin`: a start card's Use my GitHub login (`seed.needs_github` with `githubLogin: not_carried`),
+    /// on its click: turns `cloud.useMyGitHubLogin` on in the person's own settings, answered with `{on}`; the page retries.
+    case cloudUseMyGitHubLogin
     /// `cloud.setupState`: the model picker's unscoped read of Cloud family readiness.
     case cloudPickerSetupState
     /// `cloud.signInCancel {expired?}`: the page stopped waiting on a `cloud.signIn` (it left Cloud,

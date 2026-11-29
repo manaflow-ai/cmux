@@ -121,6 +121,9 @@ export type CloudStartProgress = {
   /// The folder needs a larger machine than the plan includes (`cloud_size_locked`): the card names the size and
   /// offers the plan that includes it (none: the largest plan already), This Mac and Retry.
   sizeLocked?: CloudSizeLocked;
+  /// A `seed.needs_github` start: what it did with the person's own GitHub login on this Mac (the host's details
+  /// `githubLogin`, AgentPaneGitHubLogin). `not_carried` (the opt-in is off) offers Use my GitHub login.
+  githubLogin?: CloudStartGitHubLogin;
   /// This page did not send the start: an earlier page of this pane did, and this one was built again while it ran
   /// (the host's `cloudStartResume`, cloudStartResume.ts). No answer comes to this page; the host's `ended` push ends it.
   resumed?: true;
@@ -233,6 +236,14 @@ export function cloudStartAsk(value: unknown): CloudStartAsk | undefined {
     ...(code ? { code } : {}),
     ...(url && linkTitle ? { link: { url, title: linkTitle } } : {}),
   };
+}
+
+export type CloudStartGitHubLogin = "carried" | "none" | "not_carried";
+
+/// The host's `githubLogin` detail of a `seed.needs_github`, when it is one of its three words.
+export function cloudStartGitHubLogin(details: unknown): CloudStartGitHubLogin | undefined {
+  const value = asRecord(details)?.githubLogin;
+  return value === "carried" || value === "none" || value === "not_carried" ? value : undefined;
 }
 
 export type CloudStartupOperation = {
@@ -670,11 +681,13 @@ export function cloudStartEnded(
     stalled: _stalled,
     cloudSetup: _cloudSetup,
     sizeLocked: _sizeLocked,
+    githubLogin: _githubLogin,
     ...ended
   } = current;
   const planTeam = answer.code === "cloud_plan_required" ? cloudPlanTeamRefusal(answer.details) : undefined;
   const plans = answer.code === "cloud_plan_required" ? cloudPlansNamed(answer.details) : undefined;
   const cloudSetup = answer.code === CLOUD_SETUP_REQUIRED ? readCloudSetupNeed(answer.details) : undefined;
+  const githubLogin = answer.code === "seed.needs_github" ? cloudStartGitHubLogin(answer.details) : undefined;
   return {
     ...ended,
     state: "failed",
@@ -685,6 +698,7 @@ export function cloudStartEnded(
     ...(planTeam ? { planTeam } : {}),
     ...(plans ? { plans } : {}),
     ...(cloudSetup ? { cloudSetup } : {}),
+    ...(githubLogin ? { githubLogin } : {}),
   };
 }
 
