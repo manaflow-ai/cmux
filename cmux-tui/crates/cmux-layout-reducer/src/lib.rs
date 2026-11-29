@@ -1001,6 +1001,7 @@ pub mod sidebar_item_info;
 pub mod sidebar_launch_order;
 pub mod sidebar_layout;
 pub mod sidebar_layout_engine;
+pub mod sidebar_layout_fold;
 pub mod sidebar_layout_plan;
 pub mod sidebar_list_rules;
 pub mod sidebar_pending_records;
@@ -1011,6 +1012,9 @@ pub mod sidebar_sections;
 pub mod sidebar_session_tree;
 pub mod tab_drag_rules;
 pub mod window_registry;
+pub mod window_registry_store;
+#[cfg(test)]
+mod window_registry_store_tests;
 #[cfg(test)]
 mod window_registry_tests;
 pub mod workspace_port_links;
