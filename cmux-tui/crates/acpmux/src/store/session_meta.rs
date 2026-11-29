@@ -227,6 +227,10 @@ pub struct SessionMeta {
     /// phase says whether it paid the agent boot (goal `cloud-instant-start`). Never stored.
     #[serde(skip)]
     pub start_pool: Option<&'static str>,
+    /// For an `unshaped` start, the pool rules it failed, comma-joined (`lifecycle.rs` `failed`):
+    /// `not_person`, `session_env`, `route`, ... The answer carries it (`startPoolWhy`). Never stored.
+    #[serde(skip)]
+    pub start_pool_why: Option<String>,
     #[serde(default)]
     pub last_prompt: Option<String>,
     #[serde(default)]

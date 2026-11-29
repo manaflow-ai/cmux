@@ -363,18 +363,29 @@ impl Hub {
         // for the person's next chat, which never waits behind a lane's start. Claude Code
         // and the Codex app-server bridge pick the person's prompt suggestion setting when
         // the pooled process starts, so only a person's chat can take those processes.
-        let shaped = fixed_id.is_none()
-            && adopt.is_none()
-            && starter.is_none()
-            && (!super::pool::uses_prompt_suggestions(&profile)
-                || super::host_level::made_for_a_person(meta.created_by.as_ref(), person))
-            && meta.session_env.is_empty()
-            && route.is_none()
-            && meta.tools.off.is_empty()
-            && meta.additional_directories.is_empty()
-            && meta.stop_condition.is_none()
-            && !meta.restricted
-            && checked_cwd.is_none();
+        // Every rule a create fails names why it is unshaped (`startPoolWhy`), so a Cloud
+        // start's row says what kept it off the pool (goal `cloud-instant-start`).
+        let failed: Vec<&str> = [
+            (fixed_id.is_some(), "fixed_id"),
+            (adopt.is_some(), "adopt"),
+            (starter.is_some(), "agent_starter"),
+            (
+                super::pool::uses_prompt_suggestions(&profile)
+                    && !super::host_level::made_for_a_person(meta.created_by.as_ref(), person),
+                "not_person",
+            ),
+            (!meta.session_env.is_empty(), "session_env"),
+            (route.is_some(), "route"),
+            (!meta.tools.off.is_empty(), "tools_off"),
+            (!meta.additional_directories.is_empty(), "additional_directories"),
+            (meta.stop_condition.is_some(), "stop_condition"),
+            (meta.restricted, "restricted"),
+            (checked_cwd.is_some(), "checked_cwd"),
+        ]
+        .into_iter()
+        .filter_map(|(fails, why)| fails.then_some(why))
+        .collect();
+        let shaped = failed.is_empty();
         // A Cloud chat's owner credential (`agent_credentials.rs`) takes only an entry warmed with
         // that same credential (`_acpmux/prewarm` `credentials`, cmux#45953): the key's auth
         // fingerprint hashes the credentialed spawn env, so another credential, or none, misses.
@@ -396,6 +407,7 @@ impl Hub {
             (true, false) => "cold",
             (false, false) => "unshaped",
         });
+        meta.start_pool_why = (!failed.is_empty()).then(|| failed.join(","));
         let id =
             fixed_id.unwrap_or_else(|| pooled.unwrap_or_else(|| uuid::Uuid::now_v7().to_string()));
         meta.id = id.clone();
