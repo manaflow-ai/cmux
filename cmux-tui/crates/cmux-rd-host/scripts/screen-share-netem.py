@@ -56,6 +56,24 @@ def sh(cmd, check=True):
     return subprocess.run(cmd, shell=True, check=check, capture_output=True, text=True)
 
 
+# Exit status when the link could not be set up (a kernel with no sch_netem, a missing netns): no attempt ran,
+# so the gate's step names the setup, not a drop that "did not recover".
+SETUP_FAILED = 3
+
+
+class SetupError(Exception):
+    pass
+
+
+def setup_sh(cmd):
+    """sh() for setup steps: a failure names the command and its stderr (tc's "Specified qdisc kind is unknown"
+    on a kernel without sch_netem) instead of a bare CalledProcessError with the output swallowed."""
+    r = sh(cmd, check=False)
+    if r.returncode != 0:
+        raise SetupError(f"`{cmd}` exited {r.returncode}: {(r.stderr or r.stdout).strip() or 'no output'}")
+    return r
+
+
 def netem(rtt, loss, extra=""):
     half = rtt / 2
     for ns, dev in ((HOST_NS, "vh"), (VIEW_NS, "vv")):
@@ -63,19 +81,34 @@ def netem(rtt, loss, extra=""):
            f"loss {loss}% {extra} limit 100000")
 
 
-def setup(args):
+def setup_link(args):
     teardown()
-    sh(f"ip netns add {HOST_NS}")
-    sh(f"ip netns add {VIEW_NS}")
-    sh(f"ip link add vh netns {HOST_NS} type veth peer name vv netns {VIEW_NS}")
+    setup_sh(f"ip netns add {HOST_NS}")
+    setup_sh(f"ip netns add {VIEW_NS}")
+    setup_sh(f"ip link add vh netns {HOST_NS} type veth peer name vv netns {VIEW_NS}")
     for ns, dev, ip in ((HOST_NS, "vh", HOST_IP), (VIEW_NS, "vv", VIEW_IP)):
-        sh(f"ip netns exec {ns} ip link set lo up")
-        sh(f"ip netns exec {ns} ip addr add {ip}/24 dev {dev}")
-        sh(f"ip netns exec {ns} ip link set {dev} mtu 1500 up")
+        setup_sh(f"ip netns exec {ns} ip link set lo up")
+        setup_sh(f"ip netns exec {ns} ip addr add {ip}/24 dev {dev}")
+        setup_sh(f"ip netns exec {ns} ip link set {dev} mtu 1500 up")
         sh(f"ip netns exec {ns} ethtool -K {dev} gso off tso off gro off", check=False)
     # Removing the viewer's first address must leave the added one (the switch row), not flush it.
     sh(f"ip netns exec {VIEW_NS} sysctl -qw net.ipv4.conf.vv.promote_secondaries=1", check=False)
-    netem(args.rtt, args.loss)
+    # A pool VM can have sch_netem built as a module that nothing loaded yet; a kernel without it fails below.
+    sh("modprobe sch_netem", check=False)
+    half = args.rtt / 2
+    for ns, dev in ((HOST_NS, "vh"), (VIEW_NS, "vv")):
+        setup_sh(f"ip netns exec {ns} tc qdisc replace dev {dev} root netem delay {half}ms "
+                 f"loss {args.loss}% limit 100000")
+
+
+def setup(args):
+    try:
+        setup_link(args)
+    except SetupError as error:
+        teardown()
+        print(f"screen-share-netem: could not set up the netem link on {os.uname().release}: {error}",
+              file=sys.stderr, flush=True)
+        sys.exit(SETUP_FAILED)
     disp = args.display
     if not shutil.which("Xvfb"):
         sys.exit("screen-share-netem: Xvfb is not installed; the host has no display to capture")
