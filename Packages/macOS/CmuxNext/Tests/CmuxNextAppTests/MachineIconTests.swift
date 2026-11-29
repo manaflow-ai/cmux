@@ -311,7 +311,15 @@ struct MachineIconTests {
         let elapsed = ContinuousClock().measure {
             for _ in 0..<50 { _ = SidebarBridge.sections(services.machines, doc: services.sidebarDoc, profile: .defaultProfile) }
         }
-        print("HANG-371c4a73e0 50 passes, 40 down machines, 2041 records: \(elapsed)")
+        // Before and after, one harness: the scan each pass ran (the old `sessionID(machine:)`) against the index.
+        let personal = services.machines.local.store.personal
+        let scan = ContinuousClock().measure {
+            for _ in 0..<50 { for id in machines { _ = personal.sessionIcons.first { MachineRegistry.machineID(transport: $0.transport) == id }?.id } }
+        }
+        let indexed = ContinuousClock().measure {
+            for _ in 0..<50 { for id in machines { _ = services.machines.sessionID(machine: id) } }
+        }
+        print("HANG-371c4a73e0 50 passes x 40 down machines, 2041 records: sections \(elapsed); lookups scan \(scan) vs index \(indexed)")
         #expect(services.machines.local.store.personal.sessionIDsByKeyBuilds - before == 1, "50 passes over 40 down machines build the index once")
         #expect(services.machines.icon(machine: "vm-down7") == "🚀")
         #expect(services.machines.sessionID(machine: "vm-down0") == "s-vm-down0", "the first record naming a machine wins, as the scan did")
