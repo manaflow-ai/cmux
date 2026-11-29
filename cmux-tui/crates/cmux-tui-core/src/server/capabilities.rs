@@ -122,6 +122,10 @@ pub(super) fn identify_capabilities(mux: &Mux) -> Vec<&'static str> {
         capabilities.extend_from_slice(mux.endpoint_start_harnesses());
         // The owner's coming start warmed ahead (agent_session_prewarm.rs, cmux#45953).
         capabilities.push(AGENT_SESSION_PREWARM_CAPABILITY);
+        // With the start's Claude auth choice, which keys the warmed agent (agent_session_prewarm.rs).
+        capabilities.push(
+            agent_session_attach::agent_session_start::AGENT_SESSION_PREWARM_CLAUDE_AUTH_CAPABILITY,
+        );
         // With no folder, the chat's own `~/chats/<id>` (agent_session_prewarm.rs).
         if agent_session_attach::chat_folder_prewarm_on() {
             capabilities.push(AGENT_SESSION_PREWARM_CHAT_FOLDER_CAPABILITY);
@@ -268,6 +272,7 @@ pub fn build_capabilities() -> Vec<&'static str> {
             && *capability != crate::blob_fetch::BLOB_FETCH_CAPABILITY
             && *capability != crate::projection::PROJECTION_CAPABILITY
             && *capability != crate::projection::PROJECTION_EXTEND_CAPABILITY
+            && *capability != crate::live_sync::CAPABILITY
             && *capability != BROWSER_RUNTIME_CAPABILITY
     });
     #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
@@ -555,6 +560,7 @@ pub(super) fn advertised_capabilities(
         crate::computer_use_host::COMPUTER_USE_CAPABILITY,
         crate::mux::FRONTEND_BROWSER_ACTIVATE_CAPABILITY,
         crate::mux::FRONTEND_BROWSER_INSERT_AFTER_CAPABILITY,
+        crate::server::TAB_CREATE_BROWSER_AFTER_CAPABILITY,
         crate::mux::tab_strip::tab_place::CAPABILITY,
         clipboard_read::CAPABILITY,
         chief_inspect::CAPABILITY,
@@ -574,6 +580,8 @@ pub(super) fn advertised_capabilities(
     capabilities.extend(crate::blob_fetch::advertised());
     #[cfg(unix)]
     capabilities.extend(crate::projection::advertised());
+    #[cfg(unix)]
+    capabilities.extend(crate::live_sync::advertised());
     #[cfg(unix)]
     capabilities.push(BROWSER_RUNTIME_CAPABILITY);
     #[cfg(unix)]
