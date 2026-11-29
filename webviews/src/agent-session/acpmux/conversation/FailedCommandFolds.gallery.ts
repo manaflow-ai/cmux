@@ -3,7 +3,6 @@
 // are errored/failed commands is weird"). Claude Code marks a failed Bash call `failed` and writes
 // "Exit code 1" into its output; the shapes here are the ones a real turn makes: failures inside a
 // run of commands, a lone failed command between two replies, and a run that mixes reads and edits.
-// Test: failedCommandFolds.test.tsx.
 import { agentPaneEntry, type AgentPaneVariant } from "../../../gallery/format";
 import { activity, assistant, chat, summary, tool, user } from "../../../gallery/fixtures/acpmux";
 import type { AcpmuxActivity, AcpmuxRow } from "../model";

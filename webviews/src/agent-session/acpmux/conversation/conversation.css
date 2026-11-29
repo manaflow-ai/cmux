@@ -9162,12 +9162,12 @@ article.acpmux-row--before-indicator .cv-user:is(:not(:has(.cv-user__pending)), 
 .cv-reaction-mark:last-child {
   margin-right: 0;
 }
-/* A failed call draws no failure mark (Lucas, 2026-11-06): no "Failed" / "Exit 1" word, no
-   "(N failed)" count, no cause line and no tint. The words stay for screen readers (Find already
-   skips them), and an opened Shell block still says the exit code. */
-/* Out of the row's flow and clipped away whole, still read aloud; a failed glyph (it holds an svg)
-   is not a word. The cause line and the inline cause go the same way. */
-.cv-tool :is(.cv-tool__failed, .cv-command__failed):not(:has(svg)),
+/* A failed call says so in a word on its row ("Exit 1", a step's "failed") and its run's line counts
+   it ("(2 failed)"), in the failure tone (Leo, 2026-11-29, on folds with failed commands: "the folding
+   states when there are errored/failed commands is weird"). Hidden, a fold that the Worked for line or
+   an MCP row called failed opened to rows that all looked passed. The cause line under a row stays
+   unseen (Lucas, 2026-11-06, Codex parity): out of the row's flow and clipped away whole, still read
+   aloud; an opened Shell block says the exit code and the output. */
 :is(.cv-tool-error, .cv-tool-error__inline) {
   position: absolute;
   overflow: hidden;
