@@ -50,53 +50,19 @@ public final class TerminalModel {
     /// The terminal surface is first responder: keys go to the PTY as typed.
     public internal(set) var directTyping = false
     public internal(set) var isScrolledUp = false
-    /// The last line sent from the phone, while its row is off screen: the
-    /// top strip shows it, and a tap there scrolls back to it
-    /// (`TerminalLastSentStrip`). Nil hides the strip.
-    public internal(set) var lastSentStripText: String?
     /// Whether the screen shows the Mac's terminal; anything else draws the
     /// connecting placeholder over it.
     public internal(set) var connectionState: TerminalConnectionState
     /// Says when a dropped connection may show its line (after 10 s).
     @ObservationIgnored public let quietStatus: QuietStatusGate
-    /// What is going on with the connection: nil while attached and for the
-    /// first ``QuietStatusGate/threshold`` of an outage (the page keeps
-    /// showing its last frame meanwhile). It takes no row on the page: the
-    /// title pill's subtitle says the state, and the page menu offers
-    /// Reconnect (``reconnect``) only while this is set.
+    /// The one quiet status line by the composer: nil while attached and for
+    /// the first ``QuietStatusGate/threshold`` of an outage (the page keeps
+    /// showing its last frame meanwhile), then what is going on. Retry sits
+    /// beside it (``reconnect``).
     public var connectionLine: String? {
         quietStatus.isShown ? connectionState.quietLine : nil
     }
 
-    /// The title pill's subtitle past the quiet bound of an outage, with how old the saved copy
-    /// on the page is: "Mac offline · updated 3 min ago" (nil: attached, or still in the bound).
-    public func offlineSubtitle(_ base: String?, now: Date = Date()) -> String? {
-        guard let base else { return nil }
-        guard drewLiveOutput || seeded || coldFrame != nil, let at = savedCopyAt else { return base }
-        return "\(base) · \(savedCopyAgePhrase(since: at, now: now))"
-    }
-
-    /// How old the saved copy on the page is, in a few words: "updated just now", "updated 3 min ago".
-    public func savedCopyAgePhrase(since date: Date, now: Date) -> String {
-        let seconds = max(0, Int(now.timeIntervalSince(date)))
-        switch seconds {
-        case ..<60: return String(localized: "updated just now")
-        case ..<3600: return String(localized: "updated \(seconds / 60) min ago")
-        case ..<86_400: return String(localized: "updated \(seconds / 3600) h ago")
-        default: return String(localized: "updated \(seconds / 86_400) d ago")
-        }
-    }
-
-    /// The link's own status line for this page's Mac (the shell sets it): a network that
-    /// blocks the link says so there, as the reason on the page's stalled panel
-    /// (``TerminalLoadStalledPanel``).
-    @ObservationIgnored public var linkStatus: (@MainActor () -> String?)?
-
-    /// The page menu's Reconnect: only past the quiet bound of an outage,
-    /// and only with a recovery to run.
-    /// Keyed on the quiet gate, not ``connectionLine``: a reattach puts no words on screen
-    /// (Leo 2026-11-22), yet a long one still gets the menu's Reconnect.
-    public var offersReconnect: Bool { quietStatus.isShown && !connectionState.isAttached && reconnect != nil }
     var sticky = TerminalStickyModifiers()
 
     // Composer
@@ -180,10 +146,6 @@ public final class TerminalModel {
         return false
         #endif
     }
-    #if DEBUG
-    /// Set by `demoConnection`: the link state a demo holds.
-    @ObservationIgnored var demoHeldConnection: TerminalConnectionState?
-    #endif
     /// The terminal surface is first responder (keys go straight to the PTY).
     var surfaceFocused = false
     /// The terminal or its composer has focus.
@@ -193,11 +155,6 @@ public final class TerminalModel {
     public internal(set) var composerPresented = true
     /// Hide Toolbar took the key row and the composer away until the next terminal tap.
     public internal(set) var chromeHidden = false
-    /// Wide (the key row's Wide key, the page menu's Wide View): the grid is
-    /// wider than the page (`TerminalHostGridLayout.wideColumns`), so a wide
-    /// table or a long line stays one row and the page pans sideways to it.
-    /// For this page's life.
-    public internal(set) var wideOutput = false
     /// A send is waiting for its attachments to reach the Mac. The composer
     /// stays usable: Send turns into Stop (``cancelSend()``), tiles can be
     /// removed, and the text can be edited meanwhile.
@@ -249,14 +206,7 @@ public final class TerminalModel {
     /// card of a tab not opened in this launch (D5), or of a started tab whose
     /// page is off screen while the grid shows (D6).
     public var cardScreenText: String? {
-        didSet {
-            cardScreenTextAt = CACurrentMediaTime()
-            // A page that started with nothing to show (its kept rows and the Mac's screen came
-            // after its first layout: a slow disk read, a rebuilt host while the link was down)
-            // takes them now, live and scrollable, instead of a cover (Leo, 2026-11-25: "the
-            // placeholder's also bad").
-            if cardScreenText != nil { controller?.seedIfStillBlank() }
-        }
+        didSet { cardScreenTextAt = CACurrentMediaTime() }
     }
     @ObservationIgnored private var cardScreenTextAt: CFTimeInterval = 0
     /// The Mac's screen still reads `cardScreenText`: date it now without a redraw.
@@ -277,10 +227,9 @@ public final class TerminalModel {
     public var pageStarted: Bool { controller?.started == true }
 
     /// A tab rebuilt after it was cooled out of the warm set (a new, empty
-    /// surface): its page as last seen, for the tab's grid card. The page itself
-    /// never shows it (a still takes no scroll or tap): its surface shows the
-    /// kept rows live (``restoreLastRows(_:)``). Cleared once the Mac's output
-    /// is drawn, so a later dropped link never stands for the live surface.
+    /// surface): its page as last seen, which the page shows over its surface
+    /// until the Mac's terminal is attached again. Cleared on attach, so a
+    /// later dropped link never covers the live surface with it.
     public private(set) var coldFrame: UIImage?
 
     public func restoreLastFrame(_ image: UIImage?) {
@@ -288,86 +237,6 @@ public final class TerminalModel {
         coldFrame = image
         restoredFrame = image
         if snapshot == nil { snapshot = image }
-        measureColdFrame(image)
-    }
-
-    /// Where the cached frame's rows end (``TerminalFrameRows``), measured when the frame is
-    /// restored; nil for no frame or a blank one.
-    public private(set) var coldFrameRows: TerminalFrameRows?
-    /// The cached frame has been measured (its rows may still be nil: a blank still).
-    public private(set) var coldFrameMeasured = false
-
-    /// Measured at once, in the call that restores the frame: the page's first frame already
-    /// draws the still in its place (Leo, 2026-11-24: "the loading has layout shifts and
-    /// placeholder states that likely dont need to be so placeholder and better diffed"). A
-    /// measure off the main thread left a frame or two with nothing, then the still popped in.
-    /// The scan reads a 256 px wide copy (a few ms), once per restored still; the same still
-    /// handed to the next host (a reconnect, the warm set) is not measured again.
-    private func measureColdFrame(_ image: UIImage) {
-        coldFrameRows = TerminalFrameRowsMemo.rows(for: image)
-        coldFrameMeasured = true
-    }
-
-    /// The page as last seen, as rows (`TerminalSeed`): fed into this host's fresh surface
-    /// when its session starts (``takeSeed()``), so a restored page is live at once.
-    @ObservationIgnored private var seedRows: String?
-    /// The rows this host was given, kept for a host cooled before it drew the Mac's output.
-    @ObservationIgnored private var restoredRows: String?
-    /// The surface was fed the page's rows before the attach: it shows them live (scrollable,
-    /// taking keys), so nothing covers it while it connects.
-    public private(set) var seeded = false
-
-    /// The page's rows as last seen on this phone (a cold launch, a tab back from the warm set).
-    public func restoreLastRows(_ rows: String?) {
-        guard let rows, !rows.isEmpty else { return }
-        seedRows = rows
-        restoredRows = rows
-        controller?.seedIfStillBlank()
-    }
-
-    /// Whether the page may still take its saved copy as rows: it has none of its own (never
-    /// seeded, drew nothing of the Mac's) and is not attached (a Mac replay owns the surface).
-    public var takesLateSeed: Bool { !seeded && !drewLiveOutput && !connectionState.isAttached }
-
-    /// When the saved copy the page shows was last the Mac's screen: the last live output in
-    /// this launch, else when the kept rows or frame were written (``restoreSavedAt(_:)``).
-    /// For the offline line ("updated 3 min ago"); nil when nothing of the Mac's is shown.
-    @ObservationIgnored public private(set) var savedCopyAt: Date?
-
-    /// The kept rows or frame were written at `date` (their file's modification time).
-    public func restoreSavedAt(_ date: Date?) {
-        guard let date else { return }
-        if savedCopyAt.map({ $0 < date }) ?? true { savedCopyAt = date }
-    }
-
-    /// The bytes this host's fresh surface shows before the Mac's replay: its kept rows, else
-    /// the Mac's screen text when it came first, each of its rows cut at the surface's `columns`
-    /// (``TerminalSeed/rows(_:clippedTo:)``). Once, at the session's start.
-    func takeSeed(columns: Int = 0) -> Data? {
-        guard !seeded else { return nil }
-        let rows: String
-        if let kept = seedRows {
-            rows = kept
-        } else if let mac = cardScreenText.flatMap(TerminalSeed.rows(fromScreenText:)) {
-            rows = TerminalSeed.rows(mac, clippedTo: columns)
-        } else {
-            return nil
-        }
-        seedRows = nil
-        seeded = true
-        return TerminalSeed.bytes(rows: rows)
-    }
-
-    /// The page's rows for the next host or launch: nil while the surface holds nothing of the
-    /// Mac's (the same gate as a frame, `TerminalFrameKeep`). Takes the surface lock: on demand.
-    public func rowsForSaving() -> String? {
-        guard drewLiveOutput, let text = controller?.surface.screenText() else { return nil }
-        return TerminalSeed.rows(fromScreenText: text)
-    }
-
-    /// What a cooled host hands the next one: its live rows, else the rows it was given.
-    public func rowsToKeep() -> String? {
-        rowsForSaving() ?? restoredRows
     }
 
     /// The cached frame this host was given (`restoreLastFrame`), kept after
@@ -383,8 +252,6 @@ public final class TerminalModel {
 
     /// Set by the controller.
     weak var controller: TerminalViewController?
-    /// The composer's text view, for the controller's inset (`stripOverlap`).
-    @ObservationIgnored let composerField = ComposerFieldRef()
 
     public init(session: any TerminalSession, artifactSource: any ArtifactSource, title: String = "zsh",
                 quietStatus: QuietStatusGate = QuietStatusGate()) {
@@ -395,7 +262,8 @@ public final class TerminalModel {
         self.programName = session.programName
         self.connectionState = session.connectionState
         quietStatus.update(down: !session.connectionState.isAttached)
-        // Listening from the first terminal on: a cached frame is laid out at the keyboard's height.
+        // Listening from the first terminal on: the connecting cover ends at the composer's top at
+        // the keyboard's height.
         _ = TerminalKeyboardHeight.shared
         joystickEngine.send = { [weak self] direction in self?.joystick(direction) }
         collector = TerminalArtifactCollector { [weak self] list in self?.artifacts = list }
@@ -454,7 +322,6 @@ public final class TerminalModel {
         if connectionState.isAttached {
             drewLiveOutput = true
             if coldFrame != nil { coldFrame = nil }
-            savedCopyAt = Date()
         }
         lastDrawnOutput = CACurrentMediaTime()
         saveFrameSoon()
@@ -518,11 +385,7 @@ public final class TerminalModel {
     }
 
     func ingest(_ event: TerminalSessionEvent) {
-        var connection = connectionState.applying(event)
-        #if DEBUG
-        // A demo's link state holds while the mock shell keeps printing.
-        if let held = demoHeldConnection { connection = held }
-        #endif
+        let connection = connectionState.applying(event)
         if connection != connectionState {
             connectionState = connection
             quietStatus.update(down: !connection.isAttached)
@@ -555,10 +418,8 @@ public final class TerminalModel {
             // Nothing the person typed was dropped: nothing to say.
             break
         case .inputNotSent:
-            // Nothing is said (Leo, 2026-11-23: "things just work"): keys held
-            // past the hold never run late, their predicted glyphs are rolled
-            // back by the screen, and a composer send that waited out a blip and
-            // was dropped comes back to the composer to send again.
+            composerNotice = TerminalConnectionState.inputNotSentNotice
+            // A composer send that waited out a blip and was dropped comes back to edit.
             if let held = heldComposerSend, !composerText.isEmpty, composerText == held.text {
                 // Refused inside `send` itself (the hold was full or already dropped): the
                 // composer keeps its text.
@@ -568,26 +429,9 @@ public final class TerminalModel {
                 putComposerText(held.text)
             }
             heldComposerSend = nil
-        case .inputHeld(let bytes):
-            heldKeyBytes = max(0, bytes)
-        case .hostGrid, .hostGridOwner, .paintMark:
+        case .hostGrid, .hostGridOwner, .paintMark, .inputHeld:
             break
-        case .openLink(let url):
-            // The same Safari view a tapped public link opens in (``TerminalLinkRoute``).
-            openLink(url, action: .openOnPhone)
         }
-    }
-
-    /// Typed bytes waiting for the attach (``TerminalSessionEvent/inputHeld(bytes:)``): while
-    /// any do, the composer says so and offers Discard (``discardHeldKeys()``).
-    public internal(set) var heldKeyBytes = 0
-
-    /// The person's Discard on the pending-keys line: the held keys are never sent, and their
-    /// predicted glyphs go.
-    public func discardHeldKeys() {
-        session.discardHeldInput()
-        heldKeyBytes = 0
-        controller?.surface.prediction?.inputDropped()
     }
 
     /// Files and links in a batch of output (the screen's per-frame batch).
@@ -684,7 +528,7 @@ public final class TerminalModel {
                 // Nothing changed on the Mac (an inline program's input reaches into the
                 // history, the link dropped): the person feels it did not clear.
                 modelLog.error("clear-history failed: \(String(describing: error), privacy: .public)")
-                CmuxMobileTheme.standard.haptics.notify(.error)
+                UINotificationFeedbackGenerator().notificationOccurred(.error)
             }
         }
     }
@@ -762,22 +606,6 @@ public final class TerminalModel {
         controller?.surface.sendText(text, pressReturn: false, fullScreenApp: isTUI)
     }
 
-    /// A prompt from the tab's Chat face: typed into the terminal with Return, as the composer's
-    /// Send types it. False when the terminal cannot take it now: only an attached terminal does,
-    /// since a held send during a reattach comes back only to this page's own composer.
-    public func sendPrompt(_ text: String) -> Bool {
-        guard !text.isEmpty, connectionState == .attached, let controller else { return false }
-        controller.surface.sendText(text, pressReturn: true, fullScreenApp: isTUI)
-        return true
-    }
-
-    /// Stop on the tab's Chat face: Esc, which interrupts a Claude Code or Codex turn.
-    public func interruptAgent() -> Bool {
-        guard connectionState == .attached, let controller else { return false }
-        controller.surface.sendKey(usage: TerminalHIDUsage.escape)
-        return true
-    }
-
     #if DEBUG
     /// DEBUG: the controller's layout and viewport state, for demo timelines.
     public var debugState: String { controller?.debugState ?? "-" }
@@ -826,19 +654,6 @@ public final class TerminalModel {
     public static let debugKeyAccepted = Notification.Name("cmux.debug.terminal.keyAccepted")
     /// DEBUG: the terminal demo driver's last step (`TerminalDemoDriver`).
     var demoNote = "start"
-    /// DEBUG `-cmux-mobile-terminal-text-probe`: the page carries its screen's last rows as the
-    /// label of a clear `debug.terminal.screenText` element, read from Ghostty's grid (what the
-    /// terminal holds, whatever a simulator screenshot of its Metal layer shows). UI tests
-    /// assert on it (TerminalChatFaceRelaunchUITests: a Chat face prompt reaches the terminal).
-    static let debugScreenTextProbe = CommandLine.arguments.contains("-cmux-mobile-terminal-text-probe")
-    /// DEBUG: the screen's last `rows` non-blank rows (the text probe's label).
-    func debugScreenTail(rows: Int = 24) -> String {
-        guard let text = controller?.surface.screenText() else { return "" }
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: true)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-        return lines.suffix(rows).joined(separator: "\n")
-    }
     /// DEBUG: the grid the Mac's program ends at, and whether an answer to a
     /// resize is still on its way (the demo's `attach` phase). Set, the page
     /// keeps a ``TerminalAttachTrace`` from its view loading on.
@@ -850,12 +665,8 @@ public final class TerminalModel {
 
     /// Refreshes `snapshot` from the live page, rendered here on the main
     /// thread: for callers that need the picture now (the background save).
-    /// A capture of a surface that drew none of the Mac's rows (only the page background: a
-    /// solid black card) never replaces the card's picture: the card keeps its last-known
-    /// page, or shows the Mac's screen text, or nothing (`TerminalCardContent`). Once the page
-    /// drew live output, a blank capture is the real screen (a cleared terminal) and is kept.
     public func captureSnapshot() {
-        if let image = controller?.snapshot(), drewLiveOutput || !TerminalFrameKeep.isBlank(image) {
+        if let image = controller?.snapshot() {
             cardRenders += 1
             cardSnapshotAt = CACurrentMediaTime()
             snapshot = image
@@ -898,16 +709,6 @@ public final class TerminalModel {
         }
     }
 
-    /// The card's picture as last drawn, once the off-main render in flight (if any) lands: kept
-    /// as the tab's last-known picture when the person leaves the tab or the app goes to the
-    /// background (`TabCardSnapshots`). The page's snapshot once it drew the Mac's output, else
-    /// the frame the tab was restored with: never a page from before the first attach (as
-    /// `frameToKeep`). Nothing is rendered here.
-    public func cardPictureToKeep() async -> UIImage? {
-        await cardRender?.value
-        return drewLiveOutput ? snapshot : restoredFrame
-    }
-
     /// The last off-main card render (tests await it).
     @ObservationIgnored private(set) var cardRender: Task<Void, Never>?
     @ObservationIgnored private var cardRenders = 0
@@ -948,7 +749,6 @@ public final class TerminalModel {
         // through the mirror as before.
         let submit = ComposerSubmit(text: composerText, pressReturn: true, fullScreenApp: isTUI)
         let text = composerText
-        controller?.noteSent(text)
         composerSending = true
         let viaDaemon = sendThroughSession(
             submit,
@@ -986,10 +786,11 @@ public final class TerminalModel {
     @ObservationIgnored private var composerSending = false
 
     /// The session dropped, refused or got an error for a composer send
-    /// (``TerminalSession/sendPasteAndSubmit(_:notSent:maybeSent:)``): the text comes
-    /// back to an empty composer (one the person typed into since keeps what
-    /// they typed), with no notice: the draft back in the field is the answer.
+    /// (``TerminalSession/sendPasteAndSubmit(_:notSent:maybeSent:)``): never silent.
+    /// The notice shows and the text comes back to an empty composer (one the
+    /// person typed into since keeps what they typed).
     private func composerSendNotSent(_ text: String) {
+        composerNotice = TerminalConnectionState.composerSendNotSentNotice
         heldComposerSend = nil
         if composerSending {
             composerSendRefused = true
@@ -1048,7 +849,6 @@ public final class TerminalModel {
     @discardableResult
     public func sendVoicePrompt(_ text: String) -> Bool {
         guard connectionState.composerNotSentNotice == nil else { return false }
-        controller?.noteSent(text)
         let submit = ComposerSubmit(text: text, pressReturn: true, fullScreenApp: isTUI)
         if sendThroughSession(
             submit,
@@ -1202,7 +1002,6 @@ public final class TerminalModel {
         pendingSend = nil
         attachmentPrestager.releaseClaimed()
         let submit = ComposerSubmit(attachmentPaths: paths, text: draft, pressReturn: pressReturn)
-        if pressReturn { controller?.noteSent(draft) }
         composerSendRefused = false
         composerSending = true
         let viaDaemon = sendThroughSession(
@@ -1429,20 +1228,11 @@ public final class TerminalModel {
         return p.stage == .uploading && p.ackedBytes > 0 && p.ackedBytes < p.totalBytes
     }
 
-    /// Demo drivers (`ws-terminal-reattach`): the session's link changes as a
-    /// live session reports it. A state that is not attached holds until the
-    /// next `demoConnection`, so the mock shell's output (which a live link
-    /// reads as attached) does not end it.
-    public func demoConnection(_ state: TerminalConnectionState) {
-        demoHeldConnection = state.isAttached ? nil : state
-        ingest(.connection(state))
-    }
-
-    /// Demo drivers (`ws-terminal-outage`): the session dropped `bytes` of held input
-    /// (``TerminalSessionEvent/inputNotSent(bytes:)``), as a live session does when the
-    /// Mac stays away past its hold, or when keys in flight when the link fell cannot go again.
-    public func demoInputDropped(bytes: Int) {
-        ingest(.inputNotSent(bytes: bytes))
+    /// Demo driver `live-attach`: the surface's screen as text, for the rig's read-back of a sent
+    /// command's output (nil before the Mac's output is drawn).
+    public func demoScreenText() -> String? {
+        guard drewLiveOutput else { return nil }
+        return controller?.surface.screenText()
     }
 
     /// Demo drivers (`ws-terminal-armed`): arms a modifier as its key-row tap does.
@@ -1453,23 +1243,12 @@ public final class TerminalModel {
     }
     #endif
 
-    #if DEBUG
-    /// DEBUG, for TerminalComposerTapBleedUITests: how many key-row keys fired and the last
-    /// one's identifier ("3:ctrl-c"), read through the composer's `terminal.keyBar.fired` probe.
-    var keyBarFired = "0"
-    @ObservationIgnored private var keyBarFiredCount = 0
-    #endif
-
     func keyBar(_ key: KeyBarKey) {
-        #if DEBUG
-        keyBarFiredCount += 1
-        keyBarFired = "\(keyBarFiredCount):\(key.identifier)"
-        #endif
         guard let surface = controller?.surface else { return }
         // Keys that leave the terminal (classic: paste, zoom, compose, hide)
         // first turn off an armed modifier, so it cannot linger unseen.
         let resetsModifiers: Bool = switch key {
-        case .paste, .zoomOut, .zoomIn, .wide, .composer, .hideChrome, .launcher: true
+        case .paste, .zoomOut, .zoomIn, .composer, .hideChrome, .launcher: true
         default: false
         }
         if resetsModifiers { surface.input.sticky.reset() }
@@ -1497,7 +1276,6 @@ public final class TerminalModel {
         case .zoomOut, .zoomIn: zoom(larger: key == .zoomIn)
         case .composer: composeKeyTapped()
         case .hideChrome: setChromeHidden(true)
-        case .wide: setWide(!wideOutput)
         }
         sticky = surface.input.sticky
     }
@@ -1531,24 +1309,6 @@ public final class TerminalModel {
         controller?.dockChanged()
     }
 
-    /// Wide on or off: the page claims the wide grid (or the page's own
-    /// again) and pans sideways while it is wider than the page.
-    func setWide(_ on: Bool) {
-        guard wideOutput != on else { return }
-        wideOutput = on
-        controller?.wideChanged()
-    }
-
-    /// Wide View, the dedicated view for wide output (Leo, 2026-11-23: "being
-    /// able to flip [it] horizontally and actually have a dedicated view would
-    /// help too"): Wide on and the key row, composer and keyboard away, so the
-    /// grid has the whole page. A tap on the terminal brings them back (as
-    /// Hide Toolbar); Wide stays on until its key turns it off.
-    public func openWideView() {
-        setWide(true)
-        setChromeHidden(true)
-    }
-
     /// Hide Toolbar: the key row, the composer and the keyboard go away until
     /// the next terminal tap. The composer and its draft stay as they were.
     func setChromeHidden(_ hidden: Bool) {
@@ -1575,12 +1335,6 @@ public final class TerminalModel {
 
     public func scrollToBottom() {
         controller?.scrollToBottom(animated: true)
-    }
-
-    /// The top strip's tap: back to the last line sent from the phone, with
-    /// a short scroll and a brief highlight on its row.
-    public func jumpToLastSent() {
-        controller?.jumpToLastSent()
     }
 }
 
