@@ -3351,27 +3351,17 @@ pub(super) fn exec(runner: &mut dyn Runner, machine: &str, script: &str) -> Resu
                 }
             }
         }
+        Err(error) if machine_unknown(&error) => {
+            unknown_machine_again(runner, machine, &args, error)?
+        }
         other => other?,
     };
     Ok(at(&result, "stdout").as_str().unwrap_or_default().to_owned())
 }
 
-/// Whether a `cloud exec` was refused because its machine is paused or stopped: the Cloud API's codes, or the app's
-/// text for them (the app reports a Cloud API error as `daemon_error` with the person's words, `CloudStrings`).
-pub(super) fn machine_not_running(error: &Value) -> bool {
-    let code = at(error, "code").as_str().unwrap_or_default();
-    let message = at(error, "message").as_str().unwrap_or_default().to_lowercase();
-    matches!(code, "vm_not_running" | "cloud.machine.not_running" | "cloud.machine.paused")
-        || NOT_RUNNING_TEXT.iter().any(|text| message.contains(text))
-}
-
 /// How long a command waits for a machine it resumed to run, and the pause between its tries.
 const RESUME_BOUND: Duration = Duration::from_secs(90);
 const RESUME_PAUSE: Duration = Duration::from_secs(3);
-
-/// The words of a refusal for a machine that does not run, from the Cloud API and the app.
-const NOT_RUNNING_TEXT: [&str; 4] =
-    ["machine is not running", "machine is paused", "machine is stopped", "start it first"];
 
 /// The shell words that set `f` to the prompt file `name` on the machine (after
 /// [`GUEST_PRELUDE`], which sets `HOME`): `f=...; `.
@@ -3656,6 +3646,8 @@ mod internal;
 mod link_send;
 use link_send::{link_send_landed, send_over_link};
 mod recover;
+mod refusal;
+use refusal::{machine_not_running, machine_unknown, unknown_machine_again};
 mod settings_exec;
 mod start_fault;
 use folder::local_folder;
