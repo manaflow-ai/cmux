@@ -28,6 +28,7 @@ class AuthorTests(unittest.TestCase):
 
     def test_no_pull_request_keeps_gates(self):
         self.assertTrue(pr_author.agent_pr({"ref": "refs/heads/feat-cmux-next"}))
+        self.assertTrue(pr_author.agent_pr({"pull_request": {"head": {"ref": "fix/x"}}}))
 
 
 class RouterStatusTests(unittest.TestCase):

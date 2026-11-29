@@ -41,6 +41,8 @@ def agent_pr(event: dict) -> bool:
     if not isinstance(pr, dict):
         return True
     user = pr.get("user") or {}
+    if not user.get("login"):  # an unread author keeps every gate (fixtures, a payload without user)
+        return True
     return is_agent(str(user.get("login") or ""), str(user.get("type") or ""), str((pr.get("head") or {}).get("ref") or ""))
 
 
