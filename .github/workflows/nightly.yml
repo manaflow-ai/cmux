@@ -7353,6 +7353,8 @@ jobs:
           FETCH_TOKEN: ${{ github.token }}
         run: *warm-checkout-script
       - *checkout-publication-tooling-a
+      # The claim like nightly-next-one: glaeda gives the hedge the whole mini before any build step.
+      - *claim-publication-mac
       - *one-paths
       - *x10
       - *select-xcode-sdk-unless-resumed
