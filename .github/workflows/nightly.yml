@@ -3233,12 +3233,21 @@ jobs:
             const title = 'NIGHTLY App Store shelf is red';
             const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
             const body = `The App Store shelf check (every Discover listing installs and shows something) failed on ${process.env.BUILD_SHA}: ${runUrl}\n\nThis check does not block NIGHTLY publication; this is a fix-forward issue for the App Store shelf lane.`;
-            const open = await github.paginate(github.rest.issues.listForRepo, { owner, repo, state: 'open', per_page: 100 });
-            const existing = open.find((issue) => issue.title === title && !issue.pull_request);
-            if (existing) {
-              await github.rest.issues.createComment({ owner, repo, issue_number: existing.number, body });
-            } else {
-              await github.rest.issues.create({ owner, repo, title, body });
+            // One title search, not a page per 100 open issues: paging every open issue spent the shared
+            // installation REST quota and 403ed this job (run 46198898199). Search has its own quota.
+            try {
+              const { data } = await github.rest.search.issuesAndPullRequests({ q: `repo:${owner}/${repo} is:issue is:open in:title "${title}"`, per_page: 10 });
+              const existing = data.items.find((issue) => issue.title === title && !issue.pull_request);
+              if (existing) {
+                await github.rest.issues.createComment({ owner, repo, issue_number: existing.number, body });
+              } else {
+                await github.rest.issues.create({ owner, repo, title, body });
+              }
+            } catch (err) {
+              // The shelf check job is the red; this reporter only files it. A spent quota is a warning, not a second red.
+              const limited = (err.status === 403 || err.status === 429) && (err.response?.headers?.['x-ratelimit-remaining'] === '0' || /rate limit/i.test(err.message));
+              if (!limited) throw err;
+              core.warning(`App Store shelf issue not updated (GitHub rate limit): ${err.message}`);
             }
 
   # Why: docs/ci/nightly-workflow-notes.md#note-51
@@ -5151,8 +5160,9 @@ jobs:
               const action = `The gate is in \`${process.env.MODE}\` mode, but visual coverage is advisory and does not block publication.`;
               body = `cmux NEXT visual gate failed ${process.env.SHA}: ${run}\n\n${action} Publication still requires the signed, verified build checks. The stills and findings are in the run's \`nightly-next-visual-gate-*\` artifact and job summary.`;
             }
-            const open = await github.paginate(github.rest.issues.listForRepo, { ...context.repo, state: 'open', per_page: 100, creator: 'github-actions[bot]' });
-            let issue = open.find(i => i.title === title && !i.pull_request);
+            // One title search, not a page per 100 open bot issues (each page spends the shared installation REST quota).
+            const { data: found } = await github.rest.search.issuesAndPullRequests({ q: `repo:${context.repo.owner}/${context.repo.repo} is:issue is:open in:title "${title}"`, per_page: 10 });
+            let issue = found.items.find(i => i.title === title && !i.pull_request);
             if (!issue) {
               ({ data: issue } = await github.rest.issues.create({ ...context.repo, title, body:
                 'The nightly-next visual gate\'s record (docs/ci/nightly-next-visual-gate.md): one comment per judged build, '
