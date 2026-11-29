@@ -2496,6 +2496,11 @@ fn size_run(label: &str, bytes: u64) -> Value {
         |_| app_attach(&id),
         |f, _| app_attach(&f.id),
     );
+    // Idle is after the daemon's quiet trim: glibc builds hand freed pages back one quiet period
+    // after the last request (cmux_tui_platform::malloc_quiet_trim). Read right after the attach
+    // rounds, "idle" was the burst's own pages still held (rssAfterAttach keeps that number).
+    let (rss_after_attach, _) = daemon.rss();
+    std::thread::sleep(cmux_tui_platform::malloc_quiet_trim::QUIET + Duration::from_secs(1));
     let (rss_idle, _) = daemon.rss();
     let (rss_idle_anon, rss_idle_file) = daemon.rss_split();
     let rss_idle_maps = daemon.rss_maps();
@@ -2732,6 +2737,7 @@ fn size_run(label: &str, bytes: u64) -> Value {
         "promptPageError": prompt_page_error,
         "warmFloorError": floor_start_error,
         "forwardPageUs": forward_us, "forwardPageError": short_rows(&forward_us, forward_error),
+        "rssAfterAttach": rss_after_attach,
         "rssIdle": rss_idle, "rssIdleAnon": rss_idle_anon, "rssIdleFile": rss_idle_file,
         "rssIdleMaps": rss_idle_maps,
         "rssAfterReads": rss_after_reads, "heap": heap,
