@@ -125,5 +125,8 @@ fn the_repo_archive_store_never_sends_its_secret_key() {
     assert_eq!(sent.len(), 1, "{:?}", capture::requests());
     assert!(capture::leaks(secret).is_empty(), "{:?}", capture::leaks(secret));
     let at = capture::leaks(session);
-    assert!(!at.is_empty() && at.iter().all(|p| p.ends_with(": header x-amz-security-token")), "{at:?}");
+    assert!(
+        !at.is_empty() && at.iter().all(|p| p.ends_with(": header x-amz-security-token")),
+        "{at:?}"
+    );
 }

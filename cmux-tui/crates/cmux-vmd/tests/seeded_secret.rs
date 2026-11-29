@@ -16,5 +16,8 @@ async fn the_vmd_token_rides_only_in_authorization() {
     let sent = cmux_egress::capture::requests_to("vmd.seeded-host.dev");
     assert!(!sent.is_empty(), "{:?}", cmux_egress::capture::requests());
     let at = cmux_egress::capture::leaks(token);
-    assert_eq!(at, ["vmd.seeded-host.dev POST /v1/machines/seeded-machine/pause: header authorization"]);
+    assert_eq!(
+        at,
+        ["vmd.seeded-host.dev POST /v1/machines/seeded-machine/pause: header authorization"]
+    );
 }
