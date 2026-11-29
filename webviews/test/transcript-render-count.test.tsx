@@ -83,7 +83,7 @@ test("the transcript's render count counts each commit once", async () => {
     act(async () => root.render(<VirtualTranscript rows={rows} onToggleActivity={() => {}} expanded={new Set()} />));
   try {
     await draw(base);
-    await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 50)));
+    await settleReact();
     acpmuxPerf.resetRenders();
     const last = base.length - 1;
     for (let update = 1; update <= UPDATES; update += 1) {
