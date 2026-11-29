@@ -451,12 +451,31 @@ def bytes_in(d: Path) -> int:
     return total
 
 
+FETCH_TRIES = 3
+
+
 def fetch_read(step_id: str, into: Path, timeout: int | None = None,
                stall: int | None = None) -> tuple[list[Path], str | None]:
     """STEP_ID's screenshots and video, and why none were read (None when they were).
 
     The read stops when no byte arrived for STALL seconds or it ran past TIMEOUT; the verdict comes from the steps,
-    not the pictures, so an unread artifact costs the screen diff, never the post, and the record says so."""
+    not the pictures, so an unread artifact costs the screen diff, never the post, and the record says so. A read
+    the client gave up on (a controller 503 mid-resume ended one at 566 MB, 2026-11-29) is tried again while time
+    is left."""
+    bound = FETCH_TIMEOUT_S if timeout is None else timeout
+    deadline = time.monotonic() + bound
+    for i in range(FETCH_TRIES):
+        got, why = read_once(step_id, into, max(int(deadline - time.monotonic()), 1), stall)
+        if not why or not why.startswith("cmux-ci artifact exited") or deadline - time.monotonic() < 30 \
+                or i + 1 == FETCH_TRIES:
+            return got, why
+        print(f"ios verify: artifact of step {step_id}: {why}; reading again ({i + 2}/{FETCH_TRIES})",
+              file=sys.stderr, flush=True)
+        time.sleep(FETCH_POLL_S)
+    return got, why
+
+
+def read_once(step_id: str, into: Path, timeout: int | None, stall: int | None) -> tuple[list[Path], str | None]:
     into.mkdir(parents=True, exist_ok=True)
     z = into / "evidence.zip"
     bound = FETCH_TIMEOUT_S if timeout is None else timeout

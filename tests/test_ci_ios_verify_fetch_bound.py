@@ -74,10 +74,20 @@ class FetchReadTest(unittest.TestCase):
 
     def test_a_failed_read_says_its_error(self) -> None:
         self.client('echo "cmux-ci: controller HTTP 503: the controller is starting; retry" >&2; exit 69\n')
-        got, why = ios_verify.fetch_read("s4", self.tmp / "s4", timeout=10, stall=5)
+        with mock.patch.object(ios_verify, "FETCH_TRIES", 1):
+            got, why = ios_verify.fetch_read("s4", self.tmp / "s4", timeout=10, stall=5)
         self.assertEqual(got, [])
         self.assertIn("exited 69", why)
         self.assertIn("HTTP 503", why)
+
+    def test_a_read_the_client_gave_up_on_is_tried_again(self) -> None:
+        (self.tmp / "z.zip").write_bytes(evidence(["one.png"]))
+        self.client(f'n={self.tmp}/tries; echo x >> "$n"; [[ $(wc -l < "$n") -ge 2 ]] || '
+                    '{ echo "controller HTTP 503" >&2; exit 69; }\n'
+                    f'cp {self.tmp}/z.zip "$3"\n')
+        got, why = ios_verify.fetch_read("s5", self.tmp / "s5", timeout=60, stall=5)
+        self.assertIsNone(why)
+        self.assertEqual([p.name for p in got], ["one.png"])
 
     def test_the_defaults_are_progress_bounds(self) -> None:
         self.assertGreaterEqual(ios_verify.FETCH_TIMEOUT_S, 1800)
