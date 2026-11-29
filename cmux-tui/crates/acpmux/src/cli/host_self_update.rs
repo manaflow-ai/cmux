@@ -466,10 +466,9 @@ pub(super) async fn prepare(
                 format!("the marker names a revoked build ({why})")
             }
             Ok(marker)
-                if let Some(why) = feed
-                    .as_ref()
-                    .ok()
-                    .and_then(|f| newer_than_marker(f, &marker, paths.target)) =>
+                if let Some(why) = feed.as_ref().ok().and_then(|f| {
+                    newer_than_marker(f, &marker, paths.target, installed.as_deref())
+                }) =>
             {
                 why
             }
