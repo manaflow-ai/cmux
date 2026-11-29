@@ -560,6 +560,11 @@ impl Hub {
             }
             applied
         } else {
+            if credential.is_none() && !requires_claude_team && !requires_claude_login {
+                // A start with no delivered login (a restart's sleeping chat lost its memory-only
+                // one): the line the carrier chaos probe reads to tell that start apart.
+                tracing::info!(session = %meta.id, "agent launches with no delivered credential: it keeps this machine's route");
+            }
             false
         };
         // An explicit Cloud Claude auth choice takes precedence over a saved route binding.
@@ -717,7 +722,19 @@ impl Hub {
         };
         let claude_unchosen = claude_joined.is_some() && !claude_opted;
         let claude_join = claude_joined.filter(|_| claude_opted);
-        let resolved = match (claude_on_cloud || claude_join.is_some() || claude_unchosen)
+        // A remote-origin Claude on a joined machine: the hub's route is never its route (above),
+        // so one with no sign-in of its own fails here with the way out, rather than start Direct
+        // and answer "Not logged in" every turn (2026-11-28: `acpmux new --machine HOST -m
+        // claude/opus` from a peer). Keychain sign-ins are never read, so not on macOS.
+        let claude_remote_joined = claude_launch
+            && !claude_on_cloud
+            && meta.remote_origin
+            && !cfg!(target_os = "macos")
+            && crate::joined_model_plane::now().is_some();
+        let resolved = match (claude_on_cloud
+            || claude_join.is_some()
+            || claude_unchosen
+            || claude_remote_joined)
             .then(|| crate::agent::resolved_profile_env(&p))
         {
             Some(Ok(env)) => Some(env),
@@ -786,6 +803,20 @@ impl Hub {
                 tracing::warn!(session = %meta.id, code = "joined_model_plane.no_sign_in", "claude on this joined machine has no sign-in and no choice");
                 return Err(RpcError::invalid_params(crate::joined_model_plane::no_sign_in()));
             }
+            if claude_remote_joined
+                && let Ok(flag) = &flag
+                && crate::claude_cloud_auth::remote_joined_without_sign_in(
+                    &inputs,
+                    &env,
+                    flag.as_ref(),
+                    cwd,
+                )
+            {
+                tracing::warn!(session = %meta.id, code = "joined_model_plane.remote_no_sign_in", "a remote-origin claude on this joined machine has no sign-in of its own");
+                return Err(RpcError::invalid_params(
+                    crate::joined_model_plane::remote_no_sign_in(),
+                ));
+            }
             let pair = match &flag {
                 Ok(_) if requires_claude_team => {
                     crate::claude_cloud_auth::required_team_pair(
@@ -852,6 +883,14 @@ impl Hub {
                 _ => None,
             };
             let pair = pair.filter(|_| !matches!(joined, Some(None)));
+            // Own mode on a Cloud machine: the machine plane's fill must not route it.
+            if claude_on_cloud && pair.is_none() {
+                crate::claude_cloud_auth::drop_plane_pair(
+                    &mut p.env,
+                    &env,
+                    &crate::cloud_model_plane::machine_plane(),
+                );
+            }
             if let (Some(pair), Ok(flag)) = (pair, &flag) {
                 let headers = match &joined {
                     Some(Some((proxy, headers))) => {
