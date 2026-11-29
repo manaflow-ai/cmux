@@ -2,7 +2,7 @@
 
 use super::*;
 
-fn machine(id: &str, state: RunState, on_disk: bool, since: u64, created: u64) -> MachineMeta {
+pub(super) fn machine(id: &str, state: RunState, on_disk: bool, since: u64, created: u64) -> MachineMeta {
     MachineMeta {
         id: id.into(),
         name: id.into(),
@@ -74,24 +74,6 @@ fn meta_from_before_pause_to_disk_still_loads() {
     assert!(!m.on_disk);
     assert_eq!(m.state_since_ms, 0);
     assert_eq!(eviction_candidate([&m]).as_deref(), Some("vm-1"));
-}
-
-#[test]
-fn contract_capacity_counts_evictable_memory_and_running_vcpus() {
-    let ms = [
-        machine("run", RunState::Running, false, 1, 1),
-        machine("mem", RunState::Paused, false, 1, 1),
-        machine("disk", RunState::Paused, true, 1, 1),
-    ];
-    // 16 GiB budget: 8 GiB resident (run + mem), 1 GiB reserved, so 7 GiB unspent.
-    let c = contract_capacity(&ms, 16384, 1024, true, 8, 4096, 100);
-    assert_eq!(c["mem_mib_free"], 7168 + 4096, "a paused in-memory machine can be written out");
-    assert_eq!(c["vcpus_free"], 6, "only running machines use vCPUs");
-    assert_eq!(c["vms"], 3);
-    assert_eq!(c["max_vms"], 3 + 1, "one more default-size machine fits the unspent budget");
-    let c = contract_capacity(&ms, 16384, 1024, false, 8, 4096, 100);
-    assert_eq!(c["mem_mib_free"], 7168);
-    assert_eq!(contract_capacity(&ms, 1 << 30, 0, true, 8, 4096, 5)["max_vms"], 5, "slot cap");
 }
 
 #[test]
@@ -196,14 +178,14 @@ async fn an_old_agent_without_set_clock_does_not_fail_the_resume() {
 /// A stand-in for one machine on a host, with no Firecracker or KVM: `api.sock` answers every
 /// Firecracker API call 204 and records "METHOD PATH BODY", `v.sock` answers every guest
 /// connection (set_clock with a 0 step, exec with exit 0 and "hi").
-struct FakeMachine {
-    host: Arc<Host>,
-    id: String,
+pub(super) struct FakeMachine {
+    pub(super) host: Arc<Host>,
+    pub(super) id: String,
     fc_calls: Arc<Mutex<Vec<String>>>,
-    root: PathBuf,
+    pub(super) root: PathBuf,
 }
 
-async fn fake_machine(
+pub(super) async fn fake_machine(
     name: &str,
     state: RunState,
     labels: &[(&str, &str)],

@@ -315,6 +315,142 @@ class StaleTestedBaseIsWordingOnly(unittest.TestCase):
                 self.assertEqual(verdict, "refused")
                 self.assertIn(f"'{SWIFT}' is not red on feat-cmux-next run 20", said)
 
+RED_BEFORE_SHA = "e" * 40  # the base commit whose verdict, before the tested base, was red (run 30)
+FIX_SHA = "f" * 40  # the base commit after the tested base whose verdict is the first green one (run 32)
+TESTED_AT = "2026-11-29T02:40:01Z"
+
+
+class FixedAfterTestedBaseGitHub(StaleTestedBaseGitHub):
+    """Another repo's PR, 2026-11-29 (fixed_after_tested_base): the head's run merged it into STALE_TESTED_BASE
+    (committed 02:40:01). The base's newest verdict at or before it (run 30, at RED_BEFORE_SHA) failed with the head's
+    failure; the tested base's own run 31 was cancelled with no verdict; the first verdict after it (run 32, at
+    FIX_SHA, the commit that fixed it) passed, and so did the newest (run 20). RED: run 30's conclusion and log;
+    AFTER: run 32's job conclusion; FIX_STATUS: the compare of the tested base with FIX_SHA."""
+
+    def __init__(self, red="failure", red_log=None, after="success", fix_status="ahead", commit_time=TESTED_AT):
+        super().__init__()
+        self.commit_time, self.fix_status = commit_time, fix_status
+        self.base_runs[0]["created_at"] = "2026-11-29T05:00:00Z"
+        self.jobs[3] = {**failed_job(3, 30, RED_BEFORE_SHA), "conclusion": red}
+        self.jobs[4] = {**failed_job(4, 32, FIX_SHA), "conclusion": after}
+        for job in (3, 4):
+            if self.jobs[job]["conclusion"] == "success":
+                for step in self.jobs[job]["steps"]:
+                    step["conclusion"] = "success"
+        self.logs[3] = red_log or log(SWIFT, TEST_STEP, ISSUE, "##[error]1 red tests: writesTheRequest()")
+        self.logs[4] = log(SWIFT, TEST_STEP, "all tests passed")
+
+    @staticmethod
+    def run(run_id, sha, at, conclusion):
+        return {"id": run_id, "event": "push", "head_branch": "feat-cmux-next", "status": "completed",
+                "conclusion": conclusion, "head_sha": sha, "created_at": at}
+
+    def json(self, route, *, paginate=False):
+        if route == f"repos/{REPO}/commits/{STALE_TESTED_BASE}":
+            self.routes.append(route)
+            if self.commit_time is None:
+                raise RuntimeError("HTTP 502")
+            return {"sha": STALE_TESTED_BASE, "commit": {"committer": {"date": self.commit_time}}}
+        if f"/compare/{RED_BEFORE_SHA}...{STALE_TESTED_BASE}" in route:
+            self.routes.append(route)
+            return {"status": "ahead"}
+        if f"/compare/{STALE_TESTED_BASE}...{FIX_SHA}" in route:
+            self.routes.append(route)
+            return {"status": self.fix_status}
+        if "/check-suites/" in route:
+            # A cancelled run's suite holds no check run of the name (fixed_after_tested_base's REST hint).
+            self.routes.append(route)
+            assert "check_name=" in route, route
+            return {"total_count": 0, "check_runs": []}
+        if "/actions/workflows/7/runs?" in route and ("head_sha=" in route or "created=" in route):
+            self.routes.append(route)
+            assert "branch=feat-cmux-next" in route, route
+            cancelled = {**self.run(31, STALE_TESTED_BASE, "2026-11-29T02:40:05Z", "cancelled"),
+                         "check_suite_id": 3100}
+            if f"head_sha={STALE_TESTED_BASE}" in route:
+                return {"workflow_runs": [cancelled]}
+            if "head_sha=" in route:
+                return {"workflow_runs": []}
+            query = urllib.parse.unquote(route.split("created=", 1)[1].split("&", 1)[0])
+            if query.startswith("<="):
+                return {"workflow_runs": [self.run(30, RED_BEFORE_SHA, "2026-11-29T02:35:47Z", self.jobs[3]["conclusion"])]}
+            return {"workflow_runs": [copy.deepcopy(self.base_runs[0]),
+                                      self.run(32, FIX_SHA, "2026-11-29T02:43:21Z", self.jobs[4]["conclusion"]),
+                                      cancelled]}
+        return super().json(route, paginate=paginate)
+
+
+class FixedAfterTestedBase(unittest.TestCase):
+    """A head red on a stale tested base is excused when the base was red there with the same failure and the first
+    base verdict after it is green at a commit ahead of it, whose sha the receipt names; every other shape keeps the
+    stale-base refusal (merge the base and rerun)."""
+
+    def judged(self, gh):
+        try:
+            return "excused", excuse.judge(REPO, "feat-cmux-next", HEAD, [10], gh)
+        except excuse.Refused as refused:
+            return "refused", str(refused)
+
+    def test_a_red_the_base_had_at_its_tested_base_and_fixed_after_it_is_excused_naming_the_fix(self):
+        verdict, said = self.judged(FixedAfterTestedBaseGitHub())
+        self.assertEqual(verdict, "excused", said)
+        line = "\n".join(said)
+        self.assertIn(f"excused '{SWIFT}': red on its tested base, fixed after it (fix in {STALE_TESTED_BASE}..{FIX_SHA}: "
+                      f"feat-cmux-next run 32 at {FIX_SHA} is the first verdict after the tested base, green; red at "
+                      "or before it in run 30", line)
+
+    def test_the_time_after_the_tested_base_is_read_forward_in_slices(self):
+        # The newest base verdict came 7 h later (the live case's reread): a window up to it would hold more runs than
+        # one page (the live base ran 187 in the hour after), and GitHub lists newest first, so the first verdict after
+        # the tested base would go unread.
+        gh = FixedAfterTestedBaseGitHub()
+        gh.base_runs[0]["created_at"] = "2026-11-29T09:40:00Z"
+        verdict, said = self.judged(gh)
+        self.assertEqual(verdict, "excused", said)
+        spans = [urllib.parse.unquote(route.split("created=", 1)[1].split("&", 1)[0])
+                 for route in gh.routes if "created=" in route and "<=" not in urllib.parse.unquote(route)]
+        # Ten-minute slices, oldest first, stopping at the slice that holds the first verdict (run 32, 02:43:21).
+        self.assertEqual(spans, [f"{TESTED_AT}..2026-11-29T02:50:01Z"])
+
+    def test_a_cancelled_run_whose_suite_holds_no_such_check_costs_no_job_list(self):
+        gh = FixedAfterTestedBaseGitHub()
+        verdict, said = self.judged(gh)
+        self.assertEqual(verdict, "excused", said)
+        self.assertIn(f"repos/{REPO}/check-suites/3100/check-runs?check_name={urllib.parse.quote(SWIFT, safe='')}"
+                      "&filter=all&per_page=100", gh.routes)
+        self.assertFalse(any("/actions/runs/31/jobs" in route for route in gh.routes))
+
+    def test_a_read_that_never_happened_is_the_timed_retry_not_the_stale_refusal(self):
+        gh = FixedAfterTestedBaseGitHub()
+        json = gh.json
+
+        def cut(route, *, paginate=False):
+            if route == f"repos/{REPO}/commits/{STALE_TESTED_BASE}":
+                raise excuse.JobBudgetCut(24, SWIFT)
+            return json(route, paginate=paginate)
+        gh.json = cut
+        verdict, said = self.judged(gh)
+        self.assertEqual(verdict, "refused")
+        self.assertIn(excuse.INCOMPLETE, said)
+        self.assertNotIn("tested a stale base", said)
+
+    def test_every_other_shape_keeps_the_stale_base_refusal(self):
+        cases = {
+            "base green at or before the tested base": dict(red="success"),
+            "the head's failure is not the base's": dict(red_log=log(SWIFT, TEST_STEP, OTHER,
+                                                                     "##[error]1 red tests: palette()")),
+            "first verdict after it red": dict(after="failure"),
+            "fix not ahead of the tested base": dict(fix_status="behind"),
+            "commit time unread": dict(commit_time=None),
+        }
+        for case, kwargs in cases.items():
+            with self.subTest(case=case):
+                verdict, said = self.judged(FixedAfterTestedBaseGitHub(**kwargs))
+                self.assertEqual(verdict, "refused")
+                self.assertIn(f"'{SWIFT}' tested a stale base", said)
+                self.assertIn("not fixed after its tested base", said)
+
+
 class TwoWorkflowGitHub(FakeGitHub):
     """FakeGitHub with a second workflow (8, its head run 11), GraphQL refused, and glaeda-gh's sweep guard on job-list
     reads: past GUARD distinct lists read live it refuses as glaeda-gh does. live_lists: the run ids read live."""
@@ -1116,6 +1252,7 @@ class GlaedaKeptLog(unittest.TestCase):
         "cmux_tui_tree_request_rerun.py": "not switched yet: follow-up to the glaeda job-log cache",
         "ios_kit_base_red.py": "not switched yet: follow-up to the glaeda job-log cache",
         "nightly_next_retry_exhausted.py": "not switched yet: follow-up to the glaeda job-log cache",
+        "post_merge_batch.py": "not switched yet: follow-up to the glaeda job-log cache",
     }
 
     def test_every_job_log_reader_asks_glaeda_gh_first(self):
@@ -14663,7 +14800,7 @@ VIEW_COMPARATORS = frozenset({
     "ratchet_unmatched", "package_tests", "guard_tests", "fixed_on_base", "guard_group", "guard_group_truncated", "quarantined_only",
     "journey",
     "ffi_pin_step_a", "validate_guard_routes", "judge", "view_text", "fixed_on_base_by_step", "step_evidence",
-    "owned_unnamed", "cited_red", "compile_errors_verdict", "setup_errors"})
+    "owned_unnamed", "cited_red", "compile_errors_verdict", "setup_errors", "fixed_after_tested_base"})
 # The only readers of step_owners: failed_view (every comparator's) and failed_steps_log (what a comment shows, never
 # compared).
 STEP_OWNERS_READERS = frozenset({"failed_view", "failed_steps_log"})
@@ -18590,6 +18727,7 @@ SCANNERS = {
     "base_red_excuse.summary_red": lambda f: excuse.summary_red(f.log),
     "base_red_excuse.summary_no_verdict": lambda f: excuse.summary_no_verdict(f.log),
     "base_red_excuse.generated_no_verdict": lambda f: excuse.generated_no_verdict(f.log),
+    "base_red_excuse.test_compile_head_red": lambda f: excuse.test_compile_head_red(f.log),
     "base_red_excuse.ratchet_red": lambda f: excuse.ratchet_red(f.view),
     "base_red_excuse.crash_signals": lambda f: excuse.crash_signals(f.view),
     "base_red_excuse.refused_at_setup": lambda f: excuse.refused_at_setup(f.job, f.log),
@@ -19330,6 +19468,8 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "terminal-hang-diagnostics.yml", "test-ios.yml", "web-complexity.yml",
             "web-validation.yml", "cmux-next-ios-kit.yml", "cmux-actions.yml",
             "agent-brands.yml",
+            # The Cloud VM image canary (#65993): bakes and boots a PR's image payload; a red is the image's own.
+            "cloud-vm-image-canary.yml",
             # The browser-host release (cmux#65808): on PRs only its version job runs, generating the Linux
             # notices the build packages; a red reads the crate graph and its licenses.
             "cmux-browser-host-release.yml",

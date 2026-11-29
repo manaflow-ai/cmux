@@ -89,6 +89,7 @@ const TAKES_VALUE: &[&str] = &[
     "--provider",
     "--account",
     "--name",
+    "--chat-name",
     "--target",
     "--timeout",
 ];
@@ -135,6 +136,9 @@ pub(super) struct Request {
     pub machine: Machine,
     pub wait: bool,
     pub timeout: Duration,
+    /// `--timeout` was given: it bounds every step, with or without a prompt and `--wait`, so a caller that bounds
+    /// the command gets the answer naming the step it stopped in, never a kill with nothing said.
+    pub bounded: bool,
     /// `--make-room`: at a machine cap, free the machine the refusal offers (cap.rs [`cap::room`])
     /// and start again once.
     pub make_room: bool,
@@ -150,6 +154,9 @@ pub(super) struct Request {
     /// window or moves focus in the person's app; the steps and their timings are the same. An agent's
     /// or a probe's start passes it (Leo: "you guys kept fighting focus"). Without it nothing changes.
     pub no_focus: bool,
+    /// `--chat-name NAME [--force]`: the chat's own name on the machine (its row in every list,
+    /// `cmux chat send NAME`), apart from `--name`, which names the machine.
+    pub chat_name: Option<ChatName>,
 }
 
 // One `Parsed` is made per command line and taken apart at once, so the size gap between `Help`
@@ -263,10 +270,12 @@ pub(super) fn send_existing(
         wait,
         timeout: timeout.unwrap_or(DEFAULT_TIMEOUT).min(MAX_TIMEOUT),
         make_room: false,
+        bounded: false,
         until: None,
         allow_large: false,
         timings: false,
         no_focus: false,
+        chat_name: None,
     };
     let mut runner = SelfRunner::new(global);
     // With CMUX_CLOUD_ACCESS_TOKEN and no app named, the exec goes through the cmux API (direct.rs).
@@ -379,10 +388,12 @@ pub(super) fn wait_on(
         timeout: timeout.min(MAX_TIMEOUT),
         make_room: false,
         account: None,
+        bounded: false,
         until: None,
         allow_large: false,
         timings: false,
         no_focus: false,
+        chat_name: None,
     };
     let answer = json!({
         "machine_id": machine_id,
@@ -569,7 +580,9 @@ pub(super) fn parse(
     let mut allow_large = false;
     let mut timings = false;
     let mut no_focus = false;
+    let (mut chat_name, mut force) = (None, false);
     let mut timeout = DEFAULT_TIMEOUT;
+    let mut timeout_given = false;
     let (mut effort, mut mode, mut no_folder) = (None, None, false);
     // The prompt came after `--`: text, so `-- -` is "-", not stdin.
     let mut literal = false;
@@ -604,9 +617,12 @@ pub(super) fn parse(
             "--provider" => provider = Some(provider_word(&value()?)?),
             "--account" => account = Some(value()?),
             "--name" => name = Some(value()?),
+            "--chat-name" => chat_name = Some(value()?),
+            "--force" => force = true,
             "--target" => target = Some(value()?),
             "--timeout" => {
                 timeout = super::chat_send::timeout_value(&value()?)?.min(MAX_TIMEOUT);
+                timeout_given = true;
             }
             "--wait" => wait = true,
             "--make-room" => make_room = true,
@@ -686,6 +702,19 @@ pub(super) fn parse(
             "--provider makes a new machine; not with --target, whose provider cannot be verified",
         ));
     }
+    let chat_name = match chat_name.map(|word| word.trim().to_owned()) {
+        Some(name) => {
+            acpmux::session_name::validate(&name)
+                .map_err(|why| UsageError::new(format!("--chat-name {name:?}: {why}")))?;
+            Some(ChatName { name, force })
+        }
+        None if force => {
+            return Err(UsageError::new(
+                "--force takes a chat name another chat holds: give it with --chat-name NAME",
+            ));
+        }
+        None => None,
+    };
     let machine = match (name, target) {
         (Some(_), Some(_)) => return Err(UsageError::new("give --name or --target, not both")),
         (Some(name), None) if name.trim().is_empty() => {
@@ -716,10 +745,12 @@ pub(super) fn parse(
         wait,
         timeout,
         make_room,
+        bounded: timeout_given,
         until: None,
         allow_large,
         timings,
         no_focus,
+        chat_name,
     })))
 }
 
@@ -802,6 +833,10 @@ pub(super) trait Runner {
     /// The run reached the start mark `name` (start_stages.rs [`super::start_stages::MARKS`]); a runner that times
     /// nothing ignores it.
     fn stage(&mut self, _name: &str) {}
+    /// A step starts (`cloud start-session`, `link send`, an app call), `at_ms` into the run: with `--json`, one
+    /// `{"step", "at_ms"}` line on stderr (never part of the answer), so a start a caller kills mid-step left the
+    /// step it stalled in as its last stderr line, never a silent wait. A runner that says nothing ignores it.
+    fn step_begins(&mut self, _step: &str, _at_ms: u128) {}
     /// One app control call (`cloud.machine_stream`): its result, or the app's refusal. None: no app answered on a
     /// socket (a runner that reaches none).
     fn app(
@@ -945,6 +980,12 @@ impl Runner for SelfRunner {
         match self.global.output {
             OutputMode::Human => eprintln!("{line}"),
             _ => eprintln!("{}", json!({"progress": line})),
+        }
+    }
+
+    fn step_begins(&mut self, step: &str, at_ms: u128) {
+        if !matches!(self.global.output, OutputMode::Human) {
+            eprintln!("{}", json!({"step": step, "at_ms": at_ms}));
         }
     }
 
@@ -1100,6 +1141,12 @@ pub(super) fn again_command(request: &Request, machine: &Machine) -> String {
     if request.no_focus {
         words.push("--no-focus".to_owned());
     }
+    if let Some(chat) = &request.chat_name {
+        words.push(format!("--chat-name {}", shell_quote(&chat.name)));
+        if chat.force {
+            words.push("--force".to_owned());
+        }
+    }
     words.push("--json".to_owned());
     words.join(" ")
 }
@@ -1235,8 +1282,8 @@ pub(super) fn start_stage(runner: &mut dyn Runner, started: &Value) -> StartStag
     }
 }
 
-/// `--timeout` as one deadline from the command's start, for a `--wait` with a prompt (none otherwise: without a
-/// turn to wait on, `--timeout` bounds nothing). Every step that does I/O or pauses checks it first and gets at
+/// `--timeout` as one deadline from the command's start, for a `--wait` with a prompt or a `--timeout` given (none
+/// otherwise: the default bounds only a turn waited on). Every step that does I/O or pauses checks it first and gets at
 /// most what is left of it; a step that answers after it is a timeout, never a success.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Deadline(Option<Instant>);
@@ -1246,7 +1293,7 @@ impl Deadline {
         if let Some(until) = request.until {
             return Self(Some(until));
         }
-        let bounded = request.wait && request.prompt.is_some();
+        let bounded = request.bounded || (request.wait && request.prompt.is_some());
         Self(bounded.then(|| began.checked_add(request.timeout).unwrap_or(began)))
     }
 
@@ -1255,7 +1302,7 @@ impl Deadline {
         self.0.map(|end| end.saturating_duration_since(runner.now()))
     }
 
-    /// Whether it bounds anything (`--wait` with a prompt).
+    /// Whether it bounds anything (`--wait` with a prompt, or `--timeout` given).
     pub(super) fn is_bounded(self) -> bool {
         self.0.is_some()
     }
@@ -1487,6 +1534,19 @@ fn run_once(runner: &mut dyn Runner, request: &Request) -> Outcome {
         if error.pointer("/details/cleanup").is_some());
     if deadline.passed(&mut timed) && !rolled_back && !waited_out(&outcome) {
         outcome = progress.late(request);
+        // The step the deadline passed in, by name, so a stall says where it stalled (cloud.start_pending's
+        // message and `details.stopped_at`), never only that time ran out.
+        if let (Some(stopped), Outcome::Failed { error, .. }) = (timed.stopped_at(), &mut outcome) {
+            let step = at(&stopped, "step").as_str().unwrap_or_default().to_owned();
+            let secs = at(&stopped, "running_ms").as_u64().unwrap_or_default() / 1000;
+            if let Some(message) = error.get("message").and_then(Value::as_str) {
+                let message = format!("{message} (stopped in `{step}`, {secs}s into it)");
+                error["message"] = json!(message);
+            }
+            if let Some(details) = error.get_mut("details").and_then(Value::as_object_mut) {
+                details.insert("stopped_at".to_owned(), stopped);
+            }
+        }
     }
     if let (Some(id), Outcome::Done(answer)) = (progress.made.as_deref(), &mut outcome)
         && at(answer, "machine_id").as_str() == Some(id)
@@ -1539,181 +1599,6 @@ fn run_once(runner: &mut dyn Runner, request: &Request) -> Outcome {
         }
     }
     outcome
-}
-
-/// At most this many steps in `stages_ms`; a long wait's polls past it are counted, not listed.
-const STAGES_KEPT: usize = 48;
-
-/// A [`Runner`] that times each step it runs: its words (`cloud start-session`), when it began and how long it took,
-/// in milliseconds since the run began.
-struct Timed<'a> {
-    inner: &'a mut dyn Runner,
-    began: Instant,
-    stages: Vec<Value>,
-    more: usize,
-    /// The start marks the run took itself ([`Runner::stage`]).
-    marks: super::start_stages::Marks,
-}
-
-impl<'a> Timed<'a> {
-    fn new(inner: &'a mut dyn Runner) -> Self {
-        let began = inner.now();
-        let marks = super::start_stages::Marks::new(began);
-        Self { inner, began, stages: Vec::new(), more: 0, marks }
-    }
-
-    /// A step that is not a `cmux` child (an app call, a link wait), from `from` to now.
-    fn mark(&mut self, step: &str, from: Instant, code: i32) {
-        let to = self.inner.now();
-        if self.stages.len() < STAGES_KEPT {
-            self.stages.push(json!({
-                "step": step,
-                "at": from.saturating_duration_since(self.began).as_millis(),
-                "ms": to.saturating_duration_since(from).as_millis(),
-                "code": code,
-            }));
-        } else {
-            self.more += 1;
-        }
-    }
-
-    fn stages(&mut self) -> Value {
-        let total = self.inner.now().saturating_duration_since(self.began).as_millis();
-        json!({"steps": self.stages, "more_steps": self.more, "total": total})
-    }
-}
-
-impl Timed<'_> {
-    /// A `cmux` step that ran from `from` to now: its words, times, code and the app's own split of it.
-    fn record(&mut self, args: &[String], from: Instant, ran: &Ran) {
-        let to = self.inner.now();
-        if self.stages.len() < STAGES_KEPT {
-            let step = args.iter().take(2).map(String::as_str).collect::<Vec<_>>().join(" ");
-            let mut entry = json!({
-                "step": step,
-                "at": from.saturating_duration_since(self.began).as_millis(),
-                "ms": to.saturating_duration_since(from).as_millis(),
-                "code": ran.code,
-            });
-            // The app's own split of a step it times (`cloud start-session`'s `stages_ms`: the machine, its
-            // connect, the login, the tab, the agent's start), so a long step names where its time went.
-            if let Some(parts) = app_stages(ran) {
-                entry.set("parts", parts);
-            }
-            // Every clock's step, sub-steps too, the machine's own start phases and the total (`stages_detail_ms`).
-            if let Some(detail) = app_detail(ran) {
-                entry.set("detail", detail);
-            }
-            self.stages.push(entry);
-        } else {
-            self.more += 1;
-        }
-    }
-}
-
-impl Runner for Timed<'_> {
-    fn cmux(&mut self, args: &[String]) -> Ran {
-        let from = self.inner.now();
-        let ran = self.inner.cmux(args);
-        self.record(args, from, &ran);
-        ran
-    }
-
-    fn cmux_by(&mut self, args: &[String], until: Instant) -> Ran {
-        let from = self.inner.now();
-        let ran = self.inner.cmux_by(args, until);
-        self.record(args, from, &ran);
-        ran
-    }
-
-    fn cmux_by_unless(
-        &mut self,
-        args: &[String],
-        until: Instant,
-        later: &mut dyn FnMut(&mut dyn Runner) -> Option<Instant>,
-    ) -> Ran {
-        let from = self.inner.now();
-        let ran = self.inner.cmux_by_unless(args, until, later);
-        self.record(args, from, &ran);
-        ran
-    }
-
-    fn say(&mut self, line: &str) {
-        self.inner.say(line);
-    }
-
-    fn stage(&mut self, name: &str) {
-        let now = self.inner.now();
-        self.marks.mark(name, now);
-    }
-
-    fn pause(&mut self, duration: Duration) {
-        self.inner.pause(duration);
-    }
-
-    fn now(&mut self) -> Instant {
-        self.inner.now()
-    }
-
-    fn fresh_name(&mut self) -> String {
-        self.inner.fresh_name()
-    }
-
-    fn until(&mut self) -> Option<Instant> {
-        self.inner.until()
-    }
-
-    fn observe(
-        &mut self,
-        socket: &str,
-        surface: u64,
-        after: u64,
-        wait: Duration,
-    ) -> Result<Value, link_wait::Failure> {
-        let from = self.inner.now();
-        let answer = self.inner.observe(socket, surface, after, wait);
-        self.mark("link observe", from, i32::from(answer.is_err()));
-        answer
-    }
-
-    fn send_link(
-        &mut self,
-        socket: &str,
-        surface: u64,
-        prompt_id: &str,
-        text: &str,
-        wait: Duration,
-    ) -> Result<Value, link_wait::SendFailure> {
-        let from = self.inner.now();
-        let answer = self.inner.send_link(socket, surface, prompt_id, text, wait);
-        self.mark("link send", from, i32::from(answer.is_err()));
-        answer
-    }
-
-    fn app(
-        &mut self,
-        method: &str,
-        params: Value,
-        timeout: Duration,
-    ) -> Option<Result<Value, Value>> {
-        let from = self.inner.now();
-        let answer = self.inner.app(method, params, timeout);
-        self.mark(
-            method,
-            from,
-            match &answer {
-                Some(Ok(_)) => 0,
-                Some(Err(_)) => 1,
-                None => 127,
-            },
-        );
-        answer
-    }
-
-    fn estimate(&mut self, folder: &str) -> Value {
-        // The runner's own: SelfRunner says it on stderr before the machine is asked for.
-        self.inner.estimate(folder)
-    }
 }
 
 /// The `stages_detail_ms` object a step's app answer carries: every clock's step, the machine's phases and the
@@ -1977,8 +1862,13 @@ fn steps(
         return outcome;
     }
     // The composer's effort and mode picks, on the session before anything is sent to it.
-    if let Err(outcome) = apply_settings(runner, request, machine_id, session, &answer, deadline) {
-        return outcome;
+    match apply_settings(runner, request, machine_id, session, &answer, deadline) {
+        Err(outcome) => return outcome,
+        Ok(Some(name)) => {
+            answer.set("chat_name", json!(name));
+            progress.chat = Some((machine_id.to_owned(), session.to_owned(), answer.clone()));
+        }
+        Ok(None) => {}
     }
 
     let Some(prompt) = request.prompt.as_deref() else {
@@ -2144,64 +2034,6 @@ fn machine_on_account(
         json!({"account": request.account, "machine_id": machine_id}),
         1,
     ))
-}
-
-/// The `acp session set` script for `request`'s effort and mode on `session` (after
-/// [`GUEST_PRELUDE`]), or None when neither is asked. Mode first: a harness may offer other
-/// efforts in another mode. The first refusal stops it, its words under `@@set`.
-pub(super) fn settings_script(request: &Request, session: &str) -> Option<String> {
-    let sets: Vec<String> = [("mode", &request.mode), ("effort", &request.effort)]
-        .into_iter()
-        .filter_map(|(key, value)| {
-            value.as_ref().map(|value| {
-                format!(
-                    "\"$c\" acp session set {} {} 2>&1",
-                    shell_quote(session),
-                    shell_quote(&format!("{key}={value}"))
-                )
-            })
-        })
-        .collect();
-    if sets.is_empty() {
-        return None;
-    }
-    Some(format!("{GUEST_PRELUDE}echo @@set; {}; x=$?; echo \"@@exit $x\"", sets.join(" && ")))
-}
-
-/// Step 3b, `--effort` and `--mode` on the new session (the composer's picks, applied as its
-/// chip would), in one exec before the first prompt. A refusal fails the start with the chat's
-/// answer so far, so nothing runs at an effort or in a mode that was not asked for.
-fn apply_settings(
-    runner: &mut dyn Runner,
-    request: &Request,
-    machine_id: &str,
-    session: &str,
-    answer: &Value,
-    deadline: Deadline,
-) -> Result<(), Outcome> {
-    let Some(script) = settings_script(request, session) else { return Ok(()) };
-    if deadline.passed(runner) {
-        return Err(out_of_time(request, &Machine::Target(machine_id.to_owned()), answer.clone()));
-    }
-    let refused = |words: String| {
-        failed(
-            "chat.settings_refused",
-            format!(
-                "the chat started, but its effort or mode was not set: {}; nothing was sent \
-                 (`cmux chat send {session} TEXT` sends it as it is)",
-                words.trim()
-            ),
-            json!({"answer": answer, "effort": request.effort, "mode": request.mode}),
-            1,
-        )
-    };
-    let ran =
-        settings_exec::exec_settings(runner, machine_id, &script, deadline).map_err(refused)?;
-    let reported = sections(&ran);
-    if reported.get("exit").map(|code| code.trim()) == Some("0") {
-        return Ok(());
-    }
-    Err(refused(reported.get("set").cloned().unwrap_or_default()))
 }
 
 /// Step 4, the prompt to `session` on `machine_id`: inside the command when it fits there, else from
@@ -2417,10 +2249,12 @@ pub(super) fn send(
         wait: false,
         timeout: DEFAULT_TIMEOUT,
         make_room: false,
+        bounded: false,
         until: None,
         allow_large: false,
         timings: false,
         no_focus: false,
+        chat_name: None,
     };
     send_to(runner, &request, machine_id, session)
 }
@@ -3357,27 +3191,17 @@ pub(super) fn exec(runner: &mut dyn Runner, machine: &str, script: &str) -> Resu
                 }
             }
         }
+        Err(error) if machine_unknown(&error) => {
+            unknown_machine_again(runner, machine, &args, error)?
+        }
         other => other?,
     };
     Ok(at(&result, "stdout").as_str().unwrap_or_default().to_owned())
 }
 
-/// Whether a `cloud exec` was refused because its machine is paused or stopped: the Cloud API's codes, or the app's
-/// text for them (the app reports a Cloud API error as `daemon_error` with the person's words, `CloudStrings`).
-pub(super) fn machine_not_running(error: &Value) -> bool {
-    let code = at(error, "code").as_str().unwrap_or_default();
-    let message = at(error, "message").as_str().unwrap_or_default().to_lowercase();
-    matches!(code, "vm_not_running" | "cloud.machine.not_running" | "cloud.machine.paused")
-        || NOT_RUNNING_TEXT.iter().any(|text| message.contains(text))
-}
-
 /// How long a command waits for a machine it resumed to run, and the pause between its tries.
 const RESUME_BOUND: Duration = Duration::from_secs(90);
 const RESUME_PAUSE: Duration = Duration::from_secs(3);
-
-/// The words of a refusal for a machine that does not run, from the Cloud API and the app.
-const NOT_RUNNING_TEXT: [&str; 4] =
-    ["machine is not running", "machine is paused", "machine is stopped", "start it first"];
 
 /// The shell words that set `f` to the prompt file `name` on the machine (after
 /// [`GUEST_PRELUDE`], which sets `HOME`): `f=...; `.
@@ -3521,30 +3345,6 @@ pub(super) fn upload_prompt(
     Ok(file)
 }
 
-/// A failure of a step before the chat existed.
-fn app_failure(error: Value) -> Outcome {
-    let message = at(&error, "message").as_str().unwrap_or("the cmux app refused").to_owned();
-    if signed_out(&error) {
-        return failed(
-            "cloud.signed_out",
-            format!("{message} (run `cmux login`, then this command again)"),
-            json!({"sign_in": "cmux login", "app": error}),
-            1,
-        );
-    }
-    // An agent chat's start asks nobody (`cloud.agentsStartWithoutAsking`, on by default), so a
-    // refusal here is the app's own; when the person turned asking back on, the app's refusal (Not
-    // now, or no answer) already names the command to run again.
-    // A refusal that names when it passes (`agent.limit_reached`'s `until_at`, cmux-cloud-start-core
-    // `agent_check`) says it at the top of `details`, beside its code, so a caller reads no words.
-    let mut details = json!({"app": error});
-    if let Some(until) = error.pointer("/data/until_at").filter(|until| until.is_string()) {
-        details.set("until_at", until.clone());
-    }
-    let code = at(&error, "code").as_str().unwrap_or("cloud.start_failed").to_owned();
-    failed(&code, message, details, 1)
-}
-
 /// A start the app refused: a machine cap names the account's machines and the commands that
 /// make room ([`cap`]); any other refusal is [`app_failure`].
 fn start_refused(error: Value, listed: &Value, request: &Request) -> Outcome {
@@ -3661,12 +3461,22 @@ mod fresh;
 mod internal;
 mod link_send;
 use link_send::{link_send_landed, send_over_link};
+mod no_connection;
 mod recover;
+use no_connection::app_failure;
+mod refusal;
+use refusal::{machine_not_running, machine_unknown, unknown_machine_again};
 mod settings_exec;
+use settings_exec::{apply_settings, settings_script};
+mod chat_name;
+pub(super) use chat_name::ChatName;
+use chat_name::{name_refused, name_script, name_tries};
 mod start_fault;
 use folder::local_folder;
 use internal::link_wait;
 mod support;
+mod timed;
+use timed::Timed;
 mod turn_records;
 use support::{Turn, at, folder_kind, last_turn, reply, session_cwd, words};
 use turn_records::{PRE_REQUEST_MARKS, first_output_ms, is_agent_output};
