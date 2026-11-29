@@ -6,7 +6,7 @@
 //! ```
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
-use super::{bind_daemon_unix, bind_unix, peer_uid, peer_uid_allowed, tighten_socket_dir};
+use super::{bind_daemon_unix, bind_unix, peer_uid_allowed, stream_peer_uid, tighten_socket_dir};
 
 fn mode(path: &std::path::Path) -> u32 {
     std::fs::symlink_metadata(path)
@@ -46,8 +46,8 @@ async fn a_peer_that_closed_before_the_accept_is_still_this_user() {
     let (stream, _) = listener.accept().await.unwrap_or_else(|e| panic!("accept: {e}"));
     // SAFETY: geteuid has no preconditions.
     let own = unsafe { libc::geteuid() };
-    assert_eq!(peer_uid(&stream), Some(own));
-    assert!(peer_uid_allowed(peer_uid(&stream), own));
+    assert_eq!(stream_peer_uid(&stream), Some(own));
+    assert!(peer_uid_allowed(stream_peer_uid(&stream), own));
 }
 
 #[test]

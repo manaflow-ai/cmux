@@ -217,7 +217,7 @@ pub async fn serve(listener: UnixListener, parking: Arc<Parking<TcpStream>>, idl
 fn same_user(conn: &UnixStream) -> bool {
     // SAFETY: getuid has no preconditions.
     let me = unsafe { libc::getuid() };
-    crate::server::peer_uid(conn) == Some(me)
+    crate::server::stream_peer_uid(conn) == Some(me)
 }
 
 /// One held-pipe stream: its header, then the pipe it opens or resumes.
