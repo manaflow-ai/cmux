@@ -88,6 +88,10 @@ pub struct Owned {
     pub goal: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub roles: Vec<String>,
+    /// A goal tag an automatic take set ([`AUTO_TAKE`]), which the session never asked for: it is
+    /// named, but it is not work the parent inherits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_goal: Option<String>,
     pub folder: String,
 }
 
@@ -176,14 +180,30 @@ pub struct ExitRecord {
     pub pressure: Option<Pressure>,
 }
 
-/// The goal a session holds unfinished: its harness goal not done, else its `goal` tag.
+/// The `goal.via` tag value an automatic goal take writes beside `goal`: the session was handed
+/// the goal at the end of its first turn and never took it itself. A session that keeps the goal
+/// drops the `goal.via` tag, and the goal is then its own.
+pub const AUTO_TAKE: &str = "auto-take";
+
+/// The session's `goal` tag, when set.
+fn goal_tag(meta: &SessionMeta) -> Option<String> {
+    meta.tags.get("goal").map(|t| t.value.trim().to_owned()).filter(|s| !s.is_empty())
+}
+
+/// Whether the `goal` tag came from an automatic take ([`AUTO_TAKE`]).
+fn goal_auto_taken(meta: &SessionMeta) -> bool {
+    meta.tags.get("goal.via").is_some_and(|t| t.value.trim() == AUTO_TAKE)
+}
+
+/// The goal a session holds unfinished: its harness goal not done, else its `goal` tag (unless an
+/// automatic take set it).
 fn open_goal(meta: &SessionMeta) -> Option<String> {
     if let Some(g) = &meta.goal
         && g.status != crate::goal::GoalStatus::Done
     {
         return Some(g.objective.clone());
     }
-    meta.tags.get("goal").map(|t| t.value.trim().to_owned()).filter(|s| !s.is_empty())
+    if goal_auto_taken(meta) { None } else { goal_tag(meta) }
 }
 
 impl ExitRecord {
@@ -197,6 +217,11 @@ impl ExitRecord {
                 prs,
                 goal: open_goal(meta),
                 roles: meta.roles.iter().map(|r| r.address.clone()).collect(),
+                auto_goal: if open_goal(meta).is_none() && goal_auto_taken(meta) {
+                    goal_tag(meta)
+                } else {
+                    None
+                },
                 folder: meta.cwd.display().to_string(),
             },
             close,
@@ -262,6 +287,13 @@ impl ExitRecord {
                 owned.push(format!("roles {}", o.roles.join(", ")));
             }
             out.push_str(&format!(" It owned: {}; that work is yours now.", owned.join("; ")));
+        }
+        if let Some(g) = &o.auto_goal {
+            out.push_str(&format!(
+                " It held goal \"{}\" only because an automatic take gave it at its first turn; it \
+never took it, so it is not handed to you (its lease lapses).",
+                cut(g, 160)
+            ));
         }
         if !self.taint.is_empty() {
             out.push_str(&format!(" Tainted `{}`: {}.", self.taint, taint_words(&self.taint)));

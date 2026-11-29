@@ -55,6 +55,33 @@ lane-a`."
 }
 
 #[test]
+fn an_auto_taken_goal_is_named_but_not_handed_to_the_parent() {
+    let m = meta(json!({
+        "lane.reportsTo": {"value": "coord"},
+        "goal": {"value": "infinite-chats"},
+        "goal.via": {"value": AUTO_TAKE},
+    }));
+    let close =
+        CloseRecord::new(CloseWhy::actor(CloseActor::new("cli")).outcome("unfinished"), &m, 7);
+    let r = ExitRecord::new(&m, close, vec![]);
+    assert_eq!(r.owned.goal, None);
+    assert_eq!(r.owned.auto_goal.as_deref(), Some("infinite-chats"));
+    assert!(!r.owned.any(), "an auto-taken goal alone is nothing to pick up");
+    let text = r.text(&[]);
+    assert!(!text.contains("yours now"), "{text}");
+    assert!(text.contains("held goal \"infinite-chats\" only because an automatic take"), "{text}");
+    assert_eq!(serde_json::to_value(&r).unwrap()["owned"]["autoGoal"], "infinite-chats");
+
+    // Kept (the goal.via tag dropped) or taken by hand: the goal is the session's, and passes up.
+    let own = meta(json!({"goal": {"value": "infinite-chats"}}));
+    let close = CloseRecord::new(CloseWhy::by("cli", "x").outcome("unfinished"), &own, 8);
+    let r = ExitRecord::new(&own, close, vec![]);
+    assert_eq!(r.owned.goal.as_deref(), Some("infinite-chats"));
+    assert_eq!(r.owned.auto_goal, None);
+    assert!(r.text(&[]).contains("that work is yours now"));
+}
+
+#[test]
 fn a_tainted_session_s_record_says_so() {
     let mut m = meta(json!({}));
     m.taint = [("O".to_owned(), 3), ("R".to_owned(), 4)].into();

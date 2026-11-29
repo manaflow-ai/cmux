@@ -17,6 +17,7 @@ fn args(interrupt: bool, after_turn: bool, dry_run: bool) -> MoveArgs {
         slow_ok: false,
         from_snapshot: false,
         as_harness: None,
+        send_env: Vec::new(),
     }
 }
 
