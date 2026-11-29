@@ -354,6 +354,12 @@ jobs:
           # --queue-timeout below (the queue_timeout input, 600 s, 120 s from the requeue) takes precedence and parks
           # the head; this bound is ios_verify.py's fallback when no flag is given.
           IOS_VERIFY_QUEUE_TIMEOUT_S: "3600"
+          # A step without --sign-in goes `cmux-ci run --report-check NAME --detach` and this job ends (exit 76, no
+          # record, the gate stays pending) instead of waiting on the simulator queue (p90 315 min, 11-29): 46 of 197
+          # runs in 23:10-03:10Z held this runner to the 150 min timeout. The step's check run, when it ends,
+          # dispatches this workflow again (cmux-next-ios-verify-resume.yml on main), which reads the finished
+          # step by its key and posts the record. A signed-in pair-e2e step cannot detach and keeps the bound above.
+          IOS_VERIFY_DETACH: "1"
           # Where the test shards run (cmux#66380). The fleet `simulator` queue waited 215 min p50 for a test step
           # (319 steps to 02:09Z 11-29) while warm ios-live slots on the same Macs sat free; auto takes a warm slot
           # (a lease, no fleet queue) and falls back to the fleet when none is free or the slot tooling fails before
@@ -405,6 +411,7 @@ jobs:
             # from the run summaries (an ios-live slot run carries slot_wait_s; a fleet run, its step id).
             python3 -I scripts/ci/ios_verify_routes.py "$RUNNER_TEMP/ios-verify-record.json" >> "$GITHUB_STEP_SUMMARY" || true
           fi
+          [[ "$rc" == 76 ]] && { echo "::notice title=cmux ios verify (auto)::steps detached in the fleet queue; their check runs dispatch this verify again when they end, which posts the record (cmux/ios-fast stays pending)"; echo "steps detached in the fleet queue: the record posts when they end" >> "$GITHUB_STEP_SUMMARY"; exit 0; }
           [[ "$rc" == 75 ]] && { echo "::error title=cmux ios verify (auto)::a step was still queued for a simulator worker at 60 min; no verdict, nothing posted, cmux/ios-fast stays pending"; exit 75; }
           # 5: the proof was made and GitHub refused its post even after retries; ios_verify.py kept it on this runner
           # and printed `--repost DIR`. A rerun of this job posts the kept proof first and re-attaches to the same steps.

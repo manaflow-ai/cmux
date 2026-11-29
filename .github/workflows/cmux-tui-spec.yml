@@ -7,6 +7,7 @@ on:
       # cmux-tui-spec), not per push; its clippy and test jobs save their cargo caches there.
       - main
     paths:
+      - "schemas/deeplinks/web-routes.json"
       - "cmux-tui/**"
       - ".github/workflows/cmux-tui-spec.yml"
       - ".github/scripts/cmux-tui-fmt-changed.py"
@@ -22,6 +23,8 @@ on:
       - "plans/cmux-next/rust-panic-free.md"
       - "scripts/ci/cargo_target_strip.py"
       - "scripts/ci/cargo_test_verdict.py"
+      - "scripts/ci/cmux_tui_lib_changed_tests.py"
+      - "tests/test_ci_tui_lib_changed_tests.py"
       - "scripts/ci/git_tree.py"
       - "scripts/ci/test_reds.py"
       - "scripts/ci/acpmux-tests-pr-deferred.txt"
@@ -640,8 +643,11 @@ jobs:
     # the one-job nightly JIT VM, not a cmux-linux pool slot: the acpmux lib test rustc alone peaks at 18.3 GB RSS at
     # CARGO_BUILD_JOBS=1, incremental off (measured 2026-11-29 on 1bf7a537, /usr/bin/time -v), over a slot's 14 GiB
     # memory.max, so run 46181076635 SIGKILLed it and these went red on base. Same route as cmux-tui-artifacts.yml's
-    # acpmux lib test.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-jit-x64' || 'cmux-linux' }}
+    # acpmux lib test. Every other run (a same-repo pull request, the merge queue) takes cmux-gcp-build-jit-x64, a
+    # one-job 31 GiB VM, never a one-shot (cmuxterm-hq runner_pool.py BUILD_JIT_LABEL, hq#40217): pull requests may not name the
+    # nightly labels (tests/test_ci_nightly_labels_reserved.py), and on cmux-linux a pull request touching acpmux OOMed
+    # the same way (cmux#65898: 19.04 GiB peak at -j1; debug=false 17.77, codegen-units 16/1024 18.95/18.96).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name != 'pull_request' && github.event_name != 'merge_group' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-build-jit-x64' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -818,8 +824,11 @@ jobs:
     # the one-job nightly JIT VM, not a cmux-linux pool slot: the acpmux lib test rustc alone peaks at 18.3 GB RSS at
     # CARGO_BUILD_JOBS=1, incremental off (measured 2026-11-29 on 1bf7a537, /usr/bin/time -v), over a slot's 14 GiB
     # memory.max, so run 46181076635 SIGKILLed it and these went red on base. Same route as cmux-tui-artifacts.yml's
-    # acpmux lib test.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-jit-x64' || 'cmux-linux' }}
+    # acpmux lib test. Every other run (a same-repo pull request, the merge queue) takes cmux-gcp-build-jit-x64, a
+    # one-job 31 GiB VM, never a one-shot (cmuxterm-hq runner_pool.py BUILD_JIT_LABEL, hq#40217): pull requests may not name the
+    # nightly labels (tests/test_ci_nightly_labels_reserved.py), and on cmux-linux a pull request touching acpmux OOMed
+    # the same way (cmux#65898: 19.04 GiB peak at -j1; debug=false 17.77, codegen-units 16/1024 18.95/18.96).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name != 'pull_request' && github.event_name != 'merge_group' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-build-jit-x64' }}
     # 40 min on a pull request; 70 off one (the nightly path above: its own one-job VM, no pool slot held).
     # That VM starts with an empty target dir and its workspace path keys an R2 entry nothing had saved, so the
     # build ran cold (18m 03s in job 141178581159), the tests ran into the 40-minute budget (stopped at 1781 s,
@@ -2266,6 +2275,22 @@ jobs:
           if [[ $run_acpmux == 0 && $run_tui == 0 ]]; then
             echo "No acpmux or cmux-tui input changed; skipping the frame work contracts." >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      # The cmux_tui library (cmux-tui-lib) builds cmux-tui/crates/cmux-tui/src, and its unit tests ran in no check
+      # before the merge: clippy only compiles them and the cargo tier waits for the feat-cmux-next push run, so two
+      # cloud_start_chat tests went red on feat-cmux-next unseen (2026-11-29). This runs the tests of the modules the
+      # change touches, on the test binary the frame work contracts step built. Leo, 2026-11-29: "when these things
+      # happen, we need to fix them at teh cause, always".
+      - name: cmux-tui-lib tests of the changed modules
+        if: ${{ !cancelled() && steps.clippy-red.outputs.own != 'true' }}
+        env:
+          BASE_SHA: ${{ steps.base.outputs.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          reserve=150
+          [[ "$EVENT_NAME" == pull_request ]] || reserve=480
+          deadline=$(( ${CLIPPY_JOB_STARTED:-$(date +%s)} + ${CLIPPY_JOB_MINUTES:-40} * 60 - reserve ))
+          python3 -I scripts/ci/cmux_tui_lib_changed_tests.py --repo "$GITHUB_WORKSPACE" --base "$BASE_SHA" --deadline "$deadline"
 
       # The host's clone/enrollment and root-peer IPC invariants must execute,
       # not only compile. Reuse this job's Rust setup and warm target directory.
