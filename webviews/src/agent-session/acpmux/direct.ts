@@ -18944,14 +18944,24 @@ export class AcpmuxDirectClient {
     }
     // Index retained tools once. Paging must reconcile O(page tools) rows, never scan all retained
     // rows for every item (a 20k-row chat otherwise makes one page quadratic).
-    const heldTools = new Map<string, { rowId: string; tool: NonNullable<AcpmuxActivity["tool"]>; scope?: string }[]>();
+    type HeldTool = { rowId: string; tool: NonNullable<AcpmuxActivity["tool"]>; scope?: string };
+    const heldTools = new Map<string, HeldTool[]>();
+    // The same entries by call id alone, for a page tool with no scope: it matches the call in every scope, and
+    // finding those by a prefix scan of `heldTools` cost every held tool per page tool, so each older page a
+    // fling brought in cost the held history again (degenerate-chat-frames, god fling).
+    const heldToolsByCall = new Map<string, HeldTool[]>();
     for (const row of held.values())
       for (const entry of row.items ?? [])
         if (entry.tool) {
-          const key = `${entry.tool.id}\u0000${this.toolRowScopes.get(row.id) ?? ""}`;
+          const scope = this.toolRowScopes.get(row.id);
+          const key = `${entry.tool.id}\u0000${scope ?? ""}`;
+          const held_ = { rowId: row.id, tool: entry.tool, scope };
           const list = heldTools.get(key) ?? [];
-          list.push({ rowId: row.id, tool: entry.tool, scope: this.toolRowScopes.get(row.id) });
+          list.push(held_);
           heldTools.set(key, list);
+          const byCall = heldToolsByCall.get(entry.tool.id) ?? [];
+          byCall.push(held_);
+          heldToolsByCall.set(entry.tool.id, byCall);
         }
     for (const { callId, rowId, item, scope } of pageToolRows) {
       const liveRowId = live.toolRows.get(callId);
@@ -18976,11 +18986,7 @@ export class AcpmuxDirectClient {
             ]
           : []),
         ...(heldTools.get(`${callId}\u0000${scope ?? ""}`) ?? []),
-        ...(scope === undefined
-          ? [...heldTools.entries()]
-              .filter(([key]) => key.startsWith(`${callId}\u0000`))
-              .flatMap(([, entries]) => entries)
-          : []),
+        ...(scope === undefined ? (heldToolsByCall.get(callId) ?? []) : []),
       ];
       const seenCandidates = new Set<string>();
       const match = candidates

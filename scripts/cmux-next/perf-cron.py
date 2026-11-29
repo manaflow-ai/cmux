@@ -429,13 +429,15 @@ PARTS = [
     {"name": "web-ui-memory", "where": "linux", "kind": "webui", "needs": "web-ui-memory", "feeds_goal": "memory-per-chat"},
     # A chat at any length (webviews/bench/chat-100k-flat.bench.ts, goal chats-flat-at-any-length in cmuxterm-hq's NOW):
     # a 100k-row chat opened and grown live, one and 20 at once, against empty chats: renderer idle CPU, streaming CPU
-    # and PSS, and the worst of those ratios (chat_100k_flat.ratio_max). Its own part, under a 45-minute run cap.
+    # and PSS, and the worst of those ratios (chat_100k_flat.ratio_max). Its own part, under an 80-minute run cap.
     # run_seconds: chat-100k-flat's seven launches (each about a minute of CPU settle, then three idle and three
     # streaming windows) were still in long_x20 when the suite's 1200 s timeout killed it, so no chat_100k_flat row was
-    # stored after 2026-11-17 (Actions run 45422305557). The suite's own timeoutMs sits 5 minutes under.
+    # stored after 2026-11-17 (Actions run 45422305557). The suite's own timeoutMs sits 5 minutes under. The paired
+    # streaming windows of cmux#67792 (2026-11-29) then took the one-chat cases alone to about 2350 s, so the suite's
+    # 2400 s killed it in empty_x20 (Linux pool job f9503e54af39e07da36b2103): 4500 s and this cap of 4800 s.
     # feeds_goal: the NOW goal its rows feed, for the side ask at a newer tip only (side_linux_pick); not "goal", which
     # also moves a part that failed last time ahead of the stale ones (part_order).
-    {"name": "web-ui-flat", "where": "linux", "kind": "webui", "needs": "web-ui-flat", "run_seconds": 2700,
+    {"name": "web-ui-flat", "where": "linux", "kind": "webui", "needs": "web-ui-flat", "run_seconds": 4800,
      "feeds_goal": "chats-flat-at-any-length"},
     # Scrolling up a long chat page by page (webviews/bench/transcript-scroll-up-scale.bench.ts) at 1k, 10k and 100k
     # rows: each older page's ask to its drawn frame (target 50 ms p95), loading and blank frames, the anchor's shift
@@ -463,6 +465,12 @@ PARTS = [
      "goal": "sim-fidelity-flat-ladder"},
     {"name": "web-ui-fidelity", "where": "linux", "kind": "webui", "needs": "web-ui-ladder",
      "goal": "sim-fidelity-flat-ladder"},
+    # The ladder at 500 browser tabs (web-ui-suite.ts sim-ladder-500, goal sim-fidelity-flat-ladder-500-tabs): tabs at
+    # 50, 200 and 500, frozen once hidden as the NIGHTLY's are, the cost per tab from 200 to 500 over 50 to 200
+    # (webui.sim_ladder_500.ratio_max). Its own part: 500 renderers want the runner to themselves, and the 45-minute cap
+    # of web-ui-ladder (the suite's 2,400 s).
+    {"name": "web-ui-ladder-500", "where": "linux", "kind": "webui", "needs": "web-ui-ladder", "run_seconds": 2700,
+     "goal": "sim-fidelity-flat-ladder-500-tabs"},
     # Composer typing under load (webviews/bench/composer-typing.bench.ts, CMUX-571): 500 keys in Chromium and WebKit
     # under idle, a focused stream, ten streaming documents and a focused 100k-row stream; keydown to paint p95/p99
     # (webui.composer_typing.*) against report-only 16/33 ms targets. Its own part, under the 30-minute run cap.
@@ -552,6 +560,7 @@ ROW_PARTS = [
     (r"^webui\.chat_100k_flat\.grown_many\.", "web-ui-flat-grown"),
     (r"^webui\.chat_100k_flat\.", "web-ui-flat"),
     (r"^webui\.sim_ladder\.", "web-ui-ladder"),
+    (r"^webui\.sim_ladder_500\.", "web-ui-ladder-500"),
     (r"^webui\.sim_fidelity\.", "web-ui-fidelity"),
     (r"^webui\.transcript_scroll_up_scale\.", "web-ui-scroll-up"),
     (r"^webui\.god_length_curve\.", "web-ui-god-curve"),
@@ -1434,6 +1443,8 @@ def linux_bench_runs(root, part="diff-viewer"):
                           os.path.join(root, "webviews"), {})}
     if part == "web-ui-ladder":
         return {"suite": (["bun", "bench/web-ui-suite.ts", "--only", "sim-ladder"], os.path.join(root, "webviews"), {})}
+    if part == "web-ui-ladder-500":
+        return {"suite": (["bun", "bench/web-ui-suite.ts", "--only", "sim-ladder-500"], os.path.join(root, "webviews"), {})}
     if part == "web-ui-fidelity":
         return {"suite": (["bun", "bench/web-ui-suite.ts", "--only", "sim-fidelity"], os.path.join(root, "webviews"), {})}
     if part == "web-ui-scroll":
@@ -4917,6 +4928,37 @@ NO_RESULT = {"state": "yielded", "no_result": True,
                        "failed): one attempt"}
 
 
+def linux_result_dir(part_dir, part, specs):
+    """Where a Linux part's result is (reads the directories): PART_DIR, or its parent when the tick ran one Linux part.
+    The report downloads the parts' artifacts by pattern, and actions/download-artifact unpacks a pattern that matched
+    one artifact straight into the path, not into a directory named after the artifact, so PART_DIR does not exist and
+    the result is one level up. SPECS are the report's --result values: the parent is taken only when no other part's
+    directory shares it, so one part never reads another's result.
+
+    2026-11-29 (cmux#24569): runs 46244680364 (diff-viewer) and 46246349128 (infinite-items) each ran one Linux part,
+    whose job succeeded and uploaded its result; the report looked in the named directory and recorded "the runner
+    left no result"."""
+    if not (part and is_linux_part(part)) or os.path.isdir(part_dir):
+        return part_dir
+    parent = os.path.dirname(os.path.normpath(part_dir))
+    shared = [s for s in specs if os.path.dirname(os.path.normpath(s.partition("=")[2])) == parent]
+    if len(shared) == 1 and (os.path.exists(os.path.join(parent, "result.json"))
+                             or os.path.exists(os.path.join(parent, NOT_STARTED))):
+        return parent
+    return part_dir
+
+
+def download_holds(part_dir):
+    """What the report's download left where PART_DIR should be (reads the directory), for missing_result's message."""
+    parent = os.path.dirname(os.path.normpath(part_dir))
+    try:
+        names = sorted(os.listdir(parent))
+    except OSError:
+        return f"the download left no {os.path.basename(parent)} directory"
+    more = f" and {len(names) - 6} more" if len(names) > 6 else ""
+    return f"the download holds {', '.join(names[:6])}{more}" if names else "the download is empty"
+
+
 def missing_result(part_dir, part=None, linux_job="", linux_download=""):
     """The result to record for a part whose job wrote none (pure but for the file checks): None when the fleet
     check said no (not an attempt), else NO_RESULT (it counts against MAX_YIELDS, so a part whose job keeps dying
@@ -4929,9 +4971,13 @@ def missing_result(part_dir, part=None, linux_job="", linux_download=""):
         return None
     if part and is_linux_part(part) and linux_job != "cancelled" and linux_download in ("", "success"):
         job = f"the linux job ended {linux_job}" if linux_job else "the linux job's result is unknown"
+        # A job that ended success ran every step, so none of the three below happened: its result was not uploaded
+        # or the download put it elsewhere, and the message says what the download holds instead.
+        why = (f"no step failed, so the part's result was not uploaded or not unpacked into "
+               f"{os.path.basename(os.path.normpath(part_dir))}" if linux_job == "success" else
+               f"a setup step failed, it hit its {linux_job_minutes(part)}-minute timeout, or it lost its runner")
         return {"state": "failed", "no_result": True,
-                "tail": [f"perf cron: the {part} runner left no result ({job}: a setup step failed, it hit its "
-                         f"{linux_job_minutes(part)}-minute timeout, or it lost its runner)"]}
+                "tail": [f"perf cron: the {part} runner left no result ({job}: {why}; {download_holds(part_dir)})"]}
     return dict(NO_RESULT)
 
 
@@ -5633,6 +5679,7 @@ def report(o, t=None):
     before_names = sorted(r["name"] for r in state.get("regressions") or [])
     for spec in o.result:
         part, _, part_dir = spec.partition("=")
+        part_dir = linux_result_dir(part_dir, part, o.result)
         path = os.path.join(part_dir, "result.json")
         if part in PART_BY_NAME and not (cur and part in cur["parts_todo"]) and store_side(state, part, part_dir, o.run_url, t):
             changed = True
@@ -6042,7 +6089,7 @@ def side_linux_pick(state, tip, t, controller, has_script, supported=None):
             continue
         # Oldest rows first; a part that stored none (it may read no row at all) after those. On a tie the shortest
         # job first (linux_job_minutes: its run_seconds, or the default cap): one Linux pass stores every part's rows
-        # at once, and in PARTS order web-ui-god's 145-minute job went ahead of the 40-55 minute goal parts.
+        # at once, and in PARTS order web-ui-god's 145-minute job went ahead of the 40-90 minute goal parts.
         # A part's last side ask counts as its age too, so an ask that stored nothing (yielded: no idle Linux worker,
         # or failed) goes behind the other goal parts. 2026-11-29 11:12Z-12:00Z: infinite-items was asked at every new
         # tip (tries start again per tip), yielded each time and kept its old rows, so it stayed oldest and

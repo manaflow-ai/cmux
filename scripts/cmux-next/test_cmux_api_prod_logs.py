@@ -244,6 +244,41 @@ class AccountIsolationTests(unittest.TestCase):
             self.assertNotIn(TEAM, text)
             self.assertNotIn("fixture-token", text)
 
+    def test_a_personal_tenant_step_line_keeps_its_step_and_ms(self):
+        row, _, text = published(event({"msg": "personal tenant read step slow", "team": TEAM, "step": "mirrorState", "ms": 2400}))
+        self.assertEqual(row["log"], {"msg": "personal tenant read step slow", "team": logs.tag(TEAM), "step": "mirrorState", "ms": 2400})
+        row, _, text = published(event({"msg": "personal tenant read step failed", "team": TEAM, "step": "hunter2", "ms": 9,
+                                        "error": "TypeError"}))
+        self.assertEqual(row["log"]["step"], "other")
+        self.assertTrue(row["log"]["error"])
+        self.assertNotIn("hunter2", text)
+        self.assertNotIn("TypeError", text)
+
+    def test_main_reads_staging_only_when_asked_and_refuses_another_worker(self):
+        own = event({"msg": "personal tenant read step failed", "team": TEAM, "step": "stackMembers", "ms": 5000})
+        response = {"result": {"events": {"events": [own]}}}
+        for service, want in (("", "cmux-api"), ("cmux-api-staging", "cmux-api-staging")):
+            with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
+                json.dump({"inputs": {"account": TEAM, "needles": "personal tenant read step", "service": service}}, f)
+                f.flush()
+                args = ["logs", "--from", "2026-11-29T11:30:00Z", "--needles-from-event", f.name]
+                with patch.dict(logs.os.environ, {"GITHUB_EVENT_NAME": "workflow_dispatch"}), \
+                        patch.object(logs.sys, "argv", args), patch.object(logs.sys, "stdin", io.StringIO("fixture-token\n")), \
+                        patch.object(logs.sys, "stdout", io.StringIO()), patch.object(logs, "query", return_value=response) as query, \
+                        patch.object(logs, "private_destination", return_value="fixture-hq-token"), \
+                        patch.object(logs, "private_upload", return_value="private-pointer") as upload:
+                    self.assertEqual(logs.main(), 0)
+                self.assertEqual(query.call_args.args[4], want)
+                self.assertEqual(upload.call_args.args[1]["service"], want)
+        args = ["logs", "--from", "2026-11-29T11:30:00Z", "--account", TEAM, "--needles", TEAM, "--service", "cmux-platform-staging"]
+        with patch.dict(logs.os.environ, {"GITHUB_EVENT_NAME": "workflow_dispatch"}), \
+                patch.object(logs.sys, "argv", args), patch.object(logs, "query") as query, \
+                patch.object(logs, "private_destination") as destination:
+            with self.assertRaisesRegex(SystemExit, "service: one of cmux-api, cmux-api-staging"):
+                logs.main()
+        query.assert_not_called()
+        destination.assert_not_called()
+
     def test_main_without_account_refuses_before_query(self):
         args = ["logs", "--from", "2026-11-11T13:20:00Z", "--needles", TEAM]
         with patch.dict(logs.os.environ, {"GITHUB_EVENT_NAME": "workflow_dispatch"}), \
