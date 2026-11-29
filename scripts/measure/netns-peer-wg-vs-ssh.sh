@@ -10,11 +10,12 @@
 #          line: client round trips (a flight from A after a reply from B, 35 ms apart).
 #   roam   move A's address (10.99.0.1 <-> 10.99.0.11) N times on a live link. Reported:
 #          left    whether the peer view left `connected`
-#          relink  ms from the move until a new attempt opened (ssh: the link died and redialed)
+#          relink  ms from the move until the peer read `connected` again, and whether that was
+#                  a new attempt (ssh: the link died and redialed)
 #          a>b b>a ms from the move until the first packet from / to A's new address on B's veth
 #                  (WireGuard roams: B learns the new endpoint from A's first authenticated
 #                  packet, the next path probe at most PROBE_EVERY = 3 s later)
-# Usage: sudo bench/netns-peer-wg-vs-ssh.sh ACPMUX_BINARY [N_COLD] [N_ROAM] [LOSS_PCT]
+#   sudo scripts/measure/netns-peer-wg-vs-ssh.sh ACPMUX_BINARY [N_COLD] [N_ROAM] [LOSS_PCT]
 # Needs: iproute2, tc netem, tcpdump, openssh-server, python3 with cryptography.
 # Makes and removes only its own namespaces (m2a, m2b), users (m2a, m2b), a sshd in m2b and
 # $W. Never touches ~/.acpmux or a running daemon. For a VM or CI host, never a person's machine.
@@ -31,6 +32,9 @@ stop() { local p; p=$(daemon_pid "$1"); [ -z "$p" ] && return 0; kill $p
 cleanup() {
   set +e
   stop a; stop b
+  # the daemons' listener holders (`__hold-listeners`) and ssh masters outlive them: end every
+  # process of the two users this script made
+  pkill -u m2a; pkill -u m2b; sleep 0.5; pkill -9 -u m2a; pkill -9 -u m2b
   [ -f "$W/sshd.pid" ] && kill "$(cat "$W/sshd.pid")"
   ip netns del m2a 2>/dev/null; ip netns del m2b 2>/dev/null
   for u in m2a m2b; do id "$u" >/dev/null 2>&1 && userdel -r "$u" 2>/dev/null; done
@@ -147,19 +151,20 @@ roam() { # mode
     [ "$cur" = 10.99.0.1 ] && new=10.99.0.11 || new=10.99.0.1
     for _ in $(seq 200); do [ "$(peer 'print(p["state"])' 2>/dev/null)" = connected ] && break; sleep 0.2; done
     sleep 4
-    ip netns exec m2b timeout 25 tcpdump -i m2vb -n -tt -l "udp port 51820 or tcp port 22" > "$W/roam_$1_$i.txt" 2>/dev/null &
+    ip netns exec m2b timeout 140 tcpdump -i m2vb -n -tt -l "udp port 51820 or tcp port 22" > "$W/roam_$1_$i.txt" 2>/dev/null &
     local td=$!; sleep 1
     t0=$(date +%s%3N)
     ip -n m2a addr add "$new/24" dev m2va; ip -n m2a addr del "$cur/24" dev m2va
-    for _ in $(seq 200); do
+    for _ in $(seq 1200); do   # ssh relinks after about 60 s (its ControlMaster); polls are 0.1 s plus the rpc
       s=$(peer "$opened; print(p['state'], (o[-1]['atMs']+(o[-1]['firstByteMs'] or 0)) if o else 0)" 2>/dev/null || echo "? 0")
       st=${s% *}; at=${s#* }
       [ "$st" != connected ] && left=1
-      if [ $left = 1 ] && [ "$st" = connected ] && [ "$at" -gt "$t0" ]; then back=$((at - t0)); break; fi
+      # back up: connected again (a flicker keeps its attempt; a redial opens a new one)
+      if [ $left = 1 ] && [ "$st" = connected ]; then back=$(( $(date +%s%3N) - t0 )); [ "$at" -gt "$t0" ] && back="$back(new attempt $((at - t0)))"; break; fi
       [ $left = 0 ] && [ $(( $(date +%s%3N) - t0 )) -gt 12000 ] && break
       sleep 0.1
     done
-    wait "$td" || true
+    sleep 3; kill "$td" 2>/dev/null || true; wait "$td" || true
     pk=$(python3 -I -c '
 import sys
 t0=int(sys.argv[1])/1000; new=sys.argv[2]; fa=fb=None
@@ -172,7 +177,7 @@ for l in open(sys.argv[3]):
 print(int((fa-t0)*1000) if fa else -1, int((fb-t0)*1000) if fb else -1)' "$t0" "$new" "$W/roam_$1_$i.txt")
     echo "$i $cur->$new left=$left relink=$back a>b,b>a=$pk" >> "$out"
   done
-  echo "daemon down_ms (A's log, every relink so far):"; grep -o 'down_ms[^ ]*' "$W/a.log" | sed 's/\x1b\[[0-9;]*m//g' | tail -n "$nroam" | tr '\n' ' '; echo
+  echo "daemon down_ms (A's log, every relink so far):"; { sed 's/\x1b\[[0-9;]*m//g' "$W/a.log" | grep -o 'down_ms=[0-9]*' || true; } | tail -n "$nroam" | tr '\n' ' '; echo
 }
 turns() { # mode filter
   local a cap="$W/cap_$1.txt" ct end
