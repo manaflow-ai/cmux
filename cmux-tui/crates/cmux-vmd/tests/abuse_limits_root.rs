@@ -59,20 +59,21 @@ fn start_sink(log: &Log) {
             let l = TcpListener::bind((SINK, port)).unwrap();
             for s in l.incoming() {
                 let Ok(mut s) = s else { continue };
+                // Logged here, on accept, so the connect's caller can read it at once.
+                let Ok(peer) = s.peer_addr() else { continue };
+                let i = {
+                    let mut g = log.lock().unwrap_or_else(|p| p.into_inner());
+                    g.push(Conn { port, peer: peer.ip(), bytes: 0, first: None, last: None });
+                    g.len() - 1
+                };
                 let log = Arc::clone(&log);
                 std::thread::spawn(move || {
-                    let peer = s.peer_addr().unwrap().ip();
-                    let i = {
-                        let mut g = log.lock().unwrap();
-                        g.push(Conn { port, peer, bytes: 0, first: None, last: None });
-                        g.len() - 1
-                    };
                     let mut buf = vec![0u8; 64 * 1024];
                     while let Ok(n) = s.read(&mut buf) {
                         if n == 0 {
                             break;
                         }
-                        let mut g = log.lock().unwrap();
+                        let mut g = log.lock().unwrap_or_else(|p| p.into_inner());
                         let c = &mut g[i];
                         let now = Instant::now();
                         c.first.get_or_insert(now);
@@ -107,7 +108,7 @@ fn burst_connects(ns: &str, n: usize) -> usize {
 
 /// Send as fast as possible for `secs`; the sink's bytes per second on that connection.
 fn throughput(ns: &str, log: &Log, secs: u64) -> f64 {
-    let before = log.lock().unwrap().len();
+    let before = seen(log);
     in_netns(ns, move || {
         let mut s = TcpStream::connect_timeout(&sink(80), Duration::from_secs(2)).unwrap();
         s.set_write_timeout(Some(Duration::from_millis(500))).unwrap();
@@ -118,14 +119,30 @@ fn throughput(ns: &str, log: &Log, secs: u64) -> f64 {
         }
     });
     std::thread::sleep(Duration::from_millis(300));
-    let g = log.lock().unwrap();
+    let g = log.lock().unwrap_or_else(|p| p.into_inner());
     let c = g[before..].iter().find(|c| c.port == 80).expect("the sink saw the connection");
     let span = c.last.unwrap().duration_since(c.first.unwrap()).as_secs_f64().max(0.001);
     c.bytes as f64 / span
 }
 
-fn last_peer(log: &Log) -> IpAddr {
-    log.lock().unwrap().last().unwrap().peer
+/// The source address of the newest connection the sink accepted after `seen_before` (waits up
+/// to 2 s: the client's connect can return before the sink's accept loop has run).
+fn last_peer(log: &Log, seen_before: usize) -> IpAddr {
+    let end = Instant::now() + Duration::from_secs(2);
+    loop {
+        {
+            let g = log.lock().unwrap_or_else(|p| p.into_inner());
+            if g.len() > seen_before {
+                return g[g.len() - 1].peer;
+            }
+        }
+        assert!(Instant::now() < end, "the sink logged no new connection");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn seen(log: &Log) -> usize {
+    log.lock().unwrap_or_else(|p| p.into_inner()).len()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -151,10 +168,11 @@ async fn abuse_limits_hold_on_real_nftables() {
     // --- Off: the default limits nothing. ---
     net::init_host(false, &Limits::default()).await.unwrap();
     net::setup(&slot, &Egress::Internet).await.unwrap();
+    let n = seen(&log);
     let smtp_ok =
         in_netns(&ns, || TcpStream::connect_timeout(&sink(25), Duration::from_secs(1)).is_ok());
     assert!(smtp_ok, "tcp/25 reaches the sink with no limits");
-    assert_eq!(last_peer(&log).to_string(), "198.51.100.1", "masquerade to the host's address");
+    assert_eq!(last_peer(&log, n).to_string(), "198.51.100.1", "masquerade to the host's address");
     let conns_off = burst_connects(&ns, 100);
     assert_eq!(conns_off, 100, "every connection gets through with no rate limit");
     let bw_off = throughput(&ns, &log, 2);
@@ -179,11 +197,12 @@ async fn abuse_limits_hold_on_real_nftables() {
     let c = net::abuse_counters().await.unwrap()[&5];
     assert!(c.smtp_packets >= 1, "the drop is counted: {c:?}");
 
+    let n = seen(&log);
     let web_ok =
         in_netns(&ns, || TcpStream::connect_timeout(&sink(80), Duration::from_secs(1)).is_ok());
     assert!(web_ok, "other ports still pass");
     let want_ip = limits.egress_ip(&slot).unwrap();
-    assert_eq!(last_peer(&log), IpAddr::V4(want_ip), "the slot leaves through its pool address");
+    assert_eq!(last_peer(&log, n), IpAddr::V4(want_ip), "the slot leaves through its pool address");
 
     // Let the bucket refill, then 100 at once: the burst (20) and about a second's rate pass.
     std::thread::sleep(Duration::from_secs(3));
@@ -210,7 +229,7 @@ async fn abuse_limits_hold_on_real_nftables() {
 
     // --- Quarantine: an established flow stops, new ones fail; release restores. ---
     std::thread::sleep(Duration::from_secs(3));
-    let before = log.lock().unwrap().len();
+    let before = seen(&log);
     let (tx, rx) = std::sync::mpsc::channel::<()>();
     let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
     let ns2 = ns.clone();
@@ -225,13 +244,17 @@ async fn abuse_limits_hold_on_real_nftables() {
     });
     rx.recv().unwrap();
     std::thread::sleep(Duration::from_millis(300));
-    let seen_before = log.lock().unwrap()[before].bytes;
+    let seen_before = log.lock().unwrap_or_else(|p| p.into_inner())[before].bytes;
     assert_eq!(seen_before, 6);
     net::quarantine(&slot).await.unwrap();
     done_tx.send(()).unwrap();
     writer.join().unwrap();
     std::thread::sleep(Duration::from_secs(1));
-    assert_eq!(log.lock().unwrap()[before].bytes, 6, "nothing passes an established flow");
+    assert_eq!(
+        log.lock().unwrap_or_else(|p| p.into_inner())[before].bytes,
+        6,
+        "nothing passes an established flow"
+    );
     assert_eq!(burst_connects(&ns, 3), 0, "no new connection while quarantined");
     net::release(&slot).await.unwrap();
     std::thread::sleep(Duration::from_secs(1));
