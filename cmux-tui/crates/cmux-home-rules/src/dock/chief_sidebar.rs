@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 /// `sidebar.item.hideApp`: only an app row offers it.
 pub const HIDE_APP: &str = "sidebar.item.hideApp";
-/// `sidebar.chief.toggleIdleSubagents`: only the Chief's row offers it.
+/// `sidebar.chief.toggleIdleSubagents`: no row offers it; no subagent rows draw under the Chief (cmux#65795).
 pub const TOGGLE_IDLE: &str = "sidebar.chief.toggleIdleSubagents";
 /// `sidebar.item.toggleArchive`: a tile has no archive.
 pub const TOGGLE_ARCHIVE: &str = "sidebar.item.toggleArchive";
@@ -17,9 +17,8 @@ pub fn menu_removals(is_app: bool, is_chief: bool, is_tile: bool) -> Vec<&'stati
     if !is_app {
         removed.push(HIDE_APP);
     }
-    if !is_chief {
-        removed.push(TOGGLE_IDLE);
-    }
+    let _ = is_chief;
+    removed.push(TOGGLE_IDLE);
     if is_tile {
         removed.push(TOGGLE_ARCHIVE);
     }
