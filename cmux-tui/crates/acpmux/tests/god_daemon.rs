@@ -2625,6 +2625,31 @@ fn size_run(label: &str, bytes: u64) -> Value {
         std::thread::sleep(ALL_LOGS_POLL);
     }
     let adoption_checkpoint_ms = checkpoint.exists().then(|| ms(checkpoint_wait));
+    // Typing again once that fold is done: the sends above race it at a long chat (their host
+    // starts it), so these say what a send costs with the chat's host up and the daemon quiet.
+    let mut quiet_sends = vec![];
+    let mut quiet_send_error = Value::Null;
+    let mut last_before_restart = last_before_restart;
+    {
+        let mut rpc = Rpc::connect(&daemon.socket);
+        rpc.call("initialize", json!({"protocolVersion": 1, "clientInfo": {"name": "size-sweep"}}))
+            .unwrap();
+        let _ = rpc.call("_acpmux/attach", app_attach(&id));
+        for round in 0..ROUNDS {
+            match send_first_token(&mut rpc, &id, &format!("size {label} quiet {round}")) {
+                Ok(us) => quiet_sends.push(us),
+                Err(e) => {
+                    quiet_send_error = e;
+                    break;
+                }
+            }
+        }
+        last_before_restart = rpc
+            .call("_acpmux/attach", app_attach(&id))
+            .ok()
+            .and_then(|a| a["lastSeq"].as_u64())
+            .or(last_before_restart);
+    }
     // What the restart reads back of it: its bytes, and each field's (two levels into the
     // folds), so a checkpoint that grows with the chat says which fold keeps what.
     let checkpoint_bytes = std::fs::read(&checkpoint).ok();
@@ -2743,6 +2768,7 @@ fn size_run(label: &str, bytes: u64) -> Value {
         "rssAfterReads": rss_after_reads, "heap": heap,
         "firstSendFirstTokenMs": first_send_ms, "sendFirstTokenUs": spread(later_sends),
         "sendError": send_error,
+        "quietSendFirstTokenUs": spread(&quiet_sends), "quietSendError": quiet_send_error,
         "rss": rss, "peakRss": peak_rss, "shutdownMs": shutdown_ms,
         "adoptionCheckpointMs": adoption_checkpoint_ms, "adoptionCheckpointBytes": adoption_checkpoint_bytes,
         "adoptionCheckpointFields": adoption_checkpoint_fields,
