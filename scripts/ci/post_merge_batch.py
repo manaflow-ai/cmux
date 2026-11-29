@@ -389,6 +389,7 @@ class Suite:
     workflow: str
     paths: list[str]
     jobs: dict[str, str] = field(default_factory=dict)  # job id -> display name
+    leg_probes: list[str] = field(default_factory=list)  # job ids whose probe runs the red matrix leg alone
 
     def reached(self, files: list[str]) -> bool:
         if not self.paths:
@@ -409,7 +410,27 @@ class Suite:
         (its router, the red job itself when it is ungated) and none of its gated ones. cmd_judge falls back to the
         whole suite when the red job did not run that way. POST_MERGE_PROBE_WHOLE_SUITE=1 restores the old whole-suite
         probe for every job with no manifest id."""
-        return self.job_id(display) or ("" if os.environ.get("POST_MERGE_PROBE_WHOLE_SUITE") == "1" else lone_only(display))
+        job_id = self.job_id(display)
+        if job_id:
+            return leg_only(job_id, display) if job_id in self.leg_probes else job_id
+        return "" if os.environ.get("POST_MERGE_PROBE_WHOLE_SUITE") == "1" else lone_only(display)
+
+
+# A probe of one red matrix leg ran every leg: `web / Web tests (3/4)` went red, and each probe of its chain ran all 4
+# web-tests shards (11-28 14:08Z-11-29 02:22Z: 943 runner-min of probes, most of them web shards the bisect never read;
+# run 46207347316 at 02c5c925 ran shards 1, 2 and 4 and failed on them while 3/4, the one it bisected, passed). A job
+# id listed in its suite's "leg_probes" (.github/post-merge-batch.json) takes `ID-N`, N the leg's first number, and the
+# callee's matrix runs that leg alone. POST_MERGE_PROBE_LEG=0 probes every leg again.
+LEG_PROBE_ENV = "POST_MERGE_PROBE_LEG"
+
+
+def leg_only(job_id: str, display: str) -> str:
+    """`job_id-N` for the matrix leg named display ('Web tests (3/4)' -> 'web-tests-3'); job_id when display names no
+    numbered leg or POST_MERGE_PROBE_LEG=0."""
+    leg = re.search(r" \((\d+)[^)]*\)$", display)
+    if not leg or (os.environ.get(LEG_PROBE_ENV) or "1").strip() == "0":
+        return job_id
+    return f"{job_id}-{leg.group(1)}"
 
 
 # A probe of a red job with no manifest id ran the whole suite before 2026-11-27: `cmux-tui-spec / changes` (a ~1 min
@@ -428,7 +449,8 @@ def lone_only(display: str) -> str:
 def load_manifest(path: Path = MANIFEST) -> dict[str, Suite]:
     data = json.loads(path.read_text())
     return {
-        key: Suite(key=key, workflow=spec["workflow"], paths=list(spec.get("paths") or []), jobs=dict(spec.get("jobs") or {}))
+        key: Suite(key=key, workflow=spec["workflow"], paths=list(spec.get("paths") or []), jobs=dict(spec.get("jobs") or {}),
+                     leg_probes=list(spec.get("leg_probes") or []))
         for key, spec in data["suites"].items()
     }
 
@@ -1403,6 +1425,15 @@ def probe_verdict(verdicts: dict[str, tuple[str, str]], probe: Probe) -> str:
     return mine.get(probe.job) or ("failure" if "failure" in mine.values() else "success" if mine and all(c in ("success", "skipped") for c in mine.values()) else "")
 
 
+# A lone probe that never reached its suite fell back to the whole suite: `cmux-tui-spec / changes` at 305547642597
+# (run 46200001292, 11-28 23:07Z) lost its post-merge plan job, no cmux-tui-spec job ran, and the judge read that as
+# "did not run alone", so the chain and its confirm round ran the whole suite, ~70 runner-min a probe instead of ~2
+# (runs 46201050135 ... 46209030544: 8 probes, ~560 runner-min in 2 h).
+def suite_ran(verdicts: dict[str, tuple[str, str]], probe: Probe) -> bool:
+    """Whether any job of probe's suite has a verdict in this run (a probe whose plan failed ran none)."""
+    return any(s == probe.suite for s, _ in verdicts.values())
+
+
 def whole_suite_skip(verdicts: dict[str, tuple[str, str]], probe: Probe, steps: dict[str, frozenset]) -> bool:
     """A whole-suite probe (only empty) whose red job was skipped while every other job of the suite finished on its
     own: none cancelled and every failed one failed a named step (a lost runner fails with none). The job's own
@@ -1862,9 +1893,10 @@ def cmd_judge(args: argparse.Namespace) -> int:
     # The probe ran one suite job (or the whole suite when the red job had no manifest id):
     # its verdict is the job with the red job's name, else the worst of the suite's jobs.
     conclusion = probe_conclusion(verdicts, probe, failing_steps(jobs))
-    if state is None and probe.only.startswith(LONE_PREFIX) and not conclusion:
+    if state is None and probe.only.startswith(LONE_PREFIX) and not conclusion and suite_ran(verdicts, probe):
         # The id-less red job did not run without the rest of its suite (it needs a gated job, or its condition wants
         # `only` empty): this probe and the rest of its chain run the whole suite, as every such probe did before.
+        # A probe that never reached the suite (suite_ran false) goes to next_step's bounded retry, still lone.
         whole = Probe(**{**probe.__dict__, "only": "", "reuse": ""})
         summary(args.summary, f"`{probe.job}` did not run alone at `{probe.sha[:11]}`; probing the whole suite there.")
         if not args.dry_run:
