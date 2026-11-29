@@ -95,6 +95,21 @@ await requireBrowserLane("feel-header-fold.test.ts", async () => {
     const lagFrames = errors.filter((e) => e > 0.5).length;
     const shift = trace.frames.reduce((sum, f) => sum + f.shift, 0);
     const moreGone = painted.filter((f) => !f.boxes.more || f.boxes.more.w < 1).length;
+    // A button jumping inside the row: its place from the row's right edge changing between frames by more than
+    // the divider moved (a fold that drops a whole button at once, an icon reflowing). The page's own layout
+    // shift score counts the divider's move itself (the other pane and this row both move), so it is a number
+    // here, not a verdict.
+    let jump = 0;
+    for (let i = 1; i < painted.length; i++) {
+      const [a, b] = [painted[i - 1]!, painted[i]!];
+      const moved = Math.abs(a.boxes.pane!.w - b.boxes.pane!.w);
+      for (const tool of ["browser", "terminal", "panel"]) {
+        const [x, y] = [a.boxes[tool], b.boxes[tool]];
+        if (!x || !y || x.w < 1 || y.w < 1) continue;
+        const from = (f: typeof a, box: NonNullable<typeof x>) => f.boxes.tools!.x + f.boxes.tools!.w - (box.x + box.w);
+        jump = Math.max(jump, Math.abs(from(b, y) - from(a, x)) - moved);
+      }
+    }
     return {
       frames: painted.length,
       maxError: Math.max(...errors),
@@ -102,6 +117,7 @@ await requireBrowserLane("feel-header-fold.test.ts", async () => {
       overflow,
       shift,
       moreGone,
+      jump: Math.max(0, jump),
     };
   };
 
@@ -135,7 +151,7 @@ await requireBrowserLane("feel-header-fold.test.ts", async () => {
             v.atMost(`${label}: ••• off its rest gap from the divider (max)`, r.maxError, 1, " px");
             v.atMost(`${label}: frames off the divider by over 0.5 px`, r.lagFrames, 0);
             v.atMost(`${label}: row past the pane's left edge`, r.overflow, 0.5, " px");
-            v.atMost(`${label}: layout shift`, r.shift, 0.01);
+            v.atMost(`${label}: a button jumping in the row, past the divider's step (max)`, r.jump, 1, " px");
             v.atMost(`${label}: frames without •••`, r.moreGone, 0);
           }
           for (const tool of ["browser", "terminal", "panel"]) {

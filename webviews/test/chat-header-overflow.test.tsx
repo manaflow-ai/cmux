@@ -250,3 +250,13 @@ test("the fold plan takes exactly the overflow off the row, whole items first", 
     expect(plan.fold * 26 + plan.shrink).toBe(over);
   }
 });
+
+// The panel toggle (Session Info) can be wider than a quick action's square: its own share folds it, so it never
+// comes back into a row it does not fit and folds again a frame later.
+test("the fold plan takes each item's own share", async () => {
+  const { headerFoldPlan } = await import("../src/agent-session/acpmux/header/headerOverflow");
+  expect(headerFoldPlan(30, 3, [26, 26, 40])).toEqual({ fold: 1, shrink: 4 });
+  expect(headerFoldPlan(52, 3, [26, 26, 40])).toEqual({ fold: 2, shrink: 0 });
+  expect(headerFoldPlan(91, 3, [26, 26, 40])).toEqual({ fold: 2, shrink: 39 });
+  expect(headerFoldPlan(92, 3, [26, 26, 40])).toEqual({ fold: 3, shrink: 0 });
+});

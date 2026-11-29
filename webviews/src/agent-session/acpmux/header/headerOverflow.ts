@@ -52,12 +52,19 @@ const px = (value: string) => Number.parseFloat(value) || 0;
 export function headerFoldPlan(
   over: number,
   count: number,
-  pitch = HEADER_TOOL_PITCH,
+  pitch: number | readonly number[] = HEADER_TOOL_PITCH,
 ): { fold: number; shrink: number } {
-  const step = pitch > 0 ? pitch : HEADER_TOOL_PITCH;
+  // Each item's own share of the row (the panel toggle need not be a quick action's square): one pitch for all, or
+  // one per item in fold order.
+  const step = (index: number) => {
+    const value = typeof pitch === "number" ? pitch : (pitch[index] ?? HEADER_TOOL_PITCH);
+    return value > 0 ? value : HEADER_TOOL_PITCH;
+  };
   if (count <= 0 || over <= 0) return { fold: 0, shrink: 0 };
-  const fold = Math.min(count, Math.floor(over / step));
-  return { fold, shrink: fold < count ? over - fold * step : 0 };
+  let fold = 0;
+  let left = over;
+  while (fold < count && left >= step(fold)) left -= step(fold++);
+  return { fold, shrink: fold < count ? left : 0 };
 }
 
 /// The element of fold-order entry `id` in the header's tools: a quick action's button, or the panel toggle
@@ -92,6 +99,7 @@ export function useHeaderFold(tools: RefObject<HTMLElement | null>, order: reado
       if (!shrunk) return;
       shrunk.target.removeAttribute("data-header-shrink");
       shrunk.target.style.removeProperty("--acpmux-fold-shrink");
+      shrunk.target.style.removeProperty("--acpmux-fold-base");
       shrunk.target.style.removeProperty("--acpmux-fold-left");
       shrunk = undefined;
     };
@@ -100,6 +108,7 @@ export function useHeaderFold(tools: RefObject<HTMLElement | null>, order: reado
       return;
     }
     const row = element;
+    const shares = new Map<string, { width: number; step: number }>();
     const measure = () => {
       // A header not laid out (a hidden pane) has no width to fit: fold nothing until it shows.
       if (header.clientWidth <= 0) {
@@ -122,10 +131,21 @@ export function useHeaderFold(tools: RefObject<HTMLElement | null>, order: reado
         if (box > 0) width -= box + px(getComputedStyle(row).columnGap);
       }
       const pitch = tools.current ? measuredPitch(tools.current) : HEADER_TOOL_PITCH;
+      // Each item's share as last drawn whole: the panel toggle can be wider than a quick action's square, and
+      // counting it as one square brought it back into a row it did not fit, which folded it again a frame later.
+      const gap = px(getComputedStyle(row).columnGap);
+      ids.forEach((id, index) => {
+        if (index < folded.current) return;
+        const item = tools.current ? foldTarget(tools.current, id) : null;
+        if (!item || item === shrunk?.target) return;
+        const box = item.getBoundingClientRect().width;
+        if (box > 0) shares.set(id, { width: box, step: box + gap });
+      });
+      const steps = ids.map((id) => shares.get(id)?.step ?? pitch);
       // The row's natural width, whatever is folded or shrunk now: the answer never depends on the last
       // one, so there is no flip-flop at an edge.
-      const natural = width + folded.current * pitch + (shrunk?.px ?? 0);
-      const plan = headerFoldPlan(natural - room, ids.length, pitch);
+      const natural = width + steps.slice(0, folded.current).reduce((sum, step) => sum + step, 0) + (shrunk?.px ?? 0);
+      const plan = headerFoldPlan(natural - room, ids.length, steps);
       // The observer reports between the browser's layout and its paint: commit the fold now, so a
       // header that does not fit is folded in the frame that first draws it, not one frame later.
       if (plan.fold !== folded.current) flushSync(() => setFold(plan.fold));
@@ -135,9 +155,11 @@ export function useHeaderFold(tools: RefObject<HTMLElement | null>, order: reado
       // Rounded to a device pixel's quarter: a sub-pixel width change on every step would lay the row out again
       // for nothing.
       const shrink = Math.round(plan.shrink * 4) / 4;
+      const share = shares.get(ids[plan.fold]!) ?? { width: pitch - gap, step: pitch };
       target.setAttribute("data-header-shrink", "");
+      target.style.setProperty("--acpmux-fold-base", `${share.width}px`);
       target.style.setProperty("--acpmux-fold-shrink", `${shrink}px`);
-      target.style.setProperty("--acpmux-fold-left", `${Math.max(0, 1 - shrink / pitch)}`);
+      target.style.setProperty("--acpmux-fold-left", `${Math.max(0, 1 - shrink / share.step)}`);
       shrunk = { target, px: shrink };
     };
     // No read in this layout effect. Here it forced a style and layout of the whole page in the
