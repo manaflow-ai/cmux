@@ -769,8 +769,12 @@ class WorkflowShape(unittest.TestCase):
         self.assertIn("needs.resolve.outputs.post == 'true'", poster["if"])
         self.assertIn('"$PR_REPO" == "$GITHUB_REPOSITORY"', step_named(job(doc, "resolve")["steps"], "Resolve")["run"])
         # post checks nothing out and runs no repository code: one App token mint, then the post.
+        # The job deadline step (#67214) is one env line and runs no repository code.
         self.assertEqual([s["name"] for s in poster["steps"]],
-                         ["Mint the status token", "Post the cmux-next/fast-gates status"])
+                         ["Record the job's deadline for rate-limit waits", "Mint the status token",
+                          "Post the cmux-next/fast-gates status"])
+        self.assertNotIn("scripts/", poster["steps"][0]["run"])
+        poster = dict(poster, steps=poster["steps"][1:])
         mint = poster["steps"][0]
         self.assertTrue(mint["uses"].startswith("actions/create-github-app-token@"))
         self.assertEqual(mint["with"]["permission-statuses"], "write")
@@ -1028,7 +1032,9 @@ class WorkflowShape(unittest.TestCase):
         # Node never comes from GitHub's node-versions releases (setup-node's download): the tool cache or nodejs.org.
         node = step_named(steps, "Setup Node")
         self.assertNotIn("uses", node)
-        self.assertEqual(node["run"], "scripts/ci/ensure-setup-node.sh 24.22.1")
+        # The pin is .node-version's, with the same literal as its fallback (the R2 restore step reads it the same way).
+        self.assertEqual(node["run"], 'scripts/ci/ensure-setup-node.sh "$([ -f .node-version ] && '
+                         "tr -d '[:space:]' < .node-version || echo 24.22.1)\"")
         self.assertLessEqual(int(node["timeout-minutes"]), 3)
 
     def test_a_warm_runner_skips_unpacking_the_bun_cache_archive(self):
