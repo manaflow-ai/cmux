@@ -9577,6 +9577,14 @@
           },
           "description": "Untracked files left out to keep the read bounded."
         },
+        "untracked_uncounted": {
+          "required": false,
+          "type": {
+            "kind": "primitive",
+            "name": "uint32"
+          },
+          "description": "Untracked text files whose lines additions leaves out: past the read's line-count budget (16 MiB of untracked text, in path order)."
+        },
         "patch_page": {
           "required": false,
           "type": {
@@ -10860,6 +10868,14 @@
             "name": "uint32"
           },
           "description": "Untracked files left out to keep the read bounded."
+        },
+        "untracked_uncounted": {
+          "required": false,
+          "type": {
+            "kind": "primitive",
+            "name": "uint32"
+          },
+          "description": "Untracked text files whose lines additions leaves out: past the read's line-count budget (16 MiB of untracked text, in path order)."
         },
         "patch_page": {
           "required": false,
