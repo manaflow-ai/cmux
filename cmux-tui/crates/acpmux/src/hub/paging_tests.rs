@@ -888,8 +888,8 @@ fn the_prompt_index_carries_each_turns_first_reply() {
     let all = hub.prompt_index("c", None, 5000, None).unwrap().events;
     assert_eq!(all.len(), 4);
     assert_eq!(all[0].msg["reply"], "Looking at it.");
-    assert_eq!(all[1].msg["reply"], "Done.", "the first text after the prompt, past its tool call");
-    assert!(all[2].msg.get("reply").is_none(), "{}", all[2].msg);
+    assert!(all[1].msg.get("reply").is_none(), "only a tool call: {}", all[1].msg);
+    assert!(all[2].msg.get("reply").is_none(), "only a subagent's text: {}", all[2].msg);
     assert_eq!(all[3].msg["reply"].as_str().unwrap().chars().count(), PROMPT_INDEX_REPLY_CHARS);
     // An older page reads its own prompts' replies, not the newer ones'.
     let older = hub.prompt_index("c", Some(6), 5000, None).unwrap().events;

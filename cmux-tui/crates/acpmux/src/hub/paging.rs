@@ -1012,56 +1012,65 @@ impl Hub {
         let mut open: Option<String> = None;
         let mut chunks = std::collections::VecDeque::<String>::new();
         let mut held = 0usize;
-        self.store.scan_back_matching(id, oldest - 1, before, &|_, _| false, &may, &mut |rec| {
-            if spent() {
-                return false;
-            }
-            if !wanted(rec.dir.as_bytes(), rec.kind.as_bytes()) {
-                return true;
-            }
-            if rec.kind == "user_message" {
-                if !chunks.is_empty() {
-                    let text: String = chunks.iter().rev().map(String::as_str).collect();
-                    let cut: String =
-                        text.trim_start().chars().take(PROMPT_INDEX_REPLY_CHARS).collect();
-                    if !cut.trim().is_empty() {
-                        replies.insert(rec.seq, cut);
-                    }
+        self.store.scan_back_matching(
+            id,
+            oldest.saturating_sub(1),
+            before,
+            &|_, _| false,
+            &may,
+            &mut |rec| {
+                if spent() {
+                    return false;
                 }
-                chunks.clear();
-                held = 0;
-                open = None;
-                return true;
-            }
-            let Some(params) = rec.msg.get("params") else { return true };
-            if crate::subagents::is_subagents(params) {
-                return true;
-            }
-            if rec.kind == "tool_call" {
-                // A tool call ends the message before it: the next chunk back starts another.
-                open = None;
-                return true;
-            }
-            let Some(text) = params.pointer("/update/content/text").and_then(Value::as_str) else {
-                return true;
-            };
-            let message = params.pointer("/update/messageId").and_then(Value::as_str).unwrap_or("");
-            if open.as_deref() != Some(message) {
-                // An earlier message: the turn's first reply is the earliest one.
-                chunks.clear();
-                held = 0;
-                open = Some(message.to_owned());
-            }
-            held += text.chars().count();
-            chunks.push_back(text.to_owned());
-            while chunks.len() > 1
-                && held - chunks.front().map_or(0, |c| c.chars().count())
-                    >= PROMPT_INDEX_REPLY_CHARS
-            {
-                held -= chunks.pop_front().map_or(0, |c| c.chars().count());
-            }
-            true
-        })?;
+                if !wanted(rec.dir.as_bytes(), rec.kind.as_bytes()) {
+                    return true;
+                }
+                if rec.kind == "user_message" {
+                    if !chunks.is_empty() {
+                        let text: String = chunks.iter().rev().map(String::as_str).collect();
+                        let cut: String =
+                            text.trim_start().chars().take(PROMPT_INDEX_REPLY_CHARS).collect();
+                        if !cut.trim().is_empty() {
+                            replies.insert(rec.seq, cut);
+                        }
+                    }
+                    chunks.clear();
+                    held = 0;
+                    open = None;
+                    return true;
+                }
+                let Some(params) = rec.msg.get("params") else { return true };
+                if crate::subagents::is_subagents(params) {
+                    return true;
+                }
+                if rec.kind == "tool_call" {
+                    // A tool call ends the message before it: the next chunk back starts another.
+                    open = None;
+                    return true;
+                }
+                let Some(text) = params.pointer("/update/content/text").and_then(Value::as_str)
+                else {
+                    return true;
+                };
+                let message =
+                    params.pointer("/update/messageId").and_then(Value::as_str).unwrap_or("");
+                if open.as_deref() != Some(message) {
+                    // An earlier message: the turn's first reply is the earliest one.
+                    chunks.clear();
+                    held = 0;
+                    open = Some(message.to_owned());
+                }
+                held += text.chars().count();
+                chunks.push_back(text.to_owned());
+                while chunks.len() > 1
+                    && held - chunks.front().map_or(0, |c| c.chars().count())
+                        >= PROMPT_INDEX_REPLY_CHARS
+                {
+                    held -= chunks.pop_front().map_or(0, |c| c.chars().count());
+                }
+                true
+            },
+        )?;
         for rec in prompts.iter_mut() {
             if let (Some(reply), Some(msg)) = (replies.remove(&rec.seq), rec.msg.as_object_mut()) {
                 msg.insert("reply".to_owned(), Value::String(reply));
