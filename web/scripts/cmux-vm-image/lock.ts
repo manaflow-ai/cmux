@@ -879,6 +879,9 @@ export function profileCommand(lock: InputsLock): string {
 /** The public archive: fast, but it serves only the current version of each package. */
 export const UBUNTU_ARCHIVE = "http://archive.ubuntu.com/ubuntu/";
 
+/** Marker file in the .deb dir: the archive failed on the network once, so the snapshot goes first (aptDebFetchCommand). */
+export const APT_ARCHIVE_STALLED = ".cmux-archive-stalled";
+
 /** `name=version` pins of a package set, sorted. */
 export function aptPins(packages: Readonly<Record<string, string>>): string[] {
   return Object.entries(packages).map(([name, version]) => `${name}=${version}`).sort();
@@ -900,16 +903,26 @@ function lockedDeb(debs: Readonly<Record<string, AptDeb>>, pin: string): AptDeb 
  * which serves every version of its date), kept only when its size and sha256 are the lock's. Which mirror answers
  * changes nothing in the image; a version the archive dropped only costs the slower mirror. Safe to re-run: a file
  * already in `dir` with the locked sha256 is kept. POSIX sh: the browser role's phases run under dash.
+ *
+ * A stalled archive must not eat the guest's 5-minute exec cap (rolls 46240902473 and 46242423982, 2026-11-29:
+ * archive.ubuntu.com hung, curl spent about 240 s on it per .deb, the cap killed each try before the snapshot was
+ * asked, and all three tries did the same). So curl gives a mirror one retry and a 30 s stall, and the first time
+ * the archive fails on the network (curl 6, 7, 28, 35, 52 or 56) a marker in `dir` (APT_ARCHIVE_STALLED) puts the
+ * snapshot first for every later .deb and every later try.
  */
 export function aptDebFetchCommand(debs: Readonly<Record<string, AptDeb>>, pins: readonly string[], snapshotUri: string, dir: string): string {
   const log = "/tmp/apt-deb-fetch.log";
+  const stalled = sq(`${dir}/${APT_ARCHIVE_STALLED}`);
   const fetchDeb = [
     'fetch_deb() { f="$1"; sha="$2"; size="$3"; shift 3;',
     `if printf '%s  %s\\n' "$sha" "$f" | sha256sum -c --quiet - >/dev/null 2>&1; then kept=$((kept+1)); return 0; fi;`,
+    `if [ -e ${stalled} ]; then set -- "$2" "$1"; fi;`,
     'for u in "$@"; do rm -f "$f.part";',
-    `if curl -fsSL --retry 2 --connect-timeout 20 --speed-limit 4096 --speed-time 60 -o "$f.part" "$u" 2>>${log} && [ "$(stat -c %s "$f.part")" = "$size" ] && printf '%s  %s\\n' "$sha" "$f.part" | sha256sum -c --quiet - >/dev/null 2>&1; then`,
+    `curl -fsSL --retry 1 --connect-timeout 20 --speed-limit 4096 --speed-time 30 -o "$f.part" "$u" 2>>${log}; rc=$?;`,
+    `if [ "$rc" = 0 ] && [ "$(stat -c %s "$f.part")" = "$size" ] && printf '%s  %s\\n' "$sha" "$f.part" | sha256sum -c --quiet - >/dev/null 2>&1; then`,
     `mv -f "$f.part" "$f"; case "$u" in ${UBUNTU_ARCHIVE}*) archive=$((archive+1));; *) snapshot=$((snapshot+1));; esac; return 0; fi;`,
-    `echo "apt-deb: $u did not serve the locked file" >>${log}; done; rm -f "$f.part"; return 1; }`,
+    `case "$u" in ${UBUNTU_ARCHIVE}*) case "$rc" in 6|7|28|35|52|56) if [ ! -e ${stalled} ]; then : >${stalled}; echo "apt-deb: the archive failed on the network (curl $rc); the snapshot goes first from here on" | tee -a ${log}; fi;; esac;; esac;`,
+    `echo "apt-deb: $u did not serve the locked file (curl $rc)" >>${log}; done; rm -f "$f.part"; return 1; }`,
   ].join(" ");
   const snapshot = snapshotUri.endsWith("/") ? snapshotUri : `${snapshotUri}/`;
   const calls = pins.map((pin) => {

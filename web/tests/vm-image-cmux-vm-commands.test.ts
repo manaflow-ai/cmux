@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
@@ -16,6 +16,7 @@ import {
   readInputsLock,
   storeEntry,
   UBUNTU_ARCHIVE,
+  APT_ARCHIVE_STALLED,
   PINNED_MIRROR,
   pinnedFetchCommand,
   sq,
@@ -397,8 +398,8 @@ printf abcd > "$out"
       // The archive URL cannot answer here; the snapshot is a file:// mirror of the pool file.
       mkdirSync(path.join(dir, "mirror/pool/main/x/x"), { recursive: true });
       writeFileSync(path.join(dir, "mirror/pool/main/x/x/x_1_all.deb"), body);
-      const run = async (snapshot: string, debs = { "x=1": deb }) => {
-        const command = aptDebFetchCommand(debs, ["x=1"], snapshot, path.join(dir, "out")).replaceAll(UBUNTU_ARCHIVE, `file://${dir}/no-archive/`);
+      const run = async (snapshot: string, debs = { "x=1": deb }, archive = `file://${dir}/no-archive/`) => {
+        const command = aptDebFetchCommand(debs, ["x=1"], snapshot, path.join(dir, "out")).replaceAll(UBUNTU_ARCHIVE, archive);
         return runChild("sh", ["-c", command], { timeout: 20_000, env: { PATH: "/usr/bin:/bin" } });
       };
       const fetched = await run(`file://${dir}/mirror/`);
@@ -411,10 +412,27 @@ printf abcd > "$out"
       const wrong = await run(`file://${dir}/mirror/`, { "x=1": { ...deb, sha256: "f".repeat(64) } });
       expect(wrong.status).not.toBe(0);
       expect(wrong.stdout).toContain("no mirror served x=1 with its locked sha256");
+      // Rolls 46240902473 and 46242423982: a hung archive held every try past the 5-minute cap. An archive that fails
+      // on the network (here: connection refused, curl 7) leaves the marker, and from then on the snapshot goes first.
+      rmSync(path.join(dir, "out"), { recursive: true, force: true });
+      const refused = await run(`file://${dir}/mirror/`, undefined, "http://127.0.0.1:1/");
+      expect(refused.status).toBe(0);
+      expect(refused.stdout).toContain("the archive failed on the network (curl 7)");
+      expect(refused.stdout).toContain("debs 1: kept 0, archive 0, snapshot 1");
+      expect(existsSync(path.join(dir, "out", APT_ARCHIVE_STALLED))).toBe(true);
+      rmSync(path.join(dir, "out/x_1_all.deb"));
+      // Both mirrors serve it now; the marker makes the snapshot the one asked.
+      mkdirSync(path.join(dir, "archive/pool/main/x/x"), { recursive: true });
+      writeFileSync(path.join(dir, "archive/pool/main/x/x/x_1_all.deb"), body);
+      const snapshotFirst = await run(`file://${dir}/mirror/`, undefined, `file://${dir}/archive/`);
+      expect(snapshotFirst.stdout).toContain("debs 1: kept 0, archive 0, snapshot 1");
+      rmSync(path.join(dir, "out"), { recursive: true });
+      const archiveFirst = await run(`file://${dir}/mirror/`, undefined, `file://${dir}/archive/`);
+      expect(archiveFirst.stdout).toContain("debs 1: kept 0, archive 1, snapshot 0");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-    // curl retries each dead mirror (--retry 2), so three runs take several seconds.
+    // curl retries each dead mirror once (--retry 1), so these runs take several seconds.
   }, 60_000);
 
   test("the image carries the agent sign-in files the Mac app's Cloud sign-in sources", async () => {

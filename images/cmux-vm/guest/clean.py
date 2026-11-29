@@ -4,7 +4,7 @@ import glob, json, os, shutil, subprocess
 
 ITEMS = {
     "apt-lists": ["/var/lib/apt/lists/*"],
-    "apt-cache": ["/var/cache/apt/*.bin", "/var/cache/apt/archives/*.deb", "/var/cache/apt/archives/partial/*"],
+    "apt-cache": ["/var/cache/apt/*.bin", "/var/cache/apt/archives/*.deb", "/var/cache/apt/archives/.cmux-archive-stalled", "/var/cache/apt/archives/partial/*"],
     # The work user's npm cache content stays (dep-cache.ts bakes it); its logs and anything else go.
     "npm-cache": ["/root/.npm", "/home/cmux/.npm/*", "/home/cmux/.npm/.[!.]*"],
     # The dev tree's Zig package cache stays (bake.ts --dev-tree); nothing else under ~/.cache does.
