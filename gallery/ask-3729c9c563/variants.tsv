@@ -1,0 +1,5 @@
+index	variant
+00	Agent tabs: marks move onto the icon, title keeps its letters (shipped)
+01	Agent tabs: marks keep their place, title hides (before)
+02	Agent tabs: badges hide, status stays beside the title
+03	Agent tabs: marks on the icon, a title down to its first letter
