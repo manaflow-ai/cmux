@@ -25,6 +25,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import re
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -132,6 +133,63 @@ def package_escapes(pkg: Path) -> list[str]:
     return found
 
 
+# The Rust the archive compiles (cmux-next-ios/rust and every crate it reaches by path) is staged as
+# whole folders (cmux-next-ios, cmux-tui, ...), so a crate may read another staged folder; what it may
+# not read is a file outside the staged paths. Test-only files are not compiled by the archive.
+RUST_INCLUDE = re.compile(
+    r'\binclude(?:_str|_bytes)?!\s*\(\s*"([^"]+)"'
+    r'|concat!\s*\(\s*env!\s*\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*,\s*"([^"]+)"'
+)
+BUILD_RS_PATH = re.compile(r'"((?:\.\./)+[^"]*)"')
+
+
+def rust_crates() -> list[Path]:
+    """The crates the iPhone's Rust FFI build compiles: workspace members and path deps, transitively."""
+    def path_deps(table: dict) -> list[str]:
+        out = []
+        for key in ("dependencies", "build-dependencies", "workspace"):
+            sub = table.get(key) or {}
+            if key == "workspace":
+                sub = sub.get("dependencies") or {}
+            out += [v["path"] for v in sub.values() if isinstance(v, dict) and "path" in v]
+        for target in (table.get("target") or {}).values():
+            out += path_deps(target)
+        return out
+
+    ws = ROOT / "cmux-next-ios/rust"
+    manifest = tomllib.loads((ws / "Cargo.toml").read_text())
+    todo = [ws / m for m in manifest["workspace"]["members"]] + [ws / p for p in path_deps(manifest)]
+    seen: set[Path] = set()
+    while todo:
+        crate = Path(os.path.normpath(todo.pop()))
+        if crate in seen or not (crate / "Cargo.toml").is_file():
+            continue
+        seen.add(crate)
+        todo += [crate / p for p in path_deps(tomllib.loads((crate / "Cargo.toml").read_text()))]
+    return sorted(seen)
+
+
+def test_only(crate: Path, src: Path) -> bool:
+    parts = src.relative_to(crate).parts
+    return bool({"tests", "benches", "examples", "target"} & set(parts[:-1])) or src.name == "tests.rs" or src.name.endswith("_tests.rs")
+
+
+def rust_reads(crate: Path) -> list[tuple[Path, str]]:
+    """(file, repo-relative path) for each file a compiled crate source or build.rs reads by literal path."""
+    found = []
+    for src in sorted(crate.rglob("*.rs")):
+        if test_only(crate, src):
+            continue
+        text = "\n".join(line.split("//", 1)[0] for line in src.read_text(errors="replace").splitlines())
+        for rel, manifest_rel in RUST_INCLUDE.findall(text):
+            target = (src.parent / rel) if rel else (crate / manifest_rel.lstrip("/"))
+            found.append((src, os.path.relpath(os.path.normpath(target), ROOT)))
+        if src.name == "build.rs" and src.parent == crate:
+            for rel in BUILD_RS_PATH.findall(text):
+                found.append((src, os.path.relpath(os.path.normpath(crate / rel), ROOT)))
+    return found
+
+
 # #43444's plugin, as it shipped: the detector must catch it.
 PLUGIN_43444 = """
         let root = context.package.directory
@@ -157,6 +215,21 @@ class ArchiveInputsTests(unittest.TestCase):
         self.assertEqual(escapes('// see ../../scripts', manifest=True), [])
         self.assertEqual(escapes('let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()', manifest=True), [])
         self.assertEqual(len(escapes('URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()', manifest=True)), 1)
+
+    def test_rust_reads_only_staged_files(self) -> None:
+        crates = rust_crates()
+        self.assertIn(ROOT / "cmux-tui/crates/cmux-braid-path", crates)  # the walk reaches cmux-tui
+        script = script_paths()
+        bad = [f"{os.path.relpath(src, ROOT)}: reads {rel}, which testflight-build.sh's paths=(...) does not stage"
+               for crate in crates for src, rel in rust_reads(crate) if not in_script(rel, script)]
+        self.assertEqual(bad, [], "\n" + "\n".join(bad))
+
+    def test_rust_detector(self) -> None:
+        self.assertEqual(RUST_INCLUDE.findall('include_str!("../../../../webviews/x.json")'), [("../../../../webviews/x.json", "")])
+        self.assertEqual(RUST_INCLUDE.findall('concat!(env!("CARGO_MANIFEST_DIR"), "/../../webviews/x")'), [("", "/../../webviews/x")])
+        self.assertFalse(in_script("webviews/src/ui/x.json", script_paths()))
+        self.assertTrue(test_only(ROOT / "c", ROOT / "c/tests/outage.rs"))
+        self.assertFalse(test_only(ROOT / "c", ROOT / "c/src/lib.rs"))
 
     def test_checked_in_glyph_table_is_current(self) -> None:
         spec = importlib.util.spec_from_file_location("gen_device_glyph_swift", GLYPH_GENERATOR)
