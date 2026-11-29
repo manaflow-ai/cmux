@@ -8,6 +8,9 @@
 #   cmux-ci run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --ref SHA \
 #     --arg MODE --artifact artifacts/ios-sim/evidence.zip
 #
+# For MODE test, shots or build use `scripts/ci/ios-sim-run` with the same flags instead: it runs the step on a
+# warm ios-live slot (no fleet queue; the fleet waited hours p50 on 2026-11-28/29) and falls back to the fleet.
+#
 # Add `--sim-features none` (or the features the step needs, e.g. push,storekit) to a `test` or
 # `shots` step that needs no photo picker, voice, document picker or App Intents: it gets a slim
 # simulator (about 1/5 of a stock one's memory), from the warm pool when one is booted (leased in
