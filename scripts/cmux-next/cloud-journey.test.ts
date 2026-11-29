@@ -4548,7 +4548,7 @@ describe("claudeStubSettingsProgram: the stub's placeholder key never outranks a
     if (seed) writeFileSync(join(home, ".claude/settings.json"), JSON.stringify(seed));
     if (credentials) writeFileSync(join(home, ".claude/.credentials.json"), "{}");
     const program = journey.claudeStubSettingsProgram(placeholderKey).replaceAll("/home/cmux", home);
-    const r = spawnSync("python3", ["-I", "-", "4321"], { input: program, encoding: "utf8" });
+    const r = spawnSync("python3", ["-I", "-", "4321", join(home, ".config/cmux/agent-auth")], { input: program, encoding: "utf8" });
     expect(r.stdout.trim()).toBe("stub-ready");
     const settings = JSON.parse(readFileSync(join(home, ".claude/settings.json"), "utf8"));
     expect(readFileSync(join(home, ".config/cmux/agent-auth/claude"), "utf8")).toBe("own\n");
