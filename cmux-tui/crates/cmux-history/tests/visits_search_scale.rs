@@ -130,15 +130,16 @@ fn visits_search_scale() {
                 / 1e6
         };
         let connection = rusqlite::Connection::open(&path).unwrap();
-        connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;").unwrap();
+        connection.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
         let indexed_mb = size();
         let had_index = connection
             .execute_batch(
                 "DROP TRIGGER visits_fts_insert; DROP TRIGGER visits_fts_delete;
                  DROP TRIGGER visits_fts_update; DROP TABLE visits_fts;
-                 PRAGMA user_version = 5; VACUUM;",
+                 PRAGMA user_version = 5;",
             )
             .is_ok();
+        connection.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
         let plain_mb = size();
         drop(connection);
         let open = Instant::now();
