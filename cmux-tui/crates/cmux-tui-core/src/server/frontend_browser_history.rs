@@ -151,6 +151,7 @@ pub(super) fn create(mux: &Arc<Mux>, client: u64, params: NewTabParams) -> anyho
         favicon_url,
         profile_id,
         owner,
+        machine,
         idempotency_key,
         cols,
         rows,

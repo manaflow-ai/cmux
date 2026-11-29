@@ -165,8 +165,7 @@ extension BrowserTabOpen {
         // its tab id). The record starts blank: a page made from the record
         // before the adoption lands must not load the URL unproxied.
         services.cache.pageRequests.proxiedTabs.expect(store)
-        let open = { pane.newBrowserTab(url: nil, engine: BrowserEngineTag.cef.rawValue, adopting: page, background: background,
-                                             machine: request.machine, then: then) }
+        let open = { pane.newBrowserTab(url: nil, engine: BrowserEngineTag.cef.rawValue, adopting: page, background: background, machine: request.machine, then: then) }
         guard reportsRefusal else {
             open()
             return nil
