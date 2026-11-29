@@ -157,6 +157,37 @@ impl Hub {
         ended
     }
 
+    /// Before an automatic retry of a turn cut by a refused connection (`ECONNREFUSED`,
+    /// [`super::turn_errors::is_refused_connection`]): the agent may hold a proxy port that
+    /// moved under the same CA, which [`Self::proxy_stale`] cannot see, so every attempt in that
+    /// process fails the same way. On the attempts [`refused_restart_due`] names, the agent ends
+    /// first (same gates as [`Self::end_stale_proxy_before_retry`]) and the retry starts a fresh
+    /// one on the same conversation. A real outage restarts only every third attempt.
+    /// Whether it ended the agent.
+    pub(super) async fn end_refused_before_retry(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        cut_turn: &str,
+        error: &str,
+        attempt: usize,
+        fired_gen: u64,
+    ) -> bool {
+        if !refused_restart_due(error, attempt) || session.child.lock().await.is_none() {
+            return false;
+        }
+        let ended = self.end_quiet_stale(session, "refused-retry", Some(fired_gen)).await;
+        if !ended {
+            self.respawn_when_quiet_required(session);
+        }
+        self.append(
+            session,
+            "mux",
+            "auto_resume_refused_restart",
+            serde_json::json!({"turnId": cut_turn, "attempt": attempt, "ended": ended}),
+        );
+        ended
+    }
+
     /// A route, credential or gateway change marks a live harness to restart when quiet. An
     /// automatic continuation is the one prompt that must not run on the old environment, so it
     /// may hibernate that marked harness immediately before firing. The continuation itself is
@@ -410,6 +441,13 @@ fn launched_file(pid: u32) -> Option<FileId> {
 #[cfg(not(unix))]
 fn launched_file(_pid: u32) -> Option<FileId> {
     None
+}
+
+/// Whether attempt `attempt` of a chain cut by `error` restarts its agent first: a refused
+/// connection on attempt 2 (the first retry already failed in this process), then every third
+/// attempt (5, 8, 11, ...), so a gateway that is really down does not churn a process per try.
+pub(super) fn refused_restart_due(error: &str, attempt: usize) -> bool {
+    attempt >= 2 && (attempt - 2) % 3 == 0 && super::turn_errors::is_refused_connection(error)
 }
 
 #[cfg(test)]
