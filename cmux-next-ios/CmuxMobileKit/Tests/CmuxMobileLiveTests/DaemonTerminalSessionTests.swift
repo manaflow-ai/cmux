@@ -1427,6 +1427,7 @@ final class ChannelLog: @unchecked Sendable {
     private var channels: [any LinkChannel] = []
     func append(_ channel: any LinkChannel) { lock.withLock { channels.append(channel) } }
     var last: (any LinkChannel)? { lock.withLock { channels.last } }
+    var count: Int { lock.withLock { channels.count } }
 }
 
 /// Verifier round 3: every reattach logged `attach surface 14: unknown surface
