@@ -243,7 +243,7 @@ jobs:
             local deepen=()
             if [ "$(git rev-parse --is-shallow-repository)" = true ]; then deepen=(--unshallow); fi
             timeout 150 git -c "http.https://github.com/.extraheader=$auth" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 \
-              fetch --quiet --no-tags --filter=tree:0 ${deepen[@]+"${deepen[@]}"} \
+              fetch --quiet --no-tags --filter=tree:0 "${deepen[@]}" \
               origin +refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next
           }
           if fetch_tip || { echo "::warning::fetching feat-cmux-next failed or stalled; retrying once"; fetch_tip; }; then
@@ -374,7 +374,7 @@ jobs:
           # --cmux: execs and the carrier dial (the app's own connect over the machine's relay slot) go through the
           # cmux-tui this job built, so the hourly run times the connect the app makes, not only connect_info.
           bun scripts/cmux-next/cloud-journey.ts --backend prod --sign-in oidc --agent "$AGENT" --model "$MODEL" --out "$out" --probe-out "$out/probe.json" --probe "$probe" --skip "$skip" \
-            --preclaim-login "$CMUX_TUI" --spare-wait 180 --cmux "$CMUX_TUI" ${home_chat_args[@]+"${home_chat_args[@]}"}
+            --preclaim-login "$CMUX_TUI" --spare-wait 180 --cmux "$CMUX_TUI" "${home_chat_args[@]}"
           code=$?
           { echo "### Production, $AGENT, $MODEL model"; echo; cat "$out/summary.md" 2>/dev/null || echo "(no summary written)"; } >> "$GITHUB_STEP_SUMMARY"
           exit "$code"
