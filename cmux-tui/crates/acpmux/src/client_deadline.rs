@@ -112,6 +112,7 @@ pub(crate) fn set_for_test(kind: Option<Kind>, bound: Duration) {
     TEST.with(|t| t.set(Some((kind, bound))));
 }
 
-#[cfg(test)]
+// The tests' fake daemon is a unix listener.
+#[cfg(all(test, unix))]
 #[path = "client_deadline_tests.rs"]
 mod tests;
