@@ -652,7 +652,7 @@ fn evicted_row(hub: &Hub, id: &str) -> Value {
     list
 }
 
-/// fs-agent-lane-58 2026-11-29: a chat that left memory before any pass read it (a stopped chat
+/// 2026-11-29: a chat that left memory before any pass read it (a stopped chat
 /// ten minutes after a daemon restart) listed no `usageStats` for good, so its machine's hour read
 /// as unmetered. A pass reads it from its stored metadata: its row lists its stats, its usage
 /// answer carries them, and it stays out of memory.
