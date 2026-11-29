@@ -3,6 +3,13 @@
 //!
 //! The host reaches the agent through Firecracker's vsock bridge: it connects to the VM's
 //! `v.sock` Unix socket, writes `CONNECT <GUEST_AGENT_PORT>\n`, reads `OK <n>\n`, then frames.
+//!
+//! Raw bodies: a frame may be followed by that many bytes of raw data, named by the frame itself
+//! ([`GuestRequest::body_len`], [`GuestResponse::body_len`]), so file contents and exec output
+//! cross the socket once, not as base64 inside JSON. A host asks for raw replies with `raw` and
+//! `raw_output`, which a guest from before them ignores (serde skips unknown fields) and answers
+//! in base64 as it always did; a raw write is its own op, [`GuestRequest::WriteFileRaw`], which
+//! such a guest refuses as an unknown variant, so the host falls back to [`GuestRequest::WriteFile`].
 
 use std::io::{self, Read, Write};
 
@@ -20,6 +27,9 @@ pub const MAX_CONTROL_REPLY: usize = 64 * 1024;
 /// Largest reply the host reads to an exec or a file read: the guest is not trusted, so a
 /// reply is bounded well below [`MAX_FRAME`] and its buffer grows only as bytes arrive.
 pub const MAX_DATA_REPLY: usize = 64 * 1024 * 1024;
+
+/// A reply frame up to this size is joined with its length prefix into one write.
+const SMALL_FRAME: usize = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -39,14 +49,27 @@ pub enum GuestRequest {
         /// Kill the process after this many milliseconds; 0 = no limit.
         #[serde(default)]
         timeout_ms: u64,
+        /// Answer with [`GuestResponse::ExecRaw`] and the output as a raw body.
+        #[serde(default, skip_serializing_if = "is_false")]
+        raw_output: bool,
     },
     ReadFile {
         path: String,
+        /// Answer with [`GuestResponse::FileRaw`] and the contents as a raw body.
+        #[serde(default, skip_serializing_if = "is_false")]
+        raw: bool,
     },
     WriteFile {
         path: String,
         /// base64
         data: String,
+        #[serde(default)]
+        mode: Option<u32>,
+    },
+    /// [`GuestRequest::WriteFile`] with the contents as a raw body of `len` bytes after the frame.
+    WriteFileRaw {
+        path: String,
+        len: u64,
         #[serde(default)]
         mode: Option<u32>,
     },
@@ -61,13 +84,14 @@ pub enum GuestRequest {
 }
 
 impl GuestRequest {
-    /// The largest reply the host reads to this request.
+    /// The largest reply the host reads to this request: its frame and any raw body together.
     pub fn reply_limit(&self) -> usize {
         match self {
             GuestRequest::Exec { .. } | GuestRequest::ReadFile { .. } => MAX_DATA_REPLY,
-            GuestRequest::Ping | GuestRequest::WriteFile { .. } | GuestRequest::SetClock { .. } => {
-                MAX_CONTROL_REPLY
-            }
+            GuestRequest::Ping
+            | GuestRequest::WriteFile { .. }
+            | GuestRequest::WriteFileRaw { .. }
+            | GuestRequest::SetClock { .. } => MAX_CONTROL_REPLY,
         }
     }
 }
@@ -90,6 +114,16 @@ pub enum GuestResponse {
         /// base64
         data: String,
     },
+    /// A file's contents follow as a raw body of `len` bytes.
+    FileRaw {
+        len: u64,
+    },
+    /// An exec's stdout then its stderr follow as a raw body.
+    ExecRaw {
+        exit_code: i32,
+        stdout_len: u64,
+        stderr_len: u64,
+    },
     Ok,
     /// The answer to [`GuestRequest::SetClock`]: how far the guest's clock moved (host time
     /// minus the guest's old time, in nanoseconds; positive means the guest was behind).
@@ -99,6 +133,87 @@ pub enum GuestResponse {
     Error {
         message: String,
     },
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde's skip_serializing_if passes a reference
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+impl GuestRequest {
+    /// Bytes of raw body that follow this request's frame.
+    pub fn body_len(&self) -> u64 {
+        match self {
+            Self::WriteFileRaw { len, .. } => *len,
+            _ => 0,
+        }
+    }
+}
+
+impl GuestResponse {
+    /// Bytes of raw body that follow this reply's frame.
+    pub fn body_len(&self) -> u64 {
+        match self {
+            Self::FileRaw { len } => *len,
+            Self::ExecRaw { stdout_len, stderr_len, .. } => stdout_len.saturating_add(*stderr_len),
+            _ => 0,
+        }
+    }
+}
+
+/// The length of a raw body as a buffer size, refused past [`MAX_FRAME`].
+pub fn body_size(len: u64) -> io::Result<usize> {
+    usize::try_from(len)
+        .ok()
+        .filter(|n| *n <= MAX_FRAME)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "raw body too large"))
+}
+
+/// Read the raw body of `len` bytes that follows a frame.
+pub fn read_body<R: Read>(r: &mut R, len: u64) -> io::Result<Vec<u8>> {
+    let mut body = vec![0u8; body_size(len)?];
+    r.read_exact(&mut body)?;
+    Ok(body)
+}
+
+/// The guest's side of one connection: read a request and the raw body it names, answer with
+/// `handle`'s reply and the raw body that reply names. A request that does not parse (an op this
+/// guest lacks) is answered with a "bad request" error, and its body is left unread.
+pub fn serve_one<C: Read + Write>(
+    conn: &mut C,
+    handle: impl FnOnce(GuestRequest, Vec<u8>) -> (GuestResponse, Vec<u8>),
+) -> io::Result<()> {
+    let (reply, body) = match read_frame::<_, GuestRequest>(conn) {
+        Ok(req) => match read_body(conn, req.body_len()) {
+            Ok(body) => handle(req, body),
+            Err(e) => {
+                (GuestResponse::Error { message: format!("bad request body: {e}") }, Vec::new())
+            }
+        },
+        Err(e) => (GuestResponse::Error { message: format!("bad request: {e}") }, Vec::new()),
+    };
+    if reply.body_len() != body.len() as u64 {
+        let message = format!("reply names {} body bytes, has {}", reply.body_len(), body.len());
+        return write_frame(conn, &GuestResponse::Error { message });
+    }
+    let frame = serde_json::to_vec(&reply).map_err(io::Error::other)?;
+    let len = u32::try_from(frame.len()).map_err(io::Error::other)?;
+    // A small frame goes out with its length in one write. A large one (a base64 reply, several
+    // MB) is written where it lies, as the guest did before raw bodies: a joined copy of it is
+    // the one difference on the flag-off path. A raw body is never copied.
+    if frame.len() <= SMALL_FRAME {
+        let mut head = Vec::with_capacity(4 + frame.len());
+        head.extend_from_slice(&len.to_be_bytes());
+        head.extend_from_slice(&frame);
+        conn.write_all(&head)?;
+    } else {
+        conn.write_all(&len.to_be_bytes())?;
+        conn.write_all(&frame)?;
+    }
+    if !body.is_empty() {
+        conn.write_all(&body)?;
+    }
+    conn.flush()
 }
 
 /// How far a [`GuestRequest::SetClock`] to `host_ns` moves a guest clock that reads `guest_ns`
