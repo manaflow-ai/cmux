@@ -13,8 +13,9 @@ whose private-store writer, hashing and typed projection this reuses. On top of 
   only when its parsed log line names that id in every identity field of that kind (ID_KEYS) and names it at
   least once: a missing, duplicate, non-string or conflicting identity drops the event, before counting. A URL or
   search term never proves ownership.
-- `team_of:vm_...` first reads that machine's own lines and then reads the one team they name (TEAM_OF); none or
-  several refuse. A machine read's header lists its lines' team tags (`teams`).
+- `team_of:vm_...` first reads that machine's own lines and then reads the one team they name (TEAM_OF); when they
+  name none or several, the machine's own lines are the read (its header counts the teams in `team_of_teams`).
+  A machine read's header lists its lines' team tags (`teams`).
 - Needles are required and only refine the kept rows; the private header says only whether any row was kept.
 - A Worker console line keeps its fields only when its `msg` is exactly one of PLATFORM_MSGS, the constant msg
   literals of cmux-platform's src/server; ids print as `h:` plus a sha256 prefix.
@@ -1007,7 +1008,7 @@ def work_machine(j):
 VM_EVENTS = frozenset({"vm_create", "vm_create_admission_unavailable", "vm_start"})
 VM_EVENT_MS = ("preMs", "recoverMs", "verifyImageMs", "createMs", "recoverAfterMs", "resizeMs", "recordMs", "memberMs",
                "providerTotalMs", "totalMs", "admitWaitMs", "admitQueueMs", "admitRetryAfterMs", "admitInFlight",
-               "admitQueued", "readMs", "startMs", "ownMs", "gateMs", "rateMs", "ownReadMs")
+               "admitQueued", "readMs", "startMs", "ownMs", "gateMs", "rateMs", "ownReadMs", "dbConnectMs")
 # vm_start's fixed words: its route, and the VM's state before and after (workers/cmux-vm src/api.ts VmState).
 VM_START_ROUTES = ("start", "resume")
 VM_STATES = ("starting", "running", "pausing", "paused", "stopped", "unknown")
@@ -1641,14 +1642,22 @@ def main():
     private_token = base.private_destination()
     token = sys.stdin.readline().strip()
     resolved = {}
+    fetched = None
     if resolve_from:
-        teams = machine_teams(fetch(token, service, frm, to, resolve_from)[0], resolve_from)
-        if len(teams) != 1:
-            # A count only: the public log never names an id.
-            sys.exit(f"id: the machine's own lines name {len(teams)} teams in this window, not one; read the vm itself")
-        ident = teams.pop()
-        resolved = {"team_of": base.tag(resolve_from)}
-    events, complete = fetch(token, service, frm, to, window_needle(needles) if kind == WINDOW else ident)
+        fetched = fetch(token, service, frm, to, resolve_from)
+        teams = machine_teams(fetched[0], resolve_from)
+        if len(teams) == 1:
+            ident, fetched = teams.pop(), None
+            resolved = {"team_of": base.tag(resolve_from)}
+        else:
+            # The machine's lines name no one team in this window: publish them as the vm read the old refusal told the
+            # caller to rerun by hand (run 46216484085, 2026-11-29, a 1-minute window named 0 teams and failed the run,
+            # which NOW then listed as a base red). The private header says how many teams were named.
+            ident, kind = resolve_from, "vm"
+            resolved = {"team_of": base.tag(resolve_from), "team_of_teams": len(teams)}
+            print(f"id: the machine's own lines name {len(teams)} teams in this window, not one; publishing the vm read",
+                  file=sys.stderr)
+    events, complete = fetched or fetch(token, service, frm, to, window_needle(needles) if kind == WINDOW else ident)
     head, rows = window_totals(events, needles) if kind == WINDOW else publish(events, needles, ident)
     pointer = base.private_upload(private_token, {
         "service": service, "id_kind": kind, "id": WINDOW if kind == WINDOW else base.tag(ident), **resolved,
