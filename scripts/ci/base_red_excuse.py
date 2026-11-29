@@ -1650,6 +1650,11 @@ def _check_matcher(job_id: str, job: dict, where: str) -> dict:
         values = None
         if isinstance(matrix, dict) and set(matrix) == {key} and isinstance(matrix[key], list):
             values = matrix[key]
+        elif (isinstance(matrix, dict) and set(matrix) == {key} and isinstance(matrix[key], str)
+              and matrix[key].strip().startswith("${{") and "uses" not in job):
+            # A computed key (ci-web.yml's Web tests: `shard: ${{ fromJSON(...) }}`, a post-merge probe runs one
+            # shard): the values are known only at run time, but Actions still names each job '<name> (<value>)'.
+            return {"exact": [], "prefixes": [f"{one.group(1)} ("]}
         elif (isinstance(matrix, dict) and set(matrix) == {"include"} and isinstance(matrix["include"], list)
               and all(isinstance(row, dict) and key in row for row in matrix["include"])):
             values = [row[key] for row in matrix["include"]]
@@ -3495,7 +3500,9 @@ TEST_COMPILE_RED = re.compile(r"A test target this change reaches does not compi
 TEST_COMPILE_PACKAGES = re.compile(r"^PACKAGES: (?P<packages>[A-Za-z][A-Za-z0-9._ -]*)$")
 # The controller's fail reason (appDebugFailReason): the first compiler error and how many more there were. A test
 # target is in a package under Packages/, which is where the pool's checkout path ends and the repo path starts.
-TEST_COMPILE_ERROR = re.compile(r"(?:^|[\s:(])/?(?:\S*?/)?(?P<path>Packages/\S+?):(?P<line>\d+):(?P<col>\d+): "
+# The path starts at a boundary (a lookbehind, not a lazy prefix run) and is cut at 400 characters, so a long line costs
+# linear time (PrLogPatternsScale).
+TEST_COMPILE_ERROR = re.compile(r"(?<![^\s:(/])(?P<path>Packages/[^\s:]{1,400}?):(?P<line>\d+):(?P<col>\d+): "
                                 r"error: (?P<message>.+?)(?: \(and (?P<more>\d+) more\))?(?:; https?://\S+)?\)?$")
 # One read of the merge-base's record: a pending one is asked again on the next judgement, never waited on here.
 TEST_COMPILE_WAIT_S = 25
@@ -6630,6 +6637,9 @@ GUARD_WORKFLOWS = {
         "tooling-tests-verdict": "push-only (its `if:`): saves tooling-tests' verdict to the cache "
                                  "(base_red_skip.py record); it checks nothing itself",
         "tooling-tests-fail-fast": _FAIL_FAST,
+        # egress-new-sites: a pull request into feat-cmux-next adds no outbound site outside the egress gate.
+        "egress-new-sites": "judges the outbound sites the change's own diff adds against the merge commit's first "
+                            "parent (egress_new_sites.py), not a declared tree read",
         "tooling-tests-verdict": "push-only: saves tooling-tests' feat-cmux-next verdict for base_red_skip.py (its "
                                  "`if:`); it checks nothing itself",
         # #59643: on a full-ci or ready-to-land label, decides which tier the base merge reruns (head_tier.py).
@@ -6638,6 +6648,9 @@ GUARD_WORKFLOWS = {
         # #56527: actionlint over the merge commit, failing only a finding the change adds against its first parent.
         "workflow-start-lint": "judges the workflow findings the change's own diff adds against the base "
                                "(workflow_start_lint.py), not a declared tree read",
+        # #67012: every pull request head's new outbound sites, against the merge commit's first parent.
+        "egress-new-sites": "judges the outbound sites the change's own diff adds against the merge's first parent "
+                            "(egress_new_sites.py), not a declared tree read",
     },
     "ci-guards.yml": {
         "workflow-guard-submodule-forward-only": "reads the submodules' remote history, not only the tree",
@@ -6770,6 +6783,8 @@ PACKAGE_JOBS = {
                   "schemas/build-identity/",
                   # cmux-wg's smoltcp is the vendored copy ([patch.crates-io] in cmux-next-ios/rust)
                   "cmux-tui/vendor/smoltcp/",
+                  # CmuxDeviceHub's glyph plugin reads the device kinds from the web (#43444)
+                  "webviews/src/ui/deviceGlyphKinds.json",
                   # cmux-mobile-host's tests read the Mac's lane policy to keep the two in step
                   "Packages/macOS/CmuxNext/Sources/CmuxNextMobile/DaemonLane/DaemonLanePolicy.swift",
                   # the kit's Swift tests read the shared specs from the repository root at run time

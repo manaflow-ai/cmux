@@ -521,6 +521,7 @@ jobs:
             /workers/cmux-vm/cli/
             /first-party-apps/cloud/server/
             /.github/actions/
+            .gitmodules
       - name: Download the receipt
         continue-on-error: true
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
