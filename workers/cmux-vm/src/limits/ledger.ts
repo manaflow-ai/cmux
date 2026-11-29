@@ -25,8 +25,9 @@ export type { LedgerStorage } from "./storage.ts";
 /**
  * `create` is its own budget: a VM create (or fork) spends it, not `write`, so a burst of pauses, starts and other
  * lifecycle writes cannot refuse a create with 429 `rate` (staging saw 157 pause 429s refuse creates in one window).
+ * `mesh` is its own budget too, for mesh, device and ACL writes.
  */
-export type RateClass = "read" | "write" | "create" | "exec" | "files";
+export type RateClass = "read" | "write" | "create" | "exec" | "files" | "mesh";
 
 export interface RateRule {
   /** Requests allowed per minute (also the burst size). */
