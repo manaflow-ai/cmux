@@ -4,7 +4,7 @@
 //! cmux-vmd --listen 127.0.0.1:7070 --token-file /etc/cmux-vmd/token \
 //!          [--root /var/lib/cmux-vmd] [--firecracker /usr/local/bin/firecracker] \
 //!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--raw-guest-io]
-//!          [--block-smtp] [--conn-rate N] [--egress-mbit N] [--egress-pool IP,IP] [--quarantine-smtp N] [--quarantine-rate N]
+//!          [--block-smtp] [--conn-rate N] [--egress-mbit N] [--disk-mbps N] [--disk-iops N] [--egress-pool IP,IP] [--quarantine-smtp N] [--quarantine-rate N]
 //!          [--forward-bind 127.0.0.1]   # where port forwards listen; loopback unless set
 //! cmux-vmd fleet fill|place VxG [--host NAME=ORIGIN]... [--registry PATH] ...   (see cmux_vmd::fleet)
 //! ```
@@ -56,7 +56,7 @@ async fn main() -> Result<()> {
         }
         if flag == "-h" || flag == "--help" {
             println!(
-                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--credproxy-rules PATH] [--credproxy-port N] [--block-smtp] [--conn-rate N] [--egress-mbit N] [--egress-pool IP,IP] [--quarantine-smtp N] [--quarantine-rate N] [--forward-bind IP] [--raw-guest-io]\n       cmux-vmd fleet fill|place VxG ... (cmux-vmd fleet --help)"
+                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--credproxy-rules PATH] [--credproxy-port N] [--block-smtp] [--conn-rate N] [--egress-mbit N] [--disk-mbps N] [--disk-iops N] [--egress-pool IP,IP] [--quarantine-smtp N] [--quarantine-rate N] [--forward-bind IP] [--raw-guest-io]\n       cmux-vmd fleet fill|place VxG ... (cmux-vmd fleet --help)"
             );
             return Ok(());
         }
@@ -76,6 +76,8 @@ async fn main() -> Result<()> {
             "--idle-pause-seconds" => cfg.idle_pause_seconds = value.parse()?,
             "--conn-rate" => cfg.limits.new_conns_per_sec = value.parse()?,
             "--egress-mbit" => cfg.limits.egress_mbit = value.parse()?,
+            "--disk-mbps" => cfg.disk_mbps = value.parse()?,
+            "--disk-iops" => cfg.disk_iops = value.parse()?,
             "--egress-pool" => {
                 cfg.limits.egress_pool = value
                     .split(',')

@@ -116,6 +116,10 @@ pub struct Config {
     /// answers: it ignores the ask and replies in base64, and a raw write it refuses is resent
     /// as base64. Off by default (`--raw-guest-io` turns it on).
     pub raw_guest_io: bool,
+    /// Each machine's root drive bandwidth cap in MB/s (Firecracker `rate_limiter`); 0 is off.
+    pub disk_mbps: u32,
+    /// Each machine's root drive operations-per-second cap; 0 is off.
+    pub disk_iops: u32,
 }
 
 impl Default for Config {
@@ -138,6 +142,8 @@ impl Default for Config {
             quarantine_smtp: 0,
             quarantine_rate: 0,
             raw_guest_io: false,
+            disk_mbps: 0,
+            disk_iops: 0,
         }
     }
 }
@@ -291,6 +297,7 @@ pub const IDLE_PAUSE_LABEL: &str = "cmux.vmd/idle-pause-seconds";
 
 /// How often the idle-pause sweep looks.
 mod abuse;
+mod disk_limit;
 pub use abuse::{ABUSE_SWEEP, QUARANTINE_LABEL};
 
 const IDLE_SWEEP: Duration = Duration::from_secs(1);
@@ -881,18 +888,42 @@ impl Host {
         let t = Instant::now();
         let api = dir.join("api.sock");
         let booted = async {
-            fc::call(&api, "PUT", "/boot-source", Some(&json!({
-                "kernel_image_path": image_dir.join("vmlinux"), "boot_args": boot_args.trim(),
-            }))).await?;
-            fc::call(&api, "PUT", "/drives/rootfs", Some(&json!({
-                "drive_id": "rootfs", "path_on_host": "rootfs.ext4", "is_root_device": true, "is_read_only": false,
-            }))).await?;
-            fc::call(&api, "PUT", "/machine-config", Some(&json!({"vcpu_count": vcpus, "mem_size_mib": mem_mib}))).await?;
-            fc::call(&api, "PUT", "/network-interfaces/eth0", Some(&json!({"iface_id": "eth0", "host_dev_name": "tap0"}))).await?;
-            fc::call(&api, "PUT", "/vsock", Some(&json!({"guest_cid": 3, "uds_path": "v.sock"}))).await?;
+            fc::call(
+                &api,
+                "PUT",
+                "/boot-source",
+                Some(&json!({
+                    "kernel_image_path": image_dir.join("vmlinux"), "boot_args": boot_args.trim(),
+                })),
+            )
+            .await?;
+            fc::call(
+                &api,
+                "PUT",
+                "/drives/rootfs",
+                Some(&disk_limit::rootfs_drive(self.cfg.disk_mbps, self.cfg.disk_iops)),
+            )
+            .await?;
+            fc::call(
+                &api,
+                "PUT",
+                "/machine-config",
+                Some(&json!({"vcpu_count": vcpus, "mem_size_mib": mem_mib})),
+            )
+            .await?;
+            fc::call(
+                &api,
+                "PUT",
+                "/network-interfaces/eth0",
+                Some(&json!({"iface_id": "eth0", "host_dev_name": "tap0"})),
+            )
+            .await?;
+            fc::call(&api, "PUT", "/vsock", Some(&json!({"guest_cid": 3, "uds_path": "v.sock"})))
+                .await?;
             fc::call(&api, "PUT", "/mmds/config", Some(&mmds_config())).await?;
             fc::call(&api, "PUT", "/mmds", Some(&mmds_data(&id))).await?;
-            fc::call(&api, "PUT", "/actions", Some(&json!({"action_type": "InstanceStart"}))).await?;
+            fc::call(&api, "PUT", "/actions", Some(&json!({"action_type": "InstanceStart"})))
+                .await?;
             vsock::wait_ready(&dir.join("v.sock"), self.cfg.boot_timeout).await
         }
         .await;
