@@ -744,10 +744,6 @@ pub const WINDOW_RECORDS_CAPABILITY: &str = "window-records-v1";
 /// and `update-frontend-browser-tab` field, `tab.update {owner}`, and the
 /// tab's `extra.owner` and raw `browser_owner`.
 pub const FRONTEND_BROWSER_OWNER_CAPABILITY: &str = "frontend-browser-owner-v1";
-/// `machine` on `new-frontend-browser-tab` and the tab's `extra.machine`:
-/// the Cloud machine a frontend browser shows (RFD 0089), so a phone forwards
-/// its `localhost` pages through that machine.
-pub const FRONTEND_BROWSER_MACHINE_CAPABILITY: &str = "frontend-browser-machine-v1";
 const INITIAL_BROWSER_RESIZE_TIMEOUT: Duration = Duration::from_secs(10);
 pub const STABLE_SPLIT_IDS_PROTOCOL_VERSION: u32 = 8;
 pub const STACK_LAYOUT_PROTOCOL_VERSION: u32 = 9;

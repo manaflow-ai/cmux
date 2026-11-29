@@ -3,6 +3,11 @@
 
 use super::*;
 
+/// `machine` on `new-frontend-browser-tab` and the tab's `extra.machine`:
+/// the Cloud machine a frontend browser shows (RFD 0089), so a phone forwards
+/// its `localhost` pages through that machine.
+pub const FRONTEND_BROWSER_MACHINE_CAPABILITY: &str = "frontend-browser-machine-v1";
+
 /// Verified app registrations may include the `agent_cli` family.
 #[cfg(unix)]
 const AGENT_CLI_APP_PROVIDER_CAPABILITY: &str = "agent-cli-app-provider-v1";
