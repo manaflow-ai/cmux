@@ -38,6 +38,8 @@ const BROWSER = process.env.BROWSER === "webkit" ? "webkit" : "chromium";
 /// STREAM=1: a reply streams into the chat's last turn through the mock daemon for the whole counted window
 /// (round trip, then a HOLD_MS still read while it goes on), as when Leo scrolls a chat whose agent is writing.
 const STREAM = process.env.STREAM === "1";
+/// TRACE=1: the down pass prints scrollTop, the distance from the end and the anchor row place per step.
+const TRACE = process.env.TRACE === "1";
 const HOLD_MS = Number(process.env.HOLD_MS ?? 3000);
 const webviews = path.resolve(import.meta.dir, "..");
 
@@ -246,6 +248,17 @@ export async function roundTrip(
   for (let i = 0; i < steps; i += 1) {
     await page.mouse.wheel(0, step);
     await settle(page);
+    if (TRACE) {
+      const where = await page.evaluate(() => {
+        const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
+        return { top: scroller.scrollTop, height: scroller.scrollHeight, client: scroller.clientHeight };
+      });
+      const at = await rowTop(page, start.id);
+      console.log(
+        `TRACE down ${i} scrollTop=${Math.round(where.top)} fromEnd=${Math.round(where.height - where.client - where.top)}` +
+          ` anchor=${at === null ? "unmounted" : Math.round(at)}`,
+      );
+    }
   }
   await settleScroll(page);
   const down = await renderCountsTake(page);
