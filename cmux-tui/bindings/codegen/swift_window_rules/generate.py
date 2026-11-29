@@ -20,7 +20,8 @@ cmux-layout-reducer-ffi's tests/window_rules_spec.rs calls every op of the spec 
 A type marked `"hand": true` stays hand-written (a custom decoder or init is logic, not a mirror): it is not rendered,
 and its `fields` or `cases` describe only its wire shape, for the ops that carry it and the Rust check. A case is a name,
 [name, doc] or [name, doc, {"wire": raw}] (the raw value on the wire when it is not the name). An op with
-`or` and no `returns` answers its whole reply, `or` when the FFI does not.
+`or` and no `returns` answers its whole reply, `or` when the FFI does not. An op key `window_x#name` is a second method
+of op `window_x` (another request shape of the same op). A param's `default` is its default in the method's signature.
 """
 
 from __future__ import annotations
@@ -102,6 +103,11 @@ def param(entry: list[Any]) -> tuple[str | None, str, str, str, dict[str, Any]]:
     return label, name, opts.get("wire", name), kind, opts
 
 
+def wire_op(key: str) -> str:
+    """The op a spec op key calls: `window_x#name` is a second method of `window_x`."""
+    return key.split("#", 1)[0]
+
+
 def validate(spec: dict[str, Any]) -> None:
     for key in ("files", "types", "ops"):
         if not isinstance(spec.get(key), dict):
@@ -124,7 +130,7 @@ def validate(spec: dict[str, Any]) -> None:
         for entry in decl.get("fields", []):
             known(field(entry)[1], f"type {name}")
     for op, decl in spec["ops"].items():
-        if not op.startswith("window_"):
+        if not wire_op(op).startswith("window_"):
             raise SpecError(f"op {op} is not a window_ op")
         if decl.get("file") not in files:
             raise SpecError(f"op {op}: file {decl.get('file')!r} is not under `files`")
@@ -238,7 +244,9 @@ def swift_literal(value: Any) -> str:
 def render_op(spec: dict[str, Any], op: str, decl: dict[str, Any], indent: str) -> list[str]:
     inner = indent + "    "
     params = [param(entry) for entry in decl.get("params", [])]
-    signature = ", ".join(f"{label + ' ' if label else ''}{name}: {kind}" for label, name, _, kind, _ in params)
+    signature = ", ".join(f"{label + ' ' if label else ''}{name}: {kind}"
+                          + (f" = {swift_literal(opts['default'])}" if "default" in opts else "")
+                          for label, name, _, kind, opts in params)
     reply = decl["reply"]
     reply_type = reply if isinstance(reply, str) else "Reply"
     fields = reply_fields(spec, decl)
@@ -276,7 +284,7 @@ def render_op(spec: dict[str, Any], op: str, decl: dict[str, Any], indent: str) 
     if isinstance(reply, dict):
         members = "; ".join(f"var {ident(name)}: {kind}" for name, kind in reply.items())
         lines.append(f"{inner}struct Reply: Decodable {{ {members} }}")
-    lines.append(f'{inner}return call("{op}", {request}, as: {reply_type}.self){tail}')
+    lines.append(f'{inner}return call("{wire_op(op)}", {request}, as: {reply_type}.self){tail}')
     return lines + [f"{indent}}}"]
 
 
@@ -324,6 +332,7 @@ def check(spec: dict[str, Any], sources: Path) -> list[str]:
     with tempfile.TemporaryDirectory(prefix="cmux-window-rules-front-") as temporary:
         write(files, Path(temporary))
     generated = {name.rsplit(".", 1)[-1] for name, decl in spec["types"].items() if not hand(spec, name)}
+    ops = {wire_op(op) for op in spec["ops"]}
     problems = []
     for path in sorted(sources.rglob("*.swift")) if sources.is_dir() else []:
         text = path.read_text(encoding="utf-8")
@@ -331,7 +340,7 @@ def check(spec: dict[str, Any], sources: Path) -> list[str]:
             if name in generated:
                 problems.append(f"{name} is generated from the spec and still declared by hand in {path}")
         for op in _CALL.findall(text):
-            if op in spec["ops"]:
+            if op in ops:
                 problems.append(f"{op} has a generated method and {path} still calls it by hand")
     return problems
 
