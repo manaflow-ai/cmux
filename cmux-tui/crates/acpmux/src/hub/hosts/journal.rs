@@ -79,6 +79,10 @@ impl Hub {
         if let Some(checkpoint) = self.fold_checkpoint(session, incarnation, settled) {
             let _ = self.save_adoption_checkpoint(session, checkpoint);
         }
+        // A long log's fold freed what it read; its pages go back once, not kept for reuse.
+        if settled > crate::hub::processes::FOLD_WINDOW {
+            crate::heap_return::return_freed();
+        }
     }
 
     /// [`Self::save_checkpoint_now`] for a live host at a turn's end, off the executor, so the
@@ -813,7 +817,7 @@ impl WorkFold {
             ("in", "tool_call" | "tool_call_update" | "plan")
                 if current && work.turn.is_some() && !subagents_own =>
             {
-                work.doing.note(&e.msg["params"]["update"]);
+                work.doing.note(e.msg.pointer("/params/update").unwrap_or(&Value::Null), e.at);
             }
             ("in", "compaction") if current && work.turn.is_some() && !subagents_own => {
                 match e.msg.pointer("/params/update/state").and_then(Value::as_str) {
@@ -932,7 +936,7 @@ impl WorkFold {
             ("in", kind)
                 if current && e.msg.get("id").is_some() && e.msg.get("method").is_some() =>
             {
-                let id = e.msg["id"].clone();
+                let id = e.msg.get("id").cloned().unwrap_or_default();
                 self.open_request_ids.insert(id.to_string());
                 let params = e.msg.get("params").cloned();
                 self.requests.push((id, kind.to_owned(), params, e.host_seq));
