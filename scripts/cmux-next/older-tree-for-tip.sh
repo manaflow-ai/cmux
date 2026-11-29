@@ -71,10 +71,12 @@ done
 # check-app-capability-references.py. A matching daemon-capabilities.json alone let the tick promote run
 # 46250330635 (2026-11-29) on a tree the bundle step then refused at check-daemon-capabilities.sh.
 # Could not tell (exit 2: a commit's objects are not here) keeps the tree, as the resolver does.
-fits_rc=0
-fits_why="$(python3 -I "$root/scripts/ci/nightly_fallback_covers.py" --repo "$root" --app-commit "$tip" \
-  --client-commit "$from" --app-references "$root" 2>&1 >/dev/null)" || fits_rc=$?
-fits_why="$(tail -n 1 <<<"$fits_why")"
+fits_rc=0 fits_why=""
+if [[ -f "$root/scripts/ci/nightly_fallback_covers.py" ]]; then
+  fits_why="$(python3 -I "$root/scripts/ci/nightly_fallback_covers.py" --repo "$root" --app-commit "$tip" \
+    --client-commit "$from" --app-references "$root" 2>&1 >/dev/null)" || fits_rc=$?
+  fits_why="$(tail -n 1 <<<"$fits_why")"
+fi
 if (( fits_rc == 1 || fits_rc == 3 )); then
   echo "older-tree: tree $key of ${from:0:12} does not fit ${tip:0:12}'s app (nightly_fallback_covers exit $fits_rc): $fits_why" >&2
   exit 1
