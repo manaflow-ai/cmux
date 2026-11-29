@@ -55,8 +55,10 @@ import UIKit
         list.scrollTo(id: "e30", animated: false)
         await FeedVisibleRowsTests.settle(window, list, rows: 540)
         let table = try #require(list.collectionView)
+        // The asks are the list's last rows, so the offset is clamped at its end: the row at the top is
+        // one of them (e31 on an iPhone 17 Pro), whichever it is.
         let before = Self.topRow(table)
-        #expect(before == "e30")
+        try #require(before.flatMap { Int($0.dropFirst()) }.map { $0 < 40 } == true, "the reader is not at the asks: \(before ?? "none") at the top")
         let deadline = Date().addingTimeInterval(10)
         while store.olderOnDisk == 200 || store.isLoadingOlder, Date() < deadline {
             try? await Task.sleep(for: .milliseconds(16))
