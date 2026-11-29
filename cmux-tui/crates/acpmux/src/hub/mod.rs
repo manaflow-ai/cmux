@@ -496,6 +496,7 @@ mod transfer_in;
 mod transfer_out;
 pub mod transfer_park;
 pub mod transfer_pull;
+mod transfer_secrets;
 mod transfer_watch;
 #[cfg(test)]
 mod translator_queue_tests;

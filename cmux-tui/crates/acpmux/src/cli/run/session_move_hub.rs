@@ -287,6 +287,12 @@ async fn steps(
     let lane = super::lane_of(&o.name);
     let lane = lane.as_deref();
     let env_ask = env_ask(&info);
+    // `--send-env`: this shell's values, held by the source for the move and given to the target
+    // only for names it lacks (`hub/transfer_secrets.rs`).
+    let (offer, refused) =
+        super::secret_offer::offered(&args.send_env, None, |k| std::env::var(k).ok());
+    refused.iter().for_each(|r| eprintln!("{}: {r}", o.name));
+    let offered: Vec<String> = offer.names().map(str::to_owned).collect();
     let moving = Moving {
         src,
         id: &id,
@@ -296,6 +302,7 @@ async fn steps(
         home_text: &home_text,
         cwd: &cwd,
         env_ask: env_ask.as_ref(),
+        offer: &offer,
     };
     let (sent, answer, timing) = match moving.run(daemon, host, staged.as_ref()).await {
         Err(e) if staged.is_some() && refused_as(&e, "transfer.unstaged") => {
@@ -340,6 +347,9 @@ async fn steps(
     o.there = moved["sessionId"].as_str().map(str::to_owned);
     o.target_session_id = o.there.clone();
     o.env_lacking = super::target_ask::lacking(moved);
+    for line in super::secret_offer::not_taken(&offered, moved) {
+        eprintln!("{}: {line}", o.name);
+    }
     Ok(())
 }
 
@@ -364,6 +374,9 @@ struct Moving<'a> {
     cwd: &'a Path,
     /// The env names the target is asked about ([`env_ask`]).
     env_ask: Option<&'a Value>,
+    /// `--send-env`'s values, for the source to hold for the move: never in the `sent` this
+    /// returns, only in the local request (`hub/transfer_secrets.rs`).
+    offer: &'a crate::chat_secrets::Offered,
 }
 
 /// The source-side timing split for one hub move. Values are milliseconds elapsed from the
@@ -487,7 +500,7 @@ impl Moving<'_> {
         host: &str,
         staged: Option<&Staged>,
     ) -> Result<(Value, Value, Timing)> {
-        let Moving { src, id, lane, args, home, home_text, cwd, env_ask } = *self;
+        let Moving { src, id, lane, args, home, home_text, cwd, env_ask, offer } = *self;
         let (id, leave_dirty) = (id.to_owned(), args.leave_dirty);
         let started = std::time::Instant::now();
         let started_at = crate::store::now_ms();
@@ -574,7 +587,11 @@ impl Moving<'_> {
             }
         };
         let sent_ms = elapsed_ms(started);
-        match src.request("_acpmux/transfer_hub", sent.clone()).await {
+        let mut request = sent.clone();
+        if let Some(values) = offer.to_finish() {
+            request.set(crate::chat_secrets::MOVE_FIELD, values);
+        }
+        match src.request("_acpmux/transfer_hub", request).await {
             Ok(answer) => {
                 let answer_ms = elapsed_ms(started);
                 let moved = field(&answer, "moved");
