@@ -106,6 +106,9 @@ describe("create to streamed first text", () => {
       JSON.stringify({ kind: "stderr", msg: { text: "401 invalid x-api-key" } }),
     ].join("\n");
     expect(tailFacts(tail)).toBe("session records session_start=1 claude.system.api_retry=2 stderr=1; claude.system.api_retry: attempt 2/10 authentication_failed; stderr: 401 invalid x-api-key");
+    // Run 46208856682 (team mode): 13 retries read "attempt 10/14 unknown"; the HTTP status says which hop refused.
+    const status = JSON.stringify({ kind: "claude.system.api_retry", msg: { attempt: 10, max_retries: 14, error_status: 502, error: "unknown" } });
+    expect(tailFacts(status)).toBe("session records claude.system.api_retry=1; claude.system.api_retry: attempt 10/14 HTTP 502 unknown");
     expect(tailFacts("")).toBe("the session's records could not be read");
     expect(noReplyError(300_000, "", undefined, undefined, "session records turn_start=1")).toBe("no reply within 300 s; last: ; session records turn_start=1");
   });
