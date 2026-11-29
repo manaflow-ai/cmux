@@ -1749,6 +1749,8 @@ pub struct Hub {
     /// `_acpmux/wait` requests subscribed and not yet answered (`server/wait.rs`), shown
     /// as `_acpmux/status` `openWaits`.
     pub(crate) open_waits: std::sync::atomic::AtomicUsize,
+    /// The last `_acpmux/status` build, shared by the asks of the next 2 s (`views/status_share.rs`).
+    pub(crate) status_share: views::status_share::StatusShare,
     /// `session/update` lines built for attached connections since start (`server::deliver`): each
     /// copies, merges and encodes the record's params. HOT PATH AUDIT area F, row A4: once per record,
     /// not once per connection.
@@ -2203,6 +2205,7 @@ impl Hub {
             admitting: Default::default(),
             subsession_runs: Default::default(),
             open_waits: Default::default(),
+            status_share: Default::default(),
             session_update_encodes: Default::default(),
             watcher_row_builds: Default::default(),
             wait_evaluations: Default::default(),
