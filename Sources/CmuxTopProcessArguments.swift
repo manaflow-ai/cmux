@@ -113,13 +113,17 @@ struct KernProcArgsLayout {
     /// one of `entryPrefixes`. A later entry for a key replaces an earlier one.
     func decodedEnvironment(entryPrefixes: [[UInt8]]? = nil) -> [String: String] {
         var environment: [String: String] = [:]
+        let admits: (Int, Int) -> Bool = { start, end in
+            guard let entryPrefixes else { return true }
+            return mayMatch(entryPrefixes, from: start, to: end)
+        }
         var index = environmentStart
         while index < bytes.count {
             Self.skipNulls(in: bytes, index: &index)
             guard index < bytes.count else { break }
             let start = index
             Self.skipString(in: bytes, index: &index)
-            guard start < index, entryPrefixes.map({ mayMatch($0, from: start, to: index) }) ?? true,
+            guard start < index, admits(start, index),
                   let entry = String(bytes: bytes[start..<index], encoding: .utf8),
                   let equals = entry.firstIndex(of: "=") else {
                 continue

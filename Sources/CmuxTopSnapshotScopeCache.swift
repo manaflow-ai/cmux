@@ -85,12 +85,12 @@ extension CmuxTopProcessSnapshot {
     private static let cmuxScopeEnvironmentEntries = ["CMUX_WORKSPACE_ID", "CMUX_TAB_ID", "CMUX_SURFACE_ID", "CMUX_PANEL_ID"]
         .map { Array("\($0)=".utf8) }
 
-    /// The hook-monitor form needs the cmux CLI followed by three subcommands.
+    /// A cheap superset of what `containsSubcommandPath` accepts: the hook
+    /// form needs at least four arguments, the first one naming the cmux CLI.
     private static func argumentsMayNameCmux(_ layout: KernProcArgsLayout) -> Bool {
-        guard layout.argumentRanges.count >= 4,
-              let first = layout.argumentRanges.lazy.compactMap({
-            String(bytes: layout.bytes[$0], encoding: .utf8)
-        }).first else { return false }
+        guard layout.argumentRanges.count >= 4 else { return false }
+        let decodable = layout.argumentRanges.lazy.compactMap { String(bytes: layout.bytes[$0], encoding: .utf8) }
+        guard let first = decodable.first else { return false }
         return first.range(of: "cmux", options: .caseInsensitive) != nil
     }
 

@@ -56,9 +56,12 @@ struct CmuxScopeFromKernProcArgsTests {
     @Test(arguments: 0..<8)
     func matchesTheFullDecodeOnGeneratedBuffers(seed: Int) {
         var generator = SplitMix64(seed: UInt64(seed))
-        for _ in 0..<500 {
+        for iteration in 0..<500 {
             let bytes = Self.generatedBuffer(using: &generator)
-            #expect(CmuxTopProcessSnapshot.cmuxScope(fromKernProcArgs: bytes) == Self.fullDecodeScope(bytes))
+            #expect(
+                CmuxTopProcessSnapshot.cmuxScope(fromKernProcArgs: bytes) == Self.fullDecodeScope(bytes),
+                "seed \(seed) iteration \(iteration) bytes \(bytes)"
+            )
         }
     }
 
