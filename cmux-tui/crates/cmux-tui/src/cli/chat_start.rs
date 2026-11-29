@@ -176,10 +176,13 @@ names another target:
                      new empty folder on the VM
   --no-folder        A Cloud chat with no folder, as the composer's No folder: a new
                      folder of its own on the VM (~/chats/<chat>), nothing copied;
-                     not with --cwd, --from-folder or --repo  --repo URL         A chat here in a clone of URL: OWNER/NAME on GitHub or any https
+                     not with --cwd, --from-folder or --repo
+  --repo URL         A chat here in a clone of URL: OWNER/NAME on GitHub or any https
                      git URL (GitLab's too), @REF for a branch, tag or commit. Cloned
                      with your git into ~/cmux/repos/HOST/OWNER/NAME, or --cwd DIR;
-                     a clone of it already there is used as it is
+                     a clone of it already there is used as it is. A Cloud chat
+                     (--on cloud|vm|vm:...) starts in the VM's clone of OWNER/NAME on
+                     GitHub (~/chats/<chat>/NAME) before its first prompt
   --name NAME        The chat's name (a chat here)
   --prompt TEXT      A first prompt (`-` reads it from stdin); a Cloud chat needs one
   --allow-large      Copy --from-folder even past 20 GB or 500,000 files (a Cloud chat)
@@ -198,6 +201,7 @@ EXAMPLES
   cmux chat --on studio-mac 'Run the tests'
   cmux chat --on vm:new --prompt 'Summarize README.md' --wait --json
   cmux chat --on vm:new --from-folder . --prompt 'Run the tests' --wait
+  cmux chat --on cloud --repo manaflow-ai/cmux --prompt 'pwd; git log -1' -w --json
   cmux chat --on cloud --environment staging-db --prompt 'Run the migrations' --wait
   cmux chat --on cloud --no-folder --harness codex --effort high --prompt 'What is 1+1?' -w
   cmux chat --on cloud --from-folder . --model claude-sonnet-5-5 --effort max -p 'Run the tests'
@@ -965,8 +969,10 @@ fn run(global: &GlobalArgs, mut start: Start) -> i32 {
         peers: || super::agents::chat::chat_peers(global),
     };
     // Refused before any target is read, so a signed-out or ambiguous Cloud target says this.
-    if start.repo.is_some() && start.on.as_deref().is_some_and(names_cloud) {
-        return usage_failure(&UsageError::new(REPO_HERE_ONLY), global.output);
+    if start.on.as_deref().is_some_and(names_cloud)
+        && let Some(error) = start.repo.as_ref().and_then(cloud_repo_refused)
+    {
+        return usage_failure(&error, global.output);
     }
     let sources = joined::Sources { hub: joined::hub_peers, rows: || joined::account_rows(global) };
     let route = match route_or_joined(start.on.as_deref(), || route_start(&start, reads), sources) {
@@ -1019,8 +1025,8 @@ fn run(global: &GlobalArgs, mut start: Start) -> i32 {
                 return super::wire::print_local_error(&error, global.output, 1);
             }
         },
-        Route::Cloud(_) if start.repo.is_some() => {
-            return usage_failure(&UsageError::new(REPO_HERE_ONLY), global.output);
+        Route::Cloud(_) if let Some(error) = start.repo.as_ref().and_then(cloud_repo_refused) => {
+            return usage_failure(&error, global.output);
         }
         Route::Cloud(_) | Route::Peer(_) => start,
         // A joined machine runs the chat in its own folders: no clone or copy from here.
@@ -1108,8 +1114,18 @@ const JOINED_OWN_FOLDERS: &str = "--repo, --from-folder and --attach carry this 
      chat here or in Cloud; a chat on a joined machine starts in that machine's folders \
      (--cwd DIR there)";
 
-const REPO_HERE_ONLY: &str = "--repo starts a chat here in a clone; a Cloud chat goes to a \
-     repository with cmux chat cd SESSION --repo REPO once it has started";
+/// Why a Cloud chat can't start in a clone of `repo`: the machine clones from GitHub with the access
+/// it has (chat_cd.rs), so a repository elsewhere, or a folder flag beside it, is refused.
+fn cloud_repo_refused(repo: &Repo) -> Option<UsageError> {
+    if !repo.is_github() {
+        return Some(UsageError::new(format!(
+            "--repo {}: a Cloud chat clones from GitHub (OWNER/NAME); start this one here, \
+             without --on",
+            repo.spec()
+        )));
+    }
+    None
+}
 
 /// `start` with `--repo`'s clone made (or found) and its folder as the chat's `--cwd`; without
 /// `--repo`, `start` as it is. `--cwd` with `--repo` names where the clone goes.
@@ -1389,6 +1405,16 @@ pub(super) fn cloud_words(start: &Start, machine: &Machine) -> Result<Vec<String
     }
     if start.no_folder {
         words.push("--no-folder".to_owned());
+    }
+    // The clone on the machine before the first prompt (`cloud start-chat --repo`).
+    if let Some(repo) = &start.repo {
+        if let Some(error) = cloud_repo_refused(repo) {
+            return Err(error);
+        }
+        words.extend(["--repo".to_owned(), repo.display()]);
+        if let Some(reference) = &repo.r#ref {
+            words.extend(["--ref".to_owned(), reference.clone()]);
+        }
     }
     Ok(words)
 }

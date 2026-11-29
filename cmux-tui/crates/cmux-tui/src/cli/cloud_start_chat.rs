@@ -91,6 +91,8 @@ const TAKES_VALUE: &[&str] = &[
     "--name",
     "--target",
     "--timeout",
+    "--repo",
+    "--ref",
 ];
 
 /// Which machine the chat starts on.
@@ -150,6 +152,9 @@ pub(super) struct Request {
     /// window or moves focus in the person's app; the steps and their timings are the same. An agent's
     /// or a probe's start passes it (Leo: "you guys kept fighting focus"). Without it nothing changes.
     pub no_focus: bool,
+    /// `--repo OWNER/NAME [--ref REF]`: the machine clones it for the chat (its Add repository,
+    /// chat_cd.rs) and the chat goes on in the clone before its first prompt is sent.
+    pub repo: Option<(String, Option<String>)>,
 }
 
 // One `Parsed` is made per command line and taken apart at once, so the size gap between `Help`
@@ -267,6 +272,7 @@ pub(super) fn send_existing(
         allow_large: false,
         timings: false,
         no_focus: false,
+        repo: None,
     };
     let mut runner = SelfRunner::new(global);
     // With CMUX_CLOUD_ACCESS_TOKEN and no app named, the exec goes through the cmux API (direct.rs).
@@ -383,6 +389,7 @@ pub(super) fn wait_on(
         allow_large: false,
         timings: false,
         no_focus: false,
+        repo: None,
     };
     let answer = json!({
         "machine_id": machine_id,
@@ -571,6 +578,7 @@ pub(super) fn parse(
     let mut no_focus = false;
     let mut timeout = DEFAULT_TIMEOUT;
     let (mut effort, mut mode, mut no_folder) = (None, None, false);
+    let (mut repo, mut reference) = (None, None);
     // The prompt came after `--`: text, so `-- -` is "-", not stdin.
     let mut literal = false;
     let mut index = 0;
@@ -613,6 +621,8 @@ pub(super) fn parse(
             "--allow-large" => allow_large = true,
             "--timings" => timings = true,
             "--no-focus" => no_focus = true,
+            "--repo" => repo = Some(value()?.trim().to_owned()),
+            "--ref" => reference = Some(value()?.trim().to_owned()),
             "--no-wait" => wait = false,
             // `-- TEXT`: the prompt, read as text even when it starts with `-`.
             "--" if inline.is_none() => match words.get(index.saturating_add(1)..) {
@@ -668,6 +678,7 @@ pub(super) fn parse(
     if no_folder && (cwd.is_some() || from_folder.is_some()) {
         return Err(UsageError::new(NO_FOLDER_WITH_FOLDER));
     }
+    let repo = repo_ask(repo, reference, cwd.is_some() || from_folder.is_some() || no_folder)?;
     let from_folder = from_folder.map(|dir| local_folder(&dir, cwd.is_some())).transpose()?;
     let environment = match environment.map(|word| word.trim().to_owned()) {
         Some(word) if word.is_empty() => return Err(UsageError::new("--environment is empty")),
@@ -720,8 +731,46 @@ pub(super) fn parse(
         allow_large,
         timings,
         no_focus,
+        repo,
     })))
 }
+
+/// `--repo` and `--ref` as one ask: `OWNER/NAME` (`@REF` or `--ref REF`), never with another
+/// folder flag (`folder`), and `--ref` only with `--repo`.
+fn repo_ask(
+    repo: Option<String>,
+    reference: Option<String>,
+    folder: bool,
+) -> Result<Option<(String, Option<String>)>, UsageError> {
+    let Some(repo) = repo else {
+        return match reference {
+            Some(_) => Err(UsageError::new("--ref goes with --repo")),
+            None => Ok(None),
+        };
+    };
+    if folder {
+        return Err(UsageError::new(REPO_WITH_FOLDER));
+    }
+    let (repo, inline) = match repo.split_once('@') {
+        Some((repo, at)) => (repo.to_owned(), Some(at.to_owned())),
+        None => (repo, None),
+    };
+    let reference = match (inline, reference) {
+        (Some(_), Some(_)) => return Err(UsageError::new("give REPO@REF or --ref REF, not both")),
+        (inline, reference) => inline.or(reference).filter(|r| !r.is_empty()),
+    };
+    if !super::chat_cd::plain(&repo) || !repo.contains('/') {
+        return Err(UsageError::new(format!("--repo {repo:?}: OWNER/NAME")));
+    }
+    if reference.as_deref().is_some_and(|r| !super::chat_cd::plain(r)) {
+        return Err(UsageError::new("--ref: a branch, tag or commit"));
+    }
+    Ok(Some((repo, reference)))
+}
+
+/// Refused: `--repo` with another folder.
+pub(super) const REPO_WITH_FOLDER: &str = "--repo starts the chat in a clone of the repository on the machine; not with --cwd, \
+     --from-folder or --no-folder";
 
 /// Refused: `--no-folder` with a folder.
 pub(super) const NO_FOLDER_WITH_FOLDER: &str = "--no-folder starts the chat in a fresh folder of its own on the machine; not with --cwd or \
@@ -1974,6 +2023,19 @@ fn steps(
     if let Err(outcome) = apply_settings(runner, request, machine_id, session, &answer, deadline) {
         return outcome;
     }
+    // `--repo`: the clone, and the chat in it, before anything is sent (in_clone).
+    let (session, tab) = match &request.repo {
+        Some(repo) => match in_clone(runner, machine_id, session, repo, &mut answer, deadline) {
+            Ok(moved) => {
+                progress.chat = Some((machine_id.to_owned(), moved.clone(), answer.clone()));
+                super::last_chat::remember(&moved, Some(machine_id));
+                (moved, None)
+            }
+            Err(outcome) => return outcome,
+        },
+        None => (session.to_owned(), internal::chat_tab(&started)),
+    };
+    let session = session.as_str();
 
     let Some(prompt) = request.prompt.as_deref() else {
         // No prompt: the chat is ready once start-session returned; `--wait` has no turn to wait on.
@@ -1998,7 +2060,6 @@ fn steps(
     if deadline.passed(runner) {
         return out_of_time(request, &Machine::Target(machine_id.to_owned()), answer);
     }
-    let tab = internal::chat_tab(&started);
     send_prompt(
         runner,
         request,
@@ -2008,6 +2069,68 @@ fn steps(
         deadline,
         progress,
     )
+}
+
+/// `--repo` on a chat that just started and has been sent nothing: the machine's Add repository
+/// clones it into `~/chats/SESSION/NAME`, and the chat goes on in the clone as a new session
+/// (`cmux chat cd SESSION --repo`, chat_cd.rs), so the first prompt runs there. The started session,
+/// empty, is stopped when idle (it stays resumable). `answer` becomes the chat in the clone; `Err` is
+/// the failure, naming the chat that started and the `cmux chat cd` that tries the clone again.
+fn in_clone(
+    runner: &mut dyn Runner,
+    machine_id: &str,
+    session: &str,
+    (repo, reference): &(String, Option<String>),
+    answer: &mut Value,
+    deadline: Deadline,
+) -> Result<String, Outcome> {
+    let cd = super::chat_cd::Cd {
+        session: session.to_owned(),
+        folder: super::chat_cd::Folder::Repo { repo: repo.clone(), reference: reference.clone() },
+        on: Some(format!("vm:{machine_id}")),
+        timeout: deadline.bound(runner, super::chat_cd::DEFAULT_TIMEOUT),
+    };
+    let moved = match super::chat_cd::run(runner, &cd, machine_id) {
+        Ok(moved) => moved,
+        Err(mut error) => {
+            let again = format!(
+                "cmux chat cd {session} --repo {repo}{} --on vm:{machine_id}",
+                reference.as_ref().map_or_else(String::new, |r| format!(" --ref {r}"))
+            );
+            if let Some(map) = error.as_object_mut() {
+                let details = map.entry("details").or_insert_with(|| json!({}));
+                if let Some(details) = details.as_object_mut() {
+                    details.insert("chat".to_owned(), answer.clone());
+                    details.insert("again".to_owned(), json!(again));
+                }
+            }
+            return Err(Outcome::Failed { error, exit: 1 });
+        }
+    };
+    let Some(new) = at(&moved, "session_id").as_str().map(str::to_owned) else {
+        return Err(failed(
+            "chat_cd.fork_failed",
+            "the chat did not go on in the clone",
+            json!({"chat": answer, "answer": moved}),
+            1,
+        ));
+    };
+    // Best effort: the empty first session is stopped only while idle; a failure changes nothing.
+    let _ = exec(
+        runner,
+        machine_id,
+        &format!(
+            "{GUEST_PRELUDE}\"$c\" acp session stop {} --if-idle >/dev/null 2>&1; echo \"@@exit $?\"",
+            shell_quote(session)
+        ),
+    );
+    answer.set("session_id", json!(new));
+    answer.set("started_as", json!(session));
+    answer.set("cwd", at(&moved, "cwd").clone());
+    answer.set("folder", json!("repo"));
+    answer.set("repo", at(&moved, "repo").clone());
+    answer.set("follow_up", follow_ups(machine_id, &new));
+    Ok(new)
 }
 
 /// The answer for a start the app answered `pending` for: where it is stuck, and the same command again to keep
@@ -2415,6 +2538,7 @@ pub(super) fn send(
         allow_large: false,
         timings: false,
         no_focus: false,
+        repo: None,
     };
     send_to(runner, &request, machine_id, session)
 }

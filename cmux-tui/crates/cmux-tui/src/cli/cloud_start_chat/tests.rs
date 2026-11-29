@@ -170,6 +170,7 @@ fn parse_takes_the_prompt_and_defaults_to_claude_on_a_new_machine() {
             allow_large: false,
             timings: false,
             no_focus: false,
+            repo: None,
         }
     );
     let parsed = request(&[
@@ -3376,6 +3377,7 @@ fn a_prompt_to_a_running_chat_on_a_vm_sends_and_waits_without_a_start() {
         allow_large: false,
         timings: false,
         no_focus: false,
+        repo: None,
     };
     let Outcome::Done(answer) = send_to(&mut fake, &asked, "vm-1", "sess-1") else {
         panic!("{:?}", fake.ran)
@@ -3419,6 +3421,7 @@ fn a_send_to_a_running_chat_past_its_deadline_sends_nothing_and_says_how_to_send
         allow_large: false,
         timings: false,
         no_focus: false,
+        repo: None,
     };
     let big = big_prompt(200 * 1024);
     let piece = exec_out(&format!("@@size {}\n", big.len()));
@@ -4428,4 +4431,32 @@ fn a_refused_effort_sends_nothing_and_names_the_chat() {
     assert!(message.contains("unknown value turbo") && message.contains("sess-1"), "{message}");
     assert_eq!(error["details"]["answer"]["session_id"], "sess-1");
     assert_eq!(fake.ran.len(), 3, "no send after the refusal: {:?}", fake.ran);
+}
+
+// Leo, 2026-11-29: "autocloud needs to be able to be at least as good if not better than lane start".
+#[test]
+fn repo_is_one_ask_with_its_ref_and_no_other_folder() {
+    let parse_ok = |words: &[&str]| parse(&strings(words), || Ok(String::new()));
+    let Ok(Parsed::Run(asked)) = parse_ok(&["--repo", "manaflow-ai/cmux", "-p", "go"]) else {
+        panic!("--repo parses");
+    };
+    assert_eq!(asked.repo, Some(("manaflow-ai/cmux".to_owned(), None)));
+    for words in [
+        &["--repo", "o/n@main", "-p", "go"][..],
+        &["--repo", "o/n", "--ref", "main", "-p", "go"],
+        &["--repo=o/n", "--ref=main", "-p", "go"],
+    ] {
+        let Ok(Parsed::Run(asked)) = parse_ok(words) else { panic!("{words:?} parses") };
+        assert_eq!(asked.repo, Some(("o/n".to_owned(), Some("main".to_owned()))), "{words:?}");
+    }
+    for refused in [
+        &["--repo", "o/n", "--cwd", "/w", "-p", "go"][..],
+        &["--repo", "o/n", "--no-folder", "-p", "go"],
+    ] {
+        assert_eq!(parse_ok(refused).unwrap_err().0, REPO_WITH_FOLDER, "{refused:?}");
+    }
+    assert!(parse_ok(&["--ref", "main", "-p", "go"]).is_err());
+    assert!(parse_ok(&["--repo", "nope", "-p", "go"]).is_err());
+    assert!(parse_ok(&["--repo", "o/n@main", "--ref", "dev", "-p", "go"]).is_err());
+    assert!(TAKES_VALUE.contains(&"--repo") && TAKES_VALUE.contains(&"--ref"));
 }
