@@ -995,3 +995,5 @@ private extension FeedItem.Kind {
         return false
     }
 }
+
+// ios-fast base probe (ask-02dd2cc9ee): not for merge.
