@@ -9,7 +9,7 @@
 
 use super::Origin;
 use crate::hub::Hub;
-use crate::placement::{Candidate, Work};
+use crate::placement::{Candidate, Work, local_share};
 use crate::rpc::RpcError;
 use cmux_host_budget::place::{
     Asked, Headroom, HereBudget, Inputs, Override, Room, Setting, Work as BudgetWork, decide,
@@ -106,12 +106,20 @@ fn leave_out(
     (kept, left_out.into_iter().map(|c| c.name).collect())
 }
 
-/// This machine as a candidate, with its health read now.
+/// This machine as a candidate, with its health read now. While AutoCloud is on, the reading
+/// also carries `localShare`: the share setting and what cmux and its agents use now, which
+/// `placement::weigh` turns into one more room term (`placement/local_share.rs`).
 async fn this_machine(hub: &Hub) -> Candidate {
+    let mut health = super::peer_status::host_health(hub, Origin::Peer).await;
+    if let Some(percent) = local_share::read_now()
+        && let Some(o) = health.as_object_mut()
+    {
+        o.insert("localShare".into(), share_usage(hub, percent).await.to_json());
+    }
     Candidate {
         name: crate::hub::host_label().to_owned(),
         local: true,
-        health: super::peer_status::host_health(hub, Origin::Peer).await,
+        health,
         health_at: Some(crate::store::now_ms()),
         via_hub: false,
         unreachable: None,
@@ -503,3 +511,68 @@ pub(super) async fn auto_host(
 #[cfg(test)]
 #[path = "place_tests.rs"]
 mod tests;
+
+/// The last CPU reading of cmux's and its agents' processes: (monotonic ns, pid -> CPU ns).
+type CpuReading = (u64, std::collections::HashMap<u32, u64>);
+static LAST_CPU: std::sync::Mutex<Option<CpuReading>> = std::sync::Mutex::new(None);
+
+/// A CPU reading older than this is too stale to average over: the share models the cores used
+/// from the live count instead until the next reading.
+const CPU_READING_MAX_AGE_NS: u64 = 10 * 60 * 1_000_000_000;
+
+/// What cmux (this daemon) and its agents' process trees use now, for AutoCloud's local share.
+/// RAM is their resident memory now; cores are their CPU time since the previous reading
+/// (none on the first, or past `CPU_READING_MAX_AGE_NS`). One process scan per placement.
+async fn share_usage(hub: &Hub, percent: u8) -> local_share::Usage {
+    let (live, starting) =
+        hub.share_sessions(crate::store::now_ms(), local_share::STARTING_WINDOW_MS);
+    let mut roots = vec![std::process::id()];
+    for s in &live {
+        if let Some(Some(pid)) = s.agent_root_pid(std::time::Duration::from_millis(50)).await {
+            roots.push(pid);
+        }
+    }
+    let count = live.len() as u64;
+    let read = tokio::task::spawn_blocking(move || {
+        use cmux_tui_platform::process_resources::{Sampler, monotonic_now_ns};
+        let sampler = Sampler::new();
+        let now = monotonic_now_ns();
+        let mut cpu = std::collections::HashMap::new();
+        let mut ram = 0u64;
+        for (i, root) in roots.iter().enumerate() {
+            // This daemon alone: its tree may hold agents a live session already counts.
+            let pids: Vec<u32> = if i == 0 {
+                vec![*root]
+            } else {
+                sampler.tree(*root).nodes.iter().map(|n| n.pid).collect()
+            };
+            for pid in pids {
+                if cpu.contains_key(&pid) {
+                    continue;
+                }
+                if let Some(s) = sampler.sample(pid) {
+                    ram = ram.saturating_add(s.memory_bytes);
+                    cpu.insert(pid, s.cpu_ns);
+                }
+            }
+        }
+        let mut last = LAST_CPU.lock().unwrap_or_else(|e| e.into_inner());
+        let cores = match last.as_ref() {
+            Some((at, before)) if now > *at && now - *at <= CPU_READING_MAX_AGE_NS => {
+                let spent: u64 = cpu
+                    .iter()
+                    // A process new since then (a build's compilers come and go) counts all of
+                    // its time.
+                    .map(|(pid, ns)| ns.saturating_sub(before.get(pid).copied().unwrap_or(0)))
+                    .sum();
+                Some(spent as f64 / (now - *at) as f64)
+            }
+            _ => None,
+        };
+        *last = Some((now, cpu));
+        (cores, (ram > 0).then_some(ram as f64))
+    })
+    .await;
+    let (used_cores, used_ram_bytes) = read.unwrap_or((None, None));
+    local_share::Usage { percent, used_cores, used_ram_bytes, live: count, starting }
+}

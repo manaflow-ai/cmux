@@ -54,6 +54,7 @@ pub mod exec_conformance;
 pub mod exec_conformance_report;
 pub mod exec_conformance_tree;
 pub mod exec_router;
+pub mod local_share;
 pub(crate) mod move_targets;
 pub mod reach;
 pub mod run_vm;
@@ -803,6 +804,9 @@ struct Weighed {
     /// Its AutoCloud enrollment block from the reading (`autocloud_enroll.rs`), as it said it;
     /// null from a machine on an older build: `place_mode`'s enrolled tier.
     auto_cloud: Value,
+    /// This machine's AutoCloud local-share budget (`local_share.rs`), only while AutoCloud is
+    /// on: its host row's `share`, and one more room term.
+    share: Option<local_share::Budget>,
 }
 
 impl Weighed {
@@ -860,6 +864,7 @@ fn weigh(c: &Candidate, lanes: Option<Lanes>, work: Work) -> Weighed {
         why: String::new(),
         ram_free: None,
         auto_cloud: h.get("autoCloud").cloned().unwrap_or(Value::Null),
+        share: None,
     };
     let Some(lanes) = lanes else {
         w.refused = Some("not a lane host (no lanes entry in fleet-registry.json)".into());
@@ -903,6 +908,31 @@ fn weigh(c: &Candidate, lanes: Option<Lanes>, work: Work) -> Weighed {
     if let Some(free) = reading(h, "/disk/freeBytes") {
         parts.push(format!("{:.0} GB disk free", free / GB));
         rooms.push(("disk", (free / GB - lanes.free_gb_floor) / lanes.disk_per_lane_gb));
+    }
+    // AutoCloud's local share: on this machine only, and only when its reading carries the block
+    // (`server/place.rs` adds it while `cloud.autoCloud` is on). Off, nothing here changes.
+    if c.local
+        && let Some(usage) = local_share::Usage::of_health(h)
+    {
+        let per_lane = local_share::Lane {
+            cores: lanes.cores_per_lane,
+            ram_gb: lanes.per_lane_gb,
+            disk_gb: lanes.disk_per_lane_gb,
+        };
+        let need = match work {
+            Work::Agent => per_lane,
+            Work::Build => local_share::Lane {
+                cores: local_share::BUILD_CORES.max(lanes.cores_per_lane),
+                ram_gb: lanes.build_peak_gb,
+                disk_gb: lanes.disk_per_lane_gb,
+            },
+        };
+        let budget = local_share::budget(&usage, local_share::Axes::capacity_of(h), per_lane, need);
+        parts.push(budget.line());
+        if let Some(r) = budget.room {
+            rooms.push(("share", r));
+        }
+        w.share = Some(budget);
     }
     // Headroom, as lane_admission's `headroom_short` judges it: the reading shows room for a lane
     // in RAM, CPU and disk, within its budget and its swap limit. Past `max_lanes` only it admits
@@ -953,7 +983,11 @@ fn weigh(c: &Candidate, lanes: Option<Lanes>, work: Work) -> Weighed {
     } else if let (Some((what, _)), Some(r)) = (tightest, room)
         && r < 1.0
     {
-        w.refused = Some(format!("no room: {what} is the limit"));
+        w.refused = match (what, &w.share) {
+            ("share", Some(b)) => b.refusal(),
+            _ => None,
+        }
+        .or_else(|| Some(format!("no room: {what} is the limit")));
         w.load = true;
     }
     w
@@ -1129,6 +1163,9 @@ pub fn place_demoting(
             "cost": cost::host_cost(registry, &w.name, w.local, work),
             // Its remote chain's recent refusal: it goes after every other host (`place_demoting`).
             "demoted": w.demoted,
+            // This machine's AutoCloud local-share budget (`local_share.rs`); null with AutoCloud
+            // off or on another host. The Session Info slider shows it.
+            "share": w.share.as_ref().map(local_share::Budget::to_json),
         })).collect::<Vec<_>>(),
     })
 }

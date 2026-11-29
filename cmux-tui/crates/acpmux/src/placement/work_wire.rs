@@ -84,6 +84,7 @@ pub fn sample(probe: &dyn Probe, os: Os) -> Host {
         battery_percent: None,
         person_cpu_share: 0.0,
         person_heavy: false,
+        share_left: None,
     };
     match os {
         Os::Linux => {
