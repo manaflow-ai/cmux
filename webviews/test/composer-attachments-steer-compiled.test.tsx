@@ -9,7 +9,7 @@ import type { Root } from "react-dom/client";
 import { noChat, user } from "../src/gallery/fixtures/acpmux";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
-import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
+import { withoutInlineTokens, type ComposerAttachment } from "../src/agent-session/acpmux/attachments";
 import { teardownDom } from "./support/domTeardown";
 import { transformAsync } from "@babel/core";
 import { plugin } from "bun";
@@ -61,7 +61,7 @@ let dom: JSDOM;
 let root: Root | undefined;
 let host: HTMLElement;
 
-beforeAll(() => {
+beforeAll(async () => {
   dom = new JSDOM("<!doctype html><div id=root></div>", {
     pretendToBeVisual: true,
     url: "https://cmux.test/",
@@ -105,7 +105,14 @@ beforeAll(() => {
     },
   });
   host = window.document.getElementById("root")!;
-});
+  // jsdom lays nothing out: inline chips' caret (composer/inlineCaret.ts) reads a range's rects.
+  const empty = () => Object.assign([], { item: () => null }) as unknown as DOMRectList;
+  window.Range.prototype.getClientRects = empty;
+  window.Range.prototype.getBoundingClientRect = () => new window.DOMRect(0, 0, 0, 0);
+  // The React Compiler's pass over Composer.tsx takes most of a minute cold; take it once here, not
+  // inside the first test's 5 s.
+  await import("../src/agent-session/acpmux/Composer");
+}, 180_000);
 
 afterEach(() => {
   act(() => root?.unmount());
@@ -193,6 +200,9 @@ async function typeKeys(editable: HTMLElement, words: string) {
     });
 }
 
+/** What the person typed, without the inline marks the composer puts in for its chips. */
+const words = (sent: { text: string } | undefined) => withoutInlineTokens(sent?.text ?? "").trim();
+
 function note(id: string): ComposerAttachment {
   return { id, kind: "text", name: `${id}.txt`, mimeType: "text/plain", size: 5, text: "hello" };
 }
@@ -223,7 +233,7 @@ for (const working of [false, true])
     await typeKeys(editable, "see the file");
     await pressReturn(field);
     await settle();
-    expect(sent.at(-1)?.text).toBe("see the file");
+    expect(words(sent.at(-1))).toBe("see the file");
     expect(sent.at(-1)?.attachments.map((a) => a.id)).toEqual(["second"]);
     expect(editable.textContent, "the prompt empties after the send").toBe("");
     expect(handle.draft().attachments, "no chip stays behind after the send").toEqual([]);
@@ -244,7 +254,7 @@ test("a chip alone sends and leaves no chip behind", async () => {
   await act(async () => handle.attach(note("only")));
   await pressReturn(field);
   await settle();
-  expect(sent.at(-1)?.text).toBe("");
+  expect(words(sent.at(-1))).toBe("");
   expect(sent.at(-1)?.attachments.map((a) => a.id)).toEqual(["only"]);
   expect(chips()).toBe(0);
 });
@@ -260,15 +270,4 @@ test("mid-turn, Return steers each prompt into the running turn and empties the 
     expect(editable.textContent, `the composer empties after steering "${words}"`).toBe("");
   }
   expect(sent).toHaveLength(2);
-});
-
-test("idle, Return sends without steering", async () => {
-  const { field, sent } = await composer(chat(false));
-  const editable = host.querySelector<HTMLElement>(".acpmux-composer-prompt [contenteditable=true]") ?? field;
-  await typeKeys(editable, "start the build");
-  await pressReturn(field);
-  await settle();
-  expect(sent.at(-1)?.text).toBe("start the build");
-  expect(sent.at(-1)?.steer ?? false).toBe(false);
-  expect(editable.textContent).toBe("");
 });

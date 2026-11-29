@@ -79,7 +79,8 @@ function stableBindings(fnPath) {
     const id = declarator.node.id;
     if (hook === "useState" && id.type === "ArrayPattern") {
       const [value, setter] = id.elements;
-      if (value?.type === "Identifier" && value.name === name && !setter) stable.set(binding, "useState with no setter");
+      if (value?.type === "Identifier" && value.name === name && !setter)
+        stable.set(binding, "useState with no setter");
     } else if (hook === "useMemo" && id.type === "Identifier") {
       const deps = init.arguments[1];
       if (deps?.type === "ArrayExpression" && deps.elements.length === 0) stable.set(binding, "useMemo(..., [])");

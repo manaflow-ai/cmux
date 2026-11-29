@@ -26,13 +26,7 @@ function PictureCropGallery({ width, height, crop: initial = CENTERED }: Props) 
   // stable-ref-read: `strings` is built once from a fixed table, and `t` is pure.
   const labels = { zoom: strings.t("chief.picture.zoom"), hint: strings.t("chief.picture.cropHint") };
   return (
-    <PictureCrop
-      url={sample(width, height)}
-      size={{ width, height }}
-      crop={crop}
-      onChange={setCrop}
-      labels={labels}
-    />
+    <PictureCrop url={sample(width, height)} size={{ width, height }} crop={crop} onChange={setCrop} labels={labels} />
   );
 }
 
