@@ -62,10 +62,12 @@ async fn a_model_call_goes_to_the_hub_origin_with_the_routes_placeholder_header(
     assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
     let ours = crate::joined_model_plane::header_value();
     let upstream_host = origin.trim_start_matches("http://");
-    assert!(
-        reply.contains(&format!("POST /v1/messages?beta=true route={ours} host={upstream_host} body=hello")),
-        "the agent's Host and header never reach the hub; the placeholder does: {reply}"
-    );
+    // The upstream answers in two chunks (head, then the body it read), so the body follows a
+    // chunk-size line: the stream is carried chunk by chunk, not buffered whole.
+    let head = format!("POST /v1/messages?beta=true route={ours} host={upstream_host} body=");
+    let at = reply.find(&head);
+    assert!(at.is_some(), "the agent's Host and header never reach the hub; the placeholder does: {reply}");
+    assert!(reply[at.unwrap() + head.len()..].contains("\r\nhello\r\n"), "body carried: {reply}");
     assert!(!reply.contains("agent-made-up"), "{reply}");
 }
 
