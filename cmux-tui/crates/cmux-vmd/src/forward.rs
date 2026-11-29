@@ -209,8 +209,8 @@ async fn serve<B: ForwardBackend>(
     port: u16,
     mut client: TcpStream,
 ) -> anyhow::Result<()> {
-    let _awake = backend.hold_awake(id).await?;
-    let upstream = backend.upstream(id, port)?;
+    let _awake = backend.hold_awake(id).await.map_err(|e| anyhow::anyhow!("wake: {e}"))?;
+    let upstream = backend.upstream(id, port).map_err(|e| anyhow::anyhow!("{e}"))?;
     let mut guest = connect(upstream).await?;
     let _ = client.set_nodelay(true);
     let _ = guest.set_nodelay(true);
