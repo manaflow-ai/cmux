@@ -39,9 +39,6 @@ pub(crate) const TRANSACTION_FIELD: &str = "frontend_browser_transaction";
 /// if you could literally open the tab right after your existing tab").
 pub(crate) const PUBLIC_AFTER_FIELD: &str = "after";
 
-/// Advertised by `identify` once `tab.create_browser` takes [`PUBLIC_AFTER_FIELD`].
-pub(crate) const TAB_CREATE_BROWSER_AFTER_CAPABILITY: &str = "tab-create-browser-after-v1";
-
 /// The surface of the public tab id `tab`, which must be a tab of `pane`.
 pub(crate) fn public_after_in_pane(
     state: &State,
