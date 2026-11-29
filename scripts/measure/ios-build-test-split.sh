@@ -51,15 +51,15 @@ for i in $(seq 1 "$runs"); do
   rows+=("test | test $i | $s s | exit $rc"); plain+=("$s")
 done
 sum() { local n=0 x; for x in "$@"; do n=$((n + x)); done; echo $n; }
-total_split=$(sum "${split[@]}") total_test=$(sum "${plain[@]}")
+total_split=$(sum ${split[@]+"${split[@]}"}) total_test=$(sum ${plain[@]+"${plain[@]}"})
 {
   echo "| way | xcodebuild | wall | exit |"
   echo "|---|---|---|---|"
-  for r in "${rows[@]}"; do echo "| $r |"; done
+  for r in ${rows[@]+"${rows[@]}"}; do echo "| $r |"; done
   echo
   echo "split total ${total_split} s (build-for-testing ${split[0]} s + ${runs} test-without-building), test total ${total_test} s (${runs} x test); first run: split $((split[0] + split[1])) s, test ${plain[0]} s"
 } | tee "$out/split.md"
 python3 -I -c 'import json,sys; a=sys.argv; print(json.dumps({"suite": a[1], "runs": int(a[2]), "split_s": [int(x) for x in a[3].split()], "test_s": [int(x) for x in a[4].split()], "host": a[5]}))' \
-  "$suite" "$runs" "${split[*]}" "${plain[*]}" "$(hostname -s)" | tee "$out/split.json"
+  "$suite" "$runs" "${split[*]-}" "${plain[*]-}" "$(hostname -s)" | tee "$out/split.json"
 xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true
 exit $status
