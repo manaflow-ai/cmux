@@ -57,6 +57,7 @@ pub(crate) fn keepalive_tick(
 
 /// The kept circuits this machine serves, for [`announce_pausing`].
 fn served() -> &'static Mutex<Vec<Weak<Mux>>> {
+    // test-hook-allow: holds no hook; the circuits this process serves, each added by its own serve, none replaced
     static SERVED: std::sync::OnceLock<Mutex<Vec<Weak<Mux>>>> = std::sync::OnceLock::new();
     SERVED.get_or_init(|| Mutex::new(Vec::new()))
 }
