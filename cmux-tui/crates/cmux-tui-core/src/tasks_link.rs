@@ -83,7 +83,7 @@ pub(crate) fn call(
     operation: &str,
     mut params: serde_json::Map<String, Value>,
 ) -> Result<Value, ResourceError> {
-    let link = &mux.control_clients.tasks;
+    let link = &mux.tasks;
     let socket = link.socket().map_err(|message| unreachable(operation, message))?;
     if operation == "tasks.snapshot" {
         if !params.is_empty() {
@@ -198,7 +198,7 @@ fn snapshot(
     socket: &std::path::Path,
     operation: &str,
 ) -> Result<Value, ResourceError> {
-    let watching = mux.control_clients.tasks.watching.clone();
+    let watching = mux.tasks.watching.clone();
     let mut running = watching.lock().unwrap_or_else(PoisonError::into_inner);
     let mut conn = connect(socket, operation)?;
     let snapshot = read_snapshot(&mut conn, operation)?;
