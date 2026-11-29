@@ -44,7 +44,8 @@ pub struct HostCapacity {
     pub reserve_mib: u64,
     /// Guest memory the daemon may hand out.
     pub max_mem_mib: u64,
-    /// Guest memory held by machines (running and paused) and by creates and forks still on their way up.
+    /// Guest memory a create cannot get: machines resident in RAM and creates on their way up, less
+    /// machines paused in memory that a full host writes to disk to make room (`evict_paused`).
     pub committed_mib: u64,
     pub vcpus_total: u32,
     pub vcpus_committed: u32,
@@ -55,6 +56,87 @@ pub struct HostCapacity {
 
 fn yes() -> bool {
     true
+}
+
+/// The file in the daemon root that drains a host from placement: `accepting: false`. A create sent
+/// straight to the host still works, so draining never breaks a caller that names the host.
+pub const DRAIN_FILE: &str = "drain";
+
+fn num(v: &serde_json::Value, path: &[&str]) -> u64 {
+    path.iter().fold(v, |v, k| &v[*k]).as_u64().unwrap_or(0)
+}
+
+/// The host's total RAM, MiB (`/proc/meminfo` MemTotal).
+pub fn mem_total_mib() -> Option<u64> {
+    let info = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let kb: u64 = info
+        .lines()
+        .find_map(|l| l.strip_prefix("MemTotal:"))?
+        .trim()
+        .trim_end_matches("kB")
+        .trim()
+        .parse()
+        .ok()?;
+    Some(kb / 1024)
+}
+
+/// The kernel's hostname: a host's own name in its record (the fleet's `--host NAME` wins over it).
+pub fn kernel_hostname() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .map(|s| s.trim().to_owned())
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "localhost".into())
+}
+
+/// What the host reads off itself for its record, beside the daemon's own books.
+#[derive(Debug, Clone)]
+pub struct HostFacts {
+    pub name: String,
+    pub accepting: bool,
+    pub mem_total_mib: Option<u64>,
+    pub threads: u64,
+    pub at_unix_ms: u64,
+}
+
+impl HostCapacity {
+    /// A `vmd-capacity/v1` record from the daemon's two books: `view` is `Host::capacity` (`GET
+    /// /v1/host`: budget, resident, reserved, machines by state, slots) and `contract` is
+    /// `Host::contract_capacity` (the own-host contract's `GET /v1/capacity`: `mem_mib_free` with
+    /// evictable paused machines counted free, `vcpus_free`). Committed memory is the budget less
+    /// what a create can get, so placement counts exactly what `Host::reserve_evicting` admits.
+    pub fn from_books(
+        view: &serde_json::Value,
+        contract: &serde_json::Value,
+        f: &HostFacts,
+    ) -> Self {
+        let budget = num(view, &["mem_mib", "budget"]);
+        let free = num(contract, &["mem_mib_free"]).min(budget);
+        let total = f.mem_total_mib.unwrap_or(budget).max(budget);
+        let slots_left = num(view, &["slots", "total"])
+            .saturating_sub(num(view, &["slots", "used"]))
+            + num(view, &["slots", "warm"]);
+        let paused = num(view, &["machines", "paused_in_memory"])
+            + num(view, &["machines", "paused_on_disk"]);
+        let threads = f.threads;
+        Self {
+            schema: CAPACITY_SCHEMA.to_owned(),
+            host: f.name.clone(),
+            at_unix_ms: f.at_unix_ms,
+            accepting: f.accepting,
+            mem_total_mib: total,
+            reserve_mib: total - budget,
+            max_mem_mib: budget,
+            committed_mib: budget - free,
+            vcpus_total: u32::try_from(threads).unwrap_or(u32::MAX),
+            vcpus_committed: u32::try_from(threads.saturating_sub(num(contract, &["vcpus_free"])))
+                .unwrap_or(u32::MAX),
+            machines_running: u32::try_from(num(view, &["machines", "running"]))
+                .unwrap_or(u32::MAX),
+            machines_paused: u32::try_from(paused).unwrap_or(u32::MAX),
+            net_slots_free: u32::try_from(slots_left).unwrap_or(u32::MAX),
+        }
+    }
 }
 
 impl HostCapacity {
@@ -231,7 +313,7 @@ pub fn placeable(hosts: &[HostCapacity], class: &Class, policy: Policy) -> u64 {
     let bound: u64 = sim.iter().filter(|h| h.accepting).map(|h| h.slots_free(class)).sum();
     while n < bound {
         let Decision::Place { host } = place(&sim, class, policy) else { break };
-        let h = sim.iter_mut().find(|h| h.host == host).expect("placed on a known host");
+        let Some(h) = sim.iter_mut().find(|h| h.host == host) else { break };
         h.committed_mib += class.mem_mib;
         h.net_slots_free = h.net_slots_free.saturating_sub(1);
         n += 1;
@@ -313,6 +395,47 @@ mod tests {
     }
 
     #[test]
+    fn a_record_from_the_daemons_books() {
+        let view = serde_json::json!({
+            "mem_mib": {"budget": 40960, "resident": 12288, "reserved": 4096, "free": 24576},
+            "machines": {"running": 2, "paused_in_memory": 1, "paused_on_disk": 3},
+            "slots": {"total": 16384, "used": 12, "warm": 8},
+        });
+        // One 4 GiB machine paused in memory is evictable, so the contract counts it free.
+        let contract =
+            serde_json::json!({"vcpus_free": 92, "mem_mib_free": 28672, "vms": 6, "max_vms": 13});
+        let f = HostFacts {
+            name: "h".into(),
+            accepting: true,
+            mem_total_mib: Some(43008),
+            threads: 96,
+            at_unix_ms: 7,
+        };
+        let h = HostCapacity::from_books(&view, &contract, &f);
+        assert_eq!((h.max_mem_mib, h.committed_mib, h.free_mib()), (40960, 12288, 28672));
+        assert_eq!((h.mem_total_mib, h.reserve_mib), (43008, 2048));
+        assert_eq!((h.vcpus_total, h.vcpus_committed), (96, 4));
+        assert_eq!((h.machines_running, h.machines_paused), (2, 4));
+        assert_eq!(h.net_slots_free, 16384 - 12 + 8);
+        assert_eq!(h.slots_free(&c24()), 7);
+        // No MemTotal: the budget stands in, and the reserve reads 0 rather than wrapping.
+        let h = HostCapacity::from_books(&view, &contract, &HostFacts { mem_total_mib: None, ..f });
+        assert_eq!(h.reserve_mib, 0);
+        let empty = HostCapacity::from_books(
+            &serde_json::json!({}),
+            &serde_json::json!({}),
+            &HostFacts {
+                name: "e".into(),
+                accepting: true,
+                mem_total_mib: None,
+                threads: 0,
+                at_unix_ms: 0,
+            },
+        );
+        assert_eq!((empty.max_mem_mib, empty.committed_mib, empty.net_slots_free), (0, 0, 0));
+    }
+
+    #[test]
     fn class_parse() {
         assert_eq!(c24(), Class { name: "2x4".into(), vcpus: 2, mem_mib: 4096 });
         assert_eq!(Class::parse("0x4"), None);
@@ -371,7 +494,7 @@ mod tests {
         assert_eq!((f.slots_free, f.placeable_slots, f.reserve_slots), (3, 2, 1));
         let p = Policy { min_spare: 2 };
         assert_eq!(placeable(&hosts, &c24(), p), 1);
-        let mut one_left = hosts.clone();
+        let mut one_left = hosts;
         one_left[0].committed_mib = 8 * GIB;
         assert!(matches!(
             place(&one_left, &c24(), Policy::default()),

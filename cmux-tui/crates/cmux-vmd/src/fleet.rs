@@ -5,7 +5,7 @@
 //! cmux-vmd fleet place VxG [same flags]
 //! ```
 //!
-//! `--host` reads `ORIGIN/v1/capacity` with the bearer token in `--token-file` (one token for every host,
+//! `--host` reads `ORIGIN/v1/placement` with the bearer token in `--token-file` (one token for every host,
 //! or `NAME=ORIGIN@PATH` for a host with its own). `--capacity-file` reads saved `vmd-capacity/v1` records
 //! (one object or an array), so a caller that already holds them (a fleet reconciler over ssh) needs no
 //! token. A host that does not answer, or whose record is older than `--max-age-s` (default 120), counts
@@ -96,7 +96,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args> {
     Ok(a)
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
@@ -253,14 +253,14 @@ async fn read_host(
     token: &str,
 ) -> Result<HostCapacity> {
     let r = client
-        .get(format!("{origin}/v1/capacity"))
+        .get(format!("{origin}/v1/placement"))
         .bearer_auth(token)
         .send()
         .await
-        .with_context(|| format!("GET {origin}/v1/capacity"))?;
+        .with_context(|| format!("GET {origin}/v1/placement"))?;
     let status = r.status();
     if !status.is_success() {
-        bail!("GET {origin}/v1/capacity: HTTP {status}");
+        bail!("GET {origin}/v1/placement: HTTP {status}");
     }
     let mut h: HostCapacity = r.json().await.context("vmd-capacity/v1 body")?;
     // The fleet's name wins over the host's own hostname, so the fill record matches the registry.

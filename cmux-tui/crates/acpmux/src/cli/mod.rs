@@ -86,6 +86,7 @@ pub(crate) mod new_relay;
 pub use crate::mesh_node_key;
 pub mod fork_run;
 pub mod gh_read;
+pub mod gh_write;
 pub mod notices;
 pub mod orchestrate;
 pub mod output;
