@@ -1495,14 +1495,7 @@ function BranchPicker({ branch }: { branch: string }) {
         <MenuButton className="acpmux-location-button ui-ghost ui-ghost-sm" label={t("changes.scope.branch")}>
           <LocationFace icon={<BranchIcon />} value={branch} chevron />
         </MenuButton>
-        <MenuPopup
-          side={side}
-          flip={flip}
-          anchor={anchor}
-          className="acpmux-menu acpmux-location-menu"
-          align="end"
-          resize={{ id: "composer.branch" }}
-        >
+        <MenuPopup side={side} flip={flip} anchor={anchor} className="acpmux-menu acpmux-location-menu" align="end">
           <MenuRadioGroup value={branch} onValueChange={() => undefined}>
             <MenuRadioItem value={branch} disabled className="acpmux-menu-item">
               <span className="acpmux-menu-text">
@@ -1923,7 +1916,8 @@ function LocationPicker({
         className="acpmux-menu acpmux-location-menu"
         side={side}
         flip={flip}
-        resize={{ id: "composer.location" }}
+        // A folder list grows with the person's folders, so it resizes; the Computer menu keeps its fit.
+        {...(kind === "computer" ? {} : { resize: { id: "composer.location" } })}
       >
         <Combobox
           key={addingExtra ? "extra" : "pick"}

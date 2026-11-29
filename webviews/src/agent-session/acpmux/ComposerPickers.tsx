@@ -1853,7 +1853,6 @@ function AccessMenu({
           side={newTab ? "bottom" : "top"}
           align="start"
           className="acpmux-access-menu"
-          resize={{ id: "composer.access" }}
           // ui-allow: 1 to 9 pick the mode in that place while the menu is open, as in Claude's mode menu.
           onKeyDown={(event) => {
             if (event.metaKey || event.ctrlKey || event.altKey || !/^[1-9]$/.test(event.key)) {
@@ -2373,7 +2372,6 @@ export function Picker({
   tooltip,
   shortcut,
   onOpen,
-  resizeId,
   returnHint = false,
   side = "top",
 }: {
@@ -2388,8 +2386,6 @@ export function Picker({
   /// The keycaps of the shortcut that opens it, shown after the tooltip (shortcuts.ts).
   shortcut?: string | undefined;
   onOpen?: () => void;
-  /// Resizable from its edges away from the button, its size kept under this name (ui/PopupResize.tsx).
-  resizeId?: string;
   /// The highlighted row ends in the Return keycap and its choice's `verb` (the + menu). Off: no hint.
   returnHint?: boolean;
   /// Where the menu opens: over the button (a composer's bar at the bottom of its pane), or under it (New Tab's +).
@@ -2454,7 +2450,6 @@ export function Picker({
           finalFocus={undefined}
           className={cx("acpmux-menu acpmux-picker-menu", className)}
           {...(menu ? { onKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => void menu.keyDown(event) } : {})}
-          {...(resizeId ? { resize: { id: resizeId } } : {})}
         >
           {heading && (
             <div className="acpmux-menu-heading" aria-hidden="true">
