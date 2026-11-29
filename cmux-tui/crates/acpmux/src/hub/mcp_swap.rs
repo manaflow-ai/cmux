@@ -29,8 +29,11 @@
 //!
 //! A turn that runs refuses the swap ([`crate::claude_stdio::MCP_SWAP_BUSY`]): a call on the old
 //! server would lose its answer; the next pass tries again. An agent host before this build
-//! answers `mcp_status` `method_not_found` and keeps its copy until its chat hibernates and
-//! resumes, which reads the file again.
+//! answers `mcp_status` `method_not_found`: when a server its harness started with is in none of
+//! its configs now (`LaunchServers::dropped_from`), its chat restarts once quiet
+//! (`Hub::respawn_when_quiet`, under every gate of an idle exit), and its resume reads them again.
+
+#![cfg(unix)]
 
 use super::*;
 use crate::claude_stdio::{MCP_SET_SERVERS, MCP_STATUS, MCP_SWAP_BUSY};
@@ -47,7 +50,7 @@ const SET_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
 /// What one chat's last look found, so a pass with nothing new asks it nothing: the agent it
 /// looked at, the config it read and that file's modification time.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct SwapSeen {
+pub(crate) struct SwapSeen {
     generation: u64,
     config: PathBuf,
     modified: Option<SystemTime>,
@@ -62,7 +65,7 @@ pub(crate) struct SwapPass {
     pub(crate) ended: usize,
     /// Chats in a turn, tried again next pass.
     pub(crate) busy: usize,
-    /// Chats whose agent host cannot swap (a build before this one).
+    /// Chats whose agent host cannot swap (a build before this one), marked to restart once quiet.
     pub(crate) old_hosts: usize,
 }
 
@@ -82,10 +85,11 @@ impl Hub {
         self.scope.spawn_until_cancelled("mcp-swap-sweep", async move {
             let mut every = tokio::time::interval(SWEEP_EVERY);
             every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut seen = HashMap::new();
             loop {
                 every.tick().await;
                 let Some(hub) = hub.upgrade() else { return };
-                let pass = hub.swap_moved_servers().await;
+                let pass = hub.swap_moved_servers(&mut seen).await;
                 if pass != SwapPass::default() {
                     tracing::info!(
                         swapped = pass.swapped,
@@ -99,25 +103,30 @@ impl Hub {
         });
     }
 
-    /// One pass over the live chats.
-    pub(crate) async fn swap_moved_servers(&self) -> SwapPass {
+    /// One pass over the live chats; `seen` keeps what each one's last look found.
+    pub(crate) async fn swap_moved_servers(
+        self: &Arc<Self>,
+        seen: &mut HashMap<String, SwapSeen>,
+    ) -> SwapPass {
         let mut pass = SwapPass::default();
         for session in self.live_session_handles() {
             if self.stopping.load(Ordering::SeqCst) {
                 break;
             }
-            self.swap_one(&session, &mut pass).await;
+            self.swap_one(&session, seen, &mut pass).await;
         }
         let live: HashSet<String> =
             self.live_session_handles().into_iter().map(|s| s.id.clone()).collect();
-        self.mcp_swap_seen
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .retain(|id, _| live.contains(id));
+        seen.retain(|id, _| live.contains(id));
         pass
     }
 
-    async fn swap_one(&self, session: &Arc<Session>, pass: &mut SwapPass) {
+    async fn swap_one(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        memo: &mut HashMap<String, SwapSeen>,
+        pass: &mut SwapPass,
+    ) {
         let Some(child) = session.child.lock().await.clone() else { return };
         let Some(pid) = child.pid else { return };
         if !child.is_alive().await {
@@ -135,8 +144,7 @@ impl Hub {
         if kind != Ok(crate::config::HarnessKind::ClaudeStdio) {
             return;
         }
-        let known =
-            self.mcp_swap_seen.lock().unwrap_or_else(|e| e.into_inner()).get(&session.id).cloned();
+        let known = memo.get(&session.id).cloned();
         let config = match known.as_ref().filter(|k| k.generation == child.generation) {
             Some(k) => Some(k.config.clone()),
             None => tokio::task::spawn_blocking(move || harness_config(pid)).await.ok().flatten(),
@@ -154,27 +162,39 @@ impl Hub {
         if known.as_ref() == Some(&seen) {
             return;
         }
-        let done = |hub: &Self| {
-            hub.mcp_swap_seen
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(session.id.clone(), seen.clone());
+        let mut done = || {
+            memo.insert(session.id.clone(), seen.clone());
         };
         if !user.values().any(by_url) {
-            return done(self);
+            return done();
         }
         let params = json!({"sessionId": meta.agent_session_id});
         let status = match child.request_within(MCP_STATUS, params, STATUS_WITHIN).await {
             Some(Ok(status)) => status,
             Some(Err(e)) if e.code == RpcError::method_not_found(MCP_STATUS).code => {
-                pass.old_hosts += 1;
-                return done(self);
+                // A host before this build cannot swap: its chat restarts once quiet when a server
+                // it started with is registered no more, and its resume reads the file again.
+                let was = child.launch.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                let kind = crate::config::HarnessKind::ClaudeStdio;
+                let now = crate::sidecar_census::LaunchServers::read_live(
+                    pid,
+                    meta.cwd.clone(),
+                    "claude".to_owned(),
+                    kind,
+                )
+                .await;
+                if was.zip(now).is_some_and(|(was, now)| was.dropped_from(&now)) {
+                    tracing::info!(session = %session.id, "MCP server moved: restart once quiet");
+                    self.respawn_when_quiet(session);
+                    pass.old_hosts += 1;
+                }
+                return done();
             }
             // No answer in time, or Claude Code's error: the next pass asks again.
             _ => return,
         };
         let own = own_servers(&crate::config::home(), &session.id);
-        let Some(plan) = plan(&status, &user, &own) else { return done(self) };
+        let Some(plan) = plan(&status, &user, &own) else { return done() };
         let params = json!({"sessionId": meta.agent_session_id, "servers": plan.servers});
         let answer = match child.request_within(MCP_SET_SERVERS, params, SET_WITHIN).await {
             Some(Ok(answer)) => answer,
@@ -206,12 +226,11 @@ impl Hub {
             argv.extend(args);
             ends.push(argv);
         }
-        #[cfg(unix)]
         if !ends.is_empty() {
             let ended = tokio::task::spawn_blocking(move || end_shadowed(pid, &ends)).await;
             pass.ended += ended.unwrap_or(0);
         }
-        done(self);
+        done();
     }
 }
 
@@ -249,7 +268,7 @@ pub(crate) fn user_servers(config: &Path) -> Map<String, Value> {
 
 /// The names of acpmux's own servers for `session` (its `--mcp-config` file): never set here.
 fn own_servers(home: &Path, session: &str) -> HashSet<String> {
-    user_servers(&crate::agent_tools::mcp_config_path(home, session)).into_keys().collect()
+    user_servers(&crate::agent_tools::mcp_config_path(home, session)).keys().cloned().collect()
 }
 
 /// What to set from `status` (Claude Code's `mcp_status` answer), given the user registrations
@@ -294,7 +313,6 @@ pub(crate) fn plan(
 }
 
 /// SIGTERM each direct child of `pid` whose argv is exactly one of `argvs`; how many.
-#[cfg(unix)]
 fn end_shadowed(pid: u32, argvs: &[Vec<String>]) -> usize {
     let Some(under) = crate::agent_host::tree::under(pid) else { return 0 };
     let mut ended = 0;
