@@ -1742,12 +1742,40 @@ def widen_sparse(tree: Path) -> None:
         git(tree, "sparse-checkout", "add", *missing)
 
 
-def tree_web_key(tree: Path) -> str | None:
-    """TREE's web source key as it is on disk, edits and untracked files included (web-bundle-key.py hashes
-    every file git sees under the bundle inputs), when CI published bundles for exactly that key; else None."""
-    script = tree / "scripts/cmux-next/web-bundle-key.py"
-    if not script.is_file():
+def clean_tree_identity(tree: Path) -> str | None:
+    """A name for what TREE's web source key reads when TREE is a git checkout with no edit and no untracked file:
+    its HEAD, its sparse patterns (a file outside them is not on disk, so not hashed) and the toolchain the key
+    names. Two trees with one identity have one key. None when anything is edited or git cannot say."""
+    if not (tree / ".git").exists():
         return None
+    try:
+        head = git(tree, "rev-parse", "--verify", "HEAD^{commit}")
+        dirty = git(tree, "status", "--porcelain", "-z", "--untracked-files=normal", "--ignore-submodules=all")
+    except (Usage, OSError, subprocess.SubprocessError):
+        return None
+    if not SHA.fullmatch(head) or dirty:
+        return None
+    sparse = git(tree, "sparse-checkout", "list", check=False) if git(
+        tree, "config", "--bool", "core.sparseCheckout", check=False) == "true" else ""
+    named = "\0".join([head, sparse, os.environ.get("CMUX_WEB_BUN_VERSION", ""),
+                       os.environ.get("CMUX_WEB_NODE_VERSION", "")])
+    return hashlib.sha256(named.encode()).hexdigest()
+
+
+def tree_source_key(tree: Path, script: Path) -> str | None:
+    """TREE's web source key, kept by clean_tree_identity: web-bundle-key.py reads every webviews file to find
+    its inputs and hashes them all (about 7-9 s on a loaded fleet Mac, 26 s warm on a lane VM's disk), and a
+    repeat `cmux app try dir:` of an unchanged checkout paid that again in its plan and again in its apply
+    (team-dev-build-swap 2026-11-28 22:01Z: retry plan 7.3 s, apply 9.1 s against a 5 s budget)."""
+    identity = clean_tree_identity(tree)
+    kept = cache_dir() / "web-tree-keys" / identity if identity else None
+    if kept is not None:
+        try:
+            value = kept.read_text().strip()
+            if re.fullmatch(r"[0-9a-f]{64}", value):
+                return value
+        except OSError:
+            pass
     try:
         done = subprocess.run([sys.executable, str(script), str(tree), "--source"], capture_output=True, text=True,
                               timeout=120)
@@ -1756,6 +1784,27 @@ def tree_web_key(tree: Path) -> str | None:
         return None
     key = (done.stdout or "").strip()
     if done.returncode != 0 or not re.fullmatch(r"[0-9a-f]{64}", key):
+        return None
+    if kept is not None:
+        try:
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(dir=kept.parent, prefix=".key.")
+            with os.fdopen(fd, "w") as out:
+                out.write(key + "\n")
+            os.replace(tmp, kept)
+        except OSError as error:
+            log(f"web source key of {tree} not kept: {error}")
+    return key
+
+
+def tree_web_key(tree: Path) -> str | None:
+    """TREE's web source key as it is on disk, edits and untracked files included (web-bundle-key.py hashes
+    every file git sees under the bundle inputs), when CI published bundles for exactly that key; else None."""
+    script = tree / "scripts/cmux-next/web-bundle-key.py"
+    if not script.is_file():
+        return None
+    key = tree_source_key(tree, script)
+    if key is None:
         return None
     return key if fetch_json(f"{WEB_BASE}/{key}/manifest.json") else None
 
@@ -1803,8 +1852,23 @@ def squash_landed(repo: Path, pr: object) -> bool:
     return listed.returncode == 0 and any(line.rstrip().endswith(f"(#{pr})") for line in listed.stdout.splitlines())
 
 
+def kept_web(tree_dir: Path, planned: dict, kept: dict | None) -> tuple[str | None, dict | None]:
+    """The head's tree id, and KEPT (the reused copy's last web apply, side state `web_applied`) when it put in
+    published bundles of this same tree: the copy already serves them, so a repeat try of an unchanged checkout
+    neither hashes the tree for its key again nor copies the bundles in again (goal team-dev-build-is-swap:
+    probe run 46182881121's repeat try read apply 9.1 s of its 19.3 s, for the bundles phase A put in)."""
+    try:
+        tree = git(tree_dir, "rev-parse", f"{planned['head']}^{{tree}}", check=False).strip() or None
+    except (LookError, OSError, subprocess.SubprocessError):
+        tree = None
+    if tree and isinstance(kept, dict) and kept.get("how") == "published bundles" and kept.get("tree") == tree \
+            and isinstance(kept.get("key"), str):
+        return tree, kept
+    return tree, None
+
+
 def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scratch: Path,
-              settle: bool = True, page_log: look_page_log.Sink | None = None) -> dict:
+              settle: bool = True, page_log: look_page_log.Sink | None = None, kept: dict | None = None) -> dict:
     """The head's web into the copy: published bundles as its overlay, else a dev server of the head. web-overlay.sh
     server returns once the server answers the agent pane. A look (SETTLE, whose after shot follows) then waits for
     the copy's window to repaint (Repaint, in look); a run takes no shot, so it waits for nothing more (cmux app
@@ -1814,10 +1878,19 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
     # A run (no settle) of a checkout whose web, as it is on disk, CI already published (a pushed branch, an
     # unedited clone) takes those bundles: no cold dev server stands between the command and a live copy. Its
     # dev server still starts, behind them. A look of a checkout keeps its dev server first, as before.
+    # KEPT (a run's reused copy only): the copy's overlay already holds this tree's bundles, so only the dev server
+    # behind them starts again (Side.stop turned the last one off, which left the overlay in place).
+    tree, same = (None, None) if settle or src_tree is None else kept_web(src_tree, planned, kept)
+    if same is not None:
+        applied = {"how": "published bundles", "key": same["key"], "reused": "the copy holds this tree's bundles"}
+        applied["dev_server_starter_pid"] = start_dev_server_behind(src_tree, side, env)
+        return applied
     if src_tree is None:
         key = published_web_key(repo, planned)
     else:
         key = None if settle else tree_web_key(src_tree)
+    if not settle and src_tree is not None:
+        side.remember(web_applied=None)  # until this apply finishes, the copy holds no known tree's bundles
     if key:
         bundles = fetch_bundles(key)
         if page_log is not None:
@@ -1836,6 +1909,8 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
         applied = {"how": "published bundles", "key": key}
         if page_log is not None:
             applied["page_log"] = page_log.url
+        if not settle and src_tree is not None and tree:
+            side.remember(web_applied={"how": "published bundles", "key": key, "tree": tree})
         if src_tree is not None:
             applied["dev_server_starter_pid"] = start_dev_server_behind(src_tree, side, env)
         return applied
@@ -2956,7 +3031,9 @@ def command_run(args) -> int:
                 if built_app is None and "rust" in planned["layers"]:
                     result["applied"]["rust"] = apply_rust(rules, planned, src_tree, side, scratch)
                 if built_app is None and "web" in planned["layers"]:
-                    result["applied"]["web"] = apply_web(rules, planned, src_tree, side, scratch, settle=False)
+                    kept = side.state().get("web_applied") if result.get("copy_reused") else None
+                    result["applied"]["web"] = apply_web(rules, planned, src_tree, side, scratch, settle=False,
+                                                         kept=kept)
             result["edit_to_live_s"] = round(time.monotonic() - handed, 3)
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
