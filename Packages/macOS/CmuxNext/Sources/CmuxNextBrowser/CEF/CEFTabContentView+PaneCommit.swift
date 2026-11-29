@@ -18,7 +18,7 @@ import CmuxNextDesign
 ///   top-left corner beside its backdrop; when it laid out is noted (``CEFCommitPageWait``).
 ///
 /// A pane that gets smaller keeps its own picture through its motion and takes its size at the end
-/// (`PaneCommitMotionPicture`), so nothing is drawn ahead for it. Neither path makes the main thread wait for a page.
+/// (`PaneCommitMotionPicture`), so nothing is drawn ahead for it. Only the fence's path makes main wait for a page.
 ///
 /// A pane that gets at most ``commitAheadLeastGrowth`` larger on each side (a swap or a move between the halves of an
 /// odd width: 683 and 684 points) draws nothing ahead either: its old picture covers the new area but for that one
