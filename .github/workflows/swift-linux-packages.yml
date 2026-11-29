@@ -36,6 +36,7 @@ on:
       - cmux-next-ios/verify/agent-cli-hybrid/**
       - schemas/deeplinks/agent-link.json
       - schemas/notice-timing/notice-timing.json
+      - schemas/theme/app-theme-vectors.json
       - design/icons/source/**
       - scripts/ci/swift-linux-packages.txt
       - scripts/ci/swift-linux-targets.txt
@@ -328,7 +329,7 @@ jobs:
             result=pass
             if ! swift build --package-path "$package" --build-tests; then
               result="build failed"
-            elif [ -d "$package/Tests" ] && ! timeout --kill-after=30 600 swift test --package-path "$package" --skip-build --parallel "${filter[@]}"; then
+            elif [ -d "$package/Tests" ] && ! timeout --kill-after=30 600 swift test --package-path "$package" --skip-build --parallel ${filter[@]+"${filter[@]}"}; then
               result="tests failed or timed out"
             fi
             echo "::endgroup::"
@@ -526,7 +527,7 @@ jobs:
               filter=()
               [ -z "$extra" ] || filter=(--filter "$extra")
               swift build --package-path "$package" --build-tests &&
-                { [ ! -d "$package/Tests" ] || swift test --package-path "$package" --skip-build --parallel "${filter[@]}"; }
+                { [ ! -d "$package/Tests" ] || swift test --package-path "$package" --skip-build --parallel ${filter[@]+"${filter[@]}"}; }
             fi
             rc=$?
             echo "::endgroup::"
