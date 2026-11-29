@@ -12,7 +12,7 @@ own Developer/usr/bin/xctest). Dropping that TestHostPath (and its bundle id) ma
 logic test it is. Targets hosted by a real .app (app-hosted unit tests, UI tests' runners) are left as they are.
 
 With --env KEY=VALUE (repeatable) every test target also gets KEY in its TestingEnvironmentVariables, which
-agent-sim passes to the test process (ios-sim-linux-test.sh sets CMUX_REPO_ROOT, the repo fixtures' root).
+the fleet phone tool passes to the test process (ios-sim-linux-test.sh sets CMUX_REPO_ROOT, the repo fixtures' root).
 
 Usage: ios_sim_logic_xctestrun.py IN.xctestrun OUT.xctestrun [--env KEY=VALUE ...]
 Prints one line per rewritten target. OUT must sit beside IN: __TESTROOT__ is the file's own directory.
