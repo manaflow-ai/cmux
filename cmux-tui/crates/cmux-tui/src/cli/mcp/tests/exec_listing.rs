@@ -16,7 +16,7 @@ fn server(fake: Fake, dir: &std::path::Path) -> Server<Fake> {
 }
 
 const START: &[&str] = &[
-    r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
+    r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"claude-code"}}}"#,
     r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
     r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
 ];
@@ -54,6 +54,7 @@ fn the_first_answer_comes_from_the_last_one_and_is_checked_after() {
     // The next serve answers with it before it asks the app anything.
     let mut next = server(Fake::with_actions(), &dir);
     next.handle(&serde_json::from_str(START[0]).unwrap());
+    next.handle(&serde_json::from_str(START[1]).unwrap());
     let answer = next.handle(&serde_json::from_str(START[2]).unwrap()).unwrap();
     assert_eq!(answer["result"]["tools"], listed);
     assert!(!asked_actions(&next), "the stored answer waited on the app");
@@ -95,6 +96,43 @@ fn no_stored_answer_without_list_changed() {
     let mut quiet = server(Fake::with_actions(), &dir);
     quiet.list_changed = false;
     quiet.handle(&serde_json::from_str(START[0]).unwrap());
+    quiet.handle(&serde_json::from_str(START[1]).unwrap());
     quiet.handle(&serde_json::from_str(START[2]).unwrap());
     assert!(asked_actions(&quiet));
+}
+
+fn first_list_asks_the_app(server: &mut Server<Fake>, lines: &[&str]) -> bool {
+    for line in lines {
+        server.handle(&serde_json::from_str(line).unwrap());
+    }
+    asked_actions(server)
+}
+
+/// A client that keeps its first list (Codex, opencode: no `list_changed` re-list) never gets a
+/// stored answer: it would keep it for its whole thread. Nor does a client that lists before it
+/// is initialized, which the server cannot yet tell the list changed (review of cmux#66218).
+#[test]
+fn only_an_initialized_client_that_relists_gets_a_stored_answer() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("mcp-upstreams");
+    start(&mut server(Fake::with_actions(), &dir));
+    let codex = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"codex-mcp-client"}}}"#;
+    assert!(first_list_asks_the_app(&mut server(Fake::with_actions(), &dir), &[codex, START[1], START[2]]));
+    assert!(first_list_asks_the_app(&mut server(Fake::with_actions(), &dir), &[START[0], START[2]]));
+    assert!(!first_list_asks_the_app(&mut server(Fake::with_actions(), &dir), START));
+}
+
+/// An answer worked out while the app does not answer lacks its families: it never replaces the
+/// whole one stored, nor tells the client the list changed.
+#[test]
+fn an_answer_without_the_app_is_never_stored() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("mcp-upstreams");
+    let (whole, _) = start(&mut server(Fake::with_actions(), &dir));
+    let down = || Fake { fail_apps: true, ..Fake::with_actions() };
+    let (sent, changed) = start(&mut server(down(), &dir));
+    assert_eq!(sent, whole, "the stored answer goes out");
+    assert!(!changed, "a list without the app is not news");
+    let (again, _) = start(&mut server(Fake::with_actions(), &dir));
+    assert_eq!(again, whole, "the whole answer is still the one stored");
 }
