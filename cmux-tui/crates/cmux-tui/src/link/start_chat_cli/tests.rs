@@ -296,11 +296,11 @@ fn key() -> String {
     format!("0000000A-0000-4000-8000-{:012X}", NEXT.fetch_add(1, Ordering::Relaxed))
 }
 
-fn scratch() -> tempfile::TempDir {
+pub(super) fn scratch() -> tempfile::TempDir {
     tempfile::tempdir().expect("tempdir")
 }
 
-fn ledger_in(dir: &Path) -> PathBuf {
+pub(super) fn ledger_in(dir: &Path) -> PathBuf {
     dir.join("cloud-start-chat").join("destinations.json")
 }
 
@@ -529,7 +529,7 @@ fn a_copied_folder_keeps_its_basename_under_the_sends_unique_place() {
     assert_eq!(top.remote("/root/work/", &place).1, format!("/root/work/{place}/{paint}"));
 }
 
-fn copy_of(local: &str, subpath: &str) -> StartCopy {
+pub(super) fn copy_of(local: &str, subpath: &str) -> StartCopy {
     StartCopy {
         key: key(),
         account: ACCOUNT.into(),

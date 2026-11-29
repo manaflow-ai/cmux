@@ -64,6 +64,12 @@ A stale lockfile is named as such: when cargo refuses to update a Cargo.lock und
 no lint ran, so the lint and ratchet messages would send the reader to fix lints that do not
 exist (#42133 went red on 15 checks for a thiserror bump on the base, and its lane reran this
 job twice). The error then names the lockfile and `scripts/cmux-next/cargo-locks.py fix`.
+A manifest change in a package the workspace excludes but a member builds by path (cmux-tui/crates/cmux-rd-host:
+cmux-tui and cmux-tui-lib depend on it) lints nothing here, yet its version is in cmux-tui/Cargo.lock. #67155
+bumped cmux-rd-host to 0.2.11 with the lock still at 0.2.10; this check said "no cmux-tui workspace package
+changed" and passed, and every `--locked` cmux-tui build on feat-cmux-next then stopped on the lock (cmux#67912).
+Such a change is resolved with `cargo metadata --locked` (no build, seconds) before that early pass
+(lock_reached_by_path), and a stale lock is red with the same error.
 
 Lints never fail the check (Leo, 2026-11-20, after two base clippy lints turned this required check red on
 every feat-cmux-next pull request: "WHY IS LINT EVEN STOPPING SHIT INSTEAD OF JUST BEING OOPS"). Clippy runs
@@ -102,6 +108,7 @@ import fnmatch
 import importlib.util
 import json
 import os
+import posixpath
 from pathlib import Path
 import re
 import subprocess
@@ -196,13 +203,73 @@ def stale_lock_error(title: str, lock: str) -> str:
             f"root and commit the Cargo.lock files it changed; rerunning the job does not help")
 
 
+def path_dependency_manifests(paths: list[str], workspace: dict[str, str], requires: dict[str, set[str]]) -> list[str]:
+    """The changed manifests (repository-relative) of packages a member builds by path that are not members."""
+    reached = set().union(*requires.values()) - workspace.keys() if requires else set()
+    return sorted(path for path in paths
+                  if path.endswith("/Cargo.toml") and path.rsplit("/", 1)[0] in reached)
+
+
+def lock_reached_by_path(repo: Path, manifests: list[str]) -> int | None:
+    """Resolve the workspace under --locked when MANIFESTS (path dependencies outside it) changed: 1 and the
+    stale-lock error when the lockfile no longer matches, None when it does or cargo could not judge it."""
+    print(f"cmux-tui-clippy-changed: {', '.join(manifests)} changed outside the workspace members, which build it "
+          f"by path; checking {LOCKFILE} with cargo metadata --locked", flush=True)
+    try:
+        done = subprocess.run(["cargo", "metadata", "--locked", "--format-version", "1"], cwd=repo / ROOT,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=300)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        print(f"::warning title=cmux-tui clippy::could not check {LOCKFILE} ({error}); not judged here")
+        return None
+    if done.returncode == 0:
+        return None
+    sys.stderr.write(done.stderr)
+    if lock := next((found for line in done.stderr.splitlines() if (found := stale_lock(line, repo))), None):
+        print(stale_lock_error("cmux-tui clippy", lock))
+        return 1
+    print(f"::warning title=cmux-tui clippy::cargo metadata --locked exited {done.returncode} (above), not on a "
+          f"stale lock; not judged here")
+    return None
+
+
+def borrowed_sources(packages: list[dict], top: Path) -> dict[str, set[str]]:
+    """Directories (repository-relative) holding a member's target sources outside its own manifest directory, with
+    the members that build them. cmux-tui-lib's [lib] and [[bin]] are `path = "../cmux-tui/src/main.rs"` (#60340), so
+    a file under crates/cmux-tui/src is cmux-tui-lib's too, and its `#[cfg(test)]` modules compile only there: mapping
+    a changed file to the nearest Cargo.toml alone linted cmux-tui and never cmux-tui-lib, so cmux#67177's changed
+    fresh_tests.rs was never compiled by this required check. Build scripts are left out (their own rule)."""
+    found: dict[str, set[str]] = defaultdict(set)
+    for package in packages:
+        home = Path(package["manifest_path"]).resolve().parent
+        for target in package.get("targets", []):
+            # A metadata without src_path (the self-test's fake cargo) has no target to borrow from.
+            if "custom-build" in target.get("kind", []) or not target.get("src_path"):
+                continue
+            where = Path(target["src_path"]).resolve().parent
+            if where.is_relative_to(home) or not where.is_relative_to(top):
+                continue
+            found[where.relative_to(top).as_posix()].add(package["name"])
+    return dict(found)
+
+
+def borrowers(paths: list[str], borrowed: dict[str, set[str]]) -> set[str]:
+    """The members that build a changed Rust source from another member's directory (borrowed_sources)."""
+    return {name for path in paths if path.endswith(".rs")
+            for directory, names in borrowed.items() if _under(path, directory) for name in names}
+
+
+def _under(path: str, directory: str) -> bool:
+    return path == directory or path.startswith(directory.rstrip("/") + "/")
+
+
 def workspace_of(repo: Path) -> tuple[dict[str, str], dict[str, set[str]], set[str], dict[str, set[str]],
-                                     dict[str, set[str]]]:
+                                     dict[str, set[str]], dict[str, set[str]]]:
     """The members' directories (repository-relative) with their package names, each
     member's dependents (the members naming it as a path dependency of any kind),
     the members with a library target, the members using each dependency key
-    (its `rename` or name, as `[workspace.dependencies]` keys it), and each member's
-    path dependencies' directories (repository-relative, members or not)."""
+    (its `rename` or name, as `[workspace.dependencies]` keys it), each member's
+    path dependencies' directories (repository-relative, members or not), and the
+    directories members build target sources from outside their own (borrowed_sources)."""
     meta = json.loads(subprocess.run(
         ["cargo", "metadata", "--format-version", "1", "--no-deps"],
         cwd=repo / ROOT, check=True, stdout=subprocess.PIPE, text=True,
@@ -228,7 +295,7 @@ def workspace_of(repo: Path) -> tuple[dict[str, str], dict[str, set[str]], set[s
                 dependents[target].add(package["name"])
     libs = {package["name"] for package in packages
             if any(LIB_KINDS & set(target.get("kind", [])) for target in package.get("targets", []))}
-    return names, dependents, libs, uses, requires
+    return names, dependents, libs, uses, requires, borrowed_sources(packages, top)
 
 
 def at(repo: Path, rev: str, path: str) -> str:
@@ -382,7 +449,7 @@ def main(argv: list[str] | None = None) -> int:
     flags = ratchet_flags(repo)
     args_for_lint, hidden = lint_args(flags), flag_lints(flags)
     try:
-        workspace, dependents, libs, uses, requires = workspace_of(repo)
+        workspace, dependents, libs, uses, requires, borrowed = workspace_of(repo)
     except subprocess.CalledProcessError:
         print("::error title=cmux-tui clippy::`cargo metadata --no-deps` failed in cmux-tui (its error is above); "
               "fix the manifest it names")
@@ -415,9 +482,16 @@ def main(argv: list[str] | None = None) -> int:
         for path in sorted(touched - workspace.keys()):
             print(f"cmux-tui-clippy-changed: {path} is not a cmux-tui workspace member (cmux-tui.yml lints it)")
         changed = {workspace[path] for path in touched if path in workspace}
+        if via_sources := sorted(borrowers(own, borrowed) - changed):
+            print(f"cmux-tui-clippy-changed: {', '.join(via_sources)} build(s) the changed sources from another "
+                  f"member's directory")
+            changed |= set(via_sources)
         if via_manifest := sorted(reached - changed):
             print(f"cmux-tui-clippy-changed: the workspace manifest or Cargo.lock change reaches {', '.join(via_manifest)}")
         changed |= reached
+        if not args.panic_ratchet and (outside := path_dependency_manifests(paths, workspace, requires)) \
+                and lock_reached_by_path(repo, outside):
+            return 1
         if not changed:
             print("cmux-tui-clippy-changed: no cmux-tui workspace package changed")
             return 0
@@ -761,13 +835,21 @@ VERDICT_VERSION = 1
 
 
 def tree_oids(repo: Path, rev: str, paths: list[str]) -> dict[str, str]:
-    """Each path's blob or tree id at REV (a path REV lacks is left out), from one `git ls-tree`."""
-    out = fmt_changed.git(repo, "ls-tree", "-z", "--full-tree", rev, "--", *paths)
+    """Each path's blob or tree id at REV (a path REV lacks is left out), from one `git ls-tree`, keyed by the path
+    as asked. git answers a path with `..` in it under its normal form: cmux-tui-lib's sources are
+    `crates/cmux-tui-lib/../cmux-tui/src/...`, so keyed by git's spelling every red file of it read as absent, its
+    verdict kept no `file_oids`, and the unchanged-red-files rule never held for it (2026-11-29: the `rings` E0063
+    and `cmux_view_rows` E0433 base reds linted in full on every step)."""
+    asked: dict[str, list[str]] = {}
+    for path in paths:
+        asked.setdefault(posixpath.normpath(path), []).append(path)
+    out = fmt_changed.git(repo, "ls-tree", "-z", "--full-tree", rev, "--", *asked)
     oids = {}
     for entry in out.split("\0"):
         if "\t" in entry:
             meta, path = entry.split("\t", 1)
-            oids[path] = meta.split()[2]
+            for name in asked.get(path, [path]):
+                oids[name] = meta.split()[2]
     return oids
 
 
@@ -851,6 +933,14 @@ def trusted_base_reds(repo: Path, base: str, workspace: dict[str, str]) -> tuple
     if not isinstance(doc, dict) or doc.get("version") != VERDICT_VERSION or doc.get("complete") is not True:
         return {}, ""
     sha = str(doc.get("sha") or "")
+    # A verdict from after the base (the newest one, read while a PR's base is older) says nothing of the base: the
+    # red it records may have landed after it, and its file ids match the base's whenever the red's own files are
+    # older than both. clippy-base-seed.sh reads the newest at or before the base; this keeps any other one out.
+    if not sha or subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, base],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
+        print(f"cmux-tui-clippy-changed: the verdict at {sha[:12] or '?'} is not at or before the base "
+              f"{base[:12]}; trusting none of it", flush=True)
+        return {}, ""
     members = set(workspace.values())
     trusted: dict[str, dict] = {}
     for name, row in (doc.get("red") or {}).items():
@@ -870,7 +960,7 @@ def trusted_base_reds(repo: Path, base: str, workspace: dict[str, str]) -> tuple
         # clippy-changed steps in 3.8 h (17.6 job-h), each after ~580 s, though the verdict recorded it. A red
         # whose own files are unchanged at the base still stands there: the files that fail are the same, and a
         # fix that leaves them alone (a revert of what they call) is caught by the next seed, which replaces this
-        # verdict at most SEED_INTERVAL_MINUTES later.
+        # verdict at most SEED_INTERVAL_MINUTES (30) later.
         files = row.get("file_oids")
         if isinstance(files, dict) and files and all(files.values()):
             try:

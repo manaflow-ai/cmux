@@ -72,6 +72,8 @@ on:
     types: [labeled, synchronize, reopened]
     paths:
       - 'Packages/**'
+      # A package README is prose no target compiles in (tests/test_ci_docs_only_prs.py).
+      - '!Packages/**/*.md'
   workflow_dispatch:
 
 permissions: {}
@@ -81,8 +83,8 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 concurrency:
-  # A labeled run keeps its own group, so a later push (which skips the plan) does not cancel the land-handoff compile.
-  group: fleet-test-compile-${{ github.event.pull_request.number }}${{ github.event.action == 'labeled' && format('-label-{0}', github.run_id) || '' }}
+  # A labeled run keeps its own group, so a later push (which carries or compiles) does not cancel the land-handoff compile.
+  group: fleet-test-compile-${{ github.event.pull_request.number }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && github.event.label.name != 'ready-to-land' || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || github.event.action == 'labeled' && format('-label-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -94,14 +96,22 @@ jobs:
     # Since 2026-11-29 it runs once, at the land handoff (the ready-to-land label), not on each later push of a
     # labeled head (CI_HEAVY_AT_LAND, scripts/ci/head_tier.py): over 03:00-04:20Z 14 of 64 runs were re-runs on
     # a newer push of an already-labeled pull request. CI_HEAVY_AT_LAND=0 restores the per-push runs.
-    if: ${{ github.repository_owner == 'manaflow-ai' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft != true && contains(github.event.pull_request.labels.*.name, 'ready-to-land') && (github.event.action != 'labeled' || github.event.label.name == 'ready-to-land') && (github.event.action == 'labeled' || (vars.CI_HEAVY_AT_LAND || '1') == '0') }}
+    # A later push still runs this plan (seconds on a Linux runner), which carries the previous head's verdict
+    # only when that verdict was not red and not still open (the carry step below, test_compile_carry.py):
+    # cmux#57047's label-time compile failed, a base merge made a new head, nothing compiled it, and it merged.
+    if: ${{ github.repository_owner == 'manaflow-ai' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft != true && contains(github.event.pull_request.labels.*.name, 'ready-to-land') && (github.event.action != 'labeled' || github.event.label.name == 'ready-to-land') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && github.event.label.name != 'ready-to-land' || github.event.action == 'unlabeled')) }}
     # Blacksmith, behind the fork branch, so a GitHub billing block cannot stop it (tests/test_ci_self_hosted_guard.sh).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     permissions:
       contents: read
+      checks: read    # the carry step reads the previous head's fleet/test-compile check runs
+      statuses: read  # and its cmux-next/test-compile status
     timeout-minutes: 5
+    env:
+      GH_HTTP_DEADLINE_S: "240"  # gh_http gives up loudly before timeout-minutes
     outputs:
       needed: ${{ steps.plan.outputs.needed }}
+      carried: ${{ steps.carry.outputs.carried }}
       base: ${{ steps.plan.outputs.base }}
       packages: ${{ steps.plan.outputs.packages }}
     steps:
@@ -112,6 +122,20 @@ jobs:
           submodules: false
           fetch-depth: 2
 
+      # A push onto an already-labeled head (heavy-at-land, above) compiles again only when the previous head's
+      # test-compile was red or unfinished; a pass, a skip or no run there is carried. An unread previous head
+      # compiles. The label event and CI_HEAVY_AT_LAND=0 never carry.
+      - name: Carry the previous head's verdict unless it was red
+        id: carry
+        if: ${{ github.event.action != 'labeled' && (vars.CI_HEAVY_AT_LAND || '1') != '0' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -uo pipefail
+          word="$(python3 scripts/ci/test_compile_carry.py --repo "$GITHUB_REPOSITORY" --before "$BEFORE")" || word=compile
+          if [[ "$word" == carry ]]; then echo "carried=true"; else echo "carried=false"; fi >> "$GITHUB_OUTPUT"
+
       # Leo, 2026-11-15: "if it's only needing to swap out the app, isn't there like a more minimal set of CI
       # that we can get it to do". A pull request cmux_next_route.py calls hot-only (every file a running app
       # takes live through hot-apply.py, or one that reaches no app tier; no full-ci or dev-build label) changes
@@ -121,8 +145,15 @@ jobs:
         id: plan
         env:
           EVENT_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          CARRIED: ${{ steps.carry.outputs.carried }}
         run: |
           set -euo pipefail
+          if [[ "${CARRIED:-}" == true ]]; then
+            echo "The previous head's test-compile verdict is carried: nothing to compile on this push."
+            echo "The previous head's test-compile verdict was not red, so this push carries it (heavy-at-land): nothing compiles." >> "$GITHUB_STEP_SUMMARY"
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           base="$(git rev-parse HEAD^1)"
           git diff --no-renames --name-only "$base" HEAD > "$RUNNER_TEMP/changed.txt"
           python3 scripts/ci/compile_test_plan.py --changed-files "$RUNNER_TEMP/changed.txt" > "$RUNNER_TEMP/plan.txt"
@@ -198,13 +229,18 @@ jobs:
         id: read
         env:
           NEEDED: ${{ needs.plan.outputs.needed }}
+          CARRIED: ${{ needs.plan.outputs.carried }}
           REF: ${{ github.event.pull_request.head.sha || github.sha }}
           PR: ${{ github.event.pull_request.number }}
           PACKAGES: ${{ needs.plan.outputs.packages }}
         run: |
           set -uo pipefail
           if [[ "$NEEDED" != true ]]; then
-            echo "The change reaches no test target: nothing to compile."
+            if [[ "${CARRIED:-}" == true ]]; then
+              echo "The previous head's test-compile verdict is carried: nothing to compile on this push."
+            else
+              echo "The change reaches no test target: nothing to compile."
+            fi
             echo "verdict=skip" >> "$GITHUB_OUTPUT"
             exit 0
           fi

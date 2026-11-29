@@ -14,14 +14,15 @@ import CmuxNextWakeups
 @Observable
 final class CloudMachineSession {
     let machineID: String
-    var machine: CloudMachine
+    var machine: CloudMachine { didSet { if machine != oldValue { facts = machine.facts } } } // a new record asks its rules once (``allows(_:)``)
+    /// ``machine``'s facts, asked of Rust once a record, not on each read (Settings rows: 11 ms/s of main at 176 machines, 2026-11-29).
+    @ObservationIgnored private(set) lazy var facts = machine.facts
+    func allows(_ operation: CloudMachine.Capabilities.Operation) -> Bool { withExtendedLifetime(machine) { facts.allowed.contains(operation) } } // reads machine: observers still wake
     /// Its create's auto-size pick, which a list read's ``machine`` lacks: a hand-off's `size`.
     var sizePick: CloudSizePick?
     @ObservationIgnored var answeredAt: ContinuousClock.Instant? // when a create's or spare claim's answer gave ``machine``; nil for a list's
     let daemon: DaemonService
-    func credentialHarnesses(subscription: Bool) -> Set<String>? {
-        CloudMachine.confirmedCredentialHarnesses(identity: daemon.liveIdentity, subscription: subscription)
-    }
+    func credentialHarnesses(subscription: Bool) -> Set<String>? { CloudMachine.confirmedCredentialHarnesses(identity: daemon.liveIdentity, subscription: subscription) }
 
     @ObservationIgnored let appLink: CloudLinkSession
     /// A workspace close already said this machine is kept (it says so once, not on every close).

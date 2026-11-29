@@ -207,6 +207,7 @@ struct SystemItemsRequest {
 /// | `material` | `{}` | the material's constants |
 /// | `veil` | `{tokens}` | number |
 /// | `webClear` | `{tokens}` | `{value, css}` |
+/// | `webSecondaryInk` | `{tokens}` | `{value, css}` |
 /// | `glass` | `{tokens, veil, page}` | colour |
 /// | `menuCornerRadius` | `{surface}` | number |
 /// | `css` | `{color}` | `"rgba(...)"` |
@@ -287,6 +288,13 @@ pub fn call(name: &str, request: &Value) -> OpResult {
             Ok(
                 json!({ "value": material::web_clear(&r.tokens), "css": material::web_clear_css(&r.tokens) }),
             )
+        }
+        "webSecondaryInk" => {
+            let r: TokensRequest = parse(request)?;
+            Ok(json!({
+                "value": material::web_secondary_ink(&r.tokens),
+                "css": material::web_secondary_ink_css(&r.tokens),
+            }))
         }
         "glass" => {
             let r: GlassRequest = parse(request)?;

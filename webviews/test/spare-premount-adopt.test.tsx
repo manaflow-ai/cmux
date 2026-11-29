@@ -163,6 +163,8 @@ test("a spare holds the chat view hidden, and its adopt shows those nodes instea
   const builtScroller = host.querySelector(".acpmux-scroll");
   expect(builtScroller, "the spare built the transcript").not.toBeNull();
   expect(shown(builtDock), "the built chat view is hidden while New Tab shows").toBe(false);
+  // Nothing in it paints, also a part that sets `visibility: visible` (the composer's short effort, "Med").
+  expect(builtDock.style.opacity, "the parked chat view paints nothing").toBe("0");
   expect(shown(builtStage)).toBe(false);
   expect(rows()).toBe(0);
 
@@ -177,6 +179,7 @@ test("a spare holds the chat view hidden, and its adopt shows those nodes instea
   expect(dock(), "the adopt showed the dock the spare built").toBe(builtDock);
   expect(stage(), "the adopt showed the stage the spare built").toBe(builtStage);
   expect(shown(builtDock)).toBe(true);
+  expect(builtDock.style.opacity, "the adopted chat view paints again").toBe("");
   expect(shown(builtStage)).toBe(true);
   await until(() => rows() > 0, "the adopted chat draws its rows");
   expect(dock()).toBe(builtDock);

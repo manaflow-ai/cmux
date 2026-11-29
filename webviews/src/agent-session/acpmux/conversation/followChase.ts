@@ -451,6 +451,11 @@ export function createFollowChase(arm: FollowMotionArm): FollowChase {
   /// painting its rows again (a `translate` on an unpromoted thread repainted every row each frame).
   const draw = () => {
     if (!thread) return;
+    // The live line held at the bottom moves against the thread in the same frame (pinnedLiveLine.ts).
+    // Drawn first: it reads the rows' boxes and the thread's animations, none of which the thread's
+    // translate changes, and after the thread's style write each read waited on a style recalc of
+    // its own ahead of the frame's (2.4 ms of a key's frame under a stream, bench/composer-typing).
+    drawPinned(thread, x);
     if (x === 0) {
       thread.style.removeProperty("translate");
       thread.style.removeProperty("will-change");
@@ -459,8 +464,6 @@ export function createFollowChase(arm: FollowMotionArm): FollowChase {
       thread.style.translate = `0 ${x}px`;
       drawnOff = true;
     }
-    // The live line held at the bottom moves against the thread in the same frame (pinnedLiveLine.ts).
-    drawPinned(thread, x);
   };
   const stop = () => {
     cancelRecheck();
@@ -812,8 +815,16 @@ export function createFollowChase(arm: FollowMotionArm): FollowChase {
       // send step's 0 rise lands at once, so the drift keeps it as before; so does a page with its own
       // send clock (`popRiseMs`: the pop's rise only).
       const joinsRise = arm === "steady" && !sent && arrival?.sent === true && moved < 0 && popRiseMs(node) > 0;
+      // A row that arrived (the reply's first words over the live line) takes the arrival step in the
+      // steady arm too: on the drift it crept home at STEADY_MIN_SPEED, 22.8 px in 380 ms against the
+      // contract's 150 ms (send-motion contract, chromium latest message). The step keeps each frame
+      // under ARRIVAL_FRAME_LINES, so it never jumps.
       const timed =
-        !held && (arm === "blocks" || arm === "spring" || (arm === "steady" && (sent || joinsRise))) && x !== 0;
+        !held &&
+        (arm === "blocks" ||
+          arm === "spring" ||
+          (arm === "steady" && (sent || joinsRise || (arrived && !arrival?.sent)))) &&
+        x !== 0;
       // A send's rows, or any move that raises the rows while a send's step plays, rise on the send
       // motion to that step's end (one motion with the bubble's entrance, `sendEase`).
       const sending = sent || (arrival?.sent === true && moved < 0);

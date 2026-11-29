@@ -427,16 +427,7 @@ public final class ConversationViewController: UIViewController {
         store.claimPrimary(self) { [weak self] change in self?.storeDidChange(change) }
         store.prepareLiveMessage = { [weak self] message in self?.bubbleTextPreparation(for: message) }
         store.start()
-        // A store already down past its bound sends no new callback for this screen: read it now.
-        showConnectionStatus()
         rebuild(change: .reset)
-    }
-
-    /// The header's line under the name says nothing about the link, however long it is down: the
-    /// conversation reconnects on its own (Leo, 2026-11-22: "i dont wanna see connecting to
-    /// cosmic-gray... with the spinner, i want it to just work").
-    private func showConnectionStatus() {
-        header.setConnectionStatus(nil)
     }
 
     /// The conversation draws its own header, so it hides its navigation
@@ -863,7 +854,7 @@ public final class ConversationViewController: UIViewController {
         detailsController?.storeDidChange(change)
         switch change {
         case .connection:
-            showConnectionStatus()
+            header.setConnectionStatus(store.connection == .connected ? nil : String(localized: "conversation.header.connecting", defaultValue: "Connecting…", bundle: .module))
             // A host's pinned row sits under that line: it moves with it.
             parent?.view.setNeedsLayout()
             if let info = store.info { header.configure(info: info, meID: store.meID, unreadCount: headerUnreadCount) }

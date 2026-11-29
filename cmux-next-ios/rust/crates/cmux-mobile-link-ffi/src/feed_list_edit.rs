@@ -1,7 +1,7 @@
 //! How the phone's Feed list changes from one store update to the next:
 //! which chats' runs fold into a stack ("3 earlier updates"), and the
 //! inserts and removals that turn the shown row order into the new one so
-//! the list animates them instead of rebuilding.
+//! the list applies them instead of rebuilding.
 //!
 //! These rules were a Swift copy in CmuxMobileFeed's `FeedListPlan.swift`
 //! (`FeedStacks`, `FeedSnapshotEdit`). Swift now hands the

@@ -74,6 +74,22 @@ fn a_beat_rewrites_its_file_in_place_and_reads_back() {
     assert!(age < S(30), "{age:?}");
 }
 
+/// The serving beat is written as the accept loop accepts, at most each [`BEAT_EVERY`]: no timer
+/// on an idle daemon (its 2 s beat timer and the home watch's wake for each write were about 1.5
+/// wakeups a second, cmux20-bench 2026-11-28), and a waiter's dials (one per probe) keep it fresh.
+#[test]
+fn an_accept_beats_at_most_every_beat_every() {
+    let t0 = std::time::Instant::now();
+    let mut beat = AcceptBeat::at(t0);
+    assert!(!beat.due(t0 + S(1)), "a second accept within the beat's span writes nothing");
+    assert!(beat.due(t0 + BEAT_EVERY));
+    assert!(!beat.due(t0 + BEAT_EVERY + S(1)));
+    assert!(beat.due(t0 + BEAT_EVERY * 2 + S(1)));
+    // A waiter dials each probe (`connect.rs`, `PROBE_BOUND`): its dials keep the beat fresher than
+    // the replace bound.
+    assert!(BEAT_EVERY.max(PROBE_BOUND) * 2 < SERVING_STALL);
+}
+
 struct Child(std::process::Child);
 
 impl Drop for Child {

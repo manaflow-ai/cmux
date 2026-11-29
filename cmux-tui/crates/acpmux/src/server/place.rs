@@ -19,7 +19,8 @@ use serde_json::{Value, json};
 #[path = "place_hub_health.rs"]
 mod hub_health;
 
-/// `{"work": "agent"|"build", "offInteractive": bool, "outdatedOk": bool, "skip": [host]}` →
+/// `{"work": "agent"|"build", "harness": name, "offInteractive": bool, "outdatedOk": bool,
+/// "skip": [host]}` →
 /// `placement::place_demoting`'s verdict. With `offInteractive` (a command-line `new` on a machine a
 /// person works at, `cli/place.rs`), the machines the registry marks interactive
 /// (`placement::interactive`), this one included, are not candidates. With `outdatedOk` (a
@@ -28,7 +29,9 @@ mod hub_health;
 /// `outdated: true` with the `refresh` command that updates it.
 /// `skip`: the machines whose remote chain already refused this one start (`cli/place.rs`
 /// `try_next`), out for the rest of it only. A peer whose chain refused a start lately goes
-/// after the others (`refusing`).
+/// after the others (`refusing`). `harness` (a family or profile; the default harness when absent):
+/// a host that cannot sign that harness in for a start from another machine is left out, in
+/// `down` with why (`placement::signed_in`).
 pub(super) async fn place(hub: &Hub, params: &Value) -> Value {
     let work = match params.get("work").and_then(Value::as_str) {
         Some("build") => Work::Build,
@@ -45,6 +48,8 @@ pub(super) async fn place(hub: &Hub, params: &Value) -> Value {
     let demoted = refusing(&candidates, &hub.start_refusals, crate::store::now_ms());
     let registry = crate::placement::load_registry();
     let mut candidates = skipped(candidates, params.get("skip"), &mut down);
+    let family = hub.admission_family(params.get("harness").and_then(Value::as_str)).await;
+    candidates = crate::placement::signed_in(candidates, &family, &mut down);
     if off_interactive {
         candidates = off_interactive_hosts(candidates, registry.as_ref());
         down.retain(|(name, _)| !crate::placement::interactive(registry.as_ref(), name));
@@ -115,10 +120,13 @@ async fn this_machine(hub: &Hub) -> Candidate {
 
 /// `dispatch --host auto`'s pick (and the host a dispatch on a busy machine suggests): this
 /// machine and every connected peer `dispatch_hosts` keeps, weighed for `work`.
-pub(super) async fn pick(hub: &Hub, work: Work) -> Value {
+/// `harness`: as `place`'s, a host that cannot sign it in is left out.
+pub(super) async fn pick(hub: &Hub, work: Work, harness: Option<&str>) -> Value {
     let registry = crate::placement::load_registry();
     hub_health::refresh(hub).await;
     let (candidates, _) = candidates(hub).await;
+    let family = hub.admission_family(harness).await;
+    let candidates = crate::placement::signed_in(candidates, &family, &mut Vec::new());
     // A brief goes to its host's daemon over a direct link (`requests.rs` `dispatch_brief`):
     // a machine only the hub reaches takes none yet.
     let candidates: Vec<Candidate> = candidates.into_iter().filter(|c| !c.via_hub).collect();
@@ -314,8 +322,8 @@ pub(super) fn subsession_off_here(
 
 /// The fleet host `pick` places `work` on, off this machine; `None` when it places it here or
 /// finds none (the start then stays here, as before).
-pub(super) async fn fleet_host(hub: &Hub, work: Work) -> Option<String> {
-    fleet_pick(&pick(hub, work).await)
+pub(super) async fn fleet_host(hub: &Hub, work: Work, harness: Option<&str>) -> Option<String> {
+    fleet_pick(&pick(hub, work, harness).await)
 }
 
 fn fleet_pick(v: &Value) -> Option<String> {
@@ -475,6 +483,22 @@ fn chat_target(target: &Value) -> Option<Room> {
 #[cfg(test)]
 #[path = "place_chat_tests.rs"]
 mod place_chat_tests;
+
+/// `dispatch --host auto`: the placement engine's pick for the brief, `None` for this machine,
+/// or why no host has room.
+pub(super) async fn auto_host(
+    hub: &Hub,
+    brief: &str,
+    harness: Option<&str>,
+) -> Result<Option<String>, String> {
+    let v = pick(hub, brief_work(brief), harness).await;
+    let why = v.get("why").and_then(Value::as_str).unwrap_or_default().to_owned();
+    match v.get("pick").and_then(Value::as_str) {
+        Some(_) if v.get("local").and_then(Value::as_bool) == Some(true) => Ok(None),
+        Some(name) => Ok(Some(name.to_owned())),
+        None => Err(why),
+    }
+}
 
 #[cfg(test)]
 #[path = "place_tests.rs"]
