@@ -101,7 +101,7 @@ pub fn snapshot(request: &Value) -> Value {
         add(cwd);
     }
     rows.sort_by_key(|row| {
-        let recent = recency.get(field(&row, "cwd").as_str().unwrap_or_default());
+        let recent = recency.get(field(row, "cwd").as_str().unwrap_or_default());
         (
             recent.is_none(),
             std::cmp::Reverse(recent.map_or(0, |r| r.0)),
@@ -110,7 +110,7 @@ pub fn snapshot(request: &Value) -> Value {
     });
     let mut remaining: HashMap<String, Value> = rows
         .iter()
-        .map(|row| (field(&row, "cwd").as_str().unwrap_or_default().to_owned(), row.clone()))
+        .map(|row| (field(row, "cwd").as_str().unwrap_or_default().to_owned(), row.clone()))
         .collect();
     let mut ordered = Vec::new();
     for row in seed {
