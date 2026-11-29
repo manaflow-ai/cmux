@@ -37,8 +37,18 @@ await requireBrowserLane("agent-pane-quiet-row-fit-steady.test.ts", async () => 
     await vite?.close();
   });
 
-  test("the quiet row's fit step is the same from every starting step, and its live words stay unseen", async () => {
-    const page = await browser!.newPage({ viewport: { width: 470, height: 700 }, reducedMotion: "reduce" });
+  // Reduce Motion too: its 0.01ms clamp (shared/desktop.css) held a form's visibility for a frame, so
+  // both forms drew at once and the fit read the row wrong and flipped.
+  for (const reducedMotion of ["no-preference", "reduce"] as const)
+  test(`the quiet row's fit step is the same from every starting step, and its live words stay unseen (motion: ${reducedMotion})`, async () => {
+    const page = await browser!.newPage({ viewport: { width: 470, height: 700 }, reducedMotion });
+    const loops: string[] = [];
+    page.on("console", (message) => {
+      if (message.text().includes("ResizeObserver loop")) loops.push(message.text());
+    });
+    page.on("pageerror", (error) => {
+      if (error.message.includes("ResizeObserver loop")) loops.push(error.message);
+    });
     const { port } = vite!.httpServer!.address() as { port: number };
     await page.goto(`http://127.0.0.1:${port}/?mock`);
     await page.waitForFunction(() => "cmuxAcpmuxDebug" in window, null, { timeout: 60_000 });
@@ -99,8 +109,9 @@ await requireBrowserLane("agent-pane-quiet-row-fit-steady.test.ts", async () => 
         if (!inBand) disagree.push(`${row.room}px: from ${start} -> ${step}, fits ${row.from[0]}`);
       });
     expect(rows.some((row) => row.from[0] > 0)).toBe(true);
-    console.log(rows.map((r) => `${r.room}:${r.from.join("")}`).join(" "));
     expect(disagree).toEqual([]);
+    // The fit settles: its own form changes never start another round.
+    expect(loops).toEqual([]);
     await page.close();
   });
 });
