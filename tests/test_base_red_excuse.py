@@ -1116,6 +1116,7 @@ class GlaedaKeptLog(unittest.TestCase):
         "cmux_tui_tree_request_rerun.py": "not switched yet: follow-up to the glaeda job-log cache",
         "ios_kit_base_red.py": "not switched yet: follow-up to the glaeda job-log cache",
         "nightly_next_retry_exhausted.py": "not switched yet: follow-up to the glaeda job-log cache",
+        "post_merge_batch.py": "not switched yet: follow-up to the glaeda job-log cache",
     }
 
     def test_every_job_log_reader_asks_glaeda_gh_first(self):
@@ -18590,6 +18591,7 @@ SCANNERS = {
     "base_red_excuse.summary_red": lambda f: excuse.summary_red(f.log),
     "base_red_excuse.summary_no_verdict": lambda f: excuse.summary_no_verdict(f.log),
     "base_red_excuse.generated_no_verdict": lambda f: excuse.generated_no_verdict(f.log),
+    "base_red_excuse.test_compile_head_red": lambda f: excuse.test_compile_head_red(f.log),
     "base_red_excuse.ratchet_red": lambda f: excuse.ratchet_red(f.view),
     "base_red_excuse.crash_signals": lambda f: excuse.crash_signals(f.view),
     "base_red_excuse.refused_at_setup": lambda f: excuse.refused_at_setup(f.job, f.log),
@@ -19330,6 +19332,8 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "terminal-hang-diagnostics.yml", "test-ios.yml", "web-complexity.yml",
             "web-validation.yml", "cmux-next-ios-kit.yml", "cmux-actions.yml",
             "agent-brands.yml",
+            # The Cloud VM image canary (#65993): bakes and boots a PR's image payload; a red is the image's own.
+            "cloud-vm-image-canary.yml",
             # The browser-host release (cmux#65808): on PRs only its version job runs, generating the Linux
             # notices the build packages; a red reads the crate graph and its licenses.
             "cmux-browser-host-release.yml",
@@ -19341,6 +19345,9 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "cmux-next-scale-fixture.yml",
             # iPhone DEV built ahead (#51721): an advisory fleet build per PR head; never a required check.
             "cmux-next-ios-try-ahead.yml",
+            # The Cloud VM image canary (#65993): bakes and boots the PR's image payload on a throwaway image; a red
+            # reads that payload.
+            "cloud-vm-image-canary.yml",
             # cmux ios verify per iOS PR head (ask-292c9fdd30): dispatches the protected-branch run that posts the
             # ios-flows proof record; cmux/ios-fast (pr-router.yml) is the gate, this job never is.
             "cmux-next-ios-verify-auto.yml",
