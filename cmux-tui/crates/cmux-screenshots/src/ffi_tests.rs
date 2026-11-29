@@ -455,13 +455,15 @@ fn walk_round_trip() {
     let mut kinds = [9u32; 3];
     // SAFETY: live walk, 3 entries, 3 slots.
     unsafe {
-        cmux_screenshots_walk_listed(walk, true, top.as_ptr(), top.len(), kinds.as_mut_ptr())
+        cmux_screenshots_walk_listed(walk, true, top.as_ptr(), top.len(), kinds.as_mut_ptr());
     };
     assert_eq!(kinds, [0, 1, 0]);
     // SAFETY: live walk.
     assert_eq!(take(unsafe { cmux_screenshots_walk_next(walk) }).as_deref(), Some("/s/NSIRD_a"));
     // SAFETY: live walk; an unreadable subfolder has no entries.
-    unsafe { cmux_screenshots_walk_listed(walk, false, std::ptr::null(), 0, std::ptr::null_mut()) };
+    unsafe {
+        cmux_screenshots_walk_listed(walk, false, std::ptr::null(), 0, std::ptr::null_mut());
+    };
     // SAFETY: live walk.
     assert!(unsafe { cmux_screenshots_walk_next(walk) }.is_null());
     // SAFETY: live walk.

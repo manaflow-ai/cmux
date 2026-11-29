@@ -413,3 +413,9 @@ required-features = ["hub-carrier"]
 name = "hub_carrier_rehome"
 path = "tests/hub_carrier_rehome.rs"
 required-features = ["hub-carrier"]
+
+# RFD 0181 B7: a manifest chat's `session move --send-env` over the team hub, two hubs and a relay.
+[[test]]
+name = "hub_move_manifest_e2e"
+path = "tests/hub_move_manifest_e2e.rs"
+required-features = ["hub-carrier"]
