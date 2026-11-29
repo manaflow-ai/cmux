@@ -589,6 +589,32 @@ class ClippyChangedTests(unittest.TestCase):
         self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-c", "-p", "pkg-d",
                                          *LINT]])
 
+    def test_a_seeded_target_checks_the_workspace_less_its_base_reds(self) -> None:
+        verdict = self.record_verdict("crates/d/src/lib.rs")
+        self.change("cmux-tui/crates/a/src/lib.rs")
+        result = self.run_check("--base", self.base, env_extra={
+            "CMUX_CLIPPY_BASE_VERDICT": str(verdict), "CMUX_CLIPPY_WORKSPACE_SEEDED": "1"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "--workspace", "--exclude", "pkg-d",
+                                         *LINT]])
+        self.assertIn("reporting pkg-a, pkg-c", result.stdout)
+
+    def test_a_seeded_check_red_only_outside_the_selection_falls_back_to_it(self) -> None:
+        self.change("cmux-tui/crates/a/src/lib.rs")
+        result = self.run_check("--base", self.base, fail="--workspace", env_extra={
+            "FAIL_FILE": "crates/b/src/lib.rs", "CMUX_CLIPPY_WORKSPACE_SEEDED": "1"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), [
+            ["clippy", "--locked", "--keep-going", "--workspace", *LINT],
+            ["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-c", "-p", "pkg-d", *LINT]])
+
+    def test_a_seeded_check_red_in_the_selection_fails(self) -> None:
+        self.change("cmux-tui/crates/a/src/lib.rs")
+        result = self.run_check("--base", self.base, fail="--workspace", env_extra={
+            "FAIL_FILE": "crates/a/src/lib.rs", "CMUX_CLIPPY_WORKSPACE_SEEDED": "1"})
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls()[0], ["clippy", "--locked", "--keep-going", "--workspace", *LINT])
+
     def test_base_compile_red_allows_an_independent_panic_verdict(self) -> None:
         # An unchanged test can fail compilation while changed production code introduces a panic.
         self.change("cmux-tui/crates/a/src/lib.rs")
