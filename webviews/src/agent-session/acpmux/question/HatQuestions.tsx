@@ -28,7 +28,7 @@
 // (App.tsx `dismissHatQuestion`, waitingAskStore.ts): it leaves the hat, while the ask itself still
 // waits where it was asked (its card, its chat, the sidebar's Needs you dot). A started chat's name
 // keeps the asker line above to itself, cut only where the pager and the × begin.
-import React, { type CSSProperties, useEffect, useLayoutEffect, useRef, useState, useCallback } from "react";
+import React, { type CSSProperties, useEffect, useLayoutEffect, useRef, useState, useCallback, memo } from "react";
 import { experimentArm } from "../../../experiments/experiment";
 import { DismissButton } from "../../../ui/DismissButton";
 import { useAnswerHold } from "../answerHold";
@@ -79,7 +79,7 @@ const moving = (element: HTMLElement | null) =>
 /// under the choices (shipped), at the end of the choices' line, or behind a Reply button.
 export type HatReplyLook = "below" | "inline" | "reveal";
 
-export function HatQuestions({
+function HatQuestionsView({
   questions,
   actions,
   look: lookProp,
@@ -470,3 +470,7 @@ export function HatQuestions({
     </div>
   );
 }
+
+// The pane draws again on every streamed token (its snapshot is new each time); these take no props that change
+// with it, so they draw only when their own props or state do (bench/transcript-scroll-roundtrip.bench.ts, STREAM=1).
+export const HatQuestions = memo(HatQuestionsView);
