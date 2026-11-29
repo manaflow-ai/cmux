@@ -34,6 +34,7 @@ public final class NewTabChoiceMemory {
 
     public var picks: AgentPaneLastPicks? {
         _ = revision
+        // main-actor-ok: a UserDefaults blob of at most AgentPaneLastPicks.maxFolders (50) folder picks plus one global pick.
         return defaults.data(forKey: Self.picksKey).flatMap { try? JSONDecoder().decode(AgentPaneLastPicks.self, from: $0) }
     }
 
@@ -47,6 +48,9 @@ public final class NewTabChoiceMemory {
         _ = revision
         return defaults.string(forKey: Self.startedProjectKey).flatMap { $0.hasPrefix("/") ? $0 : nil }
     }
+
+    /// The agent, model and level the person last picked for Cloud (``AgentPaneLastPicks/cloud``).
+    public var cloudAgent: AgentPaneLastPicks.Pick? { picks?.cloud }
 
     /// The folder or GitHub repository (`github:owner/name`) the person last started a Cloud chat in (`newTab.remember`
     /// `cloudStarted`): a page with Cloud picked starts there, apart from This Mac's ``startedProject`` (cmux#53226).
@@ -68,11 +72,19 @@ public final class NewTabChoiceMemory {
             revision += 1
         }
         guard !pick.agent.isEmpty, pick.agent.count <= 128 else { return }
-        defaults.set(pick.agent, forKey: Self.agentKey)
         defer { revision += 1 }
         var picks = picks ?? AgentPaneLastPicks()
-        let model = pick.model ?? picks.lastModel(harness: pick.agent, folder: pick.folder) ?? AgentPaneLastPicks.defaultModel
-        picks.record(.init(harness: pick.agent, model: model), folder: pick.folder)
+        if pick.forCloud {
+            // Cloud's own bucket: this Mac's last agent and picks stay as they were.
+            let model = pick.model ?? (picks.cloud?.harness == pick.agent ? picks.cloud?.model : nil) ?? AgentPaneLastPicks.defaultModel
+            let effort = pick.effort ?? (picks.cloud?.harness == pick.agent ? picks.cloud?.effort : nil)
+            picks.cloud = .init(harness: pick.agent, model: model, effort: effort)
+        } else {
+            defaults.set(pick.agent, forKey: Self.agentKey)
+            let model = pick.model ?? picks.lastModel(harness: pick.agent, folder: pick.folder) ?? AgentPaneLastPicks.defaultModel
+            picks.record(.init(harness: pick.agent, model: model), folder: pick.folder)
+        }
+        // main-actor-ok: at most AgentPaneLastPicks.maxFolders (50) folder picks plus one global pick.
         if let data = try? JSONEncoder().encode(picks) { defaults.set(data, forKey: Self.picksKey) }
     }
 }

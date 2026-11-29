@@ -14,7 +14,8 @@
 // it never blocks a send. design/composer-status-dot.md.
 import { useCallback, useEffect, useId, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { experimentArm } from "../../experiments/experiment";
-import { HOVER_INTENT, HoverBridge, StatusCard, KeyHint, focusAfterEscape, tooltipsWarm } from "./composerStatusCard";
+import { StatusCard } from "./composerStatusCard";
+import { HOVER_INTENT, HoverBridge, KeyHint, focusAfterEscape, tooltipsWarm } from "./composerStatusHover";
 import { composerFooterFacts } from "./composerFooterFacts.experiment";
 import { composerMachineAtRest } from "./composerMachineAtRest.experiment";
 import {
@@ -33,19 +34,22 @@ import {
   type HostRecovery,
   type StatusAction,
   type StatusItem,
+  withPauseReason,
 } from "./composerStatusModel";
 import { useHostRecovery } from "./composerStatusStore";
 import { relativeTime } from "./conversation/relativeTime";
 import { waitedText } from "./hostErrorModel";
 import { useT, usePaneLanguage, type StringKey, type StringValues, type Translate } from "./i18n";
 import { Icon } from "./icons/Icon";
-import type { PeerLinkDetail } from "./linkState";
 import { MachineLinkStatus } from "./MachineLinkStatus";
+import { useLinkRedial } from "./useLinkRedial";
 import { peekPin, peekPinOpen, type PeekPinEvent, type PeekPinState } from "./peekPin";
 import type { PeerLink } from "./peerLink";
 import { useNow } from "./subagents/subagentGroupModel";
+import { focusRingShown } from "../../ui/focusModality";
 import { focusRoute } from "../../ui/focusRoute";
 import { intl } from "../../ui/intl";
+import { statusDotMounts, type StatusSnapshot } from "./composerStatusDotModel";
 import "./composerStatusDot.css";
 
 /// A focus move inside the footer never scrolls the pane.
@@ -59,20 +63,6 @@ export type MachineAtRestArm = "off" | "on";
 /// The gallery's alternates (not shipped): a count of items on the dot, or a warning glyph.
 export type DotLook = "dot" | "count" | "glyph";
 
-/// What the composer passes: the chat's snapshot pieces the dot reads.
-type StatusSnapshot = {
-  summary?: { peer?: string; composerStatus?: unknown } | undefined;
-  peerLinks?: Record<string, PeerLinkDetail> | undefined;
-};
-
-/// Whether the chat gets the dot: every chat but a remote one from an older acpmux, which says
-/// neither `composerStatus` nor a link `status` (MachineLinkStatus keeps that one's row).
-export function statusDotMounts(snapshot: StatusSnapshot): boolean {
-  const peer = snapshot.summary?.peer;
-  if (!peer) return true;
-  return readComposerStatus(snapshot.summary?.composerStatus) !== undefined || !!snapshot.peerLinks?.[peer]?.status;
-}
-
 /// The composer footer's status slot (Composer.tsx `chips`): the dot with the session's items, its
 /// machine link's item, and the pane's own (its connection to acpmux, a held send), or an older
 /// acpmux's machine row as before.
@@ -82,6 +72,7 @@ export function ComposerStatusFoot({
   heldForHost,
   onReconnectMachine,
   onResumeQueue,
+  pauseReason,
 }: {
   snapshot: StatusSnapshot;
   /// The chat's machine link (peerLink.ts), null for a chat on this Mac or one said elsewhere.
@@ -89,9 +80,14 @@ export function ComposerStatusFoot({
   heldForHost: boolean;
   onReconnectMachine?: (link: PeerLink) => void;
   onResumeQueue?: () => void;
+  /// Why a failed turn paused the queue (queuePause.ts): the queue item's row names it.
+  pauseReason?: string | undefined;
 }) {
   const mounts = statusDotMounts(snapshot);
   const host = useHostRecovery(mounts);
+  // A link that is down is redialed on its own, not offered as a Reconnect action (useLinkRedial);
+  // without the dot, MachineLinkStatus redials it.
+  useLinkRedial(mounts ? link : null, onReconnectMachine);
   if (!mounts) return <MachineLinkStatus link={link} onReconnect={onReconnectMachine} />;
   const peer = snapshot.summary?.peer;
   const status = readComposerStatus(snapshot.summary?.composerStatus);
@@ -100,32 +96,25 @@ export function ComposerStatusFoot({
   // unless a person must act on it.
   const linkShown = linkItem && (link !== null || linkItem.level === "problem") ? [linkItem] : [];
   const held = sendsHeldItem(heldForHost);
-  const items = [...(status?.items ?? []), ...linkShown, ...(held ? [held] : [])];
-  const reconnect = link && onReconnectMachine && !link.stuck ? () => onReconnectMachine(link) : undefined;
+  const items = [...withPauseReason(status?.items ?? [], pauseReason), ...linkShown, ...(held ? [held] : [])];
   return (
     <ComposerStatusDot
       items={items}
       host={host}
       facts={status?.facts}
       connectedTo={link?.link === "connected" ? link.machine : undefined}
-      onAction={(action) =>
-        action === "reconnect" ? reconnect?.() : action === "resumeQueue" ? onResumeQueue?.() : undefined
-      }
-      actions={actionSet(!!reconnect, !!onResumeQueue)}
+      onAction={(action) => (action === "resumeQueue" ? onResumeQueue?.() : undefined)}
+      actions={onResumeQueue ? RESUME : NO_ACTIONS}
     />
   );
 }
 
 const NO_ACTIONS: ReadonlySet<StatusAction> = new Set();
-const RECONNECT: ReadonlySet<StatusAction> = new Set(["reconnect"]);
 const RESUME: ReadonlySet<StatusAction> = new Set(["resumeQueue"]);
-const BOTH: ReadonlySet<StatusAction> = new Set(["reconnect", "resumeQueue"]);
-const actionSet = (reconnect: boolean, resume: boolean) =>
-  reconnect ? (resume ? BOTH : RECONNECT) : resume ? RESUME : NO_ACTIONS;
 
-/// The action buttons' words. signIn and update have no path from the composer yet: no button.
+/// The action buttons' words. signIn and update have no path from the composer yet, and reconnect is
+/// done on its own (useLinkRedial): no button.
 const ACTION_WORDS: Partial<Record<StatusAction, StringKey>> = {
-  reconnect: "machineLink.reconnect",
   resumeQueue: "composer.queueResume",
 };
 
@@ -151,7 +140,7 @@ const COUNTERS = [
 const STRIP_KINDS = ["machine", "folder", "branch", "context", "turn"] as const;
 
 /// An item's words, or undefined for a key this build does not know (never the raw key).
-export function itemWords(item: StatusItem, t: Translate, lang: string): string | undefined {
+function itemWords(item: StatusItem, t: Translate, lang: string): string | undefined {
   const key = statusWordsKey(item);
   if (!key) return undefined;
   const values: StringValues = {};
@@ -444,7 +433,7 @@ export function ComposerStatusDot({
         onPointerLeave={leaveDot}
         onClick={press}
         onFocus={(event) => {
-          if (event.currentTarget.matches(":focus-visible")) driver.dispatch("focusVisible");
+          if (focusRingShown(event.currentTarget)) driver.dispatch("focusVisible");
         }}
         onBlur={(event) => {
           const next = event.relatedTarget instanceof Node ? event.relatedTarget : null;
@@ -528,7 +517,13 @@ export function ComposerStatusDot({
                 return (
                   <li key={item.kind} className="acpmux-status-row" data-tone={item.level}>
                     <span className="acpmux-status-row-dot" aria-hidden="true" />
-                    <span className="acpmux-status-row-words">{words}</span>
+                    <span
+                      className="acpmux-status-row-words"
+                      // tooltip-allow: a long error is cut to three lines; its whole text is the tooltip
+                      title={item.subject !== undefined && item.kind === "queuePaused" ? words : undefined}
+                    >
+                      {words}
+                    </span>
                     {when ? <span className="acpmux-status-row-time">{when}</span> : null}
                     {action && actionWords ? (
                       <button type="button" className="acpmux-status-action" onClick={() => onAction?.(action)}>
