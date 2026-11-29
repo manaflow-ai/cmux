@@ -390,6 +390,7 @@
         "CmuxNextHomeModel",
         "CmuxNextHostPressure",
         "CmuxNextHostPressureTunables",
+        "CmuxNextHostPressureUI",
         "CmuxNextHostedChief",
         "CmuxNextIcons",
         "CmuxNextImportCards",
@@ -1717,6 +1718,17 @@
       ],
       "packages": []
     },
+    "CmuxNextHostPressureUI": {
+      "kind": "regular",
+      "path": "Packages/macOS/CmuxNext/Sources/CmuxNextHostPressureUI",
+      "targets": [
+        "CmuxNextCompat",
+        "CmuxNextDesign",
+        "CmuxNextHostPressure",
+        "CmuxNextHostPressureTunables"
+      ],
+      "packages": []
+    },
     "CmuxNextHostedChief": {
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextHostedChief",
@@ -2787,6 +2799,12 @@
     "DesignScalePlugin": {
       "kind": "plugin",
       "path": "Packages/macOS/CmuxNext/Plugins/DesignScalePlugin",
+      "targets": [],
+      "packages": []
+    },
+    "DeviceGlyphGeneratorPlugin": {
+      "kind": "plugin",
+      "path": "Packages/macOS/CmuxNext/Plugins/DeviceGlyphGeneratorPlugin",
       "targets": [],
       "packages": []
     },
