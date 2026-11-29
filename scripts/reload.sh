@@ -784,7 +784,7 @@ Options:
                          ONLY_ACTIVE_ARCH=YES), the app and its bundled helpers,
                          instead of Release's universal arm64 + x86_64. For an app
                          that only runs here: benches and local Release dogfood.
-                         The default in a fleet measurement step; CMUX_RELOAD_NATIVE_ARCH=1
+                         The default in any fleet step (CMUX_CI_STEP_CLASS set); CMUX_RELOAD_NATIVE_ARCH=1
                          turns it on, CMUX_RELOAD_NATIVE_ARCH=0 off. Shipped builds
                          never use reload.sh, so they stay universal.
   --no-global-cli-links  Do not update /tmp/cmux-cli, /tmp/cmux-last-cli-path,
@@ -908,6 +908,14 @@ tagged_derived_data_path() {
 # in it past 30 min (step 24ab613d).
 reload_is_measurement_step() {
   [[ "${CMUX_CI_STEP_CLASS:-}" == exclusive ]]
+}
+
+# Any fleet step (cmux-ci run, either class) builds an app only to run it on this Mac, so it builds this Mac's
+# architecture alone. A light step built universal: launch-tti at b2db2d59 (step 8775fd97, --class light) failed
+# its Release link of CmuxNextApp for x86_64 after 2074 s, on the CCmuxAppFFI xcframework that has no x86_64 slice.
+# CMUX_RELOAD_NATIVE_ARCH=0 still asks one for universal.
+reload_is_fleet_step() {
+  [[ -n "${CMUX_CI_STEP_CLASS:-}" ]]
 }
 
 # A measurement step's DerivedData sits in the checkout's .build, which the build worker keeps between
@@ -1300,7 +1308,7 @@ if [[ -z "$NATIVE_ARCH" ]]; then
   case "${CMUX_RELOAD_NATIVE_ARCH:-}" in
     1) NATIVE_ARCH=1 ;;
     0) NATIVE_ARCH=0 ;;
-    *) if reload_is_measurement_step; then NATIVE_ARCH=1; else NATIVE_ARCH=0; fi ;;
+    *) if reload_is_fleet_step; then NATIVE_ARCH=1; else NATIVE_ARCH=0; fi ;;
   esac
 fi
 
