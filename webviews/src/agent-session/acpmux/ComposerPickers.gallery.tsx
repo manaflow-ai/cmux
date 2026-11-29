@@ -684,6 +684,11 @@ export default componentEntry<Props>({
     ]),
   variants: {
     closed: { props: {} },
+    // No play: a test opens the compact menu itself (model-menu-submenu-up.test.ts).
+    "model-menu-closed": {
+      note: "Model Picker Style Menu, closed: the model button opens the compact menu.",
+      props: { menu: true },
+    },
     "new-tab-after-chat-pick": {
       height: 360,
       note: "A chat on this Mac picked Haiku, then a New Tab opened: the chat's rail names Haiku 5.5 and New Tab's names its own default, Opus 5.5, never the chat's pick (Leo 2026-11-27: \"it should purely just be new tab\").",

@@ -11,6 +11,11 @@ import { assistant, CATALOG, chat, summary, user } from "../../gallery/fixtures/
 import type { Play } from "../../gallery/play";
 import type { AcpmuxSnapshot } from "./model";
 import { MODEL_PICKER } from "./composerSelectors";
+import { MODEL_PICKER_STYLE_KEY } from "./chatDisplay";
+
+/// Settings > Model Picker Style set to Menu (#58140): the compact menu whose Fast mode row the fast
+/// scenes toggle. The default, List, opens the one shared columns picker every composer opens (#55848).
+const MENU_PICKER = { [MODEL_PICKER_STYLE_KEY]: "menu" };
 
 const finished = [
   user("Add retries with backoff to the fetch helper", 10),
@@ -242,12 +247,14 @@ export default agentPaneEntry({
     },
     "fast-off": {
       composerLook: "claude",
+      display: MENU_PICKER,
       note: "A model with fast mode, off: no bolt in the row; the model button's menu ends on an unchecked Fast mode row, and a click turns it on.",
       snapshot: row({}, { configOptions: [effort, speed("off")] }),
       play: toggleFast("off"),
     },
     "fast-on": {
       composerLook: "claude",
+      display: MENU_PICKER,
       note: "Fast on: the button still reads Opus 5.5  Medium, with no Fast word; the menu's Fast mode row is checked, and a click turns it off.",
       snapshot: row({}, { configOptions: [effort, speed("on")] }),
       play: toggleFast("on"),
