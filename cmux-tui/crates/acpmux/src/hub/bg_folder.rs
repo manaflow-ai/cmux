@@ -36,8 +36,15 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 /// A modify time this close to a look may hide a later change in the same tick: such a look is
-/// listed again next time.
+/// listed again next time. This is the tick of a file system whose modify times have no
+/// sub-second part.
 const RACY: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// [`RACY`] for a file system that keeps sub-second modify times (APFS stamps the nanosecond,
+/// ext4 the kernel's coarse clock, a few milliseconds at most). Why: with a 1 s window a
+/// coordinator's folder that gets a task every few seconds was racy a third of the time, and a
+/// racy folder is listed on every look (see `BgFolders::look`).
+const RACY_FINE: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// How long a running task's held lock is taken as held before it is probed again.
 pub(super) const LIVE_FOR: std::time::Duration = std::time::Duration::from_secs(1);
@@ -92,6 +99,9 @@ impl BgTask {
 pub(super) struct BgFolder {
     /// The folder's device, inode and modify time (ns), when the look may be reused.
     stamp: Option<(u64, u64, i128)>,
+    /// When the listing began (none: an empty look of no listing). A look that asked before it
+    /// may take it (`BgFolders::look`).
+    began: Option<std::time::Instant>,
     /// The tasks of the folder's generation, oldest first.
     pub(super) tasks: Vec<Arc<BgTask>>,
     /// Every record the look read, by id, of any generation: the next look keeps the ended ones.
@@ -153,11 +163,14 @@ pub(super) static SCANS: std::sync::atomic::AtomicUsize = std::sync::atomic::Ato
 fn scan(dir: &Path, prev: Option<&BgFolder>) -> BgFolder {
     #[cfg(test)]
     SCANS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let began = Some(std::time::Instant::now());
     let looked = std::time::SystemTime::now();
     #[cfg(unix)]
     let stamp = std::fs::metadata(dir).ok().and_then(|meta| {
+        use std::os::unix::fs::MetadataExt;
         let fresh = meta.modified().ok().and_then(|m| looked.duration_since(m).ok());
-        fresh.is_some_and(|age| age >= RACY).then(|| stamp_of(&meta))
+        let racy = if meta.mtime_nsec() == 0 { RACY } else { RACY_FINE };
+        fresh.is_some_and(|age| age >= racy).then(|| stamp_of(&meta))
     });
     #[cfg(not(unix))]
     let stamp = {
@@ -165,9 +178,9 @@ fn scan(dir: &Path, prev: Option<&BgFolder>) -> BgFolder {
         None
     };
     let Ok(generation) = super::bg_tasks::bg_generation(dir, false) else {
-        return BgFolder { stamp, ..BgFolder::default() };
+        return BgFolder { stamp, began, ..BgFolder::default() };
     };
-    let mut folder = BgFolder { stamp, ..BgFolder::default() };
+    let mut folder = BgFolder { stamp, began, ..BgFolder::default() };
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let Ok(name) = entry.file_name().into_string() else { continue };
         if let Some(id) = name.strip_suffix(".json") {
@@ -198,34 +211,86 @@ fn scan(dir: &Path, prev: Option<&BgFolder>) -> BgFolder {
     folder
 }
 
+/// One chat folder's last look, and the lock its listing holds.
+#[derive(Default)]
+pub(crate) struct BgSlot {
+    /// Held while the folder is listed: one listing of a folder at a time.
+    listing: StdMutex<()>,
+    last: StdMutex<Option<Arc<BgFolder>>>,
+}
+
+impl BgSlot {
+    fn last(&self) -> Option<Arc<BgFolder>> {
+        self.last.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+/// Whether `look` is of the folder as `meta` finds it now.
+#[cfg(unix)]
+fn unchanged(look: &BgFolder, meta: &std::fs::Metadata) -> bool {
+    look.stamp == Some(stamp_of(meta))
+}
+
+#[cfg(not(unix))]
+fn unchanged(_: &BgFolder, _: &std::fs::Metadata) -> bool {
+    false
+}
+
 /// The chat folders' last looks, by path.
 #[derive(Default)]
-pub(crate) struct BgFolders(StdMutex<HashMap<PathBuf, Arc<BgFolder>>>);
+pub(crate) struct BgFolders(StdMutex<HashMap<PathBuf, Arc<BgSlot>>>);
 
 impl BgFolders {
     /// `dir` now: its last look when the folder has not changed since, else a new one. A folder
     /// that is gone (never made, purged) is empty and forgotten.
+    ///
+    /// A changed folder is listed by one look at a time, and a look that waited on another's
+    /// listing takes it when that listing began after this look asked: it saw every change made
+    /// before then. Why: Leo's NIGHTLY daemon ran at 130-180% of a core (2026-11-28, 706 sessions)
+    /// with `summary_with_tools` -> `row_inputs` -> `bg_records` -> `ReadDir` on most of its
+    /// busy samples (5,271 of 15,635): every row of every list looked at three coordinator
+    /// folders of 10,000-29,000 entries, each look of a racy folder listed it whole, and many
+    /// workers listed the same folder at once.
     pub(super) fn look(&self, dir: &Path) -> Arc<BgFolder> {
-        let prev = self.0.lock().unwrap_or_else(|e| e.into_inner()).get(dir).cloned();
+        let asked = std::time::Instant::now();
+        let slot = self.0.lock().unwrap_or_else(|e| e.into_inner()).get(dir).cloned();
         let meta = match std::fs::metadata(dir) {
             Ok(meta) => meta,
             Err(_) => {
-                if prev.is_some() {
+                if slot.is_some() {
                     self.0.lock().unwrap_or_else(|e| e.into_inner()).remove(dir);
                 }
                 return Arc::default();
             }
         };
-        #[cfg(unix)]
+        if let Some(prev) = slot.as_ref().and_then(|slot| slot.last())
+            && unchanged(&prev, &meta)
+        {
+            return prev;
+        }
+        let slot = slot.unwrap_or_else(|| {
+            self.0
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .entry(dir.to_owned())
+                .or_default()
+                .clone()
+        });
+        let _listing = slot.listing.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = slot.last();
         if let Some(prev) = &prev
-            && prev.stamp == Some(stamp_of(&meta))
+            && prev.began.is_some_and(|began| began >= asked)
         {
             return prev.clone();
         }
-        #[cfg(not(unix))]
-        let _ = meta;
+        // The listing waited on may have left a look of the folder as it is now.
+        if let Some(prev) = &prev
+            && std::fs::metadata(dir).is_ok_and(|meta| unchanged(prev, &meta))
+        {
+            return prev.clone();
+        }
         let folder = Arc::new(scan(dir, prev.as_deref()));
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).insert(dir.to_owned(), folder.clone());
+        *slot.last.lock().unwrap_or_else(|e| e.into_inner()) = Some(folder.clone());
         folder
     }
 }
@@ -292,6 +357,14 @@ mod tests {
     fn a_change_inside_the_racy_window_is_seen_even_with_the_same_modify_time() {
         let (_root, dir) = folder();
         bg_run::write_record(&dir, &record("a", "g1", false)).unwrap();
+        // A file system of whole-second modify times, changed this second (not its last moment).
+        let since_epoch = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        if since_epoch().unwrap().subsec_millis() > 900 {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+        }
+        let now = since_epoch().unwrap();
+        let tick = std::time::UNIX_EPOCH + std::time::Duration::from_secs(now.as_secs());
+        std::fs::File::open(&dir).unwrap().set_modified(tick).unwrap();
         let folders = BgFolders::default();
         let first = folders.look(&dir);
         let mtime = std::fs::metadata(&dir).unwrap().modified().unwrap();
@@ -336,6 +409,52 @@ mod tests {
         let again = std::fs::File::open(bg_run::lock_path(&dir, "a")).unwrap();
         let _again = FileLock::take(again, Kind::Exclusive).unwrap();
         assert!(task.gone(&dir), "a lock once free was probed again");
+    }
+
+    #[test]
+    fn a_fine_modify_time_past_racy_fine_is_reused() {
+        let (_root, dir) = folder();
+        bg_run::write_record(&dir, &record("a", "g1", true)).unwrap();
+        let fine = |ago_ms: u64| {
+            let at = std::time::SystemTime::now() - std::time::Duration::from_millis(ago_ms);
+            // A sub-second part, as APFS and ext4 keep.
+            let at = at - std::time::Duration::from_nanos(7);
+            std::fs::File::open(&dir).unwrap().set_modified(at).unwrap();
+        };
+        fine(RACY_FINE.as_millis() as u64 * 4);
+        let folders = BgFolders::default();
+        let settled = folders.look(&dir);
+        assert!(Arc::ptr_eq(&settled, &folders.look(&dir)), "a settled fine look was listed again");
+    }
+
+    #[test]
+    fn a_look_that_waited_on_a_listing_begun_after_it_asked_takes_that_listing() {
+        let (_root, dir) = folder();
+        bg_run::write_record(&dir, &record("a", "g1", false)).unwrap();
+        let folders = BgFolders::default();
+        folders.look(&dir);
+        let slot = folders.0.lock().unwrap().get(&dir).cloned().unwrap();
+        // A racy last look (no stamp), so the waiter cannot take it without a listing.
+        *slot.last.lock().unwrap() = Some(Arc::default());
+        let listing = slot.listing.lock().unwrap();
+        let (asked_tx, asked_rx) = std::sync::mpsc::channel();
+        std::thread::scope(|s| {
+            let waiter = s.spawn(|| {
+                asked_tx.send(()).unwrap();
+                folders.look(&dir)
+            });
+            asked_rx.recv().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            // Another look's listing, begun after the waiter asked (and racy: no stamp).
+            let theirs = Arc::new(BgFolder {
+                began: Some(std::time::Instant::now()),
+                ..BgFolder::default()
+            });
+            *slot.last.lock().unwrap() = Some(theirs.clone());
+            drop(listing);
+            let got = waiter.join().unwrap();
+            assert!(Arc::ptr_eq(&got, &theirs), "the waiter listed the folder again");
+        });
     }
 
     /// This process's user and system CPU, in seconds.
