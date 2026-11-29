@@ -22,10 +22,8 @@ enum TabLifecycle {
         #if DEBUG || CMUX_BENCH_HOOKS
         if NewTerminalTrace.shared.isArmed { NewTerminalTrace.shared.markAction() } // `debug.new_terminal_trace`
         #endif
-        guard let focused = ctx.daemonPane(invocation) else { return }
         let cwd = invocation["cwd"]?.stringValue
-        // A person's terminal from a Cloud chat runs on its machine (the pane toolbar's, keys, palette, menu bar: cmux#57249).
-        if CloudFrontedChats.openOnCloud(.terminal, pane: focused, invocation: invocation, cwd: cwd, services: ctx.services) { return }
+        guard let focused = ctx.daemonPane(invocation), !CloudFrontedChats.openOnCloud(.terminal, pane: focused, invocation: invocation, cwd: cwd, services: ctx.services) else { return }
         // `--keep`: the terminal outlives its tab (a background terminal made on purpose).
         let keep = invocation["keep"]?.boolValue == true ? true : nil
         let opensWorkspace = NewTerminalWorkspaceSetting.resolves(
@@ -236,11 +234,8 @@ enum TabLifecycle {
         if case .explicit(let id) = profileRequest, !ctx.services.browserProfiles.isKnown(id) {
             return ctx.refuse(MiscHandlerStrings.unknownBrowserProfile(id))
         }
-        guard let invoked = ctx.daemonPane(invocation) else { return }
+        guard let invoked = ctx.daemonPane(invocation), url != nil || !CloudFrontedChats.openOnCloud(.browser, pane: invoked, invocation: invocation, services: ctx.services) else { return }
         let engine = plan.engine
-        // A person's browser from a Cloud chat is its machine's desktop (cmux#57249); one with an address opens it here,
-        // as the desktop takes none.
-        if url == nil, CloudFrontedChats.openOnCloud(.browser, pane: invoked, invocation: invocation, services: ctx.services) { return }
         if openBrowserFromDock(ctx, invocation, pane: invoked, url: url, engine: engine, profile: profileRequest) { return }
         // From the docked agent chat, a tab in the strip (ChatColumnPlacement); the header's Preview as an agent's. A lone chat's New Browser Tab (Shift-Cmd-L, menus, palette) stays a tab in its pane, never docks (#49625).
         let pane: PaneModel

@@ -32,7 +32,7 @@ public nonisolated struct AgentPaneOpenTab: Equatable, Sendable {
     public var picked: Bool
 
     public init(kind: AgentPaneTabKind, text: String, cwd: String? = nil, search: Bool = false, run: Bool = true, keep: Bool = false,
-                profile: AgentPaneOpenTabProfile? = nil, inPlace: Bool = false, beside: Bool = false, picked: Bool = false) {
+                profile: AgentPaneOpenTabProfile? = nil, inPlace: Bool = false, picked: Bool = false, beside: Bool = false) {
         self.picked = picked
         self.profile = profile
         self.inPlace = inPlace
