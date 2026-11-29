@@ -135,6 +135,8 @@ jobs:
       SHA: ${{ inputs.sha }}
       # Keep these paths in step with testflight-build.sh's source inputs. The
       # source review also reads string catalogs anywhere under the iOS tree.
+      # tests/test_ios_archive_inputs.py fails when a package plugin reads a
+      # repo file outside either list.
       ARCHIVE_PATHS: |
         /.gitmodules
         /.gitattributes
@@ -158,6 +160,8 @@ jobs:
         /skills/
         /mux/
         /samples/
+        /scripts/cmux-next/gen-device-glyph-swift.py
+        /webviews/src/ui/deviceGlyphKinds.json
       # The dedicated mini keeps ~/cmux-mobile-builds/.cache (xcframework, cargo,
       # SwiftPM) warm between builds; a fallback Mac builds under its temp.
       HOSTED_FALLBACK: ${{ !(needs.pick-archive-runner.outputs.attempt == format('{0}', github.run_attempt) && needs.pick-archive-runner.outputs.dedicated != '') }}
