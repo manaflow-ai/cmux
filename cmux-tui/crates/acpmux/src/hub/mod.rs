@@ -398,6 +398,7 @@ mod session_usage;
 mod settings_watch;
 pub(crate) mod settled_view;
 mod shared;
+mod turns_file;
 pub use shared::Shared;
 #[cfg(test)]
 mod shared_row_tests;

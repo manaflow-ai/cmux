@@ -443,10 +443,6 @@ path = "tests/test_ci_hot_verify_gallery_read_capped.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_pr_reads_pool.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_hot_verify_mirror_seed.py"
 lane = "linux-guard"
 
@@ -485,6 +481,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_ios_loading_placeholders.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_verify_auto_at_land.py"
 lane = "linux-guard"
 
 [[test]]
@@ -852,6 +852,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_pr_ran_line.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_pr_reads_pool.py"
 lane = "linux-guard"
 
 [[test]]
