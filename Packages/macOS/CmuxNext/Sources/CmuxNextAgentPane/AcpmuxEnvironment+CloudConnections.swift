@@ -13,20 +13,23 @@ extension AcpmuxEnvironment {
     }
 
     /// Reads a connection's launch credential as the person. Only a typed refusal
-    /// reason crosses to the UI when acpmux denies the read.
+    /// reason crosses to the UI when acpmux denies the read. Each way the read can fail on this Mac's side
+    /// has its own reason (``CloudAgentCredentials/Failure/personLineClosed`` and the two after it), so a
+    /// start that fails here names which one: production probes on 2026-11-29 failed 20 in a row with only
+    /// "The connection is temporarily unavailable" and no way to tell these apart.
     @MainActor public func connectionCredential(id: String, model: String? = nil) async throws -> Data {
         guard let line = await AcpmuxPersonLine.open(self) else {
-            throw CloudAgentCredentials.Failure.unavailable(connection: id)
+            throw CloudAgentCredentials.Failure.refused(reason: CloudAgentCredentials.Failure.personLineClosed)
         }
         defer { line.close() }
         var params = ["id": id]
         params["model"] = model
-        guard line.isPerson else { throw CloudAgentCredentials.Failure.unavailable(connection: id) }
+        guard line.isPerson else { throw CloudAgentCredentials.Failure.refused(reason: CloudAgentCredentials.Failure.notPerson) }
         guard let reply = await line.call("_acpmux/connections/credential", params) else {
             if let reason = line.lastErrorReason {
                 throw CloudAgentCredentials.Failure.refused(reason: reason)
             }
-            throw CloudAgentCredentials.Failure.unavailable(connection: id)
+            throw CloudAgentCredentials.Failure.refused(reason: CloudAgentCredentials.Failure.noReply)
         }
         return try JSONSerialization.data(withJSONObject: reply)
     }
