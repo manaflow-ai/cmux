@@ -24,6 +24,15 @@ final class SidebarWorkspaceTableController: NSObject, NSTableViewDataSource, NS
     private var rows: [SidebarWorkspaceTableRowConfiguration] = []
     private var actions: SidebarWorkspaceTableActions?
     private var deferredRowClick: DeferredRowClick?
+    /// The row identity armed by the live press (`SidebarWorkspaceTableViewImpl
+    /// .mouseDown`), consumed by the release's action. Resolving the release
+    /// through this stable id — instead of the `clickedRow` index AppKit
+    /// captured at press — keeps a completed click on its pressed row when an
+    /// apply between press and release reorders the row graph (the Chief Home
+    /// header churns exactly this way: its status glyph, unread rollup and
+    /// `ChiefHomeNavigation.ensureHome` group moves land while the mouse is
+    /// down, and agent activity auto-reordering moves rows mid-press).
+    private var pressedRowId: SidebarWorkspaceRenderItemID?
     /// SwiftUI-side wake-up for a parked click. A deferred click only lands
     /// through the next authoritative apply, and applies only happen when
     /// the deliberately Equatable-gated sidebar body re-evaluates. The park
@@ -975,21 +984,70 @@ final class SidebarWorkspaceTableController: NSObject, NSTableViewDataSource, NS
         performWidthRemeasureNow()
     }
 
+    /// Arms the press identity for the row the mouse went down on. The
+    /// release's action resolves through it, so a mid-press apply that
+    /// reorders rows cannot misdirect or swallow the activation (issue
+    /// #65795: clicking the Chief Home row sometimes took 3+ presses).
+    func armRowPress(atRow index: Int) {
+        guard rows.indices.contains(index) else { return }
+        pressedRowId = rows[index].id
+    }
+
+    /// A press whose release never reached `didClickTableRow` (a mid-press
+    /// apply can cancel AppKit's pending click action) must not strand the
+    /// user's intent: the next press boundary rescues it as a completed
+    /// click on the pressed row. A press that became a drag already cleared
+    /// the arm through `cancelSelectionIntent`, so only genuinely swallowed
+    /// clicks are rescued.
+    private func rescueSwallowedRowPressIfAny() {
+        guard let pressed = pressedRowId else { return }
+        pressedRowId = nil
+        guard let row = rows.firstIndex(where: { $0.id == pressed }) else { return }
+        let modifiers = NSApp.currentEvent?.modifierFlags ?? []
+        dispatchCompletedRowClick(
+            DeferredRowClick(rowId: pressed, modifiers: modifiers),
+            previewRow: row
+        )
+    }
+
     /// Row clicks route through the table's action (NSTableView owns the
     /// mouse tracking loop, so cell-level gesture recognizers never fire).
     @objc private func didClickTableRow() {
         guard let table = containerView?.tableView else { return }
-        let row = table.clickedRow
+        // Resolve the release through the identity armed at press time; the
+        // `clickedRow` index is only a fallback for actions that arrive
+        // without an armed press (synthetic or accessibility-driven sends).
+        // If the pressed row no longer exists, the release must not land on
+        // whatever row now occupies the stale index.
+        let pressed = pressedRowId
+        pressedRowId = nil
+        let row: Int
+        if let pressed {
+            guard let pressedIndex = rows.firstIndex(where: { $0.id == pressed }) else { return }
+            row = pressedIndex
+        } else {
+            let clickedRow = table.clickedRow
+            guard rows.indices.contains(clickedRow) else { return }
+            row = clickedRow
+        }
 #if DEBUG
         cmuxDebugLog("sidebar.table.click row=\(row) rows=\(rows.count)")
 #endif
-        guard rows.indices.contains(row) else { return }
         // Capture modifiers from the clicking EVENT at action time: a
         // deferred or coalesced apply must not re-read the keyboard later,
         // and the global NSEvent.modifierFlags reads hardware state, which
         // misses event-carried flags (synthetic clicks, exotic input methods).
         let modifiers = NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags
-        let click = DeferredRowClick(rowId: rows[row].id, modifiers: modifiers)
+        dispatchCompletedRowClick(
+            DeferredRowClick(rowId: rows[row].id, modifiers: modifiers),
+            previewRow: row
+        )
+    }
+
+    private func dispatchCompletedRowClick(
+        _ click: DeferredRowClick,
+        previewRow: Int
+    ) {
         switch dispatchRowClick(click) {
         case .dispatched:
             deferredRowClick = nil
@@ -998,13 +1056,13 @@ final class SidebarWorkspaceTableController: NSObject, NSTableViewDataSource, NS
             // captures while hidden. The retained row can become visible
             // before SwiftUI supplies its first authoritative reveal apply,
             // so preserve the completed click by stable row identity.
-            previewSelection(row: row, modifiers: modifiers, hitView: nil)
+            previewSelection(row: previewRow, modifiers: click.modifiers, hitView: nil)
             deferredRowClick = click
             // Request the apply the replay depends on. Fired only from a
             // physical click (never from a replay re-park), so a request per
             // click is the ceiling and a pathological apply cannot loop.
 #if DEBUG
-            cmuxDebugLog("sidebar.table.applyRequest row=\(row)")
+            cmuxDebugLog("sidebar.table.applyRequest row=\(previewRow)")
 #endif
             onDeferredRowClickAwaitingApply?()
         case .invalid:
@@ -1063,6 +1121,9 @@ final class SidebarWorkspaceTableController: NSObject, NSTableViewDataSource, NS
 
     private func cancelSelectionIntent() {
         deferredRowClick = nil
+        // A drag (or double-click rename) consumed the press: its release
+        // must neither dispatch nor be rescued as a click later.
+        pressedRowId = nil
         selectionCoalescer.cancel()
     }
 
@@ -1512,6 +1573,11 @@ final class SidebarWorkspaceTableController: NSObject, NSTableViewDataSource, NS
     /// writer can be requested before AppKit creates a native session; if that
     /// gesture is abandoned, the next press must not reuse its workspace id.
     func prepareForMouseDown() {
+        // A press whose release AppKit swallowed (a mid-press apply can
+        // cancel the pending click action) lands here first: the user
+        // completed that click, so it activates before this new gesture
+        // arms. Drags cleared the arm through `cancelSelectionIntent`.
+        rescueSwallowedRowPressIfAny()
         // A real pointer boundary proves that AppKit has left any older native
         // drag loop. Reclaim source holds even when this controller missed its
         // own terminal callback (for example after a presentation rebuild).
