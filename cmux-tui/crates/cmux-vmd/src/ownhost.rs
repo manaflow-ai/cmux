@@ -8,6 +8,7 @@
 //! DELETE /v1/vms/{id}             {request_id}
 //! POST   /v1/vms/{id}/resume      {request_id}
 //! POST   /v1/vms/{id}/pause       {request_id}
+//! POST   /v1/vms/{id}/snapshot    {request_id, name?}   -> {snapshot_id, receipt}
 //! PUT    /v1/vms/{id}/files       {path, mode?, content_b64}      (the bind file)
 //! POST   /v1/vms/{id}/exec        {command, stdin_b64?, timeout_ms?}
 //! PUT    /v1/templates/{name}     {snapshot_id}
@@ -60,6 +61,7 @@ enum Verb {
     Resume,
     Pause,
     Delete,
+    Snapshot,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -70,6 +72,9 @@ struct Record {
     body: String,
     vm_id: String,
     at_ms: u64,
+    /// The snapshot a `snapshot` request made, so its replay returns the same one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    snapshot_id: Option<String>,
 }
 
 #[derive(Default)]
@@ -192,6 +197,22 @@ struct CreateKey<'a> {
 struct PowerBody {
     #[serde(default)]
     request_id: String,
+}
+
+#[derive(Deserialize, Default)]
+struct SnapshotBody {
+    #[serde(default)]
+    request_id: String,
+    /// Optional template name to point at the new snapshot once it is written.
+    #[serde(default)]
+    name: Option<String>,
+}
+
+/// The fields a snapshot replay must match.
+#[derive(Serialize)]
+struct SnapshotKey<'a> {
+    vm_id: &'a str,
+    name: Option<&'a str>,
 }
 
 #[derive(Deserialize)]
@@ -362,6 +383,7 @@ pub fn routes<S: Clone + Send + Sync + 'static>(own: Arc<OwnHost>) -> Router<S> 
         .route("/v1/vms/{id}", get(get_one).delete(remove))
         .route("/v1/vms/{id}/resume", post(resume))
         .route("/v1/vms/{id}/pause", post(pause))
+        .route("/v1/vms/{id}/snapshot", post(snapshot))
         .route("/v1/vms/{id}/files", put(write_file))
         .route("/v1/vms/{id}/exec", post(exec))
         .route("/v1/templates", get(templates))
@@ -472,6 +494,7 @@ async fn create(State(own): St, Json(b): Json<CreateBody>) -> ApiResult {
         body: key,
         vm_id: m.id,
         at_ms: now_ms(),
+        snapshot_id: None,
     };
     own.record(r.clone())?;
     Ok(own.answer(&r, "applied", StatusCode::CREATED))
@@ -495,6 +518,7 @@ async fn power(own: Arc<OwnHost>, id: String, b: PowerBody, verb: Verb) -> ApiRe
         body: id.clone(),
         vm_id: id.clone(),
         at_ms: now_ms(),
+        snapshot_id: None,
     };
     if m.state == want {
         return Ok(own.answer(&r, "replayed", StatusCode::OK));
@@ -522,6 +546,63 @@ async fn pause(State(own): St, Path(id): Path<String>, b: Option<Json<PowerBody>
     power(own, id, b.map(|Json(b)| b).unwrap_or_default(), Verb::Pause).await
 }
 
+/// A full snapshot of the VM (it keeps its state: a running VM pauses for the write and resumes),
+/// optionally named as a template. Replays return the snapshot the first request made.
+async fn snapshot(
+    State(own): St,
+    Path(id): Path<String>,
+    b: Option<Json<SnapshotBody>>,
+) -> ApiResult {
+    if !valid_vm_id(&id) {
+        return Err(not_found());
+    }
+    let b = b.map(|Json(b)| b).unwrap_or_default();
+    if !valid_request_id(&b.request_id) {
+        return Err(bad("bad request_id"));
+    }
+    if let Some(n) = &b.name
+        && !valid_template(n)
+    {
+        return Err(bad("bad template name"));
+    }
+    let body = digest(&SnapshotKey { vm_id: &id, name: b.name.as_deref() });
+    if let Some(r) = own.seen(&b.request_id, Verb::Snapshot, &body)? {
+        return Ok(snapshot_answer(&r, "replayed"));
+    }
+    let (snap, _timing) = match own.host.snapshot(&id).await {
+        Ok(s) => s,
+        Err(VmdError::MachineNotFound) => return Err(not_found()),
+        Err(e) => return Err(e.into()),
+    };
+    if let Some(n) = &b.name {
+        write_template(&own, n, &snap.id).await?;
+    }
+    let r = Record {
+        request_id: b.request_id,
+        verb: Verb::Snapshot,
+        body,
+        vm_id: id,
+        at_ms: now_ms(),
+        snapshot_id: Some(snap.id),
+    };
+    own.record(r.clone())?;
+    Ok(snapshot_answer(&r, "applied"))
+}
+
+fn snapshot_answer(r: &Record, outcome: &str) -> axum::response::Response {
+    (
+        StatusCode::CREATED,
+        Json(json!({
+            "snapshot_id": r.snapshot_id,
+            "receipt": {
+                "request_id": r.request_id, "verb": r.verb, "vm_id": r.vm_id,
+                "at": rfc3339(r.at_ms), "outcome": outcome,
+            },
+        })),
+    )
+        .into_response()
+}
+
 async fn remove(State(own): St, Path(id): Path<String>, b: Option<Json<PowerBody>>) -> ApiResult {
     if !valid_vm_id(&id) {
         return Err(not_found());
@@ -539,7 +620,14 @@ async fn remove(State(own): St, Path(id): Path<String>, b: Option<Json<PowerBody
         Ok(()) | Err(VmdError::MachineNotFound) => {}
         Err(e) => return Err(e.into()),
     }
-    let r = Record { request_id, verb: Verb::Delete, body: id.clone(), vm_id: id, at_ms: now_ms() };
+    let r = Record {
+        request_id,
+        verb: Verb::Delete,
+        body: id.clone(),
+        vm_id: id,
+        at_ms: now_ms(),
+        snapshot_id: None,
+    };
     own.record(r.clone())?;
     let mut v = json!({"vm_id": m.id, "state": "deleted", "name": m.name, "tag": tag_of(&m)});
     set_field(
@@ -642,11 +730,17 @@ async fn put_template(
     if own.host.snapshot_meta(&b.snapshot_id).is_none() {
         return Err(ApiError::from(VmdError::SnapshotNotFound));
     }
-    let path = own.dir.join("templates").join(&name);
-    let tmp = path.with_extension("tmp");
-    tokio::fs::write(&tmp, &b.snapshot_id).await.map_err(|e| backend(e.into()))?;
-    tokio::fs::rename(&tmp, &path).await.map_err(|e| backend(e.into()))?;
+    write_template(&own, &name, &b.snapshot_id).await?;
     Ok(Json(json!({"template": name, "snapshot_id": b.snapshot_id})).into_response())
+}
+
+/// Point template `name` at snapshot `sid` (atomic rename).
+async fn write_template(own: &OwnHost, name: &str, sid: &str) -> Result<(), ApiError> {
+    let path = own.dir.join("templates").join(name);
+    let tmp = own.dir.join("templates").join(format!(".{name}.tmp"));
+    tokio::fs::write(&tmp, sid).await.map_err(|e| backend(e.into()))?;
+    tokio::fs::rename(&tmp, &path).await.map_err(|e| backend(e.into()))?;
+    Ok(())
 }
 
 async fn delete_template(State(own): St, Path(name): Path<String>) -> ApiResult {
@@ -678,5 +772,124 @@ fn choose(found: &[(String, SnapshotMeta)], vcpus: u32, mem_mib: u32) -> Result<
 }
 
 #[cfg(test)]
-#[path = "ownhost_tests.rs"]
-mod tests;
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_snapshot_record_keeps_its_snapshot_and_old_records_still_load() {
+        let old = r#"{"request_id":"r1","verb":"pause","body":"vm-1","vm_id":"vm-1","at_ms":5}"#;
+        let r: Record = serde_json::from_str(old).unwrap();
+        assert_eq!(r.snapshot_id, None);
+        assert!(!serde_json::to_string(&r).unwrap().contains("snapshot_id"));
+        let snap = Record {
+            request_id: "r2".into(),
+            verb: Verb::Snapshot,
+            body: digest(&SnapshotKey { vm_id: "vm-1", name: Some("autocloud@2x4096") }),
+            vm_id: "vm-1".into(),
+            at_ms: 6,
+            snapshot_id: Some("snap-1".into()),
+        };
+        let back: Record = serde_json::from_str(&serde_json::to_string(&snap).unwrap()).unwrap();
+        assert_eq!(back.verb, Verb::Snapshot);
+        assert_eq!(back.snapshot_id.as_deref(), Some("snap-1"));
+        // Another name under the same request id is another body: a conflict, not a replay.
+        assert_ne!(back.body, digest(&SnapshotKey { vm_id: "vm-1", name: None }));
+    }
+
+    // Run 45882763507 (2026-11-26): a default 2x4096 create on the bare `autocloud` template, snapshotted
+    // at 4x8192, came back 4x8192 and the platform claimed it as a default-size spare.
+    fn snap(id: &str, vcpus: u8, mem_mib: u32) -> SnapshotMeta {
+        SnapshotMeta {
+            id: id.into(),
+            source_machine: "m".into(),
+            image: "i".into(),
+            vcpus,
+            mem_mib,
+            egress: Egress::default(),
+            created_unix_ms: 0,
+        }
+    }
+
+    #[test]
+    fn only_a_snapshot_at_the_asked_size_is_chosen() {
+        let bare = ("autocloud".to_owned(), snap("s-bare", 4, 8192));
+        // Only the bare template, at 4x8192: a 2x4096 create is refused and told the size there is.
+        assert_eq!(choose(std::slice::from_ref(&bare), 2, 4096), Err("autocloud is 4x8192".into()));
+        // The bare template still serves a create at its own size.
+        assert_eq!(choose(std::slice::from_ref(&bare), 4, 8192), Ok("s-bare".into()));
+        // A sized template wins; one PUT at the wrong size is named, never used.
+        let sized = ("autocloud@2x4096".to_owned(), snap("s-2x4", 2, 4096));
+        assert_eq!(choose(&[sized, bare.clone()], 2, 4096), Ok("s-2x4".into()));
+        let wrong = ("autocloud@2x4096".to_owned(), snap("s-wrong", 4, 8192));
+        assert_eq!(
+            choose(&[wrong, bare], 2, 4096),
+            Err("autocloud@2x4096 is 4x8192, autocloud is 4x8192".into())
+        );
+        // No template at all is template_not_found (an empty list), not size_unavailable.
+        assert_eq!(choose(&[], 2, 4096), Err(String::new()));
+    }
+
+    #[test]
+    fn contract_patterns() {
+        assert!(valid_vm_id("vm-0123abcd"));
+        assert!(!valid_vm_id("-vm"));
+        assert!(!valid_vm_id("vm/1"));
+        assert!(valid_vm_name("cmux-next-abc-1"));
+        assert!(!valid_vm_name("Upper"));
+        assert!(!valid_vm_name(&"a".repeat(129)));
+        assert!(valid_tag_key("cmux_next_team"));
+        assert!(!valid_tag_key("1team"));
+        assert!(valid_template("autocloud@2x4096"));
+        assert!(!valid_template("../x"));
+        assert!(!valid_template(".x"));
+    }
+
+    #[test]
+    fn create_key_ignores_tag_order() {
+        let a: BTreeMap<String, String> =
+            [("b".into(), "2".into()), ("a".into(), "1".into())].into_iter().collect();
+        let k = |tag: &BTreeMap<String, String>| {
+            digest(&CreateKey {
+                template_id: "t",
+                vcpus: 2,
+                mem_mib: 4096,
+                disk_gib: 10,
+                name: "n",
+                tag,
+            })
+        };
+        let mut b = BTreeMap::new();
+        b.insert("a".to_owned(), "1".to_owned());
+        b.insert("b".to_owned(), "2".to_owned());
+        assert_eq!(k(&a), k(&b));
+        b.insert("a".to_owned(), "9".to_owned());
+        assert_ne!(k(&a), k(&b));
+    }
+
+    #[test]
+    fn prune_drops_oldest() {
+        let mut m = BTreeMap::new();
+        for i in 0..(LEDGER_CAP + 3) {
+            let id = format!("r{i}");
+            m.insert(
+                id.clone(),
+                Record {
+                    request_id: id,
+                    verb: Verb::Pause,
+                    body: String::new(),
+                    vm_id: "v".into(),
+                    at_ms: i as u64,
+                    snapshot_id: None,
+                },
+            );
+        }
+        prune(&mut m);
+        assert_eq!(m.len(), LEDGER_CAP);
+        assert!(!m.contains_key("r0") && !m.contains_key("r2") && m.contains_key("r3"));
+    }
+
+    #[test]
+    fn times_are_rfc3339() {
+        assert_eq!(rfc3339(0), "1970-01-01T00:00:00.000Z");
+    }
+}

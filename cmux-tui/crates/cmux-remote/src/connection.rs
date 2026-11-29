@@ -97,6 +97,9 @@ pub struct ReconnectPolicy {
     pub heartbeat_interval: Option<Duration>,
     /// How long a heartbeat request may remain unanswered before reconnect.
     pub heartbeat_timeout: Duration,
+    /// A probe unanswered this long races a redial beside the link (RFD 0164 A4,
+    /// the heartbeat). Off by default; `CMUX_REMOTE_SUSPECT_AFTER_MS`.
+    pub suspect_after: Option<Duration>,
     /// `None` keeps the link: after each burst of `attempts_per_recovery`
     /// redials it parks and tries again on the next caller action, network
     /// change or budget refill, until the client closes. A finite value ends
@@ -144,6 +147,7 @@ impl Default for ReconnectPolicy {
             // right after a probe is declared dead 6 s later at most.
             heartbeat_interval: Some(Duration::from_secs(2)),
             heartbeat_timeout: Duration::from_secs(4),
+            suspect_after: heartbeat::suspect_after_from_env(),
             maximum_attempts: None,
             // Long-lived interactive links, including direct SSH sessions,
             // must keep retrying until their owner closes them. Callers that
