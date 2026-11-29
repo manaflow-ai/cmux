@@ -405,13 +405,20 @@ WORKFLOW_PATH = ".github/workflows/pr-pipeline.yml"
 
 def job_block_hash(text: str, job: str) -> str | None:
     """sha256 of `jobs.<job>` in pr-pipeline.yml as it runs: its lines less comments, blank lines and the job's own
-    `timeout-minutes` (a step's bound is its table entry's `timeout`, already in the key). None: no such job."""
+    `timeout-minutes` (a step's bound is its table entry's `timeout`, already in the key), with the workflow's
+    top-level `env:` block, which every job's steps read. None: no such job."""
     lines: list[str] = []
-    in_jobs = found = False
+    top_env: list[str] = []
+    in_jobs = in_env = found = False
     for line in text.splitlines():
         if re.match(r"^\S", line):
             in_jobs = line.rstrip() == "jobs:"
+            in_env = re.sub(r"\s+#.*$", "", line).rstrip() == "env:"
             found = False
+            continue
+        if in_env:
+            if line.strip() and not line.lstrip().startswith("#"):
+                top_env.append(re.sub(r"\s+#\s.*$", "", line).rstrip())
             continue
         head = re.match(r"^  ([A-Za-z0-9_-]+):\s*(#.*)?$", line)
         if in_jobs and head:
@@ -426,6 +433,8 @@ def job_block_hash(text: str, job: str) -> str | None:
         lines.append(re.sub(r"\s+#\s.*$", "", line).rstrip())
     if not lines:
         return None
+    if top_env:
+        lines = ["env:", *top_env, *lines]
     return hashlib.sha256("\n".join(lines).encode("utf-8", "surrogateescape")).hexdigest()
 
 
