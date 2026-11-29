@@ -709,6 +709,9 @@ impl Peer {
             timings.ping_every,
         );
         ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        // What a quiet link rests past `ping_every` (`Peer::quiet_rest`): off every silence below.
+        let mut resting = Duration::ZERO;
+        let mut rested_in_gap = Duration::ZERO;
         let mut last_frame = tokio::time::Instant::now();
         // When the silence budget runs out if nothing comes before then, set by a ping tick that
         // finds less than a ping interval of it left. Checked then, not on the next tick: a dead
@@ -1121,6 +1124,7 @@ impl Peer {
                     let late = now.saturating_duration_since(silence_due.take().unwrap_or(now));
                     let silence = self.with_silence(|b| b.current());
                     let silent = heard.as_ref().map_or(last_frame.elapsed(), |h| h.silent().min(last_frame.elapsed())).min(reader.reading());
+                    let silent = silent.saturating_sub(resting);
                     if silent.saturating_sub(late) >= silence {
                         out_of_silence!(silent, silence, now);
                     } else if silent.saturating_sub(late) >= timings.replace_at(silence) {
@@ -1166,6 +1170,8 @@ impl Peer {
                     // Nor a gap this process was starved through (`peer_starved.rs`).
                     let starved_now = std::time::Instant::now();
                     let gap = gap.saturating_sub(crate::peer_starved::global().within(starved_now, gap));
+                    // Nor a quiet link's rest.
+                    let gap = gap.saturating_sub(std::mem::replace(&mut rested_in_gap, resting));
                     let (was, silence) = self.with_silence(|b| {
                         let was = b.current();
                         b.answered_after(gap, now);
@@ -1176,6 +1182,7 @@ impl Peer {
                         tracing::info!(peer = %self.name, "silence budget {}s (was {}s; longest wait for an answer {}ms)", silence.as_secs(), was.as_secs(), gap.as_millis());
                     }
                     let silent = heard.as_ref().map_or(last_frame.elapsed(), |h| h.silent().min(last_frame.elapsed())).min(reader.reading());
+                    let silent = silent.saturating_sub(resting);
                     // Not under what the link's round trip asks for (`peer_link_quality.rs`).
                     let silence = self.silence_for(silence);
                     // The time this tick came late, this loop stuck (a loaded Mac, a write or a
@@ -1240,6 +1247,10 @@ impl Peer {
                     }
                     frame_gap = frame_gap.max(last_frame.elapsed());
                     last_frame = tokio::time::Instant::now();
+                    // A frame ends a rest.
+                    if !std::mem::take(&mut resting).is_zero() {
+                        ping.reset_after(timings.ping_every);
+                    }
                     heard_while_replacing |= replacing.is_some();
                     wake_probe = None;
                     request_probe = false;
@@ -1287,6 +1298,11 @@ impl Peer {
                                 tracing::info!(peer = %self.name, "the silent link answered a ping sent after its replacement dial began; the dial is dropped");
                                 replacing_since = None;
                                 silence_due = None;
+                            }
+                            let settled = pinged.is_empty() && replacing.is_none() && wake_probe.is_none();
+                            if let Some(rest) = self.quiet_rest(rtt, settled) {
+                                ping.reset_after(timings.ping_every + rest);
+                                (resting, rested_in_gap) = (rest, rested_in_gap.max(rest));
                             }
                             continue;
                         }
@@ -1513,8 +1529,15 @@ impl Peer {
                     }
                     // Before the frame is marked: a link a wake check drops never had it.
                     check_wake!();
+                    // A request on a resting link: its ping goes out now, and the link is
+                    // silent from here, never from before the rest (the request's 2 s bound).
+                    if !resting.is_zero() {
+                        ping.reset_immediately();
+                        resting = resting.min(last_frame.elapsed());
+                    }
                     // Read before the write: a large frame's write is not the peer's silence.
                     let silent = heard.as_ref().map_or(last_frame.elapsed(), |h| h.silent().min(last_frame.elapsed())).min(reader.reading());
+                    let silent = silent.saturating_sub(resting);
                     // Marked before the write: a frame that is partly written may still run.
                     let prompt_key = key.as_ref();
                     if let Some(key) = prompt_key {
