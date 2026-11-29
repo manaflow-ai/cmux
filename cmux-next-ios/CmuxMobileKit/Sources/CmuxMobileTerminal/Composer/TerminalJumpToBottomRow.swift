@@ -10,14 +10,11 @@ import SwiftUI
 /// while scrolled up in scroll mode, never for a TUI, and removable in
 /// Settings > Terminal. Hidden, the row is 0 pt tall.
 ///
-/// It takes the terminal theme, as the composer does: the theme's background
-/// and text, over Liquid Glass (``TerminalPillLook``; Leo, 2026-11-24: "the
-/// jump to bottom and jump to top buttons in terminal on ios have not been
-/// themed"). It was a fixed dark gray with white text whatever the theme. The
-/// glass is not interactive: interactive glass's own touch handling left dead
-/// spots in the drawn pill (Leo, 2026-11-23: "theres also these weird dead
-/// zones in the jump to bottom in terminal"), so the tap target stays the
-/// plain rectangle around it.
+/// The pill is a solid fill, the tone of a key over the terminal's black,
+/// with the label's white text, not interactive glass, whose own touch
+/// handling left dead spots in the drawn pill (Leo, 2026-11-23: "theres also
+/// these weird dead zones in the jump to bottom in terminal... dont add blur
+/// there").
 struct TerminalJumpToBottomRow: View {
     @Bindable var model: TerminalModel
     @AppStorage(CmuxMobilePreferences.Key.terminalJumpToBottom)
@@ -42,9 +39,11 @@ struct TerminalJumpToBottomRow: View {
                 } label: {
                     Label("Jump to bottom", systemImage: "arrow.down")
                         .font(.footnote.weight(.semibold))
+                        .foregroundStyle(CmuxMobileTheme.standard.colors.label)
                         .padding(.horizontal, 12)
                         .frame(height: Self.pillHeight)
-                        .terminalPillChrome(TerminalPillLook(theme: model.hostTheme), in: Self.pillShape)
+                        .cmuxMobilePressBackground(Self.pillFill, in: Self.pillShape)
+                        .overlay { Self.pillShape.strokeBorder(Self.pillEdge, lineWidth: 0.5) }
                         // The pill looks the same; its tap target is larger (Leo,
                         // 2026-11-22: "make the tapping of the jump to bottom button
                         // ... a bit easier to tap"). It reaches out sideways, up into
@@ -92,6 +91,9 @@ struct TerminalJumpToBottomRow: View {
     /// The pill as drawn.
     static let pillHeight: CGFloat = 28
     static let pillShape = RoundedRectangle(cornerRadius: KeyRowGlass.cornerRadius, style: .continuous)
+    /// Opaque, the tone of a key over the terminal's black: no blur.
+    static let pillFill = Color(uiColor: KeyRowGlass.pasteBackground)
+    static let pillEdge = Color.white.opacity(0.14)
     /// The tap target's height, the key-row gap included.
     static let hitHeight: CGFloat = 56
     /// The tap target's reach past each side of the pill.
@@ -99,47 +101,6 @@ struct TerminalJumpToBottomRow: View {
     /// Around the target, a near miss is ignored by the shell rather than
     /// taken as a tap into the terminal (`TerminalViewController.nearJumpToBottom`).
     static let nearMissMargin: CGFloat = 16
-}
-
-/// The look of the terminal's Jump to bottom pill: the terminal theme's
-/// colors over Liquid Glass, as the agent chat's jump circle is the app's
-/// colors over glass. With no Mac theme yet, the phone's own terminal colors.
-struct TerminalPillLook: Equatable {
-    /// The terminal's background, behind the glass's tint.
-    var background: Color
-    /// The terminal's text: the label and the arrow.
-    var ink: Color
-
-    init(background: Color, ink: Color) {
-        self.background = background
-        self.ink = ink
-    }
-
-    @MainActor init(theme: CmuxMobileTerminalTheme?) {
-        self.init(background: Color(uiColor: theme?.backgroundColor ?? CmuxMobileGhosttyApp.background),
-                  ink: Color(uiColor: theme?.foregroundColor ?? CmuxMobileGhosttyApp.foreground))
-    }
-
-    /// How much of the terminal's background the pill lays over the glass:
-    /// enough that rows scrolling under it never read through the label, as
-    /// the agent chat's jump circle (0.72 there, on the app's background).
-    static let fillOpacity: Double = 0.72
-    /// The glass's own tint toward the terminal's background.
-    static let tintOpacity: Double = 0.35
-}
-
-extension View {
-    /// A terminal pill's chrome in `shape`: the theme's ink, a fill of the
-    /// theme's background (with the pressed wash, `cmuxPressFillInLabel`)
-    /// over non-interactive Liquid Glass tinted the same, and the composer's
-    /// hairline (`ComposerChrome.border`), which follows the theme's light or
-    /// dark look.
-    func terminalPillChrome<S: InsettableShape>(_ look: TerminalPillLook, in shape: S) -> some View {
-        foregroundStyle(look.ink)
-            .cmuxMobilePressBackground(look.background.opacity(TerminalPillLook.fillOpacity), in: shape)
-            .glassEffect(.regular.tint(look.background.opacity(TerminalPillLook.tintOpacity)), in: shape)
-            .overlay { shape.strokeBorder(ComposerChrome.border, lineWidth: 0.5) }
-    }
 }
 
 /// The pill's entrance: from 14 pt low, 92 % and transparent (0) to its

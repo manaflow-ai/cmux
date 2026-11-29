@@ -498,7 +498,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         view.backgroundColor = base
         overrideUserInterfaceStyle = theme.interfaceStyle
         composerHost?.overrideUserInterfaceStyle = theme.interfaceStyle
-        jumpRowHost?.overrideUserInterfaceStyle = theme.interfaceStyle
         bottomBacking.backgroundColor = base
         tuiBelowCover.backgroundColor = base
         bottomFade.gradient.colors = [base.withAlphaComponent(0).cgColor, base.cgColor]
@@ -649,9 +648,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // 2026-11-22: "dont draw unnecessary attention by making it light"),
         // so its text and hairline take the theme's look, light or dark.
         composer.overrideUserInterfaceStyle = terminalInterfaceStyle
-        // The pills take the theme too (`TerminalPillLook`): their glass and
-        // hairline follow its light or dark look.
-        jumpRow.overrideUserInterfaceStyle = terminalInterfaceStyle
+        jumpRow.overrideUserInterfaceStyle = .dark
         composer.sizingOptions = [.intrinsicContentSize]
         jumpRow.sizingOptions = [.intrinsicContentSize]
         bottomStack.addSubview(keyBarClip)
