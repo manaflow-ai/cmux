@@ -77,7 +77,7 @@ import Testing
     /// schemas/deeplinks/agent-link.json is the one contract the Mac, the CLI
     /// and cmux.com write agent links by: each of its vectors reads the same here.
     @Test func followsTheSharedAgentLinkSchema() throws {
-        let schema = URL(fileURLWithPath: #filePath)
+        let schema = URL(fileURLWithPath: CheckoutPath.of(#filePath))
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("schemas/deeplinks/agent-link.json")

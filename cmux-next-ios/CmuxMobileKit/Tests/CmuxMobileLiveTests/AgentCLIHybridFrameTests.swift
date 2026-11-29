@@ -253,7 +253,7 @@ import Testing
     /// Every lean frame of a recorded Claude Code session (cmux-tui's
     /// `export_sessions_for_the_phone_bench`) reads back as the `agent-cli-frame` it packs.
     @Test func aRecordedSessionsLeanFramesMatchItsFrames() throws {
-        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let url = URL(fileURLWithPath: CheckoutPath.of(#filePath)).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("verify/agent-cli-hybrid/claude-code-2.1.310.json")
         let root = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])

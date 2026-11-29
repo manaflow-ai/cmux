@@ -13,7 +13,7 @@ import Testing
     }
 
     @Test func theBoundIsTheSchemas() throws {
-        let root = URL(fileURLWithPath: #filePath)
+        let root = URL(fileURLWithPath: CheckoutPath.of(#filePath))
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
         let data = try Data(contentsOf: root.appending(path: "schemas/notice-timing/notice-timing.json"))

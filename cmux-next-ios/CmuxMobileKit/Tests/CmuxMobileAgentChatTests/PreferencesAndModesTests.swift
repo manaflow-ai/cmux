@@ -31,7 +31,7 @@ import Testing
 /// ones in cmux-tui/spec/full-access-modes.json (the Mac's FullAccessModeRuleTests checks its own).
 @Suite struct PhoneFullAccessModeRuleTests {
     @Test func theMarkersMatchTheSharedSpec() throws {
-        var root = URL(fileURLWithPath: #filePath)
+        var root = URL(fileURLWithPath: CheckoutPath.of(#filePath))
         while !FileManager.default.fileExists(atPath: root.appendingPathComponent("cmux-tui/spec").path) {
             let parent = root.deletingLastPathComponent()
             try #require(parent.path != root.path, "no cmux-tui/spec above \(#filePath)")

@@ -100,3 +100,21 @@ class RewriteTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EnvTests(unittest.TestCase):
+    """--env reaches every target's TestingEnvironmentVariables (CMUX_REPO_ROOT for the repo fixtures)."""
+
+    def test_env_lands_in_every_target(self) -> None:
+        script = Path(__file__).resolve().parents[1] / "scripts/ci/ios_sim_logic_xctestrun.py"
+        plist = {"TestConfigurations": [{"Name": "c", "TestTargets": [
+            {"BlueprintName": "A", "TestBundlePath": "a.xctest", "TestingEnvironmentVariables": {"K": "1"}},
+            {"BlueprintName": "B", "TestBundlePath": "b.xctest"}]}]}
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = Path(d) / "in.xctestrun", Path(d) / "out.xctestrun"
+            src.write_bytes(plistlib.dumps(plist))
+            subprocess.run([sys.executable, "-I", str(script), str(src), str(dst), "--env", "CMUX_REPO_ROOT=/r"],
+                           check=True, capture_output=True)
+            out = plistlib.loads(dst.read_bytes())["TestConfigurations"][0]["TestTargets"]
+        self.assertEqual(out[0]["TestingEnvironmentVariables"], {"K": "1", "CMUX_REPO_ROOT": "/r"})
+        self.assertEqual(out[1]["TestingEnvironmentVariables"], {"CMUX_REPO_ROOT": "/r"})

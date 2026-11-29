@@ -67,6 +67,7 @@ pack)
   tar -C "$derived/Build" -czf "$out/ios-sim-build.tar.gz" Products
   plat="$(xcode-select -p)/Platforms/iPhoneSimulator.platform/Developer"
   tar -C "$plat" -czf "$out/ios-sim-xctest-platform.tar.gz" Library/Frameworks Library/PrivateFrameworks Library/Xcode/Agents usr/lib
+  bash scripts/ci/ios_sim_repo_fixtures.sh "$out" || echo "::warning title=repo fixtures::not packed; tests that read repo files fail on the pool"
   du -sh "$out"/*
   echo "build-for-testing and pack: $(( $(date +%s) - start )) s"
   ;;

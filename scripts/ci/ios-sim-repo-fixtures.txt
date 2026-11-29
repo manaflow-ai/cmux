@@ -1,0 +1,14 @@
+# Repo paths the CmuxMobileKit tests read through #filePath (CheckoutPath.of), one per line, from the repo root.
+# scripts/ci/ios_sim_repo_fixtures.sh packs them into ios-sim-repo-fixtures.tar.gz beside the simulator test build;
+# scripts/ci/ios-sim-linux-test.sh unpacks it and points CMUX_REPO_ROOT at it, since a Linux pool phone has no
+# checkout (the simsdk step checks out scripts/ci alone). tests/test_ios_sim_repo_fixtures.py fails when a test
+# reads a path this list leaves out.
+cmux-next-ios/rust/crates/cmux-mobile-host/tests/fixtures/seal-vectors.json
+cmux-next-ios/rust/crates/cmux-mobile-link-ffi/tests/fixtures/connection_contract.json
+cmux-next-ios/verify/agent-cli-hybrid
+cmux-next-ios/CmuxMobileKit/Sources
+schemas/deeplinks/agent-link.json
+schemas/notice-timing/notice-timing.json
+cmux-tui/spec/full-access-modes.json
+design/icons/source
+Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Resources/BackdropArt/van-gogh-starry-night.avif
