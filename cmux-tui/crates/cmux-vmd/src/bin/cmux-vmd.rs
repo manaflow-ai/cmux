@@ -3,7 +3,7 @@
 //! ```text
 //! cmux-vmd --listen 127.0.0.1:7070 --token-file /etc/cmux-vmd/token \
 //!          [--root /var/lib/cmux-vmd] [--firecracker /usr/local/bin/firecracker] \
-//!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--no-diff-pause] [--snapshot-ttl-secs N] [--disk-budget-gib N]
+//!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--no-diff-pause] [--snapshot-ttl-secs N] [--disk-budget-gib N] [--lease-grace-secs N]
 //! ```
 
 use std::path::PathBuf;
@@ -39,7 +39,7 @@ async fn main() -> Result<()> {
         }
         if flag == "-h" || flag == "--help" {
             println!(
-                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--no-diff-pause] [--snapshot-ttl-secs N] [--disk-budget-gib N]"
+                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--no-diff-pause] [--snapshot-ttl-secs N] [--disk-budget-gib N] [--lease-grace-secs N]"
             );
             return Ok(());
         }
@@ -61,6 +61,10 @@ async fn main() -> Result<()> {
             }
             // Past this much on disk, unheld snapshots go least recently used first.
             "--disk-budget-gib" => cfg.disk_budget_bytes = value.parse::<u64>()? << 30,
+            // Leases (RFD 0100 §6): a running machine the hub has not renewed this long is paused to disk.
+            "--lease-grace-secs" => {
+                cfg.lease_grace = Some(std::time::Duration::from_secs(value.parse()?));
+            }
             "--dns" => cfg.dns = value.parse::<std::net::IpAddr>()?.to_string(),
             other => bail!("unknown flag {other}"),
         }

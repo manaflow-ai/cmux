@@ -29,6 +29,8 @@ use crate::net::{self, Egress, Slot};
 use crate::proto::{GuestRequest, GuestResponse};
 use crate::{cmd, diskstate, fc, vsock};
 
+pub mod lease;
+
 #[derive(Debug)]
 pub enum VmdError {
     MachineNotFound,
@@ -111,6 +113,9 @@ pub struct Config {
     /// When snapshots plus machine files pass this many bytes on disk, unheld snapshots are
     /// deleted least recently used first (0: no bound). Machines are never deleted for space.
     pub disk_budget_bytes: u64,
+    /// Leases (RFD 0100 §6, [`lease`]): a running machine the hub has not renewed for this long
+    /// is paused to disk and kept. None (the default) is off.
+    pub lease_grace: Option<Duration>,
 }
 
 impl Default for Config {
@@ -132,6 +137,7 @@ impl Default for Config {
             diff_pause: true,
             snapshot_ttl: None,
             disk_budget_bytes: 0,
+            lease_grace: None,
         }
     }
 }
@@ -334,6 +340,10 @@ struct State {
     gc_last: serde_json::Value,
     /// Killed Firecrackers still tearing down, by slot: each holds its slot's tap until it exits.
     exiting: HashMap<u16, cmd::Exiting>,
+    /// When the hub last renewed each machine's lease, ms since the epoch ([`lease`]).
+    lease_renewed: HashMap<String, u64>,
+    /// What the last lease sweep did, for `GET /v1/leases`.
+    lease_last: serde_json::Value,
 }
 
 /// How long a start waits for the slot's previous Firecracker to exit.
@@ -555,6 +565,16 @@ impl Host {
                 tick.tick().await;
                 let Some(host) = weak.upgrade() else { return };
                 host.pause_idle(Instant::now()).await;
+            }
+        });
+        let weak = Arc::downgrade(&host);
+        host.scope.spawn_until_cancelled("leases", async move {
+            loop {
+                tokio::time::sleep(lease::LEASE_SWEEP).await;
+                let Some(host) = weak.upgrade() else { return };
+                if host.leases_wanted() {
+                    host.sweep_leases(now_ms()).await;
+                }
             }
         });
         if host.cfg.snapshot_ttl.is_some() || host.cfg.disk_budget_bytes > 0 {

@@ -14,6 +14,8 @@
 //! GET    /v1/snapshots
 //! DELETE /v1/snapshots/{id}
 //! POST   /v1/snapshots/{id}/fork      same body as create (image ignored)
+//! GET    /v1/leases                   every machine's lease, for the hub's diff (host/lease.rs)
+//! POST   /v1/leases/renew             {ids?: [id], all?: bool}: the hub's heartbeat renews what it knows
 //! GET    /v1/host                     capacity for placement: memory budget, machines by state, slots, disk
 //! GET    /healthz                     (no token)
 //! /v1/vms..., /v1/templates...        cmux-platform's own-host contract (ownhost.rs)
@@ -52,6 +54,8 @@ pub fn router(host: Arc<Host>, own: Arc<OwnHost>, token: String) -> Router {
         .route("/v1/machines", post(create).get(list))
         .route("/v1/machines/{id}", get(get_one).delete(remove))
         .route("/v1/host", get(host_capacity))
+        .route("/v1/leases", get(leases))
+        .route("/v1/leases/renew", post(renew_leases))
         .route("/v1/machines/{id}/pause", post(pause))
         .route("/v1/machines/{id}/resume", post(resume))
         .route("/v1/machines/{id}/snapshot", post(snapshot))
@@ -141,6 +145,29 @@ async fn remove(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult
 
 async fn host_capacity(State(st): State<AppState>) -> ApiResult {
     Ok(Json(json!({"host": st.host.capacity()})).into_response())
+}
+
+async fn leases(State(st): State<AppState>) -> ApiResult {
+    Ok(Json(st.host.leases()).into_response())
+}
+
+#[derive(Deserialize)]
+struct RenewBody {
+    #[serde(default)]
+    ids: Option<Vec<String>>,
+    #[serde(default)]
+    all: bool,
+}
+
+async fn renew_leases(State(st): State<AppState>, Json(b): Json<RenewBody>) -> ApiResult {
+    let renewed = match (b.all, b.ids) {
+        (true, None) => st.host.renew_leases(None),
+        (false, Some(ids)) => st.host.renew_leases(Some(&ids)),
+        _ => {
+            return Err(VmdError::InvalidInput("give exactly one of ids or all: true".into()).into());
+        }
+    };
+    Ok(Json(json!({"renewed": renewed})).into_response())
 }
 
 #[derive(Deserialize)]
