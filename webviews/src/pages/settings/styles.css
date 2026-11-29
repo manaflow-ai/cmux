@@ -1133,7 +1133,7 @@ mark {
    (https://github.com/manaflow-ai/cmux/issues/66913). */
 .environment-variable {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--page-size-96) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) var(--page-size-140) minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--ds-space-2);
   width: 100%;
