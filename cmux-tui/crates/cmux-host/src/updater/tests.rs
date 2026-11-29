@@ -9,6 +9,8 @@ use super::store;
 use super::*;
 use crate::config::Paths;
 
+mod rollout;
+
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 const OLD_TUI: &str = "1111111111111111111111111111111111111111111111111111111111111111";
 const OLD_HOOK: &str = "2222222222222222222222222222222222222222222222222222222222222222";
@@ -255,31 +257,6 @@ fn with_host_id(paths: &Paths, file: &str, id: &str) {
     let path = paths.at(file);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, format!("{id}\n")).unwrap();
-}
-
-#[test]
-fn a_machine_outside_the_staged_rollout_keeps_its_build_until_pct_covers_it() {
-    let dir = tempfile::tempdir().unwrap();
-    let paths = image(dir.path());
-    with_host_id(&paths, crate::config::MACHINE_ID_FILE, "machine-a");
-    assert_eq!(host_id(&paths).as_deref(), Some("machine-a"));
-    // The bound instance id wins over the machine id.
-    with_host_id(&paths, crate::config::BOUND_INSTANCE_FILE, "instance-a");
-    assert_eq!(host_id(&paths).as_deref(), Some("instance-a"));
-    let bucket = cmux_rollout::bucket("instance-a", COMMIT);
-    let state = State::default();
-    let held = decide(&paths, &state, &staged(json!({"pct": bucket}), &[]), TARGET).unwrap();
-    let Decision::Staged(why) = held else { panic!("expected staged, got {held:?}") };
-    assert!(why.contains("staged rollout"), "{why}");
-    let taken = decide(&paths, &state, &staged(json!({"pct": bucket + 1}), &[]), TARGET).unwrap();
-    assert!(matches!(taken, Decision::Update(_)), "{taken:?}");
-    // No rollout field: every machine.
-    let mut plain = payload_json(&"a".repeat(64), OLD_HOOK);
-    plain.as_object_mut().unwrap().remove("rollout");
-    let plain: Payload = serde_json::from_value(plain).unwrap();
-    assert_eq!(plain.rollout, cmux_rollout::Rollout::FULL);
-    assert!(plain.revoked.is_empty());
-    assert!(matches!(decide(&paths, &state, &plain, TARGET).unwrap(), Decision::Update(_)));
 }
 
 #[test]
