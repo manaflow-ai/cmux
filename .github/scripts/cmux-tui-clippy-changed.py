@@ -443,6 +443,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="the pull request head: a red the PR autofix repairs passes as autofixed")
     parser.add_argument("--compare-base", action="store_true",
                         help="with --panic-ratchet: lint the base too; a count the base reaches is the base's red")
+    parser.add_argument("--seed-members", default="", metavar="NAME,...",
+                        help="cmux-tui-clippy-seed.yml: lint these members and their dependents as a pull request "
+                             "touching them would, to put that selection's dependency units in the seed (never fails)")
     args = parser.parse_args(argv)
     repo = (args.repo or Path(fmt_changed.git(Path.cwd(), "rev-parse", "--show-toplevel").strip())).resolve()
     known = fmt_changed.packages(repo)
@@ -454,6 +457,8 @@ def main(argv: list[str] | None = None) -> int:
         print("::error title=cmux-tui clippy::`cargo metadata --no-deps` failed in cmux-tui (its error is above); "
               "fix the manifest it names")
         return 1
+    if args.seed_members:
+        return seed_selection(repo, args.seed_members, workspace, dependents, args_for_lint, hidden)
     base = args.base.strip()
     paths = fmt_changed.changed(repo, base)
     compare = base if args.compare_base and paths is not None else ""
@@ -570,6 +575,35 @@ def main(argv: list[str] | None = None) -> int:
               f"run `{' '.join(command)}` in cmux-tui and fix each error (lints alone never fail this check)")
         name_base_reds(repo, base if paths is not None else "", red_files)
         return 1
+    return 0
+
+
+def seed_selection(repo: Path, names: str, workspace: dict[str, str], dependents: dict[str, set[str]],
+                   args_for_lint: list[str], hidden: frozenset[str]) -> int:
+    """Lint with_dependents(NAMES) with the pull request's own arguments, into the seed's target.
+
+    Cargo resolves features for the selected packages only (resolver 2; `resolver.feature-unification =
+    "workspace"` is unstable on 1.95), so a `-p` run builds every dependency whose features some unselected member
+    widens (bitflags, once_cell, num-traits, parking_lot, mio, proc-macro2, ...) under another hash than the
+    seed's `--workspace` run, and everything above them with it. 2026-11-29, after #68569: the fast gates' compile
+    job restored the seed and still ran 111-247 Compiling/Checking units, 645-1150 s (141501530081: 47 Compiling,
+    84 Checking for -p cmux-tui -p cmux-tui-lib); a selection the seed matched ran 36 s (141502761322). `cargo
+    tree` on 86d8891710b3: 44 dependencies of -p cmux-tui -p cmux-tui-lib, and 34 of with_dependents(acpmux) (half
+    of the sampled compile jobs), resolve other features than --workspace. Linting the common selections here puts
+    their units in the seed too: correctness never rests on it (a unit that does not match is rebuilt)."""
+    known = set(workspace.values())
+    wanted = {name.strip() for name in names.split(",") if name.strip()}
+    if missing := sorted(wanted - known):
+        print(f"cmux-tui-clippy-changed: --seed-members {', '.join(missing)} is not a workspace member; skipped")
+    selected = sorted(with_dependents(wanted & known, dependents))
+    if not selected:
+        return 0
+    command = ["cargo", "clippy", "--locked", "--keep-going", *[arg for name in selected for arg in ("-p", name)],
+               *args_for_lint]
+    print(f"cmux-tui-clippy-changed: seeding the selection {', '.join(selected)}", flush=True)
+    print(" ".join(command), flush=True)
+    result = run_clippy(warnings_soft(command, repo), repo / ROOT, repo, None, hidden)
+    print(f"cmux-tui-clippy-changed: seed selection exited {result.rc} ({result.compile_errors} compile errors)")
     return 0
 
 

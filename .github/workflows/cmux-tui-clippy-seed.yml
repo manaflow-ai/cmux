@@ -212,6 +212,19 @@ jobs:
           path: ${{ runner.temp }}/clippy-verdict-out
           key: cmux-tui-clippy-verdict-v1-${{ github.sha }}
 
+      # A pull request's compile job lints `-p` its changed members and their dependents, and Cargo resolves features
+      # for that selection only: 34-44 dependencies (bitflags, once_cell, num-traits, proc-macro2, ...) came out
+      # under other hashes than this --workspace run's, so the seeded compile job rebuilt 111-247 units, 645-1150 s
+      # (cmux-tui-clippy-changed.py seed_selection). These are the selections most compile jobs ran on 2026-11-29:
+      # with_dependents of acpmux, cmux-tui-core and cmux-tui-lib.
+      - name: cargo clippy on the common pull-request selections
+        continue-on-error: true
+        timeout-minutes: 12
+        run: |
+          for members in acpmux cmux-tui-core cmux-tui-lib; do
+            python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --seed-members "$members"
+          done
+
       - name: Rust panic ratchet targets on the whole cmux-tui workspace
         continue-on-error: true
         run: python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "" --panic-ratchet "$RUNNER_TEMP/panic-clippy.jsonl"
