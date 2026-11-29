@@ -51,7 +51,7 @@ import {
 import { pendingMessagesRow, searchablePendingRows, withWaitingRows } from "./conversation/pendingMessages";
 import { type QueuedMessageActionsValue } from "./conversation/QueuedMessageCard";
 import { AcpmuxDirectClient, type HarnessBlock, isTrustRefusal, type WarmedChat } from "./direct";
-import { watchRestoredTail } from "./restoredTail";
+import { restoredChatSession, watchRestoredTail } from "./restoredTail";
 import { useHeldFork } from "./forkHold";
 import { drawsCopy } from "./conversation/turnEndFold";
 import {
@@ -636,7 +636,7 @@ import {
   hostSelfRetrying,
   readHostRestoring,
 } from "./hostRetry";
-import { pageShowsWhatItIs } from "./firstPaint";
+import { newTabPaintReady, pageShowsWhatItIs } from "./firstPaint";
 import { ShellRuns } from "./shell/shellRuns";
 import { answerBlock, restartOwner, restartReaches } from "./subagents/restart";
 import { bridgedWatch } from "./watchBannerModel";
@@ -819,7 +819,7 @@ export { NewTabComposerChips, ChatComposerChips } from "./pane/ComposerChips";
 import { DefaultComposerChips } from "./pane/ComposerChips";
 import { drawPaneComposer } from "./pane/PaneComposer";
 import { drawPaneBody } from "./pane/PaneBody";
-import { preloadNewTabWhenIdle } from "./newtab/newTabLoader";
+import { preloadNewTabWhenIdle, useNewTabChunkDrawn } from "./newtab/newTabLoader";
 
 /// The changes view comes in its own chunk (bd cx-z9kz0): it carries the diff and file-tree
 /// packages, which a New Tab page never shows, so the page's first script parses without them.
@@ -7414,6 +7414,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // Not two frames: WebKit stops animation frames once the window is occluded, so a second frame
   // may never come although the first one drew (cx-zjtn.6; PagePaintProbe in CmuxNextPages waits
   // the same way).
+  const newTabChunkDrawn = useNewTabChunkDrawn();
   const paintReported = useRef(false);
   /// The chat whose settled frame the paint report named (`pane.painted` with `settled: true`).
   const settledReported = useRef<string | undefined>(undefined);
@@ -7479,8 +7480,30 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       openRefused: clientSnapshot.connection === "failed",
       chatUnavailable: clientSnapshot.unavailable !== undefined && clientSnapshot.unavailable.reason !== "connecting",
     });
+  // A tab's chat built again before acpmux answered its handshake (a stalled or restarting daemon:
+  // the handshake pending for the host's whole lookup, or failed quietly, hostRetry.ts
+  // `hostSelfRetrying`), with none of its rows drawn yet: the chat view would be an empty chat with
+  // only a composer, which the host shows once its loading state gives up (AgentPaneView+Loading.swift),
+  // and which read as the person's chat gone and a new one in its place
+  // (https://github.com/manaflow-ai/cmux/issues/63350). It shows the loading mark until acpmux answers,
+  // its rows come from a kept tail, or a failure is said. Never a step back: once this page showed the
+  // named chat's view (its last launch's copy, or a composer someone may have typed in), it keeps it.
+  const [namedChatViewShown, setNamedChatViewShown] = useState(false);
+  const namedChat = restoredChatSession();
+  const waitsForNamedChat =
+    !namedChatViewShown &&
+    !handshaken &&
+    newTab === undefined &&
+    !hostErrorSaid &&
+    clientSnapshot.rows.length === 0 &&
+    !showsChatSnapshot() &&
+    namedChat !== undefined;
   // No chat screen before the page knows it is no New Tab page (`contextKnown`).
-  const knowsWhatItIs = contextKnown || newTab !== undefined || handshaken || hostError !== undefined;
+  const knowsWhatItIs =
+    (contextKnown || newTab !== undefined || handshaken || hostError !== undefined) && !waitsForNamedChat;
+  useEffect(() => {
+    if (knowsWhatItIs && namedChat !== undefined && !namedChatViewShown) setNamedChatViewShown(true);
+  }, [knowsWhatItIs, namedChat, namedChatViewShown]);
   useEffect(() => {
     if (!handshaken || chatDrawn) return;
     // A slow attach: the client draws what it has after the open's hold (direct.ts OPEN_HOLD_MS).
@@ -7640,7 +7663,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     const liveNow = liveSession !== undefined && liveReported.current !== liveSession;
     if (paintReported.current && !settledNow && !liveNow) return;
     const first = !paintReported.current;
-    paintReported.current = true;
+    // A null lazy screen is a paint observation, not the screen's completed first report.
+    // Native keeps its cover until the loaded screen's observation follows.
+    paintReported.current = newTabPaintReady(newTab !== undefined, newTabChunkDrawn, hostErrorSaid);
     if (settledNow) settledReported.current = settledSession;
     if (liveNow) liveReported.current = liveSession;
     // The page drew what it is under the chat's snapshot (chatSnapshot/boot.ts): it takes over at
@@ -7664,6 +7689,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         if (first) acpmuxPerf.markLaunch("painted");
         void callNative("pane.painted", {
           drewKeptTail,
+          ...(newTab !== undefined ? { newTabDrawn: newTabChunkDrawn || hostErrorSaid } : {}),
           ...(settledNow ? { settled: true } : {}),
           ...(liveNow ? { live: true } : {}),
         }).catch(() => undefined);
@@ -7674,7 +7700,16 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         preloadNewTabWhenIdle();
       }, 0),
     );
-  }, [showsWhatItIs, heightsSettled, drewKeptTail, settledSession, liveSession, newTab]);
+  }, [
+    showsWhatItIs,
+    heightsSettled,
+    drewKeptTail,
+    settledSession,
+    liveSession,
+    newTab,
+    newTabChunkDrawn,
+    hostErrorSaid,
+  ]);
   // While the chat shows, the page keeps its drawn copy for the next launch (chatSnapshot/live.ts):
   // the visible window, written when it goes quiet and when the page hides. Only the shared page host
   // keeps copies (`chat.snapshot.put`); the legacy WebKit host has no such op and would count each
