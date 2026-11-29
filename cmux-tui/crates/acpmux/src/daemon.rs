@@ -145,6 +145,17 @@ pub(crate) fn watchdog_hold() -> bool {
         false
     }
 }
+/// `_acpmux/watchdog_hold`'s reply, just before a pause: the watchdog held, and each kept circuit
+/// this machine serves told it is pausing, so no fleet machine's ping or reopen resumes the paused
+/// VM (`hub_carrier_mux.rs`, `PAUSING_NOTE`).
+pub(crate) async fn watchdog_hold_reply() -> Value {
+    let held = watchdog_hold();
+    #[cfg(feature = "hub-carrier")]
+    let told = crate::hub_carrier::mux::announce_pausing().await;
+    #[cfg(not(feature = "hub-carrier"))]
+    let told = 0usize;
+    serde_json::json!({"held": held, "until_resume": held, "kept_circuits_told": told})
+}
 #[cfg(windows)]
 mod windows;
 
