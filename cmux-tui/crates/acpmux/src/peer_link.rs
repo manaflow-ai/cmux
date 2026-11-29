@@ -984,7 +984,7 @@ pub fn offline_verdict(link: &Link, hub_beat: Option<u64>, now: u64) -> bool {
     link_down && hub_silent
 }
 
- is taken to be on its way back (`Link::coming_back`).
+/// A link whose peer was heard less than this ago is taken to be on its way back (`Link::coming_back`).
 pub const COMING_BACK_MS: u64 = 30_000;
 
 /// How long a link stays down before its automatic retries park on an hourly schedule.
