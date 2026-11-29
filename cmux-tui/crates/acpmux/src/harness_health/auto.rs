@@ -99,20 +99,31 @@ fn runnable(row: &HarnessHealth) -> Option<Vec<String>> {
     row.auto_update.then(|| updatable(row)).flatten()
 }
 
+/// A background CLI slot from `gate` for an updater (`asker`; none for a `Person`'s, nor once a
+/// person waits, `person`), then `program`'s install guard, in that order. The guard holds every
+/// new turn of the program, so it is never held while the updater queues for a slot: an ACP
+/// probe can hold the only one for its 60 s bound, and a person's turn waits on no slot.
+async fn slot_then_install<'g>(
+    gate: &'g crate::background_cli::Gate,
+    program: &std::sync::Arc<super::turns::Program>,
+    asker: crate::background_cli::Asker,
+    person: &crate::background_cli::PersonWaits,
+) -> (Option<tokio::sync::SemaphorePermit<'g>>, super::turns::Install) {
+    let slot = gate.slot_unless(asker, person).await;
+    (slot, program.install().await)
+}
+
 /// Runs one updater: whether it succeeded, and its last output line (or why
-/// it did not finish). A `Background` one (auto-update) takes one of the daemon's background
-/// CLI slots first, unless a person comes to wait (`person`), and runs at background priority
-/// (`background_cli`).
+/// it did not finish). `slot`: the background CLI slot it took (`slot_then_install`), held
+/// until it ends; with one it runs at background priority (`background_cli`).
 async fn run_updater(
     argv: &[String],
     channel: super::channel::Channel,
     guard: super::turns::Install,
-    asker: crate::background_cli::Asker,
-    person: &crate::background_cli::PersonWaits,
+    slot: Option<tokio::sync::SemaphorePermit<'static>>,
 ) -> (bool, String) {
-    use crate::background_cli::{Asker, GATE, on_this_thread};
+    use crate::background_cli::{Asker, on_this_thread};
     let run = argv.to_vec();
-    let slot = GATE.slot_unless(asker, person).await;
     let class = if slot.is_some() { Asker::Background } else { Asker::Person };
     let outcome = tokio::task::spawn_blocking(move || {
         // Cancellation of the waiter cannot release the install lock while the subprocess runs.
@@ -220,18 +231,18 @@ impl HealthService {
                 Some(result) => result.clone(),
                 None => {
                     let program = self.turns.program(&row.program);
-                    let guard = program.install().await;
-                    if !is_on(path.as_deref(), &row.id) {
-                        continue;
-                    }
-                    let (ok, detail) = run_updater(
-                        &argv,
-                        row.channel,
-                        guard,
+                    // The slot first, then the install guard (`slot_then_install`).
+                    let (slot, guard) = slot_then_install(
+                        &crate::background_cli::GATE,
+                        &program,
                         crate::background_cli::Asker::Background,
                         &self.person,
                     )
                     .await;
+                    if !is_on(path.as_deref(), &row.id) {
+                        continue;
+                    }
+                    let (ok, detail) = run_updater(&argv, row.channel, guard, slot).await;
                     tracing::info!(harness = %row.id, ok, "auto-update ran");
                     let result = AutoUpdateResult {
                         at: now_ms(),
@@ -324,14 +335,8 @@ impl HealthService {
                 None => {
                     let program = self.turns.program(&row.program);
                     let guard = program.install().await;
-                    let result = run_updater(
-                        &argv,
-                        row.channel,
-                        guard,
-                        crate::background_cli::Asker::Person,
-                        &self.person,
-                    )
-                    .await;
+                    // The person's own: no slot.
+                    let result = run_updater(&argv, row.channel, guard, None).await;
                     tracing::info!(harness = %id, ok = result.0, "requested update ran");
                     done.insert(argv, result.clone());
                     result
@@ -346,6 +351,32 @@ impl HealthService {
 #[cfg(all(test, unix))]
 mod owner_only_tests {
     use super::*;
+
+    /// With the background CLI gate full, a queued auto-update has not taken its program's
+    /// install guard: a person's turn on that program starts at once. It takes the guard once
+    /// a slot frees, and then holds new turns, as before.
+    #[tokio::test]
+    async fn a_queued_background_updater_does_not_hold_its_programs_install_guard() {
+        use crate::background_cli::{Asker, Gate, PersonWaits};
+        use futures::FutureExt as _;
+        let gate = Gate::new(1);
+        let person = PersonWaits::default();
+        let turns = super::super::turns::InstallTurns::default();
+        let program = turns.program("/usr/local/bin/codex");
+        let held = gate.slot(Asker::Background).await;
+        assert!(held.is_some());
+        let mut queued = Box::pin(slot_then_install(&gate, &program, Asker::Background, &person));
+        assert!((&mut queued).now_or_never().is_none(), "the gate is full: the updater queues");
+        let turn = program.clone().turn().now_or_never();
+        assert!(turn.is_some(), "a turn on the program is not held behind the queued updater");
+        drop(turn);
+        drop(held);
+        let (slot, install) = queued.await;
+        assert!(slot.is_some());
+        assert!(program.clone().turn().now_or_never().is_none(), "the install now holds turns");
+        drop(install);
+        assert!(program.clone().turn().now_or_never().is_some());
+    }
 
     /// `harness-auto-update.json` is owner-only whatever the umask, like the rest of the acpmux
     /// home (ergo-walk2, 2026-10-25), and a temporary file a crashed run left changes nothing.
