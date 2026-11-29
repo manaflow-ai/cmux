@@ -16025,6 +16025,10 @@
       },
       "/stats": {
         "ty": "boolean"
+      },
+      "/since": {
+        "ty": "string",
+        "nullable": true
       }
     },
     "request:list-personal": {},

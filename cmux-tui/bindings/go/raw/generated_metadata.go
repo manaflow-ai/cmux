@@ -6,7 +6,7 @@ package raw
 const (
 	SDKSchemaVersion   = 2
 	MuxProtocolVersion = 12
-	SDKIRSHA256        = "b4ce05d94d9c691c0cd1804e70e359550b231bca9565382a75c1c2196b92522a"
+	SDKIRSHA256        = "6abca79b2a90d9cc4294d6806d36943b348fc417e5008d08012cc2e12363a285"
 )
 
 type Authority string
@@ -205,7 +205,7 @@ var commandMetadata = map[string]CommandMetadata{
 	"list-agents":                        {Name: "list-agents", GoMethod: "ListAgents", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"list-bookmarks":                     {Name: "list-bookmarks", GoMethod: "ListBookmarks", Authority: AuthorityControl, Since: 12, Capability: "bookmarks-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"list-clients":                       {Name: "list-clients", GoMethod: "ListClients", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
-	"list-notifications":                 {Name: "list-notifications", GoMethod: "ListNotifications", Authority: AuthorityControl, Since: 12, Capability: "notification-ack-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
+	"list-notifications":                 {Name: "list-notifications", GoMethod: "ListNotifications", Authority: AuthorityControl, Since: 12, Capability: "notification-ack-v1", Stream: "", FieldSince: map[string]uint32{"since": 12}, FieldCapabilities: map[string]string{"since": "notification-ledger-delta-v1"}},
 	"list-personal":                      {Name: "list-personal", GoMethod: "ListPersonal", Authority: AuthorityControl, Since: 12, Capability: "profiles-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"list-saved-screen-groups":           {Name: "list-saved-screen-groups", GoMethod: "ListSavedScreenGroups", Authority: AuthorityControl, Since: 12, Capability: "screen-groups-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"list-saved-tab-groups":              {Name: "list-saved-tab-groups", GoMethod: "ListSavedTabGroups", Authority: AuthorityControl, Since: 12, Capability: "saved-tab-groups-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
