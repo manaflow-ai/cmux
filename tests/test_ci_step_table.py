@@ -392,6 +392,25 @@ class NightlyGateTest(unittest.TestCase):
                 self.assertEqual(sorted(n for n in ci_steps.route(t, paths, pr_scope=True).get("linux", [])
                                         if n in names), want)
 
+    def test_a_workflow_change_runs_the_checks_job_structure_tests_on_the_pull_request(self) -> None:
+        # Retro r9360bd7c: #61222 changed runner labels in .github/runners.json and 25 workflows, merged green with the
+        # cmux-next.yml checks job skipped, and "Checks job structure" went red on the base tier (run 46069210764).
+        t = ci_steps.load()
+        for paths in ([".github/runners.json", ".github/workflows/cmux-next.yml"],
+                      [".github/workflows/nightly.yml"],
+                      ["tests/test_cmux_next_checks_workflow.py"],
+                      ["scripts/ci/cmux-next-slow-checks.txt"]):
+            with self.subTest(paths=paths):
+                self.assertIn("next-checks-structure", ci_steps.route(t, paths, pr_scope=True)["linux"])
+                self.assertIn("next-checks-structure", ci_steps.nightly_gate_steps(t, paths))
+        for paths in (["docs/x.md"], ["Packages/macOS/CmuxNext/Sources/A.swift"], ["webviews/src/a.tsx"]):
+            with self.subTest(paths=paths):
+                self.assertNotIn("next-checks-structure", ci_steps.route(t, paths, pr_scope=True).get("linux", []))
+        run = t.steps["next-checks-structure"].run
+        self.assertIn("new_red_only.sh", run)
+        self.assertIn("checks-structure", run)
+        self.assertIn("cmux-next-slow-checks.txt", run)
+
     def test_the_table_maps_the_nightly_causes(self) -> None:
         steps = ci_steps.load().steps
         # scripts/cmux-next/* also feeds the pre-push hook's fixtures (web-lint-hook-tests, whose nightly twin is the
@@ -3029,6 +3048,25 @@ class IosJobTest(unittest.TestCase):
         self.assertEqual(ci_steps.route(t, ["cmux-next-ios/CmuxKit/Sources/CmuxKit/A.swift"]).get("ios"),
                          ["ios-kit-macos", "ios-kit"])
 
+    def test_roaming_routes_its_cargo_closure(self) -> None:
+        from unittest.mock import patch
+        import ios_link_ffi_key
+
+        # The integration target builds dev dependencies too. Reuse the build-key
+        # walker so new path dependencies or vendored patches cannot silently skip it.
+        with patch.object(ios_link_ffi_key, "FFI", "cmux-next-ios/rust/crates/cmux-mobile-link"), \
+                patch.object(ios_link_ffi_key, "BUILT_TABLES",
+                             ("dependencies", "build-dependencies", "dev-dependencies")):
+            packages, roots = ios_link_ffi_key.closure("HEAD")
+        paths = [f"{pkg}/{leaf}" for pkg in packages for leaf in ("Cargo.toml", "src/lib.rs")]
+        paths += [f"{root}/{name}" for root in roots for name in ("Cargo.toml", "Cargo.lock")]
+        paths += ["cmux-tui/.cargo/config.toml", "cmux-next-ios/rust/.cargo/config.toml"]
+        table = ci_steps.load()
+        for path in paths:
+            with self.subTest(path=path):
+                self.assertIn("ios-roaming-headless", ci_steps.route(table, [path], pr_scope=True).get("linux", []))
+        self.assertNotIn("ios-roaming-headless", ci_steps.route(table, ["webviews/README.md"], pr_scope=True).get("linux", []))
+
     def test_the_macos_swift_test_runs_beside_the_simulator_leg(self) -> None:
         # Goal ios-ci-under-5min: the kit's macOS swift test ran before the simulator leg in one step on one Mac;
         # now it is ios-kit-macos, which the `ios macos` job runs beside the `ios` job, and ios is the longer leg.
@@ -3124,6 +3162,17 @@ class IosMacosLegTest(unittest.TestCase):
         import ios_macos_leg
 
         self.assertEqual(ios_macos_leg.state({k: v for k, v in self.ENV.items() if k != "GH_TOKEN"}), "unknown")
+
+    def test_a_refusal_names_why(self) -> None:
+        # A bare "HTTP 403" told a spent token bucket, a secondary limit and an allow-list refusal apart by nothing.
+        import deadline_http
+        import ios_macos_leg
+
+        headers = deadline_http.Headers({"x-ratelimit-remaining": "0", "x-ratelimit-resource": "core"})
+        got = ios_macos_leg.refusal(b'{"message": "API rate limit exceeded for installation ID 9"}', headers)
+        self.assertEqual(got, "message='API rate limit exceeded for installation ID 9'; X-RateLimit-Remaining=0; "
+                              "X-RateLimit-Resource=core")
+        self.assertEqual(ios_macos_leg.refusal(b"<html>", deadline_http.Headers()), "message='<html>'")
 
     def test_it_turns_the_pages_until_it_finds_the_leg(self) -> None:
         import ios_macos_leg

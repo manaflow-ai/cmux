@@ -1,6 +1,6 @@
 {
  "about": "Every egress gate site and the seeded-secret test that covers it (tests/test_egress_seeded.py). todo_max only goes down.",
- "todo_max": 11,
+ "todo_max": 4,
  "sites": {
   "acpmux::cmux_rd::fetch": {
    "none": "one header-less GET of the pinned public cmux-rd release archive on github.com (and the object store it redirects to): no auth, cookie or person data"
@@ -120,7 +120,7 @@
    "none": "header-less GETs (an optional Range) of public content-addressed web bundle objects under the files.cmux.com base: no auth, cookie or person data"
   },
   "cmux_tui::cli::app::web_pieces": {
-   "todo": true
+   "none": "one header-less GET (Accept, an If-None-Match of the etag the same file last answered, a cmux-web-pieces user agent) of the published web-pieces switch file, redirects not followed: no auth, cookie, team or person data"
   },
   "cmux_tui::cli::autocloud": {
    "test": "cmux-tui/crates/cmux-tui/src/cli/autocloud_tests.rs::seeded_secrets_ride_only_where_the_platform_needs_them"
@@ -129,13 +129,13 @@
    "test": "cmux-tui/crates/cmux-tui/src/cli/automation_webhook_fire.rs::the_seeded_secret_never_leaves_the_machine"
   },
   "cmux_tui::cli::cloud_client_session": {
-   "todo": true
+   "test": "cmux-tui/crates/cmux-tui/src/cli/cloud_client_session/tests.rs::seeded_secrets_ride_only_in_authorization_the_team_header_and_the_exec_body"
   },
   "cmux_tui::cli::cloud_hands::socket": {
-   "todo": true
+   "test": "cmux-tui/crates/cmux-tui/src/cli/cloud_hands/tests.rs::the_socket_sends_the_bearer_only_in_authorization"
   },
   "cmux_tui::cli::cloud_journey": {
-   "todo": true
+   "test": "cmux-tui/crates/cmux-tui/src/cli/cloud_journey_tests.rs::seeded_secrets_ride_only_in_authorization_the_team_header_and_the_write_body"
   },
   "cmux_tui::cli::cloud_pair_invite_watch": {
    "test": "cmux-tui/crates/cmux-tui/src/cli/cloud_pair_invite_watch_tests.rs::seeded_watch_secret_rides_only_in_the_subprotocol"
@@ -153,10 +153,10 @@
    "test": "cmux-tui/crates/cmux-tui/src/cli/device_login_tests.rs::seeded_secrets_ride_only_in_their_headers"
   },
   "cmux_tui::cli::ext::share": {
-   "todo": true
+   "test": "cmux-tui/crates/cmux-tui/src/cli/ext/tests.rs::search_sends_the_github_token_only_in_authorization"
   },
   "cmux_tui::cli::hub": {
-   "todo": true
+   "test": "cmux-tui/crates/cmux-tui/src/cli/hub_tests.rs::seeded_secrets_ride_only_where_the_hub_needs_them"
   },
   "cmux_tui::cli::inference_gateway": {
    "test": "cmux-tui/crates/cmux-tui/src/cli/inference_gateway_tests.rs::seeded_codex_login_rides_only_where_chatgpt_needs_it"
@@ -171,7 +171,7 @@
    "test": "cmux-tui/crates/cmux-tui/src/cli/key_broker/tests.rs::seeded_bootstrap_rides_only_as_the_cloudflare_bearer"
   },
   "cmux_tui::cli::machine_join": {
-   "todo": true
+   "test": "cmux-tui/crates/cmux-tui/src/cli/machine_join/seeded_tests.rs::the_machine_credential_rides_only_in_authorization"
   },
   "cmux_tui::cli::mcp_servers": {
    "test": "cmux-tui/crates/cmux-tui/src/cli/mcp_servers_tests.rs::seeded_secrets_ride_only_where_the_platform_needs_them"
