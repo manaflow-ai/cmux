@@ -20,6 +20,15 @@
 //! end does (`stalled_turn.rs`): the agent gets the cancel, the turn ends
 //! failed with the 401 (`sign_in_refused_error`), and `finish_turn` gives it
 //! the sign-in's kind and recovery text (`claude_auth.rs`, `recovery.rs`).
+//!
+//! Not on a joined machine's route (the team's model plane through the hub,
+//! `joined_model_plane.rs`): there the agent holds no sign-in of its own, only the machine
+//! credential's placeholder the egress proxy fills, re-read on every request. A 401 there is the
+//! route's (a credential read that failed for a moment, the hub's own check), and Claude Code's
+//! whole backoff runs: each retry goes out with the credential read again. A turn that still
+//! fails is the route's refusal (`turn_errors::route_refused_text`, kind `route.refused`), which
+//! auto-resume waits out and continues (the `route_refused` detector), never `auth.signed_out`
+//! (lane VMs 2026-11-29 02:08Z: four lanes stranded on two 401s while 25 kept working).
 
 use super::*;
 use cmux_json::JsonSet as _;
@@ -148,22 +157,6 @@ pub(super) fn retry_line(retry: &Value) -> &'static str {
 /// The retry at which a model request refused for its sign-in ends the turn (module docs).
 const SIGN_IN_REFUSED_END_ATTEMPT: u64 = 2;
 
-/// The same for a Claude on a joined machine's hub route (`claude_auth::on_hub_route`): the
-/// machine's credential is valid, the egress proxy already held each 401 for its auth budget
-/// (`cmux_vault_egress::Timings::auth_budget`) with the credential re-read, and the turn that
-/// still ends is continued by itself (`turn_errors::is_hub_route_refusal`). On 2026-11-29 02:08Z
-/// four lanes on fs-agent-lane-28 ended at the 2nd retry while 25 others on the machine went on.
-const HUB_ROUTE_END_ATTEMPT: u64 = 4;
-
-/// The retry at which `session_id`'s refused turn ends.
-fn end_attempt(session_id: &str) -> u64 {
-    if crate::claude_auth::on_hub_route(session_id) {
-        HUB_ROUTE_END_ATTEMPT
-    } else {
-        SIGN_IN_REFUSED_END_ATTEMPT
-    }
-}
-
 /// Whether `retry` ([`claude_retry`]'s fields) is Claude Code retrying a request the model API
 /// refused for its sign-in: a 401, or Claude's `authentication_failed`.
 fn sign_in_refused(retry: &Value) -> bool {
@@ -176,7 +169,12 @@ impl Hub {
     /// [`SIGN_IN_REFUSED_END_ATTEMPT`]th retry, `session`'s turn ends failed with that refusal.
     pub(super) fn end_sign_in_refused(&self, session: &Arc<Session>, retry: &Value) {
         let attempt = retry["attempt"].as_u64().unwrap_or(0);
-        if !sign_in_refused(retry) || attempt < end_attempt(&session.id) {
+        if !sign_in_refused(retry) || attempt < SIGN_IN_REFUSED_END_ATTEMPT {
+            return;
+        }
+        // The route's refusal, not the person's: the agent's retries run (module docs).
+        if crate::claude_auth::joined_route(&session.id) {
+            tracing::warn!(session = %session.id, attempt, "route_refused: the hub refused this machine's credential; the agent retries with it read again");
             return;
         }
         // Read first, after the tap counted this retry's line (`heard_now`) and before the turn
@@ -274,6 +272,15 @@ impl Hub {
         self.append(session, "mux", "turn_retrying", retry);
         *silent = Some(turn.turn_id);
     }
+}
+
+/// Whether `message`, a turn's failure of `session_id`, is a joined machine's route refusing its
+/// credential: a sign-in failure in the agent's words from an agent whose only sign-in is the
+/// machine credential's placeholder (`claude_auth::joined_route`), and not an outage.
+pub(super) fn route_refusal(session_id: &str, message: &str) -> bool {
+    crate::claude_auth::joined_route(session_id)
+        && crate::claude_auth::is_sign_in_failure(message)
+        && !crate::turn_errors::says_unreachable(message)
 }
 
 #[cfg(test)]

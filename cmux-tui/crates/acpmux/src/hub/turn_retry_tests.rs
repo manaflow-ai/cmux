@@ -157,28 +157,31 @@ fn attempt_is_the_last_count() {
     assert_eq!(attempt_of("6/5"), None);
 }
 
-/// A joined machine's Claude on the hub's route (2026-11-29 02:08Z, fs-agent-lane-28): the
-/// second refused retry ends nothing; the fourth ends the turn.
-#[tokio::test]
-async fn a_hub_routed_refusal_ends_its_turn_only_at_the_fourth_retry() {
-    let (hub, session) = running_turn().await;
+/// Lane VMs 2026-11-29 02:08Z: a joined Claude whose 401 ended its turn stranded `auth.signed_out`
+/// with "create a new key". Its refusal reads as the route's, is never a sign-in kind, and is
+/// continued (`transport`, waited out as a refused connection is).
+#[test]
+fn a_route_refusal_is_continued_never_signed_out() {
+    let id = "joined-route-refusal-test";
     let headers = crate::joined_model_plane::claude_headers("");
     crate::claude_auth::remember(
-        &session.id,
+        id,
         &[("ANTHROPIC_CUSTOM_HEADERS".to_owned(), headers)],
         false,
         None,
         true,
     );
-    assert!(crate::claude_auth::on_hub_route(&session.id));
-    for attempt in 1..HUB_ROUTE_END_ATTEMPT {
-        hub.end_sign_in_refused(&session, &refused(attempt));
-    }
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    assert!(session.steer_end.borrow().is_none(), "retries 1 to 3 end nothing on the hub route");
-    hub.end_sign_in_refused(&session, &refused(HUB_ROUTE_END_ATTEMPT));
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    let (_, answer) = session.steer_end.borrow().clone().expect("the fourth ends the turn");
-    assert_eq!(answer.pointer("/_meta/acpmux/signInRefused/attempt"), Some(&json!(4)));
-    crate::claude_auth::forget(&session.id);
+    assert!(crate::claude_auth::joined_route(id));
+    let claude = "Failed to authenticate. API Error: 401 {\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"invalid machine credential\"}}";
+    assert!(route_refusal(id, claude));
+    assert!(!route_refusal("not-joined-route-test", claude));
+    // An outage in the same words is the outage's, not a refusal.
+    assert!(!route_refusal(id, "API Error: 502 Bad Gateway authentication_error"));
+    let text = crate::turn_errors::route_refused_text();
+    assert!(crate::turn_errors::is_route_refused(&text));
+    assert_eq!(crate::recovery::auth_kind(&text), None);
+    assert!(!crate::turn_errors::is_limit_error(&text), "{text}");
+    assert_eq!(crate::turn_errors::resume_cause(&text, &text), Some("transport"));
+    assert_eq!(crate::hub::pause_state::cause(&text), "transport");
+    crate::claude_auth::forget(id);
 }

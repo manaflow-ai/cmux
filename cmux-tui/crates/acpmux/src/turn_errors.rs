@@ -76,18 +76,10 @@ pub fn is_transport_error(message: &str) -> bool {
 /// also says about a sign-in: such an error is never evidence of a sign-in state.
 pub fn says_unreachable(message: &str) -> bool {
     let m = message.to_lowercase();
-    is_hub_route_refusal(message)
-        || is_capacity_error(message)
+    is_capacity_error(message)
         || has_status(&m, "502")
         || has_status(&m, "504")
         || says_connection_dropped(message)
-}
-
-/// The detector for a joined machine's hub refusing its credential: the turn's error is
-/// `joined_model_plane::refused_text` (its marker). Not a sign-in failure ([`says_unreachable`],
-/// so `recovery::auth_kind` is None), and [`resume_cause`] continues it as `transport`.
-pub fn is_hub_route_refusal(message: &str) -> bool {
-    message.contains(crate::joined_model_plane::REFUSED_MARKER)
 }
 
 /// Whether an agent error's words say the connection to the model dropped, whatever else it
@@ -247,9 +239,9 @@ pub(crate) fn continuation_error<'a>(raw: Option<&'a str>, shown: &'a str) -> &'
 /// refused request ([`is_refused_request`]) in either: an agent that died of one would be
 /// refused the same way again.
 pub fn resume_cause(raw: &str, shown: &str) -> Option<&'static str> {
-    // Before the sign-in early return: `raw` is Claude's 401, `shown` says the hub refused a
-    // credential this machine holds; the attempts themselves probe the route.
-    if is_hub_route_refusal(shown) || is_hub_route_refusal(raw) {
+    // A joined machine's route refused its credential (`route_refused`): waited out as a refused
+    // connection is (`auto_resume::waits_it_out`), before the sign-in check below.
+    if is_route_refused(raw) || is_route_refused(shown) {
         return Some("transport");
     }
     if (is_limit_error(raw) && !is_usage_limit_error(raw) && !is_gateway_error(raw))
@@ -281,6 +273,28 @@ pub fn resume_cause(raw: &str, shown: &str) -> Option<&'static str> {
         return transient_cause(shown).or(Some("agent_exited"));
     }
     transient_cause(raw).or_else(|| transient_cause(shown))
+}
+
+/// What a joined machine's turn says when the hub refused this machine's credential
+/// ([`route_refused_text`]).
+pub const ROUTE_REFUSED_MARK: &str = "the team's model route refused this machine's credential";
+
+/// Whether `message` is [`route_refused_text`]'s: the detector `route_refused`. The turn is
+/// continued with capped waits until the route answers (`auto_resume::waits_it_out`).
+pub fn is_route_refused(message: &str) -> bool {
+    message.contains(ROUTE_REFUSED_MARK)
+}
+
+/// A joined machine's refused sign-in in the route's words: the agent's own words name a
+/// sign-in failure (`claude_auth::is_sign_in_failure`) the person cannot fix, and a new key
+/// would not; acpmux continues the turn when the route answers again. Lane VMs
+/// 2026-11-29 02:08Z: four lanes stranded `auth.signed_out` on two 401s while 25 kept working.
+/// No status code in it: a 401 reads as an account's limit (`is_limit_error`).
+pub fn route_refused_text() -> String {
+    format!(
+        "{ROUTE_REFUSED_MARK}. The machine credential was re-read on every try; acpmux \
+         continues the turn when the route answers again."
+    )
 }
 
 #[cfg(test)]

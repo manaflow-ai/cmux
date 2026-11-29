@@ -342,33 +342,6 @@ fn a_remote_joined_launch_counts_only_a_sign_in_of_its_own() {
 }
 
 #[test]
-fn a_claude_launch_on_the_hub_route_is_told_from_one_with_other_headers() {
-    assert!(routes_claude(&claude_headers("x-other: 1")));
-    assert!(routes_claude(&format!("X-Cmux-Inference-Authorization:  {}", header_value())));
-    assert!(!routes_claude("x-other: 1"));
-    assert!(!routes_claude(&format!("{HEADER}: Bearer cmm_real_value")));
-    assert!(!routes_claude(""));
-}
-
-#[test]
-fn a_hub_refusal_reads_as_the_hubs_and_is_continued_not_signed_out() {
-    let claude = "Failed to authenticate. API Error: 401 {\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"invalid machine credential\"}}";
-    assert!(crate::recovery::auth_kind(claude).is_some(), "Claude's own text reads as a sign-in");
-    let shown = refused_text(claude);
-    assert!(crate::turn_errors::is_hub_route_refusal(&shown));
-    assert_eq!(crate::recovery::auth_kind(&shown), None);
-    assert_eq!(crate::turn_errors::resume_cause(claude, &shown), Some("transport"));
-    assert_eq!(crate::hub::pause_state::cause(&shown), "transport");
-    assert!(!shown.to_lowercase().contains("new key"), "{shown}");
-    assert!(shown.ends_with(&format!("(Claude said: {claude})")), "{shown}");
-    let mut e = crate::rpc::RpcError::new(-32000, shown);
-    crate::recovery::annotate_as(&mut e, None, false);
-    let data = e.data.expect("typed");
-    assert_eq!(data["errorKind"], "hub_route.refused");
-    assert!(!data["recovery"].as_str().unwrap().contains("Create a new key"));
-}
-
-#[test]
 fn a_failed_credential_read_keeps_the_last_good_one_until_the_join_is_gone() {
     use super::{KEEP_LAST_FOR, LastGood, Read};
     let join = Join::of("https://cmux-platform-production.debussy.workers.dev").unwrap();
@@ -388,4 +361,16 @@ fn a_failed_credential_read_keeps_the_last_good_one_until_the_join_is_gone() {
     assert!(last.serve(Read::Joined(join, value()), start).is_some());
     assert!(last.serve(Read::NotJoined, start).is_none(), "a revoke or leave drops it at once");
     assert!(last.serve(Read::Unread, start).is_none());
+}
+
+/// A launch whose headers carry the machine credential's placeholder is on the hub's route: its
+/// refused sign-in is the route's (`turn_retry.rs`, `route_refused`); one with a key of its own,
+/// or the placeholder of another secret, is not.
+#[test]
+fn a_launch_with_the_placeholder_is_on_the_route() {
+    let env = |k: &str, v: &str| BTreeMap::from([(k.to_owned(), v.to_owned())]);
+    assert!(routes(&env("ANTHROPIC_CUSTOM_HEADERS", &claude_headers("x-cmux-workspace-id: ws"))));
+    assert!(!routes(&env("ANTHROPIC_API_KEY", "sk-ant-own")));
+    assert!(!routes(&env("ANTHROPIC_API_KEY", "cmux-secret://ANTHROPIC_API_KEY")));
+    assert!(!routes(&BTreeMap::new()));
 }

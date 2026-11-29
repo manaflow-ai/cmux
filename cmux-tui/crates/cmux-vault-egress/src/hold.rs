@@ -95,6 +95,11 @@ pub struct Timings {
     pub drain: Duration,
     /// How long 401s are held from the first one, the credential re-substituted each try.
     pub auth_budget: Duration,
+    /// How long a request whose hub credential the policy cannot fill yet waits for it
+    /// (`vault.egress_unfilled`): a credential file mid-rewrite, a failed read.
+    pub unfilled_wait: Duration,
+    /// How often that wait re-reads the policy.
+    pub unfilled_step: Duration,
 }
 
 impl Default for Timings {
@@ -111,6 +116,8 @@ impl Default for Timings {
             max_body: 64 << 20,
             drain: Duration::from_secs(10),
             auth_budget: Duration::from_secs(90),
+            unfilled_wait: Duration::from_secs(8),
+            unfilled_step: Duration::from_millis(500),
         }
     }
 }

@@ -303,9 +303,6 @@ pub(crate) struct Spawned {
     /// Plain Claude Code (family `claude`): its sign-in failures are explained ([`explain`]).
     /// A launcher family (`claude-sr2`) brings its own sign-in; it is kept for `/status` only.
     pub explains: bool,
-    /// The agent reaches the team's model plane through the hub with this joined machine's
-    /// credential (`joined_model_plane::routes_claude`): a 401 is the hub's, held and continued.
-    pub hub_route: bool,
 }
 
 static SPAWNED: Mutex<Option<HashMap<String, Spawned>>> = Mutex::new(None);
@@ -322,9 +319,6 @@ pub fn remember(
     route: Option<String>,
     explains: bool,
 ) {
-    let hub_route = env.iter().any(|(k, v)| {
-        k == "ANTHROPIC_CUSTOM_HEADERS" && crate::joined_model_plane::routes_claude(v)
-    });
     let mut kept = BTreeMap::new();
     for (k, v) in env {
         if REMEMBERED.contains(&k.as_str()) || PROVIDER_KEYS.iter().any(|(p, _)| p == k) {
@@ -339,7 +333,7 @@ pub fn remember(
     }
     let mut map = SPAWNED.lock().unwrap_or_else(|e| e.into_inner());
     map.get_or_insert_with(HashMap::new)
-        .insert(session_id.to_owned(), Spawned { env: kept, routed, route, explains, hub_route });
+        .insert(session_id.to_owned(), Spawned { env: kept, routed, route, explains });
 }
 
 /// What [`remember`] kept for `session_id`'s agent.
@@ -347,9 +341,10 @@ pub(crate) fn spawned(session_id: &str) -> Option<Spawned> {
     SPAWNED.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(session_id).cloned()
 }
 
-/// Whether `session_id`'s Claude reaches the model plane through the hub ([`Spawned::hub_route`]).
-pub(crate) fn on_hub_route(session_id: &str) -> bool {
-    spawned(session_id).is_some_and(|s| s.hub_route)
+/// Whether `session_id`'s Claude reaches its model through the hub on this joined machine
+/// ([`crate::joined_model_plane::routes`]).
+pub(crate) fn joined_route(session_id: &str) -> bool {
+    spawned(session_id).is_some_and(|s| crate::joined_model_plane::routes(&s.env))
 }
 
 /// The session now runs another harness: its Claude spawn env no longer applies.
