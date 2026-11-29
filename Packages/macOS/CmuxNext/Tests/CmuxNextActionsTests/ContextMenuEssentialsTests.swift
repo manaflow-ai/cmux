@@ -84,7 +84,7 @@ struct ContextMenuEssentialsTests {
             : registry.makeContextMenu(for: .workspaceRow, target: target)
         #expect(depth(menu) <= 1, "a submenu opens another submenu: \(allActions(menu))")
         let more = try #require(menu.items.first { $0.title == MenuFolder.more.title }?.submenu)
-        let listed = Set(ContextMenuCatalog.referencedIDs(ContextMenuEssentials.workspaceMore))
+        let listed = Set(ContextMenuCatalog.referencedIDs(ContextMenuEssentials.workspaceMore).map(\.rawValue))
         #expect(Set(allActions(more)).isSubset(of: listed), "More has rows workspaceMore does not name: \(allActions(more))")
         // Both separators and rows: More fits a laptop screen with room to spare.
         #expect(more.items.count <= 20, "More has \(more.items.count) items")

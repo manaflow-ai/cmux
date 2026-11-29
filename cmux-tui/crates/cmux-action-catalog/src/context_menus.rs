@@ -255,8 +255,8 @@ pub const ESSENTIALS: &[(&str, Essentials)] = &[
     // swatches, Pin, Mark as Read / Unread (#44931), New Workspace Below, Ask Chief About This…
     // (u5402), the group rows (Lawrence 2026-10-14), Copy ▸, one flat More ([`WORKSPACE_MORE`]),
     // then Archive and Close (#48536). Move ▸ read as a second Move beside Move to Group: Move to
-    // Space ▸ (shown only with a second Space) joins Move to Group, its plain rows sit in More and
-    // Duplicate to Space is in the palette.
+    // Space ▸ (shown only with a second Space) joins Move to Group, Move to New Window sits in More,
+    // and Duplicate to Space, Move to Window… and Merge Into… are in the palette.
     ("workspaceRow", Essentials {
         top: &[A("renameWorkspace"), A("palette.toggleWorkspacePin"),
                A("palette.markWorkspaceRead"), A("palette.markWorkspaceUnread"), C("palette.workspaceColor"),

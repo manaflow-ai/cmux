@@ -58,8 +58,8 @@ nonisolated enum ContextMenuEssentials {
         // About This… (u5402), the group rows (Lawrence 2026-10-14: "my groups UI is lost"), Copy ▸,
         // one flat More (`workspaceMore`), then Archive and Close (#48536). Move ▸ (window and Space
         // moves) read as a second Move beside Move to Group: Move to Space ▸ (shown only with a
-        // second Space) joins Move to Group, its plain rows sit in More and Duplicate to Space is in
-        // the palette.
+        // second Space) joins Move to Group, Move to New Window sits in More, and Duplicate to Space,
+        // Move to Window… and Merge Into… are in the palette.
         .workspaceRow: Rows(top: [.action("renameWorkspace"), .action("palette.toggleWorkspacePin"),
                                   .action("palette.markWorkspaceRead"), .action("palette.markWorkspaceUnread"), .choices("palette.workspaceColor"),
                                   .action("workspace.newBelow"), .action("home.messageAbout")],
