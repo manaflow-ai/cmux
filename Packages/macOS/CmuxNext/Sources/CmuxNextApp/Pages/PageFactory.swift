@@ -241,12 +241,10 @@ struct PageFactory {
                 }
             }, defaultImage: { [weak services] in services?.settings.map { CloudNewWorkspaceSetting().defaultImage(in: $0.snapshot.root) } }) // rebuilt when stale
         provider.environments = environments
-        provider.allotment = CloudAllotmentPage(
-            available: { [weak cloud, weak settings] in settings?.snapshot.teamCompute == true && cloud?.auth.isSignedIn == true },
-            get: { [weak cloud] in try JSONEncoder().encode(await cloud?.appOps("cloud.allotment.get", .object([:]), nil, .script)) })
-        provider.spending = CloudSpendingPage(
-            available: { [weak cloud] in UserDefaults.standard.bool(forKey: CloudSpendingPage.flag) && cloud?.auth.isSignedIn == true },
-            save: { [weak cloud] usd, key in await cloud?.spendingSave(overageUsd: usd, key: key) ?? Data() })
+        CloudAllotmentPage(available: { [weak cloud, weak settings] in settings?.snapshot.teamCompute == true && cloud?.auth.isSignedIn == true },
+                           get: { [weak cloud] in try JSONEncoder().encode(await cloud?.appOps("cloud.allotment.get", .object([:]), nil, .script)) }).register(in: &provider.parts)
+        CloudSpendingPage(signedIn: { [weak cloud] in cloud?.auth.isSignedIn == true },
+                          save: { [weak cloud] usd, key in await cloud?.spendingSave(overageUsd: usd, key: key) ?? Data() }).register(in: &provider.parts)
         let devices = services.deviceHub.settingsModel
         devices.openScreen = { [weak services] id in services?.openMacScreen(for: id, in: nil) }
         devices.shareThisMac = { [weak services] in _ = services?.registry.perform("macScreen.shareThisMac", invocation: ActionInvocation(origin: .page)) }
