@@ -51,14 +51,14 @@ const STATUS_WAIT: Duration = Duration::from_secs(5);
 /// unified exec background terminals end when the agent hibernates, and only the whole feature
 /// can be turned off), and Claude Code's, behind the PreToolUse hook (`bg_hook.rs`).
 const BG_STEER: &str = "Start long-running commands (dev servers, watchers, long builds or tests) \
-with bg_start, not a background shell of your own, which ends when this chat's agent hibernates \
-after 2 idle minutes; bg_output reads it later.";
+with bg_start, not your own background shell, which ends when this chat hibernates after 2 idle \
+minutes; bg_output reads it later.";
 /// How every chat with the background tools is asked to pace its work: the reads and searches a
 /// task already needs go out as one batch, and a bg_start task runs while the agent goes on.
 /// Some chats did read early and concurrently and others went one call at a time on the same
 /// model (Leo, 2026-11-04); the harness prompts allow both, so cmux says which it wants.
-const PARALLEL_STEER: &str = "Run the reads and searches you already know you need as one batch \
-of independent tool calls, and keep working while a bg_start task runs.";
+const PARALLEL_STEER: &str = "Run the reads and searches you know you need as one batch of \
+independent tool calls, and keep working while a bg_start task runs.";
 /// Most replies `last` returns.
 const MAX_LAST: u64 = 20;
 /// How many sessions `ls` lists unless asked for another `limit`, and the most it lists: a fleet

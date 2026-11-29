@@ -105,6 +105,14 @@ const ALLOWED: &[(&str, &str, &str, &str)] = &[
         "The VM images folder and domain XML are read by libvirt's qemu user, not only this one: \
      `home_fs` makes folders 0700 and files 0600, which would lock qemu out of the overlays.",
     ),
+    (
+        "src/agent_host/scope_kill.rs",
+        "end_own_scope",
+        "fs::write",
+        "Writes `1` to the host's own scope's `cgroup.kill` under `/sys/fs/cgroup`, never the home: \
+     a cgroup file takes a write in place, and `home_fs::write`'s new copy renamed over it would \
+     be refused by cgroupfs.",
+    ),
 ];
 
 /// Whether `pattern` (an `ALLOWED` field) matches `value`.
