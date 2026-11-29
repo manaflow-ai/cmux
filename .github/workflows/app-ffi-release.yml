@@ -255,6 +255,8 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        env:
+          NODE_USE_ENV_PROXY: "1"
         with:
           app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
           private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
@@ -772,6 +774,8 @@ jobs:
         id: app-token
         if: needs.build.outputs.workflow_changed != 'true'
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        env:
+          NODE_USE_ENV_PROXY: "1"
         with:
           app-id: ${{ secrets.CMUX_FFI_RELEASE_APP_ID }}
           private-key: ${{ secrets.CMUX_FFI_RELEASE_APP_KEY }}
@@ -783,6 +787,8 @@ jobs:
         id: app-token-workflows
         if: needs.build.outputs.workflow_changed == 'true'
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        env:
+          NODE_USE_ENV_PROXY: "1"
         with:
           app-id: ${{ secrets.CMUX_FFI_RELEASE_APP_ID }}
           private-key: ${{ secrets.CMUX_FFI_RELEASE_APP_KEY }}
@@ -946,6 +952,8 @@ jobs:
       - name: Mint the release App token
         id: app-token
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        env:
+          NODE_USE_ENV_PROXY: "1"
         with:
           app-id: ${{ secrets.CMUX_FFI_RELEASE_APP_ID }}
           private-key: ${{ secrets.CMUX_FFI_RELEASE_APP_KEY }}
@@ -966,6 +974,8 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        env:
+          NODE_USE_ENV_PROXY: "1"
         with:
           app-id: ${{ vars.CMUX_BOT_APP_ID }}
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
@@ -984,6 +994,8 @@ jobs:
         id: pr-token
         continue-on-error: true
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        env:
+          NODE_USE_ENV_PROXY: "1"
         with:
           app-id: ${{ secrets.CMUX_FFI_RELEASE_APP_ID }}
           private-key: ${{ secrets.CMUX_FFI_RELEASE_APP_KEY }}
@@ -1000,6 +1012,8 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        env:
+          NODE_USE_ENV_PROXY: "1"
         with:
           app-id: ${{ secrets.CMUX_PR_AUTOFIX_APP_ID }}
           private-key: ${{ secrets.CMUX_PR_AUTOFIX_APP_KEY }}
