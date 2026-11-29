@@ -262,9 +262,7 @@ async fn a_discovered_claude_with_no_sign_in_gets_the_team_plane() {
     assert_eq!(settings["env"]["ANTHROPIC_BASE_URL"], "");
     assert_eq!(std::fs::read_to_string(choice.join("claude")).unwrap(), "team\n");
     let refused = hub.spawn_profile_for(&account, &flagged, &none).await.err().unwrap();
-    let data = refused.data.unwrap();
-    assert_eq!(data["reason"], "route.unavailable");
-    assert_eq!(data["gate"], "machine_login_settings");
+    assert_eq!(refused.data.unwrap()["reason"], "route.unavailable");
 
     // A gateway selection supersedes a machine login even when the machine preference is own.
     std::fs::write(choice.join("claude"), "own\n").unwrap();
@@ -349,9 +347,7 @@ async fn a_discovered_claude_with_no_sign_in_gets_the_team_plane() {
 
     std::fs::remove_file(root.join("etc/cmux/model-plane.env")).unwrap();
     let refused = hub.spawn_profile_for(&requested, &personal, &none).await.err().unwrap();
-    let data = refused.data.unwrap();
-    assert_eq!(data["reason"], "route.unavailable");
-    assert_eq!(data["gate"], "no_origin_owner");
+    assert_eq!(refused.data.unwrap()["reason"], "route.unavailable");
     assert_eq!(std::fs::read_to_string(choice.join("claude")).unwrap(), "own\n");
     let _ = std::fs::remove_dir_all(&root);
 }

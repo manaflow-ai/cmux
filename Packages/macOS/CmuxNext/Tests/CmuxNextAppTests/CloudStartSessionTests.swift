@@ -655,10 +655,10 @@ struct CloudStartSessionTests {
         let route = refusal("agent_session.route_unavailable", ["reason": .string("route.not_found"), "harness": .string("cursor")])
         #expect(route.userMessage.hasPrefix("\("cursor".chiefHarnessName)'s model route isn't available on devbox-3."), "\(route.userMessage)")
         // The check that refused (acpmux `data.gate`) goes with the start's words as its code; prose never does.
-        let gated = refusal("agent_session.route_unavailable", ["reason": .string("route.unavailable"), "gate": .string("managed_settings")])
-        #expect(gated.gate == "managed_settings")
+        let gated = refusal("agent_session.route_unavailable", ["reason": .string("route.unavailable"), "gate": .string("claude.team.no_origin")])
+        #expect(gated.gate == "claude.team.no_origin")
         let gatedCLI = CloudStartSession.startFailure(gated, name: "devbox-3", id: "vm-devbox3", agent: "claude")
-        #expect(gatedCLI.hasSuffix("(route.unavailable: managed_settings)"), "\(gatedCLI)")
+        #expect(gatedCLI.hasSuffix("(route.unavailable: claude.team.no_origin)"), "\(gatedCLI)")
         #expect(refusal("agent_session.route_unavailable", ["reason": .string("route.unavailable"), "gate": .string("not a code")]).gate == nil)
     }
 
