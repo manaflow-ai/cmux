@@ -260,13 +260,20 @@ struct AgentPaneDisplaySettingTests {
         "agentPane.display.sessionInfo.placement", "agentPane.display.environment.placement",
         "agentPane.display.minimap", "agentPane.display.detail", "agentPane.display.transcriptView", "agentPane.display.presentation", "agentPane.display.rail.side",
         "agentPane.display.statusVerbs.mode", "agentPane.display.statusVerbs.custom",
+        // Session Info's AutoCloud share slider.
+        "autocloud.localShare",
     ])
     func thePageMayWriteTheChatKeys(_ key: String) {
         #expect(AgentPaneDisplaySetting.writablePath(key) == key.split(separator: ".").map(String.init))
     }
 
-    @Test(arguments: ["markdown.font.size", "terminal.fontFamily", "agentPane.showDictation", "agentPane.display", "sidebar.minimal", ""])
+    @Test(arguments: ["markdown.font.size", "terminal.fontFamily", "agentPane.showDictation", "agentPane.display", "sidebar.minimal", "cloud.autoCloud", "autocloud", ""])
     func thePageMayWriteNoOtherKey(_ key: String) {
         #expect(AgentPaneDisplaySetting.writablePath(key) == nil)
+    }
+
+    @Test func theChatFollowsAutoCloudsShareOfThisMac() {
+        let root: JSONValue = .object(["autocloud": .object(["localShare": .number(30)])])
+        #expect(AgentPaneDisplaySetting(fileRoot: root).values["autocloud.localShare"] == .number(30))
     }
 }

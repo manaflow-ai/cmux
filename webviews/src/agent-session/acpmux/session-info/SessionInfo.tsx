@@ -36,6 +36,7 @@
 // only acpmux's common snapshot and the App's header state, never one harness's own fields.
 // While the pane shows a subagent's own view, it lists that subagent's things alone, under
 // "Subagent · <name>" with a back button (subagentScope.ts, SubagentScopeHeader.tsx).
+import { LocalShareSlider, type LocalShareControl } from "../hybrid/LocalShareSlider";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useSeeThroughBlur } from "../../../ui/glass/seeThroughBlur";
 import { useConnectionQuiet } from "../../../ui/lasting";
@@ -391,6 +392,7 @@ export function SessionInfo({
   readPromptImage,
   onOpenDocument,
   remoteControl,
+  localShare,
   cloud,
   onSaveEnvironment,
   onReconnectMcp,
@@ -486,6 +488,8 @@ export function SessionInfo({
   /// A pasted image's bytes by its id, for its Sources row (direct.ts `promptImage`).
   readPromptImage?: (id: string) => Promise<string | undefined>;
   remoteControl?: { on: boolean; set: (on: boolean) => void };
+  /// AutoCloud's share of this Mac (hybrid/LocalShareSlider.tsx), drawn where Remote Control's row was.
+  localShare?: LocalShareControl;
   cloud?: SessionInfoCloudControl;
   onSaveEnvironment?: () => Promise<unknown> | void;
   /// Reconnects one of the chat's failed MCP servers by name (`_acpmux/mcp/reconnect`).
@@ -702,6 +706,7 @@ export function SessionInfo({
         repository={repository}
         cloudRepositoryAvailable={cloudRepositoryAvailable}
         remoteControl={remoteControl}
+        inRemoteControl={localShare && <LocalShareSlider control={localShare} />}
         cloud={cloud}
         // No grant rows: Revoke Granted Access in the chat menu lists them (Lucas, 2026-11-05: ChatGPT's
         // panel has none, and "Trusted this chat's private folder" read as noise).

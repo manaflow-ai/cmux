@@ -578,6 +578,8 @@ import { cloudPickerMachineForDraft, useCloudServed, CloudServedContext, selectF
 import { type QuickActionMode } from "./header/quickActions";
 import {
   useAutoCloudKey,
+  useLocalShare,
+  setLocalShare,
   useChangesPillOn,
   useChatDisplay,
   useChatMinimap,
@@ -6172,6 +6174,15 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         : undefined,
     [quick, sessionInfoLocal, remoteControlState],
   );
+  // Session Info's AutoCloud share of this Mac (autocloud.localShare, hybrid/LocalShareSlider.tsx), in
+  // Remote Control's row, only with AutoCloud on (the `cloud.autoCloud` key and the plan): Leo,
+  // 2026-11-29, "obviously these features can only be enabled if you have a subscription with us."
+  // Never in Quick Chat or the sidebar ("dont put slider on teh sidebar btw lol").
+  const localShareValue = useLocalShare();
+  const sessionInfoLocalShare = useMemo(
+    () => (!quick && autoCloud ? { value: localShareValue, onCommit: setLocalShare } : undefined),
+    [quick, autoCloud, localShareValue],
+  );
   // Session Info's cloud controls (RFD 0075): where the chat may run, through chatPlace.set. Where
   // the app reports a place they stand in Remote Control's row.
   const sessionInfoCloud = useSessionInfoCloud(snapshot.sessionId, notices.transient);
@@ -6265,6 +6276,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // A failed MCP server's Reconnect in Connectors, where acpmux offers it (a Claude Code chat's).
     onReconnectMcp: snapshot.reconnectsMcp ? reconnectMcp : undefined,
     remoteControl: sessionInfoRemoteControl,
+    localShare: sessionInfoLocalShare,
     cloud: quick ? undefined : sessionInfoCloud,
     // A Usage row opens that chat, this Mac's or a peer's, beside this one or in the tab showing it.
     onOpenChat: openSenderChat,
