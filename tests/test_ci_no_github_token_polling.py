@@ -53,6 +53,10 @@ ALLOWED: dict[str, str] = {
         'retry only: cmux-tui-point-channel.sh compare_status tries 3 times 10 s apart after a failed read, then falls back to git',
     'cmux-tui-artifacts.yml: Point the Windows channel at this tree':
         'retry only: cmux-tui-point-channel.sh compare_status tries 3 times 10 s apart after a failed read, then falls back to git',
+    'ios-internal-nightly.yml: Wait for the archive':
+        'one run per build: this run\'s jobs list every 20 s while the archive builds, 5 s once its Archive step ended, '
+        'about 20 reads a run (tests/test_ios_internal_wait_handoff.py bounds it); a needs edge put the signer\'s queue '
+        'and setup on the critical path (0.5-2.5 min a build, 2026-11-29)',
     'ios-internal-nightly-trigger.yml: Dispatch the build':
         'retry only: ios_internal_builder.py _gh_api tries 4 times, 10/20/40 s apart, only after a failed call',
     'cmux-next-pair-e2e-vm.yml: The cmux-tui client for this tree':
