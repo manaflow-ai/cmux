@@ -758,9 +758,11 @@ const PARAGRAPH = Array.from(
 
 /// Pastes PARAGRAPH on the prompt and waits for its card (`card`).
 /// Pastes a 601-line build log into the inline prompt: its card of first lines over "Pasted text ·
-/// 601 lines" (composer/TextAttachmentCard.tsx), with Keep as .txt on it.
+/// 601 lines" (composer/TextAttachmentCard.tsx), with Keep as .txt on it. Inline is the right-click's
+/// pick: Attachments at Top is the default (Leo 2026-11-25, #55723: one place for an attachment).
 async function pasteBuildLog(ctx: PlayContext) {
   const view = ctx.document.defaultView!;
+  view.cmuxAcpmuxComposer?.({ attachmentView: "inline" });
   const data = new view.DataTransfer();
   const log = Array.from({ length: 600 }, (_, index) => `[build] step ${index + 1}: compiling module ${index + 1}`);
   data.setData("text/plain", ["Ran a command, read a file", ...log].join("\n"));
@@ -1208,10 +1210,10 @@ export default agentPaneEntry({
       },
     },
     // Leo (2026-11-01): "bro this is a TERRIBLE text preview we need to do better for these text
-    // type attachments' previews". In the default inline view the paste is a small page of its first
-    // lines in the prompt's line (composer/TextAttachmentCard.tsx), never its name underlined.
+    // type attachments' previews". In the inline view the paste is a small page of its first lines in
+    // the prompt's line (composer/TextAttachmentCard.tsx), never its name underlined.
     "text-pasted-inline": {
-      note: "A 601-line paste in the default inline view: a card of its first lines, faded, over Pasted text · 601 lines, after the typed words.",
+      note: "A 601-line paste in the inline view (Attachments Inline): a card of its first lines, faded, over Pasted text · 601 lines, after the typed words.",
       ready: { draft: "Why does the build fail? " },
       snapshot: chat(finished),
       play: async (ctx) => {

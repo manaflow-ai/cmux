@@ -4898,6 +4898,8 @@ inputs = [
   "scripts/ci/ios_macos_leg.py",
   "scripts/ci/ios_sim_udid.py",
   "scripts/ci/ios-sim-pool.sh",
+  "scripts/ci/fleet_client_fetch.py",
+  "scripts/ci/fleet_ios_build.py",
   # The pool phone runs it at this commit (ios-sim-pool.sh submit).
   "scripts/ci/ios-sim-linux-test.sh",
   ".github/actions/setup-cmux-tui-rust/**",
@@ -5127,7 +5129,7 @@ python3 scripts/ci/ios_reliability_matrix.py --ios "$out/ios.log" --json "$out/m
 # fleet's pool already compiles and links the whole app (every production target the canary could name) in Debug at
 # every same-repository pull request head (scripts/ci/fleet_compile_result.py --phase app-debug, the record
 # cmux-next.yml's app-compile-fleet reads), so this step reads that one compile instead of compiling again on a Mac.
-# `alone`: it runs after the job's other steps, by when the fleet's compile (submitted at the push) has an answer.
+# `remote`: it waits on the fleet's compile (submitted at the push) beside the job's other steps, using no CPU here.
 # A fork's head is not compiled by the fleet; its Mac Release compile (cmux-next.yml release-compile) compiles it.
 # No pass (a fail, or no verdict in 25 min): the Mac fallback compiles it (Leo, 2026-11-25: "having our mac fleet be
 # able to like... exist as fallbacks if we fucked up logic for linux and whatnot is still fine").
@@ -5135,7 +5137,7 @@ python3 scripts/ci/ios_reliability_matrix.py --ios "$out/ios.log" --json "$out/m
 # Leo, 2026-11-25: "stop waiting on ci to get these fucking things in" and "we need to not only build, but use".
 job = "linux"
 timeout = 1800
-alone = true
+remote = true
 title = "Swift canary (build fleet)"
 about = "the build fleet's Debug compile of the app at the pull request's head, every target the change reaches (fleet_compile_result.py --phase app-debug)"
 inputs = ["Packages/macOS/CmuxNext/Sources/**.swift"]
