@@ -241,7 +241,9 @@ await requireBrowserLane("agent-pane-since-jump-tab-row.test.ts", async () => {
     await installPaintedFrames(page);
     await page.goto(url());
     const line = page.locator(".cv-since");
-    await line.waitFor();
+    // The "worked" look's mark row has no box of its own: its line is the absolutely placed menu
+    // over the row's gap (unread.css `.cv-since__menu`), so the line is what shows, not the row.
+    await line.locator(".cv-since__line").waitFor();
     await page.waitForFunction(() => {
       const box = document.querySelector(".cv-since")?.getBoundingClientRect();
       const view = document.querySelector(".acpmux-scroll")?.getBoundingClientRect();
