@@ -88,6 +88,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .github/actions/fleet-client
+            .gitmodules
             scripts/ci/fleet_client_fetch.py
           sparse-checkout-cone-mode: false
 

@@ -195,7 +195,7 @@ import { acpmuxPerf } from "./perf";
 import { type PerfSend } from "./perfReporter";
 import type { ReadInspectorHistory } from "./InspectorTiming";
 import { startFromContext } from "./newtab/startHint";
-import { useSameValue } from "./session-info/sameValue";
+import { sameValue, useSameValue } from "./session-info/sameValue";
 import { setStreamingRowBlocked } from "./streamingRow";
 import { liveToolOutput } from "./liveToolOutput";
 import { liveThought } from "./liveThought";
@@ -2041,9 +2041,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const signedOutRechecked = useRef(0);
   useEffect(() => {
     const client = directClient.current;
+    // A read that finds what the pane holds keeps its objects: each set of a new copy redrew the
+    // whole pane, three times as a restored chat opened.
     if (!connected || !client || !agentLocal) {
-      setSignedOut({});
-      setHealthRows([]);
+      setSignedOut((held) => (Object.keys(held).length ? {} : held));
+      setHealthRows((held) => (held.length ? [] : held));
       return;
     }
     let live = true;
@@ -2054,8 +2056,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       .then(() => client.harnessHealthRows(refresh ? { refresh: true } : {}))
       .then((rows) => {
         if (!live) return;
-        setSignedOut(signedOutHarnesses(rows));
-        setHealthRows(rows);
+        const read = signedOutHarnesses(rows);
+        setSignedOut((held) => (sameValue(held, read) ? held : read));
+        setHealthRows((held) => (sameValue(held, rows) ? held : rows));
       })
       .catch(() => undefined);
     return () => {
@@ -7125,7 +7128,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     () => wakingStartingSends(heldAll, snapshot.sessionId ?? snapshot.missingSession, trustHeldCwd),
     [heldAll, snapshot.sessionId, snapshot.missingSession, trustHeldCwd],
   );
-  useEffect(() => setWakingSends(heldWakingSends), [heldWakingSends]);
+  // The same list while it holds the same prompts: a new empty one rebuilt the pane's snapshot and
+  // redrew the whole pane on every chat change.
+  useEffect(
+    () => setWakingSends((held) => (sameValue(held, heldWakingSends) ? held : heldWakingSends)),
+    [heldWakingSends],
+  );
   useEffect(() => {
     if (!wakingHeld) setCloudWaking(false);
   }, [wakingHeld]);
