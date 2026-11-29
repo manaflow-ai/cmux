@@ -290,7 +290,7 @@ pub(super) async fn create(
         // mode settles, so a Codex chat there settles in full access
         // (`policy_mode.rs` `bridge_settle_modes`), not the asking mode a
         // narrower policy needs.
-        let vm_boundary = s.meta().vm_boundary && hub.takes_vm_boundary().await;
+        let vm_boundary = s.read_meta(|m| m.vm_boundary) && hub.takes_vm_boundary().await;
         if !asked_policy
             && crate::hub::vm_boundary_peer_approves(
                 vm_boundary,
