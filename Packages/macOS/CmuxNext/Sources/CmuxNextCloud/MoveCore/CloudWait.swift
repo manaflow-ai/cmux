@@ -304,6 +304,13 @@ extension CloudWait {
         return await up()
     }
 
+    /// The pauses before each try again of a start its machine's acpmux refused as restarting (Rust
+    /// `wait::restart_pauses_ms`), growing; none for any other failure.
+    public nonisolated static func restartPauses(_ error: any Error) -> [Duration] {
+        struct Reply: Decodable { var pausesMs: [Int] }
+        return CloudMoveCore().call("restart_pauses", StartFailure(error), as: Reply.self)?.pausesMs.map { .milliseconds($0) } ?? []
+    }
+
     /// A start's failure as Rust's `wait::StartFailure` reads it.
     struct StartFailure: Encodable {
         var kind: String, code: Int32?, what: String?, reason: String?

@@ -1,15 +1,9 @@
+import CmuxNextCloud
 import CmuxNextWakeups
 
 /// A start sent into the machine's acpmux restart (Cloud chat proof run 46245954782): the pauses are Rust's
 /// (`wait::restart_pauses_ms`, op `cloud_move_restart_pauses`).
 extension CloudWait {
-    /// The pauses before each try again of a start its machine's acpmux refused as restarting (Rust
-    /// `wait::restart_pauses_ms`), growing; none for any other failure.
-    public nonisolated static func restartPauses(_ error: any Error) -> [Duration] {
-        struct Reply: Decodable { var pausesMs: [Int] }
-        return CloudMoveCore().call("restart_pauses", StartFailure(error), as: Reply.self)?.pausesMs.map { .milliseconds($0) } ?? []
-    }
-
     /// ``retriedOnce(_:closed:relinkAfter:)`` that waits out the machine's acpmux restarting: a start refused
     /// `daemon.restarting` is tried again after each of ``restartPauses(_:)``'s growing pauses on `clock`, not once at
     /// once. The app keys a machine's acpmux by restarting it, and the start sent right after that restart answered went

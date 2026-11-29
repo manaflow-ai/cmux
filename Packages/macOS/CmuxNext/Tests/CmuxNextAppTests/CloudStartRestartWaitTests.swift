@@ -1,3 +1,4 @@
+import CmuxNextApp
 import CmuxNextCloud
 import CmuxNextDaemon
 import CmuxNextDaemonService
