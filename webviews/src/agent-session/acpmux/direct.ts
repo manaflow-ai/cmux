@@ -89,7 +89,14 @@ import {
 import type { PeerLinkDetail } from "./linkState";
 import { readComposerStatus } from "./composerStatusModel";
 import { peerResourcesFromStatus } from "./machineResources";
-import { type ChatUnavailable, chatUnavailable, type PeerStatus, peerStatusFromStatus } from "./chatUnavailable";
+import {
+  type ChatOpenRefusal,
+  chatOpenRefusal,
+  type ChatUnavailable,
+  chatUnavailable,
+  type PeerStatus,
+  peerStatusFromStatus,
+} from "./chatUnavailable";
 import { resolvedTarget, whenIdle } from "./conversation/sessionRefs";
 import { isNews, isOthersNews } from "./conversation/sinceNews";
 import { noteReplaced } from "./sessionIndex";
@@ -1086,6 +1093,10 @@ export const SUBAGENT_FORK_CAPABILITY = "acp.session.fork.subagent.v1";
 /// The capability id an acpmux that keeps a turn's before and after picture of the chat's page names
 /// (`_acpmux/turn_shots`, hub/turn_shots.rs): without it no turn reads its pictures.
 const TURN_SHOTS_CAPABILITY = "turn-shots-v1";
+/// The capability id an acpmux that holds a prompt for a chat on a machine that is down until its link
+/// is back names (`_meta.acpmux.waitForLink`, `_acpmux/prompt_held`): only to it does a send ask to
+/// wait, since the app build that bundles it is the one whose host lets the key through.
+const PROMPT_LINK_WAIT_CAPABILITY = "prompt-link-wait-v1";
 /// The capability ids of a daemon that keeps a turn's frames (`_acpmux/turn_frames`) and one that
 /// runs a wrap-up card's Try it on, Keep and Revert (`_acpmux/customize_run`).
 const CUSTOMIZE_RUN_CAPABILITY = "customize-run-v1";
@@ -1552,6 +1563,7 @@ export class AcpmuxDirectClient {
   private selectedSessionId?: string;
   /** The session a link named that the daemon does not have (`sessionMustExist`). */
   private missingSession?: string;
+  private openRefusal?: ChatOpenRefusal;
   /// When the pane found `missingSession` unlisted, and the machine its kept summary named: why it
   /// is missing (chatUnavailable.ts) reads both.
   private missingSince = 0;
@@ -1732,6 +1744,10 @@ export class AcpmuxDirectClient {
   /// What a prompt's sender is told once acpmux took the prompt (its `user_message` echo, or the
   /// reply), by prompt id. A refusal comes before either, so the composer keeps the prompt.
   private promptAccepts = new Map<string, (accepted?: { steer?: unknown; state?: unknown }) => void>();
+  /// What a prompt's send hears when acpmux holds it for its chat's link (`_acpmux/prompt_held`: the
+  /// machine the chat lives on is down or resuming), by prompt id: it waits on as "sending when
+  /// ready" instead of failing, and goes once the link is back (prompt-link-wait-v1).
+  private promptHolds = new Map<string, () => void>();
   /// What the host's prompt outbox says of a prompt it sends again (`_cmux/prompt_resend`, Swift
   /// `AgentPanePromptRelay`), by prompt id: the `awaitResent` waits listen.
   private promptResends = new Map<string, (notice: PromptResendNotice) => void>();
@@ -2306,7 +2322,7 @@ export class AcpmuxDirectClient {
     /// Every message on the socket and its lifecycle, for the ACP inspector (wire.ts).
     private readonly wire: AcpWireLog = acpWire,
   ) {
-    this.host = host;
+    this.host = host.sessionId ? { ...host, sessionMustExist: true } : host;
     this.listener = listener;
     this.onLost = onLost;
     this.selectedSessionId = host.sessionId;
@@ -3102,10 +3118,8 @@ export class AcpmuxDirectClient {
           (session) => session.sessionId === this.selectedSessionId && typeof session.peer !== "string",
         );
       if (!localChat) await peersRead;
-      // A chat on another machine: that machine's daemon attached the session its store records for
-      // this tab (agent-session-attach checks it), so that session is the tab's chat even when this
-      // page holds another name for it: a session name the tab recorded, or the id from before the
-      // tab was rebound there. It opens; the tab's chat is never called missing for that.
+      // The remote tab can name a row outside this page. Look it up so chatNamedBy can
+      // verify it is an alias of the requested chat before rebinding the tab.
       const tabSession = first?.tab;
       if (
         tabSession !== undefined &&
@@ -3114,18 +3128,6 @@ export class AcpmuxDirectClient {
         !this.sessions.some((session) => session.sessionId === this.selectedSessionId)
       )
         await this.listOne(tabSession);
-      if (
-        tabSession !== undefined &&
-        this.selectedSessionId !== undefined &&
-        tabSession !== this.selectedSessionId &&
-        !this.sessions.some((session) => session.sessionId === this.selectedSessionId) &&
-        this.sessions.some((session) => session.sessionId === tabSession)
-      ) {
-        this.wire.lifecycle("tab session", { asked: this.selectedSessionId, attached: tabSession });
-        this.selectedSessionId = tabSession;
-        this.selectionGeneration += 1;
-        this.resetSessionState("open: tab session");
-      }
       // A tab that recorded the chat's name or its harness's session id in place of acpmux's id
       // opens the one listed chat that goes by it, and the app rebinds the tab to that chat's id
       // (`onSessionChange`), so it never waits on "Reconnecting…" for an id no machine will list.
@@ -3159,6 +3161,26 @@ export class AcpmuxDirectClient {
         // The machine the chat was on, from what the app host kept of it (another tab read it).
         const missing = this.missingSession;
         if (missing) {
+          // A local miss can mean the peer is still connecting. A device refusal is
+          // authoritative even if the separate session list omitted this chat.
+          if (early?.sessionId === missing) {
+            const generation = this.selectionGeneration;
+            void early.sent.attaching.catch((error: unknown) => {
+              const reason = chatOpenRefusal(error);
+              if (
+                !reason ||
+                reason === "no_session" ||
+                this.closed ||
+                this.socket !== openingSocket ||
+                this.selectionGeneration !== generation ||
+                this.missingSession !== missing
+              )
+                return;
+              this.openRefusal = reason;
+              this.resetSessionState("unlisted chat refused");
+              this.emit();
+            });
+          }
           await readHostTail(missing).catch(() => undefined);
           if (this.missingSession === missing && this.missingPeer === undefined) this.missingPeer = keptPeer(missing);
           if (this.missingSession === missing && this.selectedSessionId === undefined && this.drawMissingTail(missing))
@@ -3341,7 +3363,7 @@ export class AcpmuxDirectClient {
             else await bridge;
           }
         }
-      } else if (this.host.adopt) {
+      } else if (this.host.adopt && !this.missingSession) {
         await this.adoptChat(this.host.adopt);
       }
       // Permission and handoff reads tolerate their own failures. A socket lost during those
@@ -4056,6 +4078,7 @@ export class AcpmuxDirectClient {
   /// and nothing waits, and the open once the chat is listed (`reopenMissing`) draws the same tail
   /// and attaches from it. True when rows were drawn.
   private drawMissingTail(sessionId: string): boolean {
+    if (this.openRefusal) return false;
     const kept = keptTail(sessionId);
     if (!kept || kept.events.length === 0) return false;
     // The tail alone, not the Mac's copy's provenance: no attach of it is out while it is unlisted.
@@ -4330,7 +4353,7 @@ export class AcpmuxDirectClient {
         const reason = (message.error.data as { reason?: unknown } | undefined)?.reason;
         if (!stale && this.host.browserDevice && (reason === "device.revoked" || reason === "device.unauthorized")) {
           this.browserDeviceReady = false;
-          invalidateBrowserDevice(this.browserIdentity);
+          invalidateBrowserDevice(this.browserIdentity, reason);
           const socket = this.socket;
           if (socket)
             queueMicrotask(() => {
@@ -4454,6 +4477,11 @@ export class AcpmuxDirectClient {
         this.promptAccepts.get(promptId)?.(notification.params);
         this.promptShown?.(promptId);
       }
+    }
+    // acpmux holds a prompt this connection sent until its chat's link is back.
+    else if (notification.method === "_acpmux/prompt_held") {
+      const promptId = notification.params?.promptId;
+      if (typeof promptId === "string") this.promptHolds.get(promptId)?.();
     }
     // A profile change may pin or free a harness's mode, which changes a new chat's start mode too.
     else if (notification.method === "_acpmux/harnesses_changed") {
@@ -4992,7 +5020,7 @@ export class AcpmuxDirectClient {
   /// listing or Reconnect opens it.
   private reopenMissing(): boolean {
     const missing = this.missingSession;
-    if (this.selectedSessionId !== undefined || missing === undefined || this.closed) return false;
+    if (this.selectedSessionId !== undefined || missing === undefined || this.closed || this.openRefusal) return false;
     // The chat the tab's id names, when it is a name or a harness's session id (`chatNamedBy`).
     const named = chatNamedBy(missing, this.sessions);
     this.missingAmbiguous = named.ambiguous;
@@ -5078,6 +5106,7 @@ export class AcpmuxDirectClient {
   async recheckMissing(): Promise<void> {
     const missing = this.missingSession;
     if (missing === undefined || this.selectedSessionId !== undefined) return;
+    this.openRefusal = undefined;
     const [peer, generation] = [this.missingPeer, this.selectionGeneration];
     if (peer !== undefined && this.peerConnected[peer] === false) {
       await this.reconnectPeer(peer).catch(() => undefined);
@@ -7152,7 +7181,20 @@ export class AcpmuxDirectClient {
       this.earlyAttach.live.length = 0;
       this.earlyAttach = undefined;
     }
-    const result = await sent.attaching;
+    let result;
+    try {
+      result = await sent.attaching;
+    } catch (error) {
+      const reason = chatOpenRefusal(error);
+      if (!reason || !current()) throw error;
+      this.noteMissing(sessionId);
+      this.selectedSessionId = undefined;
+      this.selectionGeneration += 1;
+      this.resetSessionState("attach refused");
+      this.openRefusal = reason;
+      this.emit();
+      return [];
+    }
     acpmuxPerf.markLaunch("attachAnswered");
     // A switch drew the chat's kept tail: its frame paints before the reply's page renders, which
     // a local daemon's reply would otherwise beat. What came live meanwhile is held (`copyLive`).
@@ -10203,7 +10245,7 @@ export class AcpmuxDirectClient {
   }
 
   /// A single permission card, answered, leaves a one-line receipt where it was answered: "Allowed:
-  /// Run npm test", or Denied, Always allowed, Not answered. The grouped panel keeps its own.
+  /// Run npm test", or Denied, Always allowed, Not answered.
   private recordPermission(event: EventRecord, msg: any): void {
     const id = msg.permissionId ? String(msg.permissionId) : undefined;
     const asked = id ? this.askedPermissions.get(id) : undefined;
@@ -12564,6 +12606,7 @@ export class AcpmuxDirectClient {
         : {}),
       missingSession: this.selectedSessionId ? undefined : this.missingSession,
       unavailable: this.unavailableNow(),
+      openRefusal: this.selectedSessionId ? undefined : this.openRefusal,
       missingReason: this.selectedSessionId ? undefined : this.missingReason,
       liveChat: this.liveAdopt && {
         canFork: this.liveAdopt.canFork,
@@ -12681,6 +12724,7 @@ export class AcpmuxDirectClient {
   }
 
   async ensureSession(): Promise<string | undefined> {
+    if (this.missingSession && !this.selectedSessionId) throw new Error(translate("error.notOpen"));
     // This send belongs to the requested chat. A refused or empty start must not send it to
     // the previous chat, or start the default harness instead of the one the person picked.
     if (this.creating || !this.selectedSessionId) {
@@ -13361,6 +13405,7 @@ export class AcpmuxDirectClient {
       // none, so the hand-off turn it claimed is the next prompt's.
       if (accepted?.steer === true || accepted?.state === "steered") unclaim();
       this.promptAccepts.delete(promptId);
+      this.promptHolds.delete(promptId);
       if (taken) return;
       taken = true;
       // acpmux has it, durably: not the host's to keep any more.
@@ -13374,6 +13419,11 @@ export class AcpmuxDirectClient {
       onTaken?.();
     };
     this.promptAccepts.set(promptId, accept);
+    // Held by acpmux for the chat's link: no request goes unanswered, so it never fails on the clock.
+    this.promptHolds.set(promptId, () => {
+      heldForHost = true;
+      if (this.setDelivery(promptId, { waitingForHost: true })) this.emit();
+    });
     this.sentPrompts.add(promptId);
     // A prompt behind the turn is drawn in the queue now: that row shows the send, so the composer
     // is free for the next prompt without waiting for acpmux (a lagged event stream can lose its
@@ -13485,6 +13535,9 @@ export class AcpmuxDirectClient {
               _meta: {
                 acpmux: {
                   promptId,
+                  // A chat on a machine that is down or resuming: held until its link is back, not
+                  // refused (prompt-link-wait-v1). Asked only of an acpmux that lists it.
+                  ...(this.capabilities?.has(PROMPT_LINK_WAIT_CAPABILITY) ? { waitForLink: true } : {}),
                   ...(steer ? { steer: true } : {}),
                   ...(suggestionTaken ? { promptSuggestion: "taken" } : {}),
                   ...(context ? { context } : {}),
@@ -13530,6 +13583,7 @@ export class AcpmuxDirectClient {
     } catch (error) {
       unhold?.();
       this.promptAccepts.delete(promptId);
+      this.promptHolds.delete(promptId);
       // A Send now refused at dispatch answers its sender with the refusal (a remote acpmux sends the
       // pane no prompt_refused record): the turn it ended reads as ended. A transport error (a
       // closed socket fails every request with `native.*`) is no refusal: acpmux still runs it.
@@ -15241,6 +15295,7 @@ export class AcpmuxDirectClient {
       this.sentSeen = undefined;
     }
     this.missingSession = undefined;
+    this.openRefusal = undefined;
     this.missingReason = undefined;
     this.missingAmbiguous = false;
     // A hidden pane does not see the chat it opens (the tab's missing chat came back while its
@@ -16919,10 +16974,18 @@ export class AcpmuxDirectClient {
         if (result?.sessionId) this.takeBackFork(String(result.sessionId));
         return undefined;
       }
-      if (!result?.sessionId || generation !== this.selectionGeneration) return undefined;
+      if (!result?.sessionId) return undefined;
+      // A fork for its own tab names its source itself (`sessionId`), so the page reselecting
+      // meanwhile (a tab rebound, a fallback) changes nothing about where it opens: it still opens.
       if (stay) {
         this.handOverForkTail(sessionId, result);
         return String(result.sessionId);
+      }
+      // A fork that would open in this pane after the reader opened another chat opens nowhere:
+      // acpmux made it all the same, so it is taken back, never left as a chat nobody opened.
+      if (generation !== this.selectionGeneration) {
+        this.takeBackFork(String(result.sessionId));
+        return undefined;
       }
       return await this.select(String(result.sessionId));
     } catch (error) {
@@ -18467,6 +18530,7 @@ export class AcpmuxDirectClient {
     this.promptRowKeys = new Map();
     this.optimisticPromptTexts = new Map();
     this.promptAccepts = new Map();
+    this.promptHolds = new Map();
     this.promptResends = new Map();
     this.compactionHeardAt = new Map();
     this.interrupting = undefined;

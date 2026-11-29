@@ -51,10 +51,17 @@ GATEWAY_MAC = frozenset({
     "cmux-next-ios-verify-auto.yml#verify-fleet",  # #63833 put it on the pool after #64245 moved the rest
     "nightly-interaction-latency.yml#benches-fleet",
     "rivals-nightly.yml#record-rivals-fleet",
+    # #65798: the NIGHTLY readbacks submit one fleet step and wait; cmux-linux timed out fetching the client.
+    "chat-move-nightly-readback.yml#readback-fleet",
+    "cloud-mvp-nightly-readback.yml#readback-fleet",
     # Already on the gateway by vars.CI_EVAL_STEP_GATEWAY; linux-pickers-gone (host pins) froze them to the label.
-    "cmux-next-ios-gestures.yml#gestures",
+    "cmux-next-ios-gestures.yml#gestures-fleet",
     "cmux-next-ios-try-ahead.yml#build-ahead",
     "ios-review-gate.yml#gate-products-fleet",
+    # Took the gateway by vars.CI_EVAL_STEP_GATEWAY (its fallback cmux-linux has no route to the controller);
+    # linux-pickers-gone (gateway) froze them to the label.
+    "first-run-setup-check.yml#walk-fleet",
+    "nightly-pr-build.yml#swift-fleet",
 })
 
 MOVED = {
@@ -82,7 +89,6 @@ REUSABLE_GATEWAY_KNOWN = frozenset({"ci-macos.yml#swift-package-tests"})
 HOOK_NAMED = frozenset({
     "chief-evals.yml#fleet-ab",
     "cmux-next-ios-energy-nightly.yml#bench",
-    "cmux-next-ios-gestures.yml#gestures",
     "cmux-next-ios-keyboard-motion.yml#bench",
     "cmux-next-ios-try-ahead.yml#build-ahead",
     "cmux-next-iphone-clips.yml#record",
