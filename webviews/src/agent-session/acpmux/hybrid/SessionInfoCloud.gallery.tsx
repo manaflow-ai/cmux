@@ -13,10 +13,28 @@ import { SessionInfoPanel } from "../session-info/SessionInfo";
 import { CloudToggle } from "./CloudToggle";
 import { clicked, type HybridLook, type HybridView } from "./hybridModel";
 import type { SessionInfoCloudLook } from "./SessionInfoCloud";
+import { LocalShareSlider, type LocalShareLook } from "./LocalShareSlider";
+import {
+  SessionInfoPlaceEnd,
+  SessionInfoPlaceSegments,
+  type SessionInfoPlaceControl,
+  type SessionInfoPlaceLook,
+} from "./SessionInfoPlace";
+import type { HybridPin } from "./hybridModel";
 
 type Props =
   | { stage: "info"; look: SessionInfoCloudLook; state: "off" | "on" | "waiting"; toggleLook?: HybridLook }
-  | { stage: "sidebar"; mark: "cloud" | "dot" | "word"; look: HybridLook };
+  | { stage: "sidebar"; mark: "cloud" | "dot" | "word"; look: HybridLook }
+  // AutoCloud (`cloud.autoCloud`, Leo 2026-11-29): where the chat runs on the machine row, and this
+  // Mac's share where Remote Control was.
+  | {
+      stage: "auto";
+      place: SessionInfoPlaceLook;
+      slider: LocalShareLook;
+      pin?: HybridPin;
+      share?: number;
+      locked?: boolean;
+    };
 
 const VIEWS: Record<"off" | "on" | "waiting", HybridView> = {
   off: { lit: false, pin: "auto", at: "local", used: 1, total: 3 },
@@ -47,6 +65,34 @@ function Info({ look, state, toggleLook }: Extract<Props, { stage: "info" }>) {
           }}
           cloudLook={look}
           cloudToggleLook={toggleLook}
+        />
+      </SessionInfoPanel>
+    </div>
+  );
+}
+
+function Auto({ place, slider, pin = "auto", share = 40, locked = false }: Extract<Props, { stage: "auto" }>) {
+  const [where, setWhere] = useState<HybridPin>(pin);
+  const [value, setValue] = useState(share);
+  const lock = locked ? { onClick: () => undefined } : undefined;
+  const control: SessionInfoPlaceControl = { pin: where, onChange: setWhere, locked: lock };
+  return (
+    <div className="acpmux-shell" style={{ height: "100%" }}>
+      <SessionInfoPanel width={300} placement="overlay">
+        <EnvironmentSection
+          summary={{
+            sessionId: "hybrid-gallery",
+            hostKind: "local",
+            cwd: "/Users/demo/Projects/atlas",
+            branch: "feat/live-view",
+          }}
+          machineName="Studio Mac"
+          repository="demo/atlas"
+          edits={{ additions: 42, deletions: 7 }}
+          onOpenChanges={() => undefined}
+          machineEnd={place === "segments" ? undefined : <SessionInfoPlaceEnd control={control} look={place} />}
+          belowMachine={place === "segments" ? <SessionInfoPlaceSegments control={control} /> : undefined}
+          inRemoteControl={<LocalShareSlider control={{ value, onCommit: setValue, locked: lock }} look={slider} />}
         />
       </SessionInfoPanel>
     </div>
@@ -94,6 +140,7 @@ function Sidebar({ mark, look }: Extract<Props, { stage: "sidebar" }>) {
 }
 
 function Stage(props: Props) {
+  if (props.stage === "auto") return <Auto {...props} />;
   return props.stage === "info" ? <Info {...props} /> : <Sidebar {...props} />;
 }
 
@@ -104,9 +151,37 @@ export default componentEntry<Props>({
   pane: true,
   height: 300,
   widths: { narrow: 320, normal: 420 },
-  covers: ["agent-session/acpmux/hybrid/SessionInfoCloud.tsx"],
+  covers: [
+    "agent-session/acpmux/hybrid/SessionInfoCloud.tsx",
+    "agent-session/acpmux/hybrid/SessionInfoPlace.tsx",
+    "agent-session/acpmux/hybrid/LocalShareSlider.tsx",
+  ],
   load: async () => Stage,
   variants: {
+    "auto-segments-track": {
+      note: "Chosen (AutoCloud): Local | AutoCloud | Cloud as segments under the machine row, so all three places show at the top without a click, and this Mac's share on the reasoning slider's track where Remote Control was.",
+      props: { stage: "auto", place: "segments", slider: "track" },
+    },
+    "auto-segments-track-cloud": {
+      note: "The chosen look with Cloud picked and a high share.",
+      props: { stage: "auto", place: "segments", slider: "track", pin: "cloud", share: 85 },
+    },
+    "auto-segments-locked": {
+      note: "The chosen look without a plan: both are drawn dull and any click opens the plan's setup.",
+      props: { stage: "auto", place: "segments", slider: "track", locked: true },
+    },
+    "auto-menu-track": {
+      note: "Alternative: the machine row's kind word becomes the place (Local, AutoCloud, Cloud) and opens a menu. Quietest; the other two places stay hidden behind a click.",
+      props: { stage: "auto", place: "menu", slider: "track" },
+    },
+    "auto-glyphs-thin": {
+      note: "Alternative: the composer's tri-state glyphs on the machine row, and a one-line hairline slider. Compact, but the glyphs need their tooltips to read.",
+      props: { stage: "auto", place: "glyphs", slider: "thin" },
+    },
+    "auto-menu-split": {
+      note: "Alternative slider: a bar in two parts, this Mac's and Cloud's, each with its number.",
+      props: { stage: "auto", place: "menu", slider: "split", share: 30 },
+    },
     "info-where": {
       note: "Chosen: Keep Running as a switch where Remote Control was, with the plan's slots, and Runs On under it for the two pins (Only in Cloud, Only on This Mac).",
       props: { stage: "info", look: "where", state: "off" },

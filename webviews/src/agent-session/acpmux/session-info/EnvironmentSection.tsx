@@ -118,6 +118,9 @@ export function EnvironmentSection({
   projectLook = "name",
   remoteControlIcon = REMOTE_CONTROL_ICON,
   screenSharingLook = "row",
+  machineEnd,
+  belowMachine,
+  inRemoteControl,
 }: {
   summary?: Summary;
   machineName?: string;
@@ -150,6 +153,13 @@ export function EnvironmentSection({
    *  Gallery alternatives: `trailing`, a text link at the machine row's end after its kind word;
    *  `grouped`, its own row beside Remote Control, after the folder, branch and Changes. */
   screenSharingLook?: "row" | "trailing" | "grouped";
+  /// AutoCloud (`cloud.autoCloud`, Leo 2026-11-29): where the chat runs, drawn in the machine row's
+  /// kind word's place (SessionInfoPlace.tsx).
+  machineEnd?: ReactNode;
+  /// AutoCloud: a row right under the machine row (the place's `segments` look).
+  belowMachine?: ReactNode;
+  /// AutoCloud: what stands where Remote Control's row was (the share-of-this-Mac slider).
+  inRemoteControl?: ReactNode;
 }) {
   const t = useT();
   const machine = chatMachine(summary, machineName, peerKinds, place);
@@ -240,9 +250,11 @@ export function EnvironmentSection({
           color={machine.kind !== "local" && machine.name ? machineColor(machine.name) : undefined}
         />
         <span className="acpmux-session-info-row__name">{machine.name ?? "—"}</span>
-        <span className="acpmux-session-info-row__end" data-machine-kind={machine.kind}>
-          {t(MACHINE_KIND_LABELS[machine.kind])}
-        </span>
+        {machineEnd ?? (
+          <span className="acpmux-session-info-row__end" data-machine-kind={machine.kind}>
+            {t(MACHINE_KIND_LABELS[machine.kind])}
+          </span>
+        )}
         {save && (
           <button
             type="button"
@@ -264,6 +276,7 @@ export function EnvironmentSection({
           </button>
         )}
       </li>
+      {belowMachine}
       {screenSharingLook !== "grouped" && screenSharingRows}
       {canUseCloudRepositories && cloudSession && (
         <>
@@ -351,8 +364,11 @@ export function EnvironmentSection({
         </Row>
       )}
       {screenSharingLook === "grouped" && screenSharingRows}
-      {cloud && <SessionInfoCloudRows control={cloud} look={cloudLook} toggleLook={cloudToggleLook} />}
-      {!cloud && remoteControl && (
+      {!inRemoteControl && cloud && (
+        <SessionInfoCloudRows control={cloud} look={cloudLook} toggleLook={cloudToggleLook} />
+      )}
+      {inRemoteControl}
+      {!inRemoteControl && !cloud && remoteControl && (
         <li className="acpmux-session-info-row">
           <Icon name={remoteControlIcon} size={ROW_ICON} row fit />
           <WithFacts facts={[{ value: t("sessionInfo.environment.remoteControl.help") }]}>
