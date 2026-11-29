@@ -419,6 +419,41 @@ fn the_section_shows_only_when_paid_or_entitled() {
     );
 }
 
+/// cmux issue 66880: one failed status read made a live screen "unavailable", which dropped its frame and
+/// its stream, so the next good read came back as "Connecting…". A screen with a picture rides out a few.
+#[test]
+fn a_live_screen_rides_out_a_few_failed_status_reads() {
+    let mut section =
+        op("computerSection", json!({ "status": { "entitled": true } }))["section"].clone();
+    for read in 1..=3 {
+        let kept = op(
+            "computerSection",
+            json!({ "section": section, "shown": true, "showsPicture": true }),
+        );
+        assert_eq!(kept["shows"], json!("keepShown"), "failed read {read} keeps the picture");
+        assert_eq!(kept["section"]["misses"], json!(read));
+        section = kept["section"].clone();
+    }
+    let gone =
+        op("computerSection", json!({ "section": section, "shown": true, "showsPicture": true }));
+    assert_eq!(gone["shows"], json!("keepUnavailable"), "a fourth in a row says it is not reached");
+    let back = op(
+        "computerSection",
+        json!({ "section": gone["section"], "status": { "provisioning": false }, "shown": true }),
+    );
+    assert_eq!(back["shows"], json!("fromStatus"));
+    assert_eq!(back["section"]["misses"], json!(0), "a good read starts the count again");
+    let blank = op(
+        "computerSection",
+        json!({ "section": back["section"], "shown": true, "showsPicture": false }),
+    );
+    assert_eq!(
+        blank["shows"],
+        json!("keepUnavailable"),
+        "a screen with no picture has nothing to keep"
+    );
+}
+
 #[test]
 fn the_screen_note_follows_the_state() {
     assert_eq!(op("computerNote", json!({ "state": "live" }))["note"], json!("Connecting\u{2026}"));

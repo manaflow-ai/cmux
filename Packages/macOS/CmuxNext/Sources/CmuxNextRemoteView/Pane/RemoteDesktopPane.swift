@@ -1,6 +1,7 @@
 public import AppKit
 public import CmuxNextDesign
 import CmuxNextCompat
+import OSLog
 
 // Every build: Release shows it only for a Cloud machine's desktop over its Native link; the
 // development hosts stay Debug only (RemoteViewAvailability).
@@ -61,6 +62,8 @@ public final class RemoteDesktopPane {
 
     /// The session's state changed (an embedding view follows whether frames show).
     public var onStateChange: (() -> Void)?
+    /// A session ended without the viewer's Stop (a lost path, the host's end), with the transport's reason.
+    public var onSessionEnd: ((RemoteSessionEnd, String?) -> Void)?
     /// The remote pointer moved, in stream pixels.
     public var onCursor: ((RemoteCursorState?) -> Void)?
     /// A session is streaming and has shown a frame.
@@ -187,6 +190,13 @@ public final class RemoteDesktopPane {
     /// Applies one event through the reducer and re-renders.
     public func apply(_ event: RemotePaneEvent) {
         var next = RemotePaneReducer().reduce(state, event)
+        // A session that ended by itself (not the viewer's Stop): said with its reason before a lost
+        // path turns into a quiet reconnect, which clears it (cmux issue 66880).
+        if !state.isEnded, next.isEnded, case let .ended(end) = next.sessionState, end != .stoppedByViewer {
+            let reason = next.status?.endReason ?? "no reason given"
+            Self.logger.notice("remote desktop: session ended: \(String(describing: end), privacy: .public) (\(reason, privacy: .public))")
+            onSessionEnd?(end, next.status?.endReason)
+        }
         // Not after an end the pane already shows (Stop, a host's choice): a late lost-path status
         // never reconnects against the person's Stop.
         if !state.isEnded, next.isEnded, case .ended(.connectionLost) = next.sessionState {
@@ -208,6 +218,8 @@ public final class RemoteDesktopPane {
         view.render(state: state, settings: settings)
         onStateChange?()
     }
+
+    private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "remote-view-rd")
 
     /// Waits before each automatic reconnect of one drop: the first at once, then backing off to
     /// the last, which repeats while the pane shows (a hidden pane tries nothing; ``stop()``).

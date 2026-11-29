@@ -116,7 +116,13 @@ pub struct Section {
     pub entitled: bool,
     pub provisioning: bool,
     pub provision_failed: bool,
+    /// Status reads that failed in a row while the screen kept its picture.
+    pub misses: u32,
 }
+
+/// Failed status reads in a row a live screen with a picture rides out before it says it cannot reach
+/// the computer: one read every 8 s, so about half a minute (cmux issue 66880).
+pub const MISSES_KEPT_LIVE: u32 = 3;
 
 /// What the section shows after a read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -126,16 +132,22 @@ pub enum Shows {
     Hidden,
     /// The shown computer again, as unavailable (a failed read keeps a shown section).
     KeepUnavailable,
+    /// The shown computer as it is: a failed read under ``MISSES_KEPT_LIVE`` keeps a live screen's
+    /// picture and stream, instead of dropping them for "Connecting…" at the next good read.
+    KeepShown,
     /// The computer the status describes (`HomeChiefComputer(status:paid:chief:)`).
     FromStatus,
 }
 
 /// After a status read (`status` nil: the read failed): what the section keeps and what it shows.
+/// `shows_picture`: the shown computer is live and its screen has a frame or a live stream, which a
+/// few failed reads in a row keep (``Shows::KeepShown``).
 pub fn section_after(
     section: Section,
     status: Option<&Status>,
     paid: bool,
     shown: bool,
+    shows_picture: bool,
 ) -> (Section, Shows) {
     let mut section = section;
     if let Some(status) = status {
@@ -143,11 +155,19 @@ pub fn section_after(
         section.provisioning = status.provisioning;
         section.provision_failed =
             status.provision_error.as_ref().is_some_and(|error| !error.is_null());
+        section.misses = 0;
     }
     let shows = if !(paid || section.entitled) {
         Shows::Hidden
     } else if status.is_none() {
-        if shown { Shows::KeepUnavailable } else { Shows::Hidden }
+        if shown && shows_picture && section.misses < MISSES_KEPT_LIVE {
+            section.misses += 1;
+            Shows::KeepShown
+        } else if shown {
+            Shows::KeepUnavailable
+        } else {
+            Shows::Hidden
+        }
     } else {
         Shows::FromStatus
     };
@@ -217,6 +237,8 @@ struct SectionRequest {
     status: Option<Status>,
     paid: bool,
     shown: bool,
+    #[serde(rename = "showsPicture")]
+    shows_picture: bool,
 }
 
 #[derive(Serialize)]
@@ -262,8 +284,13 @@ pub(super) fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         }
         "computerSection" => {
             let parsed: SectionRequest = ops::parse(request)?;
-            let (section, shows) =
-                section_after(parsed.section, parsed.status.as_ref(), parsed.paid, parsed.shown);
+            let (section, shows) = section_after(
+                parsed.section,
+                parsed.status.as_ref(),
+                parsed.paid,
+                parsed.shown,
+                parsed.shows_picture,
+            );
             ops::reply(&SectionReply { section, shows })
         }
         "computerNote" => {

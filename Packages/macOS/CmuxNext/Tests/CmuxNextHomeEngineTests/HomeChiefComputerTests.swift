@@ -105,12 +105,33 @@ import Testing
         rig.section.close()
     }
 
-    @Test func aFailedStatusReadKeepsTheSectionAsUnavailable() async throws {
+    /// cmux issue 66880: one failed status read made the running screen "unavailable", which dropped its frame
+    /// and its stream, so it came back as "Connecting…". A screen with a picture rides out three in a row.
+    @Test func aLiveScreenRidesOutFailedStatusReadsThenSaysUnavailable() async throws {
         let rig = Rig(status: .init(used: true, computer: ("vm", "running")))
         rig.section.open()
         await until { rig.section.frames >= 1 }
         rig.feed.status = nil
         // The state is read again once a status interval of frames has passed.
+        for read in 2...4 {
+            for _ in 0..<9 { try await rig.tick(HomeChiefComputerSection.frameInterval) }
+            await until { rig.feed.statuses >= read }
+            #expect(rig.section.shown?.state == .live, "failed read \(read - 1) keeps the screen live")
+            #expect(rig.section.screen.image != nil, "and its frame: no Connecting…")
+            #expect(rig.section.message.isHidden)
+        }
+        for _ in 0..<9 { try await rig.tick(HomeChiefComputerSection.frameInterval) }
+        await until { rig.feed.statuses >= 5 }
+        #expect(!rig.section.isHidden)
+        #expect(rig.section.shown?.state == .unavailable, "the fourth failed read in a row says it is not reached")
+        rig.section.close()
+    }
+
+    @Test func aFailedStatusReadWithNoPictureSaysUnavailable() async throws {
+        let rig = Rig(status: .init(used: true, computer: ("vm", "running")), image: false)
+        rig.section.open()
+        await until { rig.feed.screens >= 1 }
+        rig.feed.status = nil
         for _ in 0..<9 { try await rig.tick(HomeChiefComputerSection.frameInterval) }
         await until { rig.feed.statuses >= 2 }
         #expect(!rig.section.isHidden)
@@ -151,11 +172,11 @@ import Testing
         var screens = 0
         let image: CGImage?
 
-        init(status: HomeChiefComputer.Status?) {
+        init(status: HomeChiefComputer.Status?, image: Bool = true) {
             self.status = status
             let context = CGContext(data: nil, width: 16, height: 10, bitsPerComponent: 8, bytesPerRow: 0,
                                     space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-            image = context?.makeImage()
+            self.image = image ? context?.makeImage() : nil
         }
     }
 
@@ -164,8 +185,8 @@ import Testing
         let clock = ManualClock()
         let section = HomeChiefComputerSection()
 
-        init(status: HomeChiefComputer.Status?, paid: Bool = true) {
-            let feed = Feed(status: status)
+        init(status: HomeChiefComputer.Status?, paid: Bool = true, image: Bool = true) {
+            let feed = Feed(status: status, image: image)
             self.feed = feed
             section.source = .init(paid: { paid }, chief: { "Ada" },
                                    status: { feed.statuses += 1; return feed.status },

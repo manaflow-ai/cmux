@@ -3,6 +3,7 @@ import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextHomeModel
 import CmuxNextWakeups
+import OSLog
 
 /// A live video of the computer (the Cloud desktop's stream), shown in place of the polled stills once it has a frame.
 @MainActor
@@ -117,6 +118,9 @@ public final class HomeChiefComputerSection: NSStackView {
     public private(set) var provisioning = false
     /// The last status said the computer the owner asked for was not made.
     public private(set) var provisionFailed = false
+    /// Status reads that failed in a row while the live screen kept its picture (Rust's `MISSES_KEPT_LIVE`).
+    private var misses: UInt32 = 0
+    static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "chief.computer")
     /// Frames shown since the card opened (tests).
     private(set) var frames = 0
     public private(set) var isOpen = false
@@ -295,15 +299,20 @@ public final class HomeChiefComputerSection: NSStackView {
     /// hiding it until the next read. Rust's `chief_settings.computerSection`.
     private func section(for status: HomeChiefComputer.Status?, _ source: Source) -> HomeChiefComputer? {
         let request = SectionRequest(
-            section: .init(entitled: entitled, provisioning: provisioning, provisionFailed: provisionFailed),
+            section: .init(entitled: entitled, provisioning: provisioning, provisionFailed: provisionFailed, misses: misses),
             status: status.map { .init(entitled: $0.entitled, provisioning: $0.provisioning, provisionError: $0.provisionError) },
-            paid: source.paid(), shown: shown != nil)
+            paid: source.paid(), shown: shown != nil,
+            showsPicture: shown?.state == .live && (screen.image != nil || feed?.isLive == true))
         guard let reply: SectionReply = try? HomeRules.call("chief_settings.computerSection", request) else { return shown }
         entitled = reply.section.entitled
         provisioning = reply.section.provisioning
         provisionFailed = reply.section.provisionFailed
+        misses = reply.section.misses
         switch reply.shows {
         case .hidden: return nil
+        case .keepShown:
+            Self.logger.notice("computer: status read failed (\(self.misses, privacy: .public) in a row); the live screen stays")
+            return shown
         case .keepUnavailable: return shown.map { HomeChiefComputer(machineID: $0.machineID, title: $0.title, state: .unavailable) }
         case .fromStatus: return status.flatMap { HomeChiefComputer(status: $0, paid: true, chief: source.chief()) }
         }
@@ -313,6 +322,7 @@ public final class HomeChiefComputerSection: NSStackView {
         var entitled: Bool
         var provisioning: Bool
         var provisionFailed: Bool
+        var misses: UInt32 = 0
     }
 
     private nonisolated struct SectionRequest: Encodable {
@@ -321,10 +331,11 @@ public final class HomeChiefComputerSection: NSStackView {
         var status: Status?
         var paid: Bool
         var shown: Bool
+        var showsPicture: Bool
     }
 
     private nonisolated struct SectionReply: Decodable {
-        enum Shows: String, Decodable { case hidden, keepUnavailable, fromStatus }
+        enum Shows: String, Decodable { case hidden, keepUnavailable, keepShown, fromStatus }
         var section: SectionState
         var shows: Shows
     }

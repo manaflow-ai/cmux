@@ -15,6 +15,7 @@ import CmuxNextRemoteView
 final class RemoteViewPageService {
     /// Tab key -> the record URL a person confirmed for it.
     private var confirmed: [String: String] = [:]
+    let desktopHosts = RemoteDesktopHostLeases()  // who holds each Cloud machine's one-viewer desktop host (cmux#66880)
 
     init() {}
 

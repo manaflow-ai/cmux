@@ -24,15 +24,16 @@ import Foundation
 import QuartzCore
 
 extension AppServices {
-    /// Open Desktop's `cmux-rd` viewer: the machine's desktop host over the carrier, a new
-    /// `cmux carrier dial --service desktop` per session with the platform origin and the person's
-    /// access token (``CloudCarrierDial/Connector``, ended with the account); each session's transport in the mode it asks for.
-    func cloudDesktopRdTransport(machine: String) -> (@MainActor (_ control: Bool) -> RemoteRdStreamTransport?)? {
+    /// Open Desktop's `cmux-rd` viewer: the machine's desktop host over the carrier, a new `cmux carrier dial --service desktop` per
+    /// session with the platform origin and the person's access token (``CloudCarrierDial/Connector``, ended with the account), in the mode
+    /// it asks for. A tab's session holds the one-viewer host from dial to end; `watching` (the Chief's computer) takes turns.
+    func cloudDesktopRdTransport(machine: String, watching: Bool = false) -> (@MainActor (_ control: Bool) -> RemoteRdStreamTransport?)? {
         guard cloud.auth.isSignedIn, !cloud.policyDisabled, let session = machines.cloud.first(where: { $0.machineID.lowercased() == machine.lowercased() }),
               let dial = CloudCarrierDial.Connector(machine: session.machineID, service: .desktop, cli: cloud.binary, auth: cloud.auth, platform: cloud.configuration.relayAPIBaseURL(),
                                                     team: session.machine.team, stateDirectory: cloud.tuiState, streams: cloud.desktopStreams) else { return nil }
+        let link = watching ? nil : remoteViewPages.desktopHosts.link(machine: session.machineID)
         return { [weak self] control in
-            let carrier = RemoteRdStreamCarrier(reportingOpen: { progress in
+            let carrier = RemoteRdStreamCarrier(holding: link, reportingOpen: { progress in
                 let stream = try await dial.open(progress: progress)
                 return RemoteRdByteStream(read: { await stream.read() }, write: { try await stream.send($0) }, close: { stream.close() })
             })
@@ -207,11 +208,9 @@ extension AppServices {
             RemoteDesktopWatchFeed.logger.error("computer live: machine serves no carrier desktop")
             return nil
         }
-        guard let transport = cloudDesktopRdTransport(machine: machine)?(false) else {
-            RemoteDesktopWatchFeed.logger.error("computer live: no transport")
-            return nil
+        return RemoteDesktopWatchFeed(name: name, machine: machine, hosts: remoteViewPages.desktopHosts, agentActs: agentActs) { [weak self] in
+            self?.cloudDesktopRdTransport(machine: machine, watching: true)?(false)
         }
-        return RemoteDesktopWatchFeed(name: name, transport: transport, agentActs: agentActs)
     }
 
     /// Draws the branded agent cursor over a Chief's screen: a Linux screen capture does not include it.
