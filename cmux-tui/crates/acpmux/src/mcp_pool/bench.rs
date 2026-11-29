@@ -1,6 +1,6 @@
 //! `acpmux mcp-pool-bench`: the pool and the gateway's `/pool/<key>` route alone, in a folder of
-//! the bench's, so leo-workspace's `tools/tool_hub_bench.py` measures the shim path (before) and
-//! the hub path (after) against the same servers, with no daemon and no chats.
+//! the bench's, so a load driver can measure the shim path (before) and the hub path (after)
+//! against the same servers, with no daemon and no chats.
 //!
 //! ```text
 //! acpmux mcp-pool-bench --home DIR --sessions N [--server NAME=SPEC_JSON ...]

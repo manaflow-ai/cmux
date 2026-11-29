@@ -199,7 +199,7 @@ fn an_answer_takes_its_progress_token_out() {
 
 /// 60 chats asking `tools/list` before the server's first answer sent it 60 asks, and lane-gh,
 /// whose answer queue holds 32, closed on the 33rd: every chat saw "MCP server exited" (the
-/// tool_hub_bench 60-session row). One ask goes now; its answer is every waiting chat's, under
+/// 60-session bench row). One ask goes now; its answer is every waiting chat's, under
 /// its own id, and an asker that leaves hands the ask to the next waiter.
 #[tokio::test]
 async fn a_burst_of_list_asks_sends_the_server_one() {

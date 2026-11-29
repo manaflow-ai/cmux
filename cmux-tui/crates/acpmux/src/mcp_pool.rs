@@ -212,7 +212,7 @@ struct Pending {
 }
 
 /// The list methods whose answers the pool keeps per server start, so the next chat's ask is
-/// answered without the server (the Python tool-hub's static answers, RFD 0233).
+/// answered without the server (RFD 0233).
 const LISTS: [&str; 4] =
     ["tools/list", "prompts/list", "resources/list", "resources/templates/list"];
 

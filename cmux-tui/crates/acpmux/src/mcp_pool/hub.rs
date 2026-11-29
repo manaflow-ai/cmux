@@ -11,8 +11,7 @@
 //!
 //! A server named in [`PER_CALL_SETTING`] keeps state of the chat that calls it (a login, the
 //! chat's own env): its `tools/call` runs in a process of its own, started with the chat's env
-//! and folder, which ends with the answer, the way leo-workspace's `tool-hub` forked a kind per
-//! call. Its `initialize` and lists still come from the one pooled server.
+//! and folder, which ends with the answer. Its `initialize` and lists still come from the one pooled server.
 //!
 //! An HTTP chat is a pool client only while one of its requests is open, so it is never handed
 //! a request of the server's (roots, sampling) it could not answer, and a server no one asks
