@@ -2663,6 +2663,29 @@ pre.cv-math-source {
   left: calc(var(--cv-inset) + var(--cv-lead) - var(--cv-lead-outset));
   right: var(--cv-inset-end, var(--cv-inset));
 }
+/* `cmux.acpmux.rowInsetPx` (transcript/RowInsetPx.ts, off by default): the column's insets on the thread,
+   once, not on each row. The rule above leaves a calc tree in each row's computed style (after
+   substitution three copies of the column's max()/clamp() over 100%, a percentage until layout; a
+   20k-row x2 grow held 15.7k blink::CalculationValues, about 370k nodes, 19.6 MB), and a width change
+   lays out each row against it. With the flag the thread is the column (its start pulled out by the
+   narrow pane's outset), the rows sit --cv-lead in from its padding edge, a px length with no
+   percentage, and nothing about a row changes with the width but its box. The thread's left padding
+   is the outset, so a flowing thread (a live drag, below) keeps its rows' content box at the column
+   as before. Same boxes in every column state (test/row-inset-px-parity.browser.test.ts). */
+.acpmux-spacer[data-row-inset-px] > .acpmux-thread {
+  left: calc(var(--cv-inset) - var(--cv-lead-outset));
+  right: var(--cv-inset-end, var(--cv-inset));
+  padding-left: var(--cv-lead-outset);
+  padding-right: 0;
+}
+.acpmux-spacer[data-row-inset-px] > .acpmux-thread:not(.acpmux-thread--flow) > .acpmux-row {
+  left: var(--cv-lead);
+  right: 0;
+}
+.acpmux-spacer[data-row-inset-px] > .acpmux-stand-ins {
+  left: var(--cv-inset);
+  right: var(--cv-inset-end, var(--cv-inset));
+}
 /* A live drag (a pane divider or window edge) flows the mounted rows (VirtualTranscript FLOW_CLASS):
    they leave their placed tops and sit in normal flow, each with the gap under it as a margin, so
    the browser rewraps them at each width in its own layout pass, as it does a web page. Anchored at
