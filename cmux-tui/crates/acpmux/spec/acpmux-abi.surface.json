@@ -1,5 +1,5 @@
 {
-  "revision": 2,
+  "revision": 3,
   "surface": {
     "event:_acpmux/admission_waiting": {
       "/*untyped*": {
@@ -271,6 +271,15 @@
       "/peer": {
         "ty": "string",
         "required": true
+      },
+      "/quality": {
+        "ty": "untagged_union|literal",
+        "nullable": true,
+        "values": [
+          "\"good\"",
+          "\"poor\"",
+          "\"slow\""
+        ]
       },
       "/reason": {
         "ty": "untagged_union|literal",
@@ -1444,6 +1453,9 @@
       "/session/tags/*": {
         "ty": "string"
       },
+      "/session/taint": {
+        "ty": "string"
+      },
       "/session/timeBreakdown": {
         "ty": "object",
         "nullable": true
@@ -1600,6 +1612,29 @@
       },
       "/session/turn/turnSeq": {
         "ty": "uint64",
+        "required": true
+      },
+      "/session/turn/wchan": {
+        "ty": "object",
+        "required": true,
+        "nullable": true
+      },
+      "/session/turn/wchan/boundMs": {
+        "ty": "uint64",
+        "required": true,
+        "nullable": true
+      },
+      "/session/turn/wchan/startedAt": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/session/turn/wchan/title": {
+        "ty": "string",
+        "required": true,
+        "nullable": true
+      },
+      "/session/turn/wchan/toolCallId": {
+        "ty": "string",
         "required": true
       },
       "/session/turnCount": {
@@ -11311,6 +11346,12 @@
         "nullable": true
       }
     },
+    "request:_acpmux/github/write": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "request:_acpmux/github_action": {
       "/*untyped*": {
         "ty": "json",
@@ -14388,12 +14429,6 @@
         "nullable": true
       }
     },
-    "request:_acpmux/host_overload": {
-      "/*untyped*": {
-        "ty": "json",
-        "nullable": true
-      }
-    },
     "request:_acpmux/hunk_summary": {
       "/*untyped*": {
         "ty": "json",
@@ -15124,6 +15159,12 @@
         "nullable": true
       }
     },
+    "request:_acpmux/last_replies": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "request:_acpmux/ledger": {
       "/*untyped*": {
         "ty": "json",
@@ -15197,6 +15238,12 @@
         "nullable": true
       }
     },
+    "request:_acpmux/machine_echo": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "request:_acpmux/machine_enroll": {
       "/*untyped*": {
         "ty": "json",
@@ -15222,6 +15269,12 @@
       }
     },
     "request:_acpmux/machine_leave_if_auto": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "request:_acpmux/machine_ports_call": {
       "/*untyped*": {
         "ty": "json",
         "nullable": true
@@ -35369,6 +35422,9 @@
       "/data/session/tags/*": {
         "ty": "string"
       },
+      "/data/session/taint": {
+        "ty": "string"
+      },
       "/data/session/timeBreakdown": {
         "ty": "object",
         "nullable": true
@@ -35525,6 +35581,29 @@
       },
       "/data/session/turn/turnSeq": {
         "ty": "uint64",
+        "required": true
+      },
+      "/data/session/turn/wchan": {
+        "ty": "object",
+        "required": true,
+        "nullable": true
+      },
+      "/data/session/turn/wchan/boundMs": {
+        "ty": "uint64",
+        "required": true,
+        "nullable": true
+      },
+      "/data/session/turn/wchan/startedAt": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/data/session/turn/wchan/title": {
+        "ty": "string",
+        "required": true,
+        "nullable": true
+      },
+      "/data/session/turn/wchan/toolCallId": {
+        "ty": "string",
         "required": true
       },
       "/data/session/turnCount": {
@@ -36515,6 +36594,12 @@
         "nullable": true
       }
     },
+    "response:_acpmux/github/write": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "response:_acpmux/github_action": {
       "/data/*untyped*": {
         "ty": "json",
@@ -36844,12 +36929,6 @@
         "nullable": true
       }
     },
-    "response:_acpmux/host_overload": {
-      "/data/*untyped*": {
-        "ty": "json",
-        "nullable": true
-      }
-    },
     "response:_acpmux/hunk_summary": {
       "/data/*untyped*": {
         "ty": "json",
@@ -36946,6 +37025,12 @@
         "nullable": true
       }
     },
+    "response:_acpmux/last_replies": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "response:_acpmux/ledger": {
       "/data/*untyped*": {
         "ty": "json",
@@ -37031,6 +37116,12 @@
         "nullable": true
       }
     },
+    "response:_acpmux/machine_echo": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "response:_acpmux/machine_enroll": {
       "/data/*untyped*": {
         "ty": "json",
@@ -37056,6 +37147,12 @@
       }
     },
     "response:_acpmux/machine_leave_if_auto": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:_acpmux/machine_ports_call": {
       "/data/*untyped*": {
         "ty": "json",
         "nullable": true
@@ -38707,6 +38804,9 @@
       "/data/tags/*": {
         "ty": "string"
       },
+      "/data/taint": {
+        "ty": "string"
+      },
       "/data/timeBreakdown": {
         "ty": "object",
         "nullable": true
@@ -38863,6 +38963,29 @@
       },
       "/data/turn/turnSeq": {
         "ty": "uint64",
+        "required": true
+      },
+      "/data/turn/wchan": {
+        "ty": "object",
+        "required": true,
+        "nullable": true
+      },
+      "/data/turn/wchan/boundMs": {
+        "ty": "uint64",
+        "required": true,
+        "nullable": true
+      },
+      "/data/turn/wchan/startedAt": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/data/turn/wchan/title": {
+        "ty": "string",
+        "required": true,
+        "nullable": true
+      },
+      "/data/turn/wchan/toolCallId": {
+        "ty": "string",
         "required": true
       },
       "/data/turnCount": {
@@ -40553,6 +40676,9 @@
       "/data/sessions/*/tags/*": {
         "ty": "string"
       },
+      "/data/sessions/*/taint": {
+        "ty": "string"
+      },
       "/data/sessions/*/timeBreakdown": {
         "ty": "object",
         "nullable": true
@@ -40709,6 +40835,29 @@
       },
       "/data/sessions/*/turn/turnSeq": {
         "ty": "uint64",
+        "required": true
+      },
+      "/data/sessions/*/turn/wchan": {
+        "ty": "object",
+        "required": true,
+        "nullable": true
+      },
+      "/data/sessions/*/turn/wchan/boundMs": {
+        "ty": "uint64",
+        "required": true,
+        "nullable": true
+      },
+      "/data/sessions/*/turn/wchan/startedAt": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/data/sessions/*/turn/wchan/title": {
+        "ty": "string",
+        "required": true,
+        "nullable": true
+      },
+      "/data/sessions/*/turn/wchan/toolCallId": {
+        "ty": "string",
         "required": true
       },
       "/data/sessions/*/turnCount": {
@@ -42568,6 +42717,9 @@
       "/data/sessions/*/tags/*": {
         "ty": "string"
       },
+      "/data/sessions/*/taint": {
+        "ty": "string"
+      },
       "/data/sessions/*/timeBreakdown": {
         "ty": "object",
         "nullable": true
@@ -42724,6 +42876,29 @@
       },
       "/data/sessions/*/turn/turnSeq": {
         "ty": "uint64",
+        "required": true
+      },
+      "/data/sessions/*/turn/wchan": {
+        "ty": "object",
+        "required": true,
+        "nullable": true
+      },
+      "/data/sessions/*/turn/wchan/boundMs": {
+        "ty": "uint64",
+        "required": true,
+        "nullable": true
+      },
+      "/data/sessions/*/turn/wchan/startedAt": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/data/sessions/*/turn/wchan/title": {
+        "ty": "string",
+        "required": true,
+        "nullable": true
+      },
+      "/data/sessions/*/turn/wchan/toolCallId": {
+        "ty": "string",
         "required": true
       },
       "/data/sessions/*/turnCount": {

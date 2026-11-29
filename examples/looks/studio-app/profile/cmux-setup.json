@@ -95,10 +95,11 @@
     // A working thread shows a pulsing dot (ThreadStatusIndicators.tsx, animate-status-pulse 2s), not an arc.
     "appearance.statusIndicator.style": "dot",
     // The running tool label shines without pause: one 72 px band (4.5rem) every 2.2 s
-    // (index.css live-activity-focus, 2.2s steps(30) infinite).
+    // (index.css live-activity-focus, 2.2s steps(30) infinite), in its 30 even jumps.
     "agentPane.display.thinking.shimmer": "continuous",
     "agentPane.display.thinking.shimmerPeriod": 2200,
     "agentPane.display.thinking.shimmerBand": 72,
+    "agentPane.display.thinking.shimmerSteps": 30,
     // Settings (parity table, settings): the reference app's settings open on General (theme, timestamps),
     // then its models and keybindings pages.
     "window.settingsLanding": "general",
