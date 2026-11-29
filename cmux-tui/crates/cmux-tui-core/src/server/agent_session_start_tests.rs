@@ -442,6 +442,21 @@ fn only_uncleared_revoked_files_refuse_the_start() {
     assert!(noted.is_none());
 }
 
+/// The pull's note keeps the machine agent's queue wait and bearer mint beside its `ms`, so
+/// the start's `agent_home` names where a slow pull spent its time; nothing else is copied.
+#[test]
+fn the_pull_note_keeps_its_queue_wait_and_mint() {
+    use super::super::agent_session_home_pull::HomePull;
+    let reply = json!({"ok": true, "exit": 0, "ms": 859, "queued_ms": 1100, "mint_ms": 40,
+                       "message": "not copied"});
+    let pull = HomePull::begin(Arc::new(move || reply.clone())).unwrap();
+    let pulled = pull.finish(std::time::Duration::from_secs(5));
+    assert_eq!(
+        pulled.note,
+        json!({"ok": true, "exit": 0, "ms": 859, "queued_ms": 1100, "mint_ms": 40})
+    );
+}
+
 /// A pull that does not answer holds the start no longer than its wait.
 #[test]
 fn a_slow_agent_home_pull_does_not_hold_the_start() {

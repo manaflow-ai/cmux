@@ -79,6 +79,10 @@ type ReadHook = Arc<
 // test-hook-allow: serialized by HOOK_TEST, which both tests that set it hold until they clear it
 #[cfg(test)]
 static READ_HOOK: OnceLock<Mutex<Option<ReadHook>>> = OnceLock::new();
+/// `READ_HOOK` is one per process: the tests that set it run one at a time. It lives beside the hook
+/// (the test-hook check reads one file), not in watches_tests.rs.
+#[cfg(test)]
+static HOOK_TEST: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 #[derive(Default)]
 struct Jobs {
     ready: VecDeque<String>,
@@ -424,8 +428,10 @@ async fn page(hub: &Hub, id: &str, key: &str) -> Result<bool, RpcError> {
     let s = summary(hub, key);
     if s["stale"] == true || s["status"] == "unreachable" {
         let peer = key.split('/').next().unwrap_or(key);
-        if hub.peer(peer).is_some_and(|p| p.link().down_since.is_some())
-            && next.offline.insert(peer.into())
+        let beat = hub.mesh_book_beat(peer);
+        if hub.peer(peer).is_some_and(|p| {
+            crate::peer_link::offline_verdict(&p.link(), beat, crate::store::now_ms())
+        }) && next.offline.insert(peer.into())
         {
             commit(
                 hub,

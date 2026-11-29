@@ -70,7 +70,7 @@ pub(crate) fn keep(class: &str, kind: &str, learned: Learned, now_ms: u64) {
     let store = kept_in(read(), class, kind, learned, now_ms);
     let path = path();
     if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
+        let _ = crate::home_fs::create_dirs(dir);
     }
     if let Ok(bytes) = serde_json::to_vec_pretty(&store) {
         let _ = crate::config::write_atomic_unsynced(&path, &bytes);
