@@ -1,6 +1,6 @@
 import Foundation
 import Observation
-import Synchronization
+import os
 import Testing
 @testable import CmuxNextDaemon
 
@@ -48,7 +48,7 @@ struct LaunchSnapshotKeepsModelsTests {
     /// Calls `body` and says whether any list a window's views observe (the workspaces, each one's screens, each
     /// screen's panes, each pane's tabs) or a tab's title changed while it ran.
     private static func observedChange(_ store: DaemonStore, during body: () -> Void) -> Bool {
-        let changed = Mutex(false)
+        let changed = OSAllocatedUnfairLock(initialState: false)
         withObservationTracking {
             for workspace in store.workspaces {
                 for screen in workspace.screens {
