@@ -319,7 +319,6 @@ import { useSessionInfo } from "./session-info/useSessionInfo";
 import { toggleRemoteControl, useRemoteControl } from "./remoteControl";
 import { HybridChip, NewTabHybridChip } from "./hybrid/HybridMounts";
 import { useCloudGate, useSessionInfoCloud } from "./hybrid/useSessionInfoCloud";
-import { blockedAction } from "./hybrid/blockedAction";
 import {
   type BackgroundCommand,
   backgroundCommands,
@@ -6176,8 +6175,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // Remote Control's row, only with AutoCloud on (the `cloud.autoCloud` key and the plan): Leo,
   // 2026-11-29, "obviously these features can only be enabled if you have a subscription with us."
   // Never in Quick Chat or the sidebar ("dont put slider on teh sidebar btw lol").
-  // With the key on but no plan or no sign-in (p3's gate, Rust Control::gate) it is drawn still and dull; a
-  // click opens Sign In or the plan.
+  // With the key on but no plan or no sign-in (p3's gate, Rust Control::gate) it is drawn still; Session Info's
+  // one upsell row says why.
   const localShareValue = useLocalShare();
   const autoCloudKey = useAutoCloudKey();
   const cloudGate = useCloudGate();
@@ -6187,7 +6186,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         ? {
             value: localShareValue,
             onCommit: setLocalShare,
-            locked: cloudGate ? { onClick: () => blockedAction(cloudGate.why) } : undefined,
+            disabled: cloudGate !== undefined,
           }
         : undefined,
     [quick, autoCloud, autoCloudKey, cloudGate, localShareValue],
