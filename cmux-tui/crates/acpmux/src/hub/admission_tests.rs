@@ -32,14 +32,49 @@ fn the_waiting_note_says_a_machine_is_being_added() {
     assert!(text.contains("a machine is being added"), "{text}");
 }
 
-#[test]
-fn a_session_whose_agent_host_runs_is_live_whatever_its_status() {
-    // After a daemon restart every kept session reads Idle until it is reattached.
-    assert!(is_live(SessionStatus::Idle, true));
-    assert!(is_live(SessionStatus::Disconnected, true));
-    assert!(!is_live(SessionStatus::Idle, false));
-    assert!(!is_live(SessionStatus::Closed, true));
-    assert!(is_live(SessionStatus::Ready, false));
+/// The cap counts what is resident (`residency::costs_for_cap`), not records: a
+/// hibernated chat takes no lane, one whose agent host runs does whatever its status
+/// (after a daemon restart every kept chat reads Idle until it is reattached), and a
+/// resident filler is room a real start takes.
+#[tokio::test]
+async fn a_hibernated_session_does_not_count_toward_the_cap() {
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let mut cfg: crate::config::Config = serde_json::from_value(json!({
+        "harnesses": {"fake": {"argv": ["python3", fake]}},
+        "defaultHarness": "fake",
+    }))
+    .unwrap();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    let chat = || async {
+        let req = NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() };
+        hub.new_session(req).await.unwrap()
+    };
+    let (busy, asleep, restarted, filler) =
+        (chat().await, chat().await, chat().await, chat().await);
+    hub.set_status(&busy, NotWaiting::Ready);
+    hub.set_status(&filler, NotWaiting::Ready);
+    let tags = json!({"filler": "true"});
+    hub.set_tags(&filler, tags.as_object(), &[], None);
+    // Hibernated: its record stays, its harness exited (`idle.rs`, `pause.rs`). Without
+    // a harness yet the pause says `stopped`: no harness either way.
+    for idle in [&asleep, &restarted] {
+        let paused = hub.pause(idle).await;
+        assert!(paused.is_ok(), "{paused:?}");
+    }
+    hub.set_status(&asleep, NotWaiting::Idle);
+    asleep.hibernated_at.store(1, Ordering::SeqCst);
+    hub.set_status(&restarted, NotWaiting::Idle);
+    let none = std::collections::HashSet::new();
+    let (live, fillers) = hub.live_sessions(&[], &none);
+    assert_eq!(fillers, vec![filler.id.clone()]);
+    assert_eq!(live, 2, "the busy chat and the filler's room; never the hibernated one");
+    let hosted: std::collections::HashSet<String> = [restarted.id.clone()].into();
+    assert_eq!(hub.live_sessions(&[], &hosted).0, 3, "its agent host runs: it counts");
+    hub.set_status(&busy, NotWaiting::Closed);
+    assert_eq!(hub.live_sessions(&[], &hosted).0, 2, "a closed chat never counts");
+    hub.shutdown_all().await;
 }
 
 /// A registry that turns unreadable keeps its last good copy: a partial write

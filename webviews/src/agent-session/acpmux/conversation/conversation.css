@@ -9469,7 +9469,6 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
 .acpmux-agent-line__time,
 .acpmux-done-mark__time,
 .acpmux-bg__time,
-.acpmux-bg-card__time,
 .acpmux-agents-list__time,
 .acpmux-queued-video-time {
   white-space: nowrap;

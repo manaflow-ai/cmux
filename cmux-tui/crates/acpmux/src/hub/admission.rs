@@ -346,16 +346,6 @@ pub(super) fn claim(id: &str) {
     let _ = MAKING.try_with(|making| making.made.set(id.to_owned()));
 }
 
-/// A session counts as live when its harness runs: a live status, or (any
-/// status but Closed) an agent host still running for it.
-pub(super) fn is_live(status: SessionStatus, hosted: bool) -> bool {
-    match status {
-        SessionStatus::Ready | SessionStatus::Running | SessionStatus::Waiting => true,
-        SessionStatus::Closed => false,
-        SessionStatus::Idle | SessionStatus::Disconnected => hosted,
-    }
-}
-
 /// The live sessions `live` plus the admitted creates whose session is not one of
 /// them: a create is counted once, as its session once that runs.
 fn counted(live: &std::collections::HashSet<&str>, open: &[Arc<Making>]) -> usize {
@@ -371,8 +361,10 @@ impl Drop for Admitted<'_> {
 }
 
 impl Hub {
-    /// This host's sessions whose harness runs (`hosted`: those with a running
-    /// agent host), plus the admitted creates whose session is not (yet) one of them.
+    /// This host's sessions whose harness runs and that cost the cap
+    /// (`residency::costs_for_cap`; `hosted`: those with a running agent host), plus
+    /// the admitted creates whose session is not (yet) one of them, plus the resident
+    /// fillers, whose room a real start takes (returned too).
     /// `hosted` is read before the lock: a session whose host comes back after it is
     /// a resume of an existing session, which the cap never refuses either, so no
     /// later snapshot could hold it back.
@@ -383,8 +375,12 @@ impl Hub {
     ) -> (usize, Vec<String>) {
         let sessions: Vec<Arc<Session>> =
             self.sessions.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
-        let live: Vec<&Arc<Session>> =
-            sessions.iter().filter(|s| is_live(s.status(), hosted.contains(&s.id))).collect();
+        // What a cap counts (`residency::costs_for_cap`): a chat whose harness is resident,
+        // not records, so a hibernated chat (its record kept, its harness gone) takes no lane.
+        let live: Vec<&Arc<Session>> = sessions
+            .iter()
+            .filter(|s| super::residency::costs_for_cap(s, s.status(), hosted.contains(&s.id)))
+            .collect();
         // Filler work a real start may take the room of (`admission_redirect::is_filler`).
         let fillers = live
             .iter()
