@@ -206,7 +206,8 @@ def borrowed_sources(packages: list[dict], top: Path) -> dict[str, set[str]]:
     for package in packages:
         home = Path(package["manifest_path"]).resolve().parent
         for target in package.get("targets", []):
-            if "custom-build" in target.get("kind", []):
+            # A metadata without src_path (the self-test's fake cargo) has no target to borrow from.
+            if "custom-build" in target.get("kind", []) or not target.get("src_path"):
                 continue
             where = Path(target["src_path"]).resolve().parent
             if where.is_relative_to(home) or not where.is_relative_to(top):
