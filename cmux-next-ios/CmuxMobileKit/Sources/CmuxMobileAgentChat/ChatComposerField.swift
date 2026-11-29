@@ -19,16 +19,8 @@ struct ChatComposerField: UIViewRepresentable {
     /// A copied image or file pasted into the field (edit menu Paste or
     /// Command-V): the composer attaches it.
     var onPasteAttachments: (() -> Void)?
-    /// The attachment strip's height above the field inside the card (0:
-    /// none): the field gives it that much of the cap.
-    var stripReserve: CGFloat = 0
-    /// Where the screen reads the field's strip overlap (`ComposerFieldRef`).
-    var fieldRef: ComposerFieldRef?
-    /// The draft gained or lost a line (typed, or set from outside): the bottom stack's next
-    /// height change moves on `ComposerLineMotion`, not the stack's slower spring.
-    var onLineChange: (() -> Void)?
 
-    static var maxLines: Int { ComposerHeightCap.lines }
+    static let maxLines = ComposerFieldHeight.defaultMaxLines
     static let accessibilityIdentifier = "chat.composer.field"
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -42,16 +34,11 @@ struct ChatComposerField: UIViewRepresentable {
         view.textColor = .label
         view.textContainerInset = .zero
         view.textContainer.lineFragmentPadding = 0
-        // GUI text, so autocorrect and spell check are on, as in every other text app (Leo,
-        // 2026-11-23: "you need to not ... entirely disable autocorrect in the gui"; the
-        // terminal's composer keeps it off). No capitals and no curly quotes or long dashes:
-        // a prompt holds code, paths and flags (full verify D5).
-        view.autocorrectionType = .yes
-        view.spellCheckingType = .yes
+        // Prompts are code-like: no autocorrect, no capitals (full verify D5).
+        view.autocorrectionType = .no
         view.autocapitalizationType = .none
         view.smartQuotesType = .no
         view.smartDashesType = .no
-        ComposerTextTraits.blockSiriSuggestions(view)
         view.returnKeyType = .default
         view.accessibilityIdentifier = Self.accessibilityIdentifier
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -67,8 +54,6 @@ struct ChatComposerField: UIViewRepresentable {
 
     private func update(_ view: ChatComposerTextView, context: Context) {
         context.coordinator.parent = self
-        fieldRef?.view = view
-        view.stripReserve = stripReserve
         view.onPasteAttachments = onPasteAttachments == nil ? nil : { [weak coordinator = context.coordinator] in
             coordinator?.parent.onPasteAttachments?()
         }
@@ -80,7 +65,6 @@ struct ChatComposerField: UIViewRepresentable {
         }
         if view.differs(from: text) {
             view.takeDraft(text)
-            if view.lineCountChangePending { onLineChange?() }
             view.invalidateIntrinsicContentSize()
         }
         if view.placeholder != placeholder { view.placeholder = placeholder }
@@ -126,14 +110,7 @@ struct ChatComposerField: UIViewRepresentable {
         }
 
         func textViewDidChange(_ textView: UITextView) {
-            if (textView as? ComposerReturnTextView)?.lineCountChangePending == true {
-                // A line came or went: the field grows (or shrinks) on the same short spring the
-                // stack and the transcript above it take, one motion (`ComposerLineMotion`).
-                parent.onLineChange?()
-                withAnimation(ComposerLineMotion.animation.unlessReduceMotion) { parent.text = Self.draft(of: textView) }
-            } else {
-                parent.text = Self.draft(of: textView)
-            }
+            parent.text = Self.draft(of: textView)
             (textView as? ComposerReturnTextView)?.updatePlaceholder()
             // The height is settled once per edit, and SwiftUI asked again only when it changed.
             (textView as? ComposerReturnTextView)?.settleAfterEdit()
