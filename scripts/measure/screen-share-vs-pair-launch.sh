@@ -68,13 +68,18 @@ try: o = json.load(sys.stdin)
 except ValueError: sys.exit()
 w = o.get(sys.argv[1]) if isinstance(o, dict) else None
 r = (w or {}).get("reservation") or {}
-if r.get("state") == "reserved" and (r.get("until") or 0) > time.time() and r.get("owner") not in mine:
+held = r.get("state") == "reserved" and (r.get("until") or 0) > time.time()
+if held and r.get("owner") in mine:
+    print("mine")
+elif held:
     print("reserved by %s until %s: %s" % (r.get("owner"), time.strftime("%H:%MZ", time.gmtime(r["until"])), (r.get("purpose") or "")[:160]))
 ' "$mac")
+  # Your own lease shows the Mac as state=reserved in the table: that is the Mac you hold, so it counts as online.
+  own=""; [[ "$reserved" == mine ]] && { own=1; reserved=""; }
   [[ -n "$reserved" ]] && { echo "launch: $mac is $reserved; pick another Mac (--queue-anyway never waits out a reservation)" >&2; exit 6; }
   [[ -n "$queue_anyway" ]] && continue
   [[ -n "$line" ]] || why="not in the worker list"
-  [[ -z "$why" && "$line" != *" state=online "* ]] && why="offline (${line%%  healthy=*})"
+  [[ -z "$why" && "$line" != *" state=online "* && ! ( -n "$own" && "$line" == *" state=reserved "* ) ]] && why="offline (${line%%  healthy=*})"
   [[ -z "$why" && "$line" != *" paused=- "* ]] && why="claims paused: $(grep -oE 'paused=[^ ]+' <<<"$line")"
   [[ -z "$why" ]] || { echo "launch: $mac is $why; pick another Mac or pass --queue-anyway" >&2; exit 6; }
 done

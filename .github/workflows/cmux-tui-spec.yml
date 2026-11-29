@@ -1908,7 +1908,7 @@ jobs:
       # saves to R2 (the strip below), so R2 stays built from restored R2 content and feat-cmux-next runs alone.
       - name: Locate the pool warm clippy target
         id: pool-warm
-        if: ${{ vars.CI_TUI_CLIPPY_POOL_WARM != '0' && startsWith(runner.name, 'cmux-runner-pool-') && steps.warm.outputs.linked != 'true' }}
+        if: ${{ format('{0}', vars.CI_TUI_CLIPPY_POOL_WARM) != '0' && startsWith(runner.name, 'cmux-runner-pool-') && steps.warm.outputs.linked != 'true' }}
         continue-on-error: true
         run: |
           set -euo pipefail
