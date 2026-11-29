@@ -53,10 +53,14 @@ impl LineRuns {
 
     /// The cached lines from the line starting at host row `at` to its run's end.
     pub fn find(&self, at: u64) -> Option<Cached<'_>> {
-        let run = &self.runs[self.run_at(at)?];
+        let run = self.runs.get(self.run_at(at)?)?;
         let i = run.lines.binary_search_by_key(&at, |line| line.0).ok()?;
-        let (_, offset, rows_before) = run.lines[i];
-        Some(Cached { bytes: &run.bytes[offset..], rows: run.rows - rows_before, to: run.to })
+        let &(_, offset, rows_before) = run.lines.get(i)?;
+        Some(Cached {
+            bytes: run.bytes.get(offset..)?,
+            rows: run.rows.saturating_sub(rows_before),
+            to: run.to,
+        })
     }
 
     /// Keeps the line of host rows `at..to`, written as `bytes` (`rows` phone rows).
@@ -68,27 +72,29 @@ impl LineRuns {
         }
         // A run that ends where this line starts takes it.
         let next = self.runs.partition_point(|run| run.from < at);
-        let joins = next.checked_sub(1).filter(|&i| self.runs[i].to == at);
+        let joins =
+            next.checked_sub(1).filter(|&i| self.runs.get(i).is_some_and(|run| run.to == at));
         let i = joins.unwrap_or_else(|| {
             let run = Run { from: at, to: at, bytes: Vec::new(), lines: Vec::new(), rows: 0 };
             self.runs.insert(next, run);
             next
         });
-        let run = &mut self.runs[i];
+        let Some(run) = self.runs.get_mut(i) else { return };
         run.lines.push((at, run.bytes.len(), run.rows));
         run.bytes.extend_from_slice(bytes);
-        run.rows += rows;
+        run.rows = run.rows.saturating_add(rows);
         run.to = to;
         // A run grown into the next one's rows: the next one's are stale.
-        while self.runs.get(i + 1).is_some_and(|next| next.from < to) {
-            self.runs.remove(i + 1);
+        let after = i.saturating_add(1);
+        while self.runs.get(after).is_some_and(|next| next.from < to) {
+            self.runs.remove(after);
         }
     }
 
     /// The run covering host row `at`.
     fn run_at(&self, at: u64) -> Option<usize> {
         let i = self.runs.partition_point(|run| run.from <= at).checked_sub(1)?;
-        (at < self.runs[i].to).then_some(i)
+        self.runs.get(i).is_some_and(|run| at < run.to).then_some(i)
     }
 }
 
