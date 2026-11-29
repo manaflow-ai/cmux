@@ -1,0 +1,24 @@
+/* AutoCloud's share of this Mac: the slider and its whole percent, one look in Settings and the
+   chat's session info. The value keeps a fixed width so the thumb never shifts as it changes. */
+.local-share-slider {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--ds-space-2);
+}
+
+.local-share-slider .slider {
+  width: var(--page-size-160, 160px);
+  accent-color: var(--accent, var(--text));
+}
+
+.local-share-value {
+  min-width: 4ch;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.local-share-slider[data-disabled] .local-share-value {
+  color: var(--muted-text);
+}

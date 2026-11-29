@@ -11,6 +11,7 @@ import { FolderListEditor } from "./FolderListEditor";
 import { HostListEditor } from "./HostListEditor";
 import { MenuEditor } from "./MenuEditor";
 import { NumberEditor } from "./NumberEditor";
+import { LocalShareEditor, LOCAL_SHARE_KEY } from "./LocalShareEditor";
 import { ZoomEditor } from "./ZoomEditor";
 import { DurationEditor, isDuration } from "./DurationEditor";
 import { NumberListEditor } from "./NumberListEditor";
@@ -48,6 +49,7 @@ export function Editor(props: EditorProps): ReactNode {
       return <ChoiceOrUrlEditor {...props} />;
     case "number":
       if (row.key === "app.uiScale") return <ZoomEditor {...props} />;
+      if (row.key === LOCAL_SHARE_KEY) return <LocalShareEditor {...props} />;
       // A time row with a wide range is a menu of durations; a slider would park its value at the start.
       return isDuration(row) ? <DurationEditor {...props} /> : <NumberEditor {...props} />;
     case "color":

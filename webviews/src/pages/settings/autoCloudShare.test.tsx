@@ -56,6 +56,8 @@ test("with AutoCloud on, a drag writes the whole percent once on release", async
   expect(input.min).toBe("1");
   expect(input.max).toBe("99");
   expect(input.value).toBe("50");
+  // The shared LocalShareSlider (session info draws the same one), with its whole percent beside it.
+  expect(rowElement(page.container, KEY).querySelector(".local-share-value")?.textContent).toBe("50%");
   await act(async () => {
     Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(input, "30");
     input.dispatchEvent(new window.Event("input", { bubbles: true }));
