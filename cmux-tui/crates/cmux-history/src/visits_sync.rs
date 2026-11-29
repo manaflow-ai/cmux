@@ -33,15 +33,20 @@ pub(super) fn prepare(transaction: &rusqlite::Transaction<'_>) -> rusqlite::Resu
            seq INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT NOT NULL UNIQUE,
            deleted INTEGER NOT NULL, at_ms INTEGER NOT NULL);
          CREATE TABLE IF NOT EXISTS sync_mute(muted INTEGER NOT NULL);
+         -- Delete then insert, not INSERT OR REPLACE: an outer statement's conflict clause overrides a trigger's, so
+         -- restore's INSERT OR IGNORE would keep the stale tombstone.
          CREATE TRIGGER IF NOT EXISTS visits_sync_insert AFTER INSERT ON visits
            WHEN NEW.uid IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sync_mute)
-           BEGIN INSERT OR REPLACE INTO sync_changes(uid, deleted, at_ms) VALUES (NEW.uid, 0, {NOW_MS_SQL}); END;
+           BEGIN DELETE FROM sync_changes WHERE uid = NEW.uid;
+             INSERT INTO sync_changes(uid, deleted, at_ms) VALUES (NEW.uid, 0, {NOW_MS_SQL}); END;
          CREATE TRIGGER IF NOT EXISTS visits_sync_update AFTER UPDATE OF uid, title ON visits
            WHEN NEW.uid IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sync_mute)
-           BEGIN INSERT OR REPLACE INTO sync_changes(uid, deleted, at_ms) VALUES (NEW.uid, 0, {NOW_MS_SQL}); END;
+           BEGIN DELETE FROM sync_changes WHERE uid = NEW.uid;
+             INSERT INTO sync_changes(uid, deleted, at_ms) VALUES (NEW.uid, 0, {NOW_MS_SQL}); END;
          CREATE TRIGGER IF NOT EXISTS visits_sync_remove AFTER INSERT ON removed_visits
            WHEN NEW.uid IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sync_mute)
-           BEGIN INSERT OR REPLACE INTO sync_changes(uid, deleted, at_ms) VALUES (NEW.uid, 1, {NOW_MS_SQL}); END;"
+           BEGIN DELETE FROM sync_changes WHERE uid = NEW.uid;
+             INSERT INTO sync_changes(uid, deleted, at_ms) VALUES (NEW.uid, 1, {NOW_MS_SQL}); END;"
     ))?;
     // A crash cannot leave the mute on (it is set and cleared in one transaction), but a store copied mid-write could.
     transaction.execute("DELETE FROM sync_mute", [])?;

@@ -6,7 +6,10 @@
 //!
 //! The store runs the same rule as [`wins`]: last writer wins by `(updatedAtMs, device)`; a tombstone is kept, and
 //! only a strictly newer write revives the record. [`exchange`] is one push and pull: pushes go in chunks of at most
-//! [`MAX_PUSH`], and the cursor in [`SealedSyncState`] moves only once every chunk was answered.
+//! [`MAX_PUSH`], then it pulls page after page (the store answers at most 1000 records or 4 MiB of bodies, and the
+//! cursor is the last revision in the page) until a page comes back empty; the cursor in [`SealedSyncState`] moves
+//! only once all of that succeeded. A push over the per-person cap is refused whole with 409 `sync.sealed_full`,
+//! which surfaces as [`SealedStoreFull`], not as something to retry.
 
 use anyhow::{Context as _, bail, ensure};
 use base64::Engine as _;
@@ -28,6 +31,10 @@ pub const OPEN_TABS: &str = "open_tabs";
 pub const MAX_PUSH: usize = 500;
 /// The longest profile, record or device id.
 pub const MAX_ID: usize = 160;
+/// The largest body the store takes, decoded.
+pub const MAX_BODY_BYTES: usize = 16 * 1024;
+/// The most pages one round pulls; a store that keeps answering past this is broken, and the round fails.
+pub const MAX_PULL_PAGES: usize = 100_000;
 /// ChaCha20-Poly1305's nonce length: the body is `nonce || ciphertext`.
 const NONCE_LEN: usize = 12;
 
@@ -67,6 +74,11 @@ impl SealedRecord {
         let envelope = Envelope::seal(key, profile, collection, record, key_version, plaintext)?;
         let mut body = unb64(&envelope.nonce)?;
         body.extend(unb64(&envelope.ciphertext)?);
+        ensure!(
+            body.len() <= MAX_BODY_BYTES,
+            "a sealed {collection} record is {} bytes; the store takes at most {MAX_BODY_BYTES}",
+            body.len()
+        );
         Ok(Self {
             profile: profile.to_owned(),
             collection: collection.to_owned(),
@@ -144,8 +156,36 @@ pub fn validate(record: &SealedRecord) -> anyhow::Result<()> {
     match (record.deleted, record.body.is_empty()) {
         (true, false) => bail!("bad sealed record: a tombstone carries no body"),
         (false, true) => bail!("bad sealed record: a live record carries a body"),
-        _ => Ok(()),
+        _ => {}
     }
+    // Standard base64 decodes to 3 bytes per 4 characters, less padding.
+    let decoded =
+        (record.body.len() / 4 * 3).saturating_sub(record.body.matches('=').count().min(2));
+    ensure!(
+        decoded <= MAX_BODY_BYTES,
+        "bad sealed record: the body is {decoded} bytes; the store takes at most {MAX_BODY_BYTES}"
+    );
+    Ok(())
+}
+
+/// The store refused a push: this person's sealed records are at the cap (200k records or 256 MiB), and nothing
+/// from that push was kept. Retrying sends the same push into the same cap; the caller stops and says so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SealedStoreFull;
+
+impl std::fmt::Display for SealedStoreFull {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(
+            "browser sync store is full (sync.sealed_full); nothing from this push was kept",
+        )
+    }
+}
+
+impl std::error::Error for SealedStoreFull {}
+
+/// Whether `error` is the store's [`SealedStoreFull`] refusal.
+pub fn is_store_full(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<SealedStoreFull>().is_some()
 }
 
 /// The store's answer: every record it took since the cursor (this device's included) and the new cursor.
@@ -168,8 +208,9 @@ pub struct SealedSyncState {
     pub cursor: u64,
 }
 
-/// Pushes `push` in chunks and pulls since the cursor. `state` moves only when every chunk was answered, so a
-/// failed round is retried whole (the store keeps the same record once: an identical stamp never replaces).
+/// Pushes `push` in chunks, then pulls page after page until the store answers an empty page. `state` moves only
+/// when all of it succeeded, so a failed round is retried whole (the store keeps the same record once: an
+/// identical stamp never replaces).
 pub async fn exchange<T: SealedTransport>(
     transport: &T,
     state: &mut SealedSyncState,
@@ -185,9 +226,27 @@ pub async fn exchange<T: SealedTransport>(
     if chunks.is_empty() {
         chunks.push(&[]);
     }
+    let mut last_page_empty = false;
     for chunk in chunks {
         let answer = transport.exchange(cursor, chunk).await?;
-        cursor = answer.cursor;
+        last_page_empty = answer.records.is_empty();
+        cursor = cursor.max(answer.cursor);
+        pulled.extend(answer.records);
+    }
+    let mut pages = 0;
+    while !last_page_empty {
+        pages += 1;
+        ensure!(
+            pages <= MAX_PULL_PAGES,
+            "browser sync store kept paging past {MAX_PULL_PAGES} pages"
+        );
+        let answer = transport.exchange(cursor, &[]).await?;
+        last_page_empty = answer.records.is_empty();
+        ensure!(
+            last_page_empty || answer.cursor > cursor,
+            "browser sync store answered a page without moving the cursor"
+        );
+        cursor = cursor.max(answer.cursor);
         pulled.extend(answer.records);
     }
     state.cursor = cursor;
@@ -233,6 +292,9 @@ impl SealedTransport for HttpSealedTransport {
         let body: Value = response.json().await.unwrap_or(Value::Null);
         if !status.is_success() {
             let code = body.get("code").and_then(Value::as_str).unwrap_or("");
+            if status.as_u16() == 409 && code == "sync.sealed_full" {
+                return Err(SealedStoreFull.into());
+            }
             bail!("browser sync refused: {} {code}", status.as_u16());
         }
         serde_json::from_value(body).context("browser sync answer")
