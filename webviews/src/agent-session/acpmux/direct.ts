@@ -381,6 +381,7 @@ import {
   deliveryHop,
   mergeQueue,
   sentPromptShape,
+  sentRowContent,
   settleOptimisticPrompt,
   promptImages,
 } from "./direct/queue";
@@ -449,6 +450,7 @@ export {
   deliveryHop,
   mergeQueue,
   sentPromptShape,
+  sentRowContent,
   settleOptimisticPrompt,
 } from "./direct/queue";
 export { OrderedRows } from "./direct/orderedRows";
@@ -13489,6 +13491,7 @@ export class AcpmuxDirectClient {
           at,
           kind: "user",
           text,
+          ...(pasted.length ? { pasted } : {}),
           images: attachedImages(attachments),
           retryAttachments: attachments,
           ...(inline ? { inlineParts: inline.parts } : {}),
@@ -13621,6 +13624,7 @@ export class AcpmuxDirectClient {
             at,
             kind: "user",
             text,
+            ...(pasted.length ? { pasted } : {}),
             pending: true,
             images: attachedImages(attachments),
             retryAttachments: attachments,
