@@ -422,6 +422,9 @@ pub(in crate::server) fn note_initialize(conn: &Conn, params: &Value) {
         if link && let Some(bytes) = peer_send_window() {
             conn.out.set_window(bytes);
         }
+        if link && let Some(machine) = crate::caller_stats::peer_machine(params) {
+            let _ = conn.peer_machine.set(machine);
+        }
     }
     // Only over a link that read this machine's peer token over ssh, never a paired device's
     // (`hub/github_owner.rs`). It counts from its `_acpmux/watch`, once the Mac's side of the
