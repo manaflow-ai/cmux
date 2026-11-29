@@ -7417,12 +7417,8 @@ jobs:
       actions: read
       contents: read
     steps:
-      - name: Checkout the verdict script at the workflow commit
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-          ref: ${{ github.sha }}
-          sparse-checkout: scripts/ci
+      # The verdict script is publication tooling at the workflow commit, never the build tree (test_nightly_cmux_tui_resolve).
+      - *checkout-publication-tooling-a
       - name: Write one row per signer and flag a split verdict
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -7434,7 +7430,7 @@ jobs:
           HEDGE_HOST: ${{ needs.pick-nightly-next-signer.outputs.hedge_host }}
           HEDGE_COMPILE: ${{ needs.nightly-next-hedge.outputs.compile }}
           ROWS_OUT: ${{ runner.temp }}/nightly-next-hedge-rows.jsonl
-        run: python3 scripts/ci/nightly_next_hedge_verdict.py
+        run: python3 .publish-tooling/scripts/ci/nightly_next_hedge_verdict.py
       - name: Upload the signer rows
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
