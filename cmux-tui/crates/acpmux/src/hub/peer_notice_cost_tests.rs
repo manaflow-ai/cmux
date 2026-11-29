@@ -5,7 +5,7 @@
 //! every peer's rows to find its own. A notice reads only its own peer's rows, and a resolve
 //! copies only the rows its query could name.
 
-use super::*;
+use crate::hub::*;
 use crate::peer::{Peer, PeerNotice};
 use serde_json::{Value, json};
 use std::path::Path;

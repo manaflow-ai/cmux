@@ -1886,5 +1886,13 @@ mod peer_changes_tests;
 mod restart_notice_tests;
 
 #[cfg(test)]
+#[path = "peer_notice_cost_tests.rs"]
+mod peer_notice_cost_tests;
+
+#[cfg(test)]
+#[path = "peer_rewound_tests.rs"]
+mod peer_rewound_tests;
+
+#[cfg(test)]
 #[path = "resolve_cost_bench.rs"]
 mod resolve_cost_bench;

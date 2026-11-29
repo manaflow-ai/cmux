@@ -3,7 +3,7 @@
 //! relayed) is relayed to the clients reading that chat here as one record they never store,
 //! with the journal's new end, so they drop what they hold past it (`server/mod.rs` `deliver`).
 
-use super::*;
+use crate::hub::*;
 use crate::peer::{Peer, PeerNotice};
 use serde_json::json;
 use std::path::Path;
