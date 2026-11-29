@@ -14,6 +14,24 @@
 use serde_json::Value;
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+/// Each hub's share, by its address: kept here, not as a field, so `hub/mod.rs` (over the
+/// size line) does not grow. A later hub at a freed hub's address takes its share; that share
+/// answers only requests that arrive after its last build, so it builds that hub's status anew.
+static SHARES: Mutex<Vec<(usize, Arc<StatusShare>)>> = Mutex::new(Vec::new());
+
+/// The share of the hub at `hub`.
+pub(super) fn of<T>(hub: &T) -> Arc<StatusShare> {
+    let key = std::ptr::from_ref(hub) as usize;
+    let mut shares = SHARES.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, share)) = shares.iter().find(|(k, _)| *k == key) {
+        return share.clone();
+    }
+    let share = Arc::<StatusShare>::default();
+    shares.push((key, share.clone()));
+    share
+}
 
 #[derive(Default)]
 pub(crate) struct StatusShare {
@@ -45,6 +63,7 @@ impl StatusShare {
         reply
     }
 
+    #[cfg(test)]
     pub(crate) fn builds(&self) -> u64 {
         self.builds.load(Ordering::Relaxed)
     }

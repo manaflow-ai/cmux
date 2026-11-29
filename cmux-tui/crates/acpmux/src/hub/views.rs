@@ -6,6 +6,7 @@ use cmux_json::JsonSet as _;
 mod host_build;
 mod host_load;
 mod reserve_shadow;
+mod status_share;
 
 pub(crate) use host_build::{
     host_build_differs, live_host_build, other_build_host_line, other_build_hosts_line,
@@ -1271,7 +1272,13 @@ impl Hub {
         })
     }
 
+    /// `_acpmux/status`'s reply, shared by the callers that ask together and never older than
+    /// the request (`views/status_share.rs`).
     pub async fn status(&self) -> Value {
+        status_share::of(self).run(|| self.status_built()).await
+    }
+
+    async fn status_built(&self) -> Value {
         let loading = !self.store_loaded() || !self.startup_complete();
         let low = self
             .config

@@ -2543,8 +2543,7 @@ async fn dispatch_method(
         method::MUX_STATUS if params.get(crate::rpc::LIST_COUNTS) == Some(&Value::Bool(true)) => {
             Ok(hub.list_counts())
         }
-        // Shared by the callers that ask together; never older than the request (`status_share.rs`).
-        method::MUX_STATUS => Ok(hub.status_share.run(|| hub.status()).await),
+        method::MUX_STATUS => Ok(hub.status().await),
         // A heap profile (`heap_profile.rs`); the local socket only.
         method::MUX_HEAP_PROFILE => {
             if conn.origin != Origin::Local {

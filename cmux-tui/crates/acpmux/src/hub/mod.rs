@@ -38,7 +38,6 @@ mod asks_below;
 mod atomic_json;
 mod audit_entries;
 pub(crate) mod audit_log;
-pub(crate) mod status_share;
 // A foreground shell still running after five minutes goes to the background (Claude Code).
 mod auto_background;
 // Idle chats leave this machine on their own while it stays over budget (`autoEvacuate`).
@@ -1251,8 +1250,6 @@ pub struct Hub {
     pub(super) live_row_cache: StdMutex<live_rows::LiveRows>,
     /// The closed sessions' chat activity, built once for every chats reader (`chat_activity.rs`).
     pub(crate) chat_activity_cache: chat_activity::ActivityCache,
-    /// `_acpmux/status` shared by the callers that ask together (`status_share.rs`).
-    pub(crate) status_share: status_share::StatusShare,
     /// v2's book tee (`book_tee.rs`), when the daemon writes books: with none, v1's append is
     /// as it was.
     pub(super) book_tee: std::sync::OnceLock<Arc<book_tee::BookTee>>,
@@ -1962,7 +1959,6 @@ impl Hub {
             closed_summary_cache: StdMutex::new(Default::default()),
             live_row_cache: StdMutex::new(Default::default()),
             chat_activity_cache: Default::default(),
-            status_share: Default::default(),
             book_tee: std::sync::OnceLock::new(),
             rows: Default::default(),
             #[cfg(test)]
