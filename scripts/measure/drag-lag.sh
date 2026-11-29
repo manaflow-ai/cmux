@@ -41,7 +41,7 @@ xcrun swiftc -O scripts/measure/drag-lag-sweep.swift -o "$out/drag-sweep" 2> "$o
   || { echo "DRAG-LAG-FAIL drag-sweep did not compile: $(head -c 300 "$out/sweep.err")"; exit 1; }
 
 names=() apps=()
-for arm in "${arms[@]}"; do
+for arm in ${arms[@]+"${arms[@]}"}; do
   name="${arm%%@*}" sha="${arm#*@}"
   app="$(measure_app_at_commit "$sha" "ddlag-$name" "$out/at-$name" --config bench)" \
     || { echo "DRAG-LAG-FAIL $name build at $sha"; exit 1; }
