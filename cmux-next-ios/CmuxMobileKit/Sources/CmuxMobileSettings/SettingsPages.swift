@@ -793,7 +793,7 @@ struct TransportPage: View {
                         if !opened { openURL(TailscaleStatus.appStoreURL) }
                     }
                 } label: {
-                    // The iOS "open another app" row: the button's tint, the leave-the-app arrow at the end.
+                    // The iOS "open another app" row: accent-tinted words, the leave-the-app arrow at the end.
                     HStack(spacing: 12) {
                         Text("Open Tailscale")
                         Spacer(minLength: 8)
@@ -801,6 +801,7 @@ struct TransportPage: View {
                             .imageScale(.medium)
                             .accessibilityHidden(true)
                     }
+                    .foregroundStyle(theme.colors.accent)
                     .contentShape(.rect)
                 }
                 .accessibilityIdentifier("settings.transport.tailscale.open")
