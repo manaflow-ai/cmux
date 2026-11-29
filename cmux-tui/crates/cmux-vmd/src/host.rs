@@ -199,6 +199,9 @@ const PAUSE_NEXT_DIR: &str = "pause.next";
 
 /// How long a machine restored from disk has for its guest agent to answer.
 const DISK_RESUME_READY: Duration = Duration::from_secs(10);
+/// How long a guest call whose connection broke waits for its VM to finish dying (see
+/// `Host::broken_call`).
+const BROKEN_CALL_GRACE: Duration = Duration::from_secs(3);
 
 /// What a daemon that starts finds in one machine directory.
 #[derive(Debug, PartialEq, Eq)]
@@ -1295,8 +1298,9 @@ impl Host {
         let lock = self.machine_lock(id);
         let _g = lock.lock().await;
         let m = self.machine(id)?;
-        cmd::kill_firecracker(&self.machine_dir(id), m.pid).await;
+        // Out of the reaper's set first: a Firecracker ended on purpose is not a lost machine.
         self.lock_state().children.remove(&m.pid);
+        cmd::kill_firecracker(&self.machine_dir(id), m.pid).await;
         let slot = Slot { n: m.slot };
         let _ = net::teardown(&slot).await;
         tokio::fs::remove_dir_all(self.machine_dir(id))
@@ -1330,7 +1334,10 @@ impl Host {
         let dir = self.machine_dir(id);
         let uds = dir.join("v.sock");
         let reply = tokio::select! {
-            r = vsock::request(&uds, &req, timeout) => r?,
+            r = vsock::request(&uds, &req, timeout) => match r {
+                Ok(r) => r,
+                Err(e) => return Err(self.broken_call(id, &dir, e).await),
+            },
             (symptom, last) = self.watch(id, &dir) => return Err(self.mark_lost(id, symptom, last).await),
         };
         match reply {
@@ -1366,6 +1373,27 @@ impl Host {
                     }
                 }
             }
+        }
+    }
+
+    /// A guest call whose connection broke (an early EOF, a reset): when the VM itself ended (an
+    /// OOM, a crash), its connection usually breaks a moment before its Firecracker is gone. Give
+    /// the VM `BROKEN_CALL_GRACE` to finish dying so the caller hears why (`work_machine_lost`
+    /// with its reason) instead of a bare backend error; a VM still up after that is a real
+    /// backend error.
+    async fn broken_call(&self, id: &str, dir: &Path, err: anyhow::Error) -> VmdError {
+        let start = Instant::now();
+        loop {
+            if let Some(lost) = self.machine(id).ok().and_then(|m| m.lost) {
+                return VmdError::WorkMachineLost(Box::new(lost));
+            }
+            if cmd::firecracker_pid(dir).await.is_none() {
+                return self.mark_lost(id, Symptom::ProcessGone, None).await;
+            }
+            if start.elapsed() >= BROKEN_CALL_GRACE {
+                return VmdError::Backend(err);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }
 
@@ -2076,6 +2104,50 @@ mod tests {
         let VmdError::WorkMachineLost(lost) = &err else { panic!("{err}") };
         assert_eq!(lost.reason, LostReason::Crashed);
         assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+        std::fs::remove_dir_all(&m.root).unwrap();
+    }
+
+    /// The guest closes an exec's connection at once: the kernel took the VM down under it.
+    fn drops_exec(req: &GuestRequest) -> Option<GuestResponse> {
+        assert!(!matches!(req, GuestRequest::Exec { .. }), "the VM died under the exec");
+        answer(req)
+    }
+
+    /// The real-VM drill's OOM: the exec's connection breaks (an early EOF) a moment before the
+    /// VM process is gone. The caller hears work_machine_lost "oom" from the console, not a bare
+    /// backend error.
+    #[tokio::test]
+    async fn an_exec_whose_vm_dies_just_after_its_connection_says_why() {
+        let m =
+            fake_machine_with("eof-oom", RunState::Running, &[], 0, Config::default(), drops_exec)
+                .await;
+        let dir = m.root.join("machines").join(&m.id);
+        std::fs::write(dir.join("console.log"), "[ 3.1] Out of memory: Killed process 77 (sh)\n")
+            .unwrap();
+        let api = dir.join("api.sock");
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            std::fs::remove_file(api).unwrap();
+        });
+        let t = Instant::now();
+        let err = m.host.exec(&m.id, exec_echo()).await.unwrap_err();
+        let VmdError::WorkMachineLost(lost) = &err else { panic!("{err}") };
+        assert_eq!(lost.reason, LostReason::Oom);
+        assert!(err.to_string().contains("twice the memory"), "{err}");
+        assert!(t.elapsed() < BROKEN_CALL_GRACE, "{:?}", t.elapsed());
+        std::fs::remove_dir_all(&m.root).unwrap();
+    }
+
+    /// A broken exec connection on a VM that stays up is a backend error after the grace, and the
+    /// machine is not marked lost.
+    #[tokio::test]
+    async fn a_broken_exec_on_a_live_vm_stays_a_backend_error() {
+        let m =
+            fake_machine_with("eof-live", RunState::Running, &[], 0, Config::default(), drops_exec)
+                .await;
+        let err = m.host.exec(&m.id, exec_echo()).await.unwrap_err();
+        assert!(matches!(err, VmdError::Backend(_)), "{err}");
+        assert!(m.host.machine(&m.id).unwrap().lost.is_none());
         std::fs::remove_dir_all(&m.root).unwrap();
     }
 
