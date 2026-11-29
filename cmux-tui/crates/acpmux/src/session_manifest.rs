@@ -18,6 +18,9 @@
 //! numbers only. A later start whose machine has one of them taken by something other than the
 //! session's own running processes logs it and counts it ([`ports_taken`]): a moved dev server's
 //! port held by another program on the target shows at the start, not when it fails to bind.
+//! Step 7: a move asks its target about the recorded env names before it freezes anything
+//! ([`env_to_ask`], [`env_lacking`]): the target builds the env a start of the chat would get
+//! there and names what it lacks, and the move says so before it begins.
 //!
 //! Off unless [`SWITCH_ENV`] is `1`: then the record is kept and read. Off, nothing is recorded
 //! and every start derives as before; the counter still counts, so the before number is the same
@@ -38,7 +41,8 @@ pub const SWITCH_ENV: &str = "ACPMUX_SESSION_MANIFEST";
 #[serde(rename_all = "camelCase")]
 pub struct SessionManifest {
     /// The folder the record holds for. A move rebinds it to the chat's folder on the target
-    /// (`transfer_in.rs`, [`rebind`]); a fork into another folder does not keep it.
+    /// when its folder plan says that folder is the chat's own (`transfer_in.rs`, [`rebind`],
+    /// `cli/session_move_plan.rs` `same_folder`); a fork into another folder does not keep it.
     pub folder: PathBuf,
     /// Its cmux server lists every tool, not code mode.
     pub all_tools: bool,
@@ -318,6 +322,74 @@ pub fn check_env(
     check_env_with(on(), manifest, cwd, env)
 }
 
+static ENV_LACKING_AT_MOVE: AtomicU64 = AtomicU64::new(0);
+
+/// How many move preflights in this process found a target lacking a recorded name
+/// ([`env_lacking`]).
+pub fn env_lacking_at_move() -> u64 {
+    ENV_LACKING_AT_MOVE.load(Ordering::Relaxed)
+}
+
+// fleet-only-ok: names acpmux sets on every start, for every user; left out so a move never warns
+/// The sr2 person mark, the cmux tools answer, the display mark, cmux-harness's store folders and
+/// the chat's store home: names each start sets from its own machine and the chat's own state,
+/// never from the person's setup there. A target never lacks one, so a move never asks.
+pub const SET_BY_EACH_START: [&str; 8] = [
+    crate::sr2_priority::PERSON_ENV,
+    crate::agent_tools::TOOLS_ANSWER_ENV,
+    crate::agent_displays::WORKSPACE_KEY,
+    "CMUX_HARNESS_SESSION_DIR",
+    "CMUX_HARNESS_SESSION_STORE_DIR",
+    "CLAUDE_CONFIG_DIR",
+    "CODEX_HOME",
+    "XDG_DATA_HOME",
+];
+
+/// The recorded names a move asks its target about (`cli/run/session_move_target_ask.rs`): the
+/// manifest's for `cwd`, without those the chat carries itself (`carried`, its session env,
+/// which `session.json` takes along) and those every start sets ([`SET_BY_EACH_START`]). Empty
+/// while off, for another folder, or with nothing recorded.
+pub fn env_to_ask_with(
+    on: bool,
+    manifest: Option<&SessionManifest>,
+    cwd: &Path,
+    carried: &BTreeMap<String, String>,
+) -> Vec<String> {
+    let Some(m) = manifest.filter(|m| on && m.folder == cwd) else { return Vec::new() };
+    m.env
+        .iter()
+        .filter(|k| !carried.contains_key(*k) && !SET_BY_EACH_START.contains(&k.as_str()))
+        .cloned()
+        .collect()
+}
+
+/// [`env_to_ask_with`] under this daemon's switch.
+pub fn env_to_ask(
+    manifest: Option<&SessionManifest>,
+    cwd: &Path,
+    carried: &BTreeMap<String, String>,
+) -> Vec<String> {
+    env_to_ask_with(on(), manifest, cwd, carried)
+}
+
+/// The `asked` names a start's env here (`has`, as `Hub::spawn_profile_for` builds it from this
+/// machine's profile, defaults and preset) lacks: what a move's target answers before the source
+/// freezes anything (`hub/transfer_env_ask.rs`). A preflight that finds any is counted
+/// ([`env_lacking_at_move`]). Names only, never a value.
+pub fn env_lacking(asked: &[String], has: &BTreeMap<String, String>) -> Vec<String> {
+    let mut lacking: Vec<String> = asked
+        .iter()
+        .filter(|k| !has.contains_key(*k) && !SET_BY_EACH_START.contains(&k.as_str()))
+        .cloned()
+        .collect();
+    lacking.sort();
+    lacking.dedup();
+    if !lacking.is_empty() {
+        ENV_LACKING_AT_MOVE.fetch_add(1, Ordering::Relaxed);
+    }
+    lacking
+}
+
 /// Adds `port`, a preview one of the session's processes served, to `manifest` when the switch is
 /// on, the manifest holds for `cwd` and has room ([`MAX_PORTS`]). True when it was added, so the
 /// caller saves the meta once per new port, never per preview.
@@ -377,7 +449,8 @@ pub fn for_fork(parent: Option<&SessionManifest>, cwd: &Path) -> Option<SessionM
 }
 
 /// A moved chat's `session.json` (as JSON) with its manifest bound to `cwd`, its folder on this
-/// machine: the same branch checked out, so the same namespace (Plan 9's `bind`).
+/// machine, for a move whose folder plan made it the chat's own: the same branch checked out with
+/// nothing left behind, or its files carried, so the same namespace (Plan 9's `bind`).
 pub fn rebind(meta: &mut Value, cwd: &str) {
     if let Some(m) = meta.get_mut("manifest").and_then(Value::as_object_mut) {
         m.insert("folder".into(), Value::String(cwd.to_owned()));

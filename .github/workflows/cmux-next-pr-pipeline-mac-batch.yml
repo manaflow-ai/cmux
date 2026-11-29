@@ -52,6 +52,8 @@ jobs:
     env:
       # The batch is this commit's only run of the `alone` steps (nothing re-runs it): they run on a red job too.
       CI_RUN_ALONE_ON_RED: "1"
+      # ci_steps.py CI_STEP_KEY_JOB_BLOCK: key pr-pipeline.yml by this job's block, so a batch reuses passes (default on; the variable at 0 turns it off).
+      CI_STEP_KEY_JOB_BLOCK: ${{ vars.CI_STEP_KEY_JOB_BLOCK || '1' }}
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: "26"
     steps:
@@ -146,7 +148,7 @@ jobs:
           backend: r2
           path: ${{ format('{0}/Packages/macOS/CmuxNext/.build', steps.spm-root.outputs.root || github.workspace) }}
           key: ${{ steps.fast-cache-key.outputs.swift-key }}
-          restore-keys: ${{ steps.fast-cache-key.outputs.swift-prefix }}
+          restore-keys: ${{ steps.fast-cache-key.outputs.swift-restore-keys }}
       - name: Name the restored seed
         id: fast-cache-seed
         if: steps.fast-cache-restore.outputs.cache-matched-key != ''
@@ -155,7 +157,8 @@ jobs:
           PREFIX: ${{ steps.fast-cache-key.outputs.swift-prefix }}
           SEED_ROOT: ${{ steps.spm-root.outputs.seed }}
         run: |
-          echo "commit=${MATCHED#"$PREFIX"}" >> "$GITHUB_OUTPUT"
+          echo "commit=${MATCHED##*-}" >> "$GITHUB_OUTPUT"
+          echo "home-key=${MATCHED/-swift-/-home-}" >> "$GITHUB_OUTPUT"
           if [[ "$SEED_ROOT" == 1 ]]; then python3 scripts/ci/owned_spm_scratch.py seeded; fi
       - name: Restore the CmuxHomeRender build of that seed
         if: steps.fast-cache-seed.outputs.commit != ''
@@ -167,7 +170,7 @@ jobs:
         with:
           backend: r2
           path: ${{ format('{0}/Packages/Shared/CmuxHomeRender/.build', steps.spm-root.outputs.root || github.workspace) }}
-          key: ${{ steps.fast-cache-key.outputs.home-prefix }}${{ steps.fast-cache-seed.outputs.commit }}
+          key: ${{ steps.fast-cache-seed.outputs.home-key }}
       - name: Replay the seed's input times
         if: steps.fast-cache-seed.outputs.commit != ''
         continue-on-error: true
@@ -202,4 +205,4 @@ jobs:
           name: cmux-next-fast-tier-batch-receipt-${{ github.run_id }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cmux-next-fast-tier.json
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 3

@@ -222,7 +222,7 @@ impl Hub {
         let _closing = session.close_lock.lock().await;
         if session.purged.load(Ordering::SeqCst)
             || !self.is_current_session(&session)
-            || session.meta().created_at != created_at
+            || session.read_meta(|m| m.created_at) != created_at
         {
             return Err(refused("generation", "another generation of this session", &session));
         }
@@ -331,7 +331,7 @@ impl Hub {
         let old = self.at_ff3d();
         let (at, failed, flush_failed) = {
             let _order = session.append_lock.lock().unwrap_or_else(|e| e.into_inner());
-            self.catch_up_locked(session);
+            self.catch_up_locked(session, false);
             let mut at = session.seq.load(Ordering::SeqCst);
             // Where the recovery it takes back begins, once it is decided.
             let mut take_back = None;

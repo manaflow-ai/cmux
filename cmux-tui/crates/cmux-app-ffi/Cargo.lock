@@ -248,10 +248,34 @@ name = "cmux-agent-pane-policy"
 version = "0.1.0"
 dependencies = [
  "cmux-unix-socket",
+ "regex",
  "serde",
  "serde_json",
  "sha2",
  "unicode-normalization",
+ "unicode-segmentation",
+]
+
+[[package]]
+name = "cmux-app-closed-tabs"
+version = "0.1.0"
+dependencies = [
+ "cmux-window-rules",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cmux-app-feed"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "p256",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -269,6 +293,7 @@ dependencies = [
  "cmux-cookie-sync",
  "cmux-daemon-conn-core",
  "cmux-daemon-launch-core",
+ "cmux-design-core",
  "cmux-health-core",
  "cmux-home-rules",
  "cmux-interactivity",
@@ -283,6 +308,8 @@ dependencies = [
  "cmux-pane-pictures",
  "cmux-process",
  "cmux-rd-ffi",
+ "cmux-rollout",
+ "cmux-screen-stream",
  "cmux-screenshots",
  "cmux-sdk-ffi",
  "cmux-sign-clone-sweep",
@@ -345,6 +372,7 @@ dependencies = [
 name = "cmux-browser-rules"
 version = "0.1.0"
 dependencies = [
+ "cmux-url-input",
  "serde",
  "serde_json",
 ]
@@ -494,6 +522,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-design-core"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "cmux-config",
+ "cmux-motion",
+ "cmux-theme-tokens",
+ "plist",
+ "serde",
+ "serde_json",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "cmux-egress"
 version = "1.0.0"
 dependencies = [
@@ -530,6 +572,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-feed-push-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "cmux-felt"
 version = "0.1.0"
 dependencies = [
@@ -559,6 +611,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -627,6 +680,7 @@ name = "cmux-layout-reducer"
 version = "0.1.0"
 dependencies = [
  "cmux-action-catalog",
+ "cmux-motion",
  "serde",
  "serde_json",
  "unicode-normalization",
@@ -637,6 +691,8 @@ dependencies = [
 name = "cmux-layout-reducer-ffi"
 version = "0.1.0"
 dependencies = [
+ "cmux-app-closed-tabs",
+ "cmux-app-feed",
  "cmux-app-workspace-creation",
  "cmux-apps",
  "cmux-bookmarks-core",
@@ -647,6 +703,7 @@ dependencies = [
  "cmux-cloud-start-core",
  "cmux-cloud-tasks",
  "cmux-error-journal",
+ "cmux-feed-push-core",
  "cmux-focus-core",
  "cmux-imessage",
  "cmux-layout-reducer",
@@ -701,6 +758,7 @@ version = "0.1.0"
 name = "cmux-palette-ranker"
 version = "0.1.0"
 dependencies = [
+ "memchr",
  "serde",
  "serde_json",
  "unicode-general-category",
@@ -781,6 +839,23 @@ dependencies = [
 name = "cmux-remote-browser"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cmux-rollout"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "sha2",
+]
+
+[[package]]
+name = "cmux-screen-stream"
+version = "0.1.0"
+dependencies = [
+ "cmux-rd-screen",
  "serde",
  "serde_json",
 ]
@@ -908,6 +983,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "unicode-normalization",
  "unicode-segmentation",
  "uuid",
 ]
