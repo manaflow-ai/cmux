@@ -1298,11 +1298,7 @@ impl Hub {
                     .unwrap_or(Value::Null)
             }),
             within_status_budget(live_agents(&sessions)),
-            // The Linux package's deferred restart (`cmux host package-upgraded`): two small
-            // file reads, off the async workers.
-            within_status_budget(async {
-                tokio::task::spawn_blocking(update_pending_status).await.unwrap_or(Value::Null)
-            }),
+            within_status_budget(crate::update_pending::status()),
         );
         let update_pending = update_pending.unwrap_or(Value::Null);
         let (host_pressure, disk) =
@@ -1465,21 +1461,10 @@ impl Hub {
             // The fleet hold while it holds (`session_hold.rs`): who set it, until when, how
             // many chats it holds. A hold nobody saw idled a host's chats (2026-11-25).
             "fleetHold": self.fleet_hold_shown(),
-            // A deb/rpm upgrade installed new binaries this daemon waits to restart onto, busy
-            // sessions holding it: `{version, since}`, null when nothing waits. The client shows
-            // "update available"; an older one ignores it.
+            // A deb/rpm upgrade waiting on busy sessions (`update_pending.rs`), else null.
             "update_pending": update_pending,
         })
     }
-}
-
-/// The package drain's pending update on this boot (`cmux_server_core::update_pending`) as the
-/// status field, null when nothing waits. Blocking.
-fn update_pending_status() -> Value {
-    use cmux_server_core::update_pending::{PATH, current};
-    let Ok(text) = std::fs::read_to_string(PATH) else { return Value::Null };
-    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok();
-    current(&text, boot.as_deref()).map_or(Value::Null, |p| json!(p))
 }
 
 /// The longest `status` waits on any one reading that may wait. Under the app lookup's first
