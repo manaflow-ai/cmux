@@ -623,9 +623,12 @@ export const SubagentTray = memo(function SubagentTray({
   const crownHead = foldHead === "crown";
   const crown = useMemo(() => (crownHead ? crownGroups(ordered) : undefined), [crownHead, ordered]);
   const crownSingle = crownHead && Boolean(crown?.isSingle);
+  // The crown's header says the same sentence when it holds more than one item, on its opaque backing
+  // (Leo, 2026-11-27: "i want this / new semantic text, but just bring back the opaque hat. like
+  // before"). A lone item keeps its own name.
   const lineText = useMemo(
-    () => (lineHead ? trayHeadLine(t, { items, finished, waiting }) : ""),
-    [lineHead, t, items, finished, waiting],
+    () => (lineHead || crownHead ? trayHeadLine(t, { items, finished, waiting }) : ""),
+    [lineHead, crownHead, t, items, finished, waiting],
   );
   // One icon per subagent in the kinds header, each naming its own (HatFaces.tsx).
   const faces = useMemo(
@@ -1556,8 +1559,10 @@ export const SubagentTray = memo(function SubagentTray({
             {cmdBadge}
           </span>
           <span className="acpmux-crown__body">
-            <span className="acpmux-crown__name acpmux-running-tray__title">{crownItemTitle(leadItem)}</span>
-            {headCounts.text && <span className="acpmux-agent-line__sr">{headCounts.text}</span>}
+            <span className="acpmux-crown__name acpmux-running-tray__title" data-line={lineText ? "" : undefined}>
+              {lineText || crownItemTitle(leadItem)}
+            </span>
+            {!lineText && headCounts.text && <span className="acpmux-agent-line__sr">{headCounts.text}</span>}
           </span>
           {leadTime !== undefined && <span className="acpmux-crown__time">{leadTime}</span>}
         </Button>
