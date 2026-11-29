@@ -228,7 +228,7 @@ struct CloudListedMachineRowTests {
     /// resume now dials on the first record that reads the machine started, while the start has not answered.
     @Test func aPersonsResumeDialsOnTheStartedRecordBeforeTheStartAnswers() async {
         let dials = CloudPausedStartTests.Dials()
-        let session = Self.session(.paused, LateReceiverResolver(refusing: 0, dials: dials))
+        let session = CloudPausedStartTests.session(.paused, LateReceiverResolver(refusing: 0, dials: dials))
         defer { session.disconnect() }
         let answer = AsyncStream<Void>.makeStream()
         session.resumer = { [weak session] _, _ in
@@ -252,7 +252,7 @@ struct CloudListedMachineRowTests {
     /// dials on the record that reads it started, and a script's attach still waits for running.
     @Test func aPersonsAttachDuringAResumeInFlightDialsOnTheStartedRecord() async {
         let dials = CloudPausedStartTests.Dials()
-        let session = Self.session(.paused, LateReceiverResolver(refusing: 0, dials: dials))
+        let session = CloudPausedStartTests.session(.paused, LateReceiverResolver(refusing: 0, dials: dials))
         defer { session.disconnect() }
         var waking = session.machine
         waking.pendingChange = .starting
