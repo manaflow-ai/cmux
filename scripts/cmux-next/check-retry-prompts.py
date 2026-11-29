@@ -92,6 +92,8 @@ RETRY_STATUS = re.compile(
     r"|^retry sent[.!]?$|^reconnect(?:-failed:| \{attempt\}:| backoff$| deadline expired$)"
     r"|\b(?:retry|reconnect) failed(?=:|[.!]?$)|\breload-config(?= takes no arguments)"
     r"|\btrying again(?= \{next\}:)|^retry \{attempt\} of \{of\} waits out\b"
+    # A line that is only "Trying again." reports a retry already under way (a connecting notice's detail), not an ask.
+    r"|^trying again[.\u2026]?$"
 )
 
 

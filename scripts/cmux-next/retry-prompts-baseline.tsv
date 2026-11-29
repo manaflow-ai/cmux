@@ -55,7 +55,6 @@ Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/CloudMachineRoute.swift	4
 Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/CloudModelConnectionNotice.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/CloudMoveStrings.swift	15
 Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/CloudPortStrings.swift	1
-Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/CloudStartSessionStrings.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/CloudTransferLocalStrings.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/Team/CloudTeamStrings.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextControl/Routing/ControlMethod+AuthHandoff.swift	1
@@ -65,9 +64,7 @@ Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/AgentShareStrings.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/CloudStrings+Link.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/CloudStrings.swift	3
 Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/PaletteVerbActions.swift	1
-Packages/macOS/CmuxNext/Sources/CmuxNextDesign/DensityTokenCatalog.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeEngineStrings+Abilities.swift	1
-Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeEngineStrings+Computer.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeEngineStrings+ComputerControl.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextHomeModel/Conversations/HomeModelStrings.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextHostedChief/ChiefComputerControlClient.swift	1
@@ -85,13 +82,11 @@ Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddServer/AddServerStrings.swift	
 Packages/macOS/CmuxNext/Sources/CmuxNextServer/PairInvite/PairInviteStrings.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextTerminal/TerminalRetryButton.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/UpdaterService+Rollback.swift	1
-cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatStore.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/UpstreamError.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAuth/TeamInviteFailure.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/AutoChatWords.swift	3
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefCloudBackend.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefUploadTransfer.swift	2
-cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/VaultScreen.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/PairRequestCard.swift	2
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MacReachability.swift	8
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/TryPullRequestPages.swift	2
@@ -99,10 +94,8 @@ cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/CloudChatsScreen.swift	3
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellModel.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/MacRecoveryPanel.swift	1
 cmux-next-ios/backend/src/index.ts	3
-cmux-next-ios/rust/crates/cmux-mobile-host/src/cloud_acp.rs	1
 cmux-next-ios/rust/crates/cmux-mobile-host/src/mailbox_apply.rs	1
 cmux-next-ios/rust/crates/cmux-mobile-host/src/pairing.rs	1
-cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/vault.rs	1
 cmux-tui/crates/acpmux-tui/src/failure_copy.rs	5
 cmux-tui/crates/acpmux/src/acpmux_mcp_guest_handoff.rs	2
 cmux-tui/crates/acpmux/src/acpmux_mcp_start.rs	1
@@ -116,7 +109,6 @@ cmux-tui/crates/acpmux/src/cli/cloud_join.rs	1
 cmux-tui/crates/acpmux/src/cli/cloud_join/leave.rs	1
 cmux-tui/crates/acpmux/src/cli/cloud_join/recovery.rs	1
 cmux-tui/crates/acpmux/src/cli/command.rs	1
-cmux-tui/crates/acpmux/src/cli/consent_grant.rs	1
 cmux-tui/crates/acpmux/src/cli/fork_run.rs	4
 cmux-tui/crates/acpmux/src/cli/harness.rs	1
 cmux-tui/crates/acpmux/src/cli/help_examples/daemon.rs	1
@@ -144,11 +136,9 @@ cmux-tui/crates/acpmux/src/hub/route_switch.rs	2
 cmux-tui/crates/acpmux/src/hub/subagent_retry_manual.rs	2
 cmux-tui/crates/acpmux/src/hub/subsession_resume.rs	1
 cmux-tui/crates/acpmux/src/hub/transfer_out.rs	2
-cmux-tui/crates/acpmux/src/hub/watch_events.rs	1
 cmux-tui/crates/acpmux/src/hub/web_control.rs	2
 cmux-tui/crates/acpmux/src/hub_carrier_kept_saved.rs	1
 cmux-tui/crates/acpmux/src/link_v2_gates.rs	1
-cmux-tui/crates/acpmux/src/peer_runtime.rs	1
 cmux-tui/crates/acpmux/src/prompt_coach.rs	1
 cmux-tui/crates/acpmux/src/server/fork_through.rs	1
 cmux-tui/crates/acpmux/src/server/github_prs.rs	1
@@ -188,7 +178,6 @@ cmux-tui/crates/cmux-tui-core/src/apps/git_source.rs	1
 cmux-tui/crates/cmux-tui-core/src/mux/journal.rs	1
 cmux-tui/crates/cmux-tui-core/src/resource_router.rs	1
 cmux-tui/crates/cmux-tui-core/src/server/agent_session_refusal.rs	1
-cmux-tui/crates/cmux-tui-core/src/server/agent_session_shares.rs	1
 cmux-tui/crates/cmux-tui/src/cli/app/try_cmd/app_build.rs	1
 cmux-tui/crates/cmux-tui/src/cli/app/try_cmd/cu_upgrade.rs	2
 cmux-tui/crates/cmux-tui/src/cli/cloud_start_chat/clone_wait.rs	1
@@ -218,7 +207,7 @@ webviews/src/agent-session/acpmux/AddAccountDialog.tsx	1
 webviews/src/agent-session/acpmux/MoveToAutoCloud.tsx	1
 webviews/src/agent-session/acpmux/SavedEnvironmentPanel.tsx	1
 webviews/src/agent-session/acpmux/StartRecovery.galleryScene.tsx	3
-webviews/src/agent-session/acpmux/cloudErgonomics/states.tsx	2
+webviews/src/agent-session/acpmux/cloudErgonomics/states.tsx	1
 webviews/src/agent-session/acpmux/composerQueueModel.ts	1
 webviews/src/agent-session/acpmux/conversation/pinnedToolRowsScenes.ts	2
 webviews/src/agent-session/acpmux/direct.ts	2
