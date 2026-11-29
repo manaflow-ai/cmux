@@ -420,6 +420,7 @@ pub(super) fn run(args: &[String]) -> i32 {
     let _memo = super::machine_gate::Memo::open();
     match move_chat(&args, &mut clock) {
         Ok(moved) => {
+            live_after_move(&args, &moved.session_id);
             let mut line = json!({"ok": true, "session_id": moved.session_id,
                               "transfer_id": moved.transfer_id, "bytes": moved.bytes,
                               "pages": clock.pages, "resolved": moved.resolved});
@@ -445,6 +446,27 @@ pub(super) fn run(args: &[String]) -> i32 {
             println!("{line}");
             1
         }
+    }
+}
+
+/// Live two-way sync follows the chat (Leo: "we need to be able to toggle a chat on and off of
+/// autocloud"): a committed move stops the chat's live sync wherever it ran, and a move onto a
+/// machine (`--sync push|seed`, the folder copied to it) starts it there. A move home
+/// (`--sync pull`) leaves it off. The start runs on its own ([`super::sync_cli::live`]): its first
+/// catch-up never holds the move's answer, and a machine that cannot sync live is posted.
+fn live_after_move(args: &Args, session: &str) {
+    use super::sync_cli::live;
+    let stop = |what: &str, stopped: anyhow::Result<bool>| {
+        if let Err(error) = stopped {
+            eprintln!("cmux link agent move: stopping live sync ({what}): {error:#}");
+        }
+    };
+    stop(session, live::stop_chat(session));
+    for sync in &args.syncs {
+        stop(&sync.remote, live::stop_at(&sync.remote));
+    }
+    for sync in args.syncs.iter().filter(|s| matches!(s.way, Way::Push | Way::Seed)) {
+        live::start_detached(&sync.socket, &sync.local, &sync.remote, session);
     }
 }
 
@@ -626,7 +648,8 @@ impl SyncFlags {
 fn move_chat(args: &Args, clock: &mut Clock) -> Result<Moved, Failed> {
     // The record is filed by the tab's public id: a source daemon restart gives the tab a new
     // surface slot, and a rerun by that slot must still find this chat's move.
-    let tab = slot_tab(&args.from, args.surface);
+    let restoring = record::any_unended(args.state_dir.clone(), &args.from);
+    let tab = slot_tab(&args.from, args.surface, restoring);
     let records = Records::open(args.state_dir.clone(), &args.from, args.surface, tab.as_deref())
         .map_err(|e| match e.downcast_ref::<record::Busy>() {
         Some(busy) => Failed::new("move_in_progress", busy.to_string()),
@@ -1611,8 +1634,27 @@ fn pin_begin(
 
 /// The public id of the tab in `surface` of the source (its `agent-transfer-source` read, which
 /// never attaches the chat); None from a source too old to answer one or that cannot be asked.
-fn slot_tab(from: &std::path::Path, surface: u64) -> Option<String> {
-    let answer = call_source(from, "agent-transfer-source", json!({"surface": surface})).ok()?;
+///
+/// `restoring`: a move of this source is unended here, so "not an agent tab" may be a source
+/// that restarted and lists the tab in its new slot before it has restored the tab's chat
+/// record; that is waited out as [`SOURCE_TAB_RESTORE_WAIT`] is for a tab named by its id. A
+/// rerun that read None here found no record of the landed chat's move, began a second one,
+/// and the chat stayed open in two places (kill-mid-move drill off-src, run 46223036523).
+fn slot_tab(from: &std::path::Path, surface: u64, restoring: bool) -> Option<String> {
+    let start = Instant::now();
+    let answer = loop {
+        match call_source(from, "agent-transfer-source", json!({"surface": surface})) {
+            Ok(answer) => break answer,
+            Err(CallError::Refused { code, .. })
+                if restoring
+                    && code == "agent_transfer.unknown_tab"
+                    && start.elapsed() < SOURCE_TAB_RESTORE_WAIT =>
+            {
+                std::thread::sleep(FINISHING_PAUSE);
+            }
+            Err(_) => return None,
+        }
+    };
     answer.get("tab").and_then(Value::as_str).filter(|tab| !tab.is_empty()).map(str::to_owned)
 }
 

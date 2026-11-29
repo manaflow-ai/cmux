@@ -266,6 +266,45 @@ class HighlightTests(unittest.TestCase):
             (highlights / "sidebar-archive.md").write_text(f"title: T\nclip: {URL}?x=1 | {SHA}\n\nBody.\n")
             self.assertTrue(any("lives at" in p for p in clips.check(specs, highlights)))  # release-notes.py drops it
 
+    def test_check_base_refuses_a_new_or_improved_highlight_nothing_can_picture(self):
+        # workspace-row-mark-read-unread (#66177): an Improved highlight with no spec, no clip or gallery line and
+        # no webviews/ change reached the nightly with no picture and no before/after.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp, "repo")
+            notes = repo / "release-notes/next"
+            (notes / "highlights").mkdir(parents=True)
+            (notes / "clips").mkdir(parents=True)
+            git(repo, "init", "-q")
+            git(repo, "config", "user.email", "t@example.com")
+            git(repo, "config", "user.name", "t")
+            (notes / "highlights/old.md").write_text("title: Old\ncategory: improved\n\nBody.\n")
+            git(repo, "add", ".")
+            git(repo, "commit", "-q", "-m", "base")
+            base = git(repo, "rev-parse", "HEAD")
+            for name, head in {"menu": "category: improved", "fresh": "", "fixed": "category: fixed",
+                               "named": "category: new\ngallery: pages.home/default",
+                               "clipped": f"category: new\nclip: {URL} | {SHA}", "specced": "category: improved"}.items():
+                (notes / f"highlights/{name}.md").write_text(f"title: {name}\n{head}\n\nBody.\n".replace("\n\n\n", "\n\n"))
+            (notes / "clips/specced.json").write_text(json.dumps(SPEC))
+            (repo / "Sources").mkdir()
+            (repo / "Sources/Menu.swift").write_text("// the menu\n")
+            git(repo, "add", ".")
+            git(repo, "commit", "-q", "-m", "head")
+            problems = clips.pictureless(base, "HEAD", repo)
+            self.assertEqual([p.split(":")[0] for p in problems], ["fresh.md", "menu.md"])
+            self.assertIn("release-notes/next/clips/menu.json", problems[1])
+            self.assertIn("its before", problems[1])
+            # A webviews/ source change lets the gallery infer a state; a test file alone does not.
+            (repo / "webviews/src").mkdir(parents=True)
+            (repo / "webviews/src/Menu.test.tsx").write_text("test\n")
+            git(repo, "add", ".")
+            git(repo, "commit", "-q", "-m", "test only")
+            self.assertEqual(len(clips.pictureless(base, "HEAD", repo)), 2)
+            (repo / "webviews/src/Menu.tsx").write_text("menu\n")
+            git(repo, "add", ".")
+            git(repo, "commit", "-q", "-m", "webview")
+            self.assertEqual(clips.pictureless(base, "HEAD", repo), [])
+
     def test_publish_wants_ocr_and_uploads_nothing_without_it(self):
         with tempfile.TemporaryDirectory() as tmp:
             highlights = Path(tmp)
@@ -398,6 +437,21 @@ class NightlyTourTests(unittest.TestCase):
         with mock.patch("sys.stderr", io.StringIO()):  # no whats-new/ on the branch
             self.assertIsNone(clips.pr_media_files(get=lambda path: root[:1]))
         self.assertIs(clips.listed(None, clips.failure_marker), clips.failure_marker)
+
+    def test_pr_media_git_files_reads_the_branch_tree_without_the_rest_api(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            remote = self.history(tmp)
+            git(remote, "checkout", "-q", "-b", "pr-media")
+            self.commit(remote, "clips", 1_800_000_000, {
+                "whats-new/fade/clip-auto-after.webp": "x",
+                "whats-new/tab/clip-auto-before.failed.json": "{}",
+                "other/ignored.txt": "y"})
+            files = clips.pr_media_git_files(remote=str(remote))
+            self.assertEqual(files, {"whats-new/fade/clip-auto-after.webp",
+                                     "whats-new/tab/clip-auto-before.failed.json"})
+            with mock.patch("sys.stderr", io.StringIO()) as err:
+                self.assertIsNone(clips.pr_media_git_files(remote=str(Path(tmp, "missing"))))
+            self.assertIn("asking the REST API", err.getvalue())
 
     def commit(self, repo, message, when, files):
         """Commits FILES ({relative path: text}) at WHEN (seconds since the epoch); returns the commit."""
@@ -680,6 +734,29 @@ class NightlyTourTests(unittest.TestCase):
             raise clips.ClipError("gh exited 1")
         with mock.patch("sys.stdout"):
             self.assertEqual(clips.nightly_tips(1_800_000_000, get=fails), [])
+
+    def test_notes_tips_are_the_shipped_heads_newest_first_without_the_rest_api(self):
+        index = {"builds": [
+            {"build": "4624602551001", "date": "2026-11-29", "head": "c" * 40},
+            {"build": "4612861738601", "date": "2026-11-28", "head": "b" * 40},
+            {"build": "4620000000001", "date": "2026-11-28", "head": "d" * 40},
+            {"build": "4600000000001", "date": "2026-11-27", "head": "a" * 40},
+            {"build": "4590000000001", "date": "2026-11-27", "head": "not a sha"}]}
+        asked = []
+        until = 1_795_827_600  # 2026-11-28T01:00:00Z
+        tips = clips.notes_tips(until, read=lambda url: asked.append(url) or index)
+        self.assertEqual(asked, [clips.NOTES_INDEX])
+        self.assertEqual(tips, ["d" * 40, "b" * 40, "a" * 40])  # 11-29 is after UNTIL's day
+        def down(url):
+            raise OSError("down")
+        with mock.patch("sys.stdout"):
+            self.assertEqual(clips.notes_tips(until, read=down), [])
+        with mock.patch.object(clips, "notes_tips", lambda until: ["e" * 40]), \
+             mock.patch.object(clips, "nightly_tips", lambda until: self.fail("asked REST")):
+            self.assertEqual(clips.shipped_tips(until), ["e" * 40])
+        with mock.patch.object(clips, "notes_tips", lambda until: []), \
+             mock.patch.object(clips, "nightly_tips", lambda until: ["f" * 40]):
+            self.assertEqual(clips.shipped_tips(until), ["f" * 40])
 
     def test_before_only_rows_take_no_plan_limit_slot(self):
         # The tour of 2026-11-16 (nightly-next 3674b7fcca): one row of the tip, six Improved highlights waiting
