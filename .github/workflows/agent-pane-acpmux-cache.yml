@@ -22,6 +22,7 @@ on:
       - "cmux-tui/Cargo.lock"
       - "cmux-tui/**/Cargo.toml"
       - "cmux-tui/rust-toolchain.toml"
+      - ".cargo/config.toml"
       - "cmux-tui/.cargo/**"
       - ".github/workflows/agent-pane-acpmux-cache.yml"
       - ".github/actions/setup-cmux-tui-rust/**"
