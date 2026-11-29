@@ -32,10 +32,12 @@ class PostsProofRecord(unittest.TestCase):
         self.assertIn("needs_build == 'false'", s["if"])
         self.assertIn("inputs.kind != 'merge'", s["if"])
         self.assertTrue(s["continue-on-error"])
-        self.assertIn("CI_POOL_GH_TOKEN", s["env"]["POST_TOKEN"])
+        # cmux#65745: the record posts on the trusted Apps' tokens in turn (POST_TOKENS, the CI pool's among them),
+        # and `post-record` reruns the gate after a post (ui_proof_verdict.rerun_gate); test_ci_ui_proof_verdict reads
+        # the poster order and the refusal path.
+        self.assertIn("CI_POOL_GH_TOKEN", s["env"]["POST_TOKENS"])
         self.assertIn("ui_proof_verdict.py record", s["run"])
-        self.assertIn('GH_TOKEN="$POST_TOKEN" gh pr comment', s["run"])
-        self.assertIn("rerun_gate", s["run"])
+        self.assertIn("ui_proof_verdict.py post-record", s["run"])
         names = list(self.steps)
         self.assertGreater(names.index("Post the proof record"), names.index("Check, upload and comment"))
 
@@ -77,9 +79,12 @@ class PostsProofRecord(unittest.TestCase):
                 "plan": {"head": head, "layers": ["web"]}, "app": {"commit": "b" * 40},
                 "errors": ["LookError: web-overlay.sh install: needs web ABI 9, the app has web ABI 7"]}))
             bin_.mkdir()
-            calls = pathlib.Path(d) / "gh-calls"
-            (bin_ / "gh").write_text(f'#!/bin/sh\necho "$@" >> {calls}\n')
-            (bin_ / "gh").chmod(0o755)
+            # The post is stubbed where the step makes it: `python3 ... post-record` is logged, every other python3
+            # call (the record build) runs for real.
+            calls = pathlib.Path(d) / "post-calls"
+            (bin_ / "python3").write_text(f'#!/bin/sh\ncase " $* " in *" post-record "*) echo "$@" >> {calls}; exit 0;; esac\n'
+                                          f'exec {sys.executable} "$@"\n')
+            (bin_ / "python3").chmod(0o755)
             env = {"PATH": f"{bin_}:/usr/bin:/bin", "PR": "55190", "HEAD_SHA": head, "OUT": str(out),
                    "EVENT_AT": "1795806738", "GITHUB_REPOSITORY": "manaflow-ai/cmux", "POST_TOKEN": "x",
                    "GITHUB_STEP_SUMMARY": str(pathlib.Path(d) / "summary"), "PYTHONPATH": ""}
@@ -87,7 +92,8 @@ class PostsProofRecord(unittest.TestCase):
                                   capture_output=True, text=True)
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
             self.assertEqual(proof_record.parse((out / "proof-record.md").read_text())["verdict"], "fail")
-            self.assertIn("pr comment 55190", calls.read_text())
+            self.assertIn("post-record --file", calls.read_text())
+            self.assertIn("--pr 55190", calls.read_text())
 
 
 if __name__ == "__main__":
