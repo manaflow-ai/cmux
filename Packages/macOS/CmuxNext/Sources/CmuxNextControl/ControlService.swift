@@ -46,12 +46,11 @@ public final class ControlService {
         bundle: Bundle = .main,
         accessMode explicitMode: ControlAccessMode? = nil,
         frameSource: any ControlFrameSource = MainQueueFrameSource(),
-        watchdog: MainThreadWatchdog? = nil,
-        sessionConsent: SessionConsentResponder? = nil
+        watchdog: MainThreadWatchdog? = nil
     ) async throws -> ControlService {
         await firstFrame()
         return try start(registry: registry, settings: settings, launch: launch, environment: environment, bundle: bundle,
-                         accessMode: explicitMode, frameSource: frameSource, watchdog: watchdog, sessionConsent: sessionConsent)
+                         accessMode: explicitMode, frameSource: frameSource, watchdog: watchdog)
     }
 
     /// Resolves path and access mode, binds, and starts serving.

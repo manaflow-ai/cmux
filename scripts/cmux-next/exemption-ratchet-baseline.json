@@ -30,7 +30,6 @@
    "Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Gateway/PersonalGateway.swift": 1,
    "Packages/macOS/CmuxNext/Sources/CmuxNextCloudPlace/CloudPlaceFlows.swift": 21,
    "Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/CloudSettingsPages.swift": 3,
-   "Packages/macOS/CmuxNext/Sources/CmuxNextControl/SessionConsent/SessionConsentResponder+Nightly.swift": 1,
    "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Launch/LayoutCache.swift": 2,
    "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Tooltip/TooltipContentView.swift": 1,
    "Packages/macOS/CmuxNext/Sources/CmuxNextFloating/SleepyMode/SleepyMacLock.swift": 1,
@@ -50,7 +49,7 @@
    "Packages/macOS/CmuxNext/Sources/CmuxNextTerminal/TerminalSession+Output.swift": 1,
    "Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/InstalledBuildRelaunch.swift": 1
   },
-  "total": 80
+  "total": 79
  },
  "perf-gate-ok": {
   "check": "the perf gate",
