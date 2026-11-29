@@ -46,7 +46,7 @@ use std::time::{Duration, Instant};
 pub(crate) const BEAT_EVERY: Duration = Duration::from_millis(500);
 /// How often the OS thread looks at the beat: each check is a wakeup of an idle daemon, and a
 /// stall is still seen within [`STALL`] plus one check, well under the waiter's replace.
-pub(crate) const CHECK_EVERY: Duration = Duration::from_secs(1);
+pub(crate) const CHECK_EVERY: Duration = Duration::from_millis(2500);
 /// A beat this old is a stalled runtime. At load 60 a runnable worker waits tens to hundreds of
 /// milliseconds for a core (`hung_holder.rs`), so 5 s is a runtime that runs nothing, and it
 /// is a third of the 15 s after which a waiter replaces the daemon: the stacks come first.
@@ -188,6 +188,12 @@ impl Gate {
         loop {
             every.tick().await;
             // Made before the check, so a serve loop that ends in between still wakes it.
+            let resumed = self.resume.notified();
+            if self.serving.load(Ordering::Relaxed) > 0 {
+                resumed.await;
+                every.reset();
+                continue;
+            }
             self.own_beats.fetch_add(1, Ordering::Relaxed);
             stamp();
         }
