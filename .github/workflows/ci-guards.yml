@@ -1664,6 +1664,7 @@ jobs:
           python3 tests/test_nightly_next_canary_runs_installed_app.py
           python3 tests/test_nightly_next_canary_cadence.py
           python3 tests/test_nightly_next_canary_feed_origin.py
+          python3 tests/test_nightly_next_canary_latency.py
           python3 tests/test_nightly_next_canary_harness_worktree.py
           python3 tests/test_nightly_next_canary_unregisters_its_copies.py
 

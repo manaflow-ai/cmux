@@ -44,10 +44,12 @@ os.environ["PR_STATUS_SETTLE_SECONDS"] = "0"  # no wait before the status commen
 
 
 # feat-cmux-next's ci.yml skips the PR tier for pull requests into it. #51240 (2026-11-22) widened that
-# skip to stacked `feat-cmux-next-*` bases with startsWith; either form is the skip.
+# skip to stacked `feat-cmux-next-*` bases with startsWith; later it grouped that with `lane/` bases as
+# `!(startsWith(..., 'feat-cmux-next') || ...)`. Any of these forms is the skip.
 FEAT_CMUX_NEXT_SKIPS = (
     "github.event.pull_request.base.ref != 'feat-cmux-next'",
     "!startsWith(github.event.pull_request.base.ref, 'feat-cmux-next')",
+    "!(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next')",
 )
 
 
