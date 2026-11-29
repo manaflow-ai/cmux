@@ -524,6 +524,12 @@ async fn a_manifest_chat_moves_over_the_hub_with_its_checkout_env_ask_and_offere
     // The tool settings its manifest holds (`manifestTools`), read on the source before the move.
     let tools = ca.call(method::MUX_INFO, json!({"sessionId": id})).await["manifestTools"].clone();
     assert!(tools.is_object(), "the manifest shows its tool settings: {tools}");
+    // Both hubs run in this process, so their derive counts are one (step 14): the first start
+    // derived (the before number), and the move and the turn there must add nothing.
+    let first =
+        ca.call(method::MUX_INFO, json!({"sessionId": id})).await["manifestDerives"].clone();
+    assert!(first["toolListing"].as_u64() >= Some(1), "the first start derived: {first}");
+    assert!(first["folderRecorded"].as_u64() >= Some(1), "the first start recorded: {first}");
 
     // The person's own shell: no session env, the value in it, this process's HOME, a git config
     // that pushes to the origin's bare repository, and no `wt` on PATH.
@@ -605,6 +611,12 @@ async fn a_manifest_chat_moves_over_the_hub_with_its_checkout_env_ask_and_offere
     cb.call(method::SESSION_PROMPT, prompt(&id, "p-env", &format!("env: {NAME}"))).await;
     let said = replies(&all_events(&mut cb, &id).await);
     assert_eq!(said.last().map(String::as_str), Some(&*format!("{NAME}={SECRET}")), "{said:?}");
+
+    // B7's measure: over the move and the turn there, no tool listing derived, no Codex ask and
+    // no folder recorded anew, on either hub.
+    let after =
+        cb.call(method::MUX_INFO, json!({"sessionId": id})).await["manifestDerives"].clone();
+    assert_eq!(after, first, "the move or the turn there re-derived setup");
 
     // The source keeps a closed row naming where it went.
     let kept = ca.call(method::MUX_INFO, json!({"sessionIds": [id], "row": true})).await;
