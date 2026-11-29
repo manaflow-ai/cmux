@@ -222,7 +222,8 @@ impl Doc {
         // text adds its own, or the set is read again once the text outgrew it (doubling, so the
         // reads cost what the added text does over time).
         if self.trigrams.fits(self.text.len()) {
-            self.trigrams.add(&self.text.as_bytes()[appended.saturating_sub(2)..]);
+            self.trigrams
+                .add(self.text.as_bytes().get(appended.saturating_sub(2)..).unwrap_or_default());
         } else {
             self.trigrams = Trigrams::of(&self.text);
         }
@@ -541,7 +542,10 @@ impl Trigrams {
             return;
         }
         let threes = bytes.windows(3).map(Self::key);
-        let twos = bytes.windows(2).map(|t| Self::two(t[0], t[1]));
+        let twos = bytes.windows(2).filter_map(|t| match *t {
+            [a, b] => Some(Self::two(a, b)),
+            _ => None,
+        });
         let ones = bytes.iter().map(|&a| Self::one(a));
         for key in threes.chain(twos).chain(ones) {
             let bit = self.bit(key);
