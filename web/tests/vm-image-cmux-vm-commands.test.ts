@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
@@ -10,6 +10,7 @@ import {
   aptDebFetchCommand,
   aptLocalInstallCommand,
   aptPins,
+  APT_ARCHIVE_DOWN_MARK,
   CURRENT_BIN,
   profileCommand,
   programInstallCommand,
@@ -416,6 +417,43 @@ printf abcd > "$out"
     }
     // curl retries each dead mirror (--retry 2), so three runs take several seconds.
   }, 60_000);
+
+  // Image rolls 46240902473 and 46242423982: apt-ubuntu-download-1-of-5 timed out 3 times at 300 s with empty stderr.
+  test("the fetch skips an archive that does not connect and names the pin when its budget runs out", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "apt-deb-budget-"));
+    try {
+      const body = "a locked deb";
+      const sha256 = createHash("sha256").update(body).digest("hex");
+      const debs = {
+        "x=1": { path: "pool/main/x/x/x_1_all.deb", sha256, size: body.length },
+        "y=1": { path: "pool/main/y/y/y_1_all.deb", sha256, size: body.length },
+      };
+      for (const name of ["x/x/x_1_all.deb", "y/y/y_1_all.deb"]) {
+        mkdirSync(path.join(dir, "mirror/pool/main", path.dirname(name)), { recursive: true });
+        writeFileSync(path.join(dir, "mirror/pool/main", name), body);
+      }
+      const mark = path.join(dir, "archive-down");
+      const run = (budget?: number) => {
+        // Port 1 on loopback refuses the connection: curl exit 7, as an archive that does not connect.
+        const command = aptDebFetchCommand(debs, ["x=1", "y=1"], `file://${dir}/mirror/`, path.join(dir, "out"), budget)
+          .replaceAll(UBUNTU_ARCHIVE, "http://127.0.0.1:1/ubuntu/")
+          .replaceAll(APT_ARCHIVE_DOWN_MARK, mark);
+        return runChild("sh", ["-c", command], { timeout: 30_000, env: { PATH: "/usr/bin:/bin" } });
+      };
+      const fetched = await run();
+      expect(fetched.status).toBe(0);
+      expect(fetched.stdout).toContain("debs 2: kept 0, archive 0, snapshot 2");
+      // Only the first file tried the archive; the second went straight to the snapshot.
+      expect(fetched.stderr.match(/the archive did not connect \(curl 7\)/g)?.length).toBe(1);
+      expect(existsSync(mark)).toBe(true);
+      rmSync(path.join(dir, "out"), { recursive: true });
+      const spent = await run(0);
+      expect(spent.status).toBe(1);
+      expect(spent.stdout).toContain("apt-deb: the 0 s fetch budget ran out at x=1");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
   test("the image carries the agent sign-in files the Mac app's Cloud sign-in sources", async () => {
     expect(bake.AGENT_SIGN_IN_FILES.map((f) => f.path)).toEqual(["/etc/cmux/agent-auth.sh", "/etc/cmux/claude-onboarding.py"]);

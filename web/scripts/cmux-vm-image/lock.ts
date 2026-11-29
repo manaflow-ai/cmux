@@ -896,28 +896,51 @@ function lockedDeb(debs: Readonly<Record<string, AptDeb>>, pin: string): AptDeb 
 }
 
 /**
+ * Seconds one fetch run may spend before it stops and names what it was fetching: under the guest agent's 5-minute exec
+ * cap, so a stalled mirror fails the step with a named URL and the curl log instead of a silent status 124 (image rolls
+ * 46240902473 and 46242423982: apt-ubuntu-download-1-of-5 timed out three times at 300 s with empty stderr, on a
+ * 2.2 MB batch that took 13 s an hour before).
+ */
+export const APT_DEB_FETCH_BUDGET_S = 270;
+
+/** Where a fetch run records that the public archive did not connect, so later files and runs on the VM go to the snapshot. */
+export const APT_ARCHIVE_DOWN_MARK = "/tmp/apt-deb-archive-down";
+
+/**
  * Fetch locked .debs into `dir` by content: each from the public archive, else from the dated snapshot (`snapshotUri`,
  * which serves every version of its date), kept only when its size and sha256 are the lock's. Which mirror answers
  * changes nothing in the image; a version the archive dropped only costs the slower mirror. Safe to re-run: a file
  * already in `dir` with the locked sha256 is kept. POSIX sh: the browser role's phases run under dash.
+ *
+ * An archive that does not connect (curl 6, 7 or 28) is marked down (APT_ARCHIVE_DOWN_MARK) and skipped after that,
+ * instead of costing every file its connect timeout and retries. Each curl is bounded by what is left of
+ * `budgetSeconds`; when the budget is spent the run exits 1 naming the pin and the curl log, and a run again keeps
+ * every .deb it verified.
  */
-export function aptDebFetchCommand(debs: Readonly<Record<string, AptDeb>>, pins: readonly string[], snapshotUri: string, dir: string): string {
+export function aptDebFetchCommand(debs: Readonly<Record<string, AptDeb>>, pins: readonly string[], snapshotUri: string, dir: string, budgetSeconds = APT_DEB_FETCH_BUDGET_S): string {
   const log = "/tmp/apt-deb-fetch.log";
+  const down = APT_ARCHIVE_DOWN_MARK;
   const fetchDeb = [
-    'fetch_deb() { f="$1"; sha="$2"; size="$3"; shift 3;',
+    'fetch_deb() { pin="$1"; f="$2"; sha="$3"; size="$4"; shift 4;',
     `if printf '%s  %s\\n' "$sha" "$f" | sha256sum -c --quiet - >/dev/null 2>&1; then kept=$((kept+1)); return 0; fi;`,
-    'for u in "$@"; do rm -f "$f.part";',
-    `if curl -fsSL --retry 2 --connect-timeout 20 --speed-limit 4096 --speed-time 60 -o "$f.part" "$u" 2>>${log} && [ "$(stat -c %s "$f.part")" = "$size" ] && printf '%s  %s\\n' "$sha" "$f.part" | sha256sum -c --quiet - >/dev/null 2>&1; then`,
+    'for u in "$@"; do',
+    `case "$u" in ${UBUNTU_ARCHIVE}*) if [ -e ${down} ]; then continue; fi;; esac;`,
+    'left=$((deadline - $(date +%s)));',
+    `if [ "$left" -le 5 ]; then tail -20 ${log}; echo "apt-deb: the ${budgetSeconds} s fetch budget ran out at $pin ($u); a run again keeps the $((kept+archive+snapshot)) .debs verified"; exit 1; fi;`,
+    'rm -f "$f.part"; rc=0;',
+    `curl -fsSL --retry 2 --connect-timeout 20 --max-time "$left" --retry-max-time "$left" --speed-limit 4096 --speed-time 60 -o "$f.part" "$u" 2>>${log} || rc=$?;`,
+    `if [ "$rc" = 0 ] && [ "$(stat -c %s "$f.part")" = "$size" ] && printf '%s  %s\\n' "$sha" "$f.part" | sha256sum -c --quiet - >/dev/null 2>&1; then`,
     `mv -f "$f.part" "$f"; case "$u" in ${UBUNTU_ARCHIVE}*) archive=$((archive+1));; *) snapshot=$((snapshot+1));; esac; return 0; fi;`,
-    `echo "apt-deb: $u did not serve the locked file" >>${log}; done; rm -f "$f.part"; return 1; }`,
+    `case "$u:$rc" in ${UBUNTU_ARCHIVE}*:6|${UBUNTU_ARCHIVE}*:7|${UBUNTU_ARCHIVE}*:28) : >${down}; echo "apt-deb: the archive did not connect (curl $rc) at $u; the snapshot serves the rest" | tee -a ${log} >&2;; esac;`,
+    `echo "apt-deb: $u did not serve the locked file (curl $rc)" >>${log}; done; rm -f "$f.part"; return 1; }`,
   ].join(" ");
   const snapshot = snapshotUri.endsWith("/") ? snapshotUri : `${snapshotUri}/`;
   const calls = pins.map((pin) => {
     const deb = lockedDeb(debs, pin);
     const urls = [`${UBUNTU_ARCHIVE}${deb.path}`, `${snapshot}${deb.path}`].map(sq).join(" ");
-    return `fetch_deb ${sq(aptDebFile(dir, deb))} ${deb.sha256} ${deb.size} ${urls} || { tail -20 ${log}; echo ${sq(`no mirror served ${pin} with its locked sha256`)}; exit 1; }`;
+    return `fetch_deb ${sq(pin)} ${sq(aptDebFile(dir, deb))} ${deb.sha256} ${deb.size} ${urls} || { tail -20 ${log}; echo ${sq(`no mirror served ${pin} with its locked sha256`)}; exit 1; }`;
   });
-  return [`mkdir -p ${sq(dir)}`, "kept=0; archive=0; snapshot=0", fetchDeb, ...calls, `echo "debs ${pins.length}: kept $kept, archive $archive, snapshot $snapshot"`].join("; ");
+  return [`mkdir -p ${sq(dir)}`, "kept=0; archive=0; snapshot=0", `deadline=$(($(date +%s) + ${budgetSeconds}))`, fetchDeb, ...calls, `echo "debs ${pins.length}: kept $kept, archive $archive, snapshot $snapshot"`].join("; ");
 }
 
 /**
