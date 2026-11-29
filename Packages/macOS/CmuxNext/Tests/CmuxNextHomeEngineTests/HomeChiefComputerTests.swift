@@ -34,6 +34,21 @@ import Testing
         #expect(HomeChiefComputer.planAllows(planId: nil))
     }
 
+    /// cmux issue 59902: a Team account's plan reads `team` (`cloud.plan.get`), and its Computer tab showed
+    /// "Chief gets its own computer with cmux Cloud" with Upgrade instead of the computer.
+    @Test func aTeamPlanGetsTheComputerNotTheUpsell() {
+        #expect(HomeChiefComputer.planAllows(planId: "team"))
+        #expect(HomeChiefProfileView.gate(paid: HomeChiefComputer.planAllows(planId: "team"), cloudChief: true, hasComputer: false) == .notSetUp)
+        #expect(HomeChiefProfileView.gate(paid: HomeChiefComputer.planAllows(planId: "team"), cloudChief: true, hasComputer: true) == nil)
+    }
+
+    /// A plan read that failed is not a free plan: the tab says so, unless the Chief's computer already shows.
+    @Test func anUnreadablePlanIsNotAPaywall() {
+        #expect(HomeChiefProfileView.gate(paid: true, cloudChief: true, hasComputer: false, planUnreadable: true) == .planUnreadable)
+        #expect(HomeChiefProfileView.gate(paid: true, cloudChief: false, hasComputer: false, planUnreadable: true) == .planUnreadable)
+        #expect(HomeChiefProfileView.gate(paid: true, cloudChief: true, hasComputer: true, planUnreadable: true) == nil)
+    }
+
     @Test func freestyleStatesMapToTheSectionsStates() {
         #expect(HomeChiefComputer.state(of: "running") == .live)
         for asleep in ["paused", "suspended", "stopped"] { #expect(HomeChiefComputer.state(of: asleep) == .asleep) }

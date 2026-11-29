@@ -69,8 +69,8 @@ export const ownerComputerEntitled = async (b: ChiefBrainDO, owner: string | nul
 export const computerPlanAllowed = (plan: string | null): boolean =>
   plan !== null && (plan.trim().toLowerCase() === "stub_default" || grantRank(plan) > 0)
 
-/** A Chief's computer refused to an owner whose plan is not Plus, Pro or Max (the Cloud machines' code and details). */
-export const COMPUTER_PLAN_REQUIRED = () => ({ status: 403 as const, code: "cloud.plan.required", error: `a Chief's computer needs cmux NEXT Plus, Pro or Max (${PRICING_URL}); go on without it, and only if the person's task cannot be done without a screen, tell them once in one line with that link`, details: planRequiredDetails() })
+/** A Chief's computer refused to an owner whose plan is not Plus, Pro, Max or Team (the Cloud machines' code and details). */
+export const COMPUTER_PLAN_REQUIRED = () => ({ status: 403 as const, code: "cloud.plan.required", error: `a Chief's computer needs cmux NEXT Plus, Pro, Max or Team (${PRICING_URL}); go on without it, and only if the person's task cannot be done without a screen, tell them once in one line with that link`, details: planRequiredDetails() })
 
 /** The refusal of a sandbox or a computer without a Cloud plan (the Cloud machines' code and details). */
 export const PLAN_REQUIRED = () => ({ status: 403, json: { code: "cloud.plan.required", error: "cloud.plan.required: your own computer and sandboxes need a cmux Cloud plan; ask the person to upgrade", details: planRequiredDetails() } })
