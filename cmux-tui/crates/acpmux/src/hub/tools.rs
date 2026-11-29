@@ -251,7 +251,7 @@ impl Hub {
             session.route_switch.store(true, Ordering::SeqCst);
             "afterTurn"
         };
-        let tools = session.meta().tools;
+        let tools = session.read_meta(|m| m.tools.clone());
         Ok(json!({
             "sessionId": session.id,
             "tools": tools.rows,

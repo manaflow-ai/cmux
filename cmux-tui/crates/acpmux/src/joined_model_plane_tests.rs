@@ -341,6 +341,44 @@ fn a_remote_joined_launch_counts_only_a_sign_in_of_its_own() {
     assert!(text.contains("sign in to Claude here"));
 }
 
+/// A remote-origin Claude on a joined machine whose harness was already running (it outlived a
+/// daemon restart, so no spawn check saw it) answered "Not logged in · Please run /login" on
+/// every resume, typed only as a plain sign-out (lane hosts, 2026-11-29): its turn now says the
+/// cause and the way out, with a cause a revive pass can read.
+#[test]
+fn a_remote_origin_claude_turn_not_logged_in_on_a_joined_machine_names_the_cause() {
+    let raw = "Not logged in · Please run /login";
+    let mut e = crate::rpc::RpcError::new(-32603, raw);
+    assert!(type_remote_signed_out(&mut e, "claude", true, true));
+    assert_eq!(e.message, remote_no_sign_in());
+    let data = e.data.as_ref().unwrap();
+    assert_eq!(data["errorKind"], crate::recovery::kind::AUTH_SIGNED_OUT);
+    assert_eq!(data["reason"], crate::recovery::SIGN_IN_REQUIRED);
+    assert_eq!(data["details"]["cause"], REMOTE_NO_SIGN_IN_CAUSE);
+    assert_eq!(data["details"]["harness"], "claude");
+    assert!(data["recovery"].as_str().unwrap().contains("`acpmux new` run here"));
+    // The typed kind stays: the turn finalizer's own annotate keeps it.
+    let mut again = e.clone();
+    crate::recovery::annotate(&mut again, None);
+    assert_eq!(again.data.unwrap()["details"]["cause"], REMOTE_NO_SIGN_IN_CAUSE);
+
+    // Only that case: a local session, an unjoined machine, another harness, a refused API key
+    // and a failure that is not a sign-in keep their own text.
+    for (harness, remote, joined, message) in [
+        ("claude", false, true, raw),
+        ("claude", true, false, raw),
+        ("codex", true, true, raw),
+        ("claude", true, true, "Invalid API key · Fix external API key"),
+        ("claude", true, true, "API Error: 529 overloaded_error"),
+        ("claude", true, true, "OAuth token has expired"),
+    ] {
+        let mut e = crate::rpc::RpcError::new(-32603, message);
+        assert!(!type_remote_signed_out(&mut e, harness, remote, joined), "{harness} {message}");
+        assert_eq!(e.message, message);
+        assert!(e.data.is_none(), "{message}");
+    }
+}
+
 /// A launch whose headers carry the machine credential's placeholder is on the hub's route: its
 /// refused sign-in is the route's (`turn_retry.rs`, `route_refused`); one with a key of its own,
 /// or the placeholder of another secret, is not.
@@ -351,4 +389,24 @@ fn a_launch_with_the_placeholder_is_on_the_route() {
     assert!(!routes(&env("ANTHROPIC_API_KEY", "sk-ant-own")));
     assert!(!routes(&env("ANTHROPIC_API_KEY", "cmux-secret://ANTHROPIC_API_KEY")));
     assert!(!routes(&BTreeMap::new()));
+}
+
+/// What a host's health says (`signIn.claude.remote: false`) is the create-time refusal above,
+/// read with no launch: a joined machine with no sign-in of its own says it, and a signed-in one,
+/// one not joined, or a Cloud image (which signs in through its image) does not.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_host_says_it_has_no_remote_claude_sign_in_exactly_when_create_would_refuse() {
+    use crate::claude_cloud_auth::remote_sign_in_missing;
+    let none = |_: &str| None;
+    let m = machine(false);
+    assert!(remote_sign_in_missing(&m.root, &m.home, &none, true));
+    assert!(!remote_sign_in_missing(&m.root, &m.home, &none, false), "not joined");
+    let key = |k: &str| (k == "ANTHROPIC_API_KEY").then(|| "sk-own".to_owned());
+    assert!(!remote_sign_in_missing(&m.root, &m.home, &key, true), "a key of its own");
+    std::fs::write(m.home.join(".claude/.credentials.json"), r#"{"claudeAiOauth":{"a":1}}"#)
+        .unwrap();
+    assert!(!remote_sign_in_missing(&m.root, &m.home, &none, true), "signed in");
+    let image = machine(true);
+    assert!(!remote_sign_in_missing(&image.root, &image.home, &none, true), "a Cloud image");
 }

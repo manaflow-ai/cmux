@@ -224,6 +224,13 @@ jobs:
       # shared cmux-linux: on 2026-11-25 04:26Z this gate queued 44 min behind PR CI, the queued-run supersede then
       # cancelled the run, and that window published no tree, so the nightly-next tick refused every newer commit.
       runner: ${{ github.run_attempt == 1 && 'cmux-gcp-nightly-x64' || '' }}
+      # (contains(toJSON(github.event.commits.*.modified), 'plans/cmux-next/daemon-capabilities.json') || contains(toJSON(github.event.commits.*.added), 'plans/cmux-next/daemon-capabilities.json'))ABILITIES_BUILD_NOW: a push that changes plans/cmux-next/daemon-capabilities.json builds its tree now, even
+      # inside a taken window, and keeps a preflight and build group of its own (below), not the feat-push queue.
+      # nightly-next takes no older tree across a capabilities change (scripts/cmux-next/older-tree-for-tip.sh), so on
+      # 2026-11-29 the 02:06Z push 32256f06c waited for the 03:00Z window, whose darwin build then queued 50 min in
+      # feat-push behind the 02:00Z one: nightly-next sat at dddad3eb about 3 h. The push payload names each commit's
+      # changed files, so this costs no API call.
+      run_now: ${{ (contains(toJSON(github.event.commits.*.modified), 'plans/cmux-next/daemon-capabilities.json') || contains(toJSON(github.event.commits.*.added), 'plans/cmux-next/daemon-capabilities.json')) }}
 
   # A run that claimed its window (or re-runs a failed one) and failed marks it, so the window's next push builds again
   # instead of the whole window building nothing (base-coalesce.yml's header; 2026-11-25: one failed 01:31Z build
@@ -398,7 +405,7 @@ jobs:
     # still gets the tree of its exact commit. supersede-feat-runs below ends the older queued runs
     # this group cannot reach; cmux-tui-artifacts-retry skips a run a newer push superseded.
     concurrency:
-      group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && github.run_attempt == 1 && 'cmux-tui-feat-push-preflight' || format('cmux-tui-preflight-{0}-{1}', github.run_id, github.run_attempt) }}
+      group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && github.run_attempt == 1 && !(contains(toJSON(github.event.commits.*.modified), 'plans/cmux-next/daemon-capabilities.json') || contains(toJSON(github.event.commits.*.added), 'plans/cmux-next/daemon-capabilities.json')) && 'cmux-tui-feat-push-preflight' || format('cmux-tui-preflight-{0}-{1}', github.run_id, github.run_attempt) }}
       cancel-in-progress: false
     timeout-minutes: 10
     env:
@@ -719,7 +726,7 @@ jobs:
           STALE: ${{ steps.stale.outputs.stale }}
           # Only defer to a publisher queued on a current daemon-test runner: the nightly path takes the one-job JIT
           # label, anything else follows the Linux overflow switch.
-          DAEMON_POOL: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || format('{0},cmux-gcp-nightly-jit-x64', vars.CI_OVERFLOW_LINUX || 'cmux-linux') }}
+          DAEMON_POOL: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || format('{0},cmux-gcp-nightly-jit-x64', 'cmux-linux') }}
         run: |
           set -euo pipefail
           superseded=false
@@ -1243,7 +1250,7 @@ jobs:
           DAEMON_TESTED: ${{ needs.tree-preflight.outputs.daemon_tested }}
           # Only defer to a publisher queued on a current daemon-test runner: the nightly path takes the one-job JIT
           # label, anything else follows the Linux overflow switch.
-          DAEMON_POOL: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || format('{0},cmux-gcp-nightly-jit-x64', vars.CI_OVERFLOW_LINUX || 'cmux-linux') }}
+          DAEMON_POOL: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || format('{0},cmux-gcp-nightly-jit-x64', 'cmux-linux') }}
           # How long a live owner holds its key before a feat-cmux-next push
           # takes it over. On 2026-10-28 a healthy owner published about 20
           # minutes after it started, and owners hung for up to an hour in a Zig
@@ -1791,7 +1798,7 @@ jobs:
     # had already moved past (a newer head's dispatch on the same branch). The
     # look of an older head is stale anyway: the newer head gets its own look.
     concurrency:
-      group: cmux-tui-build-${{ (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && github.run_attempt == 1 && needs.tree-owner-wait.outputs.takeover != 'true') && 'feat-push' || (((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feat-cmux-next' && github.ref != 'refs/heads/nightly-next' && github.ref != 'refs/heads/release-next' && !startsWith(github.ref, 'refs/heads/feat-cmux-next-') && !startsWith(github.ref, 'refs/heads/next-batch/') && !startsWith(github.ref, 'refs/heads/rc/') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-')) && format('ref-{0}', github.ref) || format('{0}-{1}', needs.tree-preflight.outputs.key, github.run_id)) }}
+      group: cmux-tui-build-${{ (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && github.run_attempt == 1 && needs.tree-owner-wait.outputs.takeover != 'true' && !(contains(toJSON(github.event.commits.*.modified), 'plans/cmux-next/daemon-capabilities.json') || contains(toJSON(github.event.commits.*.added), 'plans/cmux-next/daemon-capabilities.json'))) && 'feat-push' || (((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feat-cmux-next' && github.ref != 'refs/heads/nightly-next' && github.ref != 'refs/heads/release-next' && !startsWith(github.ref, 'refs/heads/feat-cmux-next-') && !startsWith(github.ref, 'refs/heads/next-batch/') && !startsWith(github.ref, 'refs/heads/rc/') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-')) && format('ref-{0}', github.ref) || format('{0}-{1}', needs.tree-preflight.outputs.key, github.run_id)) }}
       cancel-in-progress: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feat-cmux-next' && github.ref != 'refs/heads/nightly-next' && github.ref != 'refs/heads/release-next' && !startsWith(github.ref, 'refs/heads/feat-cmux-next-') && !startsWith(github.ref, 'refs/heads/next-batch/') && !startsWith(github.ref, 'refs/heads/rc/') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-') }}
     permissions:
       contents: read
@@ -2279,7 +2286,7 @@ jobs:
     # Blacksmith. 2026-11-28 08:30-11:40Z: every overflow PR missed (a cold 20 min), and every push's job on the pool
     # was cut by a runner shutdown 18-23 min in (cmuxterm-hq#36618) before its save, so pool PRs kept restoring the
     # 04:00Z save with 686-887 files changed and compiled 28-40 min.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-jit-x64' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-jit-x64' || 'cmux-linux' }}
     # 60 was the green run's whole length: job 137409209815 (7d439038, 2026-11-23,
     # cmux-runner-pool) took 59:56: setup 11 min (runner 2:20, checkout 2,
     # supersede check 1:40, Zig packages 2:16), the test compile 22:40 on a
@@ -2370,7 +2377,7 @@ jobs:
           # nightly-next stalled. A rerun (attempt 2+) always tests, and any
           # failure to read the head or the tree tests as before.
           if [[ "$REF" == refs/heads/feat-cmux-next && "$RUN_ATTEMPT" == 1 ]] \
-             && git fetch --quiet --no-tags --depth=1 origin refs/heads/feat-cmux-next 2>/dev/null; then
+             && git fetch --no-recurse-submodules --quiet --no-tags --depth=1 origin refs/heads/feat-cmux-next 2>/dev/null; then
             head_sha="$(git rev-parse FETCH_HEAD)"
             head_key="$(scripts/cmux-next/pin-cmux-tui.sh key --rev FETCH_HEAD 2>/dev/null || true)"
             if [[ "$head_sha" != "$SHA" && "$head_key" =~ ^[0-9a-f]{40}$ && "$head_key" != "$KEY" ]] \
@@ -2630,7 +2637,7 @@ jobs:
           name: ${{ needs.tree-preflight.outputs.reuse_key }}
           path: ${{ runner.temp }}/ci-job-pass
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 3
           overwrite: true
 
   publish-ref-notice:
@@ -5309,7 +5316,17 @@ jobs:
     needs: [tree-preflight, tree-owner-wait, publish-tree, cmux-next-daemon-tests]
     # Any OS: the Linux gate's pass marks the tree (Leo, 2026-10-26), and the
     # marker names the OS it ran on.
-    if: ${{ !cancelled() && (needs.publish-tree.result == 'success' || needs.tree-preflight.outputs.tree_ready == 'true' || needs.tree-owner-wait.outputs.unmarked == 'true') && needs.cmux-next-daemon-tests.result == 'success' && needs.cmux-next-daemon-tests.outputs.key == needs.tree-preflight.outputs.key }}
+    # The marker records only that this key's daemon tests passed, so it is written on a pass whether or not the
+    # tree is published yet, by this run or any other. Every reader checks publication itself first
+    # (completion.json or source.json: cmux-tui-point-channel.sh, cmux_tui_channel_keeper.py tree_state,
+    # tree-commit-marker.sh daemon_tested, and the tree_ready-gated preflight and owner-wait reads). Gating the
+    # write on publication lost the marker for good: run 46255018654 passed at 11:30Z, a same-key run published
+    # at 14:04Z, after this run had ended, and the feat-cmux-next channel sat on beeabbc2 for 7 h (2026-11-29).
+    # always(), not !cancelled(): a run cancelled after the tests passed (its darwin build superseded or timed
+    # out) still writes it. A superseded test job has no key output, so the key match keeps it from marking.
+    # A pull_request run keeps the earlier publication gate (it never publishes, and a fork's run has no R2
+    # secrets), so the widening adds no event that reaches the artifacts environment.
+    if: ${{ always() && needs.cmux-next-daemon-tests.result == 'success' && needs.cmux-next-daemon-tests.outputs.key == needs.tree-preflight.outputs.key && (github.event_name != 'pull_request' || needs.publish-tree.result == 'success' || needs.tree-preflight.outputs.tree_ready == 'true' || needs.tree-owner-wait.outputs.unmarked == 'true') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 10
     permissions:
