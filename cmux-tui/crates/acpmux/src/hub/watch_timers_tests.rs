@@ -201,7 +201,7 @@ async fn a_fired_time_watch_waits_for_no_cold_batch() {
 
     let watch =
         Watch { caller: Some("owner".into()), ..timer("alarm", now - 15_000_000, None, None) };
-    hub.watches.add(watch).unwrap();
+    hub.watches.add(&hub, watch).unwrap();
     let (fired, _) = hub.watches.fire_timers(now).unwrap();
     let wake = hub.watches.inner.lock().unwrap().saved.pending[&fired[0]].request.clone();
     let alarm = stamp_due(Some(session_message("owner", "owner", "sink")), &wake);
