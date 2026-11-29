@@ -184,7 +184,8 @@ export const BENCHES: readonly Bench[] = [
     name: "transcript-scroll-up-scale",
     file: "transcript-scroll-up-scale.bench.ts",
     args: [],
-    timeoutMs: 900_000,
+    // Three sizes, each bounded at 420 s (the bench's SIZE_TIMEOUT_MS).
+    timeoutMs: 1_500_000,
     ownPart: true,
   },
   // One orchestrator chat with 16 sub-sessions (8 local worktrees, 8 Cloud) all streaming (RFD 0167 row 12, goal
