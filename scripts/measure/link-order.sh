@@ -56,10 +56,13 @@ framework="$(find "$app/Contents/Frameworks" -path '*CmuxNextApp.framework*' -ty
 # reload.sh runs xcodebuild into its own log (/tmp/cmux-reload-TAG.log); the artifact keeps it so a failed probe
 # shows which compile or link missed the probe flags.
 cp -f /tmp/cmux-reload-linkorder.log "$out/xcodebuild.log" 2>/dev/null || true
-if ! nm -m "$framework" | grep -q '___sanitizer_cov_trace_pc_guard$'; then
+# The symbol table goes to a file first: `nm | grep -q` under pipefail fails when grep quits at its first match and
+# nm dies of SIGPIPE on a framework this size, which read as "no guards" on a probe build that had them.
+nm -m "$framework" >"$out/framework.nm" 2>/dev/null
+if ! grep -q '___sanitizer_cov_trace_pc_guard$' "$out/framework.nm"; then
   echo "LINK-ORDER the framework has no coverage guards: not a probe build" >&2
   echo "LINK-ORDER framework guard symbols (nm -m, first 10):" >&2
-  nm -m "$framework" | grep '___sanitizer_cov_trace_pc_guard' | head -n 10 >&2
+  grep '___sanitizer_cov_trace_pc_guard' "$out/framework.nm" | head -n 10 >&2
   echo "LINK-ORDER app executable guard symbols (nm -m, first 10):" >&2
   nm -m "$app/Contents/MacOS/$exe" | grep '___sanitizer_cov_trace_pc_guard' | head -n 10 >&2
   if [[ -f "$out/xcodebuild.log" ]]; then
