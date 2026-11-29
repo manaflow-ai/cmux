@@ -178,6 +178,7 @@ pub(super) mod idle;
 mod idle_census;
 pub(super) mod residency;
 pub use residency::IdlePolicyKind;
+pub(crate) mod chat_export;
 mod idle_digest;
 mod idle_governor;
 pub(crate) mod image_size;
@@ -447,12 +448,13 @@ mod surge_triage;
 mod urgent_steer;
 // A task's spend burn-rate warnings during its turn.
 mod spend_burn;
-// Mask old tool output instead of summarizing it (harness magic).
+// Mask old tool output instead of summarizing it.
 pub(crate) mod surgery;
 mod surgery_codex;
 pub mod synced;
 mod tags;
 mod tailnet_controller;
+mod taint;
 mod tap;
 mod task_names;
 pub(crate) mod tasks;
@@ -592,7 +594,7 @@ pub use native_history::FEATURE as NATIVE_HISTORY_FEATURE;
 pub use peer_row::PeerRow;
 pub use person_hold::PromptTriager;
 pub(crate) use policy_mode::SetRequest;
-pub(crate) use pool::SESSION_NEW_BUDGET;
+pub(crate) use pool::{SESSION_NEW_BUDGET, breaker_status_line};
 pub use prompt_coach::CoachRewriter;
 pub use retention::RetentionRequest;
 pub(crate) use route_switch::is_chief;
