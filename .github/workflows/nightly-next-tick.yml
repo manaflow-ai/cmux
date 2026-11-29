@@ -396,6 +396,21 @@ jobs:
           fi
           (( walk_n <= ${TICK_WALK_MAX_COMMITS:-400} )) || walk_n=${TICK_WALK_MAX_COMMITS:-400}
           echo "walking $walk_n first-parent commits (nightly-next: ${promoted:0:12})"
+          # 3b. The stall alarm, before the walk. The walk takes up to TICK_WALK_BUDGET_SECONDS and
+          #     about 95% of ticks are replaced (concurrency group) before it ends, so the
+          #     "no newer commit is promotable" warning below was almost never printed: on 2026-11-29
+          #     nightly-next sat at dddad3eb from 02:06Z to 05:25Z (a daemon-capabilities.json change
+          #     made every older cmux-tui tree unusable and the new tree took 3 h) and every green
+          #     tick was a silent no-op. A commit has waited above nightly-next for longer than
+          #     TICK_STALL_MINUTES: an ::error here, in the first minute of every tick. This is the
+          #     detector, not a bound on the train; the cause is fixed in cmux-tui-artifacts
+          #     (a capabilities change builds its tree now, cmux#66889).
+          if [[ -n "$promoted" ]] && waiting="$(git log --first-parent --reverse --format=%ct "$promoted..HEAD" 2>/dev/null | head -1)" && [[ -n "$waiting" ]]; then
+            waited_min=$(( ($(date +%s) - waiting) / 60 ))
+            if (( waited_min >= ${TICK_STALL_MINUTES:-45} )); then
+              echo "::error title=nightly-next stalled::the oldest commit above nightly-next (${promoted:0:12}) landed ${waited_min} min ago and nothing was promoted: ${walk_n} commits wait (bound ${TICK_STALL_MINUTES:-45} min)"
+            fi
+          fi
           # 4. The precheck first, for the whole walk (scripts/ci/nightly_next_precheck_scan.py): each
           #    commit's script searched for its cmux-tui tree, and for an older one when its own was
           #    missing (older-tree-for-tip.sh, a CDN walk of about 80 commits), before it read the

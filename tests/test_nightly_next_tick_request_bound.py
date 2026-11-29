@@ -120,6 +120,32 @@ class RequestWalkBoundTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(f"({self.shas[0][:12]} answered in ", result.stdout)
 
+    def promote_oldest(self) -> None:
+        """An origin whose nightly-next is the oldest commit, so the other three wait above it."""
+        remote = self.tmp / "origin.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+        git = ["git", "-C", str(self.repo)]
+        subprocess.run([*git, "remote", "add", "origin", str(remote)], check=True)
+        subprocess.run([*git, "push", "-q", "origin", f"{self.shas[-1]}:refs/heads/nightly-next"], check=True)
+
+    def test_a_stalled_train_is_an_error_in_the_first_minute_of_the_tick(self) -> None:
+        # 2026-11-29: nightly-next sat 3 h while every green tick was a silent no-op (the walk's own
+        # warning needs the walk to finish, and about 95% of ticks are replaced first).
+        self.promote_oldest()
+        self.behave("refuse", "refuse", "refuse", "refuse")
+        result, _ = self.run_step(TICK_STALL_MINUTES="0")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        error = result.stdout.index("::error title=nightly-next stalled::")
+        self.assertLess(error, result.stdout.index("answered in"))
+        self.assertIn(f"above nightly-next ({self.shas[-1][:12]})", result.stdout)
+
+    def test_a_train_that_moved_recently_raises_no_stall_error(self) -> None:
+        self.promote_oldest()
+        self.behave("refuse", "refuse", "refuse", "refuse")
+        result, _ = self.run_step()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("::error title=nightly-next stalled", result.stdout)
+
     def test_a_request_that_fails_still_fails_the_step(self) -> None:
         self.behave("broken", "request")
         result, _ = self.run_step()
