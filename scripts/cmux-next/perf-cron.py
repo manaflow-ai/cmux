@@ -1845,7 +1845,7 @@ def wants_newest(state, cur, tip, tree_ready=lambda sha: True):
                 or goal_harness_fixed(state, cur, tip) or goal_product_fixed(state, cur, tip))
 
 
-def supersede_for_unread(state, t, newest, supported_parts, changed=None):
+def supersede_for_unread(state, t, newest, supported_parts, changed=None, controller_done=frozenset()):
     """End the Mac parts still to do of the tip measurement in flight as 'superseded' when a part that never produced a
     reading (unread_missing) runs at newest, the newest measurable commit with a published cmux-tui tree (plan): the
     measurement finishes with the parts that ran, as after no_host_for_tip, and the next tip, which has the part,
@@ -1960,8 +1960,14 @@ def supersede_for_unread(state, t, newest, supported_parts, changed=None):
     # lose, so it gives way at once (tip b76703549055, 2026-11-24: 23 h in, 20 of them yielded to the fleet, its only
     # Mac part launch-dock yielded, while web-ui-orchestrator, merged after it, kept NOW's
     # competitive.orchestrator.p99_frame_ms_16_children unknown).
-    mac_done = any(name != "build" and not is_linux_part(name) and (rec or {}).get("state") == "done"
-                   for name, rec in cur.get("parts", {}).items())
+    # A Mac part the controller finished for this measurement counts too (controller_done, controller_mac_done): a
+    # batch's results all come when its last part ends, so the state has none while the batch runs. Tip e21b12629599,
+    # 2026-11-29: its batch's infinite-tabs ended 17:54Z on cmux20-bench and chat-anim was running at the 18:16Z tick,
+    # which saw no Mac part done, gave way at once for web-ui-ladder-500, and dropped chat-anim, tabs and
+    # memory-agents when they came (NOW's chat_typing_key_to_work_p95_ms kept its 11-28 08:05Z reading).
+    mac_done = bool(controller_done) or any(
+        name != "build" and not is_linux_part(name) and (rec or {}).get("state") == "done"
+        for name, rec in cur.get("parts", {}).items())
     if mac_done and hours_between(parse_iso(cur["started_at"]), t) < SUPERSEDE_AFTER_HOURS:
         return None
     have = [p for p in missing if p in supported_parts(newest)]
@@ -2420,7 +2426,7 @@ def wait_for_tree(cur, t, tree_ready):
 
 
 def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable=lambda sha: True, mac_disabled=None,
-           controller_route=False, tree_ready=lambda sha: True, newest=None, idle_hosts=None):
+           controller_route=False, tree_ready=lambda sha: True, newest=None, idle_hosts=None, controller_done=frozenset()):
     """The tick's work: {'action': 'part'|'none'|'finish', 'part': a fleet part or '', 'linux_parts': [every Linux
     part still to do]}. The Linux parts run at once, one runner each (the workflow's linux matrix): one at a time, a
     measurement's ten Linux parts took ten ticks, each paying a runner queue wait of up to hours.
@@ -2442,11 +2448,14 @@ def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable
     (unread_missing), whose build failed, or whose tree is unpublished (tree_waiting); its Mac parts then end so the
     next tip measures it first (supersede_for_unread).
     idle_hosts: the measure hosts the controller called idle (controller_idle_hosts), or None; a new tip pins only to
-    one of them (tip_pin_host). A bisect step keeps its host: its rows are judged only there."""
+    one of them (tip_pin_host). A bisect step keeps its host: its rows are judged only there.
+    controller_done: the Mac parts the controller finished for the measurement in flight whose results the state has
+    not stored yet (controller_mac_done); supersede_for_unread counts them as headway."""
     drop_dead_measurement(state, t, measurable)
     no_host = no_host_for_tip(state, t)
     give_up_host(state, t)
-    superseded = None if mac_disabled else supersede_for_unread(state, t, newest, supported_parts)
+    superseded = None if mac_disabled else supersede_for_unread(state, t, newest, supported_parts,
+                                                                controller_done=controller_done)
     cur = state.get("current")
     if not cur and bisect and not (candidate and tip_due(state, t)):
         regressed = {part_for_row(name) for name in bisect["rows"]}
@@ -2601,6 +2610,38 @@ def controller_idle_hosts(url=None, timeout=10):
     except (OSError, ValueError, urllib.error.URLError) as error:
         print(f"perf-cron: the controller's idle hosts were not read ({error!r}); a tip pins as before")
         return None
+
+
+def controller_done_parts(raw, cur):
+    """The Mac parts (build aside) the results feed has done for the measurement cur since it started (pure): its
+    sha, state done, and ended no earlier than cur's started_at (an older measurement of the same SHA is not
+    headway). Empty for anything unreadable."""
+    listed = raw.get("results") if isinstance(raw, dict) else None
+    started = parse_started((cur or {}).get("started_at"))
+    if not isinstance(listed, list) or not cur or not started:
+        return set()
+    out = set()
+    for v in listed:
+        value = controller_result(json.dumps(v)) if isinstance(v, dict) else None
+        if not value or value["sha"] != cur.get("sha") or value["state"] != "done":
+            continue
+        if value["part"] == "build" or is_linux_part(value["part"]):
+            continue
+        ended = controller_ended_at(value)
+        if ended and ended >= started:
+            out.add(value["part"])
+    return out
+
+
+def controller_mac_done(cur, url=None, timeout=10):
+    """controller_done_parts from the controller's results feed (CONTROLLER_RESULTS_URL), or an empty set when it
+    was not read: then supersede_for_unread judges from the state alone, as before."""
+    try:
+        return controller_done_parts(http_json(url or os.environ.get("PERF_CRON_RESULTS_URL") or CONTROLLER_RESULTS_URL,
+                                               timeout=timeout), cur)
+    except (OSError, ValueError, urllib.error.URLError) as error:
+        print(f"perf-cron: the controller's results were not read ({error!r}); headway is the state's")
+        return set()
 
 
 def http_json(url, timeout=30):
@@ -4684,8 +4725,14 @@ def plan(o):
     controller_route = bool(getattr(o, "controller", False)) and not no_mac
     # Read only when this tick may start a tip that could pin a host (tip_pin_host).
     idle_hosts = controller_idle_hosts() if controller_route and candidate and not state.get("current") else None
+    # Read only when a newer tip could take the Mac parts (supersede_for_unread): a running batch's done parts.
+    controller_done = controller_mac_done(gone_by) if newest and controller_route else set()
+    if controller_done:
+        print(f"perf-cron: the controller has done {', '.join(sorted(controller_done))} of {gone_by['sha'][:12]}, "
+              f"not stored yet: the measurement is making headway")
     d = decide(state, t, candidate, bisect, supported_parts_at, busy, lambda sha: fleet_runs(sha, tip_version), no_mac,
-               controller_route=controller_route, tree_ready=tree_ready, newest=newest, idle_hosts=idle_hosts)
+               controller_route=controller_route, tree_ready=tree_ready, newest=newest, idle_hosts=idle_hosts,
+               controller_done=controller_done)
     state["mac_off"] = no_mac  # the issue says why no Mac row is measured
     if state.get("current") and isinstance(tip_version, int):
         # The measurement version its Mac rows carry (fleet_runs measures only commits of the tip's version).
