@@ -63,6 +63,7 @@ import { hiddenSessionInfoSections, type PickableSessionInfoSection } from "./se
 import { configureKeyStyle } from "../../ui/keyStyle";
 import { configureChatLayout } from "./chatLayout";
 import { configureThinkingLook } from "./conversation/thinkingLook";
+import { clampShare } from "./hybrid/localShare";
 import { configureStreamingStyle } from "./conversation/streamingStyle";
 import { isUnreadBannerMode, type UnreadBannerMode } from "./conversation/unreadState";
 import {
@@ -1030,15 +1031,10 @@ const autoCloudSnapshot = () => autoCloudOn;
 /// Whether `cloud.autoCloud` is on in cmux-next.json (AUTO_CLOUD_KEY): the Where menu's Auto chevron
 /// and its Cloud leg (autoCloud.ts) show only with it and the plan.
 export const useAutoCloudKey = (): boolean => useSyncExternalStore(subscribe, autoCloudSnapshot, autoCloudSnapshot);
-export const LOCAL_SHARE_MIN = 1;
-export const LOCAL_SHARE_MAX = 99;
-export const LOCAL_SHARE_DEFAULT = 50;
 /// AutoCloud's share of this Mac (LOCAL_SHARE_KEY) as the slider draws it: a whole percent 1-99, 50
 /// while the file has none or before the host's first `display` value.
-export function localShareOf(value: unknown): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) return LOCAL_SHARE_DEFAULT;
-  return Math.min(LOCAL_SHARE_MAX, Math.max(LOCAL_SHARE_MIN, Math.round(value)));
-}
+export const localShareOf = (value: unknown): number =>
+  clampShare(typeof value === "number" ? value : Number.NaN);
 const localShareSnapshot = () => localShareOf(pickedDisplayValue(LOCAL_SHARE_KEY));
 export const useLocalShare = (): number => useSyncExternalStore(subscribe, localShareSnapshot, localShareSnapshot);
 /// The slider moved: shows at once, and writes the host once the drag rests (changeChatDisplay).

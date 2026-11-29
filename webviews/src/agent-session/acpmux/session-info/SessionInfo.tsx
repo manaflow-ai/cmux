@@ -36,7 +36,7 @@
 // only acpmux's common snapshot and the App's header state, never one harness's own fields.
 // While the pane shows a subagent's own view, it lists that subagent's things alone, under
 // "Subagent · <name>" with a back button (subagentScope.ts, SubagentScopeHeader.tsx).
-import { LocalShareSlider } from "../hybrid/LocalShareSlider";
+import { LocalShareRow } from "../hybrid/LocalShareSlider";
 import type { SessionInfoLocalShare } from "./localShareControl";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useSeeThroughBlur } from "../../../ui/glass/seeThroughBlur";
@@ -707,7 +707,7 @@ export function SessionInfo({
         repository={repository}
         cloudRepositoryAvailable={cloudRepositoryAvailable}
         remoteControl={remoteControl}
-        inRemoteControl={localShare && <LocalShareSlider {...localShare} />}
+        inRemoteControl={localShare && <LocalShareRow {...localShare} />}
         cloud={cloud}
         // No grant rows: Revoke Granted Access in the chat menu lists them (Lucas, 2026-11-05: ChatGPT's
         // panel has none, and "Trusted this chat's private folder" read as noise).
