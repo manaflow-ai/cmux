@@ -52,7 +52,7 @@ final class MacScreenHomeView: MacScreenThemedView {
     /// Holds This Mac's joining note until the join has lasted the quiet bound (`hubNoteShows`).
     private lazy var hubJoining = MacScreenHomeSnapshot.hubJoiningHold()
     /// Rows kept across builds, and the build's wrapping labels.
-    let rowCache = MacScreenRowCache()
+    let wrappingLabels = MacScreenWrappingLabels()
     /// `.frame(maxWidth: 620).padding(.horizontal, 32)`: the column's width for the page's.
     private lazy var columnWidth = column.widthAnchor.constraint(equalToConstant: 620)
 
@@ -114,7 +114,7 @@ final class MacScreenHomeView: MacScreenThemedView {
         for _ in 0..<4 {
             column.layoutSubtreeIfNeeded()
             var changed = false
-            for label in rowCache.wrappingLabels where label.fitLines() { changed = true }
+            for label in wrappingLabels.labels where label.fitLines() { changed = true }
             if !changed { break }
         }
         let height = max(scroll.contentSize.height, ceil(column.fittingSize.height) + 72)
@@ -206,7 +206,7 @@ final class MacScreenHomeView: MacScreenThemedView {
         }
         if let sharing = snapshot.sharing { MacScreenStack.addFullWidth(sharingSection(sharing, look: snapshot.sharingLook), to: column) }
         if let keyboard = snapshot.keyboard { MacScreenStack.addFullWidth(keyboardSection(keyboard), to: column) }
-        rowCache.endBuild(labels: views(under: column))
+        wrappingLabels.endBuild(views(under: column))
         paint(column)
     }
 
