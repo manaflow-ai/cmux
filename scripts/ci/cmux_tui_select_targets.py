@@ -9,7 +9,8 @@ to the channel.
 
 Reads the plan-build env (TARGET_SET, PACKAGE_NPM, ..., ARTIFACT_PREFIX) and the run's context (REPO_OWNER,
 EVENT_NAME, FORK_PR, GIT_REF, NIGHTLY_RUNNER), and prints `matrix=`, `unix_targets=` and `linux_package_matrix=`
-lines for $GITHUB_OUTPUT. The Linux runner labels are chosen here, not in either workflow. An unset input reads as
+lines for $GITHUB_OUTPUT. plan-build passes LINUX_RUNNER and LINUX_FAT_RUNNER; without them linux_runners() picks
+the same labels (tests/test_cmux_tui_select_targets.py holds it to plan-build's expressions). An unset input reads as
 the workflow input's default (DEFAULTS; tests/test_cmux_tui_select_targets.py holds them to the workflow's).
 """
 
@@ -54,7 +55,11 @@ def linux_runners(env: Mapping[str, str]) -> tuple[str, str]:
 def plan(environ: Mapping[str, str]) -> list[str]:
     """The `key=value` output lines plan-build wrote."""
     env = {k: (environ.get(k) if environ.get(k) is not None else v) for k, v in DEFAULTS.items()}
-    env["LINUX_RUNNER"], env["LINUX_FAT_RUNNER"] = linux_runners({**environ, **env})
+    # plan-build passes its own LINUX_RUNNER and LINUX_FAT_RUNNER expressions; a caller without them gets linux_runners().
+    if "LINUX_RUNNER" in environ:
+        env["LINUX_RUNNER"], env["LINUX_FAT_RUNNER"] = environ["LINUX_RUNNER"], environ.get("LINUX_FAT_RUNNER", "")
+    else:
+        env["LINUX_RUNNER"], env["LINUX_FAT_RUNNER"] = linux_runners({**environ, **env})
     out: list[str] = []
 
     targets = [

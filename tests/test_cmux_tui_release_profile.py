@@ -207,7 +207,9 @@ class ChannelOnlyThinTest(unittest.TestCase):
     def test_the_build_workflow_refuses_thin_outside_the_channel_shape(self):
         jobs = workflow(ROOT / ".github/workflows/cmux-tui-build-package.yml")["jobs"]
         plan = next(step["run"] for step in jobs["plan-build"]["steps"] if step.get("id") == "targets")
-        self.assertIn('lto=thin needs a Linux target_set (linux, linux-x86_64, linux-aarch64), no packages and an artifact_prefix', plan)
+        self.assertIn("scripts/ci/cmux_tui_select_targets.py", plan)
+        script = (ROOT / "scripts/ci/cmux_tui_select_targets.py").read_text()
+        self.assertIn('lto=thin needs a Linux target_set (linux, linux-x86_64, linux-aarch64), no packages and an artifact_prefix', script)
         inputs = workflow(ROOT / ".github/workflows/cmux-tui-build-package.yml")[True]["workflow_call"]["inputs"]
         self.assertEqual(inputs["lto"]["default"], "fat")
         self.assertEqual(inputs["artifact_prefix"]["default"], "")

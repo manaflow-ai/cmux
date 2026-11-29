@@ -537,6 +537,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cmux_machine_channel_lane.py
 
+      - name: Validate the cmux-tui target selection and the channel's targets_matrix
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_cmux_tui_select_targets.py
+
       - name: Validate the journey key migration wiring
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_migrate_journey_key.py
