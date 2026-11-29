@@ -120,6 +120,16 @@ import UIKit
         host.window.isHidden = true
     }
 
+    /// A clock that moves one 60 Hz frame each time it is read.
+    @MainActor
+    final class SteppedClock {
+        private var now = CACurrentMediaTime()
+        func next() -> CFTimeInterval {
+            now += 1.0 / 60
+            return now
+        }
+    }
+
     /// A scroll view whose finger and coasting the test decides.
     final class FingerScrollView: UIScrollView {
         var fingerDown = false
@@ -182,6 +192,11 @@ import UIKit
         let watch = list.observe(\.contentOffset, options: [.new]) { _, change in
             if let y = change.newValue?.y { MainActor.assumeIsolated { offsets.append(y) } }
         }
+        // The slide is timed: on a busy simulator (the full kit run) the main thread misses display
+        // frames and a wall-clock slide ends in one or two. Step its clock one 60 Hz frame per read
+        // (the start, then each frame), so the count below measures the slide, not the machine.
+        let stepped = SteppedClock()
+        refresh.clock = { stepped.next() }
         refresh.endedDecelerating()
         await frames { list.contentInset.top == 0 }
         watch.invalidate()
