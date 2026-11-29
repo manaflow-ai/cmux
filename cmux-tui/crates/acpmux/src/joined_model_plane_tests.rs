@@ -367,3 +367,25 @@ fn a_hub_refusal_reads_as_the_hubs_and_is_continued_not_signed_out() {
     assert_eq!(data["errorKind"], "hub_route.refused");
     assert!(!data["recovery"].as_str().unwrap().contains("Create a new key"));
 }
+
+#[test]
+fn a_failed_credential_read_keeps_the_last_good_one_until_the_join_is_gone() {
+    use super::{KEEP_LAST_FOR, LastGood, Read};
+    let join = Join::of("https://cmux-platform-production.debussy.workers.dev").unwrap();
+    let value = || Zeroizing::new("cmm_test".to_owned());
+    let start = std::time::Instant::now();
+    let mut last = LastGood::default();
+
+    assert!(last.serve(Read::Unread, start).is_none(), "nothing read yet: nothing to keep");
+    assert!(last.serve(Read::Joined(join.clone(), value()), start).is_some());
+    let kept = last.serve(Read::Unread, start + std::time::Duration::from_secs(1));
+    assert_eq!(kept.map(|s| s.name().to_owned()).as_deref(), Some(super::CREDENTIAL_NAME));
+    assert!(
+        last.serve(Read::Unread, start + KEEP_LAST_FOR).is_none(),
+        "reads that keep failing stop serving it at the bound"
+    );
+
+    assert!(last.serve(Read::Joined(join, value()), start).is_some());
+    assert!(last.serve(Read::NotJoined, start).is_none(), "a revoke or leave drops it at once");
+    assert!(last.serve(Read::Unread, start).is_none());
+}
