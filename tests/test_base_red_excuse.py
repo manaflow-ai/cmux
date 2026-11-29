@@ -1,7 +1,9 @@
 """gh-merge-green excuses a red check only when the base branch's latest completed run has the same failures."""
 import ast
+import base64
 import contextlib
 import copy
+import gzip
 import hashlib
 import inspect
 import io
@@ -989,10 +991,15 @@ class GlaedaKeptLog(unittest.TestCase):
     # nothing (cmux#41244's replay: about 150 reads, stopped at 51 runs).
     UNCACHED_LOG_READERS = {
         "base_red_checks.py": "runs in the push workflow with the Actions token (urllib), where no glaeda-gh is",
+        "cmux_tui_artifacts_retry.py": "not switched yet (#64998 reads a failed build leg's log before a rerun): "
+                                       "follow-up to the glaeda job-log cache",
         "ci_receipt.py": "verifies a receipt: it reads the log of a passed job, and glaeda-gh keeps the logs of "
                          "failed jobs only; GitHub is the signer, so the log must come from the Actions API itself",
         "cmux_next_tree_notify.py": "not switched yet: follow-up to the glaeda job-log cache",
         "cmux_tui_tree_handoff.py": "not switched yet: follow-up to the glaeda job-log cache",
+        "cmux_tui_artifacts_retry.py": "not switched yet: follow-up to the glaeda job-log cache",
+        "cmux_tui_channel_heal.py": "not switched yet (cmux#64931 reads a failed run's job logs as "
+                                    "cmux_tui_tree_handoff does): follow-up to the glaeda job-log cache",
         "nightly_ghostty_helper_reuse.py": "not switched yet: follow-up to the glaeda job-log cache",
         "package_bisect.py": "not switched yet: follow-up to the glaeda job-log cache",
         "web_test_failure_census.py": "not switched yet: follow-up to the glaeda job-log cache",
@@ -8889,6 +8896,126 @@ jobs:
 
 
 
+class PushBranchGitHub(FakeGitHub):
+    """cmux#61489 at b5a5a3ad: "cmux-next degenerate lab" runs on pull requests and on pushes to nightly-next alone.
+    Its pull_request run 10 failed job 1; feat-cmux-next has no run of the workflow; nightly-next's push run 20 failed
+    the same job (job 2, FakeGitHub's base red)."""
+
+    PATH = ".github/workflows/cmux-next-degenerate-lab.yml"
+    WORKFLOW = """name: cmux-next degenerate lab
+on:
+  push:
+    branches:
+      - nightly-next
+  pull_request:
+    paths:
+      - scripts/cmux-next/degenerate-lab/**
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: python3 -I scripts/cmux-next/degenerate-lab/lab.py
+"""
+
+    def __init__(self, *, workflow=WORKFLOW, push_conclusion="failure"):
+        super().__init__()
+        self.files = {("feat-cmux-next", self.PATH): workflow}
+        self.run_record = {"id": 10, "workflow_id": 7, "event": "pull_request", "path": self.PATH, "head_sha": HEAD,
+                           "name": "cmux-next degenerate lab", "status": "completed", "conclusion": "failure"}
+        self.push_runs = [{"id": 20, "event": "push", "head_branch": "nightly-next", "status": "completed",
+                           "conclusion": push_conclusion, "head_sha": BASE_SHA, "path": self.PATH,
+                           "name": "cmux-next degenerate lab"}]
+        if push_conclusion != "failure":
+            self.jobs[2] = dict(self.jobs[2], conclusion=push_conclusion)
+            self.jobs[2]["steps"] = [dict(step, conclusion="success") for step in self.jobs[2]["steps"]]
+            self.logs[2] = log(SWIFT, TEST_STEP, "all tests passed")
+
+    def json(self, route, *, paginate=False):
+        if route.endswith("/actions/runs/10"):
+            self.routes.append(route)
+            return copy.deepcopy(self.run_record)
+        if "/actions/workflows/7/runs?" in route:
+            self.routes.append(route)
+            if "branch=nightly-next" in route:
+                runs = copy.deepcopy(self.push_runs)
+                if "&event=" in route:
+                    event = route.split("&event=", 1)[1].split("&", 1)[0]
+                    runs = [run for run in runs if run.get("event") == event]
+                return {"workflow_runs": runs}
+            assert "branch=feat-cmux-next" in route, route
+            return {"workflow_runs": []}
+        if "/pulls?head=" in route:
+            self.routes.append(route)
+            return []
+        if f"/compare/nightly-next...{HEAD}" in route:
+            self.routes.append(route)
+            return {"merge_base_commit": {"sha": BASE_SHA}, "files": []}
+        return super().json(route, paginate=paginate)
+
+    def run(self, args):
+        raise excuse.Refused("GraphQL refused (the broker's mark)")
+
+    def blob(self, repo, ref, path):
+        if (ref, path) not in self.files:
+            raise excuse.Refused(f"{repo}@{ref}: {path} unread")
+        return self.files[(ref, path)]
+
+
+class PushBranchIsTheBase(unittest.TestCase):
+    """A workflow that never runs on the PR's base is judged against the branches it runs on pushes to (its literal
+    `on.push.branches`, push_branch_verdicts): cmux#61489's degenerate-lab reds were refused as "no feat-cmux-next run
+    of its workflow has a verdict for it to compare with" while nightly-next's push runs failed the same jobs."""
+
+    def judge(self, github):
+        return "\n".join(excuse.judge(REPO, "feat-cmux-next", HEAD, [10], github))
+
+    def test_cmux_61489_a_red_shared_with_the_push_branch_is_excused(self):
+        github = PushBranchGitHub()
+        said = self.judge(github)
+        self.assertIn("base for 'cmux-next swift test': workflow 'cmux-next degenerate lab' "
+                      "(cmux-next-degenerate-lab.yml) never runs on feat-cmux-next (no feat-cmux-next run has a "
+                      "verdict for it) but runs on pushes to nightly-next", said)
+        self.assertIn("excused 'cmux-next swift test'", said)
+        self.assertIn("nightly-next run 20", said)
+        self.assertTrue(any("branch=nightly-next" in route for route in github.routes))
+
+    def test_a_pass_on_the_push_branch_is_the_heads_own_red(self):
+        with self.assertRaisesRegex(excuse.Refused, "is not red on nightly-next run 20"):
+            self.judge(PushBranchGitHub(push_conclusion="success"))
+
+    def test_no_verdict_on_the_push_branch_names_it_in_the_refusal(self):
+        github = PushBranchGitHub()
+        github.push_runs = []
+        with self.assertRaisesRegex(excuse.Refused, r"no feat-cmux-next run of its workflow has a verdict for it .*"
+                                                    r"nor on its push branches \(nightly-next\)"):
+            self.judge(github)
+
+    def test_only_literal_push_branches_other_than_the_base_are_read(self):
+        for branches, expected in (("[nightly-next]", ["nightly-next"]),
+                                   ("[feat-cmux-next, nightly-next]", ["nightly-next"]),
+                                   ("['release/*', '!x', nightly-next]", ["nightly-next"]),
+                                   ("[feat-cmux-next]", [])):
+            with self.subTest(branches=branches):
+                workflow = PushBranchGitHub.WORKFLOW.replace("    branches:\n      - nightly-next",
+                                                             f"    branches: {branches}")
+                github = PushBranchGitHub(workflow=workflow)
+                self.assertEqual(excuse.push_branches(REPO, "feat-cmux-next", github.run_record, github), expected)
+        no_push = PushBranchGitHub.WORKFLOW.replace("  push:\n    branches:\n      - nightly-next\n", "")
+        github = PushBranchGitHub(workflow=no_push)
+        self.assertEqual(excuse.push_branches(REPO, "feat-cmux-next", github.run_record, github), [])
+        with self.assertRaisesRegex(excuse.Refused, "no feat-cmux-next run of its workflow has a verdict"):
+            self.judge(github)
+
+    def test_the_pr_heads_copy_never_picks_the_branch_compared_with(self):
+        # A pull request that adds `on.push.branches` to its own copy chooses no base: only BASE's copy is read.
+        github = PushBranchGitHub()
+        github.files = {(HEAD, PushBranchGitHub.PATH): PushBranchGitHub.WORKFLOW}
+        self.assertEqual(excuse.push_branches(REPO, "feat-cmux-next", github.run_record, github), [])
+        with self.assertRaisesRegex(excuse.Refused, "no feat-cmux-next run of its workflow has a verdict"):
+            self.judge(github)
+        self.assertFalse(any("branch=nightly-next" in route for route in github.routes))
+
+
 class RedFromTheOldBaseAfterRetarget(unittest.TestCase):
     """A red whose pull_request(_target) run fired while the pull request had another base, whose workflow at the
     current base has a branch filter excluding that base, is excused (retargeted_red): no run for the current base
@@ -9048,6 +9175,9 @@ class WsCheckGitHub:
                 return [{"jobs": copy.deepcopy(self.jobs[run_id])}]
         if route == f"repos/{self.REPO}/commits?sha=main&per_page={excuse.WS_CHECK_COMMITS}":
             return [{"sha": sha} for sha in self.base_commits]
+        if route.startswith(f"repos/{self.REPO}/commits/") and "/check-runs?" in route:
+            sha = route.split("/commits/", 1)[1].split("/", 1)[0]
+            return {"check_runs": copy.deepcopy(getattr(self, "check_runs", {}).get(sha, []))}
         if route == f"repos/{self.REPO}/compare/main...{HEAD}":
             return {"merge_base_commit": {"sha": self.MERGE_BASE}, "files": [{"filename": f} for f in self.pr_files]}
         if route.startswith(f"repos/{self.REPO}/compare/main...{HEAD}"):
@@ -9379,6 +9509,37 @@ class WsCheckPerTest(unittest.TestCase):
                     self.judge()
                 except excuse.Refused as error:
                     self.assertNotIn("does not match", str(error))
+
+    def test_the_long_discounted_status_form_is_read(self):
+        # 2026-11-26: leo-workspace#11671 (49929317b9) writes a discounted status too long for 139 characters as
+        # "N failed after discounting K on main SHA8: UNIT"; lw#10849 and lw#11409 were refused "names no failed steps"
+        # for it instead of having their own red named.
+        main8 = self.gh.TIP[:8]
+        for description in (f"1 failed after discounting 1 on main {main8}: test_b.py",
+                            f"1 failed after discounting 1 on main {main8}: test_",
+                            f"1 failed after discounting 1 on main {main8}: test_b.py, test_c.py",  # more units
+                            f"1 failed after discounting 1 on main {main8}: test_b.py cmux-cp-1; log x"):  # a host
+            with self.subTest(description=description):
+                self.discounted_red(description)
+                with self.assertRaisesRegex(excuse.Refused, "test_b"):  # read, and test_b is the head's own red
+                    self.judge()
+                try:
+                    self.judge()
+                except excuse.Refused as error:
+                    self.assertNotIn("does not match", str(error))
+                    self.assertNotIn("names no failed steps", str(error))
+
+    def test_a_long_discounted_status_the_log_does_not_bear_out_is_refused(self):
+        main8 = self.gh.TIP[:8]
+        for description in (f"2 failed after discounting 1 on main {main8}: test_b.py",  # own count
+                            f"1 failed after discounting 2 on main {main8}: test_b.py",  # discounted count
+                            f"1 failed after discounting 1 on main {'0' * 8}: test_b.py",  # main
+                            f"1 failed after discounting 1 on main {main8}: test_c.py",  # unit
+                            f"1 failed after discounting 1 on main {main8}: test_b.pyc"):  # not the unit
+            with self.subTest(description=description):
+                self.discounted_red(description)
+                with self.assertRaisesRegex(excuse.Refused, "does not match run 1's WS_CHECK_RESULT"):
+                    self.judge()
 
     def test_a_discounted_status_that_the_log_does_not_bear_out_is_refused(self):
         own = f"{self.DEPLOY} [test_b.py]"
@@ -10169,6 +10330,58 @@ class WsCheckLocalRun(unittest.TestCase):
         self.TREE = "1" * 40
         self.keep()
         with self.assertRaisesRegex(excuse.Refused, "it tested another base or head"):
+            self.judge()
+
+
+class WsCheckLaneVerdictLines(unittest.TestCase):
+    """2026-11-26: land-judge refused lw#11366 and lw#8853 "its status links nothing": a lane VM ran their ws-check in
+    place, and its log was kept only on the host that judged it. A red lane run now publishes its verdict lines as a
+    check run by the statuses App (leo-workspace tools/ws-check publish_lane_verdict), read wherever land-judge runs."""
+    VM = "gcp-agent-lane-15"
+    RED, SNAPSHOT, TREE, RUN = WsCheckLocalRun.RED, WsCheckLocalRun.SNAPSHOT, WsCheckLocalRun.TREE, WsCheckLocalRun.RUN
+
+    def setUp(self):
+        WsCheckLocalRun.setUp(self)  # HEAD red, main red the same way, the status linking nothing, no kept record
+        status = self.gh.statuses[HEAD][0]
+        status["description"] += f" [{self.VM}; log lane-logs/{HEAD[:8]}.log]"  # lane_tag's suffix
+
+    def publish(self, *, slug="quota-goblin-9000", sha=HEAD, state="failure", rev=None, lines=None, name=None):
+        body = {"sha": sha, "rev": rev or self.SNAPSHOT, "tree": self.TREE, "main": self.gh.TIP, "vm": self.VM,
+                "state": state, "lines": base64.b64encode(gzip.compress("\n".join(
+                    self.lines if lines is None else lines).encode())).decode()}
+        self.gh.check_runs = {HEAD: [{"id": 5, "name": name or excuse.WS_CHECK_LANE_CHECK, "head_sha": HEAD,
+                                      "status": "completed", "conclusion": "neutral",
+                                      "completed_at": "2026-11-26T10:00:00Z", "app": {"slug": slug},
+                                      "output": {"text": json.dumps(body)}}]}
+
+    def judge(self):
+        return excuse.judge(self.gh.REPO, "main", HEAD, [], self.gh)
+
+    def test_published_verdict_lines_are_read_and_a_base_red_excused(self):
+        self.publish()
+        self.assertIn(f"excused 'ws-check': every failure on {HEAD[:12]} is red on main too", self.judge()[0])
+        self.assertIn((HEAD, self.gh.TIP, True), self.squashed, "held to the whole merge the VM tested")
+
+    def test_none_published_is_refused_naming_the_check(self):
+        with self.assertRaisesRegex(excuse.Refused, "nor did a lane VM publish its verdict lines"):
+            self.judge()
+
+    def test_a_check_run_not_held_to_the_app_head_and_verdict_is_not_read(self):
+        for kwargs in ({"slug": "someone-else"}, {"sha": "b" * 40}, {"state": "success"},
+                       {"name": "ws-check"}):
+            with self.subTest(**kwargs):
+                self.publish(**kwargs)
+                with self.assertRaisesRegex(excuse.Refused, "nor did a lane VM publish"):
+                    self.judge()
+
+    def test_lines_naming_another_merge_are_refused(self):
+        self.publish(rev="4" * 40)
+        with self.assertRaisesRegex(excuse.Refused, "name another head"):
+            self.judge()
+
+    def test_a_published_own_red_is_still_refused(self):
+        self.publish(lines=[line.replace("test_a", "test_b") for line in self.lines])
+        with self.assertRaisesRegex(excuse.Refused, r"1 failure\(s\) not on main: .*test_b"):
             self.judge()
 
 
@@ -18994,7 +19207,7 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "cmux-next-media.yml", "cmux-next-hot-verify.yml", "cmux-next-motion-golden.yml", "cmux-next-remote-daemon.yml",
             "cmux-next-shell-integration.yml", "cmux-next-shim-cpp.yml", "cmux-tui-sdks.yml", "cmux-tui-spec.yml",
             "cmux-tui-windows-check.yml", "cmux-vm-clients.yml", "cmux-vm-cloud.yml", "cmux-vm.yml", "cmux-vnc.yml",
-            "fleet-rd-host-macos.yml", "gallery-advisory.yml",
+            "fleet-test-compile.yml", "fleet-rd-host-macos.yml", "gallery-advisory.yml",
             "gallery-health.yml",
             "ios-e2e.yml", "ios-reliability-matrix.yml", "ios-review-gate.yml", "iroh-v2.yml", "mux.yml",
             "nightly-next-canary.yml", "nightly-next-launch-smoke.yml",
@@ -19003,6 +19216,9 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "terminal-hang-diagnostics.yml", "test-ios.yml", "web-complexity.yml",
             "web-validation.yml", "cmux-next-ios-kit.yml", "cmux-actions.yml",
             "agent-brands.yml",
+            # The browser-host release (cmux#65808): on PRs only its version job runs, generating the Linux
+            # notices the build packages; a red reads the crate graph and its licenses.
+            "cmux-browser-host-release.yml",
             # React Doctor (da29cd0a): a ratchet over the React projects' own code.
             "cmux-next-react-doctor.yml",
             # The tab switch check: a display Mac measures the pull request head's tab switches (advisory).
@@ -19020,11 +19236,15 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "measure-swift-typecheck.yml",
             # The Nightly auto-update e2e (#62005): a PR touching it runs it against the live Nightly feed.
             "nightly-next-update-e2e.yml",
+            # Its stable-channel twin (ask-3683): the same harness, --channel stable, against the live Stable feed.
+            "stable-next-update-e2e.yml",
             # The chat-size ladder (#63929): the 1 MB and 1 GB chats' ratio, base vs head in one job (advisory).
             "chat-size-ladder.yml",
             # iOS product UI on a fleet simulator: the gesture-conflict suite (#52373) and the composer and terminal
             # keyboard screenshot loop (#62182).
             "cmux-next-ios-gestures.yml", "ios-sim-screenshot-loop.yml",
+            # The vault proven on staging with no Mac (cmux#56893): a product end-to-end run, not a guard.
+            "vault-e2e.yml",
             # Push-only checks that also run, advisory and path-gated, on PRs into feat-cmux-next (#47445): the
             # acpmux simulator sweep, Chief's evals, the mobile FFI, the cmux-next terminal and the Windows RD host.
             "acpmux-sim-sweep.yml", "chief-evals.yml", "cmux-mobile-ffi.yml", "cmux-next-terminal.yml",
