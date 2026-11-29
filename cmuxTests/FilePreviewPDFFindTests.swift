@@ -56,7 +56,7 @@ struct FilePreviewPDFFindTests {
         #expect(pdfView.highlightedSelections?.isEmpty ?? true, "Hiding find must clear match highlights")
     }
 
-    @Test
+    @Test(.timeLimit(.minutes(1)))
     func reloadedDocumentReplacesStaleMatchesWithoutMovingViewport() async throws {
         let fileURL = Self.temporaryPDFURL()
         try Self.pdfData("Needle one\nplain line\nneedle two\n").write(to: fileURL)
@@ -99,6 +99,7 @@ struct FilePreviewPDFFindTests {
             focus: true
         ))
         try #require(panel.previewMode == .pdf && panel.isFileUnavailable)
+        try #require(workspace.focusedPanelId == panel.id)
 
         #expect(!manager.startSearch(), "A PDF showing File unavailable has no find bar to open")
         #expect(!manager.isFindVisible)
