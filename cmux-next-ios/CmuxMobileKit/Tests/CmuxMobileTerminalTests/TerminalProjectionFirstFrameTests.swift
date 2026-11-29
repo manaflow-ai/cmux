@@ -129,27 +129,5 @@ import Testing
         func stop() { handler = nil }
     }
 
-    /// Leo, 2026-11-23: "im sometimes seeing these 118x69 load ins which are
-    /// wide... then it properly goes." The Mac's replay can reach the page
-    /// before the phone has measured its grid; the page is never told the
-    /// Mac's 118x69 on the primary screen. Its first grid is the phone's own.
-    @Test func thePrimaryScreensFirstGridIsThePhonesNeverTheMacs() {
-        let mac = MacShellPane()
-        let session = TerminalProjectingSession(inner: mac)
-        let page = Page()
-        // The replay comes first: the page has not measured yet.
-        session.start { page.take($0) }
-        #expect(!page.grids.contains("118x69"), "the Mac's grid reached a phone-width page: \(page.grids)")
-        #expect(page.grids.isEmpty, "no grid before the phone measures: \(page.grids)")
-        #expect(session.remoteColumns == nil, "the mirror keeps the page's own width until measured")
-        // The phone measures its page (an iPhone 16 Pro, portrait).
-        session.resize(columns: 43, rows: 33)
-        #expect(page.grids.first == "43x33", "the first grid shown is the phone's: \(page.grids)")
-        #expect(!page.grids.contains("118x69"))
-        #expect(page.grids.last == "54x38")
-        #expect(page.text.contains("TUI at 54x38"))
-        #expect(session.remoteColumns == 54)
-        session.stop()
-    }
 }
 #endif

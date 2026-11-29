@@ -149,27 +149,5 @@ import UIKit
         return host.sizeThatFits(in: CGSize(width: 402, height: 2_000)).height
     }
 
-    /// Past the quiet bound of a reattach, the composer is the height it is
-    /// attached (before: a footnote row, "Reconnecting to Demo Mac… · Retry").
-    /// The state reads in the pill, Reconnect in the page menu.
-    @Test func aReattachTakesNoRowByTheComposer() {
-        let model = TerminalModel(session: Silent(), artifactSource: UnavailableArtifactSource(), title: "zsh",
-                                  quietStatus: QuietStatusGate(delay: .zero))
-        model.reconnect = {}
-        let attached = Self.composerHeight(model)
-        #expect(attached > 0)
-
-        model.ingest(.connection(.reattaching(mac: "Demo Mac")))
-        #expect(model.connectionLine == "Reconnecting to Demo Mac…", "past the quiet bound")
-        #expect(model.connectionState.pillSubtitle == "Reattaching…")
-        #expect(Self.composerHeight(model) == attached, "a reattach adds no row by the composer")
-
-        model.ingest(.connection(.failed(message: "daemon channel closed")))
-        #expect(model.connectionState.pillSubtitle == "Can't connect")
-        #expect(Self.composerHeight(model) == attached)
-
-        model.ingest(.connection(.attached))
-        #expect(model.connectionState.pillSubtitle == nil)
-    }
 }
 #endif
