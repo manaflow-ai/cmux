@@ -35,9 +35,7 @@ public struct ConnectionBannerState: Sendable, Hashable {
     }
 
     public static func reconnecting(to mac: String, identity: String? = nil) -> Self { Self(symbol: nil, showsSpinner: true, text: "Reconnecting…", identity: identity ?? mac, chipKind: .reconnecting, macName: mac) }
-    /// This iPhone has no network. No Retry: there is nothing to retry until the network comes
-    /// back, and then the links redial by themselves (`LiveCoordinator.networkPathChanged`).
-    public static let offline = Self(symbol: "wifi.slash", showsSpinner: false, text: "Offline", chipKind: .offline)
+    public static let offline = Self(symbol: "wifi.slash", showsSpinner: false, text: "Offline", offersRetry: true, chipKind: .offline)
     public static func macOffline(_ mac: String, identity: String? = nil) -> Self { Self(symbol: "moon.zzz", showsSpinner: false, text: "Offline", offersRetry: true, identity: identity ?? mac, chipKind: .macOffline, macName: mac) }
     public static let connected = Self(symbol: "checkmark", showsSpinner: false, text: "Connected")
     public static func connecting(to mac: String, identity: String? = nil) -> Self { Self(symbol: nil, showsSpinner: true, text: "Reconnecting…", identity: identity ?? mac, chipKind: .reconnecting, macName: mac) }
