@@ -14,6 +14,10 @@ import { REACT_COMPILER_TARGET } from "../reactCompiler.mjs";
  *     const [promptText] = useState(() => new PromptText());
  *     ... value: promptText.getText(),   // cached on `promptText`: a send's clear never reaches the field
  *
+ * A call with an argument that changes is recomputed when the argument changes, so a cache keyed by
+ * its arguments (`ranking.read(sessions, ...)`) passes; the rule is about calls with no arguments, or
+ * only literals, whose answer comes from state the compiler cannot see.
+ *
  * jsdom tests run uncompiled code, so they pass on this; only the shipped (compiled) bundle breaks.
  *
  * This compiles each file as the build does (babel-plugin-react-compiler, `REACT_COMPILER_TARGET`) and
@@ -134,6 +138,10 @@ export function findStableRefReads(file, source) {
               const binding = callPath.scope.getBinding(object.name);
               const how = binding && stable.get(binding);
               if (!how) return;
+              // A call with an argument that changes is recomputed when it changes (a cache keyed by
+              // its arguments, like ChiefRanking.read(sessions, ...)); only one with none, or only
+              // literals, reads hidden state the compiler cannot see change.
+              if (!callPath.node.arguments.every(isLiteralArgument)) return;
               const method = callee.property.type === "Identifier" ? callee.property.name : "[…]";
               const line = sourceLine(source, callPath.node.loc?.start.line, `${object.name}.${method}(`);
               if (allowed(source, line)) return;
@@ -148,6 +156,18 @@ export function findStableRefReads(file, source) {
     },
   });
   return found;
+}
+
+/** @param {any} node */
+function isLiteralArgument(node) {
+  return (
+    node.type === "StringLiteral" ||
+    node.type === "NumericLiteral" ||
+    node.type === "BooleanLiteral" ||
+    node.type === "NullLiteral" ||
+    (node.type === "TemplateLiteral" && node.expressions.length === 0) ||
+    (node.type === "Identifier" && node.name === "undefined")
+  );
 }
 
 /** A compiled memo block's test reads the compiler's cache, `$[n]`. @param {any} test */
