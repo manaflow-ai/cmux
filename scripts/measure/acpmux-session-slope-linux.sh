@@ -136,7 +136,10 @@ PY
     sudo -n perf report -i "$run/perf.data" --no-children --sort symbol --stdio --percent-limit 0.7 2>/dev/null \
       | grep -v '^#' | grep -v '^$' | grep -E '^ +[0-9]' | head -45 | sed "s/^/PERF n=$n /"
     # Inclusive time per acpmux function: fold each sample's stack ourselves (each function counted once per sample).
-    sudo -n perf script -i "$run/perf.data" -F ip,sym 2>/dev/null | python3 -I -c '
+    # One pass over the samples, inlined frames not resolved (addr2line per frame took a 25-session profile past the
+    # job's hour), bounded; both folds below read it.
+    sudo -n timeout 900 perf script --no-inline -i "$run/perf.data" -F ip,sym >"$run/perf.txt" 2>/dev/null
+    python3 -I -c '
 import sys, collections, re
 inc = collections.Counter(); total = 0; seen = set()
 def flush():
@@ -154,10 +157,10 @@ for line in sys.stdin:
     if "acpmux" in sym or "coord" in sym: seen.add(sym[:150])
 flush()
 for f, c in inc.most_common(60): print("%5.1f%% %s" % (100.0 * c / max(total, 1), f))
-' | sed "s/^/PERF-INCL n=$n /"
+' <"$run/perf.txt" | sed "s/^/PERF-INCL n=$n /"
     # Each sample charged to its nearest named acpmux function (leaf first), and the kernel/libc leaves by who calls
     # them: which acpmux code pays for the malloc, the path walks (__d_lookup_rcu) and the map drops.
-    sudo -n perf script -i "$run/perf.data" -F ip,sym 2>/dev/null | python3 -I -c '
+    python3 -I -c '
 import sys, collections, re
 near = collections.Counter(); pair = collections.Counter(); total = 0; stack = []
 name = re.compile(r"^<?(acpmux|cmux_[a-z_]+)::")
@@ -178,7 +181,7 @@ for line in sys.stdin:
 flush()
 for f, c in near.most_common(40): print("NEAR %5.1f%% %s" % (100.0 * c / max(total, 1), f))
 for (leaf, f), c in pair.most_common(40): print("LEAF %5.1f%% %s <- %s" % (100.0 * c / max(total, 1), leaf, f))
-' | sed "s/^/PERF-BY n=$n /"
+' <"$run/perf.txt" | sed "s/^/PERF-BY n=$n /"
     sudo -n chmod a+r "$run/perf.data" 2>/dev/null || true
   fi
   tail -n 5 "$run/drive.log" | sed "s/^/DRIVE n=$n /"
