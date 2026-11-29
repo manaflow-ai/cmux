@@ -19,16 +19,16 @@ pub(super) fn tools() -> Vec<Value> {
     vec![
         json!({
             "name": "race_start",
-            "description": "Best-of-N: run one task as several attempts, each a sub-session in its own git worktree, then a reviewer picks one. Returns the race id at once; race_show reads it. Losing worktrees are kept.",
+            "description": "Best-of-N: one task as several attempts, each a sub-session of this chat in its own git worktree, then an independent reviewer picks one. One model with attempts (4 of codex) or several models. Returns the race id at once; race_show reads its state and pick. Losing worktrees stay.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "prompt": {"type": "string", "description": "The task every attempt works on."},
                     "models": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "HARNESS[/MODEL] per candidate, e.g. [\"codex\"] or [\"claude/opus\", \"codex/gpt-5.5\"]."},
-                    "attempts": {"type": "integer", "minimum": 1, "maximum": MAX_ATTEMPTS, "description": "Per model (default 1; one model needs 2+)."},
-                    "reviewer": {"type": "string", "description": "HARNESS[/MODEL] of the reviewer."},
-                    "effort": {"type": "string", "description": "Thinking effort of the attempts (default: each harness's)."},
-                    "hints": {"type": "array", "items": {"type": "string"}, "description": "A plan hint per candidate, in order, put before the task so attempts diverge."},
+                    "attempts": {"type": "integer", "minimum": 1, "maximum": MAX_ATTEMPTS, "description": "Attempts per model (default 1; one model needs 2+)."},
+                    "reviewer": {"type": "string", "description": "HARNESS[/MODEL] of the reviewer that picks the winner."},
+                    "effort": {"type": "string", "description": "Attempts' thinking effort (default: each harness's)."},
+                    "hints": {"type": "array", "items": {"type": "string"}, "description": "A plan hint per candidate (each model's attempts together), put before the task so attempts diverge; \"\" leaves it alone."},
                     "reviewer_effort": {"type": "string", "description": "Thinking effort of the reviewer."}
                 },
                 "required": ["prompt", "models", "reviewer"]
@@ -36,7 +36,7 @@ pub(super) fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "race_show",
-            "description": "Read a race this chat started: its state, each attempt's state, worktree and summary, and the pick. Without race_id, lists them.",
+            "description": "Read a race this chat started: its state, each attempt's state, worktree and summary, and the reviewer's pick and reason. No race_id: this chat's races.",
             "inputSchema": {
                 "type": "object",
                 "properties": {"race_id": {"type": "string", "description": "The id race_start returned."}}

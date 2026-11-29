@@ -1,3 +1,4 @@
+use crate::home_fs::symlink;
 use anyhow::{Result, anyhow};
 use std::path::{Path, PathBuf};
 use tokio::process::Command;
@@ -49,11 +50,11 @@ pub(super) fn isolate(
         if session.is_some() {
             let sessions = native_home.join("sessions");
             crate::home_fs::create_dir_all(&sessions, 0o700)?;
-            crate::home_fs::symlink(&sessions, home.path().join("sessions"))?;
+            symlink(&sessions, home.path().join("sessions"))?;
         }
         let requirements = native_home.join("requirements.toml");
         if requirements.try_exists()? {
-            crate::home_fs::symlink(&requirements, home.path().join("requirements.toml"))?;
+            symlink(&requirements, home.path().join("requirements.toml"))?;
         }
     }
     for name in [

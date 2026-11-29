@@ -45,7 +45,7 @@ Run it on cmux-ci (`cmux-ci test -- ...`), never on a person's Mac. Values are t
 
 ## Reading a slow reconnect against it
 
-- Under 10.5 s: one dead-link notice and at most one failed ssh attempt. Normal.
+- Under 6.5 s: one dead-link notice and at most one failed ssh attempt. Normal.
 - 18 to 30 s: the sums above reach this only through the slow ssh connect (a banner timeout or a waking
   machine sets it, `Peer::ssh_connect_secs`) or a silence budget that grew for a peer that answered late
   (`SilenceBudget`). Check the run's log for `banner` and for the budget before blaming the network.

@@ -29,30 +29,31 @@ fn starved_time_sums_over_the_window_and_old_seconds_fall_out() {
 /// again when one does.
 #[test]
 fn the_canary_sleeps_while_no_link_loop_watches() {
-    // This test's own meter and gate, leaked for the canary's `'static` borrows: no static,
-    // so no other test reaches them.
-    let meter: &'static Starved = Box::leak(Box::default());
-    let gate: &'static Gate = Box::leak(Box::new(Gate::new()));
+    // test-hook-allow: holds no hook; this test's own meter, 'static only because the canary borrows it
+    static METER: OnceLock<Starved> = OnceLock::new();
+    // test-hook-allow: holds no hook; this test's own canary gate, 'static only because the canary borrows it
+    static GATE: Gate = Gate::new();
+    let meter = METER.get_or_init(Starved::default);
     let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
     rt.block_on(async {
-        let watch = gate.watch();
-        let canary = tokio::spawn(canary(meter, gate));
+        let watch = GATE.watch();
+        let canary = tokio::spawn(canary(meter, &GATE));
         tokio::time::sleep(TICK * 3).await;
-        assert!(gate.ticks() >= 1, "it runs while watched");
+        assert!(GATE.ticks() >= 1, "it runs while watched");
         drop(watch);
         // The tick under way ends; then it waits.
         tokio::time::sleep(TICK * 2).await;
-        let resting = gate.ticks();
+        let resting = GATE.ticks();
         tokio::time::sleep(Duration::from_secs(1)).await;
         assert_eq!(
-            gate.ticks(),
+            GATE.ticks(),
             resting,
             "it woke {} times in 1 s with no watcher",
-            gate.ticks() - resting
+            GATE.ticks() - resting
         );
-        let _again = gate.watch();
+        let _again = GATE.watch();
         tokio::time::sleep(TICK * 3).await;
-        assert!(gate.ticks() > resting, "a new watcher wakes it");
+        assert!(GATE.ticks() > resting, "a new watcher wakes it");
         canary.abort();
     });
 }
@@ -60,14 +61,15 @@ fn the_canary_sleeps_while_no_link_loop_watches() {
 /// A runtime whose one thread is blocked 1.5 s: the canary's next wake records it.
 #[test]
 fn a_blocked_runtime_reads_as_starved() {
-    // This test's own meter and gate, leaked for the canary's `'static` borrows: no static,
-    // so no other test reaches them.
-    let meter: &'static Starved = Box::leak(Box::default());
-    let gate: &'static Gate = Box::leak(Box::new(Gate::new()));
+    // test-hook-allow: holds no hook; this test's own meter, 'static only because the canary borrows it
+    static METER: OnceLock<Starved> = OnceLock::new();
+    // test-hook-allow: holds no hook; this test's own canary gate, 'static only because the canary borrows it
+    static GATE: Gate = Gate::new();
+    let meter = METER.get_or_init(Starved::default);
     let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
     rt.block_on(async {
-        let _watch = gate.watch();
-        let canary = tokio::spawn(canary(meter, gate));
+        let _watch = GATE.watch();
+        let canary = tokio::spawn(canary(meter, &GATE));
         tokio::time::sleep(Duration::from_millis(20)).await;
         std::thread::sleep(Duration::from_millis(1500));
         tokio::time::sleep(Duration::from_millis(250)).await;

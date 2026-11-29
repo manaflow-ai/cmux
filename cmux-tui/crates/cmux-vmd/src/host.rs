@@ -28,7 +28,7 @@ use serde_json::json;
 use crate::net::{self, Egress, Slot};
 mod capacity;
 use crate::proto::{GuestRequest, GuestResponse};
-use crate::{cmd, fc, vsock};
+use crate::{cmd, console, fc, vsock};
 use capacity::contract_capacity;
 
 #[derive(Debug)]
@@ -270,6 +270,9 @@ pub const IDLE_PAUSE_LABEL: &str = "cmux.vmd/idle-pause-seconds";
 
 /// How often the idle-pause sweep looks.
 const IDLE_SWEEP: Duration = Duration::from_secs(1);
+/// How often each console.log is cut back under [`console::MAX`]; a serial console writes far
+/// less than that cap in this time.
+const CONSOLE_SWEEP: Duration = Duration::from_millis(500);
 
 /// One guest call counted in flight until it drops, then the machine's activity time.
 struct InFlight<'a> {
@@ -279,14 +282,20 @@ struct InFlight<'a> {
 
 impl Drop for InFlight<'_> {
     fn drop(&mut self) {
-        let mut st = self.host.lock_state();
-        if let Some(n) = st.inflight.get_mut(&self.id) {
-            *n = n.saturating_sub(1);
-            if *n == 0 {
-                st.inflight.remove(&self.id);
-            }
-        }
-        st.last_active.insert(self.id.clone(), Instant::now());
+        self.host.end_call(&self.id);
+    }
+}
+
+/// A machine kept awake (counted busy, so no idle pause) until this drops, then its activity
+/// time: a forwarded connection holds one while it is open.
+pub struct Awake {
+    host: Arc<Host>,
+    id: String,
+}
+
+impl Drop for Awake {
+    fn drop(&mut self) {
+        self.host.end_call(&self.id);
     }
 }
 
@@ -460,6 +469,28 @@ impl Host {
                 tick.tick().await;
                 let Some(host) = weak.upgrade() else { return };
                 host.pause_idle(Instant::now()).await;
+            }
+        });
+        let weak = Arc::downgrade(&host);
+        host.scope.spawn_until_cancelled("console-cap", async move {
+            let mut tick = tokio::time::interval(CONSOLE_SWEEP);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tick.tick().await;
+                let Some(host) = weak.upgrade() else { return };
+                let logs: Vec<PathBuf> = {
+                    let ids: Vec<String> = host.lock_state().machines.keys().cloned().collect();
+                    ids.iter().map(|id| host.machine_dir(id).join("console.log")).collect()
+                };
+                drop(host);
+                let _ = tokio::task::spawn_blocking(move || {
+                    for log in logs {
+                        if let Err(e) = console::trim(&log, console::MAX, console::KEEP) {
+                            eprintln!("cmux-vmd: capping {} failed: {e}", log.display());
+                        }
+                    }
+                })
+                .await;
             }
         });
         Ok(host)
@@ -697,7 +728,7 @@ impl Host {
     /// Start Firecracker for machine `id` inside `slot`'s namespace; returns its pid once the API
     /// socket is up.
     async fn spawn_firecracker(&self, dir: &Path, slot: &Slot) -> Result<u32> {
-        let log = std::fs::File::create(dir.join("console.log"))?;
+        let log = console::open(&dir.join("console.log"))?;
         let mut c = cmux_process::Command::new("ip");
         c.args(["netns", "exec", &slot.netns()])
             .arg(&self.cfg.firecracker)
@@ -1297,6 +1328,27 @@ impl Host {
         Ok(call)
     }
 
+    /// Resume `id` if it is paused and keep it busy until the guard drops, as a guest call does.
+    pub async fn hold_awake(self: &Arc<Self>, id: &str) -> Result<Awake> {
+        let call = std::mem::ManuallyDrop::new(
+            self.begin_guest_call(id, "forward a connection to").await?,
+        );
+        // The count `call` took moves to the owned guard, which ends it.
+        Ok(Awake { host: self.clone(), id: call.id.clone() })
+    }
+
+    /// End one counted call of `id`: drop it from in flight and mark the machine active now.
+    fn end_call(&self, id: &str) {
+        let mut st = self.lock_state();
+        if let Some(n) = st.inflight.get_mut(id) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                st.inflight.remove(id);
+            }
+        }
+        st.last_active.insert(id.to_owned(), Instant::now());
+    }
+
     /// The idle-pause window of `m`, or None when it has none: its label, else the host's.
     fn idle_window(&self, m: &MachineMeta) -> Option<Duration> {
         let own = m.labels.get(IDLE_PAUSE_LABEL).and_then(|v| v.trim().parse::<u64>().ok());
@@ -1419,8 +1471,7 @@ impl Host {
 }
 
 fn tail(path: &Path, max: usize) -> String {
-    let b = std::fs::read(path).unwrap_or_default();
-    String::from_utf8_lossy(b.get(b.len().saturating_sub(max)..).unwrap_or_default()).into_owned()
+    console::tail(path, max)
 }
 
 #[cfg(test)]

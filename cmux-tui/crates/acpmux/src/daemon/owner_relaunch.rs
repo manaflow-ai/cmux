@@ -42,7 +42,7 @@ pub(crate) fn expect_in(home: &Path, within: Duration, reason: &str) -> std::io:
         "pid": std::process::id(),
     });
     crate::home_fs::create_dirs(home)?;
-    // Made whole through the held home: a new copy beside it, renamed over it.
+    // A new copy beside the marker, renamed over it, through the held home.
     crate::home_fs::write(path_in(home), body.to_string())
 }
 

@@ -311,7 +311,8 @@ impl Tracker {
         else {
             return false;
         };
-        // `home_fs::write` fills a copy beside it and renames it over, leaving no copy on error.
+        // `home_fs::write` fills a new copy beside it and renames it over, through the held home;
+        // a failed write leaves the last save and no copy behind.
         let written = path.parent().is_some_and(|dir| crate::home_fs::create_dirs(dir).is_ok())
             && crate::home_fs::write(path, &bytes).is_ok();
         if !written {
