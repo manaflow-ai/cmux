@@ -30,6 +30,29 @@ extension TerminalProcessInfoRequest {
             return executable
         }
 
+        /// The program a tab close asks about: ``runningProgram``, except in a background task's terminal
+        /// (`acpmux process show --follow`, AgentPaneProcessViewer). That tab only shows the task: closing it ends the
+        /// view and the task keeps running, so it closes as an idle terminal does. A workspace or window close still
+        /// asks (an incognito one deletes the chat, and its tasks stop).
+        public var programATabCloseAsksAbout: String? { isBackgroundTaskViewer ? nil : runningProgram }
+
+        /// Whether the terminal was spawned as a background task's viewer (on this Mac, or the `/bin/sh -c` one on a
+        /// chat's machine) and the viewer still runs in its foreground. The viewer's words as arguments of another
+        /// program (an editor, `cmux remote exec`) do not count.
+        public var isBackgroundTaskViewer: Bool {
+            guard let command, let executable = foregroundExecutable.map(Self.basename),
+                  Self.backgroundTaskViewerPrograms.contains(executable),
+                  let arguments = command.range(of: Self.backgroundTaskViewerArguments) else { return false }
+            let head = command.prefix(upTo: arguments.lowerBound)
+            return Self.backgroundTaskViewerPrograms.contains(Self.basename(String(head)))
+                || command.hasPrefix("/bin/sh -c ") && head.hasSuffix(#" exec "$b" acp"#)
+        }
+
+        /// What both viewers' spawn commands hold right after the program (AgentPaneProcessViewer's argv, joined).
+        static let backgroundTaskViewerArguments = " process show --follow --session "
+        /// The programs a viewer runs as: acpmux, or the cmux binary that serves it (`cmux-tui` on a Cloud machine).
+        static let backgroundTaskViewerPrograms: Set<String> = ["acpmux", "cmux", "cmux-tui"]
+
         /// Interactive shells a terminal idles in.
         static let shells: Set<String> = ["zsh", "bash", "fish", "sh", "dash", "ksh", "tcsh", "csh", "nu", "xonsh", "elvish", "pwsh", "login"]
 

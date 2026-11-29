@@ -155,6 +155,7 @@ pub mod hypervisor;
 pub mod install_share;
 /// Bounded journal reads reduced once into timestamped replay states.
 pub mod journal_replay;
+pub(crate) mod kept_credential;
 pub mod key_check;
 pub mod memory_follow;
 pub mod model_router;
@@ -445,6 +446,7 @@ pub mod sr2_priority;
 pub mod ssh_config_hosts;
 pub(crate) mod ssh_forward;
 pub(crate) mod ssh_forward_owners;
+pub mod start_refusals;
 pub mod stash;
 pub mod stats;
 pub(crate) mod stderr;
