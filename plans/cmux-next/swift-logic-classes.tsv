@@ -12386,6 +12386,7 @@ CmuxNextSidebar	enum	RustEditMember	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sourc
 CmuxNextSidebar	enum	RustEditNode	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/RustSidebarEdits.swift	RustEditNode: Codable re-declaration of sidebar_edits node enum
 CmuxNextSidebar	enum	RustSidebarClient	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/RustSidebarClient.swift	FFI call wrapper to cmux-layout-reducer-ffi
 CmuxNextSidebar	enum	RustSidebarRules	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/RustSidebarRules.swift	wire structs of the Rust sidebar_rules op (cmux-layout-reducer sidebar_rules.rs) and its FFI call
+CmuxNextSidebar	enum	RustSidebarHoverCard	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/RustSidebarHoverCard.swift	wire structs of the Rust sidebar_hover_card_rules op (cmux-layout-reducer sidebar_hover_card_rules.rs) and its FFI call
 CmuxNextSidebar	enum	SectionContent	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Sections/SidebarRegion.swift	from enum SidebarRegion:10: region enum wire type
 CmuxNextSidebar	enum	SectionFlow	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Sections/SectionFlow.swift	places items on lines for inline/grid arrangements (layout math)
 CmuxNextSidebar	enum	SectionID	0	MIXED	36	64	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Model/SidebarSection.swift	section/machine/status/cost types copy (mirror ~140); cost estimate, redialing, machineCount LOGIC ~78
