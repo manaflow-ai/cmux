@@ -601,12 +601,10 @@ impl Paths {
     /// stream path has been alive [`SSH_STANDBY_AFTER`], and wakes the moment none is alive.
     /// Returns the new active path when standing by changed it (the link moves off ssh).
     pub fn ssh_standby(&mut self, now: u64) -> Option<Option<Via>> {
-        let Some(at) = self.paths.iter().position(|path| path.via == Via::Ssh) else {
-            return None;
-        };
-        if self.paths[at].standby {
+        let standby = self.find_mut(Via::Ssh)?.standby;
+        if standby {
             if !self.owned_alive(now, None) {
-                let path = &mut self.paths[at];
+                let path = self.find_mut(Via::Ssh)?;
                 path.standby = false;
                 path.recover_at = None; // probed at once
                 path.recoveries = 0;
@@ -616,7 +614,7 @@ impl Paths {
         if !self.owned_alive(now, Some(SSH_STANDBY_AFTER)) {
             return None;
         }
-        let path = &mut self.paths[at];
+        let path = self.find_mut(Via::Ssh)?;
         path.standby = true;
         path.dead_at.get_or_insert(now);
         path.up_since = None;
