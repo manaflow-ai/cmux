@@ -19,7 +19,6 @@ import { managedOf, valueOf } from "../store";
 import { ReadOnlyNotice } from "./ReadOnlyBanner";
 import { SearchField } from "./SearchField";
 import { TryOnSlot } from "./TryOnBar";
-import { DoctorNoticeSlot } from "./DoctorNotice";
 import { doctorTreatment } from "../customizeDoctor";
 import { SearchResults } from "./SearchResults";
 import { SectionList } from "./SectionList";
