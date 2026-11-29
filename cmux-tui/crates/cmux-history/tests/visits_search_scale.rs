@@ -96,11 +96,13 @@ fn visits_search_scale() {
         }
         let fill_s = fill.elapsed().as_secs_f64();
         let query = |text: &str| HistoryQuery { text: text.into(), ..HistoryQuery::default() };
-        let cases: [(&str, HistoryQuery); 4] = [
+        let cases: [(&str, HistoryQuery); 6] = [
             ("empty query", query("")),
             ("common word", query("rust")),
             ("one-visit word", query("needle")),
             ("no-match word", query("zzqx")),
+            ("common + rare", query("rust needle")),
+            ("two letters", query("zq")),
         ];
         let (p50, p95) = time(|| {
             std::hint::black_box(stores.profiles().unwrap());
@@ -115,5 +117,36 @@ fn visits_search_scale() {
             });
             println!("visits {n:>7}: {name:<15} p50 {p50:8.3} ms p95 {p95:8.3} ms");
         }
+        // The log's size with the index, without it, and the first open of a log from before it
+        // (schema 5), which builds it.
+        drop(stores);
+        let path = scratch.0.join("visits").join("main.sqlite");
+        let size = || {
+            ["", "-wal"]
+                .iter()
+                .filter_map(|suffix| std::fs::metadata(format!("{}{suffix}", path.display())).ok())
+                .map(|metadata| metadata.len())
+                .sum::<u64>() as f64
+                / 1e6
+        };
+        let connection = rusqlite::Connection::open(&path).unwrap();
+        connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;").unwrap();
+        let indexed_mb = size();
+        let had_index = connection
+            .execute_batch(
+                "DROP TRIGGER visits_fts_insert; DROP TRIGGER visits_fts_delete;
+                 DROP TRIGGER visits_fts_update; DROP TABLE visits_fts;
+                 PRAGMA user_version = 5; VACUUM;",
+            )
+            .is_ok();
+        let plain_mb = size();
+        drop(connection);
+        let open = Instant::now();
+        VisitStores::new(scratch.0.join("visits")).store("main").unwrap();
+        println!(
+            "visits {n:>7}: log {indexed_mb:.1} MB indexed, {plain_mb:.1} MB without (index \
+             present: {had_index}); first open of a schema-5 log {:.1} ms",
+            open.elapsed().as_secs_f64() * 1e3
+        );
     }
 }
