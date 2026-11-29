@@ -29,44 +29,105 @@ args = sys.argv[1:]
 PLAIN = 'read -r d || exit 2; mkdir -p -- "$d"'
 UNPACK = 'tar -xzf "$b" -C "$d"'
 POSIX = "exec /bin/sh -c '"
-if '-W' in args and link:
-    import queue, socket as net, threading, time
-    port, delay = link[0], link[1] / 1000
-    peer = net.create_connection(('127.0.0.1', port))
+def relay(read, write, close, delay):
+    # Each chunk is held `delay` seconds, as a link of that one-way latency holds it.
+    import queue, threading, time
+    held = queue.Queue()
+    def deliver():
+        while True:
+            item = held.get()
+            if item is None:
+                close()
+                return
+            wait = item[0] - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            write(item[1])
+    out = threading.Thread(target=deliver, daemon=True)
+    out.start()
+    while True:
+        try:
+            data = read()
+        except OSError:
+            data = b''
+        if not data:
+            held.put(None)
+            out.join()
+            return
+        held.put((time.monotonic() + delay, data))
+def peer_port():
+    # The peer's WebSocket port and the delay to hold each chunk: `link`'s, else the one the
+    # target's config names whatever port was asked for, held FAKE_SSH_DELAY_MS (the daemon's
+    # env, `view_latency.rs`). None: the target serves no WebSocket.
+    if link:
+        return ('127.0.0.1', link[0]), link[1] / 1000
+    listen = json.loads(pathlib.Path(home, 'config.json').read_text()).get('websocket') or dict()
+    at = listen.get('listen')
+    if not at:
+        return None
+    host, port = at.rsplit(':', 1)
+    return (host, int(port)), int(os.environ.get('FAKE_SSH_DELAY_MS') or 0) / 1000
+def splice(addr, delay, rd, wr, close):
+    # One stream to the peer's port: `rd`/`wr`/`close` are the near end (stdin and stdout for
+    # `-W`, an accepted connection for a master's forward).
+    import socket as net, threading
+    peer = net.create_connection(addr)
     peer.setsockopt(net.IPPROTO_TCP, net.TCP_NODELAY, 1)
+    threading.Thread(
+        target=relay,
+        args=(rd, peer.sendall, lambda: peer.shutdown(net.SHUT_WR), delay),
+        daemon=True).start()
+    relay(lambda: peer.recv(65536), wr, close, delay)
+master = args[args.index('-S') + 1].replace('%%', '%') if '-S' in args else None
+if '-f' in args and '-N' in args and master:
+    # The host's master login (`peer_ssh_channel.rs` `login_argv`): there is no real master, so
+    # its ControlPath stands for one: what a daemon checks before it asks for a forward.
+    pathlib.Path(master).touch()
+    sys.exit(0)
+if '-O' in args and args[args.index('-O') + 1] == 'forward' and master:
+    # A stream over the master (`forward_argv`): listen at the unix socket `-L` names and
+    # forward each connection to the peer's port, as a master does, for as long as the
+    # stand-in master's path lives (the test's home).
+    import socket as net, threading, time
+    local = args[args.index('-L') + 1].split(':', 1)[0]
+    found = peer_port()
+    if not found:
+        sys.exit(1)
+    addr, delay = found
+    if os.fork():
+        deadline = time.monotonic() + 10
+        while not os.path.exists(local) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        sys.exit(0 if os.path.exists(local) else 1)
+    os.setsid()
+    if os.fork():
+        os._exit(0)
+    listener = net.socket(net.AF_UNIX, net.SOCK_STREAM)
+    listener.bind(local)
+    listener.listen(64)
+    listener.settimeout(1)
+    def serve(conn):
+        def write_out(data):
+            conn.sendall(data)
+        try:
+            splice(addr, delay, lambda: conn.recv(65536), write_out,
+                   lambda: conn.shutdown(net.SHUT_WR))
+        except OSError:
+            pass
+        conn.close()
+    while os.path.exists(master):
+        try:
+            conn, _ = listener.accept()
+        except OSError:
+            continue
+        threading.Thread(target=serve, args=(conn,), daemon=True).start()
+    os._exit(0)
+if '-W' in args and link:
     def write_out(data):
         while data:
             data = data[os.write(1, data):]
-    def pump(read, write, close):
-        held = queue.Queue()
-        def deliver():
-            while True:
-                item = held.get()
-                if item is None:
-                    close()
-                    return
-                wait = item[0] - time.monotonic()
-                if wait > 0:
-                    time.sleep(wait)
-                write(item[1])
-        out = threading.Thread(target=deliver, daemon=True)
-        out.start()
-        while True:
-            try:
-                data = read()
-            except OSError:
-                data = b''
-            if not data:
-                held.put(None)
-                out.join()
-                return
-            held.put((time.monotonic() + delay, data))
-    up = threading.Thread(
-        target=pump,
-        args=(lambda: os.read(0, 65536), peer.sendall, lambda: peer.shutdown(net.SHUT_WR)),
-        daemon=True)
-    up.start()
-    pump(lambda: peer.recv(65536), write_out, lambda: None)
+    splice(peer_port()[0], link[1] / 1000, lambda: os.read(0, 65536), write_out,
+           lambda: None)
     os._exit(0)
 if '-L' in args:
     local, remote = args[args.index('-L') + 1].split(':', 1)
@@ -77,50 +138,13 @@ if '-L' in args:
 if '-W' in args:
     # A daemon's own link to its peer (`peer.rs` `tunnel_argv`): this process's stdin and
     # stdout are the peer's WebSocket port, the one its config names whatever port was asked for.
-    import socket as net, threading
-    listen = json.loads(pathlib.Path(home, 'config.json').read_text()).get('websocket') or dict()
-    at = listen.get('listen')
-    if not at:
+    found = peer_port()
+    if not found:
         sys.exit(1)
-    host, port = at.rsplit(':', 1)
-    link = net.create_connection((host, int(port)))
-    link.setsockopt(net.IPPROTO_TCP, net.TCP_NODELAY, 1)
-    # FAKE_SSH_DELAY_MS (the daemon's env): each chunk is held that long in both directions, as
-    # a link of that one-way latency holds it (`view_latency.rs`).
-    delay = int(os.environ.get('FAKE_SSH_DELAY_MS') or 0) / 1000
     def write_out(data):
         while data:
             data = data[os.write(1, data):]
-    def pump(read, write, close):
-        import queue, time
-        held = queue.Queue()
-        def deliver():
-            while True:
-                item = held.get()
-                if item is None:
-                    close()
-                    return
-                wait = item[0] - time.monotonic()
-                if wait > 0:
-                    time.sleep(wait)
-                write(item[1])
-        out = threading.Thread(target=deliver, daemon=True)
-        out.start()
-        while True:
-            try:
-                data = read()
-            except OSError:
-                data = b''
-            if not data:
-                held.put(None)
-                out.join()
-                return
-            held.put((time.monotonic() + delay, data))
-    threading.Thread(
-        target=pump,
-        args=(lambda: os.read(0, 65536), link.sendall, lambda: link.shutdown(net.SHUT_WR)),
-        daemon=True).start()
-    pump(lambda: link.recv(65536), write_out, lambda: None)
+    splice(found[0], found[1], lambda: os.read(0, 65536), write_out, lambda: None)
     sys.exit(0)
 command = args[-1]
 if link and 'cat ~/.acpmux/config.json' in command:
