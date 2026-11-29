@@ -187,6 +187,12 @@ fn lower(schema: &Value) -> (Value, bool) {
             return (lowered, nullable || inner);
         }
         let lowered: Vec<_> = rest.iter().map(|v| lower(v).0).collect();
+        // A union of enums and literals is one enum on the wire: schemars writes an enum with a
+        // `#[serde(other)]` catch-all as `oneOf[enum, const]`. #67458 gave HereDeviceKind one and
+        // the ABI check read `type enum -> untagged_union` (base autofix run 46267761313).
+        if let Some(values) = enum_values(&lowered) {
+            return (json!({ "kind": "enum", "values": values }), nullable);
+        }
         return (json!({ "kind": "untagged_union", "variants": lowered }), nullable);
     }
     let (ty, nullable) = match object.get("type") {
@@ -259,3 +265,22 @@ fn is_null_schema(schema: &Value) -> bool {
 #[cfg(test)]
 #[path = "json_schema_tests.rs"]
 mod tests;
+
+/// The values of a union whose every variant is an enum or a literal, in order and without
+/// repeats; `None` when any variant is another kind.
+fn enum_values(variants: &[Value]) -> Option<Vec<Value>> {
+    let mut values: Vec<Value> = Vec::new();
+    for variant in variants {
+        let these = match variant.get("kind").and_then(Value::as_str)? {
+            "enum" => variant.get("values")?.as_array()?.clone(),
+            "literal" => vec![variant.get("value")?.clone()],
+            _ => return None,
+        };
+        for value in these {
+            if !values.contains(&value) {
+                values.push(value);
+            }
+        }
+    }
+    Some(values)
+}
