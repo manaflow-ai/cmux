@@ -797,7 +797,7 @@ async fn dispatch_as(
 
 /// A Web turn the daemon resumes itself (a paired phone's steer raised it, or its record is gone
 /// and reads as Web) is not a device prompting a Claude chat of this machine: D13 does not refuse
-/// the continuation (fs-agent-lane-23: 429 `auto resume refused: Only the cmux app on this Mac`,
+/// the continuation (one lane VM: 429 `auto resume refused: Only the cmux app on this Mac`,
 /// the chats left `stranded: agent exited`). A person's retry and a plain Web prompt still are.
 #[tokio::test]
 async fn the_daemons_own_resume_of_a_web_turn_is_not_refused_by_d13() {
@@ -811,4 +811,37 @@ async fn the_daemons_own_resume_of_a_web_turn_is_not_refused_by_d13() {
     assert!(refused(dispatch_as(&hub, &session, Some(&manual)).await), "a retry is a person's");
     let own = dispatch_as(&hub, &session, Some(&resume)).await;
     assert!(own.is_ok(), "the daemon's own resume is not held to D13: {own:?}");
+}
+
+#[tokio::test]
+async fn the_persons_retry_of_a_refused_turn_ends_the_agent_every_time() {
+    let (hub, session) = live_retry_chat().await;
+    let refused = "API Error: Unable to connect to API (ECONNREFUSED)";
+    session.meta.lock().unwrap().last_turn = Some(json!({
+        "turnId": "retry-turn", "promptId": "retry-root", "status": "failed",
+        "errorText": refused,
+    }));
+    let generation = session.auto_resume.next_generation();
+    session.auto_resume.lock().replace(Mark::Firing("retry-turn".into(), generation));
+    // Another error keeps the agent: only a refused connection points at a dead process.
+    assert!(
+        !hub.end_refused_before_manual_retry(&session, "retry-turn", "HTTP 503", generation).await
+    );
+    assert!(session.child.lock().await.is_some());
+    // A refused one ends it whatever the attempt, so the resend starts a fresh agent.
+    assert!(hub.end_refused_before_manual_retry(&session, "retry-turn", refused, generation).await);
+    assert!(session.child.lock().await.is_none(), "manual refused retry kept the old agent");
+    assert!(hub.prepare_retry_handoff(&session, "retry-turn", false, generation).await);
+    let logged: Vec<_> = hub
+        .events(&session.id, 0, 100_000)
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.kind == "auto_resume_refused_restart")
+        .map(|r| r.msg)
+        .collect();
+    assert_eq!(logged.len(), 1, "{logged:?}");
+    assert_eq!(logged[0]["manual"], true);
+    assert_eq!(logged[0]["ended"], true);
+    assert!(logged[0].get("attempt").is_none(), "{logged:?}");
+    hub.shutdown_all().await;
 }

@@ -317,23 +317,17 @@ impl Hub {
     ) -> Result<(), RpcError> {
         let refused = {
             let m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
-            self.web_control_verdict_as(
-                session,
-                &m,
-                control,
-                device,
-                is_daemon_resume(provenance),
-            )
-            .and_then(|()| {
-                if cloud_mobile && control == Control::Web && !self.cloud_mobile_mode_asks(&m) {
-                    return Err(RpcError::invalid_params(
-                        "Cloud mobile requires an asking mode (default, plan or ask)",
-                    ));
-                }
-                Ok(())
-            })
-            .and_then(|()| self.full_access_hold(&m, control, device))
-            .err()
+            self.web_control_verdict_as(session, &m, control, device, is_daemon_resume(provenance))
+                .and_then(|()| {
+                    if cloud_mobile && control == Control::Web && !self.cloud_mobile_mode_asks(&m) {
+                        return Err(RpcError::invalid_params(
+                            "Cloud mobile requires an asking mode (default, plan or ask)",
+                        ));
+                    }
+                    Ok(())
+                })
+                .and_then(|()| self.full_access_hold(&m, control, device))
+                .err()
         };
         let refused = match refused {
             Some(e) => Some(e),
@@ -422,7 +416,7 @@ impl Hub {
     /// who sends a prompt, and no device sends this one: the continuation is acpmux's own words.
     /// A cut turn that ran as Web (a paired phone's steer raised it, or its record is gone and
     /// reads as Web) would otherwise be refused on a chat this machine started, and the chat sat
-    /// `stranded: agent exited` (fs-agent-lane-23, 429 refusals in 48 h). Every other Web rule
+    /// `stranded: agent exited` (one lane VM, 429 refusals in 48 h). Every other Web rule
     /// (asking modes, Full access, the sandbox) still holds it.
     pub(crate) fn web_control_verdict_as(
         &self,
