@@ -622,11 +622,10 @@ const WARM_VIEWPORTS = 1;
 const HISTORY_VIEWPORTS = 4;
 
 /// Viewports of history kept above a followed view while its turn runs, with `flatStreamFrames` on
-/// (pinnedLiveLine.ts, off by default): every chase frame's layout, paint, layerize and ResizeObserver
-/// pass walked the HISTORY_VIEWPORTS rows mounted above (about 66 rows, with 3 shown, in a long chat;
-/// 657 vs 174 us a layout at the same dirty rows), so a long chat streamed at about 1.3x an empty
-/// one's CPU. Only the overscan and half a warm step stay above; the rest mount between frames once the reader
-/// leaves the latest row (the warm rows), and the turn ending brings them back.
+/// (pinnedLiveLine.ts, off by default). With HISTORY_VIEWPORTS a long chat mounts about 69 rows (3 shown)
+/// against an empty one's 10, and every chase frame's layout, paint and ResizeObserver pass can reach them.
+/// At 0 both mount 10. The rest mount between frames once the
+/// reader leaves the latest row (the warm rows), and the turn ending brings them back.
 const STREAM_HISTORY_VIEWPORTS = 0;
 
 /// How far the reader scrolls, in viewports, before the warm rows move with them.
