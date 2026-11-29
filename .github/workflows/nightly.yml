@@ -228,7 +228,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          files=(scripts/ci/nightly_runner_preflight.py scripts/ci/deadline_http.py .gitmodules)
+          ci=scripts/ci # fetched, not run here: the job has no checkout yet
+          files=("$ci/nightly_runner_preflight.py" "$ci/deadline_http.py" .gitmodules)
           m="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
           if [ -f "$m/glaeda-verified" ] && [ ! -e "$m/glaeda-repair-pending" ] && git --git-dir="$m" cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null; then
             git --git-dir="$m" archive "$GITHUB_SHA" "${files[@]}" | tar -x -C "$GITHUB_WORKSPACE"; from="the host's git mirror"
