@@ -122,6 +122,6 @@ pub mod parts {
     }
 
     pub fn screen_device_id(mux: &Arc<Mux>) -> Option<String> {
-        mux.control_clients.remote_host.screen_device_id()
+        mux.remote_host.screen_device_id()
     }
 }
