@@ -91,6 +91,10 @@
       "fallback": "unset by default, so a fork pull_request's Linux job (pinned-files-mirror.yml mirror, swift-linux-packages.yml linux-targets) takes GitHub-hosted ubuntu-24.04 in the same runs-on (`vars.CI_FORK_LINUX_RUNNER || 'ubuntu-24.04'`); it is read only on a pull_request from a fork, never on a push or a same-repository pull_request, which take cmux-linux. Clearing it puts fork runs back on ubuntu-24.04",
       "after_minutes": 5
     },
+    "CI_OVERFLOW_LINUX": {
+      "fallback": "an overflow switch, not a host: unset (the default), the Linux jobs that read it take cmux-linux, the shared Linux pool label (vars.CI_OVERFLOW_LINUX || 'cmux-linux'; scripts/ci/one_linux_label.py); an operator sets it to a Blacksmith Linux label only during a pool outage and deletes it after, which puts new runs back on cmux-linux",
+      "after_minutes": 5
+    },
     "CI_RELEASE_PIN_SLOT": {
       "fallback": "an off switch, not a host: unset sends app-ffi-release's build to glaeda-nightly-std-xcode-26.6, one nightly slot runner on every owned std mini (not one host); `off` restores the promote pool, vars.CI_SIDE_LANE_RUNNER and Blacksmith routes after it",
       "after_minutes": 5
