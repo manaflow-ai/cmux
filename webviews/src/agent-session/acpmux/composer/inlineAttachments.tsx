@@ -2,7 +2,7 @@
 // at the caret; resolution fills the same node. Deletion takes the payload out, undo restores it,
 // and moving a node preserves its place among text. Settings can draw these same payloads in the
 // strip instead, without rewriting the draft or its sent order.
-import { memo, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import {
   type ComposerAttachment,
@@ -11,25 +11,11 @@ import {
   inlineCopyParent,
   orderedByMarks,
 } from "../attachments";
-import { ContextMenu } from "../../../ui/ContextMenu";
-import { FileDoc, ImageIcon, PlayTriangle } from "../conversation/icons";
-import { usePaneLanguage, useT } from "../i18n";
-import { pasteName } from "../conversation/promptCollapse";
-import { imageLabel } from "../imageLabel";
 import type { MarkdownFieldHandle } from "../MarkdownField";
-import { AttachmentChip, InstantPreview, RetryButton, UploadProgress } from "./attachmentIntake";
-import { imageShape, type PendingAttachment } from "./attachmentIntakeModel";
-import { videoShapeStyle } from "./videoShape";
-import { keptThumb } from "./imagePool";
-import { PasteLoadingMark } from "./pasteLoading";
-import { PASTE_LOADING_CLASS, usePasteLoadingLook } from "./pasteLoadingLook";
+import type { PendingAttachment } from "./attachmentIntakeModel";
 import { reordered } from "./stripReorder";
-import { PastedTextChip } from "./PastedTextChip";
-import { UIPickChip } from "./UIPickChip";
-import { isUIPick } from "./uiPickModel";
-import { pastedSize } from "./textAttachmentCardModel";
-import { RemoveGlyph } from "./RemoveGlyph";
-import { chipRef } from "../conversation/sendMorph";
+import { TILE_SHAPE_EVENT } from "./fieldGrowthEvent";
+import { InlineChip } from "./InlineChip";
 
 type Options = {
   field: RefObject<MarkdownFieldHandle | null>;
@@ -42,7 +28,6 @@ type Options = {
   pending: readonly PendingAttachment[];
   /// A pending chip's cancel (attachmentIntake.tsx).
   cancel(id: string): void;
-  retry(id: string): void;
   /// A cancelled loading chip's file read again under its id (attachmentIntake.tsx `revive`).
   revive(id: string): boolean;
   expand(id: string): void;
@@ -53,8 +38,9 @@ type Options = {
   placing(): boolean;
   /// A Codex chat: a PDF's chip says it goes as a file (attachmentIntake.tsx PdfAttachmentChip).
   codex?: boolean;
-  /// Why a staged image's original failed to upload, by id: its chip in the text shows Retry, as the
-  /// strip's does (attachmentIntake.tsx `originalFailures`).
+  /// Why a staged image's original failed to upload, by id: it is uploaded again on its own, and its
+  /// chip in the text says so once that lasts, as the strip's does (attachmentIntake.tsx
+  /// `originalFailures`).
   originalFailures?: Readonly<Record<string, string>>;
 };
 
@@ -298,10 +284,8 @@ export function useInlineAttachments(options: Options) {
         clearing.current = false;
       });
     },
-    /// A failed chip's Retry and a pasted chip's open, stable across renders so the chips keep still
-    /// while the person types (InlineChip is memoized).
-    retry: (id: string) => live.current.retry(id),
-    /// A pasted chip opened: kept first, so an undo that brings its node back brings its text too.
+    /// A pasted chip opened, stable across renders so the chips keep still while the person types
+    /// (InlineChip is memoized): kept first, so an undo that brings its node back brings its text too.
     expand: (id: string) => {
       const attachment = live.current.attachmentsRef.current.find((each) => each.id === id);
       if (attachment) keep(attachment);
@@ -322,11 +306,13 @@ export function useInlineAttachments(options: Options) {
     /// the composer"). One whose node a value from outside took away (a command's clear) is the strip's
     /// again.
     inText(markdown: string): ReadonlySet<string> {
+      // The field's own nodes are where the person sees each attachment: every known one with a node
+      // is in the text, whether or not the markdown last read back has its token yet. Leo,
+      // 2026-11-27, inline view: "did we fix that inline + top isn't the thing that gets displayed
+      // when you select inline?" A pasted image whose placeholder had turned into its chip, read
+      // from a value without its token, also drew in the row over the text.
       const ids = new Set(inlineTokenIds(markdown, known));
-      if (placed.current.size) {
-        const nodes = new Set(live.current.field.current?.inlineIds() ?? []);
-        for (const id of placed.current) if (nodes.has(id)) ids.add(id);
-      }
+      for (const id of live.current.field.current?.inlineIds() ?? []) if (known(id)) ids.add(id);
       return ids;
     },
     /// The field tells its nodes' elements in a microtask after the change that made them (MarkdownField
@@ -354,6 +340,30 @@ export function useInlineAttachments(options: Options) {
     if (now) api.ready();
   });
 
+  // Each tile's shape as its render draws it: one that changed (or is new) tells the field to move to
+  // its new height in this commit (fieldGrowth.ts TILE_SHAPE_EVENT), before the frame lays out.
+  const shapes = useRef(new Map<string, string>());
+  useLayoutEffect(() => {
+    let changed: HTMLElement | undefined;
+    const next = new Map<string, string>();
+    for (const [id, dom] of views) {
+      const pending = options.pending.find((chip) => chip.id === id);
+      const ready = options.attachments.some((attachment) => attachment.id === id);
+      const size = pending?.size ? `${pending.size.width}x${pending.size.height}` : "";
+      const shape = `${ready}|${pending ? `${pending.sizing ?? false}|${pending.failed ?? ""}|${size}` : "none"}`;
+      next.set(id, shape);
+      const before = shapes.current.get(id);
+      // A tile new to this render counts too: an edit that swaps a node (a placeholder's for its
+      // attachment's) has the field follow before this render draws the new tile.
+      if (before !== shape) changed = dom;
+    }
+    shapes.current = next;
+    if (!changed) return;
+    // The tile's own window builds the event, so a tile in another document (a test's DOM) can carry it.
+    const Custom = changed.ownerDocument.defaultView?.CustomEvent ?? CustomEvent;
+    changed.dispatchEvent(new Custom(TILE_SHAPE_EVENT, { bubbles: true }));
+  }, [views, options.pending, options.attachments]);
+
   const chips = [...views].map(([id, dom]) =>
     createPortal(
       <InlineChip
@@ -362,7 +372,6 @@ export function useInlineAttachments(options: Options) {
         pending={options.pending.find((chip) => chip.id === id)}
         onRemove={api.remove}
         onCancel={api.cancel}
-        onRetry={api.retry}
         onExpand={api.expand}
         {...(options.keepFile ? { onKeepFile: api.keepFile } : {})}
         codex={options.codex ?? false}
@@ -374,173 +383,3 @@ export function useInlineAttachments(options: Options) {
   );
   return { ...api, chips: chips as ReactNode };
 }
-
-/// An attachment as the text shows it: the strip's own chip (attachmentIntake.tsx AttachmentChip), with
-/// its preview, open, play and × (which takes it out of the prompt); a file still being read spins
-/// (its × cancels it); one that could not be read says why, with Retry. Memoized: a keystroke
-/// re-renders the composer, never a chip whose attachment did not change.
-const InlineChip = memo(function InlineChip({
-  id,
-  attachment,
-  pending,
-  onRemove,
-  onCancel,
-  onRetry,
-  onExpand,
-  onKeepFile,
-  codex,
-  originalFailed,
-}: {
-  id: string;
-  attachment: ComposerAttachment | undefined;
-  pending: PendingAttachment | undefined;
-  onRemove(id: string): void;
-  onCancel(id: string): void;
-  onRetry(id: string): void;
-  onExpand(id: string): void;
-  onKeepFile?(id: string): void;
-  codex: boolean;
-  originalFailed: string | undefined;
-}) {
-  const t = useT();
-  const language = usePaneLanguage();
-  const look = usePasteLoadingLook();
-  /// Whether this chip loaded in place (a paste, a drop): its picture then comes up from the loading
-  /// tile's dim instead of popping in. A chip that arrives ready (a draft read back) just shows.
-  // Sticky state set in render (not a ref read in render): it flips once, the first time it holds.
-  const [loaded, setLoaded] = useState(false);
-  // Only a tile that showed (not one held unseen for its size or picture) has a dim to come up from.
-  if (!loaded && pending && !pending.failed && !pending.sizing) setLoaded(true);
-  /// Whether its loading tile already showed its own picture: the chip then just stays, with no
-  /// second coming up (Leo, 2026-11-11: "this 3 stage attachment thing is still there").
-  const [pictured, setPictured] = useState(false);
-  if (!pictured && pending?.preview && pending.image && !pending.failed) setPictured(true);
-
-  // A node whose attachment is not here (yet: a chat's kept chips still on their way) draws nothing.
-  if (!attachment && !pending) return null;
-  const name = imageLabel(t, { name: attachment?.name ?? pending?.name, ...keptThumb(id) });
-  const remove = (
-    <button
-      type="button"
-      className="acpmux-md-inline-remove"
-      aria-label={t(pending && !pending.failed ? "composer.cancelAttachment" : "composer.removeAttachment", { name })}
-      onClick={() => (attachment ? onRemove(id) : onCancel(id))}
-    >
-      <RemoveGlyph />
-    </button>
-  );
-  if (!attachment)
-    return (
-      <span
-        className={pending!.failed ? "acpmux-md-inline-chip" : `acpmux-md-inline-chip ${PASTE_LOADING_CLASS}`}
-        data-state={pending!.failed ? "failed" : "loading"}
-        {...(pending!.failed ? {} : { "data-paste-look": look })}
-        // A loading image is the shape its thumbnail will be (its header's size), so the picture
-        // arriving moves nothing.
-        {...(!pending!.failed && pending!.image && pending!.size
-          ? { "data-sized": "", style: imageShape(pending!.size) }
-          : {})}
-        // A video is the box its chip, poster and sent tile keep (videoShape.ts), loading or failed.
-        {...(pending!.video ? { "data-video-shape": "", style: videoShapeStyle(pending!.videoShape) } : {})}
-        {...(!pending!.failed && pending!.sizing ? { "data-sizing": "" } : {})}
-        {...(!pending!.failed && pending!.image && pending!.preview ? { "data-instant": "" } : {})}
-        aria-busy={pending!.failed ? undefined : "true"}
-        aria-label={name}
-        /* tooltip-allow: the failed tile is cut to its size; the tooltip has the reason */ title={pending!.failed}
-      >
-        {pending!.failed ? (
-          <>
-            {pending!.image ? (
-              <ImageIcon size={14} className="acpmux-attachment-failed-icon" />
-            ) : pending!.video ? (
-              <PlayTriangle size={14} className="acpmux-attachment-failed-icon" />
-            ) : (
-              <FileDoc size={14} className="acpmux-attachment-failed-icon" />
-            )}
-            {pending!.retryable && (
-              <RetryButton
-                className="acpmux-attachment-retry acpmux-md-inline-retry"
-                reason={pending!.failed}
-                onRetry={() => onRetry(id)}
-              />
-            )}
-          </>
-        ) : (
-          <>
-            {pending!.preview && <InstantPreview src={pending!.preview} />}
-            <PasteLoadingMark
-              look={look}
-              size={14}
-              className="acpmux-md-inline-spinner"
-              upload={
-                pending!.progress === undefined ? undefined : (
-                  <UploadProgress value={pending!.progress} name={name} size={14} />
-                )
-              }
-            />
-          </>
-        )}
-        {remove}
-      </span>
-    );
-  // A huge paste: the compact chip that opens its whole text (PastedTextChip.tsx), Edit in Prompt
-  // and Keep as .txt in the opened view.
-  if (attachment.kind === "pasted") {
-    const text = attachment.text ?? "";
-    const label = `${t("composer.pastedText")} · ${pastedSize(t, language, text)}`;
-    // Its right-click menu has what the strip's has (attachmentIntake.tsx `menu`): Edit in Prompt,
-    // Keep as .txt and Remove.
-    const items = [
-      { id: "open", label: t("composer.pastedText.edit"), onSelect: () => onExpand(id) },
-      ...(onKeepFile ? [{ id: "keep", label: t("composer.pastedText.keepFile"), onSelect: () => onKeepFile(id) }] : []),
-      {
-        id: "remove",
-        label: t("composer.removeAttachment", { name }),
-        separatorBefore: true,
-        onSelect: () => onRemove(id),
-      },
-    ];
-    return (
-      <ContextMenu className="acpmux-attachment-menu" items={items}>
-        <PastedTextChip
-          host="inline"
-          text={text}
-          name={t("composer.pastedText")}
-          accessibleName={`${attachment.name || pasteName(text)}, ${label}`}
-          remove={remove}
-          onEdit={() => onExpand(id)}
-          {...(onKeepFile ? { onKeep: () => onKeepFile(id) } : {})}
-        />
-      </ContextMenu>
-    );
-  }
-  // An inspector pick: the element and a snippet of its text, opening its whole report in place
-  // (UIPickChip.tsx). Its right-click menu removes it, as the strip's does.
-  if (attachment.kind === "text" && attachment.text !== undefined && isUIPick(attachment))
-    return (
-      <ContextMenu
-        className="acpmux-attachment-menu"
-        items={[{ id: "remove", label: t("composer.removeAttachment", { name }), onSelect: () => onRemove(id) }]}
-      >
-        <UIPickChip host="inline" name={attachment.name} text={attachment.text} remove={remove} />
-      </ContextMenu>
-    );
-  // An image, a PDF, a video or a file: the strip's chip, so it previews, opens, plays and falls back
-  // (an image that cannot be drawn) as it does there.
-  return (
-    <span
-      className="acpmux-md-inline-chip"
-      data-state="ready"
-      data-chip="strip"
-      ref={chipRef(id)}
-      {...(loaded && !pictured ? { "data-loaded": "" } : {})}
-    >
-      <AttachmentChip
-        attachment={attachment}
-        codex={codex}
-        onRemove={onRemove}
-        {...(originalFailed ? { onRetry, originalFailed } : {})}
-      />
-    </span>
-  );
-});

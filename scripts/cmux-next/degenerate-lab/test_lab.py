@@ -93,6 +93,170 @@ class GodSmall(unittest.TestCase):
         rows = lab.god_small_rows([{"part": "webview", "scale": 1.0, "load": "cpu", "report": report}])
         self.assertEqual(rows[0]["name"], "degenerate.scroll.interval_p95_ms.cpu")
 
+    def test_each_finished_phase_leaves_rows_a_cut_log_keeps(self):
+        r = {"part": "daemon", "scale": 0.1, "load": "cpu", "exit": 0,
+             "runs": [{"shape": "god", "pad": "x" * 900}], "churnSamples": [{"t": 60, "rssMb": 879}]}
+        lines = lab.result_lines(r)
+        self.assertTrue(all(len(line) <= lab.LOG_LINE + len("LAB-RESULT+ ") for line in lines))
+        whole, part = [], []
+        for line in lines:
+            tag, _, text = line.partition(" ")
+            part.append(text)
+            if tag == "LAB-RESULT":
+                whole.append(json.loads("".join(part)))
+                part = []
+        self.assertEqual([w["row"] for w in whole], [r["runs"][0], r["churnSamples"][0]])
+        self.assertEqual(whole[1]["load"], "cpu")
+        self.assertEqual(len(lab.result_lines({"part": "chat", "load": "idle", "skipped": "no harness"})), 1)
+
+
+class Jobs(unittest.TestCase):
+    def test_a_panic_reaches_the_job_log(self):
+        log = "\n".join(["compiling"] * 50 + ["thread 'god_and_small' panicked at tests/god_daemon.rs:1418:9:",
+                                                 "god attach p95 over budget", "test result: FAILED. 0 passed; 1 failed"])
+        lines = lab.failure_lines(101, log)
+        self.assertEqual(lines[0], "exit 101")
+        self.assertIn("thread 'god_and_small' panicked at tests/god_daemon.rs:1418:9:", lines)
+        self.assertIn("god attach p95 over budget", lines)
+        self.assertEqual(lab.failure_lines(0, log), [])
+        out = lab.result_lines({"part": "daemon", "scale": 0.1, "load": "idle", "exit": 101, "failure": lines})
+        fails = [line for line in out if line.startswith("LAB-FAIL daemon x0.1 idle: ")]
+        self.assertIn("LAB-FAIL daemon x0.1 idle: god attach p95 over budget", fails)
+        self.assertTrue(all(len(line) <= lab.LOG_LINE for line in fails))
+
+    def test_a_killed_compiler_names_its_signal(self):
+        """Runs 46145570589, 46148652685: rustc was SIGKILLed and the job log showed only warnings."""
+        died = ("  process didn't exit successfully: `/home/runner/.rustup/toolchains/x/bin/rustc --crate-name acpmux "
+                + "--extern a=b " * 400 + "` (signal: 9, SIGKILL: kill)")
+        log = "\n".join(["warning: unused"] * 40 + ["error: could not compile `acpmux` (lib test)", "", "Caused by:", died])
+        lines = lab.failure_lines(101, log)
+        self.assertEqual(lines[1], "process didn't exit successfully: rustc (signal: 9, SIGKILL: kill)")
+        out = lab.result_lines({"part": "chat", "scale": 0.02, "load": "idle", "exit": 101, "failure": lines})
+        self.assertIn("LAB-FAIL chat x0.02 idle: process didn't exit successfully: rustc (signal: 9, SIGKILL: kill)", out)
+
+    def test_the_lab_build_fits_a_pool_slot(self):
+        env = lab.cargo_env(lab.argparse.Namespace(target_dir=None, out=tempfile.mkdtemp()))
+        self.assertEqual(env["CARGO_PROFILE_RELEASE_LTO"], "off")
+        self.assertEqual(env["CARGO_PROFILE_RELEASE_CODEGEN_UNITS"], "16")
+
+    def test_the_plan_is_one_job_per_part_scale_and_load(self):
+        jobs = lab.plan(lab.PRESETS["nightly"])
+        names = [j["name"] for j in jobs]
+        self.assertEqual(len(names), len(set(names)))
+        self.assertIn("daemon-x1-cpu", names)
+        self.assertIn("webview-x0.1-mem", names)
+        self.assertNotIn("webview-x1-idle", names)
+        self.assertEqual(sum(j["part"] == "fixtures" for j in jobs), 2)
+        self.assertEqual(len(jobs), 2 + 6 + 6 + 3)
+        smoke = lab.plan(lab.PRESETS["smoke"])
+        self.assertEqual([j["name"] for j in smoke], ["fixtures-x0.02-idle", "daemon-x0.02-idle", "chat-x0.02-idle", "webview-x0.02-idle"])
+
+    def test_merge_reads_every_jobs_results(self):
+        small = {"firstListMs": 100, "peersMs": 200, "attachUs": {"p95": 900}, "sendFirstTokenUs": {"p95": 5000}, "rss": 10}
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            for name, rs in (("webview-x0.1-idle", [{"part": "webview", "scale": 0.1, "load": "idle", "exit": 0}]),
+                             ("daemon-x0.1-cpu", [{"part": "daemon", "scale": 0.1, "load": "cpu", "exit": 0, "runs": [small, small]},
+                                                   {"part": "daemon", "scale": 0.1, "load": "recovered", "exit": 101}])):
+                (t / name).mkdir()
+                (t / name / "results.json").write_text(json.dumps(rs))
+            merged = lab.merge([str(t)], t / "out")
+            self.assertEqual([r["part"] for r in merged], ["daemon", "daemon", "webview"])
+            out = t / "out"
+            out.mkdir()
+            lab.write_outputs(merged, out)
+            rows = json.loads((out / "god-small.json").read_text())["rows"]
+            self.assertIn("daemon.first_list_ms.cpu.x0.1", [r["name"] for r in rows])
+            self.assertIn("| daemon | 0.1 | recovered | 101 |", (out / "summary.md").read_text())
+
+    def test_merge_runs_as_the_workflow_calls_it(self):
+        # The report job passes --out before the folder; a plain parse_args refused that.
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            (t / "jobs" / "chat-x0.02-idle").mkdir(parents=True)
+            (t / "jobs" / "chat-x0.02-idle" / "results.json").write_text(
+                json.dumps([{"part": "chat", "scale": 0.02, "load": "idle", "exit": 0}]))
+            run = subprocess.run([sys.executable, "-I", str(Path(lab.__file__)), "merge", "--out", str(t / "out"), str(t / "jobs")],
+                                 capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertTrue((t / "out" / "summary.md").exists())
+
+
+
+done_today = load("done_today")
+
+
+class DoneToday(unittest.TestCase):
+    KEY = "cmux-next-degenerate-lab-2026-11-28"
+
+    def art(self, **kw):
+        a = {"name": self.KEY, "expired": False, "workflow_run": {"head_branch": "nightly-next"}}
+        a.update(kw)
+        return a
+
+    def test_tonights_nightly_artifact_counts(self):
+        self.assertTrue(done_today.done({"artifacts": [self.art()]}, self.KEY))
+
+    def test_another_day_branch_or_expired_does_not(self):
+        for a in (self.art(name="cmux-next-degenerate-lab-2026-11-27"), self.art(workflow_run={"head_branch": "lane/x"}),
+                  self.art(expired=True)):
+            self.assertFalse(done_today.done({"artifacts": [a]}, self.KEY), a)
+        self.assertFalse(done_today.done({}, self.KEY))
+
+    def test_cli_reads_a_bad_listing_as_not_done(self):
+        r = subprocess.run([sys.executable, "-I", str(HERE / "done_today.py"), self.KEY], input="not json",
+                           capture_output=True, text=True, check=True)
+        self.assertEqual(r.stdout.strip(), "false")
+
+    def test_marking_run_is_the_newest_nightly_marker(self):
+        listing = {"artifacts": [
+            self.art(created_at="2026-11-29T00:50:00Z", workflow_run={"head_branch": "nightly-next", "id": 1}),
+            self.art(created_at="2026-11-29T02:24:00Z", workflow_run={"head_branch": "nightly-next", "id": 2}),
+            self.art(created_at="2026-11-29T03:00:00Z", workflow_run={"head_branch": "lane/x", "id": 3}),
+            self.art(created_at="2026-11-29T03:00:00Z", expired=True, workflow_run={"head_branch": "nightly-next", "id": 4}),
+        ]}
+        self.assertEqual(done_today.marking_run(listing, self.KEY), 2)
+        self.assertIsNone(done_today.marking_run({"artifacts": [self.art()]}, self.KEY))
+
+    def test_cli_run_id(self):
+        listing = json.dumps({"artifacts": [self.art(workflow_run={"head_branch": "nightly-next", "id": 46207768846})]})
+        cmd = [sys.executable, "-I", str(HERE / "done_today.py"), self.KEY, "--run-id"]
+        r = subprocess.run(cmd, input=listing, capture_output=True, text=True, check=True)
+        self.assertEqual(r.stdout.strip(), "46207768846")
+        r = subprocess.run(cmd, input="not json", capture_output=True, text=True, check=True)
+        self.assertEqual(r.stdout.strip(), "")
+
+
+class PrivateTmp(unittest.TestCase):
+    """The TMPDIR the store takes: a workspace under another user's home moves it to /tmp (run 46117643851)."""
+
+    def test_own_folder_is_kept(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "out"
+            got = lab.private_tmp(out)
+            if lab.ancestor_refused(got) is None and got == out / "tmp":
+                self.assertEqual(got.stat().st_mode & 0o777, 0o700)
+
+    def test_foreign_owner_moves_to_tmp(self):
+        real = lab.os.getuid
+        lab.os.getuid = lambda: real() + 4242
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                self.assertIn("owned by uid", lab.ancestor_refused(Path(d)) or "")
+        finally:
+            lab.os.getuid = real
+        with tempfile.TemporaryDirectory() as d:
+            calls = []
+            orig = lab.ancestor_refused
+            lab.ancestor_refused = lambda p: calls.append(p) or "owned by uid 1"
+            try:
+                got = lab.private_tmp(Path(d) / "out")
+            finally:
+                lab.ancestor_refused = orig
+            self.assertEqual(got.parent, Path("/tmp"))
+            self.assertEqual(got.stat().st_mode & 0o777, 0o700)
+            got.rmdir()
+
 
 if __name__ == "__main__":
     unittest.main()
