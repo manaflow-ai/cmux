@@ -195,6 +195,16 @@ impl Overlay {
         self.replay.as_ref().is_none_or(|replay| replay.read_ahead(index))
     }
 
+    /// The files of the last session's list and every file read this mount (empty with no
+    /// replay): the sync status's working set takes them.
+    pub(super) fn replay_files(&self) -> HashSet<u32> {
+        let Some(replay) = &self.replay else { return HashSet::new() };
+        let mut files = replay.listed.clone();
+        let recorder = replay.recorder.lock().unwrap_or_else(PoisonError::into_inner);
+        files.extend(recorder.seen.iter().copied());
+        files
+    }
+
     /// The last session's paths (empty with no list or no replay).
     #[must_use]
     pub fn replay_list(&self) -> Vec<String> {

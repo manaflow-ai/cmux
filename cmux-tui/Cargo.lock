@@ -105,6 +105,7 @@ dependencies = [
  "cmux-usage-share",
  "cmux-vault-egress",
  "cmux-wallpaper",
+ "cmux-web-route",
  "cmux-wg",
  "cmux-worktree-care",
  "dhat",
@@ -1428,6 +1429,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-app-closed-tabs"
+version = "0.1.0"
+dependencies = [
+ "cmux-window-rules",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cmux-app-feed"
 version = "0.1.0"
 dependencies = [
@@ -2129,11 +2139,14 @@ dependencies = [
 name = "cmux-design-core"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "cmux-config",
  "cmux-motion",
  "cmux-theme-tokens",
+ "plist",
  "serde",
  "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -2402,6 +2415,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -3197,7 +3211,7 @@ dependencies = [
 name = "cmux-screen-stream"
 version = "0.1.0"
 dependencies = [
- "base64",
+ "cmux-rd-screen",
  "serde",
  "serde_json",
 ]
@@ -3692,6 +3706,7 @@ dependencies = [
  "cmux-layout-reducer",
  "cmux-lifeline",
  "cmux-link",
+ "cmux-live-sync",
  "cmux-migrate",
  "cmux-no-checkout",
  "cmux-palette-ranker",
@@ -3751,6 +3766,7 @@ dependencies = [
  "glob",
  "ignore",
  "libc",
+ "mimalloc",
  "notify",
  "parking_lot",
  "plist",
@@ -3864,6 +3880,7 @@ dependencies = [
  "cmux-kitty-media",
  "cmux-layout-reducer",
  "cmux-link",
+ "cmux-live-sync",
  "cmux-local-auth",
  "cmux-local-url",
  "cmux-output-paint",
@@ -3897,6 +3914,8 @@ dependencies = [
  "cmux-unix-socket",
  "cmux-url-input",
  "cmux-usage-patterns",
+ "crossbeam-channel",
+ "fancy-regex 0.16.2",
  "flate2",
  "fs4",
  "futures-util",
@@ -4028,6 +4047,7 @@ dependencies = [
  "cmux-layout-reducer",
  "cmux-lifeline",
  "cmux-link",
+ "cmux-live-sync",
  "cmux-migrate",
  "cmux-no-checkout",
  "cmux-palette-ranker",
@@ -4399,6 +4419,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-web-route"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde_json",
+]
+
+[[package]]
 name = "cmux-weft"
 version = "0.1.0"
 dependencies = [
@@ -4466,6 +4494,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "unicode-normalization",
  "unicode-segmentation",
  "uuid",
 ]
