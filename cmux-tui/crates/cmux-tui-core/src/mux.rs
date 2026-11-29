@@ -940,19 +940,19 @@ pub struct Mux {
     /// paths read published facts and routes instead of taking the registry and session locks.
     pub(crate) input_lane: Arc<crate::rds_switch::InputLaneSwitch>,
     /// One whole-tree `list-workspaces` build for concurrent readers.
-    pub(crate) tree_reply_flight: crate::server::tree_reply_flight::TreeReplyFlight,
+    pub(crate) tree_reply_flight: crate::tree_reply_flight::TreeReplyFlight,
     /// The ring of changed workspace ids for `list-workspaces {since}`
-    /// (server/list_workspaces_delta.rs).
-    pub(crate) workspace_delta: crate::server::list_workspaces_delta::WorkspaceDelta,
+    /// (workspace_delta.rs; the request side is server/list_workspaces_delta.rs).
+    pub(crate) workspace_delta: crate::workspace_delta::WorkspaceDelta,
     /// Guarded chat moves (`agent-transfer-v1`, server/agent_transfer.rs).
     #[cfg(unix)]
-    pub(crate) agent_transfers: crate::server::agent_transfer::AgentTransfers,
+    pub(crate) agent_transfers: crate::agent_transfer_state::AgentTransfers,
     /// A Cloud machine's agents' requests for files of the person's Mac
     /// (`access-request-v1`, server/agent_transfer/access_requests.rs).
     #[cfg(unix)]
     pub(crate) access_requests: crate::access_request_store::AccessRequests,
     /// VM activity facts for `subscribe-activity` (server/activity.rs).
-    pub(crate) activity: crate::server::activity::ActivityStream,
+    pub(crate) activity: crate::activity_stream::ActivityStream,
     idle_close: Mutex<idle_close::IdleCloseTracker>,
     /// Wakes the idle-close reaper when a policy changes.
     idle_close_waker: Mutex<Option<std::sync::mpsc::Sender<idle_close::ReaperMessage>>>,

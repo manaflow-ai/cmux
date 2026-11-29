@@ -56,11 +56,12 @@ def account() -> str:
     return value
 
 
-def api(path, method="GET", value=None):
+def api(path, method="GET", value=None, *, account_scoped=True):
     if not os.environ.get("CLOUDFLARE_API_TOKEN"):
         raise RuntimeError("missing CLOUDFLARE_API_TOKEN")
+    prefix = f"accounts/{account()}/" if account_scoped else ""
     request = urllib.request.Request(
-        f"https://api.cloudflare.com/client/v4/accounts/{account()}/{path}",
+        f"https://api.cloudflare.com/client/v4/{prefix}{path}",
         data=json.dumps(value).encode() if value is not None else None,
         headers={"Authorization": f"Bearer {os.environ['CLOUDFLARE_API_TOKEN']}", "Content-Type": "application/json"},
         method=method)
@@ -108,8 +109,12 @@ def append(path_var: str, lines: list[str]) -> None:
             f.write(line + "\n")
 
 
-def probe(endpoint: str, bucket: str, key: str, access_key: str, secret_key: str, deadline_s: int = 90) -> None:
+def probe(endpoint: str, bucket: str, key: str, access_key: str, secret_key: str, deadline_s: int = 90,
+          session_token: str = "") -> None:
     env = dict(os.environ, AWS_ACCESS_KEY_ID=access_key, AWS_SECRET_ACCESS_KEY=secret_key)
+    env.pop("AWS_SESSION_TOKEN", None)
+    if session_token:
+        env["AWS_SESSION_TOKEN"] = session_token
     presign = [sys.executable, str(HERE / "r2-presign.py"), "--endpoint-url", endpoint, "--bucket", bucket,
                "--key", key, "--expires", "600"]
     end = time.monotonic() + deadline_s
@@ -126,13 +131,61 @@ def probe(endpoint: str, bucket: str, key: str, access_key: str, secret_key: str
     print(f"probe PUT {bucket}/{key}: HTTP {code}")
 
 
+def temp_request(*, bucket: str, parent: str, ttl_minutes: int) -> dict:
+    """The POST r2/temp-access-credentials body: Object Read and Write on one bucket, expiring after ttl_minutes."""
+    if not BUCKET_RE.fullmatch(bucket):
+        raise RuntimeError(f"bad bucket name {bucket!r}")
+    if not 5 <= ttl_minutes <= 360:
+        raise RuntimeError("--ttl-minutes must be 5..360")
+    if not re.fullmatch(r"[a-f0-9]{32}", parent or ""):
+        raise RuntimeError("the API token's id is not a 32-hex access key id")
+    return {"bucket": bucket, "parentAccessKeyId": parent, "permission": "object-read-write",
+            "ttlSeconds": ttl_minutes * 60}
+
+
+def own_token_id() -> str:
+    """The id of CLOUDFLARE_API_TOKEN itself (an account-owned token verifies under the account, a user one not)."""
+    try:
+        return api("tokens/verify")["id"]
+    except CloudflareError:
+        return api("user/tokens/verify", account_scoped=False)["id"]
+
+
+def mint_temporary(args, acct: str) -> None:
+    """R2 temporary credentials, derived from CLOUDFLARE_API_TOKEN's own R2 access: no new token, nothing to revoke.
+
+    billing-e2e's token can manage R2 but not API tokens (GET tokens/permission_groups: 403 [9109] on every run
+    since #66888, and `leo-session-archive-bucket.py check` read "token permission groups: no (HTTP 403)" already
+    on 2026-11-28), so it cannot mint a bucket-scoped token. Cloudflare's temp-access-credentials scopes the same
+    token's R2 access down to one bucket, Object Read and Write, for ttl_minutes, as STS-style session credentials.
+    """
+    body = temp_request(bucket=args.bucket, parent=own_token_id(), ttl_minutes=args.ttl_minutes)
+    creds = api("r2/temp-access-credentials", "POST", body)
+    access, secret, session = creds["accessKeyId"], creds["secretAccessKey"], creds["sessionToken"]
+    for value in (secret, session):
+        print(f"::add-mask::{value}")
+    endpoint = f"https://{acct}.r2.cloudflarestorage.com"
+    append("GITHUB_ENV", [f"AWS_ACCESS_KEY_ID={access}", f"AWS_SECRET_ACCESS_KEY={secret}",
+                          f"AWS_SESSION_TOKEN={session}", "AWS_DEFAULT_REGION=auto", f"R2_ENDPOINT={endpoint}"])
+    print(f"temporary credentials: Object Read and Write on {args.bucket} only, for {args.ttl_minutes} min "
+          "(they expire by themselves; no token to revoke)")
+    if args.probe_key:
+        probe(endpoint, args.bucket, args.probe_key, access, secret, session_token=session)
+
+
 def mint(args) -> None:
     acct = account()
     try:
         api(f"r2/buckets/{args.bucket}")
     except CloudflareError as error:
         raise RuntimeError(f"bucket {args.bucket} is not readable in this account (HTTP {error.status})") from None
-    groups = api("tokens/permission_groups")
+    try:
+        groups = api("tokens/permission_groups")
+    except CloudflareError as error:
+        if error.status != 403:
+            raise
+        mint_temporary(args, acct)
+        return
     ids = []
     for permission in PERMISSIONS:
         group = next((g for g in groups if g.get("name") == permission), None)
