@@ -114,10 +114,22 @@ cleanup_strings() {
 trap cleanup_strings EXIT
 # strings_fresh leaves the checkout it read in candidate_root for the web bundles check
 # (web_bundles_green), which removes it: one worktree a candidate, not two.
+# It also keys the candidate's web bundles (candidate_web_key) before gen-strings.mjs runs: with no
+# tracked strings tables it writes them, and gen-design-scale.mjs rewrites desktop.css when it drifted
+# from schemas/design-scale, so a key read after it hashed a tree no builder saw. On 2026-11-29 #66644's
+# hand-added --ds-color-accent-text made every later commit key 4b3f9052e749 here while cmux-next.yml
+# published c1c4ca0d2751 for 5b9ac452, and tick 46276136045 refused all 87 newer commits.
 candidate_root=""
+candidate_web_key=""
+web_bundle_key() { # <root>: the source key the workflows compute, or nothing
+  [[ -f "$1/scripts/cmux-next/web-bundle-key.py" ]] || return 1
+  (cd "$1" && env -u CMUX_WEB_BUN_VERSION -u CMUX_WEB_NODE_VERSION \
+      python3 scripts/cmux-next/web-bundle-key.py . --source 2>/dev/null)
+}
 strings_fresh() { # <sha>
   local root="$repo_root" rc=0
   candidate_root=""
+  candidate_web_key=""
   if [[ "$1" != "$head" ]]; then
     cleanup_strings
     strings_tmp="$(mktemp -d "${TMPDIR:-/tmp}/nightly-next-strings.XXXXXX")"
@@ -129,6 +141,7 @@ strings_fresh() { # <sha>
     root="$strings_tmp/wt"
   fi
   candidate_root="$root"
+  candidate_web_key="$(web_bundle_key "$root")" || candidate_web_key=""
   if [[ ! -f "$root/webviews/scripts/pages/gen-strings.mjs" ]]; then
     return 0
   fi
@@ -195,8 +208,10 @@ web_bundles_green() { # <sha> <root>
     return 0
   fi
   # The workflows key with the declared toolchain (web-bundle-key.py's defaults), never this runner's.
-  if ! key="$(cd "$root" && env -u CMUX_WEB_BUN_VERSION -u CMUX_WEB_NODE_VERSION \
-      python3 scripts/cmux-next/web-bundle-key.py . --source 2>/dev/null)" || [[ ! "$key" =~ ^[0-9a-f]{64}$ ]]; then
+  # The key strings_fresh read before gen-strings.mjs wrote into this checkout, else this tree's.
+  if [[ "$root" == "$candidate_root" && "$candidate_web_key" =~ ^[0-9a-f]{64}$ ]]; then
+    key="$candidate_web_key"
+  elif ! key="$(web_bundle_key "$root")" || [[ ! "$key" =~ ^[0-9a-f]{64}$ ]]; then
     echo "::warning title=nightly-next web bundles::could not compute the web bundle key of ${1:0:12}; promoting it with its web bundles unchecked" >&2
     web_bundles_reason="its web bundle key could not be computed, so its web bundles are not checked"
     return 0
