@@ -28,7 +28,7 @@ public struct WorkspacesList: View {
     let creator: WorkspaceCreator
     /// Pushes a workspace (the new one, right after a tap).
     let open: (Workspace) -> Void
-    /// The last workspace visited, kept when the user backs out to this list.
+    /// The last workspace visited: the header's computer dot names its Mac (#54997).
     let rememberedWorkspaceID: String?
     /// The signed-in account, for "sign in as …" in the empty state.
     var accountEmail: String?
@@ -58,6 +58,8 @@ public struct WorkspacesList: View {
     @State private var query = ""
     /// Offline Macs whose rows are unfolded (this session).
     @State private var unfolded: Set<String> = []
+    /// A refresh has taken long enough to say so.
+    @State private var showsUpdating = false
     /// The page's placeholder rows showed in this load: the list's own (below Mac lines) take
     /// over from them at once.
     @State private var placeholdersShown = false
@@ -106,8 +108,6 @@ public struct WorkspacesList: View {
     @State private var revealedRequest: Int?
     /// The list is on screen (not under a pushed workspace page): a reveal waits for it.
     @State private var isShown = false
-    /// The remembered row was scrolled to (or found hidden): once per launch.
-    @State private var restoredLastWorkspace = false
     /// The row the person comes back to: its selection fill shows as the list shows again and
     /// fades out, as UIKit's lists clear it; no row stays drawn as selected (``ReturnHighlight``).
     @State private var returnHighlight = ReturnHighlight()
@@ -180,6 +180,9 @@ public struct WorkspacesList: View {
         store.tracksMacData ? WorkspaceInbox.ListState(store.macDataPhase(macID)) : .live
     }
 
+    /// Refreshing: the team is loading, or the linked Mac's list has not arrived.
+    private var isRefreshing: Bool { store.teamDataState == .loading || inbox.isUpdating }
+
     /// The page's one state for the team's data (CMUX-49): first load, the list, no Mac, or failed.
     private var launchState: WorkspacesLaunchState {
         WorkspacesLaunchState.resolve(team: store.teamDataState, hasMacs: !macs.isEmpty,
@@ -217,6 +220,15 @@ public struct WorkspacesList: View {
             // own placeholder rows that replace them (a Mac line arrived) skip their show delay.
             .onChange(of: pageShowsPlaceholder || inbox.isLoading, initial: true) { _, loading in
                 placeholdersShown = loading && (placeholdersShown || pageShowsPlaceholder)
+            }
+            .task(id: isRefreshing) {
+                // Say "Updating…" only when a refresh is slow, not on every one.
+                guard isRefreshing else {
+                    showsUpdating = false
+                    return
+                }
+                try? await Task.sleep(for: .seconds(1.5))
+                if !Task.isCancelled { showsUpdating = true }
             }
             .alert(unavailableTitle, isPresented: isPresented($unavailable), presenting: unavailable) { _ in
                 Button("OK", role: .cancel) {}
@@ -302,9 +314,8 @@ public struct WorkspacesList: View {
     /// filtered one, else the one the current workspace lives on), then "2 need you" when no
     /// computer is chosen. No presence or link words, the dot says them (#55034), and never
     /// "x of x Macs online" (Leo, 2026-11-24: "red dot green dot when you switch between your
-    /// computers' stuff ... i dont need to see the others"). A
-    /// refresh adds no words: the rows update in place, and a failed one retries on its own
-    /// (Leo, 2026-11-16: "this needs to shut up").
+    /// computers' stuff ... i dont need to see the others"). A failed refresh says nothing
+    /// here: the rows stay and the list retries on its own (Leo, 2026-11-16: "this needs to shut up").
     var header: ComputerDots.Header {
         let workspaceMacID = rememberedWorkspaceID.flatMap { store.workspace(id: $0)?.macID }
         let linkedMacID = linking.flatMap { linking in macs.first { linking.isLinkTarget($0.id) }?.id }
@@ -313,8 +324,14 @@ public struct WorkspacesList: View {
                                    name: { displayName($0) }, reach: { store.macReachability($0) })
     }
 
-    /// The header as the navigation subtitle: the dot, then its text.
+    /// The header as the navigation subtitle: the dot, then its text. With no computer
+    /// filtered, "Updating…" for a slow refresh of the rows on screen.
     private var subtitle: Text {
+        // One loading indicator at a time: over the placeholder rows the page already says it loads.
+        if scopedMac == nil, showsUpdating, isRefreshing, launchState.allowsUpdatingSubtitle, !listShowsPlaceholder {
+            // placeholder-ok: a subtitle over the rows on screen, never instead of them.
+            return Text("Updating…")
+        }
         let header = header
         guard let dot = header.dot else { return Text(verbatim: header.text) }
         let circle = Text(Image(systemName: "circle.fill")).font(.system(size: 7))
@@ -489,14 +506,10 @@ public struct WorkspacesList: View {
                 guard let request, isShown else { return }
                 reveal(request.workspaceID)
             }
-            .onChange(of: store.activeWorkspaces.map(\.id)) { _, _ in
-                restoreLastWorkspace(inbox)
-            }
             .onAppear {
                 isShown = true
                 macPanelShown?(showsMacPanel)
                 if let request = store.revealRequest, request.id != revealedRequest { reveal(request.workspaceID) }
-                restoreLastWorkspace(inbox)
                 // Back from a workspace: its row shows the selection fill, then it fades out.
                 if returnHighlight.appeared() != nil { endReturnHighlight() }
             }
@@ -505,26 +518,6 @@ public struct WorkspacesList: View {
                 macPanelShown?(false)
             }
             .onChange(of: showsMacPanel, initial: true) { _, shown in macPanelShown?(shown) }
-    }
-
-    /// Once per launch, scrolls to the remembered row as soon as cached or live rows include it. Backing out of a
-    /// workspace keeps the list where it was, so only the first appearance scrolls. Only a row the list already
-    /// shows is a target: a restore never opens a collapsed group (that writes the Mac's sidebar), unfolds a Mac
-    /// or clears a search the user typed; the row is still marked when they get to it.
-    private func restoreLastWorkspace(_ inbox: WorkspaceInbox) {
-        guard isShown, !restoredLastWorkspace, query.isEmpty,
-              let workspaceID = LastOpenRestore.listTarget(savedWorkspaceID: rememberedWorkspaceID,
-                                                           workspaces: store.activeWorkspaces) else { return }
-        restoredLastWorkspace = true
-        guard listModel(inbox).items[WorkspacesListModel.rowID(workspaceID)] != nil else { return }
-        Task { @MainActor in
-            await Task.yield()
-            guard isShown else { return }
-            listControl.scrollTo(WorkspacesListModel.rowID(workspaceID), atTop: true, animated: false)
-            // Where you were, said once and briefly: the row's fill fades out as a pop's does.
-            returnHighlight.flash(workspaceID)
-            endReturnHighlight()
-        }
     }
 
     /// Fades the return highlight out after ``ReturnHighlight/hold`` (the row's fill animates
@@ -2369,9 +2362,6 @@ struct ReturnHighlight: Equatable {
         flashing = id
         return id
     }
-
-    /// A row flashes without a pop (the launch restore's "where you were").
-    mutating func flash(_ id: String) { flashing = id }
 
     /// The fill fades: no row is drawn as selected.
     mutating func ended() { flashing = nil }

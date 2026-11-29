@@ -175,7 +175,7 @@ final class ShellModel {
     @ObservationIgnored let lastOpen: LastOpenMemory
     /// The workspace last visited, kept when the user backs out to the list.
     @ObservationIgnored let lastWorkspace: LastWorkspaceMemory
-    /// The same id, observed: the list's mark follows it the moment a visit saves it.
+    /// The same id, observed: the computer dot in the team drawer and the Workspaces header follows it.
     private(set) var lastWorkspaceID: String?
     /// A launch restore still waiting for its workspace to be listed.
     @ObservationIgnored private var pendingRestore: LastOpenLocation?
