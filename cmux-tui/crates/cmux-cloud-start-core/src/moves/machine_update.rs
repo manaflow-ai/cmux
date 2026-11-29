@@ -376,9 +376,14 @@ pub struct State {
 #[serde(tag = "step", rename_all = "camelCase")]
 pub enum Step {
     #[serde(rename_all = "camelCase")]
-    Exec { command: String, timeout_ms: u64, state: State },
-    /// Boxed: an answer is several times an exec's size (clippy `large_enum_variant`).
-    Done { answer: Box<Answer> },
+    Exec {
+        command: String,
+        timeout_ms: u64,
+        state: State,
+    },
+    Done {
+        answer: Box<Answer>,
+    },
 }
 
 /// The run's first exec: the start.

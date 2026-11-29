@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextAccounts
 import CmuxNextAgentActivity
+import CmuxNextAgentPane
 import CmuxNextActions
 import CmuxNextBrowser
 import CmuxNextBrowserImport
@@ -111,11 +112,9 @@ final class AppOnboardingServices: OnboardingServices {
     func openExternal(_ url: URL) { NSWorkspace.shared.openInBackground(url) }
     func importFromFiles(into profile: String?) { BrowserFileImport(services: services).run(profile: profile ?? BrowserProfileRecord.defaultID) }
 
-    /// Computer Use Setup's grants (`ComputerUseSetup`, the same state the
-    /// palette action and Settings show). The step shows whenever Computer
-    /// Use may run: off, it says so and Allow turns it on. A DEBUG launch
-    /// with `CMUX_NEXT_ONBOARDING_COMPUTER_USE=mock` gets grants
-    /// `debug.onboarding grant` flips instead.
+    /// Computer Use Setup's grants (`ComputerUseSetup`, the same state the palette action and Settings show). The step
+    /// shows whenever Computer Use may run: off, it says so and Allow turns it on. A DEBUG launch with
+    /// `CMUX_NEXT_ONBOARDING_COMPUTER_USE=mock` gets grants `debug.onboarding grant` flips instead.
     var computerUsePermissions: (any ComputerUsePermissionSource)? {
         // Turned off by policy (DisabledFeatures): no step and no prompts.
         services.registry.disabledFeatures.contains(.computerUse) ? nil : computerUseSource
@@ -132,6 +131,6 @@ final class AppOnboardingServices: OnboardingServices {
             return MockComputerUsePermissionSource(helperAppURL: remote ?? URL(fileURLWithPath: "/Applications/cmux.app/Contents/Library/cmux Remote.app"))
         }
         #endif
-        return AppComputerUsePermissionSource(setup: services.onboarding.computerUseSetup)
+        return AppComputerUsePermissionSource(setup: services.onboarding.computerUseSetup) { [weak services] in (services?.personInput.backsNow ?? false) || NSWorkspace.shared.isVoiceOverEnabled || NSWorkspace.shared.isSwitchControlEnabled }
     }()
 }
