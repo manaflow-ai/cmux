@@ -101,6 +101,9 @@ final class CloudMachineSession {
     @ObservationIgnored var refresher: (@MainActor (_ force: Bool) async -> Void)?
     /// A resume an attach started is in flight.
     private(set) var resuming = false
+    /// A person's attach came while another resume was in flight and the platform had not yet said
+    /// `starting`: the record that says so dials (``attach(origin:)``, cmux#66354).
+    @ObservationIgnored private var dialOnceStarting = false
     /// Why the last attach's resume failed (localized), until the next attach.
     /// For an app link, a click's connect on a paused machine is its resume.
     private(set) var resumeFailure: String?
@@ -134,6 +137,10 @@ final class CloudMachineSession {
         case .connect: connect()
         case .retry: if appConnecting { retryIfHopFails = true } else { retryNow() }
         case nil: break
+        }
+        if dialOnceStarting, record.status == .starting || record.status == .running || !record.shownStatus.isChanging {
+            dialOnceStarting = false
+            if record.status == .starting || record.status == .running { connect(origin: .user) }
         }
         recoverInterruptedMutation()
     }
@@ -173,7 +180,18 @@ final class CloudMachineSession {
     /// is live (`CloudService.reconcile`). A live machine's link connects (its connect starts a paused
     /// machine for a click when nothing resumes). A paused machine resumes the same way for any origin: the
     /// platform refuses a link to a paused machine (`cloud.machine.paused`), so a connect there, a person's too, failed at once.
+    ///
+    /// A person's attach dials as soon as the platform took the resume, not once a later record reads
+    /// running (cmux#66354): the relay parks a device's connect until the machine registers again
+    /// (design/cloud-carrier.md), so the serve child, the tickets and the Noise handshake run while the
+    /// guest restores instead of after it. A resume already in flight (a typing prewarm, a wake on focus)
+    /// dials the same way once its record reads starting (``dialOnceStarting``).
     func attach(origin: CloudLinkOrigin = .user) {
+        if origin == .user, machine.shownStatus == .starting {
+            if machine.status == .starting || machine.status == .running { return connect(origin: .user) }
+            dialOnceStarting = true
+            return
+        }
         guard !machine.shownStatus.isChanging else { return }
         if machine.shownStatus != .paused || resumer == nil { return connect(origin: origin) }
         guard !resuming, !disconnected, let resumer else { return }
@@ -194,7 +212,9 @@ final class CloudMachineSession {
             // Keep the raw record paused until reconciliation supplies the live record. The
             // resume mutation may still be pending, and connect() must not be blocked by a
             // synthetic running status that makes the later paused -> running edge disappear.
-            if !disconnected, !machine.status.isLive { connect() }
+            // A person's attach dials now: the platform took the resume (`starting`), and the relay
+            // parks the connect until the guest registers.
+            if !disconnected, origin == .user { connect(origin: .user) } else if !disconnected, !machine.status.isLive { connect() }
         }
     }
 
@@ -236,7 +256,9 @@ final class CloudMachineSession {
             }
             // An ended link on a paused machine reads as the pause; a failed
             // connect that was to start it says why (`CloudMachineStageInput`).
-            if machine.status == .paused, origin == .user { resumeFailure = CloudAppLinks.endedMessage(error) }
+            // A dial that went out while a resume is still starting the machine (``attach(origin:)``) is
+            // not the resume's failure: the record's running edge dials again.
+            if machine.status == .paused, machine.shownStatus != .starting, origin == .user { resumeFailure = CloudAppLinks.endedMessage(error) }
             showEnded(error)
             return
         }
@@ -470,6 +492,7 @@ final class CloudMachineSession {
     /// (`pausing`) as soon as the server took a person's pause, which a rollback then reconnects (mutationFailed).
     func suspend(pausing: Bool = false) {
         suspends += 1
+        dialOnceStarting = false
         if pausing { noteMutationInterruption() }
         // A new pause: an earlier resume's failure no longer applies.
         resumeFailure = nil
