@@ -62,8 +62,12 @@ mod billing;
 mod caller_browser;
 mod caller_scope;
 mod capability_cache;
+mod cloud_host_call;
 #[cfg(unix)]
 mod device_login;
+mod engine_verbs;
+#[cfg(unix)]
+mod fs_stranded;
 #[cfg(unix)]
 mod share_requests;
 // `cmux settings change-background [VALUE]`: a YouTube address, file or id as the picker sets it.
@@ -73,6 +77,8 @@ mod change_background;
 mod chat_cd;
 #[cfg(unix)]
 mod chat_move;
+#[cfg(unix)]
+mod chat_pause;
 #[cfg(unix)]
 mod chat_send;
 #[cfg(unix)]
@@ -99,6 +105,7 @@ mod cloud_environment;
 #[cfg(unix)]
 mod cloud_hands;
 mod cloud_help;
+#[cfg(unix)]
 mod cloud_install_post;
 #[cfg(unix)]
 mod cloud_journey;
@@ -108,6 +115,7 @@ mod cloud_machine_auth;
 mod cloud_machine_io;
 #[cfg(unix)]
 mod cloud_machines;
+#[cfg(unix)]
 mod cloud_pair_invite_watch;
 #[cfg(unix)]
 mod cloud_pause_all;
@@ -129,6 +137,8 @@ mod cloud_secret;
 mod cloud_start_chat;
 #[cfg(unix)]
 mod cloud_team_keys;
+#[cfg(unix)]
+mod cloud_wire_watch;
 #[cfg(unix)]
 mod cloud_workspaces;
 mod code_mode;
@@ -159,6 +169,7 @@ mod debug_perf;
 #[cfg(unix)]
 mod dev;
 mod docs;
+mod egress_status;
 mod event_match;
 #[cfg(unix)]
 mod ext;
@@ -784,13 +795,9 @@ pub(crate) fn early_usage_error(args: &[String], message: &str) -> i32 {
 /// acpmux's (`--json` is a global clap option there).
 /// `agent` is not one of them: its verbs acpmux runs (agent_engine_requested, agent_acp_scope_args) take
 /// `--json` after the scope, and its app verbs (`agent list`, `agent open`) read the cmux global one where it is.
-const JSON_AFTER_SCOPE: &[&str] = &["acp", "harness", "chats", "board", "care", "send", "inbox"];
+const JSON_AFTER_SCOPE: &[&str] = &["acp", "harness", "chats", "board", "care"];
 
-/// Session-engine verbs that also answer as a plain top-level `cmux` word: `cmux send` is
-/// `cmux agent send` and `cmux inbox` is the engine's team inbox, one command grammar under
-/// both names (Leo, 2026-11-25: "start renaming more things out of acpmu and into just plain
-/// cmux"). A word here must not be a cmux scope or app verb; `cli_tests` checks it.
-pub(crate) const TOP_LEVEL_ENGINE_VERBS: &[&str] = &["send", "inbox"];
+pub(crate) use engine_verbs::TOP_LEVEL_ENGINE_VERBS;
 
 /// `cmux --json <scope> …` for a scope `main` routes by its first word: the
 /// leading `--json` moves to just after the scope word (to the end for `host`
@@ -823,7 +830,9 @@ pub(crate) fn hoist_leading_json(args: &mut Vec<String>) {
         let end = args.iter().position(|w| w == "--").unwrap_or(args.len());
         args.insert(end, "--json".to_owned());
     } else if only_json
-        && (JSON_AFTER_SCOPE.contains(&scope.as_str()) || agent_runs_in_acpmux(rest))
+        && (JSON_AFTER_SCOPE.contains(&scope.as_str())
+            || TOP_LEVEL_ENGINE_VERBS.contains(&scope.as_str())
+            || agent_runs_in_acpmux(rest))
     {
         // acpmux's global `--json`, right after the scope word: never after a verb whose
         // trailing words are another program's (`acp gh pr list`).
@@ -1129,6 +1138,11 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
     if let Some(code) = chat_move::run_if_requested(args) {
         return code;
     }
+    // `chat pause|resume SESSION`: the Cloud machine that runs the chat (chat_pause.rs).
+    #[cfg(unix)]
+    if let Some(code) = chat_pause::run_if_requested(args) {
+        return code;
+    }
     // `chat send` from a coding agent is the agent's message, not the owner's
     // (chief/chat_scope.rs): a Chief's chat is sent here, any other chat runs
     // the app action with its text labelled.
@@ -1168,6 +1182,7 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| chief::run_if_requested(args))
         .or_else(|| chief::run_avatar_if_requested(args))
         .or_else(|| hosts::run_if_requested(args))
+        .or_else(|| egress_status::run_if_requested(args))
         .or_else(|| inference_gateway::run_if_requested(args))
         .or_else(|| inference_setup::run_if_requested(args))
         .or_else(|| inference_gateway_admin::run_route_if_requested(args))
@@ -1211,6 +1226,7 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| cloud_apps_relay::run_if_requested(args))
         .or_else(|| cloud_automation_relay::run_if_requested(args))
         .or_else(|| cloud_pair_invite_watch::run_if_requested(args))
+        .or_else(|| cloud_wire_watch::run_if_requested(args))
         .or_else(|| cloud_auth_handoff_relay::run_if_requested(args))
         .or_else(|| cloud_install_post::run_if_requested(args))
         .or_else(|| machine_request::run_if_requested(args))
@@ -1240,16 +1256,14 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| remote_host::run_if_requested(args))
         .or_else(|| computer_use::run_if_requested(args))
         .or_else(|| attention::run_if_requested(args))
+        .or_else(|| fs_stranded::run_if_requested(args))
         .or_else(|| share_requests::run_if_requested(args))
         .or_else(|| tmux_attach::run_if_requested(args))
         .or_else(|| notification_banners::run_if_requested(args))
         .or_else(|| status::run_args(args))
+        // `cmux identify` in a cmux-tui pane answers for the pane's own session.
+        .or_else(|| pane_identify::run_if_requested(args))
     {
-        return code;
-    }
-    // `cmux identify` in a cmux-tui pane answers for the pane's own session.
-    #[cfg(unix)]
-    if let Some(code) = pane_identify::run_if_requested(args) {
         return code;
     }
     if let Some(code) = skill::run_if_requested(args) {

@@ -57,6 +57,7 @@ pub const MENU_BAR_ACTION_IDS: &[&str] = &[
     "help.revealLogs",
     "help.copyLogs",
     "quit",
+    "quitCompletely",
     "search.chats",
     "agentActivity.open",
     "palette.computerUse.setup",
@@ -310,6 +311,10 @@ fn sections(state: &Value, strings: &Strings) -> Vec<Vec<Value>> {
         end.push(action("palette.auth.signOut", None, "rectangle.portrait.and.arrow.right"));
     }
     end.push(action("quit", None, "power"));
+    // Quit Completely follows Quit while Stay Ready in the Background is on (`app.backgroundReady`).
+    if bool_field(state, "quitCompletely") {
+        end.push(action("quitCompletely", None, "power"));
+    }
     vec![computer_use, unread, running, account, agents, open, help, community, app, logs, end]
 }
 
