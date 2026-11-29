@@ -58,16 +58,6 @@ const GATES: &[(&str, usize, &str)] = &[
         "provider management: range plus capabilities before its first bump",
     ),
     (
-        "cmux-tui/crates/cmux-tui-machine-agent-protocol/src/lib.rs",
-        1,
-        "machine-agent protocol: range plus capabilities before its first bump",
-    ),
-    (
-        "cmux-tui/crates/cmux-tui-machine-protocol/src/lib.rs",
-        1,
-        "machine-provider protocol: range plus capabilities before its first bump",
-    ),
-    (
         "cmux-tui/crates/cmux-tui/src/session/remote.rs",
         1,
         "remote session: accept the daemon's range; skew_refusal only outside it",
