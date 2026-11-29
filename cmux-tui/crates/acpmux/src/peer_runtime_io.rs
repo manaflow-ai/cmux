@@ -1488,7 +1488,10 @@ impl Peer {
                                 held.push(notice);
                                 continue;
                             }
-                            if self.notices.send((self.name.clone(), self.generation, notice)).await.is_err() {
+                            let handing = std::time::Instant::now();
+                            let handed = self.notices.send((self.name.clone(), self.generation, notice)).await;
+                            crate::gauges::prompt_legs().link_notice_block.record(handing.elapsed());
+                            if handed.is_err() {
                                 break Ok(LinkEnd::Stopped);
                             }
                             if let Some((id, seq)) = cursor_event
@@ -1550,6 +1553,9 @@ impl Peer {
                     // (`write_within`): only `budget` with no byte taken drops the link.
                     match write_within(sink.send(Frame::Text(text.into())), budget, wake_probe, wrote).await.ok_or(()) {
                         Ok(Ok(())) => {
+                            if let Some(key) = prompt_key {
+                                crate::gauges::prompt_legs().written(&self.name, key);
+                            }
                             // Once the prompt frame reaches the socket, the remote may have
                             // accepted it even if its acceptance notification is still queued
                             // behind the frame that caused this link to drop. Retain it for the

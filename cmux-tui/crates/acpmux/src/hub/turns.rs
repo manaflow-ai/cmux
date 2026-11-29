@@ -418,6 +418,7 @@ impl Hub {
         // accepted (a queued one is accepted inside `queue_slot` and then waits there for the
         // whole turn ahead of it: held that long, the next prompt would never queue), at the
         // latest right after `queue_slot`, and in any case when its lease lapses.
+        crate::gauges::prompt_leg(|l| &l.to_admitted);
         let admitted = || admission.release();
         #[cfg(test)]
         {
@@ -1484,6 +1485,7 @@ impl Hub {
                 json!({"prompt": short_text(&text, 200), "promptLine": if line == shown.0 { std::mem::take(&mut shown.1) } else { super::auto_resume::shown_line(&line) }, "client": client, "promptId": prompt_id, "turnId": turn_id, "control": control.as_str(), "trustGate": trust_gate, "persons": persons, "trigger": trigger, "cloudMobile": run.cloud_mobile, "device": device.as_deref().filter(|_| control == Control::Web)}),
             )
             .seq;
+        crate::gauges::prompt_leg(|l| &l.to_turn_started);
         // The chat's page before the turn changes it (`turn_shots.rs`), off the turn's path.
         super::turn_shots::turn_began(session, &turn_id);
         // The gap it ends joins the chat's rhythm (`residency.rs`).
@@ -1588,6 +1590,7 @@ impl Hub {
             // The effective provenance: a fan-in turn's is its digest's (above), not its head's.
             super::prompt_sender::run_params(&agent_sid, json!(wire), &run, provenance.as_ref())
         };
+        crate::gauges::prompt_leg(|l| &l.to_agent);
         let mut result = super::steer_end::agent_prompt_hook(
             session,
             &child,
