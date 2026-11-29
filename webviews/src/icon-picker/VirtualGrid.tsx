@@ -119,6 +119,7 @@ export function VirtualGrid<T>({
           <div className="icon-grid-empty">{empty}</div>
         ) : (
           <div className="icon-grid-body" style={{ height: layout.height }}>
+            {/* visible-only-ok: `rows` is the grid's windowed rows (only those near the viewport), not every icon. */}
             {rows.map((row) =>
               row.kind === "header" ? (
                 <div key={row.key} className="icon-grid-header" style={{ transform: `translateY(${row.top}px)` }}>
@@ -127,6 +128,7 @@ export function VirtualGrid<T>({
                 </div>
               ) : (
                 <div key={row.key} className="icon-grid-row" style={{ transform: `translateY(${row.top}px)` }}>
+                  {/* visible-only-ok: one grid row's icons, bounded by the column count. */}
                   {row.items.map((item, offset) => {
                     const index = row.first + offset;
                     return (
