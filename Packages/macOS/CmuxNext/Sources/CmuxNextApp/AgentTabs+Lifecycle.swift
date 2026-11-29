@@ -90,10 +90,8 @@ extension AgentTabStore {
             self?.tabCreated(provisional, as: AgentTabCreated(key: tab.id, surface: tab.surface), machine: machine)
         }
         let transaction = ClientTransactionID.generate()
-        BenchSpans.measure("newTab.intend") {
-            store.intend(splitPane.map { Intent.splitPane(pane: pane, direction: $0.0, ratio: 0.5, provisional: $0.1) } ?? .createTab(pane: pane, provisional: snapshot),
-                         transaction: transaction)
-        }
+        BenchSpans.measure("newTab.intend") { store.intend(splitPane.map { Intent.splitPane(pane: pane, direction: $0.0, ratio: 0.5, provisional: $0.1) }
+                                                           ?? .createTab(pane: pane, provisional: snapshot), transaction: transaction) }
         if let session { sessions[scoped] = session }
         BenchSpans.measure("newTab.pages") { newTabPages[scoped] = newTab }
         if session == nil { seeds[scoped] = seed }
