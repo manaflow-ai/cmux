@@ -432,6 +432,7 @@ fn team_mode_sends_the_sessions_priority() {
     // A person's chat (interactive) on the team's gateway keeps its class in the settings env,
     // which outranks the process env's line; a person's own priority line never passes.
     let mut env = BTreeMap::from([(
+        // fleet-only-ok: test of the team gateway's priority line every Cloud user's chat sends
         crate::subrouter_priority::ENV.to_owned(),
         crate::subrouter_priority::INTERACTIVE.to_owned(),
     )]);
@@ -441,9 +442,11 @@ fn team_mode_sends_the_sessions_priority() {
         &mut argv,
         None,
         team_pair_value(),
+        // fleet-only-ok: test of the team gateway's priority line every Cloud user's chat sends
         "X-Subrouter-Priority: background\nx-cmux-workspace-id: ws-1",
         false,
     );
+    // fleet-only-ok: test of the team gateway's priority line every Cloud user's chat sends
     let want = "x-cmux-workspace-id: ws-1\nX-Subrouter-Priority: interactive";
     assert_eq!(env[HEADERS], want);
     let settings: Value = serde_json::from_str(argv.last().unwrap()).unwrap();
@@ -460,6 +463,7 @@ fn team_mode_sends_the_sessions_priority() {
         &mut argv,
         None,
         team_pair_value(),
+        // fleet-only-ok: test of the team gateway's priority line every Cloud user's chat sends
         "X-Subrouter-Priority: interactive",
         false,
     );
