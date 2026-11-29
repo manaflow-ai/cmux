@@ -61,6 +61,15 @@ hdiutil detach "$work/mnt" >/dev/null
 app="$work/app/cmux NIGHTLY.app"
 commit="$(plutil -extract CMUXCommit raw -o - "$app/Contents/Info.plist")"
 echo "UPL nightly $nightly commit=$commit"
+# A nightly stamps CMUXCommit with 7 hex, and a short sha cannot be fetched by itself: hot-apply resolves it from
+# this checkout, the bundle, or a fetch of feat-cmux-next (origin, else the public repository).
+if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+  short="$commit"
+  commit="$(python3 -I "$root/scripts/cmux-next/hot-apply.py" app-commit "$app" --repo "$root" 2>/dev/null \
+    | python3 -I -c 'import json, sys; d = json.load(sys.stdin); print(d["commit"] if d["resolved"] else "")' 2>/dev/null || true)"
+  [[ "$commit" =~ ^[0-9a-f]{40}$ && "$commit" == "$short"* ]] || { echo "UPL cannot resolve the nightly's CMUXCommit $short to a full commit"; exit 3; }
+  echo "UPL nightly commit $short is $commit"
+fi
 
 # The plan against NIGHTLY: what the look will do, and whether a swap carries its build.
 for sha in "$commit" "$head"; do

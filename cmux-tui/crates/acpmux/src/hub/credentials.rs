@@ -146,7 +146,8 @@ impl Hub {
         let launch = session.launch_env.lock().unwrap_or_else(|e| e.into_inner());
         let Some(env) = launch.as_ref() else { return false };
         let pairs: Vec<_> = env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-        crate::agent_credentials::recovered_from_launch(&pairs).as_ref() == Some(credential)
+        crate::agent_credentials::recovered_from_launch(&pairs)
+            .is_some_and(|launched| credential.launches_as(&launched))
     }
 
     /// A hibernated agent, or an old live agent waiting for quiet, does not carry the newest
@@ -430,6 +431,9 @@ impl Hub {
         bindings: &std::collections::BTreeSet<&str>,
     ) -> Result<Value, RpcError> {
         self.wait_startup().await;
+        // Agents warmed for these bindings (a Cloud chat's prewarm) end first: none is served to
+        // a start after the withdrawal.
+        self.pool_withdraw_bindings(bindings);
         let matching = self.session_handles().into_iter().filter_map(|session| {
             let binding = session.read_meta(|meta| {
                 meta.credential_connection
