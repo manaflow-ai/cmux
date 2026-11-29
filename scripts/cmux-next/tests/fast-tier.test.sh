@@ -125,21 +125,23 @@ registry '{"entries": [
   {"name": "reducer", "kind": "cargo", "path": "cmux-tui", "package": "cmux-layout-reducer", "owner": "op-test"},
   {"name": "core", "kind": "cargo", "path": "cmux-tui", "package": "cmux-tui-core", "filter": "mux::tests::matrix", "lib": true, "owner": "op-test"}]}'
 run --dry-run
+# fast-tier.py builds and runs every cargo entry with CARGO_FAST_PROFILE (#64972): cmux-tui-core's test library at opt-level 0.
+cargo_fast="--config profile\\.dev\\.package\\.cmux-tui-core\\.opt-level=0"
 expect "dry run builds a Swift package once" 0 "^BUILD swift build --build-tests --package-path Packages/Shared/CmuxHomeRender$"
 if [ "$(grep -c '^BUILD swift build' <<<"$out")" -ne 1 ]; then echo "FAIL: one build per Swift package" >&2; printf '%s\n' "$out" >&2; exit 1; fi
 expect "dry run plans each Swift package's tests once, outside the cap" 0 "^BUILD swift test --skip-build --list-tests --package-path Packages/Shared/CmuxHomeRender$"
 expect "dry run tests each Swift entry against the built package" 0 "^RUN tokens: swift test --skip-build --package-path Packages/Shared/CmuxHomeRender --filter MotionTokenTests$"
-expect "dry run builds cargo test binaries once, outside the cap" 0 "^BUILD cargo test --locked --no-run -p cmux-motion \\(in cmux-tui\\)$"
-expect "dry run builds each cargo package alone, with the features its entry runs with" 0 "^BUILD cargo test --locked --no-run -p cmux-layout-reducer \\(in cmux-tui\\)$"
-expect "dry run tests a cargo entry" 0 "^RUN clock: cargo test --locked -p cmux-motion \(in cmux-tui\)$"
+expect "dry run builds cargo test binaries once, outside the cap" 0 "^BUILD cargo test --locked ${cargo_fast} --no-run -p cmux-motion \\(in cmux-tui\\)$"
+expect "dry run builds each cargo package alone, with the features its entry runs with" 0 "^BUILD cargo test --locked ${cargo_fast} --no-run -p cmux-layout-reducer \\(in cmux-tui\\)$"
+expect "dry run tests a cargo entry" 0 "^RUN clock: cargo test --locked ${cargo_fast} -p cmux-motion \(in cmux-tui\)$"
 # A lib entry builds and runs only the library's unit tests, not every integration-test binary.
-expect "dry run builds a lib entry's library tests only" 0 "^BUILD cargo test --locked --no-run -p cmux-tui-core --lib \(in cmux-tui\)$"
-expect "dry run runs a lib entry against its library tests" 0 "^RUN core: cargo test --locked -p cmux-tui-core --lib -- mux::tests::matrix \(in cmux-tui\)$"
+expect "dry run builds a lib entry's library tests only" 0 "^BUILD cargo test --locked ${cargo_fast} --no-run -p cmux-tui-core --lib \(in cmux-tui\)$"
+expect "dry run runs a lib entry against its library tests" 0 "^RUN core: cargo test --locked ${cargo_fast} -p cmux-tui-core --lib -- mux::tests::matrix \(in cmux-tui\)$"
 
 # --kind splits one registry between the Linux cargo job and the Mac Swift job:
 # each runs and builds only its kinds, and a kind with no entry is refused.
 run --dry-run --kind cargo
-expect "--kind cargo runs the cargo entry" 0 "^RUN clock: cargo test --locked -p cmux-motion"
+expect "--kind cargo runs the cargo entry" 0 "^RUN clock: cargo test --locked ${cargo_fast} -p cmux-motion"
 if grep -q "swift" <<<"$out"; then echo "FAIL: --kind cargo built or ran a Swift entry" >&2; printf '%s\n' "$out" >&2; exit 1; fi
 run --dry-run --kind swift --kind script
 expect "--kind swift runs the Swift entries" 0 "^RUN tokens: swift test"
@@ -275,6 +277,30 @@ if [ "$elapsed" -ge 8 ]; then
   printf '%s\n' "$out" >&2
   exit 1
 fi
+# Swift Build heads every failed task of a batch before their output: the second head is not the diagnostic
+# (seed run 46130036758 stopped there and showed nothing).
+cat > "$tmp/headbin/swift" <<'EOF2'
+#!/usr/bin/env bash
+if [ "$1" = build ]; then
+  echo "error: SwiftCompile normal arm64 /w/Tests/T/ATests.swift failed with a nonzero exit code. Command line: cd /w"
+  echo "    builtin-SwiftPerFileCompile ATests.swift"
+  echo "error: SwiftCompile normal arm64 /w/Tests/T/BTests.swift failed with a nonzero exit code. Command line: cd /w"
+  echo "/w/Tests/T/Shared.swift:9:3: error: cannot find 'SharedFixture' in scope"
+  sleep 30
+  exit 1
+fi
+echo "Test run with 1 test in 1 suite passed after 0.010 seconds."
+EOF2
+started=$SECONDS
+PATH="$tmp/headbin:$PATH" run
+elapsed=$(( SECONDS - started ))
+expect "two failed task heads fail the tier" 1 "^FAST-TIER FAIL build:Pkg: the tests do not build"
+expect "the diagnostic after a second task head stays visible" 1 "Shared.swift:9:3: error: cannot find 'SharedFixture'"
+if [ "$elapsed" -ge 8 ]; then
+  echo "FAIL: the diagnostic after two task heads waited for the build (${elapsed}s, want under 8s)" >&2
+  printf '%s\n' "$out" >&2
+  exit 1
+fi
 # A compiler crash prints no diagnostic head: its stack dump after the task head stays visible.
 cat > "$tmp/headbin/swift" <<'EOF2'
 #!/usr/bin/env bash
@@ -327,7 +353,7 @@ expect "a script change runs its script entry" 0 "^RUN perf completeness: "
 if grep -q "^BUILD cargo" <<<"$out"; then echo "FAIL: a script-only change built the cargo tests" >&2; printf '%s\n' "$out" >&2; exit 1; fi
 scoped cmux-tui/crates/cmux-layout-reducer/src/lib.rs
 expect "a crate change runs the entries that compile it" 0 "^RUN sidebar layout reducer: cargo test"
-expect "a crate change builds the cargo tests" 0 "^BUILD cargo test --locked --no-run -p cmux-layout-reducer"
+expect "a crate change builds the cargo tests" 0 "^BUILD cargo test --locked ${cargo_fast} --no-run -p cmux-layout-reducer"
 scoped scripts/cmux-next/fast-tier.json
 expect "a registry change runs every entry" 0 "^RUN matrix core: cargo test"
 expect "a registry change runs every script entry" 0 "^RUN perf completeness: "

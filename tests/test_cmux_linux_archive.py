@@ -20,6 +20,7 @@ import unittest
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 ARCHIVE = os.path.join(ROOT, "scripts", "ci", "linux-archive.py")
 POINTER = os.path.join(ROOT, "scripts", "cmux-next", "web-ota-pointer.py")
+POSTINST = os.path.join(ROOT, "scripts", "ci", "linux-postinst.sh")
 KEY_NEW = os.path.join(ROOT, "scripts", "ci", "linux-archive-key-new.sh")
 TARGET = "x86_64-unknown-linux-musl"
 COMMIT = "1" * 40
@@ -95,8 +96,9 @@ class NfpmConfig(Base):
                                     "/usr/lib/systemd/system/cmux-host.service"})
         unit = open(dst["/usr/lib/systemd/system/cmux-host.service"]["src"]).read()
         self.assertIn("ExecStart=/usr/bin/cmux host run", unit)
-        # Installing starts nothing: no maintainer scripts enable the unit.
-        self.assertNotIn("scripts", config)
+        # The one maintainer script only launches the upgrade drain (Postinst below); nothing enables the unit.
+        self.assertEqual(config["scripts"], {"postinstall": POSTINST})
+        self.assertNotIn("enable", open(POSTINST).read().replace("disabled", ""))
         self.assertEqual(config["mtime"], "2026-11-22T12:00:00Z")  # reruns build the same bytes
         if os.environ.get("NFPM"):
             for packager in ("deb", "rpm"):
@@ -137,6 +139,58 @@ class NfpmConfig(Base):
 
 
 @unittest.skipUnless(have("openssl"), "needs openssl 3")
+class Postinst(unittest.TestCase):
+    """The postinst launches `cmux host package-upgraded` (the Rust drain: restart once idle, else
+    "update pending"; cmux-host package_upgrade tests) on an upgrade only, detached, and never fails."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="linux-postinst-test-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.stub = os.path.join(self.tmp, "bin")
+        self.systemd = os.path.join(self.tmp, "systemd")
+        os.makedirs(self.stub)
+        os.makedirs(self.systemd)
+        self.calls = os.path.join(self.tmp, "calls")
+
+    def stub_systemd_run(self, exit_code=0):
+        path = os.path.join(self.stub, "systemd-run")
+        with open(path, "w") as f:
+            f.write(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{self.calls}"\nexit {exit_code}\n')
+        os.chmod(path, 0o755)
+
+    def postinst(self, *args, systemd=True):
+        env = {"PATH": self.stub + ":/usr/bin:/bin",
+               "CMUX_PKG_SYSTEMD_DIR": self.systemd if systemd else os.path.join(self.tmp, "none")}
+        return run(["/bin/sh", POSTINST, *args], env=env)
+
+    def launched(self):
+        return open(self.calls).read().splitlines() if os.path.exists(self.calls) else []
+
+    def test_an_upgrade_launches_the_drain_detached(self):
+        self.stub_systemd_run()
+        for args in (("configure", "0.1.0"), ("2",)):  # deb upgrade, rpm upgrade
+            self.assertEqual(self.postinst(*args).returncode, 0)
+        calls = self.launched()
+        self.assertEqual(len(calls), 2, calls)
+        for call in calls:
+            self.assertIn("--no-block", call)
+            self.assertIn("--unit=cmux-package-upgraded", call)
+            self.assertTrue(call.endswith("/usr/bin/cmux host package-upgraded"), call)
+
+    def test_a_fresh_install_starts_nothing(self):
+        self.stub_systemd_run()
+        for args in (("configure", ""), ("configure",), ("1",)):  # deb install, rpm install
+            self.assertEqual(self.postinst(*args).returncode, 0)
+        self.assertEqual(self.launched(), [])
+
+    def test_no_systemd_or_a_failed_launch_never_fails_the_install(self):
+        self.stub_systemd_run(exit_code=1)
+        self.assertEqual(self.postinst("configure", "0.1.0", systemd=False).returncode, 0)
+        self.assertEqual(self.launched(), [])
+        self.assertEqual(self.postinst("configure", "0.1.0").returncode, 0)
+        self.assertEqual(len(self.launched()), 1)
+
+
 class Packages(NfpmConfig):
     """`packages` builds the .deb and .rpm of the unsigned payload before it is signed and names them per
     target; the signed file verifies with them, and same-build ignores them (they carry the signing run's
@@ -411,6 +465,39 @@ class PublishWithoutTheKey(Base):
         result = self.publish(ARCHIVE_SIGNING_KEY="not read before the keyring check")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("::warning::scripts/ci/cmux-archive-keyring.asc is not committed", result.stdout)
+
+
+class AppImagePublishChannels(Base):
+    """linux-appimage-publish.sh: feat-cmux-next builds this run's binaries; nightly and stable build the
+    release file of the commit their channel names (BUILT_DIR "-"); anything else is a usage error."""
+    PUBLISH = os.path.join(ROOT, "scripts", "ci", "linux-appimage-publish.sh")
+
+    def publish(self, *args):
+        return run(["bash", self.PUBLISH, *args], env={"PATH": os.environ["PATH"]})
+
+    def test_an_unknown_channel_is_a_usage_error(self):
+        result = self.publish("-", self.path("work"), "beta")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertFalse(os.path.exists(self.path("work")))
+
+    def test_a_channel_build_takes_no_built_dir(self):
+        for channel in ("nightly", "stable"):
+            result = self.publish(self.path("built"), self.path("work"), channel)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("usage: ", result.stderr)
+
+    def test_feat_cmux_next_needs_this_runs_built_dir(self):
+        result = self.publish("-", self.path("work"))
+        self.assertEqual(result.returncode, 2, result.stderr)
+
+    def test_the_workflow_publishes_a_nightly_and_a_stable_appimage_after_their_follow(self):
+        with open(os.path.join(ROOT, ".github", "workflows", "cmux-tui-artifacts.yml")) as f:
+            text = f.read()
+        for channel in ("nightly", "stable"):
+            run_line = f'scripts/ci/linux-appimage-publish.sh - "$RUNNER_TEMP/linux-appimage-{channel}" {channel}'
+            self.assertIn(run_line, text)
+            follow = text.index(f'cmux-linux-nightly-follow.sh "$RUNNER_TEMP/linux-{channel}"')
+            self.assertLess(follow, text.index(run_line))
 
 
 UPDATE_INFO = "zsync|https://files.cmux.com/linux/appimage/feat-cmux-next/cmux-x86_64.AppImage.zsync"

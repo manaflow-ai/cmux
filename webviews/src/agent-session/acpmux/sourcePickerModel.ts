@@ -1,5 +1,5 @@
 import { isCloudChatFolder } from "./folderlessCloud";
-import { githubFolder, githubFolderRepo, type GitHubPickerState } from "./githubRepos";
+import { githubFolder, githubFolderRepo, githubFullName, gitURLFolder, isGitURLFolder, type GitHubPickerState } from "./githubRepos";
 import { githubRepository } from "./githubRepository";
 import type { StringKey } from "./i18n";
 import { isAgentHome, projectLabel } from "./sessionList";
@@ -95,6 +95,32 @@ export function cloudSourceFolders(
 
 /** The selected repository is portable across machines. A Mac path is not. */
 export function cloudRepositoryPick(folder: string | undefined, remote?: string): string | undefined {
+  if (isGitURLFolder(folder)) return folder;
   const repo = githubFolderRepo(folder) ?? githubRepository(remote);
   return repo ? githubFolder(repo) : undefined;
+}
+
+/// Why a typed Git URL names no repository to clone, or nothing when it is an https URL with an owner and a name.
+export function gitURLValidation(url: string): StringKey | undefined {
+  if (!/^https:\/\//i.test(url) || /\s/.test(url)) return "source.url.invalid";
+  try {
+    const parsed = new URL(url);
+    if (parsed.username || parsed.password || parsed.search || parsed.hash) return "source.url.credentials";
+    return parsed.pathname.split("/").filter(Boolean).length < 2 ? "source.url.invalid" : undefined;
+  } catch {
+    return "source.url.invalid";
+  }
+}
+
+/// A Git URL typed into Add project with Cloud picked: nothing is cloned on this Mac. A GitHub repository (an https,
+/// scp or ssh URL, or `owner/name`) becomes the chat's `github:owner/name` folder; any other host's https URL (GitLab
+/// too) becomes `git:URL` (gitURLFolder). The Cloud machine clones either (AgentPaneCloudStart+Repository.swift, Rust's
+/// `cloud_machine_repo_parse`).
+export function cloudGitURLFolder(url: string): { folder: string } | { error: StringKey } {
+  const typed = url.trim();
+  const name = githubFullName(typed);
+  if (name && !/^https?:\/\/[^/]*@/i.test(typed)) return { folder: githubFolder(name) };
+  const invalid = gitURLValidation(typed);
+  if (invalid) return { error: invalid };
+  return { folder: gitURLFolder(typed) };
 }

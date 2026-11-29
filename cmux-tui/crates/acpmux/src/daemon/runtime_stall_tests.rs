@@ -80,6 +80,91 @@ fn stall_threshold_sits_under_the_waiters_replace() {
     assert!(CHECK_EVERY < STALL && BEAT_EVERY < STALL);
 }
 
+/// An idle daemon's stall watch wakes it at most about once a second in all (cmux20-bench,
+/// 2026-11-28: the idle acpmux daemon at 11.4 wakeups/s against a 1.0/s budget; this watch's 2/s
+/// beat and 1/s check were 3 of them). The serve loop's tick (`hung_holder::BEAT_EVERY`) is
+/// the runtime's beat once it serves, and the check comes each 2.5 s: a stall is still seen
+/// within `STALL` plus one check, well before a waiter replaces the daemon.
+#[cfg(unix)]
+#[test]
+fn the_watch_checks_at_most_every_two_and_a_half_seconds() {
+    assert!(CHECK_EVERY >= Duration::from_millis(2500), "{CHECK_EVERY:?}");
+    // The slowest honest beat, seen one check late, is still not a stall.
+    assert!(crate::daemon::hung_holder::BEAT_EVERY + CHECK_EVERY < STALL);
+    assert!(STALL + CHECK_EVERY < crate::daemon::hung_holder::SERVING_STALL);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_own_beat_rests_while_the_serve_loop_beats() {
+    static TEST_GATE: Gate = Gate::new();
+    let serving = TEST_GATE.serving();
+    let _beat = tokio::spawn(TEST_GATE.own_beat());
+    tokio::task::yield_now().await;
+    let before = TEST_GATE.own_beats();
+    for _ in 0..8 {
+        tokio::time::advance(BEAT_EVERY).await;
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(TEST_GATE.own_beats(), before, "a second beat timer wakes the idle daemon");
+    // The serve loop ends: the runtime beats on its own again.
+    drop(serving);
+    for _ in 0..4 {
+        tokio::time::advance(BEAT_EVERY).await;
+        tokio::task::yield_now().await;
+    }
+    assert!(TEST_GATE.own_beats() > before, "no beat after the serve loop ended");
+}
+
+/// 2026-11-28: all 17 "this whole process did not run" lines came right after a capture that took
+/// 5 to 87 s. A capture's own time is the watch's work, not the process stopping.
+#[test]
+fn a_slow_capture_is_not_read_as_the_process_not_running() {
+    use std::cell::Cell;
+    let clock = Cell::new(Duration::ZERO);
+    let mut steps = Vec::new();
+    drive(
+        Some(90),
+        None,
+        |d| clock.set(clock.get() + d),
+        || clock.get(),
+        // The runtime beat once at the start, then stalled.
+        || Duration::ZERO,
+        |step| {
+            if let Step::Stalled { capture: true, .. } = step {
+                // The capture takes 15 s on a slow disk.
+                clock.set(clock.get() + at(15));
+            }
+            steps.push(step);
+        },
+    );
+    assert!(!steps.iter().any(|s| matches!(s, Step::ProcessLate { .. })), "{steps:?}");
+    let captures =
+        steps.iter().filter(|s| matches!(s, Step::Stalled { capture: true, .. })).count();
+    assert_eq!(captures, 2, "the first capture and the one at a minute: {steps:?}");
+}
+
+/// The process that did stop is still told apart: a sleep that came back 20 s late.
+#[test]
+fn a_late_sleep_is_still_the_process_not_running() {
+    use std::cell::Cell;
+    let clock = Cell::new(Duration::ZERO);
+    let rounds = Cell::new(0);
+    let mut steps = Vec::new();
+    drive(
+        Some(5),
+        None,
+        |d| {
+            rounds.set(rounds.get() + 1);
+            let extra = if rounds.get() == 3 { at(20) } else { Duration::ZERO };
+            clock.set(clock.get() + d + extra);
+        },
+        || clock.get(),
+        || clock.get(),
+        |step| steps.push(step),
+    );
+    assert_eq!(steps[2], Step::ProcessLate { gap: at(20) }, "{steps:?}");
+}
+
 #[test]
 fn civil_dates() {
     assert_eq!(civil_from_days(0), (1970, 1, 1));
@@ -102,10 +187,112 @@ fn prune_keeps_the_newest() {
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .collect();
     left.sort();
-    assert_eq!(left.len(), 21);
+    // The newest 20, the daemon's first capture, and the file that is not a capture.
+    assert_eq!(left.len(), 22);
     assert!(left.contains(&"other.txt".to_string()));
-    assert!(!left.contains(&"stall-20261120T000000Z-1.txt".to_string()));
+    assert!(left.contains(&"stall-20261120T000000Z-1.txt".to_string()));
+    assert!(!left.contains(&"stall-20261120T000001Z-1.txt".to_string()));
     assert!(left.contains(&"stall-20261122T000024Z-1.txt".to_string()));
+}
+
+/// A daemon restarted again and again (2026-11-28: 28 restarts in four hours, each stalling)
+/// keeps the start of each daemon's stall, not only the newest captures.
+#[test]
+fn prune_keeps_each_daemons_first_capture() {
+    let dir = tempfile::tempdir().unwrap();
+    // Daemon 7 captured twice at the start, then daemon 9 captured 30 times.
+    for name in ["stall-20261128T054534Z-7.txt", "stall-20261128T054629Z-7.txt"] {
+        std::fs::write(dir.path().join(name), "x").unwrap();
+    }
+    for i in 0..30 {
+        std::fs::write(dir.path().join(format!("stall-20261128T06{i:02}00Z-9.txt")), "x").unwrap();
+    }
+    prune(dir.path(), 20);
+    let left: Vec<String> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert!(left.contains(&"stall-20261128T054534Z-7.txt".to_string()), "{left:?}");
+    assert!(!left.contains(&"stall-20261128T054629Z-7.txt".to_string()), "{left:?}");
+    assert!(left.contains(&"stall-20261128T060000Z-9.txt".to_string()), "{left:?}");
+    assert_eq!(left.len(), 22, "{left:?}");
+}
+
+/// The firsts kept are bounded: only the newest daemons' firsts stay.
+#[test]
+fn prune_bounds_the_firsts_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    for pid in 0..(KEEP_FIRSTS + 15) {
+        std::fs::write(dir.path().join(format!("stall-20261128T{:06}Z-{pid}.txt", pid * 100)), "x")
+            .unwrap();
+    }
+    prune(dir.path(), 5);
+    let left = std::fs::read_dir(dir.path()).unwrap().count();
+    assert_eq!(left, KEEP_FIRSTS);
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn a_syscall_names_its_call_and_fd() {
+    // fsync(0x14d), as the 2026-11-28 captures read.
+    assert_eq!(
+        blocked_on("74 0x14d 0x0 0x0 0x0 0x0 0x0 0x7f2d9b3be5f8 0x7f2da06db30c"),
+        Some(Blocked { name: "fsync", fd: Some(0x14d) })
+    );
+    // mkdirat(AT_FDCWD, ...) has no fd to name.
+    assert_eq!(
+        blocked_on("258 0xffffffffffffff9c 0x7f00 0x1ff"),
+        Some(Blocked { name: "mkdirat", fd: None })
+    );
+    // A futex wait, a thread in user space, and one that runs name nothing.
+    assert_eq!(blocked_on("202 0x4f7d64d1400 0x89 0x4"), None);
+    assert_eq!(blocked_on("-1 0x7f2d7f5fd678 0x7f2da066252f"), None);
+    assert_eq!(blocked_on("running"), None);
+}
+
+/// A capture marks the runtime's workers (they park through [`mark_worker`]) and itself, and names
+/// the file a blocked thread's syscall acts on.
+#[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[test]
+fn the_linux_capture_marks_workers_and_names_a_blocked_fd() {
+    use std::io::Read;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .on_thread_park(mark_worker)
+        .enable_all()
+        .build()
+        .unwrap();
+    // Let both workers park once.
+    runtime.block_on(async { tokio::time::sleep(Duration::from_millis(50)).await });
+    let worker_tids: Vec<i64> = workers();
+    assert!(!worker_tids.is_empty());
+    // A thread blocked reading one end of a socket pair (std reads a socket with recvfrom).
+    let (mut a, b) = std::os::unix::net::UnixStream::pair().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        tx.send(own_tid()).unwrap();
+        let mut buf = [0u8; 1];
+        let _ = a.read(&mut buf);
+    });
+    let reader_tid = rx.recv().unwrap().expect("a reader tid");
+    std::thread::sleep(Duration::from_millis(200));
+    let dir = tempfile::tempdir().unwrap();
+    let file = capture_stacks(dir.path()).expect("a capture file");
+    let text = std::fs::read_to_string(&file).unwrap();
+    drop(b);
+    reader.join().unwrap();
+    assert!(text.starts_with("# workers marked: "), "{text}");
+    let marked = text.lines().filter(|l| l.contains(" role=worker")).count();
+    assert!(marked >= 2, "{text}");
+    let line_of = |tid: &str| {
+        text.lines().find(|l| l.starts_with(&format!("tid={tid} "))).unwrap_or_default().to_string()
+    };
+    let reader_line = line_of(&reader_tid);
+    assert!(reader_line.contains(" call=recvfrom"), "{text}");
+    assert!(reader_line.contains(" fd=socket:["), "{text}");
+    // The capturing thread is named as itself, never as a thread waiting in read(2).
+    let me = line_of(&own_tid().expect("own tid"));
+    assert!(me.contains(" role=capture") && !me.contains(" call="), "{text}");
 }
 
 /// A runtime whose only worker is blocked is seen by the real thread and named in one capture.
@@ -132,4 +319,80 @@ fn the_linux_capture_names_each_thread() {
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(text.lines().filter(|l| l.starts_with("tid=")).count() >= 1, "{text}");
     assert!(text.contains("state="), "{text}");
+}
+
+/// cmux16, 2026-11-29: a daemon wedged on one std mutex ran 22 hours, its stall logged and nothing
+/// ended it. A stall held to the exit's bound is [`Step::Wedged`], with a capture of its own.
+#[test]
+fn a_stall_held_to_the_exit_bound_is_a_wedge() {
+    let mut watch = Watch::exiting(Some(STALL_EXIT));
+    assert_eq!(watch.check(at(10), at(10), Duration::ZERO), Step::Fine);
+    assert!(matches!(
+        watch.check(at(15), at(10), Duration::ZERO),
+        Step::Stalled { first: true, .. }
+    ));
+    for t in 16..(10 + STALL_EXIT.as_secs()) {
+        let step = watch.check(at(t), at(10), Duration::ZERO);
+        assert!(!matches!(step, Step::Wedged { .. }), "t={t}: {step:?}");
+    }
+    assert_eq!(
+        watch.check(at(10) + STALL_EXIT, at(10), Duration::ZERO),
+        Step::Wedged { silent: STALL_EXIT, capture: true }
+    );
+}
+
+/// A stall that recovers under the bound, or a process that did not run, is never a wedge.
+#[test]
+fn a_recovered_stall_or_a_stopped_process_is_no_wedge() {
+    let mut watch = Watch::exiting(Some(STALL_EXIT));
+    for t in 15..(STALL_EXIT.as_secs() + 5) {
+        let step = watch.check(at(t), at(10), Duration::ZERO);
+        assert!(!matches!(step, Step::Wedged { .. }), "t={t}: {step:?}");
+    }
+    assert!(matches!(watch.check(at(70), at(69), Duration::ZERO), Step::Recovered { .. }));
+    // A machine asleep for an hour: this thread did not run either.
+    let mut watch = Watch::exiting(Some(STALL_EXIT));
+    assert_eq!(watch.check(at(3610), at(10), at(3600)), Step::ProcessLate { gap: at(3600) });
+    // No exit bound: the stall is only recorded, however long.
+    let mut watch = Watch::exiting(None);
+    for t in 15..4000 {
+        let step = watch.check(at(t), at(10), Duration::ZERO);
+        assert!(!matches!(step, Step::Wedged { .. }), "t={t}: {step:?}");
+    }
+}
+
+/// The real loop: a beat stuck at the start reaches the wedge within one check of the bound.
+#[test]
+fn the_watch_loop_exits_a_held_stall_at_its_bound() {
+    use std::cell::Cell;
+    let clock = Cell::new(Duration::ZERO);
+    let mut wedged_at = None;
+    drive(
+        Some(100),
+        Some(STALL_EXIT),
+        |d| clock.set(clock.get() + d),
+        || clock.get(),
+        || Duration::ZERO,
+        |step| {
+            if matches!(step, Step::Wedged { .. }) && wedged_at.is_none() {
+                wedged_at = Some(clock.get());
+            }
+        },
+    );
+    let at = wedged_at.expect("the held stall never reached the exit");
+    assert!(at >= STALL_EXIT && at < STALL_EXIT + CHECK_EVERY, "{at:?}");
+}
+
+#[test]
+fn the_exit_bound_reads_its_override() {
+    assert_eq!(stall_exit_from(None), Some(STALL_EXIT));
+    assert_eq!(stall_exit_from(Some("off")), None);
+    assert_eq!(stall_exit_from(Some("0")), None);
+    assert_eq!(stall_exit_from(Some("120")), Some(Duration::from_secs(120)));
+    // Never under the stall's own threshold, and junk is the default.
+    assert_eq!(stall_exit_from(Some("1")), Some(STALL));
+    assert_eq!(stall_exit_from(Some("soon")), Some(STALL_EXIT));
+    // A wedge exits well before a person gives up on a chat, and past the waiter's replace.
+    #[cfg(unix)]
+    assert!(STALL_EXIT > crate::daemon::hung_holder::SERVING_STALL * 2);
 }

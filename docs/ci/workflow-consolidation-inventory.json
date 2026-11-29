@@ -17,6 +17,7 @@
     "app-store-shelf.yml",
     "auto-resume-nightly-notarization.yml",
     "billing-nightly.yml",
+    "chat-move-nightly-readback.yml",
     "cloud-mvp-nightly-readback.yml",
     "cloud-vm-image-promote.yml",
     "cmux-art-publish.yml",
@@ -86,6 +87,7 @@
         "ci-cloud-overflow-probe.yml",
         "cloud-devbox-image-rebake.yml",
         "cloud-journey-prod.yml",
+        "chat-move-nightly-readback.yml",
         "cloud-mvp-nightly-readback.yml",
         "cloud-vm-image-bake.yml",
         "cloud-vm-image-promote.yml",
@@ -508,7 +510,8 @@
         "pinned-files-mirror.yml",
         "repo-archive-store.yml",
         "signing-keychain-macos.yml",
-        "tailnet-stable-node-move.yml"
+        "tailnet-stable-node-move.yml",
+        "vmd-snapshot-store.yml"
       ],
       "status": "proposed; semantics and caller migration not yet proven"
     }
@@ -836,6 +839,12 @@
       "path": ".github/workflows/cloud-machine-count-probe.yml",
       "area": "cloud-backend",
       "disposition": "consolidate-or-retire-after-proof",
+      "telemetry_30d": "not established by this plan"
+    },
+    {
+      "path": ".github/workflows/chat-move-nightly-readback.yml",
+      "area": "delivery-protected",
+      "disposition": "retain",
       "telemetry_30d": "not established by this plan"
     },
     {
@@ -2148,6 +2157,12 @@
     },
     {
       "path": ".github/workflows/repo-archive-store.yml",
+      "area": "infrastructure-operations",
+      "disposition": "consolidate-or-retire-after-proof",
+      "telemetry_30d": "not established by this plan"
+    },
+    {
+      "path": ".github/workflows/vmd-snapshot-store.yml",
       "area": "infrastructure-operations",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
