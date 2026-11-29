@@ -116,6 +116,8 @@ on:
       - clients/ts/cloud/src/generated.ts
       - config/vite-plus/**
       - tests/test_build_web_bundles_from.sh
+      # Why: the failure card imports it (webviews failureCopy.ts, #62023)
+      - web/services/upstreamError.ts
       - tests/test_web_bundle_key_inputs.sh
       - tests/test_web_ota_pointer.sh
       - tests/test_web_ota_publication_contract.py
@@ -515,6 +517,8 @@ on:
       - clients/ts/cloud/src/generated.ts
       - config/vite-plus/**
       - tests/test_build_web_bundles_from.sh
+      # Why: the failure card imports it (webviews failureCopy.ts, #62023)
+      - web/services/upstreamError.ts
       - tests/test_web_bundle_key_inputs.sh
       - tests/test_web_ota_pointer.sh
       - tests/test_web_ota_publication_contract.py
