@@ -2,6 +2,10 @@
 # scripts/ci/test_execution_registry.py says how the registry is split and read.
 
 [[test]]
+path = "tests/test_ios_app_build_agreement.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ios_app_package_paths.py"
 lane = "linux-guard"
 
@@ -134,6 +138,11 @@ path = "tests/test_ios_sim_create.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ios_sim_warm_dd.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_sim_warm_dd.py"
+
+[[test]]
 path = "tests/test_ios_sim_logic_xctestrun.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_sim_logic_xctestrun.py"
@@ -186,3 +195,8 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ios_workflow_dispatch_ref.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ios_sim_linux_effects.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_sim_linux_effects.py"

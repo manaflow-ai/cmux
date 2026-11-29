@@ -1,5 +1,6 @@
 public import AppKit
 import CmuxNextCompat
+import CmuxNextDesignTokens
 
 /// The traffic lights on the top row's line (Austin 2026-11-10: "We need to make sure that the traffic
 /// lights are aligned to the densities as well (will need to adjust them as well according to which
@@ -32,7 +33,7 @@ public struct TrafficLightsLine {
     }
 
     /// Where the lights' container is and where the buttons sit in it.
-    public nonisolated struct Placement: Equatable, Sendable {
+    public nonisolated struct Placement: Equatable, Sendable, Codable {
         /// The container's height, from the window's top edge.
         public var containerHeight: CGFloat
         /// The buttons' center, from the window's top edge.
@@ -45,19 +46,23 @@ public struct TrafficLightsLine {
     /// container macOS made `nativeHeight` tall at the window's top. The container grows when the line
     /// puts the buttons past its bottom, so they stay inside it and keep their clicks (a view outside
     /// its superview's frame gets no hits). A nil `centerY` is macOS's own place: centered in the
-    /// native container. Pure, so `TrafficLightsLineTests` holds it with fixed numbers.
+    /// native container (`window.trafficLightsPlacement`, held by cmux-design-core's `traffic_lights_placement`).
     public nonisolated static func placement(centerY: CGFloat?, buttonHeight: CGFloat, nativeHeight: CGFloat,
                                              scale: CGFloat) -> Placement {
-        let s = max(scale, 1)
-        let center = ((centerY ?? nativeHeight / 2) * s).rounded() / s
-        let height = max(nativeHeight, ((center + buttonHeight / 2) * s).rounded(.up) / s)
-        return Placement(containerHeight: height, centerY: center, leadingX: ((center - buttonHeight / 2) * s).rounded() / s)
+        DesignCore().value("window.trafficLightsPlacement", PlacementRequest(
+            centerY: centerY, buttonHeight: buttonHeight, nativeHeight: nativeHeight, scale: scale),
+            else: Placement(containerHeight: nativeHeight, centerY: nativeHeight / 2, leadingX: (nativeHeight - buttonHeight) / 2))
+    }
+
+    private nonisolated struct PlacementRequest: Encodable {
+        let centerY: CGFloat?
+        let buttonHeight, nativeHeight, scale: CGFloat
     }
 
     /// The line the lights take in `window`: the top row's (``WindowTitlebar/topRowLine(in:look:)``) for the
     /// variants whose line does not come from the lights, nil (macOS's place) otherwise.
     public static func targetCenterY(in window: NSWindow, look: TopRowLineLook = TopRowLineLook.tunable.value) -> CGFloat? {
-        guard look != .lights, look != .off else { return nil }
+        guard DesignCore().value("window.trafficLightsFollowsLine", LookRequest(look: look), as: Bool.self, else: false) else { return nil }
         return WindowTitlebar.topRowLine(in: window, look: look)?.centerY
     }
 
@@ -89,16 +94,35 @@ public struct TrafficLightsLine {
         guard native > 0, !offsets.isEmpty else { return WindowTitlebar.trafficLightsFrame(in: window) }
         let placement = placement(centerY: targetCenterY(in: window), buttonHeight: close.frame.height, nativeHeight: native,
                                   scale: window.backingScaleFactor)
-        let midY = window.frame.height - placement.centerY
-        var frame: CGRect?
-        for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+        let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap { type -> RestingButton? in
             guard let button = window.standardWindowButton(type), !button.isHidden, button.window === window,
-                  let offset = offsets[type] else { continue }
-            let size = button.frame.size
-            let rect = CGRect(x: placement.leadingX + offset, y: midY - size.height / 2, width: size.width, height: size.height)
-            frame = frame.map { $0.union(rect) } ?? rect
+                  let offset = offsets[type] else { return nil }
+            return RestingButton(offset: offset, width: button.frame.width, height: button.frame.height)
         }
-        return frame ?? WindowTitlebar.trafficLightsFrame(in: window)
+        let frame = DesignCore().value("window.trafficLightsRestingFrame", RestingFrameRequest(
+            placement: placement, windowHeight: window.frame.height, buttons: buttons), as: TopRowWireRect?.self, else: nil)
+        return frame?.rect ?? WindowTitlebar.trafficLightsFrame(in: window)
+    }
+
+    private nonisolated struct LookRequest: Encodable {
+        let look: TopRowLineLook
+    }
+
+    private nonisolated struct RestingButton: Encodable {
+        let offset, width, height: CGFloat
+    }
+
+    private nonisolated struct RestingFrameRequest: Encodable {
+        let placement: Placement
+        let windowHeight: CGFloat
+        let buttons: [RestingButton]
+    }
+
+    private nonisolated struct ButtonXRequest: Encodable {
+        let leftToRight: Bool
+        let anchorX: CGFloat
+        let offset: CGFloat?
+        let buttonMinX, closeMinX: CGFloat
     }
 
     /// Moves `window`'s traffic lights onto `centerY` (from the window's top), or back to macOS's place for nil.
@@ -139,7 +163,9 @@ public struct TrafficLightsLine {
             let anchor = titlebar.convert(CGPoint(x: placement.leadingX, y: window.frame.height - placement.centerY), from: nil)
             let start = close.frame.minX
             for (type, button) in buttons {
-                let x = leftToRight ? anchor.x + (offsets[type] ?? button.frame.minX - start) : button.frame.minX
+                let x = DesignCore().value("window.trafficLightsButtonX", ButtonXRequest(
+                    leftToRight: leftToRight, anchorX: anchor.x, offset: offsets[type], buttonMinX: button.frame.minX,
+                    closeMinX: start), as: CGFloat.self, else: button.frame.minX)
                 let origin = CGPoint(x: x, y: anchor.y - button.frame.height / 2)
                 if button.frame.origin != origin { button.setFrameOrigin(origin); moved = true }
             }
@@ -248,8 +274,16 @@ public final class TrafficLightsOwner {
 
     /// The bits of `styleMask` that decide macOS's tiling of the buttons, with every button there.
     static func tilingMask(_ styleMask: NSWindow.StyleMask) -> NSWindow.StyleMask {
-        styleMask.intersection([.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView])
-            .union([.titled, .closable, .miniaturizable, .resizable])
+        NSWindow.StyleMask(rawValue: DesignCore().value("window.trafficLightsTilingMask", MaskRequest(mask: styleMask.rawValue),
+                                                        else: styleMask.rawValue))
+    }
+
+    private nonisolated struct MaskRequest: Encodable {
+        let mask: UInt
+    }
+
+    private nonisolated struct OffsetsRequest: Encodable {
+        let close, miniaturize, zoom: CGFloat?
     }
 
     /// How far each button's left edge sits from the close button's in macOS's own tiling for `styleMask`: read from a
@@ -268,7 +302,8 @@ public final class TrafficLightsOwner {
         }
         // AppKit always tiles close, miniaturize, zoom left to right, each past the last; anything else is no tiling, and
         // the placement keeps each button's own distance from the close button then.
-        let valid = out[.closeButton] == 0 && (out[.miniaturizeButton] ?? 0) > 0 && (out[.zoomButton] ?? 0) > (out[.miniaturizeButton] ?? 0)
+        let valid: Bool = DesignCore().value("window.trafficLightsOffsetsValid", OffsetsRequest(
+            close: out[.closeButton], miniaturize: out[.miniaturizeButton], zoom: out[.zoomButton]), else: false)
         return valid ? out : [:]
     }
 

@@ -134,7 +134,8 @@
     "rust-workspaces": {
       "workflow": "rust-workspaces.yml",
       "paths": [],
-      "jobs": {"workspace": "workspace"}
+      "jobs": {"workspace": "workspace"},
+      "root_probe": "workspace"
     },
     "web": {
       "workflow": "ci-web.yml",
@@ -495,6 +496,7 @@
         "scripts/ci/cmux-next-daemon-tests.sh",
         "Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/Localizable.xcstrings.d/**",
         "schemas/agent-pane/stylesheet-guard.json",
+        "schemas/deeplinks/web-routes.json",
         "schemas/settings/source/general.json",
         "webviews/src/apps/scene/extTemplateScenes.json",
         "schemas/type-scale/scene-type.json",
