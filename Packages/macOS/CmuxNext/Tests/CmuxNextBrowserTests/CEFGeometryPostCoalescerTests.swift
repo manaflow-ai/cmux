@@ -73,4 +73,26 @@ import Testing
         coalescer.request(coalesce: false)
         #expect(recorder.posts == 3)
     }
+
+    @Test func aWindowThatNeverTickedWhileDetachedDoesNotHoldTheNextDragsFirstPost() {
+        let recorder = Recorder()
+        let coalescer = make(recorder)
+        coalescer.request(coalesce: true)
+        coalescer.request(coalesce: true)
+        // No frameDidTick: the window never ticked. The attach (or the dropped frames) flushes.
+        coalescer.flush()
+        #expect(recorder.posts == 2)
+        coalescer.request(coalesce: true)
+        #expect(recorder.posts == 3, "the next drag's first post goes at once, not owed")
+        #expect(!coalescer.owed)
+    }
+
+    @Test func anAttachedPostClosesTheFrameWindow() {
+        let recorder = Recorder()
+        let coalescer = make(recorder)
+        coalescer.request(coalesce: true)
+        coalescer.request(coalesce: false)
+        coalescer.request(coalesce: true)
+        #expect(recorder.posts == 3, "after an attached post a detached request posts at once")
+    }
 }

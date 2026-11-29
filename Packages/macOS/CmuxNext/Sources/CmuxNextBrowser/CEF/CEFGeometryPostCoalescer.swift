@@ -45,6 +45,8 @@ final class CEFGeometryPostCoalescer {
     func request(coalesce: Bool) {
         guard coalesce else {
             owed = false
+            // Attached: no frame window is open, so the next detached drag's first post goes at once.
+            postedThisFrame = false
             post()
             return
         }
@@ -69,8 +71,11 @@ final class CEFGeometryPostCoalescer {
         return true
     }
 
-    /// The page window attaches again or its view changes windows: an owed post goes now.
+    /// The page window attaches again or its view changes windows (or its frames were dropped): an owed post goes
+    /// now, and the frame window closes, so a window that never ticked while detached cannot hold the next drag's first
+    /// post back.
     func flush() {
+        postedThisFrame = false
         guard owed else { return }
         owed = false
         post()
