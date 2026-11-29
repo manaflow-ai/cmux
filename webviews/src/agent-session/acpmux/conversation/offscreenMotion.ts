@@ -208,9 +208,7 @@ export function endOffscreenMotion(scroller: HTMLElement | null | undefined): ()
     const row = target.closest(ROW);
     if (!row || !scroller.contains(row) || whole.has(row)) return;
     const view = scroller.getBoundingClientRect();
-    // A row the view cuts is not wholly out of it: only the element's own box can miss the view.
-    const rowIn = cut.has(row) || !misses(row.getBoundingClientRect(), view);
-    if (rowIn && !misses(target.getBoundingClientRect(), view)) return;
+    if (!misses(row.getBoundingClientRect(), view) && !misses(target.getBoundingClientRect(), view)) return;
     finishAll(cssOf(target));
   };
   scroller.addEventListener("animationstart", started, true);
