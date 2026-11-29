@@ -12,6 +12,8 @@
 //!   (`github_broker::login_env`, which also sets the shim's refusal env so `gh` cannot come back
 //!   here), then only the caller's [`ENV_NAMES`]. A call that sends no token is refused, so `gh`
 //!   never falls back to this machine's keyring login. The token is never logged or echoed.
+//! - Public text: a write to a repo not declared private that names a fleet host or carries a
+//!   readable agent link is refused (`github.write.public_leak`, `github_write_leaks.rs`).
 //! - The Mac broker's five-action boundary (`github_broker.rs`) is untouched: this is not it.
 
 use super::{Conn, Origin, conn_auth::ConnAuth, str_param};
@@ -122,6 +124,19 @@ async fn handle(hub: &Arc<Hub>, conn: &Arc<Conn>, params: &Value) -> Result<Valu
         None => "local".to_owned(),
     };
     let call = parse(params)?;
+    let leaked = super::github_write_leaks::check(&call.args, call.cwd.as_deref());
+    if !leaked.is_empty() {
+        let said: Vec<String> = leaked.iter().map(|l| l.said()).collect();
+        return Err(RpcError::new(
+            -32003,
+            &format!(
+                "this write to a repo not declared private names {}: take it out (public_body_guard's rule, \
+                 checked here too)",
+                said.join(", ")
+            ),
+        )
+        .with_data(json!({"reason": "github.write.public_leak", "found": said})));
+    }
     let class = github_pool::write_class_of(&call.args);
     github_pool::admit_write(&caller, class)?;
     let (code, stdout, stderr) = run(&call).await?;
