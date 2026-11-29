@@ -17,15 +17,18 @@ struct Form {
     bytes: Arc<str>,
 }
 
-/// The list form and the full one (with tools).
+/// The list form and the full one (with tools). Each is boxed: a `Form` holds a whole session
+/// summary inline (kilobytes), and the map reserves slots past its length, so inline forms made
+/// the table about 9 KB per live session (2.8 MiB at 300, RFD 0231). Boxed, a slot is two
+/// pointers and a form costs memory only once rendered.
 #[derive(Default)]
 struct Entry {
-    list: Option<Form>,
-    full: Option<Form>,
+    list: Option<Box<Form>>,
+    full: Option<Box<Form>>,
 }
 
 impl Entry {
-    fn form_mut(&mut self, with_tools: bool) -> &mut Option<Form> {
+    fn form_mut(&mut self, with_tools: bool) -> &mut Option<Box<Form>> {
         if with_tools { &mut self.full } else { &mut self.list }
     }
 }
@@ -53,7 +56,7 @@ impl LiveRows {
             Some(entry) => entry,
             None => self.entries.entry(id.to_owned()).or_default(),
         };
-        *entry.form_mut(with_tools) = Some(Form { inputs, bytes });
+        *entry.form_mut(with_tools) = Some(Box::new(Form { inputs, bytes }));
     }
 
     pub(super) fn remove(&mut self, id: &str) {
@@ -88,5 +91,18 @@ impl Hub {
 
     pub(super) fn remove_live_row(&self, id: &str) {
         self.live_row_cache.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+    }
+}
+
+#[cfg(test)]
+mod slot_size {
+    use super::*;
+
+    /// A map slot stays two pointers wide; a form inlined back into `Entry` costs every live
+    /// session kilobytes of table, kept or not (RFD 0231's 300-session heap profile).
+    #[test]
+    fn an_entry_is_two_pointers() {
+        assert_eq!(std::mem::size_of::<Entry>(), 2 * std::mem::size_of::<usize>());
+        assert!(std::mem::size_of::<Form>() > 16 * std::mem::size_of::<Entry>());
     }
 }
