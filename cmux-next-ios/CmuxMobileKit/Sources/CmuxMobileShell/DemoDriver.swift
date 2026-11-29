@@ -910,10 +910,16 @@ struct DemoDriver {
 
     /// Live end to end (real Mac): the paired Mac's first terminal, with its colors printed in it,
     /// so a capture shows the terminal in that Mac's terminal theme (`cmux_next_pair_e2e.py --theme`).
+    /// Why a live demo found no link: no coordinator on the shell, or its focused link's phase.
+    private func linkWhy() -> String {
+        guard let live = shell.live else { return "the shell has no live coordinator" }
+        return "focused \(live.focusedMacID ?? "none"), phase \(live.link.phase)"
+    }
+
     private func liveTerminal() async {
         step("live-terminal start")
         shell.tab = .workspaces
-        guard await until(120, { shell.live?.link.phase.isConnected == true }) else { return step("live-terminal no link") }
+        guard await until(120, { shell.live?.link.phase.isConnected == true }) else { return step("live-terminal no link: \(linkWhy())") }
         guard await until(60, { shell.store.workspaces.contains { $0.tabs.contains { $0.kind == .terminal } } }),
               let ws = shell.store.workspaces.first(where: { $0.tabs.contains { $0.kind == .terminal } }),
               let tab = ws.tabs.first(where: { $0.kind == .terminal }) else { return step("live-terminal no terminal") }
@@ -984,7 +990,7 @@ struct DemoDriver {
         step("live-attach start")
         guard let path = UserDefaults.standard.string(forKey: "CmuxMobileAttachE2EFile") else { return step("live-attach no file") }
         shell.tab = .workspaces
-        guard await until(120, { shell.live?.link.phase.isConnected == true }) else { return step("live-attach no link") }
+        guard await until(120, { shell.live?.link.phase.isConnected == true }) else { return step("live-attach no link: \(linkWhy())") }
         guard await until(60, { shell.store.workspaces.contains { $0.tabs.contains { $0.kind == .terminal } } }),
               let ws = shell.store.workspaces.first(where: { $0.tabs.contains { $0.kind == .terminal } }),
               let tab = ws.tabs.first(where: { $0.kind == .terminal }) else { return step("live-attach no terminal") }
