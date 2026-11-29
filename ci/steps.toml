@@ -929,7 +929,8 @@ inputs = [
 run = '''
 cd cmux-tui
 cargo test --locked -p cmux-wire-lockstep
-cargo run --locked -q -p cmux-wire-lockstep --bin wire-lockstep-check -- --root .. --base HEAD^1 --export-base "$RUNNER_TEMP/wire-base"
+wire_base="$(mktemp -d)"
+cargo run --locked -q -p cmux-wire-lockstep --bin wire-lockstep-check -- --root .. --base HEAD^1 --export-base "$wire_base"
 '''
 
 # The protocols' own old-against-new tests: the new code against a peer emulated from the PR base's wire
