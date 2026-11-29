@@ -6801,6 +6801,11 @@ function TranscriptView({
     checkOlderNow.current();
     checkNewerNow.current();
     const next = node.scrollTop;
+    // Read here, at the frame's start, the offset and height hold until the next write, scroll event
+    // or box as the pass's do: the check after the next commit takes them, not a forced layout of
+    // the rows that commit wrote (each streamed token's pass wrote the offset, and its scroll event
+    // cleared the pass's read).
+    passView.current = { node, top: next, height: node.clientHeight, writes: scrollWrites(node) };
     trimFoldRoom(node);
     // A step of Jump to latest's glide: the view is following on its way to the end, not snapped
     // there (a first step inside the deadband read as layout work), and not stopped (a longer one
