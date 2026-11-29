@@ -1382,6 +1382,10 @@ def public_log(j):
         callers = scan_callers(j.get("at"))
         if callers:
             out["callers"] = callers
+    # cmux-platform lane/reap-carrier-owner-kind: whose machine a carrier delete or a reapOne deleted, ours or a user's
+    # (no id); a word outside the two reads `other`, so nothing the line carries passes through unread.
+    if msg in ("cloud.carrier.delete", "machine.reaped") and "owner_kind" in j:
+        out["owner_kind"] = j["owner_kind"] if j["owner_kind"] in OWNER_KINDS else "other"
     if msg == "cloud.machine.bind_late" and j.get("kicked") in BIND_LATE_KICKED:
         out["kicked"] = j["kicked"]
     if msg in SPARE_COUNT_MSGS:
