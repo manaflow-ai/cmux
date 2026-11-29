@@ -46,19 +46,22 @@ const say = (s: string) => console.log(`[${new Date().toISOString().slice(11, 19
  * any other error, and every answered command (whatever its exit code), passes through unchanged.
  */
 export function retryTransient(exec: Exec, budgetMs = 180_000, waitMs = 5_000): Exec {
-  return async (command, timeoutMs) => {
-    const t0 = Date.now();
-    for (let tries = 1; ; tries++) {
-      try {
-        return await exec(command, timeoutMs);
-      } catch (error) {
-        const text = String((error as Error)?.message ?? error);
-        if (!transientMachineError(text) || Date.now() - t0 + waitMs >= budgetMs) throw error;
-        say(`exec answered ${text.slice(0, 120)} (try ${tries}); again in ${waitMs / 1000} s`);
-        await new Promise((res) => setTimeout(res, waitMs));
-      }
+  return (command, timeoutMs) => againOnTransient("exec", () => exec(command, timeoutMs), budgetMs, waitMs);
+}
+
+/** Calls `call` again while it throws a transient machine error, for up to `budgetMs`; anything else passes through. */
+export async function againOnTransient<T>(what: string, call: () => Promise<T>, budgetMs = 180_000, waitMs = 5_000): Promise<T> {
+  const t0 = Date.now();
+  for (let tries = 1; ; tries++) {
+    try {
+      return await call();
+    } catch (error) {
+      const text = String((error as Error)?.message ?? error);
+      if (!transientMachineError(text) || Date.now() - t0 + waitMs >= budgetMs) throw error;
+      say(`${what} answered ${text.slice(0, 120)} (try ${tries}); again in ${waitMs / 1000} s`);
+      await new Promise((res) => setTimeout(res, waitMs));
     }
-  };
+  }
 }
 
 async function must(exec: Exec, cmd: string, timeoutMs = 120_000): Promise<string> {
@@ -151,8 +154,11 @@ async function backend(api: Api, run: string, side: "a" | "b", loginServer: stri
     for i in $(seq 1 50); do [ -S ${SOCK} ] && break; sleep 0.2; done; test -S ${SOCK}`), 180_000);
   // The key goes over the API's file write, never a command line, 0600, and is gone after `tailscale up`.
   const k = key();
-  const w = await api.raw("POST", `/v1/cloud/machines/${machine}/fs/write`, { path: KEY, dataBase64: Buffer.from(k).toString("base64"), mode: 0o600 }, 60_000);
-  if (w.status < 200 || w.status >= 300 || w.body?.ok === false) throw new Error(`${name}: fs/write key: HTTP ${w.status} ${String(w.body?.error?.code ?? "")}`);
+  // Run 46216881698 lost this write to one 502 vm_unavailable; the same unused key is written again.
+  await againOnTransient("fs/write", async () => {
+    const w = await api.raw("POST", `/v1/cloud/machines/${machine}/fs/write`, { path: KEY, dataBase64: Buffer.from(k).toString("base64"), mode: 0o600 }, 60_000);
+    if (w.status < 200 || w.status >= 300 || w.body?.ok === false) throw new Error(`${name}: fs/write key: HTTP ${w.status} ${String(w.body?.error?.code ?? "")}`);
+  });
   const up = await exec(asRoot(`chmod 600 ${KEY}; ${DIR}/bin/tailscale --socket=${SOCK} up --login-server=${shq(loginServer)} --auth-key=file:${KEY} --hostname=backend-${side} --accept-dns=false --timeout=120s; rc=$?; rm -f ${KEY}; exit $rc`), 180_000);
   if (up.code !== 0) {
     const log = await exec(asRoot(`tail -30 ${DIR}/tailscaled.log`), 30_000).catch(() => ({ stdout: "" }));
