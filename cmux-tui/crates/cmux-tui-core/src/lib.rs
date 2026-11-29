@@ -13,12 +13,15 @@
 extern crate self as cmux_tui_core;
 
 mod access_request_store;
+mod activity_stream;
 mod agent_hook_question;
 mod agent_hooks;
 pub mod agent_launch;
 pub mod agent_message_prompt;
 pub mod agent_start_launch;
 mod agent_status;
+#[cfg(unix)]
+mod agent_transfer_state;
 pub mod agent_view;
 mod apps;
 pub mod packed_catalogs;
@@ -41,6 +44,8 @@ mod lock_rank;
 #[cfg(unix)]
 pub(crate) mod machine_state_push;
 pub mod remote_host;
+/// `list-workspaces {since}` state that `Mux` holds; the request side is `server::list_workspaces_delta`.
+pub(crate) mod workspace_delta;
 /// The cloud conversations proxy; its own crate, re-exported at the old path.
 pub use cmux_tui_cloud_conversations as cloud_conversations;
 pub mod chief_brains;
@@ -146,6 +151,7 @@ mod holder_runtime;
 #[cfg(feature = "hotpatch")]
 pub mod hotpatch;
 mod surface;
+mod tab_projection;
 mod tasks_link;
 mod terminal_activity;
 #[cfg(unix)]
@@ -157,6 +163,8 @@ mod terminal_loss_cause;
 mod terminal_loss_log;
 mod terminal_metadata;
 mod terminal_tail;
+mod tree_reply_flight;
+mod tree_reply_text;
 pub use cmux_tui_util::terminal_respawn_text;
 #[cfg(test)]
 mod walk_counters;
