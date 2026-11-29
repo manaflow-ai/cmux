@@ -23,7 +23,7 @@ import { canonicalKey, carrierDial, carrierTicketProblem, claimToBoundSplit, cla
 import { http as journeyHttp, socketDropped } from "./cloud-journey";
 import { sameSurgeSlots, surgeMachineIds, SURGE_PROOF_REQUEST } from "./cloud-journey";
 import { idleHeldBy, idlePauseDeadlineMs, machineIdleSeconds } from "./cloud-journey";
-import { parseClaimedMarkers, parseWarmHomeAnswer } from "./cloud-journey";
+import { parseClaimedMarkers, parseWarmHomeAnswer, poolViewLine } from "./cloud-journey";
 import { platformVerdict, waitRunning } from "./cloud-journey";
 import { preclaimPhasesText } from "./cloud-journey";
 import { OWN_LOGIN_CHECK, preclaimInstallCommand } from "./cloud-journey";
@@ -69,6 +69,20 @@ describe("cloud journey", () => {
   test("parses claimed reserved-home markers", () => {
     expect(parseClaimedMarkers(".claimed-surface-2\nnoise\n.claimed-surface-1\n.claimed-surface-2\n")).toEqual([".claimed-surface-1", ".claimed-surface-2"]);
     expect(parseClaimedMarkers("\nno marker\n")).toEqual([]);
+  });
+
+  test("the pool view line names each pooled agent's harness, roles, state and folder kind, never its path", () => {
+    const status = JSON.stringify({ pool: { entries: [
+      { harness: "claude", preset: null, cwd: "/home/cmux/chats/r0123456789abcdef0123456789abcdef", roles: ["reserved"], state: "ready" },
+      { harness: "codex", preset: "fast", cwd: "/home/cmux/chats/7", roles: ["spare"], state: "starting" },
+      { harness: "claude", cwd: "/home/cmux/work", roles: [], state: "ready" },
+    ] } }, null, 2);
+    const line = poolViewLine(`slow notice\n${status}\n`);
+    expect(line).toBe("claude reserved ready in reserved; codex/fast spare starting in chat; claude plain ready in other");
+    expect(line).not.toContain("/home/cmux");
+    expect(poolViewLine(JSON.stringify({ pool: { entries: [] } }))).toBe("no pooled agents");
+    expect(poolViewLine("{\"sessions\": []}")).toBeNull();
+    expect(poolViewLine("not json")).toBeNull();
   });
 
   test("parses warm-home answers and unsupported images", () => {
