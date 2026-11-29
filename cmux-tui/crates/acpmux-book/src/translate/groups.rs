@@ -80,7 +80,9 @@ impl Group {
     /// before it (toolGroups.ts `groupId`). A group born at its first call keeps that id as it grows.
     pub(crate) fn id(&self, classes: &[Class]) -> usize {
         let items = self.items();
-        items.iter().copied().find(|&at| classes[at] != Class::Thought).unwrap_or(items[0])
+        // A group always holds an entry; an index past `classes` counts as no call.
+        let call = items.iter().copied().find(|&at| classes.get(at).is_some_and(|c| *c != Class::Thought));
+        call.or_else(|| items.first().copied()).unwrap_or_default()
     }
 }
 
@@ -112,9 +114,9 @@ impl Grouper {
 
     /// Closes what is open. `keep`: the open run's trailing thoughts wait to lead what comes next.
     fn close(&mut self, keep: bool) {
-        match self.starts.len() {
-            0 => {}
-            1 => self.groups.push(Group::Card(self.starts[0])),
+        match *self.starts.as_slice() {
+            [] => {}
+            [only] => self.groups.push(Group::Card(only)),
             _ => self.groups.push(Group::Subsessions(std::mem::take(&mut self.starts))),
         }
         self.starts.clear();
@@ -148,7 +150,7 @@ pub(crate) fn display_groups(classes: &[Class]) -> Vec<Group> {
     for (at, class) in classes.iter().enumerate() {
         match class {
             Class::Thought => {
-                if at > 0 && classes[at - 1] == Class::Thought {
+                if at.checked_sub(1).and_then(|before| classes.get(before)) == Some(&Class::Thought) {
                     continue;
                 }
                 match &g.run {
