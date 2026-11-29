@@ -1718,20 +1718,29 @@ export function sameShape(a: unknown, b: unknown, depth: number): boolean {
   return true;
 }
 
-/// "New since you looked" draws above the "Worked for" that holds or just precedes it, never under
-/// it: the place the person left can fall before the turn's work, inside it or at its end, and the
-/// fold draws the last two the same way, under its line. A reply or a steer between them is
-/// something the person read, so the divider stays under that.
+/// "New since you looked" draws on the turn's closest "Worked for" line, above or below it,
+/// whatever lies between: the person's prompts, their steers, a reply. Leo (ask-1ae4c9c0cb): "ok i just
+/// saw "8 new messages" settle in between two of my steered messages instead of going on the
+/// closest worked for. new or old, doesn't matter, just put it on/replace the worked for divider
+/// line instead of going between my prompts". The look draws it on the Worked for line that follows
+/// its row (unread.css, `+ .acpmux-worked`), so it goes right above that line; a tie takes the one
+/// above, which keeps every new row under it. A turn with no Worked for line keeps it where it is.
 function sinceAboveWorked(body: AcpmuxRow[]): AcpmuxRow[] {
   const at = body.findIndex((row) => row.kind === SINCE_DIVIDER);
   if (at < 0) return body;
-  let worked = at - 1;
-  for (; worked >= 0 && body[worked]!.kind !== WORKED; worked -= 1) {
-    const row = body[worked]!;
-    if ((row.kind === "user" && !isReceivedLine(row)) || (isReply(row) && !row.foldedReply)) return body;
-  }
-  if (worked < 0) return body;
-  return [...body.slice(0, worked), body[at]!, ...body.slice(worked, at), ...body.slice(at + 1)];
+  const onLine = (row: AcpmuxRow | undefined) => row?.kind === WORKED && !row.below;
+  if (onLine(body[at + 1])) return body;
+  let above = at - 1;
+  while (above >= 0 && !onLine(body[above])) above -= 1;
+  let below = at + 2;
+  while (below < body.length && !onLine(body[below])) below += 1;
+  const up = above >= 0 ? at - above : Number.POSITIVE_INFINITY;
+  const down = below < body.length ? below - at : Number.POSITIVE_INFINITY;
+  if (up === Number.POSITIVE_INFINITY && down === Number.POSITIVE_INFINITY) return body;
+  const since = body[at]!;
+  const rest = [...body.slice(0, at), ...body.slice(at + 1)];
+  const to = up <= down ? above : below - 1;
+  return [...rest.slice(0, to), since, ...rest.slice(to)];
 }
 
 /// The agent's replies and the person's own steers: what a turn draws as it ran, with no work to fold.

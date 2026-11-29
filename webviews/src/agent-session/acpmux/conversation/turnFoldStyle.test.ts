@@ -223,10 +223,52 @@ test("New since you looked goes above a Worked for with no reply after it, at th
   expect(shown.indexOf(SINCE_DIVIDER)).toBe(shown.indexOf(`${WORKED}-p`) - 1);
 });
 
-test("New since you looked stays under a reply the person read", () => {
+// Leo (ask-1ae4c9c0cb): "new or old, doesn't matter, just put it on/replace the worked for divider
+// line instead of going between my prompts".
+test("New since you looked goes on the Worked for line over a reply the person read", () => {
   const shown = ids(drawn("codex", new Set(), [prompt, work("w1", 1_000, 1), say("a", 50_000, "Done."), end, since]));
-  expect(shown.indexOf(SINCE_DIVIDER)).toBeGreaterThan(shown.indexOf("a"));
-  expect(shown.indexOf(`${WORKED}-p`)).toBeLessThan(shown.indexOf("a"));
+  expect(shown.indexOf(SINCE_DIVIDER)).toBe(shown.indexOf(`${WORKED}-p`) - 1);
+});
+
+const steer = (id: string, at: number): AcpmuxRow => ({
+  id,
+  version: 1,
+  at,
+  kind: "user",
+  text: `Also ${id}`,
+  steer: "landed",
+});
+
+test("New since you looked goes on the closest Worked for line, never between the person's steers", () => {
+  const places = [
+    [
+      prompt,
+      work("w1", 1_000, 2),
+      steer("t1", 5_000),
+      since,
+      steer("t2", 6_000),
+      work("w2", 20_000, 1),
+      say("a", 50_000, "Done."),
+      end,
+    ],
+    [
+      prompt,
+      work("w1", 1_000, 2),
+      say("n", 4_000, NOTE),
+      steer("t1", 5_000),
+      since,
+      steer("t2", 6_000),
+      say("a", 50_000, "Done."),
+      end,
+    ],
+  ];
+  for (const rows of places)
+    for (const folds of [new Set<string>(), opened]) {
+      const shown = drawn("codex", folds, rows);
+      const at = shown.findIndex((row) => row.id === SINCE_DIVIDER);
+      expect(at).toBeGreaterThanOrEqual(0);
+      expect(shown[at + 1]?.kind).toBe(WORKED);
+    }
 });
 
 // Leo, 2026-11-11: "Background command completed. Do those not count as the f-ing works for?"
