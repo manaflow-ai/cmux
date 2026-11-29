@@ -63,7 +63,7 @@ struct LegacyHoverCardContent: Equatable {
     var age: String?
     var facts: [Fact]
     /// Cloud/remote identity stays visible above the optional details; local has none.
-    var host: Fact? = nil
+    var host: Fact?
     /// The workspace's merged status and its style hint (the row's indicator).
     var activity: StatusIndicatorState = .idle
     var activityStyle: StatusIndicatorStyle?
