@@ -62,7 +62,8 @@ class Cannot(Exception):
 
 def nightly_dmg(url, into):
     if not url:
-        with urllib.request.urlopen(urllib.request.Request(FEED, headers={"Cache-Control": "no-cache"}),
+        with urllib.request.urlopen(urllib.request.Request(FEED, headers={"Cache-Control": "no-cache",
+                                                                       "User-Agent": "cmux-look-motion-record/1"}),
                                     timeout=60) as reply:
             feed = reply.read().decode()
         import re
@@ -93,8 +94,9 @@ def has_merges(bundle):
             missing.append(pr)
         elif known.returncode != 0:
             try:
-                with urllib.request.urlopen(
-                        f"https://api.github.com/repos/manaflow-ai/cmux/compare/{sha}...{commit}", timeout=60) as r:
+                with urllib.request.urlopen(urllib.request.Request(
+                        f"https://api.github.com/repos/manaflow-ai/cmux/compare/{sha}...{commit}",
+                        headers={"User-Agent": "cmux-look-motion-record/1"}), timeout=60) as r:
                     status = json.load(r).get("status")
             except OSError as error:
                 say(f"cannot tell whether {commit} has #{pr}: {error}")

@@ -33,6 +33,13 @@ on:
 
 permissions: {}
 
+# Every tip push is judged by base-coalesce (the first of a 30-minute window runs, the rest skip), so a push run is
+# never cancelled: its group is its sha, which holds back only a second run of the same commit. pr-router.yml's call
+# runs under the caller's group and keeps one of its own per commit (tests/test_ci_workflow_concurrency.py).
+concurrency:
+  group: nightly-pr-build-${{ github.sha }}
+  cancel-in-progress: false
+
 jobs:
   # One run per 30-minute window on the tip: the first push of each window runs the jobs below over every commit
   # since the last tip this ran on (needs.coalesce.outputs.base); the window's other pushes skip them, no runner
@@ -148,6 +155,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
           sparse-checkout: |
+            /.gitmodules
             scripts/ci/fleet_client_fetch.py
           sparse-checkout-cone-mode: false
       - name: Look up a pass with the same inputs

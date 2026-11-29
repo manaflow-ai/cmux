@@ -38,6 +38,7 @@ jobs:
           filter: blob:none
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            /.gitmodules
             /scripts/
           submodules: false
       - name: Key the inputs at the head
