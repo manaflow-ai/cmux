@@ -407,6 +407,8 @@ export type WakeEchoDeps = {
   wake: (recordAttempt?: (attempt: StartAttempt) => void) => Promise<void | string[]>;
   status: (timeoutMs?: number) => Promise<string>;
   holdMs: number;
+  /** Diagnostic: close cmux-tui's outbound 443 links and reject reconnects while the machine sleeps (probe.py quiet). */
+  quiet?: boolean;
   deadlineAt?: number;
   failStreak?: number;
   log: (line: string) => void;
@@ -563,6 +565,11 @@ export async function runWakeEcho(d: WakeEchoDeps, n: number): Promise<WakeCycle
       const minGap = Math.max(0, d.holdMs - 500);
       const arm = await execAnswered(d, `${d.guest}rm -f ${WAKE_DIR}/result.${i}.json; echo '{"seq":${i},"marker":"${marker(i)}","min_gap_ms":${minGap}}' > ${WAKE_DIR}/arm; ${ENSURE_PROBE}; echo "@@armed_at $(date +%s%3N)"`, 120_000, sleep);
       if (!arm.stdout.includes("@@probe")) throw new Error(`arm: ${short(arm.stderr || arm.stdout)}`);
+      if (d.quiet) {
+        const q = await d.exec(`sudo -n python3 ${WAKE_DIR}/probe.py quiet ${d.netHost} 2>&1`, 30_000).catch((e) => ({ stdout: String(e), stderr: "" }));
+        const peers = /@@quiet (\[.*\])/.exec(q.stdout)?.[1];
+        c.warnings.push(peers ? `quiet: cmux-tui 443 peers closed ${peers}` : `quiet failed: ${short(q.stdout)}`);
+      }
       const armedAtRaw = Number(/@@armed_at (\d+)/.exec(arm.stdout)?.[1]);
       const armedAt = Number.isFinite(armedAtRaw) && armedAtRaw > 0 ? armedAtRaw : null;
       // Before the pause, with the guest idle: more samples here lower the min round trip the error comes from.
@@ -654,6 +661,7 @@ export async function runWakeEcho(d: WakeEchoDeps, n: number): Promise<WakeCycle
     const stop = streakStop(cycles, streakMax);
     if (stop) { d.log(`wake-echo: ${stop}, stopping`); d.onStop?.(`${stop} after ${cycles.length} of ${n}`); break; }
   }
+  if (d.quiet) await d.exec(`sudo -n python3 ${WAKE_DIR}/probe.py unquiet 2>&1`, 30_000).catch(() => null);
   return cycles;
 }
 
