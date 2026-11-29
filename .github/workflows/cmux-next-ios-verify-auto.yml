@@ -229,6 +229,10 @@ jobs:
           # the session here and drops both keys from the head's scripts env (SCRUBBED, --scripts-at).
           CMUX_UITEST_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_UITEST_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
+          # A step still queued at 60 min frees this runner (exit 75, no record, the gate stays pending) instead of
+          # holding it to the 150 min job timeout: 39 runs, 4657 min in 12 h to 11-29 01:24Z; none that verified
+          # anything took over 60 min. The step keeps its queue place, so a rerun at the head dedupes onto it.
+          IOS_VERIFY_QUEUE_TIMEOUT_S: "3600"
         run: |
           set -uo pipefail
           # ios_verify.py calls `cmux-ci` by name: the checked client from the controller.
@@ -251,6 +255,7 @@ jobs:
             python3 -I -c 'import json, sys; r = json.load(open(sys.argv[1])); print("### cmux ios verify #%s at %s: %s" % (r["pr"], r["head_sha"][:12], r["verdict"]))' \
               "$RUNNER_TEMP/ios-verify-record.json" >> "$GITHUB_STEP_SUMMARY"
           fi
+          [[ "$rc" == 75 ]] && { echo "::error title=cmux ios verify (auto)::a step was still queued for a simulator worker at 60 min; no verdict, nothing posted, cmux/ios-fast stays pending"; exit 75; }
           [[ "$rc" -le 1 ]] || { echo "::error title=cmux ios verify (auto)::ios_verify.py exited $rc"; exit "$rc"; }
           [[ "$rc" == 0 && ! -s "$RUNNER_TEMP/ios-verify-record.json" ]] && echo "not iOS-affecting at the plan: no record needed" >> "$GITHUB_STEP_SUMMARY"
           exit 0
