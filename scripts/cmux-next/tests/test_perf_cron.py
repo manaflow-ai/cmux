@@ -783,6 +783,18 @@ class FinishTests(OneRunRule):
         self.assertEqual(state["last_good"]["sha"], "d" * 40)
         self.assertEqual(state["regressions"], [])
 
+    def test_a_rows_history_is_dated_when_its_part_ran_not_when_the_tip_was_judged(self):
+        # 2026-11-29: web-ui-orchestrator ran at 03:33Z on e21b1262, the tip was judged at 18:17Z, and NOW kept
+        # that pre-fix 10 ms for 48 h from 18:17Z. A row's history value is dated by its part's store.
+        state = cron.empty_state(T0)
+        self.measured(state, "a" * 40, {"t.e2e": row(5.0)}, 0)
+        state["part_rows"] = {"t.e2e": {"p95": 5.1, "sha": "b" * 40, "at": cron.iso(at(1))}}
+        self.measured(state, "b" * 40, {"t.e2e": row(5.1)}, 15)
+        self.assertEqual(state["row_history"]["t.e2e"][-1]["at"], cron.iso(at(1)))
+        # A store of another commit, or none, leaves the judging time.
+        self.measured(state, "c" * 40, {"t.e2e": row(5.0)}, 16)
+        self.assertEqual(state["row_history"]["t.e2e"][-1]["at"], cron.iso(at(16)))
+
     def test_bisect_narrows_the_range(self):
         state = cron.empty_state(T0)
         self.measured(state, "a" * 40, {"t.e2e": row(5.0)}, 0)

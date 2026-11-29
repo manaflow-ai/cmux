@@ -3807,10 +3807,25 @@ def _history_time(entry):
         return None
 
 
+def row_measured_at(state, name, sha, t):
+    """When row NAME was measured at commit SHA: its part's store time (state['part_rows'], written as the part
+    finished) when that store is of SHA and not later than T, else T, the time the measurement is judged.
+    A measurement is judged when its last part ends, which can be 15 h after a part ran: dated at the judging, a row
+    read fresh while its value was half a day old. 2026-11-29: web-ui-orchestrator ran at 03:33Z on e21b1262 and the
+    tip was judged at 18:17Z, so NOW's competitive.orchestrator kept that pre-fix 10 ms for 48 h from 18:17Z while
+    every newer probe read 5.3-6.2 ms."""
+    stored = (state.get("part_rows") or {}).get(name) if isinstance(state.get("part_rows"), dict) else None
+    if isinstance(stored, dict) and stored.get("sha") == sha:
+        at = _history_time(stored)
+        if at and at <= t:
+            return iso(at)
+    return iso(t)
+
+
 def remember_good(state, rows, refresh_ms, t, prev_good=None, sha=None):
     """Append each accepted row's good p95 (and the commit, sha) to state['row_history'] (kept HISTORY_DAYS, at most
-    HISTORY_MAX values a row). A row with no history yet starts from its value in prev_good (a state from before the
-    history existed)."""
+    HISTORY_MAX values a row), dated when the row was measured (row_measured_at), not when it was judged. A row with
+    no history yet starts from its value in prev_good (a state from before the history existed)."""
     hist = state.setdefault("row_history", {})
     since = t - datetime.timedelta(days=HISTORY_DAYS)
     for name, r in rows.items():
@@ -3820,7 +3835,7 @@ def remember_good(state, rows, refresh_ms, t, prev_good=None, sha=None):
         prev = ((prev_good or {}).get("rows") or {}).get(name) or {}
         if not h and isinstance(prev.get("p95"), (int, float)) and prev_good.get("measured_at"):
             h.append({"at": prev_good["measured_at"], "p95": prev["p95"]})
-        h.append({"at": iso(t), "p95": r["p95"], **({"sha": sha} if is_sha(sha) else {})})
+        h.append({"at": row_measured_at(state, name, sha, t), "p95": r["p95"], **({"sha": sha} if is_sha(sha) else {})})
         hist[name] = [e for e in h if (_history_time(e) or since) >= since][-HISTORY_MAX:]
 
 
@@ -4146,7 +4161,7 @@ def confirm_regressions(state, regs, cur, run_url, t, regression):
         name = r["name"]
         window, aged_ref = baseline_window(state, r, t, regression)
         samples = [e["p95"] for e in window]
-        value = {"sha": cur["sha"], "p95": r["p95"], "at": iso(t), "run_url": run_url}
+        value = {"sha": cur["sha"], "p95": r["p95"], "at": row_measured_at(state, name, cur["sha"], t), "run_url": run_url}
         prior = pending.get(name) if isinstance(pending.get(name), dict) else {}
         streak = [v for v in prior.get("values") or [] if isinstance(v, dict)][-(REF_RUNS - 1):] + [value]
         entry = {"name": name, "p95": r["p95"], "unit": r.get("unit"), "base": r.get("base"),
