@@ -782,6 +782,8 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
                 if fail_fast and not result.ok and result.step.blocks and not red.is_set():
                     red_name.append(result.step.name)
                     red.set()
+                    if not alone_on_red:
+                        stop_remote.set()
                 return result
             remote_pool = ThreadPoolExecutor(max_workers=len(remote)) if remote else None
             remote_runs = [remote_pool.submit(run_remote, s) for s in remote] if remote_pool else []
