@@ -136,8 +136,7 @@ class NightlyPooledRoutingTests(unittest.TestCase):
                                           # One-mini mode off (tests/test_classic_nightly_one_mini.py).
                                           "vars.CI_CLASSIC_NIGHTLY_MINI": ""})
                     if attempt == "1":
-                        self.assertTrue(label.startswith("glaeda-nightly-"), label)
-                        self.assertEqual(label, "glaeda-nightly-std-xcode-26.6")
+                        self.assertEqual(label, "mac-nightly")
                     else:
                         self.assertEqual(label, "blacksmith-2vcpu-ubuntu-2404")
         self.assertNotIn("secrets.", body)
