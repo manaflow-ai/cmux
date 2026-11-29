@@ -104,11 +104,10 @@ extension UpdaterService {
             startNewestCheck(.runningPulled)
         case .available:
             runningPulledHandled = true
-            // Its install would ask for an administrator's password with nobody there: it waits for a click.
-            if installNeedsPassword() { return log.append("running build \(identity.build) was pulled: the newest build waits for a click (installing it needs an administrator's password)") }
             log.append("running build \(identity.build) was pulled: downloading the newest build")
             newestFetch = .runningPulled
-            acceptAvailable()
+            // An install that needs an administrator's password waits for a click: no fetch waits on it.
+            if acceptAvailable(false) { newestFetch = nil }
         case .checking, .downloading, .ready, .installing:
             break
         }
@@ -122,13 +121,8 @@ extension UpdaterService {
         case .available:
             // The click's own request downloads it (``UpdateFlow``); a pulled build's replacement downloads here.
             if fetch != .click {
-                if isOffManagedChannel {
-                    newestFetch = nil
-                } else if installNeedsPassword() {
-                    // Nobody asked, and its install would ask for an administrator's password: the card offers it.
-                    log.append("newest build: waits for a click (installing it needs an administrator's password)")
-                    newestFetch = nil
-                } else { acceptAvailable() }
+                // An install that needs an administrator's password waits for a click: the fetch ends.
+                if isOffManagedChannel || acceptAvailable(false) { newestFetch = nil }
             }
         case .checking, .downloading:
             break
