@@ -1493,14 +1493,25 @@ impl WorkspaceRegistry {
             );
         }
         let previous_revision = transaction_resource_revision(&tx)?;
-        let current_projection_revision = tx
+        let stored = tx
             .query_row(
-                "SELECT projection_revision FROM frontend_projections
+                "SELECT projection_revision, schema_version FROM frontend_projections
                  WHERE frontend = ?1 AND scope = ?2 AND subject_key = ?3",
                 params![frontend, scope, subject_key],
-                |row| row.get::<_, i64>(0),
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
             )
-            .optional()?
+            .optional()?;
+        // Same rule as put_frontend_projection: a newer build's document is kept as it is.
+        if let Some((_, stored_schema)) = stored
+            && stored_schema > i64::from(schema_version)
+        {
+            anyhow::bail!(
+                "frontend projection {frontend}/{scope}/{subject_key} has schema {stored_schema}, \
+                 newer than this build's {schema_version}: a newer build wrote it, so it is kept as it is"
+            );
+        }
+        let current_projection_revision = stored
+            .map(|(revision, _)| revision)
             .map(u64::try_from)
             .transpose()
             .context("projection revision is negative")?
