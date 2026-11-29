@@ -182,6 +182,10 @@
       "migrations": [{ "tag": "v1-tenant-limits", "new_sqlite_classes": ["TenantLimitsObject"] }, { "tag": "v2-paused-replicas", "new_sqlite_classes": ["PausedReplicaObject"] }],
       "vars": {
         "ENVIRONMENT": "production",
+        // A person's start of a machine they have takes one of 2 provider slots beside the create slots (limits/create-admission.ts
+        // startSlots, cmux#68072; staging since cmux#68225). Production 2026-11-29 07:45Z, paused-claim probe run 46239432160:
+        // the resume waited 6371 ms for a slot held by creates, 7437 ms of its claim over the provider's own time.
+        "PROVIDER_START_SLOTS": "2",
         // Stack team ids treated as dev/test in production (idle timeout <= 300 s).
         // cmux-vm-smoke-service is no Stack team: only the production smoke service key
         // (teams ["cmux-vm-smoke-service"], role=chief VMs only) acts for it (smoke-production).
