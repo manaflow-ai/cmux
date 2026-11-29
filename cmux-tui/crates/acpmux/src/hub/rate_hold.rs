@@ -585,7 +585,7 @@ impl Hub {
     ///
     /// The park lifts itself, as a strikes' park does ([`Hub::spawn_park_lift`]): at the hold's
     /// own deadline when the chat was held until one, else once the backoff of its strikes ran
-    /// out. A Stop never holds the chat longer than its limit did. Its lift lets what queued go
+    /// out (at least [`MIN_HOLD_MS`]). A Stop never holds the chat longer than its limit did. Its lift lets what queued go
     /// on as the next turn, without the cut turn's continuation. Before, a Stop's park waited for
     /// the person alone: another agent's `cmux agents chat interrupt` of an idle chat held for 17
     /// minutes parked it for good, and its `send` and `continue` queued behind the park with the
@@ -604,7 +604,9 @@ impl Hub {
             let lifts_at = held_until.unwrap_or_else(|| {
                 let configured =
                     self.config.try_read().ok().and_then(|c| c.auto_resume_delays_ms.clone());
-                let base = backoff_base(&super::auto_resume::effective_delays(configured));
+                // Never sooner than a per-minute limit's window: the Stop was the person's.
+                let base = backoff_base(&super::auto_resume::effective_delays(configured))
+                    .max(MIN_HOLD_MS);
                 now.saturating_add(backoff_ms(s.strikes.max(1), base))
             });
             s.parked = Some(now);
