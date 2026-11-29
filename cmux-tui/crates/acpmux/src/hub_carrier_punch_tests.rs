@@ -636,7 +636,9 @@ async fn punch_pair_side() {
         let toward: Vec<SocketAddr> =
             peers.split(',').map(|ip| SocketAddr::new(ip.parse().unwrap(), port)).collect();
         let nonce = claim.then_some(0x1000 + u64::from(run));
-        let start = t0 + f64::from(run) * 6.0;
+        // 10 s apart: a side takes up to ~7.3 s per punch (window, late handover, read), so 6 s let
+        // the two sides drift out of step from run to run.
+        let start = t0 + f64::from(run) * 10.0;
         let listener = punch_listener(port).unwrap();
         let punches = Arc::new(Punches::default());
         let (tx, mut rx) = tokio::sync::oneshot::channel();
