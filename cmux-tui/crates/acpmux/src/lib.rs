@@ -223,6 +223,7 @@ pub mod idempotency;
 mod job;
 mod joined_model_plane;
 pub mod terminal_autocompact;
+pub mod turns_file;
 #[cfg(test)]
 mod unbuffered_json_reads_tests;
 pub mod working_set;
