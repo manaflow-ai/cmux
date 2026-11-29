@@ -17,8 +17,14 @@ public import Foundation
 /// ```
 @MainActor
 public final class FakeChromiumPage: PageChromiumPage {
-    /// The view the host places where the page shows.
-    public let contentView = NSView()
+    /// The view the host places where the page shows. It says where Chromium draws the page (``drawsInOwnWindow``).
+    public var contentView: NSView { place }
+    private let place = Place()
+
+    /// The fake's content view (``PageChromiumDrawingPlace``).
+    private final class Place: NSView, PageChromiumDrawingPlace {
+        var drawsPageInOwnWindow = true
+    }
     /// The handler the host sets for the page's events.
     public var onEvent: ((PageChromiumEvent) -> Void)?
     /// The answerer the host sets for the page's dynamic paths.
@@ -148,8 +154,11 @@ public final class FakeChromiumPage: PageChromiumPage {
     /// Whether the page reports the keyboard (``PageChromiumPage/hasKeys``).
     public var hasKeys = false
     /// Whether Chromium draws the page in a child window over its pane (true, Chromium's own window) or in the pane's
-    /// view tree (false, an in-tree page) (``PageChromiumPage/drawsInOwnWindow``).
-    public var drawsInOwnWindow = true
+    /// view tree (false, an in-tree page): what its content view says (``PageChromiumDrawingPlace``).
+    public var drawsInOwnWindow: Bool {
+        get { place.drawsPageInOwnWindow }
+        set { place.drawsPageInOwnWindow = newValue }
+    }
     /// Does nothing.
     public func setVisible(_ visible: Bool) { visibility.append(visible) }
 
