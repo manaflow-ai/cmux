@@ -73,6 +73,13 @@ struct WindowResizeAvoidersOnceTests {
         window.titlebarAppearsTransparent = true
         defer { window.close() }
         window.contentView = root
+        // The card's move re-checks the window's avoiders, as the app wires it (the window controller did, on a base
+        // before the root wired it itself): counted, so a step that never moved the card cannot pass.
+        let cardMoves = Moves()
+        root.onMainPaneMove = { [weak window] in
+            cardMoves.count += 1
+            WindowControlsAvoiders.refresh(in: window)
+        }
         root.sidebar.isHidden = true
         root.sidebarHidden = true
         let column = HomeChatColumnView(content: NSView(), compose: HomeChatComposeButton(label: "New Message"))
@@ -96,6 +103,7 @@ struct WindowResizeAvoidersOnceTests {
 
         for step in 1...4 {
             moves.count = 0
+            cardMoves.count = 0
             let layoutsBefore = Self.layouts(of: HomeChatColumnView.self)
             var frame = window.frame
             frame.origin.y -= 20
@@ -103,6 +111,7 @@ struct WindowResizeAvoidersOnceTests {
             window.setFrame(frame, display: true)
             window.layoutIfNeeded()
             let layouts = Self.layouts(of: HomeChatColumnView.self) - layoutsBefore
+            try #require(cardMoves.count >= 1, "SETUP: step \(step) did not move the main pane card")
             #expect(layouts == 1, "step \(step): the chat column laid out \(layouts) times for one resize")
             #expect(moves.count == 1, "step \(step): the Chats button moved \(moves.count) times for one resize")
             let lights = try #require(TrafficLightsLine.restingFrame(in: window), "step \(step): no traffic lights")

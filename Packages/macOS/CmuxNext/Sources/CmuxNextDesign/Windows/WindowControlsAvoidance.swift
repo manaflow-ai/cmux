@@ -118,6 +118,8 @@ extension NSView {
     /// then only marks itself: that layout places it once, at its final frame (laid out at once, it laid out at its old
     /// frame first). With none, as at the end of the window's layout pass, a mark alone waits for the next pass.
     public var anAncestorAwaitsLayout: Bool {
+        // The content view itself has no ancestor of its own to wait for (above it is AppKit's frame view).
+        guard self !== window?.contentView else { return false }
         var view = superview
         while let ancestor = view {
             if ancestor.needsLayout { return true }
