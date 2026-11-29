@@ -50,6 +50,12 @@ impl Hub {
         let ending = EndUnderWay { hub: self, session, turn_id };
         // Named in this turn's `turn_result`, so a restart before it starts still runs it.
         let carried_next = next.filter(|_| !detached);
+        // A question steered into this turn that its agent reads only in the turn taking its
+        // place is answered there: its reply goes at that turn's end (`question_replies.rs`).
+        // Moved now, before anything here waits, so the carried turn cannot end first.
+        if let Some(n) = carried_next {
+            self.question_replies_carried(session, turn_id, &n.carried.prompt_ids, &n.next.turn_id);
+        }
         // The turn a Stop was stopping has ended (`cancel.rs`): it no longer reads `stopping`,
         // unless its agent runs on in the turn that takes its place (`carried_turn.rs`).
         let was_stopping = take_if_turn(&session.stopping, turn_id);
@@ -262,10 +268,17 @@ impl Hub {
                 && crate::claude_auth::spawned(&session.id)
                     .is_some_and(|s| !crate::claude_auth::find(&s.env).signed_in())
                 && self.use_gateway_now(session).await;
+            let lost = !route_arrived
+                && cloud_host
+                && session.read_meta(|m| m.owner_credential)
+                && session.credential.lock().unwrap_or_else(|e| e.into_inner()).is_none();
             e.message = if route_arrived {
                 tracing::info!(session = %session.id, "Claude started before this machine's model route resolved: the agent restarts on it");
                 self.restart_agent_after_turn(session);
                 crate::claude_auth::route_arrived_text(&e.message)
+            } else if lost {
+                tracing::warn!(session = %session.id, "the chat's launch credential was lost to a daemon restart");
+                crate::claude_auth::lost_credential_text(&e.message)
             } else if fell_back {
                 tracing::info!(session = %session.id, "Claude has no credential: the chat uses cmux's gateway");
                 crate::claude_auth::gateway_fallback_text(&e.message)

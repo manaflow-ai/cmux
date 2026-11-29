@@ -220,6 +220,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private(set) var cellsConfigured = 0
     /// A snapshot or a layout batch is still on its way (tests wait for it).
     var hasPendingWork: Bool { applyScheduled || batchInFlight }
+    /// A prefetch is laying rows out off the main thread (tests wait for it).
+    var isPrefetching: Bool { !prefetching.isEmpty }
 
     init(context: FeedRowContext, swipe: FeedSwipeCoordinator, control: FeedListControl) {
         self.context = context
@@ -1057,17 +1059,34 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
                     self.warmItemHook?()
                 }
                 self.warmBatches += 1
-                guard !self.warmQueue.isEmpty else { return }
+                // The gate stays shut until the next frame after every pass, one that emptied the
+                // queue too: a refill later in this frame (a prefetch batch's layouts come back on
+                // the main queue at any moment) waits for that frame, not a second pass with a
+                // fresh budget in this one.
                 self.warmScheduled = true
-                var token: FrameClock.Token?
-                token = FrameClock.shared.subscribe { [weak self] _ in
-                    if let token { FrameClock.shared.unsubscribe(token) }
-                    token = nil
+                self.warmFrame { [weak self] in
                     self?.warmScheduled = false
                     self?.pumpWarmUp()
                 }
             }
         }
+    }
+
+    /// Runs `body` once at the next display frame (tests run it by hand).
+    var warmFrame: @MainActor (@escaping @MainActor () -> Void) -> Void = { body in
+        var token: FrameClock.Token?
+        token = FrameClock.shared.subscribe { _ in
+            if let token { FrameClock.shared.unsubscribe(token) }
+            token = nil
+            body()
+        }
+    }
+
+    /// Queues a warm-up draw of each of `items`, whatever its shape (tests: a refill at a chosen moment).
+    func queueWarmUp(_ items: [FeedItem]) {
+        let styles = styles, scale = scale
+        warmQueue += items.map { FeedRowLayout.make(key(for: $0), styles: styles, scale: scale) }
+        pumpWarmUp()
     }
 
     /// Main-thread time the warm-up takes per frame (seconds).
@@ -1425,13 +1444,18 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
+                    var stored: [String] = []
                     for layout in built {
                         let id = layout.key.item.id
                         self.prefetching.remove(id)
                         // A row that changed meanwhile is laid out when it shows.
                         guard let item = self.items[id], self.key(for: item) == layout.key else { continue }
                         self.layouts.store(layout, for: layout.key)
+                        stored.append(id)
                     }
+                    // The rows about to scroll in: a shape none has drawn yet is drawn once at rest
+                    // (the warm-up), not in the frame the row first shows.
+                    if !stored.isEmpty { self.scheduleWarmUp(stored) }
                 }
             }
         }

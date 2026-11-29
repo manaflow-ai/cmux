@@ -1147,7 +1147,8 @@ RERUN_ONLY_ON_PULL_REQUEST = {("cmux-next-pr-autofix.yml", "repair")}
 NEVER_ON_PULL_REQUEST = {("cmux-next-pr-autofix.yml", "push")}
 # Runs on every head: deletes the pull request's preview when it closes; ios-placeholder-bounds (seconds of Python)
 # records a pass on every pull request so land-judge's required list can name it; spec-checks (about 35 s of Python)
-# catches a spec inventory red before the merge (#56203 merged one on the affected tier).
+# catches a spec inventory red before the merge (#56203 merged one on the affected tier); egress-new-sites (under a
+# second of git) catches a new ungated outbound site before the merge (#54956 merged two with no fast-gates run).
 # Run only on what a gated job they need produced on this head, so that job's gate is theirs: a cheap head whose
 # fast-gates or resolve never ran never starts them. fast-gates-fail-fast (#54837) runs once fast-gates failed;
 # lane-receipt-audit (#55512) runs once resolve asked for an audit.
@@ -1163,7 +1164,8 @@ KEEP_ON_EVERY_HEAD = {("backend.yml", "preview-cleanup"), ("cmux-next-guards.yml
                       ("cmux-next-guards.yml", "app-store-shelf-pr"), ("cmux-next-guards.yml", "spec-checks"),
                       # workflow-start-lint (#56527): a workflow-only diff ends after its checkout; it gates the heads it
                       # lints, so a land-tier gate on it would skip exactly the pull requests it guards.
-                      ("cmux-next-guards.yml", "workflow-start-lint")}
+                      ("cmux-next-guards.yml", "workflow-start-lint"),
+                      ("cmux-next-guards.yml", "egress-new-sites")}
 # The full-ci base merge carry job (head_tier.full_carry): runs only on the full-ci or ready-to-land label event the
 # land tier itself runs on, before that tier's jobs, so it carries the label condition instead of the land condition. It runs only
 # where those jobs would (full-ci or CI_LAND_FULL_PER_PR; ios-e2e's PR tailnet gate too), or its runner decides nothing.
@@ -2218,3 +2220,104 @@ class ReadSparesTests(unittest.TestCase):
         self.assertIn("continue-on-error: true", mint)
         self.assertIn("permission-actions: read", mint)
         self.assertNotIn("write", mint)
+
+
+class RouterReadBudgetTests(unittest.TestCase):
+    """The router's reads stop once the answer is known (Leo-Ask-Trace: ask-27afebf74d): each test counts the reads
+    a fake transport sees and checks the answer is the one every read gave."""
+
+    job = staticmethod(RouterRerunPlanTests.job)
+    router_run = staticmethod(SameHeadRerunTests.router_run)
+    ENV = {"GITHUB_RUN_ID": "1000", "GITHUB_REPOSITORY": "manaflow-ai/cmux", "GH_TOKEN": "t"}
+
+    def carry(self, ev: dict, jobs_by_run: dict, candidates=None, moved=None):
+        reads = {"runs": 0, "jobs": [], "moved": []}
+        runs = [self.router_run(i) for i in jobs_by_run]
+
+        def runs_reader(*a):
+            reads["runs"] += 1
+            return runs
+
+        def jobs_reader(run, *a):
+            reads["jobs"].append(run["id"])
+            return jobs_by_run.get(run["id"])
+
+        def moved_reader(repo, base, path, since, token):
+            reads["moved"].append(path)
+            return moved(path) if moved else False
+
+        with unittest.mock.patch.dict(os.environ, self.ENV):
+            got = pr_router.same_head_carry(ev, ("full", "ready-to-land"), pr_router.load_manifest(),
+                                            runs_reader=runs_reader, jobs_reader=jobs_reader, moved=moved_reader,
+                                            candidates=candidates)
+        return got, reads
+
+    def every_callee_jobs(self, conclusion: str = "success") -> list:
+        names = pr_router.caller_names(pr_router.ENTRY.read_text())
+        return [self.job(f"{prefix} / j", conclusion) for callee, prefixes in names.items() for prefix in prefixes]
+
+    def test_older_runs_are_not_read_once_the_newest_decides_every_callee(self) -> None:
+        ev = _pr_event((), "reopened")
+        newest = self.every_callee_jobs()
+        older = self.every_callee_jobs("failure")
+        got, reads = self.carry(ev, {700: newest, 600: older, 500: older})
+        self.assertEqual(reads["jobs"], [700])  # before: [700, 600, 500]
+        self.assertIn("cmux-next-compile-preflight.yml", got)
+
+    def test_a_callee_skipped_in_the_newest_run_still_reads_further_back(self) -> None:
+        ev = _pr_event((), "reopened")
+        newer = [self.job("compile preflight / web bundle build", "skipped", 0)]
+        older = [self.job("compile preflight / web bundle build")]
+        got, reads = self.carry(ev, {600: newer, 500: older}, candidates={"cmux-next-compile-preflight.yml"})
+        self.assertEqual(got, {"cmux-next-compile-preflight.yml"})
+        self.assertEqual(reads["jobs"], [600, 500])
+
+    def test_no_candidate_reads_nothing(self) -> None:
+        ev = _pr_event((), "reopened")
+        got, reads = self.carry(ev, {500: self.every_callee_jobs()}, candidates=set())
+        self.assertEqual((got, reads["runs"], reads["jobs"], reads["moved"]), (set(), 0, [], []))
+
+    def test_the_router_workflow_history_is_asked_once_per_run(self) -> None:
+        ev = _pr_event((), "reopened")
+        got, reads = self.carry(ev, {500: self.every_callee_jobs()})
+        router = f".github/workflows/{pr_router.ENTRY.name}"
+        self.assertEqual(reads["moved"].count(router), 1)  # before: once per proved callee
+        self.assertEqual(len(reads["moved"]), len(set(reads["moved"])))
+        got_moved, _ = self.carry(ev, {500: self.every_callee_jobs()}, moved=lambda path: path == router)
+        self.assertEqual(got_moved, set())
+
+    def test_candidates_never_change_the_route(self) -> None:
+        """Offering only same_head_candidates gives route() the same start and reasons as offering every callee."""
+        callees = pr_router.load_manifest()
+        events = [_pr_event((), "reopened"), _pr_event(("ready-to-land",), "synchronize"),
+                  {**_pr_event(("ready-to-land",), "labeled"), "label": {"name": "ready-to-land"}},
+                  _pr_event((), "ready_for_review")]
+        for ev in events:
+            for files in (None, ["docs/x.md"], ["web/src/a.ts"], ["Sources/A.swift", "scripts/ci/pr_router.py"]):
+                for decided in (("full", "ready-to-land"), ("cheap", "draft"), ("none", "carried")):
+                    with self.subTest(action=ev["action"], files=files, decided=decided):
+                        wanted = pr_router.same_head_candidates(ev, callees, files, decided, False, set())
+                        every = set(callees)
+                        self.assertEqual(
+                            pr_router.route(ev, callees, files, decided=decided, same_head=every),
+                            pr_router.route(ev, callees, files, decided=decided, same_head=every & wanted))
+
+    def test_decide_reads_the_previous_heads_runs_once(self) -> None:
+        ev = {"action": "synchronize", "pull_request": {
+            "draft": False, "base": {"ref": "feat-cmux-next", "repo": {"full_name": "manaflow-ai/cmux"}},
+            "head": {"sha": "a" * 40, "repo": {"full_name": "manaflow-ai/cmux"}},
+            "labels": [{"name": "ready-to-land"}]}}
+        calls = []
+        env = {**self.ENV, "CI_LAND_FULL_PER_PR": "1", "CI_LABELLED_BASE_MERGE_SKIP": "0",
+               "CI_RED_BASE_MERGE_RERUN": "1"}
+        facts = {"base_merge_only": True, "own_last": time.time(), "previous": "b" * 40}
+        with unittest.mock.patch.dict(os.environ, env), \
+                unittest.mock.patch.object(head_tier, "head_facts", lambda *a, **k: dict(facts)), \
+                unittest.mock.patch.object(head_tier, "land_status_at",
+                                           lambda *a: calls.append(("status", a[1])) or "success"), \
+                unittest.mock.patch.object(head_tier, "same_patch_facts", lambda e: {}), \
+                unittest.mock.patch.object(head_tier, "runs_at", lambda *a: calls.append(("runs", a[1])) or [
+                    {"id": 1, "path": "ci.yml", "status": "completed", "conclusion": "success"}]):
+            decided = head_tier.decide("pull_request", ev)
+        self.assertEqual(calls.count(("runs", "b" * 40)), 1, calls)  # before: 2 (rerun rule, then carry rule)
+        self.assertTrue(head_tier.carried(decided) or decided[0] in ("none", "full", "cheap"), decided)

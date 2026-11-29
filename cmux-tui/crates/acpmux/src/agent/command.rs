@@ -467,7 +467,22 @@ fn build_harness_command(
         if !remote_environment {
             use super::session_tmp;
             let base = session_tmp::per_user_base();
-            if let Some(dir) = session_tmp::make(&base, &crate::config::home(), id) {
+            // One retry: a concurrent first spawn can race the base or the
+            // `.home` record. A miss is logged, never silent: without the
+            // folder a Claude's sandboxed scratch lands in the shared
+            // `/tmp/claude-<uid>` that no session cleanup reaches
+            // (a lane VM, 2026-11-29).
+            let home = crate::config::home();
+            let made =
+                session_tmp::make(&base, &home, id).or_else(|| session_tmp::make(&base, &home, id));
+            if made.is_none() {
+                tracing::warn!(
+                    session = %id,
+                    base = %base.display(),
+                    "session tmp folder not made; the agent keeps the shared TMPDIR"
+                );
+            }
+            if let Some(dir) = made {
                 let ambient = command_env(&cmd);
                 let agent = |key: &str| {
                     env.get(key)
@@ -479,7 +494,15 @@ fn build_harness_command(
                 let uid = unsafe { libc::getuid() };
                 let runtime = session_tmp::user_runtime_dir(uid);
                 let mac = cfg!(target_os = "macos");
-                cmd.envs(session_tmp::env_for(&dir, agent, blank, mac, runtime.as_deref(), uid));
+                let mut pins =
+                    session_tmp::env_for(&dir, &agent, blank, mac, runtime.as_deref(), uid);
+                if family_name == "claude" {
+                    // Only the profile's own value wins: one the daemon
+                    // inherited (started from a Claude) is another session's.
+                    let profile = |key: &str| env.get(key).cloned();
+                    pins.extend(session_tmp::claude_tmp_pin(&dir, &pins, profile, blank));
+                }
+                cmd.envs(pins);
             }
         }
     }
@@ -1291,6 +1314,54 @@ mod tests {
         let env = session_env(&base, a, serde_json::json!({"XDG_RUNTIME_DIR": "", "TMPDIR": "/q"}));
         assert_eq!(var(&env, "TMPDIR").as_deref(), Some("/q"));
         assert_eq!(var(&env, SESSION_TMPDIR_ENV), Some(dir_a));
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    /// A Claude Code session's own scratch (`CLAUDE_CODE_TMPDIR`, its
+    /// sandboxed commands' `TMPDIR`) is the session folder whatever TMPDIR it
+    /// ends up with, so none lands in the shared `/tmp/claude-<uid>`.
+    #[cfg(unix)]
+    #[test]
+    fn a_claude_session_tmp_pins_claude_code_tmpdir() {
+        use super::super::session_tmp::daemon_root;
+        let scratch = std::env::temp_dir().join(format!(
+            "acpmux-cmd-claude-tmp-{}-{}",
+            std::process::id(),
+            uuid::Uuid::now_v7().simple()
+        ));
+        std::fs::create_dir_all(&scratch).unwrap();
+        let base = scratch.join("acpmux-u");
+        let id = "01a15d7d-b692-76b3-b8de-a9a71809de2b";
+        let dir = daemon_root(&base, &crate::config::home()).join(id).display().to_string();
+        let claude = |env: serde_json::Value| {
+            let profile: HarnessProfile = serde_json::from_value(serde_json::json!({
+                "argv": ["/usr/bin/true"], "family": "claude", "env": env
+            }))
+            .unwrap();
+            let cmd = super::super::session_tmp::with_base(&base, || {
+                harness_command("local", &profile, &std::env::temp_dir(), None, Some((id, "lane")))
+            })
+            .unwrap();
+            command_env(&cmd)
+        };
+        // A runtime dir set: TMPDIR and Claude Code's folder are both the session's.
+        let env = claude(serde_json::json!({"XDG_RUNTIME_DIR": "/run/user/4242"}));
+        assert_eq!(var(&env, "TMPDIR"), Some(dir.clone()));
+        assert_eq!(var(&env, "CLAUDE_CODE_TMPDIR"), Some(dir.clone()));
+        // A profile's shared TMPDIR wins for TMPDIR, not for Claude Code's scratch.
+        let env = claude(serde_json::json!({"TMPDIR": "/tmp", "XDG_RUNTIME_DIR": "/r"}));
+        assert_eq!(var(&env, "TMPDIR").as_deref(), Some("/tmp"));
+        assert_eq!(var(&env, "CLAUDE_CODE_TMPDIR"), Some(dir.clone()));
+        // Plain (whatever runtime dir this host has).
+        assert_eq!(var(&claude(serde_json::json!({})), "CLAUDE_CODE_TMPDIR"), Some(dir.clone()));
+        // A profile's own CLAUDE_CODE_TMPDIR, or a blank one, wins.
+        let env = claude(serde_json::json!({"CLAUDE_CODE_TMPDIR": "/c"}));
+        assert_eq!(var(&env, "CLAUDE_CODE_TMPDIR").as_deref(), Some("/c"));
+        let env = claude(serde_json::json!({"CLAUDE_CODE_TMPDIR": ""}));
+        assert_eq!(var(&env, "CLAUDE_CODE_TMPDIR").as_deref(), Some(""));
+        // Another family gets no Claude Code pin beside a runtime dir.
+        let env = session_env(&base, id, serde_json::json!({"XDG_RUNTIME_DIR": "/r"}));
+        assert_ne!(var(&env, "CLAUDE_CODE_TMPDIR"), Some(dir));
         let _ = std::fs::remove_dir_all(&scratch);
     }
 

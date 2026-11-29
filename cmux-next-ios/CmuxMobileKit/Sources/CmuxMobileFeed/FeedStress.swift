@@ -235,7 +235,9 @@ final class FeedStressRig {
     }
 
     private func startLive(store: FeedStore) {
-        // FeedShiftProbe: one new row on top at the moment a case is about (a deceleration's tail, a resting finger).
+        #if os(iOS)
+        // FeedShiftProbe (iOS only): one new row on top at the moment a case is about (a deceleration's
+        // tail, a resting finger).
         if FeedShiftProbe.enabled {
             FeedShiftProbe.shared.onArrive = { [weak self, weak store] in
                 guard let self, let store else { return }
@@ -246,6 +248,7 @@ final class FeedStressRig {
                 store.upsert(item, atTop: true)
             }
         }
+        #endif
         if let hz = config.liveHz, hz > 0 {
             let timer = Timer(timeInterval: 1 / hz, repeats: true) { [weak self, weak store] _ in
                 MainActor.assumeIsolated {
@@ -253,11 +256,14 @@ final class FeedStressRig {
                     self.liveEvent(store)
                 }
             }
-            // FeedShiftProbe: the load waits for the UI test's signal, sent once it has placed the list.
+            #if os(iOS)
+            // FeedShiftProbe (iOS only, as its file is): the load waits for the UI test's signal,
+            // sent once it has placed the list. The kit's macOS DEBUG build has no probe.
             if FeedShiftProbe.enabled {
                 timer.fireDate = .distantFuture
                 FeedShiftProbe.shared.whenStarted { timer.fireDate = Date() }
             }
+            #endif
             RunLoop.main.add(timer, forMode: .common)
             liveTimer = timer
         }

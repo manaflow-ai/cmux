@@ -446,11 +446,20 @@ public final class WorkspaceSync {
         snapshotSequence = 0
         arrangementSequence = 0
         pendingChanged = false
-        // The frame's gathered events are in the projection already: `tree` keeps them (no
-        // publication to a link that is going), so a redial whose list answers `unchanged` keeps
-        // the newest tree, not the one before them.
-        if let pending = pendingPublication { tree = pending.tree }
-        pendingPublication = nil
+        // The frame's gathered events are in the projection already: `tree` keeps them, so a
+        // redial whose list answers `unchanged` keeps the newest tree, not the one before them. Its
+        // row changes reach the store now, so a row that changed in that frame shows its last state
+        // while the Mac is away. A frame that changed rows' membership is not published: `onTree`
+        // is a live list arriving (the store marks the Mac's data live), wrong for a line that is
+        // going, and the next bind's first list brings it.
+        if let pending = pendingPublication {
+            pendingPublication = nil
+            tree = pending.tree
+            if !pending.topology, let onRows {
+                publications += 1
+                onRows(pending.tree, pending.changedWorkspaceIDs, pending.agentChanged)
+            }
+        }
         initializing = false
         dirty = false
     }
@@ -900,6 +909,8 @@ extension WorkspaceSync {
                 }
             }
             guard self.client === client, !Task.isCancelled else { return false }
+            // As in `refresh()`: the tree this applies replaces what the frame gathered, which
+            // the next frame would otherwise publish over it.
             if unchanged {
                 let next = await projection.rearrange(arrangement)
                 guard self.client === client, !Task.isCancelled else { return false }
@@ -907,18 +918,22 @@ extension WorkspaceSync {
                 discardBeforeSnapshot()
                 lastError = nil
                 if let next {
+                    dropPendingPublication()
                     tree = next
                     onTree?(next)
+                } else {
+                    flushPublication()
                 }
                 return true
             }
             do {
                 let next = try await projection.reset(snapshot: data, macID: macID,
-                                                      previous: tree?.workspaces ?? [], agents: agents,
-                                                      activity: activity, arrangement: arrangement)
+                                                      previous: pendingPublication?.tree.workspaces ?? tree?.workspaces ?? [],
+                                                      agents: agents, activity: activity, arrangement: arrangement)
                 guard self.client === client, !Task.isCancelled else { return false }
                 snapshotSequence = max(snapshotSequence, coveredThrough)
                 discardBeforeSnapshot()
+                dropPendingPublication()
                 tree = next
                 lastError = nil
                 onTree?(next)

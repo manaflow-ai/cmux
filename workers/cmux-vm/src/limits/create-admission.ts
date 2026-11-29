@@ -91,6 +91,22 @@ export interface CreateAdmissionSettings {
   readonly leaseMs: number;
 }
 
+/** Who may not take the customer address reserve (limits/address-reserve.ts), and its share of the network. */
+export interface AddressReserveSettings {
+  readonly internalTenants: ReadonlySet<string>;
+  readonly ratio: number;
+  /**
+   * INTERNAL_CREATES_BACKGROUND (A5, default off): our own tenants' creates and starts queue as background, so with
+   * spares and agent keys they hold at most `cap - 1` slots and the last one is kept for a customer's person-started
+   * create, start or AutoCloud takeover. Leo: "We should ensure new users can start Cloud chats reliably even when
+   * we're running hundreds of agents ourselves."
+   */
+  readonly internalBackground?: boolean;
+}
+
+/** INTERNAL_CREATES_BACKGROUND: "1" or "true" turns it on; anything else (unset included) keeps it off. */
+export const parseInternalBackground = (value: string | undefined): boolean => /^(1|true)$/iu.test(value?.trim() ?? "");
+
 export const CreateAdmitted = Schema.Struct({
   admitted: Schema.Literal(true),
   waitedMs: Schema.Number,
@@ -99,8 +115,12 @@ export const CreateAdmitted = Schema.Struct({
 });
 export const CreateRefused = Schema.Struct({
   admitted: Schema.Literal(false),
-  /** queue_full: the wait ahead was already past the budget; wait_expired: queued, and no slot came in time. */
-  reason: Schema.Literal("queue_full", "wait_expired"),
+  /**
+   * queue_full: the wait ahead was already past the budget; wait_expired: queued, and no slot came in time;
+   * address_reserve: ours or a spare, and the network's free addresses are down to the customer reserve
+   * (limits/address-reserve.ts).
+   */
+  reason: Schema.Literal("queue_full", "wait_expired", "address_reserve"),
   waitedMs: Schema.Number,
   inFlight: Schema.Number,
   queued: Schema.Number,
@@ -109,6 +129,24 @@ export const CreateRefused = Schema.Struct({
 });
 export const CreateAdmission = Schema.Union(CreateAdmitted, CreateRefused);
 export type CreateAdmission = typeof CreateAdmission.Type;
+
+/** The queue's counts right now (CreateAdmissionQueue.snapshot); decoded where it crosses the RPC boundary. */
+export const CreateQueueSnapshot = Schema.Struct({
+  inFlight: Schema.Number,
+  inFlightInteractive: Schema.Number,
+  inFlightBackground: Schema.Number,
+  queued: Schema.Number,
+  queuedInteractive: Schema.Number,
+  queuedBackground: Schema.Number,
+  /** Distinct tenants holding a slot (a slot with no tenant counts as one). */
+  tenantsHolding: Schema.Number,
+  meanHoldMs: Schema.Number,
+  /** How long the longest-held live slot has been held; 0 with none. */
+  oldestHoldMs: Schema.Number,
+  /** How long the longest waiter has waited; 0 with none. */
+  oldestWaitMs: Schema.Number,
+});
+export type CreateQueueSnapshot = typeof CreateQueueSnapshot.Type;
 
 const Slot = Schema.Struct({ startedMs: Schema.Number, untilMs: Schema.Number, background: Schema.optional(Schema.Boolean), tenant: Schema.optional(Schema.String) });
 const isSlot = Schema.is(Slot);
@@ -157,6 +195,31 @@ export class CreateAdmissionQueue {
   /** Held slots and waiters right now (tests and logs). */
   get state(): { readonly inFlight: number; readonly queued: number; readonly meanHoldMs: number } {
     return { inFlight: this.slots?.size ?? 0, queued: this.waiters.length, meanHoldMs: this.meanHoldMs };
+  }
+
+  /**
+   * The operator read (GET /v1/internal/create-queue): counts only, never a holder or tenant id. Slots past their
+   * lease are left out (they free on the next admit), and the counts split people's creates from background ones.
+   */
+  async snapshot(): Promise<CreateQueueSnapshot> {
+    const slots = await this.load();
+    const now = this.clock.now();
+    const live = [...slots.values()].filter((slot) => slot.untilMs > now);
+    const background = live.filter((slot) => slot.background === true).length;
+    const queuedInteractive = this.foregroundWaiting();
+    const oldest = (ages: Array<number>) => (ages.length === 0 ? 0 : Math.max(0, ...ages));
+    return {
+      inFlight: live.length,
+      inFlightInteractive: live.length - background,
+      inFlightBackground: background,
+      queued: this.waiters.length,
+      queuedInteractive,
+      queuedBackground: this.waiters.length - queuedInteractive,
+      tenantsHolding: new Set(live.map((slot) => slot.tenant ?? "")).size,
+      meanHoldMs: Math.round(this.meanHoldMs),
+      oldestHoldMs: oldest(live.map((slot) => now - slot.startedMs)),
+      oldestWaitMs: oldest(this.waiters.map((waiter) => now - waiter.arrivedMs)),
+    };
   }
 
   /**
@@ -320,7 +383,11 @@ const backgroundHeld = (slots: Map<string, Slot>) => {
 /** What a provider create asks before it sends (live-create.ts); null in UpstreamConfig means no queue. */
 export interface CreateAdmissionClient {
   /** `tenant`: whose share the slot counts against. `deadlineAt` (epoch ms): when the caller stops waiting for this create; the wait for a slot spans it (queueWaitFor). */
-  readonly admit: (holder: string, background?: boolean, tenant?: string, deadlineAt?: number) => Promise<CreateAdmission>;
+  /**
+   * `takes`: what new address this asks for: a `create` (a spare made ahead of anyone asking: `spare`). A spare, or our
+   * own tenant's create, may not take the customer address reserve; a start of an existing VM names none.
+   */
+  readonly admit: (holder: string, background?: boolean, tenant?: string, deadlineAt?: number, takes?: "create" | "spare") => Promise<CreateAdmission>;
   readonly release: (holder: string) => Promise<void>;
 }
 
@@ -332,15 +399,20 @@ export const localCreateAdmission = (queue: CreateAdmissionQueue, settings: Crea
 });
 
 interface CreateQueueStub {
-  admitCreate(holder: string, cap: number, queueWaitMs: number, leaseMs: number, background?: boolean, tenant?: string): Promise<unknown>;
+  admitCreate(holder: string, cap: number, queueWaitMs: number, leaseMs: number, background?: boolean, tenant?: string, internal?: boolean, reserveRatio?: number): Promise<unknown>;
   releaseCreate(holder: string): Promise<unknown>;
 }
 
 /** Live: the environment's one queue object. The answer crosses an RPC boundary, so it is decoded. */
-export const durableObjectCreateAdmission = (stubOf: () => CreateQueueStub, settings: CreateAdmissionSettings): CreateAdmissionClient => ({
-  admit: async (holder, background, tenant, deadlineAt) => Schema.decodeUnknownSync(CreateAdmission)(
-    await stubOf().admitCreate(holder, settings.cap, queueWaitFor(settings, deadlineAt, Date.now()), settings.leaseMs, background === true, tenant),
-  ),
+export const durableObjectCreateAdmission = (stubOf: () => CreateQueueStub, settings: CreateAdmissionSettings, reserve?: AddressReserveSettings): CreateAdmissionClient => ({
+  admit: async (holder, background, tenant, deadlineAt, takes) => {
+    const ours = tenant !== undefined && reserve?.internalTenants.has(tenant) === true;
+    const internal = takes === "spare" || (takes === "create" && ours);
+    const queuedBehind = background === true || (ours && reserve?.internalBackground === true);
+    return Schema.decodeUnknownSync(CreateAdmission)(
+      await stubOf().admitCreate(holder, settings.cap, queueWaitFor(settings, deadlineAt, Date.now()), settings.leaseMs, queuedBehind, tenant, internal, reserve?.ratio ?? 0),
+    );
+  },
   release: async (holder) => { await stubOf().releaseCreate(holder); },
 });
 

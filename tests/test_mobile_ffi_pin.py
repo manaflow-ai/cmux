@@ -113,11 +113,16 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("secrets.", WORKFLOW.read_text(), "the wildcard-push build workflow reads no secrets")
         release = yaml.safe_load(RELEASE_WORKFLOW.read_text())
         on = release.get("on", release.get(True))
-        self.assertEqual(list(on), ["workflow_dispatch"])
+        # Dispatch, plus a push of this file alone so GitHub registers it (a
+        # dispatch-only workflow off main stays unregistered and 404s); no job
+        # runs on that push.
+        self.assertEqual(sorted(on), ["push", "workflow_dispatch"])
+        self.assertEqual(on["push"], {"branches": ["feat-cmux-next"], "paths": [".github/workflows/cmux-mobile-ffi-release.yml"]})
         self.assertEqual(sorted(on["workflow_dispatch"]["inputs"]), ["checksum", "run_id", "source"])
         jobs = release["jobs"]
         for name in ("publish", "repin"):
             self.assertEqual(jobs[name].get("environment"), "ffi-release", name)
+            self.assertIn("github.event_name == 'workflow_dispatch'", jobs[name]["if"], name)
             self.assertIn("github.ref == 'refs/heads/feat-cmux-next'", jobs[name]["if"], name)
         self.assertIn("publish-mobile-ffi-repin.sh", json.dumps(jobs["repin"]["steps"]))
 
