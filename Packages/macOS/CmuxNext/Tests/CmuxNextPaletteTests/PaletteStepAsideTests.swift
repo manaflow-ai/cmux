@@ -6,8 +6,8 @@ import Testing
 /// Connect to GitHub on the Add project palette's GitHub page opens GitHub's page in the app's sign-in panel, which
 /// takes the keys. The palette used to close then, so its page (the chat's Add project) ended. After connecting, the
 /// person had to go through the folder menu again to see their repositories (cmux#55104). A pick that opens such a
-/// window steps the palette aside: off screen, page and session kept, back on the same page when its window has the
-/// keys again. Any other lost keys still close it.
+/// window steps the palette aside: off screen, page and session kept, back on the same page when that window ends.
+/// Any other lost keys still close it.
 @MainActor
 @Suite(.serialized, .closesItsWindows)
 struct PaletteStepAsideTests {
@@ -39,8 +39,8 @@ struct PaletteStepAsideTests {
         palette.resignedKey()
         #expect(!palette.isVisible && palette.isSteppedAside, "the armed lost keys closed the palette")
         #expect(count.cancels == 0, "stepping aside ended the page: its owner heard a close")
-        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
-        #expect(palette.isVisible && !palette.isSteppedAside, "the window's keys did not bring the palette back")
+        palette.stepBack()
+        #expect(palette.isVisible && !palette.isSteppedAside, "the sign-in window's end did not bring the palette back")
         #expect(palette.model.currentPageID == "add-project.github", "the palette came back on another page")
         #expect(count.cancels == 0)
     }
@@ -67,7 +67,7 @@ struct PaletteStepAsideTests {
         palette.resignedKey()
         palette.hide()
         #expect(!palette.isSteppedAside && count.cancels == 1, "closing a stepped-aside palette did not end its page")
-        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        palette.stepBack()
         #expect(!palette.isVisible, "a closed palette came back")
 
         palette.show(page: Self.page(count), relativeTo: window)

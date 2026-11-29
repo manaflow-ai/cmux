@@ -65,8 +65,8 @@ public final class PaletteController {
     private var presentationGeneration = 0
     /// Until when the next lost keys step the palette aside instead of closing it (``stepAsideOnNextResign(within:)``).
     private var stepAsideArmedUntil: TimeInterval?
-    /// Off screen with its pages kept (``isSteppedAside``): when, and the watch on its window.
-    private var steppedAside: (since: TimeInterval, observations: [MainActorObservation])?
+    /// When the palette stepped aside, while it is off screen with its pages kept (``isSteppedAside``).
+    private var steppedAside: TimeInterval?
 
     public init(
         registry: ActionRegistry,
@@ -419,14 +419,13 @@ public final class PaletteController {
     /// The longest the palette waits off screen. Its window's keys after that close it, as any hide does.
     static let stepAsideLimit: TimeInterval = 30 * 60
 
-    /// Off screen with its pages, their state and their owner's session kept, until its window has the keys again.
+    /// Off screen with its pages, their state and their owner's session kept, until ``stepBackIfAside()``.
     public var isSteppedAside: Bool { steppedAside != nil }
 
     /// A page's pick that opens another window of the app for the person arms this (Connect to GitHub opens GitHub's
     /// page in the sign-in panel, cmux#55104). The next time the palette loses the keys, within `seconds`, it steps
-    /// aside instead of closing. It leaves the screen as it is. When its window has the keys again (that window
-    /// closed), it comes back on the same page with the rows the page has by then. Nothing is left, so the page's
-    /// owner sees no close.
+    /// aside instead of closing. It leaves the screen as it is, and nothing is left, so the page's owner sees no
+    /// close. The app calls ``stepBackIfAside()`` when that window ends.
     public func stepAsideOnNextResign(within seconds: TimeInterval = 5) {
         stepAsideArmedUntil = ProcessInfo.processInfo.systemUptime + seconds
     }
@@ -448,18 +447,24 @@ public final class PaletteController {
         panel.parent?.removeChildWindow(panel)
         panel.orderOut(nil)
         contentView?.resetAnimations()
-        steppedAside = (now, [
-            MainActorObservation(NSWindow.didBecomeKeyNotification, object: parentWindow) { [weak self] in self?.stepBack() },
-            MainActorObservation(NSWindow.willCloseNotification, object: parentWindow) { [weak self] in self?.endStepAside() },
-        ])
+        steppedAside = now
     }
 
-    /// The palette's window has the keys again: the palette comes back on the page it stepped aside on.
-    private func stepBack() {
-        guard let aside = steppedAside else { return }
-        guard ProcessInfo.processInfo.systemUptime - aside.since <= Self.stepAsideLimit else { return endStepAside() }
+    /// The window the palette stepped aside for ended (the app's sign-in panel closed): after the frame that closes it
+    /// (so that window has given up the keys), the palette comes back on the page it stepped aside on, over its window,
+    /// with the page's rows as they are now. Past ``stepAsideLimit``, or with its window gone, it ends as a close.
+    public func stepBackIfAside() {
+        guard steppedAside != nil else { return }
+        scheduleAfterFrameCommit { [weak self] in self?.stepBack() }
+    }
+
+    func stepBack() {
+        guard let since = steppedAside else { return }
+        guard ProcessInfo.processInfo.systemUptime - since <= Self.stepAsideLimit, let parentWindow, parentWindow.isVisible else {
+            return endStepAside()
+        }
         steppedAside = nil
-        present(relativeTo: parentWindow.flatMap { $0.isVisible ? $0 : nil })
+        present(relativeTo: parentWindow)
         model.reload()
     }
 
