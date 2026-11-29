@@ -919,6 +919,16 @@ def github_context(event_name, ref="refs/heads/main", **variables):
     }
 
 
+# Each pool's own runner, except the trusted pool under the flagged step route
+# (CI_SEED_DERIVED_DATA_STEP=1), whose job is a thin Linux waiter.
+SEED_RUNS_ON = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || needs.decide.outputs.step_pool != ''"
+                " && matrix.pool == needs.decide.outputs.step_pool && 'cmux-gcp-secret-jit-x64' || matrix.pool || 'cmux-gcp-secret-jit-x64' }}")
+SEED_STEP_POOL = "${{ vars.CI_SEED_DERIVED_DATA_STEP == '1' && vars.CI_SEED_TRUSTED_POOL || '' }}"
+
+SEED_SAVE_KEY = ("${{ steps.fleet.outputs.save == 'true' && steps.fleet.outputs.key"
+                 " || format('{0}{1}', steps.key.outputs.scoped, github.sha) }}")
+
+
 class Wiring(unittest.TestCase):
     def test_only_the_nightly_seeder_writes_the_seed_and_admission_reads_the_same_key(self):
         seeder = steps("nightly.yml", "refresh-test-compilation-cache")
@@ -977,7 +987,7 @@ class Wiring(unittest.TestCase):
         # arriving faster than a seed builds; see the comment beside it.
         self.assertIs(workflow["jobs"]["seed"]["concurrency"]["cancel-in-progress"], False)
         # One group per pool: a seed is only useful to admission on that pool.
-        self.assertIn(workflow["jobs"]["seed"]["runs-on"].strip("${} "), workflow["jobs"]["seed"]["concurrency"]["group"])
+        self.assertIn("${{ matrix.pool }}", workflow["jobs"]["seed"]["concurrency"]["group"])
 
         seeder = steps("seed-derived-data.yml", "seed")
         resolve_at, _ = named(seeder, "Resolve Swift packages")
@@ -991,7 +1001,8 @@ class Wiring(unittest.TestCase):
         self.assertLess(build_at, save_at)
         self.assertIs(adopt.get("continue-on-error"), True)
         self.assertEqual(save["with"]["backend"], "r2")
-        self.assertEqual(save["with"]["key"], "${{ steps.key.outputs.scoped }}${{ github.sha }}")
+        # The runner route's key; the step route saves the key the fleet step built under (StepRoute).
+        self.assertEqual(save["with"]["key"], SEED_SAVE_KEY)
 
         # Same key shape, runner and Xcode as the nightly seeder, or pull
         # requests would never match what this writes.
@@ -1031,7 +1042,8 @@ class Wiring(unittest.TestCase):
         """Pull-request admission runs on the 6 or 12 vCPU macOS 26 pool, and a
         seed only serves the width it was built at, so both pools seed."""
         job = load("seed-derived-data.yml")["jobs"]["seed"]
-        self.assertEqual(job["runs-on"], "${{ matrix.pool }}")
+        self.assertEqual(job["runs-on"], SEED_RUNS_ON)
+        self.assertEqual(load("seed-derived-data.yml")["jobs"]["decide"]["outputs"]["step_pool"], SEED_STEP_POOL)
         self.assertIs(job["strategy"]["fail-fast"], False)
         context = github_context("push", MACOS_RUNNER_PR="blacksmith-6vcpu-macos-26")
         pools = {evaluate(pool, context) for pool in seed_pools()}
@@ -1051,7 +1063,8 @@ class Wiring(unittest.TestCase):
         _, key = named(seeder, "Compute seed key")
         self.assertIn("seed_derived_data.py scope", key["run"])
         _, save = named(seeder, "Save seed")
-        self.assertEqual(save["with"]["key"], "${{ steps.key.outputs.scoped }}${{ github.sha }}")
+        # The runner route's key; the step route saves the key the fleet step built under (StepRoute).
+        self.assertEqual(save["with"]["key"], SEED_SAVE_KEY)
         # A failed scope call must not save under the bare revision.
         self.assertIn('test -n "$scoped"', key["run"])
         nightly = steps("nightly.yml", "refresh-test-compilation-cache")
@@ -1798,6 +1811,52 @@ class PruneLocal(unittest.TestCase):
         self.assertEqual(self.left(), ["s0"])
         self.assertEqual(list((self.cache / seed.USED_MARKS).iterdir()), [])
 
+
+
+class StepRoute(unittest.TestCase):
+    """2026-11-29 (Leo: single-label runners must stop taking over entire Macs;
+    follow CI v2 / RFD 0030): with CI_SEED_DERIVED_DATA_STEP=1 the trusted pool's
+    seed builds as a fleet step and the job waits on Linux. Off by default."""
+
+    def test_the_step_route_runs_no_mac_step_on_the_waiter_and_saves_the_returned_archive(self):
+        job = load("seed-derived-data.yml")["jobs"]["seed"]
+        self.assertEqual(job["env"]["SEED_VIA_STEP"],
+                         "${{ vars.CI_SEED_DERIVED_DATA_STEP == '1' && matrix.pool == vars.CI_SEED_TRUSTED_POOL && '1' || '' }}")
+        waiter_steps = {"Build the seed on a fleet Mac", "Save seed", "Summarize"}
+        for step in job["steps"]:
+            name = step.get("name")
+            if name is None or name in waiter_steps:
+                continue
+            condition = str(step.get("if", ""))
+            # Gated through a gated step, or by the trusted-pool exclusion the
+            # step route implies; other guards pin these two conditions as is.
+            implied = {"Save Swift packages": "steps.swift-package-collect.outcome == 'success'",
+                       "Save git object seed": "github.ref == 'refs/heads/main' && matrix.pool != vars.CI_SEED_TRUSTED_POOL"}
+            if name in implied:
+                self.assertEqual(condition, implied[name], name)
+                continue
+            self.assertTrue(condition.startswith("env.SEED_VIA_STEP != '1'"), name)
+        self.assertTrue(named(job["steps"], "Collect resolved Swift packages")[1]["if"].startswith("env.SEED_VIA_STEP != '1'"))
+        self.assertTrue(job["if"].startswith("github.repository_owner == 'manaflow-ai' && "))
+        _, fleet = named(job["steps"], "Build the seed on a fleet Mac")
+        self.assertEqual(fleet["if"], "env.SEED_VIA_STEP == '1'")
+        self.assertIn("--script scripts/ci/seed-derived-data-step.sh", fleet["run"])
+        self.assertIn("--artifact .build/seed-derived-data-step/seed-bundle.tar", fleet["run"])
+        self.assertIn("--class light", fleet["run"])
+        self.assertNotIn("secrets.", json.dumps(fleet))
+        _, save = named(job["steps"], "Save seed")
+        self.assertIn("steps.fleet.outputs.save == 'true'", save["if"])
+        self.assertIn("steps.fleet.outputs.key", save["with"]["key"])
+        self.assertEqual(save["env"]["RUNNER_OS"], "${{ steps.fleet.outputs.save == 'true' && 'macOS' || runner.os }}")
+
+    def test_the_step_script_holds_no_secret_and_packs_the_r2_layout(self):
+        script = (ROOT / "scripts/ci/seed-derived-data-step.sh").read_text()
+        self.assertIn("unset GITHUB_ENV GITHUB_OUTPUT GH_TOKEN GITHUB_TOKEN", script)
+        self.assertNotIn("AWS_", script)
+        self.assertIn('tar -cf - -C "$dd" . | zstd -T0 -3 --long=27 -q -o', script)
+        r2 = (ROOT / "scripts/ci/r2-cache.sh").read_text()
+        self.assertIn('tar -cf - -C "$dir" . | zstd -T0 -3 --long=27 -q -o "$work/archive"', r2)
+        self.assertIn("CI_CACHE_R2_PREBUILT_ARCHIVE", r2)
 
 if __name__ == "__main__":
     unittest.main()
