@@ -1057,6 +1057,27 @@ flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile
 bun test tests/vm-image-manifest.test.ts tests/vm-image-cmux-vm-lock.test.ts
 '''
 
+# The step table's rules on a landing head. tests/test_ci_step_table.py asserts the workflows' text (a job's
+# timeout, a step's run line), and two pull requests each green alone broke it once merged: #64780 against #65852's
+# matrix minutes, #65969 against its own advisory line's test (fixed forward by #66192, base red on feat-cmux-next
+# for every lane meanwhile). tooling-tests-5 runs it on a pull request's own head only; this runs it on the merged
+# landing head whenever a workflow, the table or its runner changes.
+[step.ci-step-table-land]
+job = "linux"
+land_gate = true
+timeout = 900
+title = "The step table's rules on the landing head (test_ci_step_table.py)"
+about = "the workflows, ci/steps.toml and ci/run still agree once the pull request is merged with its base"
+inputs = [
+  ".github/workflows/**",
+  "ci/steps.toml",
+  "ci/run",
+  "scripts/ci/ci_steps.py",
+  "scripts/ci/pr_router.py",
+  "tests/test_ci_step_table.py",
+]
+run = 'python3 tests/test_ci_step_table.py'
+
 # ci-artifact-transport.yml's two halves. Its Python tests ran on every change to its list; its Worker half
 # (npm, node 24) only when workers/ci-artifacts changed, which is now this step's own input, so a change to
 # the Python side installs no node.

@@ -64,6 +64,25 @@ class VmImagePinsLandGateTest(unittest.TestCase):
                 self.assertIn("vm-image-pins", ci_steps.nightly_gate_steps(t, paths, ["linux"]))
 
 
+class StepTableLandGateTest(unittest.TestCase):
+    """A workflow or step-table change runs this file on its merged landing head (ci-step-table-land, land_gate).
+    11-28: #64780 (pr-pipeline.yml) and #65969 (its advisory line) each merged green, and this file went red on
+    feat-cmux-next against #65852's matrix minutes and the advisory assert until #66192 fixed it forward."""
+
+    CULPRITS = {
+        "#64780": [".github/workflows/pr-pipeline.yml", "ci/steps.toml"],
+        "#65969": [".github/workflows/pr-pipeline.yml"],
+    }
+
+    def test_each_culprit_routes_it_on_its_landing_head(self) -> None:
+        t = ci_steps.load()
+        self.assertTrue(t.steps["ci-step-table-land"].land_gate)
+        for pr, paths in self.CULPRITS.items():
+            with self.subTest(pr=pr):
+                self.assertIn("ci-step-table-land", ci_steps.nightly_gate_steps(t, paths, ["linux"]))
+        self.assertNotIn("ci-step-table-land", ci_steps.nightly_gate_steps(t, ["web/src/x.ts"], ["linux"]))
+
+
 class GuardStepsReachedTest(unittest.TestCase):
     """A workflow or guard-script change runs the ci-guards.yml steps it reaches on its landing head
     (guard-steps-reached, land_gate). 11-28: #63625, #63940, #64168 and #64245 merged green with every
