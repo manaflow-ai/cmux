@@ -78,6 +78,14 @@ test("a refused start's reason reads back with the prompt it handed back", () =>
     error: "trust_required: the folder is not trusted",
     at: 1000,
   });
+  noteStartRefused(
+    Object.assign(new Error("Refused by the cmux host"), { code: "transport.path_invalid", reason: "agent_home.none" }),
+    1500,
+  );
+  expect(composerReadback({ text: "", attachments: [] }).start_refused).toEqual({
+    error: "transport.path_invalid: Refused by the cmux host (agent_home.none)",
+    at: 1500,
+  });
   noteStartRefused("unavailable_now", 2000);
   expect(composerReadback({ text: "", attachments: [] }).start_refused).toEqual({ error: "unavailable_now", at: 2000 });
   resetStartRefused();

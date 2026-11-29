@@ -14,6 +14,10 @@ nonisolated enum AcpmuxPathPolicy {
     /// list of paths. Every one of them must be a directory, except `path`, which may be a file.
     /// The reason of a `transport.path_invalid` whose folder is gone (``Refusal/missingPath``).
     public static let missingReason = "path.missing"
+    /// A `session/new` with no folder whose pane names no agent-home folder (its workspace is not found or its id is not safe).
+    public static let noAgentHomeReason = "agent_home.none"
+    /// A `session/new` with no folder whose agent-home folder ``AgentHome/ensure(_:)`` refused (base not canonical, a symlink, another owner).
+    public static let agentHomeUnsafeReason = "agent_home.unsafe"
 
     /// The extra folders a new chat sees beside its cwd: one that is gone (a temporary folder a
     /// reboot wiped, a removed worktree) is dropped from the start, never a refusal of it.
@@ -219,7 +223,11 @@ nonisolated enum AcpmuxPathPolicy {
                     fields["cwd"] = path
                     if !context.roots.contains(path) { context.roots.append(path) }
                 } else {
-                    return .failure(Refusal(error: .pathInvalid, requestID: id, method: method))
+                    // Which input was missing, so a refused start says why (customize-composer walk 46238585289
+                    // read only "Refused by the cmux host"): no agent-home for the pane's workspace, or one ensure() refused.
+                    let why = scope.agentHome == nil ? noAgentHomeReason : agentHomeUnsafeReason
+                    logger.error("agent pane start refused: no folder, \(why, privacy: .public) (workspace \(scope.agentHome?.workspace ?? "none", privacy: .public), base \(scope.agentHome?.home.base ?? "none", privacy: .public), fill \(scope.fillCwd ?? "none", privacy: .public))")
+                    return .failure(Refusal(error: .pathInvalid, requestID: id, method: method, reason: why))
                 }
                 context.changed = true
             } else if onPeer, fields["cwd"] != nil {
