@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46221842321",
+  "recorded_at": "2026-11-29T03:57:13Z",
+  "reason": "cmux-tui df65ca8dc8b6 changes the image's cmux-tui (pinned d79ce1e5b248)",
+  "dry_run": false,
+  "cmux_tui": "df65ca8dc8b6ea77cbe511ba32f4347d8c2f8116",
+  "fixes": [
+    {
+      "sha": "df65ca8dc8b6ea77cbe511ba32f4347d8c2f8116",
+      "mergedAt": "2026-11-29T02:55:03Z",
+      "subject": "persisted formats: a migrate format says what an older build does with its newer data (#66045)"
+    },
+    {
+      "sha": "6c7ea70e818b085126300fd8800cf4eefbfe66b2",
+      "mergedAt": "2026-11-28T18:51:29-08:00",
+      "subject": "Folder trust: a trusted folder is not asked again for an alias; one Trust click saves (#66062) (#66315)"
+    },
+    {
+      "sha": "06b2fd73742a22a863eef143c538feb24055fc7b",
+      "mergedAt": "2026-11-29T02:50:07Z",
+      "subject": "cmux-live-sync: continuous two-way sync engine for AutoCloud chats (#63596)"
+    },
+    {
+      "sha": "0f6d69a512559d6546db6a27c9a4494cdec69045",
+      "mergedAt": "2026-11-28T18:48:26-08:00",
+      "subject": "Cloud chats rest while their machine is paused, no Reconnecting loop (#57226)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-11-29T03:57:13Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
