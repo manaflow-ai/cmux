@@ -1628,12 +1628,141 @@ jobs:
             find "$ws/.git/modules" -type f -name "*.lock" -delete 2>/dev/null || true
           fi
 
+      # Leo's checkout-429 order: a nightly makes 0 github.com git fetches. A hosted Blacksmith Mac has no host mirror:
+      # it checks out the build ref from the depth-1 pack resolve-nightly-cmux-tui-client made from its host's mirror
+      # earlier in this run. The submodules then come from the cache store (below). No pack or any failure empties the workspace and the checkout below runs as before.
+      - name: Download this run's build ref pack
+        id: source-pack-download
+        if: startsWith(runner.name, 'blacksmith-')
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: cmux-nightly-source-${{ needs.decide.outputs.head_sha }}
+          path: ${{ runner.temp }}/nightly-source-pack
+
+      - name: Check out the build ref from this run's pack
+        id: source-pack
+        if: steps.source-pack-download.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        env:
+          SHA: ${{ needs.decide.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          ws="$GITHUB_WORKSPACE" p="$RUNNER_TEMP/nightly-source-pack/source.tar"
+          trap 'find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +' ERR
+          find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          tar -xf "$p" -C "$ws"
+          rm -f -- "$p"
+          git -C "$ws" remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          git -C "$ws" -c advice.detachedHead=false checkout -q -f --detach "$SHA"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served $SHA from this run's source pack"
+
+      # The submodules (ghostty, homebrew-cmux, bonsplit) are not in the Linux mirror. A hosted build keeps their
+      # depth-1 git stores in the cache store, keyed by every pinned submodule commit, and serves them from there; a
+      # pin that changed misses once, and the checkout below fetches and then saves them.
+      - name: Key the submodule stores by their pinned commits
+        id: submodule-stores-key
+        if: steps.source-pack.outputs.served == 'true'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Mode 160000 is a gitlink: path and pinned commit, for every submodule.
+          pins="$(git ls-tree -r HEAD | awk '$2 == "commit" { print $4, $3 }')"
+          [ -n "$pins" ]
+          echo "key=nightly-submodule-stores-v1-$(printf '%s\n' "$pins" | shasum -a 256 | cut -c1-32)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the submodule stores
+        id: submodule-stores
+        if: steps.source-pack.outputs.served == 'true' && steps.submodule-stores-key.outputs.key != ''
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/cache-restore
+        with:
+          backend: ${{ inputs.cache_backend != 'default' && inputs.cache_backend || vars.CI_CACHE_BACKEND || 'r2' }}
+          path: ${{ runner.temp }}/nightly-submodule-stores
+          key: ${{ steps.submodule-stores-key.outputs.key }}
+
+      - name: Check out the submodules from their stores
+        id: submodules
+        if: steps.submodule-stores.outputs.cache-hit == 'true'
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          ws="$GITHUB_WORKSPACE"
+          trap 'find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +' ERR
+          mkdir -p .git/modules
+          cp -R "$RUNNER_TEMP/nightly-submodule-stores/." .git/modules/
+          while read -r key path; do
+            name="${key#submodule.}" name="${name%.path}"
+            sha="$(git ls-tree HEAD -- "$path" | awk '$2 == "commit" { print $3 }')"
+            [ -n "$sha" ] || continue
+            [ -d ".git/modules/$name" ]
+            mkdir -p "$path"
+            # The store's core.worktree already names ../../(..)/<path>; the gitfile points back at the store.
+            echo "gitdir: $(printf '%s' "$path" | sed 's#[^/][^/]*#..#g')/.git/modules/$name" > "$path/.git"
+            git -C "$path" -c advice.detachedHead=false checkout -q -f --detach "$sha"
+          done < <(git config --file .gitmodules --get-regexp '^submodule\..*\.path$')
+          git submodule init -q
+          # Every submodule initialized and at its pin: no -, + or U mark.
+          bad="$(git submodule status | grep -v '^ ' || true)"
+          [ -z "$bad" ] || { echo "$bad"; false; }
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served the build ref and its submodules with no network (github.com git fetches this job: 0)"
+
       - name: Checkout build ref
+        if: steps.submodules.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           ref: ${{ needs.decide.outputs.head_sha }}
           submodules: recursive
+
+      # A hosted build that fetched its submodules keeps their stores for the next one. The stores hold only
+      # public submodule history: any http.* or includeIf entry (a checkout credential) is removed, and a store
+      # still naming an authorization header is never saved.
+      - name: Copy the submodule stores for the cache store
+        id: submodule-stores-save
+        if: startsWith(runner.name, 'blacksmith-') && github.ref == 'refs/heads/main' && steps.submodules.outputs.served != 'true' && steps.submodule-stores-key.outputs.key != ''
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          s="$RUNNER_TEMP/nightly-submodule-stores-save"
+          rm -rf -- "$s"
+          mkdir -p "$s"
+          cp -R .git/modules/. "$s/"
+          find "$s" -name config -type f | while read -r cfg; do
+            git config --file "$cfg" --name-only --list | { grep -iE '^(http\.|includeif\.)' || true; } | sort -u | while read -r k; do
+              git config --file "$cfg" --unset-all "$k" || true
+            done
+          done
+          find "$s" -name '*.lock' -type f -delete
+          if grep -rIliE 'authorization|x-access-token' "$s" >/dev/null; then echo "a submodule store names a credential: not saved"; exit 0; fi
+          echo "save=true" >> "$GITHUB_OUTPUT"
+
+      - name: Save the submodule stores
+        if: steps.submodule-stores-save.outputs.save == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/cache-save
+        env:
+          # Only an R2 save sees the bucket credentials.
+          AWS_ACCESS_KEY_ID: ${{ (inputs.cache_backend != 'default' && inputs.cache_backend || vars.CI_CACHE_BACKEND) == 'r2' && secrets.CI_CACHE_R2_ACCESS_KEY_ID || '' }}
+          AWS_SECRET_ACCESS_KEY: ${{ (inputs.cache_backend != 'default' && inputs.cache_backend || vars.CI_CACHE_BACKEND) == 'r2' && secrets.CI_CACHE_R2_SECRET_ACCESS_KEY || '' }}
+          CI_CACHE_R2_ENDPOINT: ${{ (inputs.cache_backend != 'default' && inputs.cache_backend || vars.CI_CACHE_BACKEND) == 'r2' && format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) || '' }}
+          CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET }}
+        with:
+          backend: ${{ inputs.cache_backend != 'default' && inputs.cache_backend || vars.CI_CACHE_BACKEND || 'r2' }}
+          path: ${{ runner.temp }}/nightly-submodule-stores-save
+          key: ${{ steps.submodule-stores-key.outputs.key }}
 
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
@@ -1991,6 +2120,49 @@ jobs:
           persist-credentials: false
           ref: ${{ needs.decide.outputs.head_sha }}
           submodules: false
+
+      # Leo's checkout-429 order: a nightly makes 0 github.com git fetches. The app build (when the trusted mini is
+      # busy), signing and verification run on hosted Blacksmith Macs, which have no host mirror, so their checkouts
+      # were the run's last github.com fetches (run 46230761505: 4 in the build, 1 in signing). This keyless Linux job
+      # starts with the runner pick, well before any of them, so it packs the build ref at depth 1 from the host's cmux
+      # mirror into one run artifact for them, off the critical path. No ready mirror, a commit it lacks or any
+      # failure: no artifact, and those jobs check out from github.com as before.
+      - name: Pack the build ref for hosted Macs from the host's git mirror
+        id: source-pack
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          SHA: ${{ needs.decide.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          m=""
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            if { [ -e "$c/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$c/glaeda-verified" ] && [ ! -e "$c/glaeda-repair-pending" ]; }; then m="$c"; break; fi
+          done
+          if [ -z "$m" ]; then echo "no ready cmux mirror on this host: hosted Macs check out from github.com"; exit 0; fi
+          p="$RUNNER_TEMP/nightly-source-pack"
+          rm -rf -- "$p"
+          git init -q "$p/repo"
+          # A depth-1 fetch of one commit from the local mirror: no network, and the mirror need not have it as a tip.
+          git -C "$p/repo" -c safe.directory="$m" -c uploadpack.allowAnySHA1InWant=true fetch -q --depth 1 --no-tags "file://$m" "$SHA"
+          git -C "$p/repo" update-ref --no-deref HEAD "$SHA"
+          tar -C "$p/repo" -cf "$p/source.tar" .git
+          rm -rf -- "$p/repo"
+          echo "packed=true" >> "$GITHUB_OUTPUT"
+          echo "packed $SHA from the host mirror for hosted Macs: $(du -m "$p/source.tar" | cut -f1) MB"
+
+      - name: Upload the build ref pack for hosted Macs
+        if: steps.source-pack.outputs.packed == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cmux-nightly-source-${{ needs.decide.outputs.head_sha }}
+          path: ${{ runner.temp }}/nightly-source-pack/source.tar
+          # Git's packs are already compressed.
+          compression-level: 0
+          if-no-files-found: ignore
+          retention-days: 1
 
       # The fast arm64 build bundles its own compiled client instead.
       - name: Resolve cmux-tui client commit
@@ -2435,7 +2607,41 @@ jobs:
             find "$ws/.git/modules" -type f -name "*.lock" -delete 2>/dev/null || true
           fi
 
+      # Leo's checkout-429 order: a nightly makes 0 github.com git fetches. A hosted Blacksmith Mac has no host mirror:
+      # it checks out the build ref from the depth-1 pack resolve-nightly-cmux-tui-client made from its host's mirror
+      # earlier in this run. No pack or any failure empties the workspace and the checkout below runs as before.
+      - name: Download this run's build ref pack
+        id: source-pack-download
+        if: startsWith(runner.name, 'blacksmith-')
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: cmux-nightly-source-${{ needs.decide.outputs.head_sha }}
+          path: ${{ runner.temp }}/nightly-source-pack
+
+      - name: Check out the build ref from this run's pack
+        id: source-pack
+        if: steps.source-pack-download.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        env:
+          SHA: ${{ needs.decide.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          ws="$GITHUB_WORKSPACE" p="$RUNNER_TEMP/nightly-source-pack/source.tar"
+          trap 'find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +' ERR
+          find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          tar -xf "$p" -C "$ws"
+          rm -f -- "$p"
+          git -C "$ws" remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          git -C "$ws" -c advice.detachedHead=false checkout -q -f --detach "$SHA"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served $SHA from this run's source pack (github.com git fetches this job: 0)"
+
       - name: Checkout build ref
+        if: steps.source-pack.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -3103,7 +3309,41 @@ jobs:
       CHANNEL_DMG_PREFIX: ${{ needs.decide.outputs.dmg_prefix }}
       CHANNEL_APP_PATH: signed/${{ needs.decide.outputs.app_name }}.app
     steps:
+      # Leo's checkout-429 order: a nightly makes 0 github.com git fetches. A hosted Blacksmith Mac has no host mirror:
+      # it checks out the build ref from the depth-1 pack resolve-nightly-cmux-tui-client made from its host's mirror
+      # earlier in this run. No pack or any failure empties the workspace and the checkout below runs as before.
+      - name: Download this run's build ref pack
+        id: source-pack-download
+        if: startsWith(runner.name, 'blacksmith-')
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: cmux-nightly-source-${{ needs.decide.outputs.head_sha }}
+          path: ${{ runner.temp }}/nightly-source-pack
+
+      - name: Check out the build ref from this run's pack
+        id: source-pack
+        if: steps.source-pack-download.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        env:
+          SHA: ${{ needs.decide.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          ws="$GITHUB_WORKSPACE" p="$RUNNER_TEMP/nightly-source-pack/source.tar"
+          trap 'find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +' ERR
+          find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          tar -xf "$p" -C "$ws"
+          rm -f -- "$p"
+          git -C "$ws" remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          git -C "$ws" -c advice.detachedHead=false checkout -q -f --detach "$SHA"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served $SHA from this run's source pack (github.com git fetches this job: 0)"
+
       - name: Checkout build ref
+        if: steps.source-pack.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
