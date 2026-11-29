@@ -99,7 +99,7 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "peer_idle_fixture_tests.rs"]
 mod fixture;
 

@@ -302,5 +302,5 @@ impl Hub {
 
 #[cfg(all(test, acpmux_tests_hub, target_os = "linux"))]
 mod gates;
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 pub(crate) mod tests;
