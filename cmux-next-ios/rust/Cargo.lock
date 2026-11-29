@@ -906,7 +906,6 @@ dependencies = [
  "cmux-rd-screen",
  "cmux-relay-snapshot",
  "cmux-share-approval",
- "cmux-tab-snapshots",
  "cmux-terminal-prediction",
  "cmux-terminal-projection",
  "cmux-vault-e2e",

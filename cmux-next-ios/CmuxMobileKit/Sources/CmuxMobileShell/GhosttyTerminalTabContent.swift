@@ -618,7 +618,6 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         // A card shown before its tab was prepared (or after its slot was
         // cooled): its host and slot are made now, once.
         let host = host(for: tab, in: workspace, attachLive: false)
-        primeScreenText(for: tab, in: workspace, model: host.model)
         let slot = slot(for: tab.id, host: host)
         // A new host (first card, or after a cool or a Mac swap) asks for the
         // Mac's screen after this update, as `prepareCard` does.
@@ -629,25 +628,8 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         return cardView(tab.id, slot: slot)
     }
 
-    /// The screen the Mac pushed of a tab not opened in this launch (its `tabs` service, kept
-    /// on disk across launches): the card draws it at once, with no round trip, or as soon as the
-    /// disk read brings it (a cold launch builds the cards before that read is done). The read
-    /// below replaces it with the Mac's screen now.
-    private func primeScreenText(for tab: WorkspaceTab, in workspace: Workspace, model: TerminalModel) {
-        // A started page that has nothing of its own yet takes it too (``TerminalModel/takesLateSeed``):
-        // the disk read often lands after the page's first layout, and the page then showed a
-        // placeholder over a blank surface for the whole outage (Leo, 2026-11-25, Kumquat).
-        guard model.cardScreenText == nil, !model.pageStarted || model.takesLateSeed,
-              let key = snapshots.key(macID: workspace.macID, tabID: tab.id) else { return }
-        MacTabCards.shared.whenScreen(key) { [weak model] screen in
-            guard let model, model.cardScreenText == nil, !model.pageStarted || model.takesLateSeed else { return }
-            model.cardScreenText = screen
-        }
-    }
-
     func prepareCard(for tab: WorkspaceTab, in workspace: Workspace) {
         let host = host(for: tab, in: workspace, attachLive: false)
-        primeScreenText(for: tab, in: workspace, model: host.model)
         _ = cardView(tab.id, slot: slot(for: tab.id, host: host))
         refreshScreenText(for: tab, model: host.model)
     }
