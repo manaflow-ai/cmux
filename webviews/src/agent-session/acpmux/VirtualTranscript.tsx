@@ -98,6 +98,7 @@ import { composerDockMotion } from "./composer/dockMotion.experiment";
 import { acpmuxPerf, type MountedSpan } from "./perf";
 import { layoutWatchWanted, startLayoutWatch } from "./conversation/layoutWatch";
 import { transition, type MotionList, registerListScroll, runningTransition } from "./conversation/motionOwner";
+import { captureRowFlip, endRowFlip, playRowFlip, type RowFlip } from "./conversation/rowFlip";
 import { type RunDisclosure } from "./conversation/transcriptDisclosureModel";
 import { useCountedRender } from "./perfRender";
 import { drewStreamingRow, useStreamingRowCatchUp } from "./streamingRow";
@@ -120,6 +121,7 @@ import { authoritativeScrollIntent, createScrollPacer, type ScrollFrame } from "
 import { transcriptScrollPacer } from "./transcriptScrollPacer.experiment";
 import { FrameGuard } from "./conversation/frameGuard";
 import { STAND_IN_VIEWPORTS, standInRanges } from "./conversation/standIns";
+import { clipEnteringAbove } from "./conversation/enteringAbove";
 import { useT } from "./i18n";
 import { TRAY_GHOST } from "./subagents/trayMotionModel";
 import { noteReaderScroll, readerScroll } from "./summary/heldWhileScrolling";
@@ -252,6 +254,7 @@ import {
   widthChanged,
 } from "./conversation/liveResizeStep";
 import { DOCK_NOTICE } from "./noticeSlotModel";
+import { chatSnapshotDock, showsChatSnapshot } from "./chatSnapshot/live";
 import {
   type DrawnHeight,
   type ReportDrawn,
@@ -630,6 +633,14 @@ const READER_SCROLL_MS = 1000;
 /// (cx-02st5, agent-pane-follow-live), so a rise inside the follow deadband stays layout work.
 const UNSEEN_READER_MOVE_PX = FOLLOW_BOTTOM_DEADBAND_PX;
 
+/// How long a pause in the wheel ends its gesture, for the travel a nudge at the end adds up
+/// (`nudgeAtEnd`): a trackpad's events come every frame or so while the fingers move.
+const NUDGE_GESTURE_MS = 200;
+/// The most upward wheel travel a followed view at its end takes as the trackpad settling rather
+/// than the reader leaving: under the 3px a deliberate move up parks the reader at
+/// (transcript-parked-stream.test.ts).
+const NUDGE_AT_END_PX = 2;
+
 /// How long a followed view keeps the room a queued prompt's card left, for the prompt to arrive.
 const FLOOR_HOLD_MS = 1000;
 
@@ -810,6 +821,7 @@ function TranscriptView({
   jumpButton = false,
   needsYou,
   dock,
+  dockPending = false,
   stackOutside = false,
   queueWithdrawn,
   queueIds,
@@ -897,6 +909,10 @@ function TranscriptView({
   /// it, the scrollbar's track to the pane's bottom as in the Claude and Codex apps, and its end sits
   /// above it. Its height is room under the last row, followed as it changes before the frame paints.
   dock?: HTMLElement | null;
+  /// The bottom stack still lacks acpmux's state of the chat (its queue: the pane has not read acpmux's
+  /// chat list yet, snapshot `listedSessions`). While it does, the room under the last row keeps the
+  /// saved copy's stack (`copyHold`).
+  dockPending?: boolean;
   /// The bottom stack sits under the scroller, in the pane's flow (composerPlace.experiment.ts
   /// `outside`): the composer's growth shrinks the viewport. While the chat follows the latest, each
   /// resize of the viewport puts its end back on the last row before the frame paints; scrolled up,
@@ -1103,6 +1119,16 @@ function TranscriptView({
   /// The session whose first followed frame has painted, so its history above the view mounts in full
   /// (`deferHistory` below).
   const [historySession, setHistorySession] = useState<string | undefined>();
+  /// Rows that come in above a followed view all at once (a turn's fold) mount a few a frame, nearest the
+  /// view first (conversation/enteringAbove.ts): the frame count that asks for the next few; the rows
+  /// mounted as that frame began (`ids`, every commit in it measures what enters against them, so the
+  /// fold's own follow-up commits in one task take no more), and the rows the last commit mounted.
+  const [aboveFrame, setAboveFrame] = useState(0);
+  const mountedForAbove = useRef<{ frame: number; ids: ReadonlySet<string>; next: ReadonlySet<string> }>({
+    frame: 0,
+    ids: new Set(),
+    next: new Set(),
+  });
   /// The frame guard (conversation/frameGuard.ts, `armFrameGuard` below) and the offset it last read and
   /// the one it handled. Made in the first render (one guard for the transcript's life), before the rows'
   /// observer (`observer` below), so its read runs first in a frame's ResizeObserver callbacks. Its read,
@@ -1263,6 +1289,8 @@ function TranscriptView({
   // ref so those events cannot turn a pinned transcript into a one-frame jump when the composer
   // stack changes height.
   const followingRef = useRef(true);
+  /// The upward wheel travel of the gesture going on (`nudgeAtEnd`, below), and when it last moved.
+  const endNudge = useRef({ up: 0, at: Number.NEGATIVE_INFINITY });
   /// Tells the client the oldest row in view (`keepFromInView`, below). The view following again tells it at once,
   /// in the same turn: the client sheds while it follows (direct.ts `setFollowing`), and a record that came before
   /// the next commit shed by the count alone, cutting the rows on screen (#44776 F1).
@@ -1316,6 +1344,9 @@ function TranscriptView({
   // The list the motion owner drives (set by the scroller's effect below), and the fold the click's
   // capture already declared a transition for (`declareFold`).
   const motionListRef = useRef<MotionList | undefined>(undefined);
+  /// The list's FLIP of the rows under a disclosure (rowFlip.ts), read before the change and played
+  /// after each placement until its clock ends.
+  const rowFlip = useRef<RowFlip | undefined>(undefined);
   const declaredFold = useRef<string | undefined>(undefined);
   // A disclosure's change (useDisclosure.ts, transcriptDisclosureModel.ts) as one transition of the
   // motion owner, anchored on the row it is drawn in. A click on a fold toggle already declared its
@@ -1708,6 +1739,29 @@ function TranscriptView({
   const dockRoom = dockSpace > 0 ? dockSpace + restExtra : 0;
   const dockRoomRef = useRef(0);
   dockRoomRef.current = dockRoom;
+  /// The room the saved copy's bottom stack took under its last row (chatSnapshot/live.ts
+  /// `chatSnapshotDock`): its reach over the view's foot less the notices that lay over the foot
+  /// (`noticeHold`, within the rest gap), read as the transcript mounts under the copy. The copy draws
+  /// the chat's queue, and the live page's first frame does not until acpmux's list comes (direct.ts
+  /// `drawTailWhileConnecting`): every row moved down by the queue's height at the swap, and back up as
+  /// the queue came (chat-copy-dock-swap test, queued). Gone for good once the stack has acpmux's state.
+  const [copyDock, setCopyDock] = useState(() => {
+    const copy = chatSnapshotDock(DOCK_NOTICE);
+    return Math.max(0, copy.space - Math.min(copy.notice, restExtra));
+  });
+  /// Released only once the copy is off screen: if acpmux's state came while the copy still showed,
+  /// letting go at once moved every row by the dock's height difference in the swap's own frame (the
+  /// chat-copy-dock-swap test, queue sent meanwhile). After the swap the rows settle once, as it expects.
+  useEffect(() => {
+    if (dockPending || copyDock <= 0) return;
+    let frame = 0;
+    const release = () => {
+      if (showsChatSnapshot()) frame = requestAnimationFrame(release);
+      else setCopyDock(0);
+    };
+    release();
+    return () => cancelAnimationFrame(frame);
+  }, [dockPending, copyDock]);
   // Full stack height is distinct from the overlap room: a tall dock can extend beyond the
   // viewport, while an after-latest tray still needs the whole stack reserved in stage flow.
   const [dockHeight, setDockHeight] = useState(0);
@@ -2003,8 +2057,12 @@ function TranscriptView({
         return;
       }
       const before = rows.getBoundingClientRect().top;
+      const trayBefore = dockTrayRef.current;
       const cardBefore = dockCardRef.current;
       take();
+      // The tray coming, going or taking a line makes room at once, as it always has (`trayHold`
+      // below): the frame the tray first draws in places the rows above it in that same frame.
+      if (Math.abs(dockTrayRef.current - trayBefore) >= 0.5) return;
       const delta = before - rows.getBoundingClientRect().top;
       // A send clearing a tall prompt gives its room back in the send's own frame (the field's height
       // changes at once, fieldGrowth.ts), and on the product's 0 send clock the send's rows land in
@@ -2912,6 +2970,8 @@ function TranscriptView({
   /// between activity rows (Leo, 2026-11-17: "why is there this big gap when i have shit expanded").
   /// Call it outside a commit (a task, a frame, an animation's event, a microtask): it may render.
   const settleMotion = useCallback(() => {
+    endRowFlip(rowFlip.current);
+    rowFlip.current = undefined;
     const threadNode = thread.current;
     if (threadNode) {
       const pinnedRow = pinnedLiveRow(threadNode);
@@ -4430,6 +4490,7 @@ function TranscriptView({
     dockNotice,
     restExtra,
     lineLast: rows.length > 0 && isLiveLine(rows[rows.length - 1]!),
+    copyDock,
     rowsGrew,
     rowsHeight: measured.layout.totalHeight,
     over: THREAD_TOP + topInset + tailGap,
@@ -4648,12 +4709,34 @@ function TranscriptView({
     renderFollowing && !deferHistory && !showingView
       ? visibleLayoutRange(layout, shownTop - height * HISTORY_VIEWPORTS, height * HISTORY_VIEWPORTS, 0)
       : undefined;
-  const scrolledRanges = mergeRowRanges([
+  const rangesWanted = mergeRowRanges([
     ...(deferHistory || showingView || warmLost || warm.last < range.first || warm.first > range.last
       ? ahead
       : [...ahead, warm]),
     ...(history ? [history] : []),
   ]);
+  // A followed commit that would let more than a few rows in above the view at once (a turn that ends
+  // folds its steps and the history above reaches that much further up) takes the few nearest the
+  // view; the stand-ins cover the rest, which come in a few a frame, each in a task after its frame.
+  const aboveBase =
+    mountedForAbove.current.frame === aboveFrame ? mountedForAbove.current.ids : mountedForAbove.current.next;
+  const enteringAbove =
+    renderFollowing && !sessionSwitched && !sessionChanged
+      ? clipEnteringAbove(rangesWanted, onScreen.first, (index) => rows[index]?.id, aboveBase)
+      : undefined;
+  const scrolledRanges = enteringAbove ?? rangesWanted;
+  const aboveWaiting = enteringAbove !== undefined;
+  useEffect(() => {
+    if (!aboveWaiting) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const frame = requestAnimationFrame(() => {
+      timer = setTimeout(() => setAboveFrame((count) => count + 1), 0);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [aboveWaiting, aboveFrame]);
   // A held row (gutterSelect.ts) is at its index, or as far from the end as it was when older history
   // pages in above it. At most two, so this reads two rows. Only when rows came in at both ends at once
   // is it looked for by id; the effect below then keeps where it was found (or drops a row that is
@@ -4707,6 +4790,22 @@ function TranscriptView({
   // window changes. Keep this signature primitive so scroll and layout state updates that leave
   // the mounted rows alone do not walk every text node in the transcript again.
   const mountedRangeKey = mountedRanges.map(({ first, last }) => `${first}:${last}`).join(",");
+  useLayoutEffect(() => {
+    const ids = new Set<string>();
+    for (const { first, last } of mountedRanges) {
+      for (let index = first; index < last; index += 1) {
+        const id = rows[index]?.id;
+        if (id !== undefined) ids.add(id);
+      }
+    }
+    const kept = mountedForAbove.current;
+    mountedForAbove.current = !aboveWaiting
+      ? { frame: aboveFrame, ids, next: ids }
+      : kept.frame !== aboveFrame
+        ? { frame: aboveFrame, ids: aboveBase, next: ids }
+        : { ...kept, next: ids };
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- keyed on the ranges' contents (mountedRangeKey).
+  }, [mountedRangeKey, rows, aboveWaiting, aboveFrame, aboveBase]);
   // The live line is mounted: a call's row entering beside it waits the line's roll out (conversation.css
   // `data-live-line`). A mark the render writes, not `.acpmux-scroll:has(.acpmux-row[data-row-id=...])`: a
   // `:has()` on the scroller over its whole subtree is checked again for every node a commit inserts into
@@ -5220,7 +5319,13 @@ function TranscriptView({
         !clamped &&
         (unseenReaderMove ||
           unhandledMove ||
-          (performance.now() - inputAt <= READER_SCROLL_MS && scrolledTo.current.top - live > 0));
+          (performance.now() - inputAt <= READER_SCROLL_MS &&
+            scrolledTo.current.top - live > 0 &&
+            // A followed view still inside the follow deadband of its end is at the end: a nudge of a
+            // pixel or two there (a resting finger, the trackpad's settle) is no leaving, or it turned
+            // following off and the reply streamed away below (Leo, 2026-11-29: "it is too much of a
+            // cue condition instead of just being a thing"; agent-pane-bottom-plain-state D).
+            !(followingRef.current && live >= end - FOLLOW_BOTTOM_DEADBAND_PX)));
       if (readerLeft) follow(false);
       if (readerUpPending.current && readerLeft) readerUpPending.current = false;
       // A real wheel can move the live offset before its scroll event reaches React. Keep that
@@ -5928,6 +6033,17 @@ function TranscriptView({
     },
     [],
   );
+  // After every commit, before the frame paints: a placement under a disclosure plays its rows from
+  // where they were drawn (O(mounted rows under the toggle), only while the flip's clock runs). A
+  // fold that moves whole rows (turnFold.ts) or a turn's end folding (turnEndFold.ts) moves those
+  // rows itself: the flip lands at once, so no row plays two motions.
+  useLayoutEffect(() => {
+    const flip = rowFlip.current;
+    if (!flip) return;
+    if (!turnFold.current && !turnEnd.current && playRowFlip(flip, performance.now())) return;
+    endRowFlip(flip);
+    if (rowFlip.current === flip) rowFlip.current = undefined;
+  });
   // Read at the click, so the callback stays the same across snapshots (rows compare it).
   const foldInputs = useRef({ layout, expanded, sessionId });
   foldInputs.current = { layout, expanded, sessionId };
@@ -5939,6 +6055,10 @@ function TranscriptView({
       const shown = rowsRef.current;
       const host = thread.current;
       settleTurnFold(host, turnFold.current, foldGhosts.current);
+      // This fold moves the rows under the line itself: the list's flip of them, read at the click's
+      // capture (`declareFold`), lands first.
+      endRowFlip(rowFlip.current);
+      rowFlip.current = undefined;
       // A turn's end still folding lands first: the reader's own fold starts from the rows drawn.
       settleTurnEnd(host, turnEnd.current);
       turnEnd.current = undefined;
@@ -6742,7 +6862,16 @@ function TranscriptView({
     const sprangBack = !upPending && next >= node.scrollHeight - node.clientHeight - 0.5;
     // A recent upward input is authoritative even when it moved only a pixel or two. The
     // deadband absorbs layout rounding, but must not turn a real trackpad step into bottom follow.
-    const movedUp = !sprangBack && next < was.top - 0.5;
+    // A followed view nudged up inside the follow deadband of its end, by a gesture whose whole travel
+    // stays inside it (`nudgeAtEnd`), is still at the latest row: the bottom is a state, not a cue that
+    // a pixel's settle turns off and on (Leo, 2026-11-29: "it is too much of a cue condition instead
+    // of just being a thing. it should rarely cue up events"; agent-pane-bottom-plain-state D).
+    const nudgedAtEnd =
+      followingRef.current &&
+      next >= node.scrollHeight - node.clientHeight - FOLLOW_BOTTOM_DEADBAND_PX &&
+      endNudge.current.up <= NUDGE_AT_END_PX &&
+      performance.now() - endNudge.current.at <= READER_SCROLL_MS;
+    const movedUp = !sprangBack && !nudgedAtEnd && next < was.top - 0.5;
     const recentUp = !programmatic && movedUp;
     // Only the reader's own downward scroll input brings following back at the end; the input hold
     // alone (`programmatic`) is any input of the last second, a press or a hover after a lost
@@ -6960,7 +7089,31 @@ function TranscriptView({
         const at = ids.indexOf(rowId);
         return at < 0 ? [] : ids.slice(at + 1);
       },
-      settle: () => {},
+      // The rows under a disclosure play from where they were drawn to where the list places them
+      // (rowFlip.ts): one clock of `MOTION_MS.micro`, read before the change. A fold at the very
+      // bottom moves the rows above it instead (`bottomStackFold`): nothing here moves.
+      capture: (rowId, ids) => {
+        endRowFlip(rowFlip.current);
+        rowFlip.current = undefined;
+        const threadNode = thread.current;
+        const anchor = threadNode?.querySelector<HTMLElement>(
+          `:scope > .acpmux-row[data-row-id="${CSS.escape(rowId)}"]`,
+        );
+        if (!threadNode || !anchor || bottomStackFold.current || !(foldMs(anchor) > 0)) return;
+        const moving = new Set(ids);
+        const rows: HTMLElement[] = [];
+        for (const row of threadNode.querySelectorAll<HTMLElement>(":scope > .acpmux-row[data-row-id]"))
+          if (moving.has(row.dataset.rowId!)) rows.push(row);
+        rowFlip.current = captureRowFlip(anchor, rows, {
+          now: performance.now(),
+          ms: MOTION_MS.micro,
+          easing: foldMotion.easing(anchor),
+        });
+      },
+      settle: () => {
+        endRowFlip(rowFlip.current);
+        rowFlip.current = undefined;
+      },
     };
     motionListRef.current = motionList;
     // The fold writers' scroll writes (ToolGroupRow.tsx, useAnchoredCollapse.ts, KeepOpenedLine.tsx,
@@ -7021,6 +7174,21 @@ function TranscriptView({
     };
     let pointerY: number | undefined;
     let touchY: number | undefined;
+    const nudge = endNudge.current;
+    /// A wheel up that keeps a followed view inside the follow deadband of its end, its gesture's
+    /// travel added up: the view is still at the latest row, so following stays, and nothing that
+    /// hangs on it (Jump to latest, the bottom fade, the rows mounted above, the chat's newest page)
+    /// changes. Leaving the end is the reader's move past it: the event that carries the gesture's
+    /// travel past the deadband lets go, as any wheel up did, before its scroll event comes.
+    const nudgeAtEnd = (wheel: WheelEvent) => {
+      const now = performance.now();
+      if (now - nudge.at > NUDGE_GESTURE_MS) nudge.up = 0;
+      nudge.at = now;
+      nudge.up += Math.max(0, -wheel.deltaY);
+      if (!followingRef.current || jumpTarget.current !== undefined || wheel.deltaMode !== 0) return false;
+      const fromEnd = Math.max(0, node.scrollHeight - node.clientHeight - node.scrollTop);
+      return nudge.up <= NUDGE_AT_END_PX && fromEnd + nudge.up <= FOLLOW_BOTTOM_DEADBAND_PX;
+    };
     /// The input behind a downward scroll of the transcript itself, or undefined for any other.
     const readerDownInput = (event: Event | undefined, pointer?: PointerEvent, touch?: Touch) => {
       if (event?.type === "wheel") {
@@ -7124,7 +7292,9 @@ function TranscriptView({
       // Release the follow intent synchronously when a reader starts moving up. The browser can
       // deliver the input before its scroll event; a streamed snapshot in that gap must not pin
       // the view back to the bottom. Capture the event so nested rows cannot commit first.
-      if (movingUp) followIntent(false, true);
+      const atEndStill = movingUp && event?.type === "wheel" && nudgeAtEnd(event as WheelEvent);
+      if (event?.type === "wheel" && !movingUp) nudge.up = 0;
+      if (movingUp && !atEndStill) followIntent(false, true);
       // A new downward/neutral gesture supersedes a retained scrollbar target. Without clearing
       // it here, the reserve-drain effect would put the reader back at the loaded edge after they
       // deliberately returned toward newer messages.
@@ -7134,13 +7304,13 @@ function TranscriptView({
         ["wheel", "keydown", "pointerdown", "pointermove", "touchstart", "touchmove"].includes(event.type)
       )
         olderScrollTarget.current = undefined;
-      readerUpPending.current = movingUp;
+      readerUpPending.current = movingUp && !atEndStill;
       if (jumpTarget.current !== undefined) {
         stopJump();
         scrolledTo.current = { top: node.scrollTop, atLatest: false };
         followIntent(false);
       }
-      return Boolean(movingUp);
+      return Boolean(movingUp) && !atEndStill;
     };
     const unsubscribeIntent = intent.subscribe(cancelProgrammatic);
     // End or Cmd-Down with the page focused, where the browser scrolls nothing: to the latest

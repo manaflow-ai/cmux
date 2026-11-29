@@ -13,7 +13,10 @@ Prints one word on stdout and exits 0:
   pass   the record for exactly this sha and repo, recipe 2, release-onone, passed
   fail   that record failed (a compile verdict, not a fault)
   none   no usable verdict: no record within --no-record seconds, a record that does not match,
-         unavailable, or the --wait deadline passed. The caller compiles as before.
+         unavailable, or the --wait deadline passed with no record read last. The caller compiles as before.
+  pending  the --wait deadline passed while the controller's newest record said the check was still queued
+         or running: the fleet holds the head and has not finished it. A caller that does not know the word
+         compiles as before (every caller but the app compile's reads it as none).
   down   the build controller, which serves the results, was reached and did not answer (the CDN's 524,
          or this read's own timeout) for DOWN_AFTER seconds, counted from the start of the first read that
          failed. A compile submits to that same process, so the caller gives no verdict at once instead of
@@ -158,18 +161,23 @@ def read(sha, repo, pr="", wait=1500, no_record=600, results=RESULTS, fetch=fetc
     down_unanswered = None  # every failed read since down_since was the controller not answering
     busy_since = None
     seen_record = False
+    running = False  # the newest read was a record still queued or running
     last = "no read"
     wait_next = gap
     while True:
         left = deadline - now()
         if left <= 1:
-            return "none", f"no verdict in {wait} s ({last})"
+            # A record still running at the deadline is the fleet holding the head, not no verdict: the app compile
+            # warns on it (2026-11-24-app-compile-fleet-4). cmux#67148 at d6f48f5d (2026-11-29) read "none (no verdict
+            # in 2400 s (tip check running))" and went red after 40 min with nothing compiled.
+            return ("pending" if running else "none"), f"no verdict in {wait} s ({last})"
         hold = int(min(max(left - 30, 1), HOLD_MAX))
         asked = now()
         got = fetch(f"{base}&wait={hold}", hold + 15)
         code, body = got[0], got[1]
         after = got[2] if len(got) > 2 else None
         wait_next = gap
+        running = False
         if code == 200:
             down_since = down_unanswered = busy_since = None
             seen_record = True
@@ -178,6 +186,7 @@ def read(sha, repo, pr="", wait=1500, no_record=600, results=RESULTS, fetch=fetc
                 seen["job_id"] = str(body["job_id"])
             if word != "pending":
                 return word, last
+            running = True
             if handoff and body.get("status_poster") == "controller":
                 return "handed_off", f"{last}; the controller posts cmux-next/test-compile"
             if after:

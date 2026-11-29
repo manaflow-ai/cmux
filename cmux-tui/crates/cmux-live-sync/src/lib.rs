@@ -12,10 +12,6 @@
 //! Each connection starts from full manifests, which is the catch-up after a pause, a dropped
 //! network or a Mac that slept.
 
-// Unix-only, as its users are (cmux-tui-core `live_sync`, cmux-tui `link`): it reads file modes,
-// inodes and ctimes and writes symlinks through std::os::unix. On Windows the crate is empty.
-#![cfg(unix)]
-
 pub mod follower;
 pub mod leader;
 pub mod proto;
