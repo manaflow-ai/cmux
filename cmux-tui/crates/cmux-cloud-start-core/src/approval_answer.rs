@@ -173,8 +173,8 @@ fn without_resent(r: &Request) -> std::borrow::Cow<'_, Request> {
     if refused == 0 {
         return std::borrow::Cow::Borrowed(r);
     }
-    let last = r.steps.len() - 1;
-    let resend_last = retryable(&r.steps[last]) && refused <= STEP_RETRIES;
+    let resend_last = r.steps.last().is_some_and(retryable) && refused <= STEP_RETRIES;
+    let last = r.steps.len().saturating_sub(1);
     let steps = r
         .steps
         .iter()
