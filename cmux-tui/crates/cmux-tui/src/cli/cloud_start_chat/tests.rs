@@ -1899,6 +1899,25 @@ const SENT: &str = "@@history\n{\"turns\":[]}\n@@send\nqueued for delivery d-1\n
 const REPLIED: &str = "@@wait 0\n@@history\n{\"turns\":[{\"seq\":3,\"status\":\"completed\",\"endedAt\":9}]}\n\
                        @@last\n{\"sessionId\":\"sess-1\",\"replies\":[\"4\"]}\n@@lastexit 0\n";
 
+/// `cloud chat status` on a failed turn answers why (the turn's own error and recovery), not only `state: failed`.
+#[test]
+fn status_of_a_failed_turn_says_why() {
+    let failed = "@@wait 0\n@@history\n{\"turns\":[{\"seq\":3,\"status\":\"failed\",\"endedAt\":9,\
+                  \"errorText\":\"Not logged in\",\"recovery\":\"start a new machine\"}]}\n\
+                  @@last\n{\"sessionId\":\"sess-1\",\"replies\":[]}\n@@lastexit 0\n";
+    let mut fake = Fake::new(vec![exec_out(failed)]);
+    let Outcome::Done(answer) = status(&mut fake, "vm-1", "sess-1", None, 0) else {
+        panic!("{:?}", fake.ran)
+    };
+    assert_eq!(answer["state"], "failed");
+    assert_eq!(answer["message"], "Not logged in. start a new machine");
+    let mut fake = Fake::new(vec![exec_out(REPLIED)]);
+    let Outcome::Done(answer) = status(&mut fake, "vm-1", "sess-1", None, 0) else {
+        panic!("{:?}", fake.ran)
+    };
+    assert!(answer.get("message").is_none(), "{answer}");
+}
+
 /// A read of the running turn only reads, so one the Cloud API did not answer is asked again, and the reply that
 /// comes is the answer; the answer counts the reads that went unanswered.
 #[test]
@@ -4409,4 +4428,26 @@ fn a_refused_effort_sends_nothing_and_names_the_chat() {
     assert!(message.contains("unknown value turbo") && message.contains("sess-1"), "{message}");
     assert_eq!(error["details"]["answer"]["session_id"], "sess-1");
     assert_eq!(fake.ran.len(), 3, "no send after the refusal: {:?}", fake.ran);
+}
+
+/// A machine whose create the server still retries (`list-machines`' `pending_error`, e.g. the provider's VM start
+/// capacity) names that cause in a pending start, instead of only "the machine is provisioning" until the wait ends.
+#[test]
+fn a_pending_start_names_the_create_the_server_still_retries() {
+    let retrying =
+        "the provider's create is retrying (3 failed tries, next in 8 s): VM API: HTTP 503";
+    let mut fake = Fake::new(vec![ok(json!({"account": {"signed_in": true}, "creating": [],
+        "machines": [{"machine_id": "vm-7", "title": "chat-1", "status": "provisioning", "error": null,
+                      "pending_error": {"code": "cloud.provider.unavailable", "message": retrying}}]}))]);
+    let stage = super::start_stage(&mut fake, &json!({"machine_id": "vm-7"}));
+    assert_eq!(stage.reason.as_deref(), Some(retrying));
+    assert!(!stage.is_final(), "a retrying create is still pending");
+    assert_eq!(stage.describe(), format!("the machine is provisioning: {retrying}"));
+    // A failed machine's own error stands first.
+    let mut fake = Fake::new(vec![ok(json!({"account": {"signed_in": true}, "creating": [],
+        "machines": [{"machine_id": "vm-7", "title": "chat-1", "status": "failed",
+                      "error": {"code": "c", "message": "the VM API's machine cap"},
+                      "pending_error": {"code": "cloud.provider.unavailable", "message": retrying}}]}))]);
+    let stage = super::start_stage(&mut fake, &json!({"machine_id": "vm-7"}));
+    assert_eq!(stage.reason.as_deref(), Some("the VM API's machine cap"));
 }

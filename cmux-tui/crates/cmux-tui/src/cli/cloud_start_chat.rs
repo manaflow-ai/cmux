@@ -1205,8 +1205,14 @@ pub(super) fn start_stage(runner: &mut dyn Runner, started: &Value) -> StartStag
             machine_id: at(row, "machine_id").as_str().map(str::to_owned).or(id),
             status: at(row, "status").as_str().map(str::to_owned),
             listed: true,
-            // A failed machine's own error (`list-machines`' `error`), e.g. the VM API's machine cap.
-            reason: at(row, "error").get("message").and_then(Value::as_str).map(str::to_owned),
+            // A failed machine's own error (`list-machines`' `error`), e.g. the VM API's machine cap;
+            // else a create the server still retries (`pending_error`), e.g. the provider's VM
+            // start capacity, so a pending start names why instead of only waiting out its time.
+            reason: at(row, "error")
+                .get("message")
+                .or_else(|| at(row, "pending_error").get("message"))
+                .and_then(Value::as_str)
+                .map(str::to_owned),
             ..StartStage::default()
         };
     }
@@ -2422,10 +2428,9 @@ pub(super) fn send(
 /// The longest one [`status`] waits on the machine (`acp wait` inside one `cloud exec`).
 pub(super) const MAX_STATUS_WAIT_SECONDS: u64 = WAIT_SLICE_SECONDS;
 
-/// `cloud chat status|last` / `cloud_chat_status`: the chat's newest turn after `after` (any turn
-/// without it), waiting on the machine up to `wait_seconds` for it to end. `state` is `starting`
-/// (no turn after `after` yet), `running`, `permission_waiting` (the agent asks the person in the
-/// chat's tab), `ended` (with `reply`) or `failed`.
+/// `cloud chat status|last`: the newest turn after `after` (any without it), waited on up to
+/// `wait_seconds`. `state`: `starting` (none yet), `running`, `permission_waiting`, `ended` (with
+/// `reply`), `failed` (with `message`).
 pub(super) fn status(
     runner: &mut dyn Runner,
     machine_id: &str,
@@ -2483,6 +2488,9 @@ pub(super) fn status(
     answer.set("state", json!(state));
     if let Some(turn) = &turn {
         answer.set("turn", turn.value.clone());
+        if state == "failed" {
+            answer.set("message", json!(turn_failure_message(turn)));
+        }
         if turn.ended
             && polled.get("lastexit").map(|code| code.trim()) == Some("0")
             && let Some(text) = reply(polled.get("last"))
