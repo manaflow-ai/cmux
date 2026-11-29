@@ -117,7 +117,8 @@ extension CloudMachineSession: CloudMachineHolder {}
     /// record could not be read), so a refusal never calls an unread machine deleted.
     enum Lookup {
         case held(CloudMachineSession)
-        case gone
+        /// `status`: what the record said (not_found or destroyed); nil when a live record is not on this account's list.
+        case gone(status: String?)
         case unread(String)
     }
 
@@ -133,8 +134,8 @@ extension CloudMachineSession: CloudMachineHolder {}
                                   signedIn: { [weak cloud] in cloud?.isSignedIn ?? false }, read: { [weak cloud] in _ = await cloud?.refresh() })
         if let session = held() { return .held(session) }
         switch await record(machineID) {
-        case .live: return held().map(Lookup.held) ?? .gone
-        case .gone: return .gone
+        case .live: return held().map(Lookup.held) ?? .gone(status: nil)
+        case .gone(let status): return .gone(status: status)
         case .unread(let reason): return .unread(reason)
         }
     }
@@ -143,8 +144,8 @@ extension CloudMachineSession: CloudMachineHolder {}
     enum RecordCheck: Equatable {
         /// The machine is live and the app has its session.
         case live
-        /// The platform answered not_found or destroyed: the app holds no session for it.
-        case gone
+        /// The platform answered not_found or destroyed (`status`): the app holds no session for it.
+        case gone(status: String)
         /// The record could not be read; `reason` says why.
         case unread(String)
     }
@@ -175,7 +176,7 @@ extension CloudMachineSession: CloudMachineHolder {}
                 cloud.recordReadApplied[machineID] = read
                 cloud.removeConfirmedMachine(machineID, destructionConfirmed: true)
             }
-            return cloud.machines.session(machineID) == nil ? .gone : .live
+            return cloud.machines.session(machineID) == nil ? .gone(status: record == nil ? "not_found" : "destroyed") : .live
         }
         if let session = cloud.machines.session(machineID) {
             cloud.apply(record, to: session, read: read)
@@ -222,7 +223,7 @@ extension CloudMachineSession: CloudMachineHolder {}
             if holds() { return nil }
             switch await cloud.confirm.record(id) {
             case .live: return holds() ? nil : unknown
-            case .gone: return unknown
+            case .gone(let status): return confirmedGone(unknown, status: status)
             case .unread(let reason): return ActionWorkFailure(refusal: .unavailable, reason: reason)
             }
         }, start: { [weak registry] in
@@ -230,6 +231,15 @@ extension CloudMachineSession: CloudMachineHolder {}
             do { try body(invocation) } catch { registry?.refuse(thrown: error) }
             return nil
         })
+    }
+
+    /// The refusal for a machine its own Cloud record says is gone: `not_found` as before, with `confirmed_by` `cloud_api`
+    /// and `record_status` in its data, so a caller (the CLI's `cloud exec`) can tell it from a list miss. Nil `status`: `unknown`.
+    nonisolated static func confirmedGone(_ unknown: ActionWorkFailure, status: String?) -> ActionWorkFailure {
+        guard let status else { return unknown }
+        var failure = ActionWorkFailure(code: "not_found", reason: unknown.message, details: ["confirmed_by": "cloud_api", "record_status": status])
+        failure.refusal = .notFound
+        return failure
     }
 
     /// ``run(_:_:_:gone:body:_:)`` for an effect handler: `effect` runs on a session the app holds; one it does not hold is
@@ -250,7 +260,7 @@ extension CloudMachineSession: CloudMachineHolder {}
                 return registry.trackedWorkEffect(cancellationFailure: unknown, authorize: {
                     switch await confirm.lookup(missed) {
                     case .held(let session): found.session = session; return nil
-                    case .gone: return unknown
+                    case .gone(let status): return confirmedGone(unknown, status: status)
                     case .unread(let reason): return ActionWorkFailure(refusal: .unavailable, reason: reason) // never "no such machine"
                     }
                 }, start: { [weak registry] in
