@@ -900,7 +900,12 @@ jobs:
       # Runnable tests the focused filter selected here; hosted-verification reads it.
       focused_selected: ${{ steps.focused.outputs.selected }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_OVERFLOW_MAC || 'cmux-mac' }}
-    timeout-minutes: 40
+    # 60, not 40: a full run whose runner slot holds no warm target builds clippy's check tree and then each
+    # test group's test tree cold (each `-p` selection resolves its own features, so about 250 crates
+    # build twice). 2026-11-29: jobs 141259961421 and 141263730573 spent 10 min in clippy, 16 in the browser
+    # host group's build and were still building the upgrade-adoption test when 40 min cancelled them with no
+    # verdict; 5 of 20 runs that day ended that way, and two were re-run whole.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:

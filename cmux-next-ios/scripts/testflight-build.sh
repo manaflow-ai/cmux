@@ -477,19 +477,36 @@ mkdir -p "$(dirname "$xcf_dest")"
 # build-xcframework.sh reads, the checked-in Swift bindings among them, computed here at $sha. Only that workflow's
 # r2 job writes there (feat-cmux-next pushes, the next-cache-writer environment); the read is the public URL. A
 # missing object, a slow download (past 150 s) or any failure builds as before. CMUX_MOBILE_FFI_SEED=0 skips it.
-seed_ffi() {
-  local dest=$1 py=python3 narrow url tmp started=$SECONDS
-  [[ ${CMUX_MOBILE_FFI_SEED:-1} != 0 ]] || return 1
-  command -v zstd >/dev/null 2>&1 || { log "xcframework: no zstd for the R2 seed"; return 1; }
+#
+# The seed is often still in flight when the archive asks (2026-11-29, Leo: "why dwould testflight each one take an
+# hour anyways?"): run 46234731244 built 2e3a1ec4, whose FFI inputs changed at 06:40:19Z; it asked R2 at 06:45:46Z
+# (404) and built for 6 min, and that key is in R2 now. A seed that builds takes 5-20 min (p90 291 s, max 1198 s over
+# 54 runs). So a miss starts the build and keeps asking R2 (a HEAD every CMUX_MOBILE_FFI_SEED_POLL s, default 20)
+# while it runs: a seed that lands first replaces the build, which is stopped. Never slower than building.
+#
+# A hit, seeded or built, is also kept by its exact key in CMUX_MOBILE_FFI_KEPT (default
+# ~/Library/Caches/cmux-mobile-ffi, outside the builds root, which is $RUNNER_TEMP on hosted fallback and so gone
+# every job), the newest CMUX_MOBILE_FFI_KEPT_N (default 6) entries: the next archive of the same inputs on this
+# host copies it.
+ffi_kept=${CMUX_MOBILE_FFI_KEPT:-$HOME/Library/Caches/cmux-mobile-ffi}
+ffi_key() {  # sets $narrow (32 hex) or "" when the key script cannot run at $sha
+  local py=python3
+  narrow=""
   # ios_link_ffi_key.py needs tomllib (3.11+); a Mac's python3 may be the system 3.9 beside Homebrew's.
   python3 -I -c 'import tomllib' 2>/dev/null || py=/opt/homebrew/bin/python3
   # The key script as of $sha (scripts/ is not in the archived source).
-  git -C "$repo" show "$sha:scripts/ci/ios_link_ffi_key.py" >"$private/ios_link_ffi_key.py" 2>/dev/null || return 1
+  git -C "$repo" show "$sha:scripts/ci/ios_link_ffi_key.py" >"$private/ios_link_ffi_key.py" 2>/dev/null || return 0
   narrow=$(cd "$repo" && "$py" -I "$private/ios_link_ffi_key.py" --ref "$sha" 2>/dev/null) || narrow=""
-  [[ $narrow =~ ^[0-9a-f]{32}$ ]] || { log "xcframework: no R2 seed key"; return 1; }
-  url="${CMUX_MOBILE_FFI_SEED_URL:-https://ci-cache-next.cmux.com/v1/any/objects}/cmux-next-ios-link-ffi-xcf-fleet-v1-$narrow.tar.zst"
+  [[ $narrow =~ ^[0-9a-f]{32}$ ]] || narrow=""
+}
+ffi_key
+seed_url="${CMUX_MOBILE_FFI_SEED_URL:-https://ci-cache-next.cmux.com/v1/any/objects}/cmux-next-ios-link-ffi-xcf-fleet-v1-$narrow.tar.zst"
+seed_on() { [[ ${CMUX_MOBILE_FFI_SEED:-1} != 0 && -n $narrow ]] && command -v zstd >/dev/null 2>&1; }
+seed_ffi() {  # <dest> [quiet]: download and unpack the seed into <dest>; 1 on any miss
+  local dest=$1 quiet=${2:-} tmp started=$SECONDS
+  seed_on || { [[ -n $quiet ]] || log "xcframework: no R2 seed (off, no key, or no zstd)"; return 1; }
   tmp=$(mktemp -d "$private/ffi-seed.XXXXXX")
-  if curl --fail --silent --show-error --location --max-time 150 -o "$tmp/seed.tar.zst" "$url" 2>"$tmp/curl.err" &&
+  if curl --fail --silent --show-error --location --max-time 150 -o "$tmp/seed.tar.zst" "$seed_url" 2>"$tmp/curl.err" &&
       mkdir "$tmp/xcf" && zstd -q -dc "$tmp/seed.tar.zst" | tar -xf - -C "$tmp/xcf" &&
       [[ -f "$tmp/xcf/Info.plist" ]] &&
       [[ -z $(find "$tmp/xcf" ! -type f ! -type d -print -quit) ]]; then
@@ -500,19 +517,35 @@ seed_ffi() {
     notes+=("CmuxMobileLinkFFI.xcframework came from the R2 seed $narrow (ios-link-ffi-cache-seed.yml's build of the same inputs).")
     return 0
   fi
-  log "xcframework: no R2 seed $narrow ($(head -c 200 "$tmp/curl.err" 2>/dev/null)); building"
+  [[ -n $quiet ]] || log "xcframework: no R2 seed $narrow ($(head -c 200 "$tmp/curl.err" 2>/dev/null)); building, and asking R2 again while it builds"
   rm -rf "$tmp"
   return 1
+}
+keep_ffi() {  # store $xcf_dest under both keys; prune the kept dir to its newest N
+  rm -rf "$cache/xcframework/$key"; mkdir -p "$cache/xcframework/$key"
+  cp -R "$xcf_dest" "$cache/xcframework/$key/"
+  [[ -n $narrow ]] || return 0
+  mkdir -p "$ffi_kept" 2>/dev/null || return 0
+  local part="$ffi_kept/.$narrow.$$"
+  rm -rf "$part"; mkdir -p "$part" && cp -R "$xcf_dest" "$part/" && rm -rf "$ffi_kept/$narrow" && mv "$part" "$ffi_kept/$narrow" ||
+    { rm -rf "$part"; return 0; }
+  touch "$ffi_kept/$narrow"
+  # shellcheck disable=SC2012  # names are 32 hex
+  ls -1t "$ffi_kept" | grep -E '^[0-9a-f]{32}$' | tail -n "+$(( ${CMUX_MOBILE_FFI_KEPT_N:-6} + 1 ))" |
+    while read -r old; do rm -rf "${ffi_kept:?}/$old"; done
 }
 if [[ -n "${CMUX_MOBILE_XCFRAMEWORK:-}" ]]; then
   cp -R "$CMUX_MOBILE_XCFRAMEWORK" "$xcf_dest"
   notes+=("CmuxMobileLinkFFI.xcframework came from CMUX_MOBILE_XCFRAMEWORK, not built from this SHA.")
+elif [[ -n $narrow && -f "$ffi_kept/$narrow/CmuxMobileLinkFFI.xcframework/Info.plist" ]]; then
+  log "xcframework: kept on this host $narrow"
+  rm -rf "$xcf_dest"; cp -R "$ffi_kept/$narrow/CmuxMobileLinkFFI.xcframework" "$xcf_dest"
+  touch "$ffi_kept/$narrow"
 elif [[ -d "$cache/xcframework/$key/CmuxMobileLinkFFI.xcframework" ]]; then
   echo "xcframework: cache hit $key"
   cp -R "$cache/xcframework/$key/CmuxMobileLinkFFI.xcframework" "$xcf_dest"
 elif seed_ffi "$xcf_dest"; then
-  rm -rf "$cache/xcframework/$key"; mkdir -p "$cache/xcframework/$key"
-  cp -R "$xcf_dest" "$cache/xcframework/$key/"
+  keep_ffi
 else
   log "xcframework: building (key $key)"
   mkdir -p "$cache/cmux-mobile-rust-target"
@@ -528,6 +561,9 @@ else
   xcf_pid=$!
   set +m
   xcf_start=$SECONDS
+  seed_poll=${CMUX_MOBILE_FFI_SEED_POLL:-20}
+  seed_asked=$SECONDS
+  seeded=""
   while kill -0 "$xcf_pid" 2>/dev/null; do
     if (( SECONDS - xcf_start > xcf_minutes * 60 )); then
       kill -TERM -- "-$xcf_pid" 2>/dev/null || true
@@ -537,11 +573,29 @@ else
       tail -40 "$out/logs/xcframework.log"
       die "xcframework build passed its ${xcf_minutes} min bound on $(hostname -s) (a cold build takes about 5 min; CMUX_MOBILE_XCFRAMEWORK_MINUTES raises it)"
     fi
+    if seed_on && (( seed_poll > 0 && SECONDS - seed_asked >= seed_poll )); then
+      seed_asked=$SECONDS
+      if curl --fail --silent --head --location --max-time 10 -o /dev/null "$seed_url" 2>/dev/null &&
+          seed_ffi "$private/seeded.xcframework" quiet; then
+        kill -TERM -- "-$xcf_pid" 2>/dev/null || true
+        sleep 2
+        kill -KILL -- "-$xcf_pid" 2>/dev/null || true
+        wait "$xcf_pid" 2>/dev/null || true
+        rm -rf "$xcf_dest"; mv "$private/seeded.xcframework" "$xcf_dest"
+        # A stopped build may leave its patched Cargo.lock or a half-copied generated Swift file: the commit's own.
+        bash "$work/src/cmux-next-ios/rust/scripts/restore-ios-patch-lock.sh" >/dev/null 2>&1 || true
+        ffi_swift=cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift
+        git -C "$repo" show "$sha:$ffi_swift" >"$work/src/$ffi_swift" ||
+          die "could not restore $ffi_swift at $short after stopping the xcframework build"
+        log "xcframework: the R2 seed landed $((SECONDS - xcf_start)) s into the build; stopped the build"
+        seeded=1
+        break
+      fi
+    fi
     sleep 5
   done
-  wait "$xcf_pid" || { tail -30 "$out/logs/xcframework.log"; exit 1; }
-  rm -rf "$cache/xcframework/$key"; mkdir -p "$cache/xcframework/$key"
-  cp -R "$xcf_dest" "$cache/xcframework/$key/"
+  [[ -n $seeded ]] || wait "$xcf_pid" || { tail -30 "$out/logs/xcframework.log"; exit 1; }
+  keep_ffi
 fi
 
 # --- Archive ----------------------------------------------------------------
