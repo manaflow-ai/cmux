@@ -317,6 +317,44 @@
    }
   },
   {
+   "host": "stun1.l.google.com",
+   "category": "stun",
+   "builds": [
+    "release",
+    "dev"
+   ],
+   "named_in": "code",
+   "ports": [
+    {
+     "port": "udp/19302",
+     "use": "STUN: learns the hub's public address (UDP)"
+    }
+   ],
+   "ips": "dns",
+   "purpose": "third UDP STUN server the hub carrier and cmux-nat-probe ask for the device's public address"
+  },
+  {
+   "host": "stun.nextcloud.com",
+   "category": "stun",
+   "builds": [
+    "release",
+    "dev"
+   ],
+   "named_in": "code",
+   "ports": [
+    {
+     "port": "tcp/443",
+     "use": "STUN over TCP: learns the hub's public address where UDP is blocked"
+    },
+    {
+     "port": "tcp/3478",
+     "use": "STUN over TCP: the standard port"
+    }
+   ],
+   "ips": "dns",
+   "purpose": "STUN over TCP for the hub carrier (Google's and Cloudflare's answer UDP only)"
+  },
+  {
    "host": "mobile-api.cmux.dev",
    "category": "signaling",
    "builds": [
