@@ -77,7 +77,7 @@ pub(super) fn scope(
         let presence = !guest
             && !is_member(author)
             && matches!(cmd.as_str(), "agent-session-typing" | "agent-session-view")
-            && mux.control_clients.agent_sessions.proxy_presence(client);
+            && mux.control_clients().agent_sessions.proxy_presence(client);
         if !verbs.contains(&cmd.as_str()) && !presence {
             let refusal = if guest { Refusal::ScopeNotGranted } else { Refusal::NotTrusted };
             return Some(refuse(writer, object.remove("id"), refusal));
@@ -94,7 +94,7 @@ pub(super) fn scope(
 }
 
 pub(super) fn author(mux: &Mux, client: u64) -> Option<Value> {
-    let authors = &mux.control_clients.agent_sessions.proxy_authors;
+    let authors = &mux.control_clients().agent_sessions.proxy_authors;
     if authors.publishing() {
         // The published binds (R-DAEMON-STATE stage S1): every line asks, and none waits for a bind or a disconnect.
         return authors.load().unwrap_or_else(|e| e.into_inner()).get(&client).cloned();
@@ -109,7 +109,7 @@ pub(super) fn bind(
     writer: &MessageWriter,
 ) -> bool {
     let id = object.remove("id");
-    if !mux.control_clients.is_unix(client) || mux.is_remote_client(client) {
+    if !mux.control_clients().is_unix(client) || mux.is_remote_client(client) {
         return refuse(writer, id, Refusal::NotTrusted);
     }
     // The bind carries no host markers: those are only ever the proxy's stamps on later frames.
@@ -118,7 +118,7 @@ pub(super) fn bind(
     }
     // Only as the connection's first line: a link that already subscribed or asked for anything
     // else keeps no daemon state into the teammate's session.
-    if mux.control_clients.agent_sessions.past_first_line(client) {
+    if mux.control_clients().agent_sessions.past_first_line(client) {
         return refuse(writer, id, Refusal::NotTrusted);
     }
     // The host proxy's `labs.chatMultiplayer` ask (a tailnet teammate only): this connection
@@ -141,9 +141,14 @@ pub(super) fn bind(
         },
         _ => return refuse(writer, id, Refusal::BadRequest),
     };
-    let mut authors =
-        mux.control_clients.agent_sessions.proxy_authors.lock().unwrap_or_else(|e| e.into_inner());
-    if authors.contains_key(&client) || mux.control_clients.agent_sessions.lock().count(client) != 0
+    let mut authors = mux
+        .control_clients()
+        .agent_sessions
+        .proxy_authors
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if authors.contains_key(&client)
+        || mux.control_clients().agent_sessions.lock().count(client) != 0
     {
         return refuse(writer, id, Refusal::NotTrusted);
     }
@@ -151,8 +156,9 @@ pub(super) fn bind(
     drop(authors);
     // A share or guest that ended while this bind ran: its sweep may have missed this connection,
     // which was not bound yet. Checked after the insert, so any end later sees it bound.
-    if is_guest(&author) && !mux.control_clients.agent_sessions.link_shares().guest_live(&author) {
-        mux.control_clients
+    if is_guest(&author) && !mux.control_clients().agent_sessions.link_shares().guest_live(&author)
+    {
+        mux.control_clients()
             .agent_sessions
             .proxy_authors
             .lock()
@@ -162,7 +168,7 @@ pub(super) fn bind(
     }
     let mut capabilities = vec!["agent-session-attach-v1", "agent-session-observe-v1"];
     if presence && !is_guest(&author) {
-        mux.control_clients.agent_sessions.set_proxy_presence(client);
+        mux.control_clients().agent_sessions.set_proxy_presence(client);
         capabilities.push(AGENT_SESSION_PRESENCE_CAPABILITY);
     }
     // No host paths, session inventory or machine metadata in the handshake.
@@ -234,7 +240,7 @@ pub(super) fn session_of(
 ) -> bool {
     let id = object.remove("id");
     if bound
-        || (!mux.control_clients.is_unix(client) || mux.is_remote_client(client))
+        || (!mux.control_clients().is_unix(client) || mux.is_remote_client(client))
             && !mux.cloud_mobile_client(client)
             && !mux.is_native_agent_owner(client)
     {

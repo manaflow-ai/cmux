@@ -40,7 +40,7 @@ impl crate::mux::Mux {
 
     fn acp_chat_call(&self, method: &str, params: Value) -> Result<(), ChatMarkError> {
         let socket = self
-            .control_clients
+            .control_clients()
             .agent_sessions
             .socket()
             .ok_or_else(|| ChatMarkError::Unavailable("acpmux is not running here".into()))?;

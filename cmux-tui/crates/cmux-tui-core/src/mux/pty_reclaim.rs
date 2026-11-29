@@ -434,7 +434,7 @@ impl Mux {
                 let views = placements.get(&host).map(Vec::as_slice).unwrap_or(&[]);
                 let mut all_views = views.to_vec();
                 all_views.extend(surfaces.iter().copied());
-                let (attached, attach_epoch) = self.control_clients.attach_observation(&all_views);
+                let (attached, attach_epoch) = self.clients.attach_observation(&all_views);
                 let command_running = runtime.terminal_command_activity().is_some();
                 let pid = runtime.process_id();
                 let shell = match runtime.spawn_argv().and_then(|argv| argv.into_iter().next()) {

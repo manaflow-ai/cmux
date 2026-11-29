@@ -170,7 +170,7 @@ pub(crate) fn set_visibility(
     params: AttachVisibilityParams,
 ) -> anyhow::Result<Value> {
     let viewers =
-        mux.control_clients.snapshot_viewers.set_visible(client, params.surface, params.visible);
+        mux.control_clients().snapshot_viewers.set_visible(client, params.surface, params.visible);
     Ok(json!({"viewers": viewers}))
 }
 
@@ -284,7 +284,7 @@ pub(crate) fn handle_request(
     {
         anyhow::bail!("unsupported_version");
     }
-    let gates = mux.control_clients.snapshot_viewers.gates(client, params.surface);
+    let gates = mux.control_clients().snapshot_viewers.gates(client, params.surface);
     if gates.is_empty() {
         anyhow::bail!("not_attached");
     }
@@ -744,7 +744,7 @@ impl SnapshotWorker {
             &self.lifecycle,
             &self.outbound_stream,
         );
-        self.mux.control_clients.snapshot_viewers.unregister(
+        self.mux.control_clients().snapshot_viewers.unregister(
             self.client,
             self.surface_id,
             self.outbound_stream.id,
@@ -842,7 +842,7 @@ fn attach(
         rollback_failed_attach(mux, client, surface_id, outbound_stream.id, size_rollback);
         return Err(error.into());
     }
-    mux.control_clients.snapshot_viewers.register(
+    mux.control_clients().snapshot_viewers.register(
         client,
         surface_id,
         outbound_stream.id,
@@ -862,7 +862,7 @@ fn attach(
         offset,
         tail,
         hidden_batch: Vec::new(),
-        frames: mux.control_clients.supports_capability(client, super::ATTACH_FRAMES_CAPABILITY),
+        frames: mux.control_clients().supports_capability(client, super::ATTACH_FRAMES_CAPABILITY),
     };
     let (worker_start, worker_committed) = std::sync::mpsc::sync_channel(1);
     let spawned =
@@ -870,7 +870,7 @@ fn attach(
             if worker_committed.recv().is_ok() {
                 worker.run();
             } else {
-                worker.mux.control_clients.snapshot_viewers.unregister(
+                worker.mux.control_clients().snapshot_viewers.unregister(
                     worker.client,
                     worker.surface_id,
                     worker.outbound_stream.id,
@@ -879,7 +879,7 @@ fn attach(
         });
     if let Err(error) = spawned {
         lifecycle.cancel();
-        mux.control_clients.snapshot_viewers.unregister(client, surface_id, outbound_stream.id);
+        mux.control_clients().snapshot_viewers.unregister(client, surface_id, outbound_stream.id);
         rollback_failed_attach(mux, client, surface_id, outbound_stream.id, size_rollback);
         return Err(error.into());
     }

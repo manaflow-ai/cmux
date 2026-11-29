@@ -6,7 +6,7 @@ use crate::server::{BoundedOutbound, QueuedSink};
 fn client(mux: &Mux, transport: ClientTransport) -> (u64, MessageWriter, Arc<BoundedOutbound>) {
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    (mux.control_clients.register(transport, writer.clone()), writer, outbound)
+    (mux.control_clients().register(transport, writer.clone()), writer, outbound)
 }
 
 #[test]
@@ -107,7 +107,7 @@ fn cloud_repo_remote_frames_require_the_surfaces_current_session() {
     let mux = Mux::new_for_test("repo-bound-surface", crate::SurfaceOptions::default());
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let remote = mux.control_clients.register(ClientTransport::Remote, writer.clone());
+    let remote = mux.control_clients().register(ClientTransport::Remote, writer.clone());
     let peer = crate::remote_relay_state::LinkPeer {
         install: "repo-mac".into(),
         user: "user".into(),
@@ -119,7 +119,7 @@ fn cloud_repo_remote_frames_require_the_surfaces_current_session() {
     let unbound = agent_tab(&mux, None);
     assert!(permitted(&mux, remote, "cloud.repo.sync", &json!({"repos":[]})));
     assert!(!permitted(&mux, remote, "cloud.repo.local", &json!({})));
-    let local = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let local = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     assert!(permitted(&mux, local, "cloud.repo.attached", &json!({"session":"own-chat"})));
     for cmd in
         ["cloud.repo.list", "cloud.repo.add", "cloud.repo.attached", "cloud.repo.wait_github"]

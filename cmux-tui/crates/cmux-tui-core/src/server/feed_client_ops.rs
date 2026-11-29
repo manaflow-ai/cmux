@@ -232,7 +232,9 @@ struct AcpmuxMailbox {
 impl Mailbox for AcpmuxMailbox {
     #[cfg(unix)]
     fn available(&self) -> bool {
-        self.mux.upgrade().is_some_and(|mux| mux.control_clients.agent_sessions.socket().is_some())
+        self.mux
+            .upgrade()
+            .is_some_and(|mux| mux.control_clients().agent_sessions.socket().is_some())
     }
 
     #[cfg(not(unix))]
@@ -256,7 +258,7 @@ impl Mailbox for AcpmuxMailbox {
                 None => {
                     let mux = self.mux.upgrade().ok_or("the daemon is gone")?;
                     let socket = mux
-                        .control_clients
+                        .control_clients()
                         .agent_sessions
                         .socket()
                         .ok_or("acpmux is not running")?;

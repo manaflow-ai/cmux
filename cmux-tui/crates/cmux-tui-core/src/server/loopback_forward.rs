@@ -584,7 +584,7 @@ impl ForwardStream {
 /// Target to client. Reads only while the client granted credit, and the
 /// outbound stream holds at most two frames, so memory stays bounded.
 fn run_reader(stream: Arc<ForwardStream>, forwarder: Arc<Mux>) {
-    let forwarder = &forwarder.control_clients.loopback;
+    let forwarder = &forwarder.control_clients().loopback;
     let Ok(mut socket) = stream.tcp.try_clone() else {
         stream.fail(forwarder, "internal", true);
         return;
@@ -640,7 +640,7 @@ fn run_reader(stream: Arc<ForwardStream>, forwarder: Arc<Mux>) {
 /// Client to target. Returns credit after each write, batched to a quarter
 /// window or an empty queue.
 fn run_writer(stream: Arc<ForwardStream>, forwarder: Arc<Mux>) {
-    let forwarder = &forwarder.control_clients.loopback;
+    let forwarder = &forwarder.control_clients().loopback;
     let Ok(mut socket) = stream.tcp.try_clone() else {
         stream.fail(forwarder, "internal", true);
         return;
@@ -745,10 +745,10 @@ pub(super) fn try_handle(
         return None;
     }
     let request = serde_json::from_str::<LoopbackRequest>(message).ok()?;
-    let forwarder = &mux.control_clients.loopback;
+    let forwarder = &mux.control_clients().loopback;
     let LoopbackRequest { id, command } = request;
-    let allowed = mux.control_clients.is_unix(client)
-        && mux.control_clients.supports_capability(client, LOOPBACK_FORWARD_CAPABILITY);
+    let allowed = mux.control_clients().is_unix(client)
+        && mux.control_clients().supports_capability(client, LOOPBACK_FORWARD_CAPABILITY);
     match command {
         LoopbackCommand::Status => {
             if !allowed {
@@ -806,7 +806,7 @@ fn open(
     window: Option<usize>,
     writer: &MessageWriter,
 ) -> bool {
-    let forwarder = &mux.control_clients.loopback;
+    let forwarder = &mux.control_clients().loopback;
     let policy = forwarder.policy.read().recover_poison().clone();
     let refusal = if !allowed {
         Some(OpenError::NotEnabled)
@@ -881,7 +881,7 @@ fn connect_and_start(
     window: usize,
     writer: MessageWriter,
 ) {
-    let forwarder = &mux.control_clients.loopback;
+    let forwarder = &mux.control_clients().loopback;
     let started = Instant::now();
     let mut failure = OpenError::Refused;
     let mut connected = None;
@@ -961,7 +961,7 @@ fn connect_and_start(
         let mux = Arc::downgrade(&mux);
         connection_closed.on_fire(move || {
             if let (Some(stream), Some(mux)) = (stream.upgrade(), mux.upgrade()) {
-                stream.fail(&mux.control_clients.loopback, "disconnected", false);
+                stream.fail(&mux.control_clients().loopback, "disconnected", false);
             }
         });
     }
@@ -1050,13 +1050,13 @@ fn unknown_stream(writer: &MessageWriter, id: Option<Value>, stream: u64) -> boo
 impl Mux {
     /// Applies `server.loopback_forward` from the daemon configuration.
     pub fn set_loopback_forward_policy(&self, policy: LoopbackForwardPolicy) {
-        self.control_clients.loopback.set_policy(policy);
+        self.control_clients().loopback.set_policy(policy);
     }
 
     /// Sends one line per finished or refused forwarded connection to the
     /// daemon log (the audit trail beside `loopback-status`).
     pub fn set_loopback_forward_audit_reporter(&self, reporter: AuditReporter) {
-        self.control_clients.loopback.set_diagnostics(reporter);
+        self.control_clients().loopback.set_diagnostics(reporter);
     }
 }
 

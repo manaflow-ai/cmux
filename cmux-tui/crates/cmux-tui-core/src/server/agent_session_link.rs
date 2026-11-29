@@ -556,7 +556,7 @@ impl crate::mux::Mux {
     ) -> HashMap<String, Option<String>> {
         let mut keys: HashMap<String, Option<String>> =
             sessions.iter().map(|session| (session.clone(), None)).collect();
-        let Some(socket) = self.control_clients.agent_sessions.socket() else { return keys };
+        let Some(socket) = self.control_clients().agent_sessions.socket() else { return keys };
         if sessions.is_empty() {
             return keys;
         }
