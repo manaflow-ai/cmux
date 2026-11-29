@@ -158,10 +158,10 @@ fn an_overlapping_api_revision_range_is_accepted() {
 
 #[test]
 fn a_too_old_client_is_told_to_update_itself() {
-    // A newer server protocol, or a server whose oldest translatable API
-    // revision is newer than ours: this binary is the old side.
+    // A server whose oldest served protocol is past ours, or whose oldest
+    // translatable API revision is newer than ours: this binary is the old side.
     for ident in [
-        json!({"app": "cmux-tui", "protocol": 13, "version": "2.0.0"}),
+        json!({"app": "cmux-tui", "protocol": 13, "min_protocol": 13, "version": "2.0.0"}),
         json!({"app": "cmux-tui", "protocol": 12, "version": "2.0.0", "min_api_revision": u32::MAX}),
     ] {
         let text = validate_remote_identity(&ident).unwrap_err().to_string();
@@ -169,6 +169,52 @@ fn a_too_old_client_is_told_to_update_itself() {
         assert!(text.contains("is too old for the cmux-tui server (2.0.0"), "{text}");
         assert!(text.contains("To fix it, "), "{text}");
     }
+}
+
+/// Version skew both ways (hq `docs/rfd/drafts/compat-rules-capabilities.md`):
+/// the protocol is a window, not an equality.
+#[test]
+fn an_old_client_connects_to_a_newer_server_that_still_serves_it() {
+    // A newer daemon (protocol 13) that still serves 12, with or without
+    // `min_protocol` (a daemon from before the field).
+    for ident in [
+        json!({"app": "cmux-tui", "protocol": 13, "min_protocol": 12, "version": "2.0.0"}),
+        json!({"app": "cmux-tui", "protocol": 13, "version": "2.0.0"}),
+    ] {
+        validate_remote_identity(&ident).unwrap();
+    }
+}
+
+#[test]
+fn a_new_client_connects_to_an_older_server_in_the_window() {
+    // A daemon at the window's floor that predates `min_protocol`.
+    validate_remote_identity(&json!({
+        "app": "cmux-tui",
+        "protocol": cmux_daemon_conn_core::handshake::PROTOCOL_MIN,
+    }))
+    .unwrap();
+    // Below the floor the server is the old side, named as such.
+    let floor = u64::try_from(cmux_daemon_conn_core::handshake::PROTOCOL_MIN).unwrap();
+    let text = validate_remote_identity(&json!({"app": "cmux-tui", "protocol": floor - 1}))
+        .unwrap_err()
+        .to_string();
+    assert!(text.starts_with("the cmux-tui server ("), "{text}");
+}
+
+#[test]
+fn this_daemons_identify_is_accepted_by_this_client() {
+    // The app's window and this client speak the same protocol.
+    assert_eq!(
+        u64::try_from(cmux_daemon_conn_core::handshake::PROTOCOL_VERSION).unwrap(),
+        SUPPORTED_PROTOCOL_VERSION
+    );
+    // The two ends of one build agree: the daemon's `min_protocol` is in reach.
+    validate_remote_identity(&json!({
+        "app": "cmux-tui",
+        "protocol": cmux_tui_core::server::PROTOCOL_VERSION,
+        "min_protocol": cmux_tui_core::server::identify_reply::parts::MIN_CLIENT_PROTOCOL_VERSION,
+    }))
+    .unwrap();
 }
 
 #[test]

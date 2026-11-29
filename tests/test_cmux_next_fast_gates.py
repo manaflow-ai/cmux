@@ -136,13 +136,27 @@ class WorkflowShape(unittest.TestCase):
                     })
         self.assertTrue(callers)
 
+    def test_every_run_step_parses_as_bash(self):
+        # A run step that does not parse fails only when the runner reaches it: compile-swift-tests' first run
+        # (#68175, 2026-11-29) died on an apostrophe inside ${why:-...}, which bash reads as a quote even in "...".
+        for key, each in workflow()["jobs"].items():
+            for step in each.get("steps", []):
+                run = step.get("run")
+                if not isinstance(run, str) or "${{" in run:
+                    continue
+                with self.subTest(job=key, step=step.get("name")):
+                    result = subprocess.run(["bash", "-n"], input=run, text=True, capture_output=True)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_name_job_and_runner(self):
         doc = workflow()
         self.assertEqual(doc["name"], "cmux-next fast gates")
-        self.assertEqual(list(doc["jobs"]), ["resolve", "fast-gates", "compile-route", "compile-swift", "compile-rust",
-                                           "cargo-locks", "panic-ratchet", "post", "fast-gates-fail-fast",
-                                           "compile-swift-fail-fast", "compile-rust-fail-fast",
-                                           "cargo-locks-fail-fast", "lane-receipt-audit"])
+        self.assertEqual(list(doc["jobs"]), ["resolve", "fast-gates", "compile-route", "compile-swift",
+                                           "compile-swift-tests", "compile-rust", "cargo-locks",
+                                           "panic-ratchet", "post", "fast-gates-fail-fast",
+                                           "compile-swift-fail-fast", "compile-swift-tests-fail-fast",
+                                           "compile-rust-fail-fast", "cargo-locks-fail-fast",
+                                           "lane-receipt-audit"])
         self.assertEqual(job(doc)["name"], "fast gates")
         # Linux CI is one persistent pool (hq decisions/junctions.md 2026-11-20): every job names cmux-linux past the
         # fork branches, with no placement job and no dispatch runner input. Fork pull requests keep their ephemeral
@@ -184,7 +198,8 @@ class WorkflowShape(unittest.TestCase):
                 # job's own budget (--budget-seconds) ends a stalled gate with its reason well inside its 25.
                 # compile-swift waits on the build fleet's app-debug compile (--wait 1260, 21 min) and compile-rust
                 # runs cmux-tui-clippy-changed.py, the same clippy cmux-tui-spec.yml budgets 40 for (10-16 min warm).
-                limit = {"panic-ratchet": 40, "fast-gates": 25, "compile-swift": 25, "compile-rust": 30}.get(key, 15)
+                limit = {"panic-ratchet": 40, "fast-gates": 25, "compile-swift": 25, "compile-swift-tests": 30,
+                         "compile-rust": 30}.get(key, 15)
                 self.assertLessEqual(int(each["timeout-minutes"]), limit)
                 cells = workflow_jobs.runs_on_cells(each)
                 self.assertTrue(cells, f"{key}: no runs-on, or a matrix value nothing resolves")
@@ -768,12 +783,13 @@ class WorkflowShape(unittest.TestCase):
         # Fork pull requests have no write token: resolve says post=false, the gates still pass or fail.
         self.assertIn("needs.resolve.outputs.post == 'true'", poster["if"])
         self.assertIn('"$PR_REPO" == "$GITHUB_REPOSITORY"', step_named(job(doc, "resolve")["steps"], "Resolve")["run"])
-        # post checks nothing out and runs no repository code: one App token mint, then the post.
-        # The job deadline step (#67214) is one env line and runs no repository code.
+        # post checks nothing out and runs no repository code: the job's deadline for rate-limit waits (#67214),
+        # one App token mint, then the post.
         self.assertEqual([s["name"] for s in poster["steps"]],
                          ["Record the job's deadline for rate-limit waits", "Mint the status token",
                           "Post the cmux-next/fast-gates status"])
-        self.assertNotIn("scripts/", poster["steps"][0]["run"])
+        self.assertNotIn("uses", poster["steps"][0])
+        self.assertIn("JOB_END_EPOCH", poster["steps"][0]["run"])
         poster = dict(poster, steps=poster["steps"][1:])
         mint = poster["steps"][0]
         self.assertTrue(mint["uses"].startswith("actions/create-github-app-token@"))
@@ -1032,9 +1048,9 @@ class WorkflowShape(unittest.TestCase):
         # Node never comes from GitHub's node-versions releases (setup-node's download): the tool cache or nodejs.org.
         node = step_named(steps, "Setup Node")
         self.assertNotIn("uses", node)
-        # The pin is .node-version's, with the same literal as its fallback (the R2 restore step reads it the same way).
-        self.assertEqual(node["run"], 'scripts/ci/ensure-setup-node.sh "$([ -f .node-version ] && '
-                         "tr -d '[:space:]' < .node-version || echo 24.22.1)\"")
+        # The version comes from .node-version, the one file every setup-node step reads (#44131).
+        self.assertTrue(node["run"].startswith("scripts/ci/ensure-setup-node.sh "))
+        self.assertIn(".node-version", node["run"])
         self.assertLessEqual(int(node["timeout-minutes"]), 3)
 
     def test_a_warm_runner_skips_unpacking_the_bun_cache_archive(self):
