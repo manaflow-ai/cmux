@@ -4,7 +4,7 @@
 // turns (about 3 rows each). Light instrumentation only: one capturing keydown listener, a MutationObserver that
 // notes when the bubble's node first holds the prompt, one read per painted frame (cmuxAfterPaint), a rAF loop for
 // frame intervals, and the Long Animation Frames / Event Timing observers. Per round a fresh page.
-//   bun bench/send-paint-probe.bench.ts --history 7 --rounds 12 [--cpu 4] [--profile] [--json FILE]
+//   bun bench/send-paint-probe.bench.ts --history 7 --rounds 12 [--cpu 4] [--offline] [--profile] [--json FILE]
 // MINIFY=0 builds unminified so a --profile names functions.
 /// <reference types="bun" />
 import fs from "node:fs";
