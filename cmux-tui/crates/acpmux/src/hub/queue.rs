@@ -11,6 +11,10 @@ use super::*;
 use cmux_json::JsonSet as _;
 use std::sync::atomic::Ordering;
 
+#[cfg(test)]
+#[path = "after_compaction_tests.rs"]
+mod after_compaction_tests;
+
 /// The speculative queue count while a prompt waits for the turn lock. If its
 /// admission deadline drops that wait, no queue entry exists to retire the count.
 struct TurnLockWait<'a>(Option<&'a std::sync::atomic::AtomicU64>);
