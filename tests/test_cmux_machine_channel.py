@@ -1737,16 +1737,46 @@ class CloudMachinePoint(unittest.TestCase):
         path.write_bytes(json.dumps(value, sort_keys=True, separators=(",", ":")).encode())
         return path
 
-    def point(self, payload, *extra, run_id="1"):
+    def point(self, payload, *extra, run_id="1", env_extra=None, ok=True):
         scratch = pathlib.Path(tempfile.mkdtemp(dir=self.tmp))
         env = {"PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.tmp), "FAKE_R2": str(self.r2),
                "FAKE_UPLOAD_LOG": str(self.tmp / "uploads.log"), "SIGNING_KEY": self.pem,
                "R2_ENDPOINT": "https://r2.invalid", "GITHUB_RUN_ID": run_id,
-               "FAKE_TREE_KEYS": json.dumps(self.trees)}
+               "FAKE_TREE_KEYS": json.dumps(self.trees), **(env_extra or {})}
         result = subprocess.run(["bash", "scripts/ci/cmux-machine-channel-point.sh", str(payload), str(scratch),
                                  *extra], cwd=self.repo, env=env, text=True, capture_output=True)
-        self.assert_ok(result)
+        if ok:
+            self.assert_ok(result)
         return result
+
+    def fake_skew(self, code, last_line):
+        # scripts/ci/protocol_skew_check.py, as the gate sees it: its last line and exit code.
+        republish.Sandbox._exe(self.repo / "scripts/ci/protocol_skew_check.py",
+                               f"#!/usr/bin/env python3\nprint({last_line!r})\nraise SystemExit({code})\n")
+
+    def test_a_build_that_refuses_a_shipped_mac_app_holds_the_channel(self):
+        self.point(self.payload(self.B, COMMITTED_AT, THIN))
+        self.fake_skew(1, "protocol skew: 1 refusal(s) against base, nightly 249ce9c515d")
+        result = self.point(self.payload(self.D, COMMITTED_AT + 60, OTHER), run_id="2", ok=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("would refuse a Mac app still shipped", result.stdout)
+        self.assertEqual((self.moves(), self.published()), (1, (self.B, THIN)))
+
+    def test_the_override_moves_past_a_skew_and_says_why(self):
+        self.point(self.payload(self.B, COMMITTED_AT, THIN))
+        self.fake_skew(1, "protocol skew: 1 refusal(s) against base")
+        result = self.point(self.payload(self.D, COMMITTED_AT + 60, OTHER), run_id="2",
+                            env_extra={"CLOUD_CHANNEL_SKEW_OVERRIDE": "fix forward #1"})
+        self.assertIn("CLOUD_CHANNEL_SKEW_OVERRIDE=fix forward #1", result.stdout)
+        self.assertEqual((self.moves(), self.published()), (2, (self.D, OTHER)))
+
+    def test_a_skew_check_that_could_not_run_warns_and_moves(self):
+        self.point(self.payload(self.B, COMMITTED_AT, THIN))
+        for code, line in ((2, "protocol skew: the channel's commit could not be read (x)"), (1, "Traceback")):
+            self.fake_skew(code, line)
+            result = self.point(self.payload(self.D, COMMITTED_AT + 60, OTHER), run_id="2")
+            self.assertIn("moves unjudged", result.stdout)
+        self.assertEqual(self.published(), (self.D, OTHER))
 
     def moves(self):
         log = self.tmp / "uploads.log"

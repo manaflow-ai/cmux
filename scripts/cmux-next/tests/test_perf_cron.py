@@ -285,14 +285,24 @@ class DecideTests(unittest.TestCase):
 
     def test_a_due_part_with_a_goal_goes_before_the_other_due_parts(self):
         state = cron.empty_state(T0)
-        state["part_stored"] = {"chat-anim": {"at": cron.iso(at(1))}, "motion": {"at": cron.iso(T0)}}
+        state["part_stored"] = {"chat-anim": {"at": cron.iso(at(1))}, "throughput": {"at": cron.iso(T0)}}
         t = at(cron.PART_STALE_HOURS + 2)
         self.assertEqual(cron.PART_BY_NAME["chat-anim"].get("goal"), "typing-latency")
         self.assertEqual(cron.PART_BY_NAME["web-ui-god"].get("goal"), "god-chat-ratios")
         state["last"] = {"rows": {"sidebar.400.scroll.frame@host": {"p95": 1}}}  # sidebar: no stored rows, a row read
-        self.assertEqual(cron.part_order(state, ["build", "motion", "sidebar", "fresh", "chat-anim"], t),
-                         ["build", "fresh", "chat-anim", "sidebar", "motion"],
+        self.assertEqual(cron.part_order(state, ["build", "throughput", "sidebar", "fresh", "chat-anim"], t),
+                         ["build", "fresh", "chat-anim", "sidebar", "throughput"],
                          "only a part with no row anywhere goes before the goal's part")
+
+    def test_the_tab_parts_feed_tabs_keep_speed(self):
+        # tabs-keep-speed: after a launch-dead tip the cron moved on (e21b1262, 2026-11-29) with switch, motion and tabs
+        # 26th, 25th and 15th of 30 Mac parts, behind six goal parts of 30-60 min each, past the goal's 24 h window.
+        for name in ("motion", "switch", "tabs"):
+            self.assertEqual(cron.PART_BY_NAME[name].get("goal"), "tabs-keep-speed", name)
+        state = cron.empty_state(T0)
+        state["part_stored"] = {"switch": {"at": cron.iso(T0)}, "throughput": {"at": cron.iso(T0)}}
+        t = at(cron.PART_STALE_HOURS + 2)
+        self.assertEqual(cron.part_order(state, ["build", "throughput", "switch"], t), ["build", "switch", "throughput"])
 
     def test_chat_snappy_feeds_snappy_enter_paint(self):
         # snappy-enter-paint: NOW's chat_snappy_send_paint_p95_ms read one run (e7e5eceb, 2026-11-25) for 2 days while
@@ -302,42 +312,42 @@ class DecideTests(unittest.TestCase):
         self.assertTrue(re.match(part["goal_rows"], "chat_snappy.none.send_paint@cmux20-bench"))
         self.assertFalse(re.match(part["goal_rows"], "chat_snappy.offline.send_paint@cmux20-bench"))
         state = cron.empty_state(T0)
-        state["part_stored"] = {"chat-snappy": {"at": cron.iso(at(1))}, "motion": {"at": cron.iso(T0)}}
+        state["part_stored"] = {"chat-snappy": {"at": cron.iso(at(1))}, "throughput": {"at": cron.iso(T0)}}
         t = at(cron.PART_STALE_HOURS + 2)
-        self.assertEqual(cron.part_order(state, ["build", "motion", "chat-snappy"], t)[:2], ["build", "chat-snappy"])
+        self.assertEqual(cron.part_order(state, ["build", "throughput", "chat-snappy"], t)[:2], ["build", "chat-snappy"])
 
     def test_memory_agents_goes_right_after_the_build_once_due(self):
         # memory-per-chat: the part feeds NOW's chat_memory_vs_empty_ratio; without a goal it sat behind every stale
         # Mac part and tips were given up before it ran (2026-11-23..26).
         self.assertEqual(cron.PART_BY_NAME["memory-agents"].get("goal"), "memory-per-chat")
         state = cron.empty_state(T0)
-        state["part_stored"] = {"memory-agents": {"at": cron.iso(at(1))}, "motion": {"at": cron.iso(T0)},
+        state["part_stored"] = {"memory-agents": {"at": cron.iso(at(1))}, "throughput": {"at": cron.iso(T0)},
                                 "stress": {"at": cron.iso(T0)}}
         t = at(cron.PART_STALE_HOURS + 2)
-        self.assertEqual(cron.part_order(state, ["build", "motion", "stress", "memory-agents"], t),
-                         ["build", "memory-agents", "motion", "stress"])
+        self.assertEqual(cron.part_order(state, ["build", "throughput", "stress", "memory-agents"], t),
+                         ["build", "memory-agents", "throughput", "stress"])
 
     def test_a_part_with_a_goal_that_is_not_due_goes_before_the_other_parts_not_due_in_a_batch(self):
         state = cron.empty_state(T0)
         t = at(1)
-        state["part_stored"] = {"chat-anim": {"at": cron.iso(t)}, "motion": {"at": cron.iso(t)}}
-        self.assertEqual(cron.part_order(state, ["build", "motion", "chat-anim"], t), ["build", "motion", "chat-anim"])
-        self.assertEqual(cron.part_order(state, ["build", "motion", "chat-anim"], t, tail_by_age=True),
-                         ["build", "chat-anim", "motion"])
+        state["part_stored"] = {"chat-anim": {"at": cron.iso(t)}, "throughput": {"at": cron.iso(t)}}
+        self.assertEqual(cron.part_order(state, ["build", "throughput", "chat-anim"], t), ["build", "throughput", "chat-anim"])
+        self.assertEqual(cron.part_order(state, ["build", "throughput", "chat-anim"], t, tail_by_age=True),
+                         ["build", "chat-anim", "throughput"])
         # A due part still goes before it.
-        state["part_stored"]["motion"] = {"at": cron.iso(T0)}
+        state["part_stored"]["throughput"] = {"at": cron.iso(T0)}
         late = at(cron.PART_STALE_HOURS + 0.5)
-        self.assertEqual(cron.part_order(state, ["build", "chat-anim", "motion"], late, tail_by_age=True),
-                         ["build", "motion", "chat-anim"])
+        self.assertEqual(cron.part_order(state, ["build", "chat-anim", "throughput"], late, tail_by_age=True),
+                         ["build", "throughput", "chat-anim"])
 
     def test_the_part_furthest_past_its_store_goes_first_of_a_batchs_parts_not_due(self):
         # Detector: a part past cadence behind N fresher parts. Before, the parts not due kept their PARTS order.
         state = cron.empty_state(T0)
         t = at(10)
-        state["part_stored"] = {"motion": {"at": cron.iso(at(9))}, "stress": {"at": cron.iso(at(2))},
+        state["part_stored"] = {"throughput": {"at": cron.iso(at(9))}, "stress": {"at": cron.iso(at(2))},
                                 "sidebar": {"at": cron.iso(at(9))}}
-        self.assertEqual(cron.part_order(state, ["build", "motion", "sidebar", "stress"], t, tail_by_age=True),
-                         ["build", "stress", "motion", "sidebar"])
+        self.assertEqual(cron.part_order(state, ["build", "throughput", "sidebar", "stress"], t, tail_by_age=True),
+                         ["build", "stress", "throughput", "sidebar"])
 
     def test_chat_size_goes_right_after_the_requested_part_of_a_batch_whose_parts_stored_together(self):
         # 2026-11-28: the 19 Mac parts all stored at 08:05Z (870585ff); the batch preempted at 14:21Z restarted from
