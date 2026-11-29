@@ -192,6 +192,7 @@ on:
       - scripts/cmux-next/browser-auth-flows-fixture/**
       - scripts/cmux-next/build_names.py
       - scripts/cmux-next/rj_update.py
+      - scripts/cmux-next/rj_seed.py
       - scripts/cmux-next/hot-verify-ci.py
       - schemas/build-identity/vectors.json
       - scripts/measure/screen-stream-eval/wifi-away-holds.json
@@ -589,6 +590,7 @@ on:
       - scripts/cmux-next/browser-auth-flows-fixture/**
       - scripts/cmux-next/build_names.py
       - scripts/cmux-next/rj_update.py
+      - scripts/cmux-next/rj_seed.py
       - scripts/cmux-next/hot-verify-ci.py
       - schemas/build-identity/vectors.json
       - scripts/measure/screen-stream-eval/wifi-away-holds.json
