@@ -27,6 +27,8 @@ GATE_WORDS = re.compile(r"ratchet|ui.proof|risk.evidence|private.names|land.tier
 STATIC_EXEMPT = {
     ("pr-router.yml", "land-tier-status"): "posts the land tier status, which pr_router.land_status makes success for people",
     ("pr-router.yml", "ui-proof-status"): "runs only when the route posted ui_status pending, never for people",
+    ("language-boundaries.yml", "language-boundaries"): "pull_request_target: main's copy runs, and it is agent-only there "
+                                                       "(changing this check needs Leo's leo-approved-port)",
     ("swift-linux-packages.yml", "*"): "Swift packages compile on Linux: a build",
     ("cmux-next-size-budget.yml", "*"): "reusable: started only by pr-router.yml's size-budget job, which is agent-only",
     ("swift-acpmux-protocol.yml", "ratchet"): "reusable: on pull requests started only by pr-router.yml's swift-logic-ratchet job, agent-only",
