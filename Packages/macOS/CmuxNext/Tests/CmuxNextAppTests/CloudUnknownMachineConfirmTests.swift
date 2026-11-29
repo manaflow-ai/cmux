@@ -179,17 +179,17 @@ struct CloudUnknownMachineConfirmTests {
     @Test func aConfirmedSessionIsListedSoASendAndTheSidebarAgree() async {
         let services = MachineIconTests.services()
         services.cloud.confirm.recordReader = { id in CloudMachine(id: id, status: .running, displayName: "Late VM") }
-        let found = await services.cloud.confirm.session("vm-send", listed: true)
+        let found = try? await services.cloud.confirm.session("vm-send", listed: true, unread: { _ in Transient() })
         defer { services.machines.session("vm-send")?.disconnect() }
         #expect(found?.machineID == "vm-send", "a send pinned to a running machine the list left out finds it")
         #expect(services.cloud.listedMachineIDs.contains("vm-send"))
     }
 
-    @Test func aConfirmedSessionThePlatformDoesNotKnowIsNil() async {
+    @Test func aConfirmedSessionThePlatformDoesNotKnowIsNil() async throws {
         let services = MachineIconTests.services()
         services.cloud.confirm.recordReader = { _ in throw Self.notFound }
-        #expect(await services.cloud.confirm.session("vm-none", listed: true) == nil)
-        #expect(await services.cloud.confirm.session("vm-none") == nil)
+        #expect(try await services.cloud.confirm.session("vm-none", listed: true, unread: { _ in Transient() }) == nil)
+        #expect(try await services.cloud.confirm.session("vm-none", unread: { _ in Transient() }) == nil)
         #expect(!services.cloud.listedMachineIDs.contains("vm-none"))
     }
 
@@ -202,13 +202,30 @@ struct CloudUnknownMachineConfirmTests {
         guard case .gone = await services.cloud.confirm.lookup("vm-blip") else { Issue.record("not_found is gone"); return }
     }
 
-    @Test func aHeldMachineNeedsNoReadForAMove() async {
+    /// A start, a send, a move or a bring back naming a machine whose record could not be read (forbidden, offline)
+    /// hears why, never "no such machine": the only session lookup throws the read's reason (2026-11-29 review).
+    @Test func anUnreadRecordThrowsItsReasonForEveryLookup() async {
+        let services = MachineIconTests.services()
+        services.cloud.confirm.recordReader = { _ in throw CloudAppOpFailure(code: "cmux.cloud.forbidden", message: "sso required") }
+        struct Unread: Error { let reason: String }
+        for listed in [true, false] {
+            do {
+                let found = try await services.cloud.confirm.session("vm-sso", listed: listed, unread: { Unread(reason: $0) })
+                Issue.record("listed \(listed): an unread record is not gone (\(String(describing: found)))")
+            } catch let failure as Unread {
+                #expect(failure.reason != CloudStrings.unknownMachine("vm-sso"), "listed \(listed)")
+            } catch { Issue.record("listed \(listed): \(error)") }
+        }
+        #expect(!services.cloud.listedMachineIDs.contains("vm-sso"))
+    }
+
+    @Test func aHeldMachineNeedsNoReadForAMove() async throws {
         let services = MachineIconTests.services()
         let session = MachineIconTests.cloudMachine(services, id: "vm-move")
         defer { session.disconnect() }
         let reads = Reads()
         services.cloud.confirm.recordReader = { id in reads.asked.append(id); throw Self.notFound }
-        #expect(await services.cloud.confirm.session("vm-move") === session)
+        #expect(try await services.cloud.confirm.session("vm-move", unread: { _ in Transient() }) === session)
         #expect(reads.asked.isEmpty)
     }
 
@@ -242,9 +259,12 @@ struct CloudUnknownMachineConfirmTests {
     }
 
     @Test func anEffectHandlerConfirmsAMissBeforeRefusing() async {
-        for (status, runs) in [(CloudMachine.Status.running, true), (.destroyed, false)] {
+        for (status, runs) in [(CloudMachine.Status?.some(.running), true), (.destroyed, false), (nil, false)] {
             let services = MachineIconTests.services()
-            services.cloud.confirm.recordReader = { id in CloudMachine(id: id, status: status, displayName: "Desk") }
+            services.cloud.confirm.recordReader = { id in
+                guard let status else { throw Transient() } // nil: the record cannot be read
+                return CloudMachine(id: id, status: status, displayName: "Desk")
+            }
             let context = AppActionContext(services: services)
             var ran: String?
             CloudMachineConfirm.bindEffect("palette.cloud.status", services.registry, context, reason: { nil }) { _, session in
@@ -258,8 +278,10 @@ struct CloudUnknownMachineConfirmTests {
             }
             var failure: ActionWorkFailure?
             for work in captured.work { if let failed = await work.value { failure = failed } }
-            #expect(ran == (runs ? "vm-desk" : nil), "status \(status)")
-            if runs { #expect(refusal == nil && failure == nil) } else { #expect((failure?.message ?? refusal) == CloudStrings.unknownMachine("vm-desk")) }
+            #expect(ran == (runs ? "vm-desk" : nil), "status \(String(describing: status))")
+            if runs { #expect(refusal == nil && failure == nil) } else if status == nil {
+                #expect(failure?.refusal == .unavailable && failure?.message != CloudStrings.unknownMachine("vm-desk"), "an unread record is not called unknown")
+            } else { #expect((failure?.message ?? refusal) == CloudStrings.unknownMachine("vm-desk")) }
             services.machines.session("vm-desk")?.disconnect()
         }
     }

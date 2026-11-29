@@ -204,7 +204,7 @@ struct CloudBringBack {
         _ = try await connected(machine)
         let pending: CloudMachineSession?
         if let id = pinned {
-            guard let session = await services.cloud.confirm.session(id) else { throw Failure(message: CloudMoveStrings.noSuchMachine(id), retry: again) }
+            guard let session = try await services.cloud.confirm.session(id, unread: { Failure(message: $0, retry: again) }) else { throw Failure(message: CloudMoveStrings.noSuchMachine(id), retry: again) }
             progress.reaching(session.machine)
             pending = try await connected(session)
         } else {
