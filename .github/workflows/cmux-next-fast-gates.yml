@@ -1014,6 +1014,51 @@ jobs:
           echo "- cmux-tui compile (clippy, compile errors only): $((SECONDS - start)) s, exit $rc" >> "$GITHUB_STEP_SUMMARY"
           exit $rc
 
+  # Every tracked Cargo.lock still matches its manifests on the merge (scripts/ci/fast_gate_cargo_locks.py over
+  # scripts/cmux-next/cargo-locks.py check: all 30 workspaces resolve from the registry index, no build, about 10 s
+  # warm). Only a lock the merge makes stale fails; one the base already has stale warns as the base's red. Before it
+  # a feat-cmux-next pull request reached this check only through rust-workspaces.yml, a post-merge-tier workflow it
+  # skips, so a stale lock was first seen by every --locked cargo step on the base. Leo, 2026-11-29: "this is lint
+  # level shit you would've seen block scompiles and thereforeshouldnt merge".
+  cargo-locks:
+    name: cargo locks (every Cargo.lock matches its manifests)
+    needs: compile-route
+    if: ${{ !cancelled() && needs.compile-route.outputs.locks == 'true' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
+        timeout-minutes: 6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: "Pool mirror: checkout"
+        if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
+        timeout-minutes: 6
+        env:
+          SHA: ${{ github.sha }}
+          TOKEN: ${{ github.token }}
+          SPARSE: ""
+        run: *pool-checkout
+
+      - name: Set up pinned Rust
+        timeout-minutes: 5
+        uses: ./.github/actions/setup-cmux-tui-rust
+
+      - name: Every Cargo.lock matches its manifests on the merge
+        timeout-minutes: 9
+        run: |
+          set -uo pipefail
+          start=$SECONDS
+          python3 -I scripts/ci/fast_gate_cargo_locks.py --base "$(git rev-parse HEAD^1)" --deadline 240; rc=$?
+          echo "- cargo locks: $((SECONDS - start)) s, exit $rc" >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
+
   # Only on a dispatch whose prepare found a lowered panic-ratchet row the PR
   # changes (cmux_next_fast_gates.py ratchet_needed). The clippy setup is
   # cmux-tui-spec.yml's clippy job's, and its cargo cache is read, never saved.
@@ -1273,6 +1318,17 @@ jobs:
     name: head fail-fast after the Rust compile
     needs: compile-rust
     if: ${{ (failure() && needs.compile-rust.result == 'failure' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) && format('{0}', vars.CI_HEAD_FAIL_FAST) != '0') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    uses: ./.github/workflows/head-fail-fast.yml
+    with:
+      workflow: cmux-next-fast-gates.yml
+    permissions:
+      actions: write
+      contents: read
+
+  cargo-locks-fail-fast:
+    name: head fail-fast after the cargo lock check
+    needs: cargo-locks
+    if: ${{ (failure() && needs.cargo-locks.result == 'failure' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) && format('{0}', vars.CI_HEAD_FAIL_FAST) != '0') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     uses: ./.github/workflows/head-fail-fast.yml
     with:
       workflow: cmux-next-fast-gates.yml
