@@ -228,6 +228,37 @@ async fn outbox_replay_bounds_stalled_attempts_and_drains() {
     assert_eq!(stub.held.lock().unwrap().len(), COUNT);
 }
 
+/// The hubslow duress leg: eight posts the hub holds take every attempt slot, so a new send's
+/// first attempt cannot start. `acpmux send --no-wait`'s quick wait answers `queued` at once
+/// rather than waiting out its 500 ms (send p99 520 ms before, 2026-11-29).
+#[tokio::test(start_paused = true)]
+async fn quick_wait_ends_when_no_attempt_slot_is_free() {
+    let (hub, stub) =
+        setup(StubHub { script: Mutex::new(vec![Answer::Stall; 8].into()), ..StubHub::default() });
+    let held = relay_backlog(&hub, 8);
+    resume(&hub, held);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(stub.posts.lock().unwrap().len(), 8);
+    assert_eq!(hub.outbox_attempts.available_permits(), 0);
+
+    let now = crate::store::now_ms();
+    let mut fresh = super::retry_delay_tests::delivery(now, false);
+    fresh.id = "fresh".into();
+    fresh.request = request(&fresh.target, "prompt-fresh")["request"].clone();
+    let fresh = hub.outbox.add(fresh).unwrap();
+    resume(&hub, vec![fresh]);
+    let asked = tokio::time::Instant::now();
+    let status =
+        outbox_status(&hub, "fresh", &json!({"waitMs": 500, "firstAttempt": true})).await.unwrap();
+    assert_eq!(asked.elapsed(), Duration::ZERO, "the quick wait ran: {status}");
+    assert_eq!(status["status"], json!("queued"), "{status}");
+
+    // Without `firstAttempt` the wait is the caller's (`send --status --wait`).
+    let asked = tokio::time::Instant::now();
+    let _ = outbox_status(&hub, "fresh", &json!({"waitMs": 500})).await.unwrap();
+    assert_eq!(asked.elapsed(), Duration::from_millis(500));
+}
+
 /// A stalled book makes every active attempt call block_in_place. With a small blocking
 /// pool, unbounded replay exhausts even the replacement worker that should drive timers.
 #[test]
@@ -362,6 +393,36 @@ async fn a_send_after_a_stalled_hubs_window_is_not_the_probe() {
     assert!(slow.is_empty(), "sends that waited on the hub: {slow:?}");
     // The outbox still probes: the retries asked the hub again, not only the first send.
     assert!(stub.posts.lock().unwrap().len() > 1, "the queued deliveries' retries probe");
+}
+
+/// `acpmux send --no-wait` asks `send_status` for up to 500 ms of the first attempt
+/// (`firstAttempt`); a delivery the hub did not take is mid-probe on a hub that holds requests, so
+/// the answer must not wait for it (duress bench `hubslow`: the CLI's send p99 521 ms, 24 of 100
+/// sends, with the daemon's own answer at 9 ms).
+#[tokio::test(start_paused = true)]
+async fn a_quick_status_of_a_hub_queued_send_does_not_wait_for_the_probe() {
+    let script = vec![Answer::Stall; 100_000];
+    let (hub, _stub) = setup(StubHub { script: Mutex::new(script.into()), ..StubHub::default() });
+    let mut waited = Vec::new();
+    for n in 0..40 {
+        let params = request(&format!("far-host/lane-{n}"), &format!("prompt-quick-{n}"));
+        let (answer, _, _) = timed_send(&hub, params).await;
+        let id = answer.unwrap()["deliveryId"].as_str().unwrap().to_owned();
+        let began = tokio::time::Instant::now();
+        let status = call(
+            &hub,
+            method::MUX_SEND_STATUS,
+            json!({"deliveryId": id, "waitMs": 500, "firstAttempt": true}),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(status["status"].as_str(), Some("queued" | "delivering")), "{status}");
+        if began.elapsed() >= Duration::from_millis(50) {
+            waited.push((n, began.elapsed()));
+        }
+        tokio::time::sleep(Duration::from_millis(700)).await;
+    }
+    assert!(waited.is_empty(), "quick statuses that waited on the hub: {waited:?}");
 }
 
 /// A batch to two recipients, one the hub does not know and one while it answers 503: each keeps
@@ -639,4 +700,53 @@ fn only_an_unlisted_name_with_attempts_left_waits() {
     assert!(super::unknown_recipient_waits(&unknown, super::UNKNOWN_RECIPIENT_ATTEMPTS - 1));
     assert!(!super::unknown_recipient_waits(&unknown, super::UNKNOWN_RECIPIENT_ATTEMPTS));
     assert!(!super::unknown_recipient_waits(&hub_status(403, "mesh.forbidden"), 1));
+}
+
+/// A hub that flaps: it fails every post (503), but something else it answers between them opens
+/// its gate every 3 s (a 4xx for one name is not a passing failure, so `mesh_send::note` opens it).
+/// Each opening used to wake every queued delivery for another post at once: on one control host,
+/// 2026-11-28, that was 250-280 outbox requests a minute and the daemon at 154% CPU for an hour.
+/// One wake per back-off step: fifty deliveries cost their own schedules, not fifty per flap.
+#[tokio::test(start_paused = true)]
+async fn a_flapping_hub_gate_wakes_each_delivery_once_per_back_off_not_per_flap() {
+    const SENDS: usize = 50;
+    const FLAP: Duration = Duration::from_secs(3);
+    const SPAN: Duration = Duration::from_secs(600);
+    let (hub, stub) = setup(StubHub::default());
+    *stub.down_until.lock().unwrap() = Some(tokio::time::Instant::now() + SPAN * 2);
+    let mut ids = Vec::new();
+    for n in 0..SENDS {
+        let params = request(&format!("far-host/lane-{n}"), &format!("prompt-flap-{n}"));
+        let (answer, _, _) = timed_send(&hub, params).await;
+        let queued = answer.unwrap();
+        assert_eq!(queued["status"], "queued", "{queued}");
+        ids.push(queued["deliveryId"].as_str().unwrap().to_owned());
+    }
+    let flapper = {
+        let hub = hub.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(FLAP).await;
+                hub.mesh.gate().answered();
+            }
+        })
+    };
+    let before = stub.posts.lock().unwrap().len();
+    tokio::time::sleep(SPAN).await;
+    flapper.abort();
+    let posts = stub.posts.lock().unwrap().len() - before;
+    let flaps = SPAN.as_secs() / FLAP.as_secs();
+    // An attempt is a store write and a request built whether or not the shut gate then keeps it
+    // from the hub, so attempts, not hub posts (the gate already bounds those), are the cost.
+    let attempts: u32 = ids.iter().map(|id| hub.outbox.get(id).unwrap().attempts).sum();
+    println!(
+        "FLAP sends={SENDS} flaps={flaps} attempts_in_{}s={attempts} hub_posts={posts}",
+        SPAN.as_secs()
+    );
+    // Each delivery's own back-off (2, 5, 10, 30, 60, 120, 300 s: about eight in ten minutes),
+    // and a probe or two per flap for the whole queue. Before: every delivery tried on every
+    // flap and every reopening, 20000 attempts.
+    let bound = SENDS * 8 + flaps as usize * 4;
+    assert!(attempts as usize <= bound, "{attempts} attempts in ten minutes (bound {bound})");
+    assert!(ids.iter().all(|id| !hub.outbox.get(id).unwrap().settled()), "all still kept");
 }

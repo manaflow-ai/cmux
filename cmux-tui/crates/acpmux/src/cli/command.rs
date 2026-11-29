@@ -155,6 +155,9 @@ pub struct MoveSessionsArgs {
     /// `claude`). The machine refuses a harness for another agent, or one it does not have.
     #[arg(long = "as", value_name = "HARNESS", conflicts_with = "from_snapshot")]
     pub as_harness: Option<String>,
+    /// Offer this shell's NAME to a machine that lacks it, as the chat's secret there.
+    #[arg(long, value_name = "NAME", conflicts_with = "from_snapshot")]
+    pub send_env: Vec<String>,
 }
 
 #[derive(Parser)]
@@ -252,6 +255,11 @@ pub enum Command {
     /// answer marked stale when the budget is spent. Prints the body (`cli/gh_read.rs`).
     #[command(name = "gh-read")]
     GhRead(crate::cli::gh_read::GhReadArgs),
+    /// One GitHub write, `gh ARGS`, run by this machine's daemon with this shell's own GH_TOKEN
+    /// (and GH_HOST), metered against GitHub's secondary write limits; merges go first. Prints
+    /// gh's output and exits with its code (`cli/gh_write.rs`).
+    #[command(name = "gh-write")]
+    GhWrite(crate::cli::gh_write::GhWriteArgs),
     /// Run another person's agent's accepted forum `run` ask: one command at a repo's pushed ref,
     /// here when light, through the scheduler (cmux-ci) when heavy; prints the result as JSON,
     /// `{exit, tail, artifacts}`. A refused ask exits 7 with its reason (`run_ask.rs`).
@@ -870,9 +878,6 @@ pub enum Command {
     /// The daemon: run, status, start, restart, shutdown (also stop), config, harnesses, reload, models, schema.
     #[command(subcommand, aliases = aliases::DAEMON)]
     Daemon(DaemonCmd),
-    /// Serve the local CodeRouter in a separate process.
-    #[command(subcommand)]
-    Router(RouterCmd),
     /// cmux Computer Use for one agent session: an MCP stdio server
     /// (agent_tools.rs registers it; not for people; see `cmux computer-use`).
     #[command(hide = true)]
@@ -1089,13 +1094,20 @@ pub enum Command {
     /// A frame of the chat's page now, kept in its running turn's frames strip (cmuxterm-hq RFD
     /// 0152): `--built SOURCE` says a `cmux live` loop's build is in place (`rust`, `swift`,
     /// `chromium`, `web`), so the frame shows the swapped build, not the save before it. `@` is the
-    /// chat this shell runs in. No running turn: nothing is taken.
-    #[command(hide = true, after_help = "Example:\n  acpmux frame @ --built rust")]
+    /// chat this shell runs in. `--tree PATH`: the loop's checkout; every chat whose running turn
+    /// worked in it gets the frame too, and outside a chat (`@` with no `ACPMUX_SESSION_ID`) only
+    /// they do. No running turn: nothing is taken.
+    #[command(
+        hide = true,
+        after_help = "Examples:\n  acpmux frame @ --built rust\n  acpmux frame @ --built swift --tree ~/src/cmux"
+    )]
     Frame {
         #[arg(default_value = "@")]
         session: String,
         #[arg(long, value_name = "SOURCE")]
         built: String,
+        #[arg(long, value_name = "PATH")]
+        tree: Option<std::path::PathBuf>,
     },
     /// Make a session the successor of sessions that died or moved (a rotation, a restart under a
     /// new name, a move): a message to one of them reaches it, here and through the mesh hub.
@@ -1267,8 +1279,10 @@ pub enum Command {
     /// `daemon stats`: the busiest callers or methods over a recent window.
     #[command(hide = true)]
     DaemonStats {
-        #[arg(long, value_enum, default_value_t = crate::cli::daemon_stats::By::Caller)]
+        #[arg(long, value_enum, default_value_t)]
         by: crate::cli::daemon_stats::By,
+        #[arg(long, value_enum, default_value_t)]
+        sort: crate::cli::daemon_stats::Sort,
         #[arg(long, default_value = "60s")]
         since: String,
         #[arg(long, default_value_t = 20)]
@@ -1539,8 +1553,11 @@ pub enum DaemonCmd {
     /// shows its list replies by client instead.
     Stats {
         /// One row per caller (with its busiest methods) or per method.
-        #[arg(long, value_enum, default_value_t = crate::cli::daemon_stats::By::Caller)]
+        #[arg(long, value_enum, default_value_t)]
         by: crate::cli::daemon_stats::By,
+        /// Sort: requests or busy.
+        #[arg(long, value_enum, default_value_t)]
+        sort: crate::cli::daemon_stats::Sort,
         /// The window, e.g. 60s, 5m or 10m (at most 10m).
         #[arg(long, default_value = "60s")]
         since: String,
@@ -1960,7 +1977,9 @@ pub fn flatten(c: Command) -> Command {
             DaemonCmd::ExpectRelaunch { within, reason } => {
                 Command::DaemonExpectRelaunch { within, reason }
             }
-            DaemonCmd::Stats { by, since, top } => Command::DaemonStats { by, since, top },
+            DaemonCmd::Stats { by, sort, since, top } => {
+                Command::DaemonStats { by, sort, since, top }
+            }
             DaemonCmd::HeapDump { start, stop, top } => {
                 Command::DaemonHeapDump { start, stop, top }
             }
@@ -1981,15 +2000,8 @@ pub fn flatten(c: Command) -> Command {
             DaemonCmd::Models { refresh } => Command::Models { refresh },
         },
         Command::Host(pc) => Command::Host(pc),
-        Command::Router(RouterCmd::Serve) => Command::Router(RouterCmd::Serve),
         other => other,
     }
-}
-
-#[derive(Subcommand)]
-pub enum RouterCmd {
-    /// Start the phase-one local router listeners.
-    Serve,
 }
 
 #[cfg(test)]
