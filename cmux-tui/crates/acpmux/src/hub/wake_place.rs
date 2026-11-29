@@ -229,18 +229,18 @@ impl Hub {
         let facts = Facts {
             live,
             max: Some(max),
-            held: crate::placement::held(Some(&registry), &machine),
+            held: crate::placement::held(Some(&*registry), &machine),
             pinned: !matches!(self.place_mode_of(session), crate::place_mode::PlaceMode::Auto),
             person: matches!(cause, Some("person" | "typing" | "click")),
             family: parent || children,
         };
         let verdict = if facts.max.is_some_and(|m| live as u64 >= m) || facts.held.is_some() {
-            self.peer_verdict(Some(&registry))
+            self.peer_verdict(Some(&*registry))
         } else {
             Value::Null
         };
-        let d = decide(&facts, &verdict, Some(&registry), &machine);
-        let on = crate::rebalance::conf(Some(&registry)).on_for(&machine);
+        let d = decide(&facts, &verdict, Some(&*registry), &machine);
+        let on = crate::rebalance::conf(Some(&*registry)).on_for(&machine);
         Some((facts, d, on))
     }
 }

@@ -75,6 +75,28 @@ impl Hub {
             None => Vec::new(),
         }
     }
+    /// The offered values of a move's finish that a start of the chat would lack here (RFD 0181
+    /// B7 step 10, `transfer_secrets.rs`), by its `envAsk` against the chat's manifest: a name
+    /// not lacking, or a finish with no `envAsk`, is not set. On with the move's offers
+    /// (`chat_secrets::move_offers_on`).
+    pub(in crate::hub) async fn offers_lacking(
+        &self,
+        offered: crate::chat_secrets::Offered,
+        params: &Value,
+        manifest: &Value,
+    ) -> crate::chat_secrets::Offered {
+        if offered.0.is_empty() {
+            return offered;
+        }
+        let on = crate::chat_secrets::move_offers_on();
+        let lacking = match hub_ask(params, manifest) {
+            Some(ask) => self.env_lacking_with(on, &ask, None).await,
+            None => Vec::new(),
+        };
+        crate::chat_secrets::Offered(
+            offered.0.into_iter().filter(|(n, _)| lacking.contains(n)).collect(),
+        )
+    }
 }
 
 /// The preflight-shaped manifest [`Hub::env_lacking_with`] reads, made from op `move`'s `envAsk`
