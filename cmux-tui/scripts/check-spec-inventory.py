@@ -680,8 +680,10 @@ SERVER_MODULES_OUTSIDE_RAW_SDK = frozenset(
 
 
 # Modules of cmux-tui-core that hold control-protocol serializers outside
-# src/server/ (the tree JSON, `tree_wire`: RFD 0174 server cycle step 2).
-WIRE_MODULES_BELOW_SERVER = ("tree_wire",)
+# src/server/ (the tree JSON, `tree_wire`: RFD 0174 server cycle step 2; the
+# Cloud machine state push and its `apps-cloud-machine` events,
+# `machine_state_push`: step 3b, cmux#64801).
+WIRE_MODULES_BELOW_SERVER = ("tree_wire", "machine_state_push")
 
 
 def server_module_sources() -> list[str]:
