@@ -438,6 +438,8 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_TEAM_CUSTOMIZATION, Request),
         untyped(method::MUX_TEAM_CUSTOMIZE, Request),
         untyped(method::MUX_TEAM_HANDOFF, Request),
+        untyped(method::MUX_TEAM_DOCS, Request),
+        untyped(method::MUX_TEAM_DOC, Request),
         untyped(method::MUX_HISTORY, Request),
         untyped(method::MUX_LAST, Request),
         untyped(method::MUX_SESSION_SEARCH, Request),

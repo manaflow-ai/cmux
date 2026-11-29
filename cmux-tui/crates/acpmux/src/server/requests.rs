@@ -4227,7 +4227,9 @@ async fn dispatch_method(
         | method::MUX_TEAM_SESSION_INFO
         | method::MUX_TEAM_CUSTOMIZATION
         | method::MUX_TEAM_CUSTOMIZE
-        | method::MUX_TEAM_HANDOFF => super::team::handle(hub, conn, m, &params).await,
+        | method::MUX_TEAM_HANDOFF
+        | method::MUX_TEAM_DOCS
+        | method::MUX_TEAM_DOC => super::team::handle(hub, conn, m, &params).await,
         method::MUX_REGISTER => {
             // Only a process of this machine, by the pid the kernel gave at accept: the session
             // registered is the one that process runs under, never one it names.

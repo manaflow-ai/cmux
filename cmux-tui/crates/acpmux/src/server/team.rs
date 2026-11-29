@@ -26,6 +26,9 @@ pub(super) async fn handle(
     if let Some(answer) = super::team_settings::handle(hub, conn, method, params).await {
         return answer;
     }
+    if let Some(answer) = super::team_docs::handle(hub, conn, method, params) {
+        return answer;
+    }
     let mesh =
         hub.mesh.get().ok_or_else(|| RpcError::internal("the mesh relay is not configured"))?;
     match method {

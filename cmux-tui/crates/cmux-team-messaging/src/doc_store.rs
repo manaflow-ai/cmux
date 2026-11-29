@@ -284,11 +284,22 @@ pub struct DocPage {
     pub viewers: Vec<Viewer>,
     /// The askers, for the owner only.
     pub requests: Vec<AccessRequest>,
+    /// Who holds a role besides the owner, for the owner only (each one a revoke).
+    pub grants: Vec<GrantRow>,
     /// The room's events from this call (joins, leaves, disconnects, grants), for the transport.
     pub events: Vec<RoomEvent>,
     /// An accepted RFD-draft suggestion: the PR it lands through.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pr_plan: Option<PrPlan>,
+}
+
+/// One granted role on a document.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GrantRow {
+    pub principal_id: String,
+    pub name: String,
+    pub role: DocRole,
 }
 
 /// What a viewer without a role sees: the title, and whether it may ask.
@@ -419,7 +430,10 @@ impl DocStore {
         let doc_kind = match new.rfd {
             None => DocKind::Shared,
             Some(RfdTarget { repo, path }) => {
-                if repo.is_empty() || path.is_empty() || repo.len() > MAX_PATH || path.len() > MAX_PATH
+                if repo.is_empty()
+                    || path.is_empty()
+                    || repo.len() > MAX_PATH
+                    || path.len() > MAX_PATH
                 {
                     return Err(DocStoreError::Bad("rfd"));
                 }
@@ -633,6 +647,18 @@ fn page(
         viewers: e.room.viewers(),
         requests: if is_owner {
             e.room.pending_requests().into_iter().cloned().collect()
+        } else {
+            Vec::new()
+        },
+        grants: if is_owner {
+            let roles = e.state.doc.roles.iter().filter(|(id, _)| **id != e.state.owner_id);
+            roles
+                .map(|(id, role)| GrantRow {
+                    principal_id: id.clone(),
+                    name: world.name(id),
+                    role: *role,
+                })
+                .collect()
         } else {
             Vec::new()
         },

@@ -234,6 +234,9 @@ fn access_requests_reach_the_owner_only() {
         5,
     ));
     assert!(approved.requests.is_empty());
+    assert!(approved.grants.iter().any(|g| g.principal_id == "ask" && g.role == DocRole::View));
+    assert!(approved.grants.iter().all(|g| g.principal_id != "owner"), "the owner is not a grant");
+    assert!(open(s.act(f.world(), f.p("ed"), &id, view(None), 5)).grants.is_empty(), "owner only");
     assert_eq!(open(s.act(f.world(), f.p("ask"), &id, view(None), 6)).role, DocRole::View);
 }
 
@@ -243,7 +246,14 @@ fn declined_agents_and_bridges_cannot_ask() {
     let mut s = DocStore::new();
     let id = open(s.create(f.world(), f.p("owner"), new_doc("x"), 0)).id;
     locked(s.act(f.world(), f.p("ask"), &id, DocAction::Request, 0));
-    locked(s.act(f.world(), f.p("owner"), &id, DocAction::Decline { principal_id: "ask".into() }, 1));
+    let owner = open(s.act(
+        f.world(),
+        f.p("owner"),
+        &id,
+        DocAction::Decline { principal_id: "ask".into() },
+        1,
+    ));
+    assert!(owner.requests.is_empty(), "a declined request leaves the owner's list");
     let page = locked(s.act(f.world(), f.p("ask"), &id, view(None), 2));
     assert!(!page.can_request);
     let again = s.act(f.world(), f.p("ask"), &id, DocAction::Request, 3);
@@ -322,7 +332,10 @@ fn an_rfd_draft_takes_suggestions_and_lands_through_a_pr() {
         f.world(),
         f.p("owner"),
         &page.id,
-        DocAction::Accept { update_id: "a".into(), suggestion_id: proposed.suggestions[0].id.clone() },
+        DocAction::Accept {
+            update_id: "a".into(),
+            suggestion_id: proposed.suggestions[0].id.clone(),
+        },
         0,
     ));
     let plan = accepted.pr_plan.expect("an accepted draft suggestion opens a PR");
