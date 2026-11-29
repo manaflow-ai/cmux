@@ -290,6 +290,28 @@ impl Hub {
         self.spawn_profile_read(meta, false, profile, defaults_env, None).await.map(|(p, ..)| p)
     }
 
+    /// The env `meta`'s agent runs with, as its spawn builds it ([`Self::spawn_profile_for`]:
+    /// the family defaults, the cmux Settings home, the preset, the chat store, the machine
+    /// sign-in's `HOME`/`CLAUDE_CONFIG_DIR`, the route), and whether it runs Claude Code. A reader
+    /// of the agent's own files (its transcript's usage, its subagents' transcripts) looks where
+    /// the agent writes only with this env: one rebuilt apart from the spawn drifted from it (the
+    /// usage pass left out the Settings home, the machine sign-in and the defaults, so such a chat
+    /// read as unmeasured, NOW `no_counters`, 2026-11-28). `None` when its spawn would refuse now.
+    pub(super) async fn launch_env(
+        &self,
+        meta: &SessionMeta,
+    ) -> Option<(bool, std::collections::BTreeMap<String, String>)> {
+        let (profile, defaults) = {
+            let cfg = self.config.read().await;
+            let profile =
+                super::resolve::session_profile(&cfg, &meta.harness, &meta.cwd, meta.remote_origin)
+                    .ok()?;
+            (profile, cfg.defaults_for(&meta.harness))
+        };
+        let p = self.spawn_profile_for(meta, &profile, &defaults.env).await.ok()?;
+        Some((p.kind == crate::config::HarnessKind::ClaudeStdio, p.env))
+    }
+
     /// `spawn_profile_for` on the owner's Cloud credential a chat launches with (the session
     /// pool's key and start for a hinted Cloud chat, `PrewarmShape`, cmux#45953).
     pub(super) async fn spawn_profile_with(
@@ -482,14 +504,22 @@ impl Hub {
         let claude_wrapper = crate::config::derive_family(&meta.harness, &p) == "claude"
             && !crate::claude_cloud_auth::launches_claude_itself(&p.argv);
         let requires_claude_team = requested_claude_team && !claude_wrapper;
-        let requires_claude_login = launch_requires_claude_machine_login(meta);
+        // Claude applies managed provider settings (a Cloud image's gateway login) over every
+        // launch env, so neither the machine's Claude login nor a delivered Anthropic key can
+        // take effect. Such a chat starts on that managed route instead of being refused.
+        let managed_route = crate::config::derive_family(&meta.harness, &p) == "claude"
+            && crate::claude_cloud_auth::managed_provider_override(&self.vm_marker_root());
+        let asked_claude_login = launch_requires_claude_machine_login(meta);
+        let requires_claude_login = asked_claude_login && !managed_route;
+        if asked_claude_login && managed_route {
+            tracing::warn!(session = %meta.id, code = "credentials.managed_route", "managed provider settings outrank the machine's Claude login: the agent keeps this machine's route");
+        }
         p.env.remove(crate::claude_cloud_auth::REQUIRED_TEAM);
         if requires_claude_team {
             p.env.insert("CMUX_CLAUDE_AUTH".into(), "team".into());
         } else if requires_claude_login {
             if crate::config::derive_family(&meta.harness, &p) != "claude"
                 || !crate::claude_cloud_auth::launches_claude_itself(&p.argv)
-                || crate::claude_cloud_auth::managed_provider_override(&self.vm_marker_root())
             {
                 return Err(claude_route_unavailable());
             }
@@ -512,18 +542,13 @@ impl Hub {
         {
             c.check_launch_destination()?;
             let family = crate::config::derive_family(&meta.harness, &p);
-            if c.uses_direct_anthropic_credential()
-                && family == "claude"
-                && crate::claude_cloud_auth::managed_provider_override(&self.vm_marker_root())
-            {
-                return Err(RpcError::invalid_params(
-                    "managed provider settings prevent this endpoint launch",
-                )
-                .with_data(serde_json::json!({"reason": "credentials.endpoint_unavailable"})));
-            }
-            let applied = crate::agent_credentials::apply(c, &family, &mut p.argv, &mut p.env);
             let names: Vec<&str> = c.names().collect();
-            if applied {
+            let outranked = c.uses_direct_anthropic_credential() && managed_route;
+            let applied =
+                !outranked && crate::agent_credentials::apply(c, &family, &mut p.argv, &mut p.env);
+            if outranked {
+                tracing::warn!(session = %meta.id, ?names, code = "credentials.managed_route", "managed provider settings outrank the delivered credential: the agent keeps this machine's route");
+            } else if applied {
                 tracing::info!(session = %meta.id, ?names, "agent launches on the owner's credential");
             } else if meta.credential_connection.is_some() {
                 return Err(RpcError::invalid_params(
@@ -535,6 +560,11 @@ impl Hub {
             }
             applied
         } else {
+            if credential.is_none() && !requires_claude_team && !requires_claude_login {
+                // A start with no delivered login (a restart's sleeping chat lost its memory-only
+                // one): the line the carrier chaos probe reads to tell that start apart.
+                tracing::info!(session = %meta.id, "agent launches with no delivered credential: it keeps this machine's route");
+            }
             false
         };
         // An explicit Cloud Claude auth choice takes precedence over a saved route binding.
@@ -692,7 +722,19 @@ impl Hub {
         };
         let claude_unchosen = claude_joined.is_some() && !claude_opted;
         let claude_join = claude_joined.filter(|_| claude_opted);
-        let resolved = match (claude_on_cloud || claude_join.is_some() || claude_unchosen)
+        // A remote-origin Claude on a joined machine: the hub's route is never its route (above),
+        // so one with no sign-in of its own fails here with the way out, rather than start Direct
+        // and answer "Not logged in" every turn (2026-11-28: `acpmux new --machine HOST -m
+        // claude/opus` from a peer). Keychain sign-ins are never read, so not on macOS.
+        let claude_remote_joined = claude_launch
+            && !claude_on_cloud
+            && meta.remote_origin
+            && !cfg!(target_os = "macos")
+            && crate::joined_model_plane::now().is_some();
+        let resolved = match (claude_on_cloud
+            || claude_join.is_some()
+            || claude_unchosen
+            || claude_remote_joined)
             .then(|| crate::agent::resolved_profile_env(&p))
         {
             Some(Ok(env)) => Some(env),
@@ -761,6 +803,20 @@ impl Hub {
                 tracing::warn!(session = %meta.id, code = "joined_model_plane.no_sign_in", "claude on this joined machine has no sign-in and no choice");
                 return Err(RpcError::invalid_params(crate::joined_model_plane::no_sign_in()));
             }
+            if claude_remote_joined
+                && let Ok(flag) = &flag
+                && crate::claude_cloud_auth::remote_joined_without_sign_in(
+                    &inputs,
+                    &env,
+                    flag.as_ref(),
+                    cwd,
+                )
+            {
+                tracing::warn!(session = %meta.id, code = "joined_model_plane.remote_no_sign_in", "a remote-origin claude on this joined machine has no sign-in of its own");
+                return Err(RpcError::invalid_params(
+                    crate::joined_model_plane::remote_no_sign_in(),
+                ));
+            }
             let pair = match &flag {
                 Ok(_) if requires_claude_team => {
                     crate::claude_cloud_auth::required_team_pair(
@@ -827,6 +883,14 @@ impl Hub {
                 _ => None,
             };
             let pair = pair.filter(|_| !matches!(joined, Some(None)));
+            // Own mode on a Cloud machine: the machine plane's fill must not route it.
+            if claude_on_cloud && pair.is_none() {
+                crate::claude_cloud_auth::drop_plane_pair(
+                    &mut p.env,
+                    &env,
+                    &crate::cloud_model_plane::machine_plane(),
+                );
+            }
             if let (Some(pair), Ok(flag)) = (pair, &flag) {
                 let headers = match &joined {
                     Some(Some((proxy, headers))) => {

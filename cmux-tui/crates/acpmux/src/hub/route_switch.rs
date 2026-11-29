@@ -20,7 +20,6 @@ impl Hub {
         let (dir, _) = crate::routes::places(&*self.config.read().await);
         let found = crate::routes::find(dir.as_deref(), route_id)
             .map_err(|e| RpcError::invalid_params(format!("route {route_id}: {}", e.message())))?;
-        found.check_local_launch().map_err(|e| route_error(&e))?;
         if !found.serves(family) {
             return Err(RpcError::invalid_params(format!(
                 "route {route_id} does not serve the {family} harness"
@@ -80,7 +79,6 @@ impl Hub {
             _ => None,
         };
         let Some((id, scope)) = routes::spawn_route(
-            dir.as_deref(),
             &bindings,
             session.unwrap_or_default(),
             workspace,
@@ -119,15 +117,10 @@ impl Hub {
         let moved = route.clone();
         let before = route_account::home_var(&family).and_then(|var| env.get(var).cloned());
         let fam = family.clone();
-        let marker_root = self.vm_marker_root();
-        let spawn_env = env.clone();
-        let route_env = tokio::task::spawn_blocking(move || {
-            let gateway = cloud_gateway(&marker_root, &spawn_env);
-            routes::env_for_on(&route, &fam, &state, gateway.as_deref())
-        })
-        .await
-        .map_err(|e| RpcError::internal(e.to_string()))?
-        .map_err(|e| route_error(&e))?;
+        let route_env = tokio::task::spawn_blocking(move || routes::env_for(&route, &fam, &state))
+            .await
+            .map_err(|e| RpcError::internal(e.to_string()))?
+            .map_err(|e| route_error(&e))?;
         routes::apply(env, &route_env);
         let chatgpt = moved.file.kind == routes::RouteKind::ChatgptPlan;
         if chatgpt {
@@ -486,15 +479,11 @@ impl Hub {
             // where it is.
             let family = crate::config::derive_family(&meta.harness, profile);
             let state2 = state.clone();
-            let marker_root = self.vm_marker_root();
             let found = found.clone();
-            tokio::task::spawn_blocking(move || {
-                let gateway = cloud_gateway(&marker_root, &Default::default());
-                routes::env_for_on(&found, &family, &state2, gateway.as_deref())
-            })
-            .await
-            .map_err(|e| RpcError::internal(e.to_string()))?
-            .map_err(|e| route_error(&e))?;
+            tokio::task::spawn_blocking(move || routes::env_for(&found, &family, &state2))
+                .await
+                .map_err(|e| RpcError::internal(e.to_string()))?
+                .map_err(|e| route_error(&e))?;
         }
         if let (Some(found), Some(profile)) = (&found, &profile)
             && route_account::has_home(&meta)
@@ -607,17 +596,8 @@ impl Hub {
         self.child_for(session).await.map(|_| ())
     }
 
-    /// A restart left for a turn's end (a route switch, an update's `restart_harnesses`, an
-    /// unproven host's `restart_unproven`) when work runs below the chat as its turn ends
-    /// (`idle.rs` `holds_work_below`: a background subagent or process, a sub-session at work),
-    /// which the harness's exit would end: it waits. The agent restarts once nothing runs in it
-    /// (`Session::respawn_when_quiet`), or at the end of a later turn that leaves nothing below;
-    /// `route_switch` stays set for that turn. True when it waits.
-    ///
-    /// Before, the turn's end restarted it whatever ran below, though `restart_harnesses` says
-    /// such a session keeps its agent: on cosmic-gray (2026-11-26) a coordinator's agent ended at
-    /// 11:54, 12:19, 12:39 and 13:38Z, each at its first turn end after a cmux NIGHTLY install
-    /// and the restart that followed, and about 15 background subagents with it each time.
+    /// Defer a route switch or harness update at turn end while its child still hosts work.
+    /// The quiet reaper can take over once the work ends, or a later turn can finish the switch.
     pub(super) fn restart_waits_for_work_below(self: &Arc<Self>, session: &Session) -> bool {
         if !self.holds_work_below(session) {
             return false;
@@ -707,30 +687,15 @@ impl Hub {
 impl Hub {
     /// An adopted agent whose host (an older build) recorded no caller token
     /// cannot prove its session, so its sub-session tools are refused. It
-    /// restarts as `acpmux session restart` asks, in the same conversation
-    /// and keeping its sub-sessions, once it is between turns: a recovered
-    /// turn ends its process when it ends (`hosts.rs`), a later turn moves it
-    /// before the next one (`turns.rs`), and an idle agent ends now and starts
-    /// again at its next prompt. Never during a turn or an open permission
-    /// prompt.
+    /// hibernates only after the idle gates and process census find no work. The next
+    /// prompt starts it with a caller token on the same conversation, keeping its
+    /// sub-sessions. A turn ending alone is not proof that it is quiet.
     pub(super) fn restart_unproven(self: &Arc<Self>, session: &Arc<Session>, proven: bool) {
         if proven {
             return;
         }
-        tracing::info!(session = %session.id, "adopted agent has no caller token this daemon knows (an older host build): restarting it between turns for its sub-session tools");
-        session.route_switch.store(true, Ordering::SeqCst);
-        let hub = self.clone();
-        let session = session.clone();
-        tokio::spawn(async move {
-            let _turn = session.turn_lock.lock().await;
-            if hub.route_child_is_idle(&session)
-                && !session.read_meta(super::credentials::claude_login_needs_restart)
-                && !hub.restart_waits_for_work_below(&session)
-                && session.route_switch.swap(false, Ordering::SeqCst)
-            {
-                hub.detach_child(&session).await;
-            }
-        });
+        tracing::info!(session = %session.id, "adopted agent has no caller token this daemon knows (an older host build): waiting for quiet to restart it for its sub-session tools");
+        self.respawn_when_quiet_required(session);
     }
 }
 
@@ -747,7 +712,6 @@ fn local_chatgpt_route(
         return None;
     }
     let (id, _) = routes::spawn_route(
-        dir,
         &routes::bindings(home),
         &meta.id,
         meta.session_env.get("CMUX_WORKSPACE_ID").map(String::as_str),
@@ -813,7 +777,6 @@ impl Hub {
         // The route the spawn ran on (`routes::spawn_route`); a profile's own only for codex,
         // whose logins this moves between.
         let bound = routes::spawn_route(
-            dir.as_deref(),
             &routes::bindings(&state),
             &session.id,
             workspace,
@@ -878,9 +841,9 @@ impl Hub {
                     session,
                     "mux",
                     "route_changed",
-                    json!({"from": id, "to": next.id, "when": "after-turn", "reason": "fallback"}),
+                    json!({"from": id, "to": next.id, "when": "when-quiet", "reason": "fallback"}),
                 );
-                session.route_switch.store(true, Ordering::SeqCst);
+                self.respawn_when_quiet_required(session);
                 out.set_path(&["fallback", "applied"], json!(true));
             }
         }
@@ -954,19 +917,6 @@ pub(crate) fn route_error(e: &routes::RouteError) -> RpcError {
         Some(reason) => base.with_data(json!({"reason": reason})),
         None => base,
     }
-}
-
-/// This machine's model plane origin when it is a cmux Cloud machine
-/// (`routes::cloud_gateway_origin`), read with the spawn's env over the daemon's.
-fn cloud_gateway(
-    root: &std::path::Path,
-    env: &std::collections::BTreeMap<String, String>,
-) -> Option<String> {
-    let var =
-        |k: &str| env.get(k).cloned().or_else(|| std::env::var(k).ok()).filter(|v| !v.is_empty());
-    let home =
-        var("HOME").map(std::path::PathBuf::from).or_else(dirs::home_dir).unwrap_or_default();
-    routes::cloud_gateway_origin(root, &home, &var)
 }
 
 #[cfg(test)]
