@@ -573,6 +573,9 @@ pub struct Conn {
     caller: std::sync::OnceLock<String>,
     /// The session a first unix `initialize` named with a token that did not prove it.
     pub(super) unproven_caller: std::sync::OnceLock<String>,
+    /// The machine name a peer link's `initialize` declared (`caller_stats::peer_machine`):
+    /// a stats label only, never a proof.
+    pub(super) peer_machine: std::sync::OnceLock<String>,
     /// What a first unix `initialize` declared about its caller (`cli_caller.rs`); unset for a
     /// client that is no acpmux CLI and declared nothing.
     declared: std::sync::OnceLock<crate::cli_caller::Declared>,
@@ -866,6 +869,7 @@ impl Conn {
             pid,
             proven: session.as_ref().is_some_and(|(_, proven)| *proven),
             session: session.map(|(id, _)| id),
+            host: self.peer_machine.get().cloned(),
         }
     }
 
@@ -1369,10 +1373,10 @@ pub async fn listen_unix(hub: Arc<Hub>, path: PathBuf) -> Result<()> {
 pub(crate) use unix_bind::bind_daemon_unix;
 #[cfg(unix)]
 pub use unix_bind::bind_unix;
-#[cfg(unix)]
-pub(crate) use unix_bind::peer_uid_allowed;
 #[cfg(all(test, unix))]
 use unix_bind::tighten_socket_dir;
+#[cfg(unix)]
+pub(crate) use unix_bind::{peer_uid_allowed, stream_peer_uid};
 
 #[cfg_attr(not(any(feature = "tailnet", feature = "hub-carrier")), allow(unused_imports))]
 pub(crate) use crate::accept_errors::accept_ends_listener;

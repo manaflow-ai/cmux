@@ -967,7 +967,8 @@ impl Peer {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let hello = serde_json::json!({"protocolVersion": 1, "clientCapabilities": {},
             "clientInfo": {"name": super::CLIENT_NAME, "version": crate::hub::VERSION},
-            "_meta": {"acpmux": {"observer": true}}});
+            "_meta": {"acpmux": {"observer": true,
+                crate::caller_stats::PEER_MACHINE_FIELD: crate::pairing::machine_name()}}});
         let line =
             crate::rpc::Message::request(id, crate::rpc::method::INITIALIZE, hello).to_line();
         (id, line.trim_end_matches('\n').to_owned())

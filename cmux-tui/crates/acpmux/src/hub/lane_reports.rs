@@ -458,12 +458,12 @@ fn last_reply(events: &[Value]) -> Option<String> {
     }
     let mut end = t.items.len();
     while end > 0
-        && !matches!(&t.items[end - 1], Item::Assistant { text } if !text.trim().is_empty())
+        && !matches!(t.items.get(end - 1), Some(Item::Assistant { text }) if !text.trim().is_empty())
     {
         end -= 1;
     }
     let mut parts: Vec<&str> = Vec::new();
-    for item in t.items[..end].iter().rev() {
+    for item in t.items.get(..end).unwrap_or_default().iter().rev() {
         match item {
             Item::Assistant { text } => parts.push(text),
             Item::User { steer: true, .. } => {}
