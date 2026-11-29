@@ -119,6 +119,7 @@ print("ERW chat widget config " + json.dumps(receipt), flush=True)
 # Effective settings are checked after launch; preserve the failed-row artifact.
 PY
 fi
+eval "$("$side" cli-env "$name")"  # the copy's CLI at the copy, not the runner's acpmux
 "$side" launch "$name" >&2 || exit 3
 python3 scripts/measure/ext-rows-nightly.py --app "$app" --pid-file "$CMUX_SIDE_ROOT/$name/pid" \
   --control-socket "$("$side" socket "$name")" --mcp-config "$config" \

@@ -2422,10 +2422,9 @@ pub(super) fn send(
 /// The longest one [`status`] waits on the machine (`acp wait` inside one `cloud exec`).
 pub(super) const MAX_STATUS_WAIT_SECONDS: u64 = WAIT_SLICE_SECONDS;
 
-/// `cloud chat status|last` / `cloud_chat_status`: the chat's newest turn after `after` (any turn
-/// without it), waiting on the machine up to `wait_seconds` for it to end. `state` is `starting`
-/// (no turn after `after` yet), `running`, `permission_waiting` (the agent asks the person in the
-/// chat's tab), `ended` (with `reply`) or `failed`.
+/// `cloud chat status|last`: the newest turn after `after` (any without it), waited on up to
+/// `wait_seconds`. `state`: `starting` (none yet), `running`, `permission_waiting`, `ended` (with
+/// `reply`), `failed` (with `message`).
 pub(super) fn status(
     runner: &mut dyn Runner,
     machine_id: &str,
@@ -2483,6 +2482,9 @@ pub(super) fn status(
     answer.set("state", json!(state));
     if let Some(turn) = &turn {
         answer.set("turn", turn.value.clone());
+        if state == "failed" {
+            answer.set("message", json!(turn_failure_message(turn)));
+        }
         if turn.ended
             && polled.get("lastexit").map(|code| code.trim()) == Some("0")
             && let Some(text) = reply(polled.get("last"))

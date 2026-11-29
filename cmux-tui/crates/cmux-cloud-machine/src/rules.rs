@@ -79,6 +79,25 @@ pub fn holds_connect(machine: &Machine, origin: Origin, app_link: bool) -> bool 
     shown.is_changing() && !(origin == Origin::User && app_link && shown == Status::Starting)
 }
 
+/// What a person's resume does with `record` while it waits to dial (`waiting`, cmux#66354): the
+/// start's answer comes after the provider call, often after the guest already runs (30 s pauses:
+/// answered p50 4.8 s and up to 23 s, running 3.1 s), so the app link dials on the first record that
+/// reads the machine started (`starting` or `running`) instead of on that answer; the relay parks the
+/// connect until the guest registers. A record the platform still reads paused keeps waiting, since a
+/// dial there is refused (`cloud.machine.paused`); one whose resume settled elsewhere (no change
+/// shown, not started: a rolled-back start) stops waiting without a dial.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct ResumeDial {
+    pub dial: bool,
+    pub waiting: bool,
+}
+
+pub fn resume_dial(record: &Machine, waiting: bool) -> ResumeDial {
+    let started = matches!(record.status, Status::Starting | Status::Running);
+    let waits = waiting && !started && record.shown_status().is_changing();
+    ResumeDial { dial: waiting && started, waiting: waits }
+}
+
 /// The ids of the store's `machines` the account's list did not name (`listed`): made since,
 /// kept for a pin (the plan's `stored`), never picked. Never one the server failed or is
 /// removing, which may stay in the store after the list dropped it.
