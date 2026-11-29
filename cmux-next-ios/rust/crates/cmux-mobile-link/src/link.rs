@@ -395,6 +395,13 @@ pub struct OpenRequest {
     /// [`crate::classes::CLASSES_LANE`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery: Option<Delivery>,
+    /// Braid class 3 (RFD 0164, RFD 0229 "Next 6"): scrollback, history
+    /// replay, files. Both sides queue the channel's frames behind every
+    /// bulk channel ([`Class::Background`]), so a history chunk never sits
+    /// ahead of a terminal's live output. Absent unless set; an older peer
+    /// ignores the field and sends the replies as bulk, as before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub background: bool,
 }
 
 /// `close` payload.
@@ -436,6 +443,11 @@ enum Class {
     Input,
     /// Everything else, round robin per channel.
     Bulk,
+    /// Braid class 3 (scrollback, history replay): round robin per channel
+    /// like bulk, but only while no bulk frame waits, except one
+    /// [`DATA_CHUNK`] turn once it has waited [`BACKGROUND_FLOOR`], so a
+    /// terminal that never stops printing does not starve it.
+    Background,
 }
 
 impl From<Lane> for Class {
@@ -447,6 +459,23 @@ impl From<Lane> for Class {
     }
 }
 
+impl Class {
+    /// A channel's class: `background` (class 3) only applies to a bulk
+    /// channel; an input channel stays input.
+    fn of(lane: Lane, background: bool) -> Self {
+        match lane {
+            Lane::Bulk if background => Self::Background,
+            lane => Self::from(lane),
+        }
+    }
+}
+
+/// The longest a background frame waits behind bulk before it gets one
+/// [`DATA_CHUNK`] turn anyway: at 16 KiB per 250 ms, a floor of about
+/// 64 KiB/s for history under a terminal that never goes quiet, and at most
+/// one chunk (about 1.3 ms at 100 Mbit/s) ahead of live output per floor.
+const BACKGROUND_FLOOR: Duration = Duration::from_millis(250);
+
 /// Main stream and input lane.
 const MAIN: usize = 0;
 const INPUT: usize = 1;
@@ -455,11 +484,25 @@ const INPUT: usize = 1;
 struct Queues {
     control: VecDeque<Frame>,
     input: VecDeque<Frame>,
-    bulk: HashMap<u32, VecDeque<Frame>>,
-    /// Bulk channels with queued frames, in round-robin order. The channel
+    bulk: Tier,
+    /// Class 3 channels ([`Class::Background`]), sent after `bulk`.
+    background: Tier,
+    /// When the background tier last sent (or began waiting with nothing
+    /// sent): past [`BACKGROUND_FLOOR`] it takes one turn ahead of bulk.
+    background_since: Option<Instant>,
+    /// Queued payload bytes per channel (input and bulk).
+    bytes: HashMap<u32, usize>,
+    shutdown: bool,
+}
+
+/// Round-robin channels of one class (bulk, background).
+#[derive(Default)]
+struct Tier {
+    queues: HashMap<u32, VecDeque<Frame>>,
+    /// Channels with queued frames, in round-robin order. The channel
     /// whose turn it is now is not in it but in `turn`.
     turns: VecDeque<u32>,
-    /// The bulk channel whose turn it is, with the bytes it may still send
+    /// The channel whose turn it is, with the bytes it may still send
     /// in this turn. A turn is [`DATA_CHUNK`] bytes, not one frame: frames
     /// smaller than a chunk (a terminal's echo, one key at a time) go
     /// together in one turn, so a channel of small frames gets the same
@@ -467,9 +510,51 @@ struct Queues {
     /// an echo got one key per 16 KiB of another channel's output, and on a
     /// link slower than 16 KiB per key its backlog grew without end.
     turn: Option<(u32, usize)>,
-    /// Queued payload bytes per channel (input and bulk).
-    bytes: HashMap<u32, usize>,
-    shutdown: bool,
+}
+
+impl Tier {
+    fn is_empty(&self) -> bool {
+        self.queues.is_empty()
+    }
+
+    fn push(&mut self, frame: Frame) {
+        let channel = frame.channel;
+        let queue = self.queues.entry(channel).or_default();
+        if queue.is_empty() && self.turn.is_none_or(|(turn, _)| turn != channel) {
+            self.turns.push_back(channel);
+        }
+        queue.push_back(frame);
+    }
+
+    /// The next frame, round robin per channel by bytes: the channel
+    /// whose turn it is goes on while its next frame fits what is left of
+    /// its [`DATA_CHUNK`]; then the next channel's turn starts (its first
+    /// frame always goes).
+    fn pop(&mut self) -> Option<Frame> {
+        if let Some((channel, left)) = self.turn.take() {
+            let queue = self.queues.get_mut(&channel).expect("a turn has a queue");
+            let size = queue.front().expect("a turn has a frame").queue_bytes();
+            if size <= left {
+                let frame = queue.pop_front().expect("a turn has a frame");
+                if queue.is_empty() {
+                    self.queues.remove(&channel);
+                } else {
+                    self.turn = Some((channel, left - size));
+                }
+                return Some(frame);
+            }
+            self.turns.push_back(channel);
+        }
+        let channel = self.turns.pop_front()?;
+        let queue = self.queues.get_mut(&channel).expect("a turn has a queue");
+        let frame = queue.pop_front().expect("a turn has a frame");
+        if queue.is_empty() {
+            self.queues.remove(&channel);
+        } else {
+            self.turn = Some((channel, DATA_CHUNK.saturating_sub(frame.queue_bytes())));
+        }
+        Some(frame)
+    }
 }
 
 enum Next {
@@ -510,13 +595,15 @@ impl Outbox {
                 queues.input.push_back(frame);
             }
             Class::Bulk => {
-                let channel = frame.channel;
-                *queues.bytes.entry(channel).or_default() += frame.queue_bytes();
-                let queue = queues.bulk.entry(channel).or_default();
-                if queue.is_empty() {
-                    queues.turns.push_back(channel);
+                *queues.bytes.entry(frame.channel).or_default() += frame.queue_bytes();
+                queues.bulk.push(frame);
+            }
+            Class::Background => {
+                *queues.bytes.entry(frame.channel).or_default() += frame.queue_bytes();
+                if queues.background.is_empty() {
+                    queues.background_since = Some(Instant::now());
                 }
-                queue.push_back(frame);
+                queues.background.push(frame);
             }
         }
     }
@@ -616,33 +703,19 @@ impl Outbox {
         Some(Next::Frame(frame))
     }
 
-    /// The next bulk frame, round robin per channel by bytes: the channel
-    /// whose turn it is goes on while its next frame fits what is left of
-    /// its [`DATA_CHUNK`]; then the next channel's turn starts (its first
-    /// frame always goes).
+    /// The next bulk or background frame: bulk first, unless background
+    /// has waited [`BACKGROUND_FLOOR`] (then one background frame, and the
+    /// floor's clock starts again).
     fn pop_bulk(queues: &mut Queues) -> Option<Frame> {
-        if let Some((channel, left)) = queues.turn.take() {
-            let queue = queues.bulk.get_mut(&channel).expect("a turn has a queue");
-            let size = queue.front().expect("a turn has a frame").queue_bytes();
-            if size <= left {
-                let frame = queue.pop_front().expect("a turn has a frame");
-                if queue.is_empty() {
-                    queues.bulk.remove(&channel);
-                } else {
-                    queues.turn = Some((channel, left - size));
-                }
-                return Some(frame);
-            }
-            queues.turns.push_back(channel);
-        }
-        let channel = queues.turns.pop_front()?;
-        let queue = queues.bulk.get_mut(&channel).expect("a turn has a queue");
-        let frame = queue.pop_front().expect("a turn has a frame");
-        if queue.is_empty() {
-            queues.bulk.remove(&channel);
+        let starved = !queues.background.is_empty()
+            && queues.background_since.is_some_and(|since| since.elapsed() >= BACKGROUND_FLOOR);
+        let frame = if starved || queues.bulk.is_empty() {
+            let frame = queues.background.pop()?;
+            queues.background_since = (!queues.background.is_empty()).then(Instant::now);
+            frame
         } else {
-            queues.turn = Some((channel, DATA_CHUNK.saturating_sub(frame.queue_bytes())));
-        }
+            queues.bulk.pop()?
+        };
         Some(frame)
     }
 
