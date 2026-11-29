@@ -102,9 +102,11 @@ jobs:
           out="$RUNNER_TEMP/parity"
           status=0
           # instant_perf (small vs god, cmux-next-ios/design/instant-perf.md) runs alone after.
+          # scrolling_up_after_a_rotation: a scroll-up step at 100k rows under one frame (it was
+          # ignored-only and regressed unseen to 45 ms; about 1 s to run).
           PARITY_OUT="$out" cargo test --locked --release -p cmux-terminal-projection -- --nocapture --test-threads=2 --skip projection_small_vs_god || status=$?
           CMUX_INSTANT_PERF_OUT="$out" cargo test --locked --release -p cmux-terminal-projection --test instant_perf -- --nocapture || status=$?
-          PARITY_OUT="$out" cargo test --locked --release -p cmux-terminal-projection --test bench -- --ignored --nocapture layout_change || status=$?
+          PARITY_OUT="$out" cargo test --locked --release -p cmux-terminal-projection --test bench -- --ignored --nocapture layout_change scrolling_up_after_a_rotation || status=$?
           for f in "$out/parity.md" "$out/resize.md" "$out/phone_width.md" "$out/layout.md"; do
             [ -f "$f" ] && { cat "$f"; echo; } >> "$GITHUB_STEP_SUMMARY"
           done

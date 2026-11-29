@@ -164,6 +164,19 @@ gets it: a later push (`synchronize`) falls back to the usual rule (cheap until 
 landing tier at open, the same minutes as asking to land at open (lane-9's CI-minutes goal: a push after open must not
 pay the tier again). About 12 ask PRs a day. A draft stays cheap. CI_ASK_LANDING=0 turns it off.
 
+Land pulse rule (goal ci-runner-min-per-day-50k): land-judge on a lane VM cannot take `ready-to-land` off (the
+lane-gh broker refuses it), so it asks for the land tier with a `full-ci` pulse instead (tools/land_judge/engine.py
+label_lane_pulse: added, then taken off a second later). Into feat-cmux-next that `labeled` event is the land's own
+handoff, not a request for the full tier: a `full-ci` added to a pull request that already carries `ready-to-land`
+and taken off before GitHub built the event (its payload lists no `full-ci`) routes exactly as `ready-to-land` added
+would (labels_of leaves the pulse's `full-ci` out, so the hourly full tier
+rule lands it on the affected tier and `cmux/land-tier` posts success). The full tier still runs hourly on
+feat-cmux-next's head (cmux-next-hourly-full-tier.yml), the backstop, and a red there is bisected to the PR. The pulse
+ran the full tier on every lane VM land: about 25.7k pr-router and 11.6k rust-workspaces runner-min a day on
+11-28. `full-ci` kept on, on a PR without `ready-to-land`, or into another base still gives the full tier.
+CI_FULL_CI_LAND_PULSE=0 gives the pulse the full tier again. Leo, 2026-11-21: "de facto, im asking for 99% fewer
+minutes of ci time, period."; "whatever we need to cut, we cut."
+
 Switches: the repository variable CI_FULL_CI_ONE_SHOT=0 makes `full-ci` sticky again (every head of a labelled PR
 full); the repository variable CI_LAND_TIER=0 turns the land rule off (every ready head is full again); the
 repository variable CI_DRAFT_CHEAP_TIER=0 (passed in as $CI_DRAFT_CHEAP_TIER) gives every draft head
@@ -199,6 +212,7 @@ ASK_ID = re.compile(r"\bask-[0-9a-f]{10}\b")
 ASK_ACTIONS = frozenset({"opened", "reopened", "ready_for_review"})
 LAND_STATUS = "cmux/land-tier"  # the commit status the land rule's heads carry (pr-router.yml posts it)
 ONE_SHOT_VAR = "CI_FULL_CI_ONE_SHOT"  # 0: full-ci is sticky again (the one-shot full-ci rule above)
+LAND_PULSE_VAR = "CI_FULL_CI_LAND_PULSE"  # 0: land's full-ci pulse gets the full tier again (the land pulse rule above)
 # The start of the land carry rule's reason: pr_router.land_status posts success for a head whose reason starts so.
 CARRY_REASON = "land tier carried"
 # The full-ci base merge carry rule's reasons: FULL_CARRY_REASON for a workflow that runs nothing (pr_router.land_status
@@ -313,14 +327,9 @@ def sync_merge(facts: dict | None) -> bool:
 
 def green_previous(runs: list | None) -> bool:
     """Whether a commit's Actions runs (the runs API's `workflow_runs`) are all green: the newest run of each
-    workflow ended in GREEN. No runs, or any run not completed, is not green."""
-    newest: dict = {}
-    for run in runs or []:
-        if not isinstance(run, dict):
-            return False
-        key = str(run.get("path") or run.get("workflow_id") or run.get("name") or "")
-        if key not in newest or int(run.get("id") or 0) > int(newest[key].get("id") or 0):
-            newest[key] = run
+    workflow that did anything (newest_runs: a skipped run does not hide an earlier verdict) ended in GREEN. No runs,
+    or any run not completed, is not green."""
+    newest = newest_runs(runs)
     return bool(newest) and all(run.get("status") == "completed" and run.get("conclusion") in GREEN
                                 for run in newest.values())
 
@@ -409,6 +418,21 @@ def land_status_at(repo: str, sha: str, token: str) -> str | None:
     return states[0] if states else ""  # the combined status lists each context's newest status once
 
 
+def land_pulse(event: dict, switch: str | None = None) -> bool:
+    """Land pulse rule: whether EVENT is land's `full-ci` pulse on a ready-to-land head into feat-cmux-next, which routes
+    as `ready-to-land` added (the module docstring): a `labeled` event adding `full-ci` to a ready pull request from
+    this repository whose payload carries `ready-to-land` and no longer `full-ci` (taken off at once, as the pulse
+    does; one kept on is a request for the full tier), with SWITCH (default $CI_FULL_CI_LAND_PULSE) on."""
+    on = os.environ.get(LAND_PULSE_VAR, "1") if switch is None else switch
+    if (on or "1").strip() == "0" or event.get("action") != "labeled":
+        return False
+    if str((event.get("label") or {}).get("name") or "") != FULL_CI or not land_rule_applies(event):
+        return False
+    pr = event.get("pull_request") or {}
+    payload = {str(label.get("name") or "") for label in pr.get("labels") or []}
+    return LAND_LABEL in payload and FULL_CI not in payload
+
+
 def labels_of(event: dict) -> set[str]:
     """The PR's labels for EVENT: the payload's list, plus the label a `labeled` event added. GitHub fills the payload's
     list when it sends the event, not when the label went on, so a label taken off right after (land-judge's full-ci
@@ -417,6 +441,8 @@ def labels_of(event: dict) -> set[str]:
     pipeline, and land-judge refused matrix_missing again; every lane VM land of an iOS link PR stopped there."""
     pr = event.get("pull_request") or {}
     labels = {str(label.get("name") or "") for label in pr.get("labels") or []}
+    if land_pulse(event):
+        return labels  # land's own handoff: its full-ci is already off again, so it routes as ready-to-land added
     if event.get("action") == "labeled":
         added = str((event.get("label") or {}).get("name") or "")
         if added:
@@ -488,8 +514,9 @@ def same_head_rule_applies(event: dict, switch: str = "1") -> bool:
     `labeled` event) to a ready head into feat-cmux-next from this repository (land_rule_applies), no `full-ci` on the
     PR, switch on."""
     added = str((event.get("label") or {}).get("name") or "")
-    return ((switch or "1").strip() != "0" and event.get("action") == "labeled" and added == LAND_LABEL
-            and FULL_CI not in labels_of(event) and land_rule_applies(event))
+    return ((switch or "1").strip() != "0" and event.get("action") == "labeled"
+            and (added == LAND_LABEL or land_pulse(event)) and FULL_CI not in labels_of(event)
+            and land_rule_applies(event))
 
 
 def same_head_carried(decided: tuple[str, str]) -> bool:
@@ -623,13 +650,20 @@ def workflow_file(ref: str | None) -> str:
 
 
 def newest_runs(runs: list | None) -> dict:
-    """{workflow path: the newest run of it} for a commit's Actions runs; {} when a run is not a dict."""
+    """{workflow path: the newest run of it} for a commit's Actions runs; {} when a run is not a dict. A run that
+    concluded `skipped` (the workflow's `if:` ruled the event out, e.g. a PR body `edited` event) did nothing, so it
+    is the newest only when no run of that workflow at the commit did anything: it never hides an earlier verdict.
+    cmux#66206 at 24e25b3f4a: pr-router.yml's run 46224822372 failed (its ios fast verdict hung), a later body edit
+    started run 46228835848, skipped, and the next base merge read "every run green" and carried cmux/land-tier and
+    cmux/ios-fast success over the failed iOS tests."""
     newest: dict = {}
     for run in runs or []:
         if not isinstance(run, dict):
             return {}
         key = str(run.get("path") or run.get("workflow_id") or run.get("name") or "")
-        if key not in newest or int(run.get("id") or 0) > int(newest[key].get("id") or 0):
+        have = newest.get(key)
+        rank = (run.get("conclusion") != "skipped", int(run.get("id") or 0))
+        if have is None or rank > (have.get("conclusion") != "skipped", int(have.get("id") or 0)):
             newest[key] = run
     return newest
 
@@ -654,6 +688,14 @@ def land_affected(decided: tuple[str, str]) -> bool:
     """Whether DECIDED is the hourly full tier rule's cheap tier for a landing head: its green verdict is the land's
     (pr_router.land_status posts cmux/land-tier success on it)."""
     return decided[0] == "cheap" and str(decided[1]).startswith(LAND_AFFECTED_REASON)
+
+
+def land_ask_held(decided: tuple[str, str]) -> bool:
+    """Whether DECIDED is the land-ask rule's cheap tier: a later push of a ready-to-land pull request, whose full
+    tier waits for land's pulse. land-judge's iOS gate (rules/ios_tier.py, before land_tier) refuses a pending
+    `cmux/ios-fast` and never reaches that pulse, so the iOS fast verdict alone must still run at such a head
+    (pr_router.route; 2026-11-29: cmux#64037 sat pending 50+ min at 61cd686c)."""
+    return decided[0] == "cheap" and str(decided[1]).startswith(LAND_ASK_REASON)
 
 
 HEAVY_AT_LAND_REASON = "heavy at land (CI_HEAVY_AT_LAND=1)"
@@ -1041,10 +1083,17 @@ def decide_with_facts(event_name: str, event: dict) -> tuple[tuple[str, str], di
     wanted = (pull and (idle_switch.strip() != "0" or sync_switch.strip() != "0" or green_wanted or carry_wanted
                         or rerun_wanted) and not full_ci_applies(event, one_shot))
     facts = head_facts(event) if wanted else None
+    read_runs: dict[tuple[str, str], list | None] = {}  # one actions/runs read per commit per run (green, rerun, carry)
+
+    def runs_once(repo: str, sha: str, token: str) -> list | None:
+        if (repo, sha) not in read_runs:
+            read_runs[(repo, sha)] = runs_at(repo, sha, token)
+        return read_runs[(repo, sha)]
+
     if facts and facts.get("base_merge_only") and (green_wanted or rerun_wanted):
         if idle_switch.strip() == "0" or not idle(facts, time.time()):
-            runs = runs_at(os.environ.get("GITHUB_REPOSITORY", ""), str(facts.get("previous") or ""),
-                           os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or "")
+            runs = runs_once(os.environ.get("GITHUB_REPOSITORY", ""), str(facts.get("previous") or ""),
+                             os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or "")
             facts = {**facts, "previous_green": green_previous(runs) if runs is not None else None}
             if rerun_wanted and runs is not None:
                 workflow = workflow_file(os.environ.get("GITHUB_WORKFLOW_REF"))
@@ -1058,7 +1107,7 @@ def decide_with_facts(event_name: str, event: dict) -> tuple[tuple[str, str], di
         previous = str(facts.get("previous") or "")
         token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
         landed = land_status_at(repo, previous, token) == "success"
-        runs = runs_at(repo, previous, token) if landed else None
+        runs = runs_once(repo, previous, token) if landed else None
         facts = {**facts, "previous_landed": landed and runs is not None and green_previous(runs)}
     return tier(event_name, event, switch, facts, None, idle_switch, land_switch, sync_switch, green_switch,
                 carry_switch, land_full_switch, labelled_switch, rerun_switch, "0", heavy_at_land_switch,
