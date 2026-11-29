@@ -293,8 +293,8 @@ fn gated<R>(f: impl FnOnce() -> R) -> R {
     crate::tool_env::sync_scope(env, f)
 }
 
-/// Asks that hand the person a reversible decision, paraphrased from agent reports before Leo's
-/// remedial messages (leo-workspace meter, self-block, 2026-11-28/29).
+/// Asks that hand the person a reversible decision, paraphrased from agent asks that drew a
+/// correction (2026-11-28/29).
 const OURS: &[&str] = &[
     "Should I merge the fix now or wait for the nightly?",
     "May we restart the gateway on the second host?",
