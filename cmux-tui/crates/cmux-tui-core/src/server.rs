@@ -140,9 +140,7 @@ mod agent_cli_job;
 #[cfg(unix)]
 mod agent_inventory;
 #[cfg(unix)]
-mod agent_session_attach;
-#[cfg(unix)]
-pub(crate) use agent_session_attach::ENDPOINT_HARNESS_CAPABILITIES;
+pub(crate) mod agent_session_attach;
 #[cfg(unix)]
 mod machine_chats;
 #[cfg(unix)]
@@ -185,7 +183,6 @@ pub(crate) use input_qos::current_thread_qos as current_input_thread_qos;
 pub(crate) use input_qos::raise_this_thread as raise_input_thread_qos;
 mod line_connection;
 mod line_value;
-pub(crate) mod tree_reply_flight;
 pub(crate) mod tree_reply_text;
 use command_args::{
     parse_direction, parse_split_dir, parse_zoom_mode, present_nullable, workspace_mutation,
