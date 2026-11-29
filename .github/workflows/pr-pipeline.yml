@@ -238,10 +238,10 @@ jobs:
           TIER: ${{ (vars.CI_PR_PIPELINE_TIER || 'pr') != 'full' && !contains(github.event.pull_request.labels.*.name, 'full-ci') && 'pr' || 'full' }}
           ROUTER_ONLY: ${{ inputs.only }}
           # guard-steps-reached (scripts/ci/guards_reached.sh) reads a red step's recorded base verdict from
-          # feat-cmux-next's push run instead of re-running it on the base. vars.CI_GUARDS_REACHED_BASE_VERDICTS=1
-          # turns it on; unset or 0 re-runs every red on the base, as before, and passes no token to the steps.
-          CI_GUARDS_REACHED_BASE_VERDICTS: ${{ vars.CI_GUARDS_REACHED_BASE_VERDICTS || '0' }}
-          GH_TOKEN: ${{ vars.CI_GUARDS_REACHED_BASE_VERDICTS == '1' && github.token || '' }}
+          # feat-cmux-next's push run instead of re-running it on the base. On by default;
+          # vars.CI_GUARDS_REACHED_BASE_VERDICTS=0 re-runs every red on the base, as before, and passes no token.
+          CI_GUARDS_REACHED_BASE_VERDICTS: ${{ vars.CI_GUARDS_REACHED_BASE_VERDICTS || '1' }}
+          GH_TOKEN: ${{ vars.CI_GUARDS_REACHED_BASE_VERDICTS != '0' && github.token || '' }}
           # Leo, 2026-11-21: "de facto, im asking for 99% fewer minutes of ci time, period." A blocking step that went
           # red ends the launching of further steps (253 of 493 runs of this job were red 11-28 17-20Z, 3835 of 6006
           # runner-min). Off when the base is red in tooling-tests (a base red must not hide a head-only red behind
@@ -1054,6 +1054,9 @@ jobs:
       # nothing for a verify/ change. So a hosted Mac fetches blobless and leaves it out; ios-fast-verdict-seed.yml
       # checks out the same way, so the seed's recorded directory listings match. An owned Mac reuses one
       # workspace across every job, so it keeps the full checkout. CI_IOS_FAST_SPARSE_CHECKOUT=0 turns this off.
+      # Kit tests read verify/agent-cli-hybrid/ from disk (AgentCLIHybridProofTests, 1.6 MB), so it stays in: without
+      # it every CmuxMobileLiveTests verdict on a hosted Mac failed (cmux#65051, run 46207514062).
+      # tests/test_ios_fast_sparse_keeps_test_fixtures.py fails when a kit test reads a verify/ path left out.
       - name: Checkout the merge commit (hosted Mac, without verify/ media)
         if: ${{ format('{0}', vars.CI_IOS_FAST_SPARSE_CHECKOUT) != '0' && (startsWith(runner.name, 'blacksmith') || runner.environment == 'github-hosted') }}
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -1066,6 +1069,7 @@ jobs:
           sparse-checkout: |
             /*
             !/cmux-next-ios/verify/
+            /cmux-next-ios/verify/agent-cli-hybrid/
           sparse-checkout-cone-mode: false
       - name: Checkout the merge commit
         if: ${{ !(format('{0}', vars.CI_IOS_FAST_SPARSE_CHECKOUT) != '0' && (startsWith(runner.name, 'blacksmith') || runner.environment == 'github-hosted')) }}
