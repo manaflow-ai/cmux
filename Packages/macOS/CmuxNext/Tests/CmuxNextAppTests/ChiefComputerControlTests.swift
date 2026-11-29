@@ -202,13 +202,16 @@ struct ChiefComputerControlTests {
         var next = commands.makeAsyncIterator()
         try await source.takeOver()
         #expect(store.state(.machine("vm-cursor"))?.holder == .human)
-        #expect(await next.next() == HomeChiefComputerRoute.machineChiefCursorHideCommand)
-        try await #require(source.send)(.key("Return"))
+        let hid = await next.next()
+        #expect(hid == HomeChiefComputerRoute.machineChiefCursorHideCommand)
+        let send = try #require(source.send)
+        try await send(.key("Return"))
         let key = await next.next()
         #expect(key?.contains("cu_front press_key") == true, "\(key ?? "")")
         try await source.handBack()
         try await source.takeOver()
-        #expect(await next.next() == HomeChiefComputerRoute.machineChiefCursorHideCommand, "each Take Over hides it, Give Back runs nothing")
+        let hidAgain = await next.next()
+        #expect(hidAgain == HomeChiefComputerRoute.machineChiefCursorHideCommand, "each Take Over hides it, Give Back runs nothing")
     }
 
     /// A machine's hold ends by itself ten minutes after the person's last input, computed when read
