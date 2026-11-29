@@ -5,7 +5,8 @@
 //! ([`crate::engine::Engine::preview_capture`], which checks the policy
 //! for every frame), scaled down, and sent to the hub as JPEG. A window
 //! whose pixels did not change sends no frame; nothing is captured while no
-//! card runs or nobody watches (the hub streams no window then).
+//! card runs or nobody watches (the hub streams no window then), and a done
+//! card's window is only checked for its close.
 //! cmux Remote's Swift worker streams with ScreenCaptureKit instead
 //! (`PreviewStreams.swift`).
 
@@ -36,11 +37,17 @@ pub enum Capture {
 /// Where the frames come from (the engine; a test's own).
 pub trait FrameSource: Send + Sync {
     fn preview_capture(&self, window: &str) -> Capture;
+    /// Whether `window` is still open (no pixels read): a done card's
+    /// window is only watched for its close.
+    fn window_open(&self, window: &str) -> bool;
 }
 
 impl FrameSource for crate::engine::Engine {
     fn preview_capture(&self, window: &str) -> Capture {
         crate::engine::Engine::preview_capture(self, window)
+    }
+    fn window_open(&self, window: &str) -> bool {
+        crate::engine::Engine::preview_window_open(self, window)
     }
 }
 
@@ -155,6 +162,14 @@ fn run(shared: &Shared) {
             last_generation = Some(generation);
         }
         for window in &windows {
+            // A done card's later frames are the person's, never shown: only its close counts.
+            if !hub.running(window) {
+                last.remove(window);
+                if !frames.window_open(window) {
+                    hub.window_closed_for_generation(window, generation);
+                }
+                continue;
+            }
             match frames.preview_capture(window) {
                 Capture::Frame(frame) => {
                     let Some((hash, jpeg)) = encode(&frame, long_side) else { continue };

@@ -218,6 +218,16 @@ extension AppServices {
     /// cmux Remote (docs/cmux-remote.md): the daemon's signed host for Computer Use and Screen
     /// Sharing; ``CmuxRemoteService`` does the work, this only passes it the app's parts.
     func startCmuxRemote(_ settings: SettingsController) {
+        // In every build, before cmux Remote starts or not: the daemon sends its Computer Use worker's activity and
+        // previews (cmux Remote's in a DEV build; in Release and NIGHTLY, which embed no cmux Remote, the daemon's own
+        // worker in the Screen Sharing helper), so the menu bar's agent rows and the live preview work in both.
+        // The worker's agent sessions: the menu bar icon's dot while one acts, and an open menu's row.
+        cmuxRemote.followComputerUseActivity(daemon.store) { [weak self] acting in
+            self?.menuBarExtra.computerUseActive = acting
+            self?.menuBarExtra.computerUseSessionsChanged()
+        }
+        // The window each agent drives, live, in that agent's own chat or terminal pane.
+        computerUsePreviews.follow(daemon.store)
         let auth = cloud.auth
         guard let devices = cmuxRemote.start(bundleID: environment.launch.bundleID ?? "com.cmuxterm.app.next", loginKeychain: loginKeychain, deviceHub: deviceHub, pages: macScreenPages,
                                              tokens: { try await auth.tokens().access }) else { return }
@@ -246,13 +256,6 @@ extension AppServices {
             return CmuxRemoteComputerUsePolicy(policy: snapshot.computerUse.policyConfigJSON(), cursorAnimates: animates,
                                                cursorSpeed: speed.timeScale > 0 ? 1 / speed.timeScale : 1)
         }
-        // The worker's agent sessions: the menu bar icon's dot while one acts, and an open menu's row.
-        cmuxRemote.followComputerUseActivity(daemon.store) { [weak self] acting in
-            self?.menuBarExtra.computerUseActive = acting
-            self?.menuBarExtra.computerUseSessionsChanged()
-        }
-        // The window each agent drives, live, in that agent's own chat or terminal pane.
-        computerUsePreviews.follow(daemon.store)
     }
 
     /// The device hub follows the hub address (`deviceHub.url` in DEV builds) and the cmux account.

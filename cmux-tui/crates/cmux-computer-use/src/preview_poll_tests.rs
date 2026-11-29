@@ -30,6 +30,9 @@ impl FrameSource for Frames {
             None => Capture::Closed,
         }
     }
+    fn window_open(&self, window: &str) -> bool {
+        self.windows.lock().unwrap().contains_key(window)
+    }
 }
 
 fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
@@ -111,6 +114,9 @@ fn nothing_is_captured_without_a_running_card() {
     let after = *frames.captures.lock().unwrap();
     std::thread::sleep(Duration::from_millis(600));
     assert_eq!(*frames.captures.lock().unwrap(), after, "a done card streams nothing");
+    // Its window closing still drops it.
+    frames.windows.lock().unwrap().remove("7");
+    wait_for("the done card to go", || !hub.streaming().contains(&"7".to_string()));
 }
 
 #[test]
