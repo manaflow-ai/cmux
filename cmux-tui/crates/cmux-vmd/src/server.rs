@@ -27,7 +27,7 @@ use axum::Json;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
@@ -86,7 +86,7 @@ pub fn router_with(
             move |req: Request, next: Next| {
                 let sweep = Arc::clone(&sweep);
                 async move {
-                    let delete = req.method() == axum::http::Method::DELETE;
+                    let delete = req.method() == Method::DELETE;
                     let resp = next.run(req).await;
                     if delete && resp.status().is_success() {
                         sweep.sweep();
