@@ -2146,6 +2146,7 @@ dependencies = [
  "plist",
  "serde",
  "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -2969,7 +2970,7 @@ dependencies = [
 
 [[package]]
 name = "cmux-rd-host"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "cc",
  "cmux-encode",
@@ -3765,6 +3766,7 @@ dependencies = [
  "glob",
  "ignore",
  "libc",
+ "mimalloc",
  "notify",
  "parking_lot",
  "plist",
@@ -3913,6 +3915,7 @@ dependencies = [
  "cmux-url-input",
  "cmux-usage-patterns",
  "crossbeam-channel",
+ "fancy-regex 0.16.2",
  "flate2",
  "fs4",
  "futures-util",
