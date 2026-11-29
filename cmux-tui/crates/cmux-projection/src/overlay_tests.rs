@@ -91,6 +91,8 @@ impl Fetch for Fake {
     }
 }
 
+/// The most files one readahead batch asks for, by default.
+const BATCH_FILES: usize = crate::tune::DEFAULT_READAHEAD_FILES;
 const BIG: u64 = 9 * 1024 * 1024;
 
 fn big_bytes() -> Vec<u8> {
