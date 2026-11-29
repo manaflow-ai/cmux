@@ -7,7 +7,7 @@ name: cmux-next sidebar bench
 # with Chiefs on a fleet Mac and fails when one misses its budget:
 #   SidebarChiefLagTests       SidebarLagBench ticks and SidebarScrollBench with SidebarChiefFixture (1104 rows,
 #                              5 Chiefs owning every chat, a ~160 KB settings file), before and after lines
-#   ChiefFaceFlushBenchTests   one full sidebar flush at that scale (run once its file is on the head)
+#   ChiefFaceFlushBenchTests   one full sidebar flush at that scale, worst of 3 under 250 ms
 #   SidebarBridgeBytesPerRowTests  bytes Swift hands Rust per sidebar row (BridgeByteMeter, cmux#63912), 2 KB a row
 # The benches take seconds; the fleet build of CmuxNext is most of the job.
 #
@@ -27,7 +27,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: cmux-next-sidebar-bench-${{ github.event.pull_request.number || github.ref }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
+  group: cmux-next-sidebar-bench-${{ github.event.pull_request.number || github.ref }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}${{ github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) && format('-{0}-{1}', github.event.label.name, github.event.pull_request.head.sha) || '' }}
   cancel-in-progress: true
 
 jobs:
