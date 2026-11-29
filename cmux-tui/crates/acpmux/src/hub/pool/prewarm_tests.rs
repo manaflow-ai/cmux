@@ -69,24 +69,7 @@ async fn a_claim_waiting_on_a_warming_entry_is_seen_by_its_warm_call() {
     let root = tempfile::tempdir().unwrap();
     let store = crate::store::LocalStore::new(root.path().join("sessions"), 64 * 1024).unwrap();
     let hub = Hub::new(crate::config::Config::default(), Box::new(store));
-    let key = |auth: &str| PoolKey {
-        origin: Origin::Local,
-        cwd: std::path::PathBuf::from("/a"),
-        harness: "claude".into(),
-        preset: None,
-        args: Vec::new(),
-        system_prompt_sha256: None,
-        auth: auth.into(),
-        account: None,
-        machine: None,
-        prompt_suggestions: None,
-        tool_servers: String::new(),
-        settings_file: std::path::PathBuf::new(),
-        model: None,
-        effort: None,
-        binding: None,
-    };
-    let (a, b) = (key("a"), key("b"));
+    let (a, b) = (super::key_tests::key("a"), super::key_tests::key("b"));
     assert!(!hub.pool_claim_waits(&a));
     let arrived = hub.pool.claim_arrived.notified();
     {
