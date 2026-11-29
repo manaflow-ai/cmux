@@ -29,7 +29,10 @@ fn only_an_unplaced_create_is_a_bypass() {
 
 #[test]
 fn why_is_the_launchers_text_else_unrouted() {
-    assert_eq!(why_of(Some(&json!({"placeWhy": "  reviewer fan-out  "}))).as_deref(), Some("reviewer fan-out"));
+    assert_eq!(
+        why_of(Some(&json!({"placeWhy": "  reviewer fan-out  "}))).as_deref(),
+        Some("reviewer fan-out")
+    );
     assert_eq!(why_of(Some(&json!({"placeWhy": " "}))), None);
     assert_eq!(why_of(None), None);
     let long = "x".repeat(1000);
@@ -76,8 +79,11 @@ fn the_ledger_reads_back_since_and_per_launcher() {
     write_to(&path, &line(10, None, "Local connection 1", "unrouted"));
     write_to(&path, &line(20, Some("s1"), "session s1", "unrouted"));
     write_to(&path, &line(30, Some("s1"), "session s1", "pinned_over_cap"));
-    std::fs::write(previous(&path), "{\"at\": 5, \"who\": \"old\", \"bypass\": \"unrouted\"}\nnot json\n")
-        .unwrap();
+    std::fs::write(
+        previous(&path),
+        "{\"at\": 5, \"who\": \"old\", \"bypass\": \"unrouted\"}\nnot json\n",
+    )
+    .unwrap();
     std::fs::OpenOptions::new().append(true).open(&path).unwrap().write_all(b"{torn").unwrap();
     assert_eq!(read(&path, 0).len(), 4);
     let since = read(&path, 15);
