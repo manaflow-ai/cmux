@@ -9,9 +9,6 @@ on:
       - "backend/catalog/cloud-vectors.json"
       - "cmux-tui/Cargo.*"
       - ".github/workflows/cmux-cloud-cli.yml"
-      # Scripts and actions its steps run (as on push).
-      - ".github/actions/setup-cmux-tui-rust/action.yml"
-      - "scripts/ci/warnings_policy.py"
   push:
     branches: [main]
     paths:
@@ -21,9 +18,6 @@ on:
       - "backend/catalog/cloud-vectors.json"
       - "cmux-tui/Cargo.*"
       - ".github/workflows/cmux-cloud-cli.yml"
-      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
-      - ".github/actions/setup-cmux-tui-rust/action.yml"
-      - "scripts/ci/warnings_policy.py"
   workflow_dispatch:
 permissions:
   contents: read

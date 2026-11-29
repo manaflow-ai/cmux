@@ -34,11 +34,6 @@ on:
       - web/scripts/cmux-vm-image/chief-host.ts
       - scripts/cmux-next/cloud-chief-check.ts
       - .github/workflows/cloud-chief-machine.yml
-      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
-      - .github/actions/runner-cargo-home/action.yml
-      - .github/actions/setup-cmux-tui-rust/action.yml
-      - scripts/ci/toolchain-r2.sh
-      - scripts/ci/upload-r2-object.py
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
     branches: [feat-cmux-next]
@@ -58,11 +53,6 @@ on:
       - web/scripts/cmux-vm-image/chief-host.ts
       - scripts/cmux-next/cloud-chief-check.ts
       - .github/workflows/cloud-chief-machine.yml
-      # Scripts and actions its steps run (as on push).
-      - .github/actions/runner-cargo-home/action.yml
-      - .github/actions/setup-cmux-tui-rust/action.yml
-      - scripts/ci/toolchain-r2.sh
-      - scripts/ci/upload-r2-object.py
 
 permissions:
   contents: read

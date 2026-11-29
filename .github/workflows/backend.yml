@@ -42,18 +42,6 @@ on:
       - .github/workflows/backend-migrations.yml
       - scripts/cmux-next/release/prod-promote.ts
       - scripts/cmux-next/release/production-approvals.json
-      # Scripts and actions its steps run (as on push).
-      - .github/actions/cargo-build-r2/action.yml
-      - .github/actions/setup-cmux-tui-rust/action.yml
-      - .github/actions/tree-result/action.yml
-      - .github/actions/zig-global-cache/action.yml
-      - scripts/ci/api-workerd-shard.sh
-      - scripts/ci/api_workerd_infra_shards.py
-      - scripts/ci/cargo_target_strip.py
-      - scripts/ci/git_fetch_retry.py
-      - scripts/ci/toolchain-r2.sh
-      - scripts/cmux-next/release/lint.ts
-      - scripts/cmux-next/release/worker-release.ts
   push:
     branches: [feat-cmux-next, main]
     paths:
@@ -83,18 +71,6 @@ on:
       - .github/workflows/backend-migrations.yml
       - scripts/cmux-next/release/prod-promote.ts
       - scripts/cmux-next/release/production-approvals.json
-      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
-      - .github/actions/cargo-build-r2/action.yml
-      - .github/actions/setup-cmux-tui-rust/action.yml
-      - .github/actions/tree-result/action.yml
-      - .github/actions/zig-global-cache/action.yml
-      - scripts/ci/api-workerd-shard.sh
-      - scripts/ci/api_workerd_infra_shards.py
-      - scripts/ci/cargo_target_strip.py
-      - scripts/ci/git_fetch_retry.py
-      - scripts/ci/toolchain-r2.sh
-      - scripts/cmux-next/release/lint.ts
-      - scripts/cmux-next/release/worker-release.ts
   workflow_dispatch:
     inputs:
       target:

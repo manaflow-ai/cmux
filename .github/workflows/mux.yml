@@ -15,8 +15,6 @@ on:
     paths:
       - mux/**
       - .github/workflows/mux.yml
-      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
-      - scripts/ci/toolchain-r2.sh
   workflow_dispatch:
 
 permissions:

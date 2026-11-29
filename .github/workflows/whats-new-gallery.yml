@@ -22,16 +22,6 @@ on:
       # A planner change plans again what is still missing (it only renders pictures not on pr-media).
       - ".github/workflows/whats-new-gallery.yml"
       - "scripts/cmux-next/media/whats-new-gallery.py"
-      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
-      - ".github/actions/playwright-apt-cache/action.yml"
-      - ".github/actions/pr-media-publish/action.yml"
-      - ".github/actions/setup-cmux-tui-rust/action.yml"
-      - "scripts/ci/ensure-system-chrome.sh"
-      - "scripts/ci/pr_media_gate.py"
-      - "scripts/ci/toolchain-r2.sh"
-      - "scripts/gallery-matrix/runner.ts"
-      - "webviews/scripts/gallery/manifest.ts"
-      - "webviews/scripts/gallery/notes.ts"
   workflow_dispatch:
     inputs:
       all:
