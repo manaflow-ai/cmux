@@ -24,6 +24,7 @@ import { mkdtempSync, mkdirSync, readdirSync, chmodSync, existsSync, appendFileS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Api, passwordSignIn, resolveBackend, scrub, STACK } from "./cloud-journey.ts";
+import { mintInstallToken } from "./cloud-fork-placement.ts";
 
 const env = process.env;
 const STAGING_PLATFORM = "https://cmux-platform-staging.debussy.workers.dev";
@@ -35,7 +36,11 @@ const summary = (line: string) => {
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `${scrub(line, secrets)}\n`);
 };
 
+// Cleanup's platform calls need a live install token: renew it first (the run may have outlived it).
+let beforeCleanups: (() => Promise<void>) | undefined;
 async function runCleanups() {
+  await beforeCleanups?.().catch((e) => say(`cleanup: token renew failed: ${(e as Error).message}`));
+  beforeCleanups = undefined;
   while (cleanups.length) {
     const [what, fn] = cleanups.pop()!;
     try {
@@ -65,6 +70,18 @@ const platform = (env.CMUX_PLATFORM_ORIGIN || STAGING_PLATFORM).replace(/\/$/, "
 const { access } = await passwordSignIn(STACK[backend.stack], email!, password!);
 secrets.push(access);
 const run = env.GITHUB_RUN_ID || String(Date.now());
+// cmux-platform's machine routes take a cmux access token with a team claim, not the Stack session (run
+// 46257241683: `cmux machine placement status` answered 401 "a cmux access token with a team claim is
+// required"). An install of this run's own, as the app mints it, renewed before start-chat, revoked at the end.
+const api = new Api(backend.api);
+api.bearer = access;
+const ensured = await api.op("user.ensure", {}, `joined-${run}-ensure`);
+const install = await mintInstallToken(api, backend.api, String(ensured?.id ?? ensured?.user?.id ?? ""), `jn-${run}`);
+let platformToken = install.token;
+secrets.push(platformToken);
+cleanups.push(["install revoked", async () => {
+  await api.op("install.revoke", { install: install.id }, `joined-${run}-install-revoke`);
+}]);
 const name = `cmux-test-joined-${run}`;
 
 // A private home: acpmux refuses a state dir that is not owner-only or has a writable ancestor.
@@ -77,9 +94,14 @@ mkdirSync(podsDir, { mode: 0o700 });
 const childEnv = {
   ...env,
   CMUX_DOGFOOD_STACK_PASSWORD: "",
-  CMUX_CLOUD_ACCESS_TOKEN: access,
+  CMUX_CLOUD_ACCESS_TOKEN: platformToken,
   CMUX_CLOUD_API_URL: backend.api,
   CMUX_PLATFORM_ORIGIN: platform,
+};
+beforeCleanups = async () => {
+  platformToken = await install.renew();
+  secrets.push(platformToken);
+  childEnv.CMUX_CLOUD_ACCESS_TOKEN = platformToken;
 };
 
 function sh(prog: string, args: string[], opts: { input?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv } = {}) {
@@ -103,7 +125,7 @@ function lastJson(text: string): any {
 async function call(method: string, path: string, body?: unknown) {
   const r = await fetch(`${platform}${path}`, {
     method,
-    headers: { authorization: `Bearer ${access}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+    headers: { authorization: `Bearer ${platformToken}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await r.text();
@@ -208,8 +230,10 @@ if (!heartbeat) await fail("no capacity heartbeat from the joined host within 12
 
 // 6. Start a chat and wait for its reply.
 let madeVm: string | undefined;
-const api = new Api(backend.api);
-api.bearer = access;
+// The install token lasts minutes; start-chat may run 10 more.
+platformToken = await install.renew();
+secrets.push(platformToken);
+childEnv.CMUX_CLOUD_ACCESS_TOKEN = platformToken;
 cleanups.push(["cloud machine deleted (if any)", async () => {
   if (madeVm) await api.deleteMachine(madeVm, `${name}-delete-${madeVm}`);
 }]);
