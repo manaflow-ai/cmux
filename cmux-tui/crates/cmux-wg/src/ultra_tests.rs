@@ -829,10 +829,10 @@ fn class_media_reads_the_peers_loss_report() {
     let mut ultra = UltraUnderlay::new(Box::new(script), UltraMode::SETTING, Arc::default());
     ultra.window.add(LossSample { lost: 0, received: 1000, ..LossSample::default() });
     assert!(!ultra.class_loss(Priority::Media));
-    ultra.set_peer_lossy(true);
+    ultra.trade_loss(true);
     assert!(ultra.class_loss(Priority::Media));
     assert!(!ultra.class_loss(Priority::Screen), "screen state still reads its own window");
-    ultra.set_peer_lossy(false);
+    ultra.trade_loss(false);
     assert!(!ultra.class_loss(Priority::Media));
 }
 
@@ -844,7 +844,7 @@ fn the_lossy_report_has_hysteresis() {
     let mut ultra = UltraUnderlay::new(Box::new(script), UltraMode::Off, Arc::default());
     let mut add = |ultra: &mut UltraUnderlay, lost, received| {
         ultra.window.add(LossSample { lost, received, ..LossSample::default() });
-        ultra.inbound_lossy()
+        ultra.trade_loss(false)
     };
     assert!(!add(&mut ultra, 1, 9), "one of ten is too few to report");
     assert!(add(&mut ultra, 2, 188), "3 of 200 is above 1 %");

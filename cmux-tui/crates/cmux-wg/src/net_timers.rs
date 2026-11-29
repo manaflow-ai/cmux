@@ -199,9 +199,8 @@ impl Driver {
         // loss, since the sender's window sees only the other direction; the
         // peer's report reaches the underlay here, the pass after its hello.
         if crate::ultra::media_follows_class() {
-            let lossy = self.underlay.inbound_lossy();
+            let lossy = self.underlay.trade_loss(self.negotiation.peer_lossy());
             self.negotiation.report_lossy(lossy);
-            self.underlay.set_peer_lossy(self.negotiation.peer_lossy());
         }
         let Some(auto) = self.auto.as_mut() else { return };
         let sample = self.underlay.take_loss();

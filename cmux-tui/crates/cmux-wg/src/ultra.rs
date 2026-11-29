@@ -932,16 +932,13 @@ impl UltraUnderlay {
         self.window.lossy_for(priority == Priority::Media)
     }
 
-    /// Whether to tell the peer this side loses more than 1 % on the way in
+    /// Take the peer's latest report of its loss on the way in, and return
+    /// whether to tell the peer this side loses more than 1 % on the way in
     /// ([`InboundLoss::report`]).
-    pub(crate) fn inbound_lossy(&mut self) -> bool {
+    pub(crate) fn trade_loss(&mut self, peer_lossy: bool) -> bool {
         self.fold_loss();
+        self.window.set_peer(peer_lossy);
         self.window.report()
-    }
-
-    /// The peer's latest hello said whether it loses more than 1 % on the way in.
-    pub(crate) fn set_peer_lossy(&mut self, lossy: bool) {
-        self.window.set_peer(lossy);
     }
 
     fn send_with(&mut self, datagram: &[u8], priority: Option<Priority>) {
