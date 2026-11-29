@@ -25,10 +25,24 @@ pub const SCHEMA: &str = "acpmux-cells/v1";
 /// The statuses a session holds a lane in.
 const LIVE: [&str; 3] = ["running", "ready", "waiting"];
 
-/// The host a listing row runs on: its `qualifiedSessionId`'s prefix before `/`, canonical.
-fn row_host(row: &Value) -> Option<String> {
-    let q = row.get("qualifiedSessionId")?.as_str()?;
-    let (host, _) = q.split_once('/')?;
+/// The host a listing row runs on, canonical: its `qualifiedSessionId`'s prefix before `/`,
+/// else its `peer`. This machine's own rows carry the prefix `local` (and no `peer`), so they
+/// count for `own`, the name `acpmux ls --host` takes for them too: counted as `local` they
+/// matched no registry machine, and the host the report runs on read 0 live (hetzner-2,
+/// 2026-11-29: `cells` said 0 of 24 with 36 live sessions there, so placement packed it blind).
+/// A peer row the relay lists with no qualified id (`via: relay`) counts for its `peer`.
+fn row_host(row: &Value, own: &str) -> Option<String> {
+    let qualified = row
+        .get("qualifiedSessionId")
+        .and_then(Value::as_str)
+        .and_then(|q| q.split_once('/'))
+        .map(|(host, _)| host)
+        .filter(|h| !h.is_empty());
+    let peer = row.get("peer").and_then(Value::as_str).filter(|p| !p.is_empty());
+    let host = match qualified.or(peer)? {
+        "local" => own,
+        h => h,
+    };
     (!host.is_empty()).then(|| crate::placement::canonical(host))
 }
 
@@ -48,15 +62,16 @@ fn kept_off(registry: &Value, names: &[String], lanes: &Value) -> Option<String>
     crate::placement::stopped(machine)
 }
 
-/// The cell report for `sessions` (fleet listing rows) against `registry` at `now_ms`.
+/// The cell report for `sessions` (fleet listing rows) against `registry` at `now_ms`, read
+/// on the machine named `own`.
 ///
 /// Only lane hosts are listed: registry machines with a `lanes` object. A row whose host is
 /// not a lane host is counted in `liveElsewhere`. With no registry there are no lane hosts,
 /// and every live row counts there.
-pub fn report(registry: Option<&Value>, sessions: &[Value], now_ms: u64) -> Value {
+pub fn report(registry: Option<&Value>, sessions: &[Value], now_ms: u64, own: &str) -> Value {
     let mut live_by_host: Map<String, Value> = Map::new();
     for row in sessions.iter().filter(|r| row_live(r)) {
-        if let Some(h) = row_host(row) {
+        if let Some(h) = row_host(row, own) {
             let n = live_by_host.get(&h).and_then(Value::as_u64).unwrap_or(0);
             live_by_host.insert(h, json!(n + 1));
         }

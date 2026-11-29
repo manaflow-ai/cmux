@@ -15,6 +15,10 @@
 #               fixture. `test` names the Rust test (a cmux_next_ test, so the daemon-tests step runs it) that
 #               loads every fixture through the real reader and fails when the writer's shape is not the newest
 #               fixture's: a changed struct ships with its new fixture, and the old ones still load.
+#               `downgrade` says what an older build does with the newer data after a rollback: reads (opens it,
+#               keeps what it cannot decode), refuses (declines to open it, leaves it as it is) or one-way (changed
+#               in place; `backup` names the copy a rollback restores), with a `downgrade_note`. Required once the
+#               entry is new or its version changes (cmuxterm-hq RFD draft persisted-format-migrations).
 #   rebuild     Derived data the next build recomputes; losing it across an update costs time, not work. `why`
 #               says so.
 #   unreviewed  Listed when this file was made (2026-11-25), not yet given a policy. A pull request that changes

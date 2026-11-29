@@ -382,6 +382,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 class _LimitHandler(http.server.BaseHTTPRequestHandler):
     """Refuses the tokens in `spent` for the rate limit (403, X-RateLimit-Remaining 0) and answers the rest."""
     spent = set()
+    dead = set()
     seen = []
 
     def do_GET(self):
@@ -392,6 +393,9 @@ class _LimitHandler(http.server.BaseHTTPRequestHandler):
             self.send_response(403)
             self.send_header("X-RateLimit-Remaining", "0")
             self.send_header("X-RateLimit-Reset", str(int(__import__("time").time()) + 120))
+        elif auth.removeprefix("Bearer ") in _LimitHandler.dead:
+            body = b'{"message": "Bad credentials"}'
+            self.send_response(401)
         elif self.path == "/forbidden":
             body = b'{"message": "Resource not accessible by integration"}'
             self.send_response(403)
@@ -414,7 +418,7 @@ class TokenWalkTests(unittest.TestCase):
     and the cron read no state for hours while the CI pool Apps had their own hours."""
 
     def setUp(self):
-        _LimitHandler.spent, _LimitHandler.seen = set(), []
+        _LimitHandler.spent, _LimitHandler.dead, _LimitHandler.seen = set(), set(), []
         cron.SPENT_TOKENS.clear()
         self.addCleanup(cron.SPENT_TOKENS.clear)
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _LimitHandler)
@@ -440,6 +444,28 @@ class TokenWalkTests(unittest.TestCase):
         self.assertIsNotNone(caught.exception.wait)
         with self.assertRaises(cron.RateLimited):
             cron.gh_request("/state")
+        self.assertEqual(len(_LimitHandler.seen), 3)
+
+    def test_a_pool_token_github_refuses_with_401_is_passed_over_for_the_next(self):
+        # cmux#24569, 2026-11-29 (run 46213130334's report): the job token's hour was spent, the first pool token
+        # answered 401 and the issue body was not checked, with the second pool token untried.
+        _LimitHandler.spent, _LimitHandler.dead = {"job"}, {"pool1"}
+        self.assertEqual(cron.gh_request("/state"), {"ok": "Bearer pool2"})
+        self.assertEqual(cron.gh_request("/state"), {"ok": "Bearer pool2"})
+        self.assertEqual(_LimitHandler.seen, ["Bearer job", "Bearer pool1", "Bearer pool2", "Bearer pool2"])
+
+    def test_the_limit_then_401_on_the_last_token_is_rate_limited_with_the_wait(self):
+        _LimitHandler.spent, _LimitHandler.dead = {"job"}, {"pool1", "pool2"}
+        with self.assertRaises(cron.RateLimited) as caught:
+            cron.gh_request("/state")
+        self.assertIn("each of 3 tokens", str(caught.exception))
+        self.assertIsNotNone(caught.exception.wait)
+
+    def test_401_with_every_token_raises_the_401(self):
+        _LimitHandler.dead = {"job", "pool1", "pool2"}
+        with self.assertRaises(cron.urllib.error.HTTPError) as caught:
+            cron.gh_request("/state")
+        self.assertEqual(caught.exception.code, 401)
         self.assertEqual(len(_LimitHandler.seen), 3)
 
     def test_a_refusal_that_is_not_the_limit_does_not_walk(self):

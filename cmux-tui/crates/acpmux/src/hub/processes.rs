@@ -957,8 +957,10 @@ pub(super) fn daemon_process(session: &Session, view: &Value) -> Option<Process>
         harness: crate::web_modes::family_of(&session.meta()),
         command: text("command").unwrap_or("").to_owned(),
         description: text("description").map(str::to_owned),
-        cwd: text("cwd")
-            .map_or_else(|| session.meta().cwd.to_string_lossy().into_owned(), str::to_owned),
+        cwd: text("cwd").map_or_else(
+            || session.read_meta(|m| m.cwd.clone()).to_string_lossy().into_owned(),
+            str::to_owned,
+        ),
         started_at,
         // A runner that died without a word wrote no end: it is lost by the time this is read.
         ended_at: ended.then(|| view.get("endedAt").and_then(Value::as_u64).unwrap_or(now)),
@@ -1882,7 +1884,7 @@ impl Hub {
         if let Some(task) = daemon_task {
             return self.bg_kill(&session, &task).await;
         }
-        let harness = session.meta().harness;
+        let harness = session.read_meta(|m| m.harness.clone());
         let (claude, codex) = match self.config.read().await.profile(&harness) {
             Some(p) => (
                 p.kind == crate::config::HarnessKind::ClaudeStdio,
@@ -1917,7 +1919,7 @@ impl Hub {
             return Err(RpcError::invalid_params("Claude Code has not named this process's task"));
         }
         let inserted = self.process_table(&session).stopping.insert(id.to_owned());
-        let agent_session = session.meta().agent_session_id;
+        let agent_session = session.read_meta(|m| m.agent_session_id.clone());
         // Codex: the app-server's terminate (`codex_app_server/background.rs`),
         // on the thread that runs it (a subagent's session is its thread).
         let (stop, params, harness) = if codex {
@@ -1984,7 +1986,7 @@ impl Hub {
         let timeout = *self.background_timeout.lock().unwrap_or_else(|e| e.into_inner());
         // The translator drops the request's marks when this wait ends (`timeoutMs`).
         let params = json!({
-            "sessionId": session.meta().agent_session_id,
+            "sessionId": session.read_meta(|m| m.agent_session_id.clone()),
             "toolCallId": tool,
             "timeoutMs": u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
             "auto": auto,

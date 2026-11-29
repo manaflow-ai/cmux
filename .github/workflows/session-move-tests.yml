@@ -73,6 +73,16 @@ jobs:
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
 
+      # cargo's default -j on a whole Freestyle VM ran these into the 30 min timeout still compiling acpmux (12 jobs
+      # 11-28 18Z..23:41Z, job 141150505925; 8 min on a pool slot). One cargo job per 6 GiB, as cmux-tui-spec.yml.
+      - name: Cap cargo jobs at this runner's memory
+        shell: bash
+        run: |
+          s="$GITHUB_WORKSPACE/scripts/ci/cargo-mem-jobs.sh"
+          [[ -z "${CARGO_BUILD_JOBS:-}" && -f "$s" ]] || exit 0
+          jobs="$(bash "$s" 2>/dev/null || true)"
+          [[ -z "$jobs" ]] || { echo "CARGO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"; echo "CARGO_BUILD_JOBS=$jobs"; }
+
       # Keyed on the toolchain and the UTC day, not cmux-tui/Cargo.lock (24 changes in the 24 h to 2026-11-28
       # 02:30Z, each one a new entry in the 10 GB GitHub cache that evicts the rest): one save a day.
       - name: Day of the target-dir cache
@@ -88,13 +98,27 @@ jobs:
           cache-on-failure: true
           add-rust-environment-hash-key: false
 
-      # One build, every transfer_cli test (the move matrix, history, pause, attachments, live moves).
+      # The build and the run are separate steps, so a slow compile and a stuck test each name themselves.
+      - name: Build transfer_cli
+        working-directory: cmux-tui
+        timeout-minutes: 20
+        run: cargo test --locked -p acpmux --test transfer_cli --no-run
+
+      # One build, every transfer_cli test (the move matrix, history, pause, attachments, live moves). A run past
+      # 10 min is a hung test: timeout ends it, and libtest's "has been running for over 60 seconds" lines name it.
       - name: cargo test -p acpmux --test transfer_cli
         working-directory: cmux-tui
+        timeout-minutes: 12
         env:
           SHA: ${{ github.sha }}
         run: |
           set -o pipefail
           echo "Commit: $SHA" >> "$GITHUB_STEP_SUMMARY"
-          cargo test --locked -p acpmux --test transfer_cli --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/transfer_cli.log"
+          rc=0
+          timeout -k 30s 10m cargo test --locked -p acpmux --test transfer_cli --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/transfer_cli.log" || rc=$?
+          if [[ "$rc" == 124 || "$rc" == 137 ]]; then
+            echo "transfer_cli ran past its 10 min deadline; still running:" | tee -a "$GITHUB_STEP_SUMMARY"
+            grep -E 'has been running for over' "$RUNNER_TEMP/transfer_cli.log" | tee -a "$GITHUB_STEP_SUMMARY" || true
+          fi
           grep -E '^test result:' "$RUNNER_TEMP/transfer_cli.log" >> "$GITHUB_STEP_SUMMARY" || true
+          exit "$rc"

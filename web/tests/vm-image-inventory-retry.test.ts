@@ -18,6 +18,7 @@ import {
   collectWithRetries,
   INVENTORY_SHAPE,
   growForInventory,
+  INVENTORY_GROW_WAIT_MS,
 } from "../scripts/cmux-vm-image/inventory";
 import type { GuestShape } from "../scripts/cmux-vm-image/large-image";
 
@@ -303,6 +304,11 @@ describe("collectWithRetries: a builder that stops answering (roll 46078031124)"
 describe("image inventory grows its builder before the scan (rolls 46085354594, 46090412457)", () => {
   const fakeVm = (calls: unknown[], fail = false) =>
     ({ resize: async (req: unknown) => { calls.push(req); if (fail) throw new Error("resize refused"); } }) as unknown as Vm;
+  const fakeClock = () => {
+    let t = 0;
+    const clock = { slept: 0, now: () => t, sleep: async (ms: number) => { clock.slept++; t += ms; } };
+    return clock;
+  };
 
   test("a base-size builder is grown to 4 vCPU / 8 GiB", async () => {
     const calls: unknown[] = [];
@@ -323,8 +329,29 @@ describe("image inventory grows its builder before the scan (rolls 46085354594, 
 
   test("more vCPU than the shape keeps its vCPU when only memory is short", async () => {
     const calls: unknown[] = [];
-    await growForInventory(fakeVm(calls), () => {}, async () => ({ cpu: 8, memoryMb: 3915, rootMb: 15955 }));
+    await growForInventory(fakeVm(calls), () => {}, async () => ({ cpu: 8, memoryMb: 3915, rootMb: 15955 }), fakeClock());
     expect(calls).toEqual([{ cpu: 8, memory: 8192 }]);
+  });
+
+  test("a guest that shows the new size late is waited for (roll 46230316940 read it 407 ms after the call)", async () => {
+    const lines: string[] = [];
+    const base = { cpu: 2, memoryMb: 3915, rootMb: 15955 };
+    const shapes = [base, base, base, { cpu: 4, memoryMb: 8011, rootMb: 15955 }];
+    const clock = fakeClock();
+    await growForInventory(fakeVm([]), (l) => lines.push(l), async () => shapes.shift() as GuestShape, clock);
+    expect(shapes).toEqual([]);
+    expect(clock.slept).toBe(2);
+    expect(lines[0]).toStartWith("INVENTORY shape");
+    expect(lines[0]).toContain('-> {"cpu":4');
+  });
+
+  test("a guest that never shows the new size is a WARN after the wait, and the scan still runs", async () => {
+    const lines: string[] = [];
+    const clock = fakeClock();
+    await growForInventory(fakeVm([]), (l) => lines.push(l), async () => ({ cpu: 2, memoryMb: 3915, rootMb: 15955 }), clock);
+    expect(clock.slept).toBe(INVENTORY_GROW_WAIT_MS / 1000);
+    expect(lines[0]).toStartWith("WARN INVENTORY shape");
+    expect(lines[0]).toContain("did not show the new size");
   });
 
   test("a failed resize is logged and the scan runs at the size it has", async () => {

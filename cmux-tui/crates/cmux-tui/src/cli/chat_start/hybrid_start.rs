@@ -94,7 +94,11 @@ pub(super) fn takes(start: &Start, machine: &Machine, attach: bool) -> Option<St
         && !start.wait
         && start.timeout.is_none()
         && !start.allow_large
-        && !start.timings;
+        && !start.timings
+        // The Cloud start's own: a chat started here first would drop them.
+        && start.account.is_none()
+        && !start.make_room
+        && !start.no_focus;
     match machine {
         _ if !plain => None,
         Machine::New => Some("new".to_owned()),
@@ -821,6 +825,11 @@ impl Drive for Live {
 
     fn pause_machine(&mut self) {
         let Some(machine) = self.machine.clone() else { return };
+        // Live sync with a paused machine would only redial it: it stops first.
+        #[cfg(unix)]
+        if let Err(error) = crate::link::live_stop_chat(&self.session) {
+            eprintln!("cmux chat start: stopping live sync of {}: {error:#}", self.session);
+        }
         let mut runner = cloud_start_chat::SelfRunner::new(&self.global);
         let paused = step_result(&runner.cmux(&pause_words(&machine)));
         println!("{}", json!({"paused": machine, "ok": paused.is_ok()}));

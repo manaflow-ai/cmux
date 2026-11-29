@@ -22,6 +22,7 @@
 // message must not leave the composer a frame before the transcript shows it.
 import { startTransition } from "react";
 import type { AcpmuxRow, AcpmuxSnapshot } from "./model";
+import { sameValue } from "./session-info/sameValue";
 import { turnPhase } from "./turnPhase";
 
 /// The id of the last row the person wrote, scanning back from the end (a sent prompt is appended
@@ -138,4 +139,28 @@ export function drawPaneSnapshot(
   pending.drew(next, urgent);
   if (urgent) draw();
   else startTransition(draw);
+}
+
+/// `next` with each member that holds the same data as the one in `drawn` kept as `drawn`'s object,
+/// or `drawn` itself when every member does: a snapshot the client sends again with nothing the pane
+/// draws changed (a status read that lists the same peers, a reply that repeats the summary, the
+/// restored chat's open sends several) redraws nothing, and a member that did not change keeps its
+/// identity, so what the pane derives from it (memos, Session Info, the rows' layout) is not rebuilt.
+/// The comparison stops at the first difference and costs nothing for members that are the same
+/// object, which the ones the client kept are.
+export function keepDrawnMembers(drawn: AcpmuxSnapshot, next: AcpmuxSnapshot): AcpmuxSnapshot {
+  if (drawn === next) return drawn;
+  const before = drawn as unknown as Record<string, unknown>;
+  const after = next as unknown as Record<string, unknown>;
+  let kept: Record<string, unknown> | undefined;
+  let changed = false;
+  for (const key of Object.keys(after)) {
+    const value = after[key];
+    if (Object.is(before[key], value)) continue;
+    if (sameValue(before[key], value)) (kept ??= { ...after })[key] = before[key];
+    else changed = true;
+  }
+  if (!changed) for (const key of Object.keys(before)) if (!(key in after) && before[key] !== undefined) changed = true;
+  if (!changed) return drawn;
+  return (kept ?? after) as unknown as AcpmuxSnapshot;
 }

@@ -19,8 +19,9 @@ name: cmux-next iOS gesture conflicts
 # 112 min per run: 31 runs and 3,468 runner-min in 6 h to 11:34Z on 11-28 (~13.9k/day, the second job in NOW's
 # ci_minutes), nearly all of it the runner waiting for a simulator. Same cut as cmux-next-ios-try-ahead.yml
 # (#63497), nightly-pr-build.yml and cmux-next-split-table.yml. Leo, 2026-11-27: "de facto, im asking for 99%
-# fewer minutes of ci time, period." CI_IOS_GESTURES_DETACH=0, a dispatch on a branch name (the check needs a
-# commit SHA) or a client and controller without --detach wait here as before.
+# fewer minutes of ci time, period." CI_IOS_GESTURES_DETACH=0 or a client and controller without --detach wait
+# here as before; a dispatch on a branch name resolves to its commit first (the check needs a commit SHA) and
+# waits only when that lookup fails.
 
 on:
   pull_request:
@@ -85,7 +86,10 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-          sparse-checkout: .github/actions/fleet-client
+          sparse-checkout: |
+            .github/actions/fleet-client
+            .gitmodules
+            scripts/ci/fleet_client_fetch.py
           sparse-checkout-cone-mode: false
 
       # A gateway Mac's own ~/.local/bin/cmux-ci can predate --detach; the controller's client
@@ -100,8 +104,19 @@ jobs:
       - name: Run GestureConflictUITests
         env:
           REF: ${{ inputs.sha || inputs.ref || github.event.pull_request.head.sha || github.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -uo pipefail
+          # A dispatch on a branch or tag name resolves to its commit, so it detaches too: the waiting fallback held a
+          # gateway runner up to the 240-min timeout while the simulator class queued (p90 ~300 min on 11-28).
+          if ! [[ "$REF" =~ ^[0-9a-f]{40}$ ]]; then
+            sha="$(curl -fsS --max-time 20 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github.sha" \
+              "${GITHUB_API_URL:-https://api.github.com}/repos/$GITHUB_REPOSITORY/commits/$REF" 2>/dev/null || true)"
+            if [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "Gesture conflicts: $REF is $sha"
+              REF="$sha"
+            fi
+          fi
           client="${CMUX_CI_CLIENT:-$HOME/.local/bin/cmux-ci}"
           if ! [[ -x "$client" ]]; then
             echo "::warning title=Gesture conflicts::$client is not installed on runner $RUNNER_NAME; not run"

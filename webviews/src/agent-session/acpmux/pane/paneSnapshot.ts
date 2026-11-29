@@ -33,7 +33,7 @@ import type { CloudStartPick } from "../newtab/draftFolder";
 import { configurationSessionMatches, pickEffort } from "../configurationActions";
 import { rememberRecentFolders } from "../newtab/recentProject";
 import { publishWarmNewTab } from "../newtab/warmSnapshot";
-import { drawPaneSnapshot, type PendingPaneDraw } from "../paneSnapshotLane";
+import { drawPaneSnapshot, keepDrawnMembers, type PendingPaneDraw } from "../paneSnapshotLane";
 import { setBookmarkTransport } from "../threadMinimap/bookmarks";
 import { setSavedPromptsTransport } from "../savedPrompts";
 import { setStashTab, setStashTransport } from "../composer/draftStash";
@@ -157,10 +157,10 @@ import {
   lostRetryDelay,
   nextRetryDelay,
   offersAcpmuxRestart,
+  hostPlannedRestart,
   quickRetry,
   readHostRestoring,
   troubleSinceAfterLoss,
-  hostPlannedRestart,
   hostRetryStep,
   HOST_WAKE_EVENTS,
   hostWakeAsks,
@@ -169,10 +169,10 @@ import {
   RETRY_FIRST_MS,
 } from "../hostRetry";
 import {
-  acpmuxSendsReady,
   heldStartStop,
   sendsHeldForHost,
   untilHostAnswers,
+  acpmuxSendsReady,
   pageClientLink,
   paneSends,
 } from "../sendWhenReady";
@@ -440,6 +440,9 @@ export type PaneSnapshotArgs = {
   /// When the pane's trouble began (`troubleSince` below): bounds the bare "Reconnecting…".
   setHostTroubleSince: React.Dispatch<React.SetStateAction<number | undefined>>;
   setHostRestoring: React.Dispatch<React.SetStateAction<HostRestoring | undefined>>;
+  /// The chat's Cloud machine is paused (cloudSleep.ts `cloudChatAsleep`), read at each failure: the
+  /// loop rests instead of asking again (hostRetry.ts `rest`), and the machine's wake asks.
+  cloudAsleep: React.RefObject<boolean>;
   runPendingAdoption: React.RefObject<() => void>;
   freshRef: React.RefObject<boolean>;
   inheritedFolderRef: React.MutableRefObject<string | undefined>;
@@ -586,6 +589,7 @@ export function paneSnapshotEffect({
   setLinkDown,
   setHostTroubleSince,
   setHostRestoring,
+  cloudAsleep,
   runPendingAdoption,
   freshRef,
   inheritedFolderRef,
@@ -933,7 +937,12 @@ export function paneSnapshotEffect({
   /// is a transition a key can go before, unless it answers what the person just did or opens
   /// another chat (paneSnapshotLane.ts), or the live line ran ahead of a pass that drew the pane's
   /// older rows (`urgent`, liveCallLine.ts `flush`).
+  /// The client's snapshot the pane's last redraw stood for: while the one before the newest is it,
+  /// no bypass store (the streaming row, the live summary, ...) drew past the pane, so a newest that
+  /// holds the same data as the drawn one has nothing to redraw (paneSnapshotLane.ts `keepDrawnMembers`).
+  let drawnReceived: AcpmuxSnapshot | undefined;
   const redrawPane = (next: AcpmuxSnapshot, urgent: boolean) => {
+    drawnReceived = receivedSnapshot.current;
     streamingRow.clear();
     liveSummary.clear();
     toolOutputEpoch.current = liveToolOutput.redraw();
@@ -1003,6 +1012,20 @@ export function paneSnapshotEffect({
   let stopped = false;
   /// The host's `acpmux-daemon-answered` already asked once in this slow spell (hostRetry.ts `hostWakeAsks`).
   let answerSpent = false;
+  /// The chat's Cloud machine is paused (hostRetry.ts `rest`, cloudSleep.ts): no timer asks again and
+  /// nothing is said. The chat keeps the rows it shows; the machine's wake asks again (`retryHost`).
+  const restAsleep = () => {
+    stopped = true;
+    // A rest is no trouble: the machine's wake starts a fresh recovery, with its own quick asks and
+    // deadlines, not one already past its bound from before the pause (else its first failed ask
+    // would stop the loop for good and say the failure at once).
+    failingSince = undefined;
+    troubleSince = undefined;
+    retryDelay = RETRY_FIRST_MS;
+    setHostTroubleSince(undefined);
+    setLinkDown(false);
+    setHostErrorShown(false);
+  };
   /// The user asked to retry while an attempt was in flight; run a full one when it ends.
   let retryPending = false;
   // A seeded first prompt (onboarding's first task). Swift hands it out once, so it is kept
@@ -1457,7 +1480,16 @@ export function paneSnapshotEffect({
             return;
           }
           if (hiddenChange) acpmuxPerf.render("pane:row-hidden");
-          redrawPane(next, false);
+          // Nothing the pane draws changed: no redraw, and the members that hold the same data keep
+          // the drawn objects, so a redraw rebuilds only what changed.
+          // While a bypass store drew past the pane, it redraws even so: the redraw clears that store.
+          const steady = drawn ? keepDrawnMembers(drawn, next) : next;
+          if (steady === drawn && received === drawnReceived) {
+            drawnReceived = next;
+            acpmuxPerf.render("pane:same-snapshot");
+            return;
+          }
+          redrawPane(steady === drawn ? next : steady, false);
         },
         () => {
           // The daemon went away. Ask Swift again: a restarted daemon has a new port and token.
@@ -1491,7 +1523,12 @@ export function paneSnapshotEffect({
             troubleForMs: failingSince - troubleSince,
             upForMs: failingSince - connectedAt,
             waitMs: lost.wait,
+            asleep: cloudAsleep.current === true,
           });
+          if (step.kind === "rest") {
+            restAsleep();
+            return;
+          }
           stopped = step.kind === "retry" && step.slow === true;
           if (step.kind === "stop") return;
           retryTimer = window.setTimeout(() => void connectHost(), jitteredDelay(step.waitMs));
@@ -3178,8 +3215,15 @@ export function paneSnapshotEffect({
         // is asked to start at once. Only a chat too large to open waits for the line's Retry.
         const step = startsNext
           ? { kind: "retry" as const, waitMs: RETRY_FIRST_MS }
-          : hostRetryStep({ error, troubleForMs: Date.now() - troubleSince, waitMs: retryDelay });
+          : hostRetryStep({
+              error,
+              troubleForMs: Date.now() - troubleSince,
+              waitMs: retryDelay,
+              asleep: cloudAsleep.current === true,
+            });
         stopped = step.kind === "retry" && step.slow === true;
+        // A paused Cloud machine's chat rests (cmux#57136): no timer, nothing said.
+        if (step.kind === "rest") restAsleep();
         if (step.kind === "retry" && restartGate.mayAsk()) {
           retryTimer = window.setTimeout(() => void connectHost(), jitteredDelay(step.waitMs));
           retryDelay = nextRetryDelay(
@@ -3236,7 +3280,8 @@ export function paneSnapshotEffect({
   const wake = (event: Event) => {
     if (cancelled || !restartGate.mayAsk() || directClient.current) return;
     const hidden = document.visibilityState === "hidden";
-    if (!hostWakeAsks({ event: event.type, stopped, connecting, hidden, answerSpent })) return;
+    const asleep = cloudAsleep.current === true;
+    if (!hostWakeAsks({ event: event.type, stopped, connecting, hidden, answerSpent, asleep })) return;
     answerSpent = event.type === "acpmux-daemon-answered";
     if (retryTimer !== undefined) window.clearTimeout(retryTimer);
     retryTimer = undefined;

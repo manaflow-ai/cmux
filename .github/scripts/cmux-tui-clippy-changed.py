@@ -76,8 +76,8 @@ a new panic site: it guards against crashes in production code, not style.
 A base red costs no whole run. cmux-tui-clippy-seed.yml's whole-workspace run records which members its commit fails
 to compile (CMUX_CLIPPY_VERDICT_OUT, write_verdict()), with the ids of everything each red rests on; a pull request's
 step reads the newest one (CMUX_CLIPPY_BASE_VERDICT, scripts/ci/clippy-base-seed.sh verdict) and neither lints nor
-ratchet-judges a member it does not touch that is red there with the same inputs at its base (or a user of such a
-member's library). The members it touches are linted and judged as before, and the step prints the base-red notice
+ratchet-judges a member it does not touch that is red there with the same inputs, or the same red files, at its base
+(or a user of such a member's library). The members it touches are linted and judged as before, and the step prints the base-red notice
 beside their own pass or fail. Before, the step learned of the base red only after its whole run: 32% of 60 failed
 clippy-changed steps sampled on 2026-11-27 ended in a base red, ~12 min each.
 
@@ -826,6 +826,9 @@ def write_verdict(repo: Path, out: Path, result: ClippyRun, workspace: dict[str,
             inputs = package_inputs(name, workspace, requires)
             oids = tree_oids(repo, head, inputs)
             row["inputs"] = {path: oids.get(path) for path in inputs}
+            # The red files' own ids: the red holds on a later base while they are unchanged (trusted_base_reds()).
+            files = tree_oids(repo, head, sorted(set(row["files"])))
+            row["file_oids"] = {path: files.get(path) for path in sorted(set(row["files"]))}
     doc = {"version": VERDICT_VERSION, "sha": head, "complete": complete, "red": red if complete else {}}
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n", encoding="utf-8")
@@ -860,9 +863,27 @@ def trusted_base_reds(repo: Path, base: str, workspace: dict[str, str]) -> tuple
             continue
         if all(now.get(path) == oid for path, oid in inputs.items()):
             trusted[name] = row
-        else:
-            print(f"cmux-tui-clippy-changed: the verdict at {sha[:12]} has {name} red, but its inputs changed "
-                  f"before the base {base[:12]}; linting it", flush=True)
+            continue
+        # The member's inputs are every directory it depends on, so on a busy base they move within minutes of
+        # the seed (cmux-tui-lib's ~30 times an hour) and the exact match above never held: on 2026-11-29 the
+        # `rings` E0063 base red in cmux-tui/src/cli/app/try_cmd/daemon_updates_tests.rs failed 109 of 147
+        # clippy-changed steps in 3.8 h (17.6 job-h), each after ~580 s, though the verdict recorded it. A red
+        # whose own files are unchanged at the base still stands there: the files that fail are the same, and a
+        # fix that leaves them alone (a revert of what they call) is caught by the next seed, which replaces this
+        # verdict at most SEED_INTERVAL_MINUTES later.
+        files = row.get("file_oids")
+        if isinstance(files, dict) and files and all(files.values()):
+            try:
+                at_base = tree_oids(repo, base, sorted(files))
+            except subprocess.CalledProcessError:
+                at_base = {}
+            if all(at_base.get(path) == oid for path, oid in files.items()):
+                print(f"cmux-tui-clippy-changed: the verdict at {sha[:12]} has {name} red; its inputs changed "
+                      f"before the base {base[:12]} but its red files did not, so it is red there too", flush=True)
+                trusted[name] = row
+                continue
+        print(f"cmux-tui-clippy-changed: the verdict at {sha[:12]} has {name} red, but its inputs changed "
+              f"before the base {base[:12]}; linting it", flush=True)
     return trusted, sha
 
 

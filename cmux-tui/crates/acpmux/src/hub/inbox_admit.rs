@@ -3,6 +3,26 @@
 
 use super::*;
 
+/// The longest wait between tries of notices refused in a row ([`refused_retry_at`]).
+pub const REFUSED_RETRY_MAX_MS: u64 = 60 * 60 * 1000;
+
+/// When a refused notice may be tried again: 0 when none was refused since one went in or a turn
+/// started or ended, else [`REFUSED_RETRY_MS`] after the refusal, doubled for each notice refused
+/// in a row before it, up to [`REFUSED_RETRY_MAX_MS`]. A chat whose agent cannot start (its
+/// program gone, `agent process closed (claude): Failed to find executable /usr/local/bin/claude`
+/// on a lane VM, 2026-11-29) fails every notice's turn before its prompt is written: at a
+/// flat 30 s it took a new failed turn twice a minute, 1,066 turns in all, each a wake of its
+/// host and a row in every listing. Doubled, a day of it is about 30 tries, and the first notice
+/// that goes in ends the backoff.
+pub(super) fn refused_retry_at(inbox: &Inbox) -> u64 {
+    if inbox.refused_at == 0 {
+        return 0;
+    }
+    let doublings = inbox.refusals.saturating_sub(1).min(16);
+    let wait = REFUSED_RETRY_MS.saturating_mul(1 << doublings).min(REFUSED_RETRY_MAX_MS);
+    inbox.refused_at.saturating_add(wait)
+}
+
 /// Whether `session` runs Codex and its model has said nothing since the running turn's prompt
 /// went out (`Session::prompt_heard`). codex-acp takes a steer that comes before the model's
 /// first output as a new prompt: the running prompt answers `cancelled` and the steer's text
@@ -16,6 +36,18 @@ pub(in crate::hub) fn codex_unanswered(session: &Session, meta: &SessionMeta) ->
 }
 
 impl Hub {
+    /// Ends notice `notice_id`, carrying `ids`, as one refused before its prompt was written.
+    #[cfg(test)]
+    pub(in crate::hub) fn inbox_notice_refused(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        notice_id: &str,
+        ids: &[String],
+    ) {
+        let refused = Err(RpcError::invalid_params("steer refused"));
+        self.notice_done(session, notice_id, ids, refused);
+    }
+
     /// The running turn's model gave its first sign since its prompt went out (`tap.rs`): a
     /// notice held back for it ([`codex_unanswered`]) goes in now, off the tap's path. Only a
     /// Codex chat with something new in its inbox, and only on a runtime (a test's tap runs on
@@ -161,7 +193,7 @@ impl Hub {
             let mut inbox = session.inbox();
             // Read under the inbox's lock: `kill` marks the chat closed before `inbox_closed`
             // takes it, so a message either sees the close or is answered by it.
-            if session.meta().status == SessionStatus::Closed {
+            if session.read_meta(|m| m.status) == SessionStatus::Closed {
                 return Err(super::super::queue::closing_error());
             }
             // A chat being moved to another daemon (`transfer_out.rs`) takes no message: its
@@ -485,12 +517,12 @@ impl Hub {
         // its turn shows (`start_turn` runs after awaits): the queue reads empty and no turn
         // runs, but its turn is coming. Without this a `wait until ready` answered between two
         // queued turns (`transfer_cli` session_move, CI run 46089658670: "b" had not run).
-        if session.meta().status != SessionStatus::Closed
+        if session.read_meta(|m| m.status) != SessionStatus::Closed
             && (super::super::queue::queue_waits(&session) || session.turn_claimed())
         {
             return true;
         }
-        let name = session.meta().name;
+        let name = session.read_meta(|m| m.name.clone());
         let named = |target: &str| {
             target == id
                 || (!name.is_empty() && target == name)
@@ -538,10 +570,7 @@ impl Hub {
                     match session.turn() {
                         Some(turn) => {
                             let steers = session.steering.load(Ordering::SeqCst);
-                            let retry = match inbox.refused_at {
-                                0 => 0,
-                                at => at.saturating_add(REFUSED_RETRY_MS),
-                            };
+                            let retry = refused_retry_at(&inbox);
                             // A review box's turn takes no notice: what its inbox held before
                             // it became one waits for the turn's end (module docs). Nor does
                             // the person's own: the notice goes in as a turn after it, never
@@ -693,10 +722,7 @@ impl Hub {
                                 .unwrap_or(flush)
                                 .min(flush)
                             };
-                            let retry = match inbox.refused_at {
-                                0 => 0,
-                                at => at.saturating_add(REFUSED_RETRY_MS),
-                            };
+                            let retry = refused_retry_at(&inbox);
                             let at = due.max(retry);
                             if at == u64::MAX {
                                 // Only folded repeats are new: they go with the next notice.

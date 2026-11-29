@@ -56,7 +56,7 @@ impl Hub {
             turns += turn;
             processes += running;
             if turn + running > 0 {
-                top.push((running, turn, s.id.clone(), s.meta().name));
+                top.push((running, turn, s.id.clone(), s.read_meta(|m| m.name.clone())));
             }
         }
         top.sort_by_key(|t| std::cmp::Reverse((t.0, t.1)));
@@ -82,6 +82,8 @@ impl Hub {
                 obj.insert("mem_stall".into(), json!(stall));
             }
         }
+        // One gauge per pressure read above (RFD 0182 B10), for the app's one gauge component.
+        cmux_host_budget::gauges::with_gauges(&mut v);
         // The agents' own cores and memory (RFD 0072 piece 2), read off the runtime and at most
         // once per `session_usage::MIN_INTERVAL`.
         let agents = tokio::task::spawn_blocking(move || crate::hub::session_usage::sample(roots))

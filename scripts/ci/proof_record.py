@@ -32,6 +32,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -86,6 +87,28 @@ def problems(record: object) -> list[str]:
         if not isinstance(c, dict) or c.get("verdict") not in CAPTURE_VERDICTS:
             out.append(f"captures[{i}] verdict is not one of {', '.join(CAPTURE_VERDICTS)}")
     return out
+
+
+# A gh call worth trying again: one that died of a signal (SIGPIPE, -13: the gh shim's hub socket closed under it,
+# before gh ran) or answered a transient error. A real refusal (no such PR, no permission) is not.
+GH_TRANSIENT = re.compile(r"HTTP 5\d\d|HTTP 429|timed? ?out|connection (reset|refused)|unexpected EOF|TLS handshake|"
+                          r"temporar|secondary rate limit|broken pipe|no such host|i/o timeout", re.I)
+
+
+def gh_transient(rc: int, stderr: str) -> bool:
+    return rc < 0 or rc in (141, 143) or bool(GH_TRANSIENT.search(stderr or ""))
+
+
+def gh_run(cmd: list[str], tries: int = 4, backoff_s: float = 5.0, **kw) -> subprocess.CompletedProcess:
+    """CMD (a gh call) run with capture, tried again while it fails transiently; the last answer is returned."""
+    for i in range(tries):
+        p = subprocess.run(cmd, capture_output=True, text=True, **kw)
+        if not p.returncode or i + 1 == tries or not gh_transient(p.returncode, p.stderr):
+            return p
+        print(f"{' '.join(cmd[:3])} failed ({p.returncode}): {p.stderr.strip()[-200:]}; trying again "
+              f"({i + 2}/{tries})", file=sys.stderr, flush=True)
+        time.sleep(backoff_s * (i + 1))
+    return p
 
 
 # The longest comment render returns: the lane-gh broker refuses a body past 32768, GitHub one past 65536.

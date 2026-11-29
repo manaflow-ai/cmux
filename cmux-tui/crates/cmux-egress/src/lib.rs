@@ -83,7 +83,7 @@ impl Mode {
         }
     }
 
-    fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Mode::Enforce => "enforce",
             Mode::Log => "log",
@@ -157,6 +157,59 @@ pub fn mode() -> Mode {
             mode
         }
     }
+}
+
+/// Where a mode with nothing set ([`set_mode`] aside) comes from: `CMUX_EGRESS`, the app bundle
+/// this binary sits in, a debug build, or the release default (log). `cmux egress status` prints it
+/// so a read-back can tell a NIGHTLY that enforces by its bundle from one told to by its parent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ModeSource {
+    /// `CMUX_EGRESS` holds a mode word (its raw value).
+    Env(String),
+    /// The `CFBundleIdentifier` of the app bundle holding this binary named the mode.
+    Bundle(String),
+    /// A debug build: enforce.
+    Debug,
+    /// A release build outside a NIGHTLY, DEV or staging bundle (the bundle id, if any): log.
+    Default(Option<String>),
+}
+
+impl ModeSource {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            ModeSource::Env(_) => "env",
+            ModeSource::Bundle(_) => "bundle",
+            ModeSource::Debug => "debug",
+            ModeSource::Default(_) => "default-log",
+        }
+    }
+}
+
+/// The source [`mode`] reads, by the same order: `CMUX_EGRESS`, then a debug build, then the
+/// bundle (`exe`'s, for tests; else this process's), else the default.
+pub fn mode_source_for(
+    env: Option<&str>,
+    debug: bool,
+    exe: Option<&std::path::Path>,
+) -> ModeSource {
+    if let Some(value) = env.filter(|value| Mode::parse(value).is_some()) {
+        return ModeSource::Env(value.to_owned());
+    }
+    if debug {
+        return ModeSource::Debug;
+    }
+    let bundle = exe.and_then(bundle_id_of_exe);
+    match bundle {
+        Some(id) if bundle_mode(&id).is_some() => ModeSource::Bundle(id),
+        other => ModeSource::Default(other),
+    }
+}
+
+/// This process's [`ModeSource`].
+pub fn mode_source() -> ModeSource {
+    let env = std::env::var(MODE_ENV).ok();
+    let exe = std::env::current_exe().ok();
+    mode_source_for(env.as_deref(), cfg!(debug_assertions), exe.as_deref())
 }
 
 /// Sets the mode for the rest of the process (the daemon's start, tests).

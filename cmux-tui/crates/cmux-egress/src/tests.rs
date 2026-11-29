@@ -175,6 +175,9 @@ async fn a_proxied_client_never_sends_a_refused_request_to_the_proxy() {
     let site = "cmux_egress::tests";
     let env = test_env(&[("HTTPS_PROXY", &proxy)]);
     // A proxy the caller adds after the gate's must not see the refused host either.
+    // This builds reqwest directly, not through client_builder, so it installs the provider itself
+    // (it panicked whenever it ran before any test that had).
+    install_crypto_provider();
     let client = reqwest::Client::builder()
         .dns_resolver(Arc::new(Gate::new(site)))
         .proxy(gated_proxy_matcher(site, env.clone()))
@@ -273,5 +276,44 @@ fn a_bundled_binary_reads_its_app_bundle_id() {
     let loose = root.join("loose-cmux");
     std::fs::write(&loose, "").unwrap();
     assert_eq!(bundle_id_of_exe(&loose), None);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// `mode_source_for` names the input `mode` reads: a mode word in `CMUX_EGRESS` first, then a
+/// debug build, then a NIGHTLY/DEV/staging bundle, else the release default.
+#[test]
+fn the_mode_source_follows_the_order_mode_reads() {
+    let root = std::env::temp_dir().join(format!("cmux-egress-source-{}", std::process::id()));
+    let plist = |app: &str, id: &str| {
+        let bin = root.join(app).join("Contents/Resources/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(
+            root.join(app).join("Contents/Info.plist"),
+            format!(
+                "<plist><dict><key>CFBundleIdentifier</key><string>{id}</string></dict></plist>"
+            ),
+        )
+        .unwrap();
+        let exe = bin.join("cmux");
+        std::fs::write(&exe, "").unwrap();
+        exe
+    };
+    let nightly = plist("cmux NIGHTLY.app", "com.cmuxterm.app.nightly");
+    let stable = plist("cmux.app", "com.cmuxterm.app");
+    assert_eq!(
+        mode_source_for(Some("enforce"), false, Some(&stable)),
+        ModeSource::Env("enforce".into())
+    );
+    assert_eq!(mode_source_for(Some("bogus"), true, None), ModeSource::Debug);
+    assert_eq!(
+        mode_source_for(None, false, Some(&nightly)),
+        ModeSource::Bundle("com.cmuxterm.app.nightly".into())
+    );
+    assert_eq!(
+        mode_source_for(None, false, Some(&stable)),
+        ModeSource::Default(Some("com.cmuxterm.app".into()))
+    );
+    assert_eq!(mode_source_for(None, false, None), ModeSource::Default(None));
+    assert_eq!(ModeSource::Bundle(String::new()).kind(), "bundle");
     std::fs::remove_dir_all(&root).unwrap();
 }

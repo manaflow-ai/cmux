@@ -1,5 +1,5 @@
 // l10n-allow-file: gallery fixtures exercise picker states and labels, not shipped copy.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { componentEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
 import type { AcpmuxSnapshot } from "./model";
@@ -10,6 +10,7 @@ import { HarnessUpdatesContext } from "./harnessUpdateList";
 import { rememberFullAccess, rememberStartMode } from "./startMode";
 import { OnNewTab } from "./newTabComposer";
 import { newTabStart } from "./newtab/chipDefaults";
+import { MODEL_PICKER_STYLE_KEY, setChatDisplay } from "./chatDisplay";
 
 /// The chat's accounts: its CLI login alone, as Leo's chat had (the Account row names it).
 const galleryAccounts: ChatAccounts = {
@@ -32,6 +33,9 @@ type Props = {
   /// A New Tab opened after a chat on this Mac picked Haiku: acpmux saved Haiku as its start
   /// (`start`, source saved) and names New Tab's own start apart (`start.newTab`, Opus 5.5).
   newTabAfterChatPick?: boolean;
+  /// Settings > Model Picker Style set to Menu (#58140): the model button opens the compact menu.
+  /// The default, List, opens the one shared columns picker every composer opens (#55848).
+  menu?: boolean;
 };
 
 const directAccounts: ChatAccounts = {
@@ -204,6 +208,11 @@ const codexSnapshot: AcpmuxSnapshot = {
 };
 
 function GalleryComposerPickers(props: Props) {
+  // As the Settings pick would set it, before the play's first click; cleared when the variant goes.
+  useLayoutEffect(() => {
+    setChatDisplay(props.menu ? { [MODEL_PICKER_STYLE_KEY]: "menu" } : {});
+    return () => setChatDisplay({});
+  }, [props.menu]);
   if (props.newTabAfterChatPick) return <GalleryNewTabAfterChatPick />;
   return props.newChat ? <GalleryNewChatPickers {...props.newChat} /> : <GalleryStartedPickers {...props} />;
 }
@@ -442,6 +451,7 @@ function GalleryStartedPickers({ claude, accounts, managed, unlisted, codexRelea
 
 // The model button opens its one menu (Leo 2026-10-20): numbered models, then Effort, More models
 // and Fast mode. The full picker (the search) is its More models row; Fast is always a toggle row.
+// That compact menu is Model Picker Style Menu's (#58140), so its scenes set `menu`.
 const MODEL = { role: "button", name: "Model" } as const;
 const quickRows = '.acpmux-quick-menu [role="menuitemradio"]';
 
@@ -714,62 +724,62 @@ export default componentEntry<Props>({
     },
     "model-menu": {
       note: "The model button opens its one menu: this harness's models, numbered, then Effort, More models and the Fast mode toggle.",
-      props: {},
+      props: { menu: true },
       play: openModel,
     },
-    "codex-release-available": { props: { codexRelease: "available" }, play: morePicker },
-    "codex-release-updating": { props: { codexRelease: "updating" }, play: morePicker },
-    "codex-release-installed": { props: { codexRelease: "installed" }, play: morePicker },
+    "codex-release-available": { props: { menu: true, codexRelease: "available" }, play: morePicker },
+    "codex-release-updating": { props: { menu: true, codexRelease: "updating" }, play: morePicker },
+    "codex-release-installed": { props: { menu: true, codexRelease: "installed" }, play: morePicker },
     "model-more": {
       note: "More models opens the full picker with its search, the only way to it from the button.",
-      props: {},
+      props: { menu: true },
       play: morePicker,
     },
     "model-focus": {
       note: "The model menu owns focus while open; Escape closes it and restores focus to Model.",
-      props: {},
+      props: { menu: true },
       play: modelFocus,
     },
     "model-press-drag-release": {
       note: "Pressing Model, dragging onto a model row, and releasing picks the row and closes the menu.",
-      props: {},
+      props: { menu: true },
       play: modelPressDragRelease,
     },
     "effort-menu": {
       note: "The current model's row carries its effort levels inline, the current one checked; there is no Effort submenu or separate effort chip.",
-      props: {},
+      props: { menu: true },
       play: openEffort,
     },
     "effort-focus": {
       note: "From the current effort, arrow navigation moves the highlight; Escape closes the menu and restores focus to Model.",
-      props: {},
+      props: { menu: true },
       play: effortFocus,
     },
     // The id predates the one button; its point stays: a pick of High lands and the button names it.
     "effort-press-drag-release": {
       note: "Picking High in the current model's inline effort closes the menu, and the model button then reads High after the model.",
-      props: {},
+      props: { menu: true },
       play: effortPick,
     },
     "claude-model-menu": {
       note: "Leo's started claude-sr2 chat (2026-10-21; nine numbered rows, Opus 5.5 twice): the menu lists four models, Opus 5.5 once and checked; Effort names Medium, Account names CLI login, Fast mode names Off, and the rest are under More models.",
-      props: { claude: true },
+      props: { menu: true, claude: true },
       play: openModel,
     },
     "claude-direct-accounts": {
       height: 580,
       note: "Account lists the local harness login and its two direct accounts; compatible proxy and router transports stay out of the list.",
-      props: { claude: true, accounts: true },
+      props: { menu: true, claude: true, accounts: true },
       play: openAccounts,
     },
     "claude-effort-up": {
       note: "Opened from the composer at the window's foot, the menu grows up with the current model's inline effort, Medium checked (Leo 2026-10-21: the Effort submenu opened downward; #26521 folds it into the row).",
-      props: { claude: true },
+      props: { menu: true, claude: true },
       play: openEffort,
     },
     "fast-mode": {
       note: "Fast mode is the model picker’s toggle row: a click turns it on without adding a separate composer control; every non-off tier stays checked. The model button then shows a bolt beside the model name (#31287).",
-      props: {},
+      props: { menu: true },
       play: fastMode,
       checks: {
         layoutShiftMax: {

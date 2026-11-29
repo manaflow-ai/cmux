@@ -3,7 +3,7 @@
 //! ```text
 //! cmux-vmd --listen 127.0.0.1:7070 --token-file /etc/cmux-vmd/token \
 //!          [--root /var/lib/cmux-vmd] [--firecracker /usr/local/bin/firecracker] \
-//!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--no-ipv6]
+//!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused]
 //! ```
 
 use std::path::PathBuf;
@@ -22,9 +22,19 @@ async fn main() -> Result<()> {
             cfg.ipv6 = false;
             continue;
         }
+        // Every pause writes the machine to disk (frees its RAM), not only when the host is full.
+        if flag == "--pause-to-disk" {
+            cfg.pause_to_disk = true;
+            continue;
+        }
+        // A full host refuses creates instead of writing its longest-paused machines to disk.
+        if flag == "--no-evict-paused" {
+            cfg.evict_paused = false;
+            continue;
+        }
         if flag == "-h" || flag == "--help" {
             println!(
-                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--no-ipv6]"
+                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused]"
             );
             return Ok(());
         }
@@ -39,6 +49,7 @@ async fn main() -> Result<()> {
             "--mem-mib" => cfg.default_mem_mib = value.parse()?,
             "--warm-slots" => cfg.warm_slots = value.parse()?,
             "--max-mem-mib" => cfg.max_mem_mib = value.parse()?,
+            "--idle-pause-seconds" => cfg.idle_pause_seconds = value.parse()?,
             "--dns" => cfg.dns = value.parse::<std::net::IpAddr>()?.to_string(),
             other => bail!("unknown flag {other}"),
         }
