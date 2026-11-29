@@ -580,6 +580,45 @@ async fn a_closed_chats_server_ends_with_it() {
     until("the closed chat's server ends", async || gone(pid)).await;
 }
 
+/// Before: a pooled session's end (a discarded or expired spare) never reached the chat close
+/// that forgets a chat, so the `cmux mcp serve` its harness's start began ran on, the daemon's
+/// child, for the whole idle window; a spare pool thrash left hundreds. After: it ends with the
+/// pooled session, long before the idle window, and its launch file and MCP config go too.
+#[tokio::test]
+async fn a_pooled_sessions_server_ends_with_it_not_after_the_idle_window() {
+    let home = tempfile::tempdir().unwrap();
+    let g = gateway(home.path(), IDLE_STOP).await;
+    g.keep("spare-a", launch(home.path())).unwrap();
+    let config = crate::agent_tools::mcp_config_path(home.path(), "spare-a");
+    std::fs::write(&config, "{}").unwrap();
+    rpc(&g, "spare-a", call(1)).await;
+    let pid = g.server_pid("spare-a").await.unwrap();
+    assert!(launch_path(home.path(), "spare-a").exists());
+    pooled_ended_on(Some(&*g), home.path(), "spare-a", false);
+    until("the ended pooled session's server ends", async || gone(pid)).await;
+    assert_eq!(g.running(), 0, "{} chats hold a server", g.running());
+    assert!(!g.chats.lock().unwrap().contains_key("spare-a"), "the gateway still holds the chat");
+    assert!(!launch_path(home.path(), "spare-a").exists(), "its launch file is left");
+    assert!(!config.exists(), "its MCP config is left");
+}
+
+/// A pooled session a chat claimed is that chat's id: its end stops the server, as a
+/// hibernation does, and keeps the chat's launch, so the chat's next call starts one again.
+#[tokio::test]
+async fn a_claimed_pooled_sessions_end_stops_its_server_and_keeps_the_chat() {
+    let home = tempfile::tempdir().unwrap();
+    let g = gateway(home.path(), IDLE_STOP).await;
+    g.keep("spare-b", launch(home.path())).unwrap();
+    rpc(&g, "spare-b", call(1)).await;
+    let pid = g.server_pid("spare-b").await.unwrap();
+    pooled_ended_on(Some(&*g), home.path(), "spare-b", true);
+    until("the claimed pooled session's server ends", async || gone(pid)).await;
+    assert!(launch_path(home.path(), "spare-b").exists(), "the chat's launch went");
+    rpc(&g, "spare-b", call(2)).await;
+    let again = g.server_pid("spare-b").await.expect("the chat's next call starts its server");
+    assert_ne!(again, pid);
+}
+
 fn init(id: u64) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "harness"}}})
 }
@@ -1204,6 +1243,64 @@ async fn a_new_chat_of_the_same_shape_starts_with_no_process() {
     let answer = rpc(&g, "chat-b", call(5)).await;
     let pid = g.server_pid("chat-b").await.expect("a call runs the new chat's server");
     assert!(text(&answer).starts_with(&format!("{pid} harness ")), "{answer}");
+}
+
+/// A launch for chat `session` as acpmux makes one: its upstreams (`CMUX_MCP_UPSTREAMS`) carry
+/// the chat's own token and the gateway's bearer for its `/tools` endpoint, nested in their
+/// JSON, as well as its session id.
+fn launch_with_upstreams(dir: &Path, session: &str) -> Launch {
+    let mut launch = launch(dir);
+    launch.env.push(("CMUX_SESSION_ID".into(), session.into()));
+    let seed = session.len() * 7 + session.bytes().map(usize::from).sum::<usize>();
+    let token = format!("{seed:0>64}");
+    let bearer: String = token.chars().rev().collect::<String>() + "b";
+    let upstreams = json!([
+        {"name": "acpmux", "command": "acpmux", "args": ["tools-mcp"],
+         "env": {"ACPMUX_SESSION_ID": session, "ACPMUX_SESSION_TOKEN": token},
+         "http": {"url": format!("http://127.0.0.1:1/mcp/{session}/tools"),
+                  "headers": {"Authorization": format!("Bearer {bearer}")}}},
+    ]);
+    launch.env.push((crate::agent_tools::UPSTREAMS_ENV.into(), upstreams.to_string()));
+    launch
+}
+
+/// Two chats whose launches differ only by their session and the secrets nested in their
+/// upstreams are one shape: the second chat's start holds no process (cmux#65869: every real
+/// chat's launch had such secrets, so no new chat was ever answered from another's start).
+#[tokio::test]
+async fn upstream_secrets_do_not_make_a_new_shape() {
+    let home = tempfile::tempdir().unwrap();
+    let g = gateway(home.path(), IDLE_STOP).await;
+    let a = launch_with_upstreams(home.path(), "chat-u1");
+    let b = launch_with_upstreams(home.path(), "chat-u2");
+    let secrets_a = launch_secrets(&a);
+    assert_eq!(secrets_a.len(), 2, "{secrets_a:?}");
+    let schemes = secrets_a.iter().filter(|s| s.starts_with("Bearer")).count();
+    assert_eq!(schemes, 0, "the header's token, not its scheme");
+    assert_ne!(secrets_a, launch_secrets(&b));
+    g.keep("chat-u1", a).unwrap();
+    let first = rpc(&g, "chat-u1", init(1)).await;
+    rpc(&g, "chat-u1", list(2)).await;
+    assert!(g.server_pid("chat-u1").await.is_some());
+    g.keep("chat-u2", b).unwrap();
+    let again = rpc(&g, "chat-u2", init(3)).await;
+    rpc(&g, "chat-u2", list(4)).await;
+    assert_eq!(g.server_pid("chat-u2").await, None, "the second chat's start holds no process");
+    assert_eq!(again["result"], first["result"]);
+}
+
+/// An answer that holds one of the chat's secrets is never shared with another chat.
+#[tokio::test]
+async fn an_answer_with_a_secret_is_not_shared() {
+    let home = tempfile::tempdir().unwrap();
+    let g = gateway(home.path(), IDLE_STOP).await;
+    let launch = launch_with_upstreams(home.path(), "chat-s1");
+    let secret = launch_secrets(&launch)[0].clone();
+    g.keep("chat-s1", launch.clone()).unwrap();
+    let chat = g.chat("chat-s1").unwrap();
+    let leaky = json!({"tools": [{"name": "who", "description": secret, "inputSchema": {"type": "object"}}]});
+    chat.share_answer(&launch, "tools/list", &json!({}), &leaky);
+    assert!(g.shared.by_shape.lock().unwrap().is_empty());
 }
 
 /// Another shape (another env, so another server) or another harness's `initialize` is answered
