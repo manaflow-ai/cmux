@@ -402,6 +402,8 @@ async fn an_outbox_enospc_answers_busy_disk_full() {
     let (hub, _) = setup(FakeHub::default());
     let dir = tempfile::tempdir().unwrap();
     hub.outbox.open(&dir.path().join("outbox.json"));
+    // No reserve to write from: the full disk is the sender's to retry.
+    let _ = std::fs::remove_file(crate::hub::outbox::reserve_path(&dir.path().join("outbox.json")));
     *hub.outbox.next_write_error.lock().unwrap() =
         Some(std::io::Error::from_raw_os_error(libc::ENOSPC));
 
@@ -420,6 +422,27 @@ async fn an_outbox_enospc_answers_busy_disk_full() {
 
     let queued = call(&hub, method::MUX_SEND_QUEUE, params).await.unwrap();
     assert!(queued["deliveryId"].is_string(), "{queued}");
+}
+
+/// The duress `disk` leg's one failed send: the write that meets the end of the room gives the
+/// outbox's reserve back and goes again, so the send is queued, not refused.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_outbox_enospc_writes_again_from_its_reserve() {
+    let (hub, _) = setup(FakeHub::default());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("outbox.json");
+    hub.outbox.open(&path);
+    let reserve = crate::hub::outbox::reserve_path(&path);
+    assert!(reserve.exists(), "the outbox keeps a reserve once it is on disk");
+    *hub.outbox.next_write_error.lock().unwrap() =
+        Some(std::io::Error::from_raw_os_error(libc::ENOSPC));
+
+    let queued =
+        call(&hub, method::MUX_SEND_QUEUE, request("huge-blue/lane", "from-reserve")).await.unwrap();
+    assert!(queued["deliveryId"].is_string(), "{queued}");
+    assert!(!reserve.exists(), "the reserve was given back to write");
+    assert_eq!(hub.outbox.list(None, 10).0.len(), 1);
 }
 
 /// Another peer's link coming back (`peer_ready` is one signal for every peer) does not end the
