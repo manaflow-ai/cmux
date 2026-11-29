@@ -375,6 +375,10 @@ public final class AgentPaneModel {
     /// A `#turn-<turnId>` link's turn the page has not been handed yet; the
     /// next handshake carries it (`revealTurn`) and clears it.
     @ObservationIgnored public var pendingRevealTurn: String?
+    /// The subagent this tab's page shows, with its chat (``AgentPaneShownSubagent``): every fresh page
+    /// of the tab gets it (`subagentPane`), so a page built again while it shows (a crash, a reload)
+    /// never comes back as the chat. ``pendingRevealTurn`` is one page's.
+    @ObservationIgnored public var shownSubagent: AgentPaneShownSubagent?
     /// What this chat's last page held when it let go (hibernation); the next handshake
     /// carries it (`wake`) and clears it.
     @ObservationIgnored public var pendingWake: AgentPaneWakeState?
@@ -735,7 +739,10 @@ public final class AgentPaneModel {
             // A New Tab page's composer is not the launch's front chat.
             if newTab == nil { AgentPaneLaunchTimings.shared.inputEchoed(at: echoedAt) }
             return AgentPaneReply.success()
-        case .painted(let fromKeptTail, let settled, let copy, let live):
+        case .painted(let fromKeptTail, let settled, let copy, let live, let newTabDrawn):
+            // A context arrives before the lazy screen. Never release or capture the preserved
+            // composer on that empty frame; the page reports again after the screen mounts.
+            if newTab != nil, newTabDrawn == false { return AgentPaneReply.success() }
             AgentPaneLaunchTimings.shared.mark(newTab != nil ? "agent_pane.newtab_painted" : "agent_pane.painted")
             if settled, newTab == nil { AgentPaneLaunchTimings.shared.mark("agent_pane.painted_settled") }
             // The page's own app drew the chat (not the inert saved copy): what the relaunch bench times as

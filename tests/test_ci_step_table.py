@@ -450,6 +450,12 @@ class NightlyGateTest(unittest.TestCase):
         self.assertEqual(hooks.run, "python3 tests/test_web_lint_prepush.py")
         self.assertNotIn("test_web_lint_prepush.py", types.run)
         self.assertIn("bun run typecheck", types.run)
+        # A pull request is charged only the type errors its merge adds (the merge parent's are the base's); a push
+        # keeps the plain check so the base tier's own verdict stays red (cmux#39287, run 46210538087).
+        self.assertIn('"${GITHUB_EVENT_NAME:-}" == pull_request', types.run)
+        self.assertIn("fast_gate_webviews_checks.py --no-install --repo .. --base", types.run)
+        self.assertIn("--only typecheck", types.run)
+        self.assertIn("scripts/ci/fast_gate_webviews_checks.py", types.inputs)
         # The real-push fixture suite exhausted 360 s alongside the routed checks (run 46167738798).
         # Keep it out of their shared pool, as the other integration suites already are.
         self.assertTrue(hooks.alone)
@@ -1606,7 +1612,10 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(len(budgets), 2, run["run"])
         self.assertLess(budgets[0], budgets[1])
         # The post steps (Name the merges: 3 minutes) and the record job need the rest.
-        self.assertLessEqual(budgets[1] + 5, job["timeout-minutes"])
+        # The job's bound is its matrix leg's (cmux#65852 sized the linux leg at 330 minutes).
+        self.assertEqual(job["timeout-minutes"], "${{ matrix.minutes }}")
+        leg = next(leg for leg in job["strategy"]["matrix"]["include"] if leg["job"] == "linux")
+        self.assertLessEqual(budgets[1] + 5, leg["minutes"])
 
     def test_a_failed_alone_step_skips_the_alone_steps_after_it(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2467,7 +2476,8 @@ class RepositoryAdvisoryStepsTest(unittest.TestCase):
         self.assertIn("scripts/ci/ci_steps.py", sparse)
         step = next(s for s in body["steps"] if s.get("name") == "Run the advisory steps")
         self.assertIs(step.get("continue-on-error"), True)
-        self.assertIn('ci_steps.py run --job advisory --label "$LABEL" "${only[@]}"', step["run"])
+        # bash 3.2 (macOS) reads an empty "${only[@]}" under set -u as unbound: the guarded form (cmux#65969).
+        self.assertIn('ci_steps.py run --job advisory --label "$LABEL" ${only[@]+"${only[@]}"}', step["run"])
         self.assertIn('only=(--only "capture design-spec perf-section cloud-backend")', step["run"])
         names = [s.get("name", "") for s in body["steps"]]
         for gone in ("Check the description cites each changed surface's spec",
