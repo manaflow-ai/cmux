@@ -310,6 +310,7 @@ import { FILE_SEARCH_LIMIT, type FileSearchSource } from "./fileSearchModel";
 import { SummaryCard } from "./summary/SummaryCard";
 import { transcriptBackground } from "./summary/sessionSummary";
 import { openSourceFile } from "./session-info/sourcesSectionModel";
+import { openSessionInfoUrl } from "./session-info/sessionInfoLinks";
 import { useSessionInfo } from "./session-info/useSessionInfo";
 import { toggleRemoteControl, useRemoteControl } from "./remoteControl";
 import { HybridChip, NewTabHybridChip } from "./hybrid/HybridMounts";
@@ -6066,7 +6067,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       quick || !sessionInfoLocal || readOnlySubagent || sessionInfoSubagent ? undefined : removeSessionFolder,
     onOpenUrl: quick
       ? undefined
-      : (url) => ignoreFailure(callNative("pane.action", { id: HEADER_ACTIONS.preview, url, mode: "open" })),
+      : (url) =>
+          ignoreFailure(
+            openSessionInfoUrl(url, (page) =>
+              callNative("pane.action", { id: HEADER_ACTIONS.preview, url: page, mode: "open" }),
+            ),
+          ),
     onOpenImage: quick ? undefined : openImage,
     readPromptImage: quick ? undefined : readQueuedImage,
     processes: processRegistry,
