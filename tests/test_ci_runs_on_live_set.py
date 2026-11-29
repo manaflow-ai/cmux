@@ -15,6 +15,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_ci_label_has_provider as providers  # noqa: E402
 
+# One baseline entry, removed by its follow-up PR: language-boundaries.yml needs Leo's leo-approved-port label to edit,
+# so its blacksmith literal moves in its own PR. Nothing else may be added here.
+BASELINE = {("blacksmith-4vcpu-ubuntu-2404", "language-boundaries.yml language-boundaries runs-on"),
+            ("blacksmith-2vcpu-ubuntu-2404", "language-boundaries.yml language-boundaries runs-on")}
+
 LIVE = Path(__file__).resolve().parents[1] / ".github" / "live-runner-labels.txt"
 
 
@@ -23,7 +28,13 @@ def live_set() -> set[str]:
 
 
 def dead_labels(labels: dict[str, set[str]], live: set[str]) -> dict[str, list[str]]:
-    return {l: sorted(s) for l, s in labels.items() if l not in live or l.startswith("blacksmith-") or "probe" in l}
+    out = {}
+    for l, srcs in labels.items():
+        if l not in live or l.startswith("blacksmith-") or "probe" in l:
+            left = sorted(x for x in srcs if (l, x) not in BASELINE)
+            if left:
+                out[l] = left
+    return out
 
 
 class RunsOnLiveSet(unittest.TestCase):
