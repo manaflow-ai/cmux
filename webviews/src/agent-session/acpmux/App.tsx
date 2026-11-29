@@ -103,7 +103,9 @@ import {
   withCloudStartFolder,
   withCloudStartPick,
 } from "./newtab/draftFolder";
-import { clearCloudModePick, cloudModePickFor as cloudModeFor, useCloudModePick } from "./cloudModePick";
+import { clearCloudModePick, useCloudModePick } from "./cloudModePick";
+import { forgetNewChatMode, newChatModeFor, useNewChatMode } from "./newChatMode";
+import { cachedStartMode } from "./startMode";
 import {
   cloudAgentPick,
   cloudStartPick,
@@ -193,7 +195,7 @@ import { acpmuxPerf } from "./perf";
 import { type PerfSend } from "./perfReporter";
 import type { ReadInspectorHistory } from "./InspectorTiming";
 import { startFromContext } from "./newtab/startHint";
-import { useSameValue } from "./session-info/sameValue";
+import { sameValue, useSameValue } from "./session-info/sameValue";
 import { setStreamingRowBlocked } from "./streamingRow";
 import { liveToolOutput } from "./liveToolOutput";
 import { liveThought } from "./liveThought";
@@ -787,6 +789,7 @@ import { ReadOnlyPromptCoachRow } from "./rows/PromptCoachRow";
 import { PROMPT_COACH } from "./conversation/promptCoach";
 import { PRESET_APPROVAL } from "./conversation/presetApproval";
 import { type ScrollAnchor, VirtualTranscript } from "./VirtualTranscript";
+import { NativeTranscript } from "./nativeTranscript/NativeTranscript";
 import { layoutAhead } from "./transcriptKeptLayouts";
 import { NO_ROWS, rowKind } from "./virtualTranscriptModel";
 import { turnEndedBetween, cachedSnapshot } from "./snapshotCache";
@@ -1496,8 +1499,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// Prompts sent while the pane has no link to acpmux (offlineSends.ts): each shows at once as its
   /// pending row, is kept on disk, and goes once, in order, when the link is back.
   const [offlineSends] = useState(() => new OfflineSends(nativeUnsentPrompts(callNative)));
+  // A stable subscribe: a new one each render made React resubscribe on every streamed commit.
+  const subscribeOffline = useCallback((listener: () => void) => offlineSends.subscribe(listener), [offlineSends]);
   const offlineVersion = useSyncExternalStore(
-    (listener) => offlineSends.subscribe(listener),
+    subscribeOffline,
     () => offlineSends.version,
     () => offlineSends.version,
   );
@@ -2036,9 +2041,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const signedOutRechecked = useRef(0);
   useEffect(() => {
     const client = directClient.current;
+    // A read that finds what the pane holds keeps its objects: each set of a new copy redrew the
+    // whole pane, three times as a restored chat opened.
     if (!connected || !client || !agentLocal) {
-      setSignedOut({});
-      setHealthRows([]);
+      setSignedOut((held) => (Object.keys(held).length ? {} : held));
+      setHealthRows((held) => (held.length ? [] : held));
       return;
     }
     let live = true;
@@ -2049,8 +2056,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       .then(() => client.harnessHealthRows(refresh ? { refresh: true } : {}))
       .then((rows) => {
         if (!live) return;
-        setSignedOut(signedOutHarnesses(rows));
-        setHealthRows(rows);
+        const read = signedOutHarnesses(rows);
+        setSignedOut((held) => (sameValue(held, read) ? held : read));
+        setHealthRows((held) => (sameValue(held, rows) ? held : rows));
       })
       .catch(() => undefined);
     return () => {
@@ -2493,6 +2501,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const doneLines = useRef<DoneLineCache>(new Map());
   const childDoneLines = useRef<DoneLineCache>(new Map());
   const shownSessionId = snapshot.sessionId ?? snapshot.summary?.sessionId;
+  // The native transcript's socket (nativeTranscript/, Experiments `nativeTranscript`, default off).
+  const nativeLink = useCallback(() => directClient.current?.nativeLink(), []);
   // The turn as the composer hat reads it: the composer's Stop hysteresis (composer/turnPresence.ts),
   // so a turn that ends and the next that starts a few hundred ms later (a queued prompt, a steer, a
   // subagent's notice) never drops and redraws its running lines. Leo, 2026-11-24: "composer hat seems to be getting a lot of flickers recently. it
@@ -4934,8 +4944,58 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// Never on a page of another machine (`onOtherMachinePage`): a Cloud pick carried over from the chat before
   /// is no Cloud start there, the send starts the chat in this pane on that machine.
   const cloudPicked = sandbox.mode === "cloud" && !onOtherMachinePage && (!snapshot.sessionId || emptyLocalChat);
-  // The permission mode picked for that Cloud start (cloudModePick.ts).
-  const cloudModePick = useCloudModePick();
+  // The permission mode picked for that Cloud start, else Cloud's last pick (cloudModePick.ts).
+  const cloudModePick = useCloudModePick(snapshot.summary?.harness);
+  // A new chat this Mac starts begins in its bucket's last mode pick (newChatMode.ts, cmux#57157): This
+  // Mac's, or Cloud's for Auto (one bucket for Cloud and Auto). An empty session the page already has (a
+  // new workspace's, tab's or split's chat) is moved to it once per pick; a page with no session yet
+  // holds it for its first send's start (direct.ts holdStartMode), which sets it before the prompt goes.
+  // A Cloud start carries its own (cloudModePick.ts above); another machine's chat keeps its daemon's.
+  const startBucket = cloudPicked ? undefined : autoPicked ? ("cloud" as const) : ("local" as const);
+  const startHarness = snapshot.summary?.harness;
+  const rememberedMode = useNewChatMode(startBucket ?? "local", startHarness);
+  const rememberedModeApplied = useRef<string | undefined>(undefined);
+  const emptySessionModes = emptyLocalChat ? snapshot.summary?.modes : undefined;
+  const emptySessionId = emptyLocalChat ? snapshot.summary?.sessionId : undefined;
+  const emptySessionCwd = emptyLocalChat ? snapshot.summary?.cwd : undefined;
+  const sessionlessStart =
+    !snapshot.sessionId &&
+    freshChat &&
+    !onOtherMachinePage &&
+    snapshot.origin !== "remote" &&
+    snapshot.origin !== "peer";
+  useEffect(() => {
+    if (!startBucket) return;
+    if (emptySessionId && emptySessionModes && rememberedMode) {
+      const key = `${emptySessionId}\u0000${rememberedMode}`;
+      if (rememberedModeApplied.current === key) return;
+      rememberedModeApplied.current = key;
+      if (emptySessionModes.currentModeId === rememberedMode) return;
+      if (!emptySessionModes.availableModes.some((mode) => mode.id === rememberedMode)) return;
+      // Only a chat still in the mode acpmux starts new chats in: one started in a mode it was asked for
+      // (`cmux agents chat new --mode`, a preset, a profile that pins one) keeps it.
+      if (cachedStartMode(startHarness, emptySessionCwd)?.modeId !== emptySessionModes.currentModeId) return;
+      // A mode the agent refuses (managed off, gone from its list) stops being asked for.
+      void callNative("chat.mode", { modeId: rememberedMode, expectedSessionId: emptySessionId }).catch(() =>
+        forgetNewChatMode(startBucket, startHarness, rememberedMode),
+      );
+      return;
+    }
+    const client = directClient.current;
+    if (!sessionlessStart || !client || client.startsOnSend) return;
+    // The page names its agent only once it draws one; the start's own agent otherwise.
+    const mode = rememberedMode ?? newChatModeFor(startBucket, client.startHarness);
+    if (mode) client.holdStartMode(mode);
+  }, [
+    startBucket,
+    startHarness,
+    rememberedMode,
+    emptySessionId,
+    emptySessionCwd,
+    emptySessionModes,
+    sessionlessStart,
+    newTabGeneration,
+  ]);
   // A warm machine is reserved wherever Cloud is offered: before a chat opened here, or in an empty local chat,
   // whose reserve names the chat its Send replaces (the host reserves for a tab with a chat only for that one).
   cloudComposeEligible.current = cloudPicked && cloudOfferable ? { replaces: cloudReserveReplaces } : false;
@@ -7068,7 +7128,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     () => wakingStartingSends(heldAll, snapshot.sessionId ?? snapshot.missingSession, trustHeldCwd),
     [heldAll, snapshot.sessionId, snapshot.missingSession, trustHeldCwd],
   );
-  useEffect(() => setWakingSends(heldWakingSends), [heldWakingSends]);
+  // The same list while it holds the same prompts: a new empty one rebuilt the pane's snapshot and
+  // redrew the whole pane on every chat change.
+  useEffect(
+    () => setWakingSends((held) => (sameValue(held, heldWakingSends) ? held : heldWakingSends)),
+    [heldWakingSends],
+  );
   useEffect(() => {
     if (!wakingHeld) setCloudWaking(false);
   }, [wakingHeld]);
@@ -8013,10 +8078,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       // place Auto then decides (model-picker-local-cloud-state).
       ...(!cloudPicked && autoPicked && { cloudPicker: true as const }),
       // Its permission mode pick, for the harness the chat starts on (cloudModePick.ts).
-      ...(cloudPicked &&
-        cloudModeFor(cloudModePick, snapshot.summary?.harness) !== undefined && {
-          cloudStartMode: cloudModeFor(cloudModePick, snapshot.summary?.harness),
-        }),
+      ...(cloudPicked && cloudModePick !== undefined && { cloudStartMode: cloudModePick }),
     };
     // Prompts still waiting for a new chat to take them follow acpmux's queue, then the prompts the
     // folder's trust holds (trustHeld.ts). The first is the transcript's row (`withStartingPrompt`).
@@ -10554,6 +10616,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                 />
                                                               )}
                                                             </ChatFindScope>
+                                                            {!childRows && (
+                                                              <NativeTranscript
+                                                                link={nativeLink}
+                                                                sessionId={shownSessionId}
+                                                              />
+                                                            )}
                                                             <SelectionReplyChip />
                                                           </FailedSendsContext.Provider>
                                                         </StartedMentionsContext.Provider>
