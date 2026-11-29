@@ -323,7 +323,8 @@ mod tests {
     #[tokio::test]
     async fn proxies_to_the_guest_and_wakes_it() {
         let fake = Fake::default();
-        fake.machines.lock().unwrap().insert("m1".into(), echo().await);
+        let addr = echo().await;
+        fake.machines.lock().unwrap().insert("m1".into(), addr);
         let fw = Forwards::new(fake.clone(), loopback());
         let info = fw.open("m1", 3000).await.unwrap();
         assert!(info.host_addr.starts_with("127.0.0.1:"), "{info:?}");
@@ -337,7 +338,8 @@ mod tests {
     #[tokio::test]
     async fn holds_the_machine_awake_only_while_connected() {
         let fake = Fake::default();
-        fake.machines.lock().unwrap().insert("m1".into(), echo().await);
+        let addr = echo().await;
+        fake.machines.lock().unwrap().insert("m1".into(), addr);
         let fw = Forwards::new(fake.clone(), loopback());
         let info = fw.open("m1", 80).await.unwrap();
         let mut s = TcpStream::connect(&info.host_addr).await.unwrap();
@@ -358,8 +360,10 @@ mod tests {
     #[tokio::test]
     async fn list_and_close() {
         let fake = Fake::default();
-        fake.machines.lock().unwrap().insert("m1".into(), echo().await);
-        fake.machines.lock().unwrap().insert("m2".into(), echo().await);
+        let addr = echo().await;
+        fake.machines.lock().unwrap().insert("m1".into(), addr);
+        let addr = echo().await;
+        fake.machines.lock().unwrap().insert("m2".into(), addr);
         let fw = Forwards::new(fake, loopback());
         let a = fw.open("m1", 3000).await.unwrap();
         fw.open("m1", 5173).await.unwrap();
@@ -376,8 +380,10 @@ mod tests {
     #[tokio::test]
     async fn closes_with_its_machine() {
         let fake = Fake::default();
-        fake.machines.lock().unwrap().insert("m1".into(), echo().await);
-        fake.machines.lock().unwrap().insert("m2".into(), echo().await);
+        let addr = echo().await;
+        fake.machines.lock().unwrap().insert("m1".into(), addr);
+        let addr = echo().await;
+        fake.machines.lock().unwrap().insert("m2".into(), addr);
         let fw = Forwards::new(fake.clone(), loopback());
         let a = fw.open("m1", 3000).await.unwrap();
         let b = fw.open("m2", 3000).await.unwrap();
@@ -402,7 +408,8 @@ mod tests {
     #[tokio::test]
     async fn a_closed_guest_port_drops_the_client() {
         let fake = Fake::default();
-        fake.machines.lock().unwrap().insert("m1".into(), echo().await);
+        let addr = echo().await;
+        fake.machines.lock().unwrap().insert("m1".into(), addr);
         let fw = Forwards::new(fake, loopback());
         // The fake routes guest port 1 to 127.0.0.1:1, where nothing listens.
         let info = fw.open("m1", 1).await.unwrap();
