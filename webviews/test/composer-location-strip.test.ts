@@ -324,10 +324,11 @@ await requireBrowserLane("composer-location-strip.test.ts", async () => {
   // cmux#53226: GitHub ran on from the last folder, its heading wedged against it. A heading under
   // other rows opens with a hairline across the list, the heading between it and its first row and
   // starting at the rows' glyphs, as the Computer menu's Continue on; the list's first heading has none.
+  // cmux#54490 took GitHub's own section out ("No GitHub section, heading or divider"): the folders and
+  // the added repositories are one recent-first list, so only a Cloud machine's folders keep a heading.
   for (const { variant, first, after } of [
-    { variant: "this-mac-repositories", first: "atlas-web", after: "GitHub" },
-    // Cloud: GitHub first, then each machine's folders; the first machine's heading is under the repositories.
-    { variant: "cloud-folders", first: "acme/api", after: undefined },
+    // Cloud: this Mac's folders first, then each machine's folders; the first machine's heading is under them.
+    { variant: "cloud-folders", first: "atlas-web", after: undefined as string | undefined },
   ])
     test(`the folder popover's heading under other rows has a hairline over it (${variant})`, async () => {
       const page = await open("agent-pane.github-folders", variant, 620);
@@ -339,7 +340,8 @@ await requireBrowserLane("composer-location-strip.test.ts", async () => {
           const item = row.closest(".acpmux-menu-item")!;
           const line = getComputedStyle(item, "::before");
           const heading = getComputedStyle(row, "::before");
-          const glyph = row.querySelector(".acpmux-icon, .acpmux-project-badge svg, svg");
+          // The icon column, not its svg: the 18 px folder glyph overflows its 14 px column evenly (cmux#53186).
+          const glyph = row.querySelector(".acpmux-location-action-icon, .acpmux-project-badge, .acpmux-icon, svg");
           const itemBox = box(item);
           return {
             text: (row.querySelector(".acpmux-menu-label")?.textContent ?? "").trim(),
@@ -407,9 +409,11 @@ await requireBrowserLane("composer-location-strip.test.ts", async () => {
     const [popupRect, viewportRect] = await Promise.all([popup.boundingBox(), viewport.boundingBox()]);
     expect(popupRect).not.toBeNull();
     expect(viewportRect).not.toBeNull();
-    // The list is no longer held at the shared 260 px location-list cap.
-    expect(viewportRect!.height).toBeGreaterThan(260);
-    expect(popupRect!.height).toBeLessThanOrEqual(560);
+    // The folder menu fits its rows up to 340 px, then scrolls (cmux#53186); the list takes what is left under the search.
+    expect(popupRect!.height).toBeGreaterThanOrEqual(340 - 1);
+    expect(popupRect!.height).toBeLessThanOrEqual(340 + 1);
+    expect(viewportRect!.height).toBeGreaterThan(200);
+    expect(viewportRect!.y + viewportRect!.height).toBeLessThanOrEqual(popupRect!.y + popupRect!.height);
     // As wide as its fullest listed row needs, between the old 240 px floor and 560: no name in view is cut.
     expect(popupRect!.width).toBeGreaterThanOrEqual(240 - 1);
     expect(popupRect!.width).toBeLessThanOrEqual(560 + 1);
@@ -433,7 +437,8 @@ await requireBrowserLane("composer-location-strip.test.ts", async () => {
     // The list mounts only the rows in view (Combobox virtualRows): the scroll's rows come with its
     // next frame.
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-    const last = page.locator(".acpmux-location-row").last();
+    // The last project in the list: No folder is pinned under it, outside the scroller (cmux#53186).
+    const last = viewport.locator(".acpmux-location-row").last();
     const [popupRect, viewportRect, lastRect] = await Promise.all([
       popup.boundingBox(),
       viewport.boundingBox(),
@@ -760,9 +765,12 @@ await requireBrowserLane("composer-location-strip.test.ts", async () => {
   });
 
   // Focus draws no ring (Leo 2026-10-19): a focused strip control keeps the strip's geometry, and its
-  // edge takes the composer's focused tone, as the card's does (#21241; #23745: a step brighter), when
-  // a key moved the focus; code focus leaves the edge at rest (FOCUS-RING, src/ui/focusModality.ts).
-  test("focusing a strip control steps the strip's edge tone and keeps its geometry", async () => {
+  // edge takes the composer's focused tone, as the card's does (#21241), when a key moved the focus;
+  // code focus leaves the edge at rest (FOCUS-RING, src/ui/focusModality.ts). The chat composer is
+  // borderless at default contrast (#60450, Lucas 2026-11-26: "remove the border from the agent chat,
+  // and make it have a shadow instead"): the strip's rim and the focus tone are both transparent
+  // there, so keyboard focus takes a tone equal to the resting one (composerStates.css).
+  test("focusing a strip control takes the composer's focused tone and keeps its geometry", async () => {
     const page = await open("agent-pane.composer-strip", "project", 420);
     await installPaintedFrames(page);
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
@@ -802,18 +810,24 @@ await requireBrowserLane("composer-location-strip.test.ts", async () => {
     );
     await page.close();
     expect(after.edge.replace(/\s+/g, "")).toBe(focusEdge.replace(/\s+/g, ""));
-    expect(after.edge).not.toBe(before.edge);
+    // Borderless: no rim at rest and none on focus.
+    expect(before.edge.trim()).toBe("transparent");
+    expect(after.edge.trim()).toBe("transparent");
     expect(after.rect).toEqual(before.rect);
   });
   test("long environment menu scrolls to its last machine", async () => {
     const page = await open("agent-pane.composer-context", "environment-picker-fleet", 720);
-    const list = page.locator(".acpmux-env-popover .acpmux-location-folders");
+    // Its rows scroll in the list's ScrollArea viewport, not the list's own box: popups open at their
+    // final size and keep it (cmux#49879).
+    const list = page.locator(".acpmux-env-popover .acpmux-location-folders .ui-combobox-viewport");
     const before = await list.evaluate((node) => ({ height: node.clientHeight, total: node.scrollHeight }));
     expect(before.total).toBeGreaterThan(before.height);
     await list.hover();
     await page.mouse.wheel(0, 3000);
     await page.waitForFunction(() => {
-      const list = document.querySelector<HTMLElement>(".acpmux-env-popover .acpmux-location-folders");
+      const list = document.querySelector<HTMLElement>(
+        ".acpmux-env-popover .acpmux-location-folders .ui-combobox-viewport",
+      );
       return list != null && list.scrollTop > 0;
     });
     expect(await list.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
@@ -821,7 +835,7 @@ await requireBrowserLane("composer-location-strip.test.ts", async () => {
     expect(await last.isVisible()).toBe(true);
     expect(
       await last.evaluate((node) => {
-        const list = node.closest(".acpmux-location-folders")!.getBoundingClientRect();
+        const list = node.closest(".ui-combobox-viewport")!.getBoundingClientRect();
         const row = node.getBoundingClientRect();
         return row.bottom <= list.bottom && row.top >= list.top;
       }),

@@ -746,6 +746,13 @@
   z-index: var(--layer-raised, 1);
   touch-action: none;
 }
+/* The inside scrollbar's thumb sits under the end-edge grip (cmux#51775 gave the folder menu grips): the thumb
+   wins, so a drag on it scrolls, and the grip keeps the rest of the edge. Its track passes presses through. */
+.ui-popup[data-resizable] .cmux-scrollbar {
+  z-index: calc(var(--layer-raised, 1) + 1);
+  pointer-events: none;
+}
+.ui-popup[data-resizable] .cmux-scrollbar-thumb { pointer-events: auto; }
 .ui-popup-resize[data-axis="x"] {
   top: var(--ds-space-3);
   bottom: var(--ds-space-3);

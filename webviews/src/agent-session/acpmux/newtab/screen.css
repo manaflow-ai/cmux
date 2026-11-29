@@ -1710,6 +1710,12 @@ html:root .nt-screen .nt-composer .nt-foot .acpmux-composer-foot .acpmux-access 
   /* The folder glyph stands on +'s center (the icon column, newtab-icon-column.test.ts). */
   padding: 0 0 0 calc(var(--uc-bar-inline) + var(--acpmux-composer-control) / 2 - var(--uc-chip-pad) - var(--uc-folder-glyph) / 2 - var(--uc-strip-lead));
 }
+/* A project's badge is the chip glyph's box (16 px at the density), the folder glyph a fixed 16.25 px: with the
+   chip's one 7 px pad the badge's center left +'s column by 8 px per density step off Default. It centers where
+   the folder glyph does, the pad plus half the folder glyph (newtab-icon-column.test.ts). */
+html:root:not([data-top-strip]) .nt-screen .nt-composer .nt-above .acpmux-location-button:has(> .acpmux-project-badge:first-child) {
+  padding-inline-start: calc(var(--uc-chip-pad) + (var(--uc-folder-glyph) - var(--acpmux-project-badge-size, var(--acpmux-chip-glyph))) / 2);
+}
 
 /* One glyph size. The bar's glyphs (+, the shield, the agent mark, the mic, Send) all draw 13.5 px of ink tall, from
    the top to the bottom of the same band; the folder and the laptop draw the same ink area (13.5 x 11.5 and 16.5 x 9.5 px).

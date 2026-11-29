@@ -113,9 +113,11 @@ await requireBrowserLane("gallery-agent-pane-entries.test.ts", async () => {
     {
       entry: "home-lists",
       variant: "empty",
-      // The new chat's hero and composer, and no list rows in the home area.
+      // The plain new chat and its composer, and no list rows in the home area. The plain new chat
+      // draws no title (#50569, Leo 2026-11-22: "we wanted the plain one didnt we? without the
+      // chatter intro").
       shows: async (page) =>
-        (await count(page, ".acpmux-empty-title")) > 0 &&
+        (await count(page, ".acpmux-empty[data-plain-new-chat]")) > 0 &&
         (await count(page, ".acpmux-composer")) > 0 &&
         (await count(page, ".acpmux-home-area > *")) === 0,
     },
