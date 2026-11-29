@@ -483,4 +483,4 @@ jobs:
     timeout-minutes: 1
     permissions: {}
     steps:
-      - run: echo "A person's pull request: the agent gate 'risk evidence' does not apply."
+      - run: echo "A person's pull request, so the agent gate 'risk evidence' does not apply."
