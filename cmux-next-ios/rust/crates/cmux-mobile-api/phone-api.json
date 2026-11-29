@@ -4678,6 +4678,16 @@
                 "type": "null"
               }
             ]
+          },
+          "terminal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object"
@@ -16727,6 +16737,17 @@
           "x-since": 12
         },
         "last_prompt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-since": 12
+        },
+        "last_prompt_text": {
           "anyOf": [
             {
               "type": "string"

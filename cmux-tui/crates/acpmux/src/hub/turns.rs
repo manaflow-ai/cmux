@@ -17,6 +17,7 @@ use super::message_events::{
 mod close;
 mod controls;
 mod finish;
+pub(super) use finish::last_turn_of;
 mod prompt_entry;
 
 /// What the agent of `session` is sent for `blocks`: model-sized copies of its large images
@@ -1193,11 +1194,12 @@ impl Hub {
             let mut m = session.meta.lock().unwrap();
             if !trigger {
                 m.last_prompt = Some(short_text(&line, 200));
-                // The person's own words, for Computer Use's ask check (`person_ask.rs`):
-                // never another agent's message, a notice, a digest or acpmux's own prompt.
-                if super::inbox::persons_words(run.agent.as_deref(), run.provenance.as_ref()) {
-                    m.person_prompt = Some(crate::computer_use::person_ask::kept(&text));
-                }
+                super::queue_origin::keep_persons_words(
+                    &mut m,
+                    run.agent.as_deref(),
+                    run.provenance.as_ref(),
+                    &text,
+                );
                 draft_sent = drafts::clear_sent_draft(&mut m, &text);
                 // Titled by the sender's words, never the envelope they came in.
                 let words = super::prompt_line::prompt_words(&text, client, provenance.as_ref());
@@ -2021,23 +2023,6 @@ fn take_if_turn(slot: &StdMutex<Option<String>>, turn_id: &str) -> bool {
     } else {
         false
     }
-}
-
-/// The `lastTurn` a turn's `turn_result` message leaves on the session, ended at `ended_at`.
-pub(super) fn last_turn_of(turn_result: &Value, ended_at: u64) -> Value {
-    let mut last = serde_json::Map::new();
-    for k in super::views::LAST_TURN_KEYS {
-        if let Some(v) = turn_result.get(k) {
-            last.insert(k.to_owned(), v.clone());
-        }
-    }
-    last.insert("endedAt".into(), json!(ended_at));
-    for key in ["turnCount", "turnSeq"] {
-        if let Some(value) = turn_result.get(key) {
-            last.insert(key.into(), value.clone());
-        }
-    }
-    Value::Object(last)
 }
 
 /// The chat's transcript as a rehydrated agent's first prompt gets it, under the note its session

@@ -86,6 +86,33 @@ pub(super) fn person_place(queue: &[super::queue::QueuedPrompt]) -> Option<usize
     queue.iter().position(|q| q.held || (!q.sent_now && !is_persons(q)))
 }
 
+/// Whether a prompt holds the words of the person whose computer this is: the chat's owner
+/// (`computer_use/person_ask.rs`, cmux#67017). [`super::inbox::persons_prompt`], put in the queue by a person
+/// (`queue_origin::of`: never another agent's message, a notice or digest, acpmux's own prompt
+/// such as a surge digest, a forum announcement or a lane's death, or an unverified prompt), not
+/// a scheduled trigger, and with no other author: a teammate or link guest of a shared chat
+/// (`person_message`, `author.rs`) is not the owner asking for their own screen.
+pub(super) fn persons_words(agent: Option<&str>, provenance: Option<&Value>) -> bool {
+    let kind = provenance.and_then(|p| p.get("kind")).and_then(Value::as_str);
+    super::inbox::persons_prompt(agent, provenance)
+        && of(provenance, agent) == QueueOrigin::Person
+        && !crate::prompt_provenance::is_trigger(provenance)
+        && kind != Some(crate::author::PERSON_MESSAGE)
+}
+
+/// Keeps `text` as the person's latest prompt on `meta` when it holds their words
+/// ([`persons_words`]): a turn's prompt (`turns.rs`) or a steer (`steer_end.rs`).
+pub(super) fn keep_persons_words(
+    meta: &mut crate::store::SessionMeta,
+    agent: Option<&str>,
+    provenance: Option<&Value>,
+    text: &str,
+) {
+    if persons_words(agent, provenance) {
+        meta.person_prompt = Some(crate::computer_use::person_ask::kept(text));
+    }
+}
+
 #[cfg(test)]
 #[path = "queue_origin_place_tests.rs"]
 mod place_tests;

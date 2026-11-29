@@ -3,6 +3,18 @@
 
 use super::*;
 
+/// A docked column marked permanent stays docked on its edge for every
+/// client: `set-column-dock` takes `permanent`, and an undock, another edge,
+/// a replacement or a close or move that would remove it answers
+/// `dock-column-permanent`.
+pub const PERMANENT_DOCK_CAPABILITY: &str = "permanent-dock-v1";
+/// A docked column marked pinned (the Home dock) keeps its first tab: no
+/// close, move out or reorder away from the first place, and it takes no
+/// other tab unless its `allow_tabs` is on. `set-column-dock` takes `pinned`;
+/// `column.update` takes `pinned` and `allow_tabs`; refusals answer
+/// `dock-column-pinned`.
+pub const PINNED_DOCK_CAPABILITY: &str = "pinned-dock-v1";
+
 /// Verified app registrations may include the `agent_cli` family.
 #[cfg(unix)]
 const AGENT_CLI_APP_PROVIDER_CAPABILITY: &str = "agent-cli-app-provider-v1";
