@@ -77,14 +77,6 @@
       "root_fix": "1a"
     },
     {
-      "id": "chat.connection.chip",
-      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatScreen.swift",
-      "line": 748,
-      "bound_ms": 0,
-      "waits_for": "the composer's \"Connecting to <Mac>\" chip after the 10 s quiet gate",
-      "root_fix": "3"
-    },
-    {
       "id": "chat.destination.loading",
       "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentSessionDirectory.swift",
       "line": 187,
@@ -307,6 +299,22 @@
       "bound_ms": 2000,
       "waits_for": "the workspaces list's first load: 6 skeleton rows captioned \"Waiting for a connection\" or \"Loading workspaces\"",
       "root_fix": "1a"
+    },
+    {
+      "id": "tabgrid.terminal.connecting",
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalTabPage.swift",
+      "line": 262,
+      "bound_ms": 1000,
+      "waits_for": "a terminal tab card connecting to the Mac (the last frame dimmed)",
+      "root_fix": "1a"
+    },
+    {
+      "id": "tabgrid.terminal.placeholder",
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalTabPage.swift",
+      "line": 301,
+      "bound_ms": 1000,
+      "waits_for": "a terminal tab card with no frame yet: program, title and a prompt",
+      "root_fix": "1a"
     }
   ],
   "exempt": [
@@ -389,6 +397,11 @@
       "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/RecoveryGalleryRoot.swift",
       "text": "TerminalConnectingView(topInset: 60).background(Color.black)",
       "reason": "design gallery: draws the terminal cover states for review, not in a flow"
+    },
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/RecoveryGalleryRoot.swift",
+      "text": "CmuxSpinner(label: Text(\"Connecting to your Mac…\")).frame(height: 120)",
+      "reason": "a gallery cell that pictures the connecting state; the app's own connecting row carries its bound"
     }
   ],
   "known_layout_shifts": [
