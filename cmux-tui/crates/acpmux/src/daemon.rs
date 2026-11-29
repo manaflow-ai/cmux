@@ -926,6 +926,8 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
             crate::server::outbox::resume(&hub, pending);
         }
         hub.watches.open(&home().join("watches.json"));
+        // Lane links outlive a restart (`hub/lane_links_file.rs`): read back at store load.
+        hub.lane_links_open(home().join(crate::hub::LANE_LINKS_FILE));
     }
     hub.start_watches();
     // A fleet hold that lifts thaws its chats (`hub/session_hold.rs`).
