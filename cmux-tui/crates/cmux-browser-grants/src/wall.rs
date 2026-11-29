@@ -108,7 +108,7 @@ pub const CHIP_CHOICES: [ChipChoice; 2] = [
 ];
 
 /// The chip for one wall: in the agent's chat and on its pane.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WallChip {
     /// The registrable domain (`github.com`).
     pub site: String,
