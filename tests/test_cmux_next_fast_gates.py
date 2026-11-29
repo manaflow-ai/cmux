@@ -364,13 +364,6 @@ class WorkflowShape(unittest.TestCase):
                 continue
             if step.get("id", "").startswith("receipt-"):
                 continue  # the base's verifier, copied out of git (test_receipt_steps_run_only_the_base_verifier)
-            if step.get("id") == "compile-route":
-                # A dispatch only, and only the checked-out base's script: HEAD must be the base, else no script runs.
-                self.assertIn("github.event_name == 'workflow_dispatch'", step["if"])
-                self.assertIn('"$(git rev-parse HEAD 2>/dev/null || true)" == "$BASE"', step["run"])
-                self.assertEqual(step["env"]["BASE"], "${{ steps.resolve.outputs.base }}")
-                self.assertIn("python3 -I scripts/ci/cmux_next_fast_gates.py compile-route", step["run"])
-                continue
             self.assertNotIn("scripts/", step.get("run", ""), step.get("name"))
         self.assertIn("steps.route.outputs.fast_gates", resolve["outputs"]["fast_gates"])
         body = step_named(resolve["steps"], "Resolve")["run"]
@@ -756,7 +749,7 @@ class WorkflowShape(unittest.TestCase):
     def test_status_context_and_description(self):
         doc = workflow()
         poster = job(doc, "post")
-        self.assertEqual(poster["needs"], ["resolve", "fast-gates", "panic-ratchet", "compile-rust"])
+        self.assertEqual(poster["needs"], ["resolve", "fast-gates", "panic-ratchet"])
         # A valid receipt posted the status itself; post judges only runs the gates ran (an audit included).
         self.assertIn("needs.resolve.outputs.receipt_valid != 'true' "
                       "|| needs.resolve.outputs.receipt_audit == 'true'", poster["if"])
@@ -2727,96 +2720,3 @@ class BunTmpdir(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-
-class MergedTreeCompile(unittest.TestCase):
-    """The landing verdict compiles the merged tree (Leo, 2026-11-29: "this is lint level shit you would've seen block
-    scompiles and thereforeshouldnt merge"). cmux#67401 landed a private `ChatName` re-export at 11:48Z and cmux-tui
-    stopped compiling on feat-cmux-next: the dispatch that posts cmux-next/fast-gates on the head merged with the tip
-    ran no compile, and post never read one."""
-
-    def setUp(self) -> None:
-        self.doc = workflow()
-        self.jobs = self.doc["jobs"]
-        self.module = load(SCRIPT)
-
-    def test_the_script_routes_what_the_compile_route_job_routes(self):
-        run = next(s["run"] for s in self.jobs["compile-route"]["steps"] if s.get("id") == "route")
-        self.assertIn(f"grep -qE '{self.module.SWIFT_COMPILE_PATHS}'", run)
-        self.assertIn(f"grep -qE '{self.module.RUST_COMPILE_PATHS}'", run)
-
-    def test_compile_route_picks_rust_and_swift_paths(self):
-        route = self.module.compile_route
-        self.assertEqual(route(["cmux-tui/crates/cmux-tui/src/cli/cloud_start_chat/chat_name.rs"]),
-                         {"swift": "false", "rust": "true"})
-        self.assertEqual(route(["cmux-tui/Cargo.lock"])["rust"], "true")
-        self.assertEqual(route(["Packages/macOS/CmuxNext/Sources/A.swift"]), {"swift": "true", "rust": "false"})
-        self.assertEqual(route(["webviews/src/a.ts", "docs/x.md"]), {"swift": "false", "rust": "false"})
-
-    def test_no_file_list_runs_both_compiles(self):
-        self.assertEqual(self.module.compile_route(None), {"swift": "true", "rust": "true"})
-        with tempfile.TemporaryDirectory() as tmp:
-            out = Path(tmp) / "out"
-            self.assertEqual(self.module.main(["compile-route", "--changed", str(Path(tmp) / "missing"),
-                                               "--output", str(out)]), 0)
-            self.assertIn("rust=true", out.read_text(encoding="utf-8"))
-            changed = Path(tmp) / "changed"
-            changed.write_text("modified\twebviews/a.ts\t\nrenamed\tdocs/b.md\tcmux-tui/crates/x/src/lib.rs\n",
-                               encoding="utf-8")
-            # the route step's tsv rows: status, path, previous path (a rename's old side is compiled too)
-            rows = [line.split("\t") for line in changed.read_text(encoding="utf-8").splitlines()]
-            plain = Path(tmp) / "plain"
-            plain.write_text("".join(f"{r[1]}\n" + (f"{r[2]}\n" if r[2] else "") for r in rows), encoding="utf-8")
-            out.unlink()
-            self.module.main(["compile-route", "--changed", str(plain), "--output", str(out)])
-            self.assertIn("rust=true", out.read_text(encoding="utf-8"))
-
-    def test_resolve_routes_the_rust_compile_on_a_dispatch(self):
-        steps = {s.get("id"): s for s in self.jobs["resolve"]["steps"]}
-        step = steps["compile-route"]
-        self.assertIn("workflow_dispatch", step["if"])
-        self.assertIn("cmux_next_fast_gates.py compile-route", step["run"])
-        self.assertIn("python3 -I", step["run"])
-        self.assertEqual(self.jobs["resolve"]["outputs"]["rust"], "${{ steps.compile-route.outputs.rust }}")
-        # the base's router runs: the step sits after the base checkout
-        names = [s.get("name", "") for s in self.jobs["resolve"]["steps"]]
-        self.assertLess(names.index("Checkout the base for the router and the receipt verifier (dispatch)"),
-                        names.index("Route the compile on the merged tree (dispatch)"))
-
-    def test_compile_rust_merges_a_dispatch_with_the_tip_before_it_compiles(self):
-        job = self.jobs["compile-rust"]
-        self.assertIn("resolve", job["needs"])
-        self.assertIn("needs.resolve.outputs.rust == 'true'", job["if"])
-        names = [s.get("name", "") for s in job["steps"]]
-        merge = names.index("Merge with the base (dispatch)")
-        self.assertLess(merge, names.index("Init the ghostty-next submodule (libghostty-vt for ghostty-vt-sys)"))
-        self.assertLess(merge, names.index("Compile the changed cmux-tui crates and their dependents"))
-        self.assertIn("prepare --event workflow_dispatch", job["steps"][merge]["run"])
-
-    def test_post_folds_the_compile_into_the_status(self):
-        post = self.jobs["post"]
-        self.assertIn("compile-rust", post["needs"])
-        step = next(s for s in post["steps"] if s.get("id") == "status")
-        self.assertEqual(step["env"]["COMPILE"], "${{ needs.compile-rust.result }}")
-        verdict = self._verdict(step["run"])
-        self.assertEqual(verdict("success", "skipped", "failure"), "failure")
-        self.assertEqual(verdict("success", "skipped", "success"), "success")
-        self.assertEqual(verdict("success", "skipped", "skipped"), "success")
-        self.assertEqual(verdict("success", "skipped", "cancelled"), "pending")
-        self.assertEqual(verdict("failure", "skipped", "success"), "failure")
-
-    @staticmethod
-    def _verdict(run: str):
-        """The status step's state lines, run in bash with GATES, RATCHET and COMPILE set."""
-        start = run.index("          state=failure") if "          state=failure" in run else run.index("state=failure")
-        end = run.index("# A receipt audit")
-        body = textwrap.dedent(run[start:end])
-
-        def verdict(gates: str, ratchet: str, compile_: str) -> str:
-            out = subprocess.run(["bash", "-c", "set -euo pipefail\nBASE=" + "a" * 40 + "\n" + body
-                                  + '\necho "STATE=$state"'],
-                                 env={**os.environ, "GATES": gates, "RATCHET": ratchet, "COMPILE": compile_,
-                                      "GITHUB_STEP_SUMMARY": "/dev/null"},
-                                 capture_output=True, text=True, check=True).stdout
-            return out.strip().splitlines()[-1].removeprefix("STATE=")
-        return verdict

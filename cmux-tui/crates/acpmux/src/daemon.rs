@@ -1916,15 +1916,6 @@ pub async fn wait_for_exit() -> bool {
     wait_for_lock_release_with_budget(home().join("daemon.lock"), Some(EXIT_BUDGET)).await
 }
 
-pub(crate) use lock::Exited;
-
-/// Wait, at most [`EXIT_BUDGET`], for the daemon `old` (the lock's holder before the stop) to
-/// exit: the lock freed, or that process gone with a successor holding the lock already
-/// (`lock::wait_for_exit_of`).
-pub(crate) async fn wait_for_exit_of(old: Option<u32>) -> Exited {
-    lock::wait_for_exit_of(home().join("daemon.lock"), old, EXIT_BUDGET).await
-}
-
 #[cfg(all(test, unix))]
 #[path = "daemon/state_file_tests.rs"]
 mod state_file_tests;

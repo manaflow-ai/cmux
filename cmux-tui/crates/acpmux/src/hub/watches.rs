@@ -424,10 +424,8 @@ async fn page(hub: &Hub, id: &str, key: &str) -> Result<bool, RpcError> {
     let s = summary(hub, key);
     if s["stale"] == true || s["status"] == "unreachable" {
         let peer = key.split('/').next().unwrap_or(key);
-        let beat = hub.mesh_book_beat(peer);
-        if hub.peer(peer).is_some_and(|p| {
-            crate::peer_link::offline_verdict(&p.link(), beat, crate::store::now_ms())
-        }) && next.offline.insert(peer.into())
+        if hub.peer(peer).is_some_and(|p| p.link().down_since.is_some())
+            && next.offline.insert(peer.into())
         {
             commit(
                 hub,

@@ -8,58 +8,33 @@
 //! - It walks the listing in id order (path order within a folder) and skips what is already
 //!   local: cached, in the content store, copied up, kept, or deleted. A file over one chunk is
 //!   fetched chunk by chunk.
-//! - It keeps [`BulkOptions::inflight`] asks in flight at once (the Mac answers
-//!   [`crate::link::ANSWER_WORKERS`] at once, and a link with any delay sat idle between one
-//!   answer and the next ask), so it moves at the link's rate, not one round trip per batch. What
-//!   it holds in memory is bounded by that many answers, each at most [`BATCH_BYTES`] or a chunk.
-//! - It fills the disk, not the cache. With a content store (the default) the bytes go there
-//!   only, not into `cache/`, so the copy takes no room from the agent's cached reads, and it
-//!   stops at the first file that would take the disk under the store's floor and
-//!   [`BulkOptions::disk_reserve`]. Without one it fills [`BulkOptions::fill`] of the cache's cap.
-//! - It never evicts. A tree that does not fit stays a projection past what was copied, with the
-//!   cache, replay prefetch and sparse materialisation (RFD 0065, "Where a projection stops").
-//! - It stays out of the way: a pause after every ask, ten times longer when the mount faulted
+//! - It never evicts. The copy stops (not [`BulkReport::complete`]) at the first file that would
+//!   take the cache past [`BulkOptions::fill`] of its cap: a tree that does not fit stays a
+//!   projection with the cache, replay prefetch and sparse materialisation (RFD 0065, "Where a
+//!   projection stops").
+//! - It stays out of the way: a pause after every batch, ten times longer when the mount faulted
 //!   remote reads since the last one; it stops when the Mac is away, and when `stop` is set.
 
 use std::sync::atomic::AtomicBool;
-use std::sync::mpsc::sync_channel;
 
 use super::*;
 use crate::wire;
 
 /// The most bytes in one bulk batch.
 pub const BATCH_BYTES: u64 = 16 * 1024 * 1024;
-/// Bulk asks in flight at once by default: half the Mac's answer workers, so the agent's faults
-/// always find one free.
-pub const DEFAULT_INFLIGHT: usize = 4;
-/// Free disk the copy leaves above the content store's floor by default.
-pub const DEFAULT_DISK_RESERVE: u64 = 2 * 1024 * 1024 * 1024;
 
 /// How a bulk copy behaves.
 #[derive(Clone, Copy, Debug)]
 pub struct BulkOptions {
-    /// The share of the cache's cap the copy may fill, out of 100, when it has no content store
-    /// (or `to_disk` is off).
+    /// The share of the cache's cap the copy may fill, out of 100.
     pub fill: u64,
-    /// The wait after each ask.
+    /// The wait after each batch.
     pub pause: Duration,
-    /// Asks in flight at once (at least one).
-    pub inflight: usize,
-    /// Fill the content store, up to its floor and `disk_reserve`, instead of the cache.
-    pub to_disk: bool,
-    /// The free disk the copy leaves above the content store's floor.
-    pub disk_reserve: u64,
 }
 
 impl Default for BulkOptions {
     fn default() -> Self {
-        Self {
-            fill: 75,
-            pause: Duration::from_millis(50),
-            inflight: DEFAULT_INFLIGHT,
-            to_disk: true,
-            disk_reserve: DEFAULT_DISK_RESERVE,
-        }
+        Self { fill: 75, pause: Duration::from_millis(50) }
     }
 }
 
@@ -76,32 +51,14 @@ pub struct BulkReport {
     pub complete: bool,
     /// It stopped because the Mac was away.
     pub away: bool,
-    /// It stopped because the rest does not fit its budget (the disk, or the cache).
+    /// It stopped because the rest does not fit [`BulkOptions::fill`] of the cache.
     pub full: bool,
 }
 
-/// One ask of the copy.
-enum Job {
-    /// Small files, in id order.
-    Batch(Vec<u32>),
-    /// One chunk of a big file; `first` is the file's first chunk this copy asks.
-    Chunk { index: u32, chunk: u32, len: u64, first: bool },
-}
-
-/// What the workers share with the walk.
-struct Run<'a> {
-    options: &'a BulkOptions,
-    to_disk: bool,
-    report: Mutex<BulkReport>,
-    /// Set by a worker that must stop the copy: the Mac is away, or the disk is full.
-    halt: AtomicBool,
-    seen: AtomicU64,
-}
-
 impl Overlay {
-    /// Copies the tree's files the machine lacks, in path order, until it is all local, the
-    /// budget is spent, the Mac goes away, or `stop` is set. Run it on its own thread after the
-    /// mount ([`bulk::lower_priority`] first).
+    /// Copies the tree's files the cache lacks, in path order, until it is all local, the cache
+    /// is [`BulkOptions::fill`] full, the Mac goes away, or `stop` is set. Run it on its own
+    /// thread after the mount ([`bulk::lower_priority`] first).
     pub fn bulk_copy(&self, options: &BulkOptions, stop: &AtomicBool) -> BulkReport {
         if !self.fetch.cache() {
             return BulkReport::default();
@@ -117,82 +74,26 @@ impl Overlay {
         report
     }
 
-    fn bulk_to_disk(&self, options: &BulkOptions) -> bool {
-        options.to_disk && self.content.is_some()
-    }
-
-    /// The bytes the machine may hold for this tree's copy with `options`: what the content store
-    /// holds and the room it has left above its floor and the reserve, or the cache's share.
+    /// The bytes of cache a copy with `options` may fill.
     pub(super) fn bulk_limit(&self, options: &BulkOptions) -> u64 {
-        match self.content.as_ref().filter(|_| options.to_disk) {
-            Some(content) => {
-                content.bytes().saturating_add(content.room().saturating_sub(options.disk_reserve))
-            }
-            None => self.cache_max / 100 * options.fill.min(100),
-        }
-    }
-
-    /// The bytes held against [`Overlay::bulk_limit`] now (the default options').
-    pub(super) fn bulk_held(&self) -> u64 {
-        match &self.content {
-            Some(content) if BulkOptions::default().to_disk => content.bytes(),
-            _ => self.cache_bytes(),
-        }
+        self.cache_max / 100 * options.fill.min(100)
     }
 
     fn bulk_copy_to(&self, limit: u64, options: &BulkOptions, stop: &AtomicBool) -> BulkReport {
-        let run = Run {
-            options,
-            to_disk: self.bulk_to_disk(options),
-            report: Mutex::new(BulkReport::default()),
-            halt: AtomicBool::new(false),
-            seen: AtomicU64::new(self.remote_reads.load(Ordering::Relaxed)),
-        };
-        let workers = options.inflight.max(1);
-        // A job waits in the queue only while every worker is busy: memory stays bounded by the
-        // answers in flight.
-        let (jobs, queue) = sync_channel::<Job>(0);
-        let queue = Mutex::new(queue);
-        let (walked, full) = std::thread::scope(|scope| {
-            for _ in 0..workers {
-                scope.spawn(|| {
-                    loop {
-                        let next = queue.lock().unwrap_or_else(PoisonError::into_inner).recv();
-                        let Ok(job) = next else { return };
-                        if run.halt.load(Ordering::Relaxed) || stop.load(Ordering::Relaxed) {
-                            continue;
-                        }
-                        self.bulk_job(job, &run);
-                        self.bulk_pause(&run);
-                    }
-                });
-            }
-            let walked = self.bulk_walk(limit, &run, stop, &jobs);
-            drop(jobs);
-            walked
-        });
-        let mut report = run.report.into_inner().unwrap_or_else(PoisonError::into_inner);
-        report.full |= full;
-        report.complete = walked && !report.full && !report.away;
-        report
-    }
-
-    /// Sends the walk's jobs; returns whether it got to the end, and whether it stopped at the
-    /// budget.
-    fn bulk_walk(
-        &self,
-        limit: u64,
-        run: &Run<'_>,
-        stop: &AtomicBool,
-        jobs: &std::sync::mpsc::SyncSender<Job>,
-    ) -> (bool, bool) {
-        let halted = || run.halt.load(Ordering::Relaxed) || stop.load(Ordering::Relaxed);
-        let send = |job: Job| !halted() && jobs.send(job).is_ok();
+        let mut report = BulkReport::default();
         let (mut batch, mut batch_bytes) = (Vec::new(), 0u64);
-        let mut projected = if run.to_disk { self.bulk_held() } else { self.cache_bytes() };
+        let mut seen = self.remote_reads.load(Ordering::Relaxed);
+        let mut projected = self.cache_bytes();
+        let mut pause = || {
+            // Remote reads this copy did not make are the agent's: back off.
+            let now = self.remote_reads.load(Ordering::Relaxed);
+            let busy = now.saturating_sub(seen) > 0;
+            seen = now;
+            std::thread::sleep(if busy { options.pause * 10 } else { options.pause });
+        };
         for index in 0..self.manifest.len() as u32 {
-            if halted() {
-                return (false, false);
+            if stop.load(Ordering::Relaxed) {
+                return report;
             }
             let Some(entry) = self.manifest.entry(index) else { continue };
             if entry.kind != Kind::File || self.manifest.kept(index).is_some() {
@@ -203,137 +104,107 @@ impl Overlay {
                 continue;
             }
             if entry.size > CHUNK {
-                // Send the small files first, so the asks go in path order.
-                if !batch.is_empty() && !send(Job::Batch(std::mem::take(&mut batch))) {
-                    return (false, false);
+                // Flush the small files first, so the order stays the path order.
+                if !self.bulk_flush(&mut batch, &mut batch_bytes, &mut report) {
+                    return report;
                 }
-                batch_bytes = 0;
-                let mut first = true;
-                for chunk in 0..entry.size.div_ceil(CHUNK) {
-                    let Ok(chunk) = u32::try_from(chunk) else { break };
-                    let key = (index, chunk);
-                    if self.cache_path(key).exists() || self.in_content(key) {
-                        continue;
-                    }
-                    let len = CHUNK.min(entry.size - u64::from(chunk) * CHUNK);
-                    if projected + len > limit {
-                        return (false, true);
-                    }
-                    projected += len;
-                    if !send(Job::Chunk { index, chunk, len, first }) {
-                        return (false, false);
-                    }
-                    first = false;
+                if !self.bulk_big(index, entry.size, limit, &mut projected, &mut report, stop) {
+                    return report;
                 }
+                pause();
                 continue;
             }
             if self.cache_path((index, WHOLE)).exists() || self.in_content((index, WHOLE)) {
                 continue;
             }
             if projected + entry.size > limit {
-                if !batch.is_empty() {
-                    send(Job::Batch(batch));
-                }
-                return (false, true);
+                report.full = true;
+                self.bulk_flush(&mut batch, &mut batch_bytes, &mut report);
+                return report;
             }
             if batch.len() >= wire::MAX_BATCH as usize || batch_bytes + entry.size > BATCH_BYTES {
-                if !send(Job::Batch(std::mem::take(&mut batch))) {
-                    return (false, false);
+                if !self.bulk_flush(&mut batch, &mut batch_bytes, &mut report) {
+                    return report;
                 }
-                batch_bytes = 0;
+                pause();
             }
             projected += entry.size;
             batch_bytes += entry.size;
             batch.push(index);
         }
-        if !batch.is_empty() && !send(Job::Batch(batch)) {
-            return (false, false);
-        }
-        (true, false)
+        report.complete =
+            self.bulk_flush(&mut batch, &mut batch_bytes, &mut report) && !report.full;
+        report
     }
 
-    /// Keeps the bytes of `key` the copy fetched; false when the disk has no room for them.
-    fn bulk_keep(&self, run: &Run<'_>, key: Key, bytes: &[u8], generation: u64) -> bool {
-        if !run.to_disk {
-            self.store(key, bytes, generation);
+    /// Fetches `batch`; false when the Mac was away.
+    fn bulk_flush(&self, batch: &mut Vec<u32>, bytes: &mut u64, report: &mut BulkReport) -> bool {
+        *bytes = 0;
+        if batch.is_empty() {
             return true;
         }
-        // A key with no content name (no hash in the listing) has nowhere to go on the disk.
-        let (Some(content), Some(name)) = (self.content.as_ref(), self.content_name(key)) else {
-            return false;
-        };
-        // Checked first: the store's own put makes room by evicting, and the copy never does.
-        let needed = (bytes.len() as u64).saturating_add(run.options.disk_reserve);
-        if content.room() < needed || content.put(name, bytes).is_none() {
-            run.report.lock().unwrap_or_else(PoisonError::into_inner).full = true;
-            run.halt.store(true, Ordering::Relaxed);
-            return false;
-        }
-        true
+        let mut sent = replay::ReplayReport::default();
+        let live = self.replay_batch(std::mem::take(batch), &mut sent);
+        report.files += sent.fetched;
+        report.bytes += sent.bytes;
+        self.sync.bulk.moved(sent.bytes, Instant::now());
+        report.requests += sent.batches;
+        report.away |= sent.away;
+        live
     }
 
-    fn bulk_job(&self, job: Job, run: &Run<'_>) {
-        match job {
-            Job::Batch(batch) => {
-                let mut sent = replay::ReplayReport::default();
-                let keep =
-                    |key, bytes: &[u8], generation| self.bulk_keep(run, key, bytes, generation);
-                let live = self.replay_batch_with(batch, &mut sent, &keep);
-                self.sync.bulk.moved(sent.bytes, Instant::now());
-                let mut report = run.report.lock().unwrap_or_else(PoisonError::into_inner);
-                report.files += sent.fetched;
-                report.bytes += sent.bytes;
-                report.requests += sent.batches;
-                report.away |= sent.away;
-                if !live {
-                    run.halt.store(true, Ordering::Relaxed);
-                }
+    /// Fetches the chunks of big file `index` the cache lacks; false when it must stop.
+    fn bulk_big(
+        &self,
+        index: u32,
+        size: u64,
+        limit: u64,
+        projected: &mut u64,
+        report: &mut BulkReport,
+        stop: &AtomicBool,
+    ) -> bool {
+        let mut fetched = false;
+        for chunk in 0..size.div_ceil(CHUNK) {
+            let Ok(chunk) = u32::try_from(chunk) else { return true };
+            let key = (index, chunk);
+            if self.cache_path(key).exists() || self.in_content(key) {
+                continue;
             }
-            Job::Chunk { index, chunk, len, first } => {
-                self.bulk_chunk(index, chunk, len, first, run);
+            let len = CHUNK.min(size - u64::from(chunk) * CHUNK);
+            if *projected + len > limit {
+                report.full = true;
+                return false;
             }
-        }
-    }
-
-    /// Fetches chunk `chunk` (`len` bytes) of big file `index`, unless another thread has it.
-    fn bulk_chunk(&self, index: u32, chunk: u32, len: u64, first: bool, run: &Run<'_>) {
-        let key = (index, chunk);
-        // Not `chunk`: a failure here must not mark the path away for the agent.
-        let _claim = self.claim(key);
-        if self.cache_path(key).exists() || self.in_content(key) {
-            return;
-        }
-        let at = u64::from(chunk) * CHUNK;
-        let generation = self.generation_of(index);
-        match self.fetch.read(index, at, u32::try_from(len).unwrap_or(0)) {
-            Ok(bytes) if bytes.len() as u64 == len => {
-                self.count(len);
-                let kept = self.bulk_keep(run, key, &bytes, generation);
-                let mut report = run.report.lock().unwrap_or_else(PoisonError::into_inner);
-                report.requests += 1;
-                if kept {
+            if stop.load(Ordering::Relaxed) {
+                return false;
+            }
+            // Not `chunk`: a failure here must not mark the path away for the agent.
+            let _claim = self.claim(key);
+            if self.cache_path(key).exists() {
+                continue;
+            }
+            let at = u64::from(chunk) * CHUNK;
+            let generation = self.generation_of(index);
+            match self.fetch.read(index, at, u32::try_from(len).unwrap_or(0)) {
+                Ok(bytes) if bytes.len() as u64 == len => {
+                    self.count(len);
+                    self.store(key, &bytes, generation);
+                    *projected += len;
                     report.bytes += len;
-                    report.files += u64::from(first);
-                    drop(report);
+                    report.requests += 1;
                     self.sync.bulk.moved(len, Instant::now());
+                    fetched = true;
                 }
+                Err(FetchError::Away) => {
+                    report.away = true;
+                    return false;
+                }
+                // The file changed under the listing: leave it to the read that finds out.
+                _ => return true,
             }
-            Err(FetchError::Away) => {
-                run.report.lock().unwrap_or_else(PoisonError::into_inner).away = true;
-                run.halt.store(true, Ordering::Relaxed);
-            }
-            // The file changed under the listing: leave it to the read that finds out.
-            _ => {}
         }
-    }
-
-    /// The wait after an ask: longer when the agent's reads went remote since the last one.
-    fn bulk_pause(&self, run: &Run<'_>) {
-        let now = self.remote_reads.load(Ordering::Relaxed);
-        let before = run.seen.swap(now, Ordering::Relaxed);
-        let busy = now.saturating_sub(before) > 0;
-        let pause = run.options.pause;
-        std::thread::sleep(if busy { pause * 10 } else { pause });
+        report.files += u64::from(fetched);
+        true
     }
 }
 

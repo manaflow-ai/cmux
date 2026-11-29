@@ -77,7 +77,7 @@ fn cut(names: &[String]) -> String {
 pub(super) fn tool() -> Value {
     json!({
         "name": NAME,
-        "description": "One pull request's state in one call, instead of gh. The first line is the outcome (\"#1609 open at 4db9066b: mergeable, 1 failing check (ws-check), SHIP at head\" or \"#1557 merged as f0175fe0\"); then head, base, mergeability, failing and pending checks, the newest SHIP/BLOCK review and whether it is at the head, and holds. structuredContent.status: ok, failed (a failing check or BLOCK at head), unread (checks or comments not read in time; structuredContent.unread says which), running or cancelled (a check's newest run was).",
+        "description": "One pull request's state in one call, instead of gh in a shell. The first line is the outcome (\"#1609 open at 4db9066b: mergeable, 1 failing check (ws-check), SHIP at head\" or \"#1557 merged as f0175fe0\"); then head and base, mergeability, failing and pending checks, the newest SHIP/BLOCK review receipt and whether it is at the head, and holds. structuredContent.status is ok, failed (a failing check or BLOCK at head), unread (open, its checks or comments not read in time: structuredContent.unread names which and why), running or cancelled (a check's newest run was cancelled).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -93,7 +93,7 @@ pub(super) fn tool() -> Value {
 pub(super) fn wait_tool() -> Value {
     json!({
         "name": WAIT_NAME,
-        "description": "Wait for a pull request to settle (no check pending, merged or closed), or with until \"change\" for its state line to change, then answer as pr_state. One shared GitHub poller waits; use it instead of polling gh. Returns at timeoutSecs (default 45; call again) with structuredContent.timedOut true.",
+        "description": "Wait for a pull request to settle (no check pending, or merged or closed), or with until \"change\" for its state line to change, then answer as pr_state does. The daemon's one shared GitHub poller does the waiting; use it instead of polling gh. It returns at timeoutSecs (default 45; call again to keep waiting) with structuredContent.timedOut true.",
         "inputSchema": {
             "type": "object",
             "properties": {

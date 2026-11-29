@@ -1200,13 +1200,12 @@ impl Engine {
         // foreground input is system-wide; keys posted to an app reach its key
         // window (a sheet the person types in, too), so any window of the
         // frontmost app collides; pointer input goes to the window under the
-        // person's pointer: the one they see there, not every window whose
-        // frame holds it (a browser behind the app they work in covers most
-        // of the screen, so its frame almost always holds their pointer).
+        // person's pointer.
+        let pointer_in = |w: &Window| self.desktop.pointer().is_some_and(|p| contains(&w.frame, p));
         let could_collide = delivery == Delivery::Foreground
             || window.focused
             || self.desktop.is_frontmost_app(window)
-            || (pointer && self.desktop.pointer_over(window));
+            || (pointer && pointer_in(window));
         if could_collide {
             self.wait_for_person(config, ctx, Some(center(&window.frame)))?;
         }

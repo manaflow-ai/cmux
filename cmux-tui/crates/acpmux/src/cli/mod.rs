@@ -18,7 +18,6 @@ pub mod ci_wait;
 pub mod cli_agent;
 pub mod cloud_join;
 pub mod command;
-pub mod command_daemon;
 pub mod command_harness;
 pub mod command_host;
 pub mod command_new;

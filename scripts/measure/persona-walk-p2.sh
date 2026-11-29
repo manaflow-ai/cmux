@@ -25,13 +25,9 @@ try:
 except Exception:
     sys.exit(0)
 word = re.compile(r"\b(unread|attention|needs (you|input|your)|waiting (for|on) (you|input)|permission)\b", re.I)
-sid = doc.get("snapshot_id")
 def out(index, role, text, ax_id):
     # "ax" (the AX identifier, else role and text) stays the same across snapshots; element_index does not.
-    # Text-tree drivers click by element_token "<snapshot_id>:<index>" from the same reply and refuse element_index
-    # (run 3af4d062: "click: unknown argument element_index", so the click never happened and tab A kept focus).
-    key, id_ = ("element_token", f"{sid}:{index}") if sid else ("element_index", index)
-    print(json.dumps({"key": key, "id": id_, "role": role, "ax": ax_id or f"{role}:{text}",
+    print(json.dumps({"key": "element_index", "id": index, "role": role, "ax": ax_id or f"{role}:{text}",
                       "text": text.strip()[:160]}, sort_keys=True))
 # cua-driver answers a markdown tree (tree_format "markdown"), one element a line:
 #   - [3] AXRadioButton (/tmp/x/p2-wt-b, Unread) [id=cmux.tabs.tab.tab_e650... help="/tmp/x/p2-wt-b" actions=[...]]
@@ -115,11 +111,7 @@ p2() {
       # even with an API key, and the walk's later keys land in that picker (run 1a722377, shot 20).
       mkdir -p "$work/home/.claude"
       python3 -c 'import json, sys
-import os
 path, *dirs = sys.argv[1:]
-# Claude keys trust by the real path: on macOS /tmp is /private/tmp, so a /tmp-only key left the trust prompt up
-# (run 3af4d062, shot 20), and Ctrl-C twice and the marker command then landed in that prompt.
-dirs = sorted({x for d in dirs for x in (d, os.path.realpath(d))})
 key = "sk-ant-placeholder-the-route-signs"
 json.dump({"hasCompletedOnboarding": True, "theme": "dark", "lastOnboardingVersion": "9.9.9",
            "customApiKeyResponses": {"approved": [key[-20:]], "rejected": []},
@@ -180,7 +172,7 @@ json.dump({"hasCompletedOnboarding": True, "theme": "dark", "lastOnboardingVersi
   local key id
   key=$(echo "$seen" | python3 -c 'import json,sys;print(json.load(sys.stdin)["key"])')
   id=$(echo "$seen" | python3 -c 'import json,sys;print(json.dumps(json.load(sys.stdin)["id"]))')
-  t=$(now_ms); ui click "\"action\":\"press\",\"$key\":$id" || return 0
+  t=$(now_ms); ui click "\"$key\":$id" || return 0
   sleep_s 1; main_window p2-clicked; shot 22-p2-clicked
   if shell_task p2_click_lands 10 "pwd >$work/p2-pwd-click" && [ "$(cat "$work/p2-pwd-click")" = "$work/p2-wt-b" ]; then
     step p2_click_to_tab_b "$t"

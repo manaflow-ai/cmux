@@ -238,53 +238,6 @@ pub(super) fn judge(
     judge_everywhere(list, machine_name, machine, scope, &[])
 }
 
-/// `created_at` as Unix ms: the service writes `2026-11-09T00:00:00Z` as well as
-/// `2026-11-09T00:00:00.123Z` (or more fraction digits); the shared parser takes only the last.
-fn made_millis(text: &str) -> Option<u64> {
-    let body = text.trim().strip_suffix('Z')?;
-    let (whole, fraction) = body.split_once('.').unwrap_or((body, ""));
-    if whole.len() != 19 || !fraction.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let millis: String = fraction.chars().chain("000".chars()).take(3).collect();
-    cmux_conversation::parse_rfc3339_millis(&format!("{whole}.{millis}Z"))
-}
-
-/// Of the listed machines that are the Run's (its id or its title), the one its cleanup deletes
-/// now: one not already being deleted, the Run's own id first, then the one made first.
-///
-/// A chat's work machine (cmux-platform `CloudDO.startWorkMachine`) is made with its agent
-/// machine's create params, so it has the same title, and is made after it. The agent machine's
-/// delete takes its work machine with it (`CloudDO.afterOp`), never the reverse; taking the first
-/// row with the title deleted the work machine alone, or waited on its delete, while the agent
-/// machine kept counting against the team's machines. Every pass deletes another, until none is
-/// listed.
-fn next_to_kill<'a>(
-    matches: impl Iterator<Item = &'a Value>,
-    machine: Option<&str>,
-) -> Option<&'a Value> {
-    let status = |row: &Value| row.get("status").and_then(Value::as_str).map(str::to_owned);
-    let made = |row: &Value| {
-        ["created_at", "createdAt"].iter().find_map(|key| match row.get(*key)? {
-            Value::Number(n) => n.as_f64().map(|n| if n < 1e11 { n * 1000.0 } else { n }),
-            Value::String(text) => made_millis(text).map(|at| at as f64),
-            _ => None,
-        })
-    };
-    let mut matches: Vec<&Value> = matches.collect();
-    matches.sort_by(|a, b| {
-        let key = |row: &Value| {
-            let deleting = matches!(status(row).as_deref(), Some("deleting" | "deleted"));
-            let own = machine.is_some() && row.get("machine_id").and_then(Value::as_str) == machine;
-            (deleting, !own)
-        };
-        key(a)
-            .cmp(&key(b))
-            .then_with(|| made(a).unwrap_or(f64::MAX).total_cmp(&made(b).unwrap_or(f64::MAX)))
-    });
-    matches.into_iter().next()
-}
-
 /// [`judge`], and for a list of another account: the Run's machine (its title, `sandbox-run_<id>`,
 /// is the Run's own, made by no one else) is deleted there too, and a list of one of the
 /// `elsewhere` accounts that shows none of it clears that account ([`Judgement::Cleared`]).
@@ -308,10 +261,8 @@ pub(super) fn judge_everywhere(
     let rows = |name: &str| list.get(name).and_then(Value::as_array).into_iter().flatten();
     let field = |row: &Value, name: &str| row.get(name).and_then(Value::as_str).map(str::to_owned);
     if scope != listed_scope {
-        let titled = next_to_kill(
-            rows("machines").filter(|row| field(row, "title").as_deref() == Some(machine_name)),
-            None,
-        );
+        let titled =
+            rows("machines").find(|row| field(row, "title").as_deref() == Some(machine_name));
         if let Some(id) =
             titled.and_then(|row| field(row, "machine_id")).filter(|id| !id.is_empty())
         {
@@ -342,14 +293,11 @@ pub(super) fn judge_everywhere(
             "the app lists {listed_scope}'s machines, not {scope}'s"
         ));
     }
-    let found = next_to_kill(
-        rows("machines").filter(|row| {
-            let id = field(row, "machine_id");
-            (machine.is_some() && id.as_deref() == machine)
-                || field(row, "title").as_deref() == Some(machine_name)
-        }),
-        machine,
-    );
+    let found = rows("machines").find(|row| {
+        let id = field(row, "machine_id");
+        (machine.is_some() && id.as_deref() == machine)
+            || field(row, "title").as_deref() == Some(machine_name)
+    });
     if let Some(row) = found {
         let Some(id) = field(row, "machine_id").filter(|id| !id.is_empty()) else {
             return Judgement::Wait("the listed machine has no id".into());

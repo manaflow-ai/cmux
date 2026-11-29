@@ -104,7 +104,7 @@ public nonisolated struct SidebarLayoutDocument: Hashable, Sendable, Codable {
     /// amendment 2, Lawrence 2026-10-07). Pinned
     /// sections use the built-in look and draw no header. Stored layouts
     /// still equal to an older default move to this one
-    /// (`layoutMigrationOps`).
+    /// (`sectionsMigrationOps`).
     public static let defaults = SidebarLayoutDocument(sections: [
         LayoutSection(id: topSectionID, region: .top, look: .builtIn,
                       items: [LayoutItem(id: LayoutItemID("itm_home"), ref: .app("cmux/home")),

@@ -259,15 +259,6 @@ async fn peer_row(hub: &Hub, listed: &Value) -> Value {
             row.set("via", json!("hub"));
             return row;
         }
-        // Its link closed because nothing used it (`peer_demand.rs`): no outage, no failed
-        // attempt. It reads idle, not unreachable, and reconnects on use.
-        if listed["state"] == "idle" {
-            row.set("idle", json!(true));
-            row.set("error", json!(format!(
-                "idle: no link open because nothing used it; it reconnects on use (`{NEXT} {name}` checks it now)"
-            )));
-            return row;
-        }
         let why = listed["error"].as_str().unwrap_or("not connected");
         row.set("error", json!(format!("{why}; `{NEXT} {name}` checks it step by step")));
         return row;

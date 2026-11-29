@@ -228,7 +228,7 @@ describe("cmux-dns-check", () => {
 });
 
 // cmux-dns-scope against a temp resolved.conf.d, run dir and resolv.conf, with systemctl, resolvectl and ip
-// stubbed (resolvectl keeps its link state in a file, as resolved does until it restarts; a reload keeps it).
+// stubbed (resolvectl keeps its link state in a file, as resolved does until it restarts).
 const SCOPE = path.join(MACHINE_HEALTH_DIR, "cmux-dns-scope");
 const EDGE_DROPIN = "[Resolve]\nDNS=\nDNS=10.32.0.28\nDomains=~.\n";
 const PUBLIC_DROPIN = "[Resolve]\nDNS=2606:4700:4700::1111 2001:4860:4860::8888 8.8.8.8 8.8.4.4\n";
@@ -248,7 +248,7 @@ function scopeGuest(opts: { edge?: boolean; resolv?: string } = {}): Guest {
   if (opts.resolv === undefined) writeFileSync(g.resolv, FOREIGN_RESOLV);
   else if (opts.resolv === "link") symlinkSync(g.stub, g.resolv);
   else writeFileSync(g.resolv, opts.resolv);
-  stub(dir, "systemctl", `echo "systemctl $*" >> ${g.log}; [ "$1" = restart ] && rm -f ${dir}/link-dns ${dir}/link-domain; exit 0`);
+  stub(dir, "systemctl", `echo "systemctl $*" >> ${g.log}; rm -f ${dir}/link-dns ${dir}/link-domain`);
   stub(dir, "ip", `[ "$2" = -4 ] && echo "default via 169.254.77.1 dev eth0 "`);
   stub(dir, "resolvectl", [
     `echo "resolvectl $*" >> ${g.log}`,
@@ -297,28 +297,13 @@ describe("cmux-dns-scope", () => {
     // The edge resolver stays first for every name; the public ones answer when it does not.
     const ours = readFileSync(path.join(g.run, "62-cmux-dns-scope.conf"), "utf8");
     expect(ours).toContain("[Resolve]\nDNS=\nDNS=10.32.0.28 2606:4700:4700::1111 2001:4860:4860::8888 8.8.8.8 8.8.4.4\nDomains=~.\n");
-    expect(r.calls).toContain("systemctl try-reload-or-restart systemd-resolved.service");
+    expect(r.calls).toContain("systemctl restart systemd-resolved.service");
     // *.cmux.internal only ever goes to the edge resolver, on the default-route link.
     expect(r.calls).toContain("resolvectl dns eth0 10.32.0.28");
     expect(r.calls).toContain("resolvectl domain eth0 ~cmux.internal");
     expect(r.calls).toContain("resolvectl default-route eth0 false");
     // The provider's plain resolv.conf goes back to the stub, so every program asks resolved.
     expect(readlinkSync(g.resolv)).toBe(g.stub);
-  });
-
-  test("an edge-rule clone's start never restarts resolved: one reload, the stub stays up, the link settings stay (run 46272701994)", async () => {
-    const g = scopeGuest();
-    const r = await scope(g);
-    expect(r.code).toBe(0);
-    // A restart closes the stub listener while resolved comes back; a just-started machine's names fail or
-    // wait out a resolver timeout in that gap. The scope pass reloads, and nothing else touches resolved.
-    expect(r.calls.filter((c) => c.startsWith("systemctl"))).toEqual(["systemctl try-reload-or-restart systemd-resolved.service"]);
-    expect(r.calls.some((c) => /^systemctl (restart|stop|kill)\b/.test(c))).toBe(false);
-    expect(readFileSync(SCOPE, "utf8")).not.toMatch(/^[^#]*systemctl (restart|stop|kill) /m);
-    // The reload kept the link settings this pass made, so the next pass (the path unit firing on the
-    // resolv.conf relink) sets nothing and reloads nothing.
-    const next = await scope(g);
-    expect(next.calls).toEqual(["resolvectl dns eth0", "resolvectl domain eth0"]);
   });
 
   test("a second pass with everything in place changes nothing; a resolved restart gets the link back", async () => {
@@ -351,10 +336,10 @@ describe("cmux-dns-scope", () => {
   test("a stub resolved is still rewriting after the restart is waited for, then linked (roll 45939027983)", async () => {
     const g = scopeGuest();
     rmSync(g.stub);
-    // A restart (a resolved that cannot reload falls back to one) rewrites the stub a moment later.
+    // The restart rewrites the stub a moment later, as resolved does.
     stub(g.dir, "systemctl", `echo "systemctl $*" >> ${g.log}; rm -f ${g.dir}/link-dns ${g.dir}/link-domain; ( sleep 1; printf 'nameserver 127.0.0.53\\n' > ${g.stub} ) >/dev/null 2>&1 &`);
     const r = await scope(g);
-    expect(r.calls).toContain("systemctl try-reload-or-restart systemd-resolved.service");
+    expect(r.calls).toContain("systemctl restart systemd-resolved.service");
     expect(lstatSync(g.resolv).isSymbolicLink()).toBe(true);
     expect(r.stdout).toContain(`linked ${g.resolv} to ${g.stub}`);
   });

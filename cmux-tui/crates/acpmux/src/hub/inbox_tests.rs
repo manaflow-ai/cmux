@@ -3,39 +3,6 @@
 use super::*;
 use crate::hub::inbox::admit::notice_waited;
 
-impl Item {
-    /// Message `prompt_id` from agent `from`, that a notice carries now.
-    pub(in crate::hub) fn carried(prompt_id: &str, from: &str, text: &str) -> Self {
-        Self {
-            surge_held: false,
-            verdict: None,
-            prompt_id: prompt_id.to_owned(),
-            notice: None,
-            answered: None,
-            thread: format!("from:{from}"),
-            from: from.to_owned(),
-            from_session: None,
-            asker: None,
-            sender: crate::prompt_provenance::sender_record(None, None, None),
-            class: PromptClass::Result,
-            report: false,
-            waited: false,
-            gather: false,
-            watch_due: false,
-            at: now_ms(),
-            within: None,
-            text: text.to_owned(),
-            details: None,
-            tool_notice: None,
-            fire: false,
-            noticed: true,
-            read: false,
-            answer: None,
-            reader: None,
-        }
-    }
-}
-
 #[test]
 fn fyi_flush_is_a_fifteen_minute_austerity_window() {
     // FYIs are intentionally coalesced to at most four notice turns per hour;
@@ -74,7 +41,6 @@ fn item(
         report: false,
         waited: false,
         gather: false,
-        watch_due: false,
         at,
         within: None,
         text: text.to_owned(),
@@ -1687,21 +1653,6 @@ async fn fifty_messages_to_a_cold_large_idle_chat_go_in_as_one_notice_at_its_bat
     session.inbox().items.push(item("q1", "t", "lane", PromptClass::Question, at, "which?"));
     hub.inbox_review(&session);
     assert!(tried(&session), "a question wakes a cold chat at once");
-
-    // A time watch's wake to a cold chat (`cold_wake.rs` `due_wake`): it was due when it came,
-    // so it waits no cold batch and opens none. Before, it waited the whole 5-minute window
-    // (lane VM, 2026-11-29: watch due 09:00:07Z, `cold wake batch opened window_ms=300000`,
-    // its turn at 09:05:11Z).
-    let (hub, session) = hub_with_chat("cold-due");
-    cold(&session, now - 40 * 60_000);
-    let mut it = item("d1", "t", "timer-watch", PromptClass::Result, at, "due");
-    it.report = true;
-    it.watch_due = true;
-    session.inbox().items.push(it);
-    hub.inbox_review(&session);
-    assert!(tried(&session), "a due watch wake wakes a cold chat after the burst window");
-    assert!(session.cold_batch.lock().unwrap().is_none(), "and opens no cold batch");
-    super::cold_wake::KNOBS_FOR_TEST.with(|k| k.set(None));
 }
 
 // The page rule (`inbox_page_rule.rs`, RFD 0041 slice 1): in a chat on the coordinator list only

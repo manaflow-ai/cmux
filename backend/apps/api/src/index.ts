@@ -25,7 +25,6 @@ import { handleCloudAbandonedClear } from "./cloud-admin.ts"
 import { handleTeamVmAdmin } from "./team-vm-admin.ts"
 import { handleTeamVmExport } from "./team-vm-export-route.ts"
 import { signInRules, ssoGate, versionRefusal } from "./policy-gate.ts"
-import { ClientCensusDO, floorRefusal, handleClientCensus, noteClient } from "./client-census.ts"
 import type { PresenceKeyBody } from "./user-do.ts"
 import { handlePairBegin, handlePairWait } from "./pair-routes.ts"
 import { handlePairInviteWait } from "./pair-invite-routes.ts"
@@ -92,7 +91,6 @@ export { UserDO } from "./user-do.ts"
 export { UsageMeterDO } from "./usage-meter-do.ts"
 export { SpendGuardDO } from "./inference/spend-guard-do.ts"
 export { ModelCatalogDO } from "./models-catalog/catalog-do.ts"
-export { ClientCensusDO }
 export { FreeDeviceDO } from "./inference/free-device-do.ts"
 
 /** The SSO gate could not reach a TeamDO or UserDO: retryable, never a 500 (cx-44j.51). */
@@ -128,9 +126,7 @@ const wire = async (request: Request, env: Env, spent: SpentTicket | undefined, 
   }
   // The Stack session id and the install's email domain serve only this gate; owners never receive them.
   const { stack_session: _session, email_domain: _domain, ...authed } = gate.principal
-  const clientVersion = request.headers.get("x-cmux-client-version")
-  const refused = gate.refusal ?? versionRefusal(clientVersion, rules) ?? floorRefusal(env, clientVersion)
-  noteClient(env, "connect", authenticated.install_kind ?? authenticated.kind, clientVersion, refused?.code === "client.too_old")
+  const refused = gate.refusal ?? versionRefusal(request.headers.get("x-cmux-client-version"), rules)
   if (refused) return Response.json({ error: refused }, { status: 403 })
   // TeamDO and FeedDO cannot see UserDO's revocations; resolve the grant first (UserDO checks its own installs).
   // In a shared team, a role without team.resources (guest, billing) opens no owner's socket but TeamDO's, which checks by grant (review P2-2).
@@ -276,7 +272,6 @@ export default {
     const card = url.pathname.match(/^\/v1\/invites\/card\/([dg][0-9A-HJKMNP-TV-Z]{26})$/)
     if (card && request.method === "GET") return handleInviteCard(env, card[1]!)
     if (url.pathname === "/v1/invites/preview") return handleInvitePreview(request, env)
-    if (url.pathname === "/v1/clients/census") return handleClientCensus(env, request)
     // Cloud work mode's hand-offs (handoffs/routes.ts): the owner's sessions on cloud machines, and their machines' reports.
     const handoff = url.pathname.match(HANDOFFS_PATH)
     if (handoff) return handleHandoffs(request, env, handoff)

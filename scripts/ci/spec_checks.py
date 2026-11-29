@@ -96,10 +96,8 @@ INPUTS: tuple[str, ...] = (
     # The Swift clients of the daemon protocol the boundary check reads, and the phone lane allowlist.
     "Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/**",
     "Packages/macOS/CmuxNext/Sources/CmuxNextMobile/DaemonLane/**",
-    # The app FFI wire types and op methods (codegen/swift_ffi): the Rust rule crate and the FFI dispatch arms
-    # they read, and the hand Swift they check.
+    # The app FFI wire types (codegen/swift_ffi): the Rust rule crate they read and the hand Swift they check.
     "cmux-tui/crates/cmux-window-rules/src/**",
-    "cmux-tui/crates/cmux-layout-reducer-ffi/src/window_rules*.rs",
     "Packages/macOS/CmuxNext/Sources/CmuxNextWindowRules/**",
     "webviews/src/pages/shared/generated/pageRouter.ts",
     "scripts/cmux-next/gen-phone-lane-fields.py",

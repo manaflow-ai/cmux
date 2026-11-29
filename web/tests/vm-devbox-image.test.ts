@@ -1123,48 +1123,33 @@ test "$daemon_pid" = fixture
   });
 
   test("agent config exports the platform CA to Node only when the file exists", async () => {
-    // Freestyle installs freestyle-tls.crt; an own host's cmux-vmd --edge
-    // writes cmux-vmd-edge.crt (#67740). Node trusts the first one present.
-    const caDir = "/usr/local/share/ca-certificates/";
-    const freestyle = "freestyle-tls.crt";
-    const ownHost = "cmux-vmd-edge.crt";
     const agentConfig = read("agent-config.sh");
-    for (const name of [freestyle, ownHost]) {
-      expect(agentConfig).toContain(`${caDir}${name}`);
-    }
-    // Source a copy whose CA directory is a temp dir, so each case controls
-    // which files exist. The export is guarded by the file's existence and
-    // does not override a user's own setting.
-    const root = mkdtempSync(path.join(tmpdir(), "cmux-devbox-ca-"));
-    const home = path.join(root, "home");
-    const certs = path.join(root, "certs");
-    mkdirSync(home);
-    mkdirSync(certs);
-    const script = path.join(root, "agent-config.sh");
-    writeFileSync(script, readFileSync(ownerAgentConfig, "utf8").replaceAll(caDir, `${certs}/`));
-    const nodeCa = async (present: string[], userSet?: string) => {
-      for (const name of [freestyle, ownHost]) {
-        rmSync(path.join(certs, name), { force: true });
-      }
-      for (const name of present) {
-        writeFileSync(path.join(certs, name), "cert\n");
-      }
+    expect(agentConfig).toContain(
+      "NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/freestyle-tls.crt",
+    );
+    // The export is guarded by the file's existence and does not override a
+    // user's own setting; on this host the file is absent, so nothing leaks.
+    const home = mkdtempSync(path.join(tmpdir(), "cmux-devbox-ca-"));
+    try {
       const result = await runChild(
         "sh",
-        ["-c", `. ${script}; printf '%s' "\${NODE_EXTRA_CA_CERTS-unset}"; [ -z "\${cmux_edge_ca+x}" ] || printf ' leaked'`],
-        { env: { ...process.env, HOME: home, NODE_EXTRA_CA_CERTS: userSet } },
+        ["-c", `. ${ownerAgentConfig}; printf '%s' "\${NODE_EXTRA_CA_CERTS-unset}"`],
+        { env: { ...process.env, HOME: home, NODE_EXTRA_CA_CERTS: undefined } },
       );
       expect(result.status).toBe(0);
-      return result.stdout.toString();
-    };
-    try {
-      expect(await nodeCa([])).toBe("unset");
-      expect(await nodeCa([freestyle])).toBe(path.join(certs, freestyle));
-      expect(await nodeCa([ownHost])).toBe(path.join(certs, ownHost));
-      expect(await nodeCa([freestyle, ownHost])).toBe(path.join(certs, freestyle));
-      expect(await nodeCa([freestyle, ownHost], "/tmp/mine.crt")).toBe("/tmp/mine.crt");
+      expect(result.stdout.toString()).toBe(
+        existsSync("/usr/local/share/ca-certificates/freestyle-tls.crt")
+          ? "/usr/local/share/ca-certificates/freestyle-tls.crt"
+          : "unset",
+      );
+      const kept = await runChild(
+        "sh",
+        ["-c", `. ${ownerAgentConfig}; printf '%s' "$NODE_EXTRA_CA_CERTS"`],
+        { env: { ...process.env, HOME: home, NODE_EXTRA_CA_CERTS: "/tmp/mine.crt" } },
+      );
+      expect(kept.stdout.toString()).toBe("/tmp/mine.crt");
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
     }
   });
 

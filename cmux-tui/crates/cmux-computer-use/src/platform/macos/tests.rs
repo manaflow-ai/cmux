@@ -1242,7 +1242,7 @@ fn keys_reach_an_inline_editor_over_the_target_only() {
     assert!(!roles::keys_reach_overlay_editor(false, true, Some(&other), &target));
     let button = roles::OverlayEditor { role: "AXButton".into(), ..field.clone() };
     assert!(!roles::keys_reach_overlay_editor(false, true, Some(&button), &target));
-    let unread = roles::OverlayEditor { frame: None, ..field };
+    let unread = roles::OverlayEditor { frame: None, ..field.clone() };
     assert!(!roles::keys_reach_overlay_editor(false, true, Some(&unread), &target));
     assert!(!roles::keys_reach_overlay_editor(false, true, None, &target));
     // A window as big as the target is not an editor inside it.

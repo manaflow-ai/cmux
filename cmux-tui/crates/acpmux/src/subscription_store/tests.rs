@@ -46,9 +46,6 @@ impl MemoryKeychain {
     }
 }
 
-// test-hook-allow: keyed by service, which is each Store's home id, and every test has its own
-// temp home, so no test reads, refuses or clears another's items; `reject_write` is only set on
-// a test's own MemoryKeychain, never on this one
 pub(super) static KEYCHAIN: MemoryKeychain = MemoryKeychain::new();
 
 impl Store<'_> {

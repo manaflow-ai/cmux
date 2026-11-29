@@ -205,8 +205,6 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
     let setPasswordFill: @convention(c) (Int32, Int32) -> Int32
     /// WebAuthn refused (1) or allowed (0) in one tab (refused while an agent drives it; fork API 23).
     let setWebAuthnMode: @convention(c) (Int32, Int32) -> Int32
-    /// Later visits of one tab recorded as an agent's (1) or the person's (0) (fork API 37; ``CEFTab/applyHistoryActor()``).
-    let setHistoryActor: @convention(c) (Int32, Int32) -> Int32
     /// Profile (Touch ID) passkeys, metadata only (fork API 18; see CEFRuntime+Passkeys).
     let passkeysAvailable: @convention(c) () -> Int32
     let passkeysList: @convention(c) (UnsafePointer<CChar>?, Int32) -> Int32
@@ -477,7 +475,6 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
         setPasswordGenerationEnabled = try r("cmux_shim_set_password_generation_enabled")
         setPasswordFill = try r("cmux_shim_set_password_fill")
         setWebAuthnMode = try r("cmux_shim_tab_set_webauthn_mode")
-        setHistoryActor = try r("cmux_shim_tab_set_history_actor")
         passkeysAvailable = try r("cmux_shim_passkeys_available")
         passkeysList = try r("cmux_shim_passkeys_list")
         passkeyDelete = try r("cmux_shim_passkey_delete")

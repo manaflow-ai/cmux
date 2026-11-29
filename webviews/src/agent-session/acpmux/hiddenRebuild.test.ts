@@ -1,14 +1,15 @@
 // HIDDEN-REBUILD: a hidden chat page that grew live hands its state over and reloads (hiddenRebuild.ts).
 import { afterEach, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import type { HiddenRebuildTimers } from "./hiddenRebuild";
-import { importWithDom } from "../../../test/support/importWithDom";
-
-const { SWAP_HANDOFF_KEY } = await importWithDom(() => import("../../pages/shared/swapHandoff"));
-const { drawnAwayScript } = await importWithDom(() => import("../../../test/support/drawnAwayScript"));
-const { installHiddenRebuild, LAST_REBUILD_KEY, noteWireFrame, resetHiddenRebuild } = await importWithDom(
-  () => import("./hiddenRebuild"),
-);
+import { SWAP_HANDOFF_KEY } from "../../pages/shared/swapHandoff";
+import { drawnAwayScript } from "../../../test/support/drawnAwayScript";
+import {
+  type HiddenRebuildTimers,
+  installHiddenRebuild,
+  LAST_REBUILD_KEY,
+  noteWireFrame,
+  resetHiddenRebuild,
+} from "./hiddenRebuild";
 
 const page = (body = "") => {
   const view = new JSDOM(`<!doctype html><head></head><body>${body}</body>`, {
@@ -35,12 +36,10 @@ const manual = () => {
     },
     clear: (id) => void due.delete(id),
   };
-  // Then lets the host's answers (askHost's promises) settle, as the page's event loop would.
-  const run = async () => {
+  const run = () => {
     const now = [...due.values()];
     due.clear();
     for (const fire of now) fire();
-    for (let i = 0; i < 5; i++) await Promise.resolve();
   };
   return { timers, run };
 };
@@ -50,7 +49,7 @@ const grow = (n: number) => {
 
 afterEach(() => resetHiddenRebuild());
 
-test("a hidden page that grew rebuilds once, handing its state over", async () => {
+test("a hidden page that grew rebuilds once, handing its state over", () => {
   const { view, hide } = page();
   const clock = manual();
   let reloads = 0;
@@ -63,19 +62,19 @@ test("a hidden page that grew rebuilds once, handing its state over", async () =
   });
   grow(10);
   hide(true);
-  await clock.run();
+  clock.run();
   expect(reloads).toBe(1);
   expect(view.sessionStorage.getItem(SWAP_HANDOFF_KEY)).not.toBeNull();
   expect(Number(view.sessionStorage.getItem(LAST_REBUILD_KEY))).toBeGreaterThan(0);
   // The next look is within the gap: no second rebuild.
   hide(false);
   hide(true);
-  await clock.run();
+  clock.run();
   expect(reloads).toBe(1);
   stop();
 });
 
-test("a small page, a shown page, and one that holds an edit keep their document", async () => {
+test("a small page, a shown page, and one that holds an edit keep their document", () => {
   const small = page();
   const clock = manual();
   let reloads = 0;
@@ -89,7 +88,7 @@ test("a small page, a shown page, and one that holds an edit keep their document
   });
   grow(5);
   small.hide(true);
-  await clock.run();
+  clock.run();
   expect(reloads).toBe(0);
   stopSmall();
 
@@ -103,7 +102,7 @@ test("a small page, a shown page, and one that holds an edit keep their document
   });
   shown.hide(true);
   shown.hide(false);
-  await clock.run();
+  clock.run();
   expect(reloads).toBe(0);
   stopShown();
 
@@ -116,17 +115,17 @@ test("a small page, a shown page, and one that holds an edit keep their document
     timers: clock.timers,
   });
   edited.hide(true);
-  await clock.run();
+  clock.run();
   expect(reloads).toBe(0);
   // The edit goes: the next look rebuilds.
   (edited.view.document.querySelector("input") as HTMLInputElement).value = "";
   (edited.view.document.querySelector("input") as HTMLInputElement).defaultValue = "";
-  await clock.run();
+  clock.run();
   expect(reloads).toBe(1);
   stopEdited();
 });
 
-test("a page parked drawn keeps its document until the engine stops drawing it", async () => {
+test("a page parked drawn keeps its document until the engine stops drawing it", () => {
   // The host's own drawn-away script (PageWebView+DrawnAway.swift): the page reads hidden, the engine
   // still draws it, and the pane shows what it draws the moment it takes the tab back.
   const view = new JSDOM("<!doctype html><body></body>", {
@@ -148,84 +147,12 @@ test("a page parked drawn keeps its document until the engine stops drawing it",
   grow(5);
   view.eval(drawnAwayScript(true));
   expect(view.document.visibilityState).toBe("hidden");
-  await clock.run();
+  clock.run();
   expect(reloads).toBe(0);
   // The parking lets it go hidden for real (past its keep): now it rebuilds.
   engine = "hidden";
   view.document.dispatchEvent(new view.Event("visibilitychange"));
-  await clock.run();
+  clock.run();
   expect(reloads).toBe(1);
-  stop();
-});
-
-test("a page the host says is in sight keeps its document, however often it reads hidden", async () => {
-  // Leo, 2026-11-29: "every now and then the entire chat re-renders". CEF flaps visibilityState hidden and
-  // visible within ms on his Mac: the page reads hidden while the person still sees it. The host's answer wins.
-  const shown = page();
-  const clock = manual();
-  let reloads = 0;
-  let inSight = true;
-  const asks: number[] = [];
-  const stop = installHiddenRebuild(shown.view.document, {
-    grownFrames: 1,
-    hiddenMs: 5,
-    recheckMs: 5,
-    reload: () => reloads++,
-    timers: clock.timers,
-    askHost: async () => {
-      asks.push(1);
-      return inSight;
-    },
-  });
-  grow(5);
-  for (let i = 0; i < 4; i++) {
-    shown.hide(true);
-    await clock.run();
-    await clock.run();
-  }
-  expect(asks.length).toBeGreaterThan(0);
-  expect(reloads).toBe(0);
-  expect(shown.view.sessionStorage.getItem(SWAP_HANDOFF_KEY)).toBeNull();
-  // A failed ask keeps the page too.
-  const failing = page();
-  const stopFailing = installHiddenRebuild(failing.view.document, {
-    grownFrames: 1,
-    hiddenMs: 5,
-    recheckMs: 5,
-    reload: () => reloads++,
-    timers: clock.timers,
-    askHost: () => Promise.reject(new Error("host gone")),
-  });
-  failing.hide(true);
-  await clock.run();
-  expect(reloads).toBe(0);
-  stopFailing();
-  // Out of sight for real: it rebuilds.
-  inSight = false;
-  await clock.run();
-  expect(reloads).toBe(1);
-  stop();
-});
-
-test("a page that comes back while the host answers keeps its document", async () => {
-  const { view, hide } = page();
-  const clock = manual();
-  let reloads = 0;
-  let answer: (inSight: boolean) => void = () => undefined;
-  const stop = installHiddenRebuild(view.document, {
-    grownFrames: 1,
-    hiddenMs: 5,
-    recheckMs: 5,
-    reload: () => reloads++,
-    timers: clock.timers,
-    askHost: () => new Promise((resolve) => (answer = resolve)),
-  });
-  grow(5);
-  hide(true);
-  await clock.run();
-  hide(false);
-  answer(false);
-  await clock.run();
-  expect(reloads).toBe(0);
   stop();
 });

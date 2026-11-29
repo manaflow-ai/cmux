@@ -26,7 +26,7 @@ use serde::Serialize;
 
 /// Whether this build's `cmux` has `cmux machine request`. The placer's PR that adds the command
 /// to `cmux machine --help` (cmux-tui `MACHINE_HELP`) flips it.
-pub const MACHINE_REQUEST_ON_THIS_BUILD: bool = true;
+pub const MACHINE_REQUEST_ON_THIS_BUILD: bool = false;
 
 /// How an agent asks for more than it has.
 pub const REQUEST_COMMAND: &str =

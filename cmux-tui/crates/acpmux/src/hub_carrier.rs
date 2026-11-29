@@ -161,6 +161,16 @@ impl std::fmt::Debug for CarrierAnswer {
     }
 }
 
+/// One echo's timings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EchoReport {
+    /// Opening the stream: a local read-and-write on an open kept circuit plus one round trip
+    /// for the answer to its hello, and a new circuit's handshakes first when none was open.
+    pub open: Duration,
+    /// The echo itself, once the stream was open: one round trip.
+    pub round_trip: Duration,
+}
+
 /// What a circuit reaches on the machine it was dialed to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CircuitService {
@@ -948,6 +958,28 @@ impl HubCarrier {
     /// healthy link reads under one period. None when no kept circuit to `daemon` is open.
     pub fn link_age(&self, daemon: &str) -> Option<Duration> {
         self.kept.live(daemon).iter().map(|mux| mux.heard_age()).min()
+    }
+
+    /// One echo through the real path to `daemon`: a stream on its kept circuit (a circuit first,
+    /// when none is open) and one round trip on it. A machine from before the echo service
+    /// refuses it `service.unknown`; the circuit's liveness ([`Self::link_age`]) is then the
+    /// health read.
+    pub async fn echo(&self, daemon: &str) -> Result<EchoReport, String> {
+        let opened = Instant::now();
+        let mut stream = self.dial_service(daemon, CircuitService::Echo).await?;
+        let open = opened.elapsed();
+        let nonce: [u8; 8] = std::array::from_fn(|i| (open.subsec_nanos() >> (i * 4)) as u8);
+        let started = Instant::now();
+        let answered = tokio::time::timeout(self.timings.handshake, async {
+            stream.write_all(&nonce).await.map_err(|e| e.to_string())?;
+            let mut back = [0u8; 8];
+            stream.read_exact(&mut back).await.map_err(|e| e.to_string())?;
+            (back == nonce).then_some(()).ok_or_else(|| "the echo came back changed".to_owned())
+        })
+        .await
+        .map_err(|_| "the machine did not echo in time".to_owned())?;
+        answered?;
+        Ok(EchoReport { open, round_trip: started.elapsed() })
     }
 
     /// This machine's key as the hub knows it (`daemonId`): standard base64.
@@ -3214,10 +3246,7 @@ mod refusals;
 
 #[path = "hub_carrier_capacity.rs"]
 mod capacity;
-#[path = "hub_carrier_echo.rs"]
-mod echo;
 pub(crate) use capacity::*;
-pub use echo::{ECHO_ROUNDS_MAX, EchoReport, EchoRounds};
 pub(crate) use refusals::{
     carrier_not_serving, carrier_off, not_a_teammate_machine, relay_refusal, ticket_refusal,
 };

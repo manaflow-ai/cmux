@@ -425,26 +425,14 @@ public final class SettingsController {
     /// settings file made when missing (``CmuxConfigFile/launchFile()``), read and parsed with the managed
     /// preferences and the active theme file. The launch awaits it before its first window and passes it to
     /// ``appliedAtLaunch(_:)``, so the main thread reads no settings file before its first frame.
-    ///
-    /// `mark` names each step as it ends (`settings_read.*` launch marks, from the detached task's thread): the
-    /// launch waits 289-557 ms on this read past `app.cloud_env_awaited` (dock gamut at 849237d8), and the marks
-    /// say which step that is.
-    public static func startLaunchRead(buildDefaults: SettingsBuildDefaults,
-                                       mark: @escaping @Sendable (String) -> Void = { _ in }) -> Task<LaunchRead, Never> {
+    public static func startLaunchRead(buildDefaults: SettingsBuildDefaults) -> Task<LaunchRead, Never> {
         let valid = validValues
         // concurrency-allow: the launch's settings file read runs detached, off the main actor, while AppKit starts.
         // The managed reader is made there too: `defaultReader()` lists every published key, and its first use builds
         // `SettingsSchema.all` (a lazy static, ~41 ms), which this call, in AppDelegate's init, paid on the main thread
         // before the Dock stops bouncing (CMUX-631).
         return Task.detached(priority: .userInitiated) {
-            mark("settings_read.started")
-            let file = CmuxConfigFile.launchFile()
-            mark("settings_read.file")
-            let reader = ManagedPreferenceLocation.defaultReader()
-            mark("settings_read.managed_reader")
-            let read = launchRead(file: file, managedReader: reader, buildDefaults: buildDefaults, valid: valid, mark: mark)
-            mark("settings_read.done")
-            return read
+            launchRead(file: CmuxConfigFile.launchFile(), managedReader: ManagedPreferenceLocation.defaultReader(), buildDefaults: buildDefaults, valid: valid)
         }
     }
 
@@ -458,9 +446,8 @@ public final class SettingsController {
     /// ``readAtLaunch(file:buildDefaults:)`` without its process side, on any thread.
     private nonisolated static func launchRead(file: CmuxConfigFile.LaunchFile, managedReader: any ManagedPreferenceReader,
                                                buildDefaults: SettingsBuildDefaults,
-                                               valid: (densities: Set<String>, metrics: Set<String>),
-                                               mark: (String) -> Void = { _ in }) -> LaunchRead {
-        var read = readAtLaunch(fileURL: file.url, managedReader: managedReader, buildDefaults: buildDefaults, valid: valid, mark: mark)
+                                               valid: (densities: Set<String>, metrics: Set<String>)) -> LaunchRead {
+        var read = readAtLaunch(fileURL: file.url, managedReader: managedReader, buildDefaults: buildDefaults, valid: valid)
         read.createdEmptyFile = file.createdEmpty
         read.appliesFontSmoothing = true
         return read
@@ -474,15 +461,11 @@ public final class SettingsController {
     }
 
     private nonisolated static func readAtLaunch(fileURL: URL, managedReader: any ManagedPreferenceReader, buildDefaults: SettingsBuildDefaults,
-                                                 valid: (densities: Set<String>, metrics: Set<String>),
-                                                 mark: (String) -> Void = { _ in }) -> LaunchRead {
+                                                 valid: (densities: Set<String>, metrics: Set<String>)) -> LaunchRead {
         let source = Result { try CmuxConfigFile.source(at: fileURL) }
-        mark("settings_read.source")
-        let managed = managedReader.read()
-        mark("settings_read.managed")
-        return LaunchRead(loaded: loaded(source, managed: managed, team: .none, lastGood: .object([:]), valid: valid,
+        return LaunchRead(loaded: loaded(source, managed: managedReader.read(), team: .none, lastGood: .object([:]), valid: valid,
                                          configDirectory: fileURL.deletingLastPathComponent(), buildDefaults: buildDefaults,
-                                         listingThemes: false, mark: mark),
+                                         listingThemes: false),
                           fileURL: fileURL, buildDefaults: buildDefaults)
     }
 
@@ -497,8 +480,7 @@ public final class SettingsController {
                                            lastGood: JSONValue, valid: (densities: Set<String>, metrics: Set<String>),
                                            configDirectory: URL, buildDefaults: SettingsBuildDefaults,
                                            lastGoodTheme: SettingsLoadInputs.ThemeFile? = nil, listingThemes: Bool = true,
-                                           sidebarLooksFolder: URL? = SidebarLookPreset.bundledFolder,
-                                           mark: (String) -> Void = { _ in }) -> Loaded {
+                                           sidebarLooksFolder: URL? = SidebarLookPreset.bundledFolder) -> Loaded {
         var source = ""
         var problem: String?
         var root = lastGood
@@ -509,26 +491,21 @@ public final class SettingsController {
         } catch {
             problem = JSONC.problem(error, in: source)
         }
-        mark("settings_read.parsed")
         // Managed layers always merge, over the last good file when this one
         // is unreadable, so MDM forced values apply even while the user's
         // file is broken (spec/enterprise.md 5.2).
         var effective = EffectiveSettings.merge(file: root, managed: managed, team: team)
         effective.root = buildDefaults.filling(effective.root)
-        mark("settings_read.merged")
         // The theme file applies over the user's file and under managed values (ThemeFileOverlay).
         let themes = ThemeFilesRead(effective.root, configDirectory: configDirectory, managed: Set(effective.managedKeys.keys),
                                     lastGood: lastGoodTheme, listing: listingThemes)
         effective.root = themes.applied
-        mark("settings_read.themes")
         // The sidebar look fills only what every layer above leaves unset (SidebarLookPreset).
         let look = SidebarLookPreset.applying(to: effective.root, folder: sidebarLooksFolder)
         effective.root = look.root
-        mark("settings_read.sidebar_look")
         var snapshot = CmuxConfigSnapshot.parse(
             effective.root, validDensities: valid.densities, validMetrics: valid.metrics, configDirectory: configDirectory
         )
-        mark("settings_read.snapshot")
         snapshot.themeDensity = themes.density
         if let problem { snapshot.diagnostics.insert(SettingsDiagnostic(kind: .unreadableFile, path: "", message: problem), at: 0) }
         snapshot.diagnostics += effective.diagnostics + themes.diagnostics

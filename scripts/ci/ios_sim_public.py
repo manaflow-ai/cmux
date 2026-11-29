@@ -12,7 +12,7 @@ The repository, commit and run are the token's. The job needs `permissions: id-t
     ios_sim_public.py probe                        exit 0 and print the simsdk supply (true|false) when the route
                                                    answers; exit 1 when it does not (no token, no route)
     ios_sim_public.py put FILE SHA256              upload one products part for this run's step; print sha256:HEX
-    ios_sim_public.py run --products P [--skip B]... --out FILE [--timeout S] [--queue-timeout S] [--total S]
+    ios_sim_public.py run --products P [--skip B]... --out FILE [--timeout S] [--queue-timeout S]
                                                    submit the step, print "step ID", wait, download its result.tgz
                                                    (or the failed result) to FILE, exit with the step's exit code
                                                    (0 pass, 1 tests failed); 3 for no verdict, 4 for a queue timeout
@@ -51,7 +51,7 @@ def token() -> str:
     if not url or not bearer:
         raise Refused(0, "no OIDC token: the job needs permissions: id-token: write")
     req = urllib.request.Request(url + ("&" if "?" in url else "?") + urllib.parse.urlencode({"audience": AUDIENCE}),
-                                 headers={"Authorization": f"Bearer {bearer}", "User-Agent": USER_AGENT})
+                                 headers={"Authorization": f"Bearer {bearer}"})
     with urllib.request.urlopen(req, timeout=20) as r:
         return json.load(r)["value"]
 
@@ -131,26 +131,19 @@ def run(a: argparse.Namespace) -> int:
         return 3
     step = sub["step"]
     print(f"step {step} submitted by OIDC ({ROUTE})", flush=True)
-    # Each budget counts from the step's latest change into its state: the controller requeues a step whose worker
-    # it lost or whose simsdk attempt it retries, and that retry is a fresh run. Counting the run budget from submit
-    # gave a requeued step what the lost attempt left: kit run 46252208967 (step 79149d2e31466a8f551a648d) ran 32 s
-    # in, was requeued at 1277 s, ran again at 1486 s, and this client gave up at 2400 s while the retry ran; it
-    # finished on Linux 6 min later and the job reported no verdict. --total caps the whole wait under the step's
-    # timeout-minutes, so a step requeued again still ends here with "no verdict", never a killed job.
     start, state, st = time.monotonic(), sub.get("state", ""), sub
-    since = start
+    started = None
     while True:
         if state in TERMINAL:
             break
-        now = time.monotonic()
-        if now - start > a.total:
-            print(f"ios_sim_public: step {step} {state} after {a.total} s in all", file=sys.stderr)
-            return 3
-        if state == "queued" and now - since > a.queue_timeout:
+        waited = time.monotonic() - start
+        if state == "queued" and started is None and waited > a.queue_timeout:
             print(f"ios_sim_public: step {step} still queued after {a.queue_timeout} s", file=sys.stderr)
             return 4
-        if state != "queued" and now - since > a.timeout:
-            print(f"ios_sim_public: step {step} {state} for {a.timeout} s", file=sys.stderr)
+        if state != "queued" and started is None:
+            started = time.monotonic()
+        if waited > a.timeout:
+            print(f"ios_sim_public: step {step} {state} after {a.timeout} s", file=sys.stderr)
             return 3
         time.sleep(a.poll)
         try:
@@ -158,12 +151,9 @@ def run(a: argparse.Namespace) -> int:
         except Refused as e:
             print(f"ios_sim_public: status: {e}", file=sys.stderr)
             continue
-        new = st.get("state", "")
-        if new != state:
-            print(f"step {step}: {new} after {int(time.monotonic() - start)} s", flush=True)
-            if (new == "queued") != (state == "queued"):
-                since = time.monotonic()
-        state = new
+        if st.get("state") != state:
+            print(f"step {step}: {st.get('state')} after {int(time.monotonic() - start)} s", flush=True)
+        state = st.get("state", "")
     if st.get("error"):
         print(f"step {step}: {st['error']}", file=sys.stderr)
     if st.get("get_url") and not download(st["get_url"], a.out):
@@ -184,10 +174,9 @@ def main(argv: list[str]) -> int:
     pr.add_argument("--products", required=True)
     pr.add_argument("--skip", action="append", default=[])
     pr.add_argument("--out", required=True)
-    pr.add_argument("--timeout", type=float, default=2400, help="seconds one run may take, from its latest start")
-    pr.add_argument("--queue-timeout", type=float, default=900, help="seconds one queued spell may take")
-    pr.add_argument("--total", type=float, default=2880, help="seconds the whole wait may take, requeues included")
-    pr.add_argument("--poll", type=float, default=15)
+    pr.add_argument("--timeout", type=int, default=2400)
+    pr.add_argument("--queue-timeout", type=int, default=900)
+    pr.add_argument("--poll", type=int, default=15)
     a = p.parse_args(argv)
     try:
         if a.op == "probe":

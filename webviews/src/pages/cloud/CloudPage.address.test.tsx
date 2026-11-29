@@ -4,7 +4,11 @@
 import { act } from "react";
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
+import { createStrings } from "../shared/i18n";
+import { CloudPage } from "./CloudPage";
 import table from "./generated/strings.json";
+import { MockCloudProvider } from "./mockProvider";
+import { CloudStore } from "./store";
 import { teardownDom } from "../../../test/support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", {
@@ -30,10 +34,6 @@ Object.assign(globals, replacements);
 // The machine list reveals its selected row; jsdom has no layout to scroll.
 dom.window.HTMLElement.prototype.scrollIntoView = () => undefined;
 const { createRoot } = await import("react-dom/client");
-const { createStrings } = await import("../shared/i18n");
-const { CloudPage } = await import("./CloudPage");
-const { MockCloudProvider } = await import("./mockProvider");
-const { CloudStore } = await import("./store");
 const strings = createStrings(table);
 const settle = async () => {
   for (let i = 0; i < 8; i++) await new Promise((resolve) => setTimeout(resolve, 0));

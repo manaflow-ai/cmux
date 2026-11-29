@@ -235,12 +235,7 @@ class GeneratedFoldTest(unittest.TestCase):
         own = {"generated-files-base-red", "generated-files-linux"}
         shared = [job for job in self.generated["needs"] if job not in own]
         self.assertEqual(self.daemon["needs"], shared)
-        # The Mac swift test also waits on its own decider: the build-fleet step it skips behind on a pass or fail
-        # verdict (swift-test-fleet, #67294). It runs no test build and folds no generated files, so the shared
-        # list is still exactly the rest.
-        self.assertEqual([job for job in self.swift["needs"] if job != "swift-test-fleet"], shared)
-        self.assertIn("needs.swift-test-fleet.outputs.verdict", self.swift["if"])
-        self.assertEqual(self.builders(self.jobs["swift-test-fleet"]), [])
+        self.assertEqual(self.swift["needs"], shared)
 
     def test_every_routed_run_builds_once_for_its_generated_files(self):
         """Evaluates path_route's generated_host and the four jobs' conditions over events, routes,

@@ -533,9 +533,6 @@ pub struct Listed {
     pub machine_id: String,
     pub title: String,
     pub status: String,
-    /// Whether the app's link to the machine's daemon holds now (CloudMachineSession `linkHeld`): a running machine
-    /// that is linked is coming up, one that is not may be the 11-17 hang (running, never on the relay).
-    pub linked: Option<bool>,
     pub created_by: Option<String>,
     /// Unix seconds.
     pub created_at: Option<f64>,
@@ -618,9 +615,6 @@ pub fn machine_list(list: &MachineList) -> Fields {
                     "error": m.failure.as_ref().map(|f| json!({"code": f.code, "message": f.message})),
                 });
                 if let Some(obj) = row.as_object_mut() {
-                    if let Some(linked) = m.linked {
-                        obj.insert("linked".into(), json!(linked));
-                    }
                     if let Some(f) = &m.pending_error {
                         obj.insert("pending_error".into(), json!({"code": f.code, "message": f.message}));
                     }

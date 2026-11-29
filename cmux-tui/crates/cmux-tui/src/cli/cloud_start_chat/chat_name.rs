@@ -9,7 +9,7 @@ use super::{Outcome, failed, shell_quote};
 /// The name a Cloud chat starts with ([`Request::chat_name`]), set on its machine before its first
 /// prompt ([`name_script`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::cli) struct ChatName {
+pub(super) struct ChatName {
     pub name: String,
     /// `--force`: a name another chat on the machine holds takes the first free `NAME-2` to
     /// `NAME-9` instead; without it the start is refused and its new chat archived.

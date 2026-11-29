@@ -58,7 +58,6 @@ fn take(out: &mut Out, kind: AssignmentKind, epoch: u64, now: u64) {
     out.chat.needs_run = false;
     out.chat.told_needs_run = false;
     out.chat.copy = CopyState::Stored;
-    out.import_reset();
     out.to(State::Taking { epoch, reason, failed: false });
     out.push(Effect::Import { reason, epoch });
     out.tick_in_a_period(now);
@@ -155,7 +154,7 @@ pub(super) fn taking(
         }
         Event::Tick => {
             if out.due(now) {
-                if failed && out.import_due(now) {
+                if failed {
                     out.to(State::Taking { epoch, reason, failed: false });
                     out.push(Effect::Import { reason, epoch });
                 }
@@ -170,7 +169,6 @@ pub(super) fn taking(
         // work until the chat's next change says otherwise.
         Event::ImportDone { epoch: done, snapshot } => {
             if done == epoch {
-                out.import_reset();
                 out.chat.snapshot = out.chat.snapshot.max(snapshot);
                 out.chat.needs_run = true;
                 out.to(State::Serving { epoch });
@@ -181,7 +179,6 @@ pub(super) fn taking(
         }
         Event::ImportFailed { epoch: tried } => {
             if tried == epoch {
-                out.import_failed(now);
                 out.to(State::Taking { epoch, reason, failed: true });
             }
         }

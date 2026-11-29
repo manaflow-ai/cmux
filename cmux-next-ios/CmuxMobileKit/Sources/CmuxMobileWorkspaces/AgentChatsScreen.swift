@@ -33,9 +33,10 @@ public final class AgentChatsModel {
     /// A refusal to show (an alert).
     public var failure: String?
     /// The connection to the Mac dropped or went quiet (``ConnectionInterrupted``): the list keeps
-    /// its rows (or its loading state), says it is reconnecting, and asks again on its own. Past
-    /// ``ConnectionPatience/giveUpAfter`` an empty list says what to do; a list with rows keeps
-    /// them, says they are from earlier (``stale``), and keeps asking.
+    /// its rows (or its loading state) and asks again on its own, saying nothing: no chip over
+    /// the rows (Leo, 2026-11-24: "let's just keep optimistically connecting and reinforcing the
+    /// connection"). Past ``ConnectionPatience/giveUpAfter`` an empty list says what to do; a list
+    /// with rows keeps them (``stale``) and keeps asking.
     public private(set) var reconnecting = false
     /// The rows shown are the last ones read: the Mac stayed unreachable past the bound.
     public private(set) var stale = false
@@ -339,15 +340,21 @@ struct AgentChatsScreen: View {
         }
     }
 
+    // Never "Connecting to your Mac…" (Leo, 2026-11-23: "i dont wanna see connecting to
+    // cosmic-gray... with the spinner, i want it to just work"): the list's own load only.
+    private var loading: some View {
+        // placeholder-ok: no cached chat page exists for this Mac yet.
+        CmuxSpinner(label: Text("Loading chats…"))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityIdentifier("agentChats.loading")
+            .placeholderBound("agentChats.loading", .milliseconds(2000))
+    }
+
     private var list: some View {
         let rows = model.visible
         return List {
-            // The kept rows show while the Mac's newest page loads, with no word that they do. A
-            // dropped or quiet link still says so here, in its own row.
-            if model.reconnecting {
-                ListStatusRow(model.stale ? .stale : .reconnecting)
-                    .accessibilityIdentifier("agentChats.reconnecting")
-            }
+            // The kept rows show while the Mac's newest page loads, with no word that they do;
+            // a dropped link draws nothing over them (it redials on its own), so nothing shifts.
             ForEach(rows) { chat in
                 row(chat)
             }

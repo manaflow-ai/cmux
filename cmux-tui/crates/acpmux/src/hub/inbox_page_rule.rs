@@ -161,7 +161,6 @@ impl Hub {
                     report: false,
                     waited: false,
                     gather: false,
-                    watch_due: false,
                     at: now_ms(),
                     // Every exit-0 task end waits seconds (`bg_notify.rs` `end_hold`), a
                     // coordinator's and an orphan's too; longer only in a loop.

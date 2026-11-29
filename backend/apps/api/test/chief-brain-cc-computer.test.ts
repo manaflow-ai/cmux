@@ -341,11 +341,10 @@ describe("a computer whose setup fails, and two asks at once", { timeout: 120_00
       expect(cloud.deleted).toEqual(cloud.made.map((m) => m.id))
     }
     undo()
-    // Two asks at once: one computer. Either ask may reach the server first; that one starts it (202), the other
-    // answers 202 while it is made or 200 with it once it is there.
-    const both = (await Promise.all([provision(), provision()])).map((r) => r.status)
-    expect(both).toContain(202)
-    for (const s of both) expect([200, 202]).toContain(s)
+    // Two asks at once: one computer (the second answers 202 while the first is made, or 200 with it once it is there).
+    const both = await Promise.all([provision(), provision()])
+    expect(both[0]!.status).toBe(202)
+    expect([200, 202]).toContain(both[1]!.status)
     const done = await settled((v) => v.computer !== null)
     expect(done.computer).toMatchObject({ id: cloud.made.at(-1)!.id, state: "running" })
     expect(cloud.made.length).toBe(3)

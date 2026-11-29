@@ -27,7 +27,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402
-from github_refusal import refusal  # noqa: E402
 
 JOB = "ios macos"
 RED = {"failure", "timed_out", "cancelled"}
@@ -53,6 +52,21 @@ def verdict(job: dict | None) -> str:
     if conclusion in RED:
         return "failure"
     return "success" if conclusion == "success" else "unknown"
+
+
+REFUSAL_HEADERS = ("X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Used", "X-RateLimit-Reset",
+                   "X-RateLimit-Resource", "Retry-After", "X-GitHub-SSO", "X-GitHub-Request-Id")
+
+
+def refusal(body: bytes, headers) -> str:
+    """Why GitHub refused: its message and the headers that tell a spent rate-limit bucket, a secondary limit, an SSO
+    or IP allow-list refusal apart (a 403 alone says none of that)."""
+    try:
+        message = str(json.loads(body).get("message") or "")
+    except (ValueError, AttributeError):
+        message = body[:200].decode("utf-8", "replace")
+    seen = [f"{name}={headers.get(name)}" for name in REFUSAL_HEADERS if headers and headers.get(name) is not None]
+    return "; ".join([f"message={message!r}", *seen])
 
 
 def read_jobs(env: dict, read) -> list[dict]:

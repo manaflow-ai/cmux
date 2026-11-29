@@ -231,10 +231,6 @@ pub mod op_names {
     pub const TEAM_POLICY_HISTORY: &str = "team.policy.history";
     pub const TEAM_POLICY_ROLLBACK: &str = "team.policy.rollback";
     pub const TEAM_POLICY_UPDATE: &str = "team.policy.update";
-    pub const TEAM_PROVIDER_KEY_REMOVE: &str = "team.provider_key.remove";
-    pub const TEAM_PROVIDER_KEY_SET: &str = "team.provider_key.set";
-    pub const TEAM_PROVIDER_KEY_STATUS: &str = "team.provider_key.status";
-    pub const TEAM_PROVIDER_KEY_TEST: &str = "team.provider_key.test";
     pub const TEAM_VM_ACCOUNTS: &str = "team_vm.accounts";
     pub const TEAM_VM_ENSURE_AWAKE: &str = "team_vm.ensure_awake";
     pub const TEAM_VM_JOURNAL_APPEND: &str = "team_vm.journal.append";
@@ -494,10 +490,6 @@ pub mod op_names {
         TEAM_POLICY_HISTORY,
         TEAM_POLICY_ROLLBACK,
         TEAM_POLICY_UPDATE,
-        TEAM_PROVIDER_KEY_REMOVE,
-        TEAM_PROVIDER_KEY_SET,
-        TEAM_PROVIDER_KEY_STATUS,
-        TEAM_PROVIDER_KEY_TEST,
         TEAM_VM_ACCOUNTS,
         TEAM_VM_ENSURE_AWAKE,
         TEAM_VM_JOURNAL_APPEND,
@@ -760,10 +752,6 @@ pub fn visit_op<V: crate::OpVisitor>(name: &str, visitor: V) -> Option<V::Output
         "team.policy.history" => visitor.visit::<TeamPolicyHistoryOp>(),
         "team.policy.rollback" => visitor.visit::<TeamPolicyRollbackOp>(),
         "team.policy.update" => visitor.visit::<TeamPolicyUpdateOp>(),
-        "team.provider_key.remove" => visitor.visit::<TeamProviderKeyRemoveOp>(),
-        "team.provider_key.set" => visitor.visit::<TeamProviderKeySetOp>(),
-        "team.provider_key.status" => visitor.visit::<TeamProviderKeyStatusOp>(),
-        "team.provider_key.test" => visitor.visit::<TeamProviderKeyTestOp>(),
         "team_vm.accounts" => visitor.visit::<TeamVmAccountsOp>(),
         "team_vm.ensure_awake" => visitor.visit::<TeamVmEnsureAwakeOp>(),
         "team_vm.journal.append" => visitor.visit::<TeamVmJournalAppendOp>(),

@@ -32,4 +32,20 @@ extension WindowRules {
             }
         }
     }
+
+    /// Delete Space asks only while a closing terminal runs a program and `warn` is on; a move never asks.
+    public func spaceDelete(warn: Bool, resolved: Bool, defaultSpace: Bool, moves: Bool, programs: [String]?) -> SpaceDelete {
+        struct Request: Encodable { var warn: Bool, resolved: Bool, defaultSpace: Bool, moves: Bool, programs: [String]? }
+        let request = Request(warn: warn, resolved: resolved, defaultSpace: defaultSpace, moves: moves, programs: programs)
+        return call("window_workspace_space_delete", request, as: SpaceDelete.self) ?? .runs
+    }
+
+    /// Clear asks while the space has defaults (`shown` in the mirror, a run `inFlight`, or `held`
+    /// by the daemon); one with none runs. An FFI that does not answer asks.
+    public func spaceClearDefaults(resolved: Bool, shown: Bool, inFlight: Bool, connected: Bool, held: HeldDefaults) -> ClearDefaults {
+        struct Request: Encodable { var resolved: Bool, shown: Bool, inFlight: Bool, connected: Bool, held: HeldDefaults }
+        struct Reply: Decodable { var clear: ClearDefaults }
+        let request = Request(resolved: resolved, shown: shown, inFlight: inFlight, connected: connected, held: held)
+        return call("window_workspace_space_clear_defaults", request, as: Reply.self)?.clear ?? .ask
+    }
 }

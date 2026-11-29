@@ -90,11 +90,6 @@ class AutocloudTemplateTest(unittest.TestCase):
         self.assertLess(text.index("/fork"), text.index("/v1/templates/"))
         self.assertIn('api -X DELETE "$VMD/v1/snapshots/$sid"', text)
 
-    def test_the_fork_waits_for_the_session_host_it_restarts(self) -> None:
-        # A restored clone reseeds and restarts its session host; checking the socket at once failed every bake.
-        line = next(l for l in script().splitlines() if l.startswith("step fork-daemon-info "))
-        self.assertRegex(line, r"for i in \\\$\(seq 1 \d+\); do test -S .*; sleep 1; done")
-
 
 def shell_var_single(name: str) -> str:
     match = re.search(rf"^{name}='([^']*)'", script(), re.M)

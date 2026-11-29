@@ -793,8 +793,7 @@ impl Hub {
     ///   remote source daemon to run its own hub move, and waits for its move JSON row. `DAEMON`
     ///   is the source's hub-stamped id, so this local request never trusts a host or session
     ///   field as authority;
-    /// - `{sessionId, transferId, epoch, manifest, folder, host?, branch?, commit?, envAsk?,
-    ///   sameFolder?}`:
+    /// - `{sessionId, transferId, epoch, manifest, folder, host?, branch?, commit?, envAsk?}`:
     ///   sends op `move` for that move, begun with `to.hub`, to the daemon it names, and waits for its answer:
     ///   `{moved: {sessionId, cwd, ...}}`. A refusal is an error with `data.refused`; no answer in
     ///   time is one with `data.unknown` (the move stays frozen; its watch ends it).
@@ -840,12 +839,6 @@ impl Hub {
         }
         if params.get("listAfter") == Some(&Value::Bool(true)) {
             body.set("listAfter", json!(true));
-        }
-        // The CLI's folder plan made the folder there the chat's own (`session_move_plan.rs`
-        // `same_folder`): the target rebinds its namespace manifest to it (`transfer_in.rs`).
-        // Dropped here, a hub move always recorded anew, so its env ask named nothing.
-        if params.get("sameFolder") == Some(&Value::Bool(true)) {
-            body.set("sameFolder", json!(true));
         }
         // Values the person's CLI offers for the move (`session move --send-env`): held here
         // for the move only, named in the body and given to the target over the circuit once it

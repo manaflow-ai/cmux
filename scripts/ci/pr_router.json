@@ -302,7 +302,6 @@
     "labeled"
    ],
    "affects": [
-    ".node-version",
     "webviews/**",
     "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
     "schemas/**",
@@ -554,11 +553,6 @@
     "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/Sidebar*Bench*.swift",
     "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarChief*.swift",
     "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ChiefFaceFlushBench*.swift",
-    "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarBridgeBytes*.swift",
-    "Packages/macOS/CmuxNext/Sources/CmuxNextCompat/BridgeByteMeter.swift",
-    "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/SettingsRust.swift",
-    "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/RustSidebarClient.swift",
-    "Packages/macOS/CmuxNext/app-ffi-pin.json",
     ".github/workflows/cmux-next-sidebar-bench.yml"
    ],
    "affects": [
@@ -570,14 +564,9 @@
     "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/Sidebar*Bench*.swift",
     "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarChief*.swift",
     "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ChiefFaceFlushBench*.swift",
-    "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarBridgeBytes*.swift",
-    "Packages/macOS/CmuxNext/Sources/CmuxNextCompat/BridgeByteMeter.swift",
-    "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/SettingsRust.swift",
-    "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/RustSidebarClient.swift",
-    "Packages/macOS/CmuxNext/app-ffi-pin.json",
     ".github/workflows/cmux-next-sidebar-bench.yml"
    ],
-   "affects_why": "SidebarChiefLagTests, ChiefFaceFlushBenchTests and SidebarBridgeBytesPerRowTests read the sidebar row feed and bridge (Sources/**/Sidebar*), the Chief faces and pet settings (*Chief*), the Home rules and engine they flush through, the bridge's metered choke points (BridgeByteMeter, SettingsRust, RustSidebarClient), the app FFI pin a cmux-home-rules or cmux-app-ffi change reaches Swift through, and the bench files themselves; a change touching none of them moves no SIDEBAR-CHIEF-LAG or SIDEBAR-BRIDGE-BYTES number.",
+   "affects_why": "SidebarChiefLagTests and ChiefFaceFlushBenchTests read the sidebar row feed and bridge (Sources/**/Sidebar*), the Chief faces and pet settings (*Chief*), the Home rules and engine they flush through, and the bench files themselves; a change touching none of them moves no SIDEBAR-CHIEF-LAG number.",
    "skip_docs_only": true
   },
   "cmux-next-ui-shells.yml": {

@@ -10,12 +10,6 @@
 //! Policy lives in the host's nftables table `cmux_vmd`: a forward-chain verdict map sends each
 //! slot's veth to its own chain; a slot with no chain, and every new connection from a guest to the
 //! host itself, is dropped. Inbound connections to guests are dropped (only replies pass).
-//!
-//! A guest sends only from its own address: the namespace drops anything else tap0 hands it
-//! (before its source NAT, which rewrites only the guest's address), and each slot chain drops
-//! a source other than the namespace's veth address, for namespaces built before that rule.
-//! The blocked ranges (`BLOCKED_V4`, `BLOCKED_V6`) apply ahead of an allow list too, so no
-//! policy reaches metadata, the host, the tailnet or another slot.
 
 use std::net::IpAddr;
 
@@ -42,7 +36,7 @@ pub enum Egress {
     /// The public internet: private, link-local, CGNAT/tailnet, loopback, multicast and metadata
     /// ranges stay blocked.
     Internet,
-    /// Only these CIDRs (v4 or v6), never inside the blocked ranges.
+    /// Only these CIDRs (v4 or v6).
     Allow { cidrs: Vec<String> },
 }
 
@@ -239,25 +233,12 @@ const BLOCKED_V4: &str = "0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169
 const BLOCKED_V6: &str = "::/96, ::ffff:0:0/96, 64:ff9b::/96, 64:ff9b:1::/48, 2001::/32, 2002::/16, \
                           fc00::/7, fe80::/10, ff00::/8";
 
-/// The drops every policy that reaches anything starts with.
-fn blocked() -> String {
-    format!("ip daddr {{ {BLOCKED_V4} }} drop\n    ip6 daddr {{ {BLOCKED_V6} }} drop\n    ")
-}
-
-/// `slot`'s whole chain: a source other than its namespace drops, then `egress`'s rules.
-fn slot_rules(slot: &Slot, egress: &Egress) -> Result<String> {
-    Ok(format!(
-        "ip saddr != {} drop\n    ip6 saddr != {} drop\n    {}",
-        slot.ns_ip(),
-        slot.ns_ip6(),
-        egress_rules(egress)?
-    ))
-}
-
 fn egress_rules(egress: &Egress) -> Result<String> {
     Ok(match egress {
         Egress::None => "drop".to_owned(),
-        Egress::Internet => blocked() + "accept",
+        Egress::Internet => format!(
+            "ip daddr {{ {BLOCKED_V4} }} drop\n    ip6 daddr {{ {BLOCKED_V6} }} drop\n    accept"
+        ),
         Egress::Allow { cidrs } => {
             let mut v4 = Vec::new();
             let mut v6 = Vec::new();
@@ -265,9 +246,7 @@ fn egress_rules(egress: &Egress) -> Result<String> {
                 let (addr, len) = parse_cidr(c)?;
                 if addr.is_ipv4() { &mut v4 } else { &mut v6 }.push(format!("{addr}/{len}"));
             }
-            // An allow entry inside a blocked range (metadata, the host, the tailnet, another
-            // slot) still drops.
-            let mut rules = blocked();
+            let mut rules = String::new();
             if !v4.is_empty() {
                 rules += &format!("ip daddr {{ {} }} accept\n    ", v4.join(", "));
             }
@@ -294,7 +273,7 @@ fn guest_port_rule(port: u16) -> String {
 /// Point `slot`'s veth at a chain holding `egress`'s rules (replacing any earlier policy).
 pub async fn apply_egress(slot: &Slot, egress: &Egress) -> Result<()> {
     let (chain, ifname) = (slot.chain(), slot.host_if());
-    let rules = slot_rules(slot, egress)?;
+    let rules = egress_rules(egress)?;
     nft(
         &format!(
             "add chain inet {TABLE} {chain}\nflush chain inet {TABLE} {chain}\n\
@@ -352,12 +331,8 @@ pub async fn setup(slot: &Slot, egress: &Egress) -> Result<()> {
          addr add {GATEWAY_IP6}/64 dev tap0 nodad\n\
          link set tap0 up\n"
     );
-    // tap0 forwards only the guest's own addresses; a spoofed source would skip the source NAT
-    // below and leave the host carrying it.
     let ns_nat = format!(
-        "table inet vmdns {{\n  chain fwd {{\n    type filter hook forward priority 0; policy accept;\n    \
-         iifname \"tap0\" ip saddr != {GUEST_IP} drop\n    \
-         iifname \"tap0\" ip6 saddr != {GUEST_IP6} drop\n  }}\n  chain post {{\n    type nat hook postrouting priority 100; policy accept;\n    \
+        "table inet vmdns {{\n  chain post {{\n    type nat hook postrouting priority 100; policy accept;\n    \
          oifname \"{nif}\" ip saddr {GUEST_IP} snat ip to {nip}\n    \
          oifname \"{nif}\" ip6 saddr {GUEST_IP6} snat ip6 to {nip6}\n  }}\n}}\n"
     );
@@ -454,33 +429,6 @@ mod tests {
         }
         assert!(v6.trim_end().ends_with("drop"), "{v6}");
         assert!(rules.ends_with("accept"), "{rules}");
-    }
-
-    #[test]
-    fn allow_lists_never_reach_blocked_ranges() {
-        let rules = egress_rules(&Egress::Allow {
-            cidrs: vec!["169.254.169.254/32".into(), "fd00::/8".into()],
-        })
-        .unwrap();
-        let block4 = rules.find("ip daddr { 0.0.0.0/8").expect("v4 block first");
-        let block6 = rules.find("ip6 daddr { ::/96").expect("v6 block first");
-        let allow4 = rules.find("ip daddr { 169.254.169.254/32 } accept").unwrap();
-        let allow6 = rules.find("ip6 daddr { fd00::/8 } accept").unwrap();
-        assert!(block4 < allow4 && block6 < allow6, "{rules}");
-        assert!(rules.contains("169.254.0.0/16") && rules.contains("fc00::/7"), "{rules}");
-    }
-
-    #[test]
-    fn a_slot_chain_drops_every_source_but_its_namespace() {
-        let slot = Slot { n: 5 };
-        for egress in
-            [Egress::None, Egress::Internet, Egress::Allow { cidrs: vec!["1.2.3.4".into()] }]
-        {
-            let rules = slot_rules(&slot, &egress).unwrap();
-            let mut lines = rules.lines().map(str::trim);
-            assert_eq!(lines.next(), Some("ip saddr != 10.201.0.22 drop"), "{rules}");
-            assert_eq!(lines.next(), Some("ip6 saddr != fd01:cafe:5::2 drop"), "{rules}");
-        }
     }
 
     #[test]

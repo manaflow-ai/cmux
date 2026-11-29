@@ -55,8 +55,6 @@ export const connectExitCode = (bytes: Uint8Array): number | null => {
 
 export const e2bHands: SandboxProvider = {
   id: "e2b",
-  keyVar: "HAND_E2B_API_KEY",
-  probe: async (env) => { const res = await e2b(env, "GET", "/v2/sandboxes?limit=1"); return { ok: Boolean(res?.ok), status: res ? res.status : null } },
   ready: (env) => Boolean(env.HAND_E2B_API_KEY),
   canManage: (env) => Boolean(env.HAND_E2B_API_KEY),
   async create(env, input) {

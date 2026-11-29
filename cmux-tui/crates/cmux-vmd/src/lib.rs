@@ -8,10 +8,8 @@
 //! host behind the AutoCloud `MachineProvider` trait.
 
 pub mod cmd;
-pub mod console;
 pub mod credproxy;
 pub mod fc;
-pub mod forward;
 pub mod fleet;
 pub mod host;
 pub mod net;

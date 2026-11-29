@@ -3596,13 +3596,6 @@ async fn hub_carrier_health_is_link_age_and_a_one_round_trip_echo() {
     assert!(fixture.a.link_age(&fixture.b_key).is_some());
     assert!(started.elapsed() < Duration::from_millis(5), "a local read: {:?}", started.elapsed());
 
-    // The fixture's readiness dials opened the bulk circuit; an echo is cheap, so the first one
-    // opens the cheap circuit beside it, and every echo after rides that.
-    let first = within("the first echo", fixture.a.echo(&fixture.b_key)).await.unwrap();
-    eprintln!(
-        "echo opening the cheap circuit: open {:?}, round trip {:?}",
-        first.open, first.round_trip
-    );
     let circuits = fixture.kept_circuits();
     let report = within("an echo", fixture.a.echo(&fixture.b_key)).await.unwrap();
     eprintln!("echo on a kept circuit: open {:?}, round trip {:?}", report.open, report.round_trip);
@@ -3615,24 +3608,6 @@ async fn hub_carrier_health_is_link_age_and_a_one_round_trip_echo() {
         "echo on a plain circuit: open {:?}, round trip {:?}",
         report.open, report.round_trip
     );
-}
-
-/// RFD 0060 move 4's reading: N echoes on one stream ride the one kept circuit, each its own
-/// round trip in order, and the path the circuit runs on is named.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn hub_carrier_echo_rounds_run_on_one_stream_of_the_kept_circuit() {
-    let _ = HERMETIC;
-    let fixture = kept_fixture(Duration::ZERO, true, true).await;
-    // The first echo opens the cheap circuit beside the fixture's bulk one.
-    within("the first echo", fixture.a.echo(&fixture.b_key)).await.unwrap();
-    let circuits = fixture.kept_circuits();
-    let rounds = within("50 echoes", fixture.a.echo_rounds(&fixture.b_key, 50)).await.unwrap();
-    assert_eq!(rounds.round_trips.len(), 50);
-    assert_eq!(fixture.kept_circuits(), circuits, "every echo rode the open circuit");
-    assert_eq!(fixture.plain_dials(), 0);
-    assert_eq!(rounds.paths, vec!["relay".to_owned()], "{rounds:?}");
-    let zero = within("a clamped echo", fixture.a.echo_rounds(&fixture.b_key, 0)).await.unwrap();
-    assert_eq!(zero.round_trips.len(), 1, "a count of 0 still runs one");
 }
 
 /// One cheap circuit per host pair: the acpmux peer link and its hub probe (two acpmux dials)

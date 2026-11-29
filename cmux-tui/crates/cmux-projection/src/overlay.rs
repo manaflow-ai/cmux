@@ -76,6 +76,9 @@ fn is_git_pack(path: &str) -> bool {
         })
 }
 
+/// The most files one readahead batch asks for, by default ([`crate::tune::readahead_files`]).
+#[cfg(test)]
+const BATCH_FILES: usize = crate::tune::DEFAULT_READAHEAD_FILES;
 /// The most entries one readahead pick looks at, skipped ones included, so a fault never walks a
 /// big folder for nothing.
 const BATCH_SCAN: usize = 4096;
@@ -677,7 +680,7 @@ fn marked(manifest: &Lower, folder: u32) -> bool {
 /// `skip` names what is not to be read (a hidden path, and for a file a cached one); a skipped
 /// folder is not looked into. The faulting file's size counts against
 /// [`crate::tune::readahead_bytes`], the batch
-/// holds at most [`crate::tune::readahead_files`] files with the faulting one, and a pick looks at most
+/// holds at most [`BATCH_FILES`] files with the faulting one, and a pick looks at most
 /// [`BATCH_SCAN`] entries. Each folder is looked into once, so no file is picked twice.
 fn read_ahead(manifest: &Lower, index: u32, skip: impl Fn(u32, &Entry) -> bool) -> Vec<u32> {
     let Some(faulting) = manifest.entry(index) else { return Vec::new() };

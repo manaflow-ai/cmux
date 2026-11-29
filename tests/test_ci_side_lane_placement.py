@@ -84,7 +84,6 @@ def github_context(event_name, ref="refs/heads/main", **variables):
     model the Blacksmith routes; BlacksmithMacosOffSwitch reads the switch off."""
     return seed_github_context(event_name, ref, **{"CI_BLACKSMITH_MACOS": "on", **variables})
 import workflow_jobs  # noqa: E402
-from test_ci_edit_events_start_no_runner import _spans  # noqa: E402
 
 
 def runs_on_route(job: dict, name: str) -> str:
@@ -2505,17 +2504,6 @@ class CmuxNextWiring(unittest.TestCase):
         context["github"].update(event_name=event_name, ref="refs/heads/feat-cmux-next", run_id=run_id, event={})
         return context
 
-    @staticmethod
-    def group(text: str, context: dict) -> str:
-        """A concurrency group as Actions renders it: every `${{ }}` span evaluated and joined with the text around
-        it. Since #62221 the groups end in a second span (a ready_for_review run's own `-ready-<run>` suffix)."""
-        out, last = [], 0
-        for start, end in _spans(text):
-            value = evaluate(text[start + 3:end - 2], context)
-            out += [text[last:start], "" if value is None else str(value)]
-            last = end
-        return "".join(out + [text[last:]])
-
     def test_a_newer_push_replaces_only_a_pending_mac_job(self):
         # 2026-10-07 00:20Z to 01:05Z: pushes about once a minute, and in none of 12
         # tip runs did "cmux-next swift test" complete. The owned-pool rescue cancelled
@@ -2534,7 +2522,7 @@ class CmuxNextWiring(unittest.TestCase):
                 cancel = concurrency["cancel-in-progress"]
                 self.assertFalse(evaluate(cancel, self.push("101")) if isinstance(cancel, str) else cancel)
                 group = concurrency["group"]
-                first, second = self.group(group, self.push("101")), self.group(group, self.push("102"))
+                first, second = evaluate(group, self.push("101")), evaluate(group, self.push("102"))
                 if name == "release-compile":
                     # A started Release compile is never evicted: its group is
                     # per run, while superseded push jobs skip before queueing.
@@ -2545,7 +2533,7 @@ class CmuxNextWiring(unittest.TestCase):
                 # Dispatch runs keep a group per run. Pull request runs are kept
                 # apart per run or, for jobs that coalesce stale heads, per pull
                 # request; either way two pull requests never share a group.
-                one, other = (self.group(group, self.push(run_id, "workflow_dispatch")) for run_id in ("101", "102"))
+                one, other = (evaluate(group, self.push(run_id, "workflow_dispatch")) for run_id in ("101", "102"))
                 self.assertNotEqual(one, other, "workflow_dispatch")
                 if name != "release-compile":
                     self.assertNotEqual(one, first, "workflow_dispatch")
@@ -2553,7 +2541,7 @@ class CmuxNextWiring(unittest.TestCase):
                 for run_id, number in (("101", 1), ("102", 2)):
                     context = self.push(run_id, "pull_request")
                     context["github"]["event"] = {"pull_request": {"number": number}}
-                    pulls.append(self.group(group, context))
+                    pulls.append(evaluate(group, context))
                 self.assertNotEqual(pulls[0], pulls[1], "pull_request")
                 if name != "release-compile":
                     self.assertNotEqual(pulls[0], first, "pull_request")

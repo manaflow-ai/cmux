@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxDeviceHub
 import CmuxMobileAgentChat
 import CmuxMobileChief
 import CmuxMobileDesign
@@ -7,6 +8,7 @@ import CmuxMobileModel
 import CmuxMobileNotifications
 import CmuxMobileScreenSharing
 import CmuxMobileSettings
+import CmuxMobileTerminal
 import Foundation
 import OSLog
 import Observation
@@ -200,6 +202,10 @@ public final class CmuxMobileAppDelegate: NSObject, UIApplicationDelegate, UNUse
         LaunchMarks.shared.mark("did_finish_launching")
         defer { LaunchMarks.shared.mark("did_finish_launching_done") }
         UNUserNotificationCenter.current().delegate = self
+        // A terminal page turns with the phone.
+        TerminalPageOrientation.shared.onChange = { ScreenSharingOrientation.shared.terminalShown($0) }
+        // So does an agent chat pushed on Home or the Feed, like a workspace's chat tab page.
+        AgentChatPageOrientation.shared.onChange = { ScreenSharingOrientation.shared.tabPage("pushed-agent-chat", shows: $0) }
         // The App Group resolves once, off the main thread (its lookup is a synchronous XPC).
         PushAppGroup.prime()
         PushReplies.shared.registerCategories()
@@ -430,5 +436,15 @@ final class MockDeviceDirectory: SettingsDeviceDirectory {
     func deleteAccountData() async throws {}
 
     func removeThisPhoneFromMacs() async {}
+
+    /// The mock account's Macs as Screen Sharing lists them: each once, sharing its screen,
+    /// online as Devices shows it.
+    static func hubDevices(_ macs: [MacDevice]) -> [HubDevice] {
+        macs.reduce(into: [HubDevice]()) { out, mac in
+            guard !out.contains(where: { $0.id == mac.id }) else { return }
+            out.append(HubDevice(id: mac.id, name: mac.name, platform: .macos, lastSeenAt: mac.lastSeenAt,
+                                 macScreenShared: true, online: mac.isOnline))
+        }
+    }
 }
 #endif

@@ -62,7 +62,7 @@ measure_merge_base() {
     [[ "$(git -C "$root" rev-parse --is-shallow-repository)" == true ]] || break
     why="$(git -C "$root" -c gc.auto=0 -c maintenance.auto=false fetch -q --no-tags --no-recurse-submodules \
       "$step" "$remote" "$a" "$b" 2>&1)" \
-      || why="$why; refetch: $(git -C "$root" -c gc.auto=0 -c maintenance.auto=false fetch --no-recurse-submodules -q --refetch --no-tags \
+      || why="$why; refetch: $(git -C "$root" -c gc.auto=0 -c maintenance.auto=false fetch -q --refetch --no-tags \
         --no-recurse-submodules "$step" "$remote" "$a" "$b" 2>&1)" \
       || { echo "measure_merge_base: fetch $step from $remote: $why" >&2; return 1; }
     git -C "$root" merge-base "$a" "$b" 2>/dev/null && return 0

@@ -80,9 +80,9 @@ impl Overlay {
         }
         let remaining = full.missing_bytes().saturating_add(missing_rebuildable);
         let budget = self.sync.bulk.budget();
-        // The copy stops at its budget (`bulk_copy`: the content store's room on the disk, or the
-        // cache's share without one): a tree whose missing bytes would pass it never completes.
-        let over = budget > 0 && self.bulk_held().saturating_add(remaining) > budget;
+        // The copy stops at its budget of cached bytes (`bulk_copy`): a tree whose missing bytes
+        // would take the cache past it never completes.
+        let over = budget > 0 && self.cache_bytes().saturating_add(remaining) > budget;
         let copy = self.sync.bulk.state(remaining, over);
         TreeStatus::of(working_set, full, rebuildable_bytes, &copy)
     }

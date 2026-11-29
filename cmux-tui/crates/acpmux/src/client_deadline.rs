@@ -112,7 +112,6 @@ pub(crate) fn set_for_test(kind: Option<Kind>, bound: Duration) {
     TEST.with(|t| t.set(Some((kind, bound))));
 }
 
-// Its holders are unix sockets; Windows has no socket daemon to wedge.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "client_deadline_tests.rs"]
 mod tests;

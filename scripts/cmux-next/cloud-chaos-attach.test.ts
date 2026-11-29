@@ -106,15 +106,6 @@ describe("ChatClient phase line", () => {
     chat.stop()
   })
 
-  it("names the agent home pull's queue wait and mint", async () => {
-    const d = fakeDaemon({ ok: true, data: { session: "sess", agent_home: { ok: true, exit: 0, ms: 859, queued_ms: 1100, mint_ms: 40 }, timings_ms: { agent_home: 2022, total: 3496 } } })
-    const chat = new ChatClient(ctx, d.make)
-    await chat.openTab("claude")
-    await chat.startAttached("claude")
-    expect(chat.phaseLine()).toMatch(/\(agent_home ok true, exit 0, ms 859, queued_ms 1100, mint_ms 40\)$/)
-    chat.stop()
-  })
-
   it("an answer with no timings_ms leaves the line as before", async () => {
     const d = fakeDaemon()
     const chat = new ChatClient(ctx, d.make)

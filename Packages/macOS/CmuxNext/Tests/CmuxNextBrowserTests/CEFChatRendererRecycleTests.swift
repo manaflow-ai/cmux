@@ -93,17 +93,4 @@ import Testing
         #expect(CEFChatRendererRecycle.tabPage(key: "c", newTab: false, reservedUntouched: false, exemption: "agentTurnsUnknown", shown: true) == .keeps("agentTurnsUnknown"))
         #expect(CEFChatRendererRecycle.tabPage(key: "c", newTab: false, reservedUntouched: false, exemption: nil, shown: true) == .idleChat(key: "c", shown: true))
     }
-
-    /// Leo, 2026-11-29: "every now and then the entire chat re-renders". A chat he only reads (no input for 30 s)
-    /// is in sight: it keeps the renderer, so the recycle waits until it is out of sight and never rebuilds it.
-    @Test func aChatInSightDefersTheRecycle() {
-        let reading = CEFChatRendererRecycle.tabPage(key: "c", newTab: false, reservedUntouched: false, exemption: nil, shown: true, inSight: true)
-        #expect(reading == .keeps(CEFChatRendererRecycle.inSightReason))
-        let idleAway = CEFChatRendererRecycle.personIdle(secondsSinceInput: 120, appActive: false)
-        #expect(CEFChatRendererRecycle.decide([reading, .idleChat(key: "b", shown: false)], personIdle: idleAway, shuttingDown: false)
-            == .skip(CEFChatRendererRecycle.inSightReason))
-        // Out of sight (an occluded or miniaturized window): still recycled, and built again after.
-        let covered = CEFChatRendererRecycle.tabPage(key: "c", newTab: false, reservedUntouched: false, exemption: nil, shown: true, inSight: false)
-        #expect(CEFChatRendererRecycle.decide([covered], personIdle: true, shuttingDown: false) == .recycle(release: ["c"], show: ["c"]))
-    }
 }

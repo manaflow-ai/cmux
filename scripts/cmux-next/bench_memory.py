@@ -351,13 +351,6 @@ def acpmux_daemon_home(socket_path: str | None, rows=None, read_env=None) -> str
     return None
 
 
-def daemon_socket_paths(lsof_output: str) -> list:
-    """The acpmux daemon's own socket paths in `lsof -U -Fn` output (pure): `<home>/acpmux.sock` or
-    `/tmp/acpmux-<uid>/<hash>.sock`, never the `.mcp.sock` beside it."""
-    return [line[1:] for line in lsof_output.splitlines()
-            if line.startswith("n/") and line.endswith(".sock") and not line.endswith(".mcp.sock") and "acpmux" in line]
-
-
 def acpmux_cli_env(socket_path: str, base: dict | None = None, home: str | None = None) -> dict:
     """The environment for the bundled acpmux CLI on the daemon at `socket_path`: ACPMUX_SOCKET with the ACPMUX_HOME it
     belongs to (`home`, else the daemon's own, acpmux_daemon_home), so the CLI never pairs it with HOME's."""
@@ -1389,9 +1382,8 @@ class FakeChats:
                     listed = subprocess.run(["lsof", "-a", "-p", str(pid), "-U", "-Fn"],
                                             capture_output=True, text=True, timeout=30).stdout
                     # `<home>/acpmux.sock`, or `/tmp/acpmux-<uid>/<hash>.sock` when that path is too long.
-                    # Never `acpmux.mcp.sock` (the MCP endpoint beside it): the CLI gets "no acpmux daemon answers"
-                    # there, and acpmux_daemon_home finds no daemon whose ACPMUX_SOCKET it is (step 3943dfe72a9f).
-                    paths = daemon_socket_paths(listed)
+                    paths = [line[1:] for line in listed.splitlines()
+                             if line.startswith("n/") and line.endswith(".sock") and "acpmux" in line]
                     if paths:
                         return paths[0]
             time.sleep(1)  # test script: waiting for the app's acpmux to listen

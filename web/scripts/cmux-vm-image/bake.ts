@@ -79,7 +79,7 @@ import {
 } from "../../services/vms/drivers/cmuxTuiDaemon";
 import { DEVBOX_WORK_HOME, DEVBOX_WORK_USER, devboxWorkUserSetupCommand } from "../../services/vms/workUser";
 import { NPM_CACHE_DIR, NPM_HOST_CACHE_PROFILE, NPM_PREFILL_ATTEMPTS, npmCachePrefillCommand, npmCacheSizeCommand } from "./dep-cache";
-import { type Graduated, graduatedInstallCommand, readGraduated } from "./graduate";
+import { graduatedInstallCommand, readGraduated } from "./graduate";
 import {
   cmuxTuiWebsocketSmokeCommand,
   DEVBOX_INSTANCE_ID_COMMAND,
@@ -1107,31 +1107,7 @@ async function installAgentTools(ctx: Ctx): Promise<void> {
 async function installGraduated(ctx: Ctx): Promise<void> {
   const g = readGraduated();
   if (g.apt.length + g.npm.length === 0) return;
-  const closure = graduatedClosure(ctx.lock, g);
-  if (Object.keys(closure).length > 0) await installUbuntuDebs(ctx, "graduated-apt", closure, "/tmp/graduated-apt.log");
-  const pinned = graduatedPinnedNames(ctx.lock, g);
-  ctx.result.graduated = (await ctx.L.step(ctx.vm, "graduated", graduatedInstallCommand(g, APT_UPDATE_COMMAND, pinned), 540_000)).trim().split("\n").at(-1);
-}
-
-/**
- * The locked graduated closure (apt.ubuntu.graduated) to install by content, when it covers a graduated.json name.
- * The lock keeps it apart from apt.ubuntu.packages; a pin it shares with a baked first-use role is the same version,
- * which apt leaves as is. A lock without the closure installs nothing here and the graduated step reads the live
- * index as before.
- */
-export function graduatedClosure(lock: InputsLock, g: Graduated): Readonly<Record<string, string>> {
-  const closure = lock.apt.ubuntu.graduated ?? {};
-  return g.apt.some((n) => n in closure) ? closure : {};
-}
-
-/**
- * The graduated.json apt names already on the image before the graduated step: in the locked closure (installed by
- * content just before) or baked with apt.ubuntu.packages. Only the rest read the live index in that step.
- */
-export function graduatedPinnedNames(lock: InputsLock, g: Graduated): ReadonlySet<string> {
-  const closure = lock.apt.ubuntu.graduated ?? {};
-  if (!g.apt.some((n) => n in closure)) return new Set();
-  return new Set(g.apt.filter((n) => n in closure || n in lock.apt.ubuntu.packages));
+  ctx.result.graduated = (await ctx.L.step(ctx.vm, "graduated", graduatedInstallCommand(g, APT_UPDATE_COMMAND), 540_000)).trim().split("\n").at(-1);
 }
 
 /** The npm cache a first `npm install` finds (dep-cache.ts); the image record's size is read after clean. */

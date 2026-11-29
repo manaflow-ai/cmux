@@ -468,7 +468,7 @@ export function startNotes(data: any): string[] {
   if (typeof warm === "boolean") out.push(`session_new_warm ${warm}`);
   const home = data?.agent_home;
   if (home && typeof home === "object") {
-    const parts = ["ok", "code", "exit", "ms", "queued_ms", "mint_ms"].filter((k) => home[k] !== undefined).map((k) => `${k} ${home[k]}`);
+    const parts = ["ok", "code", "exit", "ms"].filter((k) => home[k] !== undefined).map((k) => `${k} ${home[k]}`);
     if (parts.length) out.push(`agent_home ${parts.join(", ")}`);
   }
   return out;

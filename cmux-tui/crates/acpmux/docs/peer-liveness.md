@@ -19,8 +19,8 @@ Run it on cmux-ci (`cmux-ci test -- ...`), never on a person's Mac. Values are t
 <!-- liveness-table:begin (generated: peer::liveness::markdown) -->
 | Timer | Value | Source | Decides |
 |---|---|---|---|
-| ping interval | 0.5 s | `peer_link::LinkTimings::ping_every` | a ping goes out this often; any byte from the peer answers it |
-| silence budget (start) | 2 s | `LinkTimings::ping_every x ping_misses` | the link is dropped after this long with no byte from the peer |
+| ping interval | 2 s | `peer_link::LinkTimings::ping_every` | a ping goes out this often; any byte from the peer answers it |
+| silence budget (start) | 6 s | `LinkTimings::ping_every x ping_misses` | the link is dropped after this long with no byte from the peer |
 | silence budget (cap) | 80 s | `peer_link::SilenceBudget::CAP` | the most the budget grows to for a peer that answers late |
 | ssh keepalive | 45 s | `peer::SSH_ALIVE_INTERVAL_SECS x SSH_ALIVE_COUNT_MAX` | ssh ends the tunnel itself; a backstop under the ping |
 | ssh connect | 3 s | `peer::SSH_CONNECT_SECS` | one ssh attempt gives up (ConnectTimeout) |
@@ -35,17 +35,17 @@ Run it on cmux-ci (`cmux-ci test -- ...`), never on a person's Mac. Values are t
 
 | Worst case | Bound | Sum |
 |---|---|---|
-| dead link noticed | 2 s | silence budget 2 s, checked when it runs out |
+| dead link noticed | 6 s | silence budget 6 s, checked when it runs out |
 | dead link noticed, budget grown | 80 s | silence cap 80 s |
-| first redial attempt gives up | 5.5 s | noticed 2 s + first wait 0.5 s + ssh connect 3 s |
-| first redial gives up, slow banner | 22.5 s | noticed 2 s + first wait 0.5 s + slow ssh connect 20 s |
-| second redial begins, client waiting | 6.5 s | first attempt gave up 5.5 s + wanted cap 1 s |
+| first redial attempt gives up | 9.5 s | noticed 6 s + first wait 0.5 s + ssh connect 3 s |
+| first redial gives up, slow banner | 26.5 s | noticed 6 s + first wait 0.5 s + slow ssh connect 20 s |
+| second redial begins, client waiting | 10.5 s | first attempt gave up 9.5 s + wanted cap 1 s |
 | dead after a sleep noticed | 35 s | sleep check 5 s + wake probe 30 s |
 <!-- liveness-table:end -->
 
 ## Reading a slow reconnect against it
 
-- Under 6.5 s: one dead-link notice and at most one failed ssh attempt. Normal.
+- Under 10.5 s: one dead-link notice and at most one failed ssh attempt. Normal.
 - 18 to 30 s: the sums above reach this only through the slow ssh connect (a banner timeout or a waking
   machine sets it, `Peer::ssh_connect_secs`) or a silence budget that grew for a peer that answered late
   (`SilenceBudget`). Check the run's log for `banner` and for the budget before blaming the network.

@@ -48,26 +48,22 @@ async fn link_against(init: Value) -> (Result<(), String>, Value) {
     let mut out_rx = peer.out_rx.lock().await.take().unwrap();
     let link = peer.clone();
     let mut serving = tokio::spawn(async move { link.serve(client, &mut out_rx).await });
-    // One deadline for the whole wait: a sleep inside the loop restarts on every notice.
-    let outcome = tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            tokio::select! {
-                ended = &mut serving => {
-                    break match ended.expect("serve does not panic") {
-                        Ok(end) => Err(format!("ended: {end:?}")),
-                        Err(e) => Err(e),
-                    };
-                }
-                notice = notices.recv() => match notice {
-                    Some((_, _, PeerNotice::Connected)) => break Ok(()),
-                    Some(_) => {}
-                    None => break Err("the notices channel closed before Connected".to_owned()),
-                },
+    let outcome = loop {
+        tokio::select! {
+            ended = &mut serving => {
+                break match ended.expect("serve does not panic") {
+                    Ok(end) => Err(format!("ended: {end:?}")),
+                    Err(e) => Err(e),
+                };
             }
+            notice = notices.recv() => {
+                if matches!(notice, Some((_, _, PeerNotice::Connected))) {
+                    break Ok(());
+                }
+            }
+            _ = tokio::time::sleep(Duration::from_secs(5)) => break Err("timed out".to_owned()),
         }
-    })
-    .await
-    .unwrap_or_else(|_| Err("timed out: no Connected notice in 5 s".to_owned()));
+    };
     serving.abort();
     fake.abort();
     let hello = hello_rx.try_recv().expect("the link sent its initialize");

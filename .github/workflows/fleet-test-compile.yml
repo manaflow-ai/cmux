@@ -82,7 +82,7 @@ env:
 
 concurrency:
   # A labeled run keeps its own group, so a later push (which skips the plan) does not cancel the land-handoff compile.
-  group: fleet-test-compile-${{ github.event.pull_request.number }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && github.event.label.name != 'ready-to-land' || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || github.event.action == 'labeled' && format('-label-{0}', github.run_id) || '' }}
+  group: fleet-test-compile-${{ github.event.pull_request.number }}${{ github.event.action == 'labeled' && format('-label-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -94,7 +94,7 @@ jobs:
     # Since 2026-11-29 it runs once, at the land handoff (the ready-to-land label), not on each later push of a
     # labeled head (CI_HEAVY_AT_LAND, scripts/ci/head_tier.py): over 03:00-04:20Z 14 of 64 runs were re-runs on
     # a newer push of an already-labeled pull request. CI_HEAVY_AT_LAND=0 restores the per-push runs.
-    if: ${{ github.repository_owner == 'manaflow-ai' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft != true && contains(github.event.pull_request.labels.*.name, 'ready-to-land') && (github.event.action != 'labeled' || github.event.label.name == 'ready-to-land') && (github.event.action == 'labeled' || (vars.CI_HEAVY_AT_LAND || '1') == '0') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && github.event.label.name != 'ready-to-land' || github.event.action == 'unlabeled')) }}
+    if: ${{ github.repository_owner == 'manaflow-ai' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft != true && contains(github.event.pull_request.labels.*.name, 'ready-to-land') && (github.event.action != 'labeled' || github.event.label.name == 'ready-to-land') && (github.event.action == 'labeled' || (vars.CI_HEAVY_AT_LAND || '1') == '0') }}
     # Blacksmith, behind the fork branch, so a GitHub billing block cannot stop it (tests/test_ci_self_hosted_guard.sh).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     permissions:

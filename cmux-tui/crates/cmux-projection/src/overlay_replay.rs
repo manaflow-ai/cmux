@@ -254,21 +254,7 @@ impl Overlay {
 
     /// Fetches `batch` (the files no other thread fetches now) and caches what lands; false when
     /// the Mac was away.
-    pub(super) fn replay_batch(&self, batch: Vec<u32>, report: &mut ReplayReport) -> bool {
-        self.replay_batch_with(batch, report, &|key, bytes, generation| {
-            self.store(key, bytes, generation);
-            true
-        })
-    }
-
-    /// [`Overlay::replay_batch`], keeping each file that lands with `keep` (key, bytes,
-    /// generation), which says whether it was kept: a file it does not keep is not counted.
-    pub(super) fn replay_batch_with(
-        &self,
-        mut batch: Vec<u32>,
-        report: &mut ReplayReport,
-        keep: &dyn Fn(Key, &[u8], u64) -> bool,
-    ) -> bool {
+    pub(super) fn replay_batch(&self, mut batch: Vec<u32>, report: &mut ReplayReport) -> bool {
         let mut claim = Claim { overlay: self, keys: Vec::new() };
         {
             let mut inflight = self.inflight.lock().unwrap_or_else(PoisonError::into_inner);
@@ -292,10 +278,9 @@ impl Overlay {
                 Ok(bytes) if bytes.len() as u64 == expected => {
                     away = false;
                     self.count(expected);
-                    if keep((*index, WHOLE), &bytes, generation) {
-                        report.fetched += 1;
-                        report.bytes += expected;
-                    }
+                    self.store((*index, WHOLE), &bytes, generation);
+                    report.fetched += 1;
+                    report.bytes += expected;
                 }
                 Err(FetchError::Away) => {}
                 _ => away = false,

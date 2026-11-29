@@ -65,7 +65,7 @@ committed_at() {
   # --depth=1 only in a shallow checkout: in a full clone it would write .git/shallow.
   local depth=()
   [[ "$(git -C "$git_dir" rev-parse --is-shallow-repository 2>/dev/null)" == true ]] && depth=(--depth=1)
-  if [[ -z "$at" ]] && "$script_dir/timeout.sh" 60 git -C "$git_dir" fetch --no-recurse-submodules -q --no-tags ${depth[@]+"${depth[@]}"} --filter=tree:0 origin "$GITHUB_SHA" >/dev/null 2>&1; then
+  if [[ -z "$at" ]] && "$script_dir/timeout.sh" 60 git -C "$git_dir" fetch -q --no-tags ${depth[@]+"${depth[@]}"} --filter=tree:0 origin "$GITHUB_SHA" >/dev/null 2>&1; then
     at="$(git -C "$git_dir" show -s --format=%cI "$GITHUB_SHA" 2>/dev/null)" || at=""
   fi
   echo "$at"
@@ -145,7 +145,7 @@ compare_status() { # <commit>
   echo "GitHub's compare of $1...$GITHUB_SHA did not answer; asking git." >&2
   depth=()
   [[ "$(git -C "$git_dir" rev-parse --is-shallow-repository)" == true ]] && depth=(--depth=5000)
-  if timeout 120 git -C "$git_dir" fetch --no-recurse-submodules -q --no-tags --filter=tree:0 ${depth[@]+"${depth[@]}"} origin "$GITHUB_SHA" >/dev/null 2>&1 &&
+  if timeout 120 git -C "$git_dir" fetch -q --no-tags --filter=tree:0 ${depth[@]+"${depth[@]}"} origin "$GITHUB_SHA" >/dev/null 2>&1 &&
     git -C "$git_dir" merge-base --is-ancestor "$1" "$GITHUB_SHA" 2>/dev/null; then
     echo ahead
   fi

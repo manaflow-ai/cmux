@@ -622,26 +622,6 @@ function pinnedCmuxTui(lockText: string): string {
 }
 
 /**
- * The cmux-tui commit a gated candidate was baked with, read from the lock at promote time.
- *
- * A bake takes about 40 min, and on a busy feat-cmux-next the tip's image inputs lock often moves meanwhile.
- * Refusing then (rc 4) threw away a smoke-passed image that is still newer than production, and the next roll
- * raced the same way, so the production image stayed hours behind (cloud-image lag, 2026-11-29: run
- * 46262440884 refused at 13:06Z). The candidate is promoted instead, named for the cmux-tui it was baked with
- * (its own record, not the moved lock's pin). The push that moved the lock started its own roll, which bakes
- * the rest. `cmuxTui` is "" only when the lock moved and the candidate does not record its cmux-tui, since the
- * image cannot be named then. `moved` says why the lock differs, or is "" when it matches.
- */
-export function bakedCmuxTui(candidate: Candidate, lockText: string): { cmuxTui: string; moved: string } {
-  const digest = createHash("sha256").update(lockText).digest("hex");
-  if (digest === candidate.lock_sha256) return { cmuxTui: pinnedCmuxTui(lockText), moved: "" };
-  const commit = candidate.cmux_tui?.commit ?? "";
-  const why = `the lock here (${digest.slice(0, 12)}) is not the lock the image was baked from (${candidate.lock_sha256.slice(0, 12)}); the tip moved its image inputs`;
-  if (!/^[0-9a-f]{40}$/u.test(commit)) return { cmuxTui: "", moved: `${why}, and the candidate records no cmux-tui commit` };
-  return { cmuxTui: commit, moved: `${why}: promoting the baked image (cmux-tui ${commit.slice(0, 12)}); the roll the move started bakes the rest` };
-}
-
-/**
  * Why PIN must not roll onto the tip whose lock pins PINNED ("" when it may): PIN is older. plan() refuses an older
  * build only against the pin at plan time, and a newer roll can land while this one bakes. Roll 44191283358's
  * re-run (attempt 2, 2026-11-18) promoted cmux-tui 6c776483 at 04:53Z, 23 min after roll 44224051230 had put
@@ -893,13 +873,12 @@ async function main(argv: string[]): Promise<number> {
   if (command === "approve") {
     const candidate = JSON.parse(readFileSync(arg(rest, "--candidate"), "utf8")) as Candidate;
     const lockText = readFileSync(lock, "utf8");
-    const baked = bakedCmuxTui(candidate, lockText);
-    if (baked.cmuxTui === "") {
-      console.error(`approve: ${baked.moved}`);
+    const digest = createHash("sha256").update(lockText).digest("hex");
+    if (digest !== candidate.lock_sha256) {
+      console.error(`approve: the lock here (${digest.slice(0, 12)}) is not the lock the image was baked from (${candidate.lock_sha256.slice(0, 12)}); the tip moved its image inputs`);
       return 4;
     }
-    if (baked.moved) console.error(`approve: ${baked.moved}`);
-    const rolled = rolledImage(candidate, arg(rest, "--revision"), baked.cmuxTui, arg(rest, "--run"), arg(rest, "--attempt"));
+    const rolled = rolledImage(candidate, arg(rest, "--revision"), pinnedCmuxTui(lockText), arg(rest, "--run"), arg(rest, "--attempt"));
     // The list is deployed with the Worker source beside it (cmux's, or cmux-platform's copy with --wrangler). A
     // Worker from before the large image refuses the whole list over one unknown field, so it is listed only there.
     const takesLarge = workerTakesLarge(wrangler);

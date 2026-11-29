@@ -2098,7 +2098,6 @@ USAGE
   cmux machine <selector> show
   cmux machine <selector> session list
   cmux machine <selector> session <selector> open
-  cmux machine request --vcpu N [--mem GIB] [--fanout K] [--kind linux|mac|gpu] --for \"why\" [--until DONE|2h] [--json]
 ";
 
 const SESSION_HELP_PREFIX: &str = "\

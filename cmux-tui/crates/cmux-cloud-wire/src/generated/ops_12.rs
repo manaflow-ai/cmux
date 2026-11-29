@@ -76,151 +76,6 @@ wire_errors! {
 }
 
 wire_op! {
-    /// Remove the team's own sandbox provider key (owners and admins). New sandboxes go back to the deployment's key.
-    TeamProviderKeyRemoveOp {
-        name: "team.provider_key.remove",
-        class: Mutation,
-        idempotency: Required,
-        owner: "cloud:TeamDO",
-        risk: "destructive",
-        principals: [Session],
-        params: TeamProviderKeyRemoveParams,
-        result: TeamProviderKeyRemoveResult,
-        error: TeamProviderKeyRemoveError,
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TeamProviderKeyRemoveParams {
-    pub provider: TeamProviderKeyProvider,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TeamProviderKeyRemoveResult {
-    pub provider: TeamProviderKeyProvider,
-    pub removed: bool,
-}
-
-wire_errors! {
-    /// The error codes team.provider_key.remove declares.
-    TeamProviderKeyRemoveError {
-        AuthForbidden = "auth.forbidden",
-        AuthUnauthenticated = "auth.unauthenticated",
-        IdempotencyConflict = "idempotency.conflict",
-        RevisionConflict = "revision.conflict",
-        ValidationInvalid = "validation.invalid",
-    }
-}
-
-wire_op! {
-    /// Add or replace the team's own sandbox provider key (owners and admins, in a person's session). The team's sandboxes on that provider run on this key instead of the deployment's. The key is never returned.
-    TeamProviderKeySetOp {
-        name: "team.provider_key.set",
-        class: Mutation,
-        idempotency: Required,
-        owner: "cloud:TeamDO",
-        risk: "mutate-shared",
-        principals: [Session],
-        params: TeamProviderKeySetParams,
-        result: TeamProviderKeyState,
-        error: TeamProviderKeySetError,
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TeamProviderKeySetParams {
-    pub provider: TeamProviderKeyProvider,
-    pub secret: String,
-}
-
-wire_errors! {
-    /// The error codes team.provider_key.set declares.
-    TeamProviderKeySetError {
-        AuthForbidden = "auth.forbidden",
-        AuthUnauthenticated = "auth.unauthenticated",
-        IdempotencyConflict = "idempotency.conflict",
-        RevisionConflict = "revision.conflict",
-        TeamProviderKeyNotConfigured = "team_provider_key.not_configured",
-        ValidationInvalid = "validation.invalid",
-    }
-}
-
-wire_op! {
-    /// Whether the team has its own key for each sandbox provider (members). Never returns a key.
-    TeamProviderKeyStatusOp {
-        name: "team.provider_key.status",
-        class: Read,
-        idempotency: Forbidden,
-        owner: "cloud:TeamDO",
-        risk: "read",
-        principals: [Session],
-        params: TeamProviderKeyStatusParams,
-        result: TeamProviderKeyStatusResult,
-        error: TeamProviderKeyStatusError,
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TeamProviderKeyStatusParams {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub team: Option<TeamId>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TeamProviderKeyStatusResult {
-    pub team: TeamId,
-    pub can_manage: bool,
-    pub providers: Vec<TeamProviderKeyState>,
-}
-
-wire_errors! {
-    /// The error codes team.provider_key.status declares.
-    TeamProviderKeyStatusError {
-        AuthForbidden = "auth.forbidden",
-        AuthUnauthenticated = "auth.unauthenticated",
-    }
-}
-
-wire_op! {
-    /// Check the team's stored key with one read-only call to the provider (owners and admins). Says whether the provider accepted it, never the key.
-    TeamProviderKeyTestOp {
-        name: "team.provider_key.test",
-        class: Mutation,
-        idempotency: Required,
-        owner: "cloud:TeamDO",
-        risk: "send-external",
-        principals: [Session],
-        params: TeamProviderKeyTestParams,
-        result: TeamProviderKeyTestResult,
-        error: TeamProviderKeyTestError,
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TeamProviderKeyTestParams {
-    pub provider: TeamProviderKeyProvider,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TeamProviderKeyTestResult {
-    pub provider: TeamProviderKeyProvider,
-    pub ok: bool,
-    pub status: Option<i64>,
-    pub message: String,
-}
-
-wire_errors! {
-    /// The error codes team.provider_key.test declares.
-    TeamProviderKeyTestError {
-        AuthForbidden = "auth.forbidden",
-        AuthUnauthenticated = "auth.unauthenticated",
-        IdempotencyConflict = "idempotency.conflict",
-        RevisionConflict = "revision.conflict",
-        ValidationInvalid = "validation.invalid",
-    }
-}
-
-wire_op! {
     /// The Linux users of the team's members and the certificate principals each accepts, for the team VM's account reconciler (the team VM itself, owners and admins). A team VM install answers only while it is the install bound for the VM's current epoch (`team_vm.stale_epoch` otherwise).
     TeamVmAccountsOp {
         name: "team_vm.accounts",
@@ -898,4 +753,151 @@ wire_op! {
         result: TeamVmTaintAcceptResult,
         error: TeamVmTaintAcceptError,
     }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamVmTaintAcceptParams {
+    pub epoch: i64,
+    pub users: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamVmTaintAcceptResult {
+    pub epoch: i64,
+    pub accepted_by: String,
+    pub accepted_at: i64,
+}
+
+wire_errors! {
+    /// The error codes team_vm.taint.accept declares.
+    TeamVmTaintAcceptError {
+        AuthForbidden = "auth.forbidden",
+        AuthUnauthenticated = "auth.unauthenticated",
+        IdempotencyConflict = "idempotency.conflict",
+        OwnerUnreachable = "owner.unreachable",
+        RevisionConflict = "revision.conflict",
+        SelectorNotFound = "selector.not_found",
+        TeamVmInUse = "team_vm.in_use",
+        TeamVmNotConfigured = "team_vm.not_configured",
+        TeamVmNotInLedger = "team_vm.not_in_ledger",
+        TeamVmNotTainted = "team_vm.not_tainted",
+        TeamVmPlanGateMissing = "team_vm.plan_gate_missing",
+        TeamVmRetiredFull = "team_vm.retired_full",
+        TeamVmStaleEpoch = "team_vm.stale_epoch",
+        TeamVmStaleTaint = "team_vm.stale_taint",
+        ValidationInvalid = "validation.invalid",
+    }
+}
+
+wire_op! {
+    /// Set the title, status (open or resolved) or owner of the thread of a top-level message; any participant, a chief too. An empty title or owner clears it; the owner is a current participant. A new reply reopens a resolved thread.
+    ThreadUpdateOp {
+        name: "thread.update",
+        class: Mutation,
+        idempotency: Required,
+        owner: "cloud:ConversationDO",
+        risk: "mutate-shared",
+        principals: [Session, Install],
+        params: ThreadUpdateParams,
+        result: HomeConversationCommit,
+        error: ThreadUpdateError,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ThreadUpdateParams {
+    pub conversation: ConversationId,
+    pub root: MessageId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<HomeThreadStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+}
+
+wire_errors! {
+    /// The error codes thread.update declares.
+    ThreadUpdateError {
+        Archived = "archived",
+        AuthForbidden = "auth.forbidden",
+        AuthUnauthenticated = "auth.unauthenticated",
+        Forbidden = "forbidden",
+        IdempotencyConflict = "idempotency.conflict",
+        InvalidThreadOwner = "invalid_thread_owner",
+        InvalidThreadRoot = "invalid_thread_root",
+        InvalidThreadUpdate = "invalid_thread_update",
+        InvalidTitle = "invalid_title",
+        KindForbids = "kind_forbids",
+        NotParticipant = "not_participant",
+        OwnerUnreachable = "owner.unreachable",
+        UnknownConversation = "unknown_conversation",
+        UnknownMessage = "unknown_message",
+        ValidationInvalid = "validation.invalid",
+    }
+}
+
+wire_op! {
+    /// Rename a group conversation (not a dm or chief thread).
+    TitleSetOp {
+        name: "title.set",
+        class: Mutation,
+        idempotency: Required,
+        owner: "cloud:ConversationDO",
+        risk: "mutate-shared",
+        principals: [Session, Install],
+        params: TitleSetParams,
+        result: HomeConversationCommit,
+        error: TitleSetError,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TitleSetParams {
+    pub conversation: ConversationId,
+    pub title: String,
+}
+
+wire_errors! {
+    /// The error codes title.set declares.
+    TitleSetError {
+        Archived = "archived",
+        AuthForbidden = "auth.forbidden",
+        AuthUnauthenticated = "auth.unauthenticated",
+        Forbidden = "forbidden",
+        IdempotencyConflict = "idempotency.conflict",
+        InvalidTitle = "invalid_title",
+        KindForbids = "kind_forbids",
+        NotParticipant = "not_participant",
+        OwnerUnreachable = "owner.unreachable",
+        UnknownConversation = "unknown_conversation",
+        ValidationInvalid = "validation.invalid",
+    }
+}
+
+wire_op! {
+    /// Attach an owned WireGuard tunnel to an owned private network.
+    TunnelAttachOp {
+        name: "tunnel.attach",
+        class: Mutation,
+        idempotency: Required,
+        owner: "cloud:UserDO",
+        risk: "mutate-own",
+        principals: [Session],
+        params: TunnelAttachParams,
+        result: TunnelAttachResult,
+        error: TunnelAttachError,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TunnelAttachParams {
+    pub device_fingerprint: String,
+    pub network_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TunnelAttachResult {
+    pub tunnel_id: String,
+    pub network_id: String,
 }

@@ -11,9 +11,9 @@ import Testing
 /// Unpin in its right-click: only Remove from Sidebar, untitled as an unpin. Now every item in Pinned leads its menu with
 /// Unpin, and choosing it takes the item out of Pinned. A screen's Pin row names its result (Pin Screen / Unpin Screen).
 @MainActor @Suite(.serialized) struct UnpinInEveryMenuTests {
-    nonisolated static let closed = LayoutItem(id: LayoutItemID("itm_closed"), ref: .workspace("s-local:ws_closed"))
-    nonisolated static let link = LayoutItem(id: LayoutItemID("itm_link"), ref: .url("https://example.com/"))
-    nonisolated static let custom = LayoutItem(id: LayoutItemID("itm_custom"), ref: .url("https://example.org/"))
+    static let closed = LayoutItem(id: LayoutItemID("itm_closed"), ref: .workspace("s-local:ws_closed"))
+    static let link = LayoutItem(id: LayoutItemID("itm_link"), ref: .url("https://example.com/"))
+    static let custom = LayoutItem(id: LayoutItemID("itm_custom"), ref: .url("https://example.org/"))
 
     /// Pinned holds a closed workspace and a link; a custom section holds another link. No workspace is open.
     static func fixture() throws -> (AppServices, SidebarBridge) {

@@ -11,7 +11,6 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import { settleReact } from "./support/domTeardown";
 import { until } from "./support/until";
-import { importWithDom } from "./support/importWithDom";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -235,7 +234,7 @@ async function redraw(snapshot: Snapshot, chat = false) {
 
 type Side = "thisMac" | "cloud";
 /// Run against a base without `levelPicked` (the before run in the PR), every kept level counts.
-const chipMemory = (await importWithDom(() => import("../src/agent-session/acpmux/chipMemory"))) as {
+const chipMemory = (await import("../src/agent-session/acpmux/chipMemory")) as {
   levelPicked?: (harness: string, place: "local" | "cloud") => string | undefined;
 };
 /// A kept level's name ("Medium", "Extra High") as its option id ("medium", "xhigh").

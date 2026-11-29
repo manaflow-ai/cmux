@@ -2,8 +2,7 @@ import { envForObject } from "./build-space.ts"
 import { DurableObject } from "cloudflare:workers"
 import type { Env, RawEnv } from "./env.ts"
 import { authorizeDefaultMachine, defaultHandId, defaultHandScope, type DefaultHandScope } from "./chief-default-hand.ts"
-import { PROVIDERS, withProviderKey } from "./hand-providers.ts"
-import { resolveTeamProviderKey } from "./team-provider-keys.ts"
+import { PROVIDERS } from "./hand-providers.ts"
 import { LEGACY_HAND_PROVIDER } from "./providers/index.ts"
 import { revokeAgentSession } from "./model-gateway/run-token.ts"
 import { classify, requestSummary, type Classified } from "./hand-classify.ts"
@@ -91,8 +90,6 @@ export class HandDO extends DurableObject<Env> {
     sql.exec(`CREATE TABLE IF NOT EXISTS hand_outcome (key TEXT PRIMARY KEY, target TEXT NOT NULL, body TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, first_at INTEGER NOT NULL, next_at INTEGER NOT NULL)`)
     sql.exec(`CREATE TABLE IF NOT EXISTS hand_sandbox (id INTEGER PRIMARY KEY CHECK (id = 1), vm TEXT NOT NULL)`)
     if (!sql.exec<{ name: string }>(`PRAGMA table_info(hand_sandbox)`).toArray().some((c) => c.name === "provider")) sql.exec(`ALTER TABLE hand_sandbox ADD COLUMN provider TEXT`)
-    // The team whose own provider key made the machine (team-provider-keys.ts); null: the deployment's key.
-    if (!sql.exec<{ name: string }>(`PRAGMA table_info(hand_sandbox)`).toArray().some((c) => c.name === "key_team")) sql.exec(`ALTER TABLE hand_sandbox ADD COLUMN key_team TEXT`)
     sql.exec(`CREATE TABLE IF NOT EXISTS hand_event (seq INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL, at INTEGER NOT NULL, body TEXT NOT NULL)`)
     createIndexTables(sql)
     createLevelTables(sql)
@@ -249,7 +246,7 @@ export class HandDO extends DurableObject<Env> {
 
   /** Deletes this hand's sandbox machine by exact id on its provider; keeps the row (and retries by alarm) until the provider confirms. */
   private async dropSandbox(): Promise<boolean> {
-    const row = this.ctx.storage.sql.exec<{ vm: string; provider: string | null; key_team: string | null }>(`SELECT vm, provider, key_team FROM hand_sandbox WHERE id = 1`).toArray()[0]
+    const row = this.ctx.storage.sql.exec<{ vm: string; provider: string | null }>(`SELECT vm, provider FROM hand_sandbox WHERE id = 1`).toArray()[0]
     if (!row) return true
     const provider = PROVIDERS[row.provider ?? LEGACY_HAND_PROVIDER]
     if (!provider) {
@@ -258,24 +255,7 @@ export class HandDO extends DurableObject<Env> {
       this.ctx.storage.sql.exec(`DELETE FROM hand_sandbox WHERE id = 1`)
       return true
     }
-    let env = this.env
-    if (row.key_team) {
-      // Made on the team's own key: delete it on the same account (no member check: cleanup always runs).
-      const key = await resolveTeamProviderKey(this.env, row.key_team, provider.id).catch(() => undefined)
-      if (key === undefined) {
-        await this.ctx.storage.setAlarm(Date.now() + SANDBOX_DELETE_RETRY_MS)
-        await this.rearm()
-        return false
-      }
-      if (key === null) {
-        // The team removed its key: this deployment cannot reach that account; the provider's own timeout stops it.
-        console.error(JSON.stringify({ msg: "hand.sandbox_team_key_gone", provider: provider.id, vm: row.vm }))
-        this.ctx.storage.sql.exec(`DELETE FROM hand_sandbox WHERE id = 1`)
-        return true
-      }
-      env = withProviderKey(this.env, provider.id, key)
-    }
-    if (await provider.remove(env, row.vm)) {
+    if (await provider.remove(this.env, row.vm)) {
       this.ctx.storage.sql.exec(`DELETE FROM hand_sandbox WHERE id = 1`)
       return true
     }
@@ -307,8 +287,8 @@ export class HandDO extends DurableObject<Env> {
   }
 
   /** The sandbox VM this hand runs in (hand-sandbox.ts); deleted with the hand. A hand that is gone takes its VM with it now. */
-  async setSandbox(vm: string, provider = LEGACY_HAND_PROVIDER, keyTeam: string | null = null): Promise<void> {
-    this.ctx.storage.sql.exec(`INSERT INTO hand_sandbox (id, vm, provider, key_team) VALUES (1, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET vm = excluded.vm, provider = excluded.provider, key_team = excluded.key_team`, vm, provider, keyTeam)
+  async setSandbox(vm: string, provider = LEGACY_HAND_PROVIDER): Promise<void> {
+    this.ctx.storage.sql.exec(`INSERT INTO hand_sandbox (id, vm, provider) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET vm = excluded.vm, provider = excluded.provider`, vm, provider)
     const r = this.row()
     if (!r || r.revoked_at !== null) await this.dropSandbox()
     else await this.publish(r)

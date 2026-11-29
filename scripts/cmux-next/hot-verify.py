@@ -996,7 +996,7 @@ class Side:
 def dev_server_answers(port: int) -> bool:
     """Whether a webviews dev server answers the agent pane on 127.0.0.1:PORT."""
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/agent-pane/index.html", timeout=2) as answer:  # user-agent: a local dev server, never a CDN host
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/agent-pane/index.html", timeout=2) as answer:
             return answer.status == 200
     except (urllib.error.URLError, OSError, ValueError):
         return False

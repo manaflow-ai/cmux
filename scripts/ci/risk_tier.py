@@ -1332,49 +1332,37 @@ def git_entries(repo_dir: str | None, merge_base: str, head_sha: str, timeout: f
     env = {**os.environ, "GIT_NO_LAZY_FETCH": "1"}
     spec = ["-M", "--no-ext-diff", "--no-textconv", "--no-color", "--ignore-submodules=none", merge_base, head_sha]
     try:
-        def raw_entries(renames: bool) -> tuple[list[dict], set[str]] | None:
-            # Rename detection (-M) reads the blobs of an inexact rename, and with one missing (a blobless clone,
-            # lazy fetch off) `git diff -M` exits 128: so the pass that names the blobs to fetch reads the trees
-            # alone (--no-renames), and the entries come from a -M pass once the fetch brought them.
-            # Before (cmux#67674 review F1): any PR with an inexact rename fell back to the files API.
-            raw = subprocess.run(["git", "-C", repo_dir, "diff", "--raw", "-z", "--no-abbrev",
-                                  *(spec if renames else ["--no-renames", *spec[1:]])],
-                                 capture_output=True, text=True, env=env, timeout=timeout)
-            if raw.returncode != 0:
-                return None
-            fields = raw.stdout.split("\0")
-            entries: list[dict] = []
-            oids: set[str] = set()
-            i = 0
-            while i < len(fields) and fields[i]:
-                meta = fields[i].lstrip(":").split()
-                if len(meta) != 5:
-                    return None
-                old_mode, new_mode, old_oid, new_oid, status = meta
-                letter = status[:1]
-                if letter in ("R", "C"):
-                    if i + 2 >= len(fields):
-                        return None
-                    entry = {"filename": fields[i + 2], "previous_filename": fields[i + 1]}
-                    i += 3
-                else:
-                    if i + 1 >= len(fields):
-                        return None
-                    entry = {"filename": fields[i + 1]}
-                    i += 2
-                if letter not in GIT_STATUS:
-                    return None
-                entry["status"] = GIT_STATUS[letter]
-                entries.append(entry)
-                for mode, oid in ((old_mode, old_oid), (new_mode, new_oid)):
-                    if oid != NULL_OID and mode != "160000":
-                        oids.add(oid)
-            return entries, oids
-
-        listed = raw_entries(False)
-        if listed is None:
+        raw = subprocess.run(["git", "-C", repo_dir, "diff", "--raw", "-z", "--no-abbrev", *spec],
+                             capture_output=True, text=True, env=env, timeout=timeout)
+        if raw.returncode != 0:
             return None
-        entries, oids = listed
+        fields = raw.stdout.split("\0")
+        entries: list[dict] = []
+        oids: set[str] = set()
+        i = 0
+        while i < len(fields) and fields[i]:
+            meta = fields[i].lstrip(":").split()
+            if len(meta) != 5:
+                return None
+            old_mode, new_mode, old_oid, new_oid, status = meta
+            letter = status[:1]
+            if letter in ("R", "C"):
+                if i + 2 >= len(fields):
+                    return None
+                entry = {"filename": fields[i + 2], "previous_filename": fields[i + 1]}
+                i += 3
+            else:
+                if i + 1 >= len(fields):
+                    return None
+                entry = {"filename": fields[i + 1]}
+                i += 2
+            if letter not in GIT_STATUS:
+                return None
+            entry["status"] = GIT_STATUS[letter]
+            entries.append(entry)
+            for mode, oid in ((old_mode, old_oid), (new_mode, new_oid)):
+                if oid != NULL_OID and mode != "160000":
+                    oids.add(oid)
         if not entries:
             return entries
         promisors = subprocess.run(["git", "-C", repo_dir, "config", "--get-regexp", r"^remote\..*\.promisor$"],
@@ -1383,19 +1371,13 @@ def git_entries(repo_dir: str | None, merge_base: str, head_sha: str, timeout: f
         if remote and oids:
             have = subprocess.run(["git", "-C", repo_dir, "cat-file", "--batch-check=%(objectname)"],
                                   input="\n".join(sorted(oids)) + "\n", capture_output=True, text=True, env=env,
-                                  timeout=timeout).stdout.split()
-            # With lazy fetch off, cat-file stops at the first blob it lacks (exit 128), so every blob it did not
-            # echo back is missing, not just the ones it answered for (zip stopped there and left the rest out).
-            missing = sorted(oids - set(have))
+                                  timeout=timeout).stdout.split("\n")
+            missing = [oid for oid, line in zip(sorted(oids), have) if line.strip() != oid]
             if missing:
                 subprocess.run(["git", "-C", repo_dir, "-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q",
                                 "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none",
                                 "--stdin", remote], input="\n".join(missing) + "\n", capture_output=True, text=True,
                                timeout=timeout)
-        listed = raw_entries(True)
-        if listed is None:
-            return None
-        entries = listed[0]
         diff = subprocess.run(["git", "-C", repo_dir, "-c", "core.quotePath=false", "diff", "--patch", "-U3", *spec],
                               capture_output=True, env=env, timeout=timeout)
         if diff.returncode != 0:

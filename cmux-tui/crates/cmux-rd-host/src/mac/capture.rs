@@ -14,7 +14,7 @@ use cmux_rd_core::flow::Rect;
 use std::ffi::{c_long, c_void, CStr};
 use std::os::fd::RawFd;
 use std::ptr::null_mut;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -829,29 +829,14 @@ fn faster_mode(current: ModeShape, modes: &[ModeShape]) -> Option<usize> {
         .map(|(index, _)| index)
 }
 
-/// The session's setup line asked for the display's fastest refresh (`raise_refresh`, the
-/// person's opt-in; off by default). Set once by `cmux rd serve` before the capture opens.
-static RAISE_REFRESH: AtomicBool = AtomicBool::new(false);
-
-/// `cmux rd serve`: the person sharing turned the faster refresh on for this session.
-pub(crate) fn set_raise_refresh(on: bool) {
-    RAISE_REFRESH.store(on, Ordering::Relaxed);
-}
-
-/// Whether to raise the refresh: the setup line's opt-in, or `CMUX_RD_MAC_MAX_REFRESH=1`.
-fn raise_refresh_asked(setup_on: bool, env: Option<&std::ffi::OsStr>) -> bool {
-    setup_on || env.is_some_and(|v| v == "1")
-}
-
-/// `raise_refresh` on the setup line or `CMUX_RD_MAC_MAX_REFRESH=1` (both off by default): switch the captured display to
+/// `CMUX_RD_MAC_MAX_REFRESH=1` (measurement only, off by default): switch the captured display to
 /// its fastest mode at the current pixel and point size, for this process only. The window server
 /// composites at the display's refresh, so a press waits on average half a refresh for the
 /// compositor and about a refresh more for its frame; at 120 Hz both halve. The switch uses
 /// kCGConfigureForAppOnly, so the window server puts the old mode back when the host exits. Once
 /// per display per process; the rates the display offers at its size are logged either way.
 fn raise_refresh_if_asked(display: u32) {
-    let env = std::env::var_os("CMUX_RD_MAC_MAX_REFRESH");
-    if !raise_refresh_asked(RAISE_REFRESH.load(Ordering::Relaxed), env.as_deref()) {
+    if std::env::var_os("CMUX_RD_MAC_MAX_REFRESH").is_none_or(|v| v != "1") {
         return;
     }
     static DONE: Mutex<Vec<u32>> = Mutex::new(Vec::new());

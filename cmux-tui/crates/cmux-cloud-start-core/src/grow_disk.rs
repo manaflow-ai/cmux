@@ -9,13 +9,6 @@ const MIB: u64 = 1_048_576;
 /// Disks grow in steps of this many bytes (4 GiB).
 pub const STEP_BYTES: u64 = 4 * 1024 * MIB;
 
-/// The agent VM disk included with a plan (RFD 0144 "Disk", RFD 0063: 20 GiB at Code); the
-/// same number as cmux-worktree-care `paused_clean::INCLUDED_BYTES`.
-pub const INCLUDED_BYTES: u64 = 20 << 30;
-/// The most an agent VM disk grows to under the disk limit (RFD 0144 "Disk": 64 GiB cap, more is
-/// paid); the same number as cmux-worktree-care `paused_clean::CAP_BYTES`.
-pub const CAP_BYTES: u64 = 64 << 30;
-
 /// The disk in MB for `bytes` rounded up to a step, at most `cap` bytes.
 pub fn disk_mb(bytes: i64, cap: u64) -> u64 {
     let bytes = bytes.max(0) as u64;
@@ -33,24 +26,6 @@ pub struct Sizes {
     pub needed: Option<i64>,
     /// The largest disk any plan has.
     pub max_disk: u64,
-    /// The disk limit (RFD 0144 "Disk"), off unless asked for: no grow past [`CAP_BYTES`], and a
-    /// grow past [`INCLUDED_BYTES`] says by how much. An app that does not send it grows as before.
-    #[serde(default)]
-    pub disk_limit: bool,
-}
-
-impl Sizes {
-    /// The most this grow may ask for: `largest`, and [`CAP_BYTES`] with the disk limit on.
-    fn cap(&self, largest: u64) -> u64 {
-        if self.disk_limit { largest.min(CAP_BYTES) } else { largest }
-    }
-
-    fn resize(&self, needed: i64, largest: u64) -> Next {
-        let disk_mb = disk_mb(needed, self.cap(largest));
-        let over = (disk_mb * MIB).saturating_sub(INCLUDED_BYTES);
-        let over_included_mb = (self.disk_limit && over > 0).then_some(over / MIB);
-        Next::Resize { disk_mb, over_included_mb }
-    }
 }
 
 /// What the last resize answered.
@@ -76,21 +51,12 @@ pub enum Next {
     Resize {
         #[serde(rename = "diskMb")]
         disk_mb: u64,
-        /// With the disk limit on, how far the new disk is past the included disk (MB), for the
-        /// notice row; absent otherwise, so the wire is unchanged.
-        #[serde(rename = "overIncludedMb", skip_serializing_if = "Option::is_none")]
-        over_included_mb: Option<u64>,
     },
     Grown,
     NotGrown,
     /// The chat needs more than `size` holds.
     PastPlan {
         size: String,
-    },
-    /// With the disk limit on, the chat needs more than [`CAP_BYTES`]; never sent with it off.
-    PastLimit {
-        #[serde(rename = "capBytes")]
-        cap_bytes: u64,
     },
 }
 
@@ -105,10 +71,7 @@ pub fn start(sizes: &Sizes) -> Next {
     if floor > 0 && floor as u64 > sizes.max_disk {
         return Next::PastPlan { size: LARGEST_SIZE.to_owned() };
     }
-    if sizes.disk_limit && floor > 0 && floor as u64 > CAP_BYTES {
-        return Next::PastLimit { cap_bytes: CAP_BYTES };
-    }
-    sizes.resize(needed, sizes.max_disk)
+    Next::Resize { disk_mb: disk_mb(needed, sizes.max_disk) }
 }
 
 /// The step after a resize answer; `retried` when this answer is to the plan-capped retry.
@@ -126,10 +89,8 @@ pub fn after(sizes: &Sizes, answer: &Answer, retried: bool) -> Next {
                 };
                 if floor > 0 && floor as u64 > largest {
                     Next::PastPlan { size: plan.clone() }
-                } else if sizes.disk_limit && floor > 0 && floor as u64 > CAP_BYTES {
-                    Next::PastLimit { cap_bytes: CAP_BYTES }
                 } else {
-                    sizes.resize(needed, largest)
+                    Next::Resize { disk_mb: disk_mb(needed, largest) }
                 }
             }
             (None, _) => Next::NotGrown,

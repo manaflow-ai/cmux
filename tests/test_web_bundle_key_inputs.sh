@@ -22,7 +22,7 @@ fail() { printf 'FAIL: %s\n' "$@" >&2; exit 1; }
 src="$TMP/src"
 mkdir -p "$src"
 
-git -C "$ROOT" archive HEAD webviews web/data web/services/upstreamError.ts clients/ts/cloud Resources/markdown-viewer config schemas release-notes/next/highlights \
+git -C "$ROOT" archive HEAD webviews web/data clients/ts/cloud Resources/markdown-viewer config schemas release-notes/next/highlights \
   examples/gallery examples/looks examples/setups \
   Packages/Shared/CmuxAgentQuestion Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift \
   scripts/cmux-next/web-bundle-key.py scripts/webviews_bun_version.py README.md | tar -x -C "$src"
@@ -102,8 +102,7 @@ ci_lists = []
 for blk in filters:
     items = []
     for line in blk.splitlines()[1:]:
-        # A YAML comment may follow an item (`- a/**  # why`): GitHub reads the item, so does this.
-        m = re.match(r"^\s+- (\S+)(?:\s+#.*)?$", line)
+        m = re.match(r"^\s+- (\S+)$", line)
         if m:
             items.append(gh_glob(m.group(1).strip('"')))
         elif line.strip() and not line.strip().startswith("#"):

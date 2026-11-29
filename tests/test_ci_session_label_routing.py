@@ -133,8 +133,7 @@ class MediaTourRunnerReadsTheCensus(unittest.TestCase):
         done = subprocess.run([sys.executable, str(script), "--same-repo", "true", "--force-mac"],
                               capture_output=True, text=True, timeout=60, env=sentinel)
         self.assertEqual(done.returncode, 0, done.stderr)
-        # An unreadable census falls back to the variable; the 27.2 pin routes on the slots' Xcode 26.6 (#66530).
-        self.assertIn("runs_on=glaeda-gui-std-xcode-26.6\n", done.stdout)
+        self.assertIn("runs_on=\n", done.stdout)  # an unreadable census falls back to the variable
         self.assertIn("in CI_OWNED_POOL_SLOTS", done.stdout)
 
 

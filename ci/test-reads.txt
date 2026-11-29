@@ -128,7 +128,6 @@
 .github/workflows/cmux-next-hourly-full-tier.yml
 .github/workflows/cmux-next-ios-kit.yml
 .github/workflows/cmux-next-ios-verify-auto.yml
-.github/workflows/cmux-next-ios-verify-resume.yml
 .github/workflows/cmux-next-iphone-clips.yml
 .github/workflows/cmux-next-media.yml
 .github/workflows/cmux-next-motion-frames.yml
@@ -149,7 +148,6 @@
 .github/workflows/cmux-next-web-perf.yml
 .github/workflows/cmux-next-web.yml
 .github/workflows/cmux-next.yml
-.github/workflows/cmux-rd-release.yml
 .github/workflows/cmux-tui-artifacts.yml
 .github/workflows/cmux-tui-build-package.yml
 .github/workflows/cmux-tui-headless-debug.yml
@@ -181,7 +179,6 @@
 .github/workflows/ios-app-store.yml
 .github/workflows/ios-appstore-upload.yml
 .github/workflows/ios-e2e.yml
-.github/workflows/ios-fast-verdict-dispatch.yml
 .github/workflows/ios-internal-nightly-trigger.yml
 .github/workflows/ios-internal-nightly.yml
 .github/workflows/ios-launch-tti-hosted.yml
@@ -280,6 +277,7 @@ Packages/Shared/CmuxGhosttyKit/Package.swift
 Packages/Shared/CmuxHomeCore/Sources/CmuxHomeCore/Attachments/AttachmentMedia.swift
 Packages/Shared/CmuxHomeCore/Sources/CmuxHomeCore/Attachments/AttachmentPolicy.swift
 Packages/Shared/CmuxHomeRender/**
+Packages/Shared/CmuxHomeRender/.build/**
 Packages/Shared/CmuxMessagesLab/Sources/MessagesLabHome/Cmux/PaneHost.swift
 Packages/Shared/CmuxMessagesLab/Sources/MessagesLabHome/Vendor/catalyst/Fixture.swift
 Packages/Shared/CmuxMessagesLab/Sources/MessagesLabSidebar/Vendor/appkit-native/SidebarView.swift
@@ -301,6 +299,7 @@ Packages/iOS/CmuxMobileShellModel/Tests/CmuxMobileShellModelTests/MacSurfaceRend
 Packages/iOS/CmuxTabsKit/**
 Packages/iOS/CmuxTabsKit/Package.swift
 Packages/macOS/AGENTS.md
+Packages/macOS/CmuxNext/.build/**
 Packages/macOS/CmuxNext/Package.resolved
 Packages/macOS/CmuxNext/Package.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionArgument.swift
@@ -343,7 +342,6 @@ Packages/macOS/CmuxNext/Sources/CmuxNextChiefPetWiring/WelcomeRule.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextCloud/**
 Packages/macOS/CmuxNext/Sources/CmuxNextCloud/API/CloudGitHubRepos.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextCloud/CloudCLICall.swift
-Packages/macOS/CmuxNext/Sources/CmuxNextCloud/MoveCore/CloudAgentPrewarm.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/CloudMoveStrings.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextCompat/KillSwitches.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextControl/ControlService.swift
@@ -395,7 +393,6 @@ Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/KillSwitchesTests.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SettingsModelsTests.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/TipUpdateCheckTests.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextAppsTests/CustomizeChatPageTests.swift
-Packages/macOS/CmuxNext/Tests/CmuxNextDaemonTests/LaunchSnapshotKeepsModelsTests.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextSettingsTests/**
 Packages/macOS/CmuxNext/Tests/CmuxNextSettingsTests/NowPlayingSettingTests.swift
 Packages/macOS/CmuxNext/app-ffi-pin.json
@@ -442,7 +439,6 @@ cmux-next-ios/App/CmuxMobileApp-Production.entitlements
 cmux-next-ios/App/CmuxMobileApp-TestFlight-Links.entitlements
 cmux-next-ios/App/CmuxMobileApp-TestFlight.entitlements
 cmux-next-ios/App/CmuxMobileApp.swift
-cmux-next-ios/App/Localizable.xcstrings
 cmux-next-ios/App/PrivacyInfo.xcprivacy
 cmux-next-ios/AppStoreReview/**
 cmux-next-ios/AppStoreReview/known-blockers.json
@@ -490,7 +486,6 @@ cmux-next-ios/rust/crates/**
 cmux-next-ios/rust/crates/cmux-mobile-link-ffi/Cargo.toml
 cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/lib.rs
 cmux-next-ios/rust/crates/cmux-mobile-link-ffi/tests/fixtures/connection_contract.json
-cmux-next-ios/rust/crates/cmux-mobile-link/**
 cmux-next-ios/rust/crates/cmux-mobile-link/Cargo.toml
 cmux-next-ios/rust/crates/cmux-mobile-link/src/lib.rs
 cmux-next-ios/rust/crates/cmux-mobile-link/tests/roaming.rs
@@ -513,6 +508,7 @@ cmux-tui/Cargo.lock
 cmux-tui/Cargo.toml
 cmux-tui/README.md
 cmux-tui/bindings/RELEASING.md
+cmux-tui/bindings/codegen/swift_app/pick-python.sh
 cmux-tui/bindings/cpp/CMakeLists.txt
 cmux-tui/bindings/go/raw/client.go
 cmux-tui/bindings/go/raw/generated_types.go
@@ -693,8 +689,8 @@ cmux-tui/docs/chatgpt-auth-refresh-remote-lifecycle.md
 cmux-tui/docs/protocol.md
 cmux-tui/frontends/web/**
 cmux-tui/frontends/web/e2e/ghostty-terminal.e2e.mjs
+cmux-tui/frontends/web/node_modules/**
 cmux-tui/frontends/web/package.json
-cmux-tui/frontends/web/src/App.tsx
 cmux-tui/persisted-formats/formats.toml
 cmux-tui/relays/cloudflare-do/Cargo.toml
 cmux-tui/relays/cloudflare-do/src/lib.rs
@@ -716,10 +712,10 @@ cmux-tui/spec/bindings.md
 cmux-tui/spec/commands.md
 cmux-tui/spec/events.md
 cmux-tui/spec/full-access-modes.json
-cmux-tui/spec/gui-capabilities.json
 cmux-tui/spec/inventory.json
 cmux-tui/spec/resource-operations-v2.json
 cmux-tui/spec/sdk-schema.json
+cmux-tui/target/**
 cmux-tui/vendor/**
 cmux-tui/vendor/smoltcp/src/lib.rs
 cmux.xcodeproj/project.pbxproj
@@ -896,6 +892,7 @@ web/i18n/routing.ts
 web/messages/en.json
 web/messages/fr.json
 web/messages/ja.json
+web/node_modules/**
 web/orpc/server/dashboard/billing.ts
 web/orpc/server/dashboard/schemas/billing.ts
 web/orpc/server/dashboard/team-billing.ts
@@ -960,8 +957,6 @@ webviews/bun.lock
 webviews/dev-server/**
 webviews/dev-server/galleryHost.ts
 webviews/node_modules/**
-webviews/node_modules/.bin/**
-webviews/node_modules/.bin/vp
 webviews/package.json
 webviews/scripts/**
 webviews/scripts/acpmux-protocol-codegen.ts

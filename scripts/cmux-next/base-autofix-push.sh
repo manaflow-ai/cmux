@@ -212,34 +212,6 @@ trap 'if [[ -n "${CMUX_BASE_AUTOFIX_HELD:-}" ]]; then if ((held_exit)); then pri
 # The action catalog's swift_parity test in checkout DIR. land.sh injects its write token through
 # git's config environment. Cargo executes build scripts/tests: none may inherit publication
 # credentials. The parent retains its authentication for fetch/push; only this check runs without it.
-# Every stale Cargo.lock regenerated in the checkout at the tip (cargo-locks.py fix: `cargo update
-# --workspace`, a resolve that builds nothing) and staged. Fails, leaving the tree as it was, when the fixer
-# is missing, leaves a lock stale (`left:`), or writes anything but a Cargo.lock. Like action_parity, cargo
-# sees no publication credentials.
-remake_locks() {
-  local top out changed
-  top="$(git rev-parse --show-toplevel)"
-  [[ -f "$top/scripts/cmux-next/cargo-locks.py" ]] || {
-    echo "::warning::no scripts/cmux-next/cargo-locks.py on ${tip:0:12}; the held Cargo locks wait for the next run" >&2
-    return 1
-  }
-  out="$(
-    unset TOKEN GH_TOKEN GITHUB_TOKEN COMPILE_GATE_TOKEN GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
-    for auth_var in "${!GIT_CONFIG_KEY_@}" "${!GIT_CONFIG_VALUE_@}"; do
-      [[ -z "$auth_var" ]] || unset "$auth_var"
-    done
-    cd "$top" && python3 scripts/cmux-next/cargo-locks.py fix 2>&1
-  )" || true
-  printf '%s\n' "$out" | grep -E '^(fixed|left|stale|unchecked):' || true
-  changed="$(git -C "$top" diff --name-only)"
-  if grep -q '^left:' <<<"$out" || grep -vqE '(^|/)Cargo\.lock$' <<<"${changed:-Cargo.lock}"; then
-    echo "::warning::the Cargo locks could not be made again on ${tip:0:12}; they wait for the next run" >&2
-    git -C "$top" checkout --quiet -- . 2>/dev/null || true
-    return 1
-  fi
-  [[ -z "$changed" ]] || (cd "$top" && mapfile -t locks <<<"$changed" && git add -- "${locks[@]}")
-  echo "Made the Cargo locks again on ${tip:0:12}: ${changed:-none was stale there}"
-}
 action_parity() { # <dir>
   (
     unset TOKEN GH_TOKEN GITHUB_TOKEN COMPILE_GATE_TOKEN GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
@@ -277,7 +249,7 @@ rejected_on=""
 # The compile gate's verdicts in this push ("pass|fail PATCH_ID" lines), and the Swift files it held this attempt.
 compile_verdicts=""
 for ((attempt = 1; attempt <= attempts; attempt++)); do
-  git fetch --no-recurse-submodules --quiet --no-tags "$remote" "refs/heads/$branch" || {
+  git fetch --quiet --no-tags "$remote" "refs/heads/$branch" || {
     echo "::error::cannot read $branch from the remote" >&2
     exit 1
   }
@@ -493,19 +465,6 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
         echo "::warning::could not derive $snapshot on ${tip:0:12}; it waits for the next run" >&2
         git checkout --quiet "$tip" -- "$snapshot" 2>/dev/null || true
         held+="$snapshot"$'\n'
-      fi
-    fi
-    # The Cargo locks are made again on the tip, as the snapshot is: a lock is the manifests' resolve and
-    # nothing else, so the tip's own lock is derived there rather than held. 2026-11-29: #67155 moved
-    # cmux-rd-host to 0.2.11 and left cmux-tui/Cargo.lock stale. Run 46267761313 fixed the lock at 13:58Z,
-    # but every base push in the next half hour moved a Cargo manifest, so the moved-tip landing held
-    # the lock. The candidate then built swift_parity --locked against the tip's stale lock, which failed
-    # before naming a test, so the whole repair was refused. The base stayed red on every --locked
-    # cargo step, and the merge train's tips with it.
-    if grep -qE '(^|/)Cargo\.lock$' <<<"$held"; then
-      if remake_locks; then
-        held="$(grep -vE '(^|/)Cargo\.lock$' <<<"$held" | sed '/^$/d' || true)"
-        [[ -z "$held" ]] || held+=$'\n'
       fi
     fi
     if git diff --cached --quiet; then

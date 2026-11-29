@@ -2,9 +2,7 @@
 // swap moved every row by it (Leo, 2026-11-11, on how the loading looked after restarting).
 // `restoredStripSlot` reads the copy for the restored chat only, once, and keeps the answer.
 import { afterEach, expect, test } from "bun:test";
-import { importWithDom } from "../../../../test/support/importWithDom";
-
-const { resetRestoredDraftsForTests, restoredStripSlot } = await importWithDom(() => import("./restoredDraft"));
+import { resetRestoredDraftsForTests, restoredStripSlot } from "./restoredDraft";
 
 const globals = globalThis as unknown as Record<string, unknown>;
 const hadWindow = "window" in globalThis;

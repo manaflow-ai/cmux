@@ -17,7 +17,6 @@ import type { FeedDO } from "./feed-do.ts"
 import type { UsageMeterDO } from "./usage-meter-do.ts"
 import type { SpendGuardDO } from "./inference/spend-guard-do.ts"
 import type { ModelCatalogDO } from "./models-catalog/catalog-do.ts"
-import type { ClientCensusDO } from "./client-census.ts"
 import type { FreeDeviceDO } from "./inference/free-device-do.ts"
 import type { AutomationRunParams, SchedulerDO } from "./scheduler-do.ts"
 import type { TeamDO } from "./team-do.ts"
@@ -120,7 +119,7 @@ export interface WorkerBindings {
   readonly TRAJECTORY_DO: DurableObjectNamespace<TrajectoryDO>
   /** "1": the trajectory routes answer (development, tests). Unset: 404 cloud.trajectory.disabled. */
   readonly CLOUD_TRAJECTORIES_ENABLED?: string
-  /** "1": integration.approval.approve answers (approve-one-call.ts; development, staging and production). Unset: approval.one_call_off, and the Mac answers through feed.answer. */
+  /** "1": integration.approval.approve answers (approve-one-call.ts; development and staging). Unset: approval.one_call_off, and the Mac answers through feed.answer. */
   readonly CLOUD_APPROVE_ONE_CALL?: string
   /** One TeamVmDO per team: the team VM record, wake leases, provider calls (plans/cmux-next/team-vm-plan.md S2). */
   readonly TEAM_VM_DO: DurableObjectNamespace<TeamVmDO>
@@ -519,10 +518,6 @@ export interface WorkerBindings {
   readonly SPEND_GUARD_DO: DurableObjectNamespace<SpendGuardDO>
   /** The live model catalog (src/models-catalog): one instance "global" holds published versions, kills and scout runs. */
   readonly MODEL_CATALOG_DO?: DurableObjectNamespace<ModelCatalogDO>
-  /** RFD 0224 Phase 6 (src/client-census.ts): one instance "global" counts client versions and refusals, no ids. */
-  readonly CLIENT_CENSUS_DO?: DurableObjectNamespace<ClientCensusDO>
-  /** The floor every client must meet (`client.too_old` below it, header absent passes). Unset: off. */
-  readonly CLIENT_MINIMUM_VERSION?: string
   /** Secret: the bearer of the catalog's internal routes (publish, kill switch, scout runs). Unset: they answer 401. */
   readonly MODELS_CATALOG_TOKEN?: string
   /** Free tier (src/inference/free.ts): one FreeDeviceDO per App Attest key. */

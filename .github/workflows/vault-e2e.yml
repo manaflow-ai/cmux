@@ -39,10 +39,8 @@ jobs:
     environment:
       name: cmux-next-vm-image-dev
       deployment: false
-    # The debug cmux-tui link lost two linux_8 runners (attempts 3 and 6 of run 45703929549); linux_16 then also
-    # landed on low-priority container runners beside busy agents, 3-4x slower, cancelled at timeout-minutes.
-    # cmux-gcp-build-jit-x64 is a 31 GiB VM of its own per job (tests/test_ci_heavy_builds_own_vm.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-build-jit-x64' }} # frozen-label: credentialed job, one-job heavy-build VM
+    # linux_16: the debug cmux-tui link lost two linux_8 runners (attempts 3 and 6 of run 45703929549).
+    runs-on: ${{ fromJSON(vars.RUNNER_POOLS).linux_16 }}
     timeout-minutes: 120
     steps:
       # The tree that is built: the machine side's branch. The script comes from this run's own commit (e2e/).

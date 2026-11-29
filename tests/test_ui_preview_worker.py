@@ -99,20 +99,6 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(both["swift"], ["browser-chrome", "layout-columns"])
         self.assertEqual({w.HEAVY_SCENES[s] for s in both["swift"]}, {"cmux-ui-browser", "cmux-ui-layout"})
 
-    def test_a_module_that_draws_a_bundled_page_shows_that_page(self):
-        # AgentActivityHostView is a WKWebView over webviews/src/agent-activity: its Swift gets the page's entries.
-        f = "Packages/macOS/CmuxNext/Sources/CmuxNextAgentActivity/AgentActivitySocketSource.swift"
-        p = w.plan([f])
-        self.assertEqual((p["web"], p["needs_build"], p["swift"]), (True, [], []))
-        self.assertEqual(p["web_pages"], list(w.SWIFT_WEB_PAGES["CmuxNextAgentActivity"]))
-        self.assertEqual(p["web_page_of"], ["CmuxNextAgentActivity"])
-        self.assertEqual(w.screen_map([f]), {f: "web"})
-        self.assertNotIn("web_pages", w.plan(["webviews/src/App.tsx"]))
-        for pages in w.SWIFT_WEB_PAGES.values():
-            for page in pages:
-                self.assertTrue((ROOT / page).is_file(), page)
-                self.assertTrue(page.startswith(w.WEB_PREFIXES), page)
-
     def test_swift_outside_the_shell_needs_a_build(self):
         f = "Packages/macOS/CmuxNext/Sources/CmuxNextApp/AppDelegate.swift"
         self.assertEqual(w.plan([f])["needs_build"], [f])

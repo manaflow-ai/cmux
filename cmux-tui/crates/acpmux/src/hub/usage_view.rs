@@ -276,7 +276,7 @@ pub(super) fn sweep_saved(dir: &Path, listed: &HashSet<&str>) -> usize {
         if listed.contains(id) || saved_path(dir, id).is_none() {
             continue;
         }
-        if crate::home_fs::remove_file(entry.path()).is_ok() {
+        if std::fs::remove_file(entry.path()).is_ok() {
             gone += 1;
         }
     }

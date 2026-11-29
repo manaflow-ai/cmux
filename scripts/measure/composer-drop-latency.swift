@@ -354,108 +354,30 @@ func findItem() -> (window: [String: Any], frame: CGRect)? {
                                 "counts": ["element_count", "returned_element_count", "total_element_count", "elements_complete"]
                                     .reduce(into: [String: Any]()) { $0[$1] = dig(state, $1) ?? NSNull() },
                                 "sample": found.prefix(40).map { e in ["role", "label", "value", "title"].compactMap { e[$0] as? String }.joined(separator: "|") },
-                                "markdown_head": (dig(state, "tree_markdown") as? String).map { String($0.prefix(1500)) } ?? NSNull(),
                                 "error": state["error"] ?? NSNull()])
         }
     }
     if windows.isEmpty { lookupTrail.append(["list_windows": short(listed)]) }
     return nil
 }
+var hit: (window: [String: Any], frame: CGRect)?
+let findUntil = Date().addingTimeInterval(30)
+while hit == nil, Date() < findUntil { hit = findItem(); if hit == nil { pump(0.3) } }
+guard let found = hit, let finderID = found.window["window_id"] else {
+    result["finder_lookup"] = Array(lookupTrail.suffix(6))
+    finish("no Finder item named \(name) (CuaDriver's accessibility tree; finder_lookup has what it saw)")
+}
 // The Finder window over the top of the cmux window, clear of the composer at its bottom.
 let finderTarget = CGRect(x: cmuxRect.minX + 40, y: cmuxRect.minY + 60, width: min(560, cmuxRect.width - 80), height: min(320, cmuxRect.height * 0.4))
-
-/// The folder's Finder window (by title; `open -R` opened it), from CuaDriver's window list.
-func finderWindow() -> [String: Any]? {
-    let listed = (dig(cua("list_windows", ["pid": finderPid]), "windows") as? [[String: Any]]) ?? []
-    let wide = listed.filter { (rect($0["bounds"])?.width ?? 0) > 100 }
-    if wide.isEmpty { lookupTrail.append(["list_windows": short(listed)]) }
-    return wide.first { ($0["title"] as? String) == folderName } ?? wide.first
-}
-/// One still of WINDOW through CuaDriver (no accessibility tree), into the shots folder.
-func finderShot(_ id: Any, _ tag: String) -> CGImage? {
-    let path = "\(shotsDir)/\(label)-finder-\(tag).png"
-    try? FileManager.default.removeItem(atPath: path)
-    let reply = cua("get_window_state", ["pid": finderPid, "window_id": id, "include_accessibility_tree": false, "screenshot_out_file": path], timeout: 30)
-    if let error = reply["error"] { lookupTrail.append(["shot": tag, "error": error]) }
-    return load(path, crop: nil)
-}
-/// The biggest cluster of 8 px tiles that differ between A and B (gaps of up to two tiles joined), in image px.
-/// The item's icon and name are the biggest change when it comes into the folder; the status bar's count is small.
-func changedCluster(_ a: CGImage, _ b: CGImage) -> CGRect? {
-    guard a.width == b.width, a.height == b.height, let ta = tiles(a), let tb = tiles(b) else { return nil }
-    let tx = (a.width + 7) / 8, ty = (a.height + 7) / 8
-    var on = Set((0..<ta.count).filter { ta[$0] != tb[$0] }), best: [Int] = []
-    while let seed = on.first {
-        on.remove(seed)
-        var group = [seed], queue = [seed]
-        while let i = queue.popLast() {
-            let x = i % tx, y = i / tx
-            for dy in -3...3 { for dx in -3...3 {
-                let nx = x + dx, ny = y + dy
-                guard nx >= 0, ny >= 0, nx < tx, ny < ty, on.remove(ny * tx + nx) != nil else { continue }
-                group.append(ny * tx + nx); queue.append(ny * tx + nx)
-            } }
-        }
-        if group.count > best.count { best = group }
-    }
-    guard best.count >= 4 else { return nil }
-    let xs = best.map { $0 % tx }, ys = best.map { $0 / tx }
-    return CGRect(x: xs.min()! * 8, y: ys.min()! * 8, width: (xs.max()! - xs.min()! + 1) * 8, height: (ys.max()! - ys.min()! + 1) * 8)
-}
-/// The item's frame in screen points: CuaDriver answers Finder's accessibility tree as markdown with no frames
-/// (step afea601d, 2026-11-29: 409 elements, none with a frame), so the item is found by sight. The
-/// file is hidden (a dot name in its folder), the window pictured, the file shown again and pictured again: the
-/// pixels that changed are its icon and name.
-func findItemBySight(_ window: [String: Any]) -> CGRect? {
-    guard let id = window["window_id"], let bounds = rect(window["bounds"]) else { return nil }
-    let hidden = ((filePath as NSString).deletingLastPathComponent as NSString).appendingPathComponent(".droplat-\(name)")
-    do { try FileManager.default.moveItem(atPath: filePath, toPath: hidden) } catch {
-        lookupTrail.append(["hide": "\(error)"]); return nil
-    }
-    pump(2.0) // Finder hears of the change through FSEvents, about a second
-    let without = finderShot(id, "without")
-    do { try FileManager.default.moveItem(atPath: hidden, toPath: filePath) } catch {
-        lookupTrail.append(["show": "\(error)"]); finish("could not put \(name) back: \(error)")
-    }
-    // Finder draws the item within a few seconds; the first still that differs, then one more to let it settle.
-    var with: CGImage?, cluster: CGRect?
-    let until = Date().addingTimeInterval(8)
-    while Date() < until {
-        pump(0.5)
-        guard let without, let shot = finderShot(id, "with") else { continue }
-        if let c = changedCluster(without, shot) { pump(0.7); with = finderShot(id, "with") ?? shot; cluster = with.flatMap { changedCluster(without, $0) } ?? c; break }
-    }
-    guard let without, let with, let cluster else {
-        lookupTrail.append(["sight": without == nil ? "no still without the item" : "no change once the item came back"]); return nil
-    }
-    let k = Double(without.width) / bounds.width
-    let frame = CGRect(x: bounds.minX + cluster.minX / k, y: bounds.minY + cluster.minY / k, width: cluster.width / k, height: cluster.height / k)
-    lookupTrail.append(["sight": ["px": [cluster.minX, cluster.minY, cluster.width, cluster.height], "image": [with.width, with.height],
-                                  "bounds": [bounds.minX, bounds.minY, bounds.width, bounds.height], "points": [frame.minX, frame.minY, frame.width, frame.height]]])
-    return frame
-}
-
-var finderWin: [String: Any]?
-let windowUntil = Date().addingTimeInterval(30)
-while finderWin == nil, Date() < windowUntil { finderWin = finderWindow(); if finderWin == nil { pump(0.5) } }
-guard let firstWin = finderWin, let finderID = firstWin["window_id"] else {
-    result["finder_lookup"] = Array(lookupTrail.suffix(6)); finish("no Finder window for \(folderName)")
-}
 let moved = cua("set_window_frame", ["pid": finderPid, "window_id": finderID, "x": finderTarget.minX, "y": finderTarget.minY,
                                      "width": finderTarget.width, "height": finderTarget.height])
 if let error = moved["error"] { say("set_window_frame: \(error)") }
 _ = cua("bring_to_front", ["pid": finderPid, "window_id": finderID])
-pump(1.0)
-let movedWin = (dig(cua("list_windows", ["pid": finderPid]), "windows") as? [[String: Any]])?
-    .first { "\($0["window_id"] ?? "")" == "\(finderID)" } ?? firstWin
-// The accessibility tree first (where it carries frames), then by sight.
-var itemRect: CGRect? = findItem()?.frame
-result["finder_locate"] = itemRect == nil ? "sight" : "accessibility"
-if itemRect == nil { itemRect = findItemBySight(movedWin) }
-result["finder_lookup"] = Array(lookupTrail.suffix(6))
-guard let itemRect else { finish("no Finder item named \(name) (finder_lookup has what the tree and the stills saw)") }
-// The icon's middle: the cluster is the icon over its name (an accessibility frame is the icon alone).
-let start = CGPoint(x: itemRect.midX, y: result["finder_locate"] as? String == "sight" ? itemRect.minY + itemRect.height * 0.35 : itemRect.midY)
+pump(0.8)
+var itemHit: (window: [String: Any], frame: CGRect)?
+for _ in 0..<10 { itemHit = findItem(); if itemHit != nil { break }; pump(0.3) }
+guard let itemRect = itemHit?.frame else { finish("the Finder item went away after its window moved") }
+let start = CGPoint(x: itemRect.midX, y: itemRect.midY)
 let target = CGPoint(x: cmuxRect.midX, y: cmuxRect.maxY - 70)
 result["drag"] = ["from": [start.x, start.y], "to": [target.x, target.y], "scale": scale,
                   "finder": [finderTarget.minX, finderTarget.minY, finderTarget.width, finderTarget.height]] as [String: Any]

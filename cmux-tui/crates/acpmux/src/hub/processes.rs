@@ -170,18 +170,6 @@ const SHRINK_AT: usize = 2 * HELD_ENDED;
 /// The seqs of the log [`Hub::fold_processes`] reads back at a time.
 pub(in crate::hub) const FOLD_WINDOW: u64 = 1 << 16;
 
-/// How a fold of the log holds the rows it reads: shrunk as it goes, as the live table is after
-/// each record (`Hub::note_process`), or whole, for a query past what a shrunk one holds.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(in crate::hub) enum As {
-    /// Shrunk after each record ([`ProcessTable::shrink`]): a 1 GB chat's fold held every
-    /// process it ever ran until its end, two such folds at once its daemon's peak (8.5 MB of
-    /// their strings and 3.7 MB rows apiece of a 60 MB heap peak, `god_daemon` `chat_size_sweep`).
-    Shrunk,
-    /// Every row: what `Hub::read_whole` and a fold's fallback from the log's start keep.
-    Whole,
-}
-
 /// Gives back what a whole-log read freed once the chat's log is past [`FOLD_WINDOW`], then hands
 /// on what it read. Each of an adoption's reads parses and saves the chat's checkpoint (2.47 MB at
 /// 1G) on its own blocking thread, so glibc kept what each freed in that thread's arena: a 1G
@@ -337,10 +325,9 @@ impl ProcessTable {
         if !self.processes.iter().any(drop) {
             return;
         }
-        // In place: a partition into two new lists held the rows three times at once.
-        let mut gone = 0;
-        for process in self.processes.iter().filter(|p| drop(p)) {
-            gone += 1;
+        let (gone, kept): (Vec<Process>, Vec<Process>) =
+            std::mem::take(&mut self.processes).into_iter().partition(drop);
+        for process in &gone {
             self.dropped.ids.push(key(&process.id));
             // A daemon task with no call has an empty one: kept out, so every later row with no
             // call is not taken for a dropped one's (a lookup of it would read the whole history).
@@ -348,14 +335,13 @@ impl ProcessTable {
                 self.dropped.tools.push(key(&process.tool_call_id));
             }
         }
-        self.processes.retain(|p| !drop(p));
-        self.processes.shrink_to_fit();
-        self.dropped.count += gone;
+        self.dropped.count += gone.len();
         self.dropped.before = self.dropped.before.max(cut);
         for keys in [&mut self.dropped.ids, &mut self.dropped.tools] {
             keys.sort_unstable();
             keys.dedup();
         }
+        self.processes = kept;
         self.reindex();
     }
 
@@ -1387,7 +1373,7 @@ impl Hub {
             return table;
         }
         drop(table);
-        let mut read = self.read_processes_from(session, None, As::Shrunk);
+        let mut read = self.read_processes(session);
         let mut table = session.processes.lock().unwrap_or_else(|e| e.into_inner());
         if !table.loaded {
             // The preview watches started meanwhile stay the only ones (`rebuild_processes`).
@@ -1441,7 +1427,7 @@ impl Hub {
     /// exited, or a new one, outlived none of the processes before it (a
     /// power loss logs no end).
     fn read_processes(&self, session: &Session) -> ProcessTable {
-        self.read_processes_from(session, None, As::Whole)
+        self.read_processes_from(session, None)
     }
 
     /// `read_processes`, from the table `saved` holds (its log's records through
@@ -1450,7 +1436,6 @@ impl Hub {
         &self,
         session: &Session,
         saved: Option<SavedProcesses>,
-        held: As,
     ) -> ProcessTable {
         let mut table = match saved {
             Some(saved) => ProcessTable::restored(saved),
@@ -1466,10 +1451,10 @@ impl Hub {
             false
         });
         table.through = table.through.max(last);
-        if !self.fold_processes(session, &mut table, after, u64::MAX, held) {
-            // A record reached past what the saved or shrunk table holds: the whole log, whole.
+        if !self.fold_processes(session, &mut table, after, u64::MAX) {
+            // A record reached past what the saved table holds: the whole log, as with none.
             table = ProcessTable { loaded: true, through: last, ..ProcessTable::default() };
-            self.fold_processes(session, &mut table, 0, u64::MAX, As::Whole);
+            self.fold_processes(session, &mut table, 0, u64::MAX);
         }
         table
     }
@@ -1492,9 +1477,8 @@ impl Hub {
         table: &mut ProcessTable,
         after: u64,
         before: u64,
-        held: As,
     ) -> bool {
-        self.fold_processes_by(session, table, after, before, FOLD_WINDOW, held)
+        self.fold_processes_by(session, table, after, before, FOLD_WINDOW)
     }
 
     /// `fold_processes`, `window` seqs of the log at a time, oldest first: what is held read back
@@ -1508,7 +1492,6 @@ impl Hub {
         after: u64,
         before: u64,
         window: u64,
-        held: As,
     ) -> bool {
         // The log's last record now: the windows end at it, and the last one at `before`, so a
         // record logged meanwhile is folded as one read would fold it.
@@ -1528,7 +1511,7 @@ impl Hub {
             let to = from.saturating_add(window);
             let end = if to >= last { before } else { to.saturating_add(1) };
             windows += 1;
-            if !self.fold_processes_in(session, table, from, end, held) {
+            if !self.fold_processes_in(session, table, from, end) {
                 break false;
             }
             if end == before {
@@ -1550,7 +1533,6 @@ impl Hub {
         table: &mut ProcessTable,
         after: u64,
         before: u64,
-        held: As,
     ) -> bool {
         let mut folded = Vec::new();
         let _ = self.store.scan_back_indexed(
@@ -1586,11 +1568,6 @@ impl Hub {
                     table.lose_running(at, HARNESS_EXIT, false);
                 }
             }
-            // As the live table after each record (`note_process`): a row a later record needs
-            // back says so (`fold_needs_history`), and the caller folds the log whole instead.
-            if held == As::Shrunk {
-                table.shrink(false);
-            }
         }
         true
     }
@@ -1608,9 +1585,9 @@ impl Hub {
             None => ProcessTable { loaded: true, ..ProcessTable::default() },
         };
         let after = table.through;
-        if !self.fold_processes(session, &mut table, after, through.saturating_add(1), As::Shrunk) {
+        if !self.fold_processes(session, &mut table, after, through.saturating_add(1)) {
             table = ProcessTable { loaded: true, ..ProcessTable::default() };
-            self.fold_processes(session, &mut table, 0, through.saturating_add(1), As::Whole);
+            self.fold_processes(session, &mut table, 0, through.saturating_add(1));
         }
         table.through = through;
         table.shrink(true);
@@ -1621,7 +1598,7 @@ impl Hub {
     /// lists them again (`hosts.rs`). From the table `saved` holds (an adoption checkpoint's),
     /// only the records after it are read.
     pub(super) fn rebuild_processes_from(&self, session: &Session, saved: Option<SavedProcesses>) {
-        let mut table = self.read_processes_from(session, saved, As::Shrunk);
+        let mut table = self.read_processes_from(session, saved);
         table.shrink(true);
         let mut slot = session.processes.lock().unwrap_or_else(|e| e.into_inner());
         // The preview watches still run: they stay the only ones.

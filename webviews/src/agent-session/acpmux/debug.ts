@@ -31,10 +31,7 @@ import type { TypingLoadOptions } from "./typingLoadDebug";
 // automation and captures. `acpLog` and `acpLogExport` read the pane's ACP
 // wire log (wire.ts), which is always kept.
 
-/// `distance_px` caps how far the fling travels from the bottom (default: to the top of what is loaded), so two
-/// chats of different lengths fling at the same speed: one flung bottom-to-top in the same seconds moves as many
-/// viewports a frame as it is long, and its frames measure the speed, not the chat.
-export type FlingOptions = { nominal_ms?: number; wait?: boolean; distance_px?: number };
+export type FlingOptions = { nominal_ms?: number; wait?: boolean };
 
 export type AcpmuxDebug = {
   /// Replaces the transcript with `count` synthetic rows, with the worked turn of
@@ -326,9 +323,7 @@ export function createAcpmuxDebug(
             : Math.max(1, median(warmup.slice(1).map((time, index) => time - warmup[index])));
         scroller.scrollTop = scroller.scrollHeight;
         const from = scroller.scrollTop;
-        const cap = options.distance_px;
-        const distance = cap !== undefined && cap > 0 ? Math.min(from, cap) : from;
-        geometry = { distance, viewport: scroller.clientHeight };
+        geometry = { distance: from, viewport: scroller.clientHeight };
         acpmuxPerf.resetFrames();
         await new Promise<void>((resolve) => {
           let start: number | undefined;
@@ -337,7 +332,7 @@ export function createAcpmuxDebug(
             start ??= now;
             timestamps.push(now);
             const progress = Math.min(1, (now - start) / duration);
-            scroller.scrollTop = from - distance * progress;
+            scroller.scrollTop = from * (1 - progress);
             announceScroll(scroller);
             acpmuxPerf.markFrame(
               now,

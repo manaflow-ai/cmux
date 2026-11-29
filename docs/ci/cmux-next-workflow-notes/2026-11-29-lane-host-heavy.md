@@ -14,10 +14,3 @@ relay once (32 min; median 4 min elsewhere). These jobs build the cmux-tui works
 `cmux-has-netem` beside the label, as note-206: every pool VM registers it, lhr runners register only
 `cmux-fleet-linux-x64` and Freestyle `fsr-*` VMs do not, so neither starts them. Light jobs on the bare label (the
 janitors, canaries) still use the lane VMs' spare capacity.
-
-backend.yml's docker jobs (`preview`, `deploy-staging`, `deploy-development`, `promote-production`,
-`chief-off-production`, `deploy-production`: buildx for wrangler's container builds) and `journey-staging` (the Linux
-cmux-tui build) ask for the same pair. An lhr runner is a container with no docker, so on 2026-11-29 from 12:09Z
-`deploy-development` failed "Unable to locate executable file: docker" at "Set up Docker Buildx" on
-three lane-host (lhr) runners (runs 46261470087, 46264312851, 46270327448), and production got no promote.
-`tests/test_ci_lane_host_heavy_jobs.py` fails any workflow job with a docker step on the bare label.

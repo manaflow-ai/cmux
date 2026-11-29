@@ -123,9 +123,8 @@ pool_run() {
     local names=() s
     for s in ${skips[@]+"${skips[@]}"}; do [[ "$s" == skip=* ]] && names+=(--skip "${s#skip=}"); done
     echo "submitting by OIDC to the controller's public route from ${RUNNER_NAME:-this runner} (not a tailnet peer)"
-    # --total 2880: the whole wait, requeues included, under the "Fleet pool run" step's 50 min.
     python3 -I "$PUBLIC" run --products "$PRODUCTS" ${names[@]+"${names[@]}"} --out "$dir/result.tgz" \
-      --timeout 2400 --queue-timeout 900 --total 2880 > "$dir/step.log" 2>&1 || rc=$?
+      --timeout 2400 --queue-timeout 900 > "$dir/step.log" 2>&1 || rc=$?
   else
     python3 "$client" run --class simulator --os linux --script scripts/ci/ios-sim-linux-test.sh \
       --ref "$HEAD_SHA" --repo manaflow-ai/cmux --env "CMUX_IOS_PRODUCTS=$PRODUCTS" \
