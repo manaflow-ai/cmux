@@ -47,6 +47,14 @@ final class CEFOwnChatRenderer {
         env["CMUX_NEXT_OWN_CHAT_RENDERER"] == "always"
     }
 
+    private var streamingLoop: ObservationLoop?
+
+    /// Follows `streaming` (``CEFEngine/followChatStreaming(_:)``); a second call replaces the first.
+    func follow(_ streaming: @escaping @MainActor () -> Bool) {
+        streamingLoop?.cancel()
+        streamingLoop = ObservationLoop { [weak self] in self?.setStreaming(streaming()) }
+    }
+
     /// A chat started or stopped streaming (any chat of this Mac). Takes effect on the owner's next load.
     func setStreaming(_ streaming: Bool) {
         guard streaming != self.streaming else { return }

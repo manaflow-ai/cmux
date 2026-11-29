@@ -99,8 +99,6 @@ final class CEFRuntime {
     private(set) lazy var ownChatRenderer = CEFOwnChatRenderer(name: { [weak self] browser in
         self?.shim?.pageOwnRenderer?(browser)
     })
-    /// Follows whether a chat streams, for ``ownChatRenderer`` (`CEFEngine.followChatStreaming`).
-    var chatStreamingLoop: ObservationLoop?
     /// Shown pages on their way to their first document: the next spare waits for them (`CEFArrivingPages`).
     let arriving = CEFArrivingPages()
     /// How the next tabs inserted into a window open, by window id, from the
