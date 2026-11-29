@@ -11,6 +11,7 @@ import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
 import { withoutInlineTokens, type ComposerAttachment } from "../src/agent-session/acpmux/attachments";
 import { teardownDom } from "./support/domTeardown";
+import { COMPOSER_EDITOR } from "../src/agent-session/acpmux/composerSelectors";
 import { transformAsync } from "@babel/core";
 import { plugin } from "bun";
 import { readFileSync } from "node:fs";
@@ -148,7 +149,7 @@ async function composer(snapshot: AcpmuxSnapshot) {
         sessionId={snapshot.sessionId ?? snapshot.summary?.sessionId}
         chips={Chips}
         onSend={(text, attachments, steer) => {
-          sent.push({ text, attachments: [...attachments], steer });
+          sent.push({ text, attachments: [...(attachments ?? [])], steer });
           return true;
         }}
         onStop={() => {}}
@@ -196,7 +197,7 @@ async function typeKeys(editable: HTMLElement, words: string) {
     await act(async () => {
       (editable.querySelector("p") ?? editable).textContent = words.slice(0, i);
       editable.dispatchEvent(new window.InputEvent("input", { bubbles: true, inputType: "insertText" }));
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
 }
 
@@ -211,14 +212,14 @@ const chips = () => host.querySelectorAll(".acpmux-attachment-remove").length;
 
 async function settle() {
   await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise((resolve) => setTimeout(resolve, 0));
   });
 }
 
 for (const working of [false, true])
   test(`${working ? "mid-turn" : "idle"}: attach two, remove one, send: one goes, the composer empties`, async () => {
     const { field, sent, handle } = await composer(chat(working));
-    const editable = host.querySelector<HTMLElement>(".acpmux-composer-prompt [contenteditable=true]") ?? field;
+    const editable = host.querySelector<HTMLElement>(COMPOSER_EDITOR) ?? field;
     await act(async () => handle.attach(note("first")));
     await act(async () => handle.attach(note("second")));
     expect(handle.draft().attachments.map((a) => a.id)).toEqual(["first", "second"]);
@@ -261,7 +262,7 @@ test("a chip alone sends and leaves no chip behind", async () => {
 
 test("mid-turn, Return steers each prompt into the running turn and empties the composer", async () => {
   const { field, sent } = await composer(chat(true));
-  const editable = host.querySelector<HTMLElement>(".acpmux-composer-prompt [contenteditable=true]") ?? field;
+  const editable = host.querySelector<HTMLElement>(COMPOSER_EDITOR) ?? field;
   for (const words of ["use the staging db", "and skip the flaky test"]) {
     await typeKeys(editable, words);
     await pressReturn(field);
