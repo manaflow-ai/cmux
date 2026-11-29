@@ -1,7 +1,7 @@
 import type { OwnerFrame, Principal, RejectFrame, ResultFrame } from "@cmux/ownership"
 import { SSH_AGENT_FORCE_COMMAND, SSH_TEAMS_EXTENSION, TeamVmSshCaRotate, TeamVmSshCert, TeamVmSshCertChallenge, TeamVmSshCertRevoke } from "@cmux/protocol"
 import { decodeParams } from "./domains/common.ts"
-import { KRL_GRACE_MS, linuxUserFor, MAX_CERT_MS } from "./domains/team-ssh.ts"
+import { KRL_GRACE_MS, KRL_NOTICE_TTL_MS, linuxUserFor, MAX_CERT_MS } from "./domains/team-ssh.ts"
 import type { TeamState } from "./domains/team.ts"
 import { open, seal, type SealedSecret } from "./integrations/crypto.ts"
 import type { DomainReply } from "./team-domain-external.ts"
@@ -33,7 +33,7 @@ const DEFAULT_MINUTES = 30
 /** Clock skew allowance for valid_after. */
 const SKEW_MS = 60_000
 /** Replay records and the issued log are kept this long after expiry, then dropped. */
-const RETAIN_MS = 24 * 60 * 60_000
+const RETAIN_MS = KRL_NOTICE_TTL_MS
 
 export interface SshCaDeps {
   /** The current state (it changes after every submitSystem). */

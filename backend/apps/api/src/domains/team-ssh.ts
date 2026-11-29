@@ -43,6 +43,12 @@ export const MAX_REVOKED = 10_000
 export const MAX_REVOKED_ADMIN = 20_000
 /** A revoked serial stays in the KRL this long past its expiry, for a team VM whose clock is behind. */
 export const KRL_GRACE_MS = 5 * 60_000
+/**
+ * How long a revoked install's KRL notice matters: TeamDO keeps its own revoked-install record and its
+ * issued-certificate log this long, and every certificate expires within MAX_CERT_MS, so a notice older
+ * than this would revoke nothing that is still valid. UserDO drops an undelivered notice past it.
+ */
+export const KRL_NOTICE_TTL_MS = 24 * 60 * 60_000
 /** UIDs stay below 60000 (65534 is nobody); the next block past it is refused. */
 export const MAX_UID = 60_000
 const MAX_REVOKED_CA_KEYS = 16
