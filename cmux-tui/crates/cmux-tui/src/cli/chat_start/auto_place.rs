@@ -73,9 +73,15 @@ pub(super) fn on_agent_vm(
     route: Option<Route>,
     why: String,
     auto_cloud: bool,
+    lane: bool,
     listed: impl FnOnce() -> Result<Value, Value>,
 ) -> (Option<Route>, String) {
     if !auto_cloud || route != Some(Route::Cloud(Machine::New)) {
+        return (route, why);
+    }
+    // A lane start (`--brief`) keeps a machine of its own (RFD 0063: one VM per agent); only
+    // the person's own chats share the agent VM.
+    if lane {
         return (route, why);
     }
     let pick = listed().map_or(AgentVm::On(Machine::New), |listed| agent_vm::pick(&listed));
@@ -91,6 +97,15 @@ pub(super) fn on_agent_vm(
     }
 }
 
+/// `--on cloud` with AutoCloud on: the person's agent VM ([`agent_vm`]), or a new one when they
+/// have none. None: it is still being made (the caller refuses, retryable, never a second VM).
+pub(super) fn agent_vm_for_cloud(listed: &Value) -> Option<Machine> {
+    match agent_vm::pick(listed) {
+        AgentVm::On(machine) => Some(machine),
+        AgentVm::Making => None,
+    }
+}
+
 /// The route Auto gives `start`, or `Route::Here`. A Cloud route says why on stderr.
 pub(super) fn route(global: &GlobalArgs, start: &Start) -> Route {
     if !applies(start) {
@@ -103,7 +118,7 @@ pub(super) fn route(global: &GlobalArgs, start: &Start) -> Route {
     let auto_cloud = acpmux::placement::auto_cloud_on();
     let (route, why) = pick(verdict, account, auto_cloud);
     let listed = || super::super::cloud_start_chat::app_machines(global);
-    let (route, why) = on_agent_vm(route, why, auto_cloud, listed);
+    let (route, why) = on_agent_vm(route, why, auto_cloud, start.brief.is_some(), listed);
     match route {
         Some(route) => {
             if global.output == OutputMode::Human {
@@ -194,22 +209,44 @@ mod tests {
     fn two_auto_starts_with_autocloud_on_land_on_the_same_agent_vm() {
         let start = || {
             let (route, why) = pick(Ok(verdict(true)), signed_in, true);
-            on_agent_vm(route, why, true, machines)
+            on_agent_vm(route, why, true, false, machines)
         };
         let (first, why) = start();
         assert_eq!(first, Some(Route::Cloud(Machine::Target("m_agent".into()))), "{why}");
         assert!(why.ends_with("on your agent VM"), "{why}");
         assert_eq!(start().0, first);
         let (route, why) = pick(Ok(verdict(true)), signed_in, false);
-        let off = on_agent_vm(route, why, false, || panic!("read the list with AutoCloud off"));
+        let off =
+            on_agent_vm(route, why, false, false, || panic!("read the list with AutoCloud off"));
         assert_eq!(off.0, Some(Route::Cloud(Machine::New)));
         // Room here: here, and the list is never read.
         let (route, why) = pick(Ok(verdict(false)), || panic!("account"), true);
-        assert_eq!(on_agent_vm(route, why, true, || panic!("list")).0, None);
+        assert_eq!(on_agent_vm(route, why, true, false, || panic!("list")).0, None);
         // An enrolled peer stays the peer.
         let (route, why) = pick(Ok(verdict_enrolled()), signed_in, true);
-        let peer = on_agent_vm(route, why, true, || panic!("list"));
+        let peer = on_agent_vm(route, why, true, false, || panic!("list"));
         assert_eq!(peer.0, Some(Route::Peer("studio".into())));
+    }
+
+    /// A lane start (`--brief`) keeps a machine of its own (RFD 0063), so the list is never read.
+    #[test]
+    fn a_lane_start_with_autocloud_on_keeps_its_own_new_vm() {
+        let (route, why) = pick(Ok(verdict(true)), signed_in, true);
+        let lane = on_agent_vm(route, why, true, true, || panic!("a lane read the list"));
+        assert_eq!(lane.0, Some(Route::Cloud(Machine::New)));
+    }
+
+    /// `--on cloud` with AutoCloud on: the agent VM, paused too; none while one is being made.
+    #[test]
+    fn on_cloud_with_autocloud_on_names_the_agent_vm_even_paused() {
+        let paused = json!({"loaded": true, "account": {"signed_in": true, "user": "u"},
+            "machines": [{"machine_id": "m_nap", "title": "cloud-chats", "status": "paused",
+                "created_by": "u"}]});
+        assert_eq!(agent_vm_for_cloud(&paused), Some(Machine::Target("m_nap".into())));
+        let making = json!({"loaded": true, "machines": [], "creating": [{"status": "creating"}]});
+        assert_eq!(agent_vm_for_cloud(&making), None);
+        let none = json!({"loaded": true, "machines": []});
+        assert_eq!(agent_vm_for_cloud(&none), Some(Machine::New));
     }
 
     /// AutoCloud on and the agent VM still being made: the chat starts here, not on a second VM.
@@ -219,11 +256,12 @@ mod tests {
         let making =
             || Ok(json!({"loaded": true, "machines": [], "creating": [{"status": "creating"}]}));
         let (route, why) = pick(Ok(verdict(true)), signed_in, true);
-        let (route, why) = on_agent_vm(route, why, true, making);
+        let (route, why) = on_agent_vm(route, why, true, false, making);
         assert_eq!(route, None);
         assert!(why.contains("still being made"), "{why}");
         let (route, why) = pick(Ok(verdict(true)), signed_in, true);
-        let unread = on_agent_vm(route, why, true, || Err(json!({"code": "app.unavailable"})));
+        let unread =
+            on_agent_vm(route, why, true, false, || Err(json!({"code": "app.unavailable"})));
         assert_eq!(unread.0, Some(Route::Cloud(Machine::New)));
     }
 

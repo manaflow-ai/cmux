@@ -613,7 +613,9 @@ where
             return Err(refused(&refusal));
         }
         let listed = (reads.cloud_machines)()?;
-        return if on == "cloud" { cloud_vm(&listed) } else { my_vm(&listed) }.map(Route::Cloud);
+        let auto_cloud = acpmux::placement::auto_cloud_on();
+        return if on == "cloud" { cloud_vm(&listed, auto_cloud) } else { my_vm(&listed) }
+            .map(Route::Cloud);
     }
     if let Some(vm) = on.strip_prefix("vm:") {
         if vm == "new" {
@@ -860,7 +862,21 @@ fn made_for_other_than_chat(title: &str) -> bool {
 /// ([`made_for_other_than_chat`]), made by the signed-in person when the list names them
 /// (`account.user`), latest `last_active_at` (else `created_at`) first, the machine id breaking a
 /// tie, so the same list always picks the same VM. None of those: a new VM.
-fn cloud_vm(listed: &Value) -> Result<Machine, Value> {
+/// With AutoCloud on (`cloud.autoCloud`), the person's agent VM instead, paused too (the start
+/// resumes it), never a second while one is being made (`auto_place::agent_vm_for_cloud`).
+fn cloud_vm(listed: &Value, auto_cloud: bool) -> Result<Machine, Value> {
+    if auto_cloud {
+        // Refused as `--on vm` refuses when signed out or not loaded, never a new VM.
+        usable_vms(listed)?;
+        return auto_place::agent_vm_for_cloud(listed).ok_or_else(|| {
+            retryable(refusal(
+                "chat_target.vm_starting",
+                "your Cloud VM is still being made".to_owned(),
+                "run this command again once `cmux vm ls` lists it",
+                json!({}),
+            ))
+        });
+    }
     let me = listed.pointer("/account/user").and_then(Value::as_str);
     let chosen = usable_vms(listed)?
         .into_iter()
