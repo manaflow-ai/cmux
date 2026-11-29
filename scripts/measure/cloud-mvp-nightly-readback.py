@@ -42,6 +42,8 @@ lkr = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(lkr)
 
 SETTINGS = {"experiments.cloudToggle": True, "cloud.autoCloud": True}
+# The server's plan answer for this run (server_plan), for the failure line.
+PLAN: dict = {}
 
 
 def set_dotted(root: dict, key: str, value) -> None:
@@ -295,12 +297,25 @@ def new_tab_page(sock: str, pid: int, folder: str) -> dict:
     """A terminal on FOLDER, then the person's Cmd-N there: the New Tab page, which inherits the terminal's folder."""
     made = lkr.rpc(sock, "action.run", {"action": "newTab", "cwd": folder, "focus": True}, timeout=30)
     time.sleep(3)
+    windows = [window_brief(w) for w in lkr.windows_of(pid)]
     wid = window_id(pid)
     key = lkr.cua("hotkey", {"pid": pid, "window_id": wid, "keys": ["cmd", "n"]})
     page = lkr.wait_for(lambda: (lambda seen: seen if composer(seen) and has_text(seen, "Runs On") else None)(nodes(pid)), 40, step=1)
     if not page:
         page = lkr.wait_for(lambda: (lambda seen: seen if composer(seen) else None)(nodes(pid)), 10, step=1)
-    return {"terminal": made, "cmd_n": key, "seen": page or nodes(pid)}
+    return {"terminal": made, "cmd_n": key, "cmd_n_window": wid, "windows": windows, "seen": page or nodes(pid)}
+
+
+def window_brief(window: dict) -> dict:
+    """What decides which window a key goes to: id, title, on screen, key, size."""
+    bounds = window.get("bounds") or {}
+    return {"id": window.get("window_id"), "title": str(window.get("title") or "")[:60],
+            "on_screen": window.get("is_on_screen"), "key": window.get("is_key"),
+            "size": [bounds.get("width"), bounds.get("height")]}
+
+
+def windows_note(step: dict) -> str:
+    return f"Cmd-N went to window {step.get('cmd_n_window')} of {step.get('windows')}"
 
 
 def send_prompt(pid: int, seen: list, text: str) -> dict:
@@ -403,6 +418,60 @@ def cloud_gate(sock: str) -> dict:
     return gate
 
 
+def server_plan(sock: str, store: Path | None) -> dict:
+    """The Cloud plan the server answers this copy's account, read-only: `POST {backend}/v1/read cloud.plan.get` with the
+    access token the copy traded into its own token store (the op the page and CloudService.readPlan ask). The Runs On
+    control mounts only on `plan_state` `active` (AgentPaneCloudPlan.swift, autoCloud.ts), so a run that misses it names
+    the account's plan, not a guess. The token goes in no argv, log or artifact; only the plan fields are kept."""
+    import urllib.error
+    import urllib.request
+    plan: dict = {"source": "cloud.plan.get"}
+    try:
+        auth = lkr.rpc(sock, "auth.status", timeout=15)
+        backend = (auth.get("backend") or "").rstrip("/")
+        plan["backend"] = backend or None
+        token = json.loads(store.read_text() or "{}").get("accessToken") if store and store.is_file() else None
+        if not backend or not token:
+            plan["error"] = "no backend" if not backend else "no access token in the copy's token store"
+            return plan
+        teams = [auth.get("team_id"), None] if auth.get("team_id") else [None]
+        for team in teams:
+            headers = {"authorization": f"Bearer {token}", "content-type": "application/json"}
+            if team:
+                headers["x-cmux-team"] = team
+            request = urllib.request.Request(f"{backend}/v1/read", data=json.dumps({"op": "cloud.plan.get", "params": {}}).encode(),
+                                             headers=headers, method="POST")
+            try:
+                with urllib.request.urlopen(request, timeout=20) as response:
+                    body = json.loads(response.read() or b"{}")
+                    plan["http"] = response.status
+            except urllib.error.HTTPError as error:
+                plan["http"] = error.code
+                plan["error"] = error.read(300).decode("utf-8", "replace")
+                if team:  # the app asks with its team (x-cmux-team); a refusal there is the one the page meets
+                    plan["team_refused"] = {"team": team, "http": error.code, "error": plan["error"]}
+                continue
+            value = body.get("value") if isinstance(body, dict) and "value" in body else body
+            value = value if isinstance(value, dict) else {}
+            plan.update({"team": team, "plan_state": value.get("plan_state"), "plan_id": value.get("plan_id"),
+                         "max_size": value.get("max_size")})
+            plan.pop("error", None)
+            break
+    except Exception as error:  # the plan line is evidence for the verdict, never the verdict
+        plan["error"] = f"{type(error).__name__}: {error}"
+    return plan
+
+
+def plan_text(plan: dict) -> str:
+    if plan.get("plan_state") is not None or plan.get("plan_id") is not None:
+        text = f"{plan.get('plan_state')} (plan_id {plan.get('plan_id')}, max_size {plan.get('max_size')})"
+        refused = plan.get("team_refused")
+        if refused and plan.get("team") is None:  # active only without the team the app sends
+            text += f" without a team; with team {refused['team']} the server answered HTTP {refused['http']}: {refused['error'][:200]}"
+        return text
+    return f"unread ({plan.get('error') or 'no plan_state in the reply'})"
+
+
 def _run(argv: list, timeout: float = 30) -> str:
     import subprocess
     try:
@@ -472,7 +541,7 @@ def step_chat(sock: str, pid: int, folder: str, out: Path, name: str, runs_on: s
     require_tree(seen, f"{name}: the New Tab page")
     if not composer(seen):
         raise RigFailure(f"{name}: no composer field in the tree, so the New Tab page's controls were not read "
-                         f"({read_note()})")
+                         f"({read_note()}; {windows_note(step)})")
     blocked = blocked_label(seen)
     if blocked:
         raise ProductFailure(f"{name}: the New Tab page shows {blocked}")
@@ -485,8 +554,10 @@ def step_chat(sock: str, pid: int, folder: str, out: Path, name: str, runs_on: s
         locked = keychain_locked(gate)
         if locked:
             raise RigFailure(f"{name}: no Runs On control: {locked}; {gate['cause']}")
+        plan = PLAN.get("read") or {}
         raise ProductFailure(f"{name}: no Runs On control on the New Tab page with its composer read (cloudToggle and "
-                             f"autoCloud on); {gate['cause']}; {read_note()}")
+                             f"autoCloud on); the server reads the account's Cloud plan as {plan_text(plan)}; "
+                             f"{gate['cause']}; {read_note()}")
     step["pick"] = pick_runs_on(pid, seen, runs_on)
     seen = nodes(pid)
     step.update(dump(pid, out / name, "02-picked", seen))
@@ -646,6 +717,12 @@ def run(args) -> int:
         verdict("settings", ok, " ".join(f"{k}={json.dumps(v)}" for k, v in read.items()))
         if not ok:
             raise ProductFailure("settings: the keys did not read back on")
+
+        # The plan before the auto check: every "no Runs On" then says whether the account or the app is at fault.
+        plan = server_plan(sock, None if UNSIGNED else Path((out / "token-store-path").read_text().strip()))
+        PLAN["read"] = plan
+        receipt["cloud_plan"] = {k: v for k, v in plan.items() if k != "backend"}
+        print(f"CMR plan {plan_text(plan)} (source {plan['source']} at {plan.get('backend')}, team {plan.get('team')})", flush=True)
 
         auto = step_chat(sock, pid, args.folder, out, "auto", "Hybrid", None)
         auto.pop("_t0", None)
