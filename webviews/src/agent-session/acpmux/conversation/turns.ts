@@ -841,6 +841,8 @@ export function turnViewFrom(
       else if (row.kind === "turnSummary" && row.status === "completed") lastCompleted = at;
     });
   }
+  // A chat whose rows so far hold no prompt (its first record a compaction) draws a running one as the live line too.
+  if (index >= rows.length && reuse === 0) out = idleCompactingLine(out, clockOffset);
   const first = starts.length;
   // The cards before the last reused one keep their state: what follows each, up to the next card,
   // is reused too.
@@ -954,6 +956,7 @@ export function turnViewFrom(
       if (last && groupWaiting && isWaitingMessage(row)) pending.push(row);
       else appendLaneNotice(drawn, row);
     }
+    if (last) drawn = idleCompactingLine(drawn, clockOffset);
     // A turn that drew only its closed "Worked for" (a wake or another agent's message that the
     // agent answered with tools alone) joins the bare line of the turn before it: five such turns
     // read as one "Worked for", not a stack of lines with nothing between them (Austin's chat,
@@ -1718,20 +1721,25 @@ export function sameShape(a: unknown, b: unknown, depth: number): boolean {
   return true;
 }
 
-/// "New since you looked" draws above the "Worked for" that holds or just precedes it, never under
-/// it: the place the person left can fall before the turn's work, inside it or at its end, and the
-/// fold draws the last two the same way, under its line. A reply or a steer between them is
-/// something the person read, so the divider stays under that.
+/// "New since you looked" rides the turn's closest "Worked for", drawn above it, wherever the place
+/// the person left falls: before the turn's work, inside it, at its end, or between their own steers
+/// and the replies around them. A line before it or after it, whichever is fewer rows away (the
+/// earlier on a tie). Leo, 2026-11-29: "ok i just saw "8 new messages" settle in between two of my
+/// steered messages instead of going on the closest worked for. new or old, doesn't matter".
+/// A turn with no "Worked for" keeps the divider where it fell.
 function sinceAboveWorked(body: AcpmuxRow[]): AcpmuxRow[] {
   const at = body.findIndex((row) => row.kind === SINCE_DIVIDER);
   if (at < 0) return body;
-  let worked = at - 1;
-  for (; worked >= 0 && body[worked]!.kind !== WORKED; worked -= 1) {
-    const row = body[worked]!;
-    if ((row.kind === "user" && !isReceivedLine(row)) || (isReply(row) && !row.foldedReply)) return body;
-  }
-  if (worked < 0) return body;
-  return [...body.slice(0, worked), body[at]!, ...body.slice(worked, at), ...body.slice(at + 1)];
+  let before = at - 1;
+  while (before >= 0 && body[before]!.kind !== WORKED) before -= 1;
+  let after = at + 1;
+  while (after < body.length && body[after]!.kind !== WORKED) after += 1;
+  const worked =
+    before >= 0 && (after >= body.length || at - before <= after - at) ? before : after < body.length ? after : -1;
+  if (worked < 0 || worked === at + 1) return body;
+  const rest = [...body.slice(0, at), ...body.slice(at + 1)];
+  const to = worked < at ? worked : worked - 1;
+  return [...rest.slice(0, to), body[at]!, ...rest.slice(to)];
 }
 
 /// The agent's replies and the person's own steers: what a turn draws as it ran, with no work to fold.
@@ -1832,6 +1840,7 @@ const LIVE_SLOT: Partial<AcpmuxRow> = { below: true };
 function sentHeader(sent: AcpmuxRow, line: AcpmuxRow, expanded: Folds): AcpmuxRow[] {
   if (experimentArm(liveTurnClock) !== "top" || !headsOwnTurn(sent)) return [];
   line.untimed = true;
+  line.headed = true;
   const header: AcpmuxRow = { id: turnHeaderId(sent.id), version: 1, at: sent.at, kind: WORKED, turnPhase: "running" };
   // No turn yet, so no work under it to open.
   if (experimentArm(liveTurnWork) === "folded")
@@ -2807,10 +2816,11 @@ function shapeTurn(
     const outside = (rows: readonly AcpmuxRow[]) =>
       rows.flatMap((row) =>
         out(row)
-          ? // A start line beside the closed fold, whose done lines that fold hides, says they finished
-            // once every one did: "started working" stood under "Worked for 9s" after the subagent had
-            // ended (Leo, 2026-11-25: "dot on left weird").
-            !open && !unlabeled && row.kind === SUBAGENT_STARTED && row.startedAllEnded
+          ? // A start line beside the fold says they finished once every one did: "started working"
+            // stood under "Worked for 9s" after the subagent had ended (Leo, 2026-11-25: "dot on left
+            // weird"). Open or closed alike: opening the fold changed its words to "started working"
+            // and its faces' spacing, and closing it changed them back (Lucas, 2026-11-28).
+            !unlabeled && row.kind === SUBAGENT_STARTED && row.startedAllEnded
             ? [{ ...row, startedEndedLine: true as const, version: row.version * 2 + 1 }]
             : [row]
           : dialogue
@@ -3731,11 +3741,23 @@ export function withRetry(turn: readonly AcpmuxRow[], shaped: AcpmuxRow[], clock
   const at = shaped.length - 1;
   const line = shaped[at];
   if (line?.kind !== THINKING) return shaped;
-  const timedFromPrompt = line.doing === undefined && line.liveState === undefined && !line.turnTotal;
+  // A line with nothing after its prompt yet (`codexLiveTurn`'s `!last` branch, heardKey "0:…") has
+  // the turn's silence clock too, timed from the prompt: the retries leave it like any other clock
+  // from the prompt, and the model answering ends the silence, so it reads "Thinking", never
+  // "Waiting on the model's first reply" for the retries' time.
+  const fresh = line.turnTotal === true && line.heardKey?.startsWith("0:") === true;
+  const timedFromPrompt = line.doing === undefined && line.liveState === undefined && (!line.turnTotal || fresh);
+  const retried = !retryRow.retry && retryRow.retriedMs && timedFromPrompt ? retryRow.retriedMs : 0;
+  const answeredAt = retryRow.at + retried + clockOffset;
   const next: AcpmuxRow = {
     ...line,
     ...(retryRow.retry && { retry: retryRow.retry, retryAt: retryRow.at + clockOffset }),
-    ...(!retryRow.retry && retryRow.retriedMs && timedFromPrompt && { at: line.at + retryRow.retriedMs }),
+    ...(retried > 0 && { at: line.at + retried }),
+    ...(retried > 0 &&
+      fresh && {
+        ...(line.phaseAt !== undefined && { phaseAt: line.phaseAt + retried }),
+        ...(line.heardAt !== undefined && { heardAt: Math.max(line.heardAt, answeredAt) }),
+      }),
   };
   return [...shaped.slice(0, at), next];
 }
@@ -3946,7 +3968,7 @@ function shapeLiveRows(
   // prompt, where "Worked for" lands when the turn ends (liveTurnClock.experiment.ts); the line at
   // the bottom says only what the agent does now, "Thinking", with no clock.
   const line = shaped.at(-1);
-  if (line?.kind === THINKING) line.untimed = true;
+  if (line?.kind === THINKING) Object.assign(line, { untimed: true, headed: true });
   // The turn's header, in its running phase: the row its end draws "Worked for" in (one id, kind and
   // element from the turn's start to its end; only its phase and words change). Once the answer
   // came, its clock holds where the answer landed; the ended line reads that or more (calls that ran
@@ -4287,6 +4309,32 @@ function liveCompaction(drawn: readonly AcpmuxRow[]): AcpmuxRow | undefined {
       return undefined;
   }
   return undefined;
+}
+
+/// A compaction still running at the chat's end with no turn live (an auto compaction the harness
+/// ran after its turn ended, the cache timer's, a chat whose first record is one): the same
+/// icon-less shimmer line a running turn's compaction folds into (`codexLiveTurn`), never the note's
+/// spinner row, so every compaction reads one way (Leo, 2026-11-29: "this is some sort of weird
+/// special compact that occurs out-of turn that doesnt have the same appearance as the usual
+/// non-icon glimmer"). Once it ends its note takes the line's place, as in a turn.
+export function idleCompactingLine(drawn: AcpmuxRow[], clockOffset: number): AcpmuxRow[] {
+  const row = drawn.at(-1);
+  if (row?.kind !== "compaction" || row.compaction?.state !== "running") return drawn;
+  // A live turn already draws its own line: one line at most.
+  if (drawn.some((other) => other.id === LIVE_THINKING)) return drawn;
+  const line: AcpmuxRow = {
+    id: LIVE_THINKING,
+    frame: `${LIVE_THINKING}:${row.id}`,
+    version: 1,
+    at: row.at + clockOffset,
+    kind: THINKING,
+    below: true,
+    verbKey: row.id,
+    liveState: "compacting",
+    liveCompaction: row.compaction,
+    doingAt: row.at + clockOffset,
+  };
+  return [...drawn.slice(0, -1), line];
 }
 
 /// A prompt that is the harness's /compact, with or without its instructions ("/compact keep the

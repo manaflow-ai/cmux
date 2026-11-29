@@ -455,13 +455,14 @@ const openAccountCard =
     );
   };
 
-/// A chat with no account route here, whose agent signs in on its own (cmux#63167: a chat on SR2):
-/// the card names the sign-in acpmux reports, in the flow over the lists, the checked model shown.
+/// A chat with no account route here, whose agent reports its own sign-in (cmux#63167): the card
+/// names it, in the flow over the lists, the checked model shown. A launcher's (SR2) is not named:
+/// the harness is its account (cmux#66547).
 const reportedSignIn: ModelPickerProps = {
   ...quick,
   quick: {
     ...quick.quick!,
-    signIn: "SR2 token (sr2 claude)",
+    signIn: "Claude subscription (keychain)",
     account: {
       sessionId: "gallery-chat",
       accounts: { list: async () => ({ accounts: [] }), set: async () => undefined },
@@ -473,7 +474,7 @@ const openSignInCard: Play = async (ctx) => {
   await openColumns(ctx);
   await ctx.click({ selector: ".acpmux-cols-profile" });
   await ctx.waitFor(
-    () => ctx.document.querySelector(".acpmux-cols-card .acpmux-cols-card-name")?.textContent === "SR2 token",
+    () => ctx.document.querySelector(".acpmux-cols-card .acpmux-cols-card-name")?.textContent === "Claude subscription",
   );
 };
 
