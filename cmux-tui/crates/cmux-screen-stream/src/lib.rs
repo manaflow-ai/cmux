@@ -13,12 +13,11 @@
 //! - [`cursor`]: the cursor shapes a host has sent, and their ordered delivery.
 //! - [`source`]: the source state reports (live, locked, asleep).
 //! - [`session`]: the reconnect bounds and the RFB encoding names.
-//! - [`ops`] and [`ffi`]: the C ABI (`include/cmux_screen_stream.h`, Swift module
-//!   `CCmuxScreenStreamFFI`), linked into the app through cmux-app-ffi.
+//! - [`ops`]: the JSON op dispatch. The C ABI (ffi.rs, cbindgen header) was dropped until Swift calls it
+//!   (the port's step B); `git log -- cmux-tui/crates/cmux-screen-stream/src/ffi.rs` has it.
 
 pub mod cursor;
 pub mod demand;
-pub mod ffi;
 pub mod ops;
 pub mod paste;
 pub mod quality;

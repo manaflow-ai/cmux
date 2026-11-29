@@ -139,6 +139,9 @@ class Fixture:
         shutil.rmtree(self.dir, ignore_errors=True)
 
 
+CAP = 4  # AWAITING_CAP in ffi_caller_ratchet.py
+
+
 class CheckerTests(unittest.TestCase):
     def setUp(self) -> None:
         self.fx = Fixture()
@@ -218,6 +221,21 @@ class CheckerTests(unittest.TestCase):
         code, out = self.fx.check("--report")
         self.assertEqual(code, 0, out)
         self.assertIn("4 have none; 1 of those are not in the pinned app library yet", out)
+
+    def test_more_awaiting_exports_than_the_cap_fail_on_the_change_that_adds_them(self) -> None:
+        self.fx.pin(self.fx.commit("pinned source"))
+        extra = "".join(f"int32_t cmux_demo_step_a_{i}(void);\n" for i in range(CAP + 2))
+        self.fx.write(HEADER, HEADER_TEXT + extra)
+        code, out = self.fx.check()
+        self.assertEqual(code, 1, out)
+        findings = [line for line in out.splitlines() if line.startswith("ffi-caller-ratchet: ")]
+        self.assertEqual(len(findings), 2, out)
+        self.assertIn("only 4 may wait for a re-pin", findings[0])
+        self.assertNotIn("ok:", out)
+        # Exactly the cap is still only notes.
+        self.fx.write(HEADER, HEADER_TEXT + "".join(extra.splitlines(True)[:CAP]))
+        code, out = self.fx.check()
+        self.assertEqual(code, 0, out)
 
     def test_once_the_pin_has_the_export_it_is_drift(self) -> None:
         self.fx.write(HEADER, NEW_EXPORT_HEADER)

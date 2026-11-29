@@ -27,6 +27,8 @@ Packages/macOS/CmuxNext/app-ffi-pin.json names (cmux-app-ffi-<sha>), so no Swift
 lacks, and a Rust-only step A that adds a header (docs/ci/app-ffi-release.md) prints a note, not a finding. From
 the re-pin on, the pinned source exports it and it needs its Swift caller (step B) like any other. When the pin
 cannot be read (no file, no tag in its url, a source git cannot read), every export is judged as before.
+But only AWAITING_CAP such exports may wait at once: the change that adds more is a finding, so drift never piles up
+behind the pin and lands on the re-pin all at once.
 
 A Swift test target (a path under Packages with a Tests/ folder in it) is not a caller: a function only a test
 reaches is still unadopted. A name inside a string literal counts (a dlsym lookup is a real caller).
@@ -55,6 +57,10 @@ PIN = "Packages/macOS/CmuxNext/app-ffi-pin.json"
 PIN_TAG = re.compile(r"cmux-app-ffi-([0-9a-f]{40})(?![0-9a-f])")
 # Not a finding: prepush-gate.py counts every line that starts with "ffi-caller-ratchet: " (but "ok:") as one.
 NOTE = "ffi-caller-ratchet-note: "
+# Exports the pinned library lacks are notes, but only this many at once. A step A that adds more is a finding on the
+# change that adds it, not a debt that lands on whatever change re-pins (#66112: 31 piled up behind the old pin, so the
+# re-pin went red on all of them at once and the pin sat 300 min over its bound). Lower it, never raise it.
+AWAITING_CAP = 4
 # Every path this check reads. prepush-gate.py runs it on a push that changes a header, the baseline, the checker or a
 # Swift line naming a cmux_/acpmux_ function, and not on a push that only moves the pin (a re-pin is never refused).
 INPUTS = (HEADER_ROOT, SWIFT_ROOT, BASELINE, SCRIPT, PIN)
@@ -289,6 +295,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{NOTE}{name} ({uncalled[name]}) is not exported by the pinned app library ({tag_or_why}), so no"
               f" Swift can call it yet; not port drift until the pin has it. Once it does, it needs its Swift caller"
               f" (step B).")
+    over = awaiting[AWAITING_CAP:]
     if new and pinned is None and tag_or_why:
         print(f"{NOTE}{tag_or_why}, so every new export is judged without the pin (one the app library lacks"
               f" still counts)")
@@ -318,14 +325,19 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ffi-caller-ratchet: {name} is exported in {uncalled[name]} and no Swift outside a test target calls"
               f" it (port drift). Fix: call it from the Swift that does this work and delete that Swift (the port's"
               f" step B), or drop it from the header if the app does not need it. Never add it to {BASELINE}.")
+    for name in over:
+        print(f"ffi-caller-ratchet: {name} ({uncalled[name]}) is one of {len(awaiting)} exports the pinned app library"
+              f" lacks, and only {AWAITING_CAP} may wait for a re-pin (port drift piling up behind the pin). Fix: re-pin"
+              f" to a release built from the base and call what it exports (step B) before adding more, or drop it from"
+              f" the header until its caller lands. Never add it to {BASELINE}.")
     for name in stale:
         why = "now has a Swift caller" if name in exports else "is no longer exported"
         print(f"ffi-caller-ratchet: {name} ({baseline[name]}) {why}, so its baseline line goes."
               f" Fix: python3 {SCRIPT} --update")
-    if not new and not stale and not args.report:
+    if not new and not stale and not over and not args.report:
         print(f"ffi-caller-ratchet: ok: {len(exports)} exported functions, {len(uncalled)} with no Swift caller:"
               f" {len(uncalled) - len(awaiting)} in the baseline, {len(awaiting)} awaiting the pin")
-    return 1 if new or stale else 0
+    return 1 if new or stale or over else 0
 
 
 if __name__ == "__main__":

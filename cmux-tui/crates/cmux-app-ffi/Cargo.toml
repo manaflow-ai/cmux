@@ -55,8 +55,6 @@ cmux-health-core = { path = "../cmux-health-core" }
 cmux-launch-image = { path = "../cmux-launch-image" }
 # When a pane's live thumbnail is captured again (cmux-pane-pictures src/ffi.rs: the schedule; the app captures).
 cmux-pane-pictures = { path = "../cmux-pane-pictures" }
-# The design system's rules (cmux-design-core src/ffi.rs, include/cmux_design.h: JSON ops by area).
-cmux-design-core = { path = "../cmux-design-core" }
 # The agent chat transcript's markdown parser (cmux-chat-markdown src/ffi.rs: the parsed document as bytes; the app renders).
 cmux-chat-markdown = { path = "../cmux-chat-markdown" }
 # The remote chat wire: the page's acpmux JSON-RPC in, daemon calls and page frames out as JSON effects (src/ffi.rs).
@@ -80,8 +78,6 @@ cmux-wallpaper = { path = "../cmux-wallpaper" }
 cmux-launch-shell = { path = "../cmux-launch-shell" }
 # Every window's last computed layout across restarts (src/ffi.rs, include/cmux_layout_cache.h): read, validity, reconcile, the write coalescer, the swap wait.
 cmux-layout-cache = { path = "../cmux-layout-cache" }
-# The screen stream's protocol and policy (cmux-screen-stream src/ffi.rs, include/cmux_screen_stream.h): data channel messages, quality settings, viewer demand, image paste, cursor shapes.
-cmux-screen-stream = { path = "../cmux-screen-stream" }
 # The files lister's child, owned (src/files_lister.rs): it ends with its lister.
 cmux-process = { path = "../cmux-process" }
 # The files lister client and the system calendar ops' JSON (src/files_lister.rs, src/system_calendar.rs).

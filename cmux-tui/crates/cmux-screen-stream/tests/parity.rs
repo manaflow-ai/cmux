@@ -1,6 +1,5 @@
 //! The Swift behavior this crate ports (ScreenStream.swift, ScreenSession.swift), case by case.
 
-use cmux_screen_stream::ffi;
 use cmux_screen_stream::ops::{OpError, call};
 use cmux_screen_stream::quality::{self, Degradation, Quality, Rect};
 use cmux_screen_stream::wire::{
@@ -225,84 +224,4 @@ fn ops_answer_json() {
     );
     assert_eq!(call("nope", &json!({})), Err(OpError::Unknown));
     assert_eq!(call("settings", &json!({"quality": "ultra"})), Err(OpError::Invalid));
-}
-
-#[test]
-fn ffi_handles() {
-    unsafe {
-        let demand = ffi::cmux_screen_stream_demand_new();
-        assert_eq!(ffi::cmux_screen_stream_demand_cap(demand), ffi::CMUX_SCREEN_STREAM_NONE);
-        assert!(!ffi::cmux_screen_stream_demand_report(demand, 1000, 3456, false, 0.0));
-        assert!(ffi::cmux_screen_stream_demand_report(demand, 1000, 3456, false, 6.0));
-        assert_eq!(ffi::cmux_screen_stream_demand_cap(demand), 1280);
-        ffi::cmux_screen_stream_demand_free(demand);
-
-        let source = ffi::cmux_screen_stream_source_new();
-        assert_eq!(ffi::cmux_screen_stream_source_check(source, false, true), 2);
-        assert_eq!(
-            ffi::cmux_screen_stream_source_check(source, false, true),
-            ffi::CMUX_SCREEN_STREAM_NONE
-        );
-        ffi::cmux_screen_stream_source_stop(source);
-        assert_eq!(
-            ffi::cmux_screen_stream_source_check(source, true, false),
-            ffi::CMUX_SCREEN_STREAM_NONE
-        );
-        assert_eq!(ffi::cmux_screen_stream_source_state(source), 2);
-        ffi::cmux_screen_stream_source_free(source);
-
-        let assembler = ffi::cmux_screen_stream_assembler_new();
-        let chunk = br#"{"t":"paste-image","s":"AQID","i":0,"n":1,"id":"x","f":"public.png"}"#;
-        let caps = b"scroll-px,paste-image";
-        let mut out = ffi::CmuxScreenStreamBytes { ptr: std::ptr::null_mut(), len: 0 };
-        let rc = ffi::cmux_screen_stream_assembler_take(
-            assembler,
-            chunk.as_ptr(),
-            chunk.len(),
-            false,
-            caps.as_ptr(),
-            caps.len(),
-            &mut out,
-        );
-        assert_eq!(rc, ffi::CMUX_SCREEN_STREAM_OK);
-        let reply: serde_json::Value =
-            serde_json::from_slice(std::slice::from_raw_parts(out.ptr, out.len)).unwrap();
-        assert_eq!(reply["paste"]["id"], "x");
-        ffi::cmux_screen_stream_bytes_free(out);
-        let image = ffi::cmux_screen_stream_assembler_image(assembler);
-        assert_eq!(std::slice::from_raw_parts(image.ptr, image.len), &[1, 2, 3]);
-        ffi::cmux_screen_stream_bytes_free(image);
-        assert!(ffi::cmux_screen_stream_assembler_image(assembler).ptr.is_null());
-        ffi::cmux_screen_stream_assembler_free(assembler);
-
-        let cursor = ffi::cmux_screen_stream_cursor_new();
-        let shape = br#"{"id":"arrow","png":"AA=="}"#;
-        let display = ffi::CmuxScreenStreamRect { x: 0.0, y: 0.0, w: 10.0, h: 10.0 };
-        let mut text = ffi::CmuxScreenStreamBytes { ptr: std::ptr::null_mut(), len: 0 };
-        assert_eq!(
-            ffi::cmux_screen_stream_cursor_prepare(
-                cursor,
-                shape.as_ptr(),
-                shape.len(),
-                display,
-                &mut text
-            ),
-            0
-        );
-        assert!(
-            std::str::from_utf8(std::slice::from_raw_parts(text.ptr, text.len))
-                .unwrap()
-                .starts_with(r#"{"t":"cursor""#)
-        );
-        ffi::cmux_screen_stream_bytes_free(text);
-        let id = ffi::cmux_screen_stream_cursor_finish(cursor, true);
-        assert_eq!(std::slice::from_raw_parts(id.ptr, id.len), b"arrow");
-        ffi::cmux_screen_stream_bytes_free(id);
-        ffi::cmux_screen_stream_cursor_free(cursor);
-
-        assert_eq!(ffi::cmux_screen_stream_pixel(0.5, true, 0.0, 100.0), 50);
-        assert_eq!(ffi::cmux_screen_stream_pixel(0.5, false, 7.0, 100.0), 7);
-        assert_eq!(ffi::cmux_screen_stream_attempt_timeout(40.0), 5.0);
-        assert!(ffi::cmux_screen_stream_gives_up(1, 5, 46.0));
-    }
 }

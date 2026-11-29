@@ -1,26 +1,19 @@
 //! Parity tests for the toast rules, ported value for value from the Swift suites
 //! (CmuxToastDetailCopyTests, PlainErrorText cases, CmuxToastQuietTests, CmuxToastOneWindowTests,
-//! CmuxToastNeverShowTests, CmuxToastUndoKeyTests, CmuxToastStyleTests), plus the C ABI.
+//! CmuxToastNeverShowTests, CmuxToastUndoKeyTests, CmuxToastStyleTests).
 
-use cmux_design_core::ffi::*;
 use cmux_design_core::toast::*;
 use serde_json::{Value, json};
 use std::collections::HashSet;
-use std::ffi::CString;
-use std::ptr::null_mut;
+
+const CMUX_DESIGN_OK: i32 = 0;
 
 fn call(op: &str, request: &str) -> (i32, Option<Value>) {
-    let op = CString::new(op).unwrap();
-    let mut out = CmuxDesignBytes { ptr: null_mut(), len: 0 };
-    let status =
-        unsafe { cmux_design_call(op.as_ptr(), request.as_ptr(), request.len(), &mut out) };
-    if status != CMUX_DESIGN_OK {
-        return (status, None);
+    let request: Value = serde_json::from_str(request).expect("a JSON request");
+    match cmux_design_core::ops::call(op, &request) {
+        Ok(value) => (CMUX_DESIGN_OK, Some(value)),
+        Err(_) => (-1, None),
     }
-    let reply = unsafe { std::slice::from_raw_parts(out.ptr, out.len) };
-    let value = serde_json::from_slice(reply).ok();
-    unsafe { cmux_design_bytes_free(out) };
-    (status, value)
 }
 
 fn ok(op: &str, request: Value) -> Value {

@@ -1,24 +1,17 @@
 //! Parity tests for the tooltip and hover-card rules, ported from TooltipSurfaceTests,
-//! TooltipGalleryTests and the HoverCard suites, with current outputs pinned, plus the C ABI.
+//! TooltipGalleryTests and the HoverCard suites, with current outputs pinned.
 
-use cmux_design_core::ffi::*;
 use cmux_design_core::hover::*;
 use serde_json::{Value, json};
-use std::ffi::CString;
-use std::ptr::null_mut;
+
+const CMUX_DESIGN_OK: i32 = 0;
 
 fn call(op: &str, request: &str) -> (i32, Option<Value>) {
-    let op = CString::new(op).unwrap();
-    let mut out = CmuxDesignBytes { ptr: null_mut(), len: 0 };
-    let status =
-        unsafe { cmux_design_call(op.as_ptr(), request.as_ptr(), request.len(), &mut out) };
-    if status != CMUX_DESIGN_OK {
-        return (status, None);
+    let request: Value = serde_json::from_str(request).expect("a JSON request");
+    match cmux_design_core::ops::call(op, &request) {
+        Ok(value) => (CMUX_DESIGN_OK, Some(value)),
+        Err(_) => (-1, None),
     }
-    let reply = unsafe { std::slice::from_raw_parts(out.ptr, out.len) };
-    let value = serde_json::from_slice(reply).ok();
-    unsafe { cmux_design_bytes_free(out) };
-    (status, value)
 }
 
 fn ok(op: &str, request: Value) -> Value {
