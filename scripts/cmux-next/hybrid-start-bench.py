@@ -18,10 +18,10 @@ Arms (one JSON line a run; --arm both runs both):
           the stand-in of hybrid-move-bench.py (answers at once), so the number is cmux's own
           share, as the cloud arm's is.
   cloud   the Cloud only start: cloud-journey.ts against a backend (default staging, a fresh
-          account a run, --model stub: the same instant model, on the VM). perceived_ms = the sum
-          of the journey's steps from `create machine` through `reply` (create, running, first
-          exec, login, start agent, send, reply), the time a person waits with no hybrid start.
-          ready_ms (create -> agent running) is also when a hybrid chat moves to the VM.
+          account a run, --model stub: the same instant model, on the VM). perceived_ms = the
+          journey's create -> first streamed reply text, less its own model stub setup step: the
+          time a person waits with no hybrid start. ready_ms (create -> the agent's session ready)
+          is when a hybrid chat could move to the VM.
 
 --summary FILE.jsonl reads the lines back and prints one row an arm: n, ok, failure share,
 p50/p95 of perceived_ms (and of ready_ms for cloud).
@@ -48,11 +48,6 @@ import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-
-# The journey steps a Cloud only start waits through before the first reply, in order.
-CLOUD_STEPS = ("create machine", "running", "first exec", "pass Claude login", "start agent", "send chat", "reply")
-READY_STEPS = CLOUD_STEPS[:5]
-
 
 def move_bench():
     """hybrid-move-bench.py's stand-in model, daemon and socket client (its name has dashes)."""
@@ -151,20 +146,27 @@ def run_local(args, emit, log):
 
 
 def journey_row(steps: list[dict]) -> dict:
-    """perceived_ms and ready_ms from a journey.json's steps; ok only when every counted step passed."""
-    by = {}
-    for s in steps:
-        by.setdefault(s.get("name"), s)
-    row = {"steps_ms": {n: by[n].get("ms") for n in CLOUD_STEPS if n in by}}
-    missing = [n for n in CLOUD_STEPS if n not in by]
-    bad = [n for n in CLOUD_STEPS if n in by and by[n].get("status") != "PASS"]
-    if missing or bad:
-        row.update(ok=False, error="; ".join(
-            [f"{n} missing" for n in missing] + [f"{n} {by[n].get('status')}: {str(by[n].get('detail'))[:200]}" for n in bad]))
-        return row
-    row.update(ok=True, perceived_ms=sum(by[n]["ms"] for n in CLOUD_STEPS),
-               ready_ms=sum(by[n]["ms"] for n in READY_STEPS))
-    return row
+    """perceived_ms and ready_ms from a journey.json's steps (the `first text` step's create marks,
+    ms from the create call): perceived = create -> the first streamed reply text, less the
+    journey's own model stub setup (login_ready -> session_start, a step no person's start has);
+    ready = create -> the agent's session ready, when a hybrid chat could move. ok only when the
+    first text came."""
+    by = {s.get("step"): s for s in steps}
+    first = by.get("first text")
+    if not first or first.get("status") != "pass":
+        bad = [f"{s.get('step')} {s.get('status')}: {str(s.get('detail'))[:200]}"
+               for s in steps if s.get("status") == "fail"]
+        return {"ok": False, "error": "; ".join(bad[:3]) or "no first text step"}
+    f = first.get("fields") or {}
+    marks = f.get("create_marks_ms") or {}
+    stub = max(0, marks.get("session_start", 0) - marks.get("login_ready", marks.get("session_start", 0)))
+    total = f.get("create_to_first_text_ms", marks.get("first_text"))
+    if total is None:
+        return {"ok": False, "error": "first text step has no create marks"}
+    return {"ok": True, "perceived_ms": total - stub, "ready_ms": marks.get("session_ready", total) - stub,
+            "running_ms": marks.get("running"), "stub_setup_ms": stub, "model_ms": f.get("model_ms"),
+            "agent_init_ms": (f.get("guest_ms") or {}).get("split_agent_init"),
+            "machine": ((by.get("create machine") or {}).get("detail") or "").split(" ")[0]}
 
 
 def one_journey(i: int, args, base: str) -> dict:
