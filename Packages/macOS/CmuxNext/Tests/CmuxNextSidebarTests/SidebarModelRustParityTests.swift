@@ -1,4 +1,4 @@
-import CmuxNextDesignTokens
+import CmuxNextDesign
 @testable import CmuxNextSidebar
 import Foundation
 import Testing

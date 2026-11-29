@@ -1,4 +1,4 @@
-import CmuxNextDesignTokens
+import CmuxNextDesign
 import Foundation
 
 /// The `sidebar_model` op of `cmux_layout_reducer_json` (cmux-layout-reducer sidebar_model.rs): Toggle Sidebar's next
