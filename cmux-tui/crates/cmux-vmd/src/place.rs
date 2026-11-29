@@ -223,24 +223,34 @@ fn holds_reserve(
     policy: Policy,
 ) -> bool {
     let m = class.mem_mib.max(1);
-    let committed =
-        |i: usize| hosts[i].committed_mib + if on == Some(i) { class.mem_mib } else { 0 };
-    let free_slots = |i: usize| {
-        let free = hosts[i].max_mem_mib.saturating_sub(committed(i));
-        let net = u64::from(hosts[i].net_slots_free).saturating_sub(u64::from(on == Some(i)));
-        (free / m).min(net)
-    };
-    let total: u64 = (0..hosts.len()).map(free_slots).sum();
+    // Per host: memory committed and free slots of `class`, counting the candidate machine on `hosts[on]`.
+    let rows: Vec<(u64, u64)> = hosts
+        .iter()
+        .enumerate()
+        .map(|(i, h)| {
+            let here = on == Some(i);
+            let committed = h.committed_mib + if here { class.mem_mib } else { 0 };
+            let free = h.max_mem_mib.saturating_sub(committed);
+            let net = u64::from(h.net_slots_free).saturating_sub(u64::from(here));
+            (committed, (free / m).min(net))
+        })
+        .collect();
+    let total: u64 = rows.iter().map(|&(_, slots)| slots).sum();
     if total < policy.min_spare.max(1) {
         return false;
     }
-    if hosts.len() < 2 {
+    if rows.len() < 2 {
         return true;
     }
     // Lose any one host X: the rest must hold X's committed memory in free slots of this class.
-    (0..hosts.len()).all(|x| {
-        let rest: u64 = (0..hosts.len()).filter(|&y| y != x).map(|y| free_slots(y) * m).sum();
-        rest >= committed(x)
+    rows.iter().enumerate().all(|(x, &(committed_x, _))| {
+        let rest: u64 = rows
+            .iter()
+            .enumerate()
+            .filter(|&(y, _)| y != x)
+            .map(|(_, &(_, slots))| slots * m)
+            .sum();
+        rest >= committed_x
     })
 }
 
@@ -255,16 +265,16 @@ pub fn place(hosts: &[HostCapacity], class: &Class, policy: Policy) -> Decision 
     if live.is_empty() {
         return overflow(OverflowReason::NoHosts);
     }
-    let mut fits: Vec<usize> =
-        (0..live.len()).filter(|&i| live[i].slots_free(class) >= 1).collect();
+    let mut fits: Vec<(usize, &HostCapacity)> =
+        live.iter().copied().enumerate().filter(|(_, h)| h.slots_free(class) >= 1).collect();
     if fits.is_empty() {
         return overflow(OverflowReason::Full);
     }
-    fits.sort_by(|&a, &b| {
-        live[b].free_mib().cmp(&live[a].free_mib()).then_with(|| live[a].host.cmp(&live[b].host))
+    fits.sort_by(|(_, a), (_, b)| {
+        b.free_mib().cmp(&a.free_mib()).then_with(|| a.host.cmp(&b.host))
     });
-    match fits.into_iter().find(|&i| holds_reserve(&live, class, Some(i), policy)) {
-        Some(i) => Decision::Place { host: live[i].host.clone() },
+    match fits.into_iter().find(|&(i, _)| holds_reserve(&live, class, Some(i), policy)) {
+        Some((_, h)) => Decision::Place { host: h.host.clone() },
         None => overflow(OverflowReason::Reserve),
     }
 }
