@@ -25,7 +25,7 @@ public final class BookmarksBarView: NSView {
     private var iconObservation: Task<Void, Never>?
     /// The current drag: whether it carries a bar item (read once per drag) and the slot its
     /// indicator shows, so a pointer move inside one slot reads no pasteboard and moves no layer.
-    var barDrag: BarDrag?
+    var barDrag: (sequence: Int, isBarItem: Bool, shownIndex: Int?)?
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -197,11 +197,4 @@ public final class BookmarksBarView: NSView {
 
     var barItems: [BookmarkBarItemView] { items }
     var dropLayer: CALayer { dropIndicator }
-}
-
-/// One drag over the bookmarks bar, keyed by `draggingSequenceNumber`.
-struct BarDrag {
-    let sequence: Int
-    let isBarItem: Bool
-    var shownIndex: Int?
 }
