@@ -841,6 +841,8 @@ export function turnViewFrom(
       else if (row.kind === "turnSummary" && row.status === "completed") lastCompleted = at;
     });
   }
+  // A chat whose rows so far hold no prompt (its first record a compaction) draws a running one as the live line too.
+  if (index >= rows.length && reuse === 0) out = idleCompactingLine(out, clockOffset);
   const first = starts.length;
   // The cards before the last reused one keep their state: what follows each, up to the next card,
   // is reused too.
@@ -954,6 +956,7 @@ export function turnViewFrom(
       if (last && groupWaiting && isWaitingMessage(row)) pending.push(row);
       else appendLaneNotice(drawn, row);
     }
+    if (last) drawn = idleCompactingLine(drawn, clockOffset);
     // A turn that drew only its closed "Worked for" (a wake or another agent's message that the
     // agent answered with tools alone) joins the bare line of the turn before it: five such turns
     // read as one "Worked for", not a stack of lines with nothing between them (Austin's chat,
@@ -4289,6 +4292,32 @@ function liveCompaction(drawn: readonly AcpmuxRow[]): AcpmuxRow | undefined {
       return undefined;
   }
   return undefined;
+}
+
+/// A compaction still running at the chat's end with no turn live (an auto compaction the harness
+/// ran after its turn ended, the cache timer's, a chat whose first record is one): the same
+/// icon-less shimmer line a running turn's compaction folds into (`codexLiveTurn`), never the note's
+/// spinner row, so every compaction reads one way (Leo, 2026-11-29: "this is some sort of weird
+/// special compact that occurs out-of turn that doesnt have the same appearance as the usual
+/// non-icon glimmer"). Once it ends its note takes the line's place, as in a turn.
+export function idleCompactingLine(drawn: AcpmuxRow[], clockOffset: number): AcpmuxRow[] {
+  const row = drawn.at(-1);
+  if (row?.kind !== "compaction" || row.compaction?.state !== "running") return drawn;
+  // A live turn already draws its own line: one line at most.
+  if (drawn.some((other) => other.id === LIVE_THINKING)) return drawn;
+  const line: AcpmuxRow = {
+    id: LIVE_THINKING,
+    frame: `${LIVE_THINKING}:${row.id}`,
+    version: 1,
+    at: row.at + clockOffset,
+    kind: THINKING,
+    below: true,
+    verbKey: row.id,
+    liveState: "compacting",
+    liveCompaction: row.compaction,
+    doingAt: row.at + clockOffset,
+  };
+  return [...drawn.slice(0, -1), line];
 }
 
 /// A prompt that is the harness's /compact, with or without its instructions ("/compact keep the
