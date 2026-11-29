@@ -80,8 +80,9 @@ impl Hub {
             }
         };
         let mut cmux = tools.tool_rows(claude, claude);
-        let all =
-            crate::agent_tools::lists_all_tools(&meta.harness, profile, &profile.env, &meta.cwd);
+        let all = crate::session_manifest::all_tools(meta.manifest.as_ref(), &meta.cwd, || {
+            crate::agent_tools::lists_all_tools(&meta.harness, profile, &profile.env, &meta.cwd)
+        });
         let source_tools = tools.listing(all);
         // ACP receives its immutable server list without Claude's off switch.
         let source_tools =
@@ -250,7 +251,7 @@ impl Hub {
             session.route_switch.store(true, Ordering::SeqCst);
             "afterTurn"
         };
-        let tools = session.meta().tools;
+        let tools = session.read_meta(|m| m.tools.clone());
         Ok(json!({
             "sessionId": session.id,
             "tools": tools.rows,

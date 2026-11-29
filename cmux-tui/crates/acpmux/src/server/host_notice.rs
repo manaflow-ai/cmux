@@ -40,8 +40,11 @@ pub fn line(text: &str) -> Result<String, RpcError> {
 
 /// Appends the notice to every live session here; returns how many got it.
 pub fn append_all(hub: &Hub, text: &str) -> usize {
-    let live: Vec<_> =
-        hub.sessions().into_iter().filter(|s| s.meta().status != SessionStatus::Closed).collect();
+    let live: Vec<_> = hub
+        .sessions()
+        .into_iter()
+        .filter(|s| s.read_meta(|m| m.status) != SessionStatus::Closed)
+        .collect();
     for s in &live {
         hub.append(s, "mux", KIND, json!({"text": text, "source": "cloud"}));
     }
@@ -64,18 +67,5 @@ pub(super) async fn handle(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Resul
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_notice_is_one_bounded_line() {
-        assert_eq!(
-            line("  Machine grew to 4 vCPU / 8 GiB ").unwrap(),
-            "Machine grew to 4 vCPU / 8 GiB"
-        );
-        assert!(line("").is_err());
-        assert!(line("a\nb").is_err());
-        assert!(line(&"x".repeat(MAX_CHARS)).is_ok());
-        assert!(line(&"x".repeat(MAX_CHARS + 1)).is_err());
-    }
-}
+#[path = "host_notice_tests.rs"]
+mod tests;

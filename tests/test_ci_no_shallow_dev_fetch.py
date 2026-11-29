@@ -59,11 +59,17 @@ FETCH = re.compile(r"\bfetch\b")
 # Lines that make a new repository or a submodule shallow, not the caller's checkout.
 NEW_REPOSITORY = re.compile(r"\bclone\b|\bsubmodule\b")
 SHALLOW_CHECK = re.compile(r"is-shallow-repository|is_shallow|isShallow|shallow_file")
+# A line that declares a --depth option (argparse, a usage string) names the flag; it fetches nothing.
+FLAG_DEFINITION = re.compile(r"\badd_argument\(")
 # Scripts whose depth-limited fetches target a repository the script created
 # itself (git init into a temp or cache directory), never the caller's clone.
 OWN_REPOSITORY = {
+    "scripts/measure/warm-tree.sh": "fetches into its own `git init --bare` scratch repository ($gitsrc)",
+    "scripts/cmux-next/media/whats-new-clips.py": "pr_media_git_files fetches pr-media into its own `git init --bare` "
+                                                  "scratch repository",
     "cmux-tui/build-support/notices/fetch_crates.py": "fetches into a fresh `git init` cache directory",
     "scripts/ci/macos-cross.sh": "fetches into a directory it just ran `git init` in",
+    "scripts/measure/screen-stream-eval/rate-sweep.py": "fetches into its own `git init` source directory (work/src)",
     "images/cmux-vm/image-roll-record.sh": "fetches only into its own `git init` temp directory of the record branch",
     "scripts/cmux-next/cloud-journey-proof-record.sh": "fetches only into its own `git init` temp directory of the proof branch",
     "scripts/pr-media.py": "fetches only into its own `git init --bare` cache clone of the media branch",
@@ -72,7 +78,6 @@ OWN_REPOSITORY = {
         "clean_merge_tree fetches into a scratch `git init --bare` TemporaryDirectory it just made (#44253)",
     "scripts/cmux-next/base_autofix_pushed_exports.py":
         "remote_history fetches into a scratch `git init --bare` repository it just made, then deletes it",
-    "scripts/cmux-next/generate-third-party-notices.sh": "fetches into fresh `git init` cache directories",
     "scripts/cmux-next/notices/ghosttykit_repin.py": "fetches into a fresh `git init` cache directory",
     "scripts/cmux-next/notices/vt_link_graph.py": "fetches into a fresh `git init` temp directory",
     "scripts/cmux_agent_cursor_vendor.py": "fetches into a fresh `git init` temp directory",
@@ -80,16 +85,26 @@ OWN_REPOSITORY = {
     "scripts/ci/base_red_excuse.py": "git_text fetches only into its own `git init --bare` cache repository under source_cache(), never the caller's clone",
     "scripts/ci/cmux_next_base_merge_carry.py":
         "clean_merge_tree fetches only into a scratch `git init --bare` temporary directory it just made",
+    "scripts/measure/warm-tree.sh": "fetches only into its own `git init --bare` repository under the measurement root",
+    "scripts/measure/git-carry-ready.sh": "run_deepen deepens only its own throwaway borrow clone $d, never the caller's checkout",
     "scripts/measure/agent-loop.sh": "fetch_tree fetches into $tree right after its own `git init` there",
+    "scripts/measure/lane-start-qos-macos.sh":
+        "fetch_arm fetches only into the `git init --bare` directory it just made under the measurement root",
     "scripts/measure/tab-switch.sh":
         "require_submodule_refs fetches only into its own `git init --bare` probe under the step's temp directory",
     "scripts/measure/screen-stream-eval/rd-netem-linux.py": "build fetches each commit into a fresh `git init` temp directory",
-    "cmux-tui/scripts/sync_bench.py":
-        "fetch_repo and build_here fetch only into repositories they `git init` under the bench root",
+    "scripts/measure/screen-stream-eval/rate-sweep.py": "build_all fetches into its own work/src, which it `git init`s on its first run",
     "scripts/cmux-next/swift-logic-pr-status.py":
         "merge_base and swift_trees fetch only into `git init --bare` repositories partial_repo just made in its work dir",
+    "scripts/ci/ci_receipt.py": "the compare read fetches only into a `git init --bare` temporary repository it just made",
+    "scripts/cmux-next/media/whats-new-clips.py":
+        "pr_media_git_files fetches only into a `git init --bare` TemporaryDirectory it just made (#67261)",
+    "scripts/ci/cmux-next-steps/dev-landing-place-place-the-compile.sh":
+        "fetches only into the `git init --bare` $GAP_REPO it just made",
     "webviews/src/agent-session/acpmux/session-info/commandRules.ts":
         "runs no git: it names a shown command line in words, and lists `git clone`'s --depth as a flag to skip",
+    "scripts/cmux-next/media/whats-new-clips.py":
+        "pr_media_git_files fetches only into a `git init --bare` TemporaryDirectory it just made (#67261)",
 }
 
 
@@ -149,7 +164,7 @@ def unguarded_depth_fetches(text: str) -> list[int]:
     for index, line in enumerate(lines):
         if SHALLOW_CHECK.search(line):
             guarded = True
-        if not DEPTH.search(line) or NEW_REPOSITORY.search(line):
+        if not DEPTH.search(line) or NEW_REPOSITORY.search(line) or FLAG_DEFINITION.search(line):
             continue
         # A fetch call split over lines keeps its arguments within a few lines of `fetch`.
         window = lines[max(0, index - 3):index + 1]
@@ -201,6 +216,8 @@ class NoShallowDevFetchTests(unittest.TestCase):
         self.assertEqual(unguarded_depth_fetches(guarded), [])
         self.assertEqual(unguarded_depth_fetches('git clone --depth 1 "$url" "$dir"\n'), [])
         self.assertEqual(unguarded_depth_fetches('git submodule update --init --depth 1 ghostty\n'), [])
+        # An option declaration whose help text says "fetch" is not a fetch (scripts/measure/memory_bisect.py).
+        self.assertEqual(unguarded_depth_fetches('p.add_argument("--depth", type=int, help="first fetch depth")\n'), [])
 
     def test_fetch_complexity_base_keeps_a_full_clone_full(self):
         script = ROOT / "scripts/ci/fetch-complexity-base.sh"

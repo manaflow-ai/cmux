@@ -86,8 +86,10 @@ const TAKES_VALUE: &[&str] = &[
     "--cwd",
     "--from-folder",
     "--environment",
+    "--provider",
     "--account",
     "--name",
+    "--chat-name",
     "--target",
     "--timeout",
 ];
@@ -125,6 +127,8 @@ pub(super) struct Request {
     /// `--environment ID|NAME`: the Cloud environment (`env_…`, or its name) a new machine boots in
     /// (`cloud new-machine --environment`).
     pub environment: Option<String>,
+    /// `--provider gcp|own-host|freestyle`: the infrastructure provider for a new machine.
+    pub provider: Option<String>,
     /// `--account user:ID|team:ID` (or `user:ID|personal`, `cmux_cloud_api::sandbox::account_scope`):
     /// nothing starts unless the app is signed in to that account, and the prompt goes only to a
     /// machine that account's list shows. The daemon's sandboxed Runs pass the Run's own.
@@ -132,6 +136,9 @@ pub(super) struct Request {
     pub machine: Machine,
     pub wait: bool,
     pub timeout: Duration,
+    /// `--timeout` was given: it bounds every step, with or without a prompt and `--wait`, so a caller that bounds
+    /// the command gets the answer naming the step it stopped in, never a kill with nothing said.
+    pub bounded: bool,
     /// `--make-room`: at a machine cap, free the machine the refusal offers (cap.rs [`cap::room`])
     /// and start again once.
     pub make_room: bool,
@@ -140,6 +147,16 @@ pub(super) struct Request {
     pub until: Option<Instant>,
     /// `--allow-large`: copy `from_folder` even past the copy's limits (link/sync_cli/size_cap.rs).
     pub allow_large: bool,
+    /// `--timings`: the answer's `stages` as a table on stderr (start_stages.rs).
+    pub timings: bool,
+    /// `--no-focus` (the CLI's word for it: `workspace create`, `agent start`, `app open`): every app
+    /// step runs with `focus: false`, so the start never shows its workspace, selects its tab, raises a
+    /// window or moves focus in the person's app; the steps and their timings are the same. An agent's
+    /// or a probe's start passes it (Leo: "you guys kept fighting focus"). Without it nothing changes.
+    pub no_focus: bool,
+    /// `--chat-name NAME [--force]`: the chat's own name on the machine (its row in every list,
+    /// `cmux chat send NAME`), apart from `--name`, which names the machine.
+    pub chat_name: Option<ChatName>,
 }
 
 // One `Parsed` is made per command line and taken apart at once, so the size gap between `Help`
@@ -211,7 +228,20 @@ pub(super) fn start(global: &GlobalArgs, request: &Request) -> i32 {
     // A folder's size never stops a start: one past what a copy sends whole goes as a first pass
     // (`size_cap`; Leo, 2026-11-15: "why are you guys still blocking on these?").
     let mut runner = SelfRunner::new(global);
-    let outcome = run(&mut runner, request);
+    // No app named and a cmux credential in the environment: the cmux API answers the app's
+    // verbs (direct.rs), so a machine with no signed-in app starts the same chat.
+    let outcome = match direct::Route::choose(global, |key| std::env::var(key).ok()) {
+        direct::Route::App => run(&mut runner, request),
+        direct::Route::Direct => match direct::Api::from_env(|key| std::env::var(key).ok()) {
+            Ok(mut api) => {
+                run(&mut direct::DirectRunner { inner: &mut runner, cloud: &mut api }, request)
+            }
+            Err(error) => Outcome::Failed { error, exit: 2 },
+        },
+    };
+    if let Outcome::Done(answer) = &outcome {
+        super::start_stages::print_table(request.timings, answer);
+    }
     report(&outcome, global.output)
 }
 
@@ -234,16 +264,25 @@ pub(super) fn send_existing(
         cwd: None,
         from_folder: None,
         environment: None,
+        provider: None,
         account: None,
         machine: Machine::Target(machine_id.to_owned()),
         wait,
         timeout: timeout.unwrap_or(DEFAULT_TIMEOUT).min(MAX_TIMEOUT),
         make_room: false,
+        bounded: false,
         until: None,
         allow_large: false,
+        timings: false,
+        no_focus: false,
+        chat_name: None,
     };
     let mut runner = SelfRunner::new(global);
-    report(&send_to(&mut runner, &request, machine_id, session), global.output)
+    // With CMUX_CLOUD_ACCESS_TOKEN and no app named, the exec goes through the cmux API (direct.rs).
+    let outcome = direct::on_route(global, &mut runner, |runner| {
+        send_to(runner, &request, machine_id, session)
+    });
+    report(&outcome, global.output)
 }
 
 /// The newest records `cmux chat read` reads of a chat on a Cloud VM, in one exec.
@@ -259,7 +298,10 @@ pub(super) fn read_existing(
     limit: usize,
 ) -> i32 {
     let mut runner = SelfRunner::new(global);
-    match read_on(&mut runner, machine_id, session, after, limit) {
+    let outcome = direct::on_route(global, &mut runner, |runner| {
+        read_on(runner, machine_id, session, after, limit)
+    });
+    match outcome {
         Outcome::Done(page) => super::wire::print_local_success(&page, global.output),
         Outcome::Failed { error, exit } => {
             super::wire::print_local_error(&error, global.output, exit)
@@ -318,7 +360,10 @@ pub(super) fn wait_existing(
     timeout: Duration,
 ) -> i32 {
     let mut runner = SelfRunner::new(global);
-    report(&wait_on(&mut runner, machine_id, session, timeout), global.output)
+    let outcome = direct::on_route(global, &mut runner, |runner| {
+        wait_on(runner, machine_id, session, timeout)
+    });
+    report(&outcome, global.output)
 }
 
 /// [`wait_existing`]'s wait: the newest turn (any seq after 0), within `timeout`.
@@ -337,13 +382,18 @@ pub(super) fn wait_on(
         cwd: None,
         from_folder: None,
         environment: None,
+        provider: None,
         machine: Machine::Target(machine_id.to_owned()),
         wait: true,
         timeout: timeout.min(MAX_TIMEOUT),
         make_room: false,
         account: None,
+        bounded: false,
         until: None,
         allow_large: false,
+        timings: false,
+        no_focus: false,
+        chat_name: None,
     };
     let answer = json!({
         "machine_id": machine_id,
@@ -383,7 +433,13 @@ fn send_to(runner: &mut dyn Runner, request: &Request, machine_id: &str, session
         deadline,
         &mut progress,
     );
-    if deadline.passed(runner) { progress.late(request) } else { outcome }
+    if deadline.passed(runner) && !waited_out(&outcome) { progress.late(request) } else { outcome }
+}
+
+/// Whether `outcome` is the wait's own `chat.wait_timeout`: it holds what the wait learned (a capacity wait, the
+/// failed turn the next status read starts after), which [`Progress::late`]'s copy from before the wait lacks.
+fn waited_out(outcome: &Outcome) -> bool {
+    matches!(outcome, Outcome::Failed { error, .. } if error["code"] == "chat.wait_timeout")
 }
 
 /// The command that sends to `session` on `machine_id` again (`cmux chat send`): never a start, which would
@@ -420,6 +476,16 @@ pub(super) fn app_machines(global: &GlobalArgs) -> Result<Value, Value> {
 /// One app Cloud verb run as this binary's own `--json` step: its `result`, or its error object
 /// (`cmux vm exec dev -- CMD` reads `exit_code`, `stdout` and `stderr` from it).
 pub(super) fn app_step(global: &GlobalArgs, args: &[String]) -> Result<Value, Value> {
+    app_step_with_options(global, args, false)
+}
+
+/// Runs one app verb, optionally asking `action.run` to join an existing keyed run without
+/// claiming a missing key.
+pub(super) fn app_step_with_options(
+    global: &GlobalArgs,
+    args: &[String],
+    join_only: bool,
+) -> Result<Value, Value> {
     let mut globals = forwarded_globals(global);
     // One step, so the caller's key is this step's: a retry with it does not run it twice.
     if let Some(key) = &global.idempotency_key {
@@ -427,8 +493,35 @@ pub(super) fn app_step(global: &GlobalArgs, args: &[String]) -> Result<Value, Va
     }
     let mut runner = SelfRunner { globals, ..SelfRunner::new(global) };
     let mut args = args.to_vec();
+    if join_only {
+        args.push("--join-only".to_owned());
+    }
     args.push("--json".to_owned());
     step_result(&runner.cmux(&args))
+}
+
+/// One app Cloud verb run as this binary's own `--json` step with every one of the caller's globals (`--session` and
+/// `--machine` too, so the step reaches the app the caller named or is refused as the caller would be), as it ran.
+pub(super) fn app_step_as_caller(global: &GlobalArgs, args: &[String]) -> Ran {
+    let mut runner = SelfRunner { globals: caller_globals(global), ..SelfRunner::new(global) };
+    let mut args = args.to_vec();
+    args.push("--json".to_owned());
+    runner.cmux(&args)
+}
+
+/// Every global a step run as the caller is given: [`forwarded_globals`], `--session`, `--machine` and the key.
+pub(super) fn caller_globals(global: &GlobalArgs) -> Vec<String> {
+    let mut globals = forwarded_globals(global);
+    if let Some(session) = &global.session {
+        globals.extend(["--session".to_owned(), session.clone()]);
+    }
+    if let Some(machine) = &global.machine {
+        globals.extend(["--machine".to_owned(), machine.clone()]);
+    }
+    if let Some(key) = &global.idempotency_key {
+        globals.extend(["--idempotency-key".to_owned(), key.clone()]);
+    }
+    globals
 }
 
 /// `rest` without the output flags the global scan left in it, which set `output`. A value of
@@ -478,13 +571,18 @@ pub(super) fn parse(
     let mut cwd = None;
     let mut from_folder = None;
     let mut environment = None;
+    let mut provider = None;
     let mut account = None;
     let mut name = None;
     let mut target = None;
     let mut wait = false;
     let mut make_room = false;
     let mut allow_large = false;
+    let mut timings = false;
+    let mut no_focus = false;
+    let (mut chat_name, mut force) = (None, false);
     let mut timeout = DEFAULT_TIMEOUT;
+    let mut timeout_given = false;
     let (mut effort, mut mode, mut no_folder) = (None, None, false);
     // The prompt came after `--`: text, so `-- -` is "-", not stdin.
     let mut literal = false;
@@ -516,15 +614,21 @@ pub(super) fn parse(
             "--cwd" => cwd = Some(value()?),
             "--from-folder" => from_folder = Some(value()?),
             "--environment" => environment = Some(value()?),
+            "--provider" => provider = Some(provider_word(&value()?)?),
             "--account" => account = Some(value()?),
             "--name" => name = Some(value()?),
+            "--chat-name" => chat_name = Some(value()?),
+            "--force" => force = true,
             "--target" => target = Some(value()?),
             "--timeout" => {
                 timeout = super::chat_send::timeout_value(&value()?)?.min(MAX_TIMEOUT);
+                timeout_given = true;
             }
             "--wait" => wait = true,
             "--make-room" => make_room = true,
             "--allow-large" => allow_large = true,
+            "--timings" => timings = true,
+            "--no-focus" => no_focus = true,
             "--no-wait" => wait = false,
             // `-- TEXT`: the prompt, read as text even when it starts with `-`.
             "--" if inline.is_none() => match words.get(index.saturating_add(1)..) {
@@ -593,6 +697,24 @@ pub(super) fn parse(
             "--environment makes a new machine; not with --target, whose environment is set",
         ));
     }
+    if provider.is_some() && target.is_some() {
+        return Err(UsageError::new(
+            "--provider makes a new machine; not with --target, whose provider cannot be verified",
+        ));
+    }
+    let chat_name = match chat_name.map(|word| word.trim().to_owned()) {
+        Some(name) => {
+            acpmux::session_name::validate(&name)
+                .map_err(|why| UsageError::new(format!("--chat-name {name:?}: {why}")))?;
+            Some(ChatName { name, force })
+        }
+        None if force => {
+            return Err(UsageError::new(
+                "--force takes a chat name another chat holds: give it with --chat-name NAME",
+            ));
+        }
+        None => None,
+    };
     let machine = match (name, target) {
         (Some(_), Some(_)) => return Err(UsageError::new("give --name or --target, not both")),
         (Some(name), None) if name.trim().is_empty() => {
@@ -617,13 +739,18 @@ pub(super) fn parse(
         cwd,
         from_folder,
         environment,
+        provider,
         account,
         machine,
         wait,
         timeout,
         make_room,
+        bounded: timeout_given,
         until: None,
         allow_large,
+        timings,
+        no_focus,
+        chat_name,
     })))
 }
 
@@ -687,9 +814,29 @@ pub(super) trait Runner {
         let _ = until;
         self.cmux(args)
     }
+    /// [`Runner::cmux_by`], whose `until` may move: when it comes with the child still running, `later` is asked
+    /// (with this runner, for steps of its own), and a later instant it names is the child's new end, asked again
+    /// when that one comes ([`fresh::Boot`]: a new machine still booting is waited on). A runner that cannot keep a
+    /// child running while it asks runs it as [`Runner::cmux_by`].
+    fn cmux_by_unless(
+        &mut self,
+        args: &[String],
+        until: Instant,
+        later: &mut dyn FnMut(&mut dyn Runner) -> Option<Instant>,
+    ) -> Ran {
+        let _ = later;
+        self.cmux_by(args, until)
+    }
     /// One line of progress while the run goes on (on stderr: never part of the answer), so a start that gives up a
     /// machine and tries another is never a silent wait.
     fn say(&mut self, _line: &str) {}
+    /// The run reached the start mark `name` (start_stages.rs [`super::start_stages::MARKS`]); a runner that times
+    /// nothing ignores it.
+    fn stage(&mut self, _name: &str) {}
+    /// A step starts (`cloud start-session`, `link send`, an app call), `at_ms` into the run: with `--json`, one
+    /// `{"step", "at_ms"}` line on stderr (never part of the answer), so a start a caller kills mid-step left the
+    /// step it stalled in as its last stderr line, never a silent wait. A runner that says nothing ignores it.
+    fn step_begins(&mut self, _step: &str, _at_ms: u128) {}
     /// One app control call (`cloud.machine_stream`): its result, or the app's refusal. None: no app answered on a
     /// socket (a runner that reaches none).
     fn app(
@@ -716,6 +863,17 @@ pub(super) trait Runner {
         wait: Duration,
     ) -> Result<Value, link_wait::Failure> {
         link_wait::observe(std::path::Path::new(socket), surface, after, wait)
+    }
+    /// The first prompt to a chat tab over the machine's link stream `socket` ([`link_wait::send`]).
+    fn send_link(
+        &mut self,
+        socket: &str,
+        surface: u64,
+        prompt_id: &str,
+        text: &str,
+        wait: Duration,
+    ) -> Result<Value, link_wait::SendFailure> {
+        link_wait::send(std::path::Path::new(socket), surface, prompt_id, text, wait)
     }
     /// The copy of `folder` (a `--from-folder`), estimated and decided (whole, first pass or seed)
     /// before any machine is made for it (link/sync_cli/estimate.rs): `null` when it could not be
@@ -802,10 +960,32 @@ impl Runner for SelfRunner {
         }
     }
 
+    fn cmux_by_unless(
+        &mut self,
+        args: &[String],
+        until: Instant,
+        later: &mut dyn FnMut(&mut dyn Runner) -> Option<Instant>,
+    ) -> Ran {
+        let command = match self.step(args) {
+            Ok(command) => command,
+            Err(ran) => return ran,
+        };
+        // Never past the runner's own deadline, however far `later` moves it.
+        let own = self.until;
+        let cap = move |at: Instant| own.map_or(at, |own| own.min(at));
+        internal::bounded::output_by_unless(command, cap(until), &mut || later(self).map(cap))
+    }
+
     fn say(&mut self, line: &str) {
         match self.global.output {
             OutputMode::Human => eprintln!("{line}"),
             _ => eprintln!("{}", json!({"progress": line})),
+        }
+    }
+
+    fn step_begins(&mut self, step: &str, at_ms: u128) {
+        if !matches!(self.global.output, OutputMode::Human) {
+            eprintln!("{}", json!({"step": step, "at_ms": at_ms}));
         }
     }
 
@@ -836,8 +1016,7 @@ impl Runner for SelfRunner {
     }
 
     fn fresh_name(&mut self) -> String {
-        // The app reads this shape as generated (`record::is_generated_name`), never as a title.
-        cmux_cloud_machine::record::chat_machine_name(&uuid::Uuid::new_v4().simple().to_string())
+        fresh_machine_name()
     }
 
     fn app(
@@ -854,6 +1033,12 @@ impl Runner for SelfRunner {
         let mut stream = super::app::connect_command(&self.global).ok()?;
         super::app::request_by(&mut stream, method, params, timeout, self.until).ok()
     }
+}
+
+/// A new machine's name for [`Runner::fresh_name`] (also the Chief's `cloud_chat_start`, mcp/cloud_tools.rs).
+pub(super) fn fresh_machine_name() -> String {
+    // The app reads this shape as generated (`record::is_generated_name`), never as a title.
+    cmux_cloud_machine::record::chat_machine_name(&uuid::Uuid::new_v4().simple().to_string())
 }
 
 /// The globals a step needs to reach the same app.
@@ -883,14 +1068,17 @@ fn failed(code: &str, message: impl Into<String>, details: Value, exit: i32) -> 
     }
 }
 
+/// A step's printed JSON: the whole text, or else its last line that is JSON.
+pub(super) fn step_json(text: &str) -> Option<Value> {
+    let text = text.trim();
+    serde_json::from_str::<Value>(text).ok().or_else(|| {
+        text.lines().rev().find_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
+    })
+}
+
 /// The app's answer to one `--json` step: its `result`, or its error object.
 pub(super) fn step_result(ran: &Ran) -> Result<Value, Value> {
-    let parsed = |text: &str| -> Option<Value> {
-        let text = text.trim();
-        serde_json::from_str::<Value>(text).ok().or_else(|| {
-            text.lines().rev().find_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
-        })
-    };
+    let parsed = step_json;
     if ran.code == 0
         && let Some(value) = parsed(&ran.stdout)
     {
@@ -920,6 +1108,11 @@ pub(super) fn again_command(request: &Request, machine: &Machine) -> String {
     {
         words.push(format!("--environment {}", shell_quote(environment)));
     }
+    if let Some(provider) =
+        request.provider.as_ref().filter(|_| !matches!(machine, Machine::Target(_)))
+    {
+        words.push(format!("--provider {}", shell_quote(provider)));
+    }
     if request.agent != "claude" {
         words.push(format!("--agent {}", request.agent));
     }
@@ -944,6 +1137,15 @@ pub(super) fn again_command(request: &Request, machine: &Machine) -> String {
     }
     if request.wait {
         words.push("--wait".to_owned());
+    }
+    if request.no_focus {
+        words.push("--no-focus".to_owned());
+    }
+    if let Some(chat) = &request.chat_name {
+        words.push(format!("--chat-name {}", shell_quote(&chat.name)));
+        if chat.force {
+            words.push("--force".to_owned());
+        }
     }
     words.push("--json".to_owned());
     words.join(" ")
@@ -1050,8 +1252,14 @@ pub(super) fn start_stage(runner: &mut dyn Runner, started: &Value) -> StartStag
             machine_id: at(row, "machine_id").as_str().map(str::to_owned).or(id),
             status: at(row, "status").as_str().map(str::to_owned),
             listed: true,
-            // A failed machine's own error (`list-machines`' `error`), e.g. the VM API's machine cap.
-            reason: at(row, "error").get("message").and_then(Value::as_str).map(str::to_owned),
+            // A failed machine's own error (`list-machines`' `error`), e.g. the VM API's machine cap;
+            // else a create the server still retries (`pending_error`), e.g. the provider's VM
+            // start capacity, so a pending start names why instead of only waiting out its time.
+            reason: at(row, "error")
+                .get("message")
+                .or_else(|| at(row, "pending_error").get("message"))
+                .and_then(Value::as_str)
+                .map(str::to_owned),
             ..StartStage::default()
         };
     }
@@ -1074,8 +1282,8 @@ pub(super) fn start_stage(runner: &mut dyn Runner, started: &Value) -> StartStag
     }
 }
 
-/// `--timeout` as one deadline from the command's start, for a `--wait` with a prompt (none otherwise: without a
-/// turn to wait on, `--timeout` bounds nothing). Every step that does I/O or pauses checks it first and gets at
+/// `--timeout` as one deadline from the command's start, for a `--wait` with a prompt or a `--timeout` given (none
+/// otherwise: the default bounds only a turn waited on). Every step that does I/O or pauses checks it first and gets at
 /// most what is left of it; a step that answers after it is a timeout, never a success.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Deadline(Option<Instant>);
@@ -1085,7 +1293,7 @@ impl Deadline {
         if let Some(until) = request.until {
             return Self(Some(until));
         }
-        let bounded = request.wait && request.prompt.is_some();
+        let bounded = request.bounded || (request.wait && request.prompt.is_some());
         Self(bounded.then(|| began.checked_add(request.timeout).unwrap_or(began)))
     }
 
@@ -1094,7 +1302,7 @@ impl Deadline {
         self.0.map(|end| end.saturating_duration_since(runner.now()))
     }
 
-    /// Whether it bounds anything (`--wait` with a prompt).
+    /// Whether it bounds anything (`--wait` with a prompt, or `--timeout` given).
     pub(super) fn is_bounded(self) -> bool {
         self.0.is_some()
     }
@@ -1155,6 +1363,8 @@ struct Progress {
     creation: Option<String>,
     /// The command to ask again when it is not a start (`cmux chat send SESSION`'s own send, [`send_to`]).
     again: Option<String>,
+    /// The newest turn before the send, once the send answered: the timeout's `cloud chat status --after`.
+    baseline: Option<u64>,
 }
 
 impl Progress {
@@ -1170,7 +1380,8 @@ impl Progress {
     /// with no answer keeps it: a rerun of the name then finds the create, or makes it in the environment.
     fn rerun(&self, request: &Request) -> Request {
         let environment = if self.created.is_some() { None } else { request.environment.clone() };
-        Request { environment, ..request.clone() }
+        let provider = if self.created.is_some() { None } else { request.provider.clone() };
+        Request { environment, provider, ..request.clone() }
     }
 
     /// The deadline passed during a step: that phase's timeout, whatever the step answered. Before the prompt may
@@ -1181,7 +1392,7 @@ impl Progress {
         let machine = self.machine.clone().unwrap_or_else(|| request.machine.clone());
         match (&self.chat, self.sending) {
             (Some((machine_id, session, answer)), true) => {
-                wait_timeout(request, machine_id, session, answer.clone())
+                wait_timeout(request, machine_id, session, self.baseline, answer.clone())
             }
             (None, true) => {
                 let again = again_command(request, &machine);
@@ -1216,10 +1427,16 @@ impl Progress {
 /// whatever it answered: one check here, after every step, instead of one after each call.
 pub(super) fn run(runner: &mut dyn Runner, request: &Request) -> Outcome {
     let began = runner.now();
-    let outcome = run_once(runner, request);
-    // A new machine this run made that never came up is deleted and the start runs on a fresh one (fresh.rs).
-    let outcome = fresh::replace_stuck(runner, request, began, outcome);
-    if request.make_room { make_room(runner, request, began, outcome) } else { outcome }
+    // `CMUX_CLOUD_FAULT` (start_fault.rs, unset by default): the probe's fault drill answers that class's error in
+    // place of this start, so the table below is measured on it against production.
+    let outcome = start_fault::take()
+        .map_or_else(|| run_once(runner, request), |class| start_fault::error(class, request));
+    // Every failure goes through the one recovery table (recover.rs): a new machine this run made that never came
+    // up starts on a fresh one (fresh.rs), a machine still starting is started on again within the deadline, and
+    // `--make-room` frees a machine at a cap. A class with no action is the person's, unchanged.
+    let outcome = recover::recover(runner, request, began, outcome);
+    // One trace id per start, from tap to first text (start_stages.rs `traced`).
+    super::start_stages::traced(super::account_limit::explain_outcome(outcome, &request.agent))
 }
 
 /// `--make-room` after a cap refusal: free the machine the refusal offers, then start once more. A
@@ -1265,7 +1482,11 @@ fn make_room(
     } else {
         room
     };
-    if let Err(refused) = step_result(&runner.cmux(&room.command())) {
+    // A delete of a machine that is already gone made the room all the same (deleted in the meantime, or the
+    // fault drill's id no machine has, start_fault.rs): the start runs again.
+    if let Err(refused) = step_result(&runner.cmux(&room.command()))
+        && !(!room.archive && machine_gone(&refused))
+    {
         let message = at(&refused, "message").as_str().unwrap_or("it was refused").to_owned();
         return failed(
             "cloud.make_room_failed",
@@ -1286,12 +1507,20 @@ fn make_room(
             1,
         );
     }
-    // The rerun makes a new machine too: one that never comes up is replaced the same way (fresh.rs).
-    // The rerun keeps the run's one deadline: `--timeout` counts from the command's start, not from here.
+    // The rerun makes a new machine too: one that never comes up is replaced the same way, by the recovery table
+    // that called this (recover.rs). The rerun keeps the run's one deadline: `--timeout` counts from the command's
+    // start, not from here.
     let until = request.until.or(Deadline::of(request, began).0);
     let again = Request { make_room: false, until, ..request.clone() };
-    let outcome = run_once(runner, &again);
-    fresh::replace_stuck(runner, &again, began, outcome)
+    run_once(runner, &again)
+}
+
+/// Whether a machine step was refused because no such machine is left (an app action's `not_found` too).
+fn machine_gone(error: &Value) -> bool {
+    matches!(
+        at(error, "code").as_str(),
+        Some("cloud.machine.not_found" | "vm_not_found" | "not_found")
+    )
 }
 
 fn run_once(runner: &mut dyn Runner, request: &Request) -> Outcome {
@@ -1299,8 +1528,25 @@ fn run_once(runner: &mut dyn Runner, request: &Request) -> Outcome {
     let mut progress = Progress::default();
     let mut timed = Timed::new(runner);
     let mut outcome = steps(&mut timed, request, deadline, &mut progress);
-    if deadline.passed(&mut timed) {
+    // Rollback follows a definitive refusal. Its receipt must survive a deadline crossed
+    // during deletion, rather than suggesting the caller retry on a machine we just deleted.
+    let rolled_back = matches!(&outcome, Outcome::Failed { error, .. }
+        if error.pointer("/details/cleanup").is_some());
+    if deadline.passed(&mut timed) && !rolled_back && !waited_out(&outcome) {
         outcome = progress.late(request);
+        // The step the deadline passed in, by name, so a stall says where it stalled (cloud.start_pending's
+        // message and `details.stopped_at`), never only that time ran out.
+        if let (Some(stopped), Outcome::Failed { error, .. }) = (timed.stopped_at(), &mut outcome) {
+            let step = at(&stopped, "step").as_str().unwrap_or_default().to_owned();
+            let secs = at(&stopped, "running_ms").as_u64().unwrap_or_default() / 1000;
+            if let Some(message) = error.get("message").and_then(Value::as_str) {
+                let message = format!("{message} (stopped in `{step}`, {secs}s into it)");
+                error["message"] = json!(message);
+            }
+            if let Some(details) = error.get_mut("details").and_then(Value::as_object_mut) {
+                details.insert("stopped_at".to_owned(), stopped);
+            }
+        }
     }
     if let (Some(id), Outcome::Done(answer)) = (progress.made.as_deref(), &mut outcome)
         && at(answer, "machine_id").as_str() == Some(id)
@@ -1318,6 +1564,13 @@ fn run_once(runner: &mut dyn Runner, request: &Request) -> Outcome {
     let stages = timed.stages();
     match &mut outcome {
         Outcome::Done(answer) => {
+            // The named marks, as cloud-journey.ts names them (start_stages.rs); `reply` once a turn's end was read.
+            let mut marks = super::start_stages::chat(&stages, &timed.marks, answer);
+            let now = timed.now();
+            if answer.get("turn").is_some() || answer.get("reply").is_some() {
+                marks.mark("reply", now);
+            }
+            answer.set("stages", marks.finish(now));
             answer.set("stages_ms", stages);
         }
         Outcome::Failed { error, .. } => {
@@ -1330,8 +1583,15 @@ fn run_once(runner: &mut dyn Runner, request: &Request) -> Outcome {
                         details.entry("machine_name").or_insert_with(|| json!(name));
                     }
                 }
-                // A failure after this run made its machine names it, so the caller can delete it.
-                if let Some(id) = &progress.made {
+                // A failure names its new machine for caller cleanup only when rollback has not deleted it.
+                let deleted =
+                    details.get("cleanup").and_then(|c| c.get("deleted")) == Some(&json!(true));
+                // Unlike a same-name create already in flight, this run's accepted create
+                // proves its provider choice. Recovery can safely pin that surviving machine.
+                if progress.created.is_some() && !deleted {
+                    details.insert("creation_accepted".to_owned(), json!(true));
+                }
+                if let Some(id) = progress.made.as_ref().filter(|_| !deleted) {
                     details.insert("machine_id".to_owned(), json!(id));
                     details.insert("new_machine".to_owned(), json!(true));
                 }
@@ -1339,147 +1599,6 @@ fn run_once(runner: &mut dyn Runner, request: &Request) -> Outcome {
         }
     }
     outcome
-}
-
-/// At most this many steps in `stages_ms`; a long wait's polls past it are counted, not listed.
-const STAGES_KEPT: usize = 48;
-
-/// A [`Runner`] that times each step it runs: its words (`cloud start-session`), when it began and how long it took,
-/// in milliseconds since the run began.
-struct Timed<'a> {
-    inner: &'a mut dyn Runner,
-    began: Instant,
-    stages: Vec<Value>,
-    more: usize,
-}
-
-impl<'a> Timed<'a> {
-    fn new(inner: &'a mut dyn Runner) -> Self {
-        let began = inner.now();
-        Self { inner, began, stages: Vec::new(), more: 0 }
-    }
-
-    /// A step that is not a `cmux` child (an app call, a link wait), from `from` to now.
-    fn mark(&mut self, step: &str, from: Instant, code: i32) {
-        let to = self.inner.now();
-        if self.stages.len() < STAGES_KEPT {
-            self.stages.push(json!({
-                "step": step,
-                "at": from.saturating_duration_since(self.began).as_millis(),
-                "ms": to.saturating_duration_since(from).as_millis(),
-                "code": code,
-            }));
-        } else {
-            self.more += 1;
-        }
-    }
-
-    fn stages(&mut self) -> Value {
-        let total = self.inner.now().saturating_duration_since(self.began).as_millis();
-        json!({"steps": self.stages, "more_steps": self.more, "total": total})
-    }
-}
-
-impl Timed<'_> {
-    /// A `cmux` step that ran from `from` to now: its words, times, code and the app's own split of it.
-    fn record(&mut self, args: &[String], from: Instant, ran: &Ran) {
-        let to = self.inner.now();
-        if self.stages.len() < STAGES_KEPT {
-            let step = args.iter().take(2).map(String::as_str).collect::<Vec<_>>().join(" ");
-            let mut entry = json!({
-                "step": step,
-                "at": from.saturating_duration_since(self.began).as_millis(),
-                "ms": to.saturating_duration_since(from).as_millis(),
-                "code": ran.code,
-            });
-            // The app's own split of a step it times (`cloud start-session`'s `stages_ms`: the machine, its
-            // connect, the login, the tab, the agent's start), so a long step names where its time went.
-            if let Some(parts) = app_stages(ran) {
-                entry.set("parts", parts);
-            }
-            // Every clock's step, sub-steps too, the machine's own start phases and the total (`stages_detail_ms`).
-            if let Some(detail) = app_detail(ran) {
-                entry.set("detail", detail);
-            }
-            self.stages.push(entry);
-        } else {
-            self.more += 1;
-        }
-    }
-}
-
-impl Runner for Timed<'_> {
-    fn cmux(&mut self, args: &[String]) -> Ran {
-        let from = self.inner.now();
-        let ran = self.inner.cmux(args);
-        self.record(args, from, &ran);
-        ran
-    }
-
-    fn cmux_by(&mut self, args: &[String], until: Instant) -> Ran {
-        let from = self.inner.now();
-        let ran = self.inner.cmux_by(args, until);
-        self.record(args, from, &ran);
-        ran
-    }
-
-    fn say(&mut self, line: &str) {
-        self.inner.say(line);
-    }
-
-    fn pause(&mut self, duration: Duration) {
-        self.inner.pause(duration);
-    }
-
-    fn now(&mut self) -> Instant {
-        self.inner.now()
-    }
-
-    fn fresh_name(&mut self) -> String {
-        self.inner.fresh_name()
-    }
-
-    fn until(&mut self) -> Option<Instant> {
-        self.inner.until()
-    }
-
-    fn observe(
-        &mut self,
-        socket: &str,
-        surface: u64,
-        after: u64,
-        wait: Duration,
-    ) -> Result<Value, link_wait::Failure> {
-        let from = self.inner.now();
-        let answer = self.inner.observe(socket, surface, after, wait);
-        self.mark("link observe", from, i32::from(answer.is_err()));
-        answer
-    }
-
-    fn app(
-        &mut self,
-        method: &str,
-        params: Value,
-        timeout: Duration,
-    ) -> Option<Result<Value, Value>> {
-        let from = self.inner.now();
-        let answer = self.inner.app(method, params, timeout);
-        self.mark(
-            method,
-            from,
-            match &answer {
-                Some(Ok(_)) => 0,
-                Some(Err(_)) => 1,
-                None => 127,
-            },
-        );
-        answer
-    }
-
-    fn estimate(&mut self, folder: &str) -> Value {
-        // The runner's own: SelfRunner says it on stderr before the machine is asked for.
-        self.inner.estimate(folder)
-    }
 }
 
 /// The `stages_detail_ms` object a step's app answer carries: every clock's step, the machine's phases and the
@@ -1517,7 +1636,10 @@ fn steps(
         Ok(listed) => listed,
         Err(error) => return app_failure(error),
     };
-    if request.environment.is_some() || !matches!(request.machine, Machine::Target(_)) {
+    if request.environment.is_some()
+        || request.provider.is_some()
+        || !matches!(request.machine, Machine::Target(_))
+    {
         listed = loaded_list(runner, listed, deadline);
     }
     if listed.pointer("/account/signed_in") == Some(&Value::Bool(false)) {
@@ -1548,10 +1670,11 @@ fn steps(
             .and_then(|row| at(row, "machine_id").as_str().map(str::to_owned)),
         Machine::New => None,
     };
-    // `--environment` always makes a new machine (in_environment refuses an existing name first), so it has
+    // `--environment` always makes a new machine (in_configuration refuses an existing name first), so it has
     // no folder of an earlier bootstrap to wait for. A `--name` still being made is waited on until it is
     // listed, then checked like any machine.
     if request.environment.is_none()
+        && request.provider.is_none()
         && let Some(cwd) = &request.cwd
     {
         let machine = match (existing, &request.machine) {
@@ -1575,12 +1698,13 @@ fn steps(
         }
     }
     let mut wanted = request.machine.clone();
-    if request.environment.is_some() && deadline.passed(runner) {
+    if (request.environment.is_some() || request.provider.is_some()) && deadline.passed(runner) {
         return out_of_time(request, &request.machine, Value::Null);
     }
-    if let Some(environment) = &request.environment {
-        match in_environment(runner, request, environment, &listed, deadline, progress) {
+    if request.environment.is_some() || request.provider.is_some() {
+        match in_configuration(runner, request, &listed, deadline, progress) {
             Ok(id) => {
+                runner.stage("created");
                 progress.made = Some(id.clone());
                 progress.machine = Some(Machine::Target(id.clone()));
                 wanted = Machine::Target(id);
@@ -1595,7 +1719,7 @@ fn steps(
     {
         return outcome;
     }
-    // The fresh name a new machine gets (no listed machine or create has it): a start-session machine of that name is this run's.
+    // The fresh name a new machine gets (no listed machine or create has it).
     let mut fresh = None;
     let machine = match &wanted {
         Machine::New => {
@@ -1608,6 +1732,7 @@ fn steps(
         }
         other => other.clone(),
     };
+    let own = fresh::own(fresh.as_ref(), request, &machine, &listed);
     progress.machine = Some(machine.clone());
     // A turn to wait on and no time left for it: nothing starts, and a machine made so far
     // is there for the same ask again.
@@ -1633,25 +1758,51 @@ fn steps(
     if let Some(folder) = &request.from_folder {
         start.extend(["--from-folder".to_owned(), folder.clone()]);
     }
+    if request.no_focus {
+        start.push("--no-focus".to_owned());
+    }
     start.push("--json".to_owned());
-    // On a machine this run makes for itself, the start is bounded and a stuck machine is given up (fresh.rs); a
+    // On `own`, the start is bounded and a stuck machine is given up (fresh.rs); a
     // `--from-folder` start's copy runs inside the step, so only the app's own stuck answer counts there.
-    let bound = fresh
+    // A machine still booting at the bound (a cold create: no spare) is waited on while it boots (fresh::Boot).
+    let mut boot = own
         .as_ref()
         .filter(|_| request.from_folder.is_none())
-        .map(|_| fresh::start_until(runner, deadline));
-    let ran = match bound {
-        Some(until) => runner.cmux_by(&start, until),
+        .map(|name| fresh::Boot::new(runner, name, deadline));
+    let ran = match &mut boot {
+        Some(boot) => {
+            let until = boot.until;
+            runner.cmux_by_unless(&start, until, &mut |runner| boot.later(runner))
+        }
         None => runner.cmux(&start),
     };
-    if let Some(name) = &fresh
-        && let Some(stuck) = fresh::stuck(runner, &ran, bound, name, deadline)
+    if let Some(name) = &own
+        && let Some(stuck) = fresh::stuck(runner, &ran, boot.as_ref(), name, deadline)
     {
         return stuck;
     }
     let started = match step_result(&ran) {
         Ok(started) => started,
-        Err(error) => return start_refused(error, &listed, request),
+        Err(error) => {
+            let asked = at(&error, "message").clone();
+            let error = match &fresh {
+                Some(name) => unmade_fresh_retry(runner, error, name, request),
+                None => error,
+            };
+            let no_machine = progress.made.is_none() && at(&error, "message") != &asked;
+            let refused = start_refused(error, &listed, request);
+            // The rewritten retry already proves no machine has this run's fresh name.
+            if no_machine {
+                return refused;
+            }
+            return fresh::release_refused(
+                runner,
+                fresh.as_deref(),
+                progress.made.as_deref(),
+                refused,
+                deadline,
+            );
+        }
     };
     if at(&started, "pending").as_bool() == Some(true) {
         return start_pending(runner, request, &machine, &started, &listed, deadline);
@@ -1697,6 +1848,11 @@ fn steps(
     if let Some(estimate) = estimate {
         answer.set("estimate", estimate);
     }
+    // How the machine came (a warm spare, made fresh, or one that already existed), when the start said:
+    // a lane's readback proves a spare claim from it (direct.rs `spare_origin`).
+    if let Some(origin) = started.get("machine_origin").filter(|v| v.is_object()) {
+        answer.set("machine_origin", origin.clone());
+    }
     progress.machine = Some(Machine::Target(machine_id.to_owned()));
     progress.chat = Some((machine_id.to_owned(), session.to_owned(), answer.clone()));
     // With `--account`: the machine is that account's before anything is sent to it. A refusal names
@@ -1706,8 +1862,13 @@ fn steps(
         return outcome;
     }
     // The composer's effort and mode picks, on the session before anything is sent to it.
-    if let Err(outcome) = apply_settings(runner, request, machine_id, session, &answer, deadline) {
-        return outcome;
+    match apply_settings(runner, request, machine_id, session, &answer, deadline) {
+        Err(outcome) => return outcome,
+        Ok(Some(name)) => {
+            answer.set("chat_name", json!(name));
+            progress.chat = Some((machine_id.to_owned(), session.to_owned(), answer.clone()));
+        }
+        Ok(None) => {}
     }
 
     let Some(prompt) = request.prompt.as_deref() else {
@@ -1875,65 +2036,6 @@ fn machine_on_account(
     ))
 }
 
-/// The `acp session set` script for `request`'s effort and mode on `session` (after
-/// [`GUEST_PRELUDE`]), or None when neither is asked. Mode first: a harness may offer other
-/// efforts in another mode. The first refusal stops it, its words under `@@set`.
-pub(super) fn settings_script(request: &Request, session: &str) -> Option<String> {
-    let sets: Vec<String> = [("mode", &request.mode), ("effort", &request.effort)]
-        .into_iter()
-        .filter_map(|(key, value)| {
-            value.as_ref().map(|value| {
-                format!(
-                    "\"$c\" acp session set {} {} 2>&1",
-                    shell_quote(session),
-                    shell_quote(&format!("{key}={value}"))
-                )
-            })
-        })
-        .collect();
-    if sets.is_empty() {
-        return None;
-    }
-    Some(format!("{GUEST_PRELUDE}echo @@set; {}; x=$?; echo \"@@exit $x\"", sets.join(" && ")))
-}
-
-/// Step 3b, `--effort` and `--mode` on the new session (the composer's picks, applied as its
-/// chip would), in one exec before the first prompt. A refusal fails the start with the chat's
-/// answer so far, so nothing runs at an effort or in a mode that was not asked for.
-fn apply_settings(
-    runner: &mut dyn Runner,
-    request: &Request,
-    machine_id: &str,
-    session: &str,
-    answer: &Value,
-    deadline: Deadline,
-) -> Result<(), Outcome> {
-    let Some(script) = settings_script(request, session) else { return Ok(()) };
-    if deadline.passed(runner) {
-        return Err(out_of_time(request, &Machine::Target(machine_id.to_owned()), answer.clone()));
-    }
-    let refused = |words: String| {
-        failed(
-            "chat.settings_refused",
-            format!(
-                "the chat started, but its effort or mode was not set: {}; nothing was sent \
-                 (`cmux chat send {session} TEXT` sends it as it is)",
-                words.trim()
-            ),
-            json!({"answer": answer, "effort": request.effort, "mode": request.mode}),
-            1,
-        )
-    };
-    let ran = exec(runner, machine_id, &script).map_err(|error| {
-        refused(at(&error, "message").as_str().unwrap_or("cloud exec failed").to_owned())
-    })?;
-    let reported = sections(&ran);
-    if reported.get("exit").map(|code| code.trim()) == Some("0") {
-        return Ok(());
-    }
-    Err(refused(reported.get("set").cloned().unwrap_or_default()))
-}
-
 /// Step 4, the prompt to `session` on `machine_id`: inside the command when it fits there, else from
 /// a file on the machine; then, with `--wait`, its turn (step 5). `answer` is the answer so far. Each
 /// step starts only before `deadline`, as in [`steps`].
@@ -1950,6 +2052,61 @@ fn send_prompt(
     // No upload and no send once the deadline has passed, whichever command came here.
     if deadline.passed(runner) {
         return progress.out_of_time(request, &chat, answer);
+    }
+    // A chat this run started has its tab on the machine's daemon, and the app already holds the link to it: the
+    // prompt goes there in one round trip, with no `cloud exec` (two processes on the machine). Anything the link
+    // refuses before the prompt is in goes the exec way below.
+    if let Some(tab) =
+        tab.filter(|_| prompt.len() <= link_wait::PROMPT_BYTES && !prompt.trim().is_empty())
+    {
+        progress.sending = true;
+        let mut sending = answer.clone();
+        sending.set("sent", json!(true));
+        progress.chat = Some((machine_id.to_owned(), session.to_owned(), sending));
+        runner.stage("send");
+        match send_over_link(runner, machine_id, tab, prompt, deadline) {
+            Ok(()) => {
+                runner.stage("sent");
+                answer.set("sent", json!(true));
+                answer.set("send_route", json!("link"));
+                if !request.wait {
+                    return Outcome::Done(answer);
+                }
+                // A chat this run just started has no turn before this one.
+                return wait_turn(
+                    runner,
+                    request,
+                    machine_id,
+                    session,
+                    (0, Some(tab), None),
+                    answer,
+                    deadline,
+                );
+            }
+            // The link took the frame and answered nothing: one read of the chat settles it ([`link_send_landed`]).
+            Err(link_wait::SendFailure::Unsure(reason)) => {
+                match link_send_landed(runner, machine_id, session, &reason, &mut answer, deadline)
+                {
+                    Some(true) if !request.wait => return Outcome::Done(answer),
+                    Some(true) => {
+                        let start = (0, None, None);
+                        return wait_turn(
+                            runner, request, machine_id, session, start, answer, deadline,
+                        );
+                    }
+                    Some(false) => progress.sending = false,
+                    None => {
+                        return failed(
+                            "chat.send_failed",
+                            format!("the prompt may not have reached the chat: {reason}"),
+                            json!({"answer": answer}),
+                            1,
+                        );
+                    }
+                }
+            }
+            Err(link_wait::SendFailure::NotSent(_)) => progress.sending = false,
+        }
     }
     let quoted = shell_quote(prompt);
     // With `--wait` to a chat whose turn is not pushed over the link (one this run did not start: no tab),
@@ -2021,8 +2178,12 @@ fn send_prompt(
     let mut sending = answer.clone();
     sending.set("sent", json!(true));
     progress.chat = Some((machine_id.to_owned(), session.to_owned(), sending));
+    runner.stage("send");
     let sent = match exec(runner, machine_id, &send) {
-        Ok(stdout) => stdout,
+        Ok(stdout) => {
+            runner.stage("sent");
+            stdout
+        }
         Err(error) => {
             // Refused before it started: the uploaded prompt does not stay on the machine. Any other
             // failure (no answer) may be a send still reading the file, so the file stays.
@@ -2035,6 +2196,7 @@ fn send_prompt(
     let reported = sections(&sent);
     let baseline =
         last_turn(reported.get("before").or(reported.get("history"))).map_or(0, |turn| turn.seq);
+    progress.baseline = Some(baseline);
     if reported.get("exit").map(String::as_str).map(str::trim) != Some("0") {
         let output = reported.get("send").cloned().unwrap_or_default();
         return failed(
@@ -2052,6 +2214,8 @@ fn send_prompt(
         answer.set("delivery", json!(delivery));
     }
     if !request.wait {
+        // The newest turn before this send: `cloud chat status --after` tells this prompt's turn from an older one.
+        answer.set("after", json!(baseline));
         return Outcome::Done(answer);
     }
     // The send's exec already waited ([`turn_wait_script`]): its answer is the wait's first read.
@@ -2060,6 +2224,115 @@ fn send_prompt(
         answer.set("wait_route", json!("send"));
     }
     wait_turn(runner, request, machine_id, session, (baseline, tab, first), answer, deadline)
+}
+
+/// `cloud chat send` / `cloud_chat_send`: the next prompt of a running chat, without waiting ([`send_to`]).
+/// Answers `after`, the newest turn before this one, for [`status`] to tell this prompt's turn from an older one.
+pub(super) fn send(
+    runner: &mut dyn Runner,
+    machine_id: &str,
+    session: &str,
+    prompt: &str,
+) -> Outcome {
+    let request = Request {
+        prompt: Some(prompt.to_owned()),
+        agent: String::new(),
+        model: None,
+        effort: None,
+        mode: None,
+        cwd: None,
+        from_folder: None,
+        environment: None,
+        provider: None,
+        account: None,
+        machine: Machine::Target(machine_id.to_owned()),
+        wait: false,
+        timeout: DEFAULT_TIMEOUT,
+        make_room: false,
+        bounded: false,
+        until: None,
+        allow_large: false,
+        timings: false,
+        no_focus: false,
+        chat_name: None,
+    };
+    send_to(runner, &request, machine_id, session)
+}
+
+/// The longest one [`status`] waits on the machine (`acp wait` inside one `cloud exec`).
+pub(super) const MAX_STATUS_WAIT_SECONDS: u64 = WAIT_SLICE_SECONDS;
+
+/// `cloud chat status|last`: the newest turn after `after` (any without it), waited on up to
+/// `wait_seconds`. `state`: `starting` (none yet), `running`, `permission_waiting`, `ended` (with
+/// `reply`), `failed` (with `message`).
+pub(super) fn status(
+    runner: &mut dyn Runner,
+    machine_id: &str,
+    session: &str,
+    after: Option<u64>,
+    wait_seconds: u64,
+) -> Outcome {
+    let sid = shell_quote(session);
+    let wait = match wait_seconds.min(MAX_STATUS_WAIT_SECONDS) {
+        0 => String::new(),
+        slice => {
+            format!("\"$c\" acp wait {sid} --timeout {slice} >/dev/null 2>&1; echo \"@@wait $?\"; ")
+        }
+    };
+    let script = format!(
+        "{GUEST_PRELUDE}{wait}echo @@history; \"$c\" acp history {sid} --json -n 1 2>&1; \
+         echo @@last; \"$c\" acp last {sid} --json 2>&1; echo \"@@lastexit $?\""
+    );
+    let mut answer = json!({
+        "machine_id": machine_id,
+        "target": format!("machine:{machine_id}"),
+        "session_id": session,
+        "follow_up": follow_ups(machine_id, session),
+    });
+    let polled = match exec(runner, machine_id, &script) {
+        Ok(stdout) => sections(&stdout),
+        Err(error) => {
+            let message = at(&error, "message").as_str().unwrap_or("cloud exec failed");
+            return failed(
+                "chat.unreachable",
+                format!("the chat's machine did not answer: {message}"),
+                json!({"answer": answer, "app": error}),
+                1,
+            );
+        }
+    };
+    let newest = last_turn(polled.get("history"));
+    if newest.is_none() && !polled.get("history").is_some_and(|text| text.contains("\"turns\"")) {
+        return failed(
+            "chat.lost",
+            "the chat's session on the machine does not answer",
+            json!({"answer": answer, "history": polled.get("history")}),
+            1,
+        );
+    }
+    let turn = newest.filter(|turn| after.is_none_or(|after| turn.seq > after));
+    let waited = polled.get("wait").map(|code| code.trim().to_owned()).unwrap_or_default();
+    let state = match &turn {
+        Some(turn) if turn.ended && turn.failed() => "failed",
+        Some(turn) if turn.ended => "ended",
+        _ if waited == "2" => "permission_waiting",
+        Some(_) => "running",
+        None => "starting",
+    };
+    answer.set("state", json!(state));
+    if let Some(turn) = &turn {
+        answer.set("turn", turn.value.clone());
+        if state == "failed" {
+            answer.set("message", json!(turn_failure_message(turn)));
+        }
+        if turn.ended
+            && polled.get("lastexit").map(|code| code.trim()) == Some("0")
+            && let Some(text) = reply(polled.get("last"))
+        {
+            answer.set("reply", json!(text));
+        }
+    }
+    Outcome::Done(answer)
 }
 
 /// 4. The turn after `baseline` in `session`: its end and its reply.
@@ -2078,19 +2351,30 @@ fn wait_turn(
     if baseline == 0
         && let Some(tab) = tab
     {
-        match pushed_turn(runner, machine_id, tab, deadline) {
-            Pushed::Ended(ended) => return ended.outcome(answer),
+        match pushed_turn(runner, machine_id, tab, deadline, &mut answer) {
+            Pushed::Ended(ended) => return resumed(ended.outcome(answer)),
             Pushed::Permission => return permission_waiting(answer),
-            Pushed::Unavailable => {
+            Pushed::Unavailable(first_output) => {
                 answer.set("wait_route", json!("exec"));
+                // The link read the reply's first output before it went away: the exec route's history keeps no
+                // first-output time, so the records' is the only one (hq run 45241258907: two 60 s slices and a
+                // closed link, then the exec wait, and the reply's first text was gone from the answer).
+                if let Some(first) = first_output {
+                    answer.set("turn_ms", json!({"first_output": first}));
+                }
             }
-            Pushed::TimedOut => return wait_timeout(request, machine_id, session, answer),
+            Pushed::TimedOut => {
+                return wait_timeout(request, machine_id, session, Some(baseline), answer);
+            }
         }
     }
     // The reads in a row the Cloud API did not answer: a read only reads, so it is asked again.
     let mut unanswered = 0;
     // Whether a read showed the sent turn (a turn after `baseline`): from then on the wait is for its end only.
     let mut seen = false;
+    // The turn the wait is for comes after this one: `baseline`, then a turn that failed on capacity, whose
+    // continuation the guest's acpmux runs by itself ([`capacity_wait`]).
+    let mut baseline = baseline;
     loop {
         let polled = if let Some(polled) = first.take() {
             polled
@@ -2099,7 +2383,7 @@ fn wait_turn(
             // less than one left (the steps before spent it), no wait past the deadline.
             let slice = deadline.bound(runner, Duration::from_secs(WAIT_SLICE_SECONDS)).as_secs();
             if slice == 0 {
-                return wait_timeout(request, machine_id, session, answer);
+                return wait_timeout(request, machine_id, session, Some(baseline), answer);
             }
             let poll = format!("{GUEST_PRELUDE}{}", turn_wait_script(session, slice, seen));
             match exec(runner, machine_id, &poll) {
@@ -2125,6 +2409,16 @@ fn wait_turn(
                 // `acp last` reads the session's newest reply, not this turn's: a turn that failed
                 // before it said anything (the agent's usage limit) would answer the turn before's
                 // reply as its own. It answers its own error instead, as the pushed route does.
+                let error = turn.value.get("error");
+                let said = error.and_then(Value::as_str).or_else(|| {
+                    error.and_then(|error| error.get("message")).and_then(Value::as_str)
+                });
+                let typed = turn.value.get("errorKind").map(|_| &turn.value).or(error);
+                if let Some(wait) = capacity_wait(said.unwrap_or_default(), typed, &answer) {
+                    answer.set("capacity_wait", wait);
+                    (baseline, seen) = (turn.seq, false);
+                    continue;
+                }
                 let message = turn_failure_message(turn);
                 return Outcome::Failed {
                     error: json!({"code": "chat.turn_failed", "message": message,
@@ -2144,7 +2438,7 @@ fn wait_turn(
                 );
             };
             answer.set("reply", json!(text));
-            return Outcome::Done(answer);
+            return resumed(Outcome::Done(answer));
         }
         // `acp wait` exits 0 (ended), 2 (a permission) or 3 (its own timeout); anything else
         // (the session gone, acpmux down) with no readable turn is not work still running.
@@ -2166,7 +2460,7 @@ fn wait_turn(
             return permission_waiting(answer);
         }
         if deadline.passed(runner) {
-            return wait_timeout(request, machine_id, session, answer);
+            return wait_timeout(request, machine_id, session, Some(baseline), answer);
         }
         // No turn after the send yet. A machine whose `acp wait --until running` blocked for it (it answered:
         // [`waited_for_start`]) is asked again at once. One whose CLI lacks it returned on `ready` before the
@@ -2175,6 +2469,42 @@ fn wait_turn(
             let pause = deadline.bound(runner, NOT_STARTED_PAUSE);
             runner.pause(pause);
         }
+    }
+}
+
+/// The answer's `capacity_wait` when a failed turn's `error` is a capacity error the guest's acpmux waits out and
+/// continues in the same chat (`hub/auto_resume.rs`: the prompt `<id>~resume-N`): the SR2 gateway's 503 "no
+/// non-exhausted ... accounts", a 529 overloaded. acpmux's own classifier says so
+/// ([`acpmux::hub::transient_cause`]), unless the error's record (`typed`) carries an `errorKind`: none is
+/// capacity (a usage limit, a sign-in, a dead agent). `retry_after_s`: the wait the error names, else its record's
+/// `details.retryAfterMs`. None: any other failure, which ends the wait at once.
+fn capacity_wait(error: &str, typed: Option<&Value>, answer: &Value) -> Option<Value> {
+    let typed_kind = typed.and_then(|typed| typed.get("errorKind")).filter(|kind| !kind.is_null());
+    if typed_kind.is_some() || acpmux::hub::transient_cause(error) != Some("capacity") {
+        return None;
+    }
+    let retry_ms = acpmux::hub::retry_after_ms(error).or_else(|| {
+        typed.and_then(|typed| typed.pointer("/details/retryAfterMs")).and_then(Value::as_u64)
+    });
+    let failed = at(answer, "capacity_wait").get("failed_turns").and_then(Value::as_u64);
+    Some(json!({
+        "retry_after_s": retry_ms.map(|ms| ms.div_ceil(1000)),
+        "resumed": false,
+        "failed_turns": failed.unwrap_or(0) + 1,
+        "error": super::wire::sanitize_remote_text(error),
+    }))
+}
+
+/// A turn that ended well after a capacity wait ([`capacity_wait`]): its answer says the chat recovered by itself.
+fn resumed(outcome: Outcome) -> Outcome {
+    match outcome {
+        Outcome::Done(mut answer) => {
+            if let Some(wait) = answer.get_mut("capacity_wait").and_then(Value::as_object_mut) {
+                wait.insert("resumed".into(), json!(true));
+            }
+            Outcome::Done(answer)
+        }
+        other => other,
     }
 }
 
@@ -2257,14 +2587,15 @@ enum Pushed {
     Ended(PushedTurn),
     /// The agent asks a permission.
     Permission,
-    /// No app, an app without `cloud.machine_stream`, no link, or a link that could not be read: the exec route.
-    Unavailable,
+    /// No app, an app without `cloud.machine_stream`, no link, or a link that could not be read: the exec route,
+    /// with the prompt-to-first-output time (ms) of the records the link did read, when they had one.
+    Unavailable(Option<u64>),
     /// `--timeout` passed while the turn ran.
     TimedOut,
 }
 
-/// A pushed turn's end: its stop reason, its last reply, and when (the records' own `at`, ms) its prompt went
-/// in, its first agent output came and it ended.
+/// A pushed turn's end: stop reason, last reply, and when (records' `at`, ms) its prompt went in (`prompt_at`,
+/// set against the gateway call line's `at`), its first output came and it ended; [`PRE_REQUEST_MARKS`] after the prompt.
 #[derive(Debug)]
 struct PushedTurn {
     stop: String,
@@ -2272,6 +2603,8 @@ struct PushedTurn {
     seq: u64,
     first_output_ms: Option<u64>,
     turn_ms: Option<u64>,
+    prompt_at: Option<u64>,
+    marks: serde_json::Map<String, Value>,
     /// A failed turn's record (`turn_error`, or a failed `turn_result`): its `msg`.
     failure: Option<Value>,
 }
@@ -2280,7 +2613,8 @@ impl PushedTurn {
     /// The turn read from a fresh chat's records, oldest first: None until one ended.
     fn read(records: &[Value]) -> Option<Self> {
         let mut transcript = acpmux::transcript::Transcript::default();
-        let (mut prompt_at, mut first_at, mut end) = (None, None, None);
+        let (mut prompt_at, mut first_at, mut end, mut marks) =
+            (None, None, None, serde_json::Map::new());
         for record in records {
             transcript.apply_event(record);
             let at = record.get("at").and_then(Value::as_u64);
@@ -2288,6 +2622,12 @@ impl PushedTurn {
             let kind = record.get("kind").and_then(Value::as_str);
             if prompt_at.is_none() && dir == Some("mux") && kind == Some("user_message") {
                 prompt_at = at;
+            }
+            if let Some((.., name)) =
+                PRE_REQUEST_MARKS.iter().find(|(d, k, _)| dir == Some(d) && kind == Some(k))
+                && prompt_at.is_some()
+            {
+                marks.entry(*name).or_insert(json!(at));
             }
             if first_at.is_none()
                 && prompt_at.is_some()
@@ -2328,6 +2668,8 @@ impl PushedTurn {
             seq,
             first_output_ms: since(first_at),
             turn_ms: since(end_at),
+            prompt_at,
+            marks,
             failure,
         })
     }
@@ -2337,8 +2679,13 @@ impl PushedTurn {
             if FAILED_STOPS.contains(&self.stop.as_str()) { "failed" } else { "completed" };
         answer.set("turn", json!({"seq": self.seq, "status": status, "stop_reason": self.stop}));
         answer.set("wait_route", json!("link"));
-        // Felt time on the machine's clock: the prompt to the agent's first output, and to the turn's end.
-        answer.set("turn_ms", json!({"first_output": self.first_output_ms, "end": self.turn_ms}));
+        // Felt time (machine clock): prompt to first output and to the turn's end.
+        let mut turn_ms = json!({"first_output": self.first_output_ms, "end": self.turn_ms, "prompt_at": self.prompt_at});
+        turn_ms.as_object_mut().map(|t| t.extend(self.marks));
+        answer.set("turn_ms", turn_ms);
+        if let Some(text) = &self.reply {
+            answer.set("reply", json!(text));
+        }
         if let Some(failure) = self.failure {
             // The agent's own error, typed as acpmux types it (`errorKind`, `recovery`) when it is.
             let message = failure
@@ -2351,69 +2698,71 @@ impl PushedTurn {
                     answer.set(key, value.clone());
                 }
             }
-            if let Some(text) = self.reply {
-                answer.set("reply", json!(text));
-            }
             return Outcome::Failed {
                 error: json!({"code": "chat.turn_failed", "message": message, "details": answer, "retryable": false}),
                 exit: 1,
             };
         }
         if status == "failed" {
-            if let Some(text) = self.reply {
-                answer.set("reply", json!(text));
-            }
             return Outcome::Failed {
                 error: json!({"code": "chat.turn_failed", "message": format!("the turn ended {}", self.stop),
                               "details": answer, "retryable": false}),
                 exit: 1,
             };
         }
-        let Some(text) = self.reply else {
+        if self.reply.is_none() {
             return failed(
                 "chat.read_failed",
                 "the turn ended, but its reply could not be read; read it with the answer's follow_up.last",
                 json!({"answer": answer}),
                 1,
             );
-        };
-        answer.set("reply", json!(text));
+        }
         Outcome::Done(answer)
     }
 }
 
-/// What a failed turn in `acp history` says about its end: its own error (a string, or an
-/// object's `message`), else its status (`the turn ended failed`).
+/// What a failed turn in `acp history` says about its end: its own error (`errorText`, as
+/// acpmux's `lastTurn` keeps it, or `error`: a string, or an object's `message`) and what to do
+/// (`recovery`), else its status (`the turn ended failed`) and that no reason was recorded.
 fn turn_failure_message(turn: &Turn) -> String {
-    let error = turn.value.get("error");
-    let said = error
-        .and_then(Value::as_str)
-        .or_else(|| error.and_then(|error| error.get("message")).and_then(Value::as_str));
-    match said.map(str::trim).filter(|said| !said.is_empty()) {
+    let said = ["errorText", "error"].into_iter().find_map(|key| {
+        let error = turn.value.get(key)?;
+        error
+            .as_str()
+            .or_else(|| error.get("message").and_then(Value::as_str))
+            .map(str::trim)
+            .filter(|said| !said.is_empty())
+    });
+    let mut message = match said {
         Some(said) => super::wire::sanitize_remote_text(said),
-        None => format!("the turn ended {}", turn.status),
+        None if turn.status == "cancelled" => format!("the turn ended {}", turn.status),
+        None => format!("the turn ended {} and its chat recorded no reason", turn.status),
+    };
+    if let Some(recovery) = turn.value.get("recovery").and_then(Value::as_str).map(str::trim)
+        && !recovery.is_empty()
+        && !message.contains(recovery)
+    {
+        message.push_str(if message.ends_with(['.', '!', '?']) { " " } else { ". " });
+        message.push_str(&super::wire::sanitize_remote_text(recovery));
     }
+    message
 }
 
 /// Stop reasons of a turn that ended without its reply (as the history's failed statuses).
 const FAILED_STOPS: &[&str] = &["cancelled", "error", "failed", "refusal"];
 
 /// An agent's own output in an `in` record: a message chunk, a thought or a tool call (never a status the app draws).
-fn is_agent_output(record: &Value) -> bool {
-    let replay =
-        record.get("kind").and_then(Value::as_str).is_some_and(|kind| kind.ends_with(".replay"));
-    let kind = record.pointer("/msg/params/update/sessionUpdate").and_then(Value::as_str);
-    !replay && matches!(kind, Some("agent_message_chunk" | "agent_thought_chunk" | "tool_call"))
-}
-
 /// A fresh chat's turn over the machine's link: the app answers the link's stream socket
 /// (`cloud.machine_stream`), and [`Runner::observe`] reads the tab's records there, in slices of at most
-/// [`PUSH_SLICE`] within `deadline`, each after the newest seq the one before read.
+/// [`PUSH_SLICE`] within `deadline`, each after the newest seq the one before read. A turn that failed on capacity
+/// ([`capacity_wait`], set on `answer`) is not the end: the wait goes on for its continuation's.
 fn pushed_turn(
     runner: &mut dyn Runner,
     machine_id: &str,
     surface: u64,
     deadline: Deadline,
+    answer: &mut Value,
 ) -> Pushed {
     let asked =
         runner.app("cloud.machine_stream", json!({"machine": machine_id}), Duration::from_secs(10));
@@ -2421,7 +2770,7 @@ fn pushed_turn(
         .and_then(Result::ok)
         .and_then(|answer| answer.get("socket").and_then(Value::as_str).map(str::to_owned))
     else {
-        return Pushed::Unavailable;
+        return Pushed::Unavailable(None);
     };
     let mut records: Vec<Value> = Vec::new();
     let mut after = 0u64;
@@ -2430,35 +2779,55 @@ fn pushed_turn(
         if slice.is_zero() {
             return Pushed::TimedOut;
         }
-        let answer = match runner.observe(&socket, surface, after, slice) {
-            Ok(answer) => answer,
+        let observed = match runner.observe(&socket, surface, after, slice) {
+            Ok(observed) => observed,
             Err(link_wait::Failure::Timeout) if deadline.passed(runner) => return Pushed::TimedOut,
-            Err(_) => return Pushed::Unavailable,
+            Err(_) => return Pushed::Unavailable(first_output_ms(&records)),
         };
-        if let Some(page) = answer.get("records").and_then(Value::as_array) {
+        if let Some(page) = observed.get("records").and_then(Value::as_array) {
             records.extend(page.iter().cloned());
         }
-        after = answer.get("last_seq").and_then(Value::as_u64).unwrap_or(after);
-        match answer.get("ended").and_then(Value::as_str) {
+        after = observed.get("last_seq").and_then(Value::as_u64).unwrap_or(after);
+        match observed.get("ended").and_then(Value::as_str) {
             Some("turn_end") => {
-                return PushedTurn::read(&records).map_or(Pushed::Unavailable, Pushed::Ended);
+                let Some(ended) = PushedTurn::read(&records) else {
+                    return Pushed::Unavailable(first_output_ms(&records));
+                };
+                let failure = ended.failure.as_ref();
+                let said = failure.and_then(|failure| failure.get("error")).and_then(Value::as_str);
+                match failure.and_then(|failure| capacity_wait(said?, Some(failure), answer)) {
+                    Some(wait) => {
+                        answer.set("capacity_wait", wait);
+                        records.clear();
+                    }
+                    None => return Pushed::Ended(ended),
+                }
             }
             Some("permission") => return Pushed::Permission,
-            Some("closed") => return Pushed::Unavailable,
+            Some("closed") => return Pushed::Unavailable(first_output_ms(&records)),
             _ if deadline.passed(runner) => return Pushed::TimedOut,
             _ => {}
         }
     }
 }
 
-fn wait_timeout(request: &Request, machine_id: &str, session: &str, answer: Value) -> Outcome {
+/// The turn outlived `--timeout`: wait on with `cloud chat status`, after `baseline` (the newest turn before the
+/// send) when the send answered it.
+fn wait_timeout(
+    request: &Request,
+    machine_id: &str,
+    session: &str,
+    baseline: Option<u64>,
+    answer: Value,
+) -> Outcome {
+    let after = baseline.map(|seq| format!(" --after {seq}")).unwrap_or_default();
     failed(
         "chat.wait_timeout",
         format!(
-            "the turn is still running after {}s; wait on with: cmux cloud exec \
-             --target machine:{machine_id} --command '{GUEST_CMUX} acp wait {session} \
-             --timeout {WAIT_SLICE_SECONDS}'",
-            request.timeout.as_secs()
+            "the turn is still running after {}s; wait on with: cmux cloud chat status \
+             --target machine:{machine_id} --session {}{after} --wait {WAIT_SLICE_SECONDS}",
+            request.timeout.as_secs(),
+            shell_quote(session)
         ),
         json!({"answer": answer}),
         3,
@@ -2489,133 +2858,6 @@ fn loaded_list(runner: &mut dyn Runner, mut listed: Value, deadline: Deadline) -
             }
         }
     }
-}
-
-/// The pause between reads of the app's machine list while a new machine is being made.
-const CREATE_POLL_PAUSE: Duration = Duration::from_secs(3);
-
-/// The machine a `cloud new-machine` answered `pending` for (`creation_id`), once the app lists it: its
-/// create row leaves `creating` and a machine of the run's `name`, or else the one machine the first list
-/// (`listed`) did not have, appears. Waits
-/// only while the `--timeout` deadline has time left, each pause bounded by it; `pending` is the answer
-/// when it runs out.
-fn await_created(
-    runner: &mut dyn Runner,
-    request: &Request,
-    listed: &Value,
-    created: &Value,
-    name: &str,
-    deadline: Deadline,
-    pending: &dyn Fn() -> Outcome,
-) -> Result<String, Outcome> {
-    let ids = |list: &Value| -> Vec<String> {
-        at(list, "machines")
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|row| at(row, "machine_id").as_str().map(str::to_owned))
-            .collect()
-    };
-    let before = ids(listed);
-    let creation = at(created, "creation_id").as_str();
-    loop {
-        if !deadline.is_bounded() || deadline.passed(runner) {
-            return Err(pending());
-        }
-        let pause = deadline.bound(runner, CREATE_POLL_PAUSE);
-        runner.pause(pause);
-        if deadline.passed(runner) {
-            return Err(pending());
-        }
-        let Ok(now) = step_result(&runner.cmux(&words(&["cloud", "list-machines", "--json"])))
-        else {
-            continue;
-        };
-        let row = at(&now, "creating")
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|row| creation.is_some() && at(row, "creation_id").as_str() == creation);
-        if let Some(row) = row {
-            if at(row, "status").as_str() == Some("failed") {
-                return Err(create_failed(request, created, row, &now));
-            }
-            continue;
-        }
-        // The run's own name, when the app lists it: that machine, whatever else appeared beside it; else the one
-        // machine the first list did not have.
-        let rows: Vec<&Value> = at(&now, "machines")
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|row| {
-                at(row, "machine_id").as_str().is_some_and(|id| !before.iter().any(|b| b == id))
-            })
-            .collect();
-        let found = match rows.iter().find(|row| at(row, "title").as_str() == Some(name)) {
-            Some(row) => Some(*row),
-            None => match rows.as_slice() {
-                [row] => Some(*row),
-                // The create row can leave the list a moment before its machine is listed: read again.
-                [] => None,
-                _ => return Err(pending()),
-            },
-        };
-        let Some(row) = found else { continue };
-        // A machine that failed is the create's failure, never the chat's machine.
-        if at(row, "status").as_str() == Some("failed") {
-            return Err(create_failed(request, created, row, &now));
-        }
-        if let Some(id) = at(row, "machine_id").as_str() {
-            return Ok(id.to_owned());
-        }
-    }
-}
-
-/// `--environment`: the chat's machine, made first in that environment (`--name`'s name when no machine
-/// has it yet); its id. A machine that exists already has its environment, so that is a usage error. The
-/// name is made only on a list the app loaded (`loaded: false` lists no machines, which says nothing) with no
-/// create of it on its way: one in flight answers pending, one that failed (it waits in cmux for Retry) is
-/// refused, so a rerun or a second start never makes a second machine of that name.
-fn in_environment(
-    runner: &mut dyn Runner,
-    request: &Request,
-    environment: &str,
-    listed: &Value,
-    deadline: Deadline,
-    progress: &mut Progress,
-) -> Result<String, Outcome> {
-    let machine = &request.machine;
-    if let Machine::Named(name) = machine {
-        if at(listed, "loaded").as_bool() == Some(false) {
-            return Err(list_unread(
-                runner,
-                format!(
-                    "the app has not loaded its Cloud machines yet, so no machine was made in the environment: \
-                     one named {name} may exist already. Run this command again in a moment"
-                ),
-                json!({"machine_name": name, "list": "cmux cloud list-machines --json"}),
-            ));
-        }
-        in_flight(listed, name)?;
-        let mut rows = at(listed, "machines").as_array().into_iter().flatten();
-        if rows.any(|row| at(row, "title").as_str() == Some(name.as_str())) {
-            return Err(failed(
-                "usage.invalid",
-                format!(
-                    "--environment makes a new machine, and {name} exists already: give a new --name, \
-                     or leave out --environment"
-                ),
-                json!({"machine_name": name}),
-                2,
-            ));
-        }
-    }
-    let name = match machine {
-        Machine::Named(name) => Some(name.as_str()),
-        _ => None,
-    };
-    new_machine(runner, request, listed, name, Some(environment), deadline, progress)
 }
 
 /// A create of `name` still on its way (`list-machines`' `creating` rows) answers pending, and one that failed (it
@@ -2676,6 +2918,12 @@ fn new_machine(
     if let Some(environment) = environment {
         args.extend(["--environment".to_owned(), environment.to_owned()]);
     }
+    if let Some(provider) = &request.provider {
+        args.extend(["--provider".to_owned(), provider.clone()]);
+    }
+    if request.no_focus {
+        args.push("--no-focus".to_owned());
+    }
     args.push("--json".to_owned());
     progress.machine = Some(Machine::Named(name.clone()));
     let made =
@@ -2723,8 +2971,25 @@ const LAST_ERROR_WAIT: Duration = Duration::from_secs(5);
 /// app's last Cloud error (`cloud.machines`' `last_error`, AppControl+Cloud.swift) is added to `message` and
 /// `details` when it has one: why the list never loaded (cmuxterm-hq run 43553290380).
 fn list_unread(runner: &mut dyn Runner, message: String, mut details: Value) -> Outcome {
-    let last_error = runner
-        .app("cloud.machines", json!({}), LAST_ERROR_WAIT)
+    let answer = runner.app("cloud.machines", json!({}), LAST_ERROR_WAIT);
+    // The relay's `unavailable` (cmux-tui-core apps/relay.rs) is an app that is not connected: closed, or a
+    // locked or asleep Mac. Waiting a moment never loads its list, so the refusal says so and is not
+    // retryable; a connected app still loading is (ask-259986a6c4, interim-coord's 3 NIGHTLY readbacks).
+    if let Some(Err(refused)) = &answer {
+        if at(refused, "code").as_str() == Some("unavailable") {
+            details.set("app", Value::String("not_connected".to_owned()));
+            details.set("last_error", Value::Null);
+            return failed(
+                "cloud.app_not_connected",
+                "the cmux Mac app is not connected (it is closed, or its Mac is locked or asleep), so it \
+                 cannot load its Cloud machines and nothing was made or started: open or unlock the app, then \
+                 run this command again",
+                details,
+                75,
+            );
+        }
+    }
+    let last_error = answer
         .and_then(Result::ok)
         .and_then(|answer| at(&answer, "last_error").as_str().map(str::trim).map(str::to_owned))
         .filter(|error| !error.is_empty());
@@ -2733,7 +2998,12 @@ fn list_unread(runner: &mut dyn Runner, message: String, mut details: Value) -> 
         None => message,
     };
     details.set("last_error", last_error.map_or(Value::Null, Value::String));
-    failed("cloud.list_unread", message, details, 75)
+    let mut outcome = failed("cloud.list_unread", message, details, 75);
+    // Its message says to run it again in a moment: a connected app loading its list, so it is retryable.
+    if let Outcome::Failed { error, .. } = &mut outcome {
+        error["retryable"] = Value::Bool(true);
+    }
+    outcome
 }
 
 /// A machine name for this run: a fresh one no listed machine or create on its way has. It is never one that is:
@@ -2751,14 +3021,7 @@ fn unused_name(runner: &mut dyn Runner, listed: &Value) -> Result<String, Outcom
         ));
     }
     let name = runner.fresh_name();
-    let has = |key: &str, field: &str| {
-        at(listed, key)
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|row| at(row, field).as_str() == Some(name.as_str()))
-    };
-    if has("machines", "title") || has("creating", "name") {
+    if lists_name(listed, &name) {
         return Err(failed(
             "cloud.name_taken",
             format!(
@@ -2772,17 +3035,79 @@ fn unused_name(runner: &mut dyn Runner, listed: &Value) -> Result<String, Outcom
     Ok(name)
 }
 
+/// Whether `listed` (`cloud list-machines`) has a machine titled `name` or a create of that name on its way.
+pub(super) fn lists_name(listed: &Value, name: &str) -> bool {
+    let has = |key: &str, field: &str| {
+        at(listed, key)
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|row| at(row, field).as_str() == Some(name))
+    };
+    has("machines", "title") || has("creating", "name")
+}
+
+/// The app's refusal of the start on this run's fresh name `name`, with no machine of that name made: the app's retry
+/// command (`cloud start-session --name NAME`, its `Request.command`) names a machine that does not exist and that the
+/// person never asked for, so it becomes this run's own again command, which names no machine. Leo's account,
+/// 2026-11-21: `cmux chat --on vm:new --harness claude --no-folder --wait` was refused before any machine (no Cloud
+/// connection serves claude), and said "then run cmux vm start-session --name chat-7626761eda3c4404 --agent claude
+/// again", a machine `cmux vm ls` never listed. A list that cannot be read, or that has the name, keeps the app's words.
+fn unmade_fresh_retry(
+    runner: &mut dyn Runner,
+    mut error: Value,
+    name: &str,
+    request: &Request,
+) -> Value {
+    let Some((start, end)) =
+        at(&error, "message").as_str().and_then(|text| fresh_start_command(text, name))
+    else {
+        return error;
+    };
+    let Ok(now) = step_result(&runner.cmux(&words(&["cloud", "list-machines", "--json"]))) else {
+        return error;
+    };
+    if at(&now, "loaded").as_bool() == Some(false) || lists_name(&now, name) {
+        return error;
+    }
+    let text = at(&error, "message").as_str().unwrap_or_default();
+    let (Some(before), Some(after)) = (text.get(..start), text.get(end..)) else {
+        return error;
+    };
+    let message = format!("{before}`{}`{after}", again_command(request, &Machine::New));
+    error.set("message", json!(message));
+    error
+}
+
+/// Where `message` names the start-session command on the machine `name` (`cmux cloud start-session --name NAME
+/// ...`, or its `cmux vm` spelling), backticks included: the byte range, end exclusive.
+fn fresh_start_command(message: &str, name: &str) -> Option<(usize, usize)> {
+    ["cloud", "vm"].iter().find_map(|scope| {
+        let opening = format!("`cmux {scope} start-session --name {name}");
+        let start = message.find(&opening)?;
+        let after = start.checked_add(opening.len())?;
+        let rest = message.get(after..)?;
+        if !matches!(rest.chars().next(), Some(' ' | '`')) {
+            return None;
+        }
+        Some((start, after.checked_add(rest.find('`')?)?.checked_add(1)?))
+    })
+}
+
 /// The commands that go on with this chat.
 pub(super) fn follow_ups(machine: &str, session: &str) -> Value {
-    let on = |command: String| {
-        format!("cmux cloud exec --target machine:{machine} --command {}", shell_quote(&command))
+    let on = |verb: &str| {
+        format!(
+            "cmux cloud chat {verb} --target machine:{machine} --session {}",
+            shell_quote(session)
+        )
     };
     json!({
         "send": format!("cmux chat send {session} 'PROMPT' --wait"),
         // Another folder or a repository later, a folderless start's included (chat_cd.rs).
         "cd": format!("cmux chat cd {session} DIR|--repo OWNER/NAME"),
-        "wait": on(format!("{GUEST_CMUX} acp wait {session} --timeout {WAIT_SLICE_SECONDS}")),
-        "last": on(format!("{GUEST_CMUX} acp last {session}")),
+        "status": format!("{} --wait {WAIT_SLICE_SECONDS}", on("status")),
+        "last": on("last"),
     })
 }
 
@@ -2824,9 +3149,59 @@ pub(super) fn exec(runner: &mut dyn Runner, machine: &str, script: &str) -> Resu
         script.to_owned(),
         "--json".to_owned(),
     ];
-    let result = step_result(&runner.cmux(&args))?;
+    let result = match step_result(&runner.cmux(&args)) {
+        // A paused or stopped machine is woken, never refused: `cloud exec` does not resume it (only a
+        // start-session's connect does), so every read (`cloud chat status|last`), send and `chat cd` on a machine
+        // AutoCloud paused while idle ended in "the machine is not running; start it first" (AutoCloud Claude
+        // proof, 2026-11-25). It resumes once, as clone_wait's check does, and the command goes again; a refused
+        // resume, or a second refusal, is the answer as it came.
+        Err(error) if machine_not_running(&error) => {
+            let resume = vec![
+                "cloud".to_owned(),
+                "resume-machine".to_owned(),
+                "--target".to_owned(),
+                format!("machine:{machine}"),
+                "--json".to_owned(),
+            ];
+            step_result(&runner.cmux(&resume))?;
+            // The resume can answer before the machine's record runs: a refusal for its state while it comes up
+            // is asked again, every RESUME_PAUSE, for at most RESUME_BOUND (and never past the run's deadline).
+            // A try is only made when it can end inside the bound: the pause and the last try's own time both count,
+            // so the final ask never runs past RESUME_BOUND.
+            let woke = runner.now();
+            loop {
+                let asked = runner.now();
+                let ran = runner.cmux(&args);
+                let took = runner.now().saturating_duration_since(asked);
+                match step_result(&ran) {
+                    Err(error)
+                        if (machine_not_running(&error)
+                            || at(&error, "code").as_str() == Some("vm_state_conflict"))
+                            && runner.now().saturating_duration_since(woke)
+                                + RESUME_PAUSE
+                                + took
+                                < RESUME_BOUND
+                            && runner
+                                .until()
+                                .is_none_or(|until| runner.now() + RESUME_PAUSE + took < until) =>
+                    {
+                        runner.pause(RESUME_PAUSE);
+                    }
+                    other => break other?,
+                }
+            }
+        }
+        Err(error) if machine_unknown(&error) => {
+            unknown_machine_again(runner, machine, &args, error)?
+        }
+        other => other?,
+    };
     Ok(at(&result, "stdout").as_str().unwrap_or_default().to_owned())
 }
+
+/// How long a command waits for a machine it resumed to run, and the pause between its tries.
+const RESUME_BOUND: Duration = Duration::from_secs(90);
+const RESUME_PAUSE: Duration = Duration::from_secs(3);
 
 /// The shell words that set `f` to the prompt file `name` on the machine (after
 /// [`GUEST_PRELUDE`], which sets `HOME`): `f=...; `.
@@ -2970,30 +3345,6 @@ pub(super) fn upload_prompt(
     Ok(file)
 }
 
-/// A failure of a step before the chat existed.
-fn app_failure(error: Value) -> Outcome {
-    let message = at(&error, "message").as_str().unwrap_or("the cmux app refused").to_owned();
-    if signed_out(&error) {
-        return failed(
-            "cloud.signed_out",
-            format!("{message} (run `cmux login`, then this command again)"),
-            json!({"sign_in": "cmux login", "app": error}),
-            1,
-        );
-    }
-    // An agent chat's start asks nobody (`cloud.agentsStartWithoutAsking`, on by default), so a
-    // refusal here is the app's own; when the person turned asking back on, the app's refusal (Not
-    // now, or no answer) already names the command to run again.
-    // A refusal that names when it passes (`agent.limit_reached`'s `until_at`, cmux-cloud-start-core
-    // `agent_check`) says it at the top of `details`, beside its code, so a caller reads no words.
-    let mut details = json!({"app": error});
-    if let Some(until) = error.pointer("/data/until_at").filter(|until| until.is_string()) {
-        details.set("until_at", until.clone());
-    }
-    let code = at(&error, "code").as_str().unwrap_or("cloud.start_failed").to_owned();
-    failed(&code, message, details, 1)
-}
-
 /// A start the app refused: a machine cap names the account's machines and the commands that
 /// make room ([`cap`]); any other refusal is [`app_failure`].
 fn start_refused(error: Value, listed: &Value, request: &Request) -> Outcome {
@@ -3101,14 +3452,34 @@ fn report(outcome: &Outcome, output: OutputMode) -> i32 {
 
 mod cap;
 mod clone_wait;
+mod create;
+use create::{await_created, in_configuration, provider_word};
+pub(in crate::cli) mod direct;
 mod fault;
 mod folder;
 mod fresh;
 mod internal;
+mod link_send;
+use link_send::{link_send_landed, send_over_link};
+mod no_connection;
+mod recover;
+use no_connection::app_failure;
+mod refusal;
+use refusal::{machine_not_running, machine_unknown, unknown_machine_again};
+mod settings_exec;
+use settings_exec::{apply_settings, settings_script};
+mod chat_name;
+pub(super) use chat_name::ChatName;
+use chat_name::{name_refused, name_script, name_tries};
+mod start_fault;
 use folder::local_folder;
 use internal::link_wait;
 mod support;
+mod timed;
+use timed::Timed;
+mod turn_records;
 use support::{Turn, at, folder_kind, last_turn, reply, session_cwd, words};
+use turn_records::{PRE_REQUEST_MARKS, first_output_ms, is_agent_output};
 // `cmux chat cd` reads the same guest script sections.
 pub(in crate::cli) use support::sections;
 

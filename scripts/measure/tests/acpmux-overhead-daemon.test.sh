@@ -4,13 +4,14 @@
 # comparison. Runs the script in a scratch git repo with a stub cargo (no Rust build), so it is safe anywhere;
 # the stub fails the before side the way a ref without tests/perf_ops.rs fails.
 # Run: bash scripts/measure/tests/acpmux-overhead-daemon.test.sh
-# Run by hand on a Freestyle VM, never in CI and never on a laptop: ~/fun/cmuxterm-hq/scripts/freestyle-run.sh --label acpmux-overhead-test --snapshot node --sync . -- bash scripts/measure/tests/acpmux-overhead-daemon.test.sh
+# Run by hand on a Freestyle VM, not in CI (2026-10-23 no-new-CI rule, since lifted) and never on a laptop:
+# ~/fun/cmuxterm-hq/scripts/freestyle-run.sh --label acpmux-overhead-test --snapshot node --sync . -- bash scripts/measure/tests/acpmux-overhead-daemon.test.sh
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 GIT=$(command -v git)
 mkdir -p "$TMP/bin" "$TMP/repo/scripts/measure" "$TMP/repo/cmux-tui"
-cp "$ROOT/scripts/measure/acpmux-overhead.sh" "$TMP/repo/scripts/measure/"
+cp "$ROOT/scripts/measure/acpmux-overhead.sh" "$ROOT/scripts/measure/remove-scratch.sh" "$TMP/repo/scripts/measure/"
 echo '[workspace]' > "$TMP/repo/cmux-tui/Cargo.toml"  # the before worktree needs the directory
 for tool in scutil sw_vers; do printf '#!/bin/bash\necho stub\n' > "$TMP/bin/$tool"; done
 printf '#!/bin/bash\ncase "$2" in hw.ncpu) echo 8 ;; *) echo stub ;; esac\n' > "$TMP/bin/sysctl"

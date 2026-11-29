@@ -1,12 +1,12 @@
 import { errorMessage, isHostRefusal, startCancelled, switchFailedText, startErrorMessage } from "./transportErrors";
-import { logStartFailure, startFailureCause, startFailureCode } from "./startFailure";
+import { logStartFailure, startFailureCause, startFailureCode, isConnectionLoss } from "./startFailure";
 import type { ComposerAttachment } from "./attachments";
 import { agentName } from "./agents";
 import { harnessProfiles, type HarnessProfiles } from "./harnessProfiles";
 import { lastModel } from "./lastPick";
 import { harnessFamilyMenu } from "./harnessModes";
 import { heldOptionPick, isEffortOption } from "./heldOptions";
-import { isTrustRefusal } from "./direct";
+import { isTrustRefusal } from "./trustRefusal";
 // Outside render: the store reads the pane language when it builds a string.
 import { translate as t } from "./i18n";
 import { askStartMode, exactStartMode, onStartModeAskAgain, onStartModeKept } from "./startMode";
@@ -19,6 +19,7 @@ import {
   SIGN_IN_REQUIRED,
 } from "./startRefusal";
 import type { AcpmuxRow, AcpmuxSnapshot } from "./model";
+import { sentRowContent } from "./direct/queue";
 
 // A harness or model switch as an intent. The pick changes the
 // picker, the composer and the session header in the frame it happens: the store records it and
@@ -114,6 +115,11 @@ export const browserSwitchClock: SwitchClock = {
   },
 };
 
+/// How long a switch's `session/new` may take before the start fails with Retry. acpmux bounds an
+/// agent's start and each start setting by its start budget (90 s by default); past this, the
+/// person sees why nothing happens instead of a prompt that never goes (cmux#55755).
+export const START_DEADLINE_MS = 120_000;
+
 /// How long the pointer or keyboard rests on a harness before the prewarm hint goes out.
 export const PREWARM_DEBOUNCE_MS = 150;
 /// The same harness hinted again this soon after its last hint is not sent again (acpmux keeps
@@ -123,7 +129,9 @@ export const PREWARM_REPEAT_MS = 30_000;
 export const PICK_SESSION_POLL_MS = 50;
 
 export type SwitchConfig = { model?: string; mode?: string; options: Readonly<Record<string, string>> };
-export type QueuedSwitchPrompt = { id: string; text: string; at: number };
+/// A prompt the switch holds until its session takes it: its words and the attachments it goes with
+/// (a paste's chip, an image), which its row draws from the send on.
+export type QueuedSwitchPrompt = { id: string; text: string; attachments: readonly ComposerAttachment[]; at: number };
 
 /// The switch as the pane draws it. A new object on every change (useSyncExternalStore).
 export type SwitchView = {
@@ -207,6 +215,9 @@ type Intent = {
   tickets: Map<string, Promise<string | undefined>>;
   /// The port a run is in flight on; a reconnect runs again on the new one.
   running?: SwitchPort;
+  /// A start again after a connection loss on a port no reconnect has replaced yet
+  /// (`retryAfterLoss`); cleared by any new run.
+  lossRetry?: { timer: ReturnType<typeof setTimeout>; delay: number };
   done: { resolve(sessionId: string | undefined): void; promise: Promise<string | undefined> };
   /// The switch started in this turn of the event loop: a send in the same turn (the New Tab
   /// page's agent pick and Send) leaves its gesture to the session/new it just sent (#23031).
@@ -419,7 +430,9 @@ export class HarnessSwitch {
     const leftMode =
       previous?.config.mode ?? (shownSession?.harness === leftHarness ? shownSession?.modeId : undefined);
     if (leftHarness && leftMode) this.modes.set(leftHarness, leftMode);
-    const back = previous?.harness === harness ? undefined : this.modes.get(harness);
+    // Only a switch back from another harness brings a mode back: a new chat on the harness the pane
+    // shows starts on acpmux's start mode, never the shown chat's (agent-pane-start-mode-chip).
+    const back = leftHarness === harness ? undefined : this.modes.get(harness);
     const intent: Intent = {
       id: ++this.generation,
       harness,
@@ -781,29 +794,74 @@ export class HarnessSwitch {
     intent.done.resolve(undefined);
   }
 
+  /// A step answered on a client the switch no longer runs on (its connection dropped, or a
+  /// reconnect replaced it): the client connected now, if any, runs the start again; with none yet,
+  /// `connect` runs it when one comes. A reconnect that came while the old step was out found the
+  /// intent still running and left it to that step.
+  private runOnNextClient(intent: Intent): void {
+    if (this.port && !intent.running && intent.phase !== "failed" && intent.phase !== "trust") void this.run(intent);
+  }
+
+  /// A start whose connection to acpmux was lost before the pane replaced it: no failure and no
+  /// card. The prompts stay held and the switch stays starting; a reconnect runs it on the next
+  /// client (`connect`), and until one comes it asks this client again, 1 s, 2 s, ... up to 15 s
+  /// apart, for as long as this switch is the current one.
+  private retryAfterLoss(intent: Intent, port: SwitchPort, error: unknown): void {
+    // The app's log still says what failed, as a failed start's does (#44964).
+    logStartFailure(intent.harness, intent.sessionId, startFailureCause(error));
+    const delay = Math.min((intent.lossRetry?.delay ?? 500) * 2, 15_000);
+    if (intent.lossRetry) clearTimeout(intent.lossRetry.timer);
+    const timer = setTimeout(() => {
+      if (this.intent === intent && this.port === port) this.runOnNextClient(intent);
+    }, delay);
+    intent.lossRetry = { timer, delay };
+  }
+
   private async run(intent: Intent): Promise<void> {
     const port = this.port;
     if (!port || intent.running) return;
+    if (intent.lossRetry) clearTimeout(intent.lossRetry.timer);
     let sessionId = intent.sessionId;
     // A chat on another machine starts with the first send, never with a pick (cx-k21v).
     if (!sessionId && intent.queued.length === 0 && port.startsOnSend?.()) return;
     intent.running = port;
     if (!sessionId) {
+      // A start that never answers fails into the switch's card, with Retry and the held prompts
+      // back in the composer, instead of holding them under a Thinking line forever (cmux#55755).
+      let expired = false;
+      const stopDeadline = this.clock.schedule(() => {
+        if (this.intent !== intent || intent.running !== port || intent.phase !== "starting") return;
+        expired = true;
+        intent.running = undefined;
+        this.fail(intent, new Error(t("switch.startTimedOut", { agent: agentName(intent.harness) })));
+      }, START_DEADLINE_MS);
       try {
         sessionId = await port.create(intent.harness, intent.cwd, intent.config.model);
       } catch (error) {
+        stopDeadline();
+        if (expired) return;
         if (intent.running === port) intent.running = undefined;
         // A dropped connection is not a failure: the next client runs it again.
-        if (this.intent !== intent || this.port !== port) return;
+        if (this.intent !== intent) return;
+        if (this.port !== port) return this.runOnNextClient(intent);
+        if (isConnectionLoss(error)) return this.retryAfterLoss(intent, port, error);
         this.fail(intent, error);
         return;
       }
-      if (this.intent !== intent) {
+      stopDeadline();
+      // Answered after the deadline failed it, or after a newer pick: nobody uses that session.
+      if (expired || this.intent !== intent) {
         if (sessionId) port.discard(sessionId);
         return;
       }
       if (!sessionId) {
-        intent.running = undefined;
+        if (intent.running === port) intent.running = undefined;
+        // A client whose connection dropped or was replaced while `session/new` was out answers no
+        // session (direct.ts startSession on a closed client): no failure either, the next client
+        // runs the start again. Failing here showed "cmux did not start a session" on a new chat
+        // whose session acpmux had started (Leo, 2026-11-17: "i also ran into this error jsut now
+        // when starting a chat!").
+        if (this.port !== port) return this.runOnNextClient(intent);
         this.fail(intent, new Error(t("switch.noSession")));
         return;
       }
@@ -820,7 +878,9 @@ export class HarnessSwitch {
       opened = await port.open(sessionId);
     } catch (error) {
       if (intent.running === port) intent.running = undefined;
-      if (this.intent !== intent || this.port !== port) return;
+      if (this.intent !== intent) return;
+      if (this.port !== port) return this.runOnNextClient(intent);
+      if (isConnectionLoss(error)) return this.retryAfterLoss(intent, port, error);
       this.fail(intent, error);
       return;
     }
@@ -833,8 +893,9 @@ export class HarnessSwitch {
       if (attached && port.shown()?.sessionId === sessionId) opened = sessionId;
     }
     if (!opened) {
-      intent.running = undefined;
-      if (this.port === port) this.fail(intent, new Error(t("switch.noSession")));
+      if (intent.running === port) intent.running = undefined;
+      if (this.port !== port) return this.runOnNextClient(intent);
+      this.fail(intent, new Error(t("switch.noSession")));
       return;
     }
     this.left = undefined;
@@ -1053,7 +1114,7 @@ export class HarnessSwitch {
           code: intent.code,
           ...(intent.signInExpired && { signInExpired: true as const }),
           ...(intent.cause && { cause: intent.cause }),
-          queued: intent.queued.map(({ id, text, at }) => ({ id, text, at })),
+          queued: intent.queued.map(({ id, text, attachments, at }) => ({ id, text, attachments, at })),
           config: intent.config,
           cwd: intent.cwd,
         },
@@ -1074,15 +1135,19 @@ export class HarnessSwitch {
 /// saved default or the profile's own model (`start`, acpmux start_defaults.rs), else the one last
 /// picked on it here (lastPick.ts) while the harness still offers it, else acpmux's catalog
 /// default, else what a session acpmux last started there reported, else its last session's, else
-/// the catalog's first.
+/// the catalog's first. For New Tab (`newTab`), acpmux's New Tab start (`start.newTab`) stands in
+/// for `start`: a pick in a chat saves acpmux's default, and New Tab is no chat (Leo 2026-11-27:
+/// "it should purely just be new tab"). Its last pick here is then New Tab's own (ComposerPickers).
 export function defaultModel(
   harness: string,
   catalog: Catalog,
   profiles: HarnessProfiles = harnessProfiles,
   folder?: string,
+  newTab = false,
 ): string | undefined {
   const profile = profiles.get(harness);
-  const start = catalog.find((entry) => entry.id === harness)?.start;
+  const started = catalog.find((entry) => entry.id === harness)?.start;
+  const start = newTab && started?.newTab ? started.newTab : started;
   // A saved default (acpmux defaults, or a pick acpmux saved) or the profile's own model wins over
   // this page's last pick: acpmux starts the chat on it.
   const decided = start?.modelSource === "saved" || start?.modelSource === "profile" ? start.model : undefined;
@@ -1233,14 +1298,17 @@ export function applySwitch(
     ...(intent.cause && { cause: intent.cause }),
   };
   // A held prompt reads as sent: no start status on it (the Thinking line under it covers the
-  // start, conversation/turns.ts), and its footer keeps the room the sent prompt's has.
+  // start, conversation/turns.ts), and its footer keeps the room the sent prompt's has. It draws
+  // what its send's row and acpmux's echo draw (direct/queue.ts `sentRowContent`): its pastes and
+  // images with its words from the Enter, never its words alone with the rest popping in once the
+  // agent is up (#66280).
   const queued: AcpmuxRow[] = intent.queued.map((prompt) => ({
     id: `local-${prompt.id}`,
     // The sent prompt keeps this id as version 1, so its row draws again once it went.
     version: 0,
     at: prompt.at,
     kind: "user",
-    text: prompt.text,
+    ...sentRowContent(prompt.text, [...prompt.attachments]),
     pending: true,
     queued: prompt.id,
   }));
