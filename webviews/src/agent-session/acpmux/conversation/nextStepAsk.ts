@@ -138,11 +138,53 @@ export function nextStepAsk(text: string | undefined): NextStepAsk | undefined {
   return { tag, question, ...(detail && { detail }), options, rest };
 }
 
-/// The option a prompt picked (case and outer space aside, and its quote of the ask, `answerOf`):
-/// what a click on the card sends, or the same words typed. Undefined for any other prompt, which leaves the card answerable.
+/// The decision id an answer carries at its end, as Leo's decision list writes its buttons
+/// ("Approve the grant · d-7ba2b722d3", leo-workspace tools/tbd_leo.py `wrap_up`).
+const DECISION_SUFFIX = /\s+·\s+(d-[0-9a-f]{6,})\s*$/i;
+/// Every decision id a prompt names.
+const DECISION_IDS = /\bd-[0-9a-f]{6,}\b/gi;
+
+/// The decision an ask's answers name (`DECISION_SUFFIX`), lowercased; undefined when none does.
+export function decisionOf(ask: NextStepAsk): string | undefined {
+  for (const option of ask.options) {
+    const id = DECISION_SUFFIX.exec(option.label)?.[1];
+    if (id) return id.toLowerCase();
+  }
+  return undefined;
+}
+
+/// The decision ids `text` names, lowercased.
+export const decisionIds = (text: string): string[] => [...text.matchAll(DECISION_IDS)].map((m) => m[0].toLowerCase());
+
+/// A reply's words without the quote it opens with, whatever that quote is: a typed answer that
+/// quotes another asking of the same question (the agent reworded it, or asked it again in a later
+/// turn) is still an answer.
+function unquoted(reply: string): string {
+  if (!/^\s{0,3}>/.test(reply)) return reply;
+  const lines = reply.split("\n");
+  let end = 0;
+  while (end < lines.length && /^\s{0,3}>/.test(lines[end]!)) end += 1;
+  return lines.slice(end).join("\n").trim();
+}
+
+/// A reply's words for `question`: without its quote of the ask (`answerOf`), else without any
+/// quote it opens with (`unquoted`).
+function replyTo(question: string, reply: string): string {
+  const said = answerOf(question, reply);
+  return said === reply ? unquoted(reply) || reply : said;
+}
+
+/// The option a prompt picked (case and outer space aside, its quote of the ask or of another
+/// asking, and the answer's decision id): what a click on the card sends, or the same words typed.
+/// Undefined for any other prompt, which leaves the card answerable.
 export function pickedAnswer(ask: NextStepAsk, reply: string): string | undefined {
-  const said = answerOf(ask.question, reply).trim().toLowerCase();
-  return ask.options.find((option) => option.label.toLowerCase() === said)?.label;
+  const said = replyTo(ask.question, reply).trim().toLowerCase();
+  if (!said) return undefined;
+  const bare = said.replace(DECISION_SUFFIX, "").trim();
+  return ask.options.find((option) => {
+    const label = option.label.toLowerCase();
+    return label === said || label.replace(DECISION_SUFFIX, "").trim() === bare;
+  })?.label;
 }
 
 /// The answer the person gave: the option their prompt chose, else that prompt's first line, so a
@@ -150,7 +192,7 @@ export function pickedAnswer(ask: NextStepAsk, reply: string): string | undefine
 export function chosenAnswer(ask: NextStepAsk, reply: string): string {
   const picked = pickedAnswer(ask, reply);
   if (picked) return picked;
-  const first = answerOf(ask.question, reply).trim().split("\n")[0]!.trim();
+  const first = replyTo(ask.question, reply).trim().split("\n")[0]!.trim();
   return first.length > 120 ? `${first.slice(0, 119)}…` : first;
 }
 
