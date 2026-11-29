@@ -7,8 +7,8 @@ pub use crate::cli::command_harness::{CodexRuntimeCmd, HarnessCmd, SecretCmd};
 pub use crate::cli::command_host::{PeerCmd, TicketCmd};
 pub use crate::cli::command_new::NewArgs;
 pub use crate::cli::command_session::{
-    AutoSettleMode, InboxArgs, InboxCmd, ListenCmd, SendNotice, SendRelay, SendThread, SessionCmd,
-    SessionInboxOpts, SessionInboxTarget,
+    AutoSettleMode, InboxArgs, InboxCmd, LastMessageArgs, ListenCmd, SendNotice, SendRelay,
+    SendThread, SessionCmd, SessionInboxOpts, SessionInboxTarget,
 };
 pub use crate::cli::task::BriefsCmd;
 
@@ -502,13 +502,8 @@ pub enum Command {
         #[arg(long)]
         clear: bool,
     },
-    /// `acpmux session last-message`.
     #[command(hide = true)]
-    LastMessage {
-        session: String,
-        #[arg(long, short = 'n', default_value_t = 1)]
-        count: usize,
-    },
+    LastMessage(LastMessageArgs),
     /// Print the last reply of a session (plain text).
     #[command(aliases = aliases::LAST)]
     Last {
@@ -1868,7 +1863,7 @@ pub fn flatten(c: Command) -> Command {
             }
             SessionCmd::Move(args) => Command::MoveSessions(args),
             SessionCmd::Rebalance(args) => Command::Rebalance(args),
-            SessionCmd::LastMessage { session, count } => Command::LastMessage { session, count },
+            SessionCmd::LastMessage(a) => Command::LastMessage(a),
             SessionCmd::Tail { session, last, follow, since } => {
                 Command::Tail { session, last, follow, since }
             }
