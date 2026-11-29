@@ -59,7 +59,7 @@ enum ResizeStepLog {
     static func begin(_ kind: ResizeStepTimes.StepKind, input: TimeInterval?) -> UInt64 {
         if step != nil { end("step_cut") }
         installObservers()
-        StepViewCensus.stepBegan() // bench branch only: CMUX_STEP_CENSUS=1
+        StepViewCensus.stepBegan() // bench branch only: CMUX_NEXT_STEP_CENSUS=1
         steps &+= 1
         let begun = DispatchTime.now().uptimeNanoseconds
         let newGesture = begun &- lastStepAt >= gestureNanos
@@ -105,7 +105,7 @@ enum ResizeStepLog {
     static func end(_ phase: String) {
         guard let open = step else { return }
         step = nil
-        StepViewCensus.stepEnded(kind: open.kind.rawValue, step: open.id) // bench branch only: CMUX_STEP_CENSUS=1
+        StepViewCensus.stepEnded(kind: open.kind.rawValue, step: open.id) // bench branch only: CMUX_NEXT_STEP_CENSUS=1
         let ms = Double(DispatchTime.now().uptimeNanoseconds &- open.start) / 1_000_000
         ResizeStepTimes.keep(open.kind, phase, ms)
         let logMicros = Double(open.logNanos) / 1_000
