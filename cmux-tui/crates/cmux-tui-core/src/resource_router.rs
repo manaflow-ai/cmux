@@ -1164,6 +1164,8 @@ mod pane_move_tests;
 #[cfg(test)]
 mod partial_create_tests;
 #[cfg(test)]
+mod sidebar_doc_catalog_tests;
+#[cfg(test)]
 mod split_fit_tests;
 #[cfg(test)]
 mod split_focus_tests;

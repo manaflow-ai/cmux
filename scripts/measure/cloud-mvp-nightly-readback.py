@@ -318,6 +318,36 @@ def pick_runs_on(pid: int, seen: list, label: str) -> dict:
     return {"picked": label, "role": radio.get("role"), "reply": reply}
 
 
+def cloud_gate(sock: str) -> dict:
+    """What the copy's Cloud account read when AutoCloud stayed off: signed in, machine list loaded, its error.
+
+    The page asks cloud.plan.get only once the list loaded (AgentPaneCloudMachines+App.swift), so a list that
+    never loaded leaves the plan unknown and AutoCloud off even on an active plan."""
+    auth = lkr.rpc(sock, "auth.status", timeout=15)
+    machines = lkr.rpc(sock, "cloud.machines", timeout=15)
+    gate = {"auth": {k: auth.get(k) for k in ("signed_in", "restoring", "email", "team_id", "backend",
+                                               "cloud_environment", "cloud_unavailable", "error")},
+            "machines": {"loaded": machines.get("loaded"), "count": len(machines.get("machines") or []),
+                         "last_error": machines.get("last_error"), "error": machines.get("error")}}
+    if auth.get("error"):
+        cause = f"auth.status did not answer ({auth['error']})"
+    elif not auth.get("signed_in"):
+        cause = "the app is not signed in to Cloud (" + ("restoring" if auth.get("restoring") else "signed out") + ")"
+    elif auth.get("cloud_unavailable"):
+        cause = f"Cloud is unavailable to the app: {auth['cloud_unavailable']}"
+    elif machines.get("error"):
+        cause = f"cloud.machines did not answer ({machines['error']})"
+    elif not machines.get("loaded") or machines.get("last_error"):
+        cause = ("the Cloud machine list never loaded, so the page never read the plan"
+                 + (f" (last error: {machines['last_error']})" if machines.get("last_error") else ""))
+    else:
+        cause = (f"signed in as {auth.get('email')} (team {auth.get('team_id')}) with the machine list loaded, so "
+                 "cloud.plan.get answered a plan that is not active for this team")
+    gate["cause"] = cause
+    print(f"CMR cloud gate: {json.dumps(gate)}", flush=True)
+    return gate
+
+
 def step_chat(sock: str, pid: int, folder: str, out: Path, name: str, runs_on: str, starts: dict | None) -> dict:
     page = new_tab_page(sock, pid, folder)
     seen = page.pop("seen")
@@ -333,9 +363,12 @@ def step_chat(sock: str, pid: int, folder: str, out: Path, name: str, runs_on: s
         raise ProductFailure(f"{name}: the New Tab page shows {blocked}")
     if not has_text(seen, "Runs On"):
         # The control mounts only where AutoCloud is on: cloud.autoCloud and a Cloud plan the server reads as active
-        # (webviews/src/agent-session/acpmux/autoCloud.ts autoCloudOn, App.tsx newTabHybridShown).
+        # (webviews/src/agent-session/acpmux/autoCloud.ts autoCloudOn, App.tsx newTabHybridShown). The page reads the
+        # plan only signed in and after the machine list loads (AgentPaneCloudMachines+App.swift), so name which.
+        gate = cloud_gate(sock)
+        step["cloud_gate"] = gate
         raise ProductFailure(f"{name}: no Runs On control on the New Tab page with its composer read (cloudToggle and "
-                             f"autoCloud on, so AutoCloud read the account's Cloud plan as not active; {read_note()})")
+                             f"autoCloud on); {gate['cause']}; {read_note()}")
     step["pick"] = pick_runs_on(pid, seen, runs_on)
     seen = nodes(pid)
     step.update(dump(pid, out / name, "02-picked", seen))
