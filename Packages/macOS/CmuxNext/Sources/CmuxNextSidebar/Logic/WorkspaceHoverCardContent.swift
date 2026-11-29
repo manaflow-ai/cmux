@@ -117,7 +117,7 @@ struct WorkspaceHoverCardContent: Equatable {
         request.options = .init(layout: options.layout.rawValue, shows_timings: options.showsTimings, shows_prompts: options.showsPrompts,
                                 shows_waiting: options.showsWaiting, shows_git: options.showsGit, shows_ports: options.showsPorts,
                                 max_rows: options.maxRows)
-        request.timeline = timeline.map { .init(kind: $0.kind.rawValue, date: $0.date.timeIntervalSince1970, text: $0.text, is_notice: $0.isNotice) }
+        request.timeline = timeline.map(RustSidebarHoverCard.wire)
         request.pull_requests = pullRequests.map { $0.items.map(RustSidebarHoverCard.wire) }
         request.home = home
         request.since_looked = looked.flatMap { sinceLooked(timeline, after: $0) }

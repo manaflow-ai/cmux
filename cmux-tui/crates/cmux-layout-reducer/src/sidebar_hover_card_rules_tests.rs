@@ -646,3 +646,27 @@ fn the_app_connection_and_resource_row_requests_answer_as_it_reads_them() {
         json!({"row": {"tone": "secondary", "bars": null}})
     );
 }
+
+/// The since_looked request as WorkspaceHoverCardContent.sinceLooked (RustSidebarHoverCard.swift) sends it.
+#[test]
+fn the_app_since_looked_request_counts_after_the_look() {
+    use serde_json::json;
+    let ask = |value: serde_json::Value| {
+        let request: Request = serde_json::from_value(value).expect("decodes");
+        serde_json::to_value(respond(&request)).expect("encodes")
+    };
+    let timeline = json!([
+        {"kind": "finished", "date": 30.0, "text": null, "is_notice": false},
+        {"kind": "waiting", "date": 20.0, "is_notice": false},
+        {"kind": "failed", "date": 10.0, "is_notice": false},
+        {"kind": "finished", "date": 5.0, "is_notice": false}
+    ]);
+    assert_eq!(
+        ask(json!({"rule": "since_looked", "timeline": timeline, "looked": 10.0})),
+        json!({"since_looked": {"done": 1, "asked": 1, "failed": 0}})
+    );
+    assert_eq!(
+        ask(json!({"rule": "since_looked", "timeline": timeline, "looked": 30.0})),
+        json!({"since_looked": null})
+    );
+}

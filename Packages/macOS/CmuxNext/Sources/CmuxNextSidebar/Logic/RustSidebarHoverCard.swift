@@ -28,7 +28,7 @@ nonisolated enum RustSidebarHoverCard {
     struct Request: Encodable {
         var rule: String, workspace: Workspace?, machine: Machine?, now: Double?, options: Options?, timeline: [Entry]?
         var pull_requests: [PrItem]?, home: String?, since_looked: String?, port_links: Int?, shows_git: Bool?
-        var directory: String?, status: String?, report: Bool?, cpu: Double?, history: [Double]?
+        var directory: String?, status: String?, report: Bool?, cpu: Double?, history: [Double]?, looked: Double?
         init(_ rule: String) { self.rule = rule }
     }
     enum Tone: String, Decodable {
@@ -57,8 +57,9 @@ nonisolated enum RustSidebarHoverCard {
         var ports: [Fact]; var ports_text: Bool
     }
     struct Row: Decodable { var tone: Tone; var bars: [Double]? }
+    struct SinceLooked: Decodable { var done: Int; var asked: Int; var failed: Int }
     /// Every non-card reply's fields; each rule fills its own (`preview` and `message`, `folder`, `tone` and `word`, `row`).
-    struct Reply: Decodable { var preview: String?; var message: String?; var folder: String?; var tone: Tone?; var word: Word?; var row: Row? }
+    struct Reply: Decodable { var preview: String?; var message: String?; var folder: String?; var tone: Tone?; var word: Word?; var row: Row?; var since_looked: SinceLooked? }
 
     static func card(_ request: Request) -> Card? { RustSidebarClient.call("sidebar_hover_card_rules", request, as: Card.self) }
     static func call(_ request: Request) -> Reply? { RustSidebarClient.call("sidebar_hover_card_rules", request, as: Reply.self) }
@@ -67,6 +68,21 @@ nonisolated enum RustSidebarHoverCard {
         var request = Request("connection")
         request.status = snake(status)
         return call(request)
+    }
+    /// The `since_looked` rule: what finished, asked and failed after `looked` (seconds since 1970); nil for nothing.
+    static func sinceLooked(_ timeline: [SidebarTimelineEntry], after looked: Double) -> SinceLooked? {
+        var request = Request("since_looked")
+        (request.timeline, request.looked) = (timeline.map(wire), looked)
+        return call(request)?.since_looked
+    }
+    static func wire(_ entry: SidebarTimelineEntry) -> Entry {
+        Entry(kind: entry.kind.rawValue, date: entry.date.timeIntervalSince1970, text: entry.text, is_notice: entry.isNotice)
+    }
+    /// The `same_title` rule of `sidebar_row_rules`: equal once trimmed, ignoring case and diacritics; empty names nothing.
+    static func sameTitle(_ a: String, _ b: String) -> Bool {
+        struct Same: Encodable { var rule = "same_title"; var a: String; var b: String }
+        struct Reply: Decodable { var same: Bool }
+        return RustSidebarClient.call("sidebar_row_rules", Same(a: a, b: b), as: Reply.self)?.same ?? false
     }
     static func wire(_ item: SidebarPullRequestItem) -> PrItem {
         PrItem(state: item.state.rawValue, number: item.number, title: item.title, additions: item.additions,

@@ -324,7 +324,6 @@ public nonisolated struct WorkspaceRowContent: Hashable, Sendable {
 nonisolated extension WorkspaceRowContent {
     /// Two titles name the same thing: equal once trimmed, ignoring case and diacritics; an empty title names nothing.
     static func sameTitle(_ a: String, _ b: String) -> Bool {
-        let a = a.trimmingCharacters(in: .whitespacesAndNewlines), b = b.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !a.isEmpty && a.compare(b, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+        RustSidebarHoverCard.sameTitle(a, b)
     }
 }
