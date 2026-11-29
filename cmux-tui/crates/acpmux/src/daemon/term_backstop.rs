@@ -76,10 +76,12 @@ pub(super) fn arm() {
                 if n == 1 {
                     break;
                 }
-                if n < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
-                {
+                let error = std::io::Error::last_os_error();
+                if n < 0 && error.kind() == std::io::ErrorKind::Interrupted {
                     continue;
                 }
+                // Not reached in a running daemon: the write end stays open for good.
+                tracing::warn!(n, %error, "the stop backstop's pipe ended; a stop the runtime never reads runs to SIGKILL");
                 return;
             }
             std::thread::sleep(bound);
@@ -137,30 +139,37 @@ pub(super) fn test_hold_unread() {
 }
 
 /// A pipe whose ends close on exec and whose write end never blocks (a full pipe drops the byte:
-/// one is already there to read).
+/// one is already there to read). The read end stays blocking: the thread waits in read(2), and
+/// a non-blocking read end would return at once and end the thread before any signal.
 unsafe fn pipe2(fds: &mut [i32; 2]) -> i32 {
+    // SAFETY: the caller's buffer holds two descriptors.
     #[cfg(any(target_os = "linux", target_os = "android"))]
-    {
-        // SAFETY: the caller's buffer holds two descriptors.
-        unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) }
-    }
+    let made = unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) };
     #[cfg(not(any(target_os = "linux", target_os = "android")))]
-    {
-        // SAFETY: the caller's buffer holds two descriptors; the flags are set on each before
-        // the descriptor is shared.
-        unsafe {
-            if libc::pipe(fds.as_mut_ptr()) != 0 {
-                return -1;
-            }
+    // SAFETY: the caller's buffer holds two descriptors; each gets FD_CLOEXEC before it is
+    // shared.
+    let made = unsafe {
+        let made = libc::pipe(fds.as_mut_ptr());
+        if made == 0 {
             for fd in *fds {
                 libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
             }
-            let flags = libc::fcntl(fds[1], libc::F_GETFL);
-            libc::fcntl(fds[1], libc::F_SETFL, flags | libc::O_NONBLOCK);
-            // The read end stays blocking: the thread waits in read(2).
-            0
+        }
+        made
+    };
+    if made != 0 {
+        return made;
+    }
+    // SAFETY: the write end is this function's, not yet shared.
+    unsafe {
+        let flags = libc::fcntl(fds[1], libc::F_GETFL);
+        if flags < 0 || libc::fcntl(fds[1], libc::F_SETFL, flags | libc::O_NONBLOCK) != 0 {
+            libc::close(fds[0]);
+            libc::close(fds[1]);
+            return -1;
         }
     }
+    0
 }
 
 fn errno() -> i32 {
