@@ -5,14 +5,14 @@ const TOKEN: &str = "sk-ant-oat01-not-a-real-token";
 #[test]
 fn a_login_on_stdin_goes_to_the_finish_as_its_env() {
     let stdin = format!(r#"{{"env":{{"CLAUDE_CODE_OAUTH_TOKEN":"{TOKEN}"}}}}"#);
-    let login = read(stdin.as_bytes()).expect("a login");
+    let login = read(stdin.as_bytes(), false).expect("a login");
     assert_eq!(login.wire(), json!({"env": {"CLAUDE_CODE_OAUTH_TOKEN": TOKEN}}));
 }
 
 #[test]
 fn a_logins_debug_and_every_refusal_never_hold_the_value() {
     let stdin = format!(r#"{{"env":{{"CLAUDE_CODE_OAUTH_TOKEN":"{TOKEN}"}}}}"#);
-    let login = read(stdin.as_bytes()).expect("a login");
+    let login = read(stdin.as_bytes(), false).expect("a login");
     let shown = format!("{login:?}");
     assert!(shown.contains("CLAUDE_CODE_OAUTH_TOKEN"), "{shown}");
     assert!(!shown.contains(TOKEN), "{shown}");
@@ -24,12 +24,12 @@ fn a_logins_debug_and_every_refusal_never_hold_the_value() {
     }
     // A malformed stdin that holds the value: the refusal is the fixed text, not serde's echo.
     let bad = format!(r#"{{"env":{{"CLAUDE_CODE_OAUTH_TOKEN":["{TOKEN}"]}}}}"#);
-    let refused = read(bad.as_bytes()).expect_err("a value that is no string");
+    let refused = read(bad.as_bytes(), false).expect_err("a value that is no string");
     assert_eq!(refused, Refusal::Unreadable);
     assert!(!format!("{refused:?}").contains(TOKEN));
     // A field a newer app adds is ignored: the login reads the same.
     let newer = format!(r#"{{"env":{{"CLAUDE_CODE_OAUTH_TOKEN":"{TOKEN}"}},"later":1}}"#);
-    assert_eq!(read(newer.as_bytes()), Ok(login));
+    assert_eq!(read(newer.as_bytes(), false), Ok(login));
 }
 
 #[test]
@@ -43,10 +43,10 @@ fn stdin_that_is_not_one_env_object_is_unreadable() {
         br#"{"env":{"":"v"}}"#,
         br#"{"env":{"A":1}}"#,
     ] {
-        assert_eq!(read(stdin), Err(Refusal::Unreadable), "{}", String::from_utf8_lossy(stdin));
+        assert_eq!(read(stdin, false), Err(Refusal::Unreadable), "{}", String::from_utf8_lossy(stdin));
     }
     let huge = vec![b' '; MAX_STDIN_BYTES + 1];
-    assert_eq!(read(&huge), Err(Refusal::Unreadable));
+    assert_eq!(read(&huge, false), Err(Refusal::Unreadable));
 }
 
 #[test]
