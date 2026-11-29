@@ -2780,6 +2780,37 @@ def frame_pacing_due(runs, now, busy):
     return True, f"no frame pacing run on feat-cmux-next for {FRAME_PACING_EVERY_HOURS} h"
 
 
+# The acpmux harness parity gate (cmux#65869): each harness raw and through acpmux on a quiet fleet Mac, once a day.
+# It waits in the fleet's exclusive queue itself, so no Mac check here.
+HARNESS_PARITY_WORKFLOW = "acpmux-harness-parity-nightly.yml"
+
+
+def harness_parity_due(runs, now):
+    """Whether the perf cron starts the acpmux harness parity gate now (pure): no workflow_dispatch run of it on
+    feat-cmux-next in the last 24 h and none queued or running. Returns (due, reason)."""
+    for run in runs:
+        if run.get("status") in ("queued", "in_progress", "waiting", "requested", "pending"):
+            return False, f"harness parity run {run.get('id')} is {run.get('status')}"
+        if not harness_parity_gated(run):
+            continue  # a push run (the workflow or its budgets changed), or a cancelled one, is not the day's gate
+        created = parse_iso((run.get("created_at") or "")[:19] + "Z") if run.get("created_at") else None
+        if created and hours_between(created, now) < FRAME_PACING_EVERY_HOURS:
+            return False, f"harness parity ran {round(hours_between(created, now), 1)} h ago (run {run.get('id')})"
+    return True, f"no harness parity run on feat-cmux-next for {FRAME_PACING_EVERY_HOURS} h"
+
+
+def harness_parity_gated(run):
+    """Whether `run` was a day's gate: a dispatch that finished, not one cancelled (a budgets push
+    replaces a pending dispatch in the workflow's concurrency group)."""
+    return run.get("event") == "workflow_dispatch" and run.get("status") == "completed" and run.get("conclusion") != "cancelled"
+
+
+def harness_parity_runs(repo):
+    """The newest runs of the acpmux harness parity gate on feat-cmux-next."""
+    return gh_request(f"/repos/{repo}/actions/workflows/{HARNESS_PARITY_WORKFLOW}/runs?branch=feat-cmux-next&per_page=20"
+                      ).get("workflow_runs", [])
+
+
 def frame_pacing_runs(repo):
     """The newest runs of the frame-pacing bench on feat-cmux-next."""
     return gh_request(f"/repos/{repo}/actions/workflows/{FRAME_PACING_WORKFLOW}/runs?branch=feat-cmux-next&per_page=20"
@@ -4603,6 +4634,20 @@ def plan(o):
             fp_due, fp_reason = False, f"frame pacing: GitHub did not answer ({error!r})"
     out["frame_pacing"] = "true" if fp_due else "false"
     out["frame_pacing_reason"] = fp_reason
+    seen = parse_iso(state.get("harness_parity_seen")) if isinstance(state.get("harness_parity_seen"), str) else None
+    if seen and hours_between(seen, t) < FRAME_PACING_EVERY_HOURS:
+        hp_due, hp_reason = False, f"harness parity ran {round(hours_between(seen, t), 1)} h ago (from the state)"
+    else:
+        try:
+            hp_runs = harness_parity_runs(o.repo)
+            newest = max((r.get("created_at") or "" for r in hp_runs if harness_parity_gated(r)), default="")
+            if newest:
+                state["harness_parity_seen"] = newest[:19] + "Z"
+            hp_due, hp_reason = harness_parity_due(hp_runs, t)
+        except (urllib.error.URLError, TimeoutError, ValueError) as error:
+            hp_due, hp_reason = False, f"harness parity: GitHub did not answer ({error!r})"
+    out["harness_parity"] = "true" if hp_due else "false"
+    out["harness_parity_reason"] = hp_reason
     if json.dumps(state, sort_keys=True) != before:
         state["dirty"] = True  # the report job saves it even when no part ran
     json.dump(state, open(os.path.join(o.dir, "state.json"), "w"), indent=1)
