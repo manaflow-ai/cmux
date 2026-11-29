@@ -59,6 +59,12 @@ fn fast_fallback_enabled() -> bool {
     std::env::var(FAST_FALLBACK_ENV).is_ok_and(|value| matches!(value.trim(), "1" | "on" | "true"))
 }
 
+/// `CMUX_REMOTE_SUSPECT_AFTER_MS`: [`ReconnectPolicy::suspect_after`] (unset or 0: off).
+fn suspect_after_from_env() -> Option<Duration> {
+    let ms = std::env::var("CMUX_REMOTE_SUSPECT_AFTER_MS").ok()?.trim().parse::<u64>().ok()?;
+    (ms > 0).then(|| Duration::from_millis(ms))
+}
+
 /// How long a probe after a network change waits before the link is redialed: the short window
 /// for a direct path when the fast fallback is on, the ordinary one otherwise.
 fn network_change_window(direct: bool, fast_fallback: bool) -> Duration {
@@ -97,6 +103,12 @@ pub struct ReconnectPolicy {
     pub heartbeat_interval: Option<Duration>,
     /// How long a heartbeat request may remain unanswered before reconnect.
     pub heartbeat_timeout: Duration,
+    /// Make before break (RFD 0164 A4): a heartbeat request unanswered this long races one
+    /// redial while the link still carries. The old link is retired only after the new one is
+    /// published, so a link that is only suspected dead is not dropped first. `None` waits out
+    /// `heartbeat_timeout` and drops the link before the redial. Default: off, or
+    /// `CMUX_REMOTE_SUSPECT_AFTER_MS`.
+    pub suspect_after: Option<Duration>,
     /// `None` keeps the link: after each burst of `attempts_per_recovery`
     /// redials it parks and tries again on the next caller action, network
     /// change or budget refill, until the client closes. A finite value ends
@@ -144,6 +156,7 @@ impl Default for ReconnectPolicy {
             // right after a probe is declared dead 6 s later at most.
             heartbeat_interval: Some(Duration::from_secs(2)),
             heartbeat_timeout: Duration::from_secs(4),
+            suspect_after: suspect_after_from_env(),
             maximum_attempts: None,
             // Long-lived interactive links, including direct SSH sessions,
             // must keep retrying until their owner closes them. Callers that
@@ -1565,6 +1578,47 @@ impl ClientConnection {
 
     async fn recover(&self, observed_generation: u64) -> Result<(), ConnectionError> {
         self.recover_by(observed_generation, None).await
+    }
+
+    /// Make before break (RFD 0164 A4): the link of `generation` is only suspected dead, so
+    /// one redial round runs beside it. It takes the recovery's lock and a budget token but
+    /// waits for neither: a recovery under way or an empty bucket skips it. The old link is
+    /// not abandoned and keeps carrying; the round's commit publishes the new link and only
+    /// then retires the old one. A round that fails changes nothing, and the heartbeat's own
+    /// verdict still recovers (after this round, on the lock). `true`: a new link carries.
+    async fn race_ahead(&self, generation: u64) -> bool {
+        let Some(source) = self.reconnect_groups.as_ref() else { return false };
+        let Ok(_reconnecting) = self.reconnecting.clone().try_lock_owned() else { return false };
+        if self.closed.load(Ordering::Acquire)
+            || self.session_unavailable()
+            || self.session.read().await.generation() != generation
+        {
+            return false;
+        }
+        let spent = self
+            .redial_budget
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take(tokio::time::Instant::now());
+        if spent.is_err() {
+            return false;
+        }
+        let bound = self.config.reconnect.attempt_timeout;
+        let mut close_state = self.close_state.subscribe();
+        let round = async {
+            let lead = resolve_reconnect_group(source.as_ref(), bound).await?;
+            let resolved = StdMutex::new(None);
+            let result = match self.redial_stagger(None) {
+                Some(stagger) => self.race_redial(lead, None, Some(stagger), &resolved).await,
+                None => self.reconnect_once(lead).await,
+            };
+            result.ok()
+        };
+        tokio::select! {
+            biased;
+            _ = close_state.changed() => false,
+            done = tokio::time::timeout(bound, round) => matches!(done, Ok(Some(()))),
+        }
     }
 
     /// Recover the carrier of `observed_generation`. One recovery owns the

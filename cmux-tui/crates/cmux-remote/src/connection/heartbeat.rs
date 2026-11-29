@@ -98,6 +98,21 @@ pub(super) async fn run_heartbeat(
                 continue;
             }
         }
+        // Make before break (RFD 0164 A4): a probe unanswered for `suspect_after` races a
+        // redial beside the link, which keeps carrying. Detached, so an answer that arrives
+        // meanwhile does not cut the round short; it is skipped when the answer came first.
+        if let Some(after) =
+            connection.config.reconnect.suspect_after.filter(|after| *after < timeout)
+        {
+            let weak = weak.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(after).await;
+                let Some(connection) = weak.upgrade() else { return };
+                if connection.last_received() <= observed {
+                    connection.race_ahead(generation).await;
+                }
+            });
+        }
         let answer = connection.probe_liveness(generation, observed);
         let Ok(live) =
             probe_by(answer, &mut deadline, change_window, &mut network, &mut close_state, &|| {
