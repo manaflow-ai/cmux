@@ -63,7 +63,7 @@ impl Rig {
             Via::WebSocket => ClientTransport::WebSocket,
             Via::Local | Via::MobileHost => ClientTransport::Unix,
         };
-        let client = self.mux.control_clients.register(transport, writer.clone());
+        let client = self.mux.control_clients().register(transport, writer.clone());
         if matches!(via, Via::MobileHost) {
             origin_gate::set_mobile_host_peer_for_test(&self.mux, client);
         }
