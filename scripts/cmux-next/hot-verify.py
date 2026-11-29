@@ -415,12 +415,30 @@ def add_changed(top: Path, env: dict) -> None:
         run("add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul", stdin="\0".join(paths) + "\0")
 
 
+def lean() -> bool:
+    """Whether plan spawns only the git it needs (cmux#66409's follow-up: a repeat `app try` of an unchanged tree at
+    the app's commit ran 17 git processes in its plan, 11 of them repeats or answers known already, at 0.1-0.3 s a
+    spawn on a loaded lane VM). CMUX_HOT_VERIFY_LEAN_PLAN=0 is the one-call-per-question plan (the before arm)."""
+    return os.environ.get("CMUX_HOT_VERIFY_LEAN_PLAN", "1") != "0"
+
+
 def snapshot(top: Path) -> str:
     """A commit of TOP's working tree (tracked changes and new files, not ignored ones) on its HEAD, through a
     copy of its index (kept_index), so a sparse checkout's absent files stay as they are. Nothing in TOP changes."""
-    head = git(top, "rev-parse", "HEAD")
-    index = Path(git(top, "rev-parse", "--path-format=absolute", "--git-path", "index"))
-    head_tree = git(top, "rev-parse", "HEAD^{tree}")
+    return snapshot_on_head(top)[0]
+
+
+def snapshot_on_head(top: Path) -> tuple[str, str]:
+    """snapshot's commit and TOP's HEAD, which it read (resolve_source asks whether the two differ)."""
+    if lean():
+        # One rev-parse for the three: it prints each answer on its own line, in the order asked.
+        head, head_tree, index = git(top, "rev-parse", "HEAD", "HEAD^{tree}", "--path-format=absolute",
+                                     "--git-path", "index").splitlines()
+        index = Path(index)
+    else:
+        head = git(top, "rev-parse", "HEAD")
+        index = Path(git(top, "rev-parse", "--path-format=absolute", "--git-path", "index"))
+        head_tree = git(top, "rev-parse", "HEAD^{tree}")
     with kept_index(index, head) as (copy, fresh):
         env = {"GIT_INDEX_FILE": str(copy)}
         added = copy.with_name("added")
@@ -442,10 +460,10 @@ def snapshot(top: Path) -> str:
         if not fresh or new:
             added.write_text(new)
     if tree == head_tree:
-        return head
+        return head, head
     who = {"GIT_AUTHOR_NAME": "hot-verify", "GIT_AUTHOR_EMAIL": "hot-verify@localhost",
            "GIT_COMMITTER_NAME": "hot-verify", "GIT_COMMITTER_EMAIL": "hot-verify@localhost"}
-    return git(top, "commit-tree", tree, "-p", head, "-m", "hot-verify: the working tree", env=who)
+    return git(top, "commit-tree", tree, "-p", head, "-m", "hot-verify: the working tree", env=who), head
 
 
 def same_store(a: Path, b: Path) -> bool:
@@ -475,10 +493,11 @@ def resolve_source(repo: Path, spec: str) -> dict:
                 "tree": None, "notes": notes}
     if kind == "dir":
         top = Path(git(Path(value or "."), "rev-parse", "--show-toplevel"))
-        head = snapshot(top)
-        if head != git(top, "rev-parse", "HEAD"):
+        head, top_head = snapshot_on_head(top)
+        if head != (top_head if lean() else git(top, "rev-parse", "HEAD")):
             notes.append(f"the working tree has changes: looked at as commit {head[:12]} on HEAD")
-        if not same_store(top, repo):
+        # The checkout planned is the clone itself (`app try dir:.`): one store, without asking git twice.
+        if not (lean() and top.resolve() == repo.resolve()) and not same_store(top, repo):
             ref = "refs/hot-verify/worktree"
             git(top, "update-ref", ref, head)
             git(repo, "fetch", "-q", "--no-tags", str(top), f"+{ref}:{ref}")
@@ -605,6 +624,17 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
             # head..head was empty and every landed PR planned as "nothing in the app changes" (cmux#44971's
             # Rust, 2026-11-17). Its change is its own first-parent diff.
             base = parent
+    if head == base and lean():
+        # The head is the app's own commit (a repeat `app try` of a clean checkout at the nightly's commit, as
+        # team-dev-build-swap's probe runs it): nothing in the app changes, as hot-apply's _plan says after its two
+        # cat-files and is-ancestor, with no merge base, lag, gap or diff to ask git about.
+        out = {"source": src["marker_source"], "head": head, "marker_sha": head, "base": base, "fork": head,
+               "layers": [], "needs_build": False, "build": {},
+               "notes": src["notes"] + ["the app already contains SHA"]}
+        if src.get("pr"):
+            out["pr"] = src["pr"]
+        out["fleet_app"] = can_build_swift_app(out)
+        return out
     fork = git(repo, "merge-base", base, head, check=False)
     if not SHA.fullmatch(fork):
         raise Usage(f"{head[:12]} shares no history with {base[:12]}")
