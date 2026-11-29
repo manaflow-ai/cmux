@@ -256,6 +256,10 @@ struct State {
     started: Option<std::time::Instant>,
     /// List answers of the running server, by [`list_key`]; a `list_changed` drops them.
     lists: HashMap<String, Value>,
+    /// A list in flight to the server, by [`list_key`] -> the chats asking it since: one ask goes
+    /// to the server, so a burst of chats never queues more answers than it holds (lane-gh closes
+    /// on its 33rd unwritten one).
+    list_waiters: HashMap<String, Vec<(u64, Value)>>,
     /// When the last chat or call left; the idle stop counts from here.
     last_left: Option<std::time::Instant>,
     /// An idle stop waits: the next one leaving arms none.
@@ -330,6 +334,7 @@ fn ensure_server(sh: &Arc<Shared>, st: &mut State, scope: &cmux_scope::Scope) ->
     st.init_id = None;
     st.sent_initialized = false;
     st.lists.clear();
+    st.list_waiters.clear();
     st.started = Some(std::time::Instant::now());
     let generation = st.generation;
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
@@ -386,7 +391,8 @@ fn server_gone(sh: &Arc<Shared>, generation: u64) -> Option<cmux_process::Child>
         for (_, p) in std::mem::take(&mut st.pending) {
             st.send_client(p.client, &error(p.id, "MCP server exited"));
         }
-        for (client, id) in std::mem::take(&mut st.init_waiters) {
+        let waiters = std::mem::take(&mut st.list_waiters).into_values().flatten();
+        for (client, id) in std::mem::take(&mut st.init_waiters).into_iter().chain(waiters) {
             st.send_client(client, &error(id, "MCP server exited"));
         }
         st.server_requests.clear();
@@ -428,8 +434,14 @@ fn from_server(sh: &Arc<Shared>, mut m: Value) {
                 // Its progress token goes with it: a token was kept per request until its chat
                 // left, so a long-lived chat's every tool call stayed in `progress`.
                 st.progress.remove(&progress_key(g));
-                if let (Some(list), Some(result)) = (p.list, m.get("result")) {
-                    st.lists.insert(list, result.clone());
+                if let Some(list) = p.list {
+                    if let Some(result) = m.get("result") {
+                        st.lists.insert(list.clone(), result.clone());
+                    }
+                    for (client, id) in st.list_waiters.remove(&list).unwrap_or_default() {
+                        m["id"] = id;
+                        st.send_client(client, &m);
+                    }
                 }
                 m["id"] = p.id;
                 st.send_client(p.client, &m);
@@ -533,6 +545,13 @@ fn on_client(st: &mut State, client: u64, mut m: Value) {
                 st.send_client(client, &answer);
                 return;
             }
+            if let Some(waiters) = list.as_ref().and_then(|k| st.list_waiters.get_mut(k)) {
+                waiters.push((client, id));
+                return;
+            }
+            if let Some(k) = &list {
+                st.list_waiters.insert(k.clone(), Vec::new());
+            }
             st.next += 1;
             let g = st.next;
             if let Some(token) = m.pointer("/params/_meta/progressToken").cloned() {
@@ -619,8 +638,26 @@ fn leave(pool: &Arc<Pool>, sh: &Arc<Shared>, id: u64) {
         let mut st = sh.lock();
         st.clients.remove(&id);
         st.order.retain(|c| *c != id);
-        st.pending.retain(|_, p| p.client != id);
         st.init_waiters.retain(|(c, _)| *c != id);
+        st.list_waiters.values_mut().for_each(|w| w.retain(|(c, _)| *c != id));
+        let State { pending, list_waiters, .. } = &mut *st;
+        pending.retain(|_, p| {
+            // A list it asked for the others waiting on it is the next one's ask.
+            if p.client != id {
+                return true;
+            }
+            let Some(k) = &p.list else { return false };
+            match list_waiters.get_mut(k).filter(|w| !w.is_empty()) {
+                Some(w) => {
+                    (p.client, p.id) = w.remove(0);
+                    true
+                }
+                None => {
+                    list_waiters.remove(k);
+                    false
+                }
+            }
+        });
         st.progress.retain(|_, (c, _)| *c != id);
         // A request of the server's this chat held goes to no one: the server hears so.
         let lost: Vec<String> = st
