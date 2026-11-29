@@ -41,7 +41,8 @@ fn why_is_the_launchers_text_else_unrouted() {
         kind: "unrouted",
         route: Route::Unrouted,
         who: "Local connection 7",
-        origin: "local",
+        caller: None,
+        origin: "Local",
         created_by: None,
         name: Some("rev-1"),
         live: 13,
@@ -60,13 +61,14 @@ fn why_is_the_launchers_text_else_unrouted() {
 fn the_ledger_reads_back_since_and_per_launcher() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(FILE);
-    let line = |at: u64, by: Option<Value>, who: &str, kind: &str| {
+    let line = |at: u64, caller: Option<&str>, who: &str, kind: &str| {
         Bypass {
             kind,
             route: Route::Unrouted,
             who,
-            origin: "local",
-            created_by: by.as_ref(),
+            caller,
+            origin: "Local",
+            created_by: None,
             name: None,
             live: 1,
             max: None,
@@ -75,9 +77,8 @@ fn the_ledger_reads_back_since_and_per_launcher() {
         .line(at, "h")
     };
     write_to(&path, &line(10, None, "Local connection 1", "unrouted"));
-    let agent = || Some(json!({"kind": "agent", "session": "s1"}));
-    write_to(&path, &line(20, agent(), "Local connection 2", "unrouted"));
-    write_to(&path, &line(30, agent(), "Local connection 3", "pinned_over_cap"));
+    write_to(&path, &line(20, Some("s1"), "session s1", "unrouted"));
+    write_to(&path, &line(30, Some("s1"), "session s1", "pinned_over_cap"));
     std::fs::write(
         previous(&path),
         "{\"at\": 5, \"who\": \"old\", \"bypass\": \"unrouted\"}\nnot json\n",
@@ -93,10 +94,6 @@ fn the_ledger_reads_back_since_and_per_launcher() {
     assert_eq!(rows[0]["bypass"], json!({"unrouted": 1, "pinned_over_cap": 1}));
     assert_eq!(rows[0]["last"], json!(30));
     assert_eq!(rows.len(), 3);
-    let script = json!({"createdBy": {"kind": "script", "launcher": "fanout.sh", "via": "ssh", "host": "box"}});
-    assert_eq!(launcher(&script), "fanout.sh via ssh on box");
-    assert_eq!(launcher(&json!({"createdBy": {"kind": "person"}, "who": "x"})), "person");
-    assert_eq!(launcher(&json!({"who": "Local connection 9"})), "Local connection 9");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

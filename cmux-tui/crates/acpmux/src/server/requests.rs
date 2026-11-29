@@ -147,8 +147,10 @@ pub(super) fn ask<'a>(
         route: None,
         route_why: None,
         origin: origin_label(conn.origin),
-        // Set by `session/new` only (`routed_ask`).
-        created_by: None,
+        // Who started it on the forwarding daemon, from a proven peer only (`hub/created_by.rs`).
+        created_by: (conn.origin == Origin::Peer)
+            .then(|| mux_meta(params).and_then(|m| m.get(crate::hub::created_by::FIELD)).cloned())
+            .flatten(),
     }
 }
 
@@ -158,14 +160,11 @@ pub(super) fn routed_ask<'a>(
     conn: &'a Conn,
     params: &Value,
     who: &'a str,
-    by: &crate::store::CreatedBy,
 ) -> crate::hub::admission::Ask<'a> {
     let meta = mux_meta(params);
     crate::hub::admission::Ask {
         route: Some(crate::router_ledger::route_of(meta, conn.origin == Origin::Peer)),
         route_why: crate::router_ledger::why_of(meta),
-        // The daemon's own reading of who launched it (a peer's stamp from a proven peer).
-        created_by: serde_json::to_value(by).ok(),
         ..ask(conn, params, who)
     }
 }
@@ -2052,22 +2051,9 @@ async fn dispatch_method(
             // never forks is not checked. Before the worktree, so a refusal makes none;
             // counted until the create ends.
             let who = who(conn);
-            // Who creates it (`hub/created_by.rs`), from what this connection proved: read
-            // before admission so the router's workaround ledger names the launcher.
-            let launch = if adopting { Default::default() } else { creator_launch(conn).await };
             let mut admitted = match &adopt {
                 Some(a) if a.if_live != crate::adopt::IfLive::Fork => None,
-                _ => {
-                    let by = hub.creator_of(crate::hub::created_by::Creator {
-                        person: person_asks(conn),
-                        caller: conn.caller(),
-                        control: super::remote_guard::proven_control(conn.origin, conn.auth),
-                        meta,
-                        workspace: None,
-                        launch: launch.clone(),
-                    });
-                    Some(hub.admit_new(routed_ask(conn, &params, &who, &by)).await?)
-                }
+                _ => Some(hub.admit_new(routed_ask(conn, &params, &who)).await?),
             };
             // The session this one takes over from: its harness is kept (`requests/successor.rs`).
             let succ = successor::find(hub, conn, &params, lineage.as_ref(), adopting).await?;
@@ -2124,6 +2110,7 @@ async fn dispatch_method(
             let worktree = super::new_worktree::ensure(conn.origin, meta, &mut cwd).await?;
             let workspace_id = crate::session_env::workspace_id(meta, &env)?;
             // Who creates it (`hub/created_by.rs`), from what this connection proved.
+            let launch = if adopting { Default::default() } else { creator_launch(conn).await };
             let created_by = (!adopting).then(|| {
                 hub.creator_of(crate::hub::created_by::Creator {
                     person: person_asks(conn),

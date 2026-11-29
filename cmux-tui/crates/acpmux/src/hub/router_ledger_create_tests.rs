@@ -12,7 +12,7 @@ use std::path::Path;
 
 /// One `session/new`'s ask as `server/requests.rs` `routed_ask` makes it for an agent launcher
 /// (`createdBy` names its session), with `route` as placement decided it.
-fn ask<'a>(who: &'a str, route: Route, session: &str) -> super::admission::Ask<'a> {
+fn ask<'a>(who: &'a str, route: Route, session: &'a str) -> super::admission::Ask<'a> {
     super::admission::Ask {
         force: false,
         can_force: false,
@@ -26,7 +26,7 @@ fn ask<'a>(who: &'a str, route: Route, session: &str) -> super::admission::Ask<'
         auto: false,
         waiting: None,
         harness: None,
-        caller: None,
+        caller: Some(session),
         route: Some(route),
         route_why: None,
         origin: "local",
@@ -91,6 +91,7 @@ fn a_pinned_over_cap_and_an_unrouted_create_each_write_one_line_and_a_routed_one
                 kind: "sentinel",
                 route: Route::Unrouted,
                 who: "test",
+                caller: None,
                 origin: "test",
                 created_by: None,
                 name: None,

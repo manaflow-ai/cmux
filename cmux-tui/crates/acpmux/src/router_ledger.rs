@@ -15,9 +15,8 @@
 //! A create the placement moved (to a peer, or into a filler's room), an Auto one, a person's
 //! own, a sub-session, a fork and a composer aside are never bypasses.
 //!
-//! A line (`kind: "workaround"`) names who launched it and from where (`createdBy`, the daemon's
-//! own reading from `hub/created_by.rs`: agent session, or a script's program, `via ssh` and the
-//! host it ran on; a forwarding peer's stamp for a forwarded create; plus `origin`), this host,
+//! A line (`kind: "workaround"`) names who launched it (the caller session, else the connection),
+//! from where (`origin`, and the forwarding peer's `createdBy` when one stamped it), this host,
 //! the host's live sessions and cap at that instant, and why: the launcher's own text
 //! (`_meta.acpmux.placeWhy`, `acpmux new --why` or `ACPMUX_PLACE_WHY`), else `unrouted`.
 //! `acpmux router ledger --since 24h --json` reads it back with a count per launcher.
@@ -114,12 +113,12 @@ pub fn bypass(route: Option<Route>, person: bool, moved: bool, over: bool) -> Op
 pub struct Bypass<'a> {
     pub kind: &'a str,
     pub route: Route,
-    /// The connection's label (`who`).
+    /// The launcher: the caller session (`session ID`), else the connection.
     pub who: &'a str,
-    /// The connection's origin (`local`, `web`, `app`, `peer`).
+    pub caller: Option<&'a str>,
+    /// The connection's origin (`Local`, `Peer`, ...).
     pub origin: &'a str,
-    /// Who launched it, as the daemon decided it (`hub/created_by.rs`'s `CreatedBy`: kind,
-    /// session, via, launcher, host; a forwarding peer's stamp for a forwarded create).
+    /// A forwarding peer's `_meta.acpmux.createdBy`, as stamped.
     pub created_by: Option<&'a Value>,
     pub name: Option<&'a str>,
     pub live: usize,
@@ -136,6 +135,7 @@ impl Bypass<'_> {
             "bypass": self.kind,
             "route": self.route.as_str(),
             "who": self.who,
+            "caller": self.caller,
             "origin": self.origin,
             "createdBy": self.created_by,
             "name": self.name,
@@ -214,23 +214,13 @@ pub fn read(path: &Path, since: u64) -> Vec<Value> {
         .collect()
 }
 
-/// The launcher a line counts for, from its `createdBy`: the agent session (`session ID`), the
-/// person, or a script's program (`PROGRAM via ssh on HOST`); else the connection's `who`.
-pub fn launcher(line: &Value) -> String {
-    let by = line.get("createdBy").filter(|b| b.is_object());
-    let field = |k: &str| by.and_then(|b| b.get(k)).and_then(Value::as_str);
-    if let Some(session) = field("session") {
-        return format!("session {session}");
-    }
-    if field("kind") == Some("person") {
-        return "person".into();
-    }
-    if let Some(program) = field("launcher") {
-        let via = field("via").map(|v| format!(" via {v}")).unwrap_or_default();
-        let host = field("host").map(|h| format!(" on {h}")).unwrap_or_default();
-        return format!("{program}{via}{host}");
-    }
-    line.get("who").and_then(Value::as_str).map(str::to_owned).unwrap_or_else(|| "unknown".into())
+/// The launcher a line counts for: its caller session, else its `who`.
+fn launcher(line: &Value) -> String {
+    line.get("caller")
+        .and_then(Value::as_str)
+        .map(|c| format!("session {c}"))
+        .or_else(|| line.get("who").and_then(Value::as_str).map(str::to_owned))
+        .unwrap_or_else(|| "unknown".into())
 }
 
 /// Bypasses per launcher, most first: `[{"launcher", "count", "bypass": {KIND: N}, "last"}]`.
