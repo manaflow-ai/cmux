@@ -85,12 +85,17 @@ enum BrowserSystemCaptureStatus: Equatable, Sendable {
         }
     }
 
-    /// Whether macOS lets cmux use `capture`, asking it first when it never has.
+    /// Whether `capture` needs no notice: macOS lets cmux use it, or macOS just asked (its own alert
+    /// was the person's answer; a Don't Allow there needs no second notice on top of it).
     private static func isOn(_ capture: BrowserSystemCapture, access: any BrowserSystemCaptureAccess) async -> Bool {
         switch access.status(capture) {
-        case .granted: true
-        case .notDetermined: await access.requestDevice(capture)
-        case .denied: false
+        case .granted:
+            return true
+        case .notDetermined:
+            _ = await access.requestDevice(capture)
+            return true
+        case .denied:
+            return false
         }
     }
 

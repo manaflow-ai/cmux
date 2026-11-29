@@ -100,6 +100,19 @@ import Testing
         #expect(bar.prompts.isEmpty)
     }
 
+    /// The person clicks Don't Allow in macOS's own camera alert: no second notice on top of it.
+    @Test func aRefusalInMacOSsAlertAddsNoNotice() async {
+        let access = FakeAccess([.camera: .notDetermined])
+        let bar = Bar()
+        await withCheckedContinuation { done in
+            BrowserSystemCaptureGate(access: access).prepareDevices(for: .camera, pending: { bar.prompts }, notify: bar.notify) {
+                done.resume()
+            }
+        }
+        #expect(access.requested == [.camera])
+        #expect(bar.prompts.isEmpty)
+    }
+
     /// Microphone off in macOS: the bar says so and opens Privacy_Microphone; the page's answer
     /// still goes through (a Chromium Deny would block the site after the macOS fix).
     @Test func microphoneOffSaysSoAndStillProceeds() async throws {
