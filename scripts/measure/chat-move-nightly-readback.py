@@ -219,6 +219,45 @@ def turn(cli: str, env: dict, sid: str, place: str, out: Path, word: str) -> dic
     return step
 
 
+def lifecycle(cli: str, env: dict, sid: str, verb: str, out: Path) -> dict:
+    """`cmux chat pause|resume SESSION --json` (cmux#67127): the chat's AutoCloud machine stops or wakes.
+
+    Answers {status: "paused"|"resumed", session_id, machine, vm} exit 0; {status: "not_on_machine", ...} exit 1
+    when the chat's row names no machine; an error envelope exit 1 when the machine refuses; exit 2 on usage.
+    """
+    want = {"pause": "paused", "resume": "resumed"}[verb]
+    t0 = time.monotonic()
+    code, answer, text = call(cli, env, ["chat", verb, sid, "--json"], timeout=330)
+    (out / f"{verb}.json").write_text(text + "\n")
+    body = payload(answer)
+    step = {"step": verb, "exit": code, "status": body.get("status"), "machine": body.get("machine"),
+            "ms": round((time.monotonic() - t0) * 1000)}
+    step["ok"] = code == 0 and body.get("status") == want
+    if not step["ok"]:
+        step["why"] = f"exit {code}: {(body.get('why') or text)[-600:]}"
+    return step
+
+
+def pause_resume(cli: str, env: dict, sid: str, out: Path) -> tuple[bool, list]:
+    """Pause the AutoCloud chat, resume it, and ask a prompt that must get its reply after the wake."""
+    steps = []
+    for verb in ("pause", "resume"):
+        step = lifecycle(cli, env, sid, verb, out)
+        steps.append(step)
+        if not step["ok"]:
+            print(f"CMV FAIL {verb} on A: {step['why']}")
+            return False, steps
+        print(f"CMV PASS {verb} on A: {step['status']} machine {step['machine']} in {step['ms']} ms")
+    said = turn(cli, env, sid, "auto", out, "resumed")
+    said["step"] = "turn after resume"
+    steps.append(said)
+    if not said["ok"]:
+        print(f"CMV FAIL turn on A after resume: {said['why']}")
+        return False, steps
+    print(f"CMV PASS turn on A after resume: replied in {said['reply_ms']} ms")
+    return True, steps
+
+
 def agent_move(cli: str, env: dict, sid: str, to: str, out: Path) -> tuple[int, dict, str]:
     """The chat's own agent runs the move from its shell; its reply carries the JSON it printed."""
     prompt = (f"Run this exact shell command once and reply with only its output, nothing else: "
@@ -307,7 +346,7 @@ def main() -> int:
     except Rig as rig:
         print(f"CMV FAIL rig: {rig}")
         return finish(receipt, out, 3)
-    failed = False
+    failed, paused = False, False
     for n, (frm, to) in enumerate(DIRECTIONS, 1):
         step = move(cli, env, sid, frm, to, out, n)
         receipt["steps"].append(step)
@@ -325,6 +364,14 @@ def main() -> int:
                     failed = True
                     print(f"CMV FAIL turn on A after {label}: {said['why']}")
                     break
+                if not paused:
+                    # The journey pauses and resumes the first AutoCloud chat it reaches (autocloud-rc).
+                    paused = True
+                    woke, steps = pause_resume(cli, env, sid, out)
+                    receipt["steps"].extend(steps)
+                    if not woke:
+                        failed = True
+                        break
         else:
             failed = True
             print(f"CMV FAIL {label}: {step.get('why')}")
