@@ -114,7 +114,7 @@ fn encoded(model: &Model) -> Value {
 fn rich_rows_round_trip_without_flattening() {
     let model = protocol_model();
     let params = encoded(&model);
-    assert_eq!(validate::decode(&params), Some(model.clone()));
+    assert_eq!(validate::decode(&params), Some(model));
     let out = op("decode", params.clone());
     assert_eq!(out["valid"], json!(true));
     assert_eq!(norm(&out["model"]), norm(&params));
