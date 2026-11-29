@@ -382,6 +382,10 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                             interactive,
                             args.host.is_none(),
                             &[],
+                            args.model
+                                .as_deref()
+                                .map(|s| orchestrate::split_target_raw(s).0)
+                                .as_deref(),
                             args.host
                                 .as_deref()
                                 .is_some_and(|host| host.eq_ignore_ascii_case("auto")),
@@ -602,6 +606,10 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                                 interactive,
                                 args.host.is_none(),
                                 &refused_here,
+                                args.model
+                                    .as_deref()
+                                    .map(|s| orchestrate::split_target_raw(s).0)
+                                    .as_deref(),
                                 args.host
                                     .as_deref()
                                     .is_some_and(|host| host.eq_ignore_ascii_case("auto")),
