@@ -2502,6 +2502,7 @@ sel.register(p.stdout, selectors.EVENT_READ)
 begun = time.monotonic()
 end = begun + float(sys.argv[3])
 seen = False
+refollows = 0
 buf = b''
 discarding = False
 started = False
@@ -2512,11 +2513,16 @@ try:
         if not sel.select(max(0, end - time.monotonic())):
             break
         data = os.read(p.stdout.fileno(), 65536)
-        if not data and not seen:
+        if not data and refollows < 600:
             # Started beside the agent's start, the session may not exist yet (acp tail exits 4, no stdout): follow it
-            # again once it does, for as long as the start's own exec may run.
-            if time.monotonic() > begun + 150:
+            # again once it does, for as long as the start's own exec may run. A stream that ended after some records
+            # but before any text is followed again too, to the budget: with the prompt sent with the start, runs
+            # 46177960997 (2026-11-28) and 46235291578 (2026-11-29) replied "I'm on Earth." while this tail had ended
+            # early, so a real reply read as having no first text. --since 0 replays what came in the gap; turn_at stays
+            # the first stream's, and a text that landed in the ~0.1 s gap is marked late by that much at most.
+            if not seen and time.monotonic() > begun + 150:
                 break
+            refollows += 1
             sel.unregister(p.stdout)
             p.wait()
             time.sleep(0.1)
