@@ -1293,8 +1293,8 @@ check_queue_janitor_runs_off_the_pools_it_judges() {
   # busy pool would hold back the sweep that relieves it: on 2026-11-20 a
   # sweep waited 77 minutes to start. Its runs-on names no
   # Blacksmith label, and in manaflow-ai with no repository variable set it
-  # takes a label the janitor does not judge. The variable-set fallback may
-  # name a judged label: an operator picks it while that pool is not busy.
+  # takes a label the janitor does not judge. The input-set fallback (a
+  # dispatch with on_fleet, the watchdog's recovery) may name a judged label.
   python3 - "$ROOT_DIR" <<'PY'
 import pathlib, re, sys
 root = pathlib.Path(sys.argv[1])
@@ -1330,7 +1330,9 @@ for operand in operands:
     for condition in conditions:
         owner = re.fullmatch(r"github\.repository_owner != 'manaflow-ai'", condition)
         var = re.fullmatch(r"vars\.[A-Z0-9_]+ (==|!=) '[^']+'", condition)
-        if owner:
+        dispatch_input = re.fullmatch(r"inputs\.[a-z0-9_]+", condition)
+        if owner or dispatch_input:
+            # A scheduled sweep has no inputs, so an input condition is false by default.
             holds = False
         elif var:
             holds = holds and var.group(1) == "!="
@@ -1876,6 +1878,11 @@ main_slot = ("github.ref == 'refs/heads/main' && "
              "vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'glaeda-nightly-std-xcode-26.6') || ")
 accepted += [s.replace(main_slot, "github.ref == 'refs/heads/main' && 'cmux-gcp-nightly-jit-x64' || ", 1)
              for s in accepted if main_slot in s]
+# linux-pickers-gone (2026-11-29): the nightly-next bootstrap names the slot label it resolved to, so no variable
+# moves it; the bounded variable read is no longer accepted here.
+bounded = ("(startsWith(vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, 'glaeda-nightly-') && "
+           "vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'glaeda-nightly-std-xcode-26.6')")
+accepted = [s.replace(bounded, "'glaeda-nightly-std-xcode-26.6'") for s in accepted]
 if job.get("runs-on") not in accepted or "environment" in job:
     sys.exit(0)
 if re.search(r"\bsecrets\b|create-github-app-token|\bprivate-key\b",
