@@ -131,7 +131,7 @@ impl Hub {
         crate::surge_triage::set_key(&mut msg, "surge", next.json());
         // The caller retries a failed append. A parked copy must not be replayed behind it.
         let _order = session.append_lock.lock().unwrap_or_else(|e| e.into_inner());
-        self.catch_up_locked(session);
+        self.catch_up_locked(session, false);
         let (event, stored) =
             self.append_at_locked(session, "mux", kind, msg, None, None, true, true);
         if !stored {
@@ -316,6 +316,7 @@ impl Hub {
             // A surge hold is the inbox's own pacing: it stands whether or not the message waited.
             waited: false,
             gather: false,
+            watch_due: false,
             at: now,
             within: None,
             text,

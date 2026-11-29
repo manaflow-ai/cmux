@@ -34,7 +34,7 @@ impl Hub {
             let mut current = self.config.write().await;
             let mut retained = Vec::new();
             for session in self.sessions.lock().unwrap().values() {
-                let name = session.meta().harness;
+                let name = session.read_meta(|m| m.harness.clone());
                 if !next.harnesses.contains_key(&name)
                     && let Some(old) = current.harnesses.get(&name)
                 {

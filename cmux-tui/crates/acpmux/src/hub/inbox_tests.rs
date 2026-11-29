@@ -3,6 +3,39 @@
 use super::*;
 use crate::hub::inbox::admit::notice_waited;
 
+impl Item {
+    /// Message `prompt_id` from agent `from`, that a notice carries now.
+    pub(in crate::hub) fn carried(prompt_id: &str, from: &str, text: &str) -> Self {
+        Self {
+            surge_held: false,
+            verdict: None,
+            prompt_id: prompt_id.to_owned(),
+            notice: None,
+            answered: None,
+            thread: format!("from:{from}"),
+            from: from.to_owned(),
+            from_session: None,
+            asker: None,
+            sender: crate::prompt_provenance::sender_record(None, None, None),
+            class: PromptClass::Result,
+            report: false,
+            waited: false,
+            gather: false,
+            watch_due: false,
+            at: now_ms(),
+            within: None,
+            text: text.to_owned(),
+            details: None,
+            tool_notice: None,
+            fire: false,
+            noticed: true,
+            read: false,
+            answer: None,
+            reader: None,
+        }
+    }
+}
+
 #[test]
 fn fyi_flush_is_a_fifteen_minute_austerity_window() {
     // FYIs are intentionally coalesced to at most four notice turns per hour;
@@ -41,6 +74,7 @@ fn item(
         report: false,
         waited: false,
         gather: false,
+        watch_due: false,
         at,
         within: None,
         text: text.to_owned(),
@@ -411,6 +445,26 @@ fn trim_lets_go_only_of_answered_read_messages_and_remembers_them() {
     assert_eq!(inbox.items.len(), KEEP + 1, "only the answered ones go");
     assert!(inbox.trimmed.contains("m-0") && inbox.trimmed.contains("m-1"));
     assert!(inbox.items.iter().any(|i| i.prompt_id == "m-2"));
+}
+
+#[test]
+fn trim_bounds_a_chats_text_bytes_not_only_its_count() {
+    let mut inbox = Inbox::default();
+    let big = "x".repeat(KEEP_BYTES / 4);
+    for n in 0..10 {
+        let mut i = item(&format!("m-{n}"), "from:a", "a", PromptClass::Result, n as u64, &big);
+        (i.noticed, i.read) = (true, true);
+        // The last two are not answered yet: they stay however many bytes the rest hold.
+        if n < 8 {
+            i.answered = Some(Ok(json!({"stopReason": "end_turn"})));
+        }
+        inbox.items.push(i);
+    }
+    trim(&mut inbox);
+    let bytes: usize = inbox.items.iter().map(|i| i.text.len()).sum();
+    assert!(bytes <= KEEP_BYTES, "kept {bytes} bytes of text");
+    assert!(inbox.trimmed.contains("m-0"), "the oldest answered one went first");
+    assert!(inbox.items.iter().any(|i| i.prompt_id == "m-9"));
 }
 
 #[test]
@@ -1633,6 +1687,21 @@ async fn fifty_messages_to_a_cold_large_idle_chat_go_in_as_one_notice_at_its_bat
     session.inbox().items.push(item("q1", "t", "lane", PromptClass::Question, at, "which?"));
     hub.inbox_review(&session);
     assert!(tried(&session), "a question wakes a cold chat at once");
+
+    // A time watch's wake to a cold chat (`cold_wake.rs` `due_wake`): it was due when it came,
+    // so it waits no cold batch and opens none. Before, it waited the whole 5-minute window
+    // (lane VM, 2026-11-29: watch due 09:00:07Z, `cold wake batch opened window_ms=300000`,
+    // its turn at 09:05:11Z).
+    let (hub, session) = hub_with_chat("cold-due");
+    cold(&session, now - 40 * 60_000);
+    let mut it = item("d1", "t", "timer-watch", PromptClass::Result, at, "due");
+    it.report = true;
+    it.watch_due = true;
+    session.inbox().items.push(it);
+    hub.inbox_review(&session);
+    assert!(tried(&session), "a due watch wake wakes a cold chat after the burst window");
+    assert!(session.cold_batch.lock().unwrap().is_none(), "and opens no cold batch");
+    super::cold_wake::KNOBS_FOR_TEST.with(|k| k.set(None));
 }
 
 // The page rule (`inbox_page_rule.rs`, RFD 0041 slice 1): in a chat on the coordinator list only
@@ -2425,5 +2494,77 @@ async fn a_named_fyi_that_waited_does_not_wake_an_idle_chat() {
     assert!(!notice_waited(PromptClass::Fyi, false, None));
 }
 
+/// A program's FYI the lane-gh broker relayed with no class rides along even when a peer's
+/// outbox resent it (`ride_along::program_fyi_waits_quiet`): before, `notice_waited` took the
+/// resend for a possible question and woke the idle chat at once, 120 of 224 program FYIs in a
+/// day on one lane VM. An agent's unclassed message that waited still wakes (#55196), and so does
+/// a program's question.
+#[tokio::test]
+async fn a_programs_unclassed_fyi_that_waited_rides_along() {
+    let (hub, session) = hub_with_chat("program-waited");
+    for (id, from_name, class, wakes_expected) in [
+        ("program-fyi", "coord-host/coord-successor", PromptClass::Fyi, false),
+        ("agent-fyi", "vm-5/desk-b", PromptClass::Fyi, true),
+        ("program-question", "coord-host/coord-successor", PromptClass::Question, true),
+    ] {
+        let blocks = [json!({"type": "text", "text": id})];
+        let mut provenance = crate::prompt_provenance::named_sender(from_name, &session.id);
+        provenance
+            .set("fromRelay", json!({"by": "lane-gh", "machine": "vm-5", "session": "desk-b"}));
+        provenance.set(crate::prompt_provenance::WAITED, json!(true));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut accept = |notice| tx.send(notice).unwrap();
+        let given = class != PromptClass::Fyi;
+        let prompt = hub.inbox_accept(
+            &session,
+            &blocks,
+            "test",
+            id,
+            from_name,
+            class,
+            given,
+            None,
+            Some(&provenance),
+            false,
+            false,
+            None,
+            &mut accept,
+        );
+        tokio::pin!(prompt);
+        tokio::select! {
+            result = &mut prompt => { result.expect("delivered"); }
+            ack = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv()) => {
+                assert_eq!(ack.expect("bounded acceptance").expect("accepted")["promptId"], id);
+            }
+        }
+        let meta = session.meta();
+        let inbox = session.inbox();
+        let item = inbox.items.iter().find(|i| i.prompt_id == id).expect("in the inbox");
+        assert_eq!(wakes(&meta, item), wakes_expected, "{id}: wakes");
+        if id == "program-fyi" {
+            assert!(item.rides_along(), "a program's waited FYI rides along");
+        }
+    }
+}
+
 #[path = "inbox_cold_restart_tests.rs"]
 mod cold_restart;
+
+/// Notices refused in a row wait longer each time: 30 s, 60 s, 120 s ... up to an hour, and none
+/// waits once one went in. A lane VM, 2026-11-29: a chat whose agent could not start took
+/// a failed notice turn every 30 s, 1,066 in all.
+#[test]
+fn notices_refused_in_a_row_back_off_to_an_hour() {
+    let mut inbox = Inbox::default();
+    assert_eq!(admit::refused_retry_at(&inbox), 0, "nothing refused: no wait");
+    inbox.refused_at = 1_000;
+    let mut waits = Vec::new();
+    for refusals in 1..=10 {
+        inbox.refusals = refusals;
+        waits.push(admit::refused_retry_at(&inbox) - 1_000);
+    }
+    assert_eq!(&waits[..4], &[30_000, 60_000, 120_000, 240_000]);
+    assert_eq!(waits[9], admit::REFUSED_RETRY_MAX_MS, "{waits:?}");
+    inbox.refusals = u32::MAX;
+    assert_eq!(admit::refused_retry_at(&inbox), 1_000 + admit::REFUSED_RETRY_MAX_MS);
+}

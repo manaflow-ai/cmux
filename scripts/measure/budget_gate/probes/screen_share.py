@@ -120,6 +120,14 @@ def stages_from_budget(record):
     return out
 
 
+def _screen_source(parts):
+    """"render", with the display's rate when the marker logged it ("render @ 60 Hz"): Screen
+    waits for a vsync, so its floor is set by the Hz and the row says which."""
+    hz = next((v for v in (parts.get("mode_hz"), parts.get("refresh_hz"))
+               if isinstance(v, int) and not isinstance(v, bool) and v > 0), None)
+    return f"render @ {hz} Hz" if hz else "render"
+
+
 def stages_from_results(results, target_name="rd"):
     """[(stage names, cell)] from results.json's TARGET_NAME (its embedded budget record when it
     has one, else its key split)."""
@@ -138,7 +146,7 @@ def stages_from_results(results, target_name="rd"):
     not_split = {"null": "not split out of the key press's time until the stage ledger"}
     return [
         (("Input",), not_split),
-        (("Screen",), _cell(_p50(parts.get("render_ms")), "render")),
+        (("Screen",), _cell(_p50(parts.get("render_ms")), _screen_source(parts))),
         (("Capture",), _cell(sum(capture), "sck + pickup + gate") if None not in capture else None),
         (("Encode",), _cell(encode, "encode")),
         (TRANSPORT, _cell(_p50(split.get("transport_ms")), "transport")),

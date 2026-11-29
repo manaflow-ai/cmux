@@ -647,27 +647,27 @@
   "programs": [
     {
       "name": "cmux-tui",
-      "version": "16a11ea44036f2c89b9061df66c981b53e1bb352",
-      "url": "https://files.cmux.com/cmux-tui/16a11ea44036f2c89b9061df66c981b53e1bb352/machine/cmux-tui-x86_64-unknown-linux-musl",
-      "sha256": "d52002accd0f8a8931b2f324a1f6f436dcd650f1c15c8a0d61694015837a80cd",
-      "size": 231327216,
+      "version": "0d98fc1abad800844a109b823f98eee48058ef50",
+      "url": "https://files.cmux.com/cmux-tui/0d98fc1abad800844a109b823f98eee48058ef50/machine/cmux-tui-x86_64-unknown-linux-musl",
+      "sha256": "7765af2cf55d52c8c04449a75583164437c4d673dbea00256daae42e09d4b70f",
+      "size": 228466032,
       "format": "raw",
       "fileName": "cmux-tui",
       "bin": { "acpmux": "cmux-tui", "cmux": "cmux-tui", "cmux-tui": "cmux-tui" },
       "versionArgs": ["--version"],
-      "source": "https://files.cmux.com/cmux-tui/16a11ea44036f2c89b9061df66c981b53e1bb352/machine/ (the Cloud machine build, write-once; pinned by images/cmux-vm/pin-cmux-tui.ts)"
+      "source": "https://files.cmux.com/cmux-tui/0d98fc1abad800844a109b823f98eee48058ef50/machine/ (the Cloud machine build, write-once; pinned by images/cmux-vm/pin-cmux-tui.ts)"
     },
     {
       "name": "cmux-tui-hook",
-      "version": "16a11ea44036f2c89b9061df66c981b53e1bb352",
-      "url": "https://files.cmux.com/cmux-tui/16a11ea44036f2c89b9061df66c981b53e1bb352/machine/cmux-tui-hook-x86_64-unknown-linux-musl",
-      "sha256": "715b60d37f91f2f60651e36c2393460b139f3dfa4958d7b9dccf301df92d7aa1",
-      "size": 7856128,
+      "version": "0d98fc1abad800844a109b823f98eee48058ef50",
+      "url": "https://files.cmux.com/cmux-tui/0d98fc1abad800844a109b823f98eee48058ef50/machine/cmux-tui-hook-x86_64-unknown-linux-musl",
+      "sha256": "ef669c1f3dc9471d883de07a0cca07d320950448d635e2faa27e669b4eb65836",
+      "size": 7213792,
       "format": "raw",
       "fileName": "cmux-tui-hook",
       "bin": { "cmux-tui-hook": "cmux-tui-hook" },
       "versionArgs": [],
-      "source": "https://files.cmux.com/cmux-tui/16a11ea44036f2c89b9061df66c981b53e1bb352/machine/ (the Cloud machine build, write-once; pinned by images/cmux-vm/pin-cmux-tui.ts)"
+      "source": "https://files.cmux.com/cmux-tui/0d98fc1abad800844a109b823f98eee48058ef50/machine/ (the Cloud machine build, write-once; pinned by images/cmux-vm/pin-cmux-tui.ts)"
     },
     {
       "name": "optchat-chief",
@@ -919,18 +919,17 @@
     },
     {
       "name": "cmux-rd",
-      "version": "0.2.9",
-      "pendingRelease": "0.2.10",
-      "url": "https://github.com/manaflow-ai/cmux/releases/download/cmux-rd-v0.2.9/cmux-rd-0.2.9-x86_64-unknown-linux-gnu.tar.gz",
-      "sha256": "09e4120d8428b2e7ce626e14dbbbb74e29f0a36c2ce5b4080c958fca4496305e",
-      "size": 10234313,
+      "version": "0.2.11",
+      "url": "https://github.com/manaflow-ai/cmux/releases/download/cmux-rd-v0.2.11/cmux-rd-0.2.11-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "24fd7c260c0d4625d47a672b93f6b7230be5cf3b86e9aa617368126ce2946171",
+      "size": 13362670,
       "format": "tar.gz",
       "bin": {
         "cmux-rd": "bin/cmux-rd"
       },
       "versionArgs": [],
-      "checksumsUrl": "https://github.com/manaflow-ai/cmux/releases/download/cmux-rd-v0.2.9/checksums.txt",
-      "checksumsName": "cmux-rd-0.2.9-x86_64-unknown-linux-gnu.tar.gz",
+      "checksumsUrl": "https://github.com/manaflow-ai/cmux/releases/download/cmux-rd-v0.2.11/checksums.txt",
+      "checksumsName": "cmux-rd-0.2.11-x86_64-unknown-linux-gnu.tar.gz",
       "roles": [
         "desktop"
       ],
@@ -938,7 +937,7 @@
         "LICENSE",
         "THIRD_PARTY_LICENSES.md"
       ],
-      "source": "manaflow-ai/cmux release cmux-rd-v0.2.9 (2026-11-23; tag on d601762bb060, feat-cmux-next at #50463; release run 45160613949). The cmux.rd/1 Linux host (cmux-tui/crates/cmux-rd-host, scripts/release.py), the crate version: since the previous release, a Linux share host on its own display (#51580, #50463). sha256 and size from checksums.txt and the release asset digest. Archive: LICENSE (GPL-3.0-or-later), THIRD_PARTY_LICENSES.md, bin/cmux-rd. OpenH264 is not in it: cmux-rd openh264-install fetches Cisco's binary on the machine."
+      "source": "manaflow-ai/cmux release cmux-rd-v0.2.11 (2026-11-29; released from #67155's merge commit 26b23a47b344, the crate bump with the WM-race fix, on feat-cmux-next). The cmux.rd/1 Linux host (cmux-tui/crates/cmux-rd-host, scripts/release.py), the crate version. sha256 from checksums.txt, size from the downloaded asset (its sha256 matches). Archive: LICENSE (GPL-3.0-or-later), THIRD_PARTY_LICENSES.md, bin/cmux-rd. OpenH264 is not in it: cmux-rd openh264-install fetches Cisco's binary on the machine."
     }
   ],
   "roles": {
