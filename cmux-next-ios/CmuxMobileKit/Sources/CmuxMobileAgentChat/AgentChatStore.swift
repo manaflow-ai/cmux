@@ -444,20 +444,19 @@ public final class AgentChatStore {
     @ObservationIgnored public let quietStatus: QuietStatusGate
 
     /// The chat's one quiet status line by the composer: nil while live and for the first
-    /// ``QuietStatusGate/threshold`` of an outage (the kept rows show meanwhile), then what it
-    /// waits for. A catch-up says nothing: the kept rows show and the new ones arrive. A chat
-    /// with nothing kept shows its loading state instead (``AgentChatLoadingState``).
+    /// ``QuietStatusGate/threshold`` of an outage or a catch-up (the kept rows show
+    /// meanwhile), then what it waits for. A chat with nothing kept shows its loading state
+    /// instead (``AgentChatLoadingState``).
     public var connectionLine: String? {
-        guard quietStatus.isShown, hasTurns, summary.status == .disconnected else { return nil }
-        return "Connecting to \(summary.macName)…"
+        guard quietStatus.isShown, hasTurns else { return nil }
+        if summary.status == .disconnected { return "Connecting to \(summary.macName)…" }
+        return isLoadingHistory ? "Updating…" : nil
     }
 
-    /// Feeds ``quietStatus`` from the link state: the session's own status, or a source that can't
-    /// reach its Mac (``loadingText`` says "Connecting" for either once the bound passes). A
-    /// history still loading on a live link does not feed it: its spinner says nothing, since a
-    /// waiting word there is the limbo Leo asked to drop (2026-11-24, #54994).
+    /// Feeds ``quietStatus`` from the link and history state: the session's own status, a source
+    /// that can't reach its Mac, or a history still loading.
     private func updateQuietStatus() {
-        quietStatus.update(down: summary.status == .disconnected || source.isOffline)
+        quietStatus.update(down: summary.status == .disconnected || source.isOffline || isLoadingHistory)
     }
 
     public init(source: any AgentSessionSource, quietStatus: QuietStatusGate = QuietStatusGate()) {
@@ -466,7 +465,7 @@ public final class AgentChatStore {
         self.isLoadingHistory = source.loadsHistory
         self.isStarting = source.isStarting
         self.quietStatus = quietStatus
-        quietStatus.update(down: source.summary.status == .disconnected || source.isOffline)
+        quietStatus.update(down: source.summary.status == .disconnected || source.isOffline || source.loadsHistory)
         // What the source already holds (a kept transcript) goes in now, so the chat's first
         // frame draws it; the rest streams in.
         let (head, stream) = source.eventsWithHead()
