@@ -169,7 +169,7 @@ class WiringTests(unittest.TestCase):
         names = [s.get("name") for s in self.steps]
         start = names.index(ADVISORY[0])
         self.assertGreater(start, names.index("Run the canary"))
-        self.assertGreater(start, names.index("Detach the DMG"))
+        self.assertGreater(start, names.index("Detach the DMG and unregister the app copies"))
         self.assertLess(names.index(ADVISORY[-1]), names.index("Remove the harness worktree"))
         self.assertEqual(names[start:start + len(ADVISORY)], list(ADVISORY))
 
