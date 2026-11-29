@@ -9,8 +9,8 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// SPEC 4.3 composer for agent chat: one glass card whose one row holds the `+` menu, the text,
-/// the model pill and send/stop (`ComposerRowLayout`, the text above them once it wraps), attachment previews,
+/// SPEC 4.3 composer for agent chat: glass card with a text row over a
+/// controls row (`+` menu, model pill, voice mode, send/stop), attachment previews,
 /// queue rows, slash-command suggestions, and the collapsed capsule (same placeholder as the field).
 struct ChatComposer: View {
     let store: AgentChatStore
@@ -35,17 +35,12 @@ struct ChatComposer: View {
     /// shown over the composer (the draft stays). Empty: none offered.
     var cmuxCommands: [CmuxSlashCommand] = []
     var runCmuxCommand: (@MainActor (CmuxSlashCommand, String) async -> String?)?
-    /// Where the screen reads how far the attachment strip reaches above the
-    /// field's own height (the transcript's inset leaves it out).
-    var fieldRef: ComposerFieldRef?
     @State private var showPhotos = false
     @AppStorage(ComposerFooterFactsMode.key) private var footerFactsMode = ComposerFooterFactsMode.off.rawValue
     private let voice = AgentVoiceLauncher.shared
     @State private var showFiles = false
     @State private var showCamera = false
     @State private var photoItems: [PhotosPickerItem] = []
-    /// Picked videos Photos is still copying out (a large one takes seconds): a chip each.
-    @State private var preparingVideos = 0
     @State private var optimizingImageIDs = Set<String>()
     /// An attachment tapped before sending: previewed full screen.
     @State private var preview: FilePreviewRequest?
@@ -377,57 +372,42 @@ struct ChatComposer: View {
         return (files, refused)
     }
 
-    /// One card, one row (``ComposerRowLayout``): `+` (and the voice button when it sits left),
-    /// the draft or the collapsed placeholder, then the picker, the context ring and Send. A draft
-    /// that wraps goes above the same controls. Before 2026-11-23 the text always had a row of its
-    /// own over the controls, 96 pt tall at one line with 10 pt between the text and the buttons.
+    /// The draft on a row of its own (the attachment strip over it, inside the card), over the
+    /// controls row: `+` (and the voice button when it sits left), the picker, the context ring,
+    /// the session facts and send/stop. Collapsed, one row: `+`, the placeholder and Send.
     private var card: some View {
-        ComposerCard(lineHeight: UIFont.preferredFont(forTextStyle: .body).lineHeight) {
-            // Strip and text share the cap: the field gives the strip its
-            // height, and the transcript's inset leaves out what reaches above
-            // the field's own height, so no row moves (Leo, 2026-11-23: "simply
-            // have it within the top part of the composer. the inner area grows
-            // at the top. no shift, nothing.").
-            if !collapsed, !attachments.isEmpty || preparingVideos > 0 {
-                attachmentStrip
-                    .frame(height: ComposerHeightCap.stripHeight, alignment: .top)
-            }
-        } leading: {
-            HStack(spacing: 0) {
-                plusMenu
-                if voice.placement == .leading { voiceButton }
-            }
-        } field: {
-            if collapsed {
-                // One placeholder: the collapsed capsule reads the same as the field it opens.
-                Text(placeholder)
-                    .lineLimit(1)
-                    .foregroundStyle(.tertiary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    // A 44 pt target that reports one line, so the row reads it as one line.
-                    .padding(.vertical, 12)
-                    .contentShape(.rect)
-                    .padding(.vertical, -12)
-                    .onTapGesture { expand() }
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityLabel(placeholder)
-                    // The label is the chat's name, so tests find the capsule by this id.
-                    .accessibilityIdentifier("agentChat.composer.collapsed")
-            } else {
+        VStack(alignment: .leading, spacing: 0) {
+            if !collapsed {
+                if !attachments.isEmpty {
+                    attachmentStrip
+                }
                 // Return starts a new line, the send button sends; a hardware
                 // keyboard's Return sends, Shift-Return starts a new line.
                 ChatComposerField(text: $text, placeholder: placeholder, isFocused: focus, onSend: sendFromKeyboard,
-                                  onPasteAttachments: pasteAttachments,
-                                  stripReserve: ComposerHeightCap.stripReserve(hasAttachments: !attachments.isEmpty || preparingVideos > 0),
-                                  fieldRef: fieldRef,
-                                  onLineChange: { store.lineMotionPending = true })
+                                  onPasteAttachments: pasteAttachments)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 14)
+                    .padding(.bottom, 6)
                     .onAppear { if expandRequested { focus.wrappedValue = true } }
             }
-        } trailing: {
-            HStack(spacing: 4) {
-                if !collapsed {
+            HStack(spacing: 8) {
+                plusMenu
+                if collapsed {
+                    // One placeholder: the collapsed capsule reads the same as the field it opens.
+                    Text(placeholder)
+                        .lineLimit(1)
+                        .foregroundStyle(.tertiary)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(.rect)
+                        .onTapGesture { expand() }
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityLabel(placeholder)
+                        // The label is the chat's name, so tests find the capsule by this id.
+                        .accessibilityIdentifier("agentChat.composer.collapsed")
+                } else {
                     if store.currentModelID != nil || !store.models.isEmpty || !store.modes.isEmpty
                         || store.effortOption?.options.isEmpty == false { pickerMenu }
+                    Spacer(minLength: 0)
                     if let usage = store.contextUsage { ContextUsageRing(usage: usage) }
                     // RFD 0130: live counters (or an info mark) opening the Session card; off by default.
                     ComposerFooterFactsView(facts: store.footerFacts, mode: .stored(footerFactsMode))
@@ -435,20 +415,28 @@ struct ChatComposer: View {
                 // Voice mode instead of a dictation mic (the keyboard's own mic still
                 // dictates into the field): with no draft, the send circle is the voice
                 // button (ChatGPT's composer); while the agent runs it sits beside Stop.
-                // Hidden unless turned on in Settings → Composer (Leo, 2026-11-22: "im
-                // hiding this by default"); "Left of Field" puts it after +; "Beside
-                // Send" keeps it just left of send, which always shows (Claude's and
-                // ChatGPT's composers keep voice next to send).
-                let voiceInSend = voice.placement == .sendButton
-                if primaryState == .empty || primaryState == .stop, voiceInSend { voiceButton }
-                if voice.placement.voiceBesideSend { voiceButton }
-                if primaryState != .empty || !voiceInSend { primaryButton }
+                if primaryState == .empty || primaryState == .stop, voice.isAvailable { voiceButton }
+                if primaryState != .empty || !voice.isAvailable { primaryButton }
             }
+            .padding(.horizontal, 8)
+            // CMUX-46: the collapsed "Reply to <agent>" capsule is the 44 pt row plus 2 pt each
+            // side, 48 pt: the card's minimum and a true capsule at its 24 pt radius (6 pt each
+            // side drew it 56 pt tall, rounder at the ends than a capsule and too thick). The row
+            // keeps its 44 pt targets and grows with Dynamic Type.
+            .padding(.bottom, collapsed ? 2 : 8)
+            .padding(.top, collapsed ? 2 : 0)
         }
-        // The same 48 pt whether collapsed, focused and empty, or holding one line
-        // (``ComposerCard``, the terminal's composer too).
+        .frame(minHeight: collapsed ? 48 : 96, alignment: .bottom)
+        // Its own height whatever it is offered: a min-height frame offered
+        // less takes the offer, and the grown draft ran outside the rounded
+        // card (user report 2026-11-12, the same rule as the terminal composer).
+        .fixedSize(horizontal: false, vertical: true)
+        .glassEffect(.regular, in: .rect(cornerRadius: 24, style: .continuous))
+        // One container element that holds its own identifier (#55113): on the bare content the
+        // identifier went to every element inside, and the field read the card's id.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat.composer.card")
-        .padding(.horizontal, collapsed ? 20 : ComposerCardMetrics.horizontalInset)
+        .padding(.horizontal, collapsed ? 20 : 12)
     }
 
     private var placeholder: String {
@@ -710,9 +698,7 @@ struct ChatComposer: View {
         return Button {
             voice.toggle(source)
         } label: {
-            // Beside Send, send always shows: the waveform is the plain glyph.
-            let style = ComposerVoiceStyle(primaryIsVisible: primaryState == .stop || voice.placement.voiceBesideSend,
-                                           active: active)
+            let style = ComposerVoiceStyle(primaryIsVisible: primaryState == .stop, active: active)
             Image(systemName: "waveform")
                 .font(.system(size: style.isFilled ? 15 : 17, weight: style.isFilled ? .semibold : .regular))
                 .foregroundStyle(active ? Color.cmuxMobileOnAccent : Color.primary)
@@ -741,11 +727,10 @@ struct ChatComposer: View {
         } label: {
             Image(systemName: state == .stop ? "stop.fill" : "arrow.up")
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(state == .empty ? Color(uiColor: .tertiaryLabel) : Color.cmuxMobileOnSend)
+                .foregroundStyle(state == .empty ? Color(uiColor: .tertiaryLabel) : Color.cmuxMobileOnAccent)
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: 36, height: 36)
-                // The theme's Send color, never a white disk (`Color.cmuxMobileSend`).
-                .cmuxMobilePressBackground(state == .empty ? Color.cmuxMobileFill : Color.cmuxMobileSend, in: .circle)
+                .cmuxMobilePressBackground(state == .empty ? Color.cmuxMobileFill : Color.cmuxMobileAccent, in: .circle)
                 .overlay {
                     if state == .queue {
                         Circle().strokeBorder(.secondary, lineWidth: 2).padding(-4)
@@ -768,7 +753,6 @@ struct ChatComposer: View {
             }
         }
         .accessibilityLabel(state == .stop ? "Stop" : "Send")
-        .accessibilityIdentifier("agentChat.composer.send")
     }
 
     /// A hardware Return: what the send button would do with a draft (never Stop).
@@ -799,18 +783,8 @@ struct ChatComposer: View {
         LoadFrameProbe.shared?.event("send")
         #endif
         store.send(prompt: text, attachments: attachments, steer: steer, denyingPermission: denyingPermission)
-        // A send that glides (`ChatSendMotion`): the field clears and shrinks on the spring the
-        // sent bubble glides in on (the transcript's `ChatSendSettle`), as one motion. Otherwise
-        // a multi-line draft shrinks to one line on the line motion, with the transcript.
-        if ChatSendMotion.current != .off {
-            withAnimation(.cmuxMobileSmooth.unlessReduceMotion) {
-                text = ""
-                attachments = []
-            }
-        } else {
-            withAnimation(ComposerLineMotion.animation.unlessReduceMotion) { text = "" }
-            attachments = []
-        }
+        text = ""
+        attachments = []
         sendCount += 1
         if CmuxMobilePreferences.dismissKeyboardAfterSend() { focus.wrappedValue = false }
     }
@@ -827,18 +801,6 @@ struct ChatComposer: View {
                         attachments.removeAll { $0.id == attachment.id }
                     }
                     .transition(.scale(scale: 0.8).combined(with: .opacity))
-                }
-                if preparingVideos > 0 {
-                    HStack(spacing: 6) {
-                        CmuxSpinner().controlSize(.small)
-                        Text(preparingVideos == 1 ? "Preparing video…" : "Preparing \(preparingVideos) videos…")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 12)
-                    .frame(height: 56)
-                    .background(Color.cmuxMobileFill, in: .rect(cornerRadius: 12, style: .continuous))
-                    .accessibilityElement(children: .combine)
-                    .transition(.opacity)
                 }
             }
             .padding(.horizontal, 12)
@@ -890,7 +852,7 @@ struct ChatComposer: View {
             .scrollBounceBehavior(.basedOnSize)
         }
         .clipShape(.rect(cornerRadius: 20, style: .continuous))
-        .cmuxMobileFloatingGlass(in: .rect(cornerRadius: 20, style: .continuous))
+        .glassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
         .padding(.horizontal, 12)
     }
 
@@ -922,7 +884,7 @@ struct ChatComposer: View {
                 .accessibilityLabel(Text("Mention \(artifact.reference)"))
             }
         }
-        .cmuxMobileFloatingGlass(in: .rect(cornerRadius: 20, style: .continuous))
+        .glassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
         .padding(.horizontal, 12)
     }
 
@@ -941,10 +903,8 @@ struct ChatComposer: View {
     private func loadPhotos(_ items: [PhotosPickerItem]) async {
         for item in items {
             if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
-                preparingVideos += 1
                 let started = ContinuousClock.now
                 let picked = try? await item.loadTransferable(type: PickedMovie.self)
-                preparingVideos -= 1
                 let elapsed = ContinuousClock.now - started
                 PickedMovie.log.info("pick ms=\(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000) ok=\(picked != nil)")
                 guard let movie = picked else {
@@ -1012,7 +972,8 @@ struct QueuedPromptsView: View {
         .alert("Edit queued prompt", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } }),
                presenting: editing) { item in
             TextField("Message", text: $editText, axis: .vertical)
-                // Prompts are code-like: no capitals (full verify D5); autocorrect stays on, as on every GUI field (Leo, 2026-11-23).
+                // Prompts are code-like: no autocorrect, no capitals (full verify D5).
+                .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
             Button("Cancel", role: .cancel) {}
             Button("Save") { store.editQueued(item.id, text: editText) }
@@ -1050,7 +1011,7 @@ struct QueuedPromptsView: View {
         }
         .padding(.horizontal, 14)
         .frame(minHeight: 40)
-        .cmuxMobileFloatingGlass(in: .capsule)
+        .glassEffect(.regular, in: .capsule)
         .accessibilityElement(children: .contain)
     }
 
@@ -1084,7 +1045,7 @@ struct QueuedPromptsView: View {
                 }
                 .padding(.horizontal, 14)
                 .frame(height: 40)
-                .cmuxMobileFloatingGlass(in: .capsule)
+                .glassEffect(.regular, in: .capsule)
         }
         .accessibilityIdentifier("chat.queued")
     }
