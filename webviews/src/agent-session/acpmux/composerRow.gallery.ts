@@ -161,7 +161,9 @@ const frames = (ctx: PlayContext, count: number) =>
 function quietRowAt(width?: number): Play {
   return async (ctx) => {
     setComposerSettings({ plainFooter: true });
-    await ctx.waitFor(() => ctx.document.querySelector('.acpmux-composer-foot[data-footer-look="plain"] .acpmux-model'));
+    await ctx.waitFor(() =>
+      ctx.document.querySelector('.acpmux-composer-foot[data-footer-look="plain"] .acpmux-model'),
+    );
     if (width) await ctx.resize(width);
     await frames(ctx, 4);
     const foot = ctx.document.querySelector<HTMLElement>(".acpmux-composer-foot")!;
@@ -173,7 +175,8 @@ function quietRowAt(width?: number): Play {
     const step = foot.dataset.fitExtra ?? "0";
     if (drawn(".acpmux-model .acpmux-model-name:not([data-short]), .acpmux-model .acpmux-model-short") > 1)
       throw new Error("the model chip draws two names at once");
-    if (drawn('.acpmux-model [data-fit-part="effort"]') > 1) throw new Error("the model chip draws two efforts at once");
+    if (drawn('.acpmux-model [data-fit-part="effort"]') > 1)
+      throw new Error("the model chip draws two efforts at once");
     for (const words of foot.querySelectorAll<HTMLElement>(".ui-sr-only"))
       if (getComputedStyle(words).position !== "absolute") throw new Error("screen-reader words draw in the quiet row");
     await frames(ctx, 8);
