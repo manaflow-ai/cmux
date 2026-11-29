@@ -143,7 +143,7 @@ export interface RecordedIdentity {
 /** JSON with object keys sorted, so two values jsonb holds equal compare equal here too. */
 const canonicalJson = (value: unknown): string => JSON.stringify(value, (_key, item: unknown) =>
   item !== null && typeof item === "object" && !Array.isArray(item)
-    ? Object.fromEntries(Object.entries(item as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+    ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
     : item);
 
 /** The identity columns `resource` differs from the recorded row in, by column name; empty when it matches. */

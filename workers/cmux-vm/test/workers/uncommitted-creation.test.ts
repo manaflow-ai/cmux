@@ -216,7 +216,9 @@ it("keeps a pending VM whose slug answers 404 after the grace window while its u
 it("refuses a same-key retry for good when the recorded allocation differs, instead of a retryable 503", async () => {
   const t = await setup();
   const key = await t.failGrow("differs");
-  const row = t.resources.find((r) => r.creation?.key === key)!;
+  const [listed] = await t.list();
+  const row = t.resources.find((r) => r.cmuxId === listed!.id)!;
+  expect(row).toBeDefined();
   t.resources[t.resources.indexOf(row)] = { ...row, displayName: "renamed elsewhere" };
   const retry = await t.create(key);
   expect(retry.status).toBe(409);
@@ -227,7 +229,9 @@ it("refuses a same-key retry for good when the recorded allocation differs, inst
 it("answers a deleted VM on a same-key retry whose recorded allocation was tombstoned", async () => {
   const t = await setup();
   const key = await t.failGrow("tombstoned");
-  const row = t.resources.find((r) => r.creation?.key === key)!;
+  const [listed] = await t.list();
+  const row = t.resources.find((r) => r.cmuxId === listed!.id)!;
+  expect(row).toBeDefined();
   t.tombstone(row.cmuxId);
   const retry = await t.create(key);
   expect(retry.status).toBe(404);
