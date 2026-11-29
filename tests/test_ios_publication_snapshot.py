@@ -11,8 +11,10 @@ import os
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
+import subprocess
 import unittest
 from unittest.mock import patch
+import urllib.error
 import urllib.parse
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -226,6 +228,47 @@ class ReaderTests(unittest.TestCase):
         with patch.object(reader, "read", return_value={"sha": "b" * 40}):
             with self.assertRaises(ValueError):
                 reader.source("a" * 12)
+
+
+class SpentQuotaTests(unittest.TestCase):
+    """run 46256825271: commits/<prefix> answered 403 on the repo's shared github.token REST quota."""
+
+    def refusal(self, code=403):
+        headers = {"x-ratelimit-resource": "core", "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1795960000"}
+        return urllib.error.HTTPError(GITHUB_URL, code, "Forbidden", headers,
+                                      io.BytesIO(b'{"message": "API rate limit exceeded for installation"}'))
+
+    def test_refusal_names_its_reason_and_quota(self):
+        reader = publication.Reader("asc", "github")
+        with patch.object(publication.urllib.request.OpenerDirector, "open", side_effect=self.refusal()):
+            with self.assertRaisesRegex(ValueError, r"HTTP 403 .*rate limit exceeded.*x-ratelimit-remaining=0"):
+                reader.read(GITHUB_URL)
+
+    def test_spent_quota_resolves_the_source_over_git(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            remote = Path(tmp) / "remote"
+            git = lambda *a: subprocess.run(["git", "-C", str(remote), *a], check=True, capture_output=True, text=True).stdout
+            subprocess.run(["git", "init", "-q", "-b", "feat-cmux-next", str(remote)], check=True)
+            git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "src")
+            sha = git("rev-parse", "HEAD").strip()
+            reader = publication.Reader("asc", "github")
+            with patch.object(publication, "GIT_REMOTE", f"file://{remote}"), \
+                 patch.dict(os.environ, {"RUNNER_TEMP": tmp}), \
+                 patch.object(publication.urllib.request.OpenerDirector, "open", side_effect=self.refusal()):
+                self.assertEqual(reader.source(sha[:12]), sha)
+                with self.assertRaisesRegex(ValueError, r"HTTP 403 .*git fallback could not resolve"):
+                    reader.source("0" * 12)
+
+    def test_other_refusals_do_not_fall_back(self):
+        reader = publication.Reader("asc", "github")
+        with patch.object(publication.urllib.request.OpenerDirector, "open", side_effect=self.refusal(404)), \
+             patch.object(reader, "git_source") as git_source:
+            with self.assertRaisesRegex(ValueError, "HTTP 404"):
+                reader.source("a" * 12)
+        git_source.assert_not_called()
+
+
+GITHUB_URL = publication.GITHUB + "commits/aaaaaaaaaaaa"
 
 
 if __name__ == "__main__":
