@@ -22,6 +22,8 @@ const CATEGORIES = [
   "disabled-by-default-cc.debug.scheduler",
   "blink.animations",
   "renderer.scheduler",
+  // TRACE_CATS=a,b: more categories (e.g. disabled-by-default-devtools.timeline.invalidationTracking, why each paint ran).
+  ...(process.env.TRACE_CATS ? process.env.TRACE_CATS.split(",") : []),
 ];
 
 type TraceEvent = {
