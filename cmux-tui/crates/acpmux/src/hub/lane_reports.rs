@@ -1168,7 +1168,8 @@ fn replace_ready_seen(mut newer: Report, queued: Option<Report>, reported: &[Str
 
 #[path = "lane_links_file.rs"]
 mod links_file;
-pub(crate) use links_file::FILE as LINKS_FILE;
+#[cfg(test)]
+use links_file::FILE as LINKS_FILE;
 
 #[cfg(test)]
 #[path = "lane_reports_tests.rs"]
