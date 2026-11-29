@@ -87,6 +87,23 @@ struct FilePreviewPDFFindTests {
         #expect(searchState.selected == nil, "A reload must not jump the restored viewport to a match")
     }
 
+    @Test
+    func unavailablePDFDoesNotClaimFind() throws {
+        let manager = TabManager()
+        let workspace = manager.addWorkspace(select: true, eagerLoadTerminal: false)
+        defer { workspace.teardownAllPanels() }
+        let firstPane = try #require(workspace.bonsplitController.allPaneIds.first)
+        let panel = try #require(workspace.newFilePreviewSurface(
+            inPane: firstPane,
+            filePath: Self.temporaryPDFURL().path,
+            focus: true
+        ))
+        try #require(panel.previewMode == .pdf && panel.isFileUnavailable)
+
+        #expect(!manager.startSearch(), "A PDF showing File unavailable has no find bar to open")
+        #expect(!manager.isFindVisible)
+    }
+
     private static func pdfData(_ text: String) -> Data {
         let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
         textView.string = text
