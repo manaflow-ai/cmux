@@ -329,7 +329,9 @@ fn serve_session(
         interactive: true,
     };
     // No upstream media (microphone, camera) on Windows yet: no host capability offered.
-    let negotiated = match negotiate(&service, &caps, &[SERVICE_DESKTOP], &[]) {
+    // A Mac viewer's Command as Control (`mac_keys`).
+    let host_caps = [cmux_rd_core::service::caps::KEYS_MAC];
+    let negotiated = match negotiate(&service, &caps, &[SERVICE_DESKTOP], &host_caps) {
         Ok(n) => n,
         Err(refusal) => {
             wire.send_control(&Control::Refused { reason: refusal.reason().into() })?;
@@ -399,6 +401,11 @@ fn serve_session(
         opts.num_or("max-kbps", 50_000)?,
     );
     media.may_inject = control && table.may_inject_input(session, &principal);
+    media.mac_keys = negotiated
+        .caps
+        .iter()
+        .any(|c| c == cmux_rd_core::service::caps::KEYS_MAC)
+        .then(Default::default);
     let reason = match media.run(wire) {
         Ok(()) => "stopped by viewer".to_owned(),
         Err(e) => e.to_string(),

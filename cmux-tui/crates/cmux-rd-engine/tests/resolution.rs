@@ -57,3 +57,37 @@ fn an_encoder_drop_steps_down_without_a_rate_cut() {
     // The new size is a keyframe; a start that never went out stays the reason.
     assert!(next.force_idr);
 }
+
+#[test]
+fn a_resized_source_gets_a_keyframe_of_its_whole_new_size() {
+    use cmux_rd_engine::Encoded;
+    let mut e = MediaEngine::new(
+        EngineConfig {
+            width: 1920,
+            height: 1080,
+            max_fps: 60,
+            start_bps: 20_000_000,
+            frames_in_flight: 4,
+            resolution_ladder: Some(LadderConfig::default()),
+            ..EngineConfig::default()
+        },
+        0,
+    );
+    let first = e.start(0).expect("first frame");
+    assert_eq!((first.damage.width, first.damage.height), (1920, 1080));
+    let au = Encoded { access_unit: vec![0u8; 1000], idr: true, t_capture_us: 0, ltr_token: None };
+    e.encoded(&first, Some(au), 1_000).expect("sent");
+    let req = e.resize_main(1440, 900, 200_000).expect("resize frame");
+    assert!(req.force_idr);
+    assert_eq!(req.idr_reason, Some(IdrReason::Resize));
+    assert_eq!(
+        (req.damage.x, req.damage.y, req.damage.width, req.damage.height),
+        (0, 0, 1440, 900)
+    );
+    let picture = req.picture.expect("ladder picture");
+    assert_eq!(
+        (picture.width, picture.height),
+        (1440, 900),
+        "the ladder starts over at the new size"
+    );
+}

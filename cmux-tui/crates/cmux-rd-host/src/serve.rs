@@ -91,12 +91,19 @@ struct Setup {
     /// Linux: `x11` or `portal` (else `--capture`, else the session type decides).
     #[serde(default)]
     capture: Option<String>,
-    /// The person sharing turned clipboard text sync on for this session (default off).
+    /// The app asks for clipboard text sync (the app and `linux-host` do for every control
+    /// session; absent: off, as from an app before it).
     #[serde(default)]
     clipboard: bool,
     /// The profile the viewer asks for (`standard` or `ultra`, the person's choice).
     #[serde(default)]
     encode_profile: Option<String>,
+    /// The viewer's pane (`2880x1800@2`, `a=cmux-rd-view-size`): on Linux, this host's own
+    /// virtual display is sized to it for the session (`x11_fit`). A macOS host shares a real
+    /// display and fits its picture into `max_width` as before.
+    #[serde(default)]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    view_size: Option<String>,
 }
 
 /// The session's profile: the viewer's choice, else `--encode-profile`, else standard. A
@@ -392,6 +399,10 @@ pub fn run(opts: &Opts) -> Res<()> {
     let capture = CaptureBackend::from_env(setup.capture.as_deref().or(opts.get("capture")))?;
     let view_only = view_only_for(&setup.scope, capture.applies_input())?;
     let display = session_display(opts, &setup);
+    // This host's own virtual display takes the viewer's pane size before anything reads its
+    // size (the display list, the capture opened during the handshake); put back at the end.
+    #[cfg(target_os = "linux")]
+    let fitted = crate::x11_fit::fit_for_session(&display, setup.view_size.as_deref());
     // The displays first, so the viewer can offer a display picker; then the session key.
     #[cfg(target_os = "linux")]
     say(linux_displays(capture, &display, setup.display.as_deref()));
@@ -446,6 +457,10 @@ pub fn run(opts: &Opts) -> Res<()> {
         Ok(reason) => reason,
         Err(e) => format!("failed: {e}"),
     };
+    #[cfg(target_os = "linux")]
+    if let Some(size) = fitted {
+        crate::x11_fit::restore(&display, size);
+    }
     if let Some(fallback) = carrier.link.take_fallback() {
         say(AppLine { fallback: Some(fallback), ..AppLine::default() });
     } else {
@@ -717,13 +732,22 @@ fn serve_session(
     if crate::stream::offers_sharp_text(&opts.str_or("codec", crate::host::DEFAULT_CODEC)) {
         host_caps.push(cmux_rd_core::service::caps::SHARP_TEXT);
     }
+    // A Mac viewer's Command as Control on a PC host (`mac_keys`); a Mac host takes it as is.
+    if !cfg!(target_os = "macos") {
+        host_caps.push(cmux_rd_core::service::caps::KEYS_MAC);
+    }
     // The session clock (C8; the engine answers every ping) and the stage ledger (D8).
     host_caps.extend([cmux_rd_core::service::caps::CLOCK, cmux_rd_core::service::caps::LEDGER]);
-    // Clipboard text only when the app's setup turned it on and this host has a clipboard it
-    // can watch (macOS). A `view` scope session still never applies or sends one: it never
-    // holds control (clipboard.rs).
-    if crate::clipboard::offered(setup.clipboard) {
+    // Clipboard text when the app's setup asks for it and this host has a clipboard it can
+    // watch (macOS, an X display). A `view` scope session never offers it, and could never
+    // apply or send one anyway: it never holds control (clipboard.rs).
+    if crate::clipboard::offered(setup.clipboard && !view_only, display) {
         host_caps.push(cmux_rd_core::service::caps::CLIPBOARD_TEXT);
+    }
+    // The desktop follows the viewer's pane while the session runs, where this host owns it
+    // (a Linux host's own virtual display; stream_resize.rs).
+    if crate::stream::offers_view_resize(&cfg) {
+        host_caps.push(cmux_rd_core::service::caps::VIEW_RESIZE);
     }
     let negotiated = match negotiate(&service, &caps, &[SERVICE_DESKTOP], &host_caps) {
         Ok(n) => n,
