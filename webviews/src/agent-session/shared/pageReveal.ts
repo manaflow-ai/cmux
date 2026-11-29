@@ -100,3 +100,21 @@ export function pageAway(doc: Document | undefined = defaultDocument()): boolean
   const state = watch(doc);
   return doc.visibilityState === "hidden" || state.settling;
 }
+
+/// Whether the host still draws the page while its document reads hidden: a chat its pane switched
+/// away from waits drawn off screen (`AgentPageDrawnParking`, `PageWebView.setDrawnAway`), so the
+/// switch back shows the frame it last drew at once, before the page hears it shows again. The page
+/// reads "hidden" there (its owner's rule), but the engine still draws it, and what it draws then is
+/// what the switch back shows. Work that changes what a hidden page draws (a transcript letting go of
+/// its rows) waits until the engine hides it too: a native `visibilitychange` follows then.
+/// Leo, 2026-11-29: "when i click to and from agent chat tabs, they load fine but there's a brief
+/// flicker each time".
+export function hostStillDraws(doc: Document | undefined = defaultDocument()): boolean {
+  type DrawnAwayWindow = Window & { __cmuxDrawnAway?: { away?: boolean }; Document?: typeof Document };
+  const view = doc?.defaultView as DrawnAwayWindow | null;
+  if (!doc || !view?.__cmuxDrawnAway?.away) return false;
+  // The engine's own answer: the drawn-away script overrides `visibilityState` on the document only.
+  const proto = view.Document?.prototype ?? Object.getPrototypeOf(doc);
+  const engine = Object.getOwnPropertyDescriptor(proto, "visibilityState")?.get?.call(doc);
+  return engine !== undefined && engine !== "hidden";
+}

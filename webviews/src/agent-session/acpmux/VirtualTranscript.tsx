@@ -24,7 +24,7 @@ import { dockClearSpans, dockClearStops } from "./conversation/dockClear";
 import { KeptLayouts } from "./conversation/keptLayouts";
 import { isAgentMotionOff } from "../shared/motion";
 import { LoadFadeWindow } from "../shared/loadFade";
-import { entranceAllowed, pageAway } from "../shared/pageReveal";
+import { entranceAllowed, hostStillDraws, pageAway } from "../shared/pageReveal";
 import { holdUntilSettled } from "./conversation/unsettledHeights";
 import { endOffscreenMotion } from "./conversation/offscreenMotion";
 import { shelfLine } from "./conversation/shelvedRows";
@@ -2357,6 +2357,11 @@ function TranscriptView({
   // The release waits one task: the page's own hide work (the chat copy written on hide,
   // chatSnapshot/live.ts) reads the rows first. A row the reader focused, or text selected in the
   // transcript, keeps the rows mounted: letting go of them would lose that focus or selection.
+  // A page the host still draws while it reads hidden (a chat waiting drawn off screen after a tab
+  // switch, `hostStillDraws`) keeps its rows too: the switch back shows the frame it drew last, and
+  // a released transcript drew an empty thread there for the frames until the page heard it shows
+  // (Leo, 2026-11-29: "when i click to and from agent chat tabs, they load fine but there's a brief
+  // flicker each time"). It lets go once the engine hides it as well (its own `visibilitychange`).
   const [rowsReleased, setRowsReleased] = useState(false);
   const rowsReleasedRef = useRef(false);
   // Shown again, the `flushSync` mounts only the rows the view shows (`ahead`, as a cold open's first
@@ -2388,6 +2393,7 @@ function TranscriptView({
         timer = undefined;
         const scroller = ref.current;
         if (doc.visibilityState !== "hidden" || !scroller || rowsReleasedRef.current) return;
+        if (hostStillDraws(doc)) return;
         const active = doc.activeElement;
         if (active && active !== scroller && scroller.contains(active)) return;
         const selection = doc.getSelection();

@@ -198,6 +198,57 @@ await requireBrowserLane("agent-pane-hidden-release-anchor.test.ts", async () =>
     },
   ];
 
+  /// Marks the page away as `PageWebView.setDrawnAway` does (PageWebView+DrawnAway.swift's script): the
+  /// document reads hidden and hears `visibilitychange`, while the engine still draws it.
+  const setDrawnAway = (page: Page, away: boolean) =>
+    page.evaluate((away) => {
+      const d = document;
+      const w = window as unknown as { __cmuxDrawnAway?: { away: boolean } };
+      if (!w.__cmuxDrawnAway) {
+        const state = Object.getOwnPropertyDescriptor(Document.prototype, "visibilityState")!;
+        const hidden = Object.getOwnPropertyDescriptor(Document.prototype, "hidden")!;
+        w.__cmuxDrawnAway = { away: false };
+        Object.defineProperty(d, "visibilityState", {
+          configurable: true,
+          get: () => (w.__cmuxDrawnAway!.away ? "hidden" : state.get!.call(d)),
+        });
+        Object.defineProperty(d, "hidden", {
+          configurable: true,
+          get: () => w.__cmuxDrawnAway!.away || hidden.get!.call(d),
+        });
+      }
+      if (w.__cmuxDrawnAway.away === away) return;
+      w.__cmuxDrawnAway.away = away;
+      d.dispatchEvent(new Event("visibilitychange"));
+    }, away);
+
+  describe("drawn away (a tab switch keeps the chat drawn off screen)", () => {
+    // Leo, 2026-11-29: "when i click to and from agent chat tabs, they load fine but there's a brief flicker
+    // each time". The switch back shows the frame the page drew while away: a released transcript drew an
+    // empty thread there until the page heard it shows.
+    test("the rows stay mounted while the host still draws it, and the first frame back is the same", async () => {
+      const page = await open();
+      const before = await read(page);
+      expect(before.count).toBeGreaterThan(0);
+      await setDrawnAway(page, true);
+      await nextTask(page);
+      const away = await read(page);
+      expect({ count: away.count, released: away.released, top: away.top }).toEqual({
+        count: before.count,
+        released: false,
+        top: before.top,
+      });
+      const shown = await firstFrameAfter(page, () => setDrawnAway(page, false));
+      expect({ count: shown.count, released: shown.released, top: shown.top }).toEqual({
+        count: before.count,
+        released: false,
+        top: before.top,
+      });
+      expect(Math.abs(shown.offset - before.offset)).toBeLessThanOrEqual(1);
+      await page.close();
+    });
+  });
+
   describe("hidden transcript release", () => {
     for (const { name, place } of cases)
       test(`${name}: hidden, no rows; shown, the same rows at the same place in the first frame`, async () => {

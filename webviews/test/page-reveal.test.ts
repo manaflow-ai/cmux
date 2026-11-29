@@ -6,7 +6,7 @@ import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { importWithDom } from "./support/importWithDom";
 
-const { entranceAllowed, finishPageAnimations, installRevealSettle } = await importWithDom(
+const { entranceAllowed, finishPageAnimations, hostStillDraws, installRevealSettle } = await importWithDom(
   () => import("../src/agent-session/shared/pageReveal"),
 );
 
@@ -109,4 +109,47 @@ test("motion off is not away: a paced view keeps its pace and catches up only on
   frame();
   expect(pageAway(doc)).toBe(false);
   expect(entranceAllowed(doc)).toBe(false);
+});
+
+/// A page `PageWebView.setDrawnAway` marks away: its document reads hidden while the engine still draws it
+/// (PageWebView+DrawnAway.swift's script: the override sits on the document, the engine's getter on the prototype).
+function drawnAwayPage() {
+  const { window } = new JSDOM("<!doctype html>", { pretendToBeVisual: true });
+  let engine: DocumentVisibilityState = "visible";
+  Object.defineProperty(window.Document.prototype, "visibilityState", { configurable: true, get: () => engine });
+  const w = window as unknown as { __cmuxDrawnAway?: { away: boolean } };
+  const d = window.document;
+  const markAway = (away: boolean) => {
+    if (!w.__cmuxDrawnAway) {
+      const state = Object.getOwnPropertyDescriptor(window.Document.prototype, "visibilityState")!;
+      w.__cmuxDrawnAway = { away: false };
+      Object.defineProperty(d, "visibilityState", {
+        configurable: true,
+        get: () => (w.__cmuxDrawnAway!.away ? "hidden" : state.get!.call(d)),
+      });
+    }
+    w.__cmuxDrawnAway.away = away;
+  };
+  return { doc: d, markAway, setEngine: (next: DocumentVisibilityState) => void (engine = next) };
+}
+
+test("a page drawn away reads hidden while the host still draws it, until the engine hides it too", () => {
+  const { doc, markAway, setEngine } = drawnAwayPage();
+  expect(hostStillDraws(doc)).toBe(false);
+  markAway(true);
+  expect(doc.visibilityState).toBe("hidden");
+  expect(hostStillDraws(doc)).toBe(true);
+  // Past the drawn keep's bound the host hides it: the engine says hidden, and hidden-page work may run.
+  setEngine("hidden");
+  expect(hostStillDraws(doc)).toBe(false);
+  setEngine("visible");
+  markAway(false);
+  expect(doc.visibilityState).toBe("visible");
+  expect(hostStillDraws(doc)).toBe(false);
+});
+
+test("a page hidden by its engine alone is not one the host still draws", () => {
+  const { doc, setEngine } = drawnAwayPage();
+  setEngine("hidden");
+  expect(hostStillDraws(doc)).toBe(false);
 });
