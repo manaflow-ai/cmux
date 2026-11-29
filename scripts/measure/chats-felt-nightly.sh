@@ -20,9 +20,18 @@
 #      perf.frames start / read / stop, then perf.probes.enable {on: false}. perf.frames is DebugFrameProbe: the
 #      intervals between CADisplayLink callbacks (FrameScheduler: window/screen displayLink), not a self-timed
 #      loop; its `missed` counts intervals over 1.5 refresh periods and `missed_split` says whose (main_late,
-#      commit_late, presented_late). A tick interval is when the main thread served the link, not a presented-frame
-#      timestamp from the render server. Nothing drives a scroll, a stream or a keystroke: this is the app's idle
+#      commit_late, presented_late). Each interval is between two ticks' display-link `timestamp`s (the vsync time of
+#      the frame the link fired for, so intervals are whole refreshes): a vsync the main thread did not serve shows as
+#      a long interval; a frame Chromium or Ghostty drew late in its own process does not. Without --drive-scroll nothing drives a scroll, a stream or a keystroke: this is the app's idle
 #      frame pacing (under --cpu-load, under load), never a scroll number.
+#      perf.input_latency (PerfInputLatencyProbe) records over the same window: every real key anyone types, its
+#      event time (NSEvent.timestamp) to the end of the main-thread turn that handled it (dispatch_*) and to the
+#      display time (CADisplayLink targetTimestamp) of the first frame after that turn (frame_*). Nothing types here;
+#      with no keys it reads keys: 0. A Release NIGHTLY older than that recorder answers it with an error.
+#   4b. --drive-scroll only (it scrolls the key window, so it is opt-in): perf.frames start, then
+#      perf.drive.scroll {action: start, px_per_s: -/+3000, seconds: S/2 each way} (PerfScrollDriver, a measurement
+#      driver: in-process continuous scroll-wheel events through the window's sendEvent, no CGEvent posting or grant),
+#      then perf.frames read: the frame intervals of a real scroll of whatever is under the window's center.
 #   5. the unified log's Release chat-open lines for the last hour (AgentPaneOpenTiming, `painted ms=N`): the open
 #      times of real opens on this Mac, if anyone opened a chat.
 # --cpu-load runs hw.ncpu / 4 + 1 spinners of 4 threads (scripts/measure/qos-load-bench/spin.c, as split-spring.sh)
@@ -32,11 +41,12 @@
 # Release NIGHTLY to answer it. Exit 0 with a report, 2 on bad arguments.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel 2>/dev/null || pwd)" || exit 3
-seconds=20 cpu_load=0
+seconds=20 cpu_load=0 drive_scroll=0
 for arg in "$@"; do
   case "$arg" in
     --seconds=*) seconds="${arg#--seconds=}" ;;
     --cpu-load) cpu_load=1 ;;
+    --drive-scroll) drive_scroll=1 ;;
     *) echo "chats-felt-nightly: unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
@@ -81,10 +91,11 @@ if [ "$cpu_load" = 1 ]; then
   fi
 fi
 
-python3 -I - "$out/report.json" "$app" "$seconds" "$scratch" "$cpu_json" <<'PY'
+python3 -I - "$out/report.json" "$app" "$seconds" "$scratch" "$cpu_json" "$drive_scroll" <<'PY'
 import json, os, plistlib, re, socket, subprocess, sys, time
 
 report_path, app, seconds, scratch, cpu_json = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5]
+drive_scroll = sys.argv[6] == "1"
 home = os.path.expanduser("~")
 
 
@@ -175,13 +186,34 @@ if sock_path:
 debug_answers = any(answers.get(m, {}).get("ok") for m in ("debug.frames", "debug.key", "debug.hangs"))
 
 frames = None
+input_latency = None
+scroll = None
 if sock_path and answers.get("perf.probes.enable(read)", {}).get("ok"):
     on = call("perf.probes.enable", {"on": True, "ttl_s": seconds + 60})
     hangs0 = call("perf.hangs")
     start = call("perf.frames", {"action": "start"})
+    keys_start = call("perf.input_latency", {"action": "start"})
     time.sleep(seconds)
     read = call("perf.frames", {"action": "read", "raw": True})
     stop = call("perf.frames", {"action": "stop"})
+    keys = call("perf.input_latency", {"action": "stop"})
+    input_latency = {"start": short(keys_start), "read": keys.get("result") if keys.get("ok") else None,
+                     "error": None if keys.get("ok") else keys.get("error")}
+    if drive_scroll:
+        half = max(1, seconds // 2)
+        scroll = {"seconds_each_way": half, "px_per_s": 3000, "runs": []}
+        for speed in (3000, -3000):  # toward the top, then back toward the end
+            call("perf.frames", {"action": "start"})
+            drive = call("perf.drive.scroll", {"action": "start", "px_per_s": speed, "seconds": half})
+            time.sleep(half + 0.5)
+            fr = call("perf.frames", {"action": "stop", "raw": True})
+            after = call("perf.drive.scroll", {"action": "read"})
+            fr_r = fr.get("result") if fr.get("ok") else None
+            iv = (fr_r or {}).get("intervals_ms") or []
+            scroll["runs"].append({
+                "px_per_s": speed, "drive_start": short(drive), "drive": after.get("result") if after.get("ok") else after.get("error"),
+                "frames": {k: v for k, v in (fr_r or {}).items() if k not in ("intervals_ms", "main_ms")} or fr.get("error"),
+                "over_8_33_ms": sum(1 for x in iv if x > 1000 / 120)})
     hangs1 = call("perf.hangs")
     off = call("perf.probes.enable", {"on": False})
     frames = {"seconds": seconds, "enable": short(on), "start": short(start), "stop_ok": stop.get("ok"),
@@ -213,13 +245,18 @@ bounds = {
                 and read.get("missed") == 0),
         "note": "CADisplayLink callback intervals with nothing driven; refresh_ms > 8.4 means the display is not 120 Hz"},
     "scroll_frame_p99<=8.33ms, 0 dropped (100k, 1M rows)": {
-        "reading": None, "unreadable": "no Release way to drive a chat scroll or load a 100k/1M-row transcript: needs a "
-        "Release perf.* scroll driver (or a CGEvent scroll from the probe on a CI Mac's console) and a chat-sim fixture "
-        "import into the NIGHTLY's acpmux"},
+        "reading": [{"px_per_s": r["px_per_s"], "p99_ms": (r["frames"] or {}).get("p99_ms") if isinstance(r["frames"], dict) else None,
+                     "missed": (r["frames"] or {}).get("missed") if isinstance(r["frames"], dict) else None,
+                     "over_8_33_ms": r["over_8_33_ms"]} for r in (scroll or {}).get("runs", [])] or None,
+        "note": "--drive-scroll drives perf.drive.scroll over whatever the key window shows at its center; which chat "
+        "and how many rows it holds is not set here: a 100k/1M-row run still needs a chat-sim fixture import into the "
+        "NIGHTLY's acpmux" if scroll else "run with --drive-scroll (perf.drive.scroll); 100k/1M rows still need a fixture"},
     "key_to_glyph_p99<50ms": {
-        "reading": None, "unreadable": "debug.key (inject + echo frame) is dropped in Release; needs a passive Release "
-        "recorder (perf.input_latency: NSEvent.timestamp to the first display-link frame after the composer's text "
-        "changed) fed by real or CGEvent keys"},
+        "reading": {k: ((input_latency or {}).get("read") or {}).get(k) for k in ("keys", "dispatch_p99_ms", "frame_p50_ms", "frame_p99_ms", "frame_max_ms", "frame_over_50_ms")},
+        "met": None if not ((input_latency or {}).get("read") or {}).get("keys") else input_latency["read"]["frame_p99_ms"] < 50,
+        "note": "perf.input_latency: real keys only (nothing types here), event time to the first frame after the main "
+        "thread handled the key: a floor for a surface drawn out of process (chat page, terminal); the chat composer's "
+        "own key-to-paint is agent.chat.perf's typing"},
     "open_warm<200ms / cold<500ms": {
         "reading": {"opens": len(opens), "p50_ms": pct(opens, 50), "p99_ms": pct(opens, 99), "not_loaded": not_loaded},
         "note": "Release chat-open log lines from the last hour (AgentPaneOpenTiming); warm/cold is not split there, "
@@ -227,7 +264,7 @@ bounds = {
     "jump_to_bottom<100ms": {"reading": None, "unreadable": "no Release timing or driver for jump-to-bottom"},
 }
 report = {"schema": "chats-felt-nightly/v1", "facts": facts, "nightly": nightly, "answers": answers,
-          "debug_methods_answer": debug_answers, "frames": frames, "cpu_load": json.loads(cpu_json), "bounds": bounds}
+          "debug_methods_answer": debug_answers, "frames": frames, "input_latency": input_latency, "scroll": scroll, "cpu_load": json.loads(cpu_json), "bounds": bounds}
 with open(report_path, "w") as f:
     json.dump(report, f, indent=1)
 print(json.dumps({"host": facts["host"], "model": facts["model"], "displays": [(d.get("name"), d.get("hz"), d.get("promotion")) for d in displays],
