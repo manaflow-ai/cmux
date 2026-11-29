@@ -23,7 +23,7 @@ impl Hub {
         };
         tracing::info!(
             session = %session.id,
-            name = %session.meta().name,
+            name = %session.read_meta(|m| m.name.clone()),
             actor = %record.actor.kind,
             actor_session = ?record.actor.session,
             actor_host = ?record.actor.host,
@@ -131,7 +131,7 @@ impl Hub {
             }
         }
         if let Some(child) = session.child.lock().await.take() {
-            if let Some(sid) = session.meta().agent_session_id {
+            if let Some(sid) = session.read_meta(|m| m.agent_session_id.clone()) {
                 let _ = tokio::time::timeout(
                     std::time::Duration::from_millis(500),
                     child.notify(method::SESSION_CANCEL, json!({"sessionId": sid})),
@@ -150,7 +150,10 @@ impl Hub {
             // ends the session: end it without its protocol (frozen path).
             self.end_unadopted_host(session).await;
         }
-        *session.turn.lock().unwrap() = None;
+        // What it slept on as it ended, for its death record (RFD 0179 idea 18): read before the
+        // turn's row goes.
+        let wchan = session.death_wchan();
+        session.clear_turn();
         // A turn its agent ran on its own ends with the chat, whatever its agent's exit said or
         // did not say (a direct agent, a host whose link was lost): no line spins in a closed chat.
         self.end_background_turn(session, "exit");
@@ -166,7 +169,7 @@ impl Hub {
         if let Some(record) = record
             && !session.replaced.load(Ordering::SeqCst)
         {
-            self.exit_record_soon(session, record);
+            self.exit_record_soon(session, record, wchan);
         }
         // Its inbox's timer stops and its senders are answered (`inbox.rs`).
         self.inbox_closed(session);
@@ -275,7 +278,7 @@ impl Hub {
             // itself comes back under this id.
             if !replaced {
                 let id = session.id.clone();
-                let cwd = session.meta().cwd.clone();
+                let cwd = session.read_meta(|m| m.cwd.clone());
                 let _ = tokio::task::spawn_blocking(move || {
                     super::file_uploads::remove_session(&id);
                     super::turn_shots::remove_session(&id);
@@ -298,7 +301,7 @@ impl Hub {
             let _ = self.events.send(HubEvent {
                 session_id: session.id.clone(),
                 record: Arc::new(EventRecord {
-                    seq: session.meta().last_seq + 1,
+                    seq: session.read_meta(|m| m.last_seq) + 1,
                     at: now_ms(),
                     dir: "mux".into(),
                     kind: "purged".into(),
@@ -417,7 +420,7 @@ impl Hub {
         drop(slot);
         // Its next start runs the profile as it is now (`profile_respawn.rs`).
         self.settle_profile_respawn(session);
-        *session.turn.lock().unwrap() = None;
+        session.clear_turn();
         if session.status() != SessionStatus::Closed {
             self.set_status(session, NotWaiting::Idle);
         }
