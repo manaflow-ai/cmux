@@ -306,7 +306,7 @@ impl super::Hub {
             return;
         }
         let id = session.id.clone();
-        let dir = session.meta().cwd.clone();
+        let dir = session.read_meta(|m| m.cwd.clone());
         let home = crate::config::home();
         self.scope.spawn_named("idle-digest", async move {
             let began = std::time::Instant::now();

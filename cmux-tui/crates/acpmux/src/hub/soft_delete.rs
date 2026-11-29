@@ -96,7 +96,7 @@ impl Hub {
         let _ = self.events.send(HubEvent {
             session_id: session.id.clone(),
             record: Arc::new(EventRecord {
-                seq: session.meta().last_seq + 1,
+                seq: session.read_meta(|m| m.last_seq) + 1,
                 at: now_ms(),
                 dir: "mux".into(),
                 kind: "purged".into(),

@@ -238,7 +238,7 @@ impl Hub {
             || point.inputs != *inputs
             || point.boot != acpmux_core::boot::system_boot_id()
             || self.store.log_stamp(&session.id).ok() != Some(point.stamp)
-            || session.meta().fork_seq.is_some()
+            || session.read_meta(|m| m.fork_seq).is_some()
         {
             return None;
         }
@@ -274,7 +274,9 @@ impl Hub {
         incarnation: &str,
     ) {
         static PRIMING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-        if session.meta().fork_seq.is_some() || tokio::runtime::Handle::try_current().is_err() {
+        if session.read_meta(|m| m.fork_seq).is_some()
+            || tokio::runtime::Handle::try_current().is_err()
+        {
             return;
         }
         let (hub, session, incarnation) = (self.clone(), session.clone(), incarnation.to_owned());
@@ -315,7 +317,7 @@ impl Hub {
         mut point: Checkpoint,
     ) -> Option<SavedProcesses> {
         let save = |point: &mut Checkpoint| {
-            if session.meta().fork_seq.is_some()
+            if session.read_meta(|m| m.fork_seq).is_some()
                 || self.store.log_stamp(&session.id).ok() != Some(point.stamp)
             {
                 return;

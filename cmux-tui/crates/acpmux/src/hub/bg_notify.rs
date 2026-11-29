@@ -292,7 +292,7 @@ comes to you."
         let ok = notice.get("severity").and_then(Value::as_str) == Some("info");
         // An exit-0 end whose command handed off, in an idle chat, starts no turn
         // (`bg_handoff.rs`).
-        let idle = session.turn().is_none() && session.meta().turn_count > 0;
+        let idle = session.turn().is_none() && session.read_meta(|m| m.turn_count) > 0;
         if super::bg_handoff::drops_end(dir, id, ok, idle, &mark) {
             return;
         }
@@ -326,8 +326,8 @@ comes to you."
         // can come, longer only in a loop ([`end_hold`]), then wakes the chat, and counts as
         // sent there. A failed one wakes the chat at once; the lead's own end in a running turn
         // steers in.
-        let listed = self.page_rule_lists(&session.meta().name);
-        let idle = session.turn().is_none() && session.meta().turn_count > 0;
+        let listed = self.page_rule_lists(&session.read_meta(|m| m.name.clone()));
+        let idle = session.turn().is_none() && session.read_meta(|m| m.turn_count) > 0;
         let hold = end_hold(ok, listed, orphan, idle, company, polling);
         if let Some(within) = hold {
             provenance.set(crate::prompt_provenance::WITHIN, json!(within));

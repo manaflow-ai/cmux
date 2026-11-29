@@ -75,7 +75,7 @@ impl Hub {
     /// Puts steer `prompt_id` back at the head of the queue and runs it after the turn, when its
     /// `user_message` is the last record about it and it is a steer that runs as the next turn.
     fn requeue_unread_steer(self: &Arc<Self>, session: &Arc<Session>, prompt_id: &str) {
-        if session.meta().status == SessionStatus::Closed {
+        if session.read_meta(|m| m.status) == SessionStatus::Closed {
             return;
         }
         let mut steer: Option<EventRecord> = None;

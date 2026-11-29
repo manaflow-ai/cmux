@@ -606,7 +606,7 @@ impl Hub {
         self.lane_turn_on(session, reports_only(provenance));
         self.lane_turn_asked(session, provenance);
         let parent = self.lane_report_parent(&session.id);
-        let turn = session.meta().turn_count;
+        let turn = session.read_meta(|m| m.turn_count);
         let kind = provenance.and_then(|p| p.get("kind")).and_then(Value::as_str);
         if parent.is_some() && kind == Some(super::digest::DIGEST_KIND) {
             self.lane_report_turn_joined(&session.id, turn);
@@ -622,7 +622,7 @@ impl Hub {
         if let Some(sub) =
             super::lane_report_subagents::asking_subagent(parent.as_deref(), provenance)
         {
-            let turn = session.meta().turn_count;
+            let turn = session.read_meta(|m| m.turn_count);
             self.lane_turns().subagents.insert((session.id.clone(), turn), sub);
         }
     }
@@ -631,7 +631,7 @@ impl Hub {
     /// carried turn's steers, `carried_turn.rs`).
     pub(super) fn lane_turn_on(&self, session: &Session, reports: bool) {
         if reports {
-            let turn = session.meta().turn_count;
+            let turn = session.read_meta(|m| m.turn_count);
             self.lane_turns().report_only.insert((session.id.clone(), turn));
         }
     }
@@ -655,7 +655,7 @@ impl Hub {
         session: &'a Session,
         provenance: Option<&Value>,
     ) -> Option<SteerCount<'a, impl Fn() -> u64 + 'a>> {
-        let last = move || session.meta().turn_count;
+        let last = move || session.read_meta(|m| m.turn_count);
         (!reports_only(provenance))
             .then(|| SteerCount::new(&self.lane_reports.turns, &session.id, last))
     }
@@ -701,7 +701,7 @@ impl Hub {
         if !self.lane_links(|links| links.contains_key(&session.id)) {
             return;
         }
-        let turn = session.meta().turn_count;
+        let turn = session.read_meta(|m| m.turn_count);
         let report = self.capture_report(session, turn, false, None);
         self.lane_links(|links| {
             if let Some(l) = links.get_mut(&session.id) {

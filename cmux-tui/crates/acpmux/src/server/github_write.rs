@@ -169,6 +169,6 @@ async fn run(call: &Call) -> Result<(i32, String, String), RpcError> {
     Ok((out.status.code().unwrap_or(-1), capped(&out.stdout), capped(&out.stderr)))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "github_write_tests.rs"]
 mod tests;

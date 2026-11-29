@@ -482,7 +482,7 @@ impl Hub {
             journal.started = true;
             // As `message_events::recover_message_events_after`: a fork skips everything up to
             // its `forked` marker, all of it when a crash left none.
-            journal.inherited = session.meta().fork_seq.is_some();
+            journal.inherited = session.read_meta(|m| m.fork_seq).is_some();
         }
         let kinds = ["inbox", triage::RECORD_KIND, triage::GRANT_KIND, READ_KIND, "forked"];
         let mut newest = journal.cursor;
@@ -555,7 +555,7 @@ impl Hub {
         let batches = triage::batches(&session.id, rest);
         let taken: usize = urgent.iter().chain(&batches).map(|b| b.messages.len()).sum();
         let left = journal.held.len() > taken;
-        let harness = session.meta().harness;
+        let harness = session.read_meta(|m| m.harness.clone());
         let owners = if batches.is_empty() {
             Owners::default()
         } else {
