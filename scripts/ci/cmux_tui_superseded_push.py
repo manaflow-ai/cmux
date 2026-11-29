@@ -183,11 +183,14 @@ def branch_head(branch: str) -> str | None:
     return data.get("object", {}).get("sha", "")
 
 
+GONE = "no longer exists; keeping the run"
+
+
 def lane_verdict(ref: str, sha: str) -> tuple[bool, str]:
     branch = ref.removeprefix("refs/heads/")
     head = branch_head(branch)
     if head is None:
-        return False, f"{branch} no longer exists; keeping the run"
+        return False, f"{branch} {GONE}"
     if head == sha:
         return False, f"{sha[:12]} is still the head of {branch}"
     return True, f"{branch} moved to {head[:12]}; its newest push publishes that tree"
@@ -252,6 +255,39 @@ def unreviewed_verdict(ref: str, sha: str) -> tuple[bool, str] | None:
                   "asked for it; a pull request's same-tree checks use its merge tree or the base tree. "
                   "To publish this tree anyway, add the trailer Cmux-Daemon-Tests: run, dispatch "
                   "cmux-tui-artifacts.yml on the branch, or dispatch cmux-next.yml before pushing")
+
+
+def integration_verdict(ref: str, sha: str) -> tuple[bool, str] | None:
+    """Superseded when a feat-cmux-next-* branch at SHA has no reader; None keeps the run.
+
+    TRUNK_PREFIXES keeps feat-cmux-next-* as "a base other heads build on", but most such branches are
+    neither a base nor a head: 2026-11-29 the repository had 1,957 of them, and in 05:00-06:26Z two of the four
+    cmux-tui artifacts runs that built a tree (about 180 runner-min each: two fat-LTO musl legs and darwin) were
+    pushes of feat-cmux-next-in-tree-pages-never-waits and feat-cmux-next-itp-cc64979u-ofe-holdred2-ce7d19f3,
+    with no pull request at either branch as head or base. The run is kept when its head commit asks for the
+    daemon tests, a pull request has SHA at its head (refs/pull/N/head over git: a closed one keeps it too), an
+    open pull request is based on the branch, or a cmux-next dispatch asked for SHA. A re-run (attempt > 1,
+    cmux-tui-tree-request.yml) is never superseded. Undo: vars.CMUX_TUI_INTEGRATION_ON_REQUEST = '0'."""
+    if os.environ.get("CMUX_TUI_INTEGRATION_ON_REQUEST", "1") == "0" or asks_for_daemon_tests(sha):
+        return None
+    if has_pull_request_head(sha):
+        return None
+    branch = ref.removeprefix("refs/heads/")
+    owner = os.environ["GITHUB_REPOSITORY"].partition("/")[0]
+    for query in (f"base={urllib.parse.quote(branch)}", f"head={urllib.parse.quote(f'{owner}:{branch}')}"):
+        status, data = api(f"pulls?state=open&{query}&per_page=1")
+        if status != 200 or not isinstance(data, list):
+            raise ApiError(f"GET pulls?{query}: HTTP {status}")
+        if data:
+            return None
+    status, data = api(f"actions/workflows/cmux-next.yml/runs?head_sha={sha}&event=workflow_dispatch&per_page=1")
+    if status != 200 or not isinstance(data, dict):
+        raise ApiError(f"GET cmux-next.yml dispatches of {sha}: HTTP {status}")
+    if data.get("total_count") or data.get("workflow_runs"):
+        return None
+    return True, (f"{sha[:12]} ({branch}) has no reader: no pull request has it at its head or is based on it, "
+                  "and no cmux-next dispatch asked for it. To publish this tree anyway, add the trailer "
+                  "Cmux-Daemon-Tests: run, dispatch cmux-tui-artifacts.yml on the branch, or open the pull request")
 
 
 def pin_verdict(sha: str) -> tuple[bool, str]:
@@ -331,6 +367,12 @@ def verdict(event: str, ref: str, sha: str, key: str, run_id: str,
                 stale, reason = unreviewed
     else:
         stale, reason = pin_verdict(sha) if ref.startswith(PIN_PREFIX) else lane_verdict(ref, sha)
+        # A deleted integration branch keeps its run with no API call: no pull request can be based on a branch
+        # that is gone, and its lookups would only spend the shared budget.
+        if not stale and ref.startswith(TRUNK_PREFIXES) and attempt == 1 and not reason.endswith(GONE):
+            unread = integration_verdict(ref, sha)
+            if unread is not None:
+                stale, reason = unread
     if stale and key:
         waiting = deferred_to(key, run_id)
         if waiting:

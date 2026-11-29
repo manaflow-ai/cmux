@@ -103,6 +103,7 @@ fi
 echo "SSR recording $recording $(stat -f %z "$rec") bytes sha256 $(shasum -a 256 "$rec" | cut -c1-16)"
 
 "$side" make "$name" --from "$app" --label "cmux ssr" >"$out/side.log" 2>&1 || { echo "SSR side instance make failed"; exit 3; }
+eval "$("$side" cli-env "$name")"  # the copy's CLI at the copy, not the runner's acpmux
 "$side" launch "$name" --shown -- --skip-onboarding >>"$out/side.log" 2>&1 || { echo "SSR side instance launch failed"; exit 3; }
 sock="$("$side" socket "$name")"
 for _ in $(seq 1 90); do [[ -S "$sock" ]] && break; sleep 1; done
@@ -131,11 +132,45 @@ sleep 2  # the new tab is on screen before frames are waited for
 diag() {
   echo "SSR diag console_user=$(stat -f %Su /dev/console 2>/dev/null) displays: $(system_profiler SPDisplaysDataType 2>/dev/null | grep -E 'Resolution|Display Type|Main Display|Online|Mirror|Connection' | tr -s ' ' | tr '\n' ';' | head -c 500)"
   echo "SSR diag power: $(pmset -g powerstate IODisplayWrangler 2>/dev/null | tr '\n' ' ' | head -c 200) assertions: $(pmset -g assertions 2>/dev/null | grep -E 'UserIsActive|PreventUserIdleDisplaySleep' | tr -s ' ' | tr '\n' ';' | head -c 200)"
+  # Is the display one macOS draws to: the wrangler's power state, the console session's flags, and whether
+  # the display is a virtual or dummy one (no connection type, no vendor), which present no frames.
+  echo "SSR diag display2: wrangler=$(ioreg -r -n IODisplayWrangler 2>/dev/null | grep -E 'CurrentPowerState|DevicePowerState|IOPowerManagement' | tr -s ' ' | tr '\n' ';' | head -c 200) console=$(ioreg -n Root -d1 2>/dev/null | grep -E 'kCGSSessionOnConsoleKey|CGSSessionScreenIsLocked|IOConsoleLocked' | tr -s ' ' | tr '\n' ';' | head -c 200) sp=$(system_profiler SPDisplaysDataType -json 2>/dev/null | python3 -c 'import json,sys
+try:
+    gpus=json.load(sys.stdin).get("SPDisplaysDataType", [])
+    print(json.dumps([{k: v for k, v in d.items() if k.startswith("spdisplays_") or k in ("_name",)} for g in gpus for d in g.get("spdisplays_ndrvs", [])], separators=(",", ":"))[:500])
+except Exception as e:
+    print("unreadable %r" % (e,))')"
+  # Why a window with a window id still gets no present time from macOS: the session is locked or on the screen
+  # saver, another app is in front, or AppKit says the window is occluded (debug.window_list `occluded`).
+  echo "SSR diag session: locked=$(ioreg -n Root -d1 -a 2>/dev/null | grep -A1 CGSSessionScreenIsLocked | tr -d ' \t\n' | head -c 80) screensaver=$(pgrep -x ScreenSaverEngine >/dev/null 2>&1 && echo yes || echo no) front=$(lsappinfo info -only name "$(lsappinfo front 2>/dev/null)" 2>/dev/null | head -c 80)"
+  # The app socket speaks line-delimited JSON (the `cmux` CLI has no `rpc` verb), so ask it directly.
+  echo "SSR diag windows: $(python3 - "$sock" <<'PY' 2>&1
+import json, socket, sys
+try:
+    c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    c.settimeout(20)
+    c.connect(sys.argv[1])
+    c.sendall((json.dumps({"id": 1, "method": "debug.window_list", "params": {}}) + "\n").encode())
+    buf = b""
+    while not buf.endswith(b"\n"):
+        chunk = c.recv(1 << 20)
+        if not chunk:
+            break
+        buf += chunk
+    r = json.loads(buf)
+    rows = (r.get("result") or r).get("windows", [])
+    print(json.dumps([{k: w.get(k) for k in ("id", "kind", "visible", "occluded", "key", "miniaturized", "alpha", "level")} for w in rows], separators=(",", ":"))[:900])
+    if not rows:
+        print("empty; raw reply: " + buf.decode("utf-8", "replace")[:300].replace(chr(10), " "))
+except Exception as e:
+    print("unreadable: %r" % (e,))
+PY
+)"
   run_cli app mac-screens --json 2>&1 | python3 -c 'import json,sys
 t=sys.stdin.read()
 try:
     rows=json.loads(t).get("tabs", [])
-    print("SSR diag tabs: " + json.dumps([{k: r.get(k) for k in ("tab","state","window_id","window_on_primary_display")} for r in rows], separators=(",", ":"))[:600])
+    print("SSR diag tabs: " + json.dumps([{k: r.get(k) for k in ("tab","state","gate","has_frame","window_id","window_on_primary_display","window_frame_points","primary_screen_frame_points")} for r in rows], separators=(",", ":"))[:900])
 except Exception:
     print("SSR diag tabs unreadable: " + t[:300].replace(chr(10), " "))'
 }
@@ -155,9 +190,34 @@ except Exception: print("")' "$out/replay.json")"
   echo "SSR no glass: retrying once after waking the display and bringing the app and tab forward (tab=$rkey store_tab=$rstore)"
   (caffeinate -u -t 5 >/dev/null 2>&1 &)
   open "$copy" 2>/dev/null
-  [[ -n "$rstore" && "$rstore" != "$rkey" ]] && run_cli tab "$rstore" show >/dev/null 2>&1
-  sleep 4
-  if [[ -n "$rkey" ]]; then replay 60 --tab "$rkey"; else replay 60 ${tab_args[@]+"${tab_args[@]}"}; fi
+  # The first replay left the tab open but unselected: an automation open never selects it (InternalPageTabStore
+  # `show`), so nothing drew its pane and it had no window (window_id null on cmuxs, cmux13s and cmux11s Macs).
+  # `tab <id> focus` (tab.focus, TabHandlers.reveal) selects it in its window; it is the verb, `tab show` is not.
+  pick_window_tab() {
+    run_cli app mac-screens --json 2>/dev/null | python3 -c 'import json,sys
+try:
+    rows=json.load(sys.stdin).get("tabs", [])
+    print(next((r.get("tab") for r in rows if r.get("window_id") and r.get("tab")), ""))
+except Exception: print("")'
+  }
+  [[ -n "$rkey" ]] && echo "SSR tab focus (key): $(run_cli tab "$rkey" focus 2>&1 | head -c 300 | tr '\n' ' ')"
+  [[ -n "$rstore" && "$rstore" != "$rkey" ]] && echo "SSR tab focus (store tab): $(run_cli tab "$rstore" focus 2>&1 | head -c 300 | tr '\n' ' ')"
+  sleep 3
+  wtab="$(pick_window_tab)"
+  if [[ -z "$wtab" ]]; then
+    # Still no window: open a window of its own and a fresh Screen Sharing tab in it, and focus that.
+    echo "SSR windows before: $(run_cli list-windows 2>&1 | head -c 300 | tr '\n' ' ')"
+    echo "SSR new-window: $(run_cli app new-window 2>&1 | head -c 300 | tr '\n' ' ')"
+    sleep 3
+    echo "SSR tab new-mac-screen (own window) exit: $(run_cli tab new-mac-screen --json 2>&1 | head -c 300 | tr '\n' ' ')"
+    sleep 3
+    [[ -n "$rkey" ]] && run_cli tab "$rkey" focus >/dev/null 2>&1
+    sleep 3
+    wtab="$(pick_window_tab)"
+  fi
+  echo "SSR tab with a window: ${wtab:-<none>}"
+  if [[ -n "$wtab" ]]; then replay 60 --tab "$wtab"
+  elif [[ -n "$rkey" ]]; then replay 60 --tab "$rkey"; else replay 60 ${tab_args[@]+"${tab_args[@]}"}; fi
   if [[ "$status" -ne 0 ]]; then
     diag
     echo "SSR no-glass: the replay decoded but put no frame on the glass (frames_presented 0, window_on_primary_display not true): this Mac showed the viewer no main display to present on, see the SSR diag lines"
