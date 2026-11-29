@@ -3253,7 +3253,14 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: ["CmuxNextActions"],
             swiftSettings: uiSwiftSettings
         ),
-    ] + [appFFI, .plugin(name: "DeviceGlyphGeneratorPlugin", capability: .buildTool(), path: "Plugins/DeviceGlyphGeneratorPlugin")]
+        // The device glyph build tool (#43444). An element of the list, so the list's end stays the one shape
+        // scripts/ci/app_ffi_pin.py accepts: an end of `] + [appFFI, ...]` failed every FFI re-pin.
+        .plugin(
+            name: "DeviceGlyphGeneratorPlugin",
+            capability: .buildTool(),
+            path: "Plugins/DeviceGlyphGeneratorPlugin"
+        ),
+    ] + [appFFI]
 
 /// Targets in the Linux shape, each with every dependency it names also in it.
 let linuxTargetNames: Set<String> = [
