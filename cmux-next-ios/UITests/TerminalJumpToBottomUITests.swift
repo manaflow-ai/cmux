@@ -22,8 +22,7 @@ final class TerminalJumpToBottomUITests: XCTestCase {
 
         XCTAssertTrue(scrollUp(app, until: jump), "scrolled up: Jump to bottom shows\n\(app.debugDescription)")
         let window = app.windows.firstMatch.frame
-        // The pill plus its tap slop (`TerminalJumpToBottomRow.hitSlop` each side), never the full-width row.
-        XCTAssertLessThan(jump.frame.width, window.width * 0.75, "the element is the pill's target, not the full-width row: \(jump.frame)")
+        XCTAssertLessThan(jump.frame.width, window.width / 2, "the element is the pill, not the full-width row")
         XCTAssertEqual(jump.frame.midX, window.midX, accuracy: 2, "Jump to bottom is centered (was trailing)")
         XCTAssertLessThan(jump.frame.maxY, field.frame.minY, "it sits above the composer field")
         let keyRow = app.descendants(matching: .any)["terminal.key.keyboard"]
@@ -35,24 +34,6 @@ final class TerminalJumpToBottomUITests: XCTestCase {
         jump.tap()
         XCTAssertTrue(jump.waitForNonExistence(timeout: 5), "a tap goes to the bottom and hides it")
         attach(app, "after-jump")
-    }
-
-    /// Leo, 2026-11-22: "make the tapping of the jump to bottom button ... a bit
-    /// easier to tap somehow? ... without necessarily changing too much". The
-    /// pill looks the same; its target is at least 44 pt (HIG) tall and wider than
-    /// the pill, and a tap near its top-left corner, outside the drawn pill, still
-    /// jumps.
-    @MainActor
-    func testJumpToBottomTapTargetIsLargerThanThePill() throws {
-        let app = launch()
-        let jump = app.buttons["terminal.jumpToBottom"]
-        XCTAssertTrue(scrollUp(app, until: jump), "scrolled up: Jump to bottom shows\n\(app.debugDescription)")
-        XCTAssertGreaterThanOrEqual(jump.frame.height, 44, "a 44 pt target at least: \(jump.frame)")
-        XCTAssertGreaterThanOrEqual(jump.frame.height, 52, "about 56 pt with the key-row gap: \(jump.frame)")
-        attach(app, "tap-target")
-        // 6 pt in from the target's top-left corner: above and left of the 28 pt pill.
-        jump.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 6, dy: 6)).tap()
-        XCTAssertTrue(jump.waitForNonExistence(timeout: 5), "a tap beside the pill jumps too")
     }
 
     /// Leo, 2026-11-23: "theres also these weird dead zones in the jump to
@@ -117,7 +98,8 @@ final class TerminalJumpToBottomUITests: XCTestCase {
         let jump = app.buttons["terminal.jumpToBottom"]
         let origin = app.coordinate(withNormalizedOffset: .zero)
         XCTAssertTrue(scrollUp(app, until: jump), "scrolled up: Jump to bottom shows")
-        let pill = Self.visiblePill(in: jump.frame).insetBy(dx: 3, dy: 3)
+        // The target is the drawn pill.
+        let pill = jump.frame.insetBy(dx: 3, dy: 3)
         let spots = [("top left", CGPoint(x: pill.minX, y: pill.minY)), ("top right", CGPoint(x: pill.maxX, y: pill.minY)),
                      ("middle", CGPoint(x: pill.midX, y: pill.midY)),
                      ("bottom left", CGPoint(x: pill.minX, y: pill.maxY)), ("bottom right", CGPoint(x: pill.maxX, y: pill.maxY))]
@@ -358,12 +340,6 @@ final class TerminalJumpToBottomUITests: XCTestCase {
             if target.waitForExistence(timeout: 1) { return true }
         }
         return false
-    }
-
-    /// The pill as drawn inside its tap target (`TerminalJumpToBottomRow`:
-    /// `hitSlop` 28 pt each side, 28 pt tall, 8 pt above the target's bottom).
-    private static func visiblePill(in target: CGRect) -> CGRect {
-        CGRect(x: target.minX + 28, y: target.maxY - 8 - 28, width: target.width - 56, height: 28)
     }
 
     @MainActor

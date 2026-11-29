@@ -24,14 +24,10 @@ struct TerminalJumpToBottomRow: View {
         JumpToBottomVisibility.showsInTerminal(scrolledUp: model.isScrolledUp, isTUI: model.isTUI, enabled: jumpToBottomEnabled)
     }
 
-    /// Taps so far: each one plays a light haptic.
-    @State private var taps = 0
-
     var body: some View {
         ZStack {
             if showsJumpToBottom {
                 Button {
-                    taps += 1
                     // The tap that hid the pill, or a second one where it
                     // was, never also lands on the shell (Leo, 2026-11-23).
                     model.controller?.quietShellTaps()
@@ -44,19 +40,8 @@ struct TerminalJumpToBottomRow: View {
                         .frame(height: Self.pillHeight)
                         .cmuxMobilePressBackground(Self.pillFill, in: Self.pillShape)
                         .overlay { Self.pillShape.strokeBorder(Self.pillEdge, lineWidth: 0.5) }
-                        // The pill looks the same; its tap target is larger (Leo,
-                        // 2026-11-22: "make the tapping of the jump to bottom button
-                        // ... a bit easier to tap"). It reaches out sideways, up into
-                        // the page and down across the gap to the key row, so the
-                        // target is `hitHeight` tall, past Apple's 44 pt minimum
-                        // (HIG, Accessibility: "at least 44x44 pt").
-                        .padding(.horizontal, Self.hitSlop)
-                        .padding(.top, Self.hitHeight - Self.pillHeight - TerminalDockMetrics.keyRowGap)
-                        .padding(.bottom, TerminalDockMetrics.keyRowGap)
-                        .contentShape(.rect)
                 }
                 .buttonStyle(.cmuxPressFillInLabel)
-                .sensoryFeedback(.impact(weight: .light), trigger: taps)
                 .accessibilityLabel("Scroll to bottom")
                 .accessibilityIdentifier("terminal.jumpToBottom")
                 // The target's frame in the row: a touch in the row outside
@@ -65,6 +50,7 @@ struct TerminalJumpToBottomRow: View {
                     model.controller?.jumpTargetChanged(frame)
                 }
                 .onDisappear { model.controller?.jumpTargetChanged(.null) }
+                .padding(.bottom, TerminalDockMetrics.keyRowGap)
                 .frame(maxWidth: .infinity, alignment: .center)
                 // It rises out of the key row: up 14 pt from 92 % and
                 // transparent, on a light spring. Its removal is at once
@@ -94,10 +80,6 @@ struct TerminalJumpToBottomRow: View {
     /// Opaque, the tone of a key over the terminal's black: no blur.
     static let pillFill = Color(uiColor: KeyRowGlass.pasteBackground)
     static let pillEdge = Color.white.opacity(0.14)
-    /// The tap target's height, the key-row gap included.
-    static let hitHeight: CGFloat = 56
-    /// The tap target's reach past each side of the pill.
-    static let hitSlop: CGFloat = 28
     /// Around the target, a near miss is ignored by the shell rather than
     /// taken as a tap into the terminal (`TerminalViewController.nearJumpToBottom`).
     static let nearMissMargin: CGFloat = 16
