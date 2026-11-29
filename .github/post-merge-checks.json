@@ -136,10 +136,6 @@
       "kind": "publish",
       "why": "builds and publishes the Chromium host from the base"
     },
-    "cmux-browser-host-release.yml": {
-      "kind": "publish",
-      "why": "publishes the browser host release from the base"
-    },
     "cmux-duress.yml": {
       "kind": "check",
       "why": "duress scenarios on each base head, compared with the previous base push's numbers (#51030); a pull request has no previous push to compare"
