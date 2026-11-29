@@ -110,10 +110,10 @@ extension NSWindow {
         return CGRect(x: frame.minX, y: screen.frame.maxY - frame.maxY, width: frame.width, height: frame.height)
     }
 
-    /// Each shown host's rect as fractions of the window's captured image (top-left origin), at most 16: the `panes`
+    /// Each shown host's judged area (``NSView/frameStripJudgedArea(budget:)``: a browser's page, not its toolbar) as fractions of the window's captured image (top-left origin), at most 16: the `panes`
     /// of ``frameStripReport(_:sentAt:sentTime:content:strip:panes:tolerance:jump:dir:)``, read at the key and at the report.
     public func frameStripUnitRects(of hosts: [NSView]) -> [CGRect] {
-        Array(hosts.lazy.filter { !$0.isHiddenOrHasHiddenAncestor }.compactMap { self.unitRect(of: $0) }.prefix(16))
+        Array(hosts.lazy.filter { !$0.isHiddenOrHasHiddenAncestor }.compactMap { self.unitRect(of: $0.frameStripJudgedArea()) }.prefix(16))
     }
 
     /// `host`'s rect as fractions of the window's captured image (top-left origin), for `WindowFrame.record(crop:)`.
