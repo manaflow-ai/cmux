@@ -270,7 +270,7 @@ pub(super) fn stuck(
 struct Released {
     /// Its id, when the app listed it.
     machine_id: Option<String>,
-    /// It is gone: deleted now, or never listed and no create of it on its way.
+    /// It is gone: deleted now, or never listed by a list that read cleanly and no create of it on its way.
     gone: bool,
     /// Why it is not gone.
     error: Option<Value>,
@@ -466,10 +466,26 @@ fn release_once(
     else {
         // A create of it still on its way has no id to delete yet: it is not gone. Its row says how far it got.
         let creating = rows("creating").into_iter().find(|row| named(row, "name"));
-        let error = creating
-            .as_ref()
-            .map(|row| json!({"message": "its create is still on its way", "creating": listed_facts(row)}));
-        return Released { machine_id: None, gone: creating.is_none(), error, guest: None };
+        if let Some(row) = creating {
+            let error = json!({"message": "its create is still on its way", "creating": listed_facts(&row)});
+            return Released { machine_id: None, gone: false, error: Some(error), guest: None };
+        }
+        // A list whose last read failed (production 2026-11-29 06:11Z "Durable Object is overloaded") may omit a
+        // create that lands later. Calling that machine gone made the retry create a second one under the same
+        // name and orphan the first (four `lane-slot-death-at-cause-p1-…` machines). It is waited on like a create
+        // on its way; past the release wait the run stops and names the machine to find, rather than duplicating it.
+        if let Some(reason) = at(&listed, "last_error").as_str().filter(|reason| !reason.is_empty())
+        {
+            let message =
+                format!("its create is maybe still on its way: the machine list reports {reason}");
+            return Released {
+                machine_id: None,
+                gone: false,
+                error: Some(json!({"message": message, "list_error": reason})),
+                guest: None,
+            };
+        }
+        return Released { machine_id: None, gone: true, error: None, guest: None };
     };
     if guest.is_none() {
         let mut found = look(runner, &id, deadline);

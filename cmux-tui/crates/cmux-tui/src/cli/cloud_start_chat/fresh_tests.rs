@@ -228,6 +228,57 @@ fn a_stuck_machine_that_is_pausing_is_deleted_once_it_can_be_and_replaced() {
     assert_eq!(answer["fresh_retry"][0]["machine_id"], "vm-stuck");
 }
 
+/// Production 2026-11-29 06:11Z: the app's list read failed ("Durable Object is overloaded") and omitted the stuck
+/// machine. It was called gone, the retry made a second machine under the same name, and the first landed as an
+/// orphan. A degraded list is waited on like a create on its way: once the machine is listed it is deleted, and only
+/// then is a fresh one made.
+#[test]
+fn a_stuck_machine_missing_from_a_degraded_list_is_waited_on_not_called_gone() {
+    let degraded = ok(json!({"account": {"signed_in": true}, "machines": [{"title": "dev"}],
+                             "last_error": "Durable Object is overloaded"}));
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        not_connected("chat-fresh", "vm-stuck"),
+        degraded,
+        listed_stuck("vm-stuck"),
+        ok(json!({"deleted": true})),
+        signed_in(),
+        started(),
+    ]);
+    let Outcome::Done(answer) = run(&mut fake, &request(CWD)) else { panic!("{:?}", fake.ran) };
+    assert!(fake.ran.contains(&kill("vm-stuck")), "{:?}", fake.ran);
+    assert_eq!(starts(&fake), 2);
+    assert_eq!(answer["fresh_retry"][0]["deleted"], true);
+    assert_eq!(answer["fresh_retry"][0]["machine_id"], "vm-stuck");
+}
+
+/// A list that stays degraded for the whole [`RELEASE_WAIT`] never makes a second machine under the same name: the
+/// run stops, says the machine was not deleted, and keeps the list's error.
+#[test]
+fn a_list_degraded_for_the_whole_release_wait_never_duplicates_the_machine() {
+    let degraded = ok(json!({"account": {"signed_in": true}, "machines": [],
+                             "last_error": "Durable Object is overloaded"}));
+    let mut answers = vec![signed_in(), not_connected("chat-fresh", "vm-stuck")];
+    answers.extend(std::iter::repeat_n(degraded, 40));
+    let mut fake = Fake::new(answers);
+    let Outcome::Failed { error, .. } = run(&mut fake, &request(CWD)) else {
+        panic!("{:?}", fake.ran)
+    };
+    assert_eq!(starts(&fake), 1, "no second machine: {:?}", fake.ran);
+    let row = &error["details"]["fresh_retry"][0];
+    assert_eq!(row["deleted"], false, "{error}");
+    assert_eq!(row["error"]["list_error"], "Durable Object is overloaded", "{error}");
+    // It read the list again (every 3 s, within the run's deadline), not gave up on the first degraded read.
+    assert!(fake.paused >= Duration::from_secs(3), "{:?}", fake.paused);
+    assert!(
+        fake.ran.iter().filter(|step| step[1] == "list-machines").count() >= 2,
+        "{:?}",
+        fake.ran
+    );
+    assert!(fake.paused <= RELEASE_WAIT, "{:?}", fake.paused);
+    assert!(error["message"].as_str().unwrap().contains("could not be deleted"), "{error}");
+}
+
 /// A machine still creating after [`RELEASE_WAIT`] is left as before: no fresh machine, and the answer says how to
 /// delete it.
 #[test]

@@ -78,6 +78,11 @@ pub(crate) const NO_MUX_ASK_AGAIN: Duration = Duration::from_secs(600);
 /// counts as dead only if nothing at all came back since the OPEN (its PING's PONG included).
 pub(crate) const ANSWER_SUSPECT: Duration = Duration::from_secs(3);
 
+/// The refusal an OPEN comes to when its circuit is alive (it heard the far machine after the
+/// OPEN left) but the far service never answered it before the dial's wait ran out: nothing was
+/// admitted, nothing refused, and the stream was reset unread.
+pub(crate) const UNANSWERED: &str = "the machine did not answer the service hello in time";
+
 /// The owner of every kept circuit's tasks. Each ends on its own: a stream when both its
 /// directions end or it is reset, a circuit's reader when the circuit ends, its keepalive when
 /// the circuit closes or the carrier that kept it is gone.
@@ -718,10 +723,7 @@ impl Mux {
                     Err(_) => {
                         let _ = self.send(RESET, id, &[]).await;
                         self.remove(id);
-                        return Ok(Err(ServiceRefusal::new(
-                            "service.bad_answer",
-                            "the machine did not answer the service hello in time",
-                        )));
+                        return Ok(Err(ServiceRefusal::new("service.bad_answer", UNANSWERED)));
                     }
                 }
             }
