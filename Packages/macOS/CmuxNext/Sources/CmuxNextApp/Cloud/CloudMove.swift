@@ -13,8 +13,8 @@ import Foundation
 
 /// Move to Cloud (cmuxterm-hq#1874 slice 3): the one action behind the palette's
 /// "Move to Cloud", the tab and chat right-click menus and `cmux cloud move`.
-/// For a chat tab of this Mac it reuses a Cloud machine (the named one, else a
-/// connected one, else any, else a new one), copies the chat's folder there
+/// For a chat tab of this Mac it takes the named Cloud machine, else makes a new
+/// one (never another of the person's machines), copies the chat's folder there
 /// (`cmux link seed push`), moves the chat (`cmux link agent move`), and shows
 /// it on that machine: a Cloud workspace whose only tab is the chat, bound to
 /// the moved session through the machine's store, so the tab attaches through
@@ -353,7 +353,7 @@ struct CloudMove {
     /// `progress` says which it reaches.
     func machine(_ invocation: ActionInvocation, except: String? = nil, progress: CloudMoveProgress? = nil,
                  pick: () async -> CloudWorkPick?) async throws -> CloudMachineSession {
-        let machines = services.machines, others = machines.cloud.filter { $0.machineID != except }
+        let machines = services.machines
         let named = invocation["machine"]?.targetValue?.id ?? invocation["machine"]?.stringValue
         // The machine a chat leaves is never its target (an update of it names it as the machine to rerun on).
         if let named, (named.hasPrefix("machine:") ? String(named.dropFirst("machine:".count)) : named) != except {
@@ -362,10 +362,8 @@ struct CloudMove {
             progress?.reaching(session.machine)
             return try await Self.connected(session, invocation)
         }
-        if invocation["newMachine"]?.boolValue != true, let live = others.first(where: { $0.daemon.connection != nil }) ?? others.first { // newMachine: the chat's own VM (``CloudPlaceDriver``)
-            progress?.reaching(live.machine)
-            return try await Self.connected(live, invocation)
-        }
+        // No machine named: a new one, never one of the person's others (an old paused one may run an image the
+        // carrier refuses, 409 cloud.carrier.image_unsupported, and its resume alone takes about 70 s).
         progress?.reaching(nil)
         let created: CloudMachineSession
         do {
