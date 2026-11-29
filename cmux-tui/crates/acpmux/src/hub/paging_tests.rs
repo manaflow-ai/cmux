@@ -699,7 +699,7 @@ fn the_prompt_index_holds_every_prompt_cut_short_oldest_first() {
     let all = hub.prompt_index("c", None, 5000, None).unwrap().events;
     assert_eq!(all.len(), 32);
     assert!(all.windows(2).all(|pair| pair[0].seq < pair[1].seq), "oldest first");
-    assert_eq!(all[0].msg, json!({"text": "prompt 0"}));
+    assert_eq!(all[0].msg, json!({"text": "prompt 0", "reply": "answer 0"}));
     let cut = &all[30].msg;
     assert_eq!(cut["promptId"], "p-long");
     assert_eq!(cut["text"].as_str().unwrap().chars().count(), PROMPT_INDEX_TEXT_CHARS);
@@ -823,11 +823,169 @@ fn the_prompt_index_reads_the_logs_copies_of_its_prompts() {
         read.iter().map(|r| r.seq).collect::<Vec<_>>(),
         all.iter().map(|r| r.seq).collect::<Vec<_>>()
     );
-    assert_eq!(read[0].msg, json!({"text": "prompt 0"}));
+    assert_eq!(read[0].msg["text"], "prompt 0");
     // `before` still bounds it.
     let older = hub.prompt_index("c", Some(all[10].seq), 5000, None).unwrap().events;
     assert_eq!(older.len(), 10);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+fn prompt(seq: u64, text: &str) -> EventRecord {
+    EventRecord {
+        seq,
+        at: seq,
+        dir: "mux".into(),
+        kind: "user_message".into(),
+        msg: json!({"text": text}),
+        host_seq: None,
+    }
+}
+
+fn chunk(seq: u64, message: &str, text: &str) -> EventRecord {
+    agent(
+        seq,
+        "agent_message_chunk",
+        json!({"sessionUpdate": "agent_message_chunk", "messageId": message, "content": {"type": "text", "text": text}}),
+    )
+}
+
+/// Each prompt of the index carries the start of its turn's first agent message (`msg.reply`), its
+/// chunks joined: the rail's card for an older turn shows its reply without the turn's page held
+/// (RFD 0199 §1: older turns were built with `reply: []`, so their cards never opened). A tool
+/// call or another message ends it, a subagent's text is not the turn's, and a prompt the agent
+/// never answered in text carries no `reply`.
+#[test]
+fn the_prompt_index_carries_each_turns_first_reply() {
+    let hub = hub(Box::new(crate::store::MemoryStore::default()));
+    hub.store.save(&meta("c")).unwrap();
+    let long = "y".repeat(5_000);
+    let mut log = vec![
+        prompt(1, "first"),
+        chunk(2, "m1", "Looking "),
+        chunk(3, "m1", "at it."),
+        agent(
+            4,
+            "tool_call",
+            json!({"sessionUpdate": "tool_call", "toolCallId": "t", "title": "ls"}),
+        ),
+        chunk(5, "m2", "Done."),
+        prompt(6, "second"),
+        agent(
+            7,
+            "tool_call",
+            json!({"sessionUpdate": "tool_call", "toolCallId": "u", "title": "ls"}),
+        ),
+        prompt(8, "no reply"),
+        update_of(9, Some("sub-1"), "a subagent's words"),
+        prompt(10, "long"),
+        chunk(11, "m3", &long),
+        chunk(12, "m3", "tail"),
+    ];
+    log.push(chunk(13, "m4", "later message"));
+    for rec in &log {
+        hub.store.append("c", rec).unwrap();
+    }
+    let all = hub.prompt_index("c", None, 5000, None).unwrap().events;
+    assert_eq!(all.len(), 4);
+    assert_eq!(all[0].msg["reply"], "Looking at it.");
+    assert!(all[1].msg.get("reply").is_none(), "only a tool call: {}", all[1].msg);
+    assert!(all[2].msg.get("reply").is_none(), "only a subagent's text: {}", all[2].msg);
+    assert_eq!(all[3].msg["reply"].as_str().unwrap().chars().count(), PROMPT_INDEX_REPLY_CHARS);
+    // An older page reads its own prompts' replies, not the newer ones'.
+    let older = hub.prompt_index("c", Some(6), 5000, None).unwrap().events;
+    assert_eq!(older.len(), 1);
+    assert_eq!(older[0].msg["reply"], "Looking at it.");
+}
+
+/// The replies keep a page within the bytes the rail asks for (direct.ts `PROMPT_INDEX_BYTES`,
+/// 256 KiB) on a 10,000-turn chat: the page holds fewer, newer prompts and says an older page
+/// remains, and walking `hasMore` still reads every prompt once. And the replies' read is bounded
+/// by [`PROMPT_INDEX_REPLY_SCAN_BYTES`], not by the log: on a log past it the newest prompts carry
+/// theirs and the read stops.
+#[test]
+fn the_prompt_index_with_replies_stays_within_its_page_bytes() {
+    const PAGE: usize = 256 * 1024;
+    let root =
+        std::env::temp_dir().join(format!("acpmux-prompt-index-replies-{}", uuid::Uuid::now_v7()));
+    let store = LocalStore::new(root.clone(), 8 << 20).unwrap();
+    store.save(&meta("c")).unwrap();
+    let mut seq = 0;
+    let reply = "r".repeat(2_000);
+    let output = "o".repeat(1_000);
+    for turn in 0..10_000u64 {
+        seq += 1;
+        store.append("c", &prompt(seq, &format!("prompt {turn}"))).unwrap();
+        seq += 1;
+        store
+            .append("c", &agent(seq, "tool_call_update", json!({"sessionUpdate": "tool_call_update", "toolCallId": "t", "content": [{"type": "content", "content": {"type": "text", "text": output}}]})))
+            .unwrap();
+        seq += 1;
+        store.append("c", &chunk(seq, &format!("m{turn}"), &reply)).unwrap();
+    }
+    store.flush().unwrap();
+    let hub = hub(Box::new(store));
+    let mut before = None;
+    let mut seen = 0;
+    let mut pages = 0;
+    loop {
+        let page = hub.prompt_index("c", before, 5000, Some(PAGE)).unwrap();
+        let bytes: usize = page.events.iter().map(record_bytes).sum();
+        assert!(bytes <= PAGE, "page {pages}: {bytes} bytes");
+        seen += page.events.len();
+        pages += 1;
+        if pages == 1 {
+            let newest = page.events.last().unwrap();
+            assert_eq!(newest.msg["reply"].as_str().unwrap().len(), PROMPT_INDEX_REPLY_CHARS);
+        }
+        if !page.has_more {
+            break;
+        }
+        before = page.events.first().map(|r| r.seq);
+    }
+    assert_eq!(seen, 10_000);
+    // The whole log is ~31 MB, past the replies' budget: one unpaged read stops there.
+    let all = hub.prompt_index("c", None, 20_000, None).unwrap().events;
+    assert_eq!(all.len(), 10_000);
+    let with = all.iter().filter(|r| r.msg.get("reply").is_some()).count();
+    assert!(with > 0 && with < 10_000, "{with} replies");
+    assert!(all.last().unwrap().msg.get("reply").is_some(), "the newest are read first");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The prompt index's cost with its replies, on a 10,000-turn chat (RFD 0199 §1): one rail page
+/// (256 KiB) and the rail's whole walk.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn prompt_index_replies_perf() {
+    let root = std::env::temp_dir()
+        .join(format!("acpmux-prompt-index-replies-perf-{}", uuid::Uuid::now_v7()));
+    let store = LocalStore::new(root.clone(), 8 << 20).unwrap();
+    store.save(&meta("c")).unwrap();
+    for rec in codex_chat(10_000, 8, 200, false) {
+        store.append("c", &rec).unwrap();
+    }
+    store.flush().unwrap();
+    let hub = hub(Box::new(store));
+    hub.store.scan_kinds("c", &["user_message"], &mut |_| true).unwrap();
+    let mut first = f64::INFINITY;
+    let mut walk = f64::INFINITY;
+    let mut pages = 0;
+    for _ in 0..3 {
+        let started = std::time::Instant::now();
+        let mut page = hub.prompt_index("c", None, 5000, Some(256 * 1024)).unwrap();
+        first = first.min(started.elapsed().as_secs_f64() * 1000.0);
+        pages = 1;
+        while page.has_more {
+            let before = page.events.first().map(|r| r.seq);
+            page = hub.prompt_index("c", before, 5000, Some(256 * 1024)).unwrap();
+            pages += 1;
+        }
+        walk = walk.min(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    println!(
+        "prompt index of 10000 turns: first page {first:.1} ms; walk of {pages} pages {walk:.1} ms"
+    );
+    std::fs::remove_dir_all(&root).ok();
 }
 
 /// How long the rail waits for a long chat's every prompt: paging the transcript back (the pane's

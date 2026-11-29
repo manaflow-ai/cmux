@@ -425,7 +425,7 @@ class LookFailedTest(unittest.TestCase):
         state, desc = u.look_failed(self.CANCELLED, 61289)
         self.assertEqual(state, "failure")
         self.assertTrue(desc.startswith(u.LOOK_FAILED + ": " + self.CANCELLED))
-        self.assertIn("hot-verify.py look --pr 61289 --record", desc)
+        self.assertIn("cmux-ci hot-verify 61289 --look --record", desc)
         self.assertLessEqual(len(desc), 140)
         self.assertIn("one more look is queued", u.look_failed(self.CANCELLED, 1, again=True)[1])
         self.assertLessEqual(len(u.look_failed("x " * 200, 1)[1]), 140)
@@ -513,7 +513,7 @@ class LookFailedTest(unittest.TestCase):
         self.assertEqual(self.gate(RuntimeError("403"))[0], "pending")
 
     @staticmethod
-    def node(n, state, created, desc="Visual change, no look at this head: hot-verify.py look"):
+    def node(n, state, created, desc="Visual change, no look at this head: cmux-ci hot-verify 1 --look --record"):
         return {"number": n, "headRefOid": f"{n:040d}", "commits": {"nodes": [{"commit": {"status": {"context": (
             {"state": state, "createdAt": created, "description": desc} if state else None)}}}]}}
 
@@ -714,7 +714,17 @@ class LookFailedTest(unittest.TestCase):
         step = next(s for s in wf["jobs"]["publish"]["steps"] if s.get("name") == "Post the proof record")
         # 2026-11-28, cmux#62400: the pool's token alone (pull_requests: read) was refused, and nothing said so.
         posters = re.findall(r"\$\{\{.*?\}\}", step["env"]["POST_TOKENS"])
-        self.assertEqual(posters[0], "${{ steps.cmux-bot-token.outputs.token }}")
+        # The first poster is a cmux-bot App token minted with issues: write (the record is an issue comment), by
+        # step id rather than one pinned name: cmux#65745 moved it to its own step and this test kept the old id.
+        first = re.fullmatch(r"\$\{\{ steps\.([\w-]+)\.outputs\.token \}\}", posters[0])
+        self.assertIsNotNone(first, posters[0])
+        steps = wf["jobs"]["publish"]["steps"]
+        minted = next((s for s in steps if s.get("id") == first.group(1)), None)
+        self.assertIsNotNone(minted, f"no step {first.group(1)} in the publish job")
+        self.assertIn("create-github-app-token", minted["uses"])
+        self.assertEqual(minted["with"]["app-id"], "${{ vars.CMUX_BOT_APP_ID }}")
+        self.assertEqual(minted["with"].get("permission-issues"), "write")
+        self.assertLess(steps.index(minted), steps.index(step))
         self.assertGreater(len(posters), 1)
         self.assertNotIn("github.token", step["env"]["POST_TOKENS"])  # github-actions[bot]: the gate does not trust it
         self.assertIn("ui_proof_verdict.py post-record", step["run"])
@@ -747,17 +757,41 @@ class LookFailedTest(unittest.TestCase):
 
 
 
+class LookHintTest(unittest.TestCase):
+    """The hint an agent is told to run for a waiting look must parse as written: `hot-verify.py look --pr N --record`
+    exits 2 (--source, --app, --out are required); `cmux-ci hot-verify N --look --record` works from any host."""
+
+    WORKS = "cmux-ci hot-verify {pr} --look --record"
+
+    def test_every_look_hint_names_a_command_that_parses(self) -> None:
+        for rel in ("scripts/ci/ui_proof_verdict.py", "scripts/ci/pr_router.py", "scripts/ci/base_red_excuse.py"):
+            text = (ROOT / rel).read_text()
+            self.assertNotRegex(text, r"hot-verify\.py look --pr", f"{rel} hints a look command that exits 2")
+        self.assertEqual(u.LOOK_CMD, self.WORKS)
+
+    def test_pending_and_failed_descriptions_name_the_working_command(self) -> None:
+        self.assertIn(self.WORKS.format(pr=7), u.look_failed("cancelled", 7)[1])
+        state, desc = u.verdict("app", "", {}, [], 7)
+        self.assertEqual(state, "pending")
+        self.assertIn(self.WORKS.format(pr=7), desc)
+        self.assertNotIn("hot-verify.py", desc)
+
+
 class BaseMergeCarryTest(unittest.TestCase):
     """cmux#46235: a look at 0bbdc46b, the train's base merges to cca4e6ce and 4abda3b6, and each head waited 2 h for
     a new look."""
     OLD, MID, NEW, B1, B2 = ("1" * 40, "2" * 40, "3" * 40, "c" * 40, "d" * 40)
     FILES = ["webviews/src/a.tsx", "README.md"]
 
-    def carry(self, chain, blobs=None, files=None):
-        """CHAIN: sha -> parents. BLOBS: ref -> {path: blob} (default: the same blobs at every ref)."""
-        blobs = blobs or {}
+    def carry(self, chain, blobs=None, files=None, patches=None):
+        """CHAIN: sha -> parents. BLOBS: ref -> {path: blob} (default: the same blobs at every ref). PATCHES:
+        "BASE...REF" -> {path: patch} (absent: the compare reads no files)."""
+        blobs, patches = blobs or {}, patches or {}
 
         def call(path, token):
+            if "/compare/" in path:
+                files_ = patches.get(path.split("/compare/", 1)[1], {})
+                return {"files": [{"filename": f, **({} if v is None else {"patch": v})} for f, v in files_.items()]}
             if "/git/commits/" in path:
                 sha = path.rsplit("/", 1)[1]
                 return {"parents": [{"sha": p} for p in chain.get(sha, [])]}
@@ -781,6 +815,34 @@ class BaseMergeCarryTest(unittest.TestCase):
         self.assertIn("webviews/src/a.tsx", self.carry({self.NEW: [self.OLD, self.B1]}, moved))
         gone = {self.OLD: {"README.md": "y"}}  # added by the merge resolution: absent at the look
         self.assertIn("differ", self.carry({self.NEW: [self.OLD, self.B1]}, gone))
+
+    # cmux#65423, 2026-11-29: looked at 76b57638; the train merged feat-cmux-next (#65784 rewrote ComputerIcon in
+    # ComposerContext.tsx, a file the PR also edits) into 95a67abc. Its own diff stayed byte-identical (git patch-id
+    # equal for all 7 files), but the blob moved and the gate said "the PR's own files differ" and waited for a new look.
+    OWN = "@@ -40,6 +40,7 @@ function BranchChip() {\n   const x = 1;\n+  return <BranchGlyph />;\n }\n"
+    OWN_SHIFTED = "@@ -44,6 +44,7 @@ function BranchChip() {\n   const x = 1;\n+  return <BranchGlyph />;\n }\n"
+
+    def base_rewrote_the_file(self, old_patch, new_patch):
+        moved = {self.NEW: {"webviews/src/a.tsx": "z", "README.md": "y"}}
+        patches = {f"{self.B1}...{self.OLD}": {"webviews/src/a.tsx": old_patch},
+                   f"{self.B1}...{self.NEW}": {"webviews/src/a.tsx": new_patch}}
+        return self.carry({self.NEW: [self.OLD, self.B1]}, moved, patches=patches)
+
+    def test_a_base_edit_to_a_pr_file_carries_when_its_own_patch_is_unchanged(self) -> None:
+        # before: "the PR's own files differ from 111111111111: webviews/src/a.tsx"; after: carries
+        self.assertEqual(self.base_rewrote_the_file(self.OWN, self.OWN_SHIFTED), "")
+
+    def test_a_changed_own_hunk_does_not_carry(self) -> None:
+        resolved = self.OWN_SHIFTED.replace("<BranchGlyph />", "<BranchGlyph small />")  # a conflict resolution
+        self.assertIn("own changes differ", self.base_rewrote_the_file(self.OWN, resolved))
+        self.assertIn("own changes differ", self.base_rewrote_the_file(None, None))  # no patch text: unread
+
+    def test_two_merges_read_the_first_and_last_merged_base(self) -> None:
+        moved = {self.NEW: {"webviews/src/a.tsx": "z", "README.md": "y"}}
+        patches = {f"{self.B1}...{self.OLD}": {"webviews/src/a.tsx": self.OWN},
+                   f"{self.B2}...{self.NEW}": {"webviews/src/a.tsx": self.OWN_SHIFTED}}
+        chain = {self.NEW: [self.MID, self.B2], self.MID: [self.OLD, self.B1]}
+        self.assertEqual(self.carry(chain, moved, patches=patches), "")
 
     def test_caps_and_unread_carry_nothing(self) -> None:
         far = {self.NEW: [self.MID, self.B1], self.MID: [self.MID, self.B2]}  # never reaches OLD

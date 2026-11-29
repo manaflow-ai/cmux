@@ -293,6 +293,8 @@ pub(super) fn parse(
         .or_else(|| env("CMUX_CLOUD_API_URL"))
         .ok_or("--api (or CMUX_CLOUD_API_URL) names the cmux API")?;
     let api = secure_origin(&api)?;
+    // The person named this API (--api or CMUX_CLOUD_API_URL); a redirect off it is still checked.
+    cmux_egress::allow_named(&api);
     if enable_once.is_some() && !personal {
         return Err("--enable-once turns your own gateway on; it goes with --personal".into());
     }
@@ -337,6 +339,8 @@ pub(super) fn parse(
                     return Err("--upstream must be https, or plain http to this computer or a private network".into());
                 }
             }
+            // The person named this upstream (--upstream); a redirect off it is still checked.
+            cmux_egress::allow_named(url.as_str());
             Upstream::Proxy { base: base.trim_end_matches('/').to_owned(), key_file }
         }
         (Some(auth), None) => {
@@ -627,13 +631,17 @@ async fn stopping(stop: &mut watch::Receiver<bool>) {
     }
 }
 
-async fn serve(options: Options, mut stop: watch::Receiver<bool>) -> i32 {
-    let http = match cmux_egress::client_builder("cmux_tui::cli::inference_gateway")
+/// The client every upstream (provider) call goes out on.
+fn upstream_client() -> reqwest::Result<reqwest::Client> {
+    cmux_egress::client_builder("cmux_tui::cli::inference_gateway")
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(15))
         .user_agent(concat!("cmux-inference-gateway/", env!("CARGO_PKG_VERSION")))
         .build()
-    {
+}
+
+async fn serve(options: Options, mut stop: watch::Receiver<bool>) -> i32 {
+    let http = match upstream_client() {
         Ok(http) => http,
         Err(error) => {
             log(&format!("cannot make an HTTP client: {error}"));

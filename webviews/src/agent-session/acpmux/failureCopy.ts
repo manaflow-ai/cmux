@@ -15,6 +15,7 @@ export type FailureKind =
   | "no-team-account"
   | "needs-credits"
   | "team-cap"
+  | "needs-mac"
   | "no-credit"
   | "model-not-found"
   | "no-supergrok-access"
@@ -71,6 +72,10 @@ const NEEDS_CREDITS =
 /// period (backend inference/route.ts: 402 `team.cap_reached`, typed `insufficient_quota`; cmux#39915).
 /// Neither waiting nor the person's own credit helps: an admin raises the cap, or a model on the
 /// person's own account goes on. Before every quota and credit rule, which its type would match.
+/// A Cloud chat on the owner's credential, which only their Mac sends, on a machine that resumed and
+/// has not got it back yet: acpmux refuses the start with these words (`hub/credentials.rs`
+/// `NEEDS_MAC_TEXT`, errorKind `credentials.needs_mac`) rather than letting the harness say "Not logged in".
+const NEEDS_MAC = /needs the Mac to sign in: open cmux/i;
 const TEAM_CAP = /\bteam\.cap_reached\b|team reached its (?:spending|monthly usage) cap/i;
 /// The account behind the chat's own API key has no credit left: Anthropic's "credit balance is too
 /// low", OpenAI's `insufficient_quota` ("You exceeded your current quota") and
@@ -157,6 +162,13 @@ const AUTH = /\b40[13]\b|unauthori[sz]ed|forbidden|authenticat|\boauth\b/i;
 const OAUTH_REFRESH = /\binvalid_(?:grant|rapt)\b/i;
 const MISSING_CREDENTIAL =
   /(?:provider )?credentials? (?:is |are )?(?:missing|not configured|not set)|no provider credentials?/i;
+/// A Cloud machine's agent with no credential at all, not a refused one (cmux#57418): Claude Code's
+/// "Not logged in · Please run /login" and acpmux's "has no model route" / "is not signed in here".
+/// The Cloud card says it is missing, where "rejected" misstated it; the kind stays as it was.
+const NO_CREDENTIAL = /not logged in|has no model route|not signed in here/i;
+/// acpmux's words for a Cloud chat whose sign-in from the Mac the machine lost when its acpmux
+/// restarted (`claude_auth::lost_credential_text`, cmux#57418): the real cause, not "missing".
+const LOST_CREDENTIAL = /lost the \S+ sign-in your Mac sent/i;
 const EXPIRED_CREDENTIAL =
   /(?:credential|token|session).{0,24}(?:expired|revoked)|(?:expired|revoked).{0,24}(?:credential|token|session)/i;
 /// A full disk, here or on the chat's machine: before every other kind, since what it broke (a
@@ -329,6 +341,8 @@ export function failureVia(message: string | undefined, route?: FailureRoute): s
 /// `code`: acpmux's typed reason for the failure (the turn's `errorCode`), when it gives one.
 export function failureKind(message: string | undefined, route?: FailureRoute, code?: string): FailureKind {
   if (TEAM_CAP.test(message ?? "") || TEAM_CAP.test(code ?? "")) return "team-cap";
+  // Before every sign-in kind: no sign-in on the machine helps, the owner's Mac sends it.
+  if (NEEDS_MAC.test(message ?? "")) return "needs-mac";
   if (cloudClaudeTokenRejected(message, route, code)) return "auth";
   const typed = code ? TYPED.find(([words]) => words.test(code))?.[1] : undefined;
   // The router types its own limits `insufficient_quota` too: its code in the text makes it a limit.
@@ -457,11 +471,13 @@ export function failureCopy(t: Translate, message: string | undefined, route?: F
   const status = message ? STATUS.exec(message)?.[1] : undefined;
   if (isTeamMachineSignIn(kind, route)) return t("turn.failure.cloudTeamMachineNoLogin", { harness });
   if (route?.hostKind === "cloud" && (kind === "auth" || kind === "subscription-login")) {
-    const cause = MISSING_CREDENTIAL.test(message ?? "")
-      ? t("turn.failure.cloudAuthMissing", { harness })
-      : EXPIRED_CREDENTIAL.test(message ?? "")
-        ? t("turn.failure.cloudAuthExpired", { harness })
-        : t("turn.failure.cloudAuthRejected", { harness, status: status ? ` (HTTP ${status})` : "" });
+    const cause = LOST_CREDENTIAL.test(message ?? "")
+      ? t("turn.failure.cloudAuthLost", { harness })
+      : [MISSING_CREDENTIAL, NO_CREDENTIAL].some((re) => re.test(message ?? ""))
+        ? t("turn.failure.cloudAuthMissing", { harness })
+        : EXPIRED_CREDENTIAL.test(message ?? "")
+          ? t("turn.failure.cloudAuthExpired", { harness })
+          : t("turn.failure.cloudAuthRejected", { harness, status: status ? ` (HTTP ${status})` : "" });
     // An older machine signs in through Sign in again's terminal there, not in the card: say why.
     return route.terminalSignIn ? `${cause} ${t("turn.failure.cloudSignInInTerminal", { harness })}` : cause;
   }
@@ -476,6 +492,8 @@ export function failureCopy(t: Translate, message: string | undefined, route?: F
       return t("turn.failure.needsCredits", { harness });
     case "team-cap":
       return t("turn.failure.teamCap", { harness });
+    case "needs-mac":
+      return t("turn.failure.needsMac", { harness });
     case "no-credit":
       return t("turn.failure.noCredit", { harness });
     case "model-not-found":

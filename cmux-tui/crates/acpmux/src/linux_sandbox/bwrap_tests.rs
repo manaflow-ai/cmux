@@ -6,9 +6,47 @@ struct Fixture(PathBuf);
 
 impl Fixture {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("acpmux-bwrap-test-{}", uuid::Uuid::now_v7()));
-        fs::create_dir(&root).unwrap();
+        Self::new_in(&std::env::temp_dir())
+    }
+
+    fn new_in(base: &Path) -> Self {
+        let root = base.join(format!("acpmux-bwrap-test-{}", uuid::Uuid::now_v7()));
+        fs::create_dir_all(&root).unwrap();
         Self(fs::canonicalize(root).unwrap())
+    }
+
+    /// A fixture for a test that plans against this host's real `/proc/self/mountinfo`: in the
+    /// first folder the host shows at one path only. A CI runner that binds its own TMP folder
+    /// over `/tmp` (`/var/lib/cmux-gha-runner/tmp/runner2` is also `/tmp`) shows every folder
+    /// under `/tmp` twice, and the plan rightly refuses it ("is also visible at"); the alias
+    /// rule itself is tested on fixed mountinfo (`aliases_tests.rs`). No folder that the host
+    /// shows once is a failure with every refusal, never a skip.
+    fn real() -> Self {
+        let mut bases = vec![std::env::temp_dir()];
+        // The test binary's target folder (`target/debug/deps/..`), then the HOME's cache.
+        if let Some(target) = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.ancestors().nth(3).map(Path::to_path_buf))
+        {
+            bases.push(target.join("tmp"));
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            bases.push(PathBuf::from(home).join(".cache"));
+        }
+        let mountinfo = fs::read_to_string("/proc/self/mountinfo").unwrap();
+        let mut refusals = Vec::new();
+        for base in bases {
+            let probe = Self::new_in(&base);
+            let paths = probe.create_paths();
+            match plan(&paths, &[], &mountinfo, &strings(&["true"])) {
+                Ok(_) => {
+                    drop(probe);
+                    return Self::new_in(&base);
+                }
+                Err(why) => refusals.push(format!("{}: {why}", base.display())),
+            }
+        }
+        panic!("no folder this host shows at one path only: {}", refusals.join("; "));
     }
 
     fn paths(&self) -> Paths {
@@ -379,7 +417,7 @@ fn rebuild_fd_budget_refuses_with_the_count() {
 }
 
 async fn second_home_child() {
-    let f = Fixture::new();
+    let f = Fixture::real();
     let p = f.create_paths();
     fs::create_dir_all(p.home.join(".ssh")).unwrap();
     fs::write(p.home.join(".ssh/id_ed25519"), "secret").unwrap();
@@ -503,7 +541,7 @@ async fn regression_real_bwrap_hides_credentials_created_during_session() {
     if !real_probe() {
         return;
     }
-    let f = Fixture::new();
+    let f = Fixture::real();
     let p = f.create_paths();
     fs::create_dir_all(p.home.join(".ssh/aws")).unwrap();
     std::os::unix::fs::symlink(".ssh/aws", p.home.join(".aws")).unwrap();
@@ -764,7 +802,7 @@ async fn home_bind_survives_source_symlink_swap() {
     if !real_probe() {
         return;
     }
-    let f = Fixture::new();
+    let f = Fixture::real();
     let p = f.create_paths();
     let allowed = p.home.join("allowed");
     let secret = p.home.join(".ssh");
@@ -822,7 +860,7 @@ fn regression_denied_resolution_stays_pinned_across_ancestor_swap() {
 
 #[test]
 fn real_home_planner_uses_the_runner_home() {
-    let f = Fixture::new();
+    let f = Fixture::real();
     let mut p = f.create_paths();
     p.home = PathBuf::from(std::env::var_os("HOME").expect("HOME is set on the runner"));
     let (args, _fds) = plan(
@@ -928,7 +966,7 @@ async fn real_bwrap_isolates_mounts_processes_and_network() {
         return;
     }
     eprintln!("running: real bwrap isolation test ({})", bwrap.display());
-    let fixture = Fixture::new();
+    let fixture = Fixture::real();
     let p = fixture.create_paths();
     let outside = fixture.0.join("outside");
     fs::write(&outside, "unchanged").unwrap();
