@@ -4,7 +4,7 @@
  */
 import { env } from "cloudflare:workers";
 import { afterEach, expect, it, vi } from "vitest";
-import { backgroundCap, durableObjectCreateAdmission, type CreateAdmissionSettings } from "../../src/limits/create-admission.ts";
+import { durableObjectCreateAdmission, type CreateAdmissionSettings } from "../../src/limits/create-admission.ts";
 import { bearer } from "../support/endpoints.ts";
 import { makeHarness } from "../support/harness.ts";
 
@@ -14,8 +14,8 @@ afterEach(async () => { await current?.dispose(); current = undefined; });
 
 const N = 30;
 const M = 3;
-/** One tenant holds at most its share of the M slots (#64283), so a single team's burst sends this many. */
-const SHARE = backgroundCap(M);
+/** A team alone in the queue may hold all M slots: its cap-1 share (#64283) binds only while another tenant waits. */
+const SHARE = M;
 const QUEUE_WAIT_MS = 1_000;
 
 /** One queue object per test: a fresh name, so tests never share slots. */
