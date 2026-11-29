@@ -250,6 +250,7 @@ pub mod listener_record;
 /// The TCP ports listening here, numbers only, for the person's other machines (`listening_ports.rs`).
 pub mod listening_ports;
 pub mod live_models;
+pub(crate) mod local_sandbox;
 pub mod local_stream;
 pub mod log_keep;
 pub mod log_sink;
