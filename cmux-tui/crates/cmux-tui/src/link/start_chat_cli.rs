@@ -125,15 +125,27 @@ pub(super) fn run(args: &[String]) -> i32 {
             })
         }),
         "pin" => match (flags.key(), flags.account(), flags.one("--machine"), flags.workspace()) {
-            (Some(key), Some(account), Some(machine), Some(workspace)) => {
-                Some(pin(&ledger, &key, account, machine, workspace))
-            }
+            (Some(key), Some(account), Some(machine), Some(workspace)) => Some(pin_with_provider(
+                &ledger,
+                &key,
+                account,
+                machine,
+                workspace,
+                flags.one("--provider"),
+            )),
             _ => None,
         },
         "create-begin" => {
             match (flags.key(), flags.account(), flags.one("--name"), flags.one("--create-key")) {
                 (Some(key), Some(account), Some(name), Some(create_key)) => {
-                    Some(create_begin(&ledger, &key, account, name, create_key))
+                    Some(create_begin_with_provider(
+                        &ledger,
+                        &key,
+                        account,
+                        name,
+                        create_key,
+                        flags.one("--provider"),
+                    ))
                 }
                 _ => None,
             }
@@ -346,6 +358,9 @@ struct PlanRequest {
     machine: Option<String>,
     #[serde(default)]
     platform: Option<String>,
+    /// An explicit infrastructure provider. Omitted preserves the backend default.
+    #[serde(default)]
+    provider: Option<String>,
     /// The size a new machine needs for the chat's folder (`preflight`'s `needed_size`: `md`, `lg`, `xl`); none or
     /// `sm` is the platform's chat size. A larger one is never a warm spare: those are all `sm`.
     #[serde(default)]
@@ -401,6 +416,13 @@ fn plan_with_calls(
         return refused("bad_request", "the account is too long or has control characters");
     }
     if request
+        .provider
+        .as_deref()
+        .is_some_and(|provider| !matches!(provider, "gcp" | "own-host" | "freestyle"))
+    {
+        return refused("bad_request", "the provider must be gcp, own-host or freestyle");
+    }
+    if request
         .size
         .as_deref()
         .is_some_and(|size| !matches!(size, "sm" | "md" | "lg" | "xl" | "2xl"))
@@ -423,9 +445,13 @@ fn plan_with_calls(
     if request.reservation_key.as_deref().is_some_and(|key| !valid_key(key)) {
         return refused("bad_request", "the reservation key is not a UUID");
     }
-    // A larger or environment-specific machine cannot bind the warm spare.
+    // A larger, environment-specific or explicit-provider machine cannot bind the warm spare
+    // (every spare is a default-provider `sm`).
     let compose_key = request.reservation_key.clone();
-    if request.environment.is_some() || larger_than_chat(request.size.as_deref()) {
+    if request.environment.is_some()
+        || larger_than_chat(request.size.as_deref())
+        || request.provider.is_some()
+    {
         request.reservation_key = None;
     }
     let selected = request.machine.as_ref();
@@ -449,6 +475,12 @@ fn plan_with_calls(
         selected.is_none().then(|| pins.pending_create(&send)).flatten()
     }) {
         Ok(Some(pending)) => {
+            if pending.provider.as_deref() != request.provider.as_deref() {
+                return refused(
+                    "provider_conflict",
+                    "this send is already pinned to another provider",
+                );
+            }
             if let Some(key) = &pending.create_key {
                 keys.create = key.clone();
             }
@@ -486,10 +518,17 @@ fn plan_with_calls(
                 environment,
             )
         };
+        if request.provider.is_some()
+            && pins.provider(&send).as_deref() != request.provider.as_deref()
+            && matches!(destination, Destination::Machine(_))
+        {
+            return Err(anyhow::anyhow!("this send is already pinned to another provider"));
+        }
         // A new send reuses the person's own machine, unless it asks for what that machine may not
         // be: a Cloud image of its own (`environment`: a machine boots in its image only when made),
         // a size above the chat size, or a disk grown for the folder. Those make a new machine.
-        let reusable = request.environment.is_none()
+        let reusable = request.provider.is_none()
+            && request.environment.is_none()
             && !larger_than_chat(request.size.as_deref())
             && preflight::grown_disk_gib(
                 request.size.as_deref(),
@@ -509,7 +548,7 @@ fn plan_with_calls(
             }
         }
         if let Destination::Machine(id) = &destination {
-            pins.record(id, &send);
+            pins.record_made_with_provider(id, &send, false, request.provider.as_deref());
             // A retry of an older send keeps its machine, never the workspace's newer one,
             // and a machine another workspace has never becomes this one's too.
             if let Some(workspace) = workspace {
@@ -518,8 +557,9 @@ fn plan_with_calls(
         }
         let reused_ready = matches!(&destination, Destination::Machine(id)
             if selected.is_none() && pinned.as_ref() != Some(id));
-        (destination, reused_ready)
-    });
+        Ok((destination, reused_ready))
+    })
+    .and_then(|planned| planned);
     if matches!(&planned, Ok((Destination::EnvironmentMismatch, _))) {
         return environment_mismatch();
     }
@@ -773,6 +813,9 @@ fn ensure_credential<'a>((session, install): (&'a str, &'a str)) -> &'a str {
 /// the account is the personal one (the App spells it `user/` with no team: workspace machines are made in
 /// the personal team) and the App handed over the credential.
 fn ensures(request: &PlanRequest, project_key: Option<&str>) -> bool {
+    if request.provider.is_some() {
+        return false;
+    }
     let personal = request
         .account
         .split_once('/')
@@ -1273,10 +1316,21 @@ pub(super) fn pin(
     machine: &str,
     workspace: Option<&str>,
 ) -> Value {
+    pin_with_provider(ledger, key, account, machine, workspace, None)
+}
+
+fn pin_with_provider(
+    ledger: &Path,
+    key: &str,
+    account: &str,
+    machine: &str,
+    workspace: Option<&str>,
+    provider: Option<&str>,
+) -> Value {
     match Ledger::update(ledger, |pins| {
         let send = Send::new(key, account);
         let before = pins.machine(&send);
-        pins.record_pin(machine, &send);
+        pins.record_pin_with_provider(machine, &send, provider);
         if let Some(workspace) = workspace {
             let repick = before.as_deref().is_some_and(|before| {
                 before != machine
@@ -1295,8 +1349,19 @@ pub(super) fn pin(
 }
 
 fn create_begin(ledger: &Path, key: &str, account: &str, name: &str, create_key: &str) -> Value {
+    create_begin_with_provider(ledger, key, account, name, create_key, None)
+}
+
+fn create_begin_with_provider(
+    ledger: &Path,
+    key: &str,
+    account: &str,
+    name: &str,
+    create_key: &str,
+    provider: Option<&str>,
+) -> Value {
     match Ledger::update(ledger, |pins| {
-        pins.begin_create(&Send::new(key, account), name, create_key)
+        pins.begin_create(&Send::new(key, account), name, create_key, provider)
     }) {
         Ok(true) => json!({"ok": true}),
         Ok(false) => refused("not_found", "no matching create key"),
@@ -1398,46 +1463,55 @@ fn push(
 /// machine fills the rest, never the whole copy first. A machine without `projection-v1`
 /// (every one whose image predates it) takes that path.
 fn projected_or(
-    project: impl FnOnce() -> Option<Result<Value, Value>>,
+    project: impl FnOnce() -> Result<Value, Option<super::sync_cli::project::Fallback>>,
     seed_or_copy: impl FnOnce() -> anyhow::Result<super::seed_cli::Pushed>,
 ) -> Result<Value, Value> {
-    if let Some(projected) = project() {
-        return projected;
-    }
+    let fell = match project() {
+        Ok(projected) => return Ok(projected),
+        Err(fell) => fell,
+    };
     seed_or_copy()
-        .map(|pushed| pushed_fields(&pushed.json()))
-        .map_err(|error| super::seed_cli::failure(&error))
+        .map(|pushed| {
+            let mut fields = pushed_fields(&pushed.json());
+            if let (Some(fell), Some(fields)) = (&fell, fields.as_object_mut()) {
+                fields.insert("projection_fallback".into(), fell.json());
+            }
+            fields
+        })
+        .map_err(|error| {
+            let mut line = super::seed_cli::failure(&error);
+            if let (Some(fell), Some(line)) = (&fell, line.as_object_mut()) {
+                line.insert("projection_fallback".into(), fell.json());
+            }
+            line
+        })
 }
 
 /// An attached folder is projected when that is on, whatever its size or whether it is a git
 /// repository (sync_cli/project.rs); only a GitHub repository the person picked is cloned: the chat
-/// opens on all of it at once, its files read from this Mac on first use. None when it is not, and for any failure to project, so the
-/// caller seeds or copies as before (head first). Both pushes try it first: the App's first copy asks
-/// (`--on-seed-refusal ask`), and a folder its machine's disk cannot hold would end there,
-/// refused, before a projection that needs no room was tried.
+/// opens on all of it at once, its files read from this Mac on first use. An error when it is not:
+/// with no fallback when projection was off or not asked for, and with one
+/// ([`super::sync_cli::project::Fallback`], said on stderr and carried on the answer line) for any
+/// failure to project, so the caller seeds or copies as before (head first), never silently. Both
+/// pushes try it first: the App's first copy asks (`--on-seed-refusal ask`), and a folder its
+/// machine's disk cannot hold would end there, refused, before a projection that needs no room was
+/// tried.
 fn project_first(
     socket: &Path,
     local: &Path,
     remote: &str,
     chat: &str,
-) -> Option<Result<Value, Value>> {
-    match super::sync_cli::project::start(socket, local, remote, chat) {
-        Ok(Ok(answer)) => {
-            Some(Ok(json!({"mode": "projected", "projected": answer.get("data").cloned()})))
-        }
-        Ok(Err(why)) => {
-            eprintln!(
-                "cmux link start-chat: {} is not projected ({why:?}); seeding or copying it",
-                local.display()
-            );
-            None
-        }
-        Err(error) => {
-            eprintln!(
-                "cmux link start-chat: projecting {} failed: {error:#}; seeding or copying it",
-                local.display()
-            );
-            None
+) -> Result<Value, Option<super::sync_cli::project::Fallback>> {
+    let outcome = super::sync_cli::project::outcome(super::sync_cli::project::start(
+        socket, local, remote, chat,
+    ));
+    match outcome {
+        Ok(answer) => Ok(json!({"mode": "projected", "projected": answer.get("data").cloned()})),
+        Err(fell) => {
+            if let Some(fell) = &fell {
+                fell.announce("cmux link start-chat", local);
+            }
+            Err(fell)
         }
     }
 }
