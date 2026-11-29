@@ -52,6 +52,7 @@ pub(crate) mod policy;
 mod reaper;
 mod reserved;
 mod spare;
+mod spare_guard;
 mod start;
 pub(crate) use breaker::status_line as breaker_status_line;
 use held::{TapSlot, holding_inbound, holding_tap};
@@ -127,6 +128,9 @@ pub(crate) struct PoolState {
     /// A spare a person request wanted was refused (pool off, over the RSS cap, no spec): the
     /// next person request tries again only after this.
     spare_presence_retry_at: StdMutex<Option<std::time::Instant>>,
+    /// Holds spares the RSS cap ended, refuses spares that would not fit, and rate limits the
+    /// spare starts the daemon makes on its own (`spare_guard.rs`).
+    spare_guard: StdMutex<spare_guard::SpareGuard>,
     /// The one budget every background start spends (`breaker.rs`).
     breaker: StdMutex<breaker::StartBreaker>,
 }
@@ -155,6 +159,7 @@ impl PoolState {
             spare_presence_busy: AtomicBool::new(false),
             breaker: StdMutex::new(breaker::StartBreaker::default()),
             spare_presence_retry_at: StdMutex::new(None),
+            spare_guard: StdMutex::new(Default::default()),
         }
     }
 }
@@ -706,13 +711,13 @@ impl Hub {
             let spec = hub.pool_spec_in(harness, preset, cwd, None, &shape).await?;
             if trust_gate && let Some(paths) = hub.trust_gate() {
                 let folder = spec.draft.cwd.to_string_lossy().into_owned();
-                let family =
-                    spec.draft.family.clone().unwrap_or_else(|| spec.draft.harness.clone());
-                if !hub.folder_trusted_cwd(paths, folder, family, trust_web).await {
-                    return Err(RpcError::invalid_params(
-                        "trust.pending: answer the trust question for the folder first",
-                    )
-                    .with_data(json!({"reason": "trust.pending"})));
+                // Claude for a claude-stdio launcher (cmux#66062); the refusal names the folder.
+                let family = hub.session_trust_family(&spec.draft).await;
+                if !hub.folder_trusted_cwd(paths, folder.clone(), family, trust_web).await {
+                    return Err(RpcError::invalid_params(format!(
+                        "trust.pending: answer the trust question for the folder first ({folder})"
+                    ))
+                    .with_data(json!({"reason": "trust.pending", "cwd": folder})));
                 }
             }
             let key = spec.key.clone();
@@ -851,8 +856,9 @@ impl Hub {
             tokio::task::spawn_blocking(move || pids.into_iter().map(|p| (p, probe(p))).collect())
                 .await
                 .unwrap_or_default();
-        let evicted = {
+        let (evicted, held) = {
             let mut pool = lock(&self.pool.pool);
+            let mut guard = lock(&self.pool.spare_guard);
             for p in pool.ready_mut() {
                 if let Some(rss) = measured.get(&p.record.host_pid) {
                     p.rss = *rss;
@@ -866,17 +872,29 @@ impl Hub {
             let evicted = pool.enforce_cap(cap, |p| p.rss);
             // A session over the cap on its own would only start again.
             let mut oversize = lock(&self.pool.oversize);
-            for v in &evicted {
+            let mut held = Vec::new();
+            for (v, spare) in &evicted {
                 if v.rss > cap {
                     oversize.insert(v.key.clone());
                 }
+                // Ended by the cap, a spare is held as if it idled out: nothing starts it again
+                // on its own until the person uses its harness again (`spare_guard.rs`).
+                if *spare && guard.evicted_by_cap(&v.key.harness) {
+                    held.push(v.key.harness.clone());
+                }
             }
-            evicted
+            (evicted.into_iter().map(|(v, _)| v).collect::<Vec<_>>(), held)
         };
         if !evicted.is_empty() {
             tracing::info!(
                 count = evicted.len(),
                 "session pool over its RSS cap; oldest entries end"
+            );
+        }
+        for harness in held {
+            tracing::info!(
+                %harness,
+                "the RSS cap ended this spare; it starts again when the person uses the harness"
             );
         }
         self.pool_end_unused(evicted);
@@ -1435,7 +1453,13 @@ pub(super) async fn end_pooled(p: Pooled) {
         signal_harness(&p.record, libc::SIGCONT);
     }
     let _ = tokio::time::timeout(END_GRACE, p.child.terminate(END_GRACE)).await;
-    end_pooled_host(&p.record).await;
+    end_pooled_host_only(&p.record).await;
+    // Its `cmux` server, which the daemon runs (`mcp_gateway.rs`), goes with the harness.
+    crate::mcp_gateway::pooled_ended(
+        &crate::config::home(),
+        &p.session_id,
+        p.claimed_under.is_some(),
+    );
 }
 
 /// Debug builds only: the mode in the file `ACPMUX_TEST_POOL_ADOPT_REPORT_FILE` names is held as a
@@ -1511,6 +1535,14 @@ fn hold_mode_report(p: &Pooled, mode: &str) {
 /// End a pooled host by nonce proof (when it still runs) and remove its
 /// pool-directory files.
 async fn end_pooled_host(record: &HostRecord) {
+    end_pooled_host_only(record).await;
+    // No chat claimed it: its `cmux` server and MCP config go too (`mcp_gateway::pooled_ended`).
+    crate::mcp_gateway::pooled_ended(&crate::config::home(), &record.session_id, false);
+}
+
+/// [`end_pooled_host`] without the session's MCP side, for [`end_pooled`], which knows whether a
+/// chat claimed it.
+async fn end_pooled_host_only(record: &HostRecord) {
     let dir = pool_dir();
     if agent_host::liveness(&dir, &record.session_id, &record.start_nonce) != Liveness::Dead {
         super::hosts::end_host_blocking(

@@ -18,7 +18,7 @@ const history = [
   summary(29.4, { status: "completed", durationMs: 18_000, toolCount: 0 }),
 ];
 
-function forked(parentListed: boolean) {
+function forked(parentListed: boolean, fromTranscript = false) {
   const line = parentListed
     ? row("notice", 12, {
         text: `Forked from ${PARENT}. Everything above is from that chat.`,
@@ -33,6 +33,7 @@ function forked(parentListed: boolean) {
     [
       ...history,
       line,
+      ...(fromTranscript ? [row("notice", 11.9, { text: "This fork starts from the chat's transcript." })] : []),
       user("Same menu, but make the chicken a grilled halloumi so everything is vegetarian.", 11),
       assistant("Swapped in grilled halloumi with lemon and oregano; the salad and galette stay.", 10.5),
       summary(10.4, { status: "completed", durationMs: 12_000, toolCount: 0 }),
@@ -58,6 +59,10 @@ const variants: Record<string, AgentPaneVariant> = {
     note: "The pointer on the parent chat's name: the session hover card, as on any session link.",
     snapshot: forked(true),
     play: hoverChip,
+  },
+  transcript: {
+    note: "An agent that could not fork the chat reads its transcript: a second notice line, flush under the first.",
+    snapshot: forked(true, true),
   },
   gone: {
     note: "The parent chat left the list: the line stays plain text, nothing to open.",
