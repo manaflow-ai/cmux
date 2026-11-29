@@ -38,7 +38,7 @@ export interface UserState extends PushTargetsState, ChiefsState {
    * Revoked installs whose team SSH certificates still need a KRL entry in each team's TeamDO
    * (plans/cmux-next/team-vm-plan.md S4). UserDO's alarm delivers them and clears each one.
    */
-  readonly ssh_revoke_pending?: Readonly<Record<string, { readonly user: string; readonly teams: ReadonlyArray<string>; readonly at: number }>>
+  readonly ssh_revoke_pending?: Readonly<Record<string, { readonly user: string; readonly teams: ReadonlyArray<string>; readonly at: number; readonly server?: true }>>
   /**
    * Verified addresses this account had before an email change, with the change time (cx-44j.45):
    * security notices also go to each one for PREVIOUS_EMAIL_WINDOW_MS (14 days), so a takeover
@@ -216,6 +216,29 @@ export const pruneRevokedInstalls = (input: UserState, keep: number = MAX_REVOKE
 }
 
 /**
+ * How long a KRL notice matters: a team signs a certificate for at most MAX_CERT_MS and TeamDO revokes
+ * only certificates valid within KRL_GRACE_MS of now, and a revoked install gets no new certificate.
+ * Past this, delivering the notice revokes nothing (team-ssh-ca.ts revokeInstallCerts finds no serial).
+ */
+export const KRL_NOTICE_MOOT_MS = 60 * 60_000 + 5 * 60_000 + 10 * 60_000
+
+/**
+ * Drops KRL notices older than KRL_NOTICE_MOOT_MS. Nothing else ever removed a notice a team did not
+ * confirm, so the production journey account held 6285 of them (1.39 MB of its 1.5 MB head) and every
+ * install.register answered owner.state_full (11-29, run 46250619529). A notice for a server install
+ * (vm, team-vm, daemon) stays: its delivery also signs the server host out of the team.
+ */
+export const dropMootKrlNotices = (state: UserState, now: number): UserState => {
+  const pending = state.ssh_revoke_pending
+  if (!pending) return state
+  const moot = Object.entries(pending).filter(([install, n]) => now - n.at > KRL_NOTICE_MOOT_MS && !n.server && !SERVER_INSTALL_KINDS.has(state.installs[install]?.kind ?? ""))
+  if (moot.length === 0) return state
+  const next = { ...pending }
+  for (const [install] of moot) delete next[install]
+  return { ...state, ssh_revoke_pending: next }
+}
+
+/**
  * Drops revoked presence keys whose install is gone from the head. evictStaleInstalls used to revoke
  * a victim's key and then delete the install, leaving the revoked key (a JWK and its audit fields)
  * behind for good: the probe account's head refilled with them after cmux-platform#1843's eviction
@@ -313,7 +336,7 @@ export const evictStaleInstalls = (state: UserState, now: number, incoming = 1, 
  */
 const revokeInstall = (state: UserState, cur: typeof Install.Type, now: number): ReduceResult<UserState> => {
   const r = revokeOne(state, cur, now)
-  return r.ok && r.changed !== false ? { ...r, state: pruneRevokedInstalls(r.state) } : r
+  return r.ok && r.changed !== false ? { ...r, state: dropMootKrlNotices(pruneRevokedInstalls(r.state), now) } : r
 }
 
 // evictStaleInstalls applies these same effects in one batch: change both together.
@@ -324,7 +347,7 @@ const revokeOne = (state: UserState, cur: typeof Install.Type, now: number): Red
   // Every team whose CA may have signed for it (cx-44j.50): the personal team, the bound team, the team whose SSO
   // authorized it, and every team the user belongs to (any member may get a team certificate from any install).
   const teams = state.user ? [...new Set([state.user.personal_team, ...(cur.bound_team ? [cur.bound_team] : []), ...(cur.sso_team ? [cur.sso_team] : []), ...Object.keys(state.team_index ?? {})])] : []
-  const pending = teams.length > 0 && state.user ? { ...state.ssh_revoke_pending, [cur.id]: { user: state.user.id, teams, at: now } } : state.ssh_revoke_pending
+  const pending = teams.length > 0 && state.user ? { ...state.ssh_revoke_pending, [cur.id]: { user: state.user.id, teams, at: now, ...(SERVER_INSTALL_KINDS.has(cur.kind) ? { server: true as const } : {}) } } : state.ssh_revoke_pending
   return {
     ok: true,
     state: {
@@ -449,7 +472,7 @@ export const makeUserDomain = (appIdHash: string): Domain<UserState> => withInst
       case "install.register":
       case "install.register_server": {
         // Prune first, in this commit: a head already past the size limit heals on its next register.
-        const base = pruneRevokedInstalls(state)
+        const base = dropMootKrlNotices(pruneRevokedInstalls(state), ctx.now)
         if (!base.user) return reject("validation.invalid", "call user.ensure first")
         const d = op === "install.register_server" ? decodeParams<typeof InstallRegisterServerParams.Type>({ params: InstallRegisterServerParams } as unknown as CloudOpDef, params) : decodeParams<typeof InstallRegister.params.Type>(InstallRegister, params)
         if (!d.ok) return d
