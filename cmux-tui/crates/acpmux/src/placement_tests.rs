@@ -1051,10 +1051,14 @@ fn a_host_takes_a_lane_only_with_ram_for_one_peak() {
     let tight = || c("tight", health(7.0, 16, 1.0, 200.0, 2));
     let v = place(&[tight()], Some(&reg), Work::Agent);
     assert_eq!(host(&v, "tight")["ok"], false, "{v}");
-    assert_eq!(host(&v, "tight")["room"], 0);
+    assert_eq!(host(&v, "tight")["room"].as_f64(), Some(0.0));
     let v = place(&[tight(), c("roomy", health(30.0, 16, 1.0, 200.0, 2))], Some(&reg), Work::Agent);
     assert_eq!(v["pick"], "roomy");
-    assert_eq!(host(&v, "roomy")["room"], 14, "past one peak, per_lane_gb counts the lanes");
+    assert_eq!(
+        host(&v, "roomy")["room"].as_f64(),
+        Some(14.0),
+        "past one peak, per_lane_gb counts the lanes"
+    );
     // A host measured lighter keeps its per-lane count.
     let v = place(&[c("sized", health(7.0, 16, 1.0, 200.0, 2))], Some(&reg), Work::Agent);
     assert_eq!(v["pick"], "sized");
