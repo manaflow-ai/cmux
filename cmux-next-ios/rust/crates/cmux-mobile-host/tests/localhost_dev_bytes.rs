@@ -139,7 +139,11 @@ struct Counted<S> {
 }
 
 impl<S: AsyncRead + Unpin> AsyncRead for Counted<S> {
-    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
         let before = buf.filled().len();
         let polled = Pin::new(&mut self.inner).poll_read(cx, buf);
         let read = buf.filled().len() - before;
@@ -204,7 +208,11 @@ fn ws_text(payload: &[u8]) -> Vec<u8> {
 
 /// The fake Vite dev server: files by path with their sizes, 304 on a matching ETag, and an
 /// HMR WebSocket that sends one update for each byte the test writes to `edits`.
-async fn dev_server(app: Arc<Vec<Module>>, edited_bytes: usize, edits: tokio::sync::broadcast::Sender<u64>) -> u16 {
+async fn dev_server(
+    app: Arc<Vec<Module>>,
+    edited_bytes: usize,
+    edits: tokio::sync::broadcast::Sender<u64>,
+) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
@@ -292,7 +300,8 @@ async fn burst(link: &Link, port: u16, paths: Vec<(String, Option<String>)>) -> 
     }
     let mut body = 0;
     let fetches = lanes.into_iter().filter(|lane| !lane.is_empty()).map(|lane| async move {
-        let mut channel = link.open("localhost", serde_json::json!({"port": port.to_string()})).await.unwrap();
+        let mut channel =
+            link.open("localhost", serde_json::json!({"port": port.to_string()})).await.unwrap();
         let mut body = 0;
         for (path, etag) in lane {
             body += fetch(&mut channel, &path, etag.as_deref()).await;
@@ -334,7 +343,8 @@ async fn play(app: &App, hour: &Hour) -> Measured {
     let (edits, _) = tokio::sync::broadcast::channel(16);
     let port = dev_server(Arc::new(app.modules.clone()), app.edited_bytes, edits.clone()).await;
     let etag = |module: &Module| format!("{:x}-", module.bytes);
-    let every = |modules: &[Module]| modules.iter().map(|module| (module.path.clone(), None)).collect::<Vec<_>>();
+    let every =
+        |modules: &[Module]| modules.iter().map(|module| (module.path.clone(), None)).collect::<Vec<_>>();
     let mut body_bytes = 0;
 
     // The HMR socket stays open for the hour.
