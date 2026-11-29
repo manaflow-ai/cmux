@@ -133,18 +133,36 @@ async fn whole_read(
     cursor: Option<Cursor>,
 ) -> Result<Value, RpcError> {
     let raw = conn.raw_text;
-    let text = {
+    let t0 = std::time::Instant::now();
+    let (text, wait, build) = {
         // A peer's page is masked, which parses it: one of a few at once (`parse_budget.rs`).
         let _parse = crate::parse_budget::permit().await;
-        within_limit(raw, LIST_PAGE_BYTES, |budget| {
+        let wait = t0.elapsed();
+        let t1 = std::time::Instant::now();
+        let text = within_limit(raw, LIST_PAGE_BYTES, |budget| {
             let text = hub.session_list_text(params, tools, own_only, budget)?;
             // `page_text` writes a page's cursor first.
             if own_only && text.starts_with("{\"nextCursor\"") {
                 return hub.session_list_text(params, tools, false, budget);
             }
             Ok(text)
-        })?
+        })?;
+        (text, wait, t1.elapsed())
     };
+    if let Some(path) = Some("/tmp/ls-trace.txt") {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(
+                f,
+                "ls wait_ms={} build_ms={} bytes={} sessions={} live={}",
+                wait.as_millis(),
+                build.as_millis(),
+                text.len(),
+                hub.session_handles().len(),
+                hub.live_session_count()
+            );
+        }
+    }
     send_list(hub, conn, with_watch_cursor(hub, text, cursor)).await
 }
 
