@@ -33,7 +33,11 @@ if ! git worktree add --detach "$tree" "$base" >/dev/null 2>&1; then
   exit "$rc"
 fi
 echo "--- $name is red here (exit $rc); the same check on the base ${base:0:12}:"
-( cd "$tree" && "$@" )
+# The base run reads what the head run read: a changed-files guard (tests/guard_delta.py) takes its paths from the
+# base's diff to this head, so a change to a rule file scans the whole tree on both sides. Without it the base run
+# saw no diff, scanned nothing and passed, and every red the base had read as this change's own.
+head="$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || true)"
+( cd "$tree" && CMUX_GUARDS_HEAD_SHA="$head" "$@" )
 base_rc=$?
 if (( base_rc != 0 )); then
   echo "::warning title=$name (red on the base too)::the base ${base:0:12} is red on this check already (exit $base_rc); its fix lands on feat-cmux-next, not in this pull request. Compare the two outputs above for a red this change adds."
