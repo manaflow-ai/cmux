@@ -563,10 +563,19 @@ test("a scrolled rail hidden for lack of room comes back at its place, its rows 
   /// The pane at `height` px: the transcript measures it as a resize tells it to.
   const resize = async (height: number) => {
     viewport = height;
+    // A laid-out pane: the transcript takes a resize only from a box that has one (VirtualTranscript
+    // `measure`: a hidden view keeps its last size), and jsdom gives no element one.
+    const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
+    scroller.getClientRects = () => {
+      const box = new dom.window.DOMRect(0, 0, 1040, viewport);
+      return Object.assign([box], { item: (at: number) => (at === 0 ? box : null) }) as unknown as DOMRectList;
+    };
     await act(async () => {
       // A copy: a measure that re-renders can add or drop observers while this runs.
       for (const observer of Array.from(resizeObservers)) observer.fire();
     });
+    // The rail places a list it mounts in the frame after (ThreadMinimap.tsx `place`).
+    await railFrame();
   };
   try {
     await act(async () =>
