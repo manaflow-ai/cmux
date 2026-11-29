@@ -103,22 +103,22 @@ public nonisolated struct TabDragGhostMotion: Sendable, Equatable {
     }
 }
 
-extension CmuxTabDragRect {
+nonisolated extension CmuxTabDragRect {
     init(_ r: CGRect) { self.init(x: r.origin.x, y: r.origin.y, width: r.size.width, height: r.size.height) }
     var cg: CGRect { CGRect(x: x, y: y, width: width, height: height) }
 }
 
-extension CmuxTabDragPoint {
+nonisolated extension CmuxTabDragPoint {
     init(_ p: CGPoint) { self.init(x: p.x, y: p.y) }
     init(_ s: CGSize) { self.init(x: s.width, y: s.height) }
     var cg: CGPoint { CGPoint(x: x, y: y) }
 }
 
-private extension CmuxTabDragSpring {
+private nonisolated extension CmuxTabDragSpring {
     init(_ s: SpringValue) { self.init(value: s.value, velocity: s.velocity, target: s.target) }
 }
 
-private extension SpringValue {
+private nonisolated extension SpringValue {
     init(_ s: CmuxTabDragSpring) {
         self.init(s.value)
         velocity = s.velocity
@@ -126,6 +126,6 @@ private extension SpringValue {
     }
 }
 
-private extension CmuxTabDragSpringParameters {
+private nonisolated extension CmuxTabDragSpringParameters {
     init(_ p: SpringParameters) { self.init(response: p.response, damping_fraction: p.dampingFraction) }
 }
