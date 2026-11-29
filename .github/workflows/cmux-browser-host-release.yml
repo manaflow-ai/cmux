@@ -23,6 +23,7 @@ on:
     paths: &release-paths
       - "cmux-tui/crates/cmux-browser-host/**"
       - "cmux-tui/Cargo.lock"
+      - "cmux-tui/Cargo.toml"
       - "cmux-tui/rust-toolchain.toml"
       - ".github/workflows/cmux-browser-host-release.yml"
       - "scripts/cmux-next/browser-host-release.py"
@@ -171,6 +172,7 @@ jobs:
         shell: bash
         run: |
           rustup target add ${{ matrix.target }}
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo install --locked cargo-zigbuild@0.20.0
 
       # 6d build command, through zig so the binary links against the glibc floor;
@@ -182,6 +184,7 @@ jobs:
           CMUX_BUILD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo zigbuild --release --locked -p cmux-browser-host --bin cmux-browser-host \
             --target "${{ matrix.target }}.${GLIBC_FLOOR}"
           bin="target/${{ matrix.target }}/release/cmux-browser-host"

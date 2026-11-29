@@ -1,6 +1,7 @@
 """cmux ios verify (auto)'s request step, run against a fake `gh`: a spent pool on one token tries the next
-token's at once; every pool spent waits for the soonest reset (bounded by a whole hourly window) and dispatches
-once more; a dispatch it cannot start fails the job, so
+token's at once; every pool spent waits for a reset within 120 s and dispatches once more, and parks the head for
+cmux-next-ios-verify-requeue.yml past that, so the runner goes back instead of sleeping up to an hour; a dispatch
+refused for any other reason fails the job, so
 cmux/ios-fast never waits on a proof no run will post behind a green request (#65473 at f875e016)."""
 
 import os
@@ -50,13 +51,16 @@ class IosVerifyAutoRequestTest(unittest.TestCase):
             (tmp / "reset").write_text(str(int(time.time()) + reset_in) if reset_in is not None else "")
             summary = tmp / "summary.md"
             summary.write_text("")
+            output = tmp / "output"
+            output.write_text("")
             env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", FAKE_DIR=str(tmp),
-                       GITHUB_STEP_SUMMARY=str(summary), REPO="manaflow-ai/cmux", PR="65473",
+                       GITHUB_STEP_SUMMARY=str(summary), GITHUB_OUTPUT=str(output), RUNNER_TEMP=str(tmp), REPO="manaflow-ai/cmux", PR="65473",
                        SHA="f875e01622cc290358bd7fd772af709e183f2ab2", TOKENS=tokens,
                        IOS_VERIFY_RESET_WAIT_S=STEP["env"]["IOS_VERIFY_RESET_WAIT_S"])
             proc = subprocess.run(["bash", "-e", "-c", STEP["run"]], env=env, capture_output=True, text=True)
             slept = (tmp / "slept").read_text().split() if (tmp / "slept").exists() else []
             count = int((tmp / "count").read_text())
+            self.output = output.read_text()
             return proc, summary.read_text(), slept, count
 
     def test_requested_first_try(self):
@@ -72,19 +76,22 @@ class IosVerifyAutoRequestTest(unittest.TestCase):
         self.assertEqual(count, 2)
         self.assertTrue(55 <= int(slept[0]) <= 66, slept)
 
-    def test_rate_limit_past_bound_fails_the_job(self):
-        proc, summary, slept, count = self.run_step(["ratelimit"], reset_in=4000)
-        self.assertEqual(proc.returncode, 1)
-        self.assertIn("::error", proc.stdout)
-        self.assertIn("past the 3660s bound", proc.stdout)
-        self.assertEqual((slept, count, summary), ([], 1, ""))
-
-    def test_a_reset_most_of_an_hour_away_waits_instead_of_failing(self):
-        # #65985 at 9285c3b1 (run 46206389886): the GITHUB_TOKEN pool reset 3560 s away; the 1500 s bound went red.
-        proc, summary, slept, count = self.run_step(["ratelimit", "ok"], reset_in=3560)
+    def assertParked(self, proc, summary):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertIn("requested for #65473", summary)
-        self.assertTrue(3555 <= int(slept[0]) <= 3566, slept)
+        self.assertEqual(self.output, "parked=ios-verify-parked-65473-f875e01622cc290358bd7fd772af709e183f2ab2-none\n")
+        self.assertIn("parked", summary)
+
+    def test_rate_limit_past_the_wait_parks_the_head(self):
+        proc, summary, slept, count = self.run_step(["ratelimit"], reset_in=4000)
+        self.assertParked(proc, summary)
+        self.assertEqual((slept, count), ([], 1))
+
+    def test_a_reset_most_of_an_hour_away_parks_instead_of_sleeping(self):
+        # #65985 at 9285c3b1 (run 46206389886): the GITHUB_TOKEN pool reset 3560 s away. The wait that replaced the
+        # red held a cmux-linux runner asleep that long (05:05-06:23Z 11-29: 154 of the request's 162 runner-min).
+        proc, summary, slept, count = self.run_step(["ratelimit"], reset_in=3560)
+        self.assertParked(proc, summary)
+        self.assertEqual((slept, count), ([], 1))
 
     def test_a_spent_github_token_pool_tries_the_app_at_once(self):
         proc, summary, slept, count = self.run_step(["ratelimit", "ok"], tokens="ghs_github_token ghs_app")
@@ -97,22 +104,43 @@ class IosVerifyAutoRequestTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual((len(slept), count), (1, 3))
 
+    def test_github_token_and_app_spent_fall_through_to_the_ci_pool_at_once(self):
+        proc, summary, slept, count = self.run_step(["ratelimit", "ratelimit", "ok"],
+                                                    tokens="ghs_github_token ghs_app ghs_pool_1 ghs_pool_2")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("requested for #65473", summary)
+        self.assertEqual((slept, count), ([], 3))
+
+    def test_a_pool_token_that_cannot_dispatch_is_skipped(self):
+        proc, summary, slept, count = self.run_step(["ratelimit", "ratelimit", "other", "ok"],
+                                                    tokens="ghs_github_token ghs_app ghs_pool_1 ghs_pool_2")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual((slept, count), ([], 4))
+
+    def test_the_step_holds_the_ci_pool(self):
+        self.assertIn("secrets.CI_POOL_TOKEN_1", STEP["env"]["TOKENS"])
+        self.assertTrue(STEP["env"]["TOKENS"].startswith("${{ github.token }}"))
+
     def test_a_missing_app_token_uses_the_github_token_alone(self):
         proc, summary, slept, count = self.run_step(["ok"], tokens="ghs_github_token ")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual(count, 1)
 
-    def test_rate_limit_still_refused_after_reset_fails_the_job(self):
-        proc, _, slept, count = self.run_step(["ratelimit", "ratelimit"], reset_in=60)
-        self.assertEqual(proc.returncode, 1)
+    def test_rate_limit_still_refused_after_reset_parks(self):
+        proc, summary, slept, count = self.run_step(["ratelimit", "ratelimit"], reset_in=60)
+        self.assertParked(proc, summary)
         self.assertIn("still refused after waiting", proc.stdout)
         self.assertEqual((len(slept), count), (1, 2))
 
-    def test_unreadable_reset_fails_the_job(self):
-        proc, _, _, count = self.run_step(["ratelimit"], reset_in=None)
-        self.assertEqual(proc.returncode, 1)
+    def test_unreadable_reset_parks(self):
+        proc, summary, _, count = self.run_step(["ratelimit"], reset_in=None)
+        self.assertParked(proc, summary)
         self.assertIn("reset time unreadable", proc.stdout)
         self.assertEqual(count, 1)
+
+    def test_a_dispatched_head_is_not_parked(self):
+        self.run_step(["ok"])
+        self.assertEqual(self.output, "")
 
     def test_other_refusal_retries_three_times_then_fails(self):
         proc, summary, slept, count = self.run_step(["other", "other", "other"])
@@ -120,8 +148,13 @@ class IosVerifyAutoRequestTest(unittest.TestCase):
         self.assertIn("dispatch refused 3 times", proc.stdout)
         self.assertEqual((slept, count, summary), (["10", "20", "30"], 3, ""))
 
-    def test_job_timeout_covers_the_reset_wait(self):
+    def test_job_timeout_covers_the_short_wait(self):
         self.assertGreaterEqual(JOB["timeout-minutes"] * 60, int(STEP["env"]["IOS_VERIFY_RESET_WAIT_S"]) + 120)
+
+    def test_the_parked_key_is_saved_under_the_name_requeue_lists(self):
+        save = next(step for step in JOB["steps"] if step.get("name") == "Park the head for cmux-next-ios-verify-requeue.yml")
+        self.assertEqual(save["with"]["key"], "${{ steps.dispatch.outputs.parked }}")
+        self.assertEqual(STEP["id"], "dispatch")
 
 
 CATCH_UP = yaml.safe_load(WORKFLOW.read_text())["jobs"]["catch-up"]
@@ -153,8 +186,10 @@ class IosVerifyAutoCatchUpTest(unittest.TestCase):
             (tmp / "runs").write_text("".join("\t".join(map(str, r)) + "\n" for r in runs))
             summary = tmp / "summary.md"
             summary.write_text("")
+            output = tmp / "output"
+            output.write_text("")
             env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", FAKE_DIR=str(tmp),
-                       GITHUB_STEP_SUMMARY=str(summary), REPO="manaflow-ai/cmux", GH_TOKEN="app", JOB_TOKEN="job",
+                       GITHUB_STEP_SUMMARY=str(summary), GITHUB_OUTPUT=str(output), RUNNER_TEMP=str(tmp), REPO="manaflow-ai/cmux", GH_TOKEN="app", JOB_TOKEN="job",
                        **{k: v for k, v in CATCH_UP_STEP["env"].items() if k.startswith("CATCH_UP_")})
             proc = subprocess.run(["bash", "-c", CATCH_UP_STEP["run"]], env=env, capture_output=True, text=True)
             reran = (tmp / "reran").read_text().split() if (tmp / "reran").exists() else []

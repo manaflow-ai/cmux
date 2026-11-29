@@ -462,7 +462,7 @@ impl Hub {
         let delegating = self.subsessions.live_count(&session.id) > 0
             || !self.waking_children(&session.id).is_empty()
             || self.lane_links(|links| links.values().any(|l| l.parent == session.id));
-        p_wake(coming, delegating, coordinator_name(&session.meta().name))
+        p_wake(coming, delegating, coordinator_name(&session.read_meta(|m| m.name.clone())))
     }
 
     /// The timer's deadline: `/compact` for a chat at `used` of its window, if it still may be.
@@ -485,7 +485,10 @@ impl Hub {
         // them or moves the last turn (this deadline then ends: that turn's usage arms its own
         // timer), and `after_turn` refuses this one if it starts later still.
         let last_turn = || {
-            let last = session.meta().last_turn.as_ref().and_then(|t| t.get("turnId").cloned());
+            let last = session
+                .read_meta(|m| m.last_turn.clone())
+                .as_ref()
+                .and_then(|t| t.get("turnId").cloned());
             last.and_then(|t| t.as_str().map(str::to_owned))
         };
         let Some(at_deadline) = last_turn() else { return };
