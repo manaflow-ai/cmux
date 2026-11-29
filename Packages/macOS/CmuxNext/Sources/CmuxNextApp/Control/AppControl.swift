@@ -682,7 +682,6 @@ final class AppControl {
                 guard let services else { return .value(.null) }
                 return .value(DebugCloudMachineFixture.show(call.params, services: services))
             },
-            .mainActor("debug.machine_churn") { [weak services] call in .value(services.map { DebugMachineChurn.handle(call.params, services: $0) } ?? .null) }, // main-actor-ok: DEBUG bench fixture
             .mainActor("debug.native_row_tools_fixture") { [weak services] call in
                 guard let services else { return .value(.null) }
                 let window = DebugWindowSnapshot.window(call.params.merging(["kind": .string("main")]) { current, _ in current }, services: services)
