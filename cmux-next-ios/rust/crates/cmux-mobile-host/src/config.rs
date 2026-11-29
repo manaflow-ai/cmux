@@ -103,6 +103,9 @@ pub struct HostConfig {
     pub team_id: String,
     pub device_id: String,
     pub device_name: String,
+    /// The model kind reported by the local daemon (`macbook`, `mac-mini`, etc.).
+    /// Sent as the registration's optional `modelKind` for remote device glyphs.
+    pub device_kind: Option<String>,
     /// The computer this build runs on (`gethostuuid`), never sent raw: see
     /// [`machine_id`]. None when the OS gives none (Linux, a sandbox, tests).
     pub host_uuid: Option<HostUuid>,
@@ -468,6 +471,22 @@ impl HostConfig {
                 }
                 config
             }
+            // Standalone (no app): a source process of its own (`CMUX_MOBILE_SURFACE_SOURCE`, e.g.
+            // `cmux-rd`), for this Mac's displays when `CMUX_MOBILE_MAC_DISPLAY=1` (the
+            // screen-stream-eval `iphone-link` target runs hostd so, with no cmux app).
+            None if env("CMUX_MOBILE_SURFACE_SOURCE").is_some() => {
+                let exe = PathBuf::from(env("CMUX_MOBILE_SURFACE_SOURCE").unwrap_or_default());
+                let config = crate::surface::SurfaceConfig::process(
+                    exe,
+                    default_state_dir().join("surface"),
+                    max_tabs,
+                );
+                if env("CMUX_MOBILE_MAC_DISPLAY").as_deref() == Some("1") {
+                    config.with_mac_display()
+                } else {
+                    config
+                }
+            }
             _ => crate::surface::SurfaceConfig::default(),
         };
         let file_roots = env("CMUX_MOBILE_FILE_ROOTS")
@@ -479,6 +498,7 @@ impl HostConfig {
             team_id,
             device_id,
             device_name: env("CMUX_MOBILE_DEVICE_NAME").unwrap_or_else(hostname),
+            device_kind: env("CMUX_MOBILE_DEVICE_KIND"),
             host_uuid: host_uuid(),
             machine_id_override: env("CMUX_MOBILE_MACHINE_ID").and_then(|value| {
                 let id = normalize_machine_id(&value);

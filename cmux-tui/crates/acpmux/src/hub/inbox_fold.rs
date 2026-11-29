@@ -307,6 +307,21 @@ impl Hub {
         self.write_archive(session, &dir, pending);
     }
 
+    /// [`Self::archive_aged_inbox`] for a caller that already holds the inbox (`inbox`): ages
+    /// out into it and answers what to write, outside the lock. It never reads `session.inbox()`.
+    pub(super) fn age_out_restored(
+        &self,
+        session: &Session,
+        inbox: &mut Inbox,
+    ) -> Option<(PathBuf, Vec<Value>)> {
+        let Some(dir) = self.inbox_archive_dir(session) else {
+            inbox.archive_pending.clear();
+            return None;
+        };
+        age_out(inbox, now_ms(), ARCHIVE_AGE_MS);
+        Some((dir, std::mem::take(&mut inbox.archive_pending)))
+    }
+
     /// Writes `lines`; a write that fails puts the messages back where they were (the journal
     /// holds them either way, so a thread read still finds them).
     pub(super) fn write_archive(&self, session: &Session, dir: &Path, lines: Vec<Value>) {
@@ -327,9 +342,11 @@ impl Hub {
         thread: &str,
         journal_fallback: bool,
     ) -> Vec<Value> {
-        let Some(dir) = self.inbox_archive_dir(session) else { return Vec::new() };
-        if !journal_fallback || archive_threads(&dir).1.contains(thread) {
-            return archived_thread(&dir, thread);
+        let dir = self.inbox_archive_dir(session);
+        if !journal_fallback
+            || dir.as_ref().is_some_and(|dir| archive_threads(dir).1.contains(thread))
+        {
+            return dir.as_ref().map(|dir| archived_thread(dir, thread)).unwrap_or_default();
         }
         let mut found: Vec<Value> = Vec::new();
         let scan = self.scan_for_rebuild(session, &["inbox"], &mut |record| {
@@ -353,8 +370,18 @@ impl Hub {
         if scan.is_err() {
             return Vec::new();
         }
-        let _ = append_archive(&dir, &found);
-        let _ = mark_scanned(&dir, thread);
-        archived_thread(&dir, thread)
+        if let Some(dir) = dir {
+            let _ = append_archive(&dir, &found);
+            let _ = mark_scanned(&dir, thread);
+            return archived_thread(&dir, thread);
+        }
+        // Memory stores have a journal too, even though there is no archive file to cache it.
+        for line in &mut found {
+            if let Some(map) = line.as_object_mut() {
+                map.remove("thread");
+            }
+        }
+        found.sort_by_key(|m| std::cmp::Reverse(m["at"].as_u64().unwrap_or(0)));
+        found
     }
 }
