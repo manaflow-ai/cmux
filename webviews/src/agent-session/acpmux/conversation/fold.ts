@@ -81,6 +81,36 @@ export function foldMs(node: HTMLElement | null): number {
   return foldMotion.duration(node);
 }
 
+/// The fold's duration on `node` as `foldMs` gives it, for a caller that asks on every placement pass
+/// (the tail glide, tailGlide.ts `place`). The duration is CSS (`--cv-fold-duration`,
+/// `--agent-motion-move`), read with getComputedStyle: in a pass that read comes after the pass's own
+/// writes, a forced layout per streamed commit (53 in 87 frames of the orchestrator-16 trace,
+/// bench/orchestrator-16.bench.ts ORCH_LAYOUT=1). Here the style is read at the next frame's start,
+/// where nothing has written since the browser's own layout, and the pass uses the last value read.
+/// The live gates (Reduce Motion, the pane's switch, the app's motion gate) are asked each time, as
+/// `foldMs` asks them; only the CSS value can be a frame old. A node read for the first time (or after
+/// a test swaps `foldMotion.duration`) is read at once.
+const pacedFold = new WeakMap<Element, { ms: number; read: (node: Element) => number }>();
+const pacedRefresh = new WeakSet<Element>();
+export function pacedFoldMs(node: HTMLElement | null): number {
+  if (!node || typeof node.animate !== "function" || !motionAllowed()) return 0;
+  const read = foldMotion.duration;
+  const kept = pacedFold.get(node);
+  if (!kept || kept.read !== read || typeof requestAnimationFrame !== "function") {
+    const ms = read(node);
+    pacedFold.set(node, { ms, read });
+    return ms;
+  }
+  if (!pacedRefresh.has(node)) {
+    pacedRefresh.add(node);
+    requestAnimationFrame(() => {
+      pacedRefresh.delete(node);
+      if (node.isConnected) pacedFold.set(node, { ms: read(node), read });
+    });
+  }
+  return kept.ms;
+}
+
 // A row that resizes in steps it owns (an opened run's steps measured in, stepWindow.tsx) changes
 // layout before ResizeObserver delivers its new size. The virtualizer places that row synchronously
 // during this short window, even if scrolling has released its header anchor. Expiry is checked in
