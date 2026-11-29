@@ -12,6 +12,7 @@ enum PlaceholderKnownOverBound {
         "simulator.connection.chip": "item 3 (conn-chip-ios-surfaces), cmux#54994",
         "status.connection.chip": "item 3 (conn-chip-ios-surfaces), cmux#54994",
         "tabgrid.terminal.unavailable": "item 1a (mobile-open-fast), cmux#54985",
+        "workspaces.mac.connecting": "item 3 (conn-chip-ios-surfaces), cmux#53778",
     ]
     /// Flow -> its layout-shift ceiling (frames; the count may only fall) and the issue that fixes it.
     static let layoutShiftFlows: [String: (maxShiftFrames: Int, issue: String)] = [
