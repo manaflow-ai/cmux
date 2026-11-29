@@ -710,3 +710,30 @@ fn the_egress_gate_lists_every_subscription_sign_in_host() {
         assert_eq!(cmux_egress::verdict(url), cmux_egress::Verdict::Listed, "{url}");
     }
 }
+
+/// Seeded secrets through the OAuth gate site (`acpmux::subscriptions::oauth`, tests/egress_seeded.json): a
+/// Grok refresh token rides only in the token endpoint's form body, and the stored access token not at all.
+#[tokio::test(flavor = "multi_thread")]
+async fn seeded_refresh_token_rides_only_in_the_token_form() {
+    cmux_egress::capture::install().unwrap();
+    let refresh = "SEEDgrokRefreshToken-5c2d";
+    let access = "SEEDgrokAccessToken-81fa";
+    let oauth = super::oauth::OAuth::new(Endpoints::default());
+    let prior = super::Record {
+        access_token: access.to_owned(),
+        refresh_token: refresh.to_owned(),
+        expires_at: 0,
+        region: None,
+        device_id: None,
+        sub: None,
+        login: None,
+        email: None,
+    };
+    // The capture server answers `200 {}`: no token comes back, so the refresh ends in bad_reply.
+    let _ = oauth.refresh(Provider::Grok, &prior).await;
+    let sent = cmux_egress::capture::requests_to("auth.x.ai");
+    assert!(!sent.is_empty(), "the refresh reached the capture server");
+    let places = cmux_egress::capture::leaks(refresh);
+    assert_eq!(places, vec!["auth.x.ai POST /oauth2/token: body".to_owned()], "{sent:?}");
+    assert!(cmux_egress::capture::leaks(access).is_empty(), "{sent:?}");
+}

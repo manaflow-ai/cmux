@@ -30,4 +30,5 @@ tokio.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+cmux-egress = { workspace = true, features = ["capture"] }
 tokio.workspace = true

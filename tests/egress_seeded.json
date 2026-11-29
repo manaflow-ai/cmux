@@ -74,6 +74,9 @@
   "cmux_projection::peers": {
    "test": "cmux-tui/crates/cmux-projection/tests/seeded_secret.rs::the_seed_token_rides_only_in_authorization"
   },
+  "cmux_projection::repo_archive": {
+   "test": "cmux-tui/crates/cmux-projection/tests/seeded_secret.rs::the_repo_archive_store_never_sends_its_secret_key"
+  },
   "cmux_projection::s3": {
    "test": "cmux-tui/crates/cmux-projection/tests/seeded_secret.rs::the_s3_secret_key_never_leaves_only_its_signature_does"
   },
@@ -229,6 +232,9 @@
   },
   "cmux_vm_pool::http": {
    "test": "cmux-tui/crates/cmux-vm-pool/src/http_seeded_tests.rs::the_pool_key_rides_only_in_authorization"
+  },
+  "cmux_vmd::provider": {
+   "test": "cmux-tui/crates/cmux-vmd/tests/seeded_secret.rs::the_vmd_token_rides_only_in_authorization"
   },
   "cmux_weft::admin": {
    "test": "cmux-tui/crates/cmux-weft/src/admin_seeded_tests.rs::the_admin_token_rides_only_in_authorization"

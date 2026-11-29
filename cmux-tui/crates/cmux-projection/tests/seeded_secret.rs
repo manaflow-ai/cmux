@@ -101,3 +101,29 @@ fn the_s3_secret_key_never_leaves_only_its_signature_does() {
         ]
     );
 }
+
+/// `cmux_projection::repo_archive`: the archive store a person names (a bucket URL plus S3 keys)
+/// signs its reads; the secret key never leaves, the session token rides only in its header.
+#[test]
+fn the_repo_archive_store_never_sends_its_secret_key() {
+    install();
+    let secret = "SEEDrepoArchiveSecretKey-6c1d/ZxCvB";
+    let session = "SEEDrepoArchiveSession-0f7e";
+    // A host no list names: only the store's allow_named lets it through (and so to the capture).
+    let spec = "https://archive.seeded-store.dev/seededarchive";
+    let lookup = |name: &str| match name {
+        "CMUX_PROJECTION_S3_ACCESS_KEY_ID" => Some("AKIASEEDREPOARCHIVE1".to_owned()),
+        "CMUX_PROJECTION_S3_SECRET_ACCESS_KEY" => Some(secret.to_owned()),
+        "CMUX_PROJECTION_S3_SESSION_TOKEN" => Some(session.to_owned()),
+        _ => None,
+    };
+    let store = cmux_projection::repo_archive::open(spec, &lookup).unwrap();
+    let _ = store.get("seeded/archive.tar.zst");
+
+    let host = "archive.seeded-store.dev";
+    let sent = capture::requests_to(host);
+    assert_eq!(sent.len(), 1, "{:?}", capture::requests());
+    assert!(capture::leaks(secret).is_empty(), "{:?}", capture::leaks(secret));
+    let at = capture::leaks(session);
+    assert!(!at.is_empty() && at.iter().all(|p| p.ends_with(": header x-amz-security-token")), "{at:?}");
+}
