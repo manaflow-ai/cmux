@@ -1912,17 +1912,24 @@ jobs:
           ref: ${{ needs.decide.outputs.head_sha }}
           submodules: recursive
 
-      # A hosted build that fetched its submodules keeps their stores for the next one. The stores hold only
-      # public submodule history: any http.* or includeIf entry (a checkout credential) is removed, and a store
-      # still naming an authorization header is never saved.
+      # A hosted build that fetched its submodules keeps their stores for the next one, whether or not the pack
+      # served the build ref: the key is read here from the checked-out tree, so a build that fell back to the
+      # checkout still warms the cache. The stores hold only public submodule history: any http.* or includeIf
+      # entry (a checkout credential) is removed, and a store whose config still names an authorization header
+      # is never saved. Only config files are read for that: pack data could match by chance.
       - name: Copy the submodule stores for the cache store
         id: submodule-stores-save
-        if: startsWith(runner.name, 'blacksmith-') && github.ref == 'refs/heads/main' && steps.submodules.outputs.served != 'true' && steps.submodule-stores-key.outputs.key != ''
+        if: startsWith(runner.name, 'blacksmith-') && github.ref == 'refs/heads/main' && steps.submodules.outputs.served != 'true'
         continue-on-error: true
         timeout-minutes: 2
         shell: bash
         run: |
           set -euo pipefail
+          # Mode 160000 is a gitlink: path and pinned commit, for every submodule (the same key the restore reads).
+          pins="$(git ls-tree -r HEAD | awk '$2 == "commit" { print $4, $3 }')"
+          [ -n "$pins" ]
+          [ -d .git/modules ]
+          key="nightly-submodule-stores-v1-$(printf '%s\n' "$pins" | shasum -a 256 | cut -c1-32)"
           s="$RUNNER_TEMP/nightly-submodule-stores-save"
           rm -rf -- "$s"
           mkdir -p "$s"
@@ -1933,7 +1940,8 @@ jobs:
             done
           done
           find "$s" -name '*.lock' -type f -delete
-          if grep -rIliE 'authorization|x-access-token' "$s" >/dev/null; then echo "a submodule store names a credential: not saved"; exit 0; fi
+          if find "$s" -name config -type f -exec grep -IliE 'authorization|x-access-token' {} + | grep -q .; then echo "a submodule store's config names a credential: not saved"; exit 0; fi
+          echo "key=$key" >> "$GITHUB_OUTPUT"
           echo "save=true" >> "$GITHUB_OUTPUT"
 
       - name: Save the submodule stores
@@ -1950,7 +1958,7 @@ jobs:
         with:
           backend: ${{ inputs.cache_backend != 'default' && inputs.cache_backend || vars.CI_CACHE_BACKEND || 'r2' }}
           path: ${{ runner.temp }}/nightly-submodule-stores-save
-          key: ${{ steps.submodule-stores-key.outputs.key }}
+          key: ${{ steps.submodule-stores-save.outputs.key }}
 
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
