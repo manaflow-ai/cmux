@@ -96,3 +96,29 @@ fn agent_never_ran_counts_only_turns_whose_agent_was_gone() {
     cancelled.observe(&json!({"status":"cancelled"}), 1, 1);
     assert!(!cancelled.agent_never_ran(1), "a cancelled turn may have called its model");
 }
+
+/// A turn that failed before its prompt reached an agent (`fail_unstarted_turn`'s
+/// `agentStarted: false`) counts as one whose agent never ran, typed or not: a remote start's
+/// refusal ("remote chain refused", "cannot start for a remote connection") and a host that did
+/// not answer carry no `errorKind`. It is not reported as a spawn failure for that.
+#[test]
+fn an_unstarted_turn_counts_as_its_agent_never_running() {
+    let refusals = [
+        json!({"status":"failed", "agentStarted": false,
+            "errorText":"remote chain refused: /home/x is not a folder this user owns"}),
+        json!({"status":"failed", "agentStarted": false, "errorText":
+            "this harness's program \"/usr/local/bin/claude\" cannot start for a remote connection"}),
+        json!({"status":"failed", "agentStarted": false,
+            "errorText":"the agent host did not answer as its agent started"}),
+    ];
+    let mut failures = HarnessFailures::default();
+    for (seq, refusal) in refusals.iter().enumerate() {
+        failures.observe(refusal, seq as u64 + 1, seq as u64 + 1);
+        let text = refusal["errorText"].as_str().unwrap_or_default();
+        assert_ne!(classify(refusal, text), Some(StuckReason::SpawnFailed), "{refusal}");
+    }
+    assert!(failures.agent_never_ran(3));
+    let mut untyped = HarnessFailures::default();
+    untyped.observe(&json!({"status":"failed", "errorText":"remote chain refused: x"}), 1, 1);
+    assert!(!untyped.agent_never_ran(1), "a failure that does not say its agent never started");
+}
