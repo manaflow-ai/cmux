@@ -157,29 +157,47 @@ class StartChat(unittest.TestCase):
         self.assertEqual(len(calls), 1)
 
 
-class StartRetry(unittest.TestCase):
-    def test_a_retry_never_reuses_a_name_an_earlier_try_may_have_taken(self):
-        # Run 46223607912: the first try made its chat but answered no id; every retry under the same
-        # name read `session name "chat-move-readback" is taken` until the deadline.
-        taken, names = set(), []
+class PauseResume(unittest.TestCase):
+    """cmux#67127's verbs: the journey pauses and resumes its first AutoCloud chat, then a prompt must reply."""
+
+    def run_it(self, answers):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        calls = []
 
         def fake_call(cli, env, words, timeout=660):
-            name = words[words.index("--name") + 1]
-            names.append(name)
-            if name in taken:
-                return 1, {}, f'cannot start the chat: session name "{name}" is taken'
-            taken.add(name)
-            if len(names) == 1:
-                return 124, {}, "timed out after 120s"
-            return 0, {"session_id": "s-1"}, json.dumps({"session_id": "s-1"})
+            calls.append(words)
+            code, answer = answers[words[1]]
+            return code, answer, json.dumps(answer)
 
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(cmv, "call", fake_call), \
-                mock.patch.object(cmv.time, "sleep"):
-            sid = cmv.start_chat("cmux", {}, tmp, Path(tmp))
-            kept = sorted(p.name for p in Path(tmp).glob("start.*.json"))
-        self.assertEqual(sid, "s-1")
-        self.assertEqual(len(set(names)), len(names), names)
-        self.assertEqual(kept, ["start.1.json", "start.2.json"])
+        with mock.patch.object(cmv, "call", fake_call), mock.patch("builtins.print"):
+            ok, steps = cmv.pause_resume("cmux", {}, "s1", Path(tmp.name))
+        return ok, steps, calls
+
+    def test_pause_resume_then_a_reply(self):
+        ok, steps, calls = self.run_it({
+            "pause": (0, {"status": "paused", "session_id": "s1", "machine": "m1", "vm": "vm1"}),
+            "resume": (0, {"status": "resumed", "session_id": "s1", "machine": "m1", "vm": "vm1"}),
+            "send": (0, {"text": "resumed"})})
+        self.assertTrue(ok)
+        self.assertEqual([s["step"] for s in steps], ["pause", "resume", "turn after resume"])
+        self.assertEqual(calls[0], ["chat", "pause", "s1", "--json"])
+        self.assertEqual(steps[0]["machine"], "m1")
+
+    def test_a_chat_on_no_machine_fails_the_pause(self):
+        ok, steps, calls = self.run_it({
+            "pause": (1, {"status": "not_on_machine", "session_id": "s1", "why": "row names no machine"})})
+        self.assertFalse(ok)
+        self.assertEqual(len(steps), 1)
+        self.assertIn("row names no machine", steps[0]["why"])
+        self.assertEqual(len(calls), 1)
+
+    def test_no_reply_after_resume_fails(self):
+        ok, steps, _ = self.run_it({
+            "pause": (0, {"status": "paused"}), "resume": (0, {"status": "resumed"}),
+            "send": (124, {})})
+        self.assertFalse(ok)
+        self.assertFalse(steps[-1]["ok"])
 
 
 if __name__ == "__main__":

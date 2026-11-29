@@ -22,12 +22,14 @@ use crate::observability::{ClientConnectionSnapshot, ConnectionState};
 use crate::provider::{LinkGroup, LinkRequest, ProviderError, lane_bindings};
 use crate::session::{ReceivedFrame, ReliableSession, SessionError, SessionLimits};
 
+mod backoff;
 mod error;
 mod handshake;
 mod heartbeat;
 
+use backoff::jittered_delay;
 pub use error::ConnectionError;
-use error::{reconnectable_session_error, retryable_connection_error};
+use error::{failure_with_cause, reconnectable_session_error, retryable_connection_error};
 
 use handshake::{Established, establish_physical_links};
 pub(crate) use handshake::{LinkRejected, send_link_ready, send_link_rejection};
@@ -1703,6 +1705,7 @@ impl ClientConnection {
         let mut attempt = 0_u32;
         let mut in_burst = 0_u32;
         let mut delay = policy.initial_delay;
+        let mut last_cause = None;
         let mut group = self.group.read().await.clone();
         // The path the link was on: a standby on the same one died with it.
         let failed_path =
@@ -1835,7 +1838,9 @@ impl ClientConnection {
             }
             report.ended(result.as_ref().map(|_| ()));
             // Every failed redial is the reason the link reports, a gone session too.
-            self.set_last_failure(result.as_ref().err().map(ToString::to_string));
+            self.set_last_failure(
+                result.as_ref().err().map(|e| failure_with_cause(e, &mut last_cause)),
+            );
             match result {
                 Ok(()) => {
                     if !self.closed.load(Ordering::Acquire) {
@@ -2096,18 +2101,6 @@ async fn wait_for_close(mut state: watch::Receiver<CloseState>) -> Result<(), Co
             .await
             .map_err(|_| ConnectionError::Protocol("connection shutdown state stopped".into()))?;
     }
-}
-
-fn jittered_delay(ceiling: Duration, full_jitter: bool) -> Duration {
-    if !full_jitter {
-        return ceiling;
-    }
-    let mut random = [0_u8; 8];
-    if getrandom::fill(&mut random).is_err() {
-        return ceiling;
-    }
-    let fraction = u64::from_be_bytes(random) as f64 / u64::MAX as f64;
-    ceiling.mul_f64(fraction)
 }
 
 /// What every handshake of one redial round carries ([`ClientConnection::begin_redial`]).
