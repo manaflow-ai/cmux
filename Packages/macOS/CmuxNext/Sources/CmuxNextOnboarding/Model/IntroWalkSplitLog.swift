@@ -82,7 +82,7 @@ public final class IntroWalkSplitLog: IntroWalkSplitSource {
         return nil
     }
 
-    private static let log = Logger(subsystem: "com.cmuxterm.app.next", category: "intro-walk")
+    private nonisolated static let log = Logger(subsystem: "com.cmuxterm.app.next", category: "intro-walk")
 }
 
 /// One walk's record (`cmux_window_rules::walk_split::Outcome`).
