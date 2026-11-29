@@ -885,6 +885,22 @@ class Harness:
         self.select("terminal")
         self.calibrate()
 
+    def pane_of_tab(self, tab_id):
+        """The id of the pane holding tab `tab_id`, or None."""
+        for workspace in self.c.topology().get("workspaces") or []:
+            for screen in workspace.get("screens") or []:
+                for pane in screen.get("panes") or []:
+                    if tab_id and any(t.get("id") == tab_id for t in pane.get("tabs") or []):
+                        return pane.get("id")
+        return None
+
+    def pane_layout(self):
+        """Every pane by workspace and screen with its tabs' ids and kinds: the log line a missed split prints."""
+        return [{"ws": w.get("id"), "screen": s.get("id"), "pane": p.get("id"),
+                 "tabs": [[t.get("id"), t.get("kind")] for t in p.get("tabs") or []]}
+                for w in self.c.topology().get("workspaces") or [] for s in w.get("screens") or []
+                for p in s.get("panes") or []]
+
     def all_panes(self):
         return [p.get("id") for w in self.c.topology().get("workspaces") or [] for s in w.get("screens") or []
                 for p in s.get("panes") or []]
@@ -994,12 +1010,26 @@ class Harness:
         self.select("terminal")
         self.wait_selected("terminal")
         time.sleep(self.args.settle)  # sleep-ok: --settle, the recorded span before the leave flip (its last AMBIENT_S are the ambient baseline)
+        # The measured pane by its terminal tab: a split may leave the pane under a new id (round 1 of 2d321396 on
+        # NIGHTLY 4624602551001 split, then rounds 2-5 got "No pane matches" for the old id).
+        self.pane_id = self.pane_of_tab(self.ids.get("terminal")) or self.pane_id
         before = set(self.all_panes())
+        layout0 = self.pane_layout()
         self.flip3(label)
         reply = self.c.action("splitBrowserRight", target=f"pane:{self.pane_id}")
         time.sleep(self.args.record + 0.3)  # sleep-ok: --record, the recording window after the action
         self.rec.flip(f"{label}:end")
         made = [p for p in self.all_panes() if p not in before]
+        if not made and not reply.get("error"):
+            # A split the daemon echoes late still closes after (it is not judged: its frames fell past the window).
+            wait_until(lambda: [p for p in self.all_panes() if p not in before], "the split's pane", timeout=5,
+                       raise_on_timeout=False)
+            late = [p for p in self.all_panes() if p not in before]
+            say(f"  {label}: no new pane in the record window; late={late} reply={json.dumps(reply)[:400]}")
+            say(f"    panes before {json.dumps(layout0)[:900]}")
+            say(f"    panes after  {json.dumps(self.pane_layout())[:900]}")
+            for pane in late:
+                self.c.action("closePane", target=f"pane:{pane}")
         error = f"splitBrowserRight: {reply['error']}" if reply.get("error") else (None if made else "no new pane after splitBrowserRight")
         for pane in made:
             self.c.action("closePane", target=f"pane:{pane}")
