@@ -1979,8 +1979,8 @@ class ForkRunnerRoutingTests(unittest.TestCase):
             fork, f"{fork}{scheduled}'cmux-fleet-linux-x64' || ", 1)), [])
         self.assertNotEqual(runner_label_errors(TRUSTED_RUNNER_EXPRESSION.replace(
             fork, f"{fork}{scheduled}'cmux-gcp-lane-x64' || ", 1)), [])
-        # The queue janitor's sweep: GitHub-hosted Ubuntu last, after the fork branch and the fleet switch.
-        janitor = "vars.CI_QUEUE_JANITOR_ON_FLEET == '1' && 'cmux-fleet-linux-x64' || 'ubuntu-24.04'"
+        # The queue janitor's sweep: GitHub-hosted Ubuntu last, after the fork branch and the fleet dispatch input.
+        janitor = "inputs.on_fleet && 'cmux-fleet-linux-x64' || 'ubuntu-24.04'"
         self.assertEqual(runner_label_errors(f"${{{{ {fork}{janitor} }}}}"), [])
         for refused in (f"${{{{ {fork}vars.X == '1' && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }}}}",
                         f"${{{{ vars.X == '1' && 'cmux-fleet-linux-x64' || 'ubuntu-24.04' }}}}",

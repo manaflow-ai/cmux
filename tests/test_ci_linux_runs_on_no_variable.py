@@ -39,15 +39,7 @@ MATRIX_REF = re.compile(r"\bmatrix\.([A-Za-z_][\w-]*)")
 WRAPPED = re.compile(r"^\$\{\{\s*(.*?)\s*}}$", re.S)
 
 # file -> Linux runs-on values that still read a variable on main. Only shrinks.
-REMAINING: dict[str, int] = {
-    "ci-queue-janitor-watchdog.yml": 1,  # CI_QUEUE_JANITOR_ON_FLEET: the sweep's repair lever
-    "ci-queue-janitor.yml": 1,
-    "classic-pr-build.yml": 1,  # CI_EVAL_STEP_GATEWAY
-    "cmux-tui-build-package.yml": 2,  # inputs.linux_runner ahead of the overflow switch
-    "fleet-compile-check.yml": 1,  # CI_COMPILE_CHECK_GATEWAY
-    "nightly.yml": 4,  # CI_NIGHTLY_NEXT_BUILD_RUNNER, CI_CLASSIC_NIGHTLY_MINI with RUNNER_POOLS
-    "rfd0135-gates.yml": 1,  # RUNNER_POOLS
-}
+REMAINING: dict[str, int] = {}
 
 
 def _indent(line: str) -> int:

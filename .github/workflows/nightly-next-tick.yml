@@ -98,9 +98,52 @@ jobs:
       actions: write
       contents: read
     steps:
+      # Leo's checkout-429 order: 0 github.com git fetches. The four checkouts below were this job's (a branch
+      # checkout 150 deep and the tooling, each with a retry), every tick. The host's cmux mirror serves both when
+      # it holds the branch tip GitHub advertises now (or the dispatched sha) and this workflow's commit: the
+      # workspace and .tick-tooling borrow its objects, with an origin and the whole history, so the tick asks
+      # about the same commit a fresh checkout would. The tip comes from an anonymous ls-remote (refs only, no
+      # pack, no API budget). No ready mirror, a repair pending, a commit it lacks, a rerun on a label without one
+      # or any failure: served stays unset and the checkouts run as before.
+      - name: Check out the branch and the tooling from the host's git mirror
+        id: mirror
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          WANT: ${{ inputs.sha }}
+          TOOLS_SHA: ${{ github.sha }}
+        run: |
+          set -Eeuo pipefail
+          m=""
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            if { [ -e "$c/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$c/glaeda-verified" ] && [ ! -e "$c/glaeda-repair-pending" ]; }; then m="$c"; break; fi
+          done
+          if [ -z "$m" ]; then echo "no ready cmux mirror on this host"; exit 0; fi
+          sha="$WANT"
+          if [ -z "$sha" ]; then
+            sha="$(timeout -k 5 30 git ls-remote "https://github.com/$GITHUB_REPOSITORY" refs/heads/feat-cmux-next | awk '{print $1}')"
+          fi
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "could not read the feat-cmux-next tip"; exit 0; }
+          for c in "$sha" "$TOOLS_SHA"; do
+            if ! git --git-dir="$m" cat-file -e "$c^{commit}" 2>/dev/null; then echo "the host mirror lacks $c"; exit 0; fi
+          done
+          ws="$GITHUB_WORKSPACE"
+          trap 'rm -rf -- "$ws/.git" "$ws/.tick-tooling"' ERR
+          serve() {
+            git init -q "$1"
+            echo "$m/objects" > "$1/.git/objects/info/alternates"
+            git -C "$1" remote add origin "https://github.com/$GITHUB_REPOSITORY"
+            git -C "$1" -c advice.detachedHead=false checkout -q --detach "$2"
+          }
+          find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          serve "$ws" "$sha"
+          serve "$ws/.tick-tooling" "$TOOLS_SHA"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served $sha and the tooling at $TOOLS_SHA from the host mirror (github.com git fetches this job: 0)"
       # A reset fetch is tried once more: tick 45696501186's successor (2026-11-25 21:37Z) died in
       # checkout on "curl 56 connection reset", and no tick promoted for another 30 minutes.
       - id: checkout
+        if: steps.mirror.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 4
         continue-on-error: true
@@ -120,6 +163,7 @@ jobs:
       # tried once more, as the branch checkout above is: one curl 56 here ends the tick too.
       - name: Checkout the gh rate-limit wait
         id: tooling
+        if: steps.mirror.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 4
         continue-on-error: true
@@ -502,6 +546,11 @@ jobs:
           APP_SPEND_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
         run: python3 .tick-tooling/scripts/ci/app_spend_mark.py end nightly-next-tick/request
 
+      # A checkout that borrowed the mirror leaves no alternate behind: the next job on this runner checks out fresh.
+      - name: Drop the mirror-borrowing git stores
+        if: always() && steps.mirror.outputs.served == 'true'
+        run: rm -rf "$GITHUB_WORKSPACE/.git" "$GITHUB_WORKSPACE/.tick-tooling/.git"
+
   # The stuck-run rescue and the cancelled-tip re-run, in their own job so their 3-minute
   # failover fires about 3 minutes after a nightly job stalls. In the request job they ran only
   # after it got a runner and a 150-commit checkout of feat-cmux-next, behind one serialized
@@ -530,10 +579,41 @@ jobs:
       actions: write
       contents: read
     steps:
+      # Leo's checkout-429 order: 0 github.com git fetches. The host's cmux mirror serves this workflow's commit
+      # as .tick-tooling, a checkout that borrows its objects and keeps an origin (nightly_next_cancelled_tip.sh
+      # reads nightly-next with ls-remote). No ready mirror, a repair pending, a commit it lacks, a rerun on a
+      # label without one or any failure: served stays unset and the checkouts run as before.
+      - name: Check out the tooling from the host's git mirror
+        id: mirror
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          TOOLS_SHA: ${{ github.sha }}
+        run: |
+          set -Eeuo pipefail
+          m=""
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            if { [ -e "$c/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$c/glaeda-verified" ] && [ ! -e "$c/glaeda-repair-pending" ]; }; then m="$c"; break; fi
+          done
+          if [ -z "$m" ]; then echo "no ready cmux mirror on this host"; exit 0; fi
+          if ! git --git-dir="$m" cat-file -e "$TOOLS_SHA^{commit}" 2>/dev/null; then echo "the host mirror lacks $TOOLS_SHA"; exit 0; fi
+          t="$GITHUB_WORKSPACE/.tick-tooling"
+          trap 'rm -rf -- "$t"' ERR
+          serve() {
+            git init -q "$1"
+            echo "$m/objects" > "$1/.git/objects/info/alternates"
+            git -C "$1" remote add origin "https://github.com/$GITHUB_REPOSITORY"
+            git -C "$1" -c advice.detachedHead=false checkout -q --detach "$2"
+          }
+          rm -rf -- "$t"
+          serve "$t" "$TOOLS_SHA"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served the tooling at $TOOLS_SHA from the host mirror (github.com git fetches this job: 0)"
       # This workflow's own copy of the scripts; nightly_next_cancelled_tip.sh needs a git
       # checkout with an `origin` (it reads nightly-next with ls-remote). A reset fetch is tried
       # once more.
       - id: tooling
+        if: steps.mirror.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 4
         continue-on-error: true
@@ -649,3 +729,8 @@ jobs:
         env:
           APP_SPEND_TOKEN: ${{ steps.read-token.outputs.token }}
         run: python3 .tick-tooling/scripts/ci/app_spend_mark.py end nightly-next-tick/unstick
+
+      # A checkout that borrowed the mirror leaves no alternate behind: the next job on this runner checks out fresh.
+      - name: Drop the mirror-borrowing git stores
+        if: always() && steps.mirror.outputs.served == 'true'
+        run: rm -rf "$GITHUB_WORKSPACE/.git" "$GITHUB_WORKSPACE/.tick-tooling/.git"

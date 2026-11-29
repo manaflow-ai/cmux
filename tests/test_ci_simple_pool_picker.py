@@ -205,6 +205,26 @@ class NeverQueueBehindBlacksmithTests(unittest.TestCase):
         self.assertTrue(by_label[picker.BLACKSMITH[1]].stalled)
         self.assertFalse(by_label[picker.BLACKSMITH[0]].stalled)
 
+    def test_a_12vcpu_label_with_any_queued_job_is_routed_around_not_disabled(self):
+        """2026-11-29: compile admission 141274494514 waited 19.6 min on the single 12vcpu host, and main's dispatch
+        runs 46248694244 and 46247451453 queued there 56+ min with no start in 110 min. capacity - running read free
+        slots, so the run took it. Now a queued job on it is no room; an empty one still is."""
+        large, small = picker.BLACKSMITH[0], picker.BLACKSMITH[1]
+
+        def state(pools):
+            with mock.patch.object(picker, "snapshot_age", return_value=0.0):
+                return picker.state_from(jobs=1, env={}, fork=False, runners=None, fallback=small, owned_enabled=False,
+                                         snapshot={"generated_at": "2000-01-01T00:00:00Z", "pools": pools})
+
+        busy = state({large: {"queued": 1, "running": 1, "oldest_queued_minutes": 1}, small: {"queued": 0, "running": 2}})
+        self.assertTrue({item.label: item for item in busy.blacksmith}[large].stalled)
+        self.assertNotEqual(picker.pick(busy).label, large)
+        idle = state({large: {"queued": 0, "running": 1}, small: {"queued": 0, "running": 2}})
+        self.assertFalse({item.label: item for item in idle.blacksmith}[large].stalled)
+        self.assertEqual(picker.pick(idle).label, large)
+        self.assertTrue(picker.large_backed_up(large, 1))
+        self.assertFalse(picker.large_backed_up(small, 5))
+
     def test_only_a_rescued_head_waits_on_the_fleet(self):
         # A trusted fork (CI_PR_POOL_FORK_ALLOWED) may take a free mini, but owned_pool_rescue never
         # rescues a fork head, and the bot's re-run already waited once: both keep the old rule.

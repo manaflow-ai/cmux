@@ -61,17 +61,21 @@ run_check() {
 
 check_cla_guard_runner() {
   # The guard parses attacker-controlled YAML with a trusted token, so only an
-  # ephemeral runner may take it: GitHub-hosted ubuntu-24.04, or a one-job
-  # Blacksmith VM through the CI_TRUSTED_RUNNER selector. The selector cannot
-  # name a persistent machine (its allowlist lives in this base-branch file,
-  # and anything else falls back to Blacksmith). validate-cla-policy.rb holds
-  # the same exact allowlist and is the authority; this keeps it visible.
-  local hosted selector runs_on
+  # ephemeral runner may take it: GitHub-hosted ubuntu-24.04, a one-job
+  # Blacksmith VM through the CI_TRUSTED_RUNNER selector, or the required
+  # gates' one-job JIT label (cmux-gcp-gate-jit-x64; its VMs are named
+  # cmux-gha-runner-gt-*), which reads no variable (goal linux-pickers-gone).
+  # The selector cannot name a persistent machine (its allowlist lives in this
+  # base-branch file, and anything else falls back to Blacksmith).
+  # validate-cla-policy.rb holds the same exact allowlist and is the
+  # authority; this keeps it visible.
+  local hosted selector gate_jit runs_on
   hosted="    runs-on: ubuntu-24.04"
   selector="    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || contains(fromJSON('[\"ubuntu-24.04\",\"blacksmith-2vcpu-ubuntu-2404\",\"blacksmith-4vcpu-ubuntu-2404\"]'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}"
+  gate_jit="    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-gate-jit-x64' }}"
   runs_on="$(grep -E '^    runs-on:' "$CLA_GUARD_FILE" || true)"
-  if [[ "$runs_on" != "$hosted" && "$runs_on" != "$selector" ]]; then
-    echo "FAIL: cla-policy-guard.yml must use ubuntu-24.04 or the CI_TRUSTED_RUNNER ephemeral selector"
+  if [[ "$runs_on" != "$hosted" && "$runs_on" != "$selector" && "$runs_on" != "$gate_jit" ]]; then
+    echo "FAIL: cla-policy-guard.yml must use ubuntu-24.04, the CI_TRUSTED_RUNNER ephemeral selector or the gate JIT label"
     exit 1
   fi
 
@@ -82,17 +86,19 @@ check_cla_guard_runner() {
 
   # A Blacksmith VM reports runner.environment 'self-hosted', so the selector
   # needs the guard step that also admits Blacksmith scale-set VM names.
-  local hosted_guard ephemeral_guard
+  # A gate JIT VM reports 'self-hosted' too; gate_jit_guard also admits its names.
+  local hosted_guard ephemeral_guard gate_jit_guard
   hosted_guard="        if: runner.environment != 'github-hosted'"
   ephemeral_guard="        if: (runner.environment != 'github-hosted' && !startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2404-') && !startsWith(runner.name, 'blacksmith-4vcpu-ubuntu-2404-')) || contains(runner.name, 'glaeda')"
+  gate_jit_guard="        if: (runner.environment != 'github-hosted' && !startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2404-') && !startsWith(runner.name, 'blacksmith-4vcpu-ubuntu-2404-') && !startsWith(runner.name, 'cmux-gha-runner-gt-')) || contains(runner.name, 'glaeda')"
 
   # Blacksmith names a VM '<label>-<id>' (blacksmith-4vcpu-ubuntu-2404-56ere4cqq7ryjqvc;
   # before October 2026 '<label>-Runner-<hex>'). Read the prefixes and the
   # owned-host marker back out of the guard and check that it admits those
   # names and refuses owned glaeda hosts.
   local prefixes marker case_line expected name admitted prefix
-  prefixes="$(grep -oE "startsWith\(runner\.name, '[^']+'\)" <<<"$ephemeral_guard" | sed -E "s/.*'([^']+)'.*/\1/")"
-  marker="$(sed -nE "s/.*contains\(runner\.name, '([^']+)'\).*/\1/p" <<<"$ephemeral_guard")"
+  prefixes="$(grep -oE "startsWith\(runner\.name, '[^']+'\)" <<<"$gate_jit_guard" | sed -E "s/.*'([^']+)'.*/\1/")"
+  marker="$(sed -nE "s/.*contains\(runner\.name, '([^']+)'\).*/\1/p" <<<"$gate_jit_guard")"
   if [[ -z "$prefixes" || -z "$marker" ]]; then
     echo "FAIL: CLA runner guard must name Blacksmith prefixes and an owned-host marker"
     exit 1
@@ -104,7 +110,10 @@ check_cla_guard_runner() {
     'refuse cmuxs-mac-mini-5-glaeda-1' \
     'refuse blacksmith-4vcpu-ubuntu-2404-glaeda' \
     'refuse blacksmith-8vcpu-ubuntu-2404-56ere4cqq7ryjqvc' \
-    'refuse blacksmith-4vcpu-ubuntu-2404'; do
+    'refuse blacksmith-4vcpu-ubuntu-2404' \
+    'admit cmux-gha-runner-gt-7f3c2a91' \
+    'refuse cmux-gha-runner-gt-glaeda-1' \
+    'refuse cmux-gha-runner-7f3c2a91'; do
     expected="${case_line%% *}"
     name="${case_line#* }"
     admitted=refuse
@@ -129,8 +138,12 @@ check_cla_guard_runner() {
     echo "FAIL: cla-policy-guard.yml must refuse a runner that is neither GitHub-hosted nor Blacksmith"
     exit 1
   fi
+  if [[ "$runs_on" == "$gate_jit" ]] && ! grep -Fqx "$gate_jit_guard" "$CLA_GUARD_FILE"; then
+    echo "FAIL: cla-policy-guard.yml must refuse a runner that is neither GitHub-hosted, Blacksmith nor a gate JIT VM"
+    exit 1
+  fi
 
-  echo "PASS: CLA policy guard uses an ephemeral GitHub-hosted or Blacksmith runner"
+  echo "PASS: CLA policy guard uses an ephemeral GitHub-hosted, Blacksmith or gate JIT runner"
 }
 
 without_mac_grant_clause() {
@@ -1293,8 +1306,8 @@ check_queue_janitor_runs_off_the_pools_it_judges() {
   # busy pool would hold back the sweep that relieves it: on 2026-11-20 a
   # sweep waited 77 minutes to start. Its runs-on names no
   # Blacksmith label, and in manaflow-ai with no repository variable set it
-  # takes a label the janitor does not judge. The variable-set fallback may
-  # name a judged label: an operator picks it while that pool is not busy.
+  # takes a label the janitor does not judge. The input-set fallback (a
+  # dispatch with on_fleet, the watchdog's recovery) may name a judged label.
   python3 - "$ROOT_DIR" <<'PY'
 import pathlib, re, sys
 root = pathlib.Path(sys.argv[1])
@@ -1330,7 +1343,9 @@ for operand in operands:
     for condition in conditions:
         owner = re.fullmatch(r"github\.repository_owner != 'manaflow-ai'", condition)
         var = re.fullmatch(r"vars\.[A-Z0-9_]+ (==|!=) '[^']+'", condition)
-        if owner:
+        dispatch_input = re.fullmatch(r"inputs\.[a-z0-9_]+", condition)
+        if owner or dispatch_input:
+            # A scheduled sweep has no inputs, so an input condition is false by default.
             holds = False
         elif var:
             holds = holds and var.group(1) == "!="
@@ -1876,6 +1891,11 @@ main_slot = ("github.ref == 'refs/heads/main' && "
              "vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'glaeda-nightly-std-xcode-26.6') || ")
 accepted += [s.replace(main_slot, "github.ref == 'refs/heads/main' && 'cmux-gcp-nightly-jit-x64' || ", 1)
              for s in accepted if main_slot in s]
+# linux-pickers-gone (2026-11-29): the nightly-next bootstrap names the slot label it resolved to, so no variable
+# moves it; the bounded variable read is no longer accepted here.
+bounded = ("(startsWith(vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, 'glaeda-nightly-') && "
+           "vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'glaeda-nightly-std-xcode-26.6')")
+accepted = [s.replace(bounded, "'glaeda-nightly-std-xcode-26.6'") for s in accepted]
 if job.get("runs-on") not in accepted or "environment" in job:
     sys.exit(0)
 if re.search(r"\bsecrets\b|create-github-app-token|\bprivate-key\b",
