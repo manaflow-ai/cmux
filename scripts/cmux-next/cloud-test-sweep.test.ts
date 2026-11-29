@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { stalePicks, statusCounts, summaryMarkdown } from "./cloud-test-sweep.ts";
+import { deleteMachine, heldByFamily, nameFamily, readWithRetry, stalePicks, statusCounts, summaryMarkdown, sweepPicks } from "./cloud-test-sweep.ts";
+import { FAILED_JOURNEY_MS, SHORT_JOURNEY_MS } from "./cloud-journey.ts";
 
 const H = 3_600_000;
 const NOW = 1_800_000_000_000;
@@ -41,10 +42,135 @@ describe("stalePicks", () => {
   });
 });
 
+describe("sweepPicks", () => {
+  const tag = (agoMs: number) => `jr-${(NOW - agoMs).toString(36)}`;
+  const j = (id: string, name: string, status: string, ageH: number, creator = "u1") => ({ id, name, status, creator, created_at: NOW - ageH * H, last_active_at: null });
+  test("adds journey-owned leftovers younger than the window, in any state, under the creator filter (run 46115218791)", () => {
+    const rows = [
+      row("old", "paused", 30),
+      j("jr_paused", `cloud journey auto ${tag(SHORT_JOURNEY_MS + 60_000)}`, "paused", 2),
+      j("jr_failed", `cloud journey auto ${tag(FAILED_JOURNEY_MS + 60_000)} cold`, "failed", 1),
+      j("jr_young", `cloud journey auto ${tag(SHORT_JOURNEY_MS - 60_000)}`, "paused", 1),
+      j("jr_long", `cloud journey auto ${tag(SHORT_JOURNEY_MS + 60_000)} long`, "paused", 2),
+      j("jr_theirs", `cloud journey auto ${tag(SHORT_JOURNEY_MS + 60_000)}`, "paused", 2, "u2"),
+      j("person", "my dev box", "paused", 2),
+    ];
+    expect(sweepPicks(rows, NOW, DAY, "u1").map((p) => p.id)).toEqual(["old", "jr_paused", "jr_failed"]);
+    expect(sweepPicks(rows, NOW, DAY).map((p) => p.id)).toEqual(["old", "jr_paused", "jr_failed", "jr_theirs"]);
+  });
+  test("a row both rules take is picked once", () => {
+    const rows = [j("both", `cloud journey auto ${tag(30 * H)}`, "paused", 30)];
+    expect(sweepPicks(rows, NOW, DAY).map((p) => p.id)).toEqual(["both"]);
+  });
+});
+
 test("statusCounts and the summary table list every pick", () => {
   const rows = [row("a", "paused", 30), row("b", "running", 1)];
   expect(statusCounts(rows)).toEqual({ paused: 1, running: 1 });
   const md = summaryMarkdown({ backend: "staging", dry_run: false, min_age_hours: 24, scopes: [{ scope: "personal", before: statusCounts(rows), picks: [{ ...stalePicks(rows, NOW, DAY)[0], ok: true, error: null }] }] });
   expect(md).toContain("| personal | a | cloud preclaim a | paused |");
   expect(md).toContain("deleted");
+});
+
+describe("readWithRetry", () => {
+  const timedOut = { status: 0, body: { ok: false, error: { code: "transport", message: "The operation timed out.", retryable: true } } };
+  const answers = (...list: Array<{ status: number; body: any }>) => {
+    let i = 0;
+    const send = async () => list[Math.min(i++, list.length - 1)];
+    return { send, sent: () => i };
+  };
+  const noWait = async () => {};
+
+  test("a read that timed out once is sent again and its value returned (run 46130928568)", async () => {
+    const a = answers(timedOut, { status: 200, body: { ok: true, value: { machines: [] } } });
+    expect(await readWithRetry(a.send, "cloud.machine.list", 3, 0, noWait)).toEqual({ machines: [] });
+    expect(a.sent()).toBe(2);
+  });
+
+  test("a 503 is retried; a non-retryable refusal throws at once", async () => {
+    const busy = answers({ status: 503, body: { ok: false, error: { code: "overloaded" } } }, { status: 200, body: { ok: true, value: 1 } });
+    expect(await readWithRetry(busy.send, "x", 3, 0, noWait)).toBe(1);
+    const denied = answers({ status: 403, body: { ok: false, error: { code: "forbidden" } } });
+    await expect(readWithRetry(denied.send, "x", 3, 0, noWait)).rejects.toThrow("x: HTTP 403");
+    expect(denied.sent()).toBe(1);
+  });
+
+  test("still failing after every try throws, naming the tries", async () => {
+    const a = answers(timedOut);
+    await expect(readWithRetry(a.send, "cloud.machine.list", 3, 0, noWait)).rejects.toThrow(/HTTP 0 .*transport.*after 3 tries/);
+    expect(a.sent()).toBe(3);
+  });
+});
+
+describe("deleteMachine", () => {
+  const indeterminate = { status: 502, body: { ok: false, error: { code: "mutation.indeterminate" } } };
+  const ok = { status: 200, body: { ok: true, value: { deleted: true } } };
+  const answers = (...list: Array<{ status: number; body: any }>) => {
+    let i = 0;
+    return { send: async () => list[Math.min(i++, list.length - 1)], sent: () => i };
+  };
+  const noWait = async () => {};
+
+  test("an indeterminate delete whose machine now reads as deleting or gone counts as deleted (run 46140030779)", async () => {
+    for (const after of ["deleting", "deleted", null]) {
+      const a = answers(indeterminate);
+      const r = await deleteMachine(a.send, async () => after, 3, noWait);
+      expect(r).toEqual({ ok: true, error: null });
+      expect(a.sent()).toBe(3);
+    }
+  });
+
+  test("an indeterminate delete whose machine still reads as failed is refused, naming what it read", async () => {
+    const a = answers(indeterminate);
+    expect(await deleteMachine(a.send, async () => "failed", 3, noWait)).toEqual({ ok: false, error: "mutation.indeterminate (still failed)" });
+  });
+
+  test("a delete that lands on a retry, a 404, or a final 4xx is settled without a re-read", async () => {
+    let reads = 0;
+    const recheck = async () => { reads++; return "failed"; };
+    expect(await deleteMachine(answers(indeterminate, ok).send, recheck, 3, noWait)).toEqual({ ok: true, error: null });
+    expect(await deleteMachine(answers({ status: 404, body: { ok: false } }).send, recheck, 3, noWait)).toEqual({ ok: true, error: null });
+    const denied = answers({ status: 403, body: { ok: false, error: { code: "auth.forbidden" } } });
+    expect(await deleteMachine(denied.send, recheck, 3, noWait)).toEqual({ ok: false, error: "auth.forbidden" });
+    expect(denied.sent()).toBe(1);
+    expect(reads).toBe(0);
+  });
+});
+
+describe("held by name family", () => {
+  test("a run's tag, vm id and digits fold into one family", () => {
+    expect(nameFamily("cloud journey auto jr-mx13t8hf")).toBe("cloud journey auto <tag>");
+    expect(nameFamily("cloud start bench jr-abc123 spare 3")).toBe("cloud start bench <tag> spare N");
+    expect(nameFamily("resume vm_0f3c14ed47aab96082ef cell 3600")).toBe("resume <vm> cell N");
+    expect(nameFamily(undefined)).toBe("(no name)");
+    expect(nameFamily("  ")).toBe("(no name)");
+  });
+  test("families sort by count, each with its states, and the summary names them", () => {
+    const rows = [
+      { name: "wake echo jr-a1", status: "running" },
+      { name: "wake echo jr-b2", status: "running" },
+      { name: "wake echo jr-c3", status: "paused" },
+      { name: "cloud journey auto jr-d4", status: "paused" },
+      { status: "running" },
+    ];
+    const f = heldByFamily(rows);
+    expect(f[0]).toEqual({ family: "wake echo <tag>", count: 3, by_status: { running: 2, paused: 1 }, oldest_min: null, active_1h: 0 });
+    expect(f.map((x) => x.family)).toEqual(["wake echo <tag>", "(no name)", "cloud journey auto <tag>"]);
+    expect(heldByFamily(rows, 1)).toHaveLength(1);
+    const md = summaryMarkdown({ backend: "staging", dry_run: false, min_age_hours: 24, scopes: [{ scope: "personal", before: { running: 3 }, families: f, picks: [] }] });
+    expect(md).toContain("| personal | wake echo <tag> | 3 | running 2, paused 1 | ? | 0 |");
+  });
+  test("a family names its oldest row's age and how many were active in the last hour", () => {
+    // Run 46213544972: 44 journey rows held, 0 picked, and nothing said whether they were live runs or leftovers.
+    const now = Date.UTC(2026, 10, 29, 2, 0);
+    const rows = [
+      { name: "cloud journey auto jr-a1", status: "running", created_at: now - 20 * 60_000, last_active_at: now - 60_000 },
+      { name: "cloud journey auto jr-b2", status: "running", created_at: now - 200 * 60_000, last_active_at: now - 2 * 3_600_000 },
+      { name: "cloud journey auto jr-c3", status: "paused", created_at: now - 95 * 60_000 },
+    ];
+    const [f] = heldByFamily(rows, 12, now);
+    expect(f).toEqual({ family: "cloud journey auto <tag>", count: 3, by_status: { running: 2, paused: 1 }, oldest_min: 200, active_1h: 1 });
+    const md = summaryMarkdown({ backend: "staging", dry_run: false, min_age_hours: 24, scopes: [{ scope: "personal", before: {}, families: [f], picks: [] }] });
+    expect(md).toContain("| personal | cloud journey auto <tag> | 3 | running 2, paused 1 | 200 min | 1 |");
+  });
 });

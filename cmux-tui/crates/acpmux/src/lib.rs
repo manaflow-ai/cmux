@@ -14,6 +14,8 @@
 // there, code only its Unix paths reach is unused on Windows.
 #![cfg_attr(not(unix), allow(dead_code, unused_imports, unused_variables, unused_mut))]
 
+pub mod abi_compat;
+pub mod abi_hello;
 pub mod accept_errors;
 pub(crate) mod acp_key_auth;
 pub mod acpmux_mcp;
@@ -59,6 +61,7 @@ pub mod chat_size_fixture;
 pub mod chatgpt;
 pub mod chats;
 pub mod ci_log_cache;
+pub mod cited_memory;
 pub mod class;
 pub mod claude_auth;
 mod claude_cloud_auth;
@@ -90,6 +93,7 @@ mod codex_auth_file;
 pub mod codex_bundle;
 mod codex_cloud_auth;
 pub mod codex_cmux_entry;
+pub mod codex_dedupe;
 pub mod codex_desktop;
 pub mod codex_repo_gate;
 mod codex_signed_out;
@@ -149,11 +153,16 @@ pub mod github_session_env;
 pub mod god_fixture;
 pub mod hypervisor;
 pub mod install_share;
+/// Bounded journal reads reduced once into timestamped replay states.
+pub mod journal_replay;
+pub(crate) mod kept_credential;
 pub mod key_check;
 pub mod memory_follow;
+pub mod model_router;
+pub mod parked_wait;
+pub mod spec_exec;
 mod subscription_store;
 mod subscriptions;
-pub mod model_router;
 /// GitHub's MCP server needs the Cloud agent's unix socket (`github_mcp.rs`): elsewhere it is
 /// never offered, and the command says so.
 #[cfg(not(unix))]
@@ -189,6 +198,8 @@ pub mod harness_limits;
 pub(crate) mod harness_secret_ref;
 pub(crate) mod heap_future;
 pub mod heap_profile;
+pub mod heap_return;
+pub mod heap_sample;
 pub mod heavy_precheck;
 pub(crate) mod home_fs;
 #[cfg(test)]
@@ -212,6 +223,9 @@ pub mod idempotency;
 mod job;
 mod joined_model_plane;
 pub mod terminal_autocompact;
+#[cfg(test)]
+mod unbuffered_json_reads_tests;
+pub mod working_set;
 /// `cmux github` and the GitHub MCP bridge on a joined machine ask its hub (`joined_model_plane`).
 #[cfg(unix)]
 pub use joined_model_plane::install_github_source;
@@ -229,6 +243,8 @@ pub mod link_v2;
 pub(crate) mod linux_sandbox;
 pub mod list_bytes;
 pub mod listener_record;
+/// The TCP ports listening here, numbers only, for the person's other machines (`listening_ports.rs`).
+pub mod listening_ports;
 pub mod live_models;
 pub mod local_stream;
 pub mod log_keep;
@@ -324,6 +340,7 @@ pub mod plan_build_records;
 mod platform;
 pub mod pr_poller;
 pub mod pricing;
+mod private_file;
 pub mod probe_cleanup;
 pub mod probe_prompt;
 pub mod proc_exit;
@@ -359,7 +376,6 @@ pub mod review_brief;
 pub mod route_account;
 mod route_probe;
 pub mod route_shadow;
-mod router_socket;
 pub mod routes;
 pub mod rows;
 pub mod rpc;
@@ -386,6 +402,7 @@ mod session_handle;
 pub mod session_icon;
 pub mod session_identity;
 pub mod session_liveness;
+pub mod session_manifest;
 pub mod session_name;
 pub mod session_order;
 mod session_scope;
@@ -430,6 +447,7 @@ pub mod sr2_priority;
 pub mod ssh_config_hosts;
 pub(crate) mod ssh_forward;
 pub(crate) mod ssh_forward_owners;
+pub mod start_refusals;
 pub mod stash;
 pub mod stats;
 pub(crate) mod stderr;

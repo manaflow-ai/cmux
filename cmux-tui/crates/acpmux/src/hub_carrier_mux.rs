@@ -485,6 +485,19 @@ impl Mux {
                 }
                 Err(refusal) => refuse(refusal).await,
             },
+            // This machine's iroh address, one record, then the stream ends.
+            Ok(CircuitService::IrohAddr) => match incoming.carrier.iroh_addr_record() {
+                Some(record) => {
+                    let (mut ours, theirs) = tokio::io::duplex(record.len().max(1));
+                    use tokio::io::AsyncWriteExt;
+                    let _ = ours.write_all(&record).await;
+                    drop(ours);
+                    self.carry_admitted(id, theirs, events, credit).await
+                }
+                None => {
+                    refuse(ServiceRefusal::new("service.off", "iroh is off on this machine")).await
+                }
+            },
             Ok(CircuitService::Consent) => match incoming.consent(from).await {
                 Ok((local, serving)) => {
                     tokio::join!(serving, self.carry_admitted(id, local, events, credit));
@@ -702,8 +715,10 @@ impl Mux {
     }
 
     /// The dialer's keepalive and idle close, until the circuit closes or `owner` (the carrier)
-    /// is gone.
+    /// is gone. A circuit carrying a stream is pinged every `every`; an idle one only every
+    /// [`IDLE_KEEPALIVE`] ([`keepalive_tick`]), so a paused far machine is not woken twice a minute.
     async fn keep(self: Arc<Self>, owner: Weak<()>, every: Duration, idle: Duration) {
+        let mut pinged = Instant::now();
         loop {
             tokio::select! {
                 _ = tokio::time::sleep(every) => {}
@@ -713,6 +728,12 @@ impl Mux {
                 return;
             }
             let quiet = self.quiet_for() >= idle;
+            let tick = keepalive_tick(
+                self.streams() > 0 || self.quiet_since().elapsed() < every * 2,
+                self.heard().elapsed(),
+                pinged.elapsed(),
+                every,
+            );
             // Every close says why at info: a kept circuit that ends early costs the next dial a
             // whole new handshake (0.6 s against 0.07 s), and the reason was debug-only.
             let why = if owner.upgrade().is_none() {
@@ -721,7 +742,7 @@ impl Mux {
             } else if quiet {
                 self.reopen.store(false, Ordering::SeqCst);
                 Some(format!("no stream for {} s", idle.as_secs()))
-            } else if self.heard().elapsed() >= every * 2 {
+            } else if tick == KeepaliveTick::Dead {
                 Some(format!("nothing heard for {} s", self.heard().elapsed().as_secs()))
             } else {
                 None
@@ -731,6 +752,10 @@ impl Mux {
                 self.close().await;
                 return;
             }
+            if tick != KeepaliveTick::Ping {
+                continue;
+            }
+            pinged = Instant::now();
             if let Err(e) = self.send(PING, 0, &[]).await {
                 tracing::info!("hub carrier: closing a kept circuit: its keepalive failed: {e}");
                 self.close().await;
@@ -738,6 +763,49 @@ impl Mux {
             }
         }
     }
+
+    fn quiet_since(&self) -> Instant {
+        *self.quiet_since.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// How often the dialer pings a kept circuit with no stream: just under the relay's 10 min
+/// circuit idle close (`relays/cloudflare-do/src/abuse.rs` `CIRCUIT_IDLE_TIMEOUT_MS`), so the
+/// circuit stays open. Freestyle resumes a paused VM on any inbound packet; the 30 s ping every
+/// fleet machine's kept circuit sent woke a paused machine every 30 s (hq#38778: one machine
+/// woken and repaused 188 times in 93 min, `person_pause_rewoken` about 31 s apart). A dial on an
+/// idle circuit whose far end went away meanwhile hedges onto a fresh one in [`KEPT_HEDGE`]
+/// (`hub_carrier_kept_hedge.rs`), so the slow ping costs a dead link 0.5 s, not a whole timeout.
+///
+/// [`KEPT_HEDGE`]: super::kept_hedge::KEPT_HEDGE
+pub(crate) const IDLE_KEEPALIVE: Duration = Duration::from_secs(9 * 60);
+
+/// What one tick of a kept circuit's keepalive does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KeepaliveTick {
+    /// Send a PING.
+    Ping,
+    /// Send nothing: an idle circuit between its slow pings.
+    Wait,
+    /// Close it: its last ping went unanswered for two periods.
+    Dead,
+}
+
+/// One keepalive tick, every `every`. `busy`: a stream rides the circuit or ended under two
+/// periods ago. `heard`: since any record came in. `pinged`: since the dialer's last PING (or the
+/// circuit opened). A circuit is dead when nothing came back for two periods after a ping; an idle
+/// one is pinged only every [`IDLE_KEEPALIVE`], since every packet wakes a paused far machine.
+pub(crate) fn keepalive_tick(
+    busy: bool,
+    heard: Duration,
+    pinged: Duration,
+    every: Duration,
+) -> KeepaliveTick {
+    let ping_unanswered = heard > pinged;
+    if heard >= every * 2 && (busy || (ping_unanswered && pinged >= every * 2)) {
+        return KeepaliveTick::Dead;
+    }
+    if busy || pinged + every > IDLE_KEEPALIVE { KeepaliveTick::Ping } else { KeepaliveTick::Wait }
 }
 
 /// Run the carrier's reopen loop ([`super::HubCarrier::keep_reopening`]) under this scope.
@@ -790,6 +858,19 @@ pub(crate) struct Kept {
     pub(crate) reopen_wait: Duration,
     /// The slot is held (`hub_carrier_hold.rs`): every circuit opened on it is held.
     pub(crate) held: bool,
+    /// A kept circuit from before this daemon's restart that did not open again at start
+    /// (`hub_carrier_kept_saved.rs`), as the instant its last stream ended: the reopen pass
+    /// keeps trying it on `path`, backing off as for a circuit that ended under it, until it
+    /// would have idled out. Before, one failed try at start lost it for good, and the next call
+    /// to that machine paid a whole new circuit (2026-11-27: 17 of 84 after one restart).
+    pub(crate) saved_since: Option<Instant>,
+}
+
+impl Kept {
+    /// A saved circuit still to open: no circuit in the slot, and one waiting from before.
+    pub(crate) fn saved_waiting(&self) -> bool {
+        self.live.is_none() && self.saved_since.is_some() && self.path.is_some()
+    }
 }
 
 /// The longest wait between two tries to open a kept circuit again that ended under its dialer.
@@ -872,6 +953,7 @@ impl KeptCircuits {
             let waiting = |until: Option<Instant>| until.is_some_and(|at| now < at);
             kept.live.is_some()
                 || kept.held
+                || kept.saved_waiting()
                 || waiting(kept.no_mux_until)
                 || waiting(kept.no_acpmux_until)
                 || waiting(kept.reopen_at)
@@ -885,8 +967,9 @@ impl KeptCircuits {
         by_machine
             .iter()
             .filter(|(_, slot)| {
-                slot.try_lock()
-                    .is_ok_and(|kept| kept.live.as_ref().is_some_and(|mux| mux.wants_reopen()))
+                slot.try_lock().is_ok_and(|kept| {
+                    kept.live.as_ref().is_some_and(|mux| mux.wants_reopen()) || kept.saved_waiting()
+                })
             })
             .map(|((daemon, lane), slot)| (daemon.clone(), *lane, slot.clone()))
             .collect()
@@ -917,6 +1000,11 @@ impl KeptCircuits {
             .iter()
             .filter_map(|((daemon, lane), slot)| {
                 let kept = slot.try_lock().ok()?;
+                // One from before still opening is written down again, so a second restart
+                // meanwhile does not lose it either.
+                if kept.saved_waiting() {
+                    return Some((daemon.clone(), *lane, kept.path?, kept.saved_since?.elapsed()));
+                }
                 let mux = kept.live.as_ref().filter(|mux| !mux.is_closed())?;
                 Some((daemon.clone(), *lane, kept.path?, mux.quiet_for()))
             })
@@ -1095,3 +1183,7 @@ mod live {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "hub_carrier_idle_keepalive_tests.rs"]
+mod idle_keepalive_tests;

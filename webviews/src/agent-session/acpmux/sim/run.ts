@@ -12,7 +12,13 @@
 import { AcpmuxDirectClient, type EventRecord } from "../direct";
 import { preserveScrollAnchorTop } from "../conversation/scrollAnchor";
 import { turnViewFrom, type TurnView } from "../conversation/turns";
-import { layoutConversation, type AcpmuxRow, type AcpmuxSnapshot, type ConversationLayout } from "../model";
+import {
+  layoutConversation,
+  type AcpmuxRow,
+  type AcpmuxSnapshot,
+  type ConversationLayout,
+  rowFrameKey,
+} from "../model";
 import { acpmuxSendCall } from "../conversation/acpmuxSends";
 import {
   MARK_STEP,
@@ -69,6 +75,18 @@ export type RowProbe = {
   drawnGap?: number;
 };
 
+/** A closed run can split when a new row separates its members. Each old member must still be drawn or grouped. */
+export function backgroundRunRemapped(
+  previous: Pick<AcpmuxRow, "id" | "backgroundRun" | "foldOpen">,
+  drawn: ReadonlyMap<string, unknown>,
+  grouped: ReadonlySet<string>,
+): boolean {
+  if (previous.foldOpen) return false;
+  if (!previous.backgroundRun) return grouped.has(previous.id);
+  const members = previous.backgroundRun.rows;
+  return members.length > 0 && members.every((id) => drawn.has(id) || grouped.has(id));
+}
+
 /** A row that folded away or closed: when, and why that is or is not allowed. */
 export type FoldEvent = {
   id: string;
@@ -99,6 +117,7 @@ export type Violation = {
     | "d-started-lines"
     | "d-action-only"
     | "d-steer-order"
+    | "d-row-key"
     | IntegrityRule;
   step: number;
   at: number;
@@ -366,6 +385,7 @@ export function createSimulation(scenario: SimScenario, options: SimOptions = {}
     let prevDrawn: RowProbe | undefined;
     for (let at = stable - 1; at >= 0 && !prevDrawn; at -= 1) prevDrawn = probeAt[at];
     const now = new Map<string, { row: AcpmuxRow; fold: string; index: number }>();
+    const grouped = new Set<string>();
     for (let at = stable; at < rows.length; at += 1) {
       const row = rows[at]!;
       // A live line's id ("thinking-live") is reused by every turn: it belongs to the running one.
@@ -373,6 +393,9 @@ export function createSimulation(scenario: SimScenario, options: SimOptions = {}
       const own = rowTurn.get(row.id)!;
       const fold = foldOf(row);
       now.set(row.id, { row, fold, index: at });
+      if (row.backgroundRun && !row.foldOpen) {
+        for (const member of row.backgroundRun.rows) grouped.add(member);
+      }
       if (measured ? !measured[at] : layout.heights[at] === 0) continue;
       const probe: RowProbe = { id: row.id, kind: row.kind, turn: own, gap: layout.gaps?.[at] ?? 0, fold };
       if (isLive(row)) probe.live = true;
@@ -547,7 +570,7 @@ export function createSimulation(scenario: SimScenario, options: SimOptions = {}
         const answering = rows.some((row) => rowTurn.get(row.id) === own && row.assistantPhase === "final_answer");
         // acpmux replaced the message (`message_superseded`, a harness retry): its rows go by design.
         const superseded = step.type === "event" && bySeq.get(step.seq)?.kind === "message_superseded";
-        if (remapped || superseded) verdict = "remapped";
+        if (remapped || superseded || (hidden && backgroundRunRemapped(was.row, now, grouped))) verdict = "remapped";
         else if (answering) verdict = "final-answer";
         else if (was.row.kind !== "assistant" && laterSibling) verdict = "sibling";
         else verdict = "violation";
@@ -598,6 +621,17 @@ export function createSimulation(scenario: SimScenario, options: SimOptions = {}
     // MY STEER WENT UNDER IT".
     if (rows.length > 0) drewRows = true;
     else if (drewRows) flag("d-blank", "", "the chat drew no row after it drew some");
+    // (d) two rows the transcript draws under one React key (`rowFrameKey`): React keeps one element for
+    // both, and the other stays painted where it was placed before, over the rows that took its place
+    // (cmux#59809: a second "Worked for" of one background turn drawn across a bullet of the reply).
+    {
+      const keys = new Set<string>();
+      for (const row of rows) {
+        const key = rowFrameKey(row);
+        if (keys.has(key)) flag("d-row-key", row.id, `a second row under the key ${key}`);
+        keys.add(key);
+      }
+    }
     // A prepend (including the first turn's date line appearing after an hour) moves document
     // coordinates. VirtualTranscript holds the first visible row at its old viewport position.
     // Probe from the top so a change below that row still registers as movement.
