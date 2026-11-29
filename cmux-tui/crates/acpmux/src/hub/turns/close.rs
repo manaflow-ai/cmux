@@ -189,7 +189,12 @@ impl Hub {
                 .is_some_and(|c| c.family() == crate::agent_credentials::Family::Copilot)
             {
                 *credential = None;
+                crate::kept_credential::forget(&session.id);
             }
+        }
+        // A purged chat is never started again: its kept credential goes (`kept_credential.rs`).
+        if purge {
+            crate::kept_credential::forget(&session.id);
         }
         // The session's Claude Code MCP config holds the helper token.
         crate::agent_tools::remove_mcp_config(&crate::config::home(), &session.id);

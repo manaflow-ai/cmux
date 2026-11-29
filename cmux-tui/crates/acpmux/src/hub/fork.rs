@@ -1206,6 +1206,9 @@ impl Hub {
             });
         meta.owner_credential = carried.is_some();
         let new = self.make_session(meta);
+        if let Some(credential) = &carried {
+            crate::kept_credential::keep(&new.id, credential);
+        }
         *new.credential.lock().unwrap_or_else(|e| e.into_inner()) = carried;
         match made {
             Made::ClaudeResume => *new.fork_from.lock().unwrap() = Some(sid.clone()),

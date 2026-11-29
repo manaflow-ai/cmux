@@ -517,6 +517,11 @@ impl Hub {
                 session.start_for.store(start_for, Ordering::SeqCst);
             }
             // Before the session is published, so its first spawn already has it; memory only.
+            if let Some(credential) = &credential {
+                // Kept outside this daemon's memory from the start: a restart before the first
+                // reply (an update's, a service restart) reads it back (`kept_credential.rs`).
+                crate::kept_credential::keep(&id, credential);
+            }
             *session.credential.lock().unwrap_or_else(|e| e.into_inner()) = credential;
             *session.fork_from.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
                 fork_from.clone();

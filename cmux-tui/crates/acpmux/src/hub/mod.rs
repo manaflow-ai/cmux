@@ -2829,7 +2829,7 @@ impl Hub {
         self.child_tags.note(&session);
         // Its pull requests wait for a review verdict (`review_queue.rs`).
         self.note_session_prs(&session);
-        self.restore_kept_credential(&session, hibernated_at);
+        self.restore_kept_credential(&session);
         session
     }
 
