@@ -2773,6 +2773,10 @@ name = "swift:UiActionsHost"
 paths = ["Prototypes/UiLayerHost/Sources/UiActionsHost/**"]
 
 [[unit]]
+name = "swift:UiAccountsHost"
+paths = ["Prototypes/UiLayerHost/Sources/UiAccountsHost/**"]
+
+[[unit]]
 name = "swift:UiCloudHost"
 paths = ["Prototypes/UiLayerHost/Sources/UiCloudHost/**"]
 
