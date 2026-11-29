@@ -176,20 +176,52 @@ pub(crate) const PROMPT_BYTES: usize = 64 * 1024;
 /// What a prompt sent over the link came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SendFailure {
-    /// Nothing reached the chat: no socket, no capability, a refusal. The same prompt may go another way.
+    /// The prompt did not reach the chat: no socket, no capability, a refusal. The same prompt may go another way,
+    /// after any setting asked with it is set that way too (one may or may not have been taken).
     NotSent(String),
     /// The prompt frame was written and no answer came: it may have been taken, so it is not sent again.
     Unsure(String),
 }
 
-/// One prompt to the chat tab `surface` over the machine's link (`identify`, `agent-session-attach` with a
-/// one-record page, `agent-session-prompt`): one round trip on the link the app already holds, instead of a
-/// `cloud exec` that starts two processes on the machine. Answers the daemon's `{prompt_id, turn_id, queued}`.
+/// The capability a daemon serves the attached chat's settings under (`agent-session-set-mode`,
+/// `agent-session-set-config`; cmux-tui-core `AGENT_SESSION_SETTINGS_CAPABILITY`).
+const SETTINGS: &str = "agent-session-settings-v1";
+
+/// One composer pick (`--mode`, `--effort`) for the attached chat, set before its prompt ([`send`]): `mode` as
+/// `agent-session-set-mode` (acpmux `session/set_mode`), any other key as `agent-session-set-config` with that
+/// config id (`session/set_config_option`), as the guest's `acp session set KEY=VALUE` sets them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Setting {
+    pub key: &'static str,
+    pub value: String,
+}
+
+impl Setting {
+    /// The setting's request on tab `surface`, its id `set-KEY`.
+    pub(crate) fn frame(&self, surface: u64) -> Value {
+        let id = format!("set-{}", self.key);
+        match self.key {
+            "mode" => json!({"id": id, "cmd": "agent-session-set-mode", "surface": surface,
+                             "mode_id": self.value}),
+            key => json!({"id": id, "cmd": "agent-session-set-config", "surface": surface,
+                          "config_id": key, "value": self.value}),
+        }
+    }
+}
+
+/// `settings`, then one prompt (`prompt`: its id and text), to the chat tab `surface` over the machine's link
+/// (`identify`, `agent-session-attach` with a one-record page, each setting in order, `agent-session-prompt`): one
+/// round trip on the link the app already holds, instead of a `cloud exec` that starts two processes on the machine
+/// for each. Each request waits for its answer before the next goes, so the prompt runs only once every setting was
+/// taken. Answers the daemon's `{prompt_id, turn_id, queued}` (`null` with no prompt).
+///
+/// `Unsure` only once the prompt frame was written, so every setting was taken then; any failure before it is
+/// `NotSent`, and a setting may or may not have been taken: the caller sets them another way before the prompt.
 pub(crate) fn send(
     socket: &Path,
     surface: u64,
-    prompt_id: &str,
-    text: &str,
+    settings: &[Setting],
+    prompt: Option<(&str, &str)>,
     wait: Duration,
 ) -> Result<Value, SendFailure> {
     let deadline = Instant::now() + wait;
@@ -213,7 +245,7 @@ pub(crate) fn send(
                 continue;
             }
             if answer.get("ok") == Some(&Value::Bool(false)) {
-                // A refusal is an answer: the prompt did not go in.
+                // A refusal is an answer: the prompt (or setting) did not go in.
                 return Err(SendFailure::NotSent(format!(
                     "{id} refused: {}",
                     answer.get("error").unwrap_or(&Value::Null)
@@ -223,19 +255,30 @@ pub(crate) fn send(
         }
     };
     let identity = ask(json!({"id": "identify", "cmd": "identify"}), false)?;
-    let serves = identity
-        .get("capabilities")
-        .and_then(Value::as_array)
-        .is_some_and(|names| names.iter().any(|name| name == ATTACH));
-    if !serves {
+    let serves = |capability: &str| {
+        identity
+            .get("capabilities")
+            .and_then(Value::as_array)
+            .is_some_and(|names| names.iter().any(|name| name == capability))
+    };
+    if !serves(ATTACH) {
         return Err(SendFailure::NotSent(
             "the machine's daemon does not serve agent-session-attach".into(),
         ));
+    }
+    if !settings.is_empty() && !serves(SETTINGS) {
+        return Err(SendFailure::NotSent(format!(
+            "the machine's daemon does not serve {SETTINGS}"
+        )));
     }
     ask(
         json!({"id": "attach", "cmd": "agent-session-attach", "surface": surface, "limit": 1}),
         false,
     )?;
+    for setting in settings {
+        ask(setting.frame(surface), false)?;
+    }
+    let Some((prompt_id, text)) = prompt else { return Ok(Value::Null) };
     ask(
         json!({"id": "prompt", "cmd": "agent-session-prompt", "surface": surface,
                "prompt_id": prompt_id, "text": text}),

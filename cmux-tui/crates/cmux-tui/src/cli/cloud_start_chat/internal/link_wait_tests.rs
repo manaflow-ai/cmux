@@ -168,7 +168,7 @@ fn a_daemon_without_attach_is_refused_before_any_attach() {
 #[test]
 fn a_prompt_goes_after_identify_and_attach_and_answers_the_daemons_receipt() {
     let (_dir, path) = daemon(&[ATTACH], json!({"events": [], "hasMore": false}), vec![]);
-    let answer = send(&path, 7, "p1", "hello", Duration::from_secs(5)).unwrap();
+    let answer = send(&path, 7, &[], Some(("p1", "hello")), Duration::from_secs(5)).unwrap();
     assert_eq!(answer, json!({}));
 }
 
@@ -176,7 +176,7 @@ fn a_prompt_goes_after_identify_and_attach_and_answers_the_daemons_receipt() {
 fn a_daemon_without_attach_is_not_sent_to() {
     let (_dir, path) = daemon(&[], json!({}), vec![]);
     assert!(matches!(
-        send(&path, 7, "p1", "hello", Duration::from_secs(5)),
+        send(&path, 7, &[], Some(("p1", "hello")), Duration::from_secs(5)),
         Err(SendFailure::NotSent(_))
     ));
 }
@@ -185,7 +185,7 @@ fn a_daemon_without_attach_is_not_sent_to() {
 fn no_socket_is_not_sent_and_a_silent_prompt_is_unsure() {
     let dir = tempfile::tempdir().unwrap();
     assert!(matches!(
-        send(&dir.path().join("none.sock"), 7, "p1", "x", Duration::from_secs(1)),
+        send(&dir.path().join("none.sock"), 7, &[], Some(("p1", "x")), Duration::from_secs(1)),
         Err(SendFailure::NotSent(_))
     ));
     // A daemon that answers identify and attach, then says nothing to the prompt.
@@ -208,7 +208,108 @@ fn no_socket_is_not_sent_and_a_silent_prompt_is_unsure() {
         }
     });
     assert!(matches!(
-        send(&path, 7, "p1", "x", Duration::from_millis(300)),
+        send(&path, 7, &[], Some(("p1", "x")), Duration::from_millis(300)),
         Err(SendFailure::Unsure(_))
     ));
+}
+
+/// A daemon that serves `capabilities`, refuses the command `refuse`, and hands back every request it read.
+fn recording(
+    capabilities: &'static [&'static str],
+    refuse: Option<&'static str>,
+) -> (tempfile::TempDir, std::path::PathBuf, std::thread::JoinHandle<Vec<Value>>) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("link.sock");
+    let listener = UnixListener::bind(&path).unwrap();
+    let requests = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut writer = stream.try_clone().unwrap();
+        let mut lines = BufReader::new(stream);
+        let mut line = String::new();
+        let mut seen = Vec::new();
+        while lines.read_line(&mut line).unwrap_or(0) > 0 {
+            let request: Value = serde_json::from_str(line.trim()).unwrap();
+            line.clear();
+            let answer = if request["cmd"].as_str() == refuse {
+                json!({"id": request["id"], "ok": false, "error": {"code": "agent_session.refused"}})
+            } else if request["cmd"] == "identify" {
+                json!({"id": request["id"], "ok": true, "data": {"capabilities": capabilities}})
+            } else {
+                json!({"id": request["id"], "ok": true, "data": {}})
+            };
+            seen.push(request);
+            writeln!(writer, "{answer}").unwrap();
+        }
+        seen
+    });
+    (dir, path, requests)
+}
+
+fn picks() -> Vec<Setting> {
+    vec![
+        Setting { key: "mode", value: "plan".into() },
+        Setting { key: "effort", value: "low".into() },
+    ]
+}
+
+/// Each setting goes after the attach and before the prompt, each answered before the next goes: the prompt runs
+/// only at the effort and mode asked.
+#[test]
+fn settings_go_in_order_before_the_prompt_on_one_connection() {
+    let (_dir, path, requests) = recording(&[ATTACH, SETTINGS], None);
+    send(&path, 7, &picks(), Some(("p1", "hello")), Duration::from_secs(5)).unwrap();
+    let seen = requests.join().unwrap();
+    let commands: Vec<&str> = seen.iter().map(|r| r["cmd"].as_str().unwrap()).collect();
+    assert_eq!(
+        commands,
+        [
+            "identify",
+            "agent-session-attach",
+            "agent-session-set-mode",
+            "agent-session-set-config",
+            "agent-session-prompt"
+        ]
+    );
+    assert_eq!(seen[2]["mode_id"], "plan");
+    assert_eq!(
+        (seen[3]["config_id"].as_str(), seen[3]["value"].as_str()),
+        (Some("effort"), Some("low"))
+    );
+    assert_eq!(seen[4]["text"], "hello");
+}
+
+/// Settings alone (no prompt): answered `null`, no prompt frame.
+#[test]
+fn settings_alone_send_no_prompt() {
+    let (_dir, path, requests) = recording(&[ATTACH, SETTINGS], None);
+    assert_eq!(send(&path, 7, &picks(), None, Duration::from_secs(5)), Ok(Value::Null));
+    let seen = requests.join().unwrap();
+    assert!(seen.iter().all(|r| r["cmd"] != "agent-session-prompt"), "{seen:?}");
+}
+
+/// A daemon without the settings capability, or one that refuses a setting: the prompt is never written, and the
+/// failure is `NotSent` so the caller sets the settings another way first.
+#[test]
+fn an_unserved_or_refused_setting_never_sends_the_prompt() {
+    let (_dir, path, requests) = recording(&[ATTACH], None);
+    let sent = send(&path, 7, &picks(), Some(("p1", "hello")), Duration::from_secs(5));
+    assert!(matches!(sent, Err(SendFailure::NotSent(_))), "{sent:?}");
+    let commands: Vec<Value> =
+        requests.join().unwrap().into_iter().map(|r| r["cmd"].clone()).collect();
+    assert_eq!(commands, [json!("identify")]);
+
+    let (_dir, path, requests) = recording(&[ATTACH, SETTINGS], Some("agent-session-set-config"));
+    let sent = send(&path, 7, &picks(), Some(("p1", "hello")), Duration::from_secs(5));
+    assert!(matches!(sent, Err(SendFailure::NotSent(_))), "{sent:?}");
+    let seen = requests.join().unwrap();
+    assert!(seen.iter().all(|r| r["cmd"] != "agent-session-prompt"), "{seen:?}");
+}
+
+/// No settings asked: an older daemon without the settings capability still takes the prompt.
+#[test]
+fn no_settings_need_no_settings_capability() {
+    let (_dir, path, requests) = recording(&[ATTACH], None);
+    send(&path, 7, &[], Some(("p1", "hello")), Duration::from_secs(5)).unwrap();
+    let seen = requests.join().unwrap();
+    assert_eq!(seen.last().unwrap()["cmd"], "agent-session-prompt");
 }

@@ -217,7 +217,9 @@ pub(super) fn start(global: &GlobalArgs, request: &Request) -> i32 {
     }
     // A folder's size never stops a start: one past what a copy sends whole goes as a first pass
     // (`size_cap`; Leo, 2026-11-15: "why are you guys still blocking on these?").
-    let mut runner = SelfRunner::new(global);
+    // The machine list the caller just read (`cmux chat --on vm:NAME`, chat_start.rs) is this start's first read.
+    let listed = recent_list(&mut lock_list(), Instant::now(), true);
+    let mut runner = SelfRunner::new(global).listed(listed);
     // No app named and a cmux credential in the environment: the cmux API answers the app's
     // verbs (direct.rs), so a machine with no signed-in app starts the same chat.
     let outcome = match direct::Route::choose(global, |key| std::env::var(key).ok()) {
@@ -451,10 +453,53 @@ pub(super) fn app_signed_in(global: &GlobalArgs) -> bool {
         .is_ok_and(|listed| listed.pointer("/account/signed_in") != Some(&Value::Bool(false)))
 }
 
-/// The app's `cloud list-machines` answer, or its error.
+/// The app's `cloud list-machines` answer, or its error. A list this process read within [`LIST_REUSE`] answers
+/// again (`cmux chat --on cloud` asks whether it is signed in, then for its VMs: one read).
 pub(super) fn app_machines(global: &GlobalArgs) -> Result<Value, Value> {
+    let now = Instant::now();
+    if let Some(ran) = recent_list(&mut lock_list(), now, false) {
+        return step_result(&ran);
+    }
     let mut runner = SelfRunner::new(global);
-    step_result(&runner.cmux(&words(&["cloud", "list-machines", "--json"])))
+    let ran = runner.cmux(&list_machines());
+    if ran.code == 0 {
+        *lock_list() = Some((now, ran.clone()));
+    }
+    step_result(&ran)
+}
+
+/// `cloud list-machines --json`, the step every start reads first.
+fn list_machines() -> Vec<String> {
+    words(&["cloud", "list-machines", "--json"])
+}
+
+/// The app's machine list this process read last with [`app_machines`], and when it asked.
+static LAST_LIST: std::sync::Mutex<Option<(Instant, Ran)>> = std::sync::Mutex::new(None);
+
+/// How long a list [`app_machines`] read stands for the app's list: `cmux chat --on vm:NAME` reads it to find the
+/// VM and starts at once, and that start takes it as its own first read ([`start`]) instead of a second
+/// `cloud list-machines` child (up to 1.7 s measured). The app's list moves on a refresh, which this short a reuse
+/// races no more than a second read would.
+pub(super) const LIST_REUSE: Duration = Duration::from_secs(2);
+
+fn lock_list() -> std::sync::MutexGuard<'static, Option<(Instant, Ran)>> {
+    LAST_LIST.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The list `kept` holds when it was asked within [`LIST_REUSE`] of `now`; `take` leaves none behind, so it
+/// answers one start once.
+pub(super) fn recent_list(
+    kept: &mut Option<(Instant, Ran)>,
+    now: Instant,
+    take: bool,
+) -> Option<Ran> {
+    let fresh =
+        kept.as_ref().is_some_and(|(asked, _)| now.saturating_duration_since(*asked) < LIST_REUSE);
+    match (fresh, take) {
+        (false, _) => None,
+        (true, true) => kept.take().map(|(_, ran)| ran),
+        (true, false) => kept.as_ref().map(|(_, ran)| ran.clone()),
+    }
 }
 
 /// One app Cloud verb run as this binary's own `--json` step: its `result`, or its error object
@@ -816,16 +861,17 @@ pub(super) trait Runner {
     ) -> Result<Value, link_wait::Failure> {
         link_wait::observe(std::path::Path::new(socket), surface, after, wait)
     }
-    /// The first prompt to a chat tab over the machine's link stream `socket` ([`link_wait::send`]).
+    /// `settings`, then the first prompt (its id and text), to a chat tab over the machine's link stream `socket`
+    /// ([`link_wait::send`]).
     fn send_link(
         &mut self,
         socket: &str,
         surface: u64,
-        prompt_id: &str,
-        text: &str,
+        settings: &[link_wait::Setting],
+        prompt: Option<(&str, &str)>,
         wait: Duration,
     ) -> Result<Value, link_wait::SendFailure> {
-        link_wait::send(std::path::Path::new(socket), surface, prompt_id, text, wait)
+        link_wait::send(std::path::Path::new(socket), surface, settings, prompt, wait)
     }
     /// The copy of `folder` (a `--from-folder`), estimated and decided (whole, first pass or seed)
     /// before any machine is made for it (link/sync_cli/estimate.rs): `null` when it could not be
@@ -842,11 +888,26 @@ pub(super) struct SelfRunner {
     exe: Option<std::path::PathBuf>,
     /// [`Runner::until`]: `None` for every caller but the carrier fault drill, which runs each step as before.
     until: Option<Instant>,
+    /// The app's machine list just read for this start ([`app_machines`]): the answer to the start's first
+    /// `cloud list-machines`, once, with no child. Every later read asks the app.
+    listed: Option<Ran>,
 }
 
 impl SelfRunner {
     pub(super) fn new(global: &GlobalArgs) -> Self {
-        Self { globals: forwarded_globals(global), global: global.clone(), exe: None, until: None }
+        Self {
+            globals: forwarded_globals(global),
+            global: global.clone(),
+            exe: None,
+            until: None,
+            listed: None,
+        }
+    }
+
+    /// The same runner, whose first `cloud list-machines` answers `listed` ([`SelfRunner::listed`]).
+    pub(super) fn listed(mut self, listed: Option<Ran>) -> Self {
+        self.listed = listed;
+        self
     }
 
     /// The same runner, each of whose steps ends by `until` ([`Runner::until`]).
@@ -885,6 +946,9 @@ impl SelfRunner {
 
 impl Runner for SelfRunner {
     fn cmux(&mut self, args: &[String]) -> Ran {
+        if self.listed.is_some() && args == list_machines().as_slice() {
+            return self.listed.take().unwrap_or_default();
+        }
         let mut command = match self.step(args) {
             Ok(command) => command,
             Err(ran) => return ran,
@@ -1650,13 +1714,15 @@ impl Runner for Timed<'_> {
         &mut self,
         socket: &str,
         surface: u64,
-        prompt_id: &str,
-        text: &str,
+        settings: &[link_wait::Setting],
+        prompt: Option<(&str, &str)>,
         wait: Duration,
     ) -> Result<Value, link_wait::SendFailure> {
         let from = self.inner.now();
-        let answer = self.inner.send_link(socket, surface, prompt_id, text, wait);
-        self.mark("link send", from, i32::from(answer.is_err()));
+        let sends = prompt.is_some();
+        let answer = self.inner.send_link(socket, surface, settings, prompt, wait);
+        let step = if sends { "link send" } else { "link settings" };
+        self.mark(step, from, i32::from(answer.is_err()));
         answer
     }
 
@@ -1942,12 +2008,17 @@ fn steps(
     if let Err(outcome) = machine_on_account(runner, request, machine_id, deadline) {
         return outcome;
     }
-    // The composer's effort and mode picks, on the session before anything is sent to it.
-    if let Err(outcome) = apply_settings(runner, request, machine_id, session, &answer, deadline) {
-        return outcome;
-    }
-
+    // The composer's effort and mode picks go on the session before anything is sent to it: with a prompt, in the
+    // same link round trip as the prompt ([`send_prompt`]); without one, here.
+    let tab = internal::chat_tab(&started);
     let Some(prompt) = request.prompt.as_deref() else {
+        match apply_settings(runner, request, machine_id, session, tab, &answer, deadline) {
+            Ok(Some(route)) => {
+                answer.set("settings_route", json!(route));
+            }
+            Ok(None) => {}
+            Err(outcome) => return outcome,
+        }
         // No prompt: the chat is ready once start-session returned; `--wait` has no turn to wait on.
         let ready_ms = runner.now().saturating_duration_since(began).as_millis();
         answer.set("sent", json!(false));
@@ -1970,7 +2041,6 @@ fn steps(
     if deadline.passed(runner) {
         return out_of_time(request, &Machine::Target(machine_id.to_owned()), answer);
     }
-    let tab = internal::chat_tab(&started);
     send_prompt(
         runner,
         request,
@@ -2134,20 +2204,40 @@ pub(super) fn settings_script(request: &Request, session: &str) -> Option<String
     Some(format!("{GUEST_PRELUDE}echo @@set; {}; x=$?; echo \"@@exit $x\"", sets.join(" && ")))
 }
 
-/// Step 3b, `--effort` and `--mode` on the new session (the composer's picks, applied as its
-/// chip would), in one exec before the first prompt. A refusal fails the start with the chat's
-/// answer so far, so nothing runs at an effort or in a mode that was not asked for.
+/// `request`'s effort and mode as the link sets them ([`link_wait::Setting`]), in [`settings_script`]'s order: mode
+/// first. Empty when neither is asked.
+pub(super) fn link_settings(request: &Request) -> Vec<link_wait::Setting> {
+    [("mode", &request.mode), ("effort", &request.effort)]
+        .into_iter()
+        .filter_map(|(key, value)| {
+            value.as_ref().map(|value| link_wait::Setting { key, value: value.clone() })
+        })
+        .collect()
+}
+
+/// Step 3b, `--effort` and `--mode` on the new session (the composer's picks, applied as its chip would), before
+/// the first prompt: over the machine's link when the chat's tab `tab` is known (one round trip in the app's held
+/// link), else, or when the link does not take them, in one exec ([`settings_script`]). A refusal there fails the
+/// start with the chat's answer so far, so nothing runs at an effort or in a mode that was not asked for. Answers
+/// how they went (`link` or `exec`), None when neither was asked.
 fn apply_settings(
     runner: &mut dyn Runner,
     request: &Request,
     machine_id: &str,
     session: &str,
+    tab: Option<u64>,
     answer: &Value,
     deadline: Deadline,
-) -> Result<(), Outcome> {
-    let Some(script) = settings_script(request, session) else { return Ok(()) };
+) -> Result<Option<&'static str>, Outcome> {
+    let Some(script) = settings_script(request, session) else { return Ok(None) };
     if deadline.passed(runner) {
         return Err(out_of_time(request, &Machine::Target(machine_id.to_owned()), answer.clone()));
+    }
+    // Any link failure leaves a setting maybe untaken: the exec below sets them all (setting one twice is the same).
+    if let Some(tab) = tab
+        && send_over_link(runner, machine_id, tab, &link_settings(request), None, deadline).is_ok()
+    {
+        return Ok(Some("link"));
     }
     let refused = |words: String| {
         failed(
@@ -2166,7 +2256,7 @@ fn apply_settings(
     })?;
     let reported = sections(&ran);
     if reported.get("exit").map(|code| code.trim()) == Some("0") {
-        return Ok(());
+        return Ok(Some("exec"));
     }
     Err(refused(reported.get("set").cloned().unwrap_or_default()))
 }
@@ -2188,9 +2278,15 @@ fn send_prompt(
     if deadline.passed(runner) {
         return progress.out_of_time(request, &chat, answer);
     }
+    // `--effort` and `--mode` on a chat this run started (`one_exec` is a send to a running chat): set before the
+    // prompt, never after it.
+    let settings = if one_exec { Vec::new() } else { link_settings(request) };
+    let mut settings_set = settings.is_empty();
+    // The tab a settings-only link round trip may still use: none once the link was tried with the prompt.
+    let mut settings_tab = tab;
     // A chat this run started has its tab on the machine's daemon, and the app already holds the link to it: the
-    // prompt goes there in one round trip, with no `cloud exec` (two processes on the machine). Anything the link
-    // refuses before the prompt is in goes the exec way below.
+    // settings and the prompt go there in one round trip, with no `cloud exec` (two processes on the machine).
+    // Anything the link refuses before the prompt is in goes the exec way below, its settings first.
     if let Some(tab) =
         tab.filter(|_| prompt.len() <= link_wait::PROMPT_BYTES && !prompt.trim().is_empty())
     {
@@ -2199,7 +2295,14 @@ fn send_prompt(
         sending.set("sent", json!(true));
         progress.chat = Some((machine_id.to_owned(), session.to_owned(), sending));
         runner.stage("send");
-        match send_over_link(runner, machine_id, tab, prompt, deadline) {
+        settings_tab = None;
+        let sent = send_over_link(runner, machine_id, tab, &settings, Some(prompt), deadline);
+        // The prompt frame went only once every setting was taken.
+        if !settings.is_empty() && !matches!(sent, Err(link_wait::SendFailure::NotSent(_))) {
+            settings_set = true;
+            answer.set("settings_route", json!("link"));
+        }
+        match sent {
             Ok(()) => {
                 runner.stage("sent");
                 answer.set("sent", json!(true));
@@ -2241,6 +2344,21 @@ fn send_prompt(
                 }
             }
             Err(link_wait::SendFailure::NotSent(_)) => progress.sending = false,
+        }
+    }
+    // Settings the link did not set (no tab, a refusal) or a prompt too long for it: set before the exec send.
+    if !settings_set {
+        let set =
+            apply_settings(runner, request, machine_id, session, settings_tab, &answer, deadline);
+        match set {
+            Ok(Some(route)) => {
+                answer.set("settings_route", json!(route));
+            }
+            Ok(None) => {}
+            Err(outcome) => return outcome,
+        }
+        if deadline.passed(runner) {
+            return progress.out_of_time(request, &chat, answer);
         }
     }
     let quoted = shell_quote(prompt);

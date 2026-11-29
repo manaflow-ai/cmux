@@ -31,6 +31,8 @@ mod fresh;
 mod recover;
 #[path = "send_wait_tests.rs"]
 mod send_wait;
+#[path = "settings_link_tests.rs"]
+mod settings_link;
 #[path = "start_fault_tests.rs"]
 mod start_fault;
 
@@ -439,13 +441,15 @@ impl Runner for Fake {
         &mut self,
         socket: &str,
         surface: u64,
-        _prompt_id: &str,
-        text: &str,
+        settings: &[link_wait::Setting],
+        prompt: Option<(&str, &str)>,
         _wait: Duration,
     ) -> Result<Value, link_wait::SendFailure> {
+        let settings: Vec<Value> = settings.iter().map(|set| set.frame(surface)).collect();
         self.called.push((
             "send_link".to_owned(),
-            json!({"socket": socket, "surface": surface, "text": text}),
+            json!({"socket": socket, "surface": surface, "text": prompt.map(|(_, text)| text),
+                   "settings": settings}),
         ));
         self.clock += Duration::from_millis(100);
         self.link_sends
