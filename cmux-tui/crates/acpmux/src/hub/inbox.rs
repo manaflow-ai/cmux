@@ -175,6 +175,10 @@ pub(super) mod page_rule;
 pub(super) mod reader;
 #[path = "inbox_restore.rs"]
 mod restore;
+#[path = "inbox_shown.rs"]
+mod shown;
+use shown::display_sender_name;
+pub(crate) use shown::{address_of_shown, readdress};
 #[path = "inbox_ride_along.rs"]
 mod ride_along;
 #[path = "inbox_surge.rs"]
@@ -264,6 +268,9 @@ pub(super) struct Item {
     pub(super) waited: bool,
     /// The sender requested the receiver's cold batch with `--gather`.
     pub(super) gather: bool,
+    /// A time watch's wake (`cold_wake.rs` `due_wake`): it was due when it came, so it waits
+    /// for no cold batch, only the burst window, as a blocker does.
+    pub(super) watch_due: bool,
     pub(super) at: u64,
     /// The sender's own deadline (`acpmux send --within`), which tightens its class's
     /// ([`Item::due`]).
@@ -292,39 +299,6 @@ pub(super) struct Item {
     /// outbox, a restored message): its notice says no one waits, and a question's reply goes
     /// back to its asker (`question_replies.rs`).
     pub(super) reader: Option<tokio::sync::watch::Receiver<bool>>,
-}
-
-#[cfg(test)]
-impl Item {
-    /// Message `prompt_id` from agent `from`, that a notice carries now.
-    pub(super) fn carried(prompt_id: &str, from: &str, text: &str) -> Self {
-        Self {
-            surge_held: false,
-            verdict: None,
-            prompt_id: prompt_id.to_owned(),
-            notice: None,
-            answered: None,
-            thread: format!("from:{from}"),
-            from: from.to_owned(),
-            from_session: None,
-            asker: None,
-            sender: crate::prompt_provenance::sender_record(None, None, None),
-            class: PromptClass::Result,
-            report: false,
-            waited: false,
-            gather: false,
-            at: now_ms(),
-            within: None,
-            text: text.to_owned(),
-            details: None,
-            tool_notice: None,
-            fire: false,
-            noticed: true,
-            read: false,
-            answer: None,
-            reader: None,
-        }
-    }
 }
 
 /// The waiting `session/prompt` of an inbox message.
@@ -763,30 +737,6 @@ fn display_sender(sender: &Value, fallback: &str) -> String {
     match subagent_label(sender) {
         Some(sub) => format!("{shown}'s {sub}"),
         None => shown,
-    }
-}
-
-fn display_sender_name(sender: &Value, fallback: &str) -> String {
-    if let Some(name) = relayed_name(sender) {
-        return name;
-    }
-    let label = sender.get("label").and_then(Value::as_str).filter(|v| !v.is_empty());
-    let declared = sender.get("labelDeclared").and_then(Value::as_bool) == Some(true);
-    let authenticated = sender.get("authenticated").and_then(Value::as_bool) == Some(true);
-    // A name this host's sender token proved (`sender_token.rs`) is no self-declared label.
-    let token = sender.get(crate::sender_token::VERIFIED_BY_KEY).and_then(Value::as_str)
-        == Some(crate::sender_token::VERIFIED_BY);
-    match (label, declared, authenticated) {
-        (Some(label), true, false) if token => label.to_owned(),
-        (Some(label), true, false) => format!("{label} (self-declared, unauthenticated)"),
-        (Some(label), true, true) if fallback.is_empty() => label.to_owned(),
-        (Some(label), true, true) => format!("{fallback} (label: {label})"),
-        // A session with a given name reads by it, with the name it was known by
-        // (`Mango · HOST/NAME`, `prompt_provenance::display_label`).
-        _ => crate::prompt_provenance::display_label(
-            sender.get("displayName").and_then(Value::as_str),
-            fallback,
-        ),
     }
 }
 
