@@ -517,6 +517,7 @@ pub mod workflow_reply;
 pub mod workflow_runs;
 pub mod worktree_sessions;
 pub mod wrap_up_suggestion;
+pub mod write_behind;
 pub mod write_journal;
 pub mod ws_auth;
 pub mod xhost_audit;
