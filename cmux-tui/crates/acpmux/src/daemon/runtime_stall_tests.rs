@@ -303,7 +303,10 @@ fn the_linux_capture_marks_workers_and_names_a_blocked_fd() {
         let mut buf = [0u8; 1];
         let _ = a.read(&mut buf);
     });
-    let reader_tid = rx.recv().unwrap().expect("a reader tid");
+    let reader_tid = rx
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap_or_else(|e| panic!("the reader thread never sent its tid: {e}"))
+        .expect("a reader tid");
     std::thread::sleep(Duration::from_millis(200));
     let dir = tempfile::tempdir().unwrap();
     let file = capture_stacks(dir.path()).expect("a capture file");

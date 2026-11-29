@@ -386,6 +386,11 @@ const OpsLive = HttpApiBuilder.group(CloudApi, "ops", (handlers) =>
           const p = yield* principalFor("cloud:TeamDO", principal)
           return yield* Effect.tryPromise({ try: () => rpc<DomainReply>(requestEnv().TEAM_DO.get(requestEnv().TEAM_DO.idFromName(p.team!)).agentKeyOp(p.team!, p, frame)), catch: unreachable })
         }
+        // Team sandbox provider keys (team-provider-keys.ts): the key travels only in this request, sealed in TeamDO.
+        if (payload.op === "team.provider_key.set" || payload.op === "team.provider_key.remove" || payload.op === "team.provider_key.test") {
+          const p = yield* principalFor("cloud:TeamDO", principal)
+          return yield* Effect.tryPromise({ try: () => rpc<DomainReply>(requestEnv().TEAM_DO.get(requestEnv().TEAM_DO.idFromName(p.team!)).providerKeyOp(p.team!, p, frame)), catch: unreachable })
+        }
         // The members policy for model connections (team-models-policy.ts): a TeamDO side table, outside the reducer like the agent keys.
         if (payload.op === "team.models_policy.set") {
           const p = yield* principalFor("cloud:TeamDO", principal)
