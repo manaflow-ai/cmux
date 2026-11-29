@@ -368,16 +368,14 @@ impl Hub {
             |e: &String| runs.is_none_or(described) && effort_fits(curated.as_ref(), runs, e);
         // The person's own level (Settings row, else saved pick) when the model the chat starts
         // on is one the catalog describes and does not offer it: reported, never dropped quietly.
-        let unfit = chosen
-            .effort
-            .clone()
-            .or_else(|| saved.effort.clone())
-            .filter(|e| usable(e))
-            .and_then(|e| {
-                let m = runs.filter(|m| described(m))?;
-                (!effort_fits(curated.as_ref(), Some(m), &e))
-                    .then(|| UnfitEffort { effort: e, model: m.to_owned() })
-            });
+        let unfit =
+            chosen.effort.clone().or_else(|| saved.effort.clone()).filter(|e| usable(e)).and_then(
+                |e| {
+                    let m = runs.filter(|m| described(m))?;
+                    (!effort_fits(curated.as_ref(), Some(m), &e))
+                        .then(|| UnfitEffort { effort: e, model: m.to_owned() })
+                },
+            );
         let start_effort = chosen
             .effort
             .clone()
