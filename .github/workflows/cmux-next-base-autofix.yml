@@ -510,8 +510,9 @@ jobs:
     steps:
       # git before the checkout, or it downloads a tarball the script cannot move to the newest tip.
       - name: Install git, python3 and curl
-        timeout-minutes: 5
-        run: for try in 1 2 3; do apt-get update -qq -o Acquire::Retries=3 && apt-get install -y -qq --no-install-recommends -o Acquire::Retries=3 git python3 curl ca-certificates && break; [ "$try" = 3 ] && exit 1; echo "apt try $try failed (a mirror mid-sync?), updating again"; sleep 15; done
+        # Each apt-get is bounded at 80 s, so three tries plus their waits fit in 9 minutes.
+        timeout-minutes: 9
+        run: for try in 1 2 3; do timeout 80 apt-get update -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=20 && timeout 80 apt-get install -y -qq --no-install-recommends -o Acquire::Retries=3 -o Acquire::http::Timeout=20 git python3 curl ca-certificates && break; [ "$try" = 3 ] && exit 1; echo "apt try $try failed (a mirror mid-sync?), updating again"; sleep 15; done
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -1610,7 +1611,7 @@ jobs:
           # The line only appends, so a moved feat-cmux-next is re-read and the
           # pin re-applied on top of it.
           for attempt in 1 2 3 4 5; do
-            git fetch --quiet --depth=1 origin feat-cmux-next
+            git fetch --no-recurse-submodules --quiet --depth=1 origin feat-cmux-next
             git reset --quiet --hard FETCH_HEAD
             rc=0; out="$(scripts/cmux-next/ghosttykit-checksum.sh "$GITHUB_WORKSPACE")" || rc=$?
             if [[ "$rc" == 3 ]]; then
