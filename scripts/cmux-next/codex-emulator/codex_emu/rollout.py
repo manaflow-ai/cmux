@@ -24,8 +24,9 @@ def emulator_home():
     if not home:
         return None
     real = os.path.realpath(os.path.expanduser(home))
-    if real == real_codex_home() or os.environ.get("CODEX_EMU_ROLLOUT") == "0":
-        return None
+    codex = real_codex_home()
+    if real == codex or real.startswith(codex.rstrip(os.sep) + os.sep) or os.environ.get("CODEX_EMU_ROLLOUT") == "0":
+        return None  # never ~/.codex, nor a folder inside it
     return real
 
 

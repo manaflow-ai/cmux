@@ -39,11 +39,13 @@ picks up the harness without a restart.
 
 Setup refuses:
 
-- any bundle id that is not `com.cmuxterm.app.debug.<tag>`;
-- the shared homes (`~/.acpmux`, `~/.config/cmux-next/harnesses`, `~/.codex`).
+- any bundle id that is not `com.cmuxterm.app.debug.<tag>`, where the tag is a single folder
+  name (letters, digits, dots and dashes; no `..` or `/`);
+- the shared homes (`~/.acpmux`, `~/.config/cmux-next/harnesses`, and `~/.codex` or any folder
+  inside it).
 
 The emulator's `CODEX_HOME` is a folder of its own: `~/.cmux/codex-emulator/<bundle id>/codex-home`.
-The emulator never writes `~/.codex`, even when `CODEX_HOME` points there.
+The emulator never writes in `~/.codex`, even when `CODEX_HOME` points there or inside it.
 
 `--wire acp` registers the direct ACP wire instead. `--name` picks another harness name. `remove`
 takes the harness out again. `--app` or `--acpmux` give the tag's paths when the app is not in
@@ -92,7 +94,7 @@ whole prompt as its text.
 | `plan` | steps | A plan worked through step by step. Sends plan updates only while Codex's plan tool is on (see below). |
 | `patch` | files | One apply_patch over `files` files. |
 | `ask` | kind | An approval or a question. kind is `exec`, `patch`, `permissions` or `question`. |
-| `goal` | | `goal: <objective>` sets a Codex goal. `/goal pause\|resume\|clear` also work. |
+| `goal` | | `goal: <objective>` sets a Codex goal. While a goal is active, every turn that completes is followed by a goal turn, which works toward the goal and then marks it complete. An interrupted or failed turn starts none. `/goal pause\|resume\|clear` also work. |
 | `usage-limit` | resets | Fails the turn with Codex's usage-limit error (`usageLimitExceeded`). The limit resets in `resets` hours (default 96). acpmux holds that chat until then and resumes it (`rate_limit_held`, `auto_resume_scheduled`), as it does for real Codex. `resets=0.02` resumes it after about a minute. |
 | `error` | kind | Fails the turn: `fatal`, `capacity` or `auth`. `stream` retries, then recovers. |
 | `md` | sections | A long markdown answer. |
@@ -134,7 +136,7 @@ codex exec --json 'tools 6'                           # `codex exec`: one turn a
 ## Tests
 
 ```sh
-python3 tests/test_codex_emulator.py        # wires, terminal hooks, screen, setup guards (about 15 s)
+python3 tests/test_codex_emulator.py        # wires, terminal hooks, screen, setup guards (about 25 s)
 scripts/cmux-next/codex-emulator/integration_check.py \
   --acpmux 'PATH/cmux DEV <tag>.app/Contents/Resources/bin/acpmux' --out /tmp/codex-emu-check
 ```
@@ -153,7 +155,10 @@ Matches:
   file changes, MCP calls, web searches, collab agent calls and compaction. Also token usage,
   rate limits, titles, goals, steering and interrupts.
 - **Approvals.** Exec, patch, permission and question approvals use Codex's request methods and
-  decisions.
+  decisions. `cancel` ("Deny and stop") denies the tool and ends the turn as interrupted.
+- **Order.** A `turn/start` reply goes out before `turn/started`, as in Codex. acpmux's translator
+  sends a cancel or a steer queued behind a prompt only in that order. `thread/read` and
+  `thread/resume` list the running turn as `inProgress`.
 - **Failures.** The usage-limit failure carries `codexErrorInfo: usageLimitExceeded`. Retry
   notices are sent too.
 - **What cmux sees.** acpmux's own translator produces the ACP updates, so cmux's chat sees what

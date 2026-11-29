@@ -12,7 +12,7 @@ import os
 import time
 
 from . import content
-from .core import Answer, Rng, Sleep, uuid_like
+from .core import Answer, Cancelled, Rng, Sleep, uuid_like
 
 CONTEXT_WINDOW = 272000
 # The tokens a Codex thread holds before its first prompt: instructions, tools, AGENTS.md.
@@ -72,6 +72,10 @@ class Thread:
             t["agentNickname"] = self.nickname
             t["agentRole"] = self.role
         t["turns"] = [dict(x) for x in self.turns] if include_turns else []
+        if include_turns and self.turn is not None:
+            # The running turn too: acpmux steers or cancels the last `inProgress` turn it reads.
+            t["turns"].append({"id": self.turn.id, "status": "inProgress", "items": [], "error": None,
+                               "durationMs": None})
         return t
 
 
@@ -98,6 +102,13 @@ class Turn:
         self.status = "inProgress"
         self.client_id = None
         self.answers = {}
+
+
+def stop_on_cancel(decision):
+    """`cancel` ("Deny and stop", Esc on the approval) denies the tool and ends the turn, which
+    Codex then reports as interrupted."""
+    if decision == "cancel":
+        raise Cancelled()
 
 
 class Ctx:
@@ -210,6 +221,7 @@ class Ctx:
             if decision not in ("accept", "acceptForSession"):
                 item.update(status="declined", aggregatedOutput="", exitCode=None, durationMs=0)
                 self.completed(item)
+                stop_on_cancel(decision)
                 return decision
         out = []
         wait = self.num("line_delay", 30) / 1000.0 if line_delay is None else line_delay
@@ -240,6 +252,7 @@ class Ctx:
             if decision not in ("accept", "acceptForSession"):
                 item["status"] = "declined"
                 self.completed(item)
+                stop_on_cancel(decision)
                 return decision
         yield Sleep(self.num("patch_delay", 250) / 1000.0)
         item["status"] = "completed"

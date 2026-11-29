@@ -63,8 +63,11 @@ class AppServer(Engine):
             return
         method, rid = msg.get("method"), msg.get("id")
         if method is None:
-            if rid in self.asked:
-                self.answered(rid, msg)
+            try:
+                if isinstance(rid, (str, int)) and rid in self.asked:
+                    self.answered(rid, msg)
+            except Exception as e:  # a malformed answer never ends the server
+                log("response %r failed: %r" % (rid, e))
             return
         params = msg.get("params") or {}
         if rid is None:
@@ -174,8 +177,9 @@ class AppServer(Engine):
             return
         if method == "review/start":
             t = self.thread_for(tid)
-            turn = self.begin(t, "tools: 3", kind="command")
-            return self.reply(rid, {"turn": {"id": turn.id, "status": "inProgress", "items": []}, "reviewThreadId": t.id})
+            self.begin(t, "tools: 3", kind="command", accepted=lambda turn: self.reply(
+                rid, {"turn": {"id": turn.id, "status": "inProgress", "items": []}, "reviewThreadId": t.id}))
+            return
         if method == "thread/backgroundTerminals/terminate":
             return self.reply(rid, {"terminated": False})
         return self.fail(rid, NOT_FOUND, "method not found: %s" % method)
@@ -246,8 +250,9 @@ class AppServer(Engine):
         if p.get("effort"):
             t.effort = p["effort"]
         text = text_of(p.get("input"))
-        turn = self.begin(t, text, kind="title" if t.ephemeral and p.get("outputSchema") else "prompt")
-        self.reply(rid, {"turn": {"id": turn.id, "status": "inProgress", "items": []}})
+        # The reply goes out before `turn/started` (see Engine.begin).
+        self.begin(t, text, kind="title" if t.ephemeral and p.get("outputSchema") else "prompt",
+                   accepted=lambda turn: self.reply(rid, {"turn": {"id": turn.id, "status": "inProgress", "items": []}}))
 
     def goal_set(self, rid, p):
         t = self.thread_for(p.get("threadId"))

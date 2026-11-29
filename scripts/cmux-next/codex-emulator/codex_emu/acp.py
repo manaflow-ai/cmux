@@ -270,8 +270,11 @@ class Acp(Engine):
             return
         method, rid = msg.get("method"), msg.get("id")
         if method is None:
-            if rid in self.asked:
-                self.answered(rid, msg)
+            try:
+                if isinstance(rid, (str, int)) and rid in self.asked:
+                    self.answered(rid, msg)
+            except Exception as e:  # a malformed answer never ends the agent
+                log("response %r failed: %r" % (rid, e))
             return
         params = msg.get("params") or {}
         try:
@@ -487,8 +490,8 @@ class Acp(Engine):
         s.streamed.clear()
         s.output.clear()
         s.tools.clear()
-        if s.goal_rid is not None and not (t.goal and t.goal.get("status") == "active"):
-            self.reply(s.goal_rid, {})
+        if s.goal_rid is not None and not self.goal_continues(turn):
+            self.reply(s.goal_rid, {})  # no goal turn follows this one
             s.goal_rid = None
         rid = turn.client_id
         if rid is None:

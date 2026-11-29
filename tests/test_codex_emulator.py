@@ -8,14 +8,21 @@
 - The terminal Codex: the hooks cmux's wrapper hands it (`--enable hooks -c hooks.<Event>=...`),
   a hook denying a tool, a Stop hook blocking, `notify`, the title and working line on a pty, and
   rollouts written only into an emulator CODEX_HOME, never ~/.codex.
-- stress.py: only a tagged build's own acpmux home, never a shared one.
+- What a stress run leans on: the turn/start reply before turn/started (or acpmux drops a queued
+  cancel), goal turns after any completed turn, the running turn in thread/read, "Deny and stop"
+  ending the turn, and one chat's bad input never ending the process.
+- stress.py: only a tagged build's own acpmux home (the tag one folder name), never a shared one or
+  anything under ~/.codex.
 
 Each wire run goes at CODEX_EMU_SPEED=50 (seconds of work in tens of milliseconds); the file runs in
-about 15 s with no app, no network and nothing outside its temp folders.
+about 25 s with no app, no network and nothing outside its temp folders.
 """
 from __future__ import annotations
 
+import argparse
+import ast
 import fcntl
+import importlib.util
 import json
 import os
 import pty
@@ -298,6 +305,61 @@ class AppServerTest(Tmp):
         self.assertEqual(len(spawns), 2)
         self.assertEqual({c["id"] for c in children}, {r for s in spawns for r in s["receiverThreadIds"]})
 
+    def test_turn_start_reply_comes_first(self):
+        # acpmux's translator sends a cancel or steer queued behind a prompt only when the
+        # turn/start reply arrives before turn/started (Codex's order); otherwise it is lost.
+        w = self.wire("app-server")
+        _, tid = self.start(w, "chat")
+        w.until(lambda m: m.get("method") == "turn/started")
+        order = [m.get("id") if "id" in m else m.get("method") for m in w.seen]
+        self.assertIn(3, order)
+        self.assertLess(order.index(3), order.index("turn/started"), order)
+        w.until(self.done(tid))
+
+    def test_goal_set_mid_turn_runs_after_it(self):
+        w = self.wire("app-server")
+        _, tid = self.start(w, "busy duration=60 round=10")
+        w.until(lambda m: m.get("method") == "turn/started")
+        w.send({"id": 5, "method": "thread/goal/set", "params": {"threadId": tid, "objective": "tools 2"}})
+        w.until(self.done(tid))
+        second = w.until(lambda m: m.get("method") == "turn/started")
+        end = w.until(self.done(tid))
+        self.assertEqual(end["params"]["turn"]["id"], second["params"]["turn"]["id"])
+        self.assertEqual(end["params"]["turn"]["status"], "completed")
+        goals = [m["params"]["goal"] for m in w.seen if m.get("method") == "thread/goal/updated"]
+        self.assertEqual(goals[-1]["status"], "complete")
+
+    def test_running_turn_is_read(self):
+        w = self.wire("app-server")
+        _, tid = self.start(w, "until-cancel")
+        started = w.until(lambda m: m.get("method") == "turn/started")["params"]["turn"]["id"]
+        w.send({"id": 5, "method": "thread/read", "params": {"threadId": tid, "includeTurns": True}})
+        turns = w.until(lambda m: m.get("id") == 5)["result"]["thread"]["turns"]
+        self.assertEqual((turns[-1]["id"], turns[-1]["status"]), (started, "inProgress"))
+        w.send({"id": 6, "method": "turn/interrupt", "params": {"threadId": tid, "turnId": started}})
+        w.until(self.done(tid))
+
+    def test_bad_input_never_ends_the_server(self):
+        # One chat's `speed=0` or a response with an odd id used to end the process, and every
+        # chat on it with it.
+        w = self.wire("app-server")
+        _, tid = self.start(w, "busy speed=0 duration=60")
+        started = w.until(lambda m: m.get("method") == "turn/started")["params"]["turn"]["id"]
+        w.send({"id": [1], "result": {}})
+        w.send({"id": {"x": 1}, "result": {}})
+        w.send({"id": 6, "method": "turn/interrupt", "params": {"threadId": tid, "turnId": started}})
+        self.assertEqual(w.until(self.done(tid))["params"]["turn"]["status"], "interrupted")
+        w.send({"id": 7, "method": "model/list", "params": {}})
+        self.assertTrue(w.until(lambda m: m.get("id") == 7)["result"]["data"])
+        self.assertIsNone(w.p.poll())
+
+    def test_cancel_decision_interrupts_the_turn(self):
+        w = self.wire("app-server")
+        _, tid = self.start(w, "ask exec", approval="untrusted")
+        asked = w.until(lambda m: m.get("method") == "item/commandExecution/requestApproval")
+        w.send({"id": asked["id"], "result": {"decision": "cancel"}})
+        self.assertEqual(w.until(self.done(tid))["params"]["turn"]["status"], "interrupted")
+
     def text_of(self, seed):
         w = self.wire("app-server", CODEX_EMU_SEED=seed)
         _, tid = self.start(w, "chat")
@@ -387,6 +449,27 @@ class AcpTest(Tmp):
                 ((m["params"]["update"].get("_meta") or {}).get("goal") is not None) and not goals.append(m))
         self.assertEqual(goals[0]["params"]["update"]["_meta"]["goal"]["objective"], "keep the list green")
 
+    def test_goal_request_mid_prompt(self):
+        # acpmux's stop condition sends `_session/goal` right after the first prompt; it is
+        # answered when the goal's own turns end.
+        w = self.wire("acp")
+        _, sid = self.start(w, "busy duration=60 round=10")
+        w.until(lambda m: m.get("method") == "session/update")
+        w.send({"id": 5, "method": "_session/goal", "params": {"sessionId": sid, "objective": "tools 2"}})
+        self.assertEqual(w.until(lambda m: m.get("id") == 3)["result"]["stopReason"], "end_turn")
+        self.assertEqual(w.until(lambda m: m.get("id") == 5).get("result"), {})
+        goals = [u["_meta"]["goal"] for u in self.updates(w) if (u.get("_meta") or {}).get("goal")]
+        self.assertEqual(goals[-1]["status"], "complete")
+        self.assertTrue(self.updates(w, "tool_call"))
+
+    def test_deny_and_stop_cancels(self):
+        w = self.wire("acp")
+        self.start(w, "ask exec")
+        asked = w.until(lambda m: m.get("method") == "session/request_permission")
+        names = {o["name"]: o["optionId"] for o in asked["params"]["options"]}
+        w.send({"id": asked["id"], "result": {"outcome": {"outcome": "selected", "optionId": names["Deny and stop"]}}})
+        self.assertEqual(w.until(lambda m: m.get("id") == 3)["result"]["stopReason"], "cancelled")
+
     def test_usage_limit_error(self):
         w = self.wire("acp")
         self.start(w, "usage-limit")
@@ -451,7 +534,11 @@ class TerminalTest(Tmp):
         self.assertTrue(stop["last_assistant_message"])
         self.assertTrue(stop["transcript_path"].startswith(os.path.join(os.path.realpath(self.tmp), "emu-home", "sessions")))
         self.assertTrue(os.path.exists(stop["transcript_path"]))
-        with open(os.path.join(self.tmp, "notify.jsonl")) as f:
+        notes = os.path.join(self.tmp, "notify.jsonl")
+        deadline = time.time() + 10  # notify runs detached, as in Codex
+        while not (os.path.exists(notes) and os.path.getsize(notes)) and time.time() < deadline:
+            time.sleep(0.1)
+        with open(notes) as f:
             note = json.loads(f.readline())
         self.assertEqual(note["type"], "agent-turn-complete")
         self.assertEqual(note["thread-id"], stop["session_id"])
@@ -497,9 +584,12 @@ class TerminalTest(Tmp):
             kinds = [json.loads(line)["type"] for line in f]
         self.assertEqual(kinds[0], "session_meta")
         real = os.path.join(self.tmp, ".codex")  # HOME is the temp folder: this is "~/.codex"
-        os.makedirs(real)
-        self.assertEqual(self.run_codex(["exec", "chat"], CODEX_HOME=real).returncode, 0)
-        self.assertEqual(os.listdir(real), [])
+        inside = os.path.join(real, "codex-home")
+        os.makedirs(inside)
+        for home in (real, inside):
+            self.assertEqual(self.run_codex(["exec", "chat"], CODEX_HOME=home).returncode, 0)
+        self.assertEqual(os.listdir(real), ["codex-home"])
+        self.assertEqual(os.listdir(inside), [])
 
     def test_tty_title_working_line_and_ask(self):
         pid, fd = pty.fork()
@@ -522,7 +612,10 @@ class TerminalTest(Tmp):
                     break
                 out += data
         finally:
-            _, status = os.waitpid(pid, 0)
+            done, status = os.waitpid(pid, os.WNOHANG)
+            if not done:  # still running at the deadline: fail, never hang the job
+                os.kill(pid, 9)
+                _, status = os.waitpid(pid, 0)
             os.close(fd)
         text = out.decode("utf-8", "replace")
         self.assertEqual(os.WEXITSTATUS(status), 0, text[-2000:])
@@ -551,9 +644,16 @@ class ScenarioAndConfigTest(unittest.TestCase):
         self.assertEqual(os.readlink(os.path.join(ROOT, COVERS[1])), "../codex-emulator")
 
     def test_python39_source(self):
+        # CI runs the runner's own python3, so this is what holds the tool to 3.9: the 3.9
+        # grammar, and postponed annotations wherever there is a `def`.
         for rel in COVERS:
-            with open(os.path.join(ROOT, rel)) as f:
+            path = os.path.join(ROOT, rel)
+            if os.path.islink(path):
+                continue
+            with open(path) as f:
                 text = f.read()
+            if rel.endswith(".py") or text.startswith("#!/usr/bin/env python3"):
+                ast.parse(text, rel, feature_version=(3, 9))
             if rel.endswith(".py") and "def " in text:
                 self.assertIn("from __future__ import annotations", text, rel)
 
@@ -613,6 +713,33 @@ class StressSetupTest(Tmp):
         self.assertNotEqual(r.returncode, 0)
         self.assertEqual(os.listdir(shared), [])
         self.assertEqual(os.listdir(home), [])
+
+    def test_bundle_id_is_one_path_component(self):
+        codex = os.path.join(self.tmp, ".codex")  # HOME is the temp folder: this is "~/.codex"
+        home = os.path.join(self.tmp, "acpmux-home")
+        os.makedirs(home)
+        for bundle in ("com.cmuxterm.app.debug./../../../.codex", "com.cmuxterm.app.debug.x/../y",
+                       "com.cmuxterm.app.debug.x..y", "com.cmuxterm.app.debug.-x"):
+            for cmd in (["terminal-line"], ["setup", "--acpmux-home", home, "--no-reload"]):
+                r = self.stress(*cmd, "--bundle-id", bundle)
+                self.assertNotEqual(r.returncode, 0, (cmd, bundle, r.stdout))
+        r = self.stress("terminal-line", "--emulator-home", os.path.join(codex, "emu"))
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertFalse(os.path.exists(codex))
+        self.assertEqual(os.listdir(home), [])
+
+    def test_terminal_line_quotes_the_checkout(self):
+        spec = importlib.util.spec_from_file_location("codex_emu_stress", STRESS)
+        stress = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(stress)
+        stress.BIN = os.path.join(self.tmp, 'a "b" $HOME `x` c', "bin")
+        args = argparse.Namespace(scenario="busy", duration="5", seed="s")
+        line = stress.terminal_line(args, os.path.join(self.tmp, "emu"))
+        r = subprocess.run(["bash", "-c", 'codex() { printf "%s\\n" "$PATH"; }; ' + line],
+                           env={"PATH": "/usr/bin:/bin", "CMUX_TUI_AGENT_SHIMS": "/shims"}, capture_output=True,
+                           text=True, timeout=20)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip().split(":")[:2], ["/shims", stress.BIN])
 
     def test_setup_and_remove(self):
         home = os.path.join(self.tmp, "acpmux-home")

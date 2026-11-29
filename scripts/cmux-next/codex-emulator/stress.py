@@ -21,6 +21,7 @@ import glob
 import json
 import os
 import plistlib
+import re
 import shlex
 import subprocess
 import sys
@@ -38,10 +39,20 @@ class Refused(Exception):
     pass
 
 
+# One path component: a tag is letters, digits, dots and dashes, never `..` or a slash.
+TAG_BUNDLE_RE = re.compile(r"^com\.cmuxterm\.app\.debug\.[A-Za-z0-9][A-Za-z0-9.-]*$")
+
+
 def check_bundle(bundle_id):
-    if not bundle_id.startswith(TAG_PREFIX) or len(bundle_id) <= len(TAG_PREFIX):
+    if not TAG_BUNDLE_RE.match(bundle_id or "") or ".." in bundle_id:
         raise Refused("%s is not a tagged dev build (%s<tag>): the emulator goes only into a tag's own home"
                       % (bundle_id, TAG_PREFIX))
+
+
+def under(path, root):
+    """Whether `path` is `root` or inside it, both resolved."""
+    path, root = os.path.realpath(path), os.path.realpath(root)
+    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
 
 
 def acpmux_home(bundle_id, home=None):
@@ -55,7 +66,7 @@ def guard_home(home):
     real = os.path.realpath(home)
     forbidden = [os.path.realpath(os.path.expanduser(p)) for p in
                  ("~/.acpmux", "~/.config/cmux-next", "~/.config/cmux-next/harnesses", "~/.codex")]
-    if real in forbidden:
+    if real in forbidden or under(real, os.path.expanduser("~/.codex")):
         raise Refused("%s is a shared home; the emulator is registered only in a tag's own acpmux home" % home)
     if not os.path.isdir(real):
         raise Refused("%s does not exist: open the tagged app once so it makes its acpmux home" % home)
@@ -77,10 +88,11 @@ def socket_for(home):
 
 
 def emulator_codex_home(bundle_id, base=None):
+    if bundle_id != "default":
+        check_bundle(bundle_id)
     path = os.path.join(base or os.path.expanduser("~/.cmux/codex-emulator"), bundle_id, "codex-home")
-    real = os.path.realpath(os.path.expanduser("~/.codex"))
-    if os.path.realpath(path) == real:
-        raise Refused("the emulator never uses ~/.codex")
+    if under(path, os.path.expanduser("~/.codex")):
+        raise Refused("the emulator never uses ~/.codex or a folder in it")
     return path
 
 
@@ -215,8 +227,9 @@ def terminal_line(args, codex_home):
             flags += ["--" + key, str(v)]
     if getattr(args, "approve_after", None) is not None:
         flags += ["--approve-after", str(args.approve_after)]
-    return ('export CODEX_HOME=%s; export PATH="${CMUX_TUI_AGENT_SHIMS:+$CMUX_TUI_AGENT_SHIMS:}%s:$PATH"; codex %s'
-            % (shlex.quote(codex_home), BIN, " ".join(shlex.quote(f) for f in flags))).rstrip()
+    # BIN is quoted on its own between the two double-quoted parts, so any checkout path is safe.
+    return ('export CODEX_HOME=%s; export PATH="${CMUX_TUI_AGENT_SHIMS:+$CMUX_TUI_AGENT_SHIMS:}"%s":$PATH"; codex %s'
+            % (shlex.quote(codex_home), shlex.quote(BIN), " ".join(shlex.quote(f) for f in flags))).rstrip()
 
 
 def cli_env():

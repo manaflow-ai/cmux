@@ -132,7 +132,7 @@ class Loop:
             while self.timers and (self.timers[0].dead or self.timers[0].due <= now):
                 t = heapq.heappop(self.timers)
                 if not t.dead:
-                    t.fn()
+                    guarded(t.fn)
                 if self.stopped:
                     break
             for flush in self.flushers:
@@ -152,7 +152,7 @@ class Loop:
             for fd in ready:
                 fn = self.readers.get(fd)
                 if fn:
-                    fn()
+                    guarded(fn)
         for flush in self.flushers:
             flush()
 
@@ -256,6 +256,15 @@ class LineIO:
                 data = data[n:]
         except BrokenPipeError:
             self.loop.stop()
+
+
+def guarded(fn):
+    """Run one timer or reader callback: a bug in one chat's callback is logged and never ends the
+    process, which carries every other chat on the connection."""
+    try:
+        fn()
+    except Exception as e:
+        log("callback failed: %r" % (e,))
 
 
 def log(msg):

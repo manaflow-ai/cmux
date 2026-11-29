@@ -48,7 +48,7 @@ class Engine:
         self.opts = opts
         self.threads = {}
         self.seed = str(opts.get("seed") or "codex-emulator")
-        self.speed = float(opts.get("speed") or 1.0)
+        self.speed = speed_of(opts.get("speed"), 1.0)
         self.limits = {"limitId": "codex", "limitName": None,
                        "primary": {"usedPercent": 18, "windowDurationMins": 300, "resetsAt": int(time.time()) + 3 * 3600},
                        "secondary": {"usedPercent": 37, "windowDurationMins": 10080, "resetsAt": int(time.time()) + 4 * 86400},
@@ -81,15 +81,19 @@ class Engine:
         return t
 
     # -- turns -------------------------------------------------------------------------------
-    def begin(self, thread, prompt, kind="prompt", scenario=None):
-        """Start a turn on `thread`; the scenario comes from the prompt unless named."""
+    def begin(self, thread, prompt, kind="prompt", scenario=None, accepted=None):
+        """Start a turn on `thread`; the scenario comes from the prompt unless named.
+
+        `accepted(turn)` answers the request that started it before `turn/started` goes out, as
+        Codex does: acpmux's translator sends a cancel or a steer queued behind the prompt only
+        when the reply comes first."""
         thread.prompts += 1
         tid = "turn-%s" % Rng("%s|%s|%d" % (self.seed, thread.id, thread.prompts)).hex(12)
         name, params, rest = scenarios.parse(prompt, self.opts.get("defaults", {}))
         if scenario:
             name = scenario
         rng = Rng("%s|%s|%s|%d" % (params.get("seed") or self.seed, name, prompt, thread.prompts))
-        speed = float(params.get("speed") or self.speed)
+        speed = speed_of(params.get("speed"), self.speed)
         turn = Turn(thread, tid, prompt, params, rng, speed, kind)
         thread.turn = turn
         if not thread.preview:
@@ -102,6 +106,8 @@ class Engine:
         else:
             gen = scenarios.RUN[name](ctx, rest)
         turn.task = Task(self.loop, gen, lambda err: self.end(turn, err), speed)
+        if accepted is not None:
+            accepted(turn)
         self.turn_started(turn)
         if thread.rollout:
             thread.rollout.turn_started(turn)
@@ -143,8 +149,17 @@ class Engine:
         if thread.rollout:
             thread.rollout.turn_ended(turn)
         self.turn_completed(turn)
-        if turn.kind == "goal" and turn.status == "completed" and thread.goal and thread.goal.get("status") == "active":
+        if self.goal_continues(turn):
             self.loop.later(1.0 / self.speed, lambda: self.goal_turn(thread))
+
+    @staticmethod
+    def goal_active(thread):
+        return bool(thread.goal and thread.goal.get("status") == "active")
+
+    def goal_continues(self, turn):
+        """Whether another goal turn follows this one: after any turn that completes while its
+        thread's goal is active, whatever started that turn (a prompt, a goal, `/goal`)."""
+        return turn.status == "completed" and turn.kind != "title" and self.goal_active(turn.thread)
 
     def cancel(self, thread):
         if thread.turn and thread.turn.task:
@@ -249,3 +264,14 @@ class Engine:
 
 def window():
     return CONTEXT_WINDOW
+
+
+def speed_of(value, default):
+    """A `speed` knob or flag: a positive number; 0, junk or a negative falls back or clamps."""
+    try:
+        v = float(value) if value not in (None, "") else float(default)
+    except (TypeError, ValueError):
+        v = float(default)
+    if v != v or v in (float("inf"), float("-inf")):
+        v = float(default)
+    return min(max(v, 0.01), 1000.0)
