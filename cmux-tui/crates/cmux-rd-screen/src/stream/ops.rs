@@ -2,10 +2,10 @@
 //! Each op takes a JSON object and answers one; keys are camelCase.
 
 use crate::demand;
-use crate::paste;
-use crate::quality::{self, Quality, Rect};
-use crate::session;
-use crate::wire::{self, ScreenHostMessage, ScreenInput, SourceState};
+use crate::stream::paste;
+use crate::stream::quality::{self, Quality, Rect};
+use crate::stream::session;
+use crate::stream::wire::{self, ScreenHostMessage, ScreenInput, SourceState};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::Deserialize;
