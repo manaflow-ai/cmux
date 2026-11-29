@@ -46,7 +46,8 @@
  * Environment: CLOUDFLARE_API_TOKEN (read: scripts, versions, deployments, secret names),
  * GITHUB_TOKEN or GH_TOKEN and GITHUB_REPOSITORY (read: Actions runs; issues for --issue),
  * CMUX_NEXT_PRODUCTION_HOLD (G6: unset, empty or "released" releases every candidate, the default;
- * "released:<40 hex>" only that commit; any other value is a hold a person set on purpose). Runs from the repo root, except
+ * "released:<40 hex>" only that commit; any other value is a hold a person set on purpose; a lease
+ * `on by:<who> until:<ISO> why:<text>` releases itself once its until passes). Runs from the repo root, except
  * `config`, which reads the approvals next to this file.
  */
 import { execFileSync } from "node:child_process"
@@ -83,12 +84,49 @@ export const holdText = (v: string | undefined) => (v ?? "<unset>").replace(/[^A
  * Returns the reason, or undefined (off, a one-shot release, or an until still ahead).
  */
 export const holdStale = (hold: string | undefined, now: number): string | undefined => {
-  if (holdOff(hold) || holdPinned(hold)) return undefined
-  const until = /\buntil:(\d{4}-\d{2}-\d{2}T[0-9:.]+Z)/.exec(hold ?? "")?.[1]
+  if (holdOff(hold) || holdPinned(hold) || holdExpired(hold, now)) return undefined
+  const until = holdUntil(hold)
   const at = until ? Date.parse(until) : NaN
-  if (!until || Number.isNaN(at)) return `hold "${holdText(hold)}" names no end (until:<ISO>); a hold with no end is stale: clear CMUX_NEXT_PRODUCTION_HOLD or give it an until`
-  if (at <= now) return `hold "${holdText(hold)}" ended at ${until}; clear CMUX_NEXT_PRODUCTION_HOLD`
+  if (!until || Number.isNaN(at)) return `hold "${holdText(hold)}" names no end (until:<ISO>); a hold with no end is stale: ${HOLD_CLEAR}`
+  if (at <= now) return `hold "${holdText(hold)}" ended at ${until} but names no owner (by:<who>), so it still holds: ${HOLD_CLEAR}`
   return undefined
+}
+/**
+ * A hold is a lease: `on by:<who> until:<ISO> why:<text>`. The owner and the end let it release itself;
+ * cmux-api production sat behind an ownerless, endless hold for 52 h on 11-25..28, and the same hold was still set on 11-29
+ * (hq docs/handbook/hold-waits-for-absent-person.md).
+ */
+export const HOLD_CLEAR = "delete it (gh variable delete CMUX_NEXT_PRODUCTION_HOLD --repo manaflow-ai/cmux) or set it as a lease (on by:<who> until:<ISO> why:<text>)"
+/** The `until:<ISO>` a hold value names, or undefined. */
+export const holdUntil = (hold: string | undefined): string | undefined => /\buntil:(\d{4}-\d{2}-\d{2}T[0-9:.]+Z)/.exec(hold ?? "")?.[1]
+/** The `by:<who>` a hold value names, or undefined. */
+export const holdOwner = (hold: string | undefined): string | undefined => /\bby:([A-Za-z0-9._/-]+)/.exec(hold ?? "")?.[1]
+/**
+ * A lease that ran out: it names its owner and an end that has passed, so it releases itself. A hold with no
+ * owner or no end never releases itself (it may be Leo's): the gates log it as an error instead.
+ */
+export const holdExpired = (hold: string | undefined, now: number): boolean => {
+  if (holdOff(hold) || holdPinned(hold) || !holdOwner(hold)) return false
+  const at = Date.parse(holdUntil(hold) ?? "")
+  return !Number.isNaN(at) && at <= now
+}
+/** The hold value G6 obeys now: an expired lease counts as off. */
+export const effectiveHold = (hold: string | undefined, now: number): string | undefined => (holdExpired(hold, now) ? undefined : hold)
+/** Logs an expired lease (released) or an ownerless or endless hold (still holding) where a run's reader sees it. */
+export const reportHold = (hold: string | undefined, now: number): void => {
+  const summary = process.env.GITHUB_STEP_SUMMARY
+  if (holdExpired(hold, now)) {
+    const line = `G6: hold "${holdText(hold)}" (owner ${holdOwner(hold)}) ended at ${holdUntil(hold)}; released by its lease. ${HOLD_CLEAR}`
+    console.log(`::warning title=Production hold expired, released::${line}`)
+    if (summary) appendFileSync(summary, `- ${line}\n`)
+    return
+  }
+  if (holdOff(hold) || holdPinned(hold)) return
+  const missing = [holdOwner(hold) ? "" : "an owner (by:<who>)", holdUntil(hold) ? "" : "an end (until:<ISO>)"].filter(Boolean).join(" and ")
+  if (!missing) return
+  const line = `G6: hold "${holdText(hold)}" names no ${missing}; it holds production until someone clears it: ${HOLD_CLEAR}`
+  console.log(`::error title=Production hold with no lease::${line}`)
+  if (summary) appendFileSync(summary, `- ${line}\n`)
 }
 /** G1: a candidate's staging deploy must be this old, with no red staging deploy after it in that window. */
 export const SOAK_MINUTES = 60
@@ -548,7 +586,8 @@ export const main = async (argv: ReadonlyArray<string>): Promise<number> => {
   }
   if (cmd === "gates") {
     const hold = (n: string, why: string) => (console.log(`prod-promote: HOLD (${n}) ${why}`), 3)
-    const holdValue = process.env.CMUX_NEXT_PRODUCTION_HOLD
+    reportHold(process.env.CMUX_NEXT_PRODUCTION_HOLD, Date.now())
+    const holdValue = effectiveHold(process.env.CMUX_NEXT_PRODUCTION_HOLD, Date.now())
     const asked = opt("--candidate") || undefined
     if (asked !== undefined && !/^[0-9a-f]{40}$/.test(asked)) {
       console.error("prod-promote: --candidate must be exactly 40 lowercase hex")
@@ -605,7 +644,8 @@ export const main = async (argv: ReadonlyArray<string>): Promise<number> => {
   if (cmd === "recheck") {
     const hold = (why: string) => (console.log(`prod-promote recheck: HOLD ${why}`), 3)
     const cand = opt("--candidate")
-    if (!holdReleases(process.env.CMUX_NEXT_PRODUCTION_HOLD, cand)) return hold(`hold switch: ${holdText(process.env.CMUX_NEXT_PRODUCTION_HOLD)}`)
+    const recheckHold = effectiveHold(process.env.CMUX_NEXT_PRODUCTION_HOLD, Date.now())
+    if (!holdReleases(recheckHold, cand)) return hold(`hold switch: ${holdText(recheckHold)}`)
     // Exactly 40 lowercase hex, nothing else (the value came through a workflow output).
     if (cand === undefined || !/^[0-9a-f]{40}$/.test(cand)) return hold("--candidate must be exactly 40 lowercase hex")
     const prod = await serving(PRODUCTION)

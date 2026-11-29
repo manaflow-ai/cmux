@@ -1482,7 +1482,9 @@ jobs:
   # After each feat-cmux-next staging deploy (or a dispatch with target=promote) the gates pick the
   # staging-proven commit (G1) and check G2-G7, and a commit that passes promotes itself: no person's go.
   # The hold switch (repository variable CMUX_NEXT_PRODUCTION_HOLD) is off by default (unset, empty or
-  # "released"); a person sets any other value on purpose to stop it, and no job ever sets it. A red
+  # "released"); a person sets any other value on purpose to stop it, and no job ever sets it. Set it as a
+  # lease, `on by:<who> until:<ISO> why:<text>`: it releases itself once until passes (a ::warning::), and a
+  # hold with no owner or no end keeps holding and is a ::error:: on every promote (prod-promote.ts reportHold). A red
   # smoke rolls back in promote-production; a stub journey the promote turned red rolls back in journey-production.
   # No production secret here.
   promote-gates:

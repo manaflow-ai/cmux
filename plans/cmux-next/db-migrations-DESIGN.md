@@ -109,7 +109,7 @@ From the commit staging runs (staging-proven, the same commit `prod-promote.ts` 
 
 ```bash
 # 0. Hold Worker promotions while the schema moves.
-gh variable set CMUX_NEXT_PRODUCTION_HOLD --repo manaflow-ai/cmux --body "schema: release-<sha12>"
+gh variable set CMUX_NEXT_PRODUCTION_HOLD --repo manaflow-ai/cmux --body "on by:<who> until:<ISO> why:schema release-<sha12>"
 # 1. Release branch from production, with the tree's migrations.
 pscale branch create cmux-next-vitess release-<sha12> --from main --org cmux --wait
 #    (2 h admin password for the branch into RELEASE_URL; never print it)
@@ -159,7 +159,7 @@ After the swap, PlanetScale keeps the old table and replicates writes back to it
 `prod-promote.ts` (G6) holds every automatic promotion unless the variable is `released`, and
 an exact-SHA promote only when it is `released:<40 hex>`.
 
-- Before a production deploy request: set a hold value (`schema: release-<sha12>`).
+- Before a production deploy request: set a hold lease (`on by:<who> until:<ISO> why:schema release-<sha12>`); it releases itself when `until` passes, and one with no owner or no end holds and is logged as an error each promote.
 - After the revert window closes green: an expand deploy request releases the code that needs it
   (`released:<sha>` for that exact commit, or `released`).
 - A contract deploy request runs only while production already serves code that does not use the

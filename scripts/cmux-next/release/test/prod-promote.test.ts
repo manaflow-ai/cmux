@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { candidateRuns, gh, ghGraphql, GH_RATE_LIMIT_WAIT_MS, guardedVarGate, holdOff, holdPinned, holdReleases, holdStale, isPromotableLineage, main, missingSecrets, pickCandidate, rollbackPlan, serving, stagingRuns, SOAK_MINUTES, type Approvals, type GitRunner } from "../prod-promote.ts"
+import { candidateRuns, gh, ghGraphql, GH_RATE_LIMIT_WAIT_MS, effectiveHold, guardedVarGate, holdExpired, holdOff, holdOwner, holdPinned, holdReleases, holdStale, reportHold, isPromotableLineage, main, missingSecrets, pickCandidate, rollbackPlan, serving, stagingRuns, SOAK_MINUTES, type Approvals, type GitRunner } from "../prod-promote.ts"
 
 const SHA = "0123456789abcdef0123456789abcdef01234567"
 const OTHER = "89abcdef0123456789abcdef0123456789abcdef"
@@ -55,8 +55,49 @@ describe("G6 hold values", () => {
     expect(holdStale(live, now)).toContain("names no end")
     expect(holdStale(live, now)).toContain("held after exact-SHA promote of 2fb993087b")
     expect(holdReleases(live, SHA)).toBe(false)
-    expect(holdStale("on until:2026-11-29T06:59:59Z launch", now)).toContain("ended at 2026-11-29T06:59:59Z")
+    expect(holdStale("on until:2026-11-29T06:59:59Z launch", now)).toContain("ended at 2026-11-29T06:59:59Z but names no owner")
     expect(holdStale("on until:not-a-date", now)).toContain("names no end")
+  })
+  it("a lease (by: and until:) releases itself once its until passes; nothing else does", () => {
+    const now = Date.parse("2026-11-29T07:00:00Z")
+    const ended = "on by:lawrence until:2026-11-29T06:59:59Z why:schema release-abc"
+    expect(holdOwner(ended)).toBe("lawrence")
+    expect(holdExpired(ended, now)).toBe(true)
+    expect(effectiveHold(ended, now)).toBeUndefined()
+    expect(holdReleases(effectiveHold(ended, now), SHA)).toBe(true)
+    expect(holdStale(ended, now)).toBeUndefined()
+    const ahead = "on by:lawrence until:2026-11-29T08:00:00Z why:launch"
+    expect(holdExpired(ahead, now)).toBe(false)
+    expect(holdReleases(effectiveHold(ahead, now), SHA)).toBe(false)
+    // No owner, or no end: it may be Leo's, so it never releases itself.
+    for (const v of ["on until:2026-11-29T06:59:59Z launch", "on by:lawrence why:launch", "on: held after exact-SHA promote of 2fb993087b (GitHub gone-installation fix)", "on by:lawrence until:not-a-date"]) {
+      expect(holdExpired(v, now)).toBe(false)
+      expect(holdReleases(effectiveHold(v, now), SHA)).toBe(false)
+    }
+    for (const v of [undefined, "", "released", `released:${SHA}`]) expect(holdExpired(v, now)).toBe(false)
+  })
+  it("the gates log an expired lease as a warning and an ownerless or endless hold as an error", () => {
+    const now = Date.parse("2026-11-29T07:00:00Z")
+    const lines: Array<string> = []
+    const log = console.log
+    console.log = (...a: Array<unknown>) => void lines.push(a.join(" "))
+    const saved = process.env.GITHUB_STEP_SUMMARY
+    delete process.env.GITHUB_STEP_SUMMARY
+    try {
+      reportHold("on by:lawrence until:2026-11-29T06:59:59Z why:launch", now)
+      reportHold("on: held after exact-SHA promote of 2fb993087b", now)
+      reportHold("on by:lawrence until:2026-11-30T00:00:00Z why:launch", now)
+      reportHold(undefined, now)
+      reportHold(`released:${SHA}`, now)
+    } finally {
+      console.log = log
+      if (saved !== undefined) process.env.GITHUB_STEP_SUMMARY = saved
+    }
+    expect(lines).toHaveLength(2)
+    expect(lines[0]).toStartWith("::warning title=Production hold expired, released::")
+    expect(lines[1]).toStartWith("::error title=Production hold with no lease::")
+    expect(lines[1]).toContain("an owner (by:<who>) and an end (until:<ISO>)")
+    expect(lines[1]).toContain("gh variable delete CMUX_NEXT_PRODUCTION_HOLD")
   })
   it("off, a one-shot release, or an until still ahead is not stale", () => {
     const now = Date.parse("2026-11-29T07:00:00Z")
@@ -717,6 +758,16 @@ describe("gates after a rollback (no person needed to move forward)", () => {
     rolledBackFromB()
     const r = await gates(repo.C, "on: launch freeze")
     expect(r.out).toContain("HOLD (G6) hold switch: on? launch freeze")
+  })
+  it("an expired lease releases G6 with a warning; an ownerless hold still stops it with an error", async () => {
+    rolledBackFromB()
+    const ended = await gates(repo.C, "on by:lawrence until:2020-01-01T00:00:00Z why:launch")
+    expect(ended.out).toContain("::warning title=Production hold expired, released::")
+    expect(ended.out).not.toContain("HOLD (G6)")
+    expect(ended.out).toContain("HOLD (G2) open P0/P1 regression issues: #7")
+    const ownerless = await gates(repo.C, "on: held after exact-SHA promote of 2fb993087b")
+    expect(ownerless.out).toContain("::error title=Production hold with no lease::")
+    expect(ownerless.out).toContain("HOLD (G6)")
   })
   it("the Chief off switch still holds every automatic promote", async () => {
     versions = { v2: off(repo.A), v1: code(repo.A) }
