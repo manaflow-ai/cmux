@@ -957,7 +957,7 @@ impl FrameDecoder {
 }
 
 mod frame_batch;
-pub use frame_batch::{MAX_BATCH_BYTES, MAX_BATCH_FRAMES, write_frames};
+pub use frame_batch::{MAX_BATCH_BYTES, MAX_BATCH_FRAMES, write_frames, write_frames_at_version};
 
 #[cfg(test)]
 mod tests;

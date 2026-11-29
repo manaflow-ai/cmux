@@ -910,10 +910,10 @@ pub(crate) fn snapshot_cwd(
     let _ = term;
     let path = spawn_cwd.and_then(crate::platform::spawn_cwd_to_local_path)?;
     // Authenticated provenance markers arrived with
-    // SPAWN_CWD_MARKER_PROTOCOL_VERSION; every later version keeps them.
-    // Older peers get the legacy wire format, so they never receive a marker
-    // they cannot decode.
-    if protocol_version < SPAWN_CWD_MARKER_PROTOCOL_VERSION {
+    // SPAWN_CWD_MARKER_PROTOCOL_VERSION and every version this build knows
+    // keeps them. Older and unknown versions get the legacy wire format, so
+    // a peer never receives a marker it cannot decode.
+    if !(SPAWN_CWD_MARKER_PROTOCOL_VERSION..=PROTOCOL_VERSION).contains(&protocol_version) {
         return Some(path.to_string_lossy().into_owned());
     }
     Some(format!(
