@@ -1,0 +1,37 @@
+diff --git a/webviews/src/agent-session/acpmux/VirtualTranscript.tsx b/webviews/src/agent-session/acpmux/VirtualTranscript.tsx
+index 9b908935517..5d4b4f1ea89 100644
+--- a/webviews/src/agent-session/acpmux/VirtualTranscript.tsx
++++ b/webviews/src/agent-session/acpmux/VirtualTranscript.tsx
+@@ -5803,7 +5803,11 @@ function TranscriptView({
+       Boolean(lastRow.below) &&
+       turnEndCapture.current === undefined &&
+       !thread.current?.hasAttribute(TURN_END_ATTR) &&
+-      !(sends !== seenSends.current || performance.now() < sendRiseUntil.current);
++      // Only while the send's own motion plays (its rows rise with the line): the reply's first
++      // words landing after it, still inside the 1 s window `sendRiseUntil` keeps for late rows,
++      // left the line unpinned, and it jumped 30 px down and crept back (send-motion contract,
++      // chromium latest message).
++      !(sends !== seenSends.current || performance.now() < sendClockUntil.current);
+     const carry = pinLiveLine(thread.current, pinLive, !followingRef.current);
+     // The glide reads where the rows lie from this placement (each frame's `top` is set from it), not
+     // from every mounted row's box. Rows that flow (a live resize) lie where the page puts them: read.
+diff --git a/webviews/src/agent-session/acpmux/conversation/followChase.ts b/webviews/src/agent-session/acpmux/conversation/followChase.ts
+index 51b77a551ae..715ebb2a63f 100644
+--- a/webviews/src/agent-session/acpmux/conversation/followChase.ts
++++ b/webviews/src/agent-session/acpmux/conversation/followChase.ts
+@@ -815,8 +815,14 @@ export function createFollowChase(arm: FollowMotionArm): FollowChase {
+       // send step's 0 rise lands at once, so the drift keeps it as before; so does a page with its own
+       // send clock (`popRiseMs`: the pop's rise only).
+       const joinsRise = arm === "steady" && !sent && arrival?.sent === true && moved < 0 && popRiseMs(node) > 0;
++      // A row that arrived (the reply's first words over the live line) takes the arrival step in the
++      // steady arm too: on the drift it crept home at STEADY_MIN_SPEED, 22.8 px in 380 ms against the
++      // contract's 150 ms (send-motion contract, chromium latest message). The step keeps each frame
++      // under ARRIVAL_FRAME_LINES, so it never jumps.
+       const timed =
+-        !held && (arm === "blocks" || arm === "spring" || (arm === "steady" && (sent || joinsRise))) && x !== 0;
++        !held &&
++        (arm === "blocks" || arm === "spring" || (arm === "steady" && (sent || joinsRise || (arrived && !arrival?.sent)))) &&
++        x !== 0;
+       // A send's rows, or any move that raises the rows while a send's step plays, rise on the send
+       // motion to that step's end (one motion with the bubble's entrance, `sendEase`).
+       const sending = sent || (arrival?.sent === true && moved < 0);
