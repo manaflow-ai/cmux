@@ -94,6 +94,11 @@ impl Detached {
     }
 
     #[cfg(test)]
+    pub fn is_empty(&self) -> bool {
+        self.last.is_empty()
+    }
+
+    #[cfg(test)]
     pub fn contains(&self, session: &str) -> bool {
         self.last.contains_key(session)
     }
