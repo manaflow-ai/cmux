@@ -1,6 +1,6 @@
 //! `cloud start-chat --chat-name NAME [--force]` (`cmux chat --on cloud --name NAME`): the Cloud
 //! chat's own name, apart from its machine's `--name`, set on the machine by `acp session rename`
-//! in the settings exec ([`super::settings_script`]) before the first prompt.
+//! in the settings exec ([`super::settings_exec::settings_script`]) before the first prompt.
 
 use serde_json::{Value, json};
 
@@ -25,7 +25,7 @@ pub(super) fn name_tries(chat: &ChatName) -> Vec<String> {
     tries
 }
 
-/// The `acp session rename` part of [`settings_script`]: each of [`name_tries`] until one takes,
+/// The `acp session rename` part of [`settings_script`](super::settings_exec::settings_script): each of [`name_tries`] until one takes,
 /// the refusals' words under `@@name`, the one it took as `@@chat_name`. None taking: the new
 /// chat is archived (it never got a prompt, so nothing is lost; `acp unarchive` brings it back),
 /// `@@exit 3`, and nothing else runs.
