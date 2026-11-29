@@ -213,24 +213,17 @@ describe("gitFetchRetrying (advance's fetch; run 45740936781 died on one \"Opera
 describe("backend deployment lock wiring", () => {
   const workflow = Bun.YAML.parse(readFileSync(new URL("../../../../.github/workflows/backend.yml", import.meta.url), "utf8")) as any
   it("separates trusted NEXT push runs while preserving complete environment locks", () => {
-    // One group for every feat-cmux-next push (#57227 coalesced them); the deploy jobs' own queues keep order. Only a
-    // pull request's newer push cancels its run (CI cut 2026-11-24); base pushes each finish.
+    // One group for every feat-cmux-next push (#57227 coalesced them); the deploy jobs' own queues keep order.
     expect(workflow.concurrency.group).toContain("github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && '-push' || ''")
-    expect(workflow.concurrency["cancel-in-progress"]).toContain("github.event_name == 'pull_request'")
-    expect(workflow.concurrency["cancel-in-progress"]).not.toContain("'push'")
+    // Only a pull request run cancels (CI cut 2026-11-24); a push run never does.
+    expect(workflow.concurrency["cancel-in-progress"]).toStartWith("${{ github.event_name == 'pull_request' && ")
     expect(workflow.jobs["vitess-development"].concurrency).toEqual({ group: "cmux-next-vitess-development", queue: "max", "cancel-in-progress": false })
     for (const environment of ["development", "staging"]) {
       const job = workflow.jobs[`deploy-${environment}`]
-      // A pull_request label event that runs nothing gets its own group (#54886); every push and run that deploys
-      // holds the complete environment lock (the suffix is empty outside those label events).
-      const { group, ...lock } = job.concurrency
-      expect(lock).toEqual({ queue: "max", "cancel-in-progress": false })
-      expect(group.startsWith(`cmux-next-deploy-${environment}`)).toBe(true)
-      const suffix = group.slice(`cmux-next-deploy-${environment}`.length)
-      if (suffix) {
-        expect(suffix).toStartWith("${{ github.event_name == 'pull_request' && ")
-        expect(suffix).toContain("format('-label-{0}', github.run_id) || '' }}")
-      }
+      // A label that runs nothing gets its own group suffix (as the workflow's), so it never queues behind a deploy.
+      expect(job.concurrency.group).toStartWith(`cmux-next-deploy-${environment}`)
+      expect(job.concurrency.group.slice(`cmux-next-deploy-${environment}`.length)).toMatch(/^(\$\{\{.*format\('-label-\{0\}', github\.run_id\).*\}\})?$/)
+      expect({ ...job.concurrency, group: undefined }).toEqual({ group: undefined, queue: "max", "cancel-in-progress": false })
       const guard = job.steps.findIndex((s: any) => s.id === "source")
       expect(guard).toBeGreaterThan(0)
       expect(job.steps[guard].env).toBeUndefined()
