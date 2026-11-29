@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.agentPane.display.liveLineTokens.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show how many tokens a running turn has written so far, after its time."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeigt nach der Zeit, wie viele Tokens ein laufender Zug bisher geschrieben hat."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Affiche, après sa durée, combien de jetons un tour en cours a écrits jusqu’ici."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يعرض بعد الوقت عدد الرموز التي كتبها الدور الجاري حتى الآن."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muestra, tras su tiempo, cuántos tokens lleva escritos un turno en curso."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在時間之後顯示進行中的回合目前已寫出多少權杖。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在时间之后显示进行中的回合目前已写出多少令牌。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "진행 중인 턴이 지금까지 쓴 토큰 수를 시간 뒤에 표시합니다."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "実行中のターンがこれまでに書いたトークン数を時間の後に表示します。"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nakon vremena prikazuje koliko je tokena tekući potez dosad napisao."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viser efter tiden, hvor mange tokens en igangværende tur har skrevet indtil nu."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra, dopo il tempo, quanti token ha scritto finora un turno in corso."
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បង្ហាញចំនួនថូខឹនដែលវេនកំពុងដំណើរការបានសរសេររហូតមកដល់ពេលនេះ បន្ទាប់ពីពេលវេលា។"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viser etter tiden hvor mange tokener en pågående tur har skrevet så langt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokazuje po czasie, ile tokenów trwająca tura napisała do tej pory."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra, após o tempo, quantos tokens um turno em andamento já escreveu."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показывает после времени, сколько токенов текущий ход уже написал."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แสดงจำนวนโทเค็นที่รอบที่กำลังทำงานเขียนไปแล้วต่อจากเวลา"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Süreden sonra, devam eden turun şimdiye kadar yazdığı token sayısını gösterir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показує після часу, скільки токенів поточний хід уже написав."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiện số token mà lượt đang chạy đã viết cho đến giờ, sau thời gian."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
