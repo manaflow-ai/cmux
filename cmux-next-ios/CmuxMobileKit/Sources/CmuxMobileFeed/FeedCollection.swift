@@ -102,6 +102,8 @@ final class FeedCollectionController: UIViewController {
 
 final class FeedCollectionView: UITableView {
     var onWidthChange: ((CGFloat) -> Void)?
+    /// Runs the table's layout pass, keeping the reader's row where it was on screen (``FeedListController/keepReader(during:)``).
+    var keepReader: ((() -> Void) -> Void)?
     /// The list left or joined a window (the spare's timer stops when it leaves).
     var onWindowChange: ((Bool) -> Void)?
 
@@ -120,12 +122,30 @@ final class FeedCollectionView: UITableView {
                 MainActor.assumeIsolated { self?.onWidthChange?(width) }
             }
         }
-        #if DEBUG
-        // The shift probe tells the table's own offset moves (estimate swaps) from the scroll's.
-        FeedShiftProbe.shared.tableLayout { super.layoutSubviews() }
-        #else
-        super.layoutSubviews()
-        #endif
+        let layout = {
+            #if DEBUG
+            // The shift probe tells the table's own offset moves (estimate swaps) from the scroll's.
+            FeedShiftProbe.shared.tableLayout { super.layoutSubviews() }
+            #else
+            super.layoutSubviews()
+            #endif
+        }
+        inLayout = true
+        defer { inLayout = false }
+        if let keepReader { keepReader(layout) } else { layout() }
+    }
+
+    private var inLayout = false
+
+    override var contentSize: CGSize {
+        didSet {
+            // A height the table took in outside a layout pass (a row measured late) shows at the next
+            // pass, which keeps the reader's row: one is asked for. Inside a pass, that pass keeps it.
+            if !inLayout, abs(contentSize.height - oldValue.height) > 0.25 { setNeedsLayout() }
+            #if DEBUG
+            FeedShiftProbe.shared.sizeSet(from: oldValue.height, to: contentSize.height, in: self)
+            #endif
+        }
     }
 
     #if DEBUG
@@ -134,9 +154,6 @@ final class FeedCollectionView: UITableView {
         didSet { FeedShiftProbe.shared.offsetSet(from: oldValue.y, to: contentOffset.y, in: self) }
     }
 
-    override var contentSize: CGSize {
-        didSet { FeedShiftProbe.shared.sizeSet(from: oldValue.height, to: contentSize.height, in: self) }
-    }
     #endif
 }
 
@@ -237,6 +254,9 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// Changed rows above the screen are laid out before they show (FEED-15). Off only in
     /// FeedApplyCostTests, to measure the rule's cost against the one before it.
     var laysOutRowsAboveScreen = true
+    /// The layout pass keeps the reader's row (``keepReader(during:)``). Off only in FeedReaderStaysTests,
+    /// to show its case moves the reader without it.
+    var keepsReaderInLayout = true
     /// A prefetch is laying rows out off the main thread (tests wait for it).
     var isPrefetching: Bool { !prefetching.isEmpty }
 
@@ -322,6 +342,10 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             }
         }
         collectionView = view
+        view.keepReader = { [weak self] layout in
+            guard let self else { return layout() }
+            self.keepReader(during: layout)
+        }
         #if DEBUG
         FeedShiftProbe.shared.attach(view)
         #endif
@@ -446,6 +470,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         FeedShiftProbe.shared.did("header \(Int(headerHeight))->\(Int(height))\(anchor == nil ? " no anchor" : "")")
         #endif
         headerHeight = height
+        listPlaced = true
         reconfigureHeader()
         // The table reads the header's new height.
         UIView.performWithoutAnimation {
@@ -658,6 +683,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         let pinned = FeedPinnedGroup.count(next, filter: store.filter)
         let wasPinned = shownPinned
         guard !plan.isEmpty || mounted != nil || pinned != wasPinned || dataSource.snapshot().numberOfSections == 0 else { return }
+        listPlaced = true
         // A jump to the top in flight keeps no anchor: restoring one would set the offset and cut the
         // jump's animation short wherever it was (the pill then left the person mid-list).
         // A fold line's toggle keeps no anchor either: its rows come and go below it, under the table's animation.
@@ -1225,6 +1251,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         guard let dataSource, let collectionView else { return }
         let present = ids.filter { shownKeys[$0] != nil && items[$0] != nil }
         guard !present.isEmpty else { return }
+        listPlaced = true
         // The new layouts first: a toggled row's anchor depends on whether it grows.
         var keys: [String: FeedRowKey] = [:]
         for id in present {
@@ -1328,6 +1355,106 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
 
     private struct Anchor { var id: String; var delta: CGFloat }
 
+    /// The reader's row as the last layout pass left it on screen: its id, its top in the content, and
+    /// the offset then (``keepReader(during:)``).
+    private var laidOutReader: (id: String, minY: CGFloat, offset: CGFloat)?
+    /// The list placed its rows since the last layout pass (an apply, a resize, a restore, a jump, a
+    /// scroll it made): that pass keeps the rows where the list left them, a toggled row's top or the
+    /// top itself, never where the pass before left them.
+    private var listPlaced = false
+    /// A scroll animation the list started (a row scrolled into view) is under way: UIKit moves no
+    /// offset for a content change then (`_applyContentSizeDeltaImmediately:` skips a scroll that
+    /// animates, decelerates or drags), and neither does the layout pass. Until it ends
+    /// (`scrollViewDidEndScrollingAnimation`), a drag begins, or at most `scrollAnimationLimit`: a
+    /// scroll that had nowhere to go, or that another set of the offset stopped, never ends.
+    private var animatingScrollUntil: CFTimeInterval = 0
+    private var animatingScroll: Bool {
+        get { CACurrentMediaTime() < animatingScrollUntil }
+        set { animatingScrollUntil = newValue ? CACurrentMediaTime() + Self.scrollAnimationLimit : 0 }
+    }
+    /// Longer than UIKit's animated scroll (about 0.3 s).
+    static let scrollAnimationLimit: CFTimeInterval = 1
+
+    /// The table's layout pass (FeedCollectionView.layoutSubviews), keeping the reader's row where it
+    /// was on screen when no one moved it: the backstop for any height the table takes in on its own (a
+    /// row above the screen measured late, by an accessibility walk or a layout pass; UIKit's
+    /// `_applyContentSizeDeltaImmediately:` moves no offset for it at rest), so SH-11 holds whatever
+    /// changed the rows above. Only a change of the rows' places counts: a scroll moves the offset,
+    /// never the reader's place in the content, so a scroll animation (VoiceOver's, scrollToRow's) runs
+    /// as it is. Never under a finger, a deceleration or a jump to the top, and never at the true top
+    /// (rows arriving there show there). After the list placed its rows itself (an apply's restore, a
+    /// resize, a jump), the pass keeps them where the list put them.
+    func keepReader(during layout: () -> Void) {
+        guard let collectionView, keepsReaderInLayout else { return layout() }
+        let top = -collectionView.adjustedContentInset.top
+        let before = collectionView.contentOffset.y
+        // The list placed its rows since the last pass: the rows where it left them are what the reader
+        // sees, and this pass keeps them (a row it measures late, at the list's new place, is kept too).
+        if listPlaced {
+            listPlaced = false
+            laidOutReader = readerNow()
+        }
+        layout()
+        defer { laidOutReader = readerNow() }
+        // The list placed its rows inside the pass (a scroll callback it answered): what it did stays.
+        if listPlaced {
+            listPlaced = false
+            return
+        }
+        // A new width is the list's to place: it lays out the rows on screen again and keeps the top
+        // row (``widthChanged(_:)``, a turn after this pass). Until that has applied, the rows' places
+        // are the old width's, and keeping a row by them put cells laid out at the old width on screen.
+        guard abs(collectionView.bounds.width - width) <= 0.5, !relayingOut else { return }
+        // The true top, before or after the pass: rows arriving there show there (FEED-15).
+        guard let was = laidOutReader, before > top + 0.5, collectionView.contentOffset.y > top + 0.5,
+              !collectionView.isTracking, !collectionView.isDecelerating, !jumpingToTop, !animatingScroll,
+              let indexPath = dataSource?.indexPath(for: was.id) else { return }
+        // How far the reader's row moved in the content since the last pass (a row above it took a
+        // height: measured late, outside the pass or in it).
+        let moved = collectionView.rectForRow(at: indexPath).minY - was.minY
+        guard abs(moved) > 0.5 else { return }
+        // An offset moved between passes by anything but the row's move is a scroll (an animation step,
+        // VoiceOver's page): it stays, and this pass keeps nothing (as UIKit's own content-size
+        // adjustment skips a scroll that animates). Moved by the row's move, it was UIKit keeping the row.
+        let between = before - was.offset
+        guard abs(between) <= 0.5 || abs(between - moved) <= 0.5 else { return }
+        // The row's move less the offset's since the last pass: what the reader saw move.
+        let drift = moved - (collectionView.contentOffset.y - was.offset)
+        guard abs(drift) > 0.5 else { return }
+        let bottom = max(top, collectionView.contentSize.height - collectionView.bounds.height + collectionView.adjustedContentInset.bottom)
+        let y = min(max(collectionView.contentOffset.y + drift, top), bottom)
+        trace("kept \(was.id) in layout \(Int(collectionView.contentOffset.y))->\(Int(y)) drift \(Int(drift))")
+        #if DEBUG
+        FeedShiftProbe.shared.did("layout kept \(String(format: "%+.1f", drift))")
+        #endif
+        restoringOffset = true
+        #if DEBUG
+        FeedShiftProbe.shared.correcting { collectionView.contentOffset.y = y }
+        #else
+        collectionView.contentOffset.y = y
+        #endif
+        restoringOffset = false
+    }
+
+    /// The reader's row now: its id, its top in the content, and the offset.
+    private func readerNow() -> (id: String, minY: CGFloat, offset: CGFloat)? {
+        guard let collectionView else { return nil }
+        return firstReadRow().map { (id: $0.id, minY: $0.minY, offset: collectionView.contentOffset.y) }
+    }
+
+    /// The first event row whose top is on screen, and its top in the content. From the table's row
+    /// geometry at the top edge, never its cells: reading the cells ends a pending update.
+    private func firstReadRow() -> (id: String, minY: CGFloat)? {
+        guard let collectionView, let dataSource, collectionView.numberOfSections > 1 else { return nil }
+        let count = collectionView.numberOfRows(inSection: 1)
+        guard count > 0 else { return nil }
+        let top = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
+        var row = collectionView.indexPathForRow(at: CGPoint(x: collectionView.bounds.midX, y: top + 0.5)).map { $0.section == 1 ? $0.row : 0 } ?? 0
+        if collectionView.rectForRow(at: IndexPath(row: row, section: 1)).minY < top - 0.5 { row += 1 }
+        guard row < count, let id = dataSource.itemIdentifier(for: IndexPath(row: row, section: 1)) else { return nil }
+        return (id, collectionView.rectForRow(at: IndexPath(row: row, section: 1)).minY)
+    }
+
     /// The first event row on screen and where it starts relative to the scroll offset.
     private func visibleAnchor(excluding: Set<String> = []) -> Anchor? {
         guard let collectionView, let dataSource else { return nil }
@@ -1378,7 +1505,10 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
 
     private func restore(_ anchor: Anchor) {
         guard let collectionView, let indexPath = dataSource?.indexPath(for: anchor.id) else { return }
+        // The list places its rows: the layout pass here and the next keep where it puts them.
+        listPlaced = true
         collectionView.layoutIfNeeded()
+        listPlaced = true
         let frame = collectionView.rectForRow(at: indexPath)
         let minY = -collectionView.adjustedContentInset.top
         let maxY = max(minY, collectionView.contentSize.height - collectionView.bounds.height + collectionView.adjustedContentInset.bottom)
@@ -1424,6 +1554,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // Reduce Motion: the list is at its top at once.
         jumpingToTop = animated && !UIAccessibility.isReduceMotionEnabled && abs(collectionView.contentOffset.y - top.y) > 0.25
         trace("jump from \(Int(collectionView.contentOffset.y)) to \(Int(top.y)) animated=\(jumpingToTop)")
+        listPlaced = true
         collectionView.setContentOffset(top, animated: jumpingToTop)
         if !jumpingToTop {
             if collectionView.contentOffset != top { collectionView.contentOffset = top }
@@ -1474,6 +1605,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     }
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        animatingScroll = false
         defer { releaseHeld() }
         trace("animation end at \(Int(scrollView.contentOffset.y)) jumping=\(jumpingToTop) top=\(control.atTop)")
         defer { syncAtTop() }
@@ -1491,6 +1623,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         let maxY = max(-collectionView.adjustedContentInset.top,
                        collectionView.contentSize.height - collectionView.bounds.height + collectionView.adjustedContentInset.bottom)
         let y = min(frame.minY - collectionView.adjustedContentInset.top, maxY)
+        listPlaced = true
+        if animated, abs(collectionView.contentOffset.y - y) > 0.25 { animatingScroll = true }
         collectionView.setContentOffset(CGPoint(x: 0, y: y), animated: animated)
     }
 
@@ -1558,7 +1692,13 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
 
     func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
         // A reused cell may have missed redraws (a read flag, the minute) while off screen.
-        if let cell = cell as? FeedRowCell, let id = cell.layout?.key.item.id, let item = items[id] {
+        if let cell = cell as? FeedRowCell, let shown = cell.layout?.key, let item = items[shown.item.id] {
+            // A cell the table kept just off screen through a width or text size change (a relayout
+            // reconfigures the rows on screen only) comes back with the old width's layout: it takes
+            // the row's layout now, at the height the table gives the row.
+            if shown.width != Int(width.rounded()) || shown.textSize != textSize, let layout = layout(for: shown.item.id) {
+                cell.apply(layout, item: item, settled: rowsSettled)
+            }
             if cell.shownRead != item.isRead { cell.redraw(item) }
             if CACurrentMediaTime() - cell.timeDrawnAt > 30 { cell.refreshTime() }
         }
@@ -1600,6 +1740,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         trace("drag at \(Int(scrollView.contentOffset.y)) jumping=\(jumpingToTop)")
         // The person took over: a jump to the top in flight ends where they caught it.
         jumpingToTop = false
+        animatingScroll = false
         #if DEBUG
         // G-04: a finger-driven scroll is one frame-interval window (CMUX_MOBILE_FRAMELOG=1).
         if FeedStressRig.shared.config.autoscrollPasses == nil { FrameIntervalLog.shared.begin("feed-scroll") }
@@ -1813,6 +1954,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         let opening = !(states[id]?.replying ?? false)
         mutateState(id) { $0.replying = opening }
         guard opening, let indexPath = dataSource?.indexPath(for: id) else { return }
+        listPlaced = true
+        animatingScroll = true
         collectionView?.scrollToRow(at: indexPath, at: .bottom, animated: true)
         cell(id)?.focusComposer()
     }
