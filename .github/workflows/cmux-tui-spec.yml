@@ -1893,7 +1893,7 @@ jobs:
           fi
           echo "warm target: restore took $(( $(date +%s) - start )) s"
 
-      # The same warm target on a cmux-runner-pool slot (vars.CI_TUI_CLIPPY_POOL_WARM=1; unset keeps the R2
+      # The same warm target on a cmux-runner-pool slot (on by default; vars.CI_TUI_CLIPPY_POOL_WARM=0 keeps the R2
       # restore below). cmux-linux now lands on pool runners, which mount no sticky disk, so the steps above are
       # skipped and every run restored the stripped R2 build: job 141070887031 (2026-11-28) compiled 519 crates
       # for clippy (405 workspace units: the strip drops them and the checkout's fresh mtimes dirty the rest;
@@ -1907,7 +1907,7 @@ jobs:
       # saves to R2 (the strip below), so R2 stays built from restored R2 content and feat-cmux-next runs alone.
       - name: Locate the pool warm clippy target
         id: pool-warm
-        if: ${{ vars.CI_TUI_CLIPPY_POOL_WARM == '1' && startsWith(runner.name, 'cmux-runner-pool-') && steps.warm.outputs.linked != 'true' }}
+        if: ${{ vars.CI_TUI_CLIPPY_POOL_WARM != '0' && startsWith(runner.name, 'cmux-runner-pool-') && steps.warm.outputs.linked != 'true' }}
         continue-on-error: true
         run: |
           set -euo pipefail
