@@ -135,6 +135,7 @@ slots_py() {  # take OWNER MIN | list: the per-slot leases, under each slot's ow
   python3 -I -c '
 import fcntl, json, os, sys, time
 base, n, sub, owner, minutes = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4], min(int(sys.argv[5]), 120)
+only_built = len(sys.argv) > 6 and sys.argv[6] == "built"
 def read(i):
     d = os.path.join(base, "slots", str(i), "lease"); os.makedirs(d, exist_ok=True)
     lock = open(os.path.join(d, "lock"), "w"); fcntl.flock(lock, fcntl.LOCK_EX)
@@ -152,11 +153,16 @@ if sub == "list":
         print("%d\t%s\t%s" % (i, base_sha or "not up", held))
     sys.exit(0)
 if not owner: sys.exit("ios-live: slot take needs an owner")
-# Your own slot first, so a second take renews it rather than holding two.
-for want_own in (True, False):
+def built(i):
+    try: return bool(json.load(open(os.path.join(base, "slots", str(i), "state.json"))).get("base"))
+    except Exception: return False
+# Your own slot first, so a second take renews it rather than holding two; then a free slot that is already
+# built (the warm keeper keeps one per host at the tip), so a swap is ~16 s, not a cold build; then any free slot.
+for pick in ("own", "built") if only_built else ("own", "built", "free"):
     for i in range(1, n + 1):
+        if pick == "built" and not built(i): continue
         lock, path, cur = read(i)
-        if (cur.get("owner") == owner) if want_own else not cur:
+        if (cur.get("owner") == owner) if pick == "own" else not cur:
             now = int(time.time())
             new = {"owner": owner, "since": cur.get("since", now), "until": now + 60 * minutes}
             json.dump(new, open(path + ".tmp", "w")); os.replace(path + ".tmp", path)
@@ -219,6 +225,9 @@ checkout() {
 ffi_stamp() { git -C "$src" ls-files -s cmux-next-ios/rust | git hash-object --stdin; git -C "$src" diff HEAD -- cmux-next-ios/rust | git hash-object --stdin; }
 build_ffi() {
   [[ -x "${CARGO_HOME:-$HOME/.cargo}/bin/rustup" ]] && PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
+  # A fleet Mac's rustup is Homebrew's (cmux33, 2026-11-29: ~/.cargo/bin empty), and a reach command's PATH has no
+  # /opt/homebrew/bin, so a cache miss died with "this host has no rustup". Appended, as cmux-next-ios-sim.sh does.
+  command -v rustup >/dev/null 2>&1 || PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
   local stamp xcf="$src/cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework"
   stamp="$(ffi_stamp | tr '\n' '-')"
   if [[ -f "$xcf/Info.plist" && "$(cat "$root/ffi.stamp" 2>/dev/null)" == "$stamp" ]]; then ffi_how=unchanged; return 0; fi
@@ -542,11 +551,48 @@ supervise_all() {
 sys.exit(0 if json.load(open(sys.argv[1])).get("until", 0) > time.time() else 1)' "$d/lease/owner.json" 2>/dev/null || continue
     (IOS_LIVE_PERSON="" IOS_LIVE_SLOT="$n" with_lock try "$d/lease/drive.lock" bash "$self" supervise-one) || true
   done
+  warm_tick
+}
+
+# warm_tick: keep the first IOS_LIVE_WARM_SLOTS (default 1) slots of this host built at the tip of feat-cmux-next, so
+# the next `lease take` gets a slot that swaps in ~16 s instead of a cold FFI and app build (15+ min on a loaded
+# host, 2026-11-29). A free slot that is not up, or whose base is behind the tip, is leased to ios-live-warm and
+# rebuilt with `up` at nice 10, then `test build` warms its test DerivedData; the lease goes back when it ends.
+# One warm build per host at a time, and at most one start per IOS_LIVE_WARM_EVERY seconds (default 1800).
+warm_tick() {
+  local want="${IOS_LIVE_WARM_SLOTS:-1}" every="${IOS_LIVE_WARM_EVERY:-1800}" stamp="$base_root/logs/warm.stamp" n d tip base
+  [[ "$want" =~ ^[0-9]+$ && "$want" -gt 0 ]] || return 0
+  # Only a host that serves slots (an agent took one here), never a person-only or test host.
+  [[ "${IOS_LIVE_SUPERVISE:-1}" != 0 && -d "$base_root/slots" ]] || return 0
+  [[ -f "$stamp" ]] && (( $(date +%s) - $(stat -f %m "$stamp") < every )) && return 0
+  lock_busy "$base_root/logs/warm.lock" && return 0
+  tip="$(git -C "$mirror" rev-parse -q --verify "refs/heads/$branch" 2>/dev/null || git ls-remote "$repo_url" "refs/heads/$branch" 2>/dev/null | cut -f1 || true)"
+  [[ "$tip" =~ ^[0-9a-f]{40}$ ]] || return 0
+  for ((n = 1; n <= want && n <= slot_count; n++)); do
+    d="$base_root/slots/$n"
+    base="$(python3 -I -c 'import json,sys
+try: print(json.load(open(sys.argv[1])).get("base",""))
+except Exception: print("")' "$d/state.json")"
+    [[ "$base" == "$tip" ]] && continue
+    IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" bash "$self" lease take ios-live-warm 120 >/dev/null 2>&1 || continue
+    touch "$stamp"
+    python3 -I -c 'import os, sys
+if os.fork(): sys.exit(0)
+os.setsid()
+if os.fork(): sys.exit(0)
+fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+os.dup2(os.open(os.devnull, os.O_RDONLY), 0); os.dup2(fd, 1); os.dup2(fd, 2)
+os.execvp("bash", ["bash"] + sys.argv[2:])' "$base_root/logs/warm.log" "$self" _warm-one "$n" "$tip"
+    return 0
+  done
 }
 
 # The launchd agent runs a copy of this script that only supervise-install replaces, so an older
 # checkout's host.sh (any call copies its own to bin/host.sh) never takes supervision away.
 plist_label=com.cmux.ios-live.supervise
+# Raise it with any change the running supervisor must pick up (slot-take installs a higher one; 1: warm keeper,
+# 2: Homebrew rustup for its FFI builds).
+supervisor_version=2
 supervise_install() {
   local agents="$HOME/Library/LaunchAgents" plist bin="$base_root/bin/supervise-host.sh" tmp changed=0
   plist="$agents/$plist_label.plist"
@@ -621,7 +667,30 @@ case "$cmd" in
     fi ;;
 
   slot-take)  # slot-take OWNER [MIN]: hold any free slot on this host (or renew yours); prints N, exit 3 when all are held
-    slots_py take "${1:?slot-take OWNER [MIN]}" "${2:-20}" ;;
+    # The supervisor (and its warm keeper) on every slot host, not only where a person slot was made. It is replaced
+    # only by a copy with a higher supervisor_version, so an older checkout's host.sh never takes it back.
+    # IOS_LIVE_SUPERVISE=0 (tests, a host someone watches by hand) leaves it alone.
+    # No keeper yet (a fresh host) is version 0: sed on the missing file fails, and under pipefail that ended slot-take
+    # with exit 2 before any slot was taken (tests/test_ios_live_lease_owner.py, cmux#66380).
+    running_v="$( { sed -n 's/^supervisor_version=\([0-9]*\).*/\1/p' "$base_root/bin/supervise-host.sh" 2>/dev/null || true; } | head -n 1)"
+    if [[ "${IOS_LIVE_SUPERVISE:-1}" != 0 && "$(uname -s)" == Darwin ]] && (( ${running_v:-0} < supervisor_version )); then
+      (supervise_install) >&2 || true
+    fi
+    slots_py take "${1:?slot-take OWNER [MIN] [built]}" "${2:-20}" "${3:-}" ;;
+  _warm-one)  # _warm-one N TIP: slot N rebuilt at TIP and its test tree warmed, under the ios-live-warm lease (warm_tick)
+    n="${1:?}"; tip="${2:?}"
+    if [[ "${IOS_LIVE_LOCKED:-}" != "$base_root/logs/warm.lock" ]]; then with_lock try "$base_root/logs/warm.lock" bash "$self" _warm-one "$@"; fi
+    echo "$(date -u +%FT%TZ) warm slot $n at ${tip:0:12}: start"
+    t0=$(now_ms); rc=0
+    IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" nice -n 10 bash "$self" up ios-live-warm "$tip" >/dev/null 2>&1 || rc=$?
+    echo "$(date -u +%FT%TZ) warm slot $n: up exit $rc in $(( ($(now_ms) - t0) / 1000 )) s"
+    if [[ "$rc" == 0 ]]; then
+      t1=$(now_ms); rc2=0
+      id="$(IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" bash "$self" test-start ios-live-warm "$tip" build | tail -n 1)" || rc2=$?
+      while [[ "$rc2" == 0 && ! -f "$base_root/slots/$n/tests/$id/rc" ]]; do sleep 15; done
+      echo "$(date -u +%FT%TZ) warm slot $n: test tree build exit $(cat "$base_root/slots/$n/tests/$id/rc" 2>/dev/null || echo "$rc2") in $(( ($(now_ms) - t1) / 1000 )) s"
+    fi
+    IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" bash "$self" lease release ios-live-warm >/dev/null 2>&1 || true ;;
   slots)  # one line per slot: N, base, holder
     slots_py list "" 20 ;;
   erase)  # erase OWNER: a slot's device back to new (slimmed again), then booted. Only on purpose: nothing calls it for a person.
@@ -680,6 +749,61 @@ except Exception: print(0)' "$root/state.json")" ;;
     cp "$patch" "$root/current.patch"
     mkdir -p "$root/live-patches"; cp "$patch" "$root/live-patches/$(now_ms).patch"
     state_set patch="$(shasum -a 256 "$patch" | cut -c1-12)" owner="$owner" last_kind=swift swift_ms=$(( $(now_ms) - t0 )) >/dev/null ;;
+
+  test-start)  # test-start OWNER REF MODE [ARG...] [PATCH]: scripts/ci/cmux-next-ios-sim.sh MODE ARGS at REF (+PATCH),
+    # in this slot's own test tree with warm DerivedData, started in the background; prints the run's id.
+    # The slot lease is the admission: no fleet queue. The slot's running app and checkout are not touched.
+    owner="${1:?test-start OWNER REF MODE [ARG...]}"; ref="${2:?}"; shift 2
+    admit "$owner"
+    args=("$@"); patch=""
+    if (( ${#args[@]} > 0 )) && [[ "${args[${#args[@]}-1]}" == ios-live/incoming/*.patch ]]; then
+      patch="$(abs "${args[${#args[@]}-1]}")"; unset 'args[${#args[@]}-1]'
+    fi
+    case "${args[0]:-}" in test|shots|build) ;; *) die "test runs cmux-next-ios-sim.sh test, shots or build (got ${args[0]:-nothing})" ;; esac
+    id="$(date -u +%Y%m%dT%H%M%SZ)-$$"; tdir="$root/tests/$id"; mkdir -p "$tdir"
+    [[ -z "$patch" ]] || cp "$patch" "$tdir/patch"
+    printf '%q ' "${args[@]}" >"$tdir/args"
+    echo "$ref" >"$tdir/ref"; echo "$owner" >"$tdir/owner"; now_ms >"$tdir/queued_ms"
+    # Runs older than a day go (their evidence was fetched or is not wanted).
+    find "$root/tests" -mindepth 1 -maxdepth 1 -type d -mtime +1 -exec rm -rf {} + 2>/dev/null || true
+    # Its own session (setsid, then a second fork), so the end of this reach session does not take it with it.
+    python3 -I -c 'import os, sys
+if os.fork(): sys.exit(0)
+os.setsid()
+if os.fork(): sys.exit(0)
+fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+os.dup2(os.open(os.devnull, os.O_RDONLY), 0); os.dup2(fd, 1); os.dup2(fd, 2)
+os.execvp("bash", ["bash"] + sys.argv[2:])' "$tdir/run.log" "$self" _test-run "$tdir"
+    echo "$id" ;;
+  _test-run)  # one test run at a time per slot (lease/test.lock), in $root/test-src with $root/test-dd
+    tdir="${1:?}"
+    if [[ "${IOS_LIVE_LOCKED:-}" != "$root/lease/test.lock" ]]; then with_lock wait "$root/lease/test.lock" bash "$self" _test-run "$@"; fi
+    trap 'echo "${rc:-70}" >"$tdir/rc"' EXIT
+    t0=$(now_ms); echo "$t0" >"$tdir/start_ms"
+    patch=""; [[ -f "$tdir/patch" ]] && patch="$tdir/patch"
+    src="$root/test-src"  # checkout() works on $src: here the test tree, never the running app's
+    base="$(checkout "$(cat "$tdir/ref")" "$patch")"; echo "$base" >"$tdir/base"
+    eval "set -- $(cat "$tdir/args")"
+    rc=0
+    (cd "$src" && CMUX_DERIVED_DATA_SLOT="$root/test-dd" CMUX_CI_STEP_KEY="ios-live-${slot:-$person}" \
+      bash scripts/ci/cmux-next-ios-sim.sh "$@") >"$tdir/step.log" 2>&1 || rc=$?
+    for f in SUMMARY.md evidence.zip; do cp "$src/artifacts/ios-sim/$f" "$tdir/" 2>/dev/null || true; done
+    python3 -I -c 'import json,sys; t=[int(open(sys.argv[1]+"/"+n).read()) for n in ("queued_ms","start_ms")]
+json.dump({"wait_s": round((t[1]-t[0])/1000,1), "run_s": round((int(sys.argv[2])-t[1])/1000,1), "rc": int(sys.argv[3])}, open(sys.argv[1]+"/timing.json","w"))' \
+      "$tdir" "$(now_ms)" "$rc" || true ;;
+  test-status)  # test-status ID: "running SECONDS" or "done RC WAIT_S RUN_S"
+    tdir="$root/tests/${1:?test-status ID}"; [[ -d "$tdir" ]] || die "no test run ${1}"
+    if [[ -f "$tdir/rc" ]]; then
+      python3 -I -c 'import json,sys
+try: t=json.load(open(sys.argv[1]+"/timing.json"))
+except Exception: t={"wait_s":"?","run_s":"?"}
+print("done", open(sys.argv[1]+"/rc").read().strip(), t["wait_s"], t["run_s"])' "$tdir"
+    else
+      echo "running $(( ($(now_ms) - $(cat "$tdir/queued_ms")) / 1000 ))"
+    fi ;;
+  test-summary)  # test-summary ID: the run's SUMMARY.md, else its step log's tail
+    tdir="$root/tests/${1:?test-summary ID}"
+    if [[ -s "$tdir/SUMMARY.md" ]]; then cat "$tdir/SUMMARY.md"; else tail -n 60 "$tdir/step.log" 2>/dev/null; tail -n 20 "$tdir/run.log" 2>/dev/null; fi ;;
 
   undo)  # undo OWNER [--all]: take back live code edits; only a live code build has any
     owner="${1:?}"

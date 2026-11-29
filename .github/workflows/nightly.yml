@@ -321,6 +321,8 @@ jobs:
       app_input_digest_sha: ${{ steps.app-input-digest.outputs.app_input_digest_sha }}
       would_reuse: ${{ steps.app-input-digest.outputs.would_reuse }}
     steps:
+      - name: Record the job's deadline for rate-limit waits
+        run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 50 * 60 ))" >> "$GITHUB_ENV"'
       - *github-token-for-git
       - name: Check out the revision under consideration
         if: github.ref != 'refs/heads/nightly-next'
@@ -396,7 +398,10 @@ jobs:
             // one 65-minute window covers the whole decision: every reset and Retry-After wait of every request
             // comes out of it (run 44849687076 gave up at a 20-minute cap at 01:42Z; the reset was 01:51Z).
             const spareReader = process.env.SPARE_READ_TOKEN ? getOctokit(process.env.SPARE_READ_TOKEN) : null;
-            const deadline = Date.now() + 65 * 60 * 1000;
+            // JOB_END_EPOCH (the job's timeout-minutes) caps it too: a wait the job cannot finish fails now, naming
+            // the reset, instead of the runner cancelling the job mid-sleep with no verdict.
+            const jobEnd = Number(process.env.JOB_END_EPOCH) * 1000 - 90 * 1000;
+            const deadline = Math.min(Date.now() + 65 * 60 * 1000, Number.isFinite(jobEnd) && jobEnd > 0 ? jobEnd : Infinity);
             if (github.hook && typeof github.hook.wrap === 'function') github.hook.wrap('request', async (request, options) => {
               for (let attempt = 1; ; attempt += 1) {
                 try {
@@ -424,6 +429,11 @@ jobs:
                   let waitMs = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000
                     : Number.isFinite(reset) && reset > 0 ? reset * 1000 - Date.now() + 2000
                     : Math.min(60000 * attempt, 300000);
+                  if (waitMs > deadline - Date.now()) {
+                    const until = new Date(Date.now() + waitMs).toISOString().slice(11, 16) + 'Z';
+                    core.error(`rate-limited until ${until}; not waiting ${Math.round(waitMs / 1000)} s: the job ends first (JOB_END_EPOCH). Rerun after ${until}.`, {title: 'GitHub rate limit'});
+                    throw error;
+                  }
                   waitMs = Math.max(5000, Math.min(waitMs, 3660000, deadline - Date.now()));
                   core.warning(`GitHub API rate limited (${status}) on ${options.method} ${options.url}; retrying in ${Math.round(waitMs / 1000)} s (attempt ${attempt})`);
                   await new Promise((resolve) => setTimeout(resolve, waitMs));
@@ -6823,8 +6833,7 @@ jobs:
         if: inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT
         env: {KEY: *zig-key}
         run: bash scripts/ci/nightly-steps/zig-cache-kept.sh check
-      - &pb1
-        name: Cache Zig packages
+      - name: Cache Zig packages
         if: inputs.nightly_next_unsigned_run == '' && steps.zig-kept.outputs.kept != 'true' && !env.LEFT_SLOT
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with: *zig-cache
@@ -6833,8 +6842,7 @@ jobs:
         id: helper-cache-key
         if: steps.reuse.outputs.hit != 'true' && !env.LEFT_SLOT
         run: bash scripts/ci/nightly-steps/helper-cache-key.sh
-      - &pb2
-        name: Cache the Ghostty CLI helper
+      - name: Cache the Ghostty CLI helper
         id: helper-cache
         if: steps.reuse.outputs.hit != 'true' && !env.LEFT_SLOT
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
@@ -7263,7 +7271,9 @@ jobs:
   nightly-next-prebuild:
     needs: [decide, resolve-nightly-cmux-tui-client, pick-nightly-next-signer]
     if: "!cancelled() && vars.NIGHTLY_NEXT_PREBUILD == 'on' && github.repository_owner == 'manaflow-ai' && vars.CI_NIGHTLY_MINI == '' && needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && needs.pick-nightly-next-signer.outputs.guest_pin != '' && needs.decide.result == 'success' && needs.decide.outputs.one_job == 'true' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true'"
-    runs-on: ${{ fromJSON(needs.pick-nightly-next-signer.outputs.guest_pin) }}
+    # The if above runs it only on a pick's guest pin; the label alone is the same owned compile-guest pool, never a
+    # shared or hosted runner, so an empty output cannot route it anywhere else (nightly-next-one reads its pin so too).
+    runs-on: ${{ needs.pick-nightly-next-signer.outputs.guest_pin && fromJSON(needs.pick-nightly-next-signer.outputs.guest_pin) || 'glaeda-trusted-next-compile-guest' }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -7294,9 +7304,20 @@ jobs:
       - *x1
       - *x2
       - *one-zig-kept
-      - *pb1
+      # Restore only: the guest reads nightly-next-one's Zig and helper caches and saves none, so this job adds no
+      # cache save beyond the ones nightly-next-one already makes (tests/test_ci_no_run_scoped_cache_keys.py).
+      - name: Cache Zig packages
+        if: inputs.nightly_next_unsigned_run == '' && steps.zig-kept.outputs.kept != 'true' && !env.LEFT_SLOT
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with: *zig-cache
       - *one-helper-key
-      - *pb2
+      - name: Cache the Ghostty CLI helper
+        id: helper-cache
+        if: steps.reuse.outputs.hit != 'true' && !env.LEFT_SLOT
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ~/Library/Caches/cmux/ghostty-cli-helper
+          key: ${{ steps.helper-cache-key.outputs.key }}
       - *one-helper-build
       - *x4
       - *pb3
@@ -7328,7 +7349,7 @@ jobs:
       - *one-release-build
       - *x34
       - *x35
-      - *x36
+      # No "Save the OptChat Chief cache" here: nightly-next-one saves it when it compiles; the guest only reads it.
       - *x37
       - *pb5
       - *x38
@@ -8378,6 +8399,8 @@ jobs:
       contents: read
       issues: write
     steps:
+      - name: Record the job's deadline for rate-limit waits
+        run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 15 * 60 ))" >> "$GITHUB_ENV"'
       - name: Close the nightly failure issue
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
@@ -8388,13 +8411,21 @@ jobs:
           script: |
             // A rate-limited request waits for its reset and goes again, as report-nightly-failure's do (run
             // 45823496118 lost this close to one, 2026-11-26). 10 min of waits in all: this job holds a nightly Mac.
-            const deadline = Date.now() + 10 * 60 * 1000;
+            // JOB_END_EPOCH caps it too: a wait past the job's end fails now, naming the reset.
+            const jobEnd = Number(process.env.JOB_END_EPOCH) * 1000 - 90 * 1000;
+            const deadline = Math.min(Date.now() + 10 * 60 * 1000, Number.isFinite(jobEnd) && jobEnd > 0 ? jobEnd : Infinity);
             github.hook.wrap('request', async (request, options) => {
               for (let attempt = 1; ; attempt += 1) {
                 try { return await request(options); } catch (error) {
                   const h = (error.response && error.response.headers) || {};
                   if (!((error.status === 403 || error.status === 429) && (h['x-ratelimit-remaining'] === '0' || h['retry-after'] !== undefined || /rate limit/i.test(String(error.message)))) || Date.now() >= deadline) throw error;
-                  const ms = Math.max(5000, Math.min(Number(h['retry-after']) * 1000 || Number(h['x-ratelimit-reset']) * 1000 - Date.now() + 2000 || 60000 * attempt, deadline - Date.now()));
+                  const want = Number(h['retry-after']) * 1000 || Number(h['x-ratelimit-reset']) * 1000 - Date.now() + 2000 || 60000 * attempt;
+                  if (want > deadline - Date.now()) {
+                    const until = new Date(Date.now() + want).toISOString().slice(11, 16) + 'Z';
+                    core.error(`rate-limited until ${until}; not waiting ${Math.round(want / 1000)} s: the job ends first (JOB_END_EPOCH). Rerun after ${until}.`, {title: 'GitHub rate limit'});
+                    throw error;
+                  }
+                  const ms = Math.max(5000, Math.min(want, deadline - Date.now()));
                   core.warning(`GitHub API rate limited (${error.status}) on ${options.method} ${options.url}; retrying in ${Math.round(ms / 1000)} s`);
                   await new Promise((resolve) => setTimeout(resolve, ms));
                 }
