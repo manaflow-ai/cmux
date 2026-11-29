@@ -32,7 +32,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Ein ganzer Look auf einmal, in Ihrer Anpassungsbibliothek."
+            "value" : "Ein ganzer Look auf einmal, in deiner Anpassungsbibliothek."
           }
         },
         "es" : {
@@ -44,13 +44,13 @@
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Un style complet d'un coup, gardé dans votre bibliothèque."
+            "value" : "Un style complet d’un coup, dans votre bibliothèque."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Un aspetto completo in un colpo, salvato nella libreria."
+            "value" : "Un aspetto completo in una volta, nella tua libreria."
           }
         },
         "ja" : {
@@ -86,7 +86,7 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Um visual completo de uma vez, salvo na sua biblioteca."
+            "value" : "Um visual completo de uma vez, na sua biblioteca."
           }
         },
         "ru" : {

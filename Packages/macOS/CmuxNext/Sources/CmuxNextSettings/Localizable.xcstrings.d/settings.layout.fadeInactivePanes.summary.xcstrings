@@ -32,7 +32,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Bereiche ohne Fokus bleiben abgeblendet, bis du sie wählst"
+            "value" : "Bereiche ohne Fokus werden blasser, bis du sie fokussierst"
           }
         },
         "es" : {
@@ -50,7 +50,7 @@
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "I riquadri senza focus restano attenuati finché non li usi"
+            "value" : "I riquadri senza focus si attenuano finché non li selezioni"
           }
         },
         "ja" : {

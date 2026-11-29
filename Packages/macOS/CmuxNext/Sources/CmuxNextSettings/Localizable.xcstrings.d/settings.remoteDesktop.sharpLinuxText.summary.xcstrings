@@ -43,13 +43,13 @@
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Les écrans Linux privilégient un texte net à la vitesse"
+            "value" : "Les écrans Linux privilégient le texte net à la vitesse"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Gli schermi Linux preferiscono il testo nitido alla velocità"
+            "value" : "Gli schermi Linux preferiscono testo nitido alla velocità"
           }
         },
         "ja" : {
