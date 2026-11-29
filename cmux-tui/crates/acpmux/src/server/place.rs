@@ -420,7 +420,7 @@ pub(super) fn with_fork(mut reply: Value, params: &Value, enabled: bool) -> Valu
     let parent = crate::fork_place::parent_of(params);
     let key = params.get("key").and_then(Value::as_str).unwrap_or_default();
     if let (Some(place), Some(obj)) =
-        (crate::fork_place::decide(enabled, parent.as_ref(), key), reply.as_object_mut())
+        (crate::fork_place::decide_capped(enabled, parent.as_ref(), key), reply.as_object_mut())
     {
         if let crate::fork_place::ForkPlace::Fork { machine, client_key } = &place {
             crate::fork_spec::log(
