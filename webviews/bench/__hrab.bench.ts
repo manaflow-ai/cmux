@@ -323,7 +323,7 @@ async function run(): Promise<Reading> {
         session: log.sessionId,
       });
     const url =
-      `http://127.0.0.1:${statics.port}/${PAINTER === "dom-floor" ? "__painter-dom.html" : ""}#endpoint=${encodeURIComponent(`ws://127.0.0.1:${daemon.port}/`)}` +
+      `${process.env.HRAB_DEV_URL ?? `http://127.0.0.1:${statics.port}/`}${PAINTER === "dom-floor" ? "__painter-dom.html" : ""}#endpoint=${encodeURIComponent(`ws://127.0.0.1:${daemon.port}/`)}` +
       `&token=t&session=${encodeURIComponent(log.sessionId)}` +
       // A shipped build's scheme, as Leo's NIGHTLY names: the dev host's default `cmux-dev` turns on the dev-only
       // layout-motion audit (devMotionAudit.ts), which sampled every box each frame and was ~8% of this reading.
