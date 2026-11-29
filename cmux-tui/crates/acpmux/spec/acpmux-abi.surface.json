@@ -437,6 +437,12 @@
         "nullable": true
       }
     },
+    "event:_acpmux/prompt_held": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "event:_acpmux/room": {
       "/deltas": {
         "ty": "array"
@@ -2146,6 +2152,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -2458,6 +2467,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -2777,6 +2789,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -3086,6 +3101,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -3402,6 +3420,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -3708,6 +3729,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -4030,6 +4054,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -4341,6 +4368,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -4647,6 +4677,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -4963,6 +4996,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -5277,6 +5313,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -5586,6 +5625,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -5911,6 +5953,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -6228,6 +6273,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -6543,6 +6591,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -6868,6 +6919,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -7177,6 +7231,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -7512,6 +7569,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -7897,6 +7957,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -8288,6 +8351,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -8594,6 +8660,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -8938,6 +9007,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -9302,6 +9374,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -9322,6 +9397,12 @@
       },
       "/when": {
         "ty": "json"
+      }
+    },
+    "request:_acpmux/chat_export": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
       }
     },
     "request:_acpmux/chat_fork": {
@@ -10006,6 +10087,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -10368,6 +10452,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -10677,6 +10764,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -11204,6 +11294,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -11569,6 +11662,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -11875,6 +11971,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -12197,6 +12296,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -12506,6 +12608,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -12823,6 +12928,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -13155,6 +13263,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -13526,6 +13637,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -13837,6 +13951,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -14146,6 +14263,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -14637,6 +14757,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -14979,6 +15102,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -15553,6 +15679,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -15888,6 +16017,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -16214,6 +16346,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -16528,6 +16663,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -16837,6 +16975,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -17157,6 +17298,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -17548,6 +17692,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -17866,6 +18013,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -18195,6 +18345,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -18813,6 +18966,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -19161,6 +19317,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -19473,6 +19632,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -19798,6 +19960,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -20121,6 +20286,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -20438,6 +20606,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -20746,6 +20917,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -21049,6 +21223,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -21361,6 +21538,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -21680,6 +21860,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -21997,6 +22180,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -22306,6 +22492,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -22631,6 +22820,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -22940,6 +23132,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -23301,6 +23496,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -23637,6 +23835,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -24025,6 +24226,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -24403,6 +24607,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -24929,6 +25136,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -25261,6 +25471,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -25570,6 +25783,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -25886,6 +26102,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -26195,6 +26414,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -26508,6 +26730,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -26814,6 +27039,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -27125,6 +27353,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -27450,6 +27681,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -27773,6 +28007,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -28082,6 +28319,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -28407,6 +28647,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -28728,6 +28971,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -29367,6 +29613,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -29685,6 +29934,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -30041,6 +30293,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -30474,6 +30729,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -30827,6 +31085,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -31251,6 +31512,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -31563,6 +31827,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -31930,6 +32197,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -32248,6 +32518,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -32588,6 +32861,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -32900,6 +33176,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -33222,6 +33501,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -33536,6 +33818,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -33845,6 +34130,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -35626,6 +35914,12 @@
       }
     },
     "response:_acpmux/chat/route.set": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:_acpmux/chat_export": {
       "/data/*untyped*": {
         "ty": "json",
         "nullable": true
