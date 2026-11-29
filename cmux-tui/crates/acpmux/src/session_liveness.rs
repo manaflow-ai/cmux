@@ -179,7 +179,12 @@ impl HarnessFailures {
             self.agent_ran = true;
         }
         let kept = (self.no_agent_turns, self.agent_ran);
-        let reset = |seq| Self { through_seq: seq, no_agent_turns: kept.0, agent_ran: kept.1, ..Self::default() };
+        let reset = |seq| Self {
+            through_seq: seq,
+            no_agent_turns: kept.0,
+            agent_ran: kept.1,
+            ..Self::default()
+        };
         if status == "completed" && result["stopReason"] != "cancelled" {
             *self = reset(seq);
             return;
