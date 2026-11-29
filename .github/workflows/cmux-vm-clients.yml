@@ -116,7 +116,9 @@ jobs:
 
       - name: cargo test
         if: ${{ !cancelled() }}
-        run: cargo test --locked --workspace
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo test --locked --workspace
 
       - name: Generated client matches openapi.json
         id: regenerate

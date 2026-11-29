@@ -433,7 +433,9 @@ jobs:
     concurrency:
       group: billing-e2e
       cancel-in-progress: false
-    environment: cmux-next-vm-image-dev
+    environment:
+      name: cmux-next-vm-image-dev
+      deployment: false
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 60
     env:
@@ -586,7 +588,9 @@ jobs:
 
       - name: Build acpmux
         working-directory: cmux-tui
-        run: cargo build --locked -p acpmux --bin acpmux
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo build --locked -p acpmux --bin acpmux
 
       # share: Xvfb (the host's virtual display and the viewer's own) and cmux-rd from the run's commit,
       # with the release features (cmux-rd-release.yml): Cisco's OpenH264, downloaded at run time, and the
@@ -606,6 +610,7 @@ jobs:
         run: |
           set -euo pipefail
           manifest=cmux-tui/crates/cmux-rd-host/Cargo.toml
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build --locked --manifest-path "$manifest" --no-default-features --features openh264,link --bin cmux-rd
           target_dir="$(cargo metadata --format-version 1 --no-deps --manifest-path "$manifest" | jq -r .target_directory)"
           echo "bin=$target_dir/debug/cmux-rd" >> "$GITHUB_OUTPUT"
@@ -927,7 +932,8 @@ jobs:
         run: |
           set -uo pipefail
           out="$RUNNER_TEMP/machine-join-e2e/frame.png"
-          if ! sudo -n -u "$VIEWER_USER" -- /bin/cat -- "$VIEWER_HOME/frame.png" > "$out" 2>/dev/null; then
+          # Only the read runs as the viewer; the runner user writes $out (pipefail keeps a failed read a failure).
+          if ! sudo -n -u "$VIEWER_USER" -- /bin/cat -- "$VIEWER_HOME/frame.png" 2>/dev/null | cat > "$out"; then
             rm -f -- "$out"
             echo "no picture of the viewer's display"
             exit 0

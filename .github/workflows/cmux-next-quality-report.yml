@@ -128,7 +128,9 @@ jobs:
         timeout-minutes: 25
         working-directory: cmux-tui
         # `timeout` inside the step's limit, as for the gates below: a cargo the runner leaves behind holds the lock.
-        run: timeout --signal=TERM --kill-after=60s 1380s cargo bench --profile gate -p acpmux --bench v2 --no-run
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          timeout --signal=TERM --kill-after=60s 1380s cargo bench --profile gate -p acpmux --bench v2 --no-run
 
       - name: Run v2 gate measures
         if: steps.done.outputs.done != 'true'
