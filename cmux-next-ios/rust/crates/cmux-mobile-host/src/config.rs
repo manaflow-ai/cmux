@@ -60,6 +60,29 @@ pub struct ServiceConfig {
     pub viewport_sync: Option<crate::viewport_sync::SelectorConfig>,
 }
 
+#[cfg(test)]
+impl ServiceConfig {
+    /// A config that reaches nothing: `/tmp` sockets, an unreachable acpmux, no browser or
+    /// surface hosts. Tests set the one field they exercise, so a new field needs no edit here
+    /// beyond its off value.
+    pub(crate) fn for_test() -> Self {
+        Self {
+            tui_socket_dir: PathBuf::from("/tmp"),
+            default_session: "main".into(),
+            default_socket: None,
+            file_roots: Vec::new(),
+            acpmux: AcpmuxTarget::Fixed { url: "ws://127.0.0.1:1".into(), token: None },
+            pairing: None,
+            agent_tab_host: None,
+            uploads_dir: PathBuf::from("/tmp"),
+            chief_socket: None,
+            browser: crate::browser::BrowserConfig::default(),
+            surface: Default::default(),
+            viewport_sync: None,
+        }
+    }
+}
+
 impl ServiceConfig {
     /// The app's own daemon socket: `default_socket`, else `<tui_socket_dir>/<default_session>.sock`.
     pub fn daemon_socket(&self) -> PathBuf {

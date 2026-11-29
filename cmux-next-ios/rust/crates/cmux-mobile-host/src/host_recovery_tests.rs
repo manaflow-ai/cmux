@@ -210,10 +210,7 @@ async fn a_device_id_another_account_registered_stops_hostd() {
             kind: "mac".into(),
             name: "Their Mac".into(),
             team_id: "team".into(),
-            wg_public_key: None,
-            machine_id: None,
-            model_kind: None,
-            sibling_device_ids: Vec::new(),
+            ..Default::default()
         })
         .await
         .unwrap();
@@ -239,10 +236,7 @@ async fn the_owner_registering_its_id_again_is_accepted() {
         kind: "mac".into(),
         name: "Test Mac".into(),
         team_id: "team".into(),
-        wg_public_key: None,
-        machine_id: None,
-        model_kind: None,
-        sibling_device_ids: Vec::new(),
+        ..Default::default()
     };
     api.register_device(&registration).await.unwrap();
     api.register_device(&registration).await.unwrap();
