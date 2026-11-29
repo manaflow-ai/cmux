@@ -431,7 +431,7 @@ struct WorkspaceHoverCardContent: Equatable {
         let tone: HoverCardTone = cpu >= 2 ? .danger : cpu >= 1 ? .attention : .secondary
         // Each bar against the busiest sample, at least one core, so a quiet second reads low.
         let peak = max(1, history.max() ?? 0)
-        let bars = history.isEmpty ? nil : HoverCardAccessory.bars(history.map { $0 / peak }, tone: tone)
+        let bars = (history.max() ?? 0) < 0.05 /* all 1 pt specks: a stray mark (#64979) */ ? nil : HoverCardAccessory.bars(history.map { $0 / peak }, tone: tone)
         return HoverCardRowContent(text: line, ink: tone == .secondary ? .secondary : tone, accessory: bars)
     }
 
