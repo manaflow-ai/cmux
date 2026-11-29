@@ -62,6 +62,20 @@ def prepare(app: Path, config: Path, out: Path) -> int:
     print(f"CMR settings {' '.join(f'{k}={json.dumps(v)}' for k, v in SETTINGS.items())} in the copy's own cmux-next.json")
     sys.path.insert(0, str(ROOT / "scripts" / "ci"))
     import cmux_next_pair_e2e as e2e  # noqa: E402  (the Mac token store's path and format)
+    with open(app / "Contents" / "Info.plist", "rb") as handle:
+        bundle = plistlib.load(handle)["CFBundleIdentifier"]
+    # The copy's own file keychain, before its first launch. A fleet step runs with its own empty HOME, so the
+    # copy (launched with that HOME) has no default keychain; its install key's first Keychain add, made with no
+    # UI, then answered -25308 (errSecInteractionNotAllowed) and the Cloud machine list failed credential.mint_failed
+    # (run 46226940184, NIGHTLY 4621784168701: "no Runs On control"). The pair rig met the same and keeps a
+    # keychain of its own (RigKeychain); the readback takes it. A person's own shell (the account's HOME) keeps the
+    # account's keychains, as before.
+    if os.path.realpath(os.path.expanduser("~")) != os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir):
+        try:
+            print(f"CMR keychain: {rig_keychain(e2e, app, bundle).start()}")
+        except SystemExit as stop:
+            print(f"CMR FAIL rig: keychain: {stop.code}")
+            return 3
     try:
         session = e2e.signin_session()
         if session is None:
@@ -83,6 +97,24 @@ def prepare(app: Path, config: Path, out: Path) -> int:
     return 0
 
 
+def rig_keychain(e2e, app: Path, bundle: str):
+    """The copy's own keychain (cmux_next_pair_e2e.RigKeychain), in a folder next to the copy."""
+    return e2e.RigKeychain(str(app), bundle=bundle, label="cloudmvp")
+
+
+def keychain_end(app: Path) -> int:
+    """The copy's keychain goes and the step HOME's search list and default come back (a no-op when prepare set
+    none up); before the copy's folder is removed."""
+    sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+    import cmux_next_pair_e2e as e2e  # noqa: E402
+    try:
+        with open(app / "Contents" / "Info.plist", "rb") as handle:
+            bundle = plistlib.load(handle)["CFBundleIdentifier"]
+    except (OSError, KeyError, plistlib.InvalidFileException):
+        return 0  # no copy, so prepare never made its keychain
+    return 0 if rig_keychain(e2e, app, bundle).end() else 1
+
+
 BLOCKED = ["Sign In to Use Cloud", "Start Free Trial", "Set Up Cloud", "Cloud Hours Used Up", "Trial Ended",
            "Trials Full Today", "Could Not Move", "Paused While This Mac Slept"]
 STARTS = ["Starting Here", "Cloud Ready", "Moving to Cloud", "In Cloud"]
@@ -91,6 +123,8 @@ PROMPTS = {"auto": ("Spell the word ocean backwards in capital letters. Reply wi
 
 
 UNSIGNED = False
+# The copy under test (run): its app path and pid, for app_trust.
+COPY: dict = {}
 
 
 class ProductFailure(Exception):
@@ -343,9 +377,72 @@ def cloud_gate(sock: str) -> dict:
     else:
         cause = (f"signed in as {auth.get('email')} (team {auth.get('team_id')}) with the machine list loaded, so "
                  "cloud.plan.get answered a plan that is not active for this team")
+    if "Mac app connected" in str(machines.get("last_error") or ""):
+        gate["app_trust"] = app_trust(COPY.get("app"), COPY.get("pid"))
+        cause += f"; app trust: {trust_text(gate['app_trust'])}"
     gate["cause"] = cause
     print(f"CMR cloud gate: {json.dumps(gate)}", flush=True)
     return gate
+
+
+def _run(argv: list, timeout: float = 30) -> str:
+    import subprocess
+    try:
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+        return (done.stdout or "") + (done.stderr or "")
+    except Exception as error:  # evidence only
+        return f"{type(error).__name__}: {error}"
+
+
+def team_of(path: Path) -> str:
+    """The Team ID `codesign -dv` names for PATH: a team, "not set" (ad hoc or unsigned) or the error."""
+    out = _run(["codesign", "-dv", str(path)])
+    found = re.search(r"^TeamIdentifier=(.+)$", out, re.M)
+    if found:
+        return found.group(1).strip()
+    if not path.exists():
+        return "missing"
+    return (out.strip().splitlines() or ["unread"])[-1][:160]
+
+
+def app_trust(app: str | None, pid: int | None) -> dict:
+    """Why the copy's daemon has no `credential` provider ("needs the cmux Mac app connected"): the app registers the
+    family only on a connection the daemon verified (cmux-tui server/app_trust.rs). A team-signed daemon takes only a
+    team code signature; an ad hoc app offers only its install key (FrontendInstallKeyStores.forApp), which only a
+    daemon with no team takes. So: the Team ID of the copy's app and of its bundled daemon, the executable the running
+    daemon of this copy was started from, and the app's own
+    cloud.relay log lines (CloudCredentialProvider.register). Read-only; run 46228594848 failed with no such facts."""
+    trust: dict = {}
+    if not app:
+        return {"error": "no copy app path"}
+    bundle = Path(app)
+    main = bundle / "Contents/MacOS"
+    exes = sorted(p for p in main.iterdir() if p.is_file()) if main.is_dir() else []
+    trust["app_team"] = team_of(exes[0]) if exes else "missing"
+    daemon = bundle / "Contents/Resources/bin/cmux"
+    trust["bundled_daemon_team"] = team_of(daemon)
+    ps = _run(["ps", "-axo", "pid=,ppid=,command="])
+    rows = [line.strip() for line in ps.splitlines() if "cmux-tui" in line or "/bin/cmux " in line or line.rstrip().endswith("/bin/cmux")]
+    ours = [row for row in rows if str(bundle) in row]
+    trust["daemons_of_copy"] = ours[:4]
+    trust["other_daemons"] = len(rows) - len(ours)
+    if not ours and rows:
+        trust["other_daemon_sample"] = rows[:3]
+    if pid:
+        trust["app_pid"] = pid
+        lines = _run(["log", "show", "--last", "10m", "--style", "compact", "--predicate",
+                      f'processID == {int(pid)} AND subsystem == "com.cmuxterm.app.next" AND category == "cloud.relay"'], timeout=90)
+        trust["relay_log"] = [line[-240:] for line in lines.splitlines() if "credential provider" in line][-6:]
+    return trust
+
+
+def trust_text(trust: dict) -> str:
+    if trust.get("error"):
+        return trust["error"]
+    log = trust.get("relay_log") or []
+    return (f"app team {trust.get('app_team')}, bundled daemon team {trust.get('bundled_daemon_team')}, "
+            f"{len(trust.get('daemons_of_copy') or [])} daemon(s) from the copy ({trust.get('other_daemons')} other), "
+            f"app relay log: {log[-1] if log else 'no credential provider line'}")
 
 
 def step_chat(sock: str, pid: int, folder: str, out: Path, name: str, runs_on: str, starts: dict | None) -> dict:
@@ -486,6 +583,7 @@ def run(args) -> int:
     with open(app / "Contents" / "Info.plist", "rb") as handle:
         info = plistlib.load(handle)
     pid = int(lkr.wait_for(lambda: Path(args.pid_file).is_file() and Path(args.pid_file).read_text().strip(), 60) or 0)
+    COPY.update({"app": args.app, "pid": pid})
     receipt: dict = {"dmg": args.dmg, "app_version": info.get("CFBundleVersion"),
                      "app_short_version": info.get("CFBundleShortVersionString"), "app_commit": info.get("CMUXCommit"),
                      "steps": []}
@@ -616,7 +714,7 @@ def run(args) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=["prepare", "run"])
+    parser.add_argument("mode", choices=["prepare", "run", "keychain-end"])
     parser.add_argument("--app", required=True)
     parser.add_argument("--config", required=True)
     parser.add_argument("--out", required=True)
@@ -629,6 +727,8 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     if args.mode == "prepare":
         return prepare(Path(args.app), Path(args.config), out)
+    if args.mode == "keychain-end":
+        return keychain_end(Path(args.app))
     return run(args)
 
 

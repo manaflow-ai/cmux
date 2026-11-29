@@ -68,6 +68,13 @@ import select_flows  # noqa: E402
 TOOL = (HERE / "ios_verify.py", HERE / "proof_record.py", Path(select_flows.__file__).resolve())
 TOOL_LOADED = {f: f.read_bytes() for f in TOOL}
 REEXEC_HEAD = "CMUX_IOS_VERIFY_MERGED_HEAD"
+# Any checkout runs it, not only one already at the PR's head (merge-flow lane, 2026-11-29; Leo, 02:05Z: "IMPROVE ALL
+# OF THEM"). It refused with "this checkout is at X, the PR head is Y" from any other worktree, and a --no-merge-base or
+# --plan run there read a head it had never fetched and ran the flows' scripts from the wrong tree. Now the head is
+# fetched (refs/pull/N/head) into a detached worktree this loop owns, under the checkout's git dir; the merge-base run
+# re-executes there (it merges and pushes from that tree), and the others run the flows' scripts there (--scripts-at).
+# HEAD_TREE marks the re-executed run, so a tree that still is not at the head stops instead of looping.
+HEAD_TREE = "CMUX_IOS_VERIFY_HEAD_TREE"
 
 SUITE = "ios-flows"
 SIM_SCRIPT = "scripts/ci/cmux-next-ios-sim.sh"
@@ -242,11 +249,11 @@ def step_key(step: dict, head: str, pr: int, strict: bool = False, attempt: str 
     return f"ios-verify-{pr}-{head}-{step['mode']}-{shard}{pinned}-{digest}"
 
 
-def stream(cmd: list[str], tag: str) -> tuple[int, str]:
+def stream(cmd: list[str], tag: str, env: dict | None = None) -> tuple[int, str]:
     """Run CMD, echo each line to stderr as "[TAG] line" while it runs, and return its exit code and output. A
     capture-only run printed nothing until the step ended, so a step waiting in the fleet queue (a pinned worker busy
     with a runner job) looked hung: two proofs sat silent for 90 min and ended at the caller's timeout, exit 124."""
-    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, env=env)
     lines = []
     for line in p.stdout:
         lines.append(line)
@@ -338,7 +345,10 @@ def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "
     else:
         wait = 0
     t0 = time.monotonic()
-    code, text = stream(cmd, step["name"])
+    # CMUX_CI_PR names the PR to cmux-ci: where the controller is out of reach (a 429, a Freestyle lane) its broker
+    # route runs the PR's head only with the number, and a detached checkout of the head has no branch to read it
+    # from (2026-11-29: cmux#66373's proof, attempt r3, refused "not a commit of main" on all four steps).
+    code, text = stream(cmd, step["name"], {**os.environ, "CMUX_CI_PR": str(pr)})
     m = BROKER_ID.search(text) or STEP_ID.search(text)
     return {"name": step["name"], "mode": step["mode"], "worker": step["worker"], "args": step["args"],
             "step": m.group(1) if m else None,
@@ -565,13 +575,55 @@ def pr_view(pr: str | None, repo: str | None) -> dict:
     return gh_json(*args)
 
 
-def merge_base_first(view: dict) -> tuple[str, bool]:
-    """Merge the moved base into the checked-out head and push; returns (head, merged)."""
-    git("fetch", "-q", "origin", view["baseRefName"], view["headRefName"])
+def fetch_head(view: dict) -> str:
+    """Fetch the PR's base and head (refs/pull/N/head: any checkout of the repo has it, whatever branch it is on)."""
+    git("fetch", "-q", "origin", view["baseRefName"], f"refs/pull/{view['number']}/head", check=False)
+    oid = view["headRefOid"]
+    if not git("cat-file", "-t", f"{oid}^{{commit}}", check=False):
+        git("fetch", "-q", "origin", oid)  # a head not yet under refs/pull: GitHub serves a reachable commit by id
+    return oid
+
+
+def head_tree(view: dict) -> Path:
+    """A detached worktree at the PR's head, made or moved there; this checkout itself when it is at the head."""
+    oid = fetch_head(view)
+    if git("rev-parse", "HEAD", check=False) == oid:
+        return REPO_ROOT
+    common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir"))
+    tree = common / "cmux-ios-verify" / f"pr-{view['number']}"
+    git("worktree", "prune", check=False)
+    if (tree / ".git").exists():
+        sh("git", "-C", str(tree), "checkout", "-q", "--force", "--detach", oid)
+        sh("git", "-C", str(tree), "clean", "-qfd", check=False)
+    else:
+        git("worktree", "add", "-q", "--force", "--detach", str(tree), oid)
+    print(f"ios verify: this checkout is not at #{view['number']}'s head; using a worktree there: {tree}",
+          file=sys.stderr)
+    return tree
+
+
+def run_in_head_tree(view: dict, argv: list[str]) -> None:
+    """Re-execute the loop from a worktree at the PR's head, so it merges, pushes and verifies that head."""
+    if os.environ.get(HEAD_TREE):
+        raise SystemExit(f"ios verify: the head worktree {REPO_ROOT} is not at {view['headRefOid'][:10]}")
+    tree = head_tree(view)
+    script = tree / "scripts" / "ci" / "ios_verify.py"
+    if not script.is_file():
+        raise SystemExit(f"ios verify: #{view['number']}'s head {view['headRefOid'][:10]} has no scripts/ci/ios_verify.py;"
+                         " merge the base into it first")
+    pinned = argv if "--pr" in argv or any(x.startswith("--pr=") for x in argv) else ["--pr", str(view["number"]), *argv]
+    os.chdir(tree)
+    os.execve(sys.executable, [sys.executable, "-I", str(script), *pinned], {**os.environ, HEAD_TREE: "1"})
+
+
+def merge_base_first(view: dict, argv: list[str] | None = None) -> tuple[str, bool]:
+    """Merge the moved base into the checked-out head and push; returns (head, merged). A checkout at another commit
+    re-executes the loop from a worktree at the head (run_in_head_tree)."""
+    fetch_head(view)
+    git("fetch", "-q", "origin", view["headRefName"], check=False)
     head = git("rev-parse", "HEAD")
     if head != view["headRefOid"]:
-        raise SystemExit(f"ios verify: this checkout is at {head[:10]}, the PR head is {view['headRefOid'][:10]}: "
-                         "push or pull first, the proof is for the PR's head")
+        run_in_head_tree(view, sys.argv[1:] if argv is None else argv)
     base = f"origin/{view['baseRefName']}"
     if subprocess.run(["git", "-C", str(REPO_ROOT), "merge-base", "--is-ancestor", base, head]).returncode == 0:
         return head, False
@@ -748,8 +800,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--scripts-at", help="run the flows' scripts in this tree (a head worktree), with no token in "
                     "their environment")
     a = ap.parse_args(argv)
+    global SCRIPTS_AT
     if a.scripts_at:
-        global SCRIPTS_AT
         SCRIPTS_AT = Path(a.scripts_at).resolve()
     t_start = time.monotonic()
     workers = workers_from(a.workers)
@@ -761,10 +813,11 @@ def main(argv: list[str] | None = None) -> int:
     if os.environ.get(REEXEC_HEAD):
         head, merged = os.environ[REEXEC_HEAD], True
     elif a.no_merge_base or a.plan:
-        git("fetch", "-q", "origin", view["baseRefName"], check=False)
-        head = view["headRefOid"]
+        head = fetch_head(view)
+        if SCRIPTS_AT is None and not a.plan and git("rev-parse", "HEAD", check=False) != head:
+            SCRIPTS_AT = head_tree(view)
     else:
-        head, merged = merge_base_first(view)
+        head, merged = merge_base_first(view, argv)
         if merged and tool_changed():
             reexec(head, sys.argv[1:] if argv is None else argv)
     base_sha = git("merge-base", f"origin/{view['baseRefName']}", head)

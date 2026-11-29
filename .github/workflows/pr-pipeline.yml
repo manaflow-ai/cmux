@@ -82,6 +82,10 @@ on:
       # falls back to the repository routing token when it is unavailable.
       CMUX_BOT_APP_KEY:
         required: false
+      # The base-red decide's own App's pushed actions-read token (leo-workspace gh-app-roles.json push.actions_secrets).
+      # Optional: without it the decide reads with the run's token.
+      BASE_RED_READ_TOKEN:
+        required: false
 
 permissions: {}
 
@@ -220,7 +224,8 @@ jobs:
         continue-on-error: true
         timeout-minutes: 2
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.BASE_RED_READ_TOKEN || github.token }}
+          GH_TOKEN_FALLBACK: ${{ secrets.BASE_RED_READ_TOKEN && github.token || '' }}
         run: |
           trap 'rm -rf .base-red-verdict' EXIT
           python3 -I scripts/ci/base_red_skip.py decide --workflow cmux-next-guards.yml --job "tooling-tests" \
@@ -243,11 +248,11 @@ jobs:
           # feat-cmux-next's push run instead of re-running it on the base. On by default;
           # vars.CI_GUARDS_REACHED_BASE_VERDICTS=0 re-runs every red on the base, as before, and passes no token.
           CI_GUARDS_REACHED_BASE_VERDICTS: ${{ vars.CI_GUARDS_REACHED_BASE_VERDICTS || '1' }}
-          GH_TOKEN: ${{ vars.CI_GUARDS_REACHED_BASE_VERDICTS != '0' && github.token || '' }}
+          GH_TOKEN: ${{ format('{0}', vars.CI_GUARDS_REACHED_BASE_VERDICTS) != '0' && github.token || '' }}
           # Leo, 2026-11-21: "de facto, im asking for 99% fewer minutes of ci time, period." A blocking step that went
           # red ends the launching of further steps (253 of 493 runs of this job were red 11-28 17-20Z, 3835 of 6006
           # runner-min). Off when the base is red in tooling-tests (a base red must not hide a head-only red behind
-          # it: every step runs) and with vars.CI_PR_PIPELINE_LINUX_FAIL_FAST == '0'.
+          # it: every step runs) and when vars.CI_PR_PIPELINE_LINUX_FAIL_FAST is set to 0.
           CI_RUN_FAIL_FAST: ${{ github.event_name == 'pull_request' && format('{0}', vars.CI_PR_PIPELINE_LINUX_FAIL_FAST) != '0' && steps.tooling-tests-base-red.outputs.base_red != 'true' && '1' || '0' }}
         run: |
           scope=()
@@ -289,7 +294,7 @@ jobs:
           name: web-test-junit-shard1-attempt${{ github.run_attempt }}
           path: ${{ runner.temp }}/web-test-junit/shard1/junit.xml
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 3
       - name: Upload the web test JUnit report (shard 2)
         if: ${{ failure() && !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -297,7 +302,7 @@ jobs:
           name: web-test-junit-shard2-attempt${{ github.run_attempt }}
           path: ${{ runner.temp }}/web-test-junit/shard2/junit.xml
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 3
       - name: Upload the web test JUnit report (shard 3)
         if: ${{ failure() && !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -305,7 +310,7 @@ jobs:
           name: web-test-junit-shard3-attempt${{ github.run_attempt }}
           path: ${{ runner.temp }}/web-test-junit/shard3/junit.xml
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 3
       - name: Upload the web test JUnit report (shard 4)
         if: ${{ failure() && !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -313,7 +318,7 @@ jobs:
           name: web-test-junit-shard4-attempt${{ github.run_attempt }}
           path: ${{ runner.temp }}/web-test-junit/shard4/junit.xml
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 3
 
   # The `web-browser` job: the browser suites (Playwright and real Chrome), on their own warm Linux VM so a
   # webview change never waits behind the linux job's guards, and a change that routes no browser step starts no
@@ -527,7 +532,7 @@ jobs:
           name: pr-receipt-web-browser-${{ steps.receipt.outputs.key }}
           path: ${{ runner.temp }}/pr-receipt/receipt.json
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 3
       # The real-daemon pane checks' measurements (the agent-pane-real-acpmux step writes $RUNNER_TEMP/agent-pane-real-acpmux).
       - name: Upload the agent pane measurements
         if: ${{ !cancelled() }}
@@ -1205,7 +1210,7 @@ jobs:
           name: ${{ needs.ios-fast-runner.outputs.reuse_key }}
           path: ${{ runner.temp }}/ci-job-pass
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 3
           overwrite: true
       # pr-router.yml's ios-fast-status posts this as `cmux/ios-fast`.
       - name: Record the verdict
@@ -1386,7 +1391,7 @@ jobs:
           name: cmux-next-fast-tier-receipt-${{ github.run_id }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cmux-next-fast-tier.json
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 3
 
   # The Mac fallback: a linux step that could not get its answer from the build fleet (the Swift canary with a
   # fail or no verdict) runs here on a Mac, and this run's verdict is the step's. Every run of this job is a

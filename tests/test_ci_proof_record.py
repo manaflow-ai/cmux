@@ -787,7 +787,7 @@ class SimStepRoutingTest(unittest.TestCase):
     def test_run_step_asks_for_the_xcode_label(self):
         seen = {}
 
-        def fake_stream(cmd, tag):
+        def fake_stream(cmd, tag, env=None):
             seen["cmd"] = cmd
             return 0, "step: abcdef123456"
 

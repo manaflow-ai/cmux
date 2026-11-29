@@ -34,6 +34,10 @@
 //!   port kept, the tools such an agent runs (git, curl, gh, Python), which
 //!   read the trust files anew, keep working. Only the daemon writes the port
 //!   down: another acpmux process with a proxy of its own never moves it.
+//! - Whether the machine credential is served outlives the daemon too
+//!   ([`MACHINE_FILE`]): an agent an earlier daemon started for a joined launch
+//!   reaches the hub through the handed listener before any launch here asks
+//!   again, and its connection is judged at CONNECT.
 //! - The CA outlives the daemon too ([`kept_or_new_authority`]): its key is
 //!   kept in `vault-egress/ca-key.pem` beside its certificate (`ca.pem`), and
 //!   the next daemon serves the same CA; a new one only when they are missing,
@@ -93,9 +97,18 @@ const POLICY_TTL: Duration = Duration::from_secs(2);
 static POLICY: Mutex<Option<(Instant, Arc<Policy>)>> = Mutex::new(None);
 static CONFLICT_LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// A launch asked for the machine credential ([`machine_credential_env`]): only then does the
-/// policy hold it.
+/// policy hold it. Kept for the next daemon in [`MACHINE_FILE`] ([`start`] reads it back).
 static MACHINE_CREDENTIAL: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+/// The file, in `vault-egress/`, that tells the next daemon a launch of this machine asked for
+/// the machine credential. It holds no value: only that the built-in entry is served, toward the
+/// hub origin's host alone, as it was. Agent hosts outlive a daemon restart and the handed
+/// listener serves them at once; with the flag back at false, each such agent's next CONNECT to
+/// the hub was a blind tunnel, and every request on it reached the hub with the placeholder
+/// (401 "model route token is not valid", later 503 "sent the call without its machine
+/// credential") until the connection closed: on one lane VM, 2026-11-29, all four bursts
+/// (9 401s, 24 503s, each one a turn ended) began within 6 min of a daemon restart.
+const MACHINE_FILE: &str = "machine-credential-served";
 
 /// Bundles agents' TLS stacks read when `SSL_CERT_FILE` is unset, first found wins.
 const SYSTEM_BUNDLES: &[&str] = &[
@@ -251,8 +264,22 @@ pub(crate) fn machine_credential_env(
     if !MACHINE_CREDENTIAL.swap(true, std::sync::atomic::Ordering::SeqCst) {
         // The next request reads the policy again, with the credential.
         *POLICY.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        keep_machine_credential(&crate::config::home().join("vault-egress"));
     }
     Some(env)
+}
+
+/// Write [`MACHINE_FILE`] in `dir` for the next daemon. Not keeping it costs only the next
+/// restart's fill for the agents this one started, never this daemon's.
+fn keep_machine_credential(dir: &Path) {
+    if let Err(e) = replace(&dir.join(MACHINE_FILE), "served\n") {
+        tracing::warn!(code = "vault.egress_machine_not_kept", kind = ?e.kind(), "vault egress: machine credential flag not kept");
+    }
+}
+
+/// Whether an earlier daemon served the machine credential from `dir` ([`MACHINE_FILE`]).
+fn kept_machine_credential(dir: &Path) -> bool {
+    dir.join(MACHINE_FILE).is_file()
 }
 
 /// The inherited `NO_PROXY` with loopback added (never the proxy's own
@@ -340,6 +367,17 @@ fn start(home: &Path) -> Result<Running, &'static str> {
         crate::daemon::listener_handover::offer_egress(listener.as_fd());
     }
     let port = listener.local_addr().map_err(|_| "vault.egress_bind")?.port();
+    // The agents an earlier daemon started for a joined launch dial this port before any launch
+    // of ours asks again: serve them the machine credential from the first CONNECT, as before.
+    if daemon && kept_machine_credential(&dir) {
+        MACHINE_CREDENTIAL.store(true, std::sync::atomic::Ordering::SeqCst);
+        *POLICY.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        tracing::info!(
+            port,
+            code = "vault.egress_machine_kept",
+            "vault egress: machine credential served as before the restart"
+        );
+    }
     let epoch = ca_epoch(authority.pem());
     let config = Arc::new(Config {
         policy: Arc::new(policy_now),

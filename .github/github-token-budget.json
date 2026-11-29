@@ -2,6 +2,7 @@
   "_doc": [
     "Every workflow step that calls the GitHub API with the repository's GITHUB_TOKEN (one installation bucket, 12,500 REST requests an hour on 2026-11-28 and 5,000 on earlier days, resetting near :55, shared by every workflow; 403s once spent), as `workflow file: step name` -> why it may, and its calls per run where known.",
     "scripts/ci/github_token_budget_lint.py warns (never fails) on a step that spends the token and is not here. Prefer git (ls-remote, fetch --filter=blob:none), the event payload or an App token over a new line.",
+    "The base-red decides (scripts/ci/base_red_skip.py in cmux-next.yml, cmux-next-guards.yml, cloud-journey-pr.yml, pr-pipeline.yml and cmux-next-pr-pipeline-linux-batch.yml) read secrets.BASE_RED_READ_TOKEN first: a one-repo actions-read token of their own App (leo-workspace gh-app-roles.json quota-goblin-9021, actions_only, pushed by gh_app_token.py push.actions_secrets), so they spend neither this bucket nor the routing App installation (164690637) that the controller and 57 steps share. github.token is GH_TOKEN_FALLBACK, read after a 403 or 429. While the secret is unset github.token reads first, and in cmux-next.yml, cmux-next-guards.yml and cloud-journey-pr.yml a routing App token answers its 403 (#54723's order).",
     "\"baseline 2026-11-04\" marks a step that was already there when this file started; replace it with a reason when you touch the step."
   ],
   "steps": {

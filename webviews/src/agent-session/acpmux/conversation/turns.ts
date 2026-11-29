@@ -2240,6 +2240,14 @@ export const isAgentPrompt = (row: AcpmuxRow) =>
       !row.incoming.message.fromPerson &&
       row.incoming.message.notice?.severity !== "fire"));
 
+/// A turn's prompt that is acpmux's own or a tooling-labeled one (incomingMessage.ts `tooling`: the
+/// surge digest, the turn cap, an inbox digest): a call, so a fold over it alone closes as a call's
+/// does and the turn joins the bare "Worked for" around it. Leo, 2026-11-29: "this becomes literally
+/// empty worked for 0s because of the "held during a message surge" … if it's our own tooling we need
+/// to make it count as/look liek a tool call … so then instead of worked for 0s with this it just
+/// goes into the lower 17".
+const isToolingPrompt = (row: AcpmuxRow) => row.incoming?.kind === "message" && row.incoming.message.tooling === true;
+
 /// A row that starts a turn and folds into that turn's "Worked for" as its first entry: another
 /// agent's message (``isAgentPrompt``), or a row the harness wrote (backgroundRuns.ts
 /// `harnessWork`: a task notification, marked or legacy, a peer's message, an inbox relay, a
@@ -2607,7 +2615,8 @@ function shapeTurn(
       expanded.has(id) ||
       // A fold over another agent's message alone stays open (`promptOnly`); one over a row the
       // harness wrote closes as a call's would.
-      ((isStopped(summary) || (promptOnly && isAgentPrompt(user))) && !expanded.has(closedTurnFoldKey(id))) ||
+      ((isStopped(summary) || (promptOnly && isAgentPrompt(user) && !isToolingPrompt(user))) &&
+        !expanded.has(closedTurnFoldKey(id))) ||
       (inOrder &&
         [...before, ...after].some(
           (row) =>
@@ -5457,7 +5466,10 @@ function turnFoldOpensOpen(rows: readonly AcpmuxRow[], id: string): boolean {
   );
   if (summary === undefined) return false;
   return (
-    isStopped(summary) || (isAgentPrompt(rows[start]!) && repliesOnly(turn.filter((row) => row.kind !== "turnSummary")))
+    isStopped(summary) ||
+    (isAgentPrompt(rows[start]!) &&
+      !isToolingPrompt(rows[start]!) &&
+      repliesOnly(turn.filter((row) => row.kind !== "turnSummary")))
   );
 }
 

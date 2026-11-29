@@ -156,20 +156,31 @@ except Exception: print("")' "$out/replay.json")"
   echo "SSR no glass: retrying once after waking the display and bringing the app and tab forward (tab=$rkey store_tab=$rstore)"
   (caffeinate -u -t 5 >/dev/null 2>&1 &)
   open "$copy" 2>/dev/null
-  [[ -n "$rstore" && "$rstore" != "$rkey" ]] && run_cli tab "$rstore" show >/dev/null 2>&1
-  # Both Macs so far (cmuxs-Mac-mini, cmux13s) listed the tab with window_id null: the pane had no window at all,
-  # so no display was ever the question. Open a window of its own, a fresh Screen Sharing tab in it, and replay
-  # into the tab that reports a window.
-  echo "SSR windows before: $(run_cli list-windows 2>&1 | head -c 300 | tr '\n' ' ')"
-  echo "SSR new-window: $(run_cli app new-window 2>&1 | head -c 300 | tr '\n' ' ')"
-  sleep 3
-  echo "SSR tab new-mac-screen (own window) exit: $(run_cli tab new-mac-screen --json 2>&1 | head -c 300 | tr '\n' ' ')"
-  sleep 3
-  wtab="$(run_cli app mac-screens --json 2>/dev/null | python3 -c 'import json,sys
+  # The first replay left the tab open but unselected: an automation open never selects it (InternalPageTabStore
+  # `show`), so nothing drew its pane and it had no window (window_id null on cmuxs, cmux13s and cmux11s Macs).
+  # `tab <id> focus` (tab.focus, TabHandlers.reveal) selects it in its window; it is the verb, `tab show` is not.
+  pick_window_tab() {
+    run_cli app mac-screens --json 2>/dev/null | python3 -c 'import json,sys
 try:
     rows=json.load(sys.stdin).get("tabs", [])
     print(next((r.get("tab") for r in rows if r.get("window_id") and r.get("tab")), ""))
-except Exception: print("")')"
+except Exception: print("")'
+  }
+  [[ -n "$rkey" ]] && echo "SSR tab focus (key): $(run_cli tab "$rkey" focus 2>&1 | head -c 300 | tr '\n' ' ')"
+  [[ -n "$rstore" && "$rstore" != "$rkey" ]] && echo "SSR tab focus (store tab): $(run_cli tab "$rstore" focus 2>&1 | head -c 300 | tr '\n' ' ')"
+  sleep 3
+  wtab="$(pick_window_tab)"
+  if [[ -z "$wtab" ]]; then
+    # Still no window: open a window of its own and a fresh Screen Sharing tab in it, and focus that.
+    echo "SSR windows before: $(run_cli list-windows 2>&1 | head -c 300 | tr '\n' ' ')"
+    echo "SSR new-window: $(run_cli app new-window 2>&1 | head -c 300 | tr '\n' ' ')"
+    sleep 3
+    echo "SSR tab new-mac-screen (own window) exit: $(run_cli tab new-mac-screen --json 2>&1 | head -c 300 | tr '\n' ' ')"
+    sleep 3
+    [[ -n "$rkey" ]] && run_cli tab "$rkey" focus >/dev/null 2>&1
+    sleep 3
+    wtab="$(pick_window_tab)"
+  fi
   echo "SSR tab with a window: ${wtab:-<none>}"
   if [[ -n "$wtab" ]]; then replay 60 --tab "$wtab"
   elif [[ -n "$rkey" ]]; then replay 60 --tab "$rkey"; else replay 60 ${tab_args[@]+"${tab_args[@]}"}; fi

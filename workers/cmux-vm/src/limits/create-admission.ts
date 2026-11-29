@@ -23,6 +23,19 @@
  * one slot is always left for a person. Staging, 2026-11-27 14:00-15:00Z: the platform's spare fills made 123 VMs
  * while 341 creates were admitted and 1089 of 1430 attempts were refused (queue_full or wait_expired); a person's or a
  * journey's create was refused behind spares no one was waiting on.
+ *
+ * A person's start of a machine they already have (`resume`) goes ahead of every person's create: it joins the queue
+ * after the starts already waiting and before the first create, so a restore does not wait out a burst of new
+ * machines. Staging 2026-11-29 04:30-04:38Z: 23 starts took startMs 85 ms-38 s (8 past 13 s) while the person's
+ * creates beside them waited 10-61 s for a slot with up to 28 queued, and failed creates held a slot each for their
+ * whole 45 s provider budget. A start is one short provider call, so it delays the creates behind it by about that.
+ * The cap is the same: a start still takes a slot.
+ *
+ * Such a start is never refused at once on the estimated wait; it waits up to its budget, then wait_expired. The
+ * estimate counts holds learned from creates, which the provider can hold for their whole 45 s budget, so it said
+ * "past 25 s" while a slot was a few seconds away. Staging 2026-11-29 07:07-07:11Z (after the change above): 10 of
+ * 14 starts failed in 68-90 ms with no provider call, while 3 slots were held by creates (one held 45 s) and the 4
+ * starts admitted waited 0.1-19.9 s.
  */
 import { Schema } from "effect";
 import type { LedgerStorage } from "./storage.ts";
@@ -173,6 +186,8 @@ const quietly = (write: Promise<unknown>) => { write.catch(() => undefined); };
 interface Waiter {
   readonly holder: string;
   readonly background: boolean;
+  /** A person's start of an existing machine: queued ahead of the people's creates. */
+  readonly resume: boolean;
   readonly tenant: string | undefined;
   readonly arrivedMs: number;
   readonly settings: CreateAdmissionSettings;
@@ -226,9 +241,9 @@ export class CreateAdmissionQueue {
    * A slot for `holder`, now or after a first-come wait, or a refusal: at once when the wait ahead is already past
    * `queueWaitMs`, else when that much time passes without a slot. A holder that already has a slot keeps it. A
    * `background` create waits behind every person's create and holds at most `cap - 1` slots with the other background
-   * creates (`backgroundCap`).
+   * creates (`backgroundCap`). A person's `resume` (a start) waits only behind the starts already waiting.
    */
-  async admit(holder: string, settings: CreateAdmissionSettings, background = false, tenant?: string): Promise<CreateAdmission> {
+  async admit(holder: string, settings: CreateAdmissionSettings, background = false, tenant?: string, resume = false): Promise<CreateAdmission> {
     const slots = await this.load();
     // From here to the end of this step nothing awaits: the check and the take see the same slots.
     const now = this.clock.now();
@@ -244,17 +259,19 @@ export class CreateAdmissionQueue {
     }
     // Serve eligible older waiters first. A tenant at its share cannot block other tenants.
     this.pump(slots, now);
-    const ahead = background ? this.waiters.length : this.foregroundWaiting();
+    const ahead = this.joinAt(background, resume);
     if (this.canTake(slots, settings, background, tenant)) {
       this.take(slots, holder, now, now, settings, background, tenant);
       return { admitted: true, waitedMs: 0, inFlight: slots.size, queued: this.waiters.length };
     }
+    // A person's start is not refused on the estimate: it waits its whole budget, since it is near the front and the
+    // estimate is learned from creates' holds (see the header).
     const estimate = this.estimateMs(ahead + 1, slots, now, settings);
-    if (estimate > settings.queueWaitMs) {
+    if (!(resume && !background) && estimate > settings.queueWaitMs) {
       return { admitted: false, reason: "queue_full", waitedMs: 0, inFlight: slots.size, queued: this.waiters.length, retryAfterMs: estimate };
     }
     return new Promise<CreateAdmission>((answer) => {
-      const waiter: Waiter = { holder, background, tenant, arrivedMs: now, settings, answer, cancel: () => {} };
+      const waiter: Waiter = { holder, background, resume: resume && !background, tenant, arrivedMs: now, settings, answer, cancel: () => {} };
       waiter.cancel = this.clock.after(settings.queueWaitMs, () => {
         const index = this.waiters.indexOf(waiter);
         if (index < 0) return;
@@ -265,8 +282,9 @@ export class CreateAdmissionQueue {
           retryAfterMs: this.estimateMs(this.waiters.length + 1, slots, at, settings),
         });
       });
-      // A person's create goes after the people already waiting and before every background create.
-      this.waiters.splice(background ? this.waiters.length : this.foregroundWaiting(), 0, waiter);
+      // A person's start goes after the starts already waiting; a person's create after the people already waiting and
+      // before every background create.
+      this.waiters.splice(this.joinAt(background, resume), 0, waiter);
       this.armLeaseTimer(slots);
     });
   }
@@ -295,7 +313,15 @@ export class CreateAdmissionQueue {
     return this.loading;
   }
 
-  /** The people's creates waiting: they are always the front of the queue. */
+  /** Where a new waiter joins: a person's start after the waiting starts, a person's create after the people, else last. */
+  private joinAt(background: boolean, resume: boolean): number {
+    if (background) return this.waiters.length;
+    if (!resume) return this.foregroundWaiting();
+    const first = this.waiters.findIndex((waiter) => !waiter.resume);
+    return first < 0 ? this.waiters.length : first;
+  }
+
+  /** The people's waiters (starts, then creates): they are always the front of the queue. */
   private foregroundWaiting(): number {
     const first = this.waiters.findIndex((waiter) => waiter.background);
     return first < 0 ? this.waiters.length : first;
@@ -325,7 +351,8 @@ export class CreateAdmissionQueue {
   }
 
   /**
-   * Free slots go to the waiters in queue order (people first, then background creates, each in arrival order); each
+   * Free slots go to the waiters in queue order (people's starts, then people's creates, then background creates, each
+   * in arrival order); each
    * one's own cap is the cap it asked under, and a background create also its `backgroundCap`.
    */
   private pump(slots: Map<string, Slot>, now: number) {
@@ -385,21 +412,22 @@ export interface CreateAdmissionClient {
   /** `tenant`: whose share the slot counts against. `deadlineAt` (epoch ms): when the caller stops waiting for this create; the wait for a slot spans it (queueWaitFor). */
   /**
    * `takes`: what new address this asks for: a `create` (a spare made ahead of anyone asking: `spare`). A spare, or our
-   * own tenant's create, may not take the customer address reserve; a start of an existing VM names none.
+   * own tenant's create, may not take the customer address reserve; a start of an existing VM (`start`) takes none and
+   * queues ahead of the people's creates.
    */
-  readonly admit: (holder: string, background?: boolean, tenant?: string, deadlineAt?: number, takes?: "create" | "spare") => Promise<CreateAdmission>;
+  readonly admit: (holder: string, background?: boolean, tenant?: string, deadlineAt?: number, takes?: "create" | "spare" | "start") => Promise<CreateAdmission>;
   readonly release: (holder: string) => Promise<void>;
 }
 
 /** A queue in this isolate (tests, and any host with one process). */
 export const localCreateAdmission = (queue: CreateAdmissionQueue, settings: CreateAdmissionSettings): CreateAdmissionClient => ({
-  admit: (holder, background, tenant, deadlineAt) =>
-    queue.admit(holder, { ...settings, queueWaitMs: queueWaitFor(settings, deadlineAt, Date.now()) }, background === true, tenant),
+  admit: (holder, background, tenant, deadlineAt, takes) =>
+    queue.admit(holder, { ...settings, queueWaitMs: queueWaitFor(settings, deadlineAt, Date.now()) }, background === true, tenant, takes === "start"),
   release: (holder) => queue.release(holder),
 });
 
 interface CreateQueueStub {
-  admitCreate(holder: string, cap: number, queueWaitMs: number, leaseMs: number, background?: boolean, tenant?: string, internal?: boolean, reserveRatio?: number): Promise<unknown>;
+  admitCreate(holder: string, cap: number, queueWaitMs: number, leaseMs: number, background?: boolean, tenant?: string, internal?: boolean, reserveRatio?: number, resume?: boolean): Promise<unknown>;
   releaseCreate(holder: string): Promise<unknown>;
 }
 
@@ -410,7 +438,7 @@ export const durableObjectCreateAdmission = (stubOf: () => CreateQueueStub, sett
     const internal = takes === "spare" || (takes === "create" && ours);
     const queuedBehind = background === true || (ours && reserve?.internalBackground === true);
     return Schema.decodeUnknownSync(CreateAdmission)(
-      await stubOf().admitCreate(holder, settings.cap, queueWaitFor(settings, deadlineAt, Date.now()), settings.leaseMs, queuedBehind, tenant, internal, reserve?.ratio ?? 0),
+      await stubOf().admitCreate(holder, settings.cap, queueWaitFor(settings, deadlineAt, Date.now()), settings.leaseMs, queuedBehind, tenant, internal, reserve?.ratio ?? 0, takes === "start"),
     );
   },
   release: async (holder) => { await stubOf().releaseCreate(holder); },

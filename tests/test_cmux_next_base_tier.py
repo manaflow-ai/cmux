@@ -234,6 +234,60 @@ class Previous(unittest.TestCase):
         self.assertIsNone(tier.previous(self.firsts([]), TIP))
 
 
+class PreviousGreen(unittest.TestCase):
+    """A base tier run's slow pool diffs from the newest earlier tip whose checks job passed (previous --green)."""
+
+    @staticmethod
+    def checks(conclusion: str) -> list[dict]:
+        return [{"name": tier.CHECKS_JOB, "conclusion": conclusion}, {"name": "cmux-next path routing", "conclusion": "success"}]
+
+    def api(self) -> FakeApi:
+        api = FakeApi([], TIP)
+        api.runs = []
+        return api
+
+    def test_the_newest_earlier_green_run(self):
+        api = self.api()
+        api.open_run(1, OLD, T0, "completed", self.checks("success"))
+        api.open_run(2, MID, T0 + 900, "completed", self.checks("success"))
+        api.open_run(3, TIP, T0 + 1800, "in_progress", self.checks("success"))
+        self.assertEqual(tier.previous_green(api, REPO, TIP), MID)
+
+    def test_a_red_or_unreadable_run_is_passed_over(self):
+        api = self.api()
+        api.open_run(1, OLD, T0, "completed", self.checks("success"))
+        api.open_run(2, MID, T0 + 900, "completed", self.checks("failure"))
+        api.open_run(4, "d" * 40, T0 + 1000, "completed", None)  # its jobs cannot be read
+        self.assertEqual(tier.previous_green(api, REPO, TIP), OLD)
+
+    def test_a_same_tree_run_with_checks_skipped_does_not_count(self):
+        api = self.api()
+        api.open_run(1, MID, T0, "completed", self.checks("skipped"))
+        self.assertIsNone(tier.previous_green(api, REPO, TIP))
+
+    def test_a_long_red_reads_only_the_lookback(self):
+        api = self.api()
+        api.open_run(1, OLD, T0, "completed", self.checks("success"))
+        for n in range(tier.GREEN_LOOKBACK):
+            api.open_run(10 + n, f"{n:x}" * 40, T0 + 100 * (n + 1), "completed", self.checks("failure"))
+        self.assertIsNone(tier.previous_green(api, REPO, TIP))
+        self.assertEqual(sum("/jobs?" in path for path in api.gets), tier.GREEN_LOOKBACK)
+
+    def test_a_run_of_a_later_tip_does_not_count(self):
+        api = self.api()
+        api.open_run(1, TIP, T0, "completed", self.checks("success"))
+        api.open_run(2, MID, T0 + 900, "completed", self.checks("success"))
+        self.assertIsNone(tier.previous_green(api, REPO, TIP))
+
+    def test_the_checks_step_hands_the_green_tip_to_the_slow_pool(self):
+        steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["checks"]["steps"]
+        [start] = [step for step in steps if step.get("name") == "Start the slow checks in the background"]
+        self.assertIn("steps.prev.outputs.affected_base", start["env"]["AFFECTED_BASE"])
+        script = (ROOT / "scripts/ci/cmux-next-steps/checks-previous-checked-tip.sh").read_text()
+        self.assertIn("previous --green", script)
+        self.assertIn("merge-base --is-ancestor", script)
+
+
 class CancelSuperseded(unittest.TestCase):
     """Once the tip has a base tier run, older ones whose Mac jobs never started are cancelled."""
 

@@ -27,7 +27,7 @@ pub(crate) struct CloudServices {
     pub(crate) machine_state: crate::machine_state_push::MachineStatePush,
     /// The Forum page's hosted forum (server/forum_routed.rs), set up on the first `forum.*` op.
     #[cfg(unix)]
-    pub(crate) forum: OnceLock<crate::server::forum_routed::ForumOwner>,
+    pub(crate) forum: OnceLock<crate::forum_owner::ForumOwner>,
 }
 
 /// Whether `event` belongs to the daemon's own `appkv:<user>` stream.

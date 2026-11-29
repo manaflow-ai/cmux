@@ -161,8 +161,6 @@ final class FeedCollectionView: UITableView {
 final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSourcePrefetching, FeedRowCellDelegate {
     enum Section: Hashable { case header, events }
     static let headerID = "feed.header"
-    /// The most rows that travel at once when asks leave or join the pinned group; more is a rebuild.
-    static let pinnedMoveLimit = 4
     /// How many rows before the end the next page of spilled events is read.
     static let loadOlderLead = 30
     /// A row's height before it is laid out (a one- or two-line event): the table sums estimates
@@ -186,8 +184,6 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private var shownSet: Set<String> = []
     /// Each shown row's height (its shown layout's), so a commit reads no layout it did not change.
     private var shownHeights: [String: CGFloat] = [:]
-    /// How many of the first shown rows are the pinned group (open asks, the whole Feed only).
-    private var shownPinned = 0
     /// The latest events from the store, applied once per run-loop turn.
     private var pending: [FeedItem]? { didSet { walkInputs &+= 1 } }
     /// Changes whenever anything applyPending's walk of the events reads changes (the events, the
@@ -248,6 +244,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private(set) var applyCount = 0
     /// Event rows whose height the table asked for (`heightForRowAt`).
     private(set) var heightQueries = 0
+    /// Event rows whose estimate the table asked for (`estimatedHeightForRowAt`).
+    private(set) var estimateQueries = 0
     /// Row layouts built (`FeedRowLayout.make`), on the main thread or off it.
     private(set) var rowsLaidOut = 0
     /// Event rows handed to a snapshot's `reconfigureItems`.
@@ -458,6 +456,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         stackHeads = stacks.heads
         // A folded event is known, not new: showing it later (the stack opened) never counts for the "N new" pill.
         everShown.formUnion(stacks.hidden)
+        // So is an event read back from disk at the end (`loadOlder`): it was spilled before the list showed it.
+        everShown.formUnion(store.takeReadBack())
         pending = stacks.rows
     }
 
@@ -745,10 +745,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         }
         let animated = animatesNextCommit && !UIAccessibility.isReduceMotionEnabled && mounted == nil
         animatesNextCommit = false
-        // The pinned group (open asks first, the whole Feed only): an ask leaving or joining it moves its row.
-        let pinned = FeedPinnedGroup.count(next, filter: store.filter)
-        let wasPinned = shownPinned
-        guard !plan.isEmpty || mounted != nil || pinned != wasPinned || dataSource.snapshot().numberOfSections == 0 else { return }
+        guard !plan.isEmpty || mounted != nil || dataSource.snapshot().numberOfSections == 0 else { return }
         listPlaced = true
         // A jump to the top in flight keeps no anchor: restoring one would set the offset and cut the
         // jump's animation short wherever it was (the pill then left the person mid-list).
@@ -756,7 +753,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // A changed row the top edge cuts is not the one kept while another row shows: it changes height
         // across the edge, and keeping its top moved every row on screen by its change (FEED-15: 210 pt,
         // "apply +0 re1"). The first row whose top is on screen is kept; the cut row grows or shrinks above.
-        var anchor = syncAtTop() || jumpingToTop || animated ? nil
+        let anchor = syncAtTop() || jumpingToTop || animated ? nil
             : visibleAnchor(excluding: acrossTop(reconfiguring)) ?? visibleAnchor()
         #if DEBUG
         FeedShiftProbe.shared.did("apply +\(plan.inserted.count) re\(plan.reconfigure.count)\(plan.orderChanged ? " order" : "")\(anchor == nil ? " no anchor" : "")\(animated ? " animated" : "")\(mounted != nil ? " relayout" : "")")
@@ -783,9 +780,6 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             shownHeights[id] = layout.height
         }
         var snapshot = dataSource.snapshot()
-        // An answered ask travels from the pinned group to its place in time (the table's row move).
-        var travelling: Set<String> = []
-        shownPinned = pinned
         if snapshot.numberOfSections == 0 {
             snapshot = NSDiffableDataSourceSnapshot<Section, String>()
             snapshot.appendSections([.header, .events])
@@ -793,18 +787,11 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             snapshot.appendItems(shownOrder, toSection: .events)
         } else if plan.orderChanged {
             // Inserts and removals with the rest in order (a live event, a done swipe): edits, not a new
-            // snapshot of every row to diff. An ask leaving or joining the pinned group: row moves.
-            // Anything else (a re-sort) rebuilds the section.
+            // snapshot of every row to diff. Anything else (a re-sort) rebuilds the section.
             if !FeedListController.edit(&snapshot, from: previousOrder, to: shownOrder) {
-                let movers = Set(previousOrder.prefix(wasPinned)).symmetricDifference(shownOrder.prefix(pinned))
-                if let move = FeedMoveEdit(old: previousOrder, new: shownOrder, movers: movers, limit: Self.pinnedMoveLimit) {
-                    FeedListController.apply(move, to: &snapshot)
-                    travelling = movers
-                } else {
-                    snapshot.deleteSections([.events])
-                    snapshot.appendSections([.events])
-                    snapshot.appendItems(shownOrder, toSection: .events)
-                }
+                snapshot.deleteSections([.events])
+                snapshot.appendSections([.events])
+                snapshot.appendItems(shownOrder, toSection: .events)
             }
         }
         // Reconfigured rows are shown rows by construction (the plan lists only ids it had shown); a
@@ -813,23 +800,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         if !reconfigure.isEmpty { snapshot.reconfigureItems(reconfigure) }
         rowsReconfigured += reconfigure.count
         applyCount += 1
-        // The row kept in place is never one that travels: the reader stays with the asks still open.
-        if !travelling.isEmpty, anchor.map({ travelling.contains($0.id) }) == true { anchor = visibleAnchor(excluding: travelling) }
-        // At the top the answered ask slides to its place; off the top it moves at once with the
-        // reader's row kept (an animated move while the offset is restored is a visible jump, FEED-15).
-        if !travelling.isEmpty, anchor == nil, !UIAccessibility.isReduceMotionEnabled, collectionView.window != nil {
-            // The rows show their new state where they are (an answered card, at once), then the
-            // table moves the answered ask to its place in time and closes the gap it left.
-            if !reconfigure.isEmpty {
-                var inPlace = dataSource.snapshot()
-                inPlace.reconfigureItems(reconfigure)
-                UIView.performWithoutAnimation { dataSource.apply(inPlace, animatingDifferences: false) }
-            }
-            dataSource.apply(snapshot, animatingDifferences: true)
-            if heightChanged { collectionView.performBatchUpdates(nil) }
-            if let anchor { restore(anchor) }
-            continueJumpToTop()
-        } else if animated {
+        if animated {
             // The stack's rows slide in under its fold line (or out), as the system inserts rows.
             dataSource.apply(snapshot, animatingDifferences: true)
         } else {
@@ -879,27 +850,6 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         for group in plan.groups { snapshot.insertItems(group.ids, beforeItem: group.before) }
         if !plan.tail.isEmpty { snapshot.appendItems(plan.tail, toSection: .events) }
         return true
-    }
-
-    /// Applies an ask's move out of (or into) the pinned group, with the inserts and removals beside it.
-    static func apply(_ move: FeedMoveEdit, to snapshot: inout NSDiffableDataSourceSnapshot<Section, String>) {
-        if !move.removed.isEmpty { snapshot.deleteItems(move.removed) }
-        for step in move.steps {
-            switch step {
-            case .move(let id, let before):
-                if let before {
-                    snapshot.moveItem(id, beforeItem: before)
-                } else if let last = snapshot.itemIdentifiers(inSection: .events).last, last != id {
-                    snapshot.moveItem(id, afterItem: last)
-                }
-            case .insert(let id, let before):
-                if let before {
-                    snapshot.insertItems([id], beforeItem: before)
-                } else {
-                    snapshot.appendItems([id], toSection: .events)
-                }
-            }
-        }
     }
 
     // MARK: Warm-up
@@ -1625,21 +1575,71 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private var jumpingToTop = false {
         didSet { if control.jumpingToTop != jumpingToTop { control.jumpingToTop = jumpingToTop } }
     }
+    /// Landings of the jump under way whose top did not hold (``finishJump()``).
+    private var landingTries = 0
+    private var landingCheckScheduled = false
+    /// Layout passes one landing runs before it calls the top not held.
+    static let landingPasses = 4
+    /// Landings one jump tries before it stops where it is.
+    static let landingTryLimit = 3
 
     func scrollToTop(animated: Bool) {
         guard let collectionView else { return }
         let top = CGPoint(x: 0, y: -collectionView.adjustedContentInset.top)
-        // Reduce Motion: the list is at its top at once.
-        jumpingToTop = animated && !UIAccessibility.isReduceMotionEnabled && abs(collectionView.contentOffset.y - top.y) > 0.25
-        trace("jump from \(Int(collectionView.contentOffset.y)) to \(Int(top.y)) animated=\(jumpingToTop)")
+        // Reduce Motion: the list is at its top at once, and lands the same way.
+        let animates = animated && !UIAccessibility.isReduceMotionEnabled && abs(collectionView.contentOffset.y - top.y) > 0.25
+        landingTries = 0
+        jumpingToTop = true
+        trace("jump from \(Int(collectionView.contentOffset.y)) to \(Int(top.y)) animated=\(animates)")
         listPlaced = true
-        collectionView.setContentOffset(top, animated: jumpingToTop)
-        if !jumpingToTop {
-            if collectionView.contentOffset != top { collectionView.contentOffset = top }
-            reachedTop()
+        collectionView.setContentOffset(top, animated: animates)
+        // The count clears once the top holds (finishJump), so the pill keeps it through the jump
+        // and keeps it when a touch stops the jump on the way.
+        if !animates { finishJump() }
+    }
+
+    /// Lands the jump: the top, laid out until it holds; only then is the jump over and the count cleared.
+    /// Touching the top is not landing: UIKit measures the rows it had only estimated as the jump reaches
+    /// them and moves the offset to keep the rows it showed in place (taps that stopped 454 and 669 pt
+    /// short, with the pill gone, on a Feed of tall asks).
+    private func finishJump() {
+        guard jumpingToTop, let collectionView else { return }
+        if settleAtTop(collectionView) {
+            trace("landed")
+            jumpingToTop = false
+        } else {
+            landingTries += 1
+            trace("top did not hold at \(Int(collectionView.contentOffset.y)), try \(landingTries)")
+            if landingTries < Self.landingTryLimit { scheduleLandingCheck() } else { jumpingToTop = false }
         }
-        // A jump clears the count when it reaches the top (scrollViewDidScroll), so the pill keeps
-        // it until then and keeps it when a touch stops the jump on the way.
+        syncAtTop()
+    }
+
+    /// Sets the top and lays the list out, again while laying out moved it: true once a pass leaves it there.
+    private func settleAtTop(_ view: UITableView) -> Bool {
+        for _ in 0..<Self.landingPasses {
+            let top = -view.adjustedContentInset.top
+            if abs(view.contentOffset.y - top) > 0.25 {
+                trace("land \(Int(view.contentOffset.y))->\(Int(top))")
+                view.contentOffset.y = top
+            }
+            view.layoutIfNeeded()
+            if abs(view.contentOffset.y + view.adjustedContentInset.top) <= 0.25 { return true }
+        }
+        return false
+    }
+
+    /// A jump at its top (or pushed off it after) lands once this pass is over, if no animation end did.
+    private func scheduleLandingCheck() {
+        guard !landingCheckScheduled else { return }
+        landingCheckScheduled = true
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.landingCheckScheduled = false
+                if self.collectionView?.isTracking == false { self.finishJump() }
+            }
+        }
     }
 
     /// Whether the list shows its true top (within half a point), read from the live offset and published to
@@ -1653,7 +1653,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // The true top only (FEED-15): a reader a few points below it keeps their row when rows arrive.
         let top = collectionView.contentOffset.y + collectionView.adjustedContentInset.top <= 0.5
         if top != control.atTop { control.atTop = top }
-        if top { reachedTop() }
+        // A jump clears the count when it lands (finishJump), not when it first touches the top.
+        if top, !jumpingToTop { reachedTop() }
         return top
     }
 
@@ -1669,9 +1670,10 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         guard catcher.state == .began, let collectionView else { return }
         trace("touch during jump at \(Int(collectionView.contentOffset.y))")
         jumpingToTop = false
-        // Within the last stretch (the pill already gone) the jump finishes: it lands at the top.
+        // At the top already (the jump's last frame), it stays there.
         let here = control.atTop ? CGPoint(x: 0, y: -collectionView.adjustedContentInset.top) : collectionView.contentOffset
         collectionView.setContentOffset(here, animated: false)
+        syncAtTop()
     }
 
     /// A snapshot applied during a jump to the top can move or stop the animated offset: aim at
@@ -1679,19 +1681,18 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private func continueJumpToTop() {
         guard jumpingToTop, let collectionView else { return }
         trace("re-aim at \(Int(collectionView.contentOffset.y))")
-        collectionView.setContentOffset(CGPoint(x: 0, y: -collectionView.adjustedContentInset.top), animated: true)
+        let top = -collectionView.adjustedContentInset.top
+        // At the top no animation would run, and none would end to land it.
+        if abs(collectionView.contentOffset.y - top) <= 0.25 { return finishJump() }
+        collectionView.setContentOffset(CGPoint(x: 0, y: top), animated: true)
     }
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
         animatingScroll = false
         defer { releaseHeld() }
         trace("animation end at \(Int(scrollView.contentOffset.y)) jumping=\(jumpingToTop) top=\(control.atTop)")
-        defer { syncAtTop() }
-        guard jumpingToTop else { return }
-        jumpingToTop = false
         // Land exactly at the top, whatever changed while the list moved.
-        let top = -scrollView.adjustedContentInset.top
-        if abs(scrollView.contentOffset.y - top) > 0.25 { scrollView.contentOffset.y = top }
+        if jumpingToTop { finishJump() } else { syncAtTop() }
     }
 
     func scrollTo(id: String, animated: Bool) {
@@ -1725,6 +1726,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// shown since meets no 140 pt guess that UIKit corrects by moving the offset. A lookup, never a layout.
     func tableView(_ tableView: UITableView, estimatedHeightForRowAt indexPath: IndexPath) -> CGFloat {
         guard indexPath.section != 0 else { return headerHeight > 0 ? headerHeight : Self.estimatedRowHeight }
+        estimateQueries += 1
         guard let id = dataSource?.itemIdentifier(for: indexPath) else { return Self.estimatedRowHeight }
         return shownHeights[id] ?? shownKeys[id].flatMap { layouts.cached($0)?.height } ?? Self.estimatedRowHeight
     }
@@ -1811,10 +1813,11 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         }
         lastTracedOffset = scrollView.contentOffset.y
         #endif
-        // At the top exactly: the jump is over, whether or not its animation reported its end.
+        // At the top: the jump lands once this pass is over (finishJump), whether or not its animation
+        // reports its end, and it is aimed back if this pass moves it off.
         if jumpingToTop, abs(scrollView.contentOffset.y + scrollView.adjustedContentInset.top) <= 0.25 {
             trace("reached top")
-            jumpingToTop = false
+            scheduleLandingCheck()
         }
         markMoving()
     }
@@ -1822,7 +1825,10 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         trace("drag at \(Int(scrollView.contentOffset.y)) jumping=\(jumpingToTop)")
         // The person took over: a jump to the top in flight ends where they caught it.
-        jumpingToTop = false
+        if jumpingToTop {
+            jumpingToTop = false
+            syncAtTop()
+        }
         animatingScroll = false
         #if DEBUG
         // G-04: a finger-driven scroll is one frame-interval window (CMUX_MOBILE_FRAMELOG=1).
@@ -1854,10 +1860,11 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         view.isTracking || view.isDecelerating || CACurrentMediaTime() - lastMotion < Self.restQuiet
     }
 
-    /// The pill counts the held rows that are new (never shown, not a fold line) while they wait.
+    /// The pill counts the held rows that are new above the reader's row while they wait (the apply at
+    /// rest counts them again, with the row kept in place).
     private func countHeld(_ next: [FeedItem]) {
-        let fresh = next.reduce(0) { count, item in
-            count + (shownSet.contains(item.id) || everShown.contains(item.id) || FeedStacks.isFold(item.id) ? 0 : 1)
+        let fresh = FeedListPlan.heldNewAbove(next.map(\.id), anchor: visibleAnchor()?.id) {
+            shownSet.contains($0) || everShown.contains($0)
         }
         if fresh != heldCounted {
             control.newAbove += fresh - heldCounted

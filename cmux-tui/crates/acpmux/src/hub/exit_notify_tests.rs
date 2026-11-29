@@ -91,6 +91,37 @@ async fn a_closed_parent_passes_it_up() {
     assert_eq!(h[0]["via"], json!([mid.meta().name]));
 }
 
+#[tokio::test]
+async fn the_record_carries_what_the_lane_slept_on() {
+    let hub = hub();
+    let parent = chat(&hub, None).await;
+    let lane = chat(&hub, Some(&parent)).await;
+    // Its last turn ended with a call in flight (`Session::clear_turn` kept it).
+    let wchan = crate::protocol::session::Wchan {
+        tool_call_id: "t1".into(),
+        title: Some("cargo test".into()),
+        started_at: crate::store::now_ms(),
+        bound_ms: Some(600_000),
+    };
+    *lane.last_wchan.lock().unwrap() = Some(wchan);
+    stop(&hub, &lane, CloseActor::new("ttl")).await;
+    let h = wait_heard(&hub, &parent).await;
+    assert_eq!(h.len(), 1, "{h:?}");
+    assert_eq!(h[0]["record"]["wchan"]["toolCallId"], "t1");
+    assert_eq!(h[0]["record"]["wchan"]["boundMs"], 600_000);
+}
+
+#[tokio::test]
+async fn a_lane_that_slept_on_nothing_has_no_wchan() {
+    let hub = hub();
+    let parent = chat(&hub, None).await;
+    let lane = chat(&hub, Some(&parent)).await;
+    stop(&hub, &lane, CloseActor::new("ttl")).await;
+    let h = wait_heard(&hub, &parent).await;
+    assert_eq!(h.len(), 1, "{h:?}");
+    assert!(h[0]["record"].get("wchan").is_none(), "{h:?}");
+}
+
 /// A crash's exit record for `lane`, as the close builds it.
 fn record_of(lane: &Session) -> crate::exit_record::ExitRecord {
     let close = crate::close_why::CloseRecord {

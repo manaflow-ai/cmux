@@ -341,15 +341,18 @@ class Quiet(unittest.TestCase):
 
 class Speed(unittest.TestCase):
     def test_real_acpmux_under_budget(self):
-        # The gate's budget: it reads acpmux, cmux-fault, cmux-tui-core and cmux-tui (about 4,900 files) in seconds.
+        # The gate's budget: it reads acpmux, cmux-fault, cmux-tui-core and cmux-tui (about 6,000 files, 80 MB) in
+        # seconds. The budget is the gate's own CPU time, not wall time: base linux runs this step beside as many
+        # others as the runner has CPUs, and there the same scan took 31 s and 45 s of wall time on 14 s of CPU
+        # (feat-cmux-next afdbcbe95 and 1236db9c2, 11-29), so a wall-clock budget measured the runner's load.
         import time
         crate = ROOT / "cmux-tui/crates/acpmux"
         if not (crate / "Cargo.toml").exists():
             self.skipTest("no acpmux in this checkout")
-        start = time.monotonic()
+        start = time.process_time()
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             uow.main(["--root", str(ROOT)])
-        self.assertLess(time.monotonic() - start, 20.0)
+        self.assertLess(time.process_time() - start, 20.0)
 
 
 if __name__ == "__main__":

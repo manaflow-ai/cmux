@@ -451,20 +451,24 @@ held_pr() {
     echo "#$number's head ${previous:0:12} conflicts with feat-cmux-next: moving it" >&2
     return 1
   fi
-  # A head far behind the tip is rebuilt at the tip on the newest release, not held. 2026-11-28: cmux#65686 sat at
-  # c55f0e5b, 53 commits behind feat-cmux-next, its fleet compile red on the drift, and the hold kept it while the
-  # app FFI pin fell 251 min behind (goal cloud-merge-to-live-5min, bound 120). A few commits behind still holds:
-  # moving a head on every base commit is the cancel loop the hold exists to stop. An unreadable count holds.
-  local behind
-  behind="$(git rev-list --count "$previous..$tip" 2>/dev/null)" || behind=""
-  if [[ "$behind" =~ ^[0-9]+$ ]] && (( behind >= ${REPIN_BEHIND_MAX:-20} )); then
-    echo "#$number's head ${previous:0:12} is $behind commits behind feat-cmux-next (max ${REPIN_BEHIND_MAX:-20}): moving it" >&2
-    return 1
-  fi
   age="$(read_api "repos/$GITHUB_REPOSITORY/commits/$previous" --jq '(now - (.commit.committer.date | fromdateiso8601)) / 60 | floor')" || return 2
   [[ "$age" =~ ^[0-9]+$ ]] || return 2
   if (( age >= hold_min )); then
     echo "#$number's head ${previous:0:12} is $age min old (hold $hold_min min): moving it" >&2
+    return 1
+  fi
+  # A head far behind the tip is rebuilt at the tip on the newest release, not held. 2026-11-28: cmux#65686 sat at
+  # c55f0e5b, 53 commits behind feat-cmux-next, its fleet compile red on the drift, and the hold kept it while the
+  # app FFI pin fell 251 min behind (goal cloud-merge-to-live-5min, bound 120). A few commits behind still holds:
+  # moving a head on every base commit is the cancel loop the hold exists to stop. An unreadable count holds.
+  # The count only moves a head past REPIN_BEHIND_MIN_AGE: feat-cmux-next took 111 commits from 05:00Z to 05:46Z on
+  # 2026-11-29, so 20 commits came every 8 minutes, and #66334 was moved at 04:11Z, 05:18Z, 05:22Z and 05:38Z
+  # ("b3d87ee6 is 33 commits behind", 16 min after its push) before any head finished its app compile, while the pin
+  # fell 225 min behind (goal fix-running-ffi-pin, bound 120). A head the drift broke fails a check, which moves it.
+  local behind
+  behind="$(git rev-list --count "$previous..$tip" 2>/dev/null)" || behind=""
+  if [[ "$behind" =~ ^[0-9]+$ ]] && (( behind >= ${REPIN_BEHIND_MAX:-20} && age >= ${REPIN_BEHIND_MIN_AGE:-40} )); then
+    echo "#$number's head ${previous:0:12} is $behind commits behind feat-cmux-next (max ${REPIN_BEHIND_MAX:-20}) and $age min old (min ${REPIN_BEHIND_MIN_AGE:-40}): moving it" >&2
     return 1
   fi
   # Every page of check runs, at the head and at the base commit it was staged on: a check that fails the same way

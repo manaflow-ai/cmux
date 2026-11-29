@@ -73,6 +73,27 @@ live_code_why_unexported() { # BIN OUT
   echo
   grep -E '(clang|swiftc|ld)[^ ]* .*-o [^ ]*/cmux-next-exe( |$)' "$log" | tail -1 | grep -oE -- '-(exported_symbol|exported_symbols_list|unexported_symbol|no_exported_symbols|dead_strip|x|S|static|fvisibility)[^ ]*( [^ -][^ ]*)?' | sort | uniq -c
   grep -E '^(Ld|Libtool|CreateUniversalBinary) ' "$log" | sed -n 1,10p
+  # Bitcode inputs make the link an LTO link, which internalizes a main executable's globals unless
+  # -export_dynamic is on it (live_code_xcodebuild_args passes it): how many the link file list holds.
+  local filelist
+  filelist="$(grep -E '(clang|swiftc|ld)[^ ]* .*-o [^ ]*/cmux-next-exe( |$)' "$log" | tail -1 | grep -oE -- '-filelist [^ ]+' | sed -n '1s/^-filelist //p')"
+  [[ -n "$filelist" && -f "$filelist" ]] || return 0
+  python3 -I -c '
+import sys
+paths = [line.strip() for line in open(sys.argv[1]) if line.strip()]
+def kind(path):
+    try:
+        head = open(path, "rb").read(4)
+    except OSError:
+        return "unreadable"
+    return "bitcode" if head in (b"BC\xc0\xde", b"\xde\xc0\x17\x0b") else "object"
+kinds = [kind(p) for p in paths]
+bitcode, unreadable = kinds.count("bitcode"), kinds.count("unreadable")
+print("live-code build: link file list: %d inputs, %d LLVM bitcode (an LTO link), %d unreadable" % (len(paths), bitcode, unreadable))
+for p, k in zip(paths, kinds):
+    if "CmuxNextApp" in p:
+        print("  %s: %s" % (k, p.rsplit("/", 1)[-1]))
+' "$filelist"
 }
 
 # dyld_info -fixups prints a bind's target as "<this-image>/NAME" in 4096 bytes, so a name longer

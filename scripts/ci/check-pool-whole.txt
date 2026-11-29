@@ -114,6 +114,7 @@ python3 -I scripts/cmux-next/tests/test_hot_verify_ci.py
 python3 -I scripts/cmux-next/tests/test_motion_inventory.py
 python3 -I scripts/cmux-next/tests/test_renderer_rest.py
 python3 -I scripts/cmux-next/tests/test_rj_update.py
+python3 -I scripts/cmux-next/tests/test_rj_seed.py
 python3 -I scripts/cmux-next/tests/test_sidebar_perf_validate.py
 python3 -I scripts/cmux-next/tests/test_string_catalogs.py
 python3 -I scripts/cmux-next/tests/test_typing_bench_launch_arm.py

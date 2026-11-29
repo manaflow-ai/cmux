@@ -63,6 +63,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read  # the runs and jobs reads of "Look for tonight's run in this workflow's runs"
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       run: ${{ steps.plan.outputs.run }}
@@ -81,8 +82,34 @@ jobs:
           key: ${{ steps.day.outputs.key }}
           lookup-only: true
 
+      # The cache marker alone missed on the fleet's runners: run 46217841615 (02:53Z) found no
+      # cmux-next-degenerate-lab-2026-11-29 29 min after run 46207768846 saved it ("Cache saved with key"), and ran
+      # the whole matrix again (590 job-min). Full nightly runs on 11-28: 4 (650, 548, 220, 584 job-min), where one
+      # is the design. So a miss asks this workflow's own runs: a push run today whose report marked the day done.
+      # Leo, 2026-11-28: "de facto, im asking for 99% fewer minutes of ci time, period."
+      - name: Look for tonight's run in this workflow's runs
+        id: done-api
+        if: github.event_name == 'push' && steps.done.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          day="$(date -u +%Y-%m-%d)"
+          runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/cmux-next-degenerate-lab.yml/runs?event=push&branch=$GITHUB_REF_NAME&created=%3E%3D${day}T00:00:00Z&per_page=50" \
+            --jq ".workflow_runs[] | select(.id != $GITHUB_RUN_ID) | .id")" || { echo "the runs list failed: planning the lab"; exit 0; }
+          for id in $runs; do
+            marked="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?filter=latest&per_page=100" \
+              --jq '.jobs[] | select(.name == "report") | .steps[] | select(.name == "Mark tonight'"'"'s run done") | .conclusion' || true)"
+            if grep -qx success <<<"$marked"; then
+              echo "run $id already marked $day done: no lab run"
+              echo "hit=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "no push run marked $day done: planning the lab"
+
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        if: steps.done.outputs.cache-hit != 'true'
+        if: steps.done.outputs.cache-hit != 'true' && steps.done-api.outputs.hit != 'true'
         with:
           persist-credentials: false
           submodules: false
@@ -90,7 +117,7 @@ jobs:
 
       - name: Plan the jobs
         id: plan
-        if: steps.done.outputs.cache-hit != 'true'
+        if: steps.done.outputs.cache-hit != 'true' && steps.done-api.outputs.hit != 'true'
         run: |
           set -euo pipefail
           matrix="$(python3 -I scripts/cmux-next/degenerate-lab/lab.py plan --preset "$PRESET")"
@@ -220,10 +247,12 @@ jobs:
           if-no-files-found: warn
 
       # Marked once every job finished, a panic included: a red run is a finding for the report, and
-      # re-running the whole matrix on each later push that day would not change it.
+      # re-running the whole matrix on each later push that day would not change it. A matrix that
+      # never ran (skipped: before #61489 every push skipped it, a skipped self-edit made its
+      # implicit success() false) leaves the night unmarked, so a later push that day runs it.
       - name: Mark tonight's run done
         id: mark
-        if: github.event_name == 'push' && needs.run.result != 'cancelled'
+        if: github.event_name == 'push' && (needs.run.result == 'success' || needs.run.result == 'failure')
         run: mkdir -p "$RUNNER_TEMP/degenerate-lab-marker" && date -u > "$RUNNER_TEMP/degenerate-lab-marker/at"
 
       - name: Save tonight's marker
@@ -235,6 +264,11 @@ jobs:
 
       - name: Fail on a failed run
         if: steps.merge.outputs.status != '0'
+        env:
+          RUN_RESULT: ${{ needs.run.result }}
         run: |
+          if [ "$RUN_RESULT" = skipped ]; then
+            echo "the lab's matrix was skipped (run=$RUN_RESULT): no job ran, so no result to merge" >&2
+          fi
           echo "a lab run failed; its LAB-FAIL lines are in 'Merge them' above and in its own job" >&2
           exit 1

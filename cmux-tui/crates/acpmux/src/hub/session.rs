@@ -576,6 +576,9 @@ pub struct Session {
     pub(super) silent_turn: StdMutex<Option<String>>,
     /// The turn cap's timer for the running turn (`turn_cap.rs`); the next turn aborts it.
     pub(super) turn_cap_timer: StdMutex<Option<tokio::task::AbortHandle>>,
+    /// The tool call its last turn ended with still in flight (RFD 0179 idea 18), kept for its
+    /// death record (`exit_record.rs`); None after a turn that ended with none in flight.
+    pub(super) last_wchan: StdMutex<Option<crate::protocol::session::Wchan>>,
     /// Other agents' messages to this chat, in threads (`inbox.rs`). Read through
     /// [`Session::inbox`], which restores it from the log on first use: a chat's log load no
     /// longer reads its whole inbox history ahead of its first prompt (`restore_point.rs`).
@@ -825,6 +828,18 @@ impl Session {
     }
     pub fn turn(&self) -> Option<TurnInfo> {
         self.turn.lock().unwrap().clone()
+    }
+    /// Ends its turn's row: the call it sleeps on, if any, is kept as [`Session::last_wchan`].
+    pub(super) fn clear_turn(&self) {
+        let ended = self.turn.lock().unwrap().take();
+        if let Some(t) = ended {
+            *self.last_wchan.lock().unwrap_or_else(|e| e.into_inner()) = t.doing.wchan_row();
+        }
+    }
+    /// What it sleeps on, or slept on when its last turn ended (idea 18's `wchan`).
+    pub(super) fn death_wchan(&self) -> Option<crate::protocol::session::Wchan> {
+        let live = self.turn.lock().unwrap().as_ref().and_then(|t| t.doing.wchan_row());
+        live.or_else(|| self.last_wchan.lock().unwrap_or_else(|e| e.into_inner()).clone())
     }
     /// Whether a prompt holds the turn lock for its turn (`turn_claimed`).
     pub(super) fn turn_claimed(&self) -> bool {

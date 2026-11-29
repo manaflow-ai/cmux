@@ -30,7 +30,8 @@
 // commit SHA reads as quiet monospace, and a message from another machine names that machine's
 // files, which draw with its name and a lock (chips/messageScope.ts).
 import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useT, type StringKey } from "../i18n";
+import { usePaneLanguage, useT, type StringKey } from "../i18n";
+import { intl } from "../../../ui/intl";
 import type { PromptImage } from "../model";
 import { messagePreview, unsigned, type IncomingMessage, type IncomingRelation } from "./incomingMessage";
 import { dedupeReferences } from "./messageRefs";
@@ -223,6 +224,7 @@ export function SenderChip({
   withMark?: boolean;
 }) {
   const t = useT();
+  const language = usePaneLanguage();
   // A Chief's message names the Chief and draws its avatar (chiefFace.ts); its turn session is no
   // chat of the list, so no listed chat with its name stands in for it, and it is no chat to open.
   // A program acpmux saw send it (incomingMessage.ts `senderProgram`) is no chat either: a fleet
@@ -245,7 +247,9 @@ export function SenderChip({
   const notice = laneNotice(message);
   const inboxNames =
     notice?.kind === "inbox"
-      ? [...new Set((notice.threads ?? []).map(({ sender }) => sender).filter(Boolean))].join(", ")
+      ? intl
+          .ListFormat(language, { type: "conjunction" })
+          .format([...new Set((notice.threads ?? []).map(({ sender }) => sender).filter(Boolean))])
       : "";
   // A sender the page's list cannot name (a lane on a machine this pane does not list, a name two
   // chats share) is asked of acpmux, as a `HOST/NAME` in a reply is (sessionRefs.ts): its chip is

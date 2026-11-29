@@ -43,6 +43,16 @@ pub(crate) struct LoadPlan {
 }
 
 impl Hub {
+    /// [`Self::catch_up`] for a log load, whose strict scans read the log next: its read back
+    /// makes copies they take (`Store::scan_back_checked`), so a load reads the segment being
+    /// written once, not once for the read back and again for each strict scan.
+    pub(super) fn catch_up_for_load(&self, session: &Session) {
+        #[cfg(test)]
+        catch_up_note(&NOTE_BEFORE_CATCH_UP_LOCK, "takes the append lock");
+        let _order = session.append_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.catch_up_locked(session, true);
+    }
+
     /// The logs of the chats whose agent host still runs, before adoption reattaches them.
     pub fn load_live_logs(self: &Arc<Self>) {
         let started = std::time::Instant::now();
@@ -260,7 +270,7 @@ impl Hub {
             // crash-allow: debug-build test seam; the test asks for this panic, like a corrupt log
             panic!("ACPMUX_TEST_PANIC_IN_LOAD_LOGS");
         }
-        self.catch_up(session);
+        self.catch_up_for_load(session);
         if !session.caught_up.load(Ordering::SeqCst) {
             // What an earlier run kept on disk did not read (`take_back_kept`): nothing recovers
             // or rebuilds its queue without it (review of #37284 at 23e76b07, F2). The log stays

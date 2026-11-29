@@ -1,0 +1,136 @@
+#if os(iOS)
+@testable import CmuxMobileFeed
+import Foundation
+import SwiftUI
+import Testing
+import UIKit
+
+/// The "N new" pill's jump ends with the newest row flush at the top, and its count clears only once
+/// the top holds through a layout pass. In Aziz's recording (2026-11-28) 2 of 4 taps stopped 454 and
+/// about 669 pt short with the pill gone: the jump called itself landed the moment the offset touched
+/// the top, and UIKit then moved the offset down as it measured tall rows it had only estimated.
+@MainActor @Suite(.serialized) struct FeedJumpLandingTests {
+    /// A tall event (a long body, as a phone's asks and code cards are), one chat each so none stack.
+    static func item(_ id: String, ago: Double) -> FeedItem {
+        let body = (0..<14).map { "Paragraph \($0) of \(id): the agent ran the suite again and wrote down what changed." }
+            .joined(separator: "\n\n")
+        return FeedItem(id: id, kind: .finished, workspaceID: "w-\(id)", tabID: "t-\(id)", agentName: "Codex", harness: "codex",
+                        workspaceTitle: "cmux", markdown: body, quote: nil, createdAt: Date(timeIntervalSince1970: 1_000_000 - ago))
+    }
+
+    @MainActor final class Rig {
+        let list = FeedListController(context: FeedRowContext(store: FeedStore(items: [])), swipe: FeedSwipeCoordinator(),
+                                      control: FeedListControl())
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        var items: [FeedItem]
+        var table: UITableView { list.collectionView! }
+        var top: CGFloat { -table.adjustedContentInset.top }
+        /// How far the list is from its top.
+        var below: CGFloat { table.contentOffset.y - top }
+
+        init(rows: Int) async {
+            items = (0..<rows).map { FeedJumpLandingTests.item("e\($0)", ago: Double($0)) }
+            window.rootViewController = FeedCollectionController(collection: list.makeView())
+            window.makeKeyAndVisible()
+            await show()
+        }
+
+        func show() async {
+            list.update(items: items, header: AnyView(EmptyView()), signature: AnyHashable(0), headerContent: AnyHashable(0))
+            await FeedVisibleRowsTests.settle(window, list, rows: items.count)
+        }
+
+        /// The reader far down, three new tall rows above them (the pill says 3).
+        static func deepWithNewAbove() async throws -> Rig {
+            let rig = await Rig(rows: 80)
+            rig.list.scrollTo(id: "e60", animated: false)
+            await rig.show()
+            rig.items = (0..<3).map { FeedJumpLandingTests.item("new\($0)", ago: -Double($0 + 1)) } + rig.items
+            await rig.show()
+            try #require(rig.below > 5_000, "the reader is not far down: \(Int(rig.below)) pt")
+            try #require(rig.list.control.newAbove == 3, "the pill counts \(rig.list.control.newAbove), not the 3 rows above")
+            return rig
+        }
+
+        /// The newest row's top on screen, under the header: 0 when it is flush at the top.
+        var newestRowGap: CGFloat {
+            let header = table.rectForRow(at: IndexPath(row: 0, section: 0)).height
+            return table.rectForRow(at: IndexPath(row: 0, section: 1)).minY - (table.contentOffset.y + table.adjustedContentInset.top) - header
+        }
+
+        func close() { window.isHidden = true }
+    }
+
+    /// The jump's last frame reaches the top, and the layout after it moves the offset down (UIKit
+    /// keeping the rows it showed in place as it measures the ones above): the jump still lands at
+    /// the top, and the pill keeps its count until it does.
+    @Test func aJumpMovedOffTheTopAfterTouchingItLandsThereBeforeThePillGoes() async throws {
+        let rig = try await Rig.deepWithNewAbove()
+        defer { rig.close() }
+        let table = rig.table, control = rig.list.control
+        rig.list.scrollToTop(animated: true)
+        #expect(control.jumpingToTop)
+        table.contentOffset.y = rig.top
+        #expect(control.jumpingToTop, "touching the top ended the jump before the top held")
+        #expect(control.newAbove == 3, "touching the top cleared the pill's count before the top held")
+        table.contentOffset.y = rig.top + 454
+        rig.list.scrollViewDidEndScrollingAnimation(table)
+        #expect(abs(rig.below) <= 0.5, "the jump ended \(Int(rig.below)) pt below the top")
+        #expect(!control.jumpingToTop, "the jump did not end at the top")
+        #expect(control.newAbove == 0, "the pill still counts \(control.newAbove) at the top")
+        rig.window.layoutIfNeeded()
+        #expect(abs(rig.below) <= 0.5, "a layout pass moved the landed list \(Int(rig.below)) pt off the top")
+        #expect(abs(rig.newestRowGap) <= 0.5, "the newest row sits \(Int(rig.newestRowGap)) pt from the top")
+    }
+
+    /// Reduce Motion (an immediate jump): at the top at once, and still there after the list settles.
+    @Test func anImmediateJumpLandsAtTheTopAndHoldsThroughLayout() async throws {
+        let rig = try await Rig.deepWithNewAbove()
+        defer { rig.close() }
+        rig.list.scrollToTop(animated: false)
+        #expect(abs(rig.below) <= 0.5, "the jump ended \(Int(rig.below)) pt below the top")
+        #expect(!rig.list.control.jumpingToTop)
+        #expect(rig.list.control.newAbove == 0)
+        await rig.show()
+        #expect(abs(rig.below) <= 0.5, "the settled list is \(Int(rig.below)) pt below the top")
+        #expect(abs(rig.newestRowGap) <= 0.5, "the newest row sits \(Int(rig.newestRowGap)) pt from the top")
+    }
+
+    /// Rows that arrive while the list jumps keep it aimed at the top: it lands there, the pill gone.
+    @Test func rowsArrivingDuringTheJumpKeepItAimedAtTheTop() async throws {
+        let rig = try await Rig.deepWithNewAbove()
+        defer { rig.close() }
+        rig.list.scrollToTop(animated: true)
+        rig.items = (3..<5).map { FeedJumpLandingTests.item("new\($0)", ago: -Double($0 + 1)) } + rig.items
+        await rig.show()
+        let deadline = Date().addingTimeInterval(10)
+        while rig.list.control.jumpingToTop, Date() < deadline { try? await Task.sleep(for: .milliseconds(16)) }
+        await rig.show()
+        #expect(!rig.list.control.jumpingToTop, "the jump never landed")
+        #expect(abs(rig.below) <= 0.5, "the jump ended \(Int(rig.below)) pt below the top")
+        #expect(rig.list.control.newAbove == 0, "the pill still counts \(rig.list.control.newAbove) at the top")
+        #expect(abs(rig.newestRowGap) <= 0.5, "the newest row sits \(Int(rig.newestRowGap)) pt from the top")
+    }
+
+    /// Rows the table measured keep their heights in its sums after it forgets them (a re-sort far
+    /// below rebuilds the section): a jump up over them meets their real heights, not a 140 pt guess.
+    @Test func rowsAboveTheReaderKeepTheirHeightsThroughARebuild() async throws {
+        let rig = await Rig(rows: 80)
+        defer { rig.close() }
+        let table = rig.table
+        // The rows on screen at the top: the table has measured them.
+        let shown = (table.indexPathsForVisibleRows ?? []).filter { $0.section == 1 }.sorted()
+        let measured = shown.map { table.rectForRow(at: $0) }
+        try #require(measured.count >= 2 && measured.allSatisfy { $0.height > 200 }, "rows are not tall: \(measured.map { Int($0.height) })")
+        rig.list.scrollTo(id: "e60", animated: false)
+        await rig.show()
+        rig.items.swapAt(70, 72)
+        await rig.show()
+        for (indexPath, frame) in zip(shown, measured) {
+            let row = indexPath.row, now = table.rectForRow(at: indexPath)
+            #expect(abs(now.minY - frame.minY) <= 0.5 && abs(now.height - frame.height) <= 0.5,
+                    "row \(row) was at \(Int(frame.minY)) (\(Int(frame.height)) tall), now at \(Int(now.minY)) (\(Int(now.height)) tall)")
+        }
+    }
+}
+#endif

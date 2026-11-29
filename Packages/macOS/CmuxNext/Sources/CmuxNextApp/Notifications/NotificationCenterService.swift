@@ -315,7 +315,7 @@ final class NotificationCenterService {
     func reply(banner: String, surface: SurfaceID?, text: String) {
         guard let services, let surface, !text.isEmpty, let located = locate(surface: surface, in: services.daemon.store),
               located.tab.kind == .pty, let marker = located.tab.notification, marker.unread,
-              banner == "cmux-notification-\(marker.notification.rawValue)" else {
+              banner == bannerID(of: marker.notification) else {
             note("reply refused: \(banner) is not the tab's unread notification")
             return
         }
@@ -627,7 +627,7 @@ final class NotificationCenterService {
         soundGate.admit(&decision, cooldownSeconds: preferences.sounds.cooldownSeconds)
         if decision.desktop {
             // Agents finishing together in one workspace share one silent digest banner (FinishedBannerBursts).
-            let digest = program == nil ? finishedBursts.join(notification, workspace: located.workspace.id, tab: located.tab.id, clock: clock) : nil
+            let digest = program == nil ? finishedBursts.join(notification, banner: bannerID(of: notification.notification, machine: machine), workspace: located.workspace.id, tab: located.tab.id, clock: clock) : nil
             desktop.withdraw(digest?.replacing ?? [])
             // A digest names only its workspace: its agents sit in several tabs.
             post(notification, tab: digest == nil ? located.tab : nil, workspace: located.workspace.id,
@@ -650,7 +650,7 @@ final class NotificationCenterService {
     private func post(_ notification: DaemonNotification, tab: TabModel?, workspace: String?, workspaceName: String? = nil,
                       sound: String?, volume: Double = 1, program: ProgramStatusNotification? = nil, headline: String? = nil,
                       owner: TabModel? = nil, machine: String? = nil) {
-        let id = "\(DesktopNotifier.tabBannerPrefix)\(notification.notification.rawValue)" + (machine.map { "@\($0)" } ?? "") // ids are each daemon's
+        let id = bannerID(of: notification.notification, machine: machine) // ids are each daemon's
         let owner = owner ?? tab
         // An OSC 7501 alert reads in the app's language; the daemon's English is the fallback.
         let headline = headline ?? program?.title(localizations: localizations) ?? notification.title

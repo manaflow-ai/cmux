@@ -156,3 +156,32 @@ fn attempt_is_the_last_count() {
     assert_eq!(attempt_of("see /v1/responses"), None);
     assert_eq!(attempt_of("6/5"), None);
 }
+
+/// Lane VMs 2026-11-29 02:08Z: a joined Claude whose 401 ended its turn stranded `auth.signed_out`
+/// with "create a new key". Its refusal reads as the route's, is never a sign-in kind, and is
+/// continued (`transport`, waited out as a refused connection is).
+#[test]
+fn a_route_refusal_is_continued_never_signed_out() {
+    let id = "joined-route-refusal-test";
+    let headers = crate::joined_model_plane::claude_headers("");
+    crate::claude_auth::remember(
+        id,
+        &[("ANTHROPIC_CUSTOM_HEADERS".to_owned(), headers)],
+        false,
+        None,
+        true,
+    );
+    assert!(crate::claude_auth::joined_route(id));
+    let claude = "Failed to authenticate. API Error: 401 {\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"invalid machine credential\"}}";
+    assert!(route_refusal(id, claude));
+    assert!(!route_refusal("not-joined-route-test", claude));
+    // An outage in the same words is the outage's, not a refusal.
+    assert!(!route_refusal(id, "API Error: 502 Bad Gateway authentication_error"));
+    let text = crate::turn_errors::route_refused_text();
+    assert!(crate::turn_errors::is_route_refused(&text));
+    assert_eq!(crate::recovery::auth_kind(&text), None);
+    assert!(!crate::turn_errors::is_limit_error(&text), "{text}");
+    assert_eq!(crate::turn_errors::resume_cause(&text, &text), Some("transport"));
+    assert_eq!(crate::hub::pause_state::cause(&text), "transport");
+    crate::claude_auth::forget(id);
+}

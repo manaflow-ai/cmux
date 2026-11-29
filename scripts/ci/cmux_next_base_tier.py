@@ -354,6 +354,38 @@ def previous(firsts: dict[str, float], tip: str) -> str | None:
     return newest(earlier)[0]
 
 
+# The checks job a base tier run carries (cmux-next.yml checks): previous_green reads its verdict.
+CHECKS_JOB = "cmux-next checks (god files, concurrency, crash safety, l10n)"
+# How many earlier base tier runs previous_green reads the jobs of before it gives up (one REST read each).
+GREEN_LOOKBACK = 4
+
+
+def previous_green(api: Api, repo: str, tip: str, lookback: int = GREEN_LOOKBACK) -> str | None:
+    """The sha of the newest base tier run created before TIP's first one whose checks job passed, or None.
+    TIP's base tier checks skip a pool command whose inputs are unchanged since that sha
+    (run-checks-concurrently.sh --affected): its verdict there was a pass on the same inputs. A run whose
+    checks job failed, was skipped (a same-tree run) or cannot be read is passed over; only the newest
+    LOOKBACK earlier runs are read, so a long red falls back to running every command."""
+    listed = api.get(f"repos/{repo}/actions/workflows/{WORKFLOW}/runs?branch={BRANCH}"
+                     f"&event=workflow_dispatch&per_page=100")
+    runs = []
+    for run in listed.get("workflow_runs") or []:
+        title = run.get("display_title") or run.get("name") or ""
+        sha = title[len(TITLE):].strip() if title.startswith(TITLE) else ""
+        if SHA.match(sha) and run.get("created_at") and run.get("id"):
+            runs.append((stamp(run["created_at"]), sha, run["id"]))
+    before = min((at for at, sha, _ in runs if sha == tip), default=float("inf"))
+    earlier = sorted(((at, sha, run_id) for at, sha, run_id in runs if sha != tip and at < before), reverse=True)
+    for _, sha, run_id in earlier[:lookback]:
+        try:
+            jobs = api.get(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100").get("jobs") or []
+        except (RuntimeError, TimeoutError):
+            continue
+        if any(job.get("name") == CHECKS_JOB and job.get("conclusion") == "success" for job in jobs):
+            return sha
+    return None
+
+
 def branch_tip(api: Api, repo: str) -> str:
     tip = (api.get(f"repos/{repo}/git/ref/heads/{BRANCH}").get("object") or {}).get("sha") or ""
     if not SHA.match(tip):
@@ -512,6 +544,8 @@ def main(argv: list[str] | None = None) -> int:
     previous_cmd = sub.add_parser("previous", help="print the tip the previous base tier run tested")
     previous_cmd.add_argument("--tip", required=True)
     previous_cmd.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", REPO))
+    previous_cmd.add_argument("--green", action="store_true",
+                              help="the newest earlier base tier run whose checks job passed (previous_green)")
     kick_cmd = sub.add_parser("kick")
     kick_cmd.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", REPO))
     kick_cmd.add_argument("--window", type=float, default=float(os.environ.get("BASE_TIER_WINDOW_S") or WINDOW_S))
@@ -527,7 +561,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if args.command == "previous":
         try:
-            sha = previous(base_tier_runs(QuotaGitHub(token, deadline=Deadline(PREVIOUS_S)), args.repo), args.tip)
+            api = QuotaGitHub(token, deadline=Deadline(PREVIOUS_S))
+            sha = (previous_green(api, args.repo, args.tip) if args.green
+                   else previous(base_tier_runs(api, args.repo), args.tip))
         except Exception as error:  # noqa: BLE001  one line, no traceback: the caller runs without a range
             print(f"error: could not read the previous base tier run: {error}", file=sys.stderr)
             return 1

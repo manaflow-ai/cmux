@@ -63,6 +63,7 @@ class CloudChatProofTests(unittest.TestCase):
         imported = "home" in FakeCodexImport.answer
         folders = []
         configs = []
+        claude_homes = set()
         clock = 0.0
         auth_reads = 0
         expected_api = STAGING_API if backend_name == "staging" else "https://cloud-api.cmux.dev"
@@ -106,6 +107,12 @@ class CloudChatProofTests(unittest.TestCase):
                 if codex:
                     # Every CLI call of a Codex proof reads the home that holds the imported connection.
                     self.assertEqual(env.get("ACPMUX_HOME"), FAKE_CODEX_HOME)
+                else:
+                    # A Claude proof's CLI calls read the run's own fresh acpmux home, the app's, never ~/.acpmux
+                    # (run 46214019386: `cloud connect claude` found no daemon there).
+                    home = env.get("ACPMUX_HOME") or ""
+                    self.assertTrue(Path(home).name.startswith("ccp-acp-"), home)
+                    claude_homes.add(home)
                 config = env.get("CMUX_NEXT_CONFIG_FILE")
                 if grant:
                     # The app's own scratch cmux.json, private to this run, holding only the consent.
@@ -262,6 +269,10 @@ class CloudChatProofTests(unittest.TestCase):
                 expected_launch += ["--env", f"ACPMUX_HOME={FAKE_CODEX_HOME}"]
             else:
                 self.assertEqual(FakeCodexImport.made, [], "A Claude proof imports no Codex login")
+                self.assertEqual(len(claude_homes), 1, "The CLI calls and the launch read one acpmux home")
+                home = next(iter(claude_homes))
+                expected_launch += ["--env", f"ACPMUX_HOME={home}"]
+                self.assertFalse(Path(home).exists(), "The proof removes its acpmux home")
             if grant:
                 self.assertEqual(len(configs), 1, "The CLI and the launch read one scratch cmux.json")
                 expected_launch += ["--env", f"CMUX_NEXT_CONFIG_FILE={configs[0]}"]

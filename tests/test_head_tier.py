@@ -370,6 +370,7 @@ class LandTierTests(unittest.TestCase):
             expr = re.sub(r"contains\(None, '[^']*'\)", "False", expr)
             expr = re.sub(r"!contains\(fromJSON\('(\[[^\]]*\])'\), github\.event\.label\.name\)",
                           lambda m: f"(github.event.label.name not in {m.group(1)})", expr)
+            expr = re.sub(r"startsWith\((github\.[\w.]+), '([^']*)'\)", r"(\1.startswith('\2'))", expr)
             expr = re.sub(r"format\('([^']*)', ([^)]*)\)", lambda m: repr(m.group(1).replace("{0}", "99")), expr)
             for name, value in values.items():
                 expr = expr.replace(name, value)
@@ -1144,7 +1145,8 @@ RERUN_ONLY_ON_PULL_REQUEST = {("cmux-next-pr-autofix.yml", "repair")}
 # Push-only jobs: their if: excludes a pull request, so no cheap head ever runs them.
 # chief-evals, cmux-mobile-ffi, cmux-next-terminal and cmux-rd-windows have no pull_request trigger since #54661
 # (advisory-only PR runs off), so no head of theirs is gated.
-NEVER_ON_PULL_REQUEST = {("cmux-next-pr-autofix.yml", "push")}
+# tooling-tests-verdict (#66021) saves the base push run's verdict: push on feat-cmux-next only.
+NEVER_ON_PULL_REQUEST = {("cmux-next-pr-autofix.yml", "push"), ("cmux-next-guards.yml", "tooling-tests-verdict")}
 # Runs on every head: deletes the pull request's preview when it closes; ios-placeholder-bounds (seconds of Python)
 # records a pass on every pull request so land-judge's required list can name it; spec-checks (about 35 s of Python)
 # catches a spec inventory red before the merge (#56203 merged one on the affected tier); egress-new-sites (under a
@@ -1776,6 +1778,69 @@ class SameHeadRerunTests(unittest.TestCase):
                       pr_router.ENTRY.read_text())
 
 
+class PreflightSameHeadTests(unittest.TestCase):
+    """pr-router.yml calls the compile preflight on every head (no `start` gate), so the same-head rerun rule's answer
+    for it reaches its web job only through preflight_web (pr_router.py preflight_same_head)."""
+
+    P = "cmux-next-compile-preflight.yml"
+    WEB = (True, "a changed file reaches a web bundle: runs")
+
+    def ask(self, same_head=frozenset(), candidates=None, web=None, decided=("full", "ready-to-land"), kept=()):
+        seen = []
+
+        def carry(event, asked, callees, candidates=None):
+            seen.append((asked, candidates))
+            return set(kept)
+        got = pr_router.preflight_same_head(_pr_event((), "reopened"), decided, pr_router.load_manifest(),
+                                            set(same_head), candidates, web or self.WEB, carry=carry)
+        return got, seen
+
+    def test_a_preflight_the_rule_kept_off_skips_its_web_job_without_reading_again(self) -> None:
+        (web, why), seen = self.ask(same_head={self.P}, candidates={self.P})
+        self.assertFalse(web)
+        self.assertTrue(why.startswith(pr_router.SAME_HEAD_RERUN_REASON))
+        self.assertEqual(seen, [])
+
+    def test_asked_and_not_proved_runs_without_reading_again(self) -> None:
+        self.assertEqual(self.ask(candidates={self.P}), (self.WEB, []))
+
+    def test_a_head_the_rule_never_asked_about_the_preflight_is_asked_on_its_own(self) -> None:
+        (web, _), seen = self.ask(candidates=set(), decided=("none", "draft"), kept={self.P})
+        self.assertFalse(web)
+        self.assertEqual(seen[0][1], {self.P})
+        self.assertNotEqual(seen[0][0][0], "none")  # same_head_carry answers nothing for a none tier
+        (web, _), _ = self.ask(candidates=set(), kept=())
+        self.assertTrue(web)
+
+    def test_no_web_change_reads_nothing_and_a_failing_read_runs_it(self) -> None:
+        off = (False, "every changed file is one no web bundle reads: skips")
+        self.assertEqual(self.ask(web=off, kept={self.P}), (off, []))
+
+        def boom(*a, **k):
+            raise RuntimeError("read")
+        got = pr_router.preflight_same_head(_pr_event((), "reopened"), ("full", ""), pr_router.load_manifest(),
+                                            set(), None, self.WEB, carry=boom)
+        self.assertEqual(got, self.WEB)
+
+    def test_through_the_real_rule_full_ci_still_builds(self) -> None:
+        green = {500: [RouterRerunPlanTests.job("compile preflight / web bundle build")]}
+        runs = [SameHeadRerunTests.router_run(500)]
+        callees = pr_router.load_manifest()
+
+        def carry(event, decided, callees_, candidates=None):
+            return pr_router.same_head_carry(event, decided, callees_, runs_reader=lambda *a: runs,
+                                             jobs_reader=lambda run, *a: green.get(run["id"]),
+                                             moved=lambda *a: False, candidates=candidates)
+        env = {"GITHUB_RUN_ID": "1000", "GITHUB_REPOSITORY": "manaflow-ai/cmux", "GH_TOKEN": "t"}
+        with unittest.mock.patch.dict(os.environ, env):
+            web, _ = pr_router.preflight_same_head(_pr_event((), "ready_for_review"), ("none", "draft"), callees,
+                                                   set(), set(), self.WEB, carry=carry)
+            self.assertFalse(web)
+            full = {**_pr_event(("full-ci",), "labeled"), "label": {"name": "full-ci"}}
+            self.assertEqual(pr_router.preflight_same_head(full, ("full", ""), callees, set(), set(), self.WEB,
+                                                           carry=carry), self.WEB)
+
+
 class RustWorkspacesTierTests(unittest.TestCase):
     """rust-workspaces.yml's plan job plans no workspace on a head head_tier gives `none` (goal
     ci-runner-min-per-day-500k): its own run only, never a caller's, and `cheap` still plans (the land carry head
@@ -1791,7 +1856,8 @@ class RustWorkspacesTierTests(unittest.TestCase):
         step = self.steps["CI tier of this head"]
         self.assertEqual(step.get("id"), "tier")
         self.assertTrue(step.get("continue-on-error"))
-        self.assertIn("head_tier.py tier", step["run"])
+        # The step runs head_tier.py bare (#59853 era `tier` argument gave way to tier= and reason= in $GITHUB_OUTPUT).
+        self.assertRegex(step["run"], r"python3 (-I )?scripts/ci/head_tier\.py( tier)?\s*$")
         for term in ("github.event_name == 'pull_request'", "base.ref == 'feat-cmux-next'", "inputs.sha == ''",
                      "contains(github.workflow_ref, '/.github/workflows/rust-workspaces.yml@')"):
             self.assertIn(term, step["if"])

@@ -178,7 +178,10 @@ pub(super) async fn queue(
         let mut hop_tried: Vec<Value> = vec![];
         if !hop_in {
             match super::send_hop::try_hop(hub, conn, &request, &target).await {
-                super::send_hop::Hop::Sent(answer) => return Ok(answer),
+                super::send_hop::Hop::Sent(mut answer) => {
+                    super::send_check::note(&mut answer, &asked, &target, None);
+                    return Ok(answer);
+                }
                 super::send_hop::Hop::Failed(e) => return Err(e),
                 super::send_hop::Hop::NoRoute(tried) => hop_tried = tried,
             }
@@ -187,7 +190,14 @@ pub(super) async fn queue(
             && hub.mesh_may_route(&target)
         {
             match super::mesh_send::post_or_queue(hub, conn, &mesh, &request, &target).await {
-                super::mesh_send::Posted::Answered(answer) => return answer,
+                // Taken at once: the answer still says when it went to another session than
+                // the one asked for (a link, an heir, a chat found where it moved on to).
+                super::mesh_send::Posted::Answered(answer) => {
+                    return answer.map(|mut row| {
+                        super::send_check::note(&mut row, &asked, &target, None);
+                        row
+                    });
+                }
                 super::mesh_send::Posted::Queue { post, why, unreached } => {
                     hub_post = Some((post, why));
                     hub_unreached = unreached;
@@ -608,12 +618,23 @@ async fn outbox_status(hub: &Arc<Hub>, id: &str, params: &Value) -> Result<Value
             RpcError::invalid_params(format!("no delivery {id}"))
                 .with_data(json!({"reason": "outbox.unknown", "deliveryId": id}))
         })?;
-        let retrying = first && delivery.state == State::Queued && delivery.attempts > 0;
+        let retrying = first
+            && (delivery.state == State::Queued && delivery.attempts > 0 || hub_waiting(&delivery));
         if delivery.settled() || retrying || tokio::time::Instant::now() >= deadline {
             return Ok(delivery.status());
         }
         let _ = tokio::time::timeout_at(deadline, changed).await;
     }
+}
+
+/// A delivery the team hub did not take when the send was made (`mesh_send::post_or_queue`: a 5xx,
+/// no answer within `INLINE_WAIT`, a shut gate) and that only the outbox's relay posts again: its
+/// first attempt may be a probe that waits the whole `RELAY_WAIT` on a hub that holds requests
+/// (`hubslow`), so a sender's quick wait learns nothing more by waiting for it. Before, `send
+/// --no-wait` waited its full 500 ms on every send whose delivery was mid-probe (hubslow send p99
+/// 521 ms on the duress bench, 24 of 100 sends; `all` 748 ms with the CPU-starved start).
+fn hub_waiting(delivery: &Delivery) -> bool {
+    !delivery.settled() && delivery.relay_post.is_some() && delivery.error.is_some()
 }
 
 /// `own`, the status of `delivery`, or, once the mesh relay took it, the hub's message's: `own`
@@ -898,7 +919,16 @@ async fn deliver(hub: &Arc<Hub>, id: &str) {
                         wake_on_ready = true;
                         (error, Next::Retry)
                     }
+                    // A chat that moved on from where this delivery was sent keeps its id, and
+                    // the hub's book lists where it is now: a closed copy here keeps only its
+                    // first hop (`movedTo`), so the old host's "no session" is not the end.
                     Next::NoSession => {
+                        if let Some(to) = moved_on(hub, &delivery.target).await
+                            && follow_move(hub, id, &to, moves_followed)
+                        {
+                            moves_followed += 1;
+                            continue;
+                        }
                         let (text, _) = hub.no_session_text(&delivery.target);
                         (format!("{NO_SESSION_PREFIX}{text}"), Next::NoSession)
                     }
@@ -1775,6 +1805,19 @@ fn follow_move(hub: &Hub, id: &str, to: &str, followed: u32) -> bool {
     })
 }
 
+/// Where the chat `target` (`HOST/ID`) names is now, by the mesh hub's book: the one live
+/// session with that id, when it is on another `HOST/ID`. None without the relay, when the book
+/// does not answer within [`BOOK_WAIT`], or lists no such session or several.
+async fn moved_on(hub: &Hub, target: &str) -> Option<String> {
+    let (_, id) = target.split_once('/').filter(|(h, id)| !h.is_empty() && !id.is_empty())?;
+    let mesh = hub.mesh.get()?;
+    let book = tokio::time::timeout(BOOK_WAIT, mesh.sessions()).await.ok()?.ok()?;
+    super::send_check::qualified(&book, id).filter(|to| to != target)
+}
+
+/// How long a delivery that found no session waits for the hub's book (`moved_on`).
+const BOOK_WAIT: Duration = Duration::from_secs(3);
+
 /// Whether `d` settled by handing its message to a sibling daemon its chat moved to
 /// (`hand_to_socket`), so a hand-back of the same prompt id reopens it rather than reading it as
 /// delivered.
@@ -1785,6 +1828,10 @@ fn handed_away(d: &Delivery) -> bool {
 #[cfg(test)]
 #[path = "outbox_moved_next_tests.rs"]
 mod moved_next_tests;
+
+#[cfg(test)]
+#[path = "outbox_book_follow_tests.rs"]
+mod book_follow_tests;
 
 #[cfg(test)]
 #[path = "outbox_no_session_next_tests.rs"]

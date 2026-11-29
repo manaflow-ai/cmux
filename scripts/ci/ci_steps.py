@@ -26,6 +26,12 @@ cut short is skipped with a warning, not called red: the job is red already. `--
 run number) rotates which one starts first, so a base that stays red runs each of them in turn, not the first few
 every time (28 alone steps of 15 to 65 minutes fill no 85-minute job: base linux ran into its timeout on every run
 after cmux#64297, 10:07Z and 11:32Z on 11-28, so neither showed a verdict).
+Every remote step waits at once, outside the CPU steps' slots. Was `alone`, so the swift canary's and the test compile's fleet waits (each up to 25 min) ran one
+after the other once every other step had ended, the linux job idle for all of it: pr pipeline / linux 13.5 runner-min
+per merged PR, rolling 24 h to 11-29 01:00Z, its longest jobs 10.5-13 of their 12.8-16.3 min in swift-test-compile
+(jobs 141146873013, 141190367779). A blocking step's red (not in the post-merge batch) stops a remote wait still
+running (a skip with a notice, as an alone step's): the job is red already. Leo: "de facto, im asking for 99% fewer minutes of ci
+time, period."
 `--label NAME` says the event is a label change of NAME;
 then only the steps that list NAME in `labels` run. `--only NAMES` (comma or space separated)
 runs only those of the routed steps; empty means every routed step. A name the table does
@@ -355,7 +361,7 @@ class Result:
     seconds: float
     output: str
     reused: str = ""  # the run whose pass this step reused; empty when it ran
-    skipped: bool = False  # an alone step not started: a blocking step had failed
+    skipped: bool = False  # an alone step not started, or a remote one stopped: a blocking step had failed
 
     @property
     def ok(self) -> bool:
@@ -451,7 +457,7 @@ def step_key(step: Step, table: Table, files: list[tuple[str, str, str]], tree: 
         changed = None if paths is None else sorted(paths)
     doc = {
         "v": STEP_KEY_VERSION,
-        "step": {f: getattr(step, f) for f in Step.__dataclass_fields__ if f not in ("title", "about", "pr_scope")},
+        "step": {f: getattr(step, f) for f in Step.__dataclass_fields__ if f not in ("title", "about", "pr_scope", "remote")},
         "setup": table.setup.get(step.job, ""),
         "tools": {t: table.tools[t] for t in sorted(step.needs)},
         "pipeline": pipeline,
@@ -578,7 +584,8 @@ def audited(key: str, env: dict[str, str]) -> bool:
     return int(hashlib.sha256(seed).hexdigest()[:8], 16) % 100 < AUDIT_PERCENT
 
 
-def run_step(step: Step, env: dict[str, str] | None = None) -> Result:
+def run_step(step: Step, env: dict[str, str] | None = None, stop: threading.Event | None = None) -> Result:
+    """Run the step to its end or its timeout. STOP, once set, ends it as a timeout does (code None)."""
     start = time.monotonic()
     proc = subprocess.Popen(
         ["bash", "-euo", "pipefail", "-c", step.run],
@@ -586,7 +593,19 @@ def run_step(step: Step, env: dict[str, str] | None = None) -> Result:
         env=env, start_new_session=True,
     )
     try:
-        out, _ = proc.communicate(timeout=step.timeout)
+        if stop is None:
+            out, _ = proc.communicate(timeout=step.timeout)
+        else:
+            deadline = start + step.timeout
+            while True:
+                if stop.is_set():
+                    raise subprocess.TimeoutExpired(step.run, step.timeout)
+                try:
+                    out, _ = proc.communicate(timeout=max(0.0, min(1.0, deadline - time.monotonic())))
+                    break
+                except subprocess.TimeoutExpired:
+                    if time.monotonic() >= deadline:
+                        raise
         code: int | None = proc.returncode
     except subprocess.TimeoutExpired:
         # The step's own process group, which start_new_session made: its children go with it. A group that is
@@ -744,12 +763,39 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
             pass
         elif ready:
             # Advisory steps wait on the network, not a CPU: they all start at once, as before.
-            limit = len(steps) if job == ADVISORY_JOB else min(len(steps), workers or max(2, os.cpu_count() or 1))
-            with ThreadPoolExecutor(max_workers=limit) as pool:
-                # A step's log prints when it ends, so a job cut by its own timeout still shows the steps
-                # that finished and which one was running.
-                red = threading.Event()
-                red_name: list[str] = []
+            local = [s for s in steps if not s.remote]
+            limit = len(local) if job == ADVISORY_JOB else min(len(local), workers or max(2, os.cpu_count() or 1))
+            # A step's log prints when it ends, so a job cut by its own timeout still shows the steps
+            # that finished and which one was running.
+            red = threading.Event()
+            red_name: list[str] = []
+            # Remote steps wait on another machine: all at once, from the start, beside the CPU steps. A blocking
+            # red (fail-fast, not the post-merge batch) stops the ones still waiting.
+            remote = [s for s in steps if s.remote]
+            stop_remote = threading.Event()
+            stop_name: list[str] = []
+
+            def stop_on_red(result: Result) -> None:
+                # The job is red: an alone step would be skipped now, and a remote wait still running stops.
+                if not result.ok and result.step.blocks and not alone_on_red and not stop_remote.is_set():
+                    stop_name.append(result.step.name)
+                    stop_remote.set()
+
+            def run_remote(step: Step) -> Result:
+                result = run_step(step, env, stop_remote)
+                if result.code is None and stop_remote.is_set():
+                    print(f"::notice title=Step table::step {step.name} stopped: blocking step "
+                          f"{stop_name[0] if stop_name else '?'} failed", file=out)
+                    result = Result(step, 0, result.seconds, result.output, skipped=True)
+                print_log(result, out)
+                if fail_fast and not result.ok and result.step.blocks and not red.is_set():
+                    red_name.append(result.step.name)
+                    red.set()
+                stop_on_red(result)
+                return result
+            remote_pool = ThreadPoolExecutor(max_workers=len(remote)) if remote else None
+            remote_runs = [remote_pool.submit(run_remote, s) for s in remote] if remote_pool else []
+            with ThreadPoolExecutor(max_workers=max(limit, 1)) as pool:
 
                 def run_and_print(step: Step) -> Result:
                     # fail_fast: once a blocking step is red the job is red and the re-run runs every step again,
@@ -764,26 +810,21 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
                     if fail_fast and not result.ok and result.step.blocks and not red.is_set():
                         red_name.append(result.step.name)
                         red.set()
+                    stop_on_red(result)
                     return result
-                # A `remote` step (a wait on the build fleet) starts first, beside the batch: as an `alone` step the
-                # test-target compile it submits began only after every other step ended, and it ended the linux job
-                # in 4 of 8 sampled runs, 10 to 25 min after the batch (11-28/29; lane ci-wall-resource-signal).
-                remote = [s for s in steps if s.remote and not s.alone]
-                waiting = ThreadPoolExecutor(max_workers=len(remote)) if remote else None
-                pending = [waiting.submit(run_and_print, s) for s in remote] if waiting else []
-                parallel = [s for s in steps if not s.alone and not s.remote]
+                # The remote steps (waits on the build fleet) started above, beside this batch: as `alone` steps the
+                # compiles they wait on began only after every other step ended, and ended the linux job 10 to 25 min
+                # after the batch (11-28/29; #66590, lane ci-wall-resource-signal).
+                parallel = [s for s in local if not s.alone]
                 if fail_fast:
                     # The cheap steps first, so the likeliest reds (guards, lints) come before a heavy step starts.
                     parallel.sort(key=lambda s: s.timeout)
                 results += pool.map(run_and_print, parallel)
-                results += [f.result() for f in pending]
-                if waiting:
-                    waiting.shutdown()
             # An `alone` step takes the whole machine: it runs by itself, after the others, in table order.
             # Once a blocking step failed the job is red, and the re-run runs every step again: an alone step
             # (the long ones: 15 to 65 minutes) would only spend the machine, so it is skipped. `alone_on_red`
             # (the post-merge batch, which nothing re-runs) runs it anyway: it is that commit's only run of it.
-            alone = [s for s in steps if s.alone]
+            alone = [s for s in local if s.alone]
             # Not `red`: run_and_print reads that Event when it runs an alone step below.
             red_before_alone = next((r.step.name for r in results if not r.ok and r.step.blocks), None)
             if red_before_alone is not None and alone_on_red and alone_deadline is not None and alone:
@@ -792,6 +833,8 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
                 alone = alone[turn:] + alone[:turn]
             for s in alone:
                 failed = next((r.step.name for r in results if not r.ok and r.step.blocks), None)
+                if failed is None and stop_name:
+                    failed = stop_name[0]  # a remote step's red: its result joins `results` at the end
                 if failed is None:
                     results.append(run_and_print(s))
                     continue
@@ -818,6 +861,9 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
                           f"takes its turn", file=out)
                     result = Result(s, 0, result.seconds, result.output, skipped=True)
                 results.append(result)
+            if remote_pool is not None:
+                results += [f.result() for f in remote_runs]
+                remote_pool.shutdown()
     if store is not None:
         for r in results:
             key = keys.get(r.step.name)

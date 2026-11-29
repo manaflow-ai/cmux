@@ -40,6 +40,7 @@ pub fn call(op: &str, request: &Value) -> OpResult {
         "motion" => crate::motion::call(name, request),
         "overlay" => crate::overlay::call(name, request),
         "toast" => crate::toast::call(name, request),
+        "theme" => crate::theme::call(name, request),
         "tokens" => crate::tokens::call(name, request),
         "wallpaper" => crate::wallpaper::call(name, request),
         "window" => crate::window::call(name, request),

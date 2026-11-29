@@ -437,6 +437,10 @@ class PullRequestRunsOnTheLandTierTests(unittest.TestCase):
         self.assertIn("contains(github.event.pull_request.labels.*.name, 'ready-to-land')", condition)
         self.assertIn("(github.event.action != 'labeled' || github.event.label.name == 'ready-to-land')", condition)
         self.assertIn("github.event.pull_request.draft != true", condition)
+        # 2026-11-29: once, at the land handoff; a later push of a labeled head runs it only with CI_HEAVY_AT_LAND=0.
+        self.assertIn("(github.event.action == 'labeled' || (vars.CI_HEAVY_AT_LAND || '1') == '0')", condition)
+        group = re.search(r"(?m)^  group: (.*)$", WORKFLOW.read_text()).group(1)
+        self.assertIn("github.event.action == 'labeled' && format('-label-{0}', github.run_id)", group)
         # The compile job needs the plan, so a skipped plan skips it.
         job = WORKFLOW.read_text().split("\n  compile:\n", 1)[1]
         self.assertRegex(job, r"(?m)^    needs: plan$")

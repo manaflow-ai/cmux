@@ -470,10 +470,13 @@ describe("every chat start waits for an owner machine before session_start", () 
     const acp = src.indexOf("let promptedWithStart = false;");
     expect(reserved).toBeGreaterThan(-1);
     expect(acp).toBeGreaterThan(reserved);
-    for (const branch of [src.slice(reserved, src.indexOf("let reservedChat", reserved)), src.slice(src.lastIndexOf("} else {", acp), acp)]) {
-      const wait = branch.indexOf("await ownerKindStep();");
-      expect(wait).toBeGreaterThan(-1);
-      expect(branch.indexOf('J.firstText.mark("session_start")')).toBeGreaterThan(wait);
-    }
+    const reservedBranch = src.slice(reserved, src.indexOf("let reservedChat", reserved));
+    const wait = reservedBranch.indexOf("await ownerKindStep();");
+    expect(wait).toBeGreaterThan(-1);
+    expect(reservedBranch.indexOf('J.firstText.mark("session_start")')).toBeGreaterThan(wait);
+    // The acp start reads the owner kind inside the start's own exec (startAfterOwnerKind, cmux#66513), falling back
+    // to ownerKindStep's wait: the session still starts only on an owner machine, in one trip.
+    const acpBranch = src.slice(src.lastIndexOf("} else {", acp), acp);
+    expect(acpBranch).toContain("startAfterOwnerKind(exec, command, 120_000, ownerKindStep,");
   });
 });

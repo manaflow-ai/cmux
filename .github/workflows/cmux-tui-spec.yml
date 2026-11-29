@@ -227,6 +227,8 @@ jobs:
       acpmux_sim_tree: ${{ steps.graph.outputs.acpmux_sim_tree }}
       carrier_sim: ${{ steps.tier.outputs.skip == 'true' && 'false' || (steps.graph.outputs.carrier_sim || steps.gate.outputs.carrier_sim) }}
       carrier_sim_tree: ${{ steps.graph.outputs.carrier_sim_tree }}
+      remote_web_interop: ${{ steps.tier.outputs.skip == 'true' && 'false' || (steps.graph.outputs.remote_web_interop || steps.gate.outputs.remote_web_interop) }}
+      remote_web_interop_tree: ${{ steps.graph.outputs.remote_web_interop_tree }}
       router_changed: ${{ steps.tier.outputs.skip == 'true' && 'false' || (steps.graph.outputs.router_changed || steps.gate.outputs.router_changed) }}
       acpmux_own: ${{ steps.tier.outputs.skip == 'true' && 'false' || (steps.acpmux-own.outputs.changed) }}
     steps:
@@ -1220,7 +1222,7 @@ jobs:
           du -sh cmux-tui/target "$REGISTRY" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Save the cargo build to R2
-        if: ${{ !cancelled() && steps.tree.outputs.hit != 'true' && steps.r2-cargo-strip.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.tree.outputs.hit != 'true' && github.ref == 'refs/heads/feat-cmux-next' && steps.r2-cargo-strip.outcome == 'success' }}
         timeout-minutes: 6
         continue-on-error: true
         uses: ./.github/actions/cache-save
@@ -1235,7 +1237,7 @@ jobs:
           key: ${{ steps.r2-cargo-key.outputs.target-key }}
 
       - name: Save the cargo registry to R2
-        if: ${{ !cancelled() && steps.tree.outputs.hit != 'true' && steps.r2-cargo-strip.outcome == 'success' && steps.r2-cargo-registry.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && steps.tree.outputs.hit != 'true' && github.ref == 'refs/heads/feat-cmux-next' && steps.r2-cargo-strip.outcome == 'success' && steps.r2-cargo-registry.outputs.cache-hit != 'true' }}
         timeout-minutes: 6
         continue-on-error: true
         uses: ./.github/actions/cache-save
@@ -1690,6 +1692,15 @@ jobs:
         working-directory: cmux-tui
         run: cargo build --locked --target wasm32-unknown-unknown -p cmux-remote-web
 
+      # The measurement RFD 0083 slice 1 tracks: what a browser tab downloads for the T2 client.
+      - name: Report the release wasm size
+        if: ${{ steps.tree.outputs.hit != 'true' }}
+        working-directory: cmux-tui
+        run: |
+          cargo build --locked --release --target wasm32-unknown-unknown -p cmux-remote-web
+          w=target/wasm32-unknown-unknown/release/cmux_remote_web.wasm
+          echo "cmux-remote-web release wasm: $(stat -c %s "$w") bytes, $(gzip -9c "$w" | wc -c) gzip -9" | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Record this green result for its input tree
         if: ${{ success() && steps.tree.outputs.hit != 'true' }}
         uses: ./.github/actions/tree-result
@@ -1697,6 +1708,115 @@ jobs:
           mode: save
           job: remote-web-wasm
           key: ${{ needs.changes.outputs.remote_web_wasm_tree }}
+
+  # RFD 0083 slice 1: the browser's T2 client against the daemon's own handshake (cmux-remote
+  # accept_secure_link, tests/daemon_interop.rs), so a wire change on either side fails here and not
+  # in a browser. By the crate graph: it runs when cmux-remote-web or anything it builds on changes.
+  remote-web-interop:
+    name: cmux remote web against the daemon
+    needs: changes
+    # Tier rule first, as remote-web-wasm: a skipped router for a cheap or landing head must not run it on every head.
+    if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && (inputs.only == '' || inputs.only == 'remote-web-interop') && (!cancelled() && (needs.changes.result != 'success' || (needs.changes.outputs.run == 'true' && needs.changes.outputs.remote_web_interop != 'false'))) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 45
+    env:
+      GH_HTTP_DEADLINE_S: "2640"  # head_tier.py reads through gh_http: give up inside timeout-minutes
+      GHOSTTY_ZIG_SOURCE: ghostty-next
+      CMUX_GHOSTTY_SRC: ""
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.sha || '' }}
+
+      - name: Reuse a green result for the same input tree
+        id: tree
+        uses: ./.github/actions/tree-result
+        with:
+          mode: restore
+          job: remote-web-interop
+          key: ${{ needs.changes.outputs.remote_web_interop_tree }}
+
+      - name: Install Linux build dependencies
+        if: ${{ steps.tree.outputs.hit != 'true' }}
+        run: bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
+
+      # cmux-remote depends on ghostty-vt: ghostty-vt-sys builds libghostty-vt from the ghostty-next
+      # gitlink with zig, as carrier-sim does.
+      - name: Init the ghostty-next submodule (libghostty-vt for ghostty-vt-sys)
+        if: ${{ steps.tree.outputs.hit != 'true' }}
+        run: bash scripts/ci/init-submodule.sh ghostty-next
+
+      - name: Install zig
+        if: ${{ steps.tree.outputs.hit != 'true' }}
+        run: ./scripts/install-zig-ci.sh
+
+      - name: Set up pinned Rust
+        if: ${{ steps.tree.outputs.hit != 'true' }}
+        uses: ./.github/actions/setup-cmux-tui-rust
+
+      - name: Cache cargo build
+        if: ${{ steps.tree.outputs.hit != 'true' }}
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          cache-bin: false
+          workspaces: cmux-tui -> target
+          shared-key: cmux-tui-carrier-sim-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
+          save-if: false
+          add-rust-environment-hash-key: false
+
+      - name: Cap cargo jobs at this runner's memory
+        if: ${{ steps.tree.outputs.hit != 'true' }}
+        shell: bash
+        run: |
+          s="$GITHUB_WORKSPACE/scripts/ci/cargo-mem-jobs.sh"
+          [[ -z "${CARGO_BUILD_JOBS:-}" && -f "$s" ]] || exit 0
+          jobs="$(bash "$s" 2>/dev/null || true)"
+          [[ -z "$jobs" ]] || { echo "CARGO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"; echo "CARGO_BUILD_JOBS=$jobs"; }
+
+      - name: cargo test -p cmux-remote-web
+        if: ${{ steps.tree.outputs.hit != 'true' }}
+        working-directory: cmux-tui
+        run: cargo test --locked -p cmux-remote-web
+
+      # The same handshake from a real browser: the release wasm, bound by wasm-bindgen at the
+      # Cargo.lock version, loads in Playwright's Chromium and talks to examples/ws_daemon.rs.
+      - name: Build the browser client and the WebSocket daemon
+        if: ${{ steps.tree.outputs.hit != 'true' }}
+        working-directory: cmux-tui
+        run: |
+          rustup target add wasm32-unknown-unknown
+          v="$(awk '/^name = "wasm-bindgen"$/{getline; sub(/version = /,""); gsub(/"/,""); print; exit}' Cargo.lock)"
+          cargo install --locked wasm-bindgen-cli --version "$v"
+          cargo build --locked --release --target wasm32-unknown-unknown -p cmux-remote-web
+          wasm-bindgen --target web --out-dir "$RUNNER_TEMP/remote-web-pkg" target/wasm32-unknown-unknown/release/cmux_remote_web.wasm
+          cargo build --locked -p cmux-remote-web --example ws_daemon
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        if: ${{ steps.tree.outputs.hit != 'true' }}
+
+      - name: Install webviews dependencies and Playwright's Chromium
+        if: ${{ steps.tree.outputs.hit != 'true' }}
+        working-directory: webviews
+        run: |
+          bun install --frozen-lockfile
+          ./node_modules/.bin/playwright install --with-deps chromium
+
+      - name: The wasm client against the daemon in Chromium
+        if: ${{ steps.tree.outputs.hit != 'true' }}
+        run: >-
+          node cmux-tui/crates/cmux-remote-web/browser/run.mjs
+          --pkg "$RUNNER_TEMP/remote-web-pkg"
+          --daemon cmux-tui/target/debug/examples/ws_daemon
+          --webviews webviews
+
+      - name: Record this green result for its input tree
+        if: ${{ success() && steps.tree.outputs.hit != 'true' }}
+        uses: ./.github/actions/tree-result
+        with:
+          mode: save
+          job: remote-web-interop
+          key: ${{ needs.changes.outputs.remote_web_interop_tree }}
 
   # PR CI never runs cmux-tui.yml (dispatch only), whose workspace clippy is the only
   # `--all-targets` lint of cmux-tui, and the fast tier's cargo entries only run tests.
@@ -1908,7 +2028,7 @@ jobs:
       # saves to R2 (the strip below), so R2 stays built from restored R2 content and feat-cmux-next runs alone.
       - name: Locate the pool warm clippy target
         id: pool-warm
-        if: ${{ vars.CI_TUI_CLIPPY_POOL_WARM != '0' && startsWith(runner.name, 'cmux-runner-pool-') && steps.warm.outputs.linked != 'true' }}
+        if: ${{ format('{0}', vars.CI_TUI_CLIPPY_POOL_WARM) != '0' && startsWith(runner.name, 'cmux-runner-pool-') && steps.warm.outputs.linked != 'true' }}
         continue-on-error: true
         run: |
           set -euo pipefail
@@ -2188,7 +2308,7 @@ jobs:
           du -sh cmux-tui/target "$REGISTRY" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Save the cargo build to R2
-        if: ${{ !cancelled() && steps.r2-cargo-strip.outcome == 'success' }}
+        if: ${{ !cancelled() && github.ref == 'refs/heads/feat-cmux-next' && steps.r2-cargo-strip.outcome == 'success' }}
         timeout-minutes: 6
         continue-on-error: true
         uses: ./.github/actions/cache-save
@@ -2203,7 +2323,7 @@ jobs:
           key: ${{ steps.r2-cargo-key.outputs.target-key }}
 
       - name: Save the cargo registry to R2
-        if: ${{ !cancelled() && steps.r2-cargo-strip.outcome == 'success' && steps.r2-cargo-registry.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && github.ref == 'refs/heads/feat-cmux-next' && steps.r2-cargo-strip.outcome == 'success' && steps.r2-cargo-registry.outputs.cache-hit != 'true' }}
         timeout-minutes: 6
         continue-on-error: true
         uses: ./.github/actions/cache-save

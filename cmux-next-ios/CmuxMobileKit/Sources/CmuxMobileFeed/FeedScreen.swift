@@ -98,7 +98,7 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
                 }
             }
             // Screenshot rig: CMUX_MOBILE_FEED_SHOT_ANSWER=<event id> allows that permission request
-            // (the ask leaves the pinned group for its place in time).
+            // (the answered ask keeps its time; it may fold into its chat's stack).
             if let event = ProcessInfo.processInfo.environment["CMUX_MOBILE_FEED_SHOT_ANSWER"], !event.isEmpty {
                 Task { @MainActor in
                     try? await Task.sleep(for: .seconds(1.5))
@@ -254,7 +254,7 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
     private var newPill: some View {
         let count = list.newAbove + store.unseenNewIDs.count
         // The pill stays through its jump: had it gone at the tap, a second tap on the same spot
-        // reached the row moving under it mid-jump. Its count clears (and it goes) near the top.
+        // reached the row moving under it mid-jump. Its count clears (and it goes) once the top holds.
         if count > 0, !list.atTop || list.jumpingToTop {
             Button {
                 list.scrollToTop()

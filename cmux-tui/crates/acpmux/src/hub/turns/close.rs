@@ -150,7 +150,10 @@ impl Hub {
             // ends the session: end it without its protocol (frozen path).
             self.end_unadopted_host(session).await;
         }
-        *session.turn.lock().unwrap() = None;
+        // What it slept on as it ended, for its death record (RFD 0179 idea 18): read before the
+        // turn's row goes.
+        let wchan = session.death_wchan();
+        session.clear_turn();
         // A turn its agent ran on its own ends with the chat, whatever its agent's exit said or
         // did not say (a direct agent, a host whose link was lost): no line spins in a closed chat.
         self.end_background_turn(session, "exit");
@@ -166,7 +169,7 @@ impl Hub {
         if let Some(record) = record
             && !session.replaced.load(Ordering::SeqCst)
         {
-            self.exit_record_soon(session, record);
+            self.exit_record_soon(session, record, wchan);
         }
         // Its inbox's timer stops and its senders are answered (`inbox.rs`).
         self.inbox_closed(session);
@@ -417,7 +420,7 @@ impl Hub {
         drop(slot);
         // Its next start runs the profile as it is now (`profile_respawn.rs`).
         self.settle_profile_respawn(session);
-        *session.turn.lock().unwrap() = None;
+        session.clear_turn();
         if session.status() != SessionStatus::Closed {
             self.set_status(session, NotWaiting::Idle);
         }

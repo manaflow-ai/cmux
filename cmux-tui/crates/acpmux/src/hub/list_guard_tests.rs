@@ -360,6 +360,39 @@ async fn a_live_chats_stream_keeps_closed_rows_cached() {
     assert_eq!(builds() - before, CLOSED);
 }
 
+/// A session that comes (a fork, in a loop) makes no closed row stale unless a session already
+/// names it as parent: the bigchat duress leg's ls waited on every closed row's rebuild.
+#[tokio::test]
+async fn a_session_coming_rebuilds_closed_rows_only_when_a_child_waits_on_it() {
+    const CLOSED: u64 = 20;
+    let cfg: crate::config::Config =
+        serde_json::from_value(json!({"store": {"mode": "memory"}})).unwrap();
+    let hub = Hub::new(
+        cfg.clone(),
+        crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap(),
+    );
+    let meta = |id: String, status: &str| -> crate::store::SessionMeta {
+        serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA, "id": id, "name": id,
+            "harness": "claude", "family": "claude", "cwd": "/w", "status": status,
+            "createdAt": 1, "updatedAt": 1, "preview": "earlier reply",
+        }))
+        .unwrap()
+    };
+    for n in 0..CLOSED {
+        hub.insert_test_session(meta(format!("closed-{n}"), "closed"));
+    }
+    hub.visit_session_summaries(false, |_| {});
+    let builds = || hub.closed_summary_builds.load(Ordering::SeqCst);
+    let warm = builds();
+    for n in 0..5 {
+        let fresh = hub.insert_test_session(meta(format!("fork-{n}"), "running"));
+        hub.session_came(&fresh);
+        hub.visit_session_summaries(false, |_| {});
+    }
+    assert_eq!(builds() - warm, 0, "a new session rebuilt closed rows");
+}
+
 /// A read after one chat's record parses no closed row and builds only that chat's (Leo
 /// 2026-11-04: "never ... acceptable ... linear time growth degradation"): a closed row goes as
 /// its cached bytes. The same at 10 and 400 closed rows.

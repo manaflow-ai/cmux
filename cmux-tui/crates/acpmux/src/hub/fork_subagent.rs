@@ -542,7 +542,7 @@ impl Hub {
     ) -> bool {
         let agent_sid = fork.meta().agent_session_id.unwrap_or_default();
         let _order = fork.append_lock.lock().unwrap_or_else(|e| e.into_inner());
-        self.catch_up_locked(fork);
+        self.catch_up_locked(fork, false);
         for (i, turn) in turns.iter().enumerate() {
             let ids = (format!("subagent-{i}"), format!("subagent-prompt-{i}"));
             let mut turn_seq = 0;

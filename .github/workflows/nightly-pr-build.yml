@@ -141,6 +141,15 @@ jobs:
       CONTROLLER: ${{ vars.CMUX_FLEET_CONTROLLER }}
       LOCAL_CLIENT_ONLY: ${{ vars.CI_NIGHTLY_PR_BUILD_LOCAL_CLIENT || '0' }}
     steps:
+      # The shared fleet client fetch (scripts/ci/fleet_client_fetch.py), one file: Python's urllib, no curl on the image,
+      # and a loud error naming why a fetch failed instead of a silent fallback.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout: |
+            scripts/ci/fleet_client_fetch.py
+          sparse-checkout-cone-mode: false
       - name: Look up a pass with the same inputs
         id: cache
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
@@ -200,20 +209,7 @@ jobs:
           if [[ "$DETACH" != 0 && "$usage" != *--detach* && "$LOCAL_CLIENT_ONLY" != 1 && -n "$CONTROLLER" ]]; then
             fresh="$RUNNER_TEMP/fleet-client"
             mkdir -p "$fresh"
-            if curl -fsS -m 30 "$CONTROLLER/v1/client/manifest" -o "$fresh/manifest.json" &&
-              python3 -I - "$fresh" "$CONTROLLER" <<'PY'
-          import hashlib, json, sys, urllib.request
-          from pathlib import Path
-          root, controller = Path(sys.argv[1]), sys.argv[2]
-          for name, digest in json.loads((root / "manifest.json").read_text())["files"].items():
-              if "/" in name or name.startswith("."):
-                  raise SystemExit(f"bad client file name {name!r}")
-              data = urllib.request.urlopen(f"{controller}/v1/client/files/{name}", timeout=30).read()
-              if hashlib.sha256(data).hexdigest() != digest:
-                  raise SystemExit(f"{name}: sha256 mismatch")
-              (root / name).write_bytes(data)
-          PY
-            then
+            if python3 -I "$GITHUB_WORKSPACE/scripts/ci/fleet_client_fetch.py" fetch "$fresh" "$CONTROLLER"; then
               printf '#!/bin/sh\nexec python3 -I %q "$@"\n' "$fresh/ci-client.py" > "$fresh/cmux-ci"
               chmod +x "$fresh/cmux-ci"
               fresh_usage="$("$fresh/cmux-ci" run --help 2>/dev/null || true)"
@@ -279,7 +275,7 @@ jobs:
         if: ${{ steps.compile.outputs.passed == 'true' || steps.verdict.outputs.passed == 'true' }}
         run: mkdir -p "$RUNNER_TEMP/nightly-pr-build-pass" && echo "$KEY" > "$RUNNER_TEMP/nightly-pr-build-pass/key"
       - name: Save the pass
-        if: ${{ steps.compile.outputs.passed == 'true' || steps.verdict.outputs.passed == 'true' }}
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && (steps.compile.outputs.passed == 'true' || steps.verdict.outputs.passed == 'true') }}
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ${{ runner.temp }}/nightly-pr-build-pass
@@ -329,7 +325,7 @@ jobs:
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
         run: mkdir -p "$RUNNER_TEMP/nightly-pr-build-pass" && echo "$KEY" > "$RUNNER_TEMP/nightly-pr-build-pass/key"
       - name: Save the pass
-        if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && (steps.cache.outputs.cache-hit != 'true') }}
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ${{ runner.temp }}/nightly-pr-build-pass

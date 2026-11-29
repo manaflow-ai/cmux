@@ -15,6 +15,7 @@ pub mod menu;
 pub mod motion;
 pub mod ops;
 pub mod overlay;
+pub mod theme;
 pub mod toast;
 pub mod tokens;
 pub mod wallpaper;

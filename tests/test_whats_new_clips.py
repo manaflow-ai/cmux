@@ -266,6 +266,45 @@ class HighlightTests(unittest.TestCase):
             (highlights / "sidebar-archive.md").write_text(f"title: T\nclip: {URL}?x=1 | {SHA}\n\nBody.\n")
             self.assertTrue(any("lives at" in p for p in clips.check(specs, highlights)))  # release-notes.py drops it
 
+    def test_check_base_refuses_a_new_or_improved_highlight_nothing_can_picture(self):
+        # workspace-row-mark-read-unread (#66177): an Improved highlight with no spec, no clip or gallery line and
+        # no webviews/ change reached the nightly with no picture and no before/after.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp, "repo")
+            notes = repo / "release-notes/next"
+            (notes / "highlights").mkdir(parents=True)
+            (notes / "clips").mkdir(parents=True)
+            git(repo, "init", "-q")
+            git(repo, "config", "user.email", "t@example.com")
+            git(repo, "config", "user.name", "t")
+            (notes / "highlights/old.md").write_text("title: Old\ncategory: improved\n\nBody.\n")
+            git(repo, "add", ".")
+            git(repo, "commit", "-q", "-m", "base")
+            base = git(repo, "rev-parse", "HEAD")
+            for name, head in {"menu": "category: improved", "fresh": "", "fixed": "category: fixed",
+                               "named": "category: new\ngallery: pages.home/default",
+                               "clipped": f"category: new\nclip: {URL} | {SHA}", "specced": "category: improved"}.items():
+                (notes / f"highlights/{name}.md").write_text(f"title: {name}\n{head}\n\nBody.\n".replace("\n\n\n", "\n\n"))
+            (notes / "clips/specced.json").write_text(json.dumps(SPEC))
+            (repo / "Sources").mkdir()
+            (repo / "Sources/Menu.swift").write_text("// the menu\n")
+            git(repo, "add", ".")
+            git(repo, "commit", "-q", "-m", "head")
+            problems = clips.pictureless(base, "HEAD", repo)
+            self.assertEqual([p.split(":")[0] for p in problems], ["fresh.md", "menu.md"])
+            self.assertIn("release-notes/next/clips/menu.json", problems[1])
+            self.assertIn("its before", problems[1])
+            # A webviews/ source change lets the gallery infer a state; a test file alone does not.
+            (repo / "webviews/src").mkdir(parents=True)
+            (repo / "webviews/src/Menu.test.tsx").write_text("test\n")
+            git(repo, "add", ".")
+            git(repo, "commit", "-q", "-m", "test only")
+            self.assertEqual(len(clips.pictureless(base, "HEAD", repo)), 2)
+            (repo / "webviews/src/Menu.tsx").write_text("menu\n")
+            git(repo, "add", ".")
+            git(repo, "commit", "-q", "-m", "webview")
+            self.assertEqual(clips.pictureless(base, "HEAD", repo), [])
+
     def test_publish_wants_ocr_and_uploads_nothing_without_it(self):
         with tempfile.TemporaryDirectory() as tmp:
             highlights = Path(tmp)

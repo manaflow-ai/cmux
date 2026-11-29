@@ -322,6 +322,32 @@ class GuardTests(unittest.TestCase):
         for leak in (VM, logs.base.tag(VM), "hunter2", "9999"):
             self.assertNotIn(leak, text)
 
+    def test_cmux_vm_window_keeps_a_vm_create_lines_failed_step_and_drops_free_text(self):
+        # handlers/vms.ts createFailureOf: production's sub-second create 503s named their step, the reader dropped it.
+        fenced = event({"event": "vm_create", "vmId": VM, "ok": False, "recoverMs": 120, "verifyImageMs": 90,
+                        "totalMs": 400, "failedStep": "createSendUncertain", "failedStatus": 503})
+        intent = event({"event": "vm_create", "vmId": VM, "ok": False, "totalMs": 300,
+                        "failedStep": "persistCreateIntent: hunter2 " + VM, "failedStatus": None})
+        junk = event({"event": "vm_create", "vmId": VM, "ok": False, "totalMs": 200,
+                      "failedStep": "hunter2 " + VM, "failedStatus": 9999})
+        path = event_file({"service": VM_PROD, "id": "window", "needles": "vm_create"})
+        try:
+            code, out, _, upload = run_main(["--from", "2026-11-26T19:30:30Z", "--from-event", path],
+                                            response={"result": {"events": {"events": [fenced, intent, junk]}}})
+        finally:
+            os.unlink(path)
+        self.assertEqual(code, 0)
+        _, _, rows = upload.call_args.args
+        logs_kept = [r["log"] for r in rows]
+        self.assertIn({"event": "vm_create", "ok": False, "recoverMs": 120, "verifyImageMs": 90, "totalMs": 400,
+                       "failedStep": "createSendUncertain", "failedStatus": 503}, logs_kept)
+        self.assertIn({"event": "vm_create", "ok": False, "totalMs": 300, "failedStep": "persistCreateIntent",
+                       "failedStatus": "none"}, logs_kept)
+        self.assertIn({"event": "vm_create", "ok": False, "totalMs": 200}, logs_kept)
+        text = json.dumps(rows) + out
+        for leak in (VM, logs.base.tag(VM), "hunter2", "9999"):
+            self.assertNotIn(leak, text)
+
     def test_cmux_vm_window_keeps_a_vm_start_lines_split_and_drops_its_ids(self):
         # handlers/vms.ts timedStart: startMs is the provider's start call, totalMs the handler's whole time.
         start = event({"event": "vm_start", "vmId": VM, "route": "start", "ok": True, "stateBefore": None,
@@ -979,6 +1005,16 @@ class NeverBoundTests(unittest.TestCase):
                  # Production messages carry their module's prefix (vmapi/CloudProvider.ts unavailable).
                  ("VM API: restore snapshot is missing", "VM API: restore snapshot is missing"),
                  ("VM API: HTTP 503 (busy) secret-tenant-words", "VM API: HTTP 503"),
+                 # vmapi/CloudProvider.ts transientCause: the fixed tag and its budget or dependency name stay.
+                 ("VM API: HTTP 429: QuotaExceeded (rate)", "VM API: HTTP 429: QuotaExceeded (rate)"),
+                 ("VM API: HTTP 429: QuotaExceeded (capacity)", "VM API: HTTP 429: QuotaExceeded (capacity)"),
+                 ("VM API: HTTP 429: QuotaExceeded", "VM API: HTTP 429: QuotaExceeded"),
+                 ("VM API: HTTP 503: ServiceUnavailable (vm-provider.createVm (no response))",
+                  "VM API: HTTP 503: ServiceUnavailable (vm-provider.createVm (no response))"),
+                 ("VM API: HTTP 503: ServiceUnavailable (database.ownership.record)",
+                  "VM API: HTTP 503: ServiceUnavailable (database.ownership.record)"),
+                 ("VM API: HTTP 503: ServiceUnavailable (secret tenant words)", "VM API: HTTP 503"),
+                 ("VM API: HTTP 429: QuotaExceeded (rate) " + VM, "VM API: HTTP 429"),
                  ("VM API: boot image img_secret-tenant-words is not listed yet",
                   "VM API: boot image is not listed yet"),
                  ("VM API network: unconfirmed mesh ACL apply", "VM API network: unconfirmed mesh ACL apply"),

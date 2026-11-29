@@ -173,7 +173,14 @@ kit() {
     # xcodebuild's, so --sample-also finds it for the stack sample.
     test_common=()
     for arg in "${common[@]}"; do [[ "$arg" == -quiet ]] || test_common+=("$arg"); done
-    (( status )) || (cd cmux-next-ios/CmuxMobileKit && python3 -I "$GITHUB_WORKSPACE_ROOT/scripts/ci/hung_test_watchdog.py" \
+    # Swift Testing starts every test of the plan at once in one runner: about 1190 CmuxMobileLiveTests on a 6-vCPU
+    # hosted Mac, beside the app build. Over 700 took over 10 s and the wall-clock ones (time limits, deadlines,
+    # waits) failed a different set each run (cmux#64037 jobs 141226850864, 141191977023; other PRs' jobs
+    # 141224894123, 141220344838). The width is the cores, as package-test-lane.sh caps it; TEST_RUNNER_ carries it
+    # to the simulator's test process. Guard: tests/test_ci_kit_test_width.py.
+    width="${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-$(sysctl -n hw.physicalcpu 2>/dev/null || echo 4)}"
+    echo "Swift Testing width: $width"
+    (( status )) || (cd cmux-next-ios/CmuxMobileKit && TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="$width" python3 -I "$GITHUB_WORKSPACE_ROOT/scripts/ci/hung_test_watchdog.py" \
       --timeout-seconds "${IOS_FAST_TEST_TIMEOUT_SECONDS:-2100}" --stall-seconds "${IOS_FAST_TEST_STALL_SECONDS:-300}" \
       --sample-also 'iPhoneSimulator\.platform/.*xctest|CoreSimulator/Devices/'"$udid"'/.*\.xctest' \
       --label "iOS fast verdict kit tests ($tests)" -- \

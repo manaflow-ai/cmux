@@ -66,11 +66,30 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
+      # github.token may not make a ref on a commit that changes a workflow file
+      # (nightly-tag-permission-probe.yml shows the denial). On this repo the REST
+      # create answers it with HTTP 502/504, not 403: v0.2.10's runs 46195973109
+      # and 46203921940 got only 5xx at the create (five, 22:55Z to 00:03Z). This App
+      # token has workflows: write, the one that probe verifies for such a tag.
+      - name: Mint the tag App token
+        id: tag-token
+        if: github.ref_type == 'branch' && github.event_name == 'push'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-workflows: write
       - name: Tag the crate version when it has none
         id: tag
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.tag-token.outputs.token }}
           INPUT_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
@@ -112,6 +131,10 @@ jobs:
               sleep "$((reset - now + 5))"
             fi
           }
+          # github.token is refused a ref on a commit that changes a workflow file
+          # (the 5xx above); the App token (workflows: write) makes every create
+          # and budget read below. Without it, github.token tries as before.
+          if [[ -n "$APP_TOKEN" ]]; then export GH_TOKEN="$APP_TOKEN"; fi
           wait_for_budget
           # Creates the tag over GraphQL (createRef); prints its output.
           create_over_graphql() {
@@ -146,6 +169,12 @@ jobs:
             echo "::error::could not create $tag"; exit 1
           fi
           echo "made $tag at $GITHUB_SHA"
+          if [[ -n "$APP_TOKEN" ]]; then
+            # An App token's tag push starts this workflow on the tag; that run builds
+            # and publishes it, so this one does not build it a second time.
+            echo "the tag push run builds $tag"
+            echo "tag=" >> "$GITHUB_OUTPUT"; exit 0
+          fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
   build:

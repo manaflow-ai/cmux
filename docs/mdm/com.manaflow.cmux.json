@@ -566,6 +566,14 @@
       "title" : "Shimmer Speed",
       "type" : "number"
     },
+    "agentPane.display.thinking.shimmerSteps" : {
+      "default" : 0,
+      "description" : "Moves the continuous shimmer in this many even steps a pass. 0 glides it smoothly.",
+      "maximum" : 120,
+      "minimum" : 0,
+      "title" : "Shimmer Steps",
+      "type" : "number"
+    },
     "agentPane.display.transcriptLook" : {
       "default" : "cmux",
       "description" : "How messages, cards and spacing look.",
