@@ -68,6 +68,7 @@ public struct TerminalConnectingView: View {
     private var skeleton: some View {
         GeometryReader { proxy in
             VStack(alignment: .leading, spacing: 10) {
+                // visible-only: seven fixed skeleton bars, all on screen at once
                 ForEach(Self.lines.indices, id: \.self) { index in
                     let fraction = Self.lines[index]
                     RoundedRectangle(cornerRadius: 4, style: .continuous)
@@ -174,18 +175,29 @@ enum TerminalLoadWatch {
 
 /// The connecting cover past ``TerminalLoadWatch/bound``: what is going on and Retry, centered
 /// on the page, in place of the skeleton.
-struct TerminalLoadStalledPanel: View {
+public struct TerminalLoadStalledPanel: View {
     let state: TerminalConnectionState
+    /// The link's own status line for the Mac (``TerminalModel/linkStatus``): a network that
+    /// blocks the link says so there, and that is the reason shown, over the generic words.
+    let linkStatus: String?
     let retry: @MainActor () async -> Void
 
+    public init(state: TerminalConnectionState, linkStatus: String? = nil, retry: @escaping @MainActor () async -> Void) {
+        self.state = state
+        self.linkStatus = linkStatus
+        self.retry = retry
+    }
+
     /// What the panel says: what is going on, and what Retry does about it (nil: attached).
-    static func notice(_ state: TerminalConnectionState) -> (title: String, detail: String)? {
+    static func notice(_ state: TerminalConnectionState, linkStatus: String? = nil) -> (title: String, detail: String)? {
         func named(_ mac: String?) -> String { mac.flatMap { $0.isEmpty ? nil : $0 } ?? "your Mac" }
+        // "Offline" alone repeats the title: the generic reason stays.
+        let status = linkStatus.flatMap { $0.isEmpty || $0 == "Offline" ? nil : $0 }
         switch state {
         case .failed:
-            return ("Can't reach this terminal", "Check that the Mac is on and cmux is open.")
+            return ("Can't reach this terminal", status ?? "Check that the Mac is on and cmux is open.")
         case .offline:
-            return (state.quietLine ?? "Your Mac is offline", "The terminal opens when it is back.")
+            return (state.quietLine ?? "Your Mac is offline", status ?? "The terminal opens when it is back.")
         case .connecting(let mac), .reattaching(let mac):
             return ("Still connecting to \(named(mac))", "Trying again.")
         case .attached:
@@ -197,13 +209,13 @@ struct TerminalLoadStalledPanel: View {
     /// "Hidden-error changes keep Retry tested."; held by `HiddenWordsKeepRetryTests`).
     static func offersRetry(_ state: TerminalConnectionState) -> Bool { !state.isAttached }
 
-    var body: some View {
+    public var body: some View {
         VStack(spacing: 12) {
             Image(systemName: "terminal")
                 .font(.system(size: 28, weight: .regular))
                 .foregroundStyle(Color.white.opacity(0.6))
                 .accessibilityHidden(true)
-            if let notice = Self.notice(state) {
+            if let notice = Self.notice(state, linkStatus: linkStatus) {
                 Text(verbatim: notice.title)
                     .font(.headline)
                     .foregroundStyle(Color.white)
