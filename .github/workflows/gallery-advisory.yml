@@ -130,7 +130,8 @@ jobs:
         run: |
           set -euo pipefail
           test -f scripts/ci/visual_baseline.py || exit 0  # a base before the baseline check
-          python3 scripts/ci/visual_baseline.py post --repo "$REPOSITORY" --sha "$HEAD_SHA" --state pending \
+          hold=(); grep -q -- '"--hold"' scripts/ci/visual_baseline.py && hold=(--hold)  # a base before --hold
+          python3 scripts/ci/visual_baseline.py post --repo "$REPOSITORY" --sha "$HEAD_SHA" --state pending ${hold[@]+"${hold[@]}"} \
             --description "Rendering the gallery before/after for this head" --target-url "$RUN_URL"
       - name: Mark the gallery section stale
         env:
