@@ -349,7 +349,7 @@ pub(crate) async fn supervise(started: Started, mut wakes: Wakes, stop_now: bool
             _ => None,
         };
         tokio::select! {
-            ready = async { reader.as_ref().expect("reader while the pipe runs").readable().await },
+            ready = async { match reader.as_ref() { Some(r) => r.readable().await, None => std::future::pending().await } },
                 if !pipe_ended =>
             {
                 let Ok(mut guard) = ready else {
@@ -374,7 +374,7 @@ pub(crate) async fn supervise(started: Started, mut wakes: Wakes, stop_now: bool
                     }
                 }
             }
-            ready = async { control.as_ref().expect("control fifo").readable().await },
+            ready = async { match control.as_ref() { Some(c) => c.readable().await, None => std::future::pending().await } },
                 if control.is_some() =>
             {
                 let Ok(mut guard) = ready else { continue };
@@ -637,7 +637,7 @@ pub fn socket_for(runner: &crate::self_command::SelfCommand) -> Option<PathBuf> 
         key.extend_from_slice(&meta.ino().to_le_bytes());
     }
     let digest = ring::digest::digest(&ring::digest::SHA256, &key);
-    let name: String = digest.as_ref()[..6].iter().map(|b| format!("{b:02x}")).collect();
+    let name: String = digest.as_ref().iter().take(6).map(|b| format!("{b:02x}")).collect();
     let path = crate::config::socket_path().with_file_name(format!("acpmux.bg-{name}.sock"));
     (path.as_os_str().len() <= SOCKET_PATH_MAX).then_some(path)
 }
