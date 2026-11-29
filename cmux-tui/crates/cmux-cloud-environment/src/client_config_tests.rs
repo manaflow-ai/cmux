@@ -137,7 +137,7 @@ fn a_named_size_sent_as_its_size_object_needs_no_capability_of_its_own() {
     assert!(refused.contains("backend capability refused: create.size"), "{refused}");
     // Another advanced field next to the size is still checked.
     selection.capabilities = serde_json::json!({"machine_create": {"bootstrap": false}});
-    let mut both = sized.clone();
+    let mut both = sized;
     both["bootstrap"] = serde_json::json!("x");
     let refused = check_create_capabilities(&selection, &both).unwrap_err();
     assert!(refused.contains("machine_create.bootstrap"), "{refused}");

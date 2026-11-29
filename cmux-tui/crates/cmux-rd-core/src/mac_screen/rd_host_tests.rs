@@ -13,6 +13,7 @@ fn session() -> HostSession {
             password: "p".into(),
             transport: Default::default(),
         }],
+        raise_refresh: false,
     }
 }
 
@@ -84,6 +85,9 @@ fn the_main_display_and_control_scope_are_the_defaults() {
     assert_eq!((s.display.as_str(), s.scope.as_str(), s.max_fps), ("main", "control", None));
     let json = serde_json::to_value(&s).unwrap();
     assert!(json.get("cursor").is_none() && json.get("encode_profile").is_none());
+    assert!(json.get("raise_refresh").is_none(), "the faster refresh is off by default");
+    let on = setup(&HostSession { raise_refresh: true, ..session() }, &offer);
+    assert_eq!(serde_json::to_value(&on).unwrap()["raise_refresh"], true);
 }
 
 #[test]
