@@ -66,6 +66,8 @@ export type WakeCycle = {
   warnings: string[];
   guest: GuestMarks | null;
   state_json: boolean;
+  /** Status changes read every 10 s during the hold, ms after the pause answered. */
+  hold_status?: { ms: number; status: string }[];
   state_wake: unknown;
   start_retries?: string[];
   start_attempts?: StartAttempt[];
@@ -597,7 +599,23 @@ export async function runWakeEcho(d: WakeEchoDeps, n: number): Promise<WakeCycle
         c.paused_ms = pause.pausedMs;
         c.warnings.push(...(pause.warnings ?? []));
       }
-      await sleep(d.holdMs);
+      // Run 46236740600: 5 of 8 pauses broke 9-69 s in with no packet in before the guest's first send, and our
+      // read paths never start a non-running machine. A read-only status sample every 10 s through the hold shows
+      // whether the provider itself reports the machine running again (and when), or still paused while it ticks.
+      const holdEnd = runnerNow() + d.holdMs;
+      const holdStatus: { ms: number; status: string }[] = [];
+      for (let t = runnerNow(); t < holdEnd; t = runnerNow()) {
+        await sleep(Math.min(10_000, holdEnd - t));
+        if (runnerNow() >= holdEnd - 1_000) break;
+        const at = runnerNow();
+        const s = await d.status(5_000).catch((e) => `unread (${short(String((e as Error)?.message ?? e))})`);
+        const ms = Math.round(at - (holdEnd - d.holdMs));
+        if (!holdStatus.length || holdStatus[holdStatus.length - 1]!.status !== s) holdStatus.push({ ms, status: s });
+        const left = holdEnd - runnerNow();
+        if (left > 0 && left < 10_000) { await sleep(left); break; }
+      }
+      c.hold_status = holdStatus;
+      if (holdStatus.some((h) => h.status !== "paused")) c.warnings.push(`hold status: ${holdStatus.map((h) => `${h.status}@${h.ms}`).join(" ")}`);
       const wakeAt = runnerNow();
       const retries = await d.wake((attempt) => (c.start_attempts ??= []).push(attempt));
       c.answered_ms = Math.round(runnerNow() - wakeAt);
