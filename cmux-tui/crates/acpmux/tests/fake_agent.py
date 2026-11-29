@@ -202,20 +202,27 @@ failed_digest = set()
 net_down = set()
 # "rate-fail-n:N:ERROR" fails the session's turns with ERROR until N of them failed, whatever
 # their text (acpmux's continuations included); the next one runs. The count outlives this
-# process (a file under ~, as the outage it stands for does): acpmux may restart the agent
-# before a retry (`hub/stale_host_respawn.rs` `end_refused_before_retry`), and a gateway that
-# is down stays down for the fresh one.
+# process (a file under ACPMUX_HOME, as the outage it stands for does): acpmux may restart the
+# agent before a retry (`hub/stale_host_respawn.rs` `end_refused_before_retry`), and a gateway
+# that is down stays down for the fresh one. The file is named by acpmux's chat id
+# (ACPMUX_SESSION_ID, the same across restarts); this agent's own ids ("fake-1") repeat across
+# chats. Without that id the count stays in this process.
 rate_failures = {}
 
 
 def rate_failures_file(sid):
-    return os.path.join(os.path.expanduser("~"), ".fake-agent-rate-failures", sid + ".json")
+    chat = os.environ.get("ACPMUX_SESSION_ID")
+    if not chat:
+        return None
+    home = os.environ.get("ACPMUX_HOME") or os.path.expanduser("~")
+    return os.path.join(home, "fake-agent-rate-failures", f"{chat}-{sid}.json")
 
 
 def rate_failures_load(sid):
-    if sid not in rate_failures:
+    path = rate_failures_file(sid)
+    if path and sid not in rate_failures:
         try:
-            with open(rate_failures_file(sid)) as f:
+            with open(path) as f:
                 rate_failures[sid] = json.load(f)
         except (OSError, ValueError):
             pass
@@ -223,9 +230,10 @@ def rate_failures_load(sid):
 
 def rate_failures_save(sid):
     path = rate_failures_file(sid)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as f:
-        json.dump(rate_failures[sid], f)
+    if path:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            json.dump(rate_failures[sid], f)
 # Sessions whose "net-flaky" prompt left one more prompt to fail (auto-resume tests).
 net_flaky = set()
 next_id = 100
