@@ -385,8 +385,10 @@ async fn the_remote_guard_answers_the_owner_as_a_peer_daemon_for_every_method() 
 /// An owner's start with no folder gets its own fresh scratch folder each call (cmux#50026), so
 /// two equal answers differ only in that folder's per-session name.
 fn scratch_free(mut params: Value) -> Value {
+    // Each answer names its own fresh folder: the owner-only scratch root, or for an approve-all
+    // start at the VM boundary the durable `~/chats/session-<id>` (`peer_scratch`).
     if let Some(cwd) = params.get("cwd").and_then(Value::as_str)
-        && cwd.contains("acpmux-peer-scratch-")
+        && (cwd.contains("acpmux-peer-scratch-") || cwd.contains("/chats/session-"))
         && let Some((base, _)) = cwd.rsplit_once("/session-")
     {
         params["cwd"] = Value::String(format!("{base}/session-*"));
