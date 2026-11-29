@@ -313,12 +313,18 @@ pub async fn collect(hub: &Hub, w: &mut Watch, key: &str) -> Result<(Vec<String>
                     }
                     // A failed turn wakes a watch that waits for a turn's end, `match` or not
                     // (`FAILED`), once nothing retries it: at once, or when its retries end.
-                    let error = (!blocked && e.msg.get_str("status") == Some("failed")).then(|| {
-                        e.msg.get_str("errorText").or_else(|| e.msg.get_str("error")).unwrap_or("")
-                    });
+                    let error =
+                        (!blocked && e.msg.get_str("status") == Some("failed")).then(|| {
+                            e.msg
+                                .get_str("errorText")
+                                .or_else(|| e.msg.get_str("error"))
+                                .unwrap_or("")
+                        });
                     let failed = error.is_some_and(|error| {
-                        c.reply = if error.is_empty() { "the turn failed" } else { error }.to_owned();
-                        ends_turns(&w.until) && crate::turn_errors::resume_cause(error, error).is_none()
+                        c.reply =
+                            if error.is_empty() { "the turn failed" } else { error }.to_owned();
+                        ends_turns(&w.until)
+                            && crate::turn_errors::resume_cause(error, error).is_none()
                     });
                     if failed {
                         candidates.push((FAILED, c.turn_mark.clone()));
@@ -342,7 +348,10 @@ pub async fn collect(hub: &Hub, w: &mut Watch, key: &str) -> Result<(Vec<String>
                 ("mux", "auto_resume_exhausted" | "auto_resume_settled")
                     if ends_turns(&w.until) && e.msg.get_str("why") != Some("stopped") =>
                 {
-                    let attempts = e.msg.get_u64("attempts").map_or(String::new(), |n| format!(" after {n} tries"));
+                    let attempts = e
+                        .msg
+                        .get_u64("attempts")
+                        .map_or(String::new(), |n| format!(" after {n} tries"));
                     c.reply = format!("Its retries gave up{attempts}. Last error: {}", c.reply);
                     let turn = e.msg.get("turnId").unwrap_or(&Value::Null);
                     candidates.push((FAILED, format!("retries:{turn}")));

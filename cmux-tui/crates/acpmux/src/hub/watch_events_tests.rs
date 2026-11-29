@@ -59,9 +59,14 @@ fn final_watch() -> (Arc<Hub>, Arc<Session>, super::super::watches::Watch) {
 }
 
 fn said(hub: &Hub, session: &Session, text: &str) {
-    hub.append(session, "in", "agent_message_chunk", json!({"jsonrpc": "2.0", "method": "session/update",
+    hub.append(
+        session,
+        "in",
+        "agent_message_chunk",
+        json!({"jsonrpc": "2.0", "method": "session/update",
         "params": {"sessionId": session.id, "update": {"sessionUpdate": "agent_message_chunk",
-        "content": {"type": "text", "text": text}}}}));
+        "content": {"type": "text", "text": text}}}}),
+    );
 }
 
 const ROUTE: &str = "The model route isn't answering (route.example): the agent tried 7 times and its model has not answered since the chat started, so acpmux ended the turn instead of waiting out the agent's retries. Retry when the route is back.";
@@ -86,8 +91,12 @@ async fn a_failed_turn_wakes_a_watch_that_waits_for_a_matching_reply() {
 
     assert_eq!(crate::turn_errors::resume_cause(ROUTE, ROUTE), None, "this error is retried");
     hub.append(&session, "mux", "turn_started", json!({"turnId": "t2"}));
-    hub.append(&session, "mux", "turn_result",
-        json!({"turnId": "t2", "status": "failed", "errorText": ROUTE}));
+    hub.append(
+        &session,
+        "mux",
+        "turn_result",
+        json!({"turnId": "t2", "status": "failed", "errorText": ROUTE}),
+    );
     let (found, w) = rows(hub.clone(), watch, session.id.clone()).await;
     watch = w;
     assert_eq!(found.len(), 1, "{found:?}");
@@ -104,8 +113,12 @@ async fn a_retried_failure_wakes_the_watch_only_when_its_retries_give_up() {
     let died = "agent process closed";
     assert!(crate::turn_errors::resume_cause(died, died).is_some(), "this error is not retried");
     hub.append(&session, "mux", "turn_started", json!({"turnId": "t1"}));
-    hub.append(&session, "mux", "turn_result",
-        json!({"turnId": "t1", "status": "failed", "errorText": died}));
+    hub.append(
+        &session,
+        "mux",
+        "turn_result",
+        json!({"turnId": "t1", "status": "failed", "errorText": died}),
+    );
     hub.append(&session, "mux", "auto_resume_scheduled", json!({"turnId": "t1"}));
     let (found, _) = collect(&hub, &mut watch, &session.id).await.unwrap();
     assert!(found.is_empty(), "a failure the hub retries woke it: {found:?}");
@@ -115,10 +128,18 @@ async fn a_retried_failure_wakes_the_watch_only_when_its_retries_give_up() {
     assert!(found.is_empty(), "a person's Stop woke it: {found:?}");
 
     hub.append(&session, "mux", "turn_started", json!({"turnId": "t2"}));
-    hub.append(&session, "mux", "turn_result",
-        json!({"turnId": "t2", "status": "failed", "errorText": died}));
-    hub.append(&session, "mux", "auto_resume_exhausted",
-        json!({"turnId": "t2", "attempts": 3, "reason": "agent_exited"}));
+    hub.append(
+        &session,
+        "mux",
+        "turn_result",
+        json!({"turnId": "t2", "status": "failed", "errorText": died}),
+    );
+    hub.append(
+        &session,
+        "mux",
+        "auto_resume_exhausted",
+        json!({"turnId": "t2", "attempts": 3, "reason": "agent_exited"}),
+    );
     let (found, _) = collect(&hub, &mut watch, &session.id).await.unwrap();
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].contains("after 3 tries") && found[0].contains(died), "{found:?}");
@@ -130,8 +151,12 @@ async fn a_failed_turn_leaves_a_watch_for_a_close_alone() {
     let (hub, session, mut watch) = final_watch();
     watch.until = vec!["closed".into()];
     hub.append(&session, "mux", "turn_started", json!({"turnId": "t1"}));
-    hub.append(&session, "mux", "turn_result",
-        json!({"turnId": "t1", "status": "failed", "errorText": ROUTE}));
+    hub.append(
+        &session,
+        "mux",
+        "turn_result",
+        json!({"turnId": "t1", "status": "failed", "errorText": ROUTE}),
+    );
     let (found, _) = collect(&hub, &mut watch, &session.id).await.unwrap();
     assert!(found.is_empty(), "{found:?}");
 }
