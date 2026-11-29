@@ -3812,15 +3812,26 @@ export function withoutReadWork(rows: AcpmuxRow[]): AcpmuxRow[] {
       out.push(row);
     } else if (row.kind === "activity") {
       const items = row.items ?? [];
-      const shown = items.filter(
-        (item, at) => at >= read || (item.tool !== undefined && (isRunning(item.tool) || awaitsPermission(item.tool))),
-      );
+      const shown = items.filter((_, at) => !heldAsRead(row, at));
       if (shown.length === items.length) out.push(row);
       // Its own version: the memoized row and its measured height follow what it draws.
       else if (shown.length) out.push({ ...row, items: shown, version: row.version * 2 + 1 });
     } else if (!isReply(row)) out.push(row);
   }
   return out;
+}
+
+/// Whether `withoutReadWork` leaves item `at` of the running turn's activity `row` out: the open read
+/// found it there (`readAtOpen`), so the turn's fold holds it and the transcript draws nothing of it
+/// while the turn runs, however it grows (a thought still streaming when the chat was opened). A call
+/// still running or waiting for its permission stays, as the fold keeps it. liveThought.ts
+/// `thoughtOnly` reads the same rule, so such a thought's chunks never draw the pane for a "Working
+/// for" they cannot give work to open.
+export function heldAsRead(row: AcpmuxRow, at: number): boolean {
+  const read = row.readAtOpen;
+  if (read === undefined || at >= read) return false;
+  const tool = row.items?.[at]?.tool;
+  return !(tool !== undefined && (isRunning(tool) || awaitsPermission(tool)));
 }
 
 function shapeLiveTurn(
