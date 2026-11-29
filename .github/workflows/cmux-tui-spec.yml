@@ -2244,8 +2244,11 @@ jobs:
       # Lists draw only their visible rows: no draw fn in a ratatui crate gains a walk or clone
       # of a whole collection (cmux-tui/crates/cmux-source-scan/src/visible_only.rs). It reads
       # the tree, so it runs on every change; its ratchet list only shrinks.
+      # The steps below run past a red clippy step (!cancelled()) so its own red still judges them. A clippy step
+      # that never ran means an earlier step (the live-base merge, the self-test) failed: the job is red already, and
+      # in 3 of 6 sampled such reds (2026-11-28/29) they ran 15-24 min more for no verdict (goal ci-runner-min-per-day-100k).
       - name: visible-only draw ratchet
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' }}
         working-directory: cmux-tui
         run: cargo run -q --locked -p cmux-source-scan -- visible-only "$GITHUB_WORKSPACE"
 
@@ -2255,7 +2258,7 @@ jobs:
       # acpmux indexing_slicing hits and turned base lint red.
       # PRs compare base hits; pushes keep enforcing the strict baseline.
       - name: Rust panic ratchet on changed cmux-tui packages
-        if: ${{ !cancelled() && steps.clippy-red.outputs.own != 'true' }}
+        if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' && steps.clippy-red.outputs.own != 'true' }}
         env:
           BASE_SHA: ${{ steps.base.outputs.sha }}
           CLIPPY_SEED_DIR: ${{ steps.clippy-seed.outputs.dir }}
@@ -2278,7 +2281,7 @@ jobs:
       # ran them, and PR CI did not run acpmux-tui's, so a rail change could land a list that
       # draws all of itself. Runs when a change touches either crate's inputs.
       - name: visible-only frame work contracts
-        if: ${{ !cancelled() && steps.clippy-red.outputs.own != 'true' }}
+        if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' && steps.clippy-red.outputs.own != 'true' }}
         env:
           BASE_SHA: ${{ steps.base.outputs.sha }}
           EVENT_NAME: ${{ github.event_name }}
@@ -2333,7 +2336,7 @@ jobs:
       # change touches, on the test binary the frame work contracts step built. Leo, 2026-11-29: "when these things
       # happen, we need to fix them at teh cause, always".
       - name: cmux-tui-lib tests of the changed modules
-        if: ${{ !cancelled() && steps.clippy-red.outputs.own != 'true' }}
+        if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' && steps.clippy-red.outputs.own != 'true' }}
         env:
           BASE_SHA: ${{ steps.base.outputs.sha }}
           EVENT_NAME: ${{ github.event_name }}
@@ -2346,7 +2349,7 @@ jobs:
       # The host's clone/enrollment and root-peer IPC invariants must execute,
       # not only compile. Reuse this job's Rust setup and warm target directory.
       - name: Cloud host identity tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' }}
         env:
           BASE_SHA: ${{ steps.base.outputs.sha }}
         run: |
