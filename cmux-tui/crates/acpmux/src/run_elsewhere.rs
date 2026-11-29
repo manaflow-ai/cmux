@@ -105,6 +105,14 @@ pub fn command_refusal(command: &str) -> Option<String> {
     None
 }
 
+/// Whether a command is worth offering another machine at once, not after the usual slow-command
+/// delay: a big fetch (`fetch_kind`) that is allowed to leave this machine (`command_refusal`).
+/// The caller adds the other half, that a machine can take the run now (download bridge,
+/// Leo-Ask-Trace: ask-4774198626, gap 3).
+pub fn offer_now(command: &str) -> bool {
+    command_refusal(command).is_none() && fetch_kind(command).is_some()
+}
+
 /// What a command downloads, when it is a big fetch: a package install, a dependency fetch, an
 /// image pull or a model download (`npm`, `pip`, `cargo`, `docker`, `model`). Such a command runs
 /// better on a machine with a datacenter link and a warm package cache, and its output (node_modules,
@@ -150,15 +158,6 @@ pub fn fetch_kind(command: &str) -> Option<&'static str> {
         }
     }
     None
-}
-
-/// Whether the chip offers to move `command` as soon as it starts, not after the usual slow-command
-/// delay: a big fetch (`fetch_kind`) that may run elsewhere (`command_refusal` lets it go). An
-/// install's download is the part a datacenter link and a warm cache save most on, so waiting 20 s
-/// first wastes the part that matters (download bridge, Leo-Ask-Trace: ask-4774198626). The server
-/// adds the other half: a machine that can take it now.
-pub fn offer_now(command: &str) -> bool {
-    fetch_kind(command).is_some() && command_refusal(command).is_none()
 }
 
 /// The program each simple command of a pipeline or list starts with, past `VAR=value`

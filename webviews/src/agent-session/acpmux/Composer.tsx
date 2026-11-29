@@ -1210,6 +1210,8 @@ function ComposerFrame({
     },
     allowImages,
     dropZone: () => composerBox.current?.closest(".acpmux-main") ?? null,
+    // Parked under New Tab (App.tsx `parked`) the card is unseen: New Tab's box takes the drag.
+    dropTarget: () => composerBox.current,
     // A Cloud start is out: the host carries the started chat's text, not its chips, so a file
     // pasted, dropped or picked now is refused with this note rather than lost with this tab.
     refusal: () => attachRefusal ?? (cloudStarting ? t("composer.cloudStartingAttach") : undefined),
@@ -3645,9 +3647,12 @@ function ComposerFrame({
           className: shell
             ? "acpmux-composer-prompt is-hidden"
             : `acpmux-composer-prompt${dictating ? " is-dictating" : ""}${agentSuggested && suggestionLook === "italic" ? " is-suggestion-italic" : ""}${cloudStarting && startLook === "dimmed" ? " is-cloud-starting" : ""}`,
-          // The editor updates its own content for each key. This value is the frame's last drawn
-          // snapshot, so the box only renders when the prompt's visible facts change.
-          value: facts.text,
+          // The editor updates its own content for each key, and the box only renders when the
+          // prompt's visible facts change. The field takes the prompt's text as it is now, not
+          // facts.text: facts are the snapshot from the last fact change, so two writes in one task
+          // (a restored draft's text, then its trailing space) rendered the older text and the field
+          // rewrote its document with it, dropping the space so "/re" read as "fix it/re".
+          value: promptText.getText(),
           selectionKey: sessionId,
           placeholder: dictating ? t("dictation.listening") : (startingPlaceholder ?? suggested ?? placeholderText),
           placeholderKey:
