@@ -1547,7 +1547,7 @@ pub enum DaemonCmd {
         /// One row per caller (with its busiest methods) or per method.
         #[arg(long, value_enum, default_value_t)]
         by: crate::cli::daemon_stats::By,
-        /// Sort by requests or busy time.
+        /// Sort: requests or busy.
         #[arg(long, value_enum, default_value_t)]
         sort: crate::cli::daemon_stats::Sort,
         /// The window, e.g. 60s, 5m or 10m (at most 10m).
