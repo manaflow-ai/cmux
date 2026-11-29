@@ -19,7 +19,6 @@ use serde_json::{Value, json};
 pub const OPS: &[&str] = &["thoughtHeadline", "chiefResponders"];
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct ThoughtRequest {
     text: String,
 }

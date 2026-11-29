@@ -30,10 +30,12 @@ fn chief_responders() {
 }
 
 #[test]
-fn a_request_with_an_unknown_key_is_invalid() {
-    assert!(call("chat.thoughtHeadline", &json!({ "text": "x", "extra": 1 })).is_err());
+fn a_newer_peers_extra_keys_are_ignored() {
+    let reply =
+        call("chat.thoughtHeadline", &json!({ "text": "Done.", "extra": 1 })).expect("reply");
+    assert_eq!(reply["headline"], "Done");
     assert!(
-        call("chat.chiefResponders", &json!({ "participants": [], "author": "me", "who": 1 }))
-            .is_err()
+        call("chat.chiefResponders", &json!({ "author": "me" })).is_err(),
+        "participants are required"
     );
 }

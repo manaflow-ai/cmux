@@ -36,7 +36,7 @@ impl Participant {
 
 /// `chat.chiefResponders`' request.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct Request {
     #[serde(default)]
     pub policy: ReplyPolicy,
