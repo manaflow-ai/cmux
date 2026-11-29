@@ -311,6 +311,20 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `x.ai` | identifier | an xAI tool method name, not a host |
 | `customize.io` | identifier | the error code `cmux customize` prints when a file read or write fails, not a host |
 | `community.io` | identifier | the error code `cmux community` prints when a staging folder cannot be made, not a host |
+| `ai-gateway.vercel.sh` | identifier | Vercel AI Gateway's API host, compared with the API endpoint you configure for a model provider, so the model list keeps only language models; the app connects only to the endpoint you typed |
+| `api.deepseek.com` | identifier | DeepSeek's API host, compared with the API endpoint you configure for a model provider, to pick its request format; the app connects only to the endpoint you typed |
+| `api.llama.com` | identifier | Meta's Llama API host, compared with the API endpoint you configure for a model provider, to pick its sign-in header; the app connects only to the endpoint you typed |
+| `api.minimax.io` | identifier | MiniMax's API host, compared with the API endpoint you configure for a model provider, to recognize its plan endpoint; the app connects only to the endpoint you typed |
+| `api.minimaxi.com` | identifier | MiniMax's China API host, compared with the API endpoint you configure for a model provider, to recognize its plan endpoint; the app connects only to the endpoint you typed |
+| `api.moonshot.ai` | identifier | Moonshot (Kimi)'s API host, compared with the API endpoint you configure for a model provider, to pick its request format; the app connects only to the endpoint you typed |
+| `api.moonshot.cn` | identifier | Moonshot (Kimi)'s China API host, compared with the API endpoint you configure for a model provider, to pick its request format; the app connects only to the endpoint you typed |
+| `api.morphllm.com` | identifier | Morph's API host, compared with the API endpoint you configure for a model provider, to drop its non-chat models from the list; the app connects only to the endpoint you typed |
+| `api.z.ai` | identifier | Z.ai (GLM)'s API host, compared with the API endpoint you configure for a model provider, to tell a Coding Plan key apart; the app connects only to the endpoint you typed |
+| `open.bigmodel.cn` | identifier | Zhipu (GLM)'s China API host, compared with the API endpoint you configure for a model provider, to tell a Coding Plan key apart; the app connects only to the endpoint you typed |
+| `cognitiveservices.azure.com` | identifier | an Azure AI domain, compared with the API endpoint you configure for a model provider, to pick Azure's sign-in header; the app connects only to the endpoint you typed |
+| `openai.azure.com` | identifier | an Azure OpenAI domain, compared with the API endpoint you configure for a model provider, to pick Azure's sign-in header; the app connects only to the endpoint you typed |
+| `services.ai.azure.com` | identifier | an Azure AI Foundry domain, compared with the API endpoint you configure for a model provider, to pick Azure's sign-in header; the app connects only to the endpoint you typed |
+| `gateway.ai.cloudflare.com` | identifier | Cloudflare AI Gateway's host, compared with the API endpoint you configure for a model provider, to recognize a gateway URL; the app connects only to the endpoint you typed |
 | `live.com` | identifier | an email sender domain that verification-code AutoFill counts as Microsoft's; never fetched |
 | `microsoftonline.com` | identifier | an email sender domain that verification-code AutoFill counts as Microsoft's; never fetched |
 | `outlook.com` | identifier | an email sender domain that verification-code AutoFill counts as Microsoft's; never fetched |
