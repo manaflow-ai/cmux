@@ -212,15 +212,10 @@ public final class SettingsStore {
     public var keyClicks: Bool { didSet { save(keyClicks, "keyClicks") } }
     /// Read by the terminal composer (`CmuxMobilePreferences.terminalJumpToBottom`).
     public var terminalJumpToBottom: Bool { didSet { save(terminalJumpToBottom, "terminalJumpToBottom") } }
-    /// Read by the terminal composer, which also toggles it from its + menu
-    /// (`CmuxMobilePreferences.terminalComposerAutocorrect`).
-    public var terminalComposerAutocorrect: Bool {
-        didSet { save(terminalComposerAutocorrect, "terminalComposerAutocorrect") }
-    }
     /// Settings → Terminal → Terminal and Chat Toggle (off by default). Read by the workspace tabs
     /// (`CmuxMobilePreferences.terminalChatToggle`) through the same key.
     public var terminalChatToggle: Bool { didSet { save(terminalChatToggle, "terminalChatToggle") } }
-    /// Settings → Terminal → Plain Scroll in Full-Screen Apps (on by default). Read by the terminal
+    /// Settings → Terminal → Plain Scroll in Full-Screen Apps (off by default). Read by the terminal
     /// (`CmuxMobilePreferences.terminalPlainScroll`) at each drag through the same key.
     public var terminalPlainScroll: Bool { didSet { save(terminalPlainScroll, "terminalPlainScroll") } }
     /// Settings → Terminal → Zoom Full-Screen Apps (off by default). Read by the terminal
@@ -314,8 +309,6 @@ public final class SettingsStore {
         // (CmuxMobilePreferences.terminalJumpToBottom reads the key the same way).
         terminalJumpToBottom = defaults.object(forKey: "cmuxMobile.settings.terminalJumpToBottom") == nil
             ? true : defaults.bool(forKey: "cmuxMobile.settings.terminalJumpToBottom")
-        terminalComposerAutocorrect = defaults.object(forKey: "cmuxMobile.settings.terminalComposerAutocorrect") == nil
-            ? false : defaults.bool(forKey: "cmuxMobile.settings.terminalComposerAutocorrect")
         terminalChatToggle = defaults.object(forKey: "cmuxMobile.settings.terminalChatToggle") == nil
             ? false : defaults.bool(forKey: "cmuxMobile.settings.terminalChatToggle")
         terminalPlainScroll = defaults.object(forKey: "cmuxMobile.settings.terminalPlainScroll") == nil

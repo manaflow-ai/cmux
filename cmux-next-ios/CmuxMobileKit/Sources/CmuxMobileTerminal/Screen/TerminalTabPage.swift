@@ -133,60 +133,41 @@ public struct TerminalTabPage: View {
             // Only a page on screen, settled and taking input sizes the Mac's
             // terminal; the grid, a swipe away, another tab or leaving the
             // workspace release it (PROTOCOL.md, "Terminal size claims").
-            .onAppear {
-                host.pageAppeared(pageID, interactive: isInteractive)
-                TerminalPageOrientation.shared.page(pageID, shows: isInteractive)
-            }
-            .onChange(of: isInteractive) { _, interactive in
-                host.pageSettled(pageID, interactive: interactive)
-                // Settled, the page turns with the phone; zoomed out, the grid is portrait.
-                TerminalPageOrientation.shared.page(pageID, shows: interactive)
-            }
-            .onDisappear {
-                host.pageDisappeared(pageID)
-                TerminalPageOrientation.shared.page(pageID, shows: false)
-            }
-            // Full bleed top and bottom (the page's own insets place the rows);
-            // sideways, the grid keeps clear of the Dynamic Island and the
-            // corners (no side insets in portrait). The black fills them.
-            .ignoresSafeArea(.all, edges: .vertical)
+            .onAppear { host.pageAppeared(pageID, interactive: isInteractive) }
+            .onChange(of: isInteractive) { _, interactive in host.pageSettled(pageID, interactive: interactive) }
+            .onDisappear { host.pageDisappeared(pageID) }
+            .ignoresSafeArea()
             .background(Color.black)
-            // Not attached: the page as last seen on this phone, live. A warm surface keeps its
-            // own rows; a rebuilt or restored one was fed its kept rows (`TerminalModel.seeded`):
-            // both scroll and take keys at full opacity under nothing (Leo, 2026-11-24: "the
-            // entire thing is somehow grayed out and I can't interact with anything at all").
-            // Only a page with no rows of its own yet shows the Mac's screen text or a
-            // skeleton, which take no touches. No status over the content or by the composer:
-            // the title pill's subtitle says it after 10 s (`TerminalModel.connectionLine`).
+            // Not attached: the page as last seen on this phone, as it was (a
+            // warm surface keeps its own rows, live and scrollable, under
+            // nothing). A skeleton only for a terminal never opened here. No
+            // status over the content or by the composer: the title pill's
+            // subtitle says it after 10 s (`TerminalModel.connectionLine`).
             .overlay {
-                let cover = Self.showsCover(attached: model.connectionState.isAttached, seeded: model.seeded,
-                                            drewLiveOutput: model.drewLiveOutput, heldFrame: model.coldFrame != nil)
+                let warm = model.connectionState.keepsWarmFrame
+                let cover = Self.showsCover(attached: model.connectionState.isAttached, keepsWarmFrame: warm,
+                                            heldFrame: model.coldFrame != nil)
                 let stage = cover ? TerminalLoadWatch.stage(model.connectionState, waited: coverOverdue ? TerminalLoadWatch.bound : .zero)
                     : .loading
-                // A saved copy (the Mac's screen text or the page's last still) stays up past the
-                // bound; the title pill says the Mac is offline and how old it is.
-                let hasSavedCopy = model.cardScreenText?.isEmpty == false || model.coldFrame != nil
                 Group {
                     if cover {
-                        // Once attached the cover stays until the live rows are drawn, then
-                        // goes in one frame: a cut, never a fade over live rows (R3-4). Its
-                        // rows are laid out for the page as it is now (keyboard up or down).
-                        // The saved copy as rows is the surface itself (seeded); this draws the
-                        // Mac's screen text, else the page's last still, and keeps drawing it past
-                        // the bound (Leo, 2026-11-25: "be able to still like interact with the rest
-                        // of the app with that saved copy"). Only with no saved copy at all does
-                        // the page, past its bound, draw no gray bars: words and Retry instead.
-                        TerminalConnectingView(topInset: insets.top,
-                                               lastFrame: model.cardScreenText == nil ? model.coldFrame : nil,
-                                               showsPlaceholder: stage == .loading || hasSavedCopy,
+                        // One view from connecting to live (R2-5): a tab back from the warm
+                        // set or a cold restore shows its last frame at once; once attached the
+                        // frame stays until the live rows are drawn, then goes in one frame: a
+                        // cut, never a fade over live rows at other positions (R3-4). A warm
+                        // surface keeps its own rows: only a kept frame goes over them. Its rows
+                        // are laid out for the page as it is now (keyboard up or down). Past its
+                        // bound it draws no gray bars: words and Retry instead.
+                        TerminalConnectingView(topInset: insets.top, lastFrame: model.coldFrame,
+                                               showsPlaceholder: !warm && stage == .loading,
                                                screenText: model.cardScreenText,
-                                               rowsLift: rowsLift, rows: model.coldFrameRows, rowsMeasured: model.coldFrameMeasured)
+                                               rowsLift: rowsLift)
                             .ignoresSafeArea()
                             .padding(.bottom, insets.bottom)
                             .transition(.identity)
                             .placeholderBound("terminal.page.connecting", .milliseconds(2000))
-                        if stage == .stalled, !hasSavedCopy {
-                            TerminalLoadStalledPanel(state: model.connectionState, linkStatus: model.linkStatus?()) { retryAttach() }
+                        if stage == .stalled {
+                            TerminalLoadStalledPanel(state: model.connectionState) { retryAttach() }
                                 .padding(.top, insets.top)
                                 .padding(.bottom, insets.bottom + rowsLift)
                         }
@@ -232,11 +213,12 @@ extension TerminalTabPage {
         Task { await reconnect() }
     }
 
-    /// Whether the page draws the connecting cover (the Mac's screen text or a skeleton) over
-    /// its surface: only while the surface has no rows of its own, neither fed from the kept
-    /// page nor drawn from the Mac, and never a still picture (it takes no scroll or tap).
-    static func showsCover(attached: Bool, seeded: Bool, drewLiveOutput: Bool, heldFrame: Bool) -> Bool {
-        guard !seeded, !drewLiveOutput else { return false }
+    /// Whether the page draws the connecting cover over its surface: the page as last seen
+    /// (its kept frame) until the Mac's rows are drawn; else, while not attached, the Mac's
+    /// screen text or a skeleton. A warm surface (reattaching, its Mac offline) keeps its own
+    /// rows under nothing but a kept frame.
+    static func showsCover(attached: Bool, keepsWarmFrame: Bool, heldFrame: Bool) -> Bool {
+        if keepsWarmFrame { return heldFrame }
         return !attached || heldFrame
     }
 }

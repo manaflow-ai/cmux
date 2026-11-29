@@ -28,10 +28,6 @@ struct TerminalComposer: View {
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var showCamera = false
     private let voice = AgentVoiceLauncher.shared
-    /// The + menu's Autocorrect toggle, remembered across launches (off by
-    /// default; Settings → Terminal shows the same key).
-    @AppStorage(CmuxMobilePreferences.Key.terminalComposerAutocorrect)
-    private var autocorrect = CmuxMobilePreferences.defaultTerminalComposerAutocorrect
 
     var body: some View {
         #if DEBUG
@@ -46,20 +42,6 @@ struct TerminalComposer: View {
                     .foregroundStyle(.orange)
                     .padding(.leading, TerminalDockMetrics.control + 8)
                     .accessibilityIdentifier("terminal.composer.notSent")
-            } else if model.heldKeyBytes > 0 {
-                // Keys typed before the attach go into whatever the terminal shows after it:
-                // the not-sent row's place says they are pending, with Discard. Gone at the
-                // attach, or when they are dropped (the not-sent notice then).
-                HStack(spacing: 8) {
-                    Label(TerminalConnectionState.inputHeldNotice, systemImage: "clock.arrow.circlepath")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    Button("Discard") { model.discardHeldKeys() }
-                        .font(.footnote.weight(.semibold))
-                        .accessibilityIdentifier("terminal.composer.heldKeys.discard")
-                }
-                .padding(.leading, TerminalDockMetrics.control + 8)
-                .accessibilityIdentifier("terminal.composer.heldKeys")
             }
             // No connection line here: a reattach takes no row (Leo,
             // 2026-11-17: "The reconnect takes an extra line"). The state is
@@ -74,7 +56,7 @@ struct TerminalComposer: View {
             }
             GlassEffectContainer(spacing: 0) {
                 HStack(alignment: .bottom, spacing: 8) {
-                    attachMenu
+                    if model.attachmentsAvailable { attachMenu }
                     // Its own view: whether voice is offered reads the workspace (its agent), which every Mac
                     // push changes; read here, each push re-rendered the composer and its field mid-typing.
                     if voice.placement == .leading, let source = model.voiceSource { TerminalComposerVoiceSlot(source: source) }
@@ -136,33 +118,22 @@ struct TerminalComposer: View {
     /// + as in Messages, Slack, ChatGPT, Claude and Discord: the menu adds
     /// photos, files, a paste and the camera, not only files (a paperclip
     /// reads as "attach a file", Mail's meaning). Classic's order: Photo
-    /// Library, Choose Files, Paste; then Camera. Last, the Autocorrect
-    /// toggle (Leo, 2026-11-24: "an autocorect toggle in the terminal
-    /// composer would be good"), so the menu shows even with no Mac to take
-    /// attachments.
+    /// Library, Choose Files, Paste; then Camera.
     private var attachMenu: some View {
         Menu {
-            if model.attachmentsAvailable {
-                Button("Photo Library", systemImage: "photo.on.rectangle") { model.showPhotoPicker = true }
-                Button("Choose Files", systemImage: "folder") { model.showFileImporter = true }
-                Button("Paste", systemImage: "doc.on.clipboard") { pasteFromClipboard() }
-                Section {
-                    if TerminalCameraPicker.isAvailable {
-                        Button("Camera", systemImage: "camera") { showCamera = true }
-                    } else {
-                        Button {} label: {
-                            Label("Camera", systemImage: "camera")
-                            Text("No camera on this device")
-                        }
-                        .disabled(true)
-                    }
-                }
-            }
+            Button("Photo Library", systemImage: "photo.on.rectangle") { model.showPhotoPicker = true }
+            Button("Choose Files", systemImage: "folder") { model.showFileImporter = true }
+            Button("Paste", systemImage: "doc.on.clipboard") { pasteFromClipboard() }
             Section {
-                Toggle(isOn: $autocorrect) {
-                    Label("Autocorrect", systemImage: "textformat.abc")
+                if TerminalCameraPicker.isAvailable {
+                    Button("Camera", systemImage: "camera") { showCamera = true }
+                } else {
+                    Button {} label: {
+                        Label("Camera", systemImage: "camera")
+                        Text("No camera on this device")
+                    }
+                    .disabled(true)
                 }
-                .accessibilityIdentifier("terminal.composer.autocorrect")
             }
         } label: {
             ComposerCircleLabel(systemImage: "plus")
@@ -202,19 +173,15 @@ struct TerminalComposer: View {
         // Liquid Glass with a hairline border (Aziz, 2026-11-23: "someone also
         // changed the composer bar input field and + button to not have a
         // border and not look as glassy anymore, undo that"; the flat
-        // theme-colored fill came in #50740). Clear glass, not regular:
-        // regular glass changes its material with the shape's size, so the
-        // field turned a lighter gray once a draft passed three lines (Leo,
-        // 2026-11-21); clear glass looks the same at every height
-        // (TerminalComposerLookUITests: 1, 3, 4 and 8 lines).
-        .glassEffect(.clear.interactive(), in: .rect(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous))
+        // theme-colored fill came in #50740).
+        .glassSurface(in: .rect(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous)
                 .strokeBorder(ComposerChrome.border, lineWidth: 1)
                 .allowsHitTesting(false)
         }
-        // One container element with its own id, so a test can find the field's glass
-        // (ComposerGlassColorUITests); on the bare content the id went to every element inside.
+        // One container element with its own id, so a test can find the field's glass;
+        // on the bare content the id went to every element inside.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("terminal.composer.card")
     }
@@ -236,7 +203,6 @@ struct TerminalComposer: View {
                 onReturn: { send() },
                 shouldInsert: { model.composerShouldInsert($0) },
                 onPasteAttachments: model.attachmentsAvailable ? { pasteFromClipboard() } : nil,
-                autocorrect: autocorrect,
                 stripReserve: ComposerHeightCap.stripReserve(hasAttachments: !model.attachments.isEmpty),
                 fieldRef: model.composerField
             )

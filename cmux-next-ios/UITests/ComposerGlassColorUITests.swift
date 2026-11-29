@@ -4,35 +4,17 @@ import XCTest
 /// after 3 lines". A composer keeps its colours as its draft grows: the glass
 /// at one line and at five lines reads the same. The composer's bottom edge
 /// stays put as it grows (ComposerGrowUpUITests), so every sample sits over the
-/// same backdrop. The terminal's field is its own rounded glass, and its clear
-/// glass keeps the shade (Leo, 2026-11-21: "the composer brightening up when
-/// you have >3 lines"): sampled inside its bottom-leading corner, left of the
-/// text. The agent chat's card is sampled on its bottom row, 40 % across:
-/// right of the draft's "one" at one line, and the empty glass between + and
-/// the trailing controls once the draft wraps above them.
+/// same backdrop. The agent chat's card is sampled on its bottom row, 40 %
+/// across: right of the draft's "one" at one line, and the empty glass between
+/// + and the trailing controls once the draft wraps above them. The terminal's
+/// field is regular glass, which lightens past three lines (#48933's clear
+/// glass is undone), so it has no leg here.
 final class ComposerGlassColorUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = true
     }
 
     private static let line = "a longer line for the agent"
-
-    @MainActor
-    func testTerminalComposerKeepsItsColorAsItGrows() throws {
-        let app = XCUIApplication()
-        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle"]
-        app.launch()
-        defer { app.terminate() }
-        let field = app.textViews["terminal.composer.field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 20), "composer field\n\(app.debugDescription)")
-        field.tap()
-        // The field's text starts 14 pt inside its glass; 7 pt in from the glass's
-        // edge and 10 pt above its bottom is inside its 20 pt corner, left of the text.
-        try compare(app, field, card: app.descendants(matching: .any)["terminal.composer.card"], "terminal") {
-            CGPoint(x: $0.minX + 7, y: $0.maxY - 10)
-        }
-    }
 
     @MainActor
     func testChatComposerKeepsItsColorAsItGrows() throws {
