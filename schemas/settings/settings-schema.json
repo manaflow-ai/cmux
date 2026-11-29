@@ -196,7 +196,8 @@
               "updates.daemon",
               "updates.liveWebReload",
               "updates.showWhatsNew",
-              "updates.showFeatureTips"
+              "updates.showFeatureTips",
+              "updates.checkExtensions"
             ],
             "title" : {
               "key" : "settings.group.updates",
