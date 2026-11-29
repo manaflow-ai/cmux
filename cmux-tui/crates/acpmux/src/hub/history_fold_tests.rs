@@ -54,11 +54,20 @@ fn root() -> Root {
     Root(std::env::temp_dir().join(format!("acpmux-history-fold-{}", uuid::Uuid::now_v7())))
 }
 
-/// A whole-log read: a hub that never read the chat.
-fn whole(root: &Path, limit: usize) -> Vec<Value> {
-    let hub = open(root);
-    let s = hub.resolve("c").unwrap();
-    hub.history(&s, limit)
+/// A whole-log read: the chat's fold dropped first, as a daemon start leaves it.
+fn whole(hub: &Hub, s: &Session, limit: usize) -> Vec<Value> {
+    let kept = s.history_fold.lock().unwrap().take();
+    let out = hub.history(s, limit);
+    *s.history_fold.lock().unwrap() = kept;
+    out
+}
+
+/// Writes chat `c` of `turns` turns under `root`, its store closed after.
+fn seed(root: &Path, turns: u64) {
+    let store = crate::store::open(&open_cfg(), root).unwrap();
+    chat(&*store, "c", turns);
+    store.close_log("c");
+    store.flush().unwrap();
 }
 
 /// Appends turns `from..to` to a live hub's chat, as the append path would.
@@ -74,17 +83,17 @@ fn grow(hub: &Hub, s: &Session, from: u64, to: u64) {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_read_after_new_records_answers_as_a_whole_log_read() {
     let root = root();
-    chat(&*crate::store::open(&open_cfg(), &root.0).unwrap(), "c", 30);
+    seed(&root.0, 30);
     let hub = open(&root.0);
     let s = hub.resolve("c").unwrap();
-    assert_eq!(hub.history(&s, 20), whole(&root.0, 20));
+    assert_eq!(hub.history(&s, 20), whole(&hub, &s, 20));
     grow(&hub, &s, 30, 45);
     // A turn left open: its prompt without a result.
     hub.store.append(&s.id, &record(181, "mux", "user_message", json!({"text": "open"}))).unwrap();
     s.meta.lock().unwrap().last_seq = 181;
     hub.store.flush().unwrap();
     for limit in [1, 20, 100] {
-        assert_eq!(hub.history(&s, limit), whole(&root.0, limit), "limit {limit}");
+        assert_eq!(hub.history(&s, limit), whole(&hub, &s, limit), "limit {limit}");
     }
     assert_eq!(hub.history(&s, 100).len(), 46);
 }
@@ -92,7 +101,7 @@ async fn a_read_after_new_records_answers_as_a_whole_log_read() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_log_end_below_the_fold_starts_it_over() {
     let root = root();
-    chat(&*crate::store::open(&open_cfg(), &root.0).unwrap(), "c", 10);
+    seed(&root.0, 10);
     let hub = open(&root.0);
     let s = hub.resolve("c").unwrap();
     assert_eq!(hub.history(&s, 100).len(), 10);
@@ -101,7 +110,7 @@ async fn a_log_end_below_the_fold_starts_it_over() {
     s.meta.lock().unwrap().last_seq = 20;
     assert_eq!(hub.history(&s, 100).len(), 5);
     grow(&hub, &s, 5, 8);
-    assert_eq!(hub.history(&s, 100), whole(&root.0, 100));
+    assert_eq!(hub.history(&s, 100), whole(&hub, &s, 100));
 }
 
 fn open_cfg() -> crate::config::StoreConfig {
@@ -116,7 +125,7 @@ fn open_cfg() -> crate::config::StoreConfig {
 #[ignore]
 async fn history_fold_cost() {
     let root = root();
-    chat(&*crate::store::open(&open_cfg(), &root.0).unwrap(), "c", 2000);
+    seed(&root.0, 2000);
     let hub = open(&root.0);
     let s = hub.resolve("c").unwrap();
     let t = std::time::Instant::now();
