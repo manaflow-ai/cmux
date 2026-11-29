@@ -33,6 +33,7 @@ agentPane.display.inspector.placement
 agentPane.display.layout.composer
 agentPane.display.layout.header
 agentPane.display.layout.messages
+agentPane.display.liveLineTokens
 agentPane.display.minimap
 agentPane.display.modelChipIcon
 agentPane.display.modelPickerOrder
@@ -352,6 +353,7 @@ appearance.wallpaperLighting
 appearance.wallpaperTint
 browser.agentMouse.maxMoveMs
 browser.agentMouse.motion
+browser.agents.openSignedOut
 browser.builtInAdBlocker
 browser.customSearchEngine.search
 browser.customSearchEngine.suggest
@@ -532,6 +534,7 @@ experiments.attachmentTypeIcons
 experiments.browserProfileCard
 experiments.chatInstantUnderLoad
 experiments.chatWidgets
+experiments.chat_render_pipeline
 experiments.cloudDiskBar
 experiments.cloudToggle
 experiments.compactionThresholdInsight
@@ -606,6 +609,7 @@ imessage.automationSkipped
 imessage.enabled
 labs.agentCustomization
 labs.appStore
+labs.automations
 labs.bundledCodexAppServer
 labs.chatMultiplayer
 labs.classicHome
@@ -671,6 +675,7 @@ markdown.theme
 media.pictureInPicture.enabled
 mobile.allowIPhoneConnections
 mobile.autoApprovePhones
+mobile.siteDataHandoff
 mobile.terminalSizing
 mobile.terminalSizingOrder
 models.spreadUsage
