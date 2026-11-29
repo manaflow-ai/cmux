@@ -267,7 +267,10 @@ hub. The server selects
 subprotocol `cmux-mobile.v1` when offered (never the bearer entry). One socket per
 device: a newer connection closes the older with code 4000 `replaced` (no
 offline presence in between); a Mac re-registered into another team is
-closed with 4001 `moved`.
+closed with 4001 `moved`; a removed device with 4002 `removed`; a Mac socket
+not heard past `GONE_MS` with 4005 `silent` (reconnect: it is not a removal;
+hubs before 2026-11-29 sent 4002 `silent`, which hostd reads as a lost
+connection too).
 
 - server → client on connect: `{"type":"hello","you":deviceId,"macs":[{deviceId,name,online,lastSeenAt,ownerUserId,quietMs?}]}` (the user's own Macs in the socket's team; `quietMs`: "Mac freshness" below)
 - server → the user's sockets of the Mac's team: `{"type":"presence","mac":{deviceId,name,online,lastSeenAt,machineId,quietMs?}}` (`machineId` added 2026-10-21; `quietMs` added 2026-11-21, "Mac freshness" below; also in `hello.macs`, and sent again when a registration gives an older build its machine id); a deleted Mac's last presence adds `"removed":true` (0.7.0), and clients drop it from their lists
