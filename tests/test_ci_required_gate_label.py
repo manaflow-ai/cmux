@@ -56,7 +56,6 @@ GATE_JOBS = {
 # Jobs whose move waits on a validator that runs from base (see the module docstring), with the step that moves
 # them. Each still uses the exact selector the validator admits today.
 STAGED = {
-    ("cla-policy-guard.yml", "validate"): "a guard-only PR, once the validator admitting the gate selector is on main",
     ("cla.yml", "CLAAssistant"): "a policy PR to the cla.yml bytes CLA_ACTION_RUNNER_SUCCESSOR_PINS pins",
 }
 # Jobs behind a required check that need no one-job VM lead with cmux-linux, the persistent pool, instead: the
@@ -154,8 +153,10 @@ class RequiredGateLabelTest(unittest.TestCase):
         validator = (ROOT / "scripts" / "ci" / "validate-cla-policy.rb").read_text(encoding="utf-8")
         gate_selector = CLA_SELECTOR.replace(FORK_BRANCH, FORK_BRANCH + GATE_OPERAND, 1)
         self.assertIn(gate_selector.replace('"', '\\"'), validator)
-        self.assertIn("CLA_RUNNERS = ([CLA_RUNNER] + CLA_BLACKSMITH_RUNNERS + [CLA_TRUSTED_RUNNER_EXPRESSION, "
-                      "CLA_GATE_RUNNER_EXPRESSION]).freeze", validator)
+        self.assertIn("CLA_GATE_RUNNER_EXPRESSIONS = [CLA_GATE_RUNNER_EXPRESSION, CLA_GATE_ONLY_RUNNER_EXPRESSION].freeze",
+                      validator)
+        self.assertIn("CLA_RUNNERS = ([CLA_RUNNER] + CLA_BLACKSMITH_RUNNERS + [CLA_TRUSTED_RUNNER_EXPRESSION] + "
+                      "CLA_GATE_RUNNER_EXPRESSIONS).freeze", validator)
         self.assertIn('CLA_GATE_RUNNER_PREFIX = "cmux-gha-runner-gt-".freeze', validator)
 
     def test_only_gate_jobs_ask_for_the_gate_label(self) -> None:

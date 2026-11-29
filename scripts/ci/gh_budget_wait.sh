@@ -99,6 +99,19 @@ seconds_to_reset() {
   fi
 }
 
+# Whether the core or GraphQL budget reads exhausted right now (the read costs nothing). Some gh
+# commands report a refused call as another error: `gh release view` runs a REST and a GraphQL
+# lookup and, when both fail, prefers saying "release not found", so a REST lookup refused for the
+# rate limit read as a missing release and failed the job at once (run 46240257631, 2026-11-29).
+budget_exhausted() {
+  local reset
+  reset="$("$REAL_GH" api rate_limit --jq \
+    '[.resources.core, .resources.graphql] | map(select(.remaining == 0) | .reset) | max // 0' \
+    2>/dev/null || echo 0)"
+  case "$reset" in '' | *[!0-9]*) return 1 ;; esac
+  [ "$reset" -gt "$(date +%s)" ]
+}
+
 # Seconds until the core budget resets, for --reserve.
 seconds_to_reset_core() {
   local now reset
@@ -248,8 +261,17 @@ while :; do
   fi
   rc=$?
   [ "$rc" -ne 0 ] || { gave_up=""; break; }
+  limited=""
   if grep -qiE 'rate limit exceeded|secondary rate limit|abuse detection|too many requests|HTTP 429' "$work/err" "$work/out"; then
-    gave_up="was refused for the API rate limit"
+    limited="was refused for the API rate limit"
+  elif ! grep -qE 'HTTP 5[0-9][0-9]|(502 Bad Gateway|503 Service Unavailable|504 Gateway Time-?out)' "$work/err" &&
+    budget_exhausted; then
+    # Any other failure while a budget reads exhausted is taken for a refusal gh reported as
+    # something else; a real error comes back the same after the reset and fails then.
+    limited="failed while the API budget was exhausted (gh can report a refusal as another error)"
+  fi
+  if [ -n "$limited" ]; then
+    gave_up="$limited"
     [ "$try" -lt "$attempts" ] || { gave_up="$gave_up on all $attempts tries"; break; }
     log_refusal "$@"
     read -r want kind <<<"$(seconds_to_reset "$try")"
