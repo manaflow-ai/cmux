@@ -151,6 +151,18 @@ export const CHAT_START_SIZE = Object.freeze({ cpu: 2, memory_mb: 4096, disk_mb:
 export const DEFAULT_SIZE_STEP = "default machine size";
 /** The break-glass step: the agent's `cmux machine request` answers on the machine (fits; a GPU ask is unavailable). */
 export const MACHINE_REQUEST_STEP = "break glass: machine request";
+/** The break-glass replace step, last before delete: `cmux machine replace` makes a fresh machine from this disk. */
+export const MACHINE_REPLACE_STEP = "break glass: machine replace";
+
+/** What a `cmux machine replace --json` run said: the step's status, the new machine (to delete) and a detail. */
+export function machineReplaceVerdict(out: string): { status: "pass" | "fail" | "skip"; machine: string | null; detail: string } {
+  const outcome = /"outcome"\s*:\s*"([a-z_]+)"/.exec(out)?.[1];
+  const machine = /"machine"\s*:\s*"([^"]+)"/.exec(out)?.[1] ?? null;
+  if (!outcome && /usage: cmux machine|unknown (command|subcommand)/i.test(out)) return { status: "skip", machine: null, detail: `not on this image: ${out.slice(0, 200)}` };
+  if (outcome === "unavailable" || /does not replace machines yet|cloud\.op\.unknown/.test(out)) return { status: "skip", machine: null, detail: `not on this server: ${out.slice(0, 200)}` };
+  if (outcome === "replaced" && machine) return { status: "pass", machine, detail: `replaced by ${machine}` };
+  return { status: "fail", machine, detail: `outcome ${outcome ?? "none"}: ${out.slice(0, 400)}` };
+}
 
 /** Null when the size cloud.machine.get recorded is CHAT_START_SIZE on every axis; else what it read. */
 export function defaultSizeProblem(size: { cpu?: unknown; memory_mb?: unknown; disk_mb?: unknown } | null | undefined): string | null {
@@ -4040,7 +4052,7 @@ export const SIZE_READ = "echo journey-ok; uname -m; echo cpu=$(nproc) mem_mib=$
 export const COLD_CREATE_STEP = "cold create (asked size)";
 /** Journey-only checks whose red is recorded while the run goes on: the platform's own record of the machine. */
 export const RECORD_ONLY_STEPS = ["listed", DEFAULT_SIZE_STEP] as const;
-export const JOURNEY_ONLY_STEPS = ["listed", DEFAULT_SIZE_STEP, "first exec", COLD_CREATE_STEP, "machine facts", MACHINE_REQUEST_STEP, "GitHub connection (team status)", "GitHub on the machine (stub)", "GitHub on the machine (live)", "GitHub by the agent (live)"] as const;
+export const JOURNEY_ONLY_STEPS = ["listed", DEFAULT_SIZE_STEP, "first exec", COLD_CREATE_STEP, "machine facts", MACHINE_REQUEST_STEP, MACHINE_REPLACE_STEP, "GitHub connection (team status)", "GitHub on the machine (stub)", "GitHub on the machine (live)", "GitHub by the agent (live)"] as const;
 
 /** A Swift `static let NAME = #"""...."""#` raw string, with the closing delimiter's indentation stripped. */
 export function swiftRawString(source: string, name: string): string {
@@ -8713,6 +8725,25 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     // A step that failed without ending the run (the key probe, a chaos fault, the handoff record): its facts first.
     await readGuestDiagnostics("before-cleanup");
     await readFailureFacts();
+    // Break glass, replace (Leo, 2026-11-29: "a few break in case of glass type things if it needs"): last,
+    // since it pauses this machine. The machine it makes is deleted here, by its answer's id and by its origin label
+    // (`replace of <id>`), so a reply lost to the pause leaks nothing. No command or no server op: skip.
+    if (!keep && !reuse) {
+      const replaceAt = Date.now();
+      let made: string | null = null;
+      try {
+        const r = await exec(`cmux machine replace --for "cloud journey" --json 2>&1`, 200_000);
+        const v = machineReplaceVerdict(r.stdout.trim());
+        made = v.machine;
+        J.record({ step: MACHINE_REPLACE_STEP, status: v.status, ms: Date.now() - replaceAt, detail: v.detail });
+      } catch (e) {
+        J.record({ step: MACHINE_REPLACE_STEP, status: "skip", ms: Date.now() - replaceAt, detail: `exec failed: ${String((e as Error)?.message ?? e).slice(0, 300)}` });
+      }
+      const rows = await listAllMachines((params) => api.read("cloud.machine.list", params)).catch(() => []);
+      const strays = new Set([made, ...rows.filter((r: any) => r?.origin?.label === `replace of ${created.id}`).map((r: any) => String(r.id ?? ""))].filter((x): x is string => !!x));
+      for (const id of strays)
+        await api.deleteMachine(id, `${tag}-replace-delete-${id}`).catch((e) => console.log(`delete replace ${id} failed: ${String((e as Error)?.message ?? e).slice(0, 200)}`));
+    }
     if (!keep) {
       await J.step("delete", async () => {
         await api.deleteMachine(created.id, `${tag}-delete`);
