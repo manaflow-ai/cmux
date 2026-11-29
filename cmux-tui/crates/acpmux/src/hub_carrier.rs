@@ -1115,9 +1115,8 @@ impl HubCarrier {
         self.dial_service_report_early(daemon, service, lane, &[], report).await
     }
 
-    /// [`Self::dial_service_report`] whose stream starts with `early` (at most
-    /// [`mux::EARLY_BYTES`]): behind the OPEN on a kept circuit, else written once answered.
-    async fn dial_service_report_early(
+    /// One try of [`Self::dial_service_report_early`]: its answer, a capacity refusal included.
+    async fn dial_service_once(
         &self,
         daemon: &str,
         service: CircuitService,
@@ -3162,7 +3161,7 @@ fn start_punch(carrier: &Arc<HubCarrier>, port: u16) -> Option<tokio::task::Join
 /// than reading it as replaced.
 pub async fn start_kept(hub: &Arc<crate::hub::Hub>, websocket: Option<SocketAddr>) {
     use crate::no_panic::LockExt;
-    // The lock the WireGuard transport holds, when it runs; else the carrier takes its own.
+    // The WireGuard transport's lock, when it runs; else the carrier takes its own.
     let held = hub.wireguard.as_ref().and_then(|transport| transport.key_holder());
     let Some(serving) = start_configured(hub, &crate::config::home(), websocket, held).await else {
         return;
@@ -3174,7 +3173,7 @@ pub async fn start_kept(hub: &Arc<crate::hub::Hub>, websocket: Option<SocketAddr
 }
 
 /// Stops the carrier [`start_kept`] started, if it runs: dropping its registration unregisters
-/// this machine's slot on the relay. True when one was running.
+/// this machine's slot on the relay. True when one ran.
 pub fn stop_kept(hub: &crate::hub::Hub) -> bool {
     use crate::no_panic::LockExt;
     let carrier = hub.hub_carrier.clear();
@@ -3191,7 +3190,7 @@ mod serve_reason;
 pub mod tickets;
 
 #[path = "hub_carrier_mux.rs"]
-mod mux;
+pub(crate) mod mux;
 
 #[path = "hub_carrier_broker.rs"]
 pub mod broker;
@@ -3201,6 +3200,10 @@ mod rehome;
 
 #[path = "hub_carrier_refusals.rs"]
 mod refusals;
+
+#[path = "hub_carrier_capacity.rs"]
+mod capacity;
+pub(crate) use capacity::*;
 pub(crate) use refusals::{
     carrier_not_serving, carrier_off, not_a_teammate_machine, relay_refusal, ticket_refusal,
 };
