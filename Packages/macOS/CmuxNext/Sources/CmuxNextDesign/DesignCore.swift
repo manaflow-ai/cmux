@@ -1,5 +1,6 @@
 import CCmuxDesignFFI
 public import Foundation
+import os
 
 // The design system's rules live in Rust, cmux-tui/crates/cmux-design-core (plan: cmuxterm-hq
 // docs/rfd/drafts/why-swift.md, Swift stays a thin view). Each rule is a JSON op `AREA.NAME`
@@ -10,7 +11,7 @@ public import Foundation
 public nonisolated struct DesignCore: Sendable {
     /// A failed op: the code from `cmux_design_call` (`CMUX_DESIGN_ERR_*`) or a reply that
     /// did not decode.
-    public struct Failure: Error, CustomStringConvertible {
+    public struct Failure: Error, Sendable, CustomStringConvertible {
         public let op: String
         public let detail: String
         public var description: String { "cmux-design-core \(op): \(detail)" }
@@ -39,21 +40,27 @@ public nonisolated struct DesignCore: Sendable {
         }
     }
 
-    /// `tryCall`, for the pure ops whose requests the app builds itself: a failure is a
-    /// mismatch between this module and the pinned crate, never a runtime state, so it stops.
+    /// `tryCall`, with `fallback` when the op fails. The app builds every request itself, so a
+    /// failure is a mismatch between this module and the pinned crate (a test catches it, the
+    /// debug build stops on it), never a runtime state; the release build logs it and draws the
+    /// fallback instead of trapping.
     public func call<Request: Encodable, Reply: Decodable>(
-        _ op: String, _ request: Request, as _: Reply.Type = Reply.self
+        _ op: String, _ request: Request, or fallback: @autoclosure () -> Reply
     ) -> Reply {
         do { return try tryCall(op, request, as: Reply.self) } catch {
-            fatalError("\(error)")
+            Self.log.error("\(String(describing: error), privacy: .public)")
+            assertionFailure("\(error)")
+            return fallback()
         }
     }
 
     /// An op that takes no request.
-    public func call<Reply: Decodable>(_ op: String, as _: Reply.Type = Reply.self) -> Reply {
-        call(op, Empty(), as: Reply.self)
+    public func call<Reply: Decodable>(_ op: String, or fallback: @autoclosure () -> Reply) -> Reply {
+        call(op, Empty(), or: fallback())
     }
 
+    private static let log = Logger(subsystem: "com.cmuxterm.next", category: "design-core")
+
     /// The empty request `{}`.
-    public struct Empty: Encodable { public init() {} }
+    public struct Empty: Encodable, Sendable { public init() {} }
 }
