@@ -10,6 +10,7 @@ use super::person::ANSWERED_BY_SLOT;
 use super::*;
 use crate::agent::{Attached, HostKind, LateHostKind};
 use crate::agent_host::{self, Liveness};
+use crate::protocol::range;
 use cmux_json::JsonSet as _;
 use futures_util::StreamExt;
 
@@ -719,8 +720,8 @@ impl Hub {
     /// Adoption reads the log four times, and on the executor each pass of a 1 GB log was a
     /// stretch nothing could interrupt: a stop waited 583 ms (p50) for the startup task's poll to
     /// return, against none for a small chat (`tests/stop_under_load.rs`). A caller dropped
-    /// meanwhile (a stop aborts startup) leaves the read to end unobserved; what it found is
-    /// applied by the caller, after it.
+    /// meanwhile (a stop aborts startup) leaves the read to end unobserved; the caller applies
+    /// what it found after it.
     async fn read_whole_log<T: Send + 'static>(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -728,7 +729,7 @@ impl Hub {
     ) -> anyhow::Result<T> {
         let (hub, session) = (self.clone(), session.clone());
         // bare blocking (daemon): owned startup, loader, probe, timer, or restore work
-        tokio::task::spawn_blocking(move || read(&hub, &session))
+        tokio::task::spawn_blocking(move || processes::trim(&session, read(&hub, &session)))
             .await
             .map_err(|e| anyhow::anyhow!("the chat's log was not read: {e}"))
     }
@@ -745,7 +746,7 @@ impl Hub {
         // learned its conversation (no agent session id), so every prompt to it would answer
         // "no agent session". It ends, and the chat's next prompt starts its agent as the cut
         // start would have (a fork from its chat's conversation: `fork_start.rs`; cmux#50096).
-        if session.meta().agent_session_id.is_none() {
+        if session.read_meta(|m| m.agent_session_id.clone()).is_none() {
             let dir = agent_host::hosts_dir();
             let ended = end_host_blocking(
                 dir.clone(),
@@ -763,7 +764,7 @@ impl Hub {
             return Ok(());
         }
         let of = incarnation.clone();
-        if session.meta().remote_origin
+        if session.read_meta(|m| m.remote_origin)
             && !self
                 .read_whole_log(session, move |hub, s| hub.remote_host_env_current(s, &of))
                 .await?
@@ -806,7 +807,7 @@ impl Hub {
         let tap = self.session_tap(session);
         let caller_token = record.caller_token.clone();
         let attached = ChildAgent::attach_hosted(
-            &session.meta().harness,
+            &session.read_meta(|m| m.harness.clone()),
             record,
             resume_after,
             Vec::new(),
@@ -829,10 +830,9 @@ impl Hub {
                     hold.take();
                     return Ok(());
                 }
-                self.mark_unadoptable(
-                    session,
-                    json!({"hostProtocol": [min, max], "hostBuild": host_build}),
-                );
+                let ours = (agent_host::PROTOCOL_MIN, agent_host::PROTOCOL_MAX);
+                let (_, detail) = range::agent_host_incompatible(ours, (min, max), &host_build);
+                self.mark_unadoptable(session, detail);
                 return Ok(());
             }
         };
@@ -1765,11 +1765,11 @@ impl Hub {
             env,
             cwd: meta.cwd.clone(),
             codex_bridge,
+            codex_prompt_suggestions: codex_bridge && self.codex_suggests(session),
             translator,
             socket: crate::agent_host::socket_path(&hosts, &session.id),
             hosts_dir: hosts,
             buffer_cap: crate::agent_host::DEFAULT_BUFFER_CAP,
-            router_owner_fifo: crate::daemon::router_owner_path(),
             cwd_pin: crate::cwd_pin::CwdPin::current(),
             orphan_exit: None,
             prompt_suggestions_managed: crate::claude_stdio::prompt_suggestions::managed(),
