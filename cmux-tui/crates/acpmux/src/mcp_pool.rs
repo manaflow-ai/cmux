@@ -671,6 +671,16 @@ fn leave(pool: &Arc<Pool>, sh: &Arc<Shared>, id: u64) {
     });
 }
 
+/// `mcp-shim` (no runtime: stdout is MCP's) or `mcp-pool-bench` (`bench.rs`), when `args` names one.
+pub fn subcommand(args: &[std::ffi::OsString]) -> Option<Result<()>> {
+    let rest = args.get(1..).unwrap_or_default();
+    match args.first()?.to_str()? {
+        SHIM_ARG => Some(shim_main(rest)),
+        bench::ARG => Some(bench::main(rest)),
+        _ => None,
+    }
+}
+
 /// `acpmux mcp-shim <socket> <key>`: the harness's stdio, relayed to the daemon's pool. Plain
 /// threads and no runtime, so each copy stays small. When the daemon or the server goes away it
 /// answers the open requests with an error, connects again and replays the harness's

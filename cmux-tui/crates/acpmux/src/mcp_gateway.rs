@@ -801,13 +801,6 @@ impl Gateway {
         Endpoint { url: format!("{url}/{name}"), authorization }
     }
 
-    /// Where a harness reaches the pool's shared server `key` through the tool hub
-    /// (`mcp_pool::hub`): the chat's endpoint and token, at `/pool/<key>`.
-    pub fn pool_endpoint(&self, session: &str, key: &str) -> Endpoint {
-        let Endpoint { url, authorization } = self.endpoint(session);
-        Endpoint { url: format!("{url}/pool/{key}"), authorization }
-    }
-
     /// [`register`] on this gateway.
     pub fn register(&self, session: &str, launch: Launch) -> Option<Endpoint> {
         self.keep(session, launch)
@@ -1422,11 +1415,9 @@ async fn connection(gateway: Arc<Gateway>, mut stream: TcpStream) {
     }
     let path = request.path.split_once('?').map_or(request.path.as_str(), |(p, _)| p);
     let rest = path.strip_prefix("/mcp/").unwrap_or_default();
-    // `/mcp/<session>/pool/<key>`: a shared server of the person's, through the tool hub.
     #[cfg(unix)]
     if let Some((session, key)) = rest.split_once("/pool/") {
-        pool_route::serve(&gateway, session, key, &request, &mut stream).await;
-        return;
+        return pool_route::serve(&gateway, session, key, &request, &mut stream).await;
     }
     // `/mcp/<session>/tools/<server>`: one of acpmux's own servers, named by the path, for a
     // harness that has it as its own entry (no `cmux` server to name it in `_meta`).
@@ -1819,25 +1810,12 @@ fn valid_session(s: &str) -> bool {
         && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-fn encode_hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-fn decode_hex(text: &str) -> Option<Vec<u8>> {
-    text.len()
-        .is_multiple_of(2)
-        .then(|| {
-            (0..text.len())
-                .step_by(2)
-                .map(|i| u8::from_str_radix(text.get(i..i + 2)?, 16).ok())
-                .collect()
-        })
-        .flatten()
-}
-
+#[path = "mcp_gateway_hex.rs"]
+mod hex;
 #[cfg(unix)]
 #[path = "mcp_gateway_pool_route.rs"]
 mod pool_route;
+use hex::{decode_hex, encode_hex};
 
 #[cfg(test)]
 #[path = "mcp_gateway_tests.rs"]

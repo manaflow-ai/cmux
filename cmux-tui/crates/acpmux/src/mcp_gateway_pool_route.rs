@@ -3,13 +3,22 @@
 //! is needed.
 
 use super::{
-    Body, Gateway, Request, body_of, newest_progress, post_progress, respond, respond_batch,
-    respond_one, sse_event, valid_session,
+    Body, Endpoint, Gateway, Request, body_of, newest_progress, post_progress, respond,
+    respond_batch, respond_one, sse_event, valid_session,
 };
 use serde_json::Value;
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 use tokio::sync::watch;
+
+impl Gateway {
+    /// Where a harness reaches the pool's shared server `key` through the tool hub
+    /// (`mcp_pool::hub`): the chat's endpoint and token, at `/pool/<key>`.
+    pub fn pool_endpoint(&self, session: &str, key: &str) -> Endpoint {
+        let Endpoint { url, authorization } = self.endpoint(session);
+        Endpoint { url: format!("{url}/pool/{key}"), authorization }
+    }
+}
 
 pub(super) async fn serve(
     gateway: &Gateway,
