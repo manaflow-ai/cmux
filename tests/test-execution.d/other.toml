@@ -145,6 +145,10 @@ path = "tests/test_cargo_groups_lead_is_critical_path.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cargo_lock_local_versions.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cargo_lock_new_versions.py"
 lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). Pins scripts/cmux-next/cargo-lock-new-versions.py and the pre-push gate's Cargo.lock new-crate-versions check; run python3 tests/test_cargo_lock_new_versions.py yourself after changing either (about a second, no build)."
@@ -341,6 +345,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_feature_flag_review_lead_time.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_fetch_no_recurse_submodules.py"
 lane = "linux-guard"
 
 [[test]]
@@ -886,6 +894,10 @@ lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). Pins that each layer of scripts/cmux-next/prepush-gate.py that subtracts the base's findings never subtracts a run that gave no verdict (a crash or a timeout alike on both sides); run python3 tests/test_prepush_no_verdict_never_subtracts.py yourself after changing one (a few seconds, no build)."
 
 [[test]]
+path = "tests/test_previous_stable_dmgs.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_privacy_hosts_from_gate.py"
 lane = "manual"
 reason = "Pins that scripts/privacy_hosts_from_gate.py drops a hand row for a host the generated table lists; in CI the same rule is enforced by test_egress_gate (doc is generated) and test_outbound_hosts (listed twice). Run python3 tests/test_privacy_hosts_from_gate.py after changing the script (under a second)."
@@ -1162,6 +1174,10 @@ reason = "Run by the lane that changes side-instance.sh (kept manual under the 2
 path = "tests/test_sidebar_row_oracle.py"
 lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Synthetic films for scripts/cmux-next/sidebar_row_oracle.py, the independent judge of sidebar row insert and remove (cmux-ad m23); run python3 -I tests/test_sidebar_row_oracle.py yourself after changing the oracle (under 2 s, no app, no build)."
+
+[[test]]
+path = "tests/test_signer_admission_twin.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_signer_parity_compare.py"
