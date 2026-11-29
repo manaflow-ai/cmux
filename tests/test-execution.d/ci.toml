@@ -215,6 +215,10 @@ path = "tests/test_ci_daemon_pr_member_steps.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_degenerate_lab_once_a_day.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_delta_since_green.py"
 lane = "linux-guard"
 
@@ -559,6 +563,10 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 [[test]]
 
 path = "tests/test_ci_layout_reducer_warm_target.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_fast_cold_mac.py"
 lane = "linux-guard"
 
 [[test]]

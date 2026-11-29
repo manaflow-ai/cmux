@@ -501,6 +501,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_layout_reducer_warm_target.py
 
+      - name: Validate the ios fast verdict reuses the fleet FFI on a cold Mac and fails fast with no simulator
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_ios_fast_cold_mac.py
+
       - name: Validate the cmux machine channel lane
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cmux_machine_channel_lane.py
