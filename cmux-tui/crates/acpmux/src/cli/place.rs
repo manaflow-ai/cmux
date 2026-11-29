@@ -195,6 +195,16 @@ pub fn next_line(host: &str, error: &anyhow::Error) -> String {
     format!("{host} refused the start (its remote chain): trying the next machine")
 }
 
+/// What an automatic `new --worktree` prints when it moves on from `host`: a worktree that
+/// machine made for this start before its chain refused stays there, unused, until its own
+/// worktree cleanup (`acpmux worktree clean`, which archives work that lives only there).
+pub fn worktree_left_line(host: &str) -> String {
+    format!(
+        "{host} may keep a worktree it made for this start before refusing it; no session uses \
+         it, and `acpmux worktree clean` on {host} archives and removes it"
+    )
+}
+
 /// A verdict with no pick: Auto and a `new` that named no host start here with a warning,
 /// unless the registry holds this machine (`held`). Other explicit hosts stop with why.
 fn without_pick(

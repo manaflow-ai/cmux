@@ -71,6 +71,7 @@ import { bridgeGone } from "../watchBannerModel";
 import { cmuxCommandRefusal, type CmuxCommand, type CmuxCommandResult } from "../cmuxCommands";
 import { heldSendNotice } from "../sendFailure";
 import { lostPrompt, resentAfterLoss, keepLostPrompt } from "../lostPrompt";
+import { giveBackUnlessRecorded } from "../handedBack";
 import { guestMention } from "../mentionItems";
 import { clearHeldFork, sendHeldFork, heldFork } from "../forkHold";
 import { CloudChatHint } from "../CloudChatHint";
@@ -1438,9 +1439,11 @@ export function drawPaneComposer({
                         // does a chat the pane left (its store draws it there, never this composer);
                         // a shown prompt is acpmux's, and one given back is the composer's.
                         if (outcome === "failed" || outcome === "away") return;
-                        sentOn?.forgetUnsentPrompt(lostPrompt(error)!.promptId);
+                        const lost = lostPrompt(error)!;
+                        sentOn?.forgetUnsentPrompt(lost.promptId);
                         if (outcome === "shown") return promptLanded.current();
-                        giveBack();
+                        // The host's journal may still send it: its record takes this copy out again.
+                        if (!giveBackUnlessRecorded(lost.promptId, { text, attachments }, giveBack)) return;
                         const line = heldSendNotice(error, attachments);
                         if (line) directClient.current?.notice(line);
                       },
@@ -1611,8 +1614,8 @@ export function drawPaneComposer({
               // A typed refusal (not "refused by acpmux"): the queue editor opens again with the edit.
               if (edit.op === "update" && holdsForComputerUseSetup(edit.text, false, computerUsePlace))
                 return Promise.reject(Object.assign(new Error("held"), { code: "computer_use_held" }));
-              // Send Now runs the queued text at once: held as a send is, the row stays queued.
-              if (edit.op === "send_now") {
+              // Send Now and Steer run the queued text at once: held as a send is, the row stays queued.
+              if (edit.op === "send_now" || edit.op === "steer") {
                 const queued = snapshot.queue.find((entry) => entry.id === promptId)?.prompt;
                 if (queued && holdsForComputerUseSetup(queued, false, computerUsePlace)) return Promise.resolve(false);
               }

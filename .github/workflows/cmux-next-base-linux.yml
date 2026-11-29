@@ -177,12 +177,30 @@ jobs:
           fi
           echo "::notice::Failed once, running once more: $again"
           export CI_ALONE_DEADLINE=$(( start + 78 * 60 ))
-          if ci/run run --job "$TABLE_JOB" ${PATHS_FILE:+--paths-file "$PATHS_FILE"} "${only[@]}"; then
+          set +e
+          ci/run run --job "$TABLE_JOB" ${PATHS_FILE:+--paths-file "$PATHS_FILE"} "${only[@]}" 2>&1 | tee "$RUNNER_TEMP/linux-second.log"
+          second="${PIPESTATUS[0]}"
+          set -e
+          if [[ "$second" -eq 0 ]]; then
             echo "::warning title=Flaky on the base::Failed once and passed when run again, so the base is not red: $again"
             echo "Failed once and passed when run again (flaky, the base is not red): $again" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          echo "::error::Failed twice on this tip: $again"
+          # Only the steps that failed on the second pass too are red. Run 46298104797 (11-29 20:09Z) failed 20 steps
+          # first and 11 again, yet named all 20 here, so 9 timeouts under the first pass's load read as red.
+          twice="$(sed -n 's/^::error .*::step \([^ ]*\) \(exited\|ran past\) .*/\1/p' "$RUNNER_TEMP/linux-second.log" | sort -u | paste -sd, -)"
+          if [[ -z "$twice" ]] || grep -qE '^::error .*::step (setup|tool) \(' "$RUNNER_TEMP/linux-second.log"; then
+            # The second pass failed in setup or named no step: every step it was to run counts as failed twice.
+            twice="$again"
+          elif [[ ${#only[@]} -gt 0 ]]; then
+            flaky="$(comm -23 <(tr , '\n' <<<"$again" | sort -u) <(tr , '\n' <<<"$twice" | sort -u) | paste -sd, -)"
+            if [[ -n "$flaky" ]]; then
+              echo "::warning title=Flaky on the base::Failed once and passed when run again, so they are not red: $flaky"
+              echo "Failed once and passed when run again (flaky, not red): $flaky" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          echo "::error::Failed twice on this tip: $twice"
+          echo "Failed twice on this tip (the base is red): $twice" >> "$GITHUB_STEP_SUMMARY"
           exit 1
       # The record job learns which legs passed from these markers, not from the REST jobs list: that read
       # shares the installation's hourly quota and answered HTTP 403 on all 4 tries in run 46206931100
