@@ -12,7 +12,7 @@
  * between the clones (machine-id is reported); the idle-wakeup check
  * (devboxIdleWakeupCheckCommand) and idle CPU-s/min; every program in the
  * lock runs from /opt/cmux/current/bin (`acpmux --version` too: cmux-tui's acpmux name);
- * `acpmux ls --json` starts and lists the machine's acpmux; `cr capabilities --json`; Postgres
+ * `acpmux ls --json` starts and lists the machine's acpmux; Postgres
  * binaries present with no cluster; docker.socket active and docker.service
  * inactive; no secret patterns (paths and pattern kinds only); /tmp empty;
  * sshd trusts only the bound CA on loopback (empty CA refuses, throwaway CA
@@ -503,14 +503,7 @@ async function functionalChecks(vm: Vm, lock: InputsLock, report: Report): Promi
   const ran = programs.stdout.trim().split("\n");
   report.programs = ran;
   check(report, "programs-run", problems.length === 0, problems.join("\n") || `${ran.length} commands ran from ${CURRENT_BIN}`);
-  const caps = await run(vm, `sudo -n -u ${DEVBOX_WORK_USER} -H bash -lc 'cr capabilities --json' </dev/null`);
-  let capsOk = false;
-  try {
-    capsOk = caps.code === 0 && typeof JSON.parse(caps.stdout) === "object";
-  } catch {
-    capsOk = false;
-  }
-  check(report, "cr-capabilities", capsOk, caps.stdout.trim().slice(0, 300) || caps.stderr.slice(-300));
+  // No cr-capabilities check: the image no longer carries coderouter's cr (#57348).
   const pg = await run(vm, POSTGRES_CHECK);
   check(report, "postgres-binaries-no-cluster", pg.code === 0, pg.stdout.trim() || pg.stderr.slice(-300));
   const docker = await run(vm, DOCKER_CHECK);
