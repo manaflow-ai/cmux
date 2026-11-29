@@ -2642,3 +2642,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ratelimit_waits_honor_deadline.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_fast_checks_mtime_restore.py"
+lane = "linux-guard"
