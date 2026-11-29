@@ -558,7 +558,7 @@ async function measure(
       );
     }
     if (frameEvents) {
-      const { longTasks } = reportFrames(`${mode}-typing ${rows}rows`, frameEvents, mapUrl);
+      const { longTasks } = reportFrames(`${mode}-typing ${rows}rows`, frameEvents, mapUrl, TAIL_MS);
       // --profile --frames: each long task's own samples, the functions it spent its time in (inclusive and self).
       if (cpuProfile) for (const task of longTasks) printProfileSlice(`${mode} ${rows}rows`, cpuProfile, task);
     }
