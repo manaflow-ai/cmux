@@ -796,6 +796,17 @@ class ProjectionTests(unittest.TestCase):
                                       "op": "start", "ms": 25001})
         self.assertNotIn("vm_cutoff", json.dumps(row))
 
+    def test_an_exec_wake_keeps_where_it_ended(self):
+        # cmux-platform#2791: a wake that ran out of its 30 s budget names the step it was on.
+        row = logs.line(event({"msg": "cloud.machine.exec_wake", "team": TEAM, "machine": VM, "ok": False,
+                               "ms": 30000, "budget_ms": 30000, "from": "paused", "to": "starting",
+                               "ended": "timeout:starting", "caller": "x"}))
+        self.assertEqual({k: row["log"][k] for k in ("ok", "ms", "budget_ms", "from", "to", "ended")},
+                         {"ok": False, "ms": 30000, "budget_ms": 30000, "from": "paused", "to": "starting",
+                          "ended": "timeout:starting"})
+        self.assertNotIn("caller", row["log"])
+        self.assertNotIn(VM, json.dumps(row))
+
     def test_a_behind_ledger_wake_keeps_how_long_it_was_paused(self):
         # cmux-platform CloudDO reconcileWokenPaused: how soon after its pause an inbound wake landed tells a client's
         # redial (seconds) from a person's return (hours), the census's inbound_soon share.
