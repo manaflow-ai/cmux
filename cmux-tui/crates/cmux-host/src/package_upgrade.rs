@@ -124,7 +124,8 @@ pub fn verb(args: &[String]) -> u8 {
     let mut poll = crate::updater::role::BUSY_RETRY;
     let mut it = args.iter();
     while let Some(a) = it.next() {
-        let secs = |v: Option<&String>| v.and_then(|v| v.parse::<u64>().ok()).map(Duration::from_secs);
+        let secs =
+            |v: Option<&String>| v.and_then(|v| v.parse::<u64>().ok()).map(Duration::from_secs);
         match a.as_str() {
             "--wait-secs" => match secs(it.next()) {
                 Some(d) => bound = d,
@@ -280,7 +281,12 @@ impl Machine for Real {
             }
             match as_user(&login, &["systemctl", "--user", "try-restart", ACPMUX_UNIT]) {
                 Some((true, _)) => done.push(format!("{}/{ACPMUX_UNIT}", login.name)),
-                _ => return Err(format!("{}: systemctl --user try-restart {ACPMUX_UNIT}", login.name)),
+                _ => {
+                    return Err(format!(
+                        "{}: systemctl --user try-restart {ACPMUX_UNIT}",
+                        login.name
+                    ));
+                }
             }
         }
         let active = Command::new("systemctl")
@@ -386,7 +392,8 @@ mod tests {
         let mut m = Fake::new(vec![Ok(vec!["cmux/chat".into()])]);
         assert_eq!(drain(&mut m, BOUND, POLL, 7), Outcome::Deferred("cmux/chat".into()));
         assert_eq!(m.restarted, 0, "a busy session is never restarted under");
-        let pending: serde_json::Value = serde_json::from_str(m.pending.as_deref().unwrap()).unwrap();
+        let pending: serde_json::Value =
+            serde_json::from_str(m.pending.as_deref().unwrap()).unwrap();
         assert_eq!(pending["since"], 7);
         assert_eq!(pending["busy"], "cmux/chat");
     }
