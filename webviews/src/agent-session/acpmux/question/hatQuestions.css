@@ -2,15 +2,16 @@
    hat and the composer, on the composer card's two edges, in the running tray's glass. Its height is
    the measured content's (--acpmux-hat-questions-height), eased on --agent-motion-move, so it arrives,
    steps and leaves as one transition with the stack under it; the gap to the hat is inside that
-   height (the room's padding), so a band that left keeps no gap. The only colour is the yellow mark:
-   the theme's attention colour (--acpmux-needs-you-mark), never the accent, never a breathing dot
-   (design/ask-question.md §5). */
+   height (the room's padding), so a band that left keeps no gap. Its mark is the question card's own
+   icon in the muted ink (needsYou/NeedsYouMark.tsx), never the accent, never a coloured or
+   breathing dot. */
 .acpmux-hat-questions {
   --acpmux-hat-questions-outset: var(--acpmux-stack-outset, 0px);
-  /* The yellow mark's size, the pull tab's dot (subagents.css --acpmux-tray-pull-dot). */
-  --acpmux-hat-questions-mark: 6px;
-  /* What lines the answers up under the question's text: the mark and its gap. */
-  --acpmux-hat-questions-indent: calc(var(--acpmux-hat-questions-mark) + var(--ds-space-2, 8px));
+  /* The needs-you mark's size (needsYou/NeedsYouMark.tsx, the question card's 14px icon). */
+  --acpmux-hat-questions-mark: 14px;
+  /* Where the lines under the head start: the mark's own edge, so the mark, a wrapped question, the
+     answers and the reply field share one left edge (Lucas, 2026-11-28). */
+  --acpmux-hat-questions-indent: 0px;
   flex: none;
   box-sizing: border-box;
   height: var(--acpmux-hat-questions-height, 0px);
@@ -81,10 +82,10 @@
 }
 .acpmux-hat-questions__mark {
   flex: none;
+}
+.acpmux-hat-questions__head > .acpmux-hat-questions__mark {
   width: var(--acpmux-hat-questions-mark);
   height: var(--acpmux-hat-questions-mark);
-  border-radius: 50%;
-  background: var(--acpmux-needs-you-mark);
 }
 .acpmux-hat-questions__tag,
 .acpmux-hat-questions__who {
