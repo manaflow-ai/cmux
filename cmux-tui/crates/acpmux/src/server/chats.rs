@@ -234,6 +234,10 @@ pub(super) async fn route(
     if let Some(reply) = super::github_prs::dispatch(conn, m, &params).await {
         return reply;
     }
+    // A local caller's GitHub write with its own token (`github_write.rs`).
+    if let Some(reply) = super::github_write::dispatch(hub, conn, m, &params).await {
+        return reply;
+    }
     if let Some(reply) = heap(|| super::surgery::dispatch(hub, conn, m, &params)).await {
         return reply;
     }
