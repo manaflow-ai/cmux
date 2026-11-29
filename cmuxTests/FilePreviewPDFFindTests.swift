@@ -134,6 +134,9 @@ struct FilePreviewPDFFindTests {
         panel.unfocus()
 
         #expect(!panel.isPDFFindFieldFocused, "Leaving the PDF must release its find field")
+        #expect(!panel.pdfFindCanTakeFocus, "A remounted find bar must not take focus back from another panel")
+        panel.startPDFFind()
+        #expect(panel.pdfFindCanTakeFocus)
     }
 
     private static func pdfData(_ text: String) -> Data {

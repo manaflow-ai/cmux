@@ -39,7 +39,7 @@ struct FilePreviewPDFView: NSViewRepresentable {
                     panelId: panel.id,
                     searchState: searchState,
                     focusRequestGeneration: 0,
-                    canApplyFocusRequest: { _ in panel.pdfSearchState != nil },
+                    canApplyFocusRequest: { _ in panel.pdfSearchState != nil && panel.pdfFindCanTakeFocus },
                     onNext: { panel.findNextPDFMatch() },
                     onPrevious: { panel.findPreviousPDFMatch() },
                     onClose: { panel.hidePDFFind() },
@@ -72,6 +72,7 @@ extension FilePreviewPanel {
     /// Shows the find bar, prefilled from the PDF selection when freshly opened,
     /// and focuses its search field.
     func startPDFFind() {
+        pdfFindCanTakeFocus = true
         let created = pdfSearchState == nil
         if created {
             let state = BrowserSearchState(needle: pdfFindView?.currentSelection?.string ?? "")
@@ -123,6 +124,13 @@ extension FilePreviewPanel {
         if refocusPDF {
             pdfView.window?.makeFirstResponder(pdfView)
         }
+    }
+
+    /// Releases a focused find field, which other panels won't take focus
+    /// from, and keeps a remounted bar from reclaiming focus until the next ⌘F.
+    func unfocusPDFFind() {
+        pdfFindCanTakeFocus = false
+        if isPDFFindFieldFocused { pdfFindView?.window?.makeFirstResponder(nil) }
     }
 
     private func postPDFFindFocus(selectAll: Bool) {

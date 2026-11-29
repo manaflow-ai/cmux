@@ -1262,6 +1262,8 @@ final class FilePreviewPanel: Panel, ObservableObject, FilePreviewTextEditingPan
     /// Non-nil while the PDF find bar is visible.
     @Published var pdfSearchState: BrowserSearchState?
     var pdfSearchNeedleCancellable: AnyCancellable?
+    /// Set by ⌘F, cleared when the panel loses focus.
+    var pdfFindCanTakeFocus = false
     let previewRevisionState = FilePreviewRevision()
     private let textContentRevisionState = FilePreviewRevision()
 
@@ -1359,7 +1361,8 @@ final class FilePreviewPanel: Panel, ObservableObject, FilePreviewTextEditingPan
     }
 
     func unfocus() {
-        // No-op. AppKit resigns the text view when another panel becomes first responder.
+        // AppKit resigns the text view when another panel becomes first responder.
+        unfocusPDFFind()
     }
 
     func close() {
