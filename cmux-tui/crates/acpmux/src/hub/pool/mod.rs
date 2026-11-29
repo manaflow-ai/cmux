@@ -711,12 +711,9 @@ impl Hub {
             let spec = hub.pool_spec_in(harness, preset, cwd, None, &shape).await?;
             if trust_gate && let Some(paths) = hub.trust_gate() {
                 let folder = spec.draft.cwd.to_string_lossy().into_owned();
-                let family =
-                    spec.draft.family.clone().unwrap_or_else(|| spec.draft.harness.clone());
-                let family = hub.trust_family_of(&spec.draft.harness, family).await;
+                // Claude for a claude-stdio launcher (cmux#66062); the refusal names the folder.
+                let family = hub.session_trust_family(&spec.draft).await;
                 if !hub.folder_trusted_cwd(paths, folder.clone(), family, trust_web).await {
-                    // The folder it checked, as every trust refusal names it: one with none was
-                    // taken for the asking chat's own folder (cmux#66062).
                     return Err(RpcError::invalid_params(format!(
                         "trust.pending: answer the trust question for the folder first ({folder})"
                     ))
