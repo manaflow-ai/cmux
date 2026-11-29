@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
@@ -8,6 +8,7 @@ import * as bake from "../scripts/cmux-vm-image/bake";
 import { cmuxTuiSourceFromLock, GUEST_DIR } from "../scripts/cmux-vm-image/bake";
 import {
   aptDebFetchCommand,
+  aptDebMaxTime,
   aptLocalInstallCommand,
   aptPins,
   CURRENT_BIN,
@@ -365,7 +366,7 @@ printf abcd > "$out"
     const fetch = aptDebFetchCommand(ubuntu.debs, [pin], ubuntu.uri, bake.APT_DEB_DIR);
     const archiveUrl = `'http://archive.ubuntu.com/ubuntu/${deb.path}'`;
     const snapshotUrl = `'${ubuntu.uri}${deb.path}'`;
-    expect(fetch).toContain(`${deb.sha256} ${deb.size} ${archiveUrl} ${snapshotUrl}`);
+    expect(fetch).toContain(`${deb.sha256} ${deb.size} ${aptDebMaxTime(deb.size)} ${archiveUrl} ${snapshotUrl}`);
     expect(fetch).toContain("sha256sum -c --quiet -");
     expect(fetch).not.toContain("apt-get");
     expect(() => aptDebFetchCommand(ubuntu.debs, ["ca-certificates=0"], ubuntu.uri, bake.APT_DEB_DIR)).toThrow("apt.ubuntu.debs has no .deb for ca-certificates=0");
@@ -397,8 +398,8 @@ printf abcd > "$out"
       // The archive URL cannot answer here; the snapshot is a file:// mirror of the pool file.
       mkdirSync(path.join(dir, "mirror/pool/main/x/x"), { recursive: true });
       writeFileSync(path.join(dir, "mirror/pool/main/x/x/x_1_all.deb"), body);
-      const run = async (snapshot: string, debs = { "x=1": deb }) => {
-        const command = aptDebFetchCommand(debs, ["x=1"], snapshot, path.join(dir, "out")).replaceAll(UBUNTU_ARCHIVE, `file://${dir}/no-archive/`);
+      const run = async (snapshot: string, debs = { "x=1": deb }, budgetS?: number) => {
+        const command = aptDebFetchCommand(debs, ["x=1"], snapshot, path.join(dir, "out"), budgetS).replaceAll(UBUNTU_ARCHIVE, `file://${dir}/no-archive/`);
         return runChild("sh", ["-c", command], { timeout: 20_000, env: { PATH: "/usr/bin:/bin" } });
       };
       const fetched = await run(`file://${dir}/mirror/`);
@@ -411,11 +412,31 @@ printf abcd > "$out"
       const wrong = await run(`file://${dir}/mirror/`, { "x=1": { ...deb, sha256: "f".repeat(64) } });
       expect(wrong.status).not.toBe(0);
       expect(wrong.stdout).toContain("no mirror served x=1 with its locked sha256");
+      // Rolls 46240902473 and 46242423982: a stalled batch ran into the guest's 5-minute cap and printed nothing.
+      // A spent budget stops the step itself, with what it fetched and its log, so the next run keeps the rest.
+      const spent = await run(`file://${dir}/mirror/`, undefined, 0);
+      expect(spent.status).not.toBe(0);
+      expect(spent.stdout).toContain("debs 1: kept 0, archive 0, snapshot 0");
+      expect(spent.stdout).toContain("apt-deb: stopped at x=1: the 0 s budget ran out");
+      expect(existsSync(path.join(dir, "out/x_1_all.deb"))).toBe(false);
+      // The per-URL log names each try's status, remote and rate.
+      rmSync(path.join(dir, "out"), { recursive: true, force: true });
+      expect((await run(`file://${dir}/mirror/`)).status).toBe(0);
+      expect(readFileSync("/tmp/apt-deb-fetch.log", "utf8")).toMatch(/apt-deb: \d+ \S* connect [\d.]+s total [\d.]+s \d+ B\/s file:/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-    // curl retries each dead mirror (--retry 2), so three runs take several seconds.
   }, 60_000);
+
+  test("one .deb URL gets a max time sized to its file, so a stalled mirror costs seconds, not the step", () => {
+    expect(aptDebMaxTime(8_674)).toBe(16);
+    expect(aptDebMaxTime(1_263_158)).toBe(54);
+    const fetch = aptDebFetchCommand(lock.apt.ubuntu.debs, aptPins(lock.apt.ubuntu.packages).slice(0, 1), lock.apt.ubuntu.uri, bake.APT_DEB_DIR);
+    expect(fetch).toContain("--max-time \"$t\"");
+    expect(fetch).not.toContain("--retry");
+    // A .deb larger than one budget (the 61 MB batch) resumes on the next run instead of starting over.
+    expect(fetch).toContain("-C -");
+  });
 
   test("the image carries the agent sign-in files the Mac app's Cloud sign-in sources", async () => {
     expect(bake.AGENT_SIGN_IN_FILES.map((f) => f.path)).toEqual(["/etc/cmux/agent-auth.sh", "/etc/cmux/claude-onboarding.py"]);

@@ -900,24 +900,53 @@ function lockedDeb(debs: Readonly<Record<string, AptDeb>>, pin: string): AptDeb 
  * which serves every version of its date), kept only when its size and sha256 are the lock's. Which mirror answers
  * changes nothing in the image; a version the archive dropped only costs the slower mirror. Safe to re-run: a file
  * already in `dir` with the locked sha256 is kept. POSIX sh: the browser role's phases run under dash.
+ *
+ * Bounded so a stalled mirror costs seconds, not the step: image rolls 46240902473 and 46242423982 hung in a 2.2 MB
+ * batch for the guest's whole 5-minute exec cap three times over, printed nothing, and failed the bake. With
+ * `--retry 2 --speed-time 60` one mirror that connects and then stalls took about 180 s a URL, so two such .debs
+ * outlived the cap. Now each URL gets a `--max-time` sized to its file (APT_DEB_MIN_RATE), the mirrors are tried in
+ * APT_DEB_ROUNDS rounds instead of curl retries, and the script stops itself `budgetS` seconds in, before the cap,
+ * printing what it fetched and its per-URL log (status, remote IP, connect time, rate); the next run keeps the
+ * verified .debs and resumes a stopped one (fetchAptBatch), so a .deb larger than one budget still lands.
  */
-export function aptDebFetchCommand(debs: Readonly<Record<string, AptDeb>>, pins: readonly string[], snapshotUri: string, dir: string): string {
+export function aptDebFetchCommand(debs: Readonly<Record<string, AptDeb>>, pins: readonly string[], snapshotUri: string, dir: string, budgetS = APT_FETCH_BUDGET_S): string {
   const log = "/tmp/apt-deb-fetch.log";
   const fetchDeb = [
-    'fetch_deb() { f="$1"; sha="$2"; size="$3"; shift 3;',
+    'fetch_deb() { f="$1"; sha="$2"; size="$3"; mt="$4"; shift 4;',
     `if printf '%s  %s\\n' "$sha" "$f" | sha256sum -c --quiet - >/dev/null 2>&1; then kept=$((kept+1)); return 0; fi;`,
-    'for u in "$@"; do rm -f "$f.part";',
-    `if curl -fsSL --retry 2 --connect-timeout 20 --speed-limit 4096 --speed-time 60 -o "$f.part" "$u" 2>>${log} && [ "$(stat -c %s "$f.part")" = "$size" ] && printf '%s  %s\\n' "$sha" "$f.part" | sha256sum -c --quiet - >/dev/null 2>&1; then`,
-    `mv -f "$f.part" "$f"; case "$u" in ${UBUNTU_ARCHIVE}*) archive=$((archive+1));; *) snapshot=$((snapshot+1));; esac; return 0; fi;`,
-    `echo "apt-deb: $u did not serve the locked file" >>${log}; done; rm -f "$f.part"; return 1; }`,
+    `for round in ${Array.from({ length: APT_DEB_ROUNDS }, (_, i) => i + 1).join(" ")}; do for u in "$@"; do`,
+    // Resume only what this same URL began: a stalled or wrong mirror's bytes never prefix another mirror's.
+    `if [ -f "$f.part" ] && [ "$(cat "$f.part.url" 2>/dev/null)" != "$u" ]; then rm -f "$f.part"; fi; printf '%s' "$u" > "$f.part.url";`,
+    'left=$((deadline - $(date +%s))); if [ "$left" -le 0 ]; then return 2; fi; t="$mt"; if [ "$t" -gt "$left" ]; then t="$left"; fi;',
+    `if curl -fsSL --connect-timeout 10 --max-time "$t" --speed-limit 4096 --speed-time 20 -C - -w "apt-deb: %{http_code} %{remote_ip} connect %{time_connect}s total %{time_total}s %{speed_download} B/s $u\\n" -o "$f.part" "$u" >>${log} 2>&1 && [ "$(stat -c %s "$f.part")" = "$size" ] && printf '%s  %s\\n' "$sha" "$f.part" | sha256sum -c --quiet - >/dev/null 2>&1; then`,
+    `mv -f "$f.part" "$f"; rm -f "$f.part.url"; case "$u" in ${UBUNTU_ARCHIVE}*) archive=$((archive+1));; *) snapshot=$((snapshot+1));; esac; return 0; fi;`,
+    // A stopped download stays for the next try (-C - resumes it from the URL that began it); a full-size
+    // or refused-range file is dropped.
+    `echo "apt-deb: $u did not serve the locked file (round $round, max $t s)" >>${log}; if [ -f "$f.part" ] && [ "$(stat -c %s "$f.part")" -ge "$size" ]; then rm -f "$f.part"; fi; done; done; rm -f "$f.part" "$f.part.url"; return 1; }`,
   ].join(" ");
   const snapshot = snapshotUri.endsWith("/") ? snapshotUri : `${snapshotUri}/`;
+  const summary = `"debs ${pins.length}: kept $kept, archive $archive, snapshot $snapshot"`;
   const calls = pins.map((pin) => {
     const deb = lockedDeb(debs, pin);
     const urls = [`${UBUNTU_ARCHIVE}${deb.path}`, `${snapshot}${deb.path}`].map(sq).join(" ");
-    return `fetch_deb ${sq(aptDebFile(dir, deb))} ${deb.sha256} ${deb.size} ${urls} || { tail -20 ${log}; echo ${sq(`no mirror served ${pin} with its locked sha256`)}; exit 1; }`;
+    const maxTime = aptDebMaxTime(deb.size);
+    return `fetch_deb ${sq(aptDebFile(dir, deb))} ${deb.sha256} ${deb.size} ${maxTime} ${urls}; rc=$?; if [ "$rc" = 2 ]; then echo ${summary}; tail -30 ${log}; echo ${sq(`apt-deb: stopped at ${pin}: the ${budgetS} s budget ran out; a run again keeps the verified .debs`)}; exit 1; elif [ "$rc" != 0 ]; then tail -20 ${log}; echo ${sq(`no mirror served ${pin} with its locked sha256`)}; exit 1; fi`;
   });
-  return [`mkdir -p ${sq(dir)}`, "kept=0; archive=0; snapshot=0", fetchDeb, ...calls, `echo "debs ${pins.length}: kept $kept, archive $archive, snapshot $snapshot"`].join("; ");
+  return [`mkdir -p ${sq(dir)}`, `: > ${log}`, "kept=0; archive=0; snapshot=0", `deadline=$(($(date +%s) + ${budgetS}))`, fetchDeb, ...calls, `echo ${summary}`].join("; ");
+}
+
+/** Seconds one apt .deb fetch step may take before it stops itself: under the guest agent's 5-minute exec cap. */
+export const APT_FETCH_BUDGET_S = 240;
+
+/** Rounds over the mirrors for one .deb (each mirror once a round), in place of curl's own retries. */
+export const APT_DEB_ROUNDS = 2;
+
+/** The slowest rate a .deb fetch may run at before it is given up for the next mirror: 32 KB/s, a third of the slowest locked-mirror rate seen (about 110 KB/s, bead cx-w6u84). */
+export const APT_DEB_MIN_RATE = 32_768;
+
+/** One URL's `--max-time`: 15 s for the connection and headers plus the file at APT_DEB_MIN_RATE. */
+export function aptDebMaxTime(size: number): number {
+  return 15 + Math.ceil(size / APT_DEB_MIN_RATE);
 }
 
 /**
