@@ -1,4 +1,5 @@
 import Foundation
+import CmuxNextWakeups
 
 /// How a tab joins this host's live Chromium window (`addToWindow`): it takes the spare page made
 /// ahead (`CEFSpareWindow`), else Chromium makes its browser now (`tab_add`). Chromium's UI thread is
@@ -63,11 +64,17 @@ extension CEFPaneHost {
             // The safety net: a first navigation that never committed loads once more, so the worst case is a slow
             // open, never an empty tab. Once only, never after a commit, never over another address the tab was
             // sent to meanwhile: no second load of a page that opened.
-            try? await Task.sleep(for: budget)
-            guard self.runtime.tabsByBrowser[browser] === tab, tab.browserID == browser, !tab.isClosed, tab.committedURL == nil,
-                  Self.isSameAddress(tab.state.url, url) else { return }
-            CEFPageFreeze.devTools.thaw(browser, runtime: self.runtime)
-            self.runtime.shim?.loadURL(browser, url)
+            // A deadline, not a sleep (check-concurrency): a closed host drops it with the timer.
+            let check = DemandTimer(owner: "CEFPaneHost.adoptedCommit", clock: self.runtime.clock)
+            self.adoptedCommitCheck = check
+            check.schedule(after: budget) { @MainActor [weak self, weak tab] in
+                guard let self, let tab else { return }
+                self.adoptedCommitCheck = nil
+                guard self.runtime.tabsByBrowser[browser] === tab, tab.browserID == browser, !tab.isClosed,
+                      tab.committedURL == nil, Self.isSameAddress(tab.state.url, url) else { return }
+                CEFPageFreeze.devTools.thaw(browser, runtime: self.runtime)
+                self.runtime.shim?.loadURL(browser, url)
+            }
         }
         // Never inside Chromium's creation stack (this may run inside OnAfterCreated, `windowCreated`).
         endOfTurn { [weak self] in self?.adoptParkedTabs() }

@@ -43,6 +43,8 @@ final class CEFPaneHost {
     /// How long a page that took the placeholder's browser (`adoptPlaceholder`) waits for its first navigation to
     /// commit before it loads once more (CMUX-1004).
     var adoptedCommitBudget: Duration = .milliseconds(1500)
+    /// The pending check after `adoptedCommitBudget` that loads an adopted page once more when it never committed.
+    var adoptedCommitCheck: DemandTimer?
     /// The placeholder's browser is made with no URL (no navigation, so no history entry) and the first
     /// page that joins this window takes it as its own browser (`adoptPlaceholder`), with no `tab_add`:
     /// the cmux pages' spare window (`CEFRuntime.pageSpareWindow`).

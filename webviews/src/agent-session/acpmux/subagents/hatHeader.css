@@ -250,7 +250,6 @@
   margin-inline-start: var(--grid-half-step);
   isolation: isolate;
   color: var(--agent-muted);
-  cursor: pointer;
   transition: color var(--agent-motion-hover, 80ms) var(--agent-ease-out, ease-out);
 }
 /* Its hover wash is a control's height, centred in the line, not the bar's full height: the chip's
