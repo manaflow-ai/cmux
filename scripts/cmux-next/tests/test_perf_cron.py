@@ -6350,6 +6350,22 @@ class SideLinuxRequestTests(unittest.TestCase):
         self.assertEqual(cron.side_linux_pick(state, self.TIP, self.NOW, True, True), "web-ui-orchestrator",
                          "the oldest goal rows go first")
 
+    def test_a_side_ask_that_stored_nothing_goes_behind_the_other_goal_parts(self):
+        # 2026-11-29 11:12Z-12:00Z: infinite-items was asked at each new tip (db67b3f1, ef7d72ea, 1d1452b9), the
+        # controller yielded it each time (no idle Linux worker), its rows stayed the oldest and web-ui-orchestrator
+        # (10 ms at 03:33Z, before cmux#67140) was never asked, so NOW kept the goal unmet.
+        state = self.state()
+        state["part_stored"]["infinite-items"] = {"sha": self.CDF, "at": "2026-11-27T09:00:00Z", "rows": 3}
+        state["part_stored"]["web-ui-orchestrator"] = {"sha": self.CDF, "at": "2026-11-28T03:33:15Z", "rows": 5}
+        t = self.NOW
+        self.assertEqual(cron.side_linux_pick(state, self.TIP, t, True, True), "infinite-items", "oldest rows first")
+        cron.side_ask(state, "infinite-items", self.TIP, t)
+        state["side_asks"]["infinite-items"].update(answered_at=cron.iso(t), state="yielded")
+        newer = "f" * 40
+        t2 = t + datetime.timedelta(minutes=20)
+        self.assertEqual(cron.side_linux_pick(state, newer, t2, True, True), "web-ui-orchestrator",
+                         "a yielded ask at the last tip does not hold the head of the line at the next")
+
     def test_a_tie_goes_to_the_shortest_job(self):
         state = self.state()
         minutes = {n: cron.linux_job_minutes(n) for n in ("web-ui-god", "web-ui-flat", "web-ui-flat-grown", "web-ui-ladder")}
@@ -6455,8 +6471,12 @@ class SideLinuxRequestTests(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertTrue(cron.store_side(state, "web-ui-ladder", d, "u", self.NOW))
         self.assertEqual(state["part_stored"]["web-ui-ladder"]["sha"], self.CDF)
-        # web-ui-flat ties web-ui-ladder's run cap and goes first; once it holds this tip, the yielded ladder is next.
-        state["part_stored"]["web-ui-flat"] = dict(state["part_stored"]["web-ui-ladder"], sha=self.TIP)
+        # The yielded ladder goes behind the goal parts whose rows are older than its ask; once every other goal part
+        # holds this tip, it is asked again.
+        self.assertNotEqual(cron.side_linux_pick(state, self.TIP, self.NOW, True, True), "web-ui-ladder")
+        for p in cron.PARTS:
+            if p["name"] != "web-ui-ladder" and p.get("where") == "linux" and cron.side_goal(p["name"]):
+                state["part_stored"][p["name"]] = {"sha": self.TIP, "at": self.STORED_AT, "rows": 1}
         self.assertEqual(cron.side_linux_pick(state, self.TIP, self.NOW, True, True), "web-ui-ladder")
 
     def test_each_side_answer_notes_its_outcome_at_the_side_sha(self):
