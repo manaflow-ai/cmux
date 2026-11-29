@@ -76,7 +76,7 @@ jobs:
     name: Triage the red
     if: ${{ (vars.RED_AUTOFIX || 'on') != '0' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'timed_out') }}
     # The spare read token's mint holds an app key, so triage takes a one-job secret JIT VM (test_ci_secret_jobs_secret_jit.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_SECRET_SKIP_FLEET != '1' && 'cmux-gcp-secret-jit-x64' || contains(fromJSON('["blacksmith-4vcpu-ubuntu-2404","blacksmith-8vcpu-ubuntu-2404","blacksmith-16vcpu-ubuntu-2404","blacksmith-32vcpu-ubuntu-2404"]'), vars.LINUX_RUNNER) && vars.LINUX_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -164,7 +164,7 @@ jobs:
     name: Open the revert
     needs: triage
     if: ${{ needs.triage.outputs.action == 'fix' && needs.triage.outputs.revert == 'true' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_SECRET_SKIP_FLEET != '1' && 'cmux-gcp-secret-jit-x64' || contains(fromJSON('["blacksmith-4vcpu-ubuntu-2404","blacksmith-8vcpu-ubuntu-2404","blacksmith-16vcpu-ubuntu-2404","blacksmith-32vcpu-ubuntu-2404"]'), vars.LINUX_RUNNER) && vars.LINUX_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
     timeout-minutes: 10
     concurrency:
       group: red-autofix-open-${{ needs.triage.outputs.key }}-revert
@@ -231,7 +231,7 @@ jobs:
     name: Fix forward
     needs: triage
     if: ${{ needs.triage.outputs.action == 'fix' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_REPAIR_SKIP_FLEET != '1' && 'cmux-gcp-repair-jit-x64' || contains(fromJSON('["blacksmith-2vcpu-ubuntu-2404","blacksmith-4vcpu-ubuntu-2404","blacksmith-8vcpu-ubuntu-2404","cmux-gcp-secret-jit-x64"]'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }} # ephemeral-required: holds the Claude token; CI_TRUSTED_RUNNER picks the Blacksmith size
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-repair-jit-x64' }} # ephemeral-required: holds the Claude token; the one-job repair VM, reads no variable
     timeout-minutes: 25
     permissions:
       contents: read
@@ -332,7 +332,7 @@ jobs:
             answer="$RUNNER_TEMP/fixer-$fixer.json"; err="$RUNNER_TEMP/fixer-$fixer.err"; : > "$answer"; code=0
             case "$fixer" in
               claude-*)
-                command -v claude >/dev/null || npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.284 >/dev/null
+                export PATH="$RUNNER_TEMP/npm-global/bin:$PATH"; command -v claude >/dev/null || npm install --global --prefix "$RUNNER_TEMP/npm-global" --no-fund --no-audit @anthropic-ai/claude-code@2.1.284 >/dev/null
                 if [ "$fixer" = claude-pool ]; then cred=(env -u ANTHROPIC_API_KEY -u CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_BASE_URL="$CLAUDE_POOL_URL" ANTHROPIC_AUTH_TOKEN=subrouter2)
                 elif [ "$fixer" = claude-oauth ]; then cred=(env -u ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN="$CLAUDE_OAUTH")
                 else cred=(env -u CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY="$ANTHROPIC_KEY"); fi
@@ -342,7 +342,7 @@ jobs:
                   --max-turns 40 --output-format json --json-schema "$schema") > "$answer" 2> "$err" || code=$?
                 harness=claude ;;
               codex)
-                command -v codex >/dev/null || npm install --global --no-fund --no-audit @openai/codex@0.172.0 >/dev/null
+                export PATH="$RUNNER_TEMP/npm-global/bin:$PATH"; command -v codex >/dev/null || npm install --global --prefix "$RUNNER_TEMP/npm-global" --no-fund --no-audit @openai/codex@0.172.0 >/dev/null
                 export CODEX_HOME="$RUNNER_TEMP/codex-home"; mkdir -p "$CODEX_HOME"
                 (umask 077; printf '%s' "$CODEX_AUTH" > "$CODEX_HOME/auth.json")
                 (cd "$tree" && codex exec --skip-git-repo-check --sandbox workspace-write --ephemeral \
@@ -397,7 +397,7 @@ jobs:
     name: Open the fix-forward
     needs: [triage, fix]
     if: ${{ needs.fix.outputs.ready == 'true' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_SECRET_SKIP_FLEET != '1' && 'cmux-gcp-secret-jit-x64' || contains(fromJSON('["blacksmith-4vcpu-ubuntu-2404","blacksmith-8vcpu-ubuntu-2404","blacksmith-16vcpu-ubuntu-2404","blacksmith-32vcpu-ubuntu-2404"]'), vars.LINUX_RUNNER) && vars.LINUX_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
     timeout-minutes: 10
     concurrency:
       group: red-autofix-open-${{ needs.triage.outputs.key }}-fix
@@ -574,7 +574,7 @@ jobs:
     name: Land the fix-forward
     needs: [triage, open-fix, verify-fix]
     if: ${{ needs.verify-fix.outputs.green == 'true' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_SECRET_SKIP_FLEET != '1' && 'cmux-gcp-secret-jit-x64' || contains(fromJSON('["blacksmith-4vcpu-ubuntu-2404","blacksmith-8vcpu-ubuntu-2404","blacksmith-16vcpu-ubuntu-2404","blacksmith-32vcpu-ubuntu-2404"]'), vars.LINUX_RUNNER) && vars.LINUX_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
     timeout-minutes: 10
     concurrency:
       group: red-autofix-land-${{ needs.triage.outputs.key }}
@@ -630,7 +630,7 @@ jobs:
     name: Land the revert
     needs: [triage, revert, verify-revert]
     if: ${{ needs.verify-revert.outputs.green == 'true' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_SECRET_SKIP_FLEET != '1' && 'cmux-gcp-secret-jit-x64' || contains(fromJSON('["blacksmith-4vcpu-ubuntu-2404","blacksmith-8vcpu-ubuntu-2404","blacksmith-16vcpu-ubuntu-2404","blacksmith-32vcpu-ubuntu-2404"]'), vars.LINUX_RUNNER) && vars.LINUX_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
     timeout-minutes: 10
     concurrency:
       group: red-autofix-land-${{ needs.triage.outputs.key }}
@@ -686,7 +686,7 @@ jobs:
     name: Tell the culprit's pull request
     needs: [triage, open-fix, revert]
     if: ${{ always() && !cancelled() && needs.triage.outputs.action == 'fix' && needs.triage.outputs.revert == 'true' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || contains(fromJSON('["blacksmith-4vcpu-ubuntu-2404","blacksmith-8vcpu-ubuntu-2404","blacksmith-16vcpu-ubuntu-2404","blacksmith-32vcpu-ubuntu-2404"]'), vars.LINUX_RUNNER) && vars.LINUX_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }}
     timeout-minutes: 5
     permissions:
       contents: read

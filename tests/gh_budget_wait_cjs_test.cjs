@@ -48,7 +48,7 @@ function fakeSpare(failures) {
   };
 }
 
-function harness(failures, env = {}, spare = undefined) {
+function harness(failures, env = {}, spare = undefined, random = () => 0) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-budget-wait-js-'));
   const { github, calls } = fakeGithub(failures);
   const slept = [];
@@ -60,6 +60,7 @@ function harness(failures, env = {}, spare = undefined) {
     sleep: async (ms) => { slept.push(ms / 1000); },
     now: () => 1_000_000,
     spare,
+    random,
   });
   const waited = () => {
     const file = path.join(tmp, 'gh-budget-wait', 'waited');
@@ -89,6 +90,28 @@ test('an installation-quota 403 waits for x-ratelimit-reset, then succeeds', asy
   assert.deepStrictEqual(h.slept, [125]);
   assert.strictEqual(h.calls.length, 2);
   assert.strictEqual(h.waited(), 125);
+  h.cleanup();
+});
+
+test('waiters released at one reset wake spread over GH_BUDGET_WAIT_SPREAD_SECONDS', async () => {
+  const refusal = () => httpError(403, 'API rate limit exceeded for installation ID 1',
+    { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(1_000_000 + 120) });
+  const last = harness([refusal()], {}, undefined, () => 0.999999);
+  await last.github.request(req);
+  assert.deepStrictEqual(last.slept, [425]);
+  last.cleanup();
+  const narrow = harness([refusal()], { GH_BUDGET_WAIT_SPREAD_SECONDS: '60' }, undefined, () => 0.5);
+  await narrow.github.request(req);
+  assert.deepStrictEqual(narrow.slept, [155]);
+  narrow.cleanup();
+});
+
+test('a retry-after (secondary limit) waits as sent, with no reset spread', async () => {
+  // Run 46244380985: cmux-bot answered a secondary-limit 403 with 11,191 core calls left.
+  const h = harness([httpError(403, 'You have exceeded a secondary rate limit',
+    { 'retry-after': '60', 'x-ratelimit-remaining': '11191' })], {}, undefined, () => 0.999999);
+  await h.github.request(req);
+  assert.deepStrictEqual(h.slept, [61]);
   h.cleanup();
 });
 

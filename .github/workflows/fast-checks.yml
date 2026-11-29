@@ -289,6 +289,48 @@ jobs:
           path: ${{ runner.temp }}/fast-checks-cache
           commit: on-change
 
+      # Cargo rebuilds a workspace crate when a source file's mtime is newer than its last build, and the
+      # checkout writes every file fresh: run 46230667380 (2026-11-29) compiled all 339 workspace crates on a warm
+      # target, 9 min of a 10 min job, though third-party crates were fresh. The cache disk keeps each tracked
+      # file's blob and mtime as of the end of the last finished run; a file whose blob still matches gets that
+      # mtime back, any other file keeps its new one, so cargo rebuilds exactly what changed. The record is
+      # dropped before the command runs and written again only when it finishes, without files it modified,
+      # so a cancelled or edited run never leaves a stale pair. vars.CMUX_FAST_CHECKS_MTIME_RESTORE=0 turns it off.
+      - name: Restore source mtimes for cargo
+        if: contains(inputs.command, 'cargo') && (vars.CMUX_FAST_CHECKS_MTIME_RESTORE || '1') != '0'
+        continue-on-error: true
+        env:
+          MTIME_RECORD: ${{ runner.temp }}/fast-checks-cache/source-mtimes.json
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, subprocess
+          record = pathlib.Path(os.environ['MTIME_RECORD'])
+          try:
+              old = json.loads(record.read_text())
+          except (OSError, ValueError):
+              old = {}
+          record.unlink(missing_ok=True)
+          out = subprocess.run(['git', 'ls-files', '-s', '-z'], capture_output=True, check=True).stdout
+          restored = total = 0
+          for entry in out.split(b'\0'):
+              if not entry:
+                  continue
+              meta, path = entry.split(b'\t', 1)
+              mode, blob = meta.split()[:2]
+              if mode not in (b'100644', b'100755'):
+                  continue
+              total += 1
+              name = os.fsdecode(path)
+              prior = old.get(name) if isinstance(old, dict) else None
+              if isinstance(prior, list) and len(prior) == 2 and prior[0] == blob.decode() and isinstance(prior[1], int):
+                  try:
+                      os.utime(name, ns=(prior[1], prior[1]), follow_symlinks=False)
+                      restored += 1
+                  except OSError:
+                      pass
+          print(f'restored the last finished run\'s mtime on {restored} of {total} tracked files')
+          PY
+
       # Owned runners clear runner.temp after each job. Keep downloaded dependencies
       # across workers without granting the test access to any release cache secrets.
       - name: Restore fast-check dependencies on fleet runners
@@ -594,6 +636,38 @@ jobs:
               command_pgid=command_pgid, run_id=os.environ['GITHUB_RUN_ID'], cpu_count=os.cpu_count())
           write_receipt(result)
           raise SystemExit(code if actual == after else 2)
+          PY
+
+      # The other half of "Restore source mtimes for cargo": record each tracked file the command left unmodified.
+      - name: Record source mtimes for cargo
+        if: (success() || failure()) && contains(inputs.command, 'cargo') && (vars.CMUX_FAST_CHECKS_MTIME_RESTORE || '1') != '0'
+        continue-on-error: true
+        env:
+          MTIME_RECORD: ${{ runner.temp }}/fast-checks-cache/source-mtimes.json
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, subprocess
+          record = pathlib.Path(os.environ['MTIME_RECORD'])
+          changed = subprocess.run(['git', 'diff', '--name-only', '-z', 'HEAD'], capture_output=True, check=True).stdout
+          changed = {os.fsdecode(p) for p in changed.split(b'\0') if p}
+          out = subprocess.run(['git', 'ls-files', '-s', '-z'], capture_output=True, check=True).stdout
+          keep = {}
+          for entry in out.split(b'\0'):
+              if not entry:
+                  continue
+              meta, path = entry.split(b'\t', 1)
+              mode, blob = meta.split()[:2]
+              name = os.fsdecode(path)
+              if mode not in (b'100644', b'100755') or name in changed:
+                  continue
+              try:
+                  keep[name] = [blob.decode(), os.lstat(name).st_mtime_ns]
+              except OSError:
+                  pass
+          part = record.with_suffix('.part')
+          part.write_text(json.dumps(keep))
+          part.replace(record)
+          print(f'recorded {len(keep)} tracked file mtimes ({len(changed)} modified files left out)')
           PY
 
       # The checkout is mounted below the runner workspace, so the runner's

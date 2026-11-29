@@ -29,6 +29,8 @@ NIGHTLY = "the NEXT nightly train: the calls under the floor are kept for it, so
 NIGHTLY_MAIN = ("the main nightly train (hourly :17 tick since cmux#56246): these jobs run only when decide builds, "
                 "at most once per NIGHTLY_PUSH_MIN_INTERVAL_HOURS, or on a manual dispatch; the floor keeps calls for it")
 EXEMPT = {
+    "nightly.yml:decide-main": ("github.token is only gh_budget_wait's spare client: decide's reads run on the "
+                                "glaeda-route App's own budget and reach GITHUB_TOKEN only once that budget is spent"),
     "nightly.yml:promote-nightly-next": NIGHTLY_MAIN,
     "nightly.yml:pick-nightly-app-runner": NIGHTLY_MAIN,
     "nightly.yml:pick-classic-sign-runner": NIGHTLY_MAIN,
@@ -41,6 +43,8 @@ EXEMPT = {
     "ci-cla-quota-rerun.yml:cla-quota-rerun": "its own floor: the free /rate_limit on github.token (RATE_TOKEN) "
                                               "first; reads and re-runs on it only above FLOOR_MIN while the "
                                               "glaeda-route App's hour is spent",
+    "ci-token-budget-sampler.yml:sample": "reads only GET /rate_limit, which does not count against the hour; "
+                                          "it measures the pool, so a floor would blind it when the pool is dry",
     "ci-hosted-backlog-rescue.yml:backlog": "gated on cmux-bot's floor (app_spend_mark --floor pass); "
                                             "hosted_light_rescue.py reads the workflow token only above POOL_RESERVE",
     "ci-owned-pool-rescue.yml:rescue": "hosted_light_rescue.py reads the workflow token only above POOL_RESERVE",

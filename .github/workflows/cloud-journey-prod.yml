@@ -83,8 +83,11 @@ on:
 permissions:
   contents: read
 
+# A schedule queues behind its own cron. A dispatch queues only behind a dispatch asking the same thing: GitHub keeps one
+# pending run per group and cancels the older one, so one shared 'dispatch' group let any newer dispatch (a different
+# journey_ref, model or preclaim) silently cancel another lane's queued measurement (run 46233985782).
 concurrency:
-  group: cloud-journey-prod-${{ github.event.schedule || 'dispatch' }}
+  group: cloud-journey-prod-${{ github.event.schedule || format('dispatch-{0}-{1}-{2}-{3}-{4}', inputs.model, inputs.agent, inputs.preclaim, inputs.ensure_bench, inputs.journey_ref) }}
   cancel-in-progress: false
 
 env:
@@ -196,6 +199,13 @@ jobs:
             # The session records' words when the login is refused before any text (run 46109302040, 04:47Z: ten
             # "claude.system.api_retry: attempt N/14 rate_limit" and a usage_limits record, then no reply in 300 s;
             # the gate read "reply no" and kept the login, so the next hour spent another 300 s on it).
+            # A login run whose every slot was spent goes on to the team's model route by itself (claude-login-pool.ts's
+            # team-mode fallback; run 46235291578 replied that way at 06:47Z). When that fallback found no team upstream
+            # (team gateway offline: run 46239718110, 07:49Z, "team-mode fallback: infra: team upstream missing") its
+            # error still carries "usage limit", which read as spent and moved every later tick to the machine route's
+            # skip. No login run could follow, so the gate never read a newer one: from 08:49Z every tick was a skip with
+            # no sample. That run says the team route was down; the login route is the one that tries it again.
+            elif printf '%s' "$full" | grep -q "team-mode fallback: infra: team upstream missing"; then replied=team-down
             elif printf '%s' "$full" | grep -Eqi "usage limit|hit your (session |weekly |opus )?limit|(5-hour|weekly|session) limit|limit reached|api_retry: attempt [0-9]+/[0-9]+ rate_limit|usage_limits=[1-9]"; then replied=spent
             fi
             verdict="$c, reply $replied (run $id)"; break
@@ -220,6 +230,7 @@ jobs:
           esac
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        id: journey-checkout
         if: env.SELECTED == 'true'
         with:
           persist-credentials: false
@@ -243,7 +254,7 @@ jobs:
             local deepen=()
             if [ "$(git rev-parse --is-shallow-repository)" = true ]; then deepen=(--unshallow); fi
             timeout 150 git -c "http.https://github.com/.extraheader=$auth" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 \
-              fetch --quiet --no-tags --filter=tree:0 "${deepen[@]}" \
+              fetch --quiet --no-tags --no-recurse-submodules --filter=tree:0 ${deepen[@]+"${deepen[@]}"} \
               origin +refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next
           }
           if fetch_tip || { echo "::warning::fetching feat-cmux-next failed or stalled; retrying once"; fetch_tip; }; then
@@ -284,7 +295,8 @@ jobs:
           # zig-global-cache keys it by job, Zig version and week, and saves once per key.
           use-cache: false
       - name: Restore the Zig global cache
-        if: env.SELECTED == 'true'
+        # A skipped tick has no setup-zig, so `zig env` exits 127 and turns the skip red (run 46249286032, 09:47Z).
+        if: env.SELECTED == 'true' && steps.gate.outputs.skip != 'true'
         uses: ./.github/actions/zig-global-cache
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         if: env.SELECTED == 'true' && steps.gate.outputs.skip != 'true'
@@ -298,11 +310,18 @@ jobs:
         if: env.SELECTED == 'true' && steps.gate.outputs.skip != 'true'
         working-directory: cmux-tui
         env:
+          # The build identity comes from the checkout, not from git state a later fetch can disturb (run 46208847580:
+          # a failed submodule fetch in the gate dropped the mirror's objects and build.rs could not resolve HEAD;
+          # run 46234700257: a stale squash dropped this pin and the panic came back).
+          CMUX_TUI_BUILD_COMMIT: ${{ steps.journey-checkout.outputs.commit }}
           CARGO_NET_RETRY: "10"
           CARGO_HTTP_TIMEOUT: "120"
           GHOSTTY_ZIG_SOURCE: ghostty-next
           CMUX_GHOSTTY_SRC: ""
         run: |
+          # scripts/ci/cargo-mem-env.sh: one job per 6 GiB of a memory-capped slot, and the acpmux/cmux_tui rustc one at a time (-j2 alone still SIGKILLed both in 14 GiB).
+          # A journey_ref from before the script (cmux#65402) builds as it did.
+          if [[ -f "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh" ]]; then source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"; fi
           cargo build -p cmux-tui --bin cmux-tui --locked
           test -x target/debug/cmux-tui
           echo "path=$PWD/target/debug/cmux-tui" >> "$GITHUB_OUTPUT"
@@ -321,6 +340,13 @@ jobs:
           # its weekly limit turned the real leg into skips (run 44649399953). Falls back while it is not set.
           # The hourly tick's gate picks route=machine when the login is spent: no login, the machine's own model route.
           CLAUDE_CODE_OAUTH_TOKEN: ${{ matrix.agent == 'claude' && matrix.model == 'real' && steps.gate.outputs.route != 'machine' && (secrets.CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN || secrets.CLAUDE_CODE_OAUTH_TOKEN) || '' }}
+          # The login pool (feat-cmux-next scripts/cmux-next/claude-login-pool.ts): CMUX_JOURNEY_CLAUDE_OAUTH_POOL is one
+          # setup-token per line, asked first; then the login above, then the repository's. The run takes the first slot
+          # with quota (one max_tokens 1 request each, before any machine) and writes only the slot index to probe.json;
+          # with every slot spent the run falls back to team mode (no login copied, the team's model route, login_kind=team
+          # in probe.json); a team with no route there reads as an infra skip in NOW. Unset: the login above alone.
+          CMUX_JOURNEY_CLAUDE_OAUTH_POOL: ${{ matrix.agent == 'claude' && matrix.model == 'real' && steps.gate.outputs.route != 'machine' && secrets.CMUX_JOURNEY_CLAUDE_OAUTH_POOL || '' }}
+          CLAUDE_CODE_OAUTH_TOKEN_FALLBACK: ${{ matrix.agent == 'claude' && matrix.model == 'real' && steps.gate.outputs.route != 'machine' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           REAL_ROUTE: ${{ steps.gate.outputs.route || 'login' }}
           NO_MODEL: ${{ steps.gate.outputs.skip }}
           CODEX_AUTH_JSON: ${{ matrix.agent == 'codex' && matrix.model == 'real' && secrets.CODEX_AUTH_JSON || '' }}
@@ -367,7 +393,7 @@ jobs:
           # --cmux: execs and the carrier dial (the app's own connect over the machine's relay slot) go through the
           # cmux-tui this job built, so the hourly run times the connect the app makes, not only connect_info.
           bun scripts/cmux-next/cloud-journey.ts --backend prod --sign-in oidc --agent "$AGENT" --model "$MODEL" --out "$out" --probe-out "$out/probe.json" --probe "$probe" --skip "$skip" \
-            --preclaim-login "$CMUX_TUI" --spare-wait 180 --cmux "$CMUX_TUI" "${home_chat_args[@]}"
+            --preclaim-login "$CMUX_TUI" --spare-wait 180 --cmux "$CMUX_TUI" ${home_chat_args[@]+"${home_chat_args[@]}"}
           code=$?
           { echo "### Production, $AGENT, $MODEL model"; echo; cat "$out/summary.md" 2>/dev/null || echo "(no summary written)"; } >> "$GITHUB_STEP_SUMMARY"
           exit "$code"
@@ -488,6 +514,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        id: preclaim-checkout
         with:
           persist-credentials: false
           ref: refs/heads/feat-cmux-next
@@ -511,11 +538,14 @@ jobs:
         id: build-cmux-tui
         working-directory: cmux-tui
         env:
+          CMUX_TUI_BUILD_COMMIT: ${{ steps.preclaim-checkout.outputs.commit }}
           CARGO_NET_RETRY: "10"
           CARGO_HTTP_TIMEOUT: "120"
           GHOSTTY_ZIG_SOURCE: ghostty-next
           CMUX_GHOSTTY_SRC: ""
         run: |
+          # scripts/ci/cargo-mem-env.sh: one job per 6 GiB of a memory-capped slot, and the acpmux/cmux_tui rustc one at a time (-j2 alone still SIGKILLed both in 14 GiB).
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build -p cmux-tui --bin cmux-tui --locked
           test -x target/debug/cmux-tui
           echo "path=$PWD/target/debug/cmux-tui" >> "$GITHUB_OUTPUT"

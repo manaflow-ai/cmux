@@ -72,6 +72,15 @@ jobs:
       # The `merge freeze / merge freeze` commit status (the freeze check below).
       statuses: write
     steps:
+      # Every wait below (a refused budget's reset, the freeze check's retry) is sized to the time this job has
+      # left, not on its own: a 420 s wait on top of ~3 min of start, mint and first grade ran the job into its
+      # 10 min limit, and the cancel took the label and freeze steps with it (7 of 7 timeouts 04:55Z 11-29,
+      # job 141231053842: the regrade ended 04:53:43Z, the job was cancelled at 04:55:00Z). The runner starts the
+      # job's clock before this step; 60 s covers that set-up. (tests/test_ci_risk_tier_rate_limit_wait.py)
+      - name: Note this job's deadline
+        timeout-minutes: 1
+        run: echo "JOB_END_EPOCH=$(( $(date +%s) + 10 * 60 - 60 ))" >> "$GITHUB_ENV"
+
       # The tip of feat-cmux-next (the branch filter makes base.ref that branch), not base.sha: base.sha
       # is the base as of the pull request's last push, so a label or description event on an older pull
       # request would grade it with an older classifier, or find none from before #21718.
@@ -128,6 +137,7 @@ jobs:
       # tests/test_ci_checkout_branch_ref_exact.py keeps every checkout on main this way.
       - name: Checkout the classifier at the tip of the pull request's base branch
         if: steps.raw.outputs.ok != 'true'
+        timeout-minutes: 3  # a stalled fetch fails the grade with this step named, not a silent 10 min cancel
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: refs/heads/${{ github.event.pull_request.base.ref }}
@@ -254,6 +264,8 @@ jobs:
           REPO: ${{ github.repository }}
           NUMBER: ${{ github.event.pull_request.number }}
           RATE_LIMIT_WAIT_S: '420'
+          # The regrade, the label and the freeze steps after the wait, at their measured worst (~150 s).
+          AFTER_WAIT_S: '180'
         run: |
           grade() {
             : > "$RUNNER_TEMP/grade.out"; : > "$RUNNER_TEMP/grade.md"
@@ -284,13 +296,18 @@ jobs:
               if [ -n "$reset" ] && [ -n "$job_reset" ] && { [ -z "${READ_TOKEN:-}" ] || [ -n "$app_reset" ]; }; then
                 wait=$(( reset - $(date +%s) + 5 ))
                 [ "$wait" -ge 1 ] || wait=1
-                if [ "$wait" -le "$RATE_LIMIT_WAIT_S" ]; then
+                room="$RATE_LIMIT_WAIT_S"
+                if [ -n "${JOB_END_EPOCH:-}" ]; then
+                  left=$(( JOB_END_EPOCH - $(date +%s) - AFTER_WAIT_S ))
+                  [ "$left" -ge "$room" ] || room="$left"
+                fi
+                if [ "$wait" -le "$room" ]; then
                   echo "::notice::risk evidence: every token's budget refused the grade; grading again in ${wait}s, after the reset at $(date -u -d "@$reset" +%H:%M:%SZ)"
                   sleep "$wait"
                   rc=0
                   GH_TOKEN="$token" grade || rc=$?
                 else
-                  echo "::warning::risk evidence: ungraded, the soonest budget reset ($(date -u -d "@$reset" +%H:%M:%SZ)) is past the ${RATE_LIMIT_WAIT_S}s wait; rerun after it"
+                  echo "::warning::risk evidence: ungraded, the soonest budget reset ($(date -u -d "@$reset" +%H:%M:%SZ)) is past the ${room}s this job can wait; rerun after it"
                 fi
               fi
             fi
@@ -372,9 +389,12 @@ jobs:
       # next-autoland's LIVE_CHECKED still treats it as advisory (the merge paths read the freezes again
       # right before merging). Same checker (main's merge_freeze.py), same exit codes, same draft skip.
       # A red here never turns risk evidence red. vars.MERGE_FREEZE_OWN_RUNNER=1 restores the own job.
+      # A sparse blobless checkout's promisor fetch has no deadline of its own; when it stalled it held the job to its
+      # 10 min timeout (5 of 12 sampled risk evidence timeouts, 2026-11-28). The status is advisory, so it fails fast.
       - name: Checkout the merge freeze checker from main
         if: ${{ !cancelled() && vars.MERGE_FREEZE_OWN_RUNNER != '1' && !github.event.pull_request.draft }}
         continue-on-error: true
+        timeout-minutes: 2
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: refs/heads/main
@@ -400,7 +420,14 @@ jobs:
         # Exit 0 clear, 1 frozen (red), 2 unreadable (red), 3 rate limited twice (a warning, green), as
         # merge-freeze.yml's check reads them.
         run: |
-          args=(check --repo "$REPO" --pr "$NUMBER" --base "$BASE" --rate-limit-retry 120)
+          # The retry wait fits the job's time left (JOB_END_EPOCH), so a rate-limited read ends as exit 3, not a cancel.
+          retry=120
+          if [ -n "${JOB_END_EPOCH:-}" ]; then
+            left=$(( JOB_END_EPOCH - $(date +%s) - 45 ))
+            [ "$left" -ge "$retry" ] || retry="$left"
+            [ "$retry" -ge 0 ] || retry=0
+          fi
+          args=(check --repo "$REPO" --pr "$NUMBER" --base "$BASE" --rate-limit-retry "$retry")
           if [ -n "$CHANGED_FILES" ]; then
             args+=(--changed-files "$CHANGED_FILES")
           fi
@@ -415,9 +442,14 @@ jobs:
             *) state=failure; desc="Could not read the merge freezes (exit $status)" ;;
           esac
           { printf '### merge freeze: %s\n\n%s\n' "$state" "$desc"; [ -z "$out" ] || printf '\n```\n%s\n```\n' "$out"; } >> "$GITHUB_STEP_SUMMARY"
-          GH_TOKEN="$STATUS_TOKEN" gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" \
+          # The status is a report. A refused POST (GITHUB_TOKEN's installation budget, the only token here with
+          # statuses: write) is a warning, not the step's ##[error]: on cmux#55855 run 46224681913 (2026-11-29
+          # 04:31:53Z) that error sat one step above the job's real red (a takeback) and was read as its cause.
+          if ! err=$(GH_TOKEN="$STATUS_TOKEN" gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" \
             -f state="$state" -f context="merge freeze / merge freeze" \
-            -f description="${desc:0:140}" -f target_url="$RUN_URL" > /dev/null
+            -f description="${desc:0:140}" -f target_url="$RUN_URL" 2>&1 > /dev/null); then
+            echo "::warning title=merge freeze status not posted::$state was not posted (risk evidence's verdict is unaffected; mergers read the freezes again): $(printf '%s' "$err" | head -n 1 | cut -c1-200)"
+          fi
 
       # Only an unowned takeback keeps this check red (any tier): a squash from a stale base that quietly
       # reverts a change merged in the last week breaks the base. Nothing else does. A BLOCK, or a

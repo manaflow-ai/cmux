@@ -70,6 +70,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, Iterable, Mapping, TextIO
 import unicodedata
 
@@ -615,13 +616,16 @@ def budget_seconds() -> float:
 
 
 def chunk_boundaries(repo: Path, start: str, end: str) -> list[str]:
-    """Commits oldest-first, every PR_MEDIA_SCAN_CHUNK_COMMITS-th (default 20), ending at end.
+    """Commits oldest-first, every PR_MEDIA_SCAN_CHUNK_COMMITS-th (default 4), ending at end.
 
-    Falls back to [end] when start is not an ancestor (the weekly squash) or history is not fetched."""
+    Falls back to [end] when start is not an ancestor (the weekly squash) or history is not fetched.
+    The budget is checked between chunks, so a chunk bounds how far a run overshoots it: at 20 commits one chunk
+    took 1067 s (job 141168094949, 2026-11-29), past the 600 s budget, and the job hit its 20 min timeout before
+    the marker step ran, so the next run read the same chunk again (12 such timeouts, 11-28 16Z to 11-29 03Z)."""
     try:
-        size = max(1, int(os.environ.get("PR_MEDIA_SCAN_CHUNK_COMMITS") or 20))
+        size = max(1, int(os.environ.get("PR_MEDIA_SCAN_CHUNK_COMMITS") or 4))
     except ValueError:
-        size = 20
+        size = 4
     ancestor = subprocess.run(["git", "merge-base", "--is-ancestor", start, end], cwd=repo,
                               capture_output=True).returncode == 0
     if not ancestor:
@@ -633,16 +637,33 @@ def chunk_boundaries(repo: Path, start: str, end: str) -> list[str]:
     return picks
 
 
+def ocr_workers() -> int:
+    """PR_MEDIA_SCAN_WORKERS, default the CPU count: a chunk's files are read side by side (a still is one
+    single-threaded tesseract; read one after another, a chunk of screenshots used one core)."""
+    try:
+        return max(1, int(os.environ.get("PR_MEDIA_SCAN_WORKERS") or os.cpu_count() or 1))
+    except ValueError:
+        return max(1, os.cpu_count() or 1)
+
+
 def scan_chunk(repo: Path, start: str, boundary: str, end: str, ocr: str | None, patterns,
                hits: dict[str, list[dict]], report: dict) -> None:
-    """OCR the files changed between two commits; blobs are read at the boundary that holds them."""
-    for path in changed_files(repo, start, boundary):
-        is_text = Path(path).suffix.lower() in TEXT_SUFFIXES
-        if not is_text and not ocr:
+    """OCR the files changed between two commits, in parallel; blobs are read at the boundary that holds them."""
+    paths = changed_files(repo, start, boundary)
+    for path in paths:
+        if Path(path).suffix.lower() not in TEXT_SUFFIXES and not ocr:
             raise BadInput("--ocr is required to scan media files")
+
+    def read(path: str):
         try:
-            lines = ocr_lines(ocr or "", repo, boundary, path)
+            return path, ocr_lines(ocr or "", repo, boundary, path), None
         except (RuntimeError, subprocess.SubprocessError, OSError) as error:
+            return path, None, error
+
+    with ThreadPoolExecutor(max_workers=min(ocr_workers(), max(1, len(paths)))) as pool:
+        results = list(pool.map(read, paths))
+    for path, lines, error in results:
+        if error is not None:
             report["unscanned"].append({"path": path, "error": str(error)})
             print(f"::error file={annotation_property(path)},title=pr-media privacy::could not read {annotation(path)} ({error})",
                   flush=True)

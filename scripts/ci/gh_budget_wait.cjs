@@ -7,7 +7,11 @@
 // and paginate included, then waits through what a scheduled step must survive:
 //
 //   - a rate-limit refusal (403 or 429 saying so, or x-ratelimit-remaining 0):
-//     waits for the budget's own reset (retry-after, else x-ratelimit-reset),
+//     waits GitHub's retry-after as sent (a secondary limit on one token's
+//     burst: nothing else waits on that token's clock, so no spread), else an
+//     exhausted budget's x-ratelimit-reset plus a random 0 to
+//     GH_BUDGET_WAIT_SPREAD_SECONDS (default 300), so a reset does not release
+//     every waiter at once,
 //     else backs off 60, 120, 240, then 300 s (GitHub's secondary limit sends
 //     no reset), at most GH_BUDGET_WAIT_ATTEMPTS tries (default 6);
 //   - a GitHub server error (5xx): waits 10, 20, then 40 s, at most
@@ -53,15 +57,19 @@ function classify(error) {
   return null;
 }
 
-// Seconds to wait before rate-limit try `tryNumber` + 1, and whether it is a known reset.
+// Seconds to wait before rate-limit try `tryNumber` + 1, whether it is a known reset, and whether
+// waiters on it should wake spread out. Only an exhausted hourly budget's reset is spread: every job
+// on that installation wakes at the same second. A retry-after is GitHub's own per-token wait (a
+// secondary limit): Nightly decide-main run 46244380985 (2026-11-29 08:49:17Z) got one on cmux-bot
+// with 11,191 core calls left, and the spread stretched its 61 s into 172 s.
 function rateLimitWait(error, tryNumber, nowSeconds) {
   const retryAfter = Number.parseInt(header(error, 'retry-after') || '', 10);
-  if (Number.isFinite(retryAfter) && retryAfter >= 0) return { seconds: retryAfter + 1, reset: true };
+  if (Number.isFinite(retryAfter) && retryAfter >= 0) return { seconds: retryAfter + 1, reset: true, spread: false };
   const reset = Number.parseInt(header(error, 'x-ratelimit-reset') || '', 10);
   if (String(header(error, 'x-ratelimit-remaining')) === '0' && Number.isFinite(reset) && reset > nowSeconds) {
-    return { seconds: reset - nowSeconds + 5, reset: true };
+    return { seconds: reset - nowSeconds + 5, reset: true, spread: true };
   }
-  return { seconds: Math.min(60 * 2 ** (tryNumber - 1), 300), reset: false };
+  return { seconds: Math.min(60 * 2 ** (tryNumber - 1), 300), reset: false, spread: false };
 }
 
 // The job's waited total, shared with gh_budget_wait.sh. Missing is 0; unreadable is all of it.
@@ -94,7 +102,7 @@ function ledger(env, maxTotal) {
   };
 }
 
-function install({ github, core, env = process.env, sleep, now, spare } = {}) {
+function install({ github, core, env = process.env, sleep, now, spare, random = Math.random } = {}) {
   if (!github || !github.hook) throw new Error('gh_budget_wait.cjs: install needs the github-script `github` client');
   const log = core || { notice: console.log, error: console.error };
   const pause = sleep || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
@@ -102,6 +110,9 @@ function install({ github, core, env = process.env, sleep, now, spare } = {}) {
   const maxTotal = intEnv(env, 'GH_BUDGET_WAIT_MAX_SECONDS', 3600);
   const rateAttempts = intEnv(env, 'GH_BUDGET_WAIT_ATTEMPTS', 6);
   const serverAttempts = intEnv(env, 'GH_BUDGET_WAIT_5XX_ATTEMPTS', 4);
+  // Waiters released at one reset wake over this many seconds, as gh_budget_wait.sh's do: on 2026-11-29
+  // the hour from 03:55:26Z spent 2,659 calls in 5 minutes and was dry at 12.2 (run 46219794657).
+  const spread = intEnv(env, 'GH_BUDGET_WAIT_SPREAD_SECONDS', 300);
   const book = ledger(env, maxTotal);
 
   github.hook.wrap('request', async (request, options) => {
@@ -142,7 +153,7 @@ function install({ github, core, env = process.env, sleep, now, spare } = {}) {
             log.error(`GitHub API: ${what} ${note}; the budget resets in ${wait.seconds}s, past this job's ${left}s left to wait (GH_BUDGET_WAIT_MAX_SECONDS=${maxTotal}); failing: ${error.message}`);
             throw error;
           }
-          want = wait.seconds;
+          want = wait.spread ? wait.seconds + Math.floor(random() * (spread + 1)) : wait.seconds;
         } else {
           serverTries += 1;
           note = `got a GitHub server error ${error.status} (try ${serverTries} of ${serverAttempts})`;

@@ -10,7 +10,8 @@ name: Cloud chat matrix (Claude, production, nightly)
 #
 # Same trust rule as cloud-journey-prod.yml: the schedule registers from main, the scripts always come from
 # feat-cmux-next, never a pull request's head. Secrets: the production agent test account (cmux-next-cloud-journey
-# environment), the repository's CLAUDE_CODE_OAUTH_TOKEN for the subscription row, and ANTHROPIC_API_KEY when set.
+# environment), CMUX_MATRIX_CLAUDE_CODE_OAUTH_TOKEN (else the
+# repository's shared CLAUDE_CODE_OAUTH_TOKEN) for the subscription row, and ANTHROPIC_API_KEY when set.
 on:
   schedule:
     - cron: "23 9 * * *"
@@ -58,7 +59,10 @@ jobs:
         env:
           CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # The subscription row's Claude Pro/Max login. CMUX_MATRIX_CLAUDE_CODE_OAUTH_TOKEN is a login of its own (a spare
+          # account from the sr2 onboarding pool), so this row stops spending the repository's shared login, which every
+          # probe spends and which was at its weekly limit until Dec 2 (run 46130401759). Falls back to the shared one.
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CMUX_MATRIX_CLAUDE_CODE_OAUTH_TOKEN || secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           AUTH: ${{ inputs.auth || 'sr2,subscription,api-key,team-key' }}
           MODELS: ${{ inputs.models || 'opus,sonnet,haiku' }}
