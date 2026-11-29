@@ -162,7 +162,10 @@ fn no_connection_reads_the_app_words() {
         "No Cloud connection serves codex yet. Add one in Settings > Cloud, then run `cmux a",
     )
     .expect("read");
-    assert_eq!((bare.harness.as_str(), bare.connect_command(), bare.again), ("Codex", None, None));
+    assert_eq!(
+        (bare.harness.as_str(), bare.connect_command(), bare.again.as_deref()),
+        ("Codex", None, None)
+    );
     assert_eq!(
         bare.message(),
         "Cloud can't start Codex: no Cloud connection serves it yet, so no machine was started. Connect a ChatGPT \
