@@ -294,7 +294,8 @@ jobs:
           # zig-global-cache keys it by job, Zig version and week, and saves once per key.
           use-cache: false
       - name: Restore the Zig global cache
-        if: env.SELECTED == 'true'
+        # A skipped tick has no setup-zig, so `zig env` exits 127 and turns the skip red (run 46249286032, 09:47Z).
+        if: env.SELECTED == 'true' && steps.gate.outputs.skip != 'true'
         uses: ./.github/actions/zig-global-cache
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         if: env.SELECTED == 'true' && steps.gate.outputs.skip != 'true'
