@@ -1,0 +1,152 @@
+{
+  "version": 1,
+  "build": "4631703030601",
+  "notes": "notes/4631703030601.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 66964,
+      "title": "mac-screens: hub_approval from the hub's session answer (zero-touch mac-cloud proof)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 67601,
+      "title": "cmux-vmd: edge rules for own-host VMs (flag --edge, default off)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68598,
+      "title": "fast gates: a new test literal names every field of another file's struct only with ..Default::default() (E0063 designed out)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 64941,
+      "title": "ios: build each FFI slice against its own target's SDK, not the runner's SDKROOT",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68623,
+      "title": "cloud journey: name the step a guest update failed at",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68633,
+      "title": "tooling-tests: step file for ios-link-echo-budget, its landing routes, fast-gates post/node shape, archive-cache trap (base red)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 63638,
+      "title": "cmux INTERNAL: a no-runner archive is no attempt; SwiftPM resolve goes direct past a dead git proxy",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68644,
+      "title": "cmux-next: ChiefFaceFlushBenchTests, one full sidebar flush at 1104 Chief rows and a 160 KB cmux.json under 250 ms",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68662,
+      "title": "screen-share-replay: diag reads CoreGraphics session and displays",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68534,
+      "title": "perf cron: goal rows from before the product fix are due however fresh",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68006,
+      "title": "AgentHome: resolve the account's own HOME prefix so a linked HOME still gets agent-home",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68446,
+      "title": "design-scale: add accent-text; key web bundles before gen-strings; gate committed drift",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/68446/hv-f4550abd8194-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 67923,
+      "title": "measure: mac-screen-replay-nightly focuses its tab and encodes the movie without ffmpeg",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 46562,
+      "title": "acpmux auto pick: skip list, refusal kinds named at each site, and a retry test",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68610,
+      "title": "ci: clippy-changed skips base reds the verdict missed (dotdot paths, newer verdicts, 2 h seeds)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68654,
+      "title": "ci: fix risk-tier-tests and ci-group-guards reds on feat-cmux-next (git 2.56 cat-file, bare-zero switches, double iOS dispatch)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68571,
+      "title": "test(next): LargeSessionChiefFacesPerfTests fixture is ~157 KB again, bound 100 ms (500 ms passed the old read)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 67745,
+      "title": "test: a tracked room pass reads the workspace list once per daemon (hang-watch 68046daecf, before)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68628,
+      "title": "perf cron: throughput feeds goal terminal-throughput, so it runs with the goal parts",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 61515,
+      "title": "Keeper spawn owned, batch step table, notary test rows (base red fix)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 67870,
+      "title": "perf(machines): machine-id lookups are O(1), not a walk of every machine (193 ms/s of main at 176 machines)",
+      "author": "quota-goblin-9013[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/67870/hv-9841b19c1108-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 67954,
+      "title": "cmux-next: a chat no pane lists yet keeps its opening pane's workspace",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/67954/hv-8073e81dd6f8-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 68603,
+      "title": "ui shells build: settings and cloud scenes use keeping:, and show the compiler's message",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
