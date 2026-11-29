@@ -768,7 +768,8 @@ pub(crate) fn is_question(request: &Value) -> bool {
     questions::needs_person(request)
 }
 
-pub(crate) use crate::questions::question_prompt;
+pub(crate) use questions::question_prompt;
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -2703,6 +2704,7 @@ impl Hub {
             codex_answer_asked: StdMutex::default(),
             launch_env: StdMutex::new(None),
             credential: StdMutex::new(None),
+            credential_set: Notify::new(),
             route_switch: AtomicBool::new(false),
             profile_respawn: AtomicBool::new(false),
             respawn_when_quiet: AtomicBool::new(false),

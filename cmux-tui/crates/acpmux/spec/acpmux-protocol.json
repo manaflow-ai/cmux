@@ -2032,6 +2032,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/machine_ports_call",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/keys_mint",
       "params": true,
       "result": true
@@ -2998,12 +3004,6 @@
     {
       "kind": "request",
       "name": "_acpmux/wireguard_admit",
-      "params": true,
-      "result": true
-    },
-    {
-      "kind": "request",
-      "name": "_acpmux/host_overload",
       "params": true,
       "result": true
     },
