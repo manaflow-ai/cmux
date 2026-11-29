@@ -1815,7 +1815,7 @@ class ReusedWorkspaceSubmodules(unittest.TestCase):
         # checks, path_route, the nightly-next requests and the web bundles take the one Linux label (cmux-linux)
         # now and never land on a mini.
         self.assertEqual(sorted(checked), ["cmux-scheme-compile", "daemon-test", "dev-landing-compile", "fast-tier", "generated-files",
-                                           "release-compile", "swift-canary", "swift-test"])
+                                           "release-compile", "swift-canary", "swift-test", "swift-test-fleet"])
 
 
 
@@ -2713,11 +2713,13 @@ class FastTierStartsWarm(unittest.TestCase):
             with self.subTest(job=name):
                 self.assertIn("github.repository == 'manaflow-ai/cmux'", job.get("if", ""))
                 self.assertIn("github.ref == 'refs/heads/feat-cmux-next'", job.get("if", ""))
-                if job.get("uses") == "./.github/workflows/base-coalesce.yml":
-                    # The 30-minute window (#66703) only lists this workflow's runs: no writer environment, no
-                    # secret, no write token.
-                    self.assertEqual(job.get("permissions"), {"actions": "read"})
-                    self.assertNotIn("secrets", job)
+                if "uses" in job:
+                    # A reusable-workflow call (coalesce: base-coalesce.yml) cannot name an environment and gets
+                    # no writer secret: it passes none down.
+                    self.assertNotIn("secrets", job, "a reusable-workflow call passes no cache-writer secret")
+                    if job["uses"] == "./.github/workflows/base-coalesce.yml":
+                        # The 30-minute window (#66703) only lists this workflow's runs: no write token.
+                        self.assertEqual(job.get("permissions"), {"actions": "read"})
                     continue
                 self.assertEqual(workflow_jobs.resolve(job).environment, {"name": NEXT_WRITER})
         # One lane per pool, not one for the workflow: seed run 39396578253 sat queued on
