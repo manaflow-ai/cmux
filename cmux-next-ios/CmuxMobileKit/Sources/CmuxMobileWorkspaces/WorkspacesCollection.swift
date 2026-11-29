@@ -144,11 +144,7 @@ struct WorkspacesCollection: UIViewRepresentable {
         let animated = context.transaction.animation != nil && !context.transaction.disablesAnimations
         context.coordinator.update(model: model, actions: actions, animated: animated, membershipKey: membershipKey)
         // Room under the last row for the New Task button that floats over the list's bottom.
-        let bottomRoom = context.environment.cmuxMobileFloatingBottomRoom
-        if view.contentInset.bottom != bottomRoom {
-            view.contentInset.bottom = bottomRoom
-            view.verticalScrollIndicatorInsets.bottom = bottomRoom
-        }
+        context.coordinator.setBottomRoom(context.environment.cmuxMobileFloatingBottomRoom)
     }
 }
 
@@ -345,7 +341,15 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     private(set) var movedApplyCount = 0
     /// Applies that kept the row being read in place (tests).
     private(set) var anchoredApplyCount = 0
+    /// Applies under a moving list that showed rows coming or going alone, in the order shown (tests).
+    private(set) var comingAndGoingCount = 0
     private(set) var reconfigureCount = 0
+    /// Room under the last row the screen asks for (the New Task button floating over the list).
+    private var bottomRoom: CGFloat = 0
+    /// Space the list adds under its last row so that a row kept in place near the end (a group
+    /// that folded under its header, rows that went under the row being read) does not slide back
+    /// with the shorter content. It only shrinks as the person scrolls up, so it is never reached.
+    private(set) var endSlack: CGFloat = 0
 
     init(control: WorkspacesListControl) {
         self.control = control
@@ -537,20 +541,32 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             sections = ListSectionIDs.unique(next.sections)
             plan = ListApplyPlan.make(old: shownSections, oldItems: items, new: sections, newItems: next.items)
         }
+        // A group header whose fold changed (its tap, or the Mac refusing the fold and the phone
+        // rolling it back) keeps its place on screen across the apply, animated or not.
+        let folded = plan.reconfigure.first { id in
+            guard case let .group(before)? = items[id], case let .group(after)? = next.items[id] else { return false }
+            return before.group.isCollapsed != after.group.isCollapsed
+        }
         items = next.items
         lastReconfigured = plan.reconfigure
         let now = CACurrentMediaTime()
-        // A live reorder while the person scrolls (finger down or coasting) waits for the scroll
-        // to rest: the rows update in place, and the order catches up in one apply at rest
-        // (`applyDeferredOrder`). Rows coming or going, and a row into or out of Needs You (a
-        // change of a section's rows), apply at once. Moving a row of a long list re-lays out
-        // every row between its places, a frame's budget on a busy Mac's every tick.
-        if plan.orderChanged, !plan.membershipChanged, !shownSections.isEmpty, isScrolling(now: now),
-           changedItems != nil || Self.sameRows(shownSections, sections) {
-            deferredSections = sections
-            deferredReorderCount += 1
+        // While the person scrolls (finger down or coasting), nothing on screen changes place: rows
+        // coming or going apply at once, in the order shown, and a reorder or a regroup (rows into
+        // new folders, a row into Needs You) waits for the scroll to rest (`applyDeferredOrder`).
+        // Moving rows of a long list re-lays out every row between their places (a regroup of 500
+        // rows froze the list for 133 ms, then replaced every row under the reader).
+        if plan.orderChanged, !shownSections.isEmpty, isScrolling(now: now) {
+            let kinds = items
+            let interim = Self.inPlace(sections, shown: shownSections) { kinds[$0]?.isRow ?? true }
+            if interim != sections {
+                deferredSections = sections
+                deferredReorderCount += 1
+                watchForRest()
+            } else {
+                deferredSections = nil
+            }
+            if interim != shownSections { applyComingAndGoing(interim) }
             noteReorderCounts()
-            watchForRest()
             reconfigureShown(plan.reconfigure)
             return
         }
@@ -561,7 +577,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             // At the top, at rest: a row moving to the top slides there.
             animated = !UIAccessibility.isReduceMotionEnabled
         }
-        applyOrder(sections, plan: plan, moved: changedItems != nil && !held ? movedItems : nil, animated: animated)
+        applyOrder(sections, plan: plan, moved: changedItems != nil && !held ? movedItems : nil, animated: animated, keeping: folded)
         // Changed rows: the cells on screen take their new value in place (only a
         // cell whose height changes asks the layout again); every other cell is
         // filled when it is dequeued or comes on screen. A `reconfigureItems`
@@ -572,11 +588,18 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     /// Shows `sections`: the moved items alone (`moved`, a patched model's, or a few found by
     /// `moves`), or a new snapshot; the row being read stays in place when nothing animates.
     /// `resting`: the held order applied as the scroll ends (UIKit's end callbacks still read as
-    /// scrolling then), not a reorder under a moving list.
+    /// scrolling then), not a reorder under a moving list. `keeping`: a group header on screen whose
+    /// fold changed stays where it is, animated or not (near the end, the shorter content slid the
+    /// list 200-460 pt under the header the person had just tapped).
     private func applyOrder(_ sections: [ListSectionIDs], plan: ListApplyPlan, moved: Set<String>?, animated: Bool,
-                            resting: Bool = false) {
+                            resting: Bool = false, keeping header: String? = nil) {
         guard let dataSource else { return }
-        let anchor = animated ? nil : readingAnchor()
+        var anchor: ReadingAnchor?
+        if let header { anchor = onScreenAnchor(header) }
+        if anchor == nil, !animated { anchor = readingAnchor() }
+        // Rows that went can leave the content shorter than the place kept (a reorder cannot).
+        if anchor != nil, plan.membershipChanged { holdEnd() }
+        defer { trimEndSlack() }
         if plan.orderChanged || dataSource.snapshot().numberOfSections == 0 {
             // The rows that changed place: the row kept in place is never one of them (a row that
             // went to the top would take the list there with it).
@@ -656,7 +679,10 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     func applyDeferredOrder(ended: Bool = false) {
         guard let target = deferredSections, ended || !isScrolling(now: CACurrentMediaTime()) else { return }
         deferredSections = nil
-        let plan = ListApplyPlan(orderChanged: target != shownSections, membershipChanged: false, reconfigure: [])
+        // A regroup's new headers waited with it (`inPlace`): they come now.
+        let plan = ListApplyPlan(orderChanged: target != shownSections,
+                                 membershipChanged: Set(target.flatMap(\.items)) != Set(shownSections.flatMap(\.items)),
+                                 reconfigure: [])
         guard plan.orderChanged else { return }
         let animated = isAtRestAtTop() && !UIAccessibility.isReduceMotionEnabled
         restedApplyCount += 1
@@ -669,13 +695,133 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         return collectionView.contentOffset.y + collectionView.adjustedContentInset.top <= 0.5
     }
 
-    /// Whether every section shows the same rows, in any order (a pure reorder).
-    static func sameRows(_ a: [ListSectionIDs], _ b: [ListSectionIDs]) -> Bool {
-        guard a.count == b.count else { return false }
-        for (x, y) in zip(a, b) {
-            guard x.id == y.id, x.items.count == y.items.count, Set(x.items) == Set(y.items) else { return false }
+    /// `target` as a moving list shows it: the order on screen (`shown`), with the items that went
+    /// taken out and the items that came put beside the ones before them in `target`. No item
+    /// shown changes place. A new header (`isRow` false) whose next item is a row the list already
+    /// shows would head rows that are still elsewhere (a regroup): it waits with the order.
+    /// Sections left with no item go; a new section goes after the one before it in `target`.
+    static func inPlace(_ target: [ListSectionIDs], shown: [ListSectionIDs], isRow: (String) -> Bool) -> [ListSectionIDs] {
+        let shownItems = Set(shown.flatMap(\.items))
+        let targetItems = Set(target.flatMap(\.items))
+        var sections = shown.map { ListSectionIDs(id: $0.id, items: $0.items.filter(targetItems.contains)) }
+        for (t, section) in target.enumerated() {
+            var place = sections.firstIndex { $0.id == section.id }
+            for (position, id) in section.items.enumerated() where !shownItems.contains(id) {
+                let next = position + 1 < section.items.count ? section.items[position + 1] : nil
+                if !isRow(id), let next, shownItems.contains(next), isRow(next) { continue }
+                if place == nil {
+                    var at = 0
+                    for previous in target[..<t].reversed() {
+                        if let index = sections.firstIndex(where: { $0.id == previous.id }) { at = index + 1; break }
+                    }
+                    sections.insert(ListSectionIDs(id: section.id, items: []), at: at)
+                    place = at
+                }
+                guard let s = place else { continue }
+                var at = 0
+                for previous in section.items[..<position].reversed() {
+                    if let index = sections[s].items.firstIndex(of: previous) { at = index + 1; break }
+                }
+                sections[s].items.insert(id, at: at)
+            }
         }
-        return true
+        return sections.filter { !$0.items.isEmpty }
+    }
+
+    /// Shows `interim`, the shown order with rows coming and going only (`inPlace`), under a moving
+    /// list: edits of the snapshot shown (no row moves, never a new snapshot), and the row being
+    /// read keeps its place.
+    private func applyComingAndGoing(_ interim: [ListSectionIDs]) {
+        guard let dataSource else { return }
+        let anchor = readingAnchor()
+        var snapshot = dataSource.snapshot()
+        let kept = Set(interim.flatMap(\.items))
+        let gone = snapshot.itemIdentifiers.filter { !kept.contains($0) }
+        if anchor != nil, !gone.isEmpty { holdEnd() }
+        defer { trimEndSlack() }
+        if !gone.isEmpty { snapshot.deleteItems(gone) }
+        let keptSections = Set(interim.map(\.id))
+        let goneSections = snapshot.sectionIdentifiers.filter { !keptSections.contains($0) }
+        if !goneSections.isEmpty { snapshot.deleteSections(goneSections) }
+        var previousSection: String?
+        for section in interim {
+            if snapshot.indexOfSection(section.id) == nil {
+                if let previousSection {
+                    snapshot.insertSections([section.id], afterSection: previousSection)
+                } else if let first = snapshot.sectionIdentifiers.first {
+                    snapshot.insertSections([section.id], beforeSection: first)
+                } else {
+                    snapshot.appendSections([section.id])
+                }
+            }
+            previousSection = section.id
+            var previous: String?
+            for id in section.items {
+                if snapshot.indexOfItem(id) == nil {
+                    if let previous {
+                        snapshot.insertItems([id], afterItem: previous)
+                    } else if let first = snapshot.itemIdentifiers(inSection: section.id).first {
+                        snapshot.insertItems([id], beforeItem: first)
+                    } else {
+                        snapshot.appendItems([id], toSection: section.id)
+                    }
+                }
+                previous = id
+            }
+        }
+        dataSource.apply(snapshot, animatingDifferences: false)
+        applyCount += 1
+        comingAndGoingCount += 1
+        shownSections = interim
+        if let anchor { restore(anchor, excluding: []) }
+    }
+
+    // MARK: The end of the list
+
+    func setBottomRoom(_ room: CGFloat) {
+        bottomRoom = room
+        if let view = collectionView, view.verticalScrollIndicatorInsets.bottom != room {
+            view.verticalScrollIndicatorInsets.bottom = room
+        }
+        applyBottomInset()
+    }
+
+    private func applyBottomInset() {
+        guard let view = collectionView, view.contentInset.bottom != bottomRoom + endSlack else { return }
+        view.contentInset.bottom = bottomRoom + endSlack
+    }
+
+    /// Before an apply that keeps a row in place: room enough under the content that UIKit never
+    /// pulls the offset back while the content is shorter (`trimEndSlack` takes back what the kept
+    /// place does not need, in the same turn).
+    private func holdEnd() {
+        guard let view = collectionView, view.window != nil else { return }
+        let room = view.contentSize.height + view.bounds.height
+        guard endSlack < room else { return }
+        endSlack = room
+        applyBottomInset()
+    }
+
+    /// The slack the current offset needs under the content, never more than it had.
+    private func trimEndSlack() {
+        guard endSlack > 0, let view = collectionView else { return }
+        // The content size of the apply just made (rare: only while there is slack).
+        view.layoutIfNeeded()
+        let base = view.adjustedContentInset.bottom - endSlack
+        let needed = max(0, view.contentOffset.y + view.bounds.height - view.contentSize.height - base)
+        guard needed < endSlack else { return }
+        endSlack = needed < 0.5 ? 0 : needed
+        applyBottomInset()
+    }
+
+    /// `id`'s place on screen, when it shows (below the top bars).
+    private func onScreenAnchor(_ id: String) -> ReadingAnchor? {
+        guard let collectionView, collectionView.window != nil, let indexPath = dataSource?.indexPath(for: id),
+              let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame else { return nil }
+        let offset = collectionView.contentOffset.y
+        let top = offset + collectionView.adjustedContentInset.top
+        guard frame.maxY > top, frame.minY < offset + collectionView.bounds.height else { return nil }
+        return ReadingAnchor(ids: [(id, frame.minY - offset)])
     }
 
     /// A held order's backstop, in every build: a tap that stops a coast can end it with neither
@@ -728,9 +874,10 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     }
     #endif
 
-    /// The item ids the list shows in `section`, in order (tests).
+    /// The item ids the list shows in `section`, in order; none when it shows no such section (tests).
     func shownItemIDs(inSection section: String) -> [String] {
-        dataSource?.snapshot().itemIdentifiers(inSection: section) ?? []
+        guard let snapshot = dataSource?.snapshot(), snapshot.indexOfSection(section) != nil else { return [] }
+        return snapshot.itemIdentifiers(inSection: section)
     }
 
     /// The changed rows on screen take their new value in place.
@@ -829,6 +976,8 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         lastScrolled = CACurrentMediaTime()
         pullToRefresh?.scrolled()
+        // Scrolling up takes back the end's slack the list no longer shows.
+        trimEndSlack()
     }
 
     /// The list is moving under the person: a finger on it, or coasting. An offset change the

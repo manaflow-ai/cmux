@@ -405,6 +405,31 @@ import UIKit
         #expect(host.list.shownItemIDs(inSection: "needs") == ["title.needs", key], "Needs You never showed at rest")
     }
 
+    /// What a moving list shows of a new model: the order on screen, rows that went taken out,
+    /// rows that came beside their neighbours, new sections after theirs, and a new header over
+    /// rows still elsewhere held back.
+    @Test func theInPlaceOrderMovesNoShownItem() {
+        func ids(_ s: String) -> [String] { s.split(separator: " ").map(String.init) }
+        let isRow: (String) -> Bool = { !$0.hasPrefix("h") }
+        // Came and went, plus a reorder the interim leaves alone (c before b in the target).
+        #expect(WorkspacesListController.inPlace([ListSectionIDs(id: "r", items: ids("a x c b"))],
+                                                 shown: [ListSectionIDs(id: "r", items: ids("a b c d"))], isRow: isRow)
+                == [ListSectionIDs(id: "r", items: ids("a x b c"))])
+        // A regroup: both headers head rows the list shows elsewhere, so they wait.
+        #expect(WorkspacesListController.inPlace([ListSectionIDs(id: "r", items: ids("h1 a b h2 d c"))],
+                                                 shown: [ListSectionIDs(id: "r", items: ids("a b c d"))], isRow: isRow)
+                == [ListSectionIDs(id: "r", items: ids("a b c d"))])
+        // A new header over new rows comes with them, after the section before it.
+        #expect(WorkspacesListController.inPlace([ListSectionIDs(id: "p", items: ids("h9 n1")), ListSectionIDs(id: "r", items: ids("a b"))],
+                                                 shown: [ListSectionIDs(id: "r", items: ids("a b"))], isRow: isRow)
+                == [ListSectionIDs(id: "p", items: ids("h9 n1")), ListSectionIDs(id: "r", items: ids("a b"))])
+        // A section whose items all went goes; one whose items moved to a new section stays.
+        #expect(WorkspacesListController.inPlace([ListSectionIDs(id: "n", items: ids("a"))],
+                                                 shown: [ListSectionIDs(id: "r", items: ids("a")), ListSectionIDs(id: "z", items: ids("q"))],
+                                                 isRow: isRow)
+                == [ListSectionIDs(id: "r", items: ids("a"))])
+    }
+
     /// The rows on screen (below the top bars), top first, and where each starts on screen.
     private func onScreen(_ host: Host) throws -> [(id: String, delta: CGFloat)] {
         host.view.layoutIfNeeded()
