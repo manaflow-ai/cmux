@@ -1742,9 +1742,30 @@ export function playTurnEnd(
     // progress at a time fraction. A row that arrives holds at its place until no kept row's drawn box
     // overlaps it (sampled along the move), then fades in: the reply's ink starts there, not at the
     // move's end.
+    /// A kept row this pass draws at its place for the whole fold: it would start outside the view, and
+    /// nothing runs on it now, so `restart` plays nothing and it stands at its layout top from the first
+    /// frame. Its start, `startTop`, is then a place it is never drawn at, and every box read against
+    /// it has to read its place instead. Read with `restart`'s own gate (the start box, then where it
+    /// is drawn), so the two never disagree.
+    ///
+    /// Read from its start, a followed view's turn end drew the folded reply's copy, starting in the
+    /// view, through the kept rows over it: the turn's prompt and the reply above it start far above
+    /// the view, the follow scroll brings them down into it at once, and the copy's cover clip
+    /// (`coverClip`) still read them up there (agent-pane-stream-row-overlap, followed: the copy 145 px
+    /// into the prompt and "Worked for", the reply above 85 px into the copy; Leo, 2026-11-11: "a
+    /// breif moment where ther'es overlapping text").
+    const standsAtPlace = (node: HTMLElement, index: number) => {
+      const before = was.get(node.dataset.rowId!);
+      if (!before || arrives(node, index)) return false;
+      const drawn = drawnTop.get(node) ?? tops[index]!;
+      if (Math.abs(drawn - tops[index]!) >= 0.5) return false;
+      const height = heights[index]!;
+      return !bandSeen(drawn, height) || !startSeen(startTop(node, before.top), height);
+    };
+    const stands = nodes.map(standsAtPlace);
     const drift = nodes.map((node, index) => {
       const before = was.get(node.dataset.rowId!);
-      return before && !arrives(node, index) ? startTop(node, before.top) - tops[index]! : 0;
+      return before && !arrives(node, index) && !stands[index] ? startTop(node, before.top) - tops[index]! : 0;
     });
     const progressAt = curveProgress(easing);
     // Heights from the pass's reads (`heights`), never the rows' offsetHeight: this runs after the
@@ -1877,11 +1898,16 @@ export function playTurnEnd(
       // Read as the capture read it (a box, not the rounded offsetHeight), so a row that did not grow clips nothing.
       if (!starts.has(node) && !before.replacesHeader && before.height !== undefined)
         clip = Math.max(clip, node.getBoundingClientRect().height - before.height);
-      if (path) Object.assign(path, { from, clip: clip >= 0.5 ? clip : undefined });
+      // A row drawn at its place all fold (`stands`) starts there, unclipped: its path and its cover say so.
+      if (path && !stands[index]) Object.assign(path, { from, clip: clip >= 0.5 ? clip : undefined });
       // Work stays below the header as it moves into the closed turn's place. Both share this
       // clock, so keeping their start and end ordered keeps every frame ordered too.
-      if (clip >= 0.5 || node.classList.contains(`acpmux-${WORKED}`))
-        covers.push({ top: from, bottom: tops[index]! + height });
+      if (
+        stands[index]
+          ? node.classList.contains(`acpmux-${WORKED}`)
+          : clip >= 0.5 || node.classList.contains(`acpmux-${WORKED}`)
+      )
+        covers.push({ top: stands[index] ? tops[index]! : from, bottom: tops[index]! + height });
       // Whole-box above everything the swap changed, and the fold is carrying it up: played, not
       // declared (`risen`), so the judge reads it as the shift it is. A row that came down with the
       // work folding away, or one inside the turn, is the fold's own motion and stays declared.

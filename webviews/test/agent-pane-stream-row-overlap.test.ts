@@ -301,11 +301,11 @@ await requireBrowserLane("agent-pane-stream-row-overlap.test.ts", async () => {
           opacity *= Number(getComputedStyle(at).opacity);
         return opacity;
       };
-      /// The y span inside every ancestor (up to the row) that clips what overflows it.
-      const shownSpan = (node: HTMLElement, row: HTMLElement) => {
+      /// The y span inside every element from `from` up to the row that clips what overflows it.
+      const shownSpan = (from: HTMLElement | null, row: HTMLElement) => {
         let top = -Infinity;
         let bottom = Infinity;
-        for (let at: HTMLElement | null = node.parentElement; at && at !== row.parentElement; at = at.parentElement) {
+        for (let at: HTMLElement | null = from; at && at !== row.parentElement; at = at.parentElement) {
           const style = getComputedStyle(at);
           if (style.overflowY === "visible" && style.overflow === "visible") continue;
           const rect = at.getBoundingClientRect();
@@ -334,6 +334,9 @@ await requireBrowserLane("agent-pane-stream-row-overlap.test.ts", async () => {
               (Number.parseFloat(getComputedStyle(parent).lineHeight) || 0) -
                 Number.parseFloat(getComputedStyle(parent).fontSize),
             ) / 2;
+          // The text's own element clips it too: a clamped line (`-webkit-line-clamp` over `overflow:
+          // hidden`, a folded thought's one-line preview) has client rects past its box but draws none,
+          // and counted, it read as the thinking row 8-16 px into the row under it.
           const shown = shownSpan(parent, row);
           range.selectNodeContents(node);
           for (const rect of range.getClientRects()) {
@@ -353,7 +356,7 @@ await requireBrowserLane("agent-pane-stream-row-overlap.test.ts", async () => {
           const rect = ghost.getBoundingClientRect();
           if (rect.height <= 0) continue;
           // Only what its clipping ancestors let through (the live line clips its roll to its box).
-          const shown = shownSpan(ghost, row);
+          const shown = shownSpan(ghost.parentElement, row);
           const ghostTop = Math.max(rect.top, shown.top);
           const ghostBottom = Math.min(rect.bottom, shown.bottom);
           if (ghostBottom <= ghostTop) continue;
