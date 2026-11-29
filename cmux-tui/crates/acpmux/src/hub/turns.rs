@@ -2,6 +2,7 @@
 
 use super::auto_resume::RefusedRules;
 use super::exit_reason::explains_exit;
+use super::inbox::Route;
 use super::transcript::REPLAY_CHARS;
 use super::*;
 use crate::close_why::{CloseActor, CloseRecord, CloseWhy};
@@ -458,8 +459,8 @@ impl Hub {
                 }
             }
         };
-        // Another agent's message goes into the chat's inbox, never a turn or a steer of its own
-        // (`inbox.rs`). It can be accepted even while startup holds the child lock.
+        // Another agent's message goes to the chat's inbox, never a turn or steer of its own
+        // (`inbox.rs`), accepted even while startup holds the child lock.
         let route = self.inbox_route(
             session,
             &prompt_id,
@@ -471,11 +472,11 @@ impl Hub {
             opts.agent.as_deref(),
             opts.inbox,
         );
-        // Held until this prompt ends: its turn, or its refusal (`inbox.rs`).
+        // Held until this prompt ends: its turn or refusal (`inbox.rs`).
         let first_work = match route {
-            super::inbox::Route::First(first) => Some(first),
-            super::inbox::Route::Plain => None,
-            super::inbox::Route::Inbox(agent, class) => {
+            Route::First(first) => Some(first),
+            Route::Plain => None,
+            Route::Inbox(agent, class, given) => {
                 admission.enter("inbox");
                 // The inbox's acceptance callback commits this delivery after its journal write.
                 return Box::pin(self.inbox_accept(
@@ -485,6 +486,7 @@ impl Hub {
                     &prompt_id,
                     &agent,
                     class,
+                    given,
                     opts.thread.as_deref(),
                     opts.provenance.as_ref(),
                     opts.human_authenticated,
@@ -1598,15 +1600,7 @@ impl Hub {
             } else {
                 None
             };
-            // A chat on a Cloud machine, or one a remote connection started, never falls over
-            // onto the local CodeRouter, nor names it in its error: the machine is signed in from
-            // the Mac (Leo, 2026-10-31: "STOP USING CODEROUTER").
-            if let Some(to) = &target
-                && self.no_coderouter_fallback(session, to).await
-            {
-                target = None;
-            }
-            // Its route cannot start (a local router that is down): the chat stays where it is
+            // Its route cannot start (a route whose key is missing): the chat stays where it is
             // rather than moving onto a profile every later turn fails on (`fallback_start.rs`).
             if let Some(to) = &target
                 && let Some(why) = Box::pin(self.route_refusal(&session.meta(), to)).await
