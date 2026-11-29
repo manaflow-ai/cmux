@@ -1428,6 +1428,10 @@ path = "tests/test_ci_tui_build_first_attempt_cap.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_tui_fat_legs_never_one_shot.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_tui_lib_changed_tests.py"
 lane = "linux-guard"
 
