@@ -90,6 +90,7 @@ pub(crate) fn cmux_args(argv: &[OsString], at: usize, forwarded: bool) -> Option
 pub(crate) fn run(args: Vec<OsString>) -> std::io::Error {
     let cmux = crate::login_env::cmux_cli();
     match cmux_process::Command::new(&cmux).args(&args).env(FORWARDED_ENV, "1").status() {
+        // crash-allow: the caller's shell reads cmux's own exit code, as if it ran `cmux` itself
         Ok(status) => std::process::exit(status.code().unwrap_or(1)),
         Err(error) => error,
     }

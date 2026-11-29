@@ -8,6 +8,7 @@
 mod account_limit;
 #[cfg(unix)]
 mod action_hint;
+mod engine_verbs;
 #[cfg(unix)]
 mod agent_config;
 mod agent_input_hint;
@@ -793,68 +794,7 @@ pub(crate) fn early_usage_error(args: &[String], message: &str) -> i32 {
 /// `--json` after the scope, and its app verbs (`agent list`, `agent open`) read the cmux global one where it is.
 const JSON_AFTER_SCOPE: &[&str] = &["acp", "harness", "chats", "board", "care"];
 
-/// Session-engine verbs that also answer as a plain top-level `cmux` word: `cmux send` is
-/// `cmux agent send` and `cmux inbox` is the engine's team inbox, one command grammar under
-/// both names (Leo, 2026-11-25: "start renaming more things out of acpmu and into just plain
-/// cmux"; 2026-11-29: "cmux and acpmux need to be able to talk to each other there should plenty
-/// of aliases and stuff"), so an agent's `cmux last NAME` or `cmux who-else` is never "unknown
-/// resource scope". A word here must not be a cmux scope or app verb; `cli_tests` checks it.
-/// Generic words (`list`, `start`, `stop`, `kill`, `rename`, `exec`) stay cmux's, and words cmux
-/// already answers (`ls`, `search`, `history`, `open`, `attach`, `move`, `run`, `status`, `log`,
-/// `events`, `config`, `skill`, `session`, `machine`, `daemon`, `gc`) stay as they are.
-pub(crate) const TOP_LEVEL_ENGINE_VERBS: &[&str] = &[
-    "send",
-    "prompt",
-    "inbox",
-    "team-inbox",
-    "new",
-    "new-session",
-    "ensure",
-    "dispatch",
-    "wait",
-    "wait-for",
-    "last",
-    "reply",
-    "info",
-    "tail",
-    "logs",
-    "fork",
-    "fork-run",
-    "cancel",
-    "answer",
-    "allow",
-    "deny",
-    "pending",
-    "notices",
-    "resolve",
-    "find",
-    "who-else",
-    "whoelse",
-    "overlap",
-    "watch",
-    "bg",
-    "race",
-    "retry",
-    "continue",
-    "resume-here",
-    "register",
-    "listen",
-    "archive",
-    "unarchive",
-    "ledger",
-    "cost",
-    "spend",
-    "memory",
-    "forum",
-    "task",
-    "pr-wait",
-    "briefs",
-    "preset",
-    "presets",
-    "bead",
-    "channel",
-    "trigger",
-];
+pub(crate) use engine_verbs::TOP_LEVEL_ENGINE_VERBS;
 
 /// `cmux --json <scope> …` for a scope `main` routes by its first word: the
 /// leading `--json` moves to just after the scope word (to the end for `host`
