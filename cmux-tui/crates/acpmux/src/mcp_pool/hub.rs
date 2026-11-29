@@ -158,7 +158,7 @@ pub(crate) async fn call_on(
         && let Some((env, cwd)) = seat.as_ref().and_then(|s| s.per_call.clone())
     {
         let init = seat.and_then(|s| s.initialize).unwrap_or_else(default_initialize);
-        return Some(per_call(&sh.spec, &env, cwd, init, message, progress).await);
+        return Some(per_call(&pool.scope, &sh.spec, &env, cwd, init, message, progress).await);
     }
     let client = pool.next_client.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
@@ -223,6 +223,7 @@ fn default_initialize() -> Value {
 /// One `tools/call` in a process of its own: `spec` started with the chat's `env` under the
 /// person's own entry env and in the chat's `cwd`, told `init`, asked `message`, and ended.
 pub(crate) async fn per_call(
+    scope: &cmux_scope::Scope,
     spec: &super::Spec,
     env: &BTreeMap<String, String>,
     cwd: Option<PathBuf>,
@@ -231,8 +232,11 @@ pub(crate) async fn per_call(
     progress: &(dyn Fn(Value) + Send + Sync),
 ) -> Value {
     let id = message.get("id").cloned().unwrap_or(Value::Null);
-    match tokio::time::timeout(PER_CALL_BOUND, run_once(spec, env, cwd, init, message, progress))
-        .await
+    match tokio::time::timeout(
+        PER_CALL_BOUND,
+        run_once(scope, spec, env, cwd, init, message, progress),
+    )
+    .await
     {
         Ok(Ok(mut answer)) => {
             answer["id"] = id;
@@ -244,6 +248,7 @@ pub(crate) async fn per_call(
 }
 
 async fn run_once(
+    scope: &cmux_scope::Scope,
     spec: &super::Spec,
     env: &BTreeMap<String, String>,
     cwd: Option<PathBuf>,
@@ -302,7 +307,7 @@ async fn run_once(
     };
     // Its stdin closes; it has its grace to exit off the answer's path.
     drop(stdin);
-    tokio::spawn(reap(Some(child)));
+    scope.spawn_named("mcp hub per-call reap", reap(Some(child)));
     Ok(answer)
 }
 
