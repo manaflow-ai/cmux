@@ -46,7 +46,8 @@
  * Environment: CLOUDFLARE_API_TOKEN (read: scripts, versions, deployments, secret names),
  * GITHUB_TOKEN or GH_TOKEN and GITHUB_REPOSITORY (read: Actions runs; issues for --issue),
  * CMUX_NEXT_PRODUCTION_HOLD (G6: unset, empty or "released" releases every candidate, the default;
- * "released:<40 hex>" only that commit; any other value is a hold a person set on purpose). Runs from the repo root, except
+ * "released:<40 hex>" only that commit; any other value is a hold a person set on purpose, which lapses at its
+ * `until:<ISO>`, or with none HOLD_NO_END_HOURS after production's last code deploy). Runs from the repo root, except
  * `config`, which reads the approvals next to this file.
  */
 import { execFileSync } from "node:child_process"
@@ -79,16 +80,34 @@ export const holdText = (v: string | undefined) => (v ?? "<unset>").replace(/[^A
 /**
  * A hold with no end is stale (hq docs/handbook/hold-waits-for-absent-person.md): a hand-set value with no
  * `until:<ISO>`, or one whose until has passed, held production 52 h on 11-25..28 while everyone waited for the
- * person they guessed set it. Reporting only: the hold still holds; this names it so someone clears it.
- * Returns the reason, or undefined (off, a one-shot release, or an until still ahead).
+ * person they guessed set it, then again from 11-27 to 11-29 (cmux#61249, 47 backend commits behind). Naming it
+ * did not get it cleared, so a stale hold also lapses (holdLapsed). Returns the reason, or undefined (off, a
+ * one-shot release, or an until still ahead).
  */
 export const holdStale = (hold: string | undefined, now: number): string | undefined => {
   if (holdOff(hold) || holdPinned(hold)) return undefined
   const until = /\buntil:(\d{4}-\d{2}-\d{2}T[0-9:.]+Z)/.exec(hold ?? "")?.[1]
   const at = until ? Date.parse(until) : NaN
-  if (!until || Number.isNaN(at)) return `hold "${holdText(hold)}" names no end (until:<ISO>); a hold with no end is stale: clear CMUX_NEXT_PRODUCTION_HOLD or give it an until`
-  if (at <= now) return `hold "${holdText(hold)}" ended at ${until}; clear CMUX_NEXT_PRODUCTION_HOLD`
+  if (!until || Number.isNaN(at)) return `hold "${holdText(hold)}" names no end (until:<ISO>); a hold with no end is stale and lapses ${HOLD_NO_END_HOURS} h after production's last code deploy: give it an until to hold longer`
+  if (at <= now) return `hold "${holdText(hold)}" ended at ${until}; it no longer holds`
   return undefined
+}
+/**
+ * A hold with no end holds at most this long past production's last code deploy. After a promote the clock
+ * restarts, so a forgotten hold slows production to one promote per this many hours instead of freezing it.
+ */
+export const HOLD_NO_END_HOURS = 24
+/**
+ * Whether a stale hold (holdStale) has lapsed and releases every candidate as if unset: its until has passed,
+ * or it names no end and production's code is older than HOLD_NO_END_HOURS (unknown deploy time: still holds).
+ * A hold with an until still ahead never lapses; to hold longer than a day, write `until:<ISO>`.
+ */
+export const holdLapsed = (hold: string | undefined, now: number, codeDeployedAt: number | undefined): boolean => {
+  if (holdStale(hold, now) === undefined) return false
+  const until = /\buntil:(\d{4}-\d{2}-\d{2}T[0-9:.]+Z)/.exec(hold ?? "")?.[1]
+  const at = until ? Date.parse(until) : NaN
+  if (until && !Number.isNaN(at)) return at <= now
+  return codeDeployedAt !== undefined && now - codeDeployedAt >= HOLD_NO_END_HOURS * 3600_000
 }
 /** G1: a candidate's staging deploy must be this old, with no red staging deploy after it in that window. */
 export const SOAK_MINUTES = 60
@@ -372,6 +391,79 @@ export const ghGraphql = async (query: string, variables: Record<string, unknown
   }
 }
 
+/** What `stale --issue` does to the `prod-stale` issue; unknown (neither stale nor current) leaves it alone. */
+export type StalePage = { stale: boolean; current: boolean; body: string; marker: string }
+const STALE_TITLE = "cmux-api production is stale"
+const STALE_MARK = "<!-- prod-stale state:"
+/** The newest state marker in an issue's body and comments ("" when none). */
+const lastStaleMarker = (bodies: ReadonlyArray<string>) => [...bodies].reverse().find((b) => b.includes(STALE_MARK)) ?? ""
+
+const pageStaleIssueRest = async ({ stale, current, body, marker }: StalePage): Promise<string> => {
+  const open = ((await gh(`/issues?state=open&labels=prod-stale&per_page=5`, {}, GH_RETRY_DELAYS_MS, NO_WAIT)) as Array<{ number: number; body?: string; pull_request?: unknown }>).filter((i) => !i.pull_request)[0]
+  if (stale && !open) {
+    await gh(`/issues`, { method: "POST", body: JSON.stringify({ title: STALE_TITLE, body, labels: ["prod-stale"] }) }, GH_RETRY_DELAYS_MS, NO_WAIT)
+    return "opened"
+  }
+  if (stale && open) {
+    const comments = (await gh(`/issues/${open.number}/comments?per_page=100`, {}, GH_RETRY_DELAYS_MS, NO_WAIT)) as Array<{ body: string }>
+    if (lastStaleMarker([open.body ?? "", ...comments.map((c) => c.body)]).includes(marker)) return "unchanged"
+    await gh(`/issues/${open.number}/comments`, { method: "POST", body: JSON.stringify({ body }) }, GH_RETRY_DELAYS_MS, NO_WAIT)
+    return "commented"
+  }
+  if (current && open) {
+    await gh(`/issues/${open.number}/comments`, { method: "POST", body: JSON.stringify({ body }) }, GH_RETRY_DELAYS_MS, NO_WAIT)
+    await gh(`/issues/${open.number}`, { method: "PATCH", body: JSON.stringify({ state: "closed", state_reason: "completed" }) }, GH_RETRY_DELAYS_MS, NO_WAIT)
+    return "closed"
+  }
+  return "unchanged"
+}
+
+const STALE_ISSUE_QUERY = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { id label(name: "prod-stale") { id }
+  issues(states: OPEN, labels: ["prod-stale"], first: 5, orderBy: { field: CREATED_AT, direction: DESC }) { nodes { id number body comments(last: 100) { nodes { body } } } } } }`
+
+/** The same page over GraphQL, whose hour is apart from REST's. A mutation is never retried (a 5xx may have written it). */
+const pageStaleIssueGraphql = async ({ stale, current, body, marker }: StalePage): Promise<string> => {
+  const [owner, name] = (process.env.GITHUB_REPOSITORY ?? "manaflow-ai/cmux").split("/")
+  const repo = (await ghGraphql(STALE_ISSUE_QUERY, { owner, name })).repository as {
+    id: string; label: { id: string } | null; issues: { nodes: Array<{ id: string; number: number; body: string; comments: { nodes: Array<{ body: string }> } }> }
+  }
+  const open = repo.issues.nodes[0]
+  const comment = (subjectId: string) => ghGraphql(`mutation($id: ID!, $body: String!) { addComment(input: { subjectId: $id, body: $body }) { clientMutationId } }`, { id: subjectId, body }, [])
+  if (stale && !open) {
+    if (!repo.label) throw new Error("GitHub GraphQL: the prod-stale label is missing, and createIssue cannot make it")
+    await ghGraphql(`mutation($repo: ID!, $title: String!, $body: String!, $labels: [ID!]) { createIssue(input: { repositoryId: $repo, title: $title, body: $body, labelIds: $labels }) { issue { number } } }`, { repo: repo.id, title: STALE_TITLE, body, labels: [repo.label.id] }, [])
+    return "opened"
+  }
+  const last = open ? lastStaleMarker([open.body ?? "", ...open.comments.nodes.map((c) => c.body)]) : ""
+  if (stale && open) {
+    if (last.includes(marker)) return "unchanged"
+    await comment(open.id)
+    return "commented"
+  }
+  if (current && open) {
+    // REST may have posted this comment before its hour ran out on the close: post it once.
+    if (!last.includes(marker)) await comment(open.id)
+    await ghGraphql(`mutation($id: ID!) { closeIssue(input: { issueId: $id, stateReason: COMPLETED }) { clientMutationId } }`, { id: open.id }, [])
+    return "closed"
+  }
+  return "unchanged"
+}
+
+/**
+ * Opens, comments on or closes the `prod-stale` issue. A spent REST hour goes to GraphQL at once: in backend.yml run
+ * 46278219787 (2026-11-29 15:36Z) the issue read got "API rate limit exceeded for installation", the step exited 2, and
+ * the page never fired while production sat 47 commits behind a stale G6 hold. Any other error still throws.
+ */
+export const pageStaleIssue = async (page: StalePage): Promise<string> => {
+  try {
+    return await pageStaleIssueRest(page)
+  } catch (e) {
+    if (!(e instanceof GitHubHourSpent)) throw e
+    console.error(`prod-promote: ${e.message}; updating the prod-stale issue over GraphQL instead`)
+    return pageStaleIssueGraphql(page)
+  }
+}
+
 /** backend.yml's workflow node (GET /repos/manaflow-ai/cmux/actions/workflows/backend.yml .node_id; fixed while the file keeps its name). */
 export const BACKEND_WORKFLOW_NODE = "W_kwDORDHQWM4WOJGc"
 
@@ -555,16 +647,23 @@ export const main = async (argv: ReadonlyArray<string>): Promise<number> => {
       return 2
     }
     const pinned = holdPinned(holdValue)
-    // G6 first: a hold a person set stops everything, even the reads. A one-shot release names its one commit.
+    const now = Date.now()
+    let prod: Awaited<ReturnType<typeof serving>> | undefined
+    // G6 first: a live hold a person set stops everything, even the reads. A one-shot release names its one commit.
+    // A stale hold (no until, or a past one) reads production's deploy time and holds only until it lapses.
     if (!holdOff(holdValue) && !pinned) {
-      const staleHold = holdStale(holdValue, Date.now())
-      if (staleHold) console.log(`prod-promote: STALE HOLD ${staleHold}`)
-      return hold("G6", `hold switch: ${holdText(holdValue)}`)
+      const staleHold = holdStale(holdValue, now)
+      if (!staleHold) return hold("G6", `hold switch: ${holdText(holdValue)}`)
+      prod = await serving(PRODUCTION)
+      if (!holdLapsed(holdValue, now, prod.codeDeployedAt)) {
+        console.log(`prod-promote: STALE HOLD ${staleHold}`)
+        return hold("G6", `hold switch: ${holdText(holdValue)}`)
+      }
+      console.log(`prod-promote: LAPSED HOLD ${staleHold}; production code is from ${prod.codeDeployedAt ? new Date(prod.codeDeployedAt).toISOString() : "an unknown time"}, so the gates run as if it were released`)
     }
     if (pinned && asked !== undefined && asked !== pinned) return hold("G6", `the hold releases only ${pinned.slice(0, 12)}, not ${asked.slice(0, 12)}`)
     const want = asked ?? pinned
-    const now = Date.now()
-    const prod = await serving(PRODUCTION)
+    prod ??= await serving(PRODUCTION)
     if (!prod.sourceTag) return hold("source", `production version ${prod.version} has no source tag; the first promotion is the hand rail with Lawrence's go`)
     // After the off switch (or a rollback whose removed code is unknown) only an exact-SHA promote (--candidate)
     // moves production forward. After a rollback, a commit newer than the rolled-back one does (checked below).
@@ -605,10 +704,13 @@ export const main = async (argv: ReadonlyArray<string>): Promise<number> => {
   if (cmd === "recheck") {
     const hold = (why: string) => (console.log(`prod-promote recheck: HOLD ${why}`), 3)
     const cand = opt("--candidate")
-    if (!holdReleases(process.env.CMUX_NEXT_PRODUCTION_HOLD, cand)) return hold(`hold switch: ${holdText(process.env.CMUX_NEXT_PRODUCTION_HOLD)}`)
+    const holdValue = process.env.CMUX_NEXT_PRODUCTION_HOLD
+    // A live hold stops before any read; a stale one reads production and holds unless it has lapsed (as in gates).
+    if (!holdReleases(holdValue, cand) && holdStale(holdValue, Date.now()) === undefined) return hold(`hold switch: ${holdText(holdValue)}`)
     // Exactly 40 lowercase hex, nothing else (the value came through a workflow output).
     if (cand === undefined || !/^[0-9a-f]{40}$/.test(cand)) return hold("--candidate must be exactly 40 lowercase hex")
     const prod = await serving(PRODUCTION)
+    if (!holdReleases(holdValue, cand) && !holdLapsed(holdValue, Date.now(), prod.codeDeployedAt)) return hold(`hold switch: ${holdText(holdValue)}`)
     if (!prod.sourceTag) return hold(`production version ${prod.version} has no source tag`)
     if (prod.codeDeployedAt && Date.now() - prod.codeDeployedAt < SPACING_HOURS * 3600_000) return hold(`production code changed less than ${SPACING_HOURS} h ago`)
     const prodSha = fullSha(prod.sourceTag)
@@ -679,18 +781,8 @@ export const main = async (argv: ReadonlyArray<string>): Promise<number> => {
     console.log(`prod-promote: ${stale ? "STALE" : state.toUpperCase()} ${reason}`)
     if (rest.includes("--issue")) {
       const marker = `<!-- prod-stale state: ${state} -->`
-      const open = ((await gh(`/issues?state=open&labels=prod-stale&per_page=5`)) as Array<{ number: number; body?: string; pull_request?: unknown }>).filter((i) => !i.pull_request)[0]
       const body = `${reason}\n\nChecked ${new Date(now).toISOString()} by backend.yml promote-gates (scripts/cmux-next/release/prod-promote.ts). Fix: promote the staging-proven commit or release the hold.\n${marker}`
-      if (stale && !open) await gh(`/issues`, { method: "POST", body: JSON.stringify({ title: "cmux-api production is stale", body, labels: ["prod-stale"] }) })
-      else if (stale && open) {
-        const comments = (await gh(`/issues/${open.number}/comments?per_page=100`)) as Array<{ body: string }>
-        const last = [open.body ?? "", ...comments.map((c) => c.body)].reverse().find((b) => b.includes("<!-- prod-stale state:")) ?? ""
-        if (!last.includes(marker)) await gh(`/issues/${open.number}/comments`, { method: "POST", body: JSON.stringify({ body }) })
-      } else if (state === "current" && open) {
-        await gh(`/issues/${open.number}/comments`, { method: "POST", body: JSON.stringify({ body }) })
-        await gh(`/issues/${open.number}`, { method: "PATCH", body: JSON.stringify({ state: "closed", state_reason: "completed" }) })
-      }
-      // unknown: no change to the issue.
+      await pageStaleIssue({ stale, current: state === "current", body, marker })
     }
     return stale ? 1 : state === "unknown" ? 4 : 0
   }

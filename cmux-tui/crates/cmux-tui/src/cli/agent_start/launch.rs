@@ -23,7 +23,8 @@ pub(super) const DEFAULT_LAUNCHER: &str = "claude";
 /// Shells whose `-c SCRIPT NAME ARGS…` sets `$0` and `$@` the POSIX way.
 const POSIX_SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ksh", "mksh"];
 /// The harnesses `resume` knows, in the order a launcher is searched.
-const HARNESSES: &[&str] = &["claude", "codex", "opencode", "gemini", "amp", "antigravity", "cursor"];
+const HARNESSES: &[&str] =
+    &["claude", "codex", "opencode", "gemini", "amp", "antigravity", "cursor"];
 
 /// One agent launch: the shell, the launcher line and its extra arguments.
 #[derive(Clone, Debug, PartialEq, Eq)]
