@@ -2502,6 +2502,7 @@ sel.register(p.stdout, selectors.EVENT_READ)
 begun = time.monotonic()
 end = begun + float(sys.argv[3])
 seen = False
+refollows = 0
 buf = b''
 discarding = False
 started = False
@@ -2512,11 +2513,16 @@ try:
         if not sel.select(max(0, end - time.monotonic())):
             break
         data = os.read(p.stdout.fileno(), 65536)
-        if not data and not seen:
+        if not data and refollows < 600:
             # Started beside the agent's start, the session may not exist yet (acp tail exits 4, no stdout): follow it
-            # again once it does, for as long as the start's own exec may run.
-            if time.monotonic() > begun + 150:
+            # again once it does, for as long as the start's own exec may run. A stream that ended after some records
+            # but before any text is followed again too, to the budget: with the prompt sent with the start, runs
+            # 46177960997 (2026-11-28) and 46235291578 (2026-11-29) replied "I'm on Earth." while this tail had ended
+            # early, so a real reply read as having no first text. --since 0 replays what came in the gap; turn_at stays
+            # the first stream's, and a text that landed in the ~0.1 s gap is marked late by that much at most.
+            if not seen and time.monotonic() > begun + 150:
                 break
+            refollows += 1
             sel.unregister(p.stdout)
             p.wait()
             time.sleep(0.1)
@@ -6915,6 +6921,13 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           await api.op("cloud.machine.idle_policy.set", { machine: created.id, idle_seconds: 0 }, `${tag}-we-idle`);
           return { value: null, detail: "idle_seconds 0" };
         });
+        // The read's own error, not a bare "unread": run 46234307273 read "unread" 180 s a cycle with no cause.
+        const statusOf = async (timeoutMs: number) => {
+          try {
+            const m = (await api.read("cloud.machine.get", { machine: created.id }, timeoutMs)) as Record<string, any> | null;
+            return String(m?.status ?? "unread (no status)");
+          } catch (e) { return `unread (${String((e as Error)?.message ?? e).slice(0, 160)})`; }
+        };
         const netHost = new URL(backend.api).hostname;
         const setup = await J.step("wake-echo probe setup", async () => ({ value: await setupProbe({ exec, guest: GUEST, netHost, netPort: 443, log }), detail: "daemon socket, terminal and dry run ok" }));
         meta.probe = { daemon: setup.daemon, version: setup.version, protocol: setup.protocol, dry_run: setup.dry_run };
@@ -6923,9 +6936,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         meta.deploy = await readDeploy();
         meta.daemon_before = bound.image?.daemon_version ?? null;
         cycles = await runWakeEcho({
-          exec, guest: GUEST, netHost, netPort: 443, holdMs: wakeEchoHoldMs, log,
+          exec, guest: GUEST, netHost, netPort: 443, holdMs: wakeEchoHoldMs, quiet: argv.includes("--wake-echo-quiet"), log,
           deadlineAt: wakeEchoDeadline === undefined ? undefined : Number(wakeEchoDeadline) * 1000,
-          status: async (timeoutMs) => String((await row(timeoutMs))?.status ?? "unread"),
+          status: async (timeoutMs) => await statusOf(timeoutMs),
           pause: async () => {
             await resignIfOld();
             const t0 = runnerNow();
@@ -6933,7 +6946,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
             const key = `${tag}-we-pause-${k++}`;
             return pauseWithReconciliation(
               () => api.raw("POST", "/v1/ops", { op: "cloud.machine.pause", params: { machine: created.id }, idempotency_key: key }, Math.max(1, deadlineAt - runnerNow())),
-              async (timeoutMs) => String((await row(timeoutMs))?.status ?? "unread"),
+              async (timeoutMs) => await statusOf(timeoutMs),
               t0,
               180_000,
             );
@@ -6951,7 +6964,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
               return r;
             },
             () => `${tag}-we-start-${k++}`,
-            async (timeoutMs) => String((await row(timeoutMs))?.status ?? "unread"),
+            async (timeoutMs) => await statusOf(timeoutMs),
             180_000,
             (ms) => new Promise<void>((r) => setTimeout(r, ms)),
           ),

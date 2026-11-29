@@ -127,6 +127,38 @@ class ReadTest(unittest.TestCase):
         self.assertEqual(rb.plan_text(plan), "none (plan_id None, max_size None)")
         self.assertTrue(rb.plan_text({"error": "no backend"}).startswith("unread (no backend"))
 
+    def test_a_refusal_with_the_apps_team_is_named_not_dropped(self):
+        """Run 46247726750: the plan read active only without the team header (team None) while the app, which sends
+        x-cmux-team, hid Runs On; the team read's refusal was dropped, so the line could not say why."""
+        import io
+        import json
+        import tempfile
+        import urllib.error
+        import urllib.request
+        store = Path(tempfile.mkdtemp()) / "store.json"
+        store.write_text(json.dumps({"accessToken": "tok"}))
+
+        class Reply(io.BytesIO):
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        def urlopen(request, timeout):
+            if request.headers.get("X-cmux-team"):
+                raise urllib.error.HTTPError(request.full_url, 403, "Forbidden", {}, io.BytesIO(b'{"error":"not a member"}'))
+            return Reply(json.dumps({"value": {"plan_state": "active", "plan_id": "pro", "max_size": "lg"}}).encode())
+        old = rb.lkr.rpc, urllib.request.urlopen
+        rb.lkr.rpc = lambda sock, method, timeout=0: {"backend": "https://api.example", "team_id": "t-1"}
+        urllib.request.urlopen = urlopen
+        try:
+            plan = rb.server_plan("sock", store)
+        finally:
+            rb.lkr.rpc, urllib.request.urlopen = old
+        self.assertEqual(plan["team_refused"], {"team": "t-1", "http": 403, "error": '{"error":"not a member"}'})
+        self.assertEqual(rb.plan_text(plan), 'active (plan_id pro, max_size lg) without a team; with team t-1 the server '
+                                             'answered HTTP 403: {"error":"not a member"}')
+        self.assertNotIn("tok", json.dumps(plan))
+
     def toggle(self, screens):
         """step_toggle on a stand-in chat whose tree is SCREENS[face] for the chip's face, plus the menu once open."""
         state = {"face": "Auto · This Mac", "open": False}
