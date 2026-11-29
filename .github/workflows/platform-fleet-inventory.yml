@@ -43,7 +43,7 @@ jobs:
     if: github.ref == 'refs/heads/feat-cmux-next'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     environment: cmux-next-production
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Check out the Node pins
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -107,7 +107,19 @@ jobs:
           echo "::add-mask::$token"
           # The value stays in the runner's temp directory (removed with the job), never in an output.
           printf '%s' "$token" > "$RUNNER_TEMP/fleet-token"
-          printf '%s' "$token" | npx -y wrangler@4.156.0 secret put FLEET_INVENTORY_TOKEN --name cmux-platform-production >/dev/null
+          # While a cmux-platform deploy is in flight (a version uploaded, not yet deployed), Cloudflare refuses secret
+          # edits with "the latest version of your Worker isn't currently deployed" (run 46286442520). That clears once
+          # the deploy lands, so only that answer is retried, for up to ~4 min; any other failure fails at once.
+          for try in 1 2 3 4 5 6 7 8 9; do
+            if printf '%s' "$token" | npx -y wrangler@4.156.0 secret put FLEET_INVENTORY_TOKEN --name cmux-platform-production >"$RUNNER_TEMP/wrangler-put.log" 2>&1; then
+              exit 0
+            fi
+            grep -q "isn't currently deployed" "$RUNNER_TEMP/wrangler-put.log" || { grep -v -F "$token" "$RUNNER_TEMP/wrangler-put.log" | tail -n 20; exit 1; }
+            echo "secret put try $try: a cmux-platform deploy is in flight; retrying in 30 s"
+            sleep 30
+          done
+          echo "::error::the cmux-platform-production deploy did not land within ~4 min; secret put refused"
+          exit 1
       - name: Write the fleet inventory
         run: |
           set +x
@@ -141,7 +153,20 @@ jobs:
           [ -f "$RUNNER_TEMP/fleet-token" ] || exit 0
           rm -f "$RUNNER_TEMP/fleet-token"
           cd "$RUNNER_TEMP"
-          if ! npx -y wrangler@4.156.0 secret delete FLEET_INVENTORY_TOKEN --name cmux-platform-production </dev/null >/dev/null 2>&1; then
-            echo "::error::FLEET_INVENTORY_TOKEN was not deleted from cmux-platform-production; delete it by hand or rerun this workflow"
-            exit 1
-          fi
+          # Same in-flight deploy retry as the put. A secret that is not there (the put itself was refused) is
+          # already the state this step wants, not a failure.
+          for try in 1 2 3 4 5 6 7 8 9; do
+            if npx -y wrangler@4.156.0 secret delete FLEET_INVENTORY_TOKEN --name cmux-platform-production </dev/null >"$RUNNER_TEMP/wrangler-del.log" 2>&1; then
+              exit 0
+            fi
+            if grep -qiE "not found|does not exist|10056" "$RUNNER_TEMP/wrangler-del.log"; then
+              echo "FLEET_INVENTORY_TOKEN was not on cmux-platform-production: nothing to delete"
+              exit 0
+            fi
+            grep -q "isn't currently deployed" "$RUNNER_TEMP/wrangler-del.log" || break
+            echo "secret delete try $try: a cmux-platform deploy is in flight; retrying in 30 s"
+            sleep 30
+          done
+          tail -n 20 "$RUNNER_TEMP/wrangler-del.log"
+          echo "::error::FLEET_INVENTORY_TOKEN was not deleted from cmux-platform-production; delete it by hand or rerun this workflow"
+          exit 1

@@ -122,13 +122,13 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "从脚本、CI 和你自己的工具调用 cmux。令牌只能执行其范围允许的操作，且永远无法读取你的保险库。"
+            "value" : "从脚本和 CI 调用 cmux。令牌永远无法读取你的保险库。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "從腳本、CI 和你自己的工具呼叫 cmux。權杖只能執行其範圍允許的操作，且永遠無法讀取你的保險庫。"
+            "value" : "從腳本和 CI 呼叫 cmux。權杖永遠無法讀取你的保險庫。"
           }
         }
       }
