@@ -18590,6 +18590,7 @@ SCANNERS = {
     "base_red_excuse.summary_red": lambda f: excuse.summary_red(f.log),
     "base_red_excuse.summary_no_verdict": lambda f: excuse.summary_no_verdict(f.log),
     "base_red_excuse.generated_no_verdict": lambda f: excuse.generated_no_verdict(f.log),
+    "base_red_excuse.test_compile_head_red": lambda f: excuse.test_compile_head_red(f.log),
     "base_red_excuse.ratchet_red": lambda f: excuse.ratchet_red(f.view),
     "base_red_excuse.crash_signals": lambda f: excuse.crash_signals(f.view),
     "base_red_excuse.refused_at_setup": lambda f: excuse.refused_at_setup(f.job, f.log),
@@ -19330,6 +19331,8 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "terminal-hang-diagnostics.yml", "test-ios.yml", "web-complexity.yml",
             "web-validation.yml", "cmux-next-ios-kit.yml", "cmux-actions.yml",
             "agent-brands.yml",
+            # The Cloud VM image canary (#65993): bakes and boots a PR's image payload; a red is the image's own.
+            "cloud-vm-image-canary.yml",
             # The browser-host release (cmux#65808): on PRs only its version job runs, generating the Linux
             # notices the build packages; a red reads the crate graph and its licenses.
             "cmux-browser-host-release.yml",
