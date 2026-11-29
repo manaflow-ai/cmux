@@ -278,3 +278,16 @@ fn the_gateway_shed_and_budget_529s_wait_for_capacity_until_their_retry_after() 
         assert_eq!(crate::hub::retry_after_ms(m), Some(60_000), "{m}");
     }
 }
+
+/// Probe cloud-chat-replies-production, 2026-11-29: the gateway refused with a 429 because its
+/// whole Claude pool was spent. That is capacity (waited out and continued), not the account's
+/// rate limit, so a Cloud chat's turn is continued instead of ending `chat.turn_failed`.
+#[test]
+fn a_pool_exhausted_429_is_capacity_not_a_rate_limit() {
+    let m = "API Error: Request rejected (429) \u{b7} no non-exhausted claude accounts available";
+    assert!(!is_limit_error(m), "{m}");
+    assert_eq!(transient_cause(m), Some("capacity"));
+    assert_eq!(resume_cause(m, m), Some("capacity"));
+    let own = "API Error: Request rejected (429) \u{b7} This request would exceed your account's rate limit";
+    assert_eq!(resume_cause(own, own), Some("rate_limit"));
+}
