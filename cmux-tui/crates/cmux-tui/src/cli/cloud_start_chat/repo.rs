@@ -27,10 +27,10 @@ pub(super) fn repo_ask(
         (Some(_), Some(_)) => return Err(UsageError::new("give REPO@REF or --ref REF, not both")),
         (inline, reference) => inline.or(reference).filter(|r| !r.is_empty()),
     };
-    if !super::chat_cd::plain(&repo) || !repo.contains('/') {
+    if !crate::cli::chat_cd::plain(&repo) || !repo.contains('/') {
         return Err(UsageError::new(format!("--repo {repo:?}: OWNER/NAME")));
     }
-    if reference.as_deref().is_some_and(|r| !super::chat_cd::plain(r)) {
+    if reference.as_deref().is_some_and(|r| !crate::cli::chat_cd::plain(r)) {
         return Err(UsageError::new("--ref: a branch, tag or commit"));
     }
     Ok(Some((repo, reference)))
@@ -53,13 +53,16 @@ pub(super) fn in_clone(
     answer: &mut Value,
     deadline: Deadline,
 ) -> Result<String, Outcome> {
-    let cd = super::chat_cd::Cd {
+    let cd = crate::cli::chat_cd::Cd {
         session: session.to_owned(),
-        folder: super::chat_cd::Folder::Repo { repo: repo.clone(), reference: reference.clone() },
+        folder: crate::cli::chat_cd::Folder::Repo {
+            repo: repo.clone(),
+            reference: reference.clone(),
+        },
         on: Some(format!("vm:{machine_id}")),
-        timeout: deadline.bound(runner, super::chat_cd::DEFAULT_TIMEOUT),
+        timeout: deadline.bound(runner, crate::cli::chat_cd::DEFAULT_TIMEOUT),
     };
-    let moved = match super::chat_cd::run(runner, &cd, machine_id) {
+    let moved = match crate::cli::chat_cd::run(runner, &cd, machine_id) {
         Ok(moved) => moved,
         Err(mut error) => {
             let again = format!(
