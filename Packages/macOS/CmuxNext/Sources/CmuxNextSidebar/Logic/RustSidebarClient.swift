@@ -10,12 +10,19 @@ nonisolated enum RustSidebarClient {
     static let initialCapacity = 4096
 
     static func call<Request: Encodable, Response: Decodable>(_ operation: String, _ request: Request, as: Response.Type) -> Response? {
-        guard let data = try? JSONEncoder().encode(request), let reply = raw(operation, data) else { return nil }
+        guard let data = try? JSONEncoder().encode(request) else { return nil }
+        return call(operation, json: data, as: Response.self)
+    }
+
+    /// `call(_:_:as:)` with the request's JSON already made (a request that carries JSON the caller holds as bytes,
+    /// such as a `sidebar.apply` op array, which no `Encodable` value round-trips exactly).
+    static func call<Response: Decodable>(_ operation: String, json data: Data, as: Response.Type) -> Response? {
+        guard let reply = reply(operation, json: data) else { return nil }
         return try? JSONDecoder().decode(Response.self, from: reply)
     }
 
-    /// One call with a request already in JSON; the reply's JSON, or nil when Rust refuses it.
-    static func raw(_ operation: String, _ data: Data) -> Data? {
+    /// The reply's JSON bytes of one call with the request's JSON already made; nil when the reducer refuses it.
+    static func reply(_ operation: String, json data: Data) -> Data? {
         SidebarPerfCounters.add(.ffiCalls)
         var capacity = initialCapacity
         for _ in 0..<2 {

@@ -78,12 +78,6 @@ nonisolated enum RustSidebarHoverCard {
     static func wire(_ entry: SidebarTimelineEntry) -> Entry {
         Entry(kind: entry.kind.rawValue, date: entry.date.timeIntervalSince1970, text: entry.text, is_notice: entry.isNotice)
     }
-    /// The `same_title` rule of `sidebar_row_rules`: equal once trimmed, ignoring case and diacritics; empty names nothing.
-    static func sameTitle(_ a: String, _ b: String) -> Bool {
-        struct Same: Encodable { var rule = "same_title"; var a: String; var b: String }
-        struct Reply: Decodable { var same: Bool }
-        return RustSidebarClient.call("sidebar_row_rules", Same(a: a, b: b), as: Reply.self)?.same ?? false
-    }
     static func wire(_ item: SidebarPullRequestItem) -> PrItem {
         PrItem(state: item.state.rawValue, number: item.number, title: item.title, additions: item.additions,
                deletions: item.deletions, repository: item.repository)

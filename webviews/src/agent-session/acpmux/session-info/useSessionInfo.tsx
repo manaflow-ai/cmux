@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, useContext } from "react";
 import { useChatDisplay } from "../chatDisplay";
 import { PanelToggle } from "../header/PanelToggle";
 import { useHeaderState } from "../header/headerState";
@@ -28,12 +28,12 @@ import { type ProcessRegistry, type SessionInfoProcess } from "./processes";
 import type { WorkflowAgent, WorkflowSummary } from "../summary/workflow";
 import { useSameValue } from "./sameValue";
 import {
-  inlines,
   sessionInfoFits,
   sessionInfoShown,
   paneRoom,
   SESSION_INFO_TOGGLE,
   toolCallIds,
+  inlines,
 } from "./sessionInfoModel";
 import { subagentsIn } from "../subagents/subagentRows";
 import type { Subagent } from "../subagents/subagentFold";
@@ -41,6 +41,7 @@ import type { ResumeActions } from "../subagents/ResumeControl";
 import { useStableProps } from "../stableProps";
 import { type ReadChanges } from "./changeCounts";
 import { useStepAside } from "./stepAside";
+import { sameLink } from "../liveToolOutput";
 import { SessionInfoPresence } from "./SessionInfoPresence";
 import { useStableCallback } from "./useStableCallback";
 
@@ -671,7 +672,12 @@ function sameButRows(previous: AcpmuxSnapshot, next: AcpmuxSnapshot): boolean {
   const keys = Object.keys(after);
   return (
     keys.length === Object.keys(before).length &&
-    keys.every((key) => key === "rows" || (key in before && Object.is(before[key], after[key])))
+    keys.every(
+      (key) =>
+        key === "rows" ||
+        (key in before &&
+          (Object.is(before[key], after[key]) || (key === "connection" && sameLink(before[key], after[key])))),
+    )
   );
 }
 
