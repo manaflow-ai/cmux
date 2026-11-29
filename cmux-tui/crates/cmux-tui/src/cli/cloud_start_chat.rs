@@ -89,6 +89,7 @@ const TAKES_VALUE: &[&str] = &[
     "--provider",
     "--account",
     "--name",
+    "--chat-name",
     "--target",
     "--timeout",
 ];
@@ -153,6 +154,28 @@ pub(super) struct Request {
     /// window or moves focus in the person's app; the steps and their timings are the same. An agent's
     /// or a probe's start passes it (Leo: "you guys kept fighting focus"). Without it nothing changes.
     pub no_focus: bool,
+    /// `--chat-name NAME [--force]`: the chat's own name on the machine (its row in every list,
+    /// `cmux chat send NAME`), apart from `--name`, which names the machine.
+    pub chat_name: Option<ChatName>,
+}
+
+/// The name a Cloud chat starts with ([`Request::chat_name`]), set on its machine before its first
+/// prompt ([`name_script`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ChatName {
+    pub name: String,
+    /// `--force`: a name another chat on the machine holds takes the first free `NAME-2` to
+    /// `NAME-9` instead; without it the start is refused and its new chat archived.
+    pub force: bool,
+}
+
+/// The names [`name_script`] tries in order: `name`, and with `force` `name-2` to `name-9`.
+pub(super) fn name_tries(chat: &ChatName) -> Vec<String> {
+    let mut tries = vec![chat.name.clone()];
+    if chat.force {
+        tries.extend((2..=9).map(|n| format!("{}-{n}", chat.name)));
+    }
+    tries
 }
 
 // One `Parsed` is made per command line and taken apart at once, so the size gap between `Help`
@@ -271,6 +294,7 @@ pub(super) fn send_existing(
         allow_large: false,
         timings: false,
         no_focus: false,
+        chat_name: None,
     };
     let mut runner = SelfRunner::new(global);
     // With CMUX_CLOUD_ACCESS_TOKEN and no app named, the exec goes through the cmux API (direct.rs).
@@ -388,6 +412,7 @@ pub(super) fn wait_on(
         allow_large: false,
         timings: false,
         no_focus: false,
+        chat_name: None,
     };
     let answer = json!({
         "machine_id": machine_id,
@@ -574,6 +599,7 @@ pub(super) fn parse(
     let mut allow_large = false;
     let mut timings = false;
     let mut no_focus = false;
+    let (mut chat_name, mut force) = (None, false);
     let mut timeout = DEFAULT_TIMEOUT;
     let mut timeout_given = false;
     let (mut effort, mut mode, mut no_folder) = (None, None, false);
@@ -610,6 +636,8 @@ pub(super) fn parse(
             "--provider" => provider = Some(provider_word(&value()?)?),
             "--account" => account = Some(value()?),
             "--name" => name = Some(value()?),
+            "--chat-name" => chat_name = Some(value()?),
+            "--force" => force = true,
             "--target" => target = Some(value()?),
             "--timeout" => {
                 timeout = super::chat_send::timeout_value(&value()?)?.min(MAX_TIMEOUT);
@@ -693,6 +721,19 @@ pub(super) fn parse(
             "--provider makes a new machine; not with --target, whose provider cannot be verified",
         ));
     }
+    let chat_name = match chat_name.map(|word| word.trim().to_owned()) {
+        Some(name) => {
+            acpmux::session_name::validate(&name)
+                .map_err(|why| UsageError::new(format!("--chat-name {name:?}: {why}")))?;
+            Some(ChatName { name, force })
+        }
+        None if force => {
+            return Err(UsageError::new(
+                "--force takes a chat name another chat holds: give it with --chat-name NAME",
+            ));
+        }
+        None => None,
+    };
     let machine = match (name, target) {
         (Some(_), Some(_)) => return Err(UsageError::new("give --name or --target, not both")),
         (Some(name), None) if name.trim().is_empty() => {
@@ -728,6 +769,7 @@ pub(super) fn parse(
         allow_large,
         timings,
         no_focus,
+        chat_name,
     })))
 }
 
@@ -1117,6 +1159,12 @@ pub(super) fn again_command(request: &Request, machine: &Machine) -> String {
     }
     if request.no_focus {
         words.push("--no-focus".to_owned());
+    }
+    if let Some(chat) = &request.chat_name {
+        words.push(format!("--chat-name {}", shell_quote(&chat.name)));
+        if chat.force {
+            words.push("--force".to_owned());
+        }
     }
     words.push("--json".to_owned());
     words.join(" ")
@@ -1833,8 +1881,13 @@ fn steps(
         return outcome;
     }
     // The composer's effort and mode picks, on the session before anything is sent to it.
-    if let Err(outcome) = apply_settings(runner, request, machine_id, session, &answer, deadline) {
-        return outcome;
+    match apply_settings(runner, request, machine_id, session, &answer, deadline) {
+        Err(outcome) => return outcome,
+        Ok(Some(name)) => {
+            answer.set("chat_name", json!(name));
+            progress.chat = Some((machine_id.to_owned(), session.to_owned(), answer.clone()));
+        }
+        Ok(None) => {}
     }
 
     let Some(prompt) = request.prompt.as_deref() else {
@@ -2006,6 +2059,7 @@ fn machine_on_account(
 /// [`GUEST_PRELUDE`]), or None when neither is asked. Mode first: a harness may offer other
 /// efforts in another mode. The first refusal stops it, its words under `@@set`.
 pub(super) fn settings_script(request: &Request, session: &str) -> Option<String> {
+    let named = request.chat_name.as_ref().map(|chat| name_script(chat, session));
     let sets: Vec<String> = [("mode", &request.mode), ("effort", &request.effort)]
         .into_iter()
         .filter_map(|(key, value)| {
@@ -2018,10 +2072,27 @@ pub(super) fn settings_script(request: &Request, session: &str) -> Option<String
             })
         })
         .collect();
-    if sets.is_empty() {
-        return None;
-    }
-    Some(format!("{GUEST_PRELUDE}echo @@set; {}; x=$?; echo \"@@exit $x\"", sets.join(" && ")))
+    let set = match sets.as_slice() {
+        [] if named.is_none() => return None,
+        [] => "echo \"@@exit 0\"".to_owned(),
+        sets => format!("echo @@set; {}; x=$?; echo \"@@exit $x\"", sets.join(" && ")),
+    };
+    Some(format!("{GUEST_PRELUDE}{}{set}", named.unwrap_or_default()))
+}
+
+/// The `acp session rename` part of [`settings_script`]: each of [`name_tries`] until one takes,
+/// the refusals' words under `@@name`, the one it took as `@@chat_name`. None taking: the new
+/// chat is archived (it never got a prompt, so nothing is lost; `acp unarchive` brings it back),
+/// `@@exit 3`, and nothing else runs.
+pub(super) fn name_script(chat: &ChatName, session: &str) -> String {
+    let tries: Vec<String> = name_tries(chat).iter().map(|name| shell_quote(name)).collect();
+    let session = shell_quote(session);
+    format!(
+        "echo @@name; n=; for m in {}; do if \"$c\" acp session rename {session} \"$m\" 2>&1; \
+         then n=$m; break; fi; done; if [ -z \"$n\" ]; then \"$c\" acp archive {session} \
+         >/dev/null 2>&1; echo \"@@exit 3\"; exit 0; fi; echo \"@@chat_name $n\"; ",
+        tries.join(" ")
+    )
 }
 
 /// Step 3b, `--effort` and `--mode` on the new session (the composer's picks, applied as its
@@ -2034,8 +2105,8 @@ fn apply_settings(
     session: &str,
     answer: &Value,
     deadline: Deadline,
-) -> Result<(), Outcome> {
-    let Some(script) = settings_script(request, session) else { return Ok(()) };
+) -> Result<Option<String>, Outcome> {
+    let Some(script) = settings_script(request, session) else { return Ok(None) };
     if deadline.passed(runner) {
         return Err(out_of_time(request, &Machine::Target(machine_id.to_owned()), answer.clone()));
     }
@@ -2054,10 +2125,42 @@ fn apply_settings(
     let ran =
         settings_exec::exec_settings(runner, machine_id, &script, deadline).map_err(refused)?;
     let reported = sections(&ran);
+    let chat_name = reported.get("chat_name").map(|name| name.trim().to_owned());
     if reported.get("exit").map(|code| code.trim()) == Some("0") {
-        return Ok(());
+        return Ok(chat_name);
+    }
+    if let Some(chat) = request.chat_name.as_ref().filter(|_| chat_name.is_none()) {
+        return Err(name_refused(
+            chat,
+            session,
+            reported.get("name").map_or("", |w| w.trim()),
+            answer,
+        ));
     }
     Err(refused(reported.get("set").cloned().unwrap_or_default()))
+}
+
+/// The start's refusal when no name of [`name_tries`] took on the machine: `chat.name_taken` when
+/// another chat there holds it (the words acpmux says, `session name "N" is taken`), else
+/// `chat.name_refused` with acpmux's words. The new chat was archived and nothing was sent.
+fn name_refused(chat: &ChatName, session: &str, words: &str, answer: &Value) -> Outcome {
+    let taken = words.contains("is taken");
+    let (code, why) = if taken {
+        let next = if chat.force {
+            "give another --chat-name"
+        } else {
+            "give another --chat-name, or --force for the first free NAME-2 to NAME-9"
+        };
+        ("chat.name_taken", format!("another chat on the machine is named {:?}; {next}", chat.name))
+    } else {
+        ("chat.name_refused", format!("the machine did not name it {:?}: {words}", chat.name))
+    };
+    failed(
+        code,
+        format!("{why}. Its new chat {session} was archived and nothing was sent"),
+        json!({"answer": answer, "chat_name": chat.name, "force": chat.force, "said": words}),
+        1,
+    )
 }
 
 /// Step 4, the prompt to `session` on `machine_id`: inside the command when it fits there, else from
@@ -2278,6 +2381,7 @@ pub(super) fn send(
         allow_large: false,
         timings: false,
         no_focus: false,
+        chat_name: None,
     };
     send_to(runner, &request, machine_id, session)
 }
