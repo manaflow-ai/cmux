@@ -535,6 +535,7 @@ if test "$_cmux_integration_enabled" != 0
         if test -d "$current"; and not test -L "$current"
             set owner (/usr/bin/find -P "$current" -prune \( -uid "$EUID" -o -uid 0 \) -print 2>/dev/null)
             test "$owner" = "$current"; or return 1
+            test -x "$current"; or return 1
             set -l private (/usr/bin/find -P "$current" -prune -type d ! -perm -020 ! -perm -002 -print 2>/dev/null)
             test "$private" = "$current"; and return 0
             set -l sticky (/usr/bin/find -P "$current" -prune -type d -perm -1000 -print 2>/dev/null)
