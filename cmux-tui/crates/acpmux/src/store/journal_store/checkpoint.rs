@@ -154,7 +154,7 @@ impl Inner {
 
     fn checkpoint_once(&self) -> Result<()> {
         let tq = std::time::Instant::now();
-        tracing::warn!("LOCALT ckpt begin");
+        { let o = self.order.lock_or_recover(); tracing::warn!("LOCALT ckpt begin metas={} sealed={}", o.metas.len(), o.sealed); }
         let (lsn, dirty, metas, read) = {
             // No append half done: every record up to `applied` has its line written and its
             // chat in `dirty` (an append notes both only after its record, off this lock).

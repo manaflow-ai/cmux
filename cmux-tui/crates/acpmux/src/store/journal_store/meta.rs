@@ -821,6 +821,13 @@ impl Inner {
         order.applied = order.applied.max(lsn);
         order.bytes = order.bytes.saturating_add(u64::try_from(payload.len()).unwrap_or(u64::MAX));
         order.metas.insert(meta.id.clone(), Pending { lsn, meta: meta.clone(), folder });
+        {
+            static SAVES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let n = SAVES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if n == 0 || n == 50 || n == 300 {
+                tracing::warn!("LOCALT meta-save #{n} overlay={} id={} bt={}", order.metas.len(), meta.id, std::backtrace::Backtrace::force_capture());
+            }
+        }
         let (names, hashes) = shape(&fields, &hashes, order.images.get(&meta.id));
         order.images.insert(
             meta.id.clone(),
