@@ -1271,10 +1271,9 @@ pub enum Command {
     /// `daemon stats`: the busiest callers or methods over a recent window.
     #[command(hide = true)]
     DaemonStats {
-        #[arg(long, value_enum, default_value_t = crate::cli::daemon_stats::By::Caller)]
+        #[arg(long, value_enum, default_value_t)]
         by: crate::cli::daemon_stats::By,
-        /// Order rows by request count or by handler busy time.
-        #[arg(long, value_enum, default_value_t = crate::cli::daemon_stats::Sort::Requests)]
+        #[arg(long, value_enum, default_value_t)]
         sort: crate::cli::daemon_stats::Sort,
         #[arg(long, default_value = "60s")]
         since: String,
@@ -1546,10 +1545,10 @@ pub enum DaemonCmd {
     /// shows its list replies by client instead.
     Stats {
         /// One row per caller (with its busiest methods) or per method.
-        #[arg(long, value_enum, default_value_t = crate::cli::daemon_stats::By::Caller)]
+        #[arg(long, value_enum, default_value_t)]
         by: crate::cli::daemon_stats::By,
-        /// Order rows by request count or by handler busy time.
-        #[arg(long, value_enum, default_value_t = crate::cli::daemon_stats::Sort::Requests)]
+        /// Sort by requests or busy time.
+        #[arg(long, value_enum, default_value_t)]
         sort: crate::cli::daemon_stats::Sort,
         /// The window, e.g. 60s, 5m or 10m (at most 10m).
         #[arg(long, default_value = "60s")]
