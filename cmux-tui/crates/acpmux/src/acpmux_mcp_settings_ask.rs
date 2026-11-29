@@ -159,8 +159,8 @@ fn setting_link(target: &str) -> Option<Result<String, String>> {
 
 pub(super) fn call(args: &Value) -> Value {
     match check(args) {
-        Ok(shown) if shown["kind"] == "link" => {
-            let link = shown["link"].as_str().unwrap_or_default().to_owned();
+        Ok(shown) if shown.get("kind").and_then(Value::as_str) == Some("link") => {
+            let link = shown.get("link").and_then(Value::as_str).unwrap_or_default().to_owned();
             ok(
                 format!(
                     "Write this link in your answer: {link}. The chat draws it as a link, and the person's click opens that exact setting in Settings."
@@ -169,9 +169,10 @@ pub(super) fn call(args: &Value) -> Value {
             )
         }
         Ok(shown) => {
-            let whom = shown["repo"]
-                .as_str()
-                .or(shown["org"].as_str())
+            let whom = shown
+                .get("repo")
+                .and_then(Value::as_str)
+                .or(shown.get("org").and_then(Value::as_str))
                 .map_or(String::new(), |s| format!(" for {s}"));
             ok(
                 format!(

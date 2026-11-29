@@ -98,7 +98,7 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
                 }
             }
             // Screenshot rig: CMUX_MOBILE_FEED_SHOT_ANSWER=<event id> allows that permission request
-            // (the ask leaves the pinned group for its place in time).
+            // (the answered ask keeps its time; it may fold into its chat's stack).
             if let event = ProcessInfo.processInfo.environment["CMUX_MOBILE_FEED_SHOT_ANSWER"], !event.isEmpty {
                 Task { @MainActor in
                     try? await Task.sleep(for: .seconds(1.5))
