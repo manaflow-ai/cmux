@@ -8,7 +8,7 @@
 // The connection is the dev host's for now (`#endpoint=ws://127.0.0.1:…&token=…`, a loopback acpmux
 // daemon; dev-host/host.ts): the gateway that carries a remote machine's acpmux comes with the
 // web client's transport, a later step.
-import { devHostParams, installDevHost } from "../dev-host/host";
+import { installDevHost } from "../dev-host/host";
 import { installBrowserHost } from "../agent-session/acpmux/browser/host";
 import { mountAcpmux } from "../agent-session/acpmux/mountModel";
 import { webHostStart } from "./start";
@@ -25,10 +25,10 @@ function showNothing(reason: string): void {
 
 if (typeof window !== "undefined" && document.getElementById("root")) {
   const start = webHostStart(location.pathname + location.search, location.hash);
-  const connection = devHostParams(location.hash);
-  if (start.open === "nothing" || !connection) {
-    showNothing(start.open === "nothing" ? start.reason : "No connection to a machine was given.");
+  if (start.open === "nothing") {
+    showNothing(start.reason);
   } else {
+    const { connection } = start;
     const machine = start.route.machine;
     installDevHost({
       ...connection,

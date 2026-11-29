@@ -1,6 +1,7 @@
 #if os(iOS)
 @testable import CmuxMobileAgentChat
 import Foundation
+import CmuxMobileDesign
 import Testing
 import UIKit
 
@@ -83,6 +84,21 @@ import UIKit
         #expect(SubagentFooter(agent, offline: false).glyph == .running)
         agent.state = .completed
         #expect(SubagentFooter(agent, offline: true).text == "Done", "a finished subagent's footer stays its state offline")
+    }
+
+    /// A blip says nothing: the footer reads offline only once the chat's quiet gate shows its line.
+    @Test func anOfflineFooterWaitsForTheQuietGate() throws {
+        let store = Self.subagentStore(task: "t", state: .running)
+        var agent = try #require(store.subagent("s"))
+        agent.action = "Read b.swift"
+        let quiet = QuietStatusGate(delay: .seconds(3600))
+        quiet.update(down: true)
+        #expect(SubagentFooter(agent, offline: true, quiet: quiet).text == "Read b.swift")
+        #expect(SubagentFooter(agent, offline: true, quiet: quiet).glyph == .running)
+        let shown = QuietStatusGate(delay: .zero)
+        shown.update(down: true, alreadyDownFor: .seconds(20))
+        #expect(shown.isShown)
+        #expect(SubagentFooter(agent, offline: true, quiet: shown).text == "Mac offline")
     }
 
     /// Streamed text growing inside the subagent's answer reaches its row: the same row, its new
