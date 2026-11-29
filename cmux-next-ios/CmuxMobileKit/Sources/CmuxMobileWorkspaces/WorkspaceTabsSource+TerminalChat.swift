@@ -241,7 +241,7 @@ extension WorkspaceTabsSource {
         }
     }
 
-    /// The other face's control in the top bar pill's trailing slot, on half of a pair (Leo,
+    /// The other face's control beside Fit to Phone at the top bar pill's trailing end, on half of a pair (Leo,
     /// 2026-11-18: "I fucking hate the toggle placement ... you kind of just slapped it on the
     /// top ... somewhere in the vicinity kind of makes sense ... I don't know if you want it
     /// shown all the time"). It is part of the bar, where the page's other controls are, not a

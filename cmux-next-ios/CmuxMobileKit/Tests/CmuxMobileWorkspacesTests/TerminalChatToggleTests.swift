@@ -129,6 +129,40 @@ struct TerminalChatToggleTests {
         #expect(source.terminalChatTitleAction(plain, in: workspace) == nil)
     }
 
+    /// A terminal whose pill offers Fit to Phone (Leo asked for it on its own: one tap away).
+    @MainActor final class FitTerminal: TerminalTabContent {
+        func page(for tab: WorkspaceTab, in workspace: Workspace, context: TerminalTabContext) -> AnyView { AnyView(EmptyView()) }
+        func card(for tab: WorkspaceTab, in workspace: Workspace) -> AnyView { AnyView(EmptyView()) }
+        func titleAction(for tab: WorkspaceTab, in workspace: Workspace) -> TerminalTabAction? {
+            TerminalTabAction(title: "Fit to Phone", systemImage: "iphone") {}
+        }
+    }
+
+    /// Fit to Phone keeps the capsule's end; on a Claude Code or Codex terminal, Show Chat sits
+    /// beside it, so both are one tap away. On the chat face, and off a pair, the bar has one item.
+    @Test func showChatSitsBesideFitToPhoneNotInItsPlace() throws {
+        let backend = PairBackend(listings: [Self.watch])
+        let store = AppStore.mock(tabMemory: .inMemory([:]))
+        store.workspaces = [Workspace(id: "w", macID: "mac", title: "relay", directory: "~/p",
+                                      tabs: [Self.terminal("s1", agent: "claude", session: "h-1"),
+                                             Self.terminal("s2", agent: nil, session: nil)], lastActivityAt: Date())]
+        let source = WorkspaceTabsSource(store: store, workspaceID: "w", terminal: FitTerminal(), sessions: AgentSessionDirectory(),
+                                         creator: WorkspaceCreator(store: store, backend: backend))
+        source.terminalChatToggleOn = { true }
+        let workspace = try #require(source.workspace)
+        let pair = try #require(source.workspaceTab("s1"))
+        let kitPair = source.kitTab(pair, in: workspace)
+        #expect(source.titleActions(for: kitPair).map(\.id) == ["toggleTerminalChat", "terminal.fitToPhone"])
+        #expect(source.titleAction(for: kitPair)?.id == "terminal.fitToPhone")
+        source.swapTerminalChat("s1", to: .chat)
+        #expect(source.titleActions(for: source.kitTab(pair, in: workspace)).map(\.title) == ["Show Terminal"])
+        let plain = try #require(source.workspaceTab("s2"))
+        #expect(source.titleActions(for: source.kitTab(plain, in: workspace)).map(\.id) == ["terminal.fitToPhone"])
+        source.terminalChatToggleOn = { false }
+        source.swapTerminalChat("s1", to: .terminal)
+        #expect(source.titleActions(for: source.kitTab(pair, in: workspace)).map(\.id) == ["terminal.fitToPhone"])
+    }
+
     /// A terminal that records the prompts typed into it, or refuses them (not attached).
     @MainActor final class PromptTerminal: TerminalTabContent {
         var takes = true

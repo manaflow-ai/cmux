@@ -128,6 +128,9 @@ public protocol TabsDataSource: AnyObject, Observable {
     func pageMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]]
     /// A direct action at the trailing end of a title capsule. Default: none.
     func titleAction(for tab: TabsKitTab) -> TabsKitMenuItem?
+    /// Every direct action at the trailing end of a title capsule, leading to
+    /// trailing; the last sits at the capsule's end. Default: `titleAction`.
+    func titleActions(for tab: TabsKitTab) -> [TabsKitMenuItem]
     /// False while a tab's live content would show nothing yet (a terminal
     /// still attaching): the kit keeps the tab's card over it, so opening a
     /// card never flashes blank. Default true.
@@ -196,6 +199,7 @@ extension TabsDataSource {
     public func reloadOrStop(_ id: TabsKitTab.ID) {}
     public func pageMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]] { [] }
     public func titleAction(for tab: TabsKitTab) -> TabsKitMenuItem? { nil }
+    public func titleActions(for tab: TabsKitTab) -> [TabsKitMenuItem] { titleAction(for: tab).map { [$0] } ?? [] }
     public func isContentReady(_ id: TabsKitTab.ID) -> Bool { true }
     public func cardMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]] { [] }
     public var supportsReordering: Bool { false }

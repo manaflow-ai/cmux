@@ -6,8 +6,11 @@ import SwiftUI
 /// in the vicinity kind of makes sense ... I don't know if you want it shown all the time").
 /// `-cmux-mobile-recovery-gallery terminalchatplacement` draws each variant over a terminal page,
 /// with the bar expanded and collapsed (scrolled):
-/// - A (picked, `terminalChatTitleAction`): the other face's glyph in the pill's trailing slot,
-///   where a web page has Reload. Part of the bar, so it folds away with it on scroll.
+/// - A (picked, `terminalChatTitleAction`): the other face's glyph in the pill's trailing end,
+///   beside Fit to Phone, which keeps the end slot (Leo asked for it on its own: one tap away).
+///   Part of the bar, so both fold away with it on scroll.
+/// - A0: the toggle alone in the end slot, Fit to Phone moved to the page menu (rejected: it put
+///   Fit to Phone two taps away).
 /// - B: the page menu's row only (what shipped after #44819): nothing on screen, two taps.
 /// - C: #43111's floating glass capsule under the bar, both faces, always shown (the one Leo
 ///   saw and disliked).
@@ -16,11 +19,12 @@ public struct TerminalChatPlacementGallery: View {
     public init() {}
 
     enum Variant: String, CaseIterable {
-        case a, b, c, d
+        case a, a0, b, c, d
 
         var title: String {
             switch self {
-            case .a: "A (picked): in the pill, folds with the bar"
+            case .a: "A (picked): beside Fit to Phone, folds with the bar"
+            case .a0: "A0: in Fit to Phone's slot (rejected)"
             case .b: "B: page menu row only (before)"
             case .c: "C: floating capsule, always shown (#43111)"
             case .d: "D: subtitle names the face"
@@ -96,14 +100,16 @@ public struct TerminalChatPlacementGallery: View {
                         }
                     }
                     .frame(maxWidth: .infinity)
-                    Group {
-                        if variant == .a {
-                            Image(systemName: "bubble.left").font(.system(size: 13, weight: .medium))
-                        } else {
-                            Color.clear
+                    HStack(spacing: 0) {
+                        if variant == .a || variant == .a0 {
+                            Image(systemName: "bubble.left").frame(width: 22)
+                        }
+                        if variant != .a0 {
+                            Image(systemName: "iphone").frame(width: 22)
                         }
                     }
-                    .frame(width: 26)
+                    .font(.system(size: 13, weight: .medium))
+                    .frame(minWidth: 26)
                 }
                 .frame(height: 30).glassEffect(.regular, in: .capsule)
                 Image(systemName: "square.on.square").font(.system(size: 12, weight: .medium))
