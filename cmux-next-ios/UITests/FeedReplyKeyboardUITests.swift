@@ -224,12 +224,13 @@ final class FeedReplyKeyboardUITests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "Reply raised no keyboard\n\(app.debugDescription)")
         XCTAssertTrue(list.cells[id].textViews.firstMatch.waitForExistence(timeout: 5), "Reply opened no field\n\(app.debugDescription)")
         let settled = settledField(app, list, id)
-        // Nothing moved for the field before the keyboard's frame came.
-        let early = trace(list).filter { $0.contains(" reply ") && $0.contains("keyboard none") }
-        XCTAssertTrue(early.isEmpty, "the list moved for the field before the keyboard's frame: \(early)")
+        // First, since a hardware keyboard's field moves are traced with no keyboard too.
         let keys = app.keyboards.firstMatch.frame
         XCTAssertTrue(keys.height > 150 && keys.minY < app.frame.maxY - 150,
                       "no on-screen keyboard (keys \(keys)): a hardware keyboard is connected\n\(app.debugDescription)")
+        // Nothing moved for the field before the keyboard's frame came.
+        let early = trace(list).filter { $0.contains(" reply ") && $0.contains("keyboard none") }
+        XCTAssertTrue(early.isEmpty, "the list moved for the field before the keyboard's frame: \(early)")
         return settled
     }
 
