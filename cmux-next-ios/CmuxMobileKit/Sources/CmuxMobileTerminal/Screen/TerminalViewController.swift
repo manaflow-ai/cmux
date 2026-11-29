@@ -5652,7 +5652,13 @@ extension TerminalViewController: @MainActor UIGestureRecognizerDelegate {
         case .none:
             break
         case .corner(let size):
-            frame = CGRect(x: view.bounds.width - Self.sidePadding - size.width, y: areaTop + 4, width: size.width, height: size.height)
+            // Under the pinned header (the top exception), not over it: a Mac
+            // grid taller than the phone pins its first rows at the area's top
+            // (#53958), and the chip drawn at that top covered the header's own
+            // rows, the clash Leo saw (2026-11-29: "there's an extra row above
+            // and the thing clashes").
+            let header = model.isTUI && !tuiHeader.isHidden ? CGFloat(tuiHeaderRows) * cell.height : 0
+            frame = CGRect(x: view.bounds.width - Self.sidePadding - size.width, y: areaTop + header + 4, width: size.width, height: size.height)
         case .letterbox(let gridHeight, let offset):
             let gridBottom: CGFloat?
             if model.isTUI {
