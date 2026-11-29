@@ -2585,9 +2585,12 @@ CMUX_FIRST_TEXT`;
  * (`_meta.acpmux.timing.requestAt` on the first call's usage_update, model_calls.rs), `first_token` its
  * `message_start` and `ttft` the two apart: the API's own wait. `retries` counts Claude Code's `system/api_retry`
  * before the first token (a refused call, its last status), and `cache_write`/`cache_read` the first call's prompt
- * tokens, the size the API reads before it answers. goal: "fix the largest stage of the 17 s" (shadow-leo).
+ * tokens, the size the API reads before it answers. `gap` is the longest quiet stretch on the log before the request
+ * goes out (the kinds on each side and where it starts), and `mcp` the MCP servers init names with their status: prod's
+ * first real split read init at +7.4 s with the agent's first line at +1.4 s, and nothing named the 6 s between.
+ * goal: "fix the largest stage of the 17 s" (shadow-leo).
  */
-export type FirstTurnSplit = { agent_first?: number; agent_init?: number; request?: number; first_token?: number; ttft?: number; first_text?: number; retries: number; retry_status?: string; cache_write?: number; cache_read?: number };
+export type FirstTurnSplit = { agent_first?: number; agent_init?: number; request?: number; first_token?: number; ttft?: number; first_text?: number; retries: number; retry_status?: string; cache_write?: number; cache_read?: number; gap?: { ms: number; after: string; before: string; at: number }; mcp?: string[] };
 
 export function firstTurnSplitCommand(session: string): string {
   return `timeout 60 "$c" acp tail ${shq(session)} --since 0 2>/dev/null | python3 -c ${shq(FIRST_TURN_SPLIT_PY)}`;
@@ -2597,6 +2600,8 @@ const FIRST_TURN_SPLIT_PY = [
   "import json, sys",
   "out = {'retries': 0}",
   "t0 = None",
+  "trail = []",
+  "req_at = None",
   "def put(k, at):",
   "    if t0 is not None and k not in out and isinstance(at, (int, float)):",
   "        out[k] = int(at - t0)",
@@ -2619,8 +2624,15 @@ const FIRST_TURN_SPLIT_PY = [
   "        break",
   "    if e.get('dir') == 'in':",
   "        put('agent_first', at)",
+  "    if 'first_token' not in out and isinstance(at, (int, float)) and len(trail) < 4000:",
+  "        trail.append((at, kind or '?'))",
   "    if kind == 'claude.system.init':",
   "        put('agent_init', at)",
+  "        im = e.get('msg') if isinstance(e.get('msg'), dict) else {}",
+  "        im = im.get('params') if isinstance(im.get('params'), dict) else im",
+  "        ms = im.get('mcp_servers')",
+  "        if isinstance(ms, list) and 'mcp' not in out:",
+  "            out['mcp'] = [str(x.get('name')) + ':' + str(x.get('status')) for x in ms if isinstance(x, dict)][:12]",
   "    if kind == 'claude.system.api_retry' and 'first_token' not in out:",
   "        out['retries'] += 1",
   "        m = e.get('msg') if isinstance(e.get('msg'), dict) else {}",
@@ -2644,10 +2656,15 @@ const FIRST_TURN_SPLIT_PY = [
   "            put('first_token', tm['firstTokenAt'])",
   "            if isinstance(tm.get('requestAt'), (int, float)):",
   "                put('request', tm['requestAt'])",
+  "                req_at = tm['requestAt']",
   "                out['ttft'] = int(tm['firstTokenAt'] - tm['requestAt'])",
   "            for k, f in (('cache_write', 'cachedWriteTokens'), ('cache_read', 'cachedReadTokens')):",
   "                if isinstance(u.get(f), (int, float)):",
   "                    out[k] = int(u[f])",
+  "pts = [(t0, 'turn_started')] + [x for x in trail if req_at is None or x[0] < req_at] + ([(req_at, 'request out')] if req_at is not None else []) if t0 is not None else []",
+  "for (a0, k0), (a1, k1) in zip(pts, pts[1:]):",
+  "    if 'gap' not in out or a1 - a0 > out['gap']['ms']:",
+  "        out['gap'] = {'ms': int(a1 - a0), 'after': k0, 'before': k1, 'at': int(a0 - t0)}",
   "print('@@split ' + json.dumps(out if t0 is not None else {'retries': 0, 'none': 'no turn_started'}))",
 ].join("\n");
 
@@ -2672,6 +2689,8 @@ export function describeFirstTurnSplit(s: FirstTurnSplit & { none?: string }): s
     ...(typeof s.ttft === "number" ? [`API wait ${s.ttft} ms`] : []),
     `${s.retries} retried call(s)${s.retry_status ? ` (last ${s.retry_status})` : ""}`,
     ...(typeof s.cache_write === "number" ? [`prompt ${s.cache_write} written + ${s.cache_read ?? 0} read from cache`] : []),
+    ...(s.gap ? [`longest quiet ${s.gap.ms} ms from +${s.gap.at} ms, after ${s.gap.after} until ${s.gap.before}`] : []),
+    ...(s.mcp ? [`MCP at init ${s.mcp.join(", ") || "none"}`] : []),
   ];
   return `from turn start: ${parts.join(", ") || "no marks"}; ${extra.join("; ")}`;
 }
