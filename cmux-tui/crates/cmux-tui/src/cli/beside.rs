@@ -306,12 +306,12 @@ pub(super) fn apply_cli(
                 cmux_tui_core::server::TAB_CREATE_TERMINAL_AFTER_CAPABILITY
             };
             let after = super::launch_credential::advertises(reader, daemon_socket, capability)
-            .then(|| {
-                let list = pane_tabs_params(params, &workspace, &pane);
-                super::resolve::call(reader, ResourceOperation::TabList, list, None).ok()
-            })
-            .flatten()
-            .and_then(|tabs| anchor_tab(&tabs, super::wire::agent_session().as_deref()));
+                .then(|| {
+                    let list = pane_tabs_params(params, &workspace, &pane);
+                    super::resolve::call(reader, ResourceOperation::TabList, list, None).ok()
+                })
+                .flatten()
+                .and_then(|tabs| anchor_tab(&tabs, super::wire::agent_session().as_deref()));
             params.insert("workspace".into(), json!(workspace));
             params.insert("pane".into(), json!(pane));
             if let Some(after) = after {
