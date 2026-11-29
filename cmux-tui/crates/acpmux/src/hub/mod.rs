@@ -2021,7 +2021,7 @@ impl Hub {
             fleet_hold: StdMutex::new(session_hold::FleetHoldCache::default()),
             fleet_thaw: Notify::new(),
             surge_triage_journals: StdMutex::new(HashMap::new()),
-            surge_subscribers: StdMutex::new(Default::default()),
+            surge_subscribers: Default::default(),
             surge_digest_pace: StdMutex::new(HashMap::new()),
             prompt_triager: StdMutex::new(None),
             start_mode_state,

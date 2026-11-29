@@ -82,6 +82,7 @@ pub type RehydrateHook = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
 
 /// Tests: run under chat `id`'s cold lock as it is rehydrated, on whichever thread does it, by
 /// [`rehydrate_pause`]: a test stands in a large archive's decode with it.
+// test-hook-allow: keyed by chat id, and each test sets only its own uuid-named chat's pause
 #[cfg(test)]
 pub(crate) static REHYDRATE_PAUSES: std::sync::Mutex<
     std::collections::BTreeMap<String, std::sync::Arc<dyn Fn() + Send + Sync>>,
@@ -811,6 +812,15 @@ impl LocalStore {
         {
             return Ok(false);
         }
+        // Seconds for a large archive (decode, hash, directory syncs), reached from any read on
+        // any task. On the daemon's runtime the worker hands its other tasks to another thread
+        // first, so every caller is covered here: a 146 MB log held a worker 2 s, and with the
+        // surge read's lock beside it stopped the whole runtime for 6 s (RFD 0124 R2).
+        crate::qos::off_worker(|| self.thaw(id, &archive, &stub))
+    }
+
+    /// [`Self::rehydrate`] of a chat that had an archive or a cloud stub when it looked.
+    fn thaw(&self, id: &str, archive: &Path, stub: &Path) -> Result<bool> {
         #[cfg(test)]
         super::log_sync::note(&NOTE_BEFORE_COLD_LOCK, "rehydrate");
         let cold = self.cold.lock(id);
