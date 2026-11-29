@@ -120,7 +120,7 @@ impl Mux {
                 sessions.push(session.to_owned());
             }
         }
-        self.acp_session_workspace_keys(&sessions)
+        (crate::server_hooks::server_hooks().acp_session_workspace_keys)(self, &sessions)
     }
 
     /// `agent.message.mark`.
@@ -290,9 +290,10 @@ impl Mux {
             // acpmux restarting (no answer) or a hand-over still on its way
             // (not held yet) settles in moments: ask again, briefly, before
             // the person is told it failed. A withdraw that answered is final.
+            let withdraw = crate::server_hooks::server_hooks().acp_withdraw_message;
             let asked = crate::retry::Patience::new("acpmux to answer", unsend::UNSEND_WAIT)
                 .quiet()
-                .run(|| match self.acp_withdraw_message(session, message_id) {
+                .run(|| match withdraw(self, session, message_id) {
                     Ok(Withdrawn::NotFound) if tried && target.state == "queued" => {
                         Err(crate::retry::Attempt::Retry(Ok(Withdrawn::NotFound)))
                     }
@@ -369,7 +370,10 @@ impl Mux {
 /// from one is held.
 #[cfg(not(unix))]
 impl Mux {
-    fn acp_session_workspace_keys(&self, sessions: &[String]) -> HashMap<String, Option<String>> {
+    pub(crate) fn acp_session_workspace_keys(
+        &self,
+        sessions: &[String],
+    ) -> HashMap<String, Option<String>> {
         sessions.iter().map(|session| (session.clone(), None)).collect()
     }
 }
