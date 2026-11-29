@@ -1316,19 +1316,24 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// What the direct client (or the host) last reported; `snapshot` draws a pending harness or
   /// model switch over it (harnessSwitch.ts).
   const [clientSnapshot, setSnapshot] = useState<AcpmuxSnapshot>(() => initialChat?.snapshot ?? cachedSnapshot());
-  // The header's tools wait for the host's first snapshot (or the copy this page held, or a beat at
-  // most): the Needs you badge widens by its count when the chats come in, and drawn before them it
+  // The header's tools wait for the first chats (the copy this page held, the host's, or a beat after
+  // the handshake at most): the Needs you badge widens by its count when the chats come in, and drawn before them it
   // shoved every tool beside it left in the next frame (gallery app.window#environment-picker, the
   // tools box 624 -> 580 px). Unseen for that frame, they first draw where they stay.
-  const [firstSnapshot] = useState(clientSnapshot);
+  // Keyed on the chats, not on a snapshot coming in: a new chat resets its snapshot on the handshake
+  // (still no chats) a task before the host's arrives.
   const [toolsBeatOver, setToolsBeatOver] = useState(false);
-  const headerToolsWait =
-    !toolsBeatOver && clientSnapshot === firstSnapshot && !initialChat && firstSnapshot.sessions.length === 0;
+  const headerToolsWait = !toolsBeatOver && !initialChat && clientSnapshot.sessions.length === 0;
+  useEffect(() => {
+    if (!toolsBeatOver && clientSnapshot.sessions.length > 0) setToolsBeatOver(true);
+  }, [toolsBeatOver, clientSnapshot]);
+  // The beat counts from the handshake, which the snapshot follows: a page still loading its chunks
+  // spent it before the tools ever drew. A host that never answers still shows them after the reveal hold.
   useEffect(() => {
     if (!headerToolsWait) return;
-    const beat = window.setTimeout(() => setToolsBeatOver(true), HEADER_TOOLS_WAIT_MS);
+    const beat = window.setTimeout(() => setToolsBeatOver(true), handshaken ? HEADER_TOOLS_WAIT_MS : REVEAL_HOLD_MS);
     return () => window.clearTimeout(beat);
-  }, [headerToolsWait]);
+  }, [headerToolsWait, handshaken]);
   const [harnessSwitch] = useState(() => new HarnessSwitch());
   const switchView = useSyncExternalStore(harnessSwitch.subscribe, harnessSwitch.view, harnessSwitch.view);
   const switchViewRef = useRef(switchView);
