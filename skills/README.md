@@ -32,7 +32,7 @@ parsing, test compilation, executed tests and runtime evidence.
 | CLI/socket implementation, threading and focus | [cmux-socket-policy](cmux-socket-policy/SKILL.md) |
 | Any cmux-next feature, action, setting, op or agent capability (standing rules) | [cmux-next-feature](cmux-next-feature/SKILL.md) |
 | Agent session partitioning, ACPM coordination and daemon-local mailbox policy | [cmux-acpmux](cmux-acpmux/SKILL.md) |
-| Only when the person asks for terminal agents: run Claude Code or Codex in background cmux terminals, detect turn ends (OSC 7501 and fallbacks), read answers, continue them | [cmux-terminal-agents](cmux-terminal-agents/SKILL.md) |
+| Run Claude Code or Codex agents in background cmux terminals, detect turn ends (OSC 7501 and fallbacks), read answers, continue them | [cmux-terminal-agents](cmux-terminal-agents/SKILL.md) |
 | Triage tester bug reports (screenshots + notes): split, dedup, score, fix now / batch / skip, spawn tasks | [cmux-bug-triage](cmux-bug-triage/SKILL.md) |
 | Shared actions across multiple entry points | [cmux-shared-behavior](cmux-shared-behavior/SKILL.md) |
 | Ghostty submodule or GhosttyKit | [cmux-ghostty](cmux-ghostty/SKILL.md) |
