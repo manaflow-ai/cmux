@@ -361,7 +361,8 @@ export function backgroundGroups(input: BackgroundInput, cache: TaskCache = new 
       kind: "agent",
       name: agent.task?.trim() || agent.name,
       state,
-      startedAt: agent.startedAt,
+      // An unknown start shows no time (subagent.ts `startUnknown`), never a "0s".
+      startedAt: agent.startUnknown ? undefined : agent.startedAt,
       endedAt: agent.endedAt,
       ...(!isWorkflow && { agentId: agent.id }),
       ...(state === "running" && { stop: { kind: "agent", id: agent.id } as StopTarget }),
