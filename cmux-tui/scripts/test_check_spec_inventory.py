@@ -887,6 +887,54 @@ fn machine_event(record: Value) -> Value {
                 names = CHECKER.event_names()
             self.assertIn("apps-cloud-machine", names)
 
+    def test_event_discovery_reads_the_activity_stream_outside_server(self) -> None:
+        # cmux#67161 (RFD 0174 step 3f) moved the activity-changed worker from
+        # server/activity.rs to activity_stream.rs; the inventory then said "raw SDK event
+        # metadata references events absent from Rust: activity-changed" and refused every
+        # feat-cmux-next push.
+        with tempfile.TemporaryDirectory() as directory:
+            tui = Path(directory)
+            source = tui / "crates/cmux-tui-core/src"
+            (source / "server").mkdir(parents=True)
+            (source / "server.rs").write_text("fn noop() {}\n")
+            (source / "mux.rs").write_text(
+                """\
+impl TreeDeltaKind {
+    fn wire_name(&self) -> &str {
+        match self {
+            Self::WorkspaceAdded => "workspace-added",
+        }
+    }
+}
+"""
+            )
+            (source / "activity_stream.rs").write_text(
+                """\
+fn send(activity: Value) -> Value {
+    let event = json!({ "event": "activity-changed", "activity": activity });
+    event
+}
+"""
+            )
+
+            with patch.object(CHECKER, "TUI", tui):
+                names = CHECKER.event_names()
+            self.assertIn("activity-changed", names)
+
+    def test_a_stale_sdk_event_names_the_module_that_builds_it_now(self) -> None:
+        # The next module that leaves server/ must say where its event went, not only
+        # that it is gone.
+        with tempfile.TemporaryDirectory() as directory:
+            tui = Path(directory)
+            source = tui / "crates/cmux-tui-core/src"
+            (source / "moved").mkdir(parents=True)
+            (source / "moved/worker.rs").write_text(
+                'fn send() -> Value { json!({"event": "thing-changed"}) }\n'
+            )
+            with patch.object(CHECKER, "TUI", tui):
+                where = CHECKER.modules_that_build_events({"thing-changed", "gone-event"})
+            self.assertEqual(where, {"thing-changed": ["crates/cmux-tui-core/src/moved/worker.rs"]})
+
     def test_event_discovery_ignores_event_shaped_comments(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             tui = Path(directory)
