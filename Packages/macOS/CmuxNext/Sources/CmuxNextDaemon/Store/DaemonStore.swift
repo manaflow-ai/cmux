@@ -37,9 +37,7 @@ public final class DaemonStore: StateResourceQueries {
         }
     }
     @ObservationIgnored var workspaceList: [WorkspaceModel] = []
-    /// Reads of ``workspaces`` (tests: a sidebar pass over 2,000 workspaces reads it once per daemon, never once per
-    /// workspace; field hang 68046daecf: each read inside a tracked pass is one more AnyKeyPath set insert).
-    @ObservationIgnored public internal(set) var workspaceListReads = 0
+    @ObservationIgnored public internal(set) var workspaceListReads = 0 // tests: one read per daemon a pass (68046daecf)
     /// The list when the overlay lifted (writes held until it is back); nil otherwise.
     @ObservationIgnored var listBeforeLift: [WorkspaceModel]?
     public internal(set) var groups: [WorkspaceGroupModel] = []
