@@ -262,6 +262,8 @@ jobs:
         env:
           READ_TOKEN: ${{ (steps.glaeda-token-bot.outputs.token || steps.glaeda-token.outputs.token) }}
           GH_TOKEN: ${{ github.token }}
+          # The CI pool (CI_POOL_TOKEN_1/2), each its own hour: tried when the App's and GITHUB_TOKEN's are both spent.
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           REPO: ${{ github.repository }}
           NUMBER: ${{ github.event.pull_request.number }}
           RATE_LIMIT_WAIT_S: '420'
@@ -294,7 +296,25 @@ jobs:
               if [ -n "$app_reset" ] && { [ -z "$reset" ] || [ "$app_reset" -lt "$reset" ]; }; then
                 token="$READ_TOKEN" reset="$app_reset"
               fi
-              if [ -n "$reset" ] && [ -n "$job_reset" ] && { [ -z "${READ_TOKEN:-}" ] || [ -n "$app_reset" ]; }; then
+              # Every token so far was refused for budget alone: grade on each CI pool token, its own hour, before
+              # waiting. A pool grade that ends red for any other reason is that verdict, never waited on. Before
+              # this the step waited only on the App and GITHUB_TOKEN, both spent together for ~18 min at a time:
+              # 6 false reds in 24 h on 2026-11-29 (job 141397102153: resets 15:46Z and 15:52Z, 343 s left).
+              pool_verdict=""
+              if [ -n "$job_reset" ] && { [ -z "${READ_TOKEN:-}" ] || [ -n "$app_reset" ]; }; then
+                pool=(${POOL_TOKENS:-})
+                if [ "${#pool[@]}" = 2 ] && [ $(( ${GITHUB_RUN_ID:-0} % 2 )) = 1 ]; then pool=("${pool[1]}" "${pool[0]}"); fi
+                for p in "${pool[@]}"; do
+                  echo "::notice::risk evidence: the App's and GITHUB_TOKEN's budgets refused the grade; grading on a CI pool token"
+                  rc=0
+                  GH_TOKEN="$p" grade || rc=$?
+                  [ "$rc" != 0 ] || break
+                  r="$(refused_until)"
+                  if [ -z "$r" ]; then pool_verdict=1; break; fi
+                  if [ "$r" -lt "$reset" ]; then token="$p" reset="$r"; fi
+                done
+              fi
+              if [ "$rc" != 0 ] && [ -z "$pool_verdict" ] && [ -n "$reset" ] && [ -n "$job_reset" ] && { [ -z "${READ_TOKEN:-}" ] || [ -n "$app_reset" ]; }; then
                 wait=$(( reset - $(date +%s) + 5 ))
                 [ "$wait" -ge 1 ] || wait=1
                 room="$RATE_LIMIT_WAIT_S"
