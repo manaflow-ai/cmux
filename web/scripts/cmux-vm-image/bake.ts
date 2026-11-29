@@ -79,7 +79,7 @@ import {
 } from "../../services/vms/drivers/cmuxTuiDaemon";
 import { DEVBOX_WORK_HOME, DEVBOX_WORK_USER, devboxWorkUserSetupCommand } from "../../services/vms/workUser";
 import { NPM_CACHE_DIR, NPM_HOST_CACHE_PROFILE, NPM_PREFILL_ATTEMPTS, npmCachePrefillCommand, npmCacheSizeCommand } from "./dep-cache";
-import { graduatedInstallCommand, readGraduated } from "./graduate";
+import { type Graduated, graduatedInstallCommand, readGraduated } from "./graduate";
 import {
   cmuxTuiWebsocketSmokeCommand,
   DEVBOX_INSTANCE_ID_COMMAND,
@@ -1107,7 +1107,31 @@ async function installAgentTools(ctx: Ctx): Promise<void> {
 async function installGraduated(ctx: Ctx): Promise<void> {
   const g = readGraduated();
   if (g.apt.length + g.npm.length === 0) return;
-  ctx.result.graduated = (await ctx.L.step(ctx.vm, "graduated", graduatedInstallCommand(g, APT_UPDATE_COMMAND), 540_000)).trim().split("\n").at(-1);
+  const closure = graduatedClosure(ctx.lock, g);
+  if (Object.keys(closure).length > 0) await installUbuntuDebs(ctx, "graduated-apt", closure, "/tmp/graduated-apt.log");
+  const pinned = graduatedPinnedNames(ctx.lock, g);
+  ctx.result.graduated = (await ctx.L.step(ctx.vm, "graduated", graduatedInstallCommand(g, APT_UPDATE_COMMAND, pinned), 540_000)).trim().split("\n").at(-1);
+}
+
+/**
+ * The locked graduated closure (apt.ubuntu.graduated) to install by content, when it covers a graduated.json name.
+ * The lock keeps it apart from apt.ubuntu.packages; a pin it shares with a baked first-use role is the same version,
+ * which apt leaves as is. A lock without the closure installs nothing here and the graduated step reads the live
+ * index as before.
+ */
+export function graduatedClosure(lock: InputsLock, g: Graduated): Readonly<Record<string, string>> {
+  const closure = lock.apt.ubuntu.graduated ?? {};
+  return g.apt.some((n) => n in closure) ? closure : {};
+}
+
+/**
+ * The graduated.json apt names already on the image before the graduated step: in the locked closure (installed by
+ * content just before) or baked with apt.ubuntu.packages. Only the rest read the live index in that step.
+ */
+export function graduatedPinnedNames(lock: InputsLock, g: Graduated): ReadonlySet<string> {
+  const closure = lock.apt.ubuntu.graduated ?? {};
+  if (!g.apt.some((n) => n in closure)) return new Set();
+  return new Set(g.apt.filter((n) => n in closure || n in lock.apt.ubuntu.packages));
 }
 
 /** The npm cache a first `npm install` finds (dep-cache.ts); the image record's size is read after clean. */
@@ -1399,16 +1423,49 @@ export const INVENTORY_STEP_BUDGET_MS = 600_000;
 export const SYFT_GOMEMLIMIT = "1800MiB";
 export const SYFT_MEMORY_MAX = "2560M";
 
+/**
+ * The bounds above are for the base-size guest (3.9 GB). inventory.ts grows the builder to 8 GiB before the scan, but a
+ * fixed 1800MiB soft limit left syft no more room there: rolls 46230316940 and 46254450007 (2026-11-29) ran the scan
+ * past its 600 s budget with no output after its first line, where roll 46244050158 finished in 88 s on the same tree
+ * (33239 components). A Go heap held at its soft limit spends its time collecting garbage, so the bounds follow the
+ * guest's memory: this share of MemTotal, never under the floors above.
+ */
+export const SYFT_GOMEMLIMIT_SHARE_PCT = 45;
+export const SYFT_MEMORY_MAX_SHARE_PCT = 65;
+
+/** Seconds between the scan's progress lines (syft-progress), so a scan that runs out of its budget shows what it was
+ * doing: syft's resident memory, what it read, the guest's memory and IO pressure. */
+export const SYFT_PROGRESS_EVERY_S = 60;
+
 /** The detached SBOM scan: syft under its memory bounds (a guest without systemd-run gets only the Go limit). */
 export function sbomScanCommand(out: string, skip: readonly string[]): string {
-  const cap = `systemd-run --scope --quiet -p MemoryMax=${SYFT_MEMORY_MAX} -p MemorySwapMax=0`;
+  const floorGml = Number.parseInt(SYFT_GOMEMLIMIT, 10);
+  const floorMax = Number.parseInt(SYFT_MEMORY_MAX, 10);
+  // The sampler's sleep is its own child: on TERM it kills that too, so no orphan sleep holds the step's stdout open.
+  const progress = [
+    "z=; trap 'kill $z 2>/dev/null; exit 0' TERM;",
+    `while :; do sleep ${SYFT_PROGRESS_EVERY_S} & z=$!; wait $z;`,
+    "p=$(pgrep -o -x syft 2>/dev/null);",
+    'rss=$(awk \'/^VmRSS:/ {print int($2/1024)}\' "/proc/$p/status" 2>/dev/null);',
+    'rd=$(awk \'/^read_bytes:/ {print int($2/1048576)}\' "/proc/$p/io" 2>/dev/null);',
+    "avail=$(awk '/^MemAvailable:/ {print int($2/1024)}' /proc/meminfo);",
+    "pm=$(awk '/^some/ {print $2}' /proc/pressure/memory 2>/dev/null); pi=$(awk '/^some/ {print $2}' /proc/pressure/io 2>/dev/null);",
+    'echo "syft-progress $(( $(date +%s) - t ))s rss=${rss:-?}MiB read=${rd:-?}MiB avail=${avail}MiB psi_mem_${pm:-?} psi_io_${pi:-?}";',
+    "done",
+  ].join(" ");
+  const cap = 'systemd-run --scope --quiet -p MemoryMax=${max}M -p MemorySwapMax=0';
   return [
     "t=$(date +%s)",
+    "mem=$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo 2>/dev/null)",
+    `gml=$(( \${mem:-0} * ${SYFT_GOMEMLIMIT_SHARE_PCT} / 100 )); [ "$gml" -ge ${floorGml} ] || gml=${floorGml}`,
+    `max=$(( \${mem:-0} * ${SYFT_MEMORY_MAX_SHARE_PCT} / 100 )); [ "$max" -ge ${floorMax} ] || max=${floorMax}`,
     `cap=""; if ${cap} true > /dev/null 2>&1; then cap="${cap}"; fi`,
-    'echo "syft-cap ${cap:+cgroup ' + SYFT_MEMORY_MAX + '} gomemlimit ' + SYFT_GOMEMLIMIT + '"',
+    'echo "syft-cap ${cap:+cgroup ${max}M} gomemlimit ${gml}MiB"',
+    `( ${progress} ) & sampler=$!`,
     "s=0",
-    `cd / && $cap env SYFT_CHECK_FOR_APP_UPDATE=false GOMEMLIMIT=${SYFT_GOMEMLIMIT} HOME=${out}-syft ${out}-syft/syft scan dir:/ --select-catalogers +javascript-package-cataloger --exclude './proc/**' --exclude './sys/**' --exclude './dev/**' --exclude './run/**' --exclude './tmp/**' ${skip.map((p) => `--exclude ${sq(`.${p}/**`)}`).join(" ")} -o cyclonedx-json=${out}/sbom.cdx.json -q || s=$?`,
-    `if [ "$s" -ne 0 ]; then [ "$s" -eq 137 ] && echo "syft killed (status 137): its ${SYFT_MEMORY_MAX} memory cap or the step budget" >&2; exit "$s"; fi`,
+    `cd / && $cap env SYFT_CHECK_FOR_APP_UPDATE=false GOMEMLIMIT=\${gml}MiB HOME=${out}-syft ${out}-syft/syft scan dir:/ --select-catalogers +javascript-package-cataloger --exclude './proc/**' --exclude './sys/**' --exclude './dev/**' --exclude './run/**' --exclude './tmp/**' ${skip.map((p) => `--exclude ${sq(`.${p}/**`)}`).join(" ")} -o cyclonedx-json=${out}/sbom.cdx.json -q || s=$?`,
+    'kill "$sampler" 2>/dev/null',
+    'if [ "$s" -ne 0 ]; then [ "$s" -eq 137 ] && echo "syft killed (status 137): its ${max}M memory cap or the step budget" >&2; exit "$s"; fi',
     "echo syft-secs $(( $(date +%s) - t ))",
     `gzip -9f ${out}/sbom.cdx.json`,
   ].join("\n");

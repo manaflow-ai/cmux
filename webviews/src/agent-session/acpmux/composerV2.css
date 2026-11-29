@@ -215,7 +215,7 @@
     transition: box-shadow var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out);
   }
   :root:not([data-cmux-motion="off"], [data-cmux-motion="reduced"], [data-agent-motion="off"], [data-agent-motion="reduced"])
-    .acpmux-composer-box[data-composer-v2]:focus-within {
+    .acpmux-composer-box[data-composer-v2][data-focused] {
     transition-duration: var(--cmux-motion-micro, 120ms);
   }
   :root:not([data-cmux-motion="off"], [data-cmux-motion="reduced"], [data-agent-motion="off"], [data-agent-motion="reduced"])
@@ -223,7 +223,7 @@
     transition: opacity var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out);
   }
   :root:not([data-cmux-motion="off"], [data-cmux-motion="reduced"], [data-agent-motion="off"], [data-agent-motion="reduced"])
-    .acpmux-composer-box[data-composer-v2="rim"]:focus-within::after {
+    .acpmux-composer-box[data-composer-v2="rim"][data-focused]::after {
     transition-duration: var(--cmux-motion-micro, 120ms);
   }
   :root:not([data-cmux-motion="off"], [data-cmux-motion="reduced"], [data-agent-motion="off"], [data-agent-motion="reduced"])
