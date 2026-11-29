@@ -112,6 +112,7 @@ import { commandWaitsForTurn } from "./cliOnlyCommands";
 import { localCommand, type LocalCommand } from "./localCommands";
 import { HelpSheet } from "./HelpSheet";
 import { SlashMenu } from "./SlashMenu";
+import { slashMenuCommands } from "./toolMentions";
 import {
   cachePersistedDraft,
   draftHistory,
@@ -1904,19 +1905,18 @@ function ComposerFrame({
   const facts = usePromptFacts(promptText, recallProbe);
   const recalling = facts.recalling;
   // A `/word` at the prompt's start lists every command; one after a space or line break further
-  // on lists those the agent reads anywhere (slashCommands.ts slashMatches), and opens only on a
-  // match: mid-prompt, `/tmp` with nothing to offer is the person's text, not an empty menu.
+  // on lists those the agent reads anywhere (slashCommands.ts slashMatches). Either opens only on a
+  // match: `/tmp` with nothing to offer is the person's text, not an empty menu.
   const typedSlash = slash !== undefined && !facts.slashDismissed && !recalling ? slash : undefined;
   const query = typedSlash?.query;
-  // The person's saved prompts lead the list (savedPrompts.ts); the prompt colours only the chat's own.
+  // The `/` menu's list, as on the New Tab (slashMenuCommands): the tools only after `@`, the skills
+  // first, A to Z. The person's saved prompts lead it (savedPrompts.ts); the prompt colours only the chat's own.
+  const listed = useMemo(() => slashMenuCommands(commands ?? []), [commands]);
   const slashOpen = typedSlash !== undefined;
   const savedPrompts = useSavedPrompts(slashOpen);
-  const menuCommands = useMemo(
-    () => [...savedPromptCommands(savedPrompts), ...(commands ?? [])],
-    [savedPrompts, commands],
-  );
+  const menuCommands = useMemo(() => [...savedPromptCommands(savedPrompts), ...listed], [savedPrompts, listed]);
   const matches = useMemo(() => (typedSlash ? slashMatches(menuCommands, typedSlash) : []), [menuCommands, typedSlash]);
-  const open = typedSlash !== undefined && (typedSlash.leading || matches.length > 0);
+  const open = typedSlash !== undefined && matches.length > 0;
   const slashNames = useSlashNames(commands);
   // Each opening reads the list again, so a prompt saved in another chat is there.
   useEffect(() => {
@@ -2188,7 +2188,8 @@ function ComposerFrame({
     const isCommand =
       slash !== undefined &&
       (composerCommand(words, snapshot.summary?.harness) !== undefined ||
-        (commands ?? []).some((command) => command.name === slash));
+        // A row that writes its own text (a tool's `@` word, an extension's) is never sent as `/name`.
+        (commands ?? []).some((command) => command.name === slash && !insertsText(command)));
     let placed = isCommand
       ? { text: words, attachments: attachments.map(({ inline: _, ...attachment }) => attachment) }
       : inText;
@@ -2813,7 +2814,8 @@ function ComposerFrame({
     plusDraft.current = undefined;
     if (unrendered) return;
     if (original !== promptRef.current.text) edit(original, original.length);
-    else if (open) promptRef.current.dismiss("slash");
+    // A `/word` with no list yet is dismissed too: a list that arrives later opens no menu over a field out of focus.
+    else if (typedSlash) promptRef.current.dismiss("slash");
     else if (mentionAt) promptRef.current.dismiss("mention");
   };
   // The prompt's context menu, as a text field's (POLISH.md): Undo and Redo, the edit items and
@@ -3776,7 +3778,7 @@ function ComposerFrame({
             {helpOpen && !open && (
               <ComposerListLayer>
                 <HelpSheet
-                  commands={commands}
+                  commands={listed}
                   onInsert={(command) => {
                     setHelpOpen(false);
                     pickFromPlus(command);
@@ -3795,7 +3797,7 @@ function ComposerFrame({
                   mark={typedSlash?.mark ?? "/"}
                   matches={matches}
                   active={selected}
-                  empty={!commands?.length ? t(COMPOSER_LABELS.noCommands) : t(COMPOSER_LABELS.noMatchingCommands)}
+                  empty={t(COMPOSER_LABELS.noMatchingCommands)}
                   fast={fastModeState(snapshot.summary?.configOptions)}
                   onHover={setActive}
                   onPick={pick}
