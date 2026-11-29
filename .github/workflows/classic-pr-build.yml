@@ -93,9 +93,10 @@ jobs:
     name: classic nightly app compile ${{ matrix.arch }} fleet job (advisory)
     needs: [route]
     if: ${{ needs.route.outputs.swift == 'true' }}
-    # Use the gateway when configured, then the overflow pool, then the owned
-    # Linux pool. The job remains a thin cmux-ci client on every route.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_EVAL_STEP_GATEWAY || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # frozen-label: CI_EVAL_STEP_GATEWAY, written out as RFD 0185's unified
+    # gateway label (cmux#54437, #61222; goal linux-pickers-gone: no runs-on
+    # reads a variable). The job is a thin cmux-ci client.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'mac-gateway' }}
     timeout-minutes: 140  # the client waits up to 3600 s queued plus 3600 s running
     permissions: {}
     strategy:
