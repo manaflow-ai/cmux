@@ -2217,12 +2217,6 @@ extension AgentChatStore {
         awaitsFirstPrompt || isStarting && !isOffline && summary.status != .disconnected
     }
 
-    /// The loading state's words show. A start says so at once (the person just asked for
-    /// it); a chat catching up or reconnecting shows only its spinner, and its words only after
-    /// ``QuietStatusGate/threshold`` (Leo's quiet-connection rule: no "Loading" sentence for a
-    /// wait that ends in a moment; iOS release bar read-back, 2026-11-22, shot 14).
-    public var loadingTextShows: Bool { showsStarting || quietStatus.isShown }
-
     /// "Starting Claude…"; the Mac's default agent, not named yet, is "Starting chat…".
     public static func startingText(_ summary: AgentSessionSummary) -> String {
         summary.harness.isEmpty ? "Starting chat…" : "Starting \(summary.agentName)…"
