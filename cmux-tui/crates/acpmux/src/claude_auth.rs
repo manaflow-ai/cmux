@@ -34,6 +34,9 @@ const PROVIDER_KEYS: [(&str, &str); 3] = [
 ];
 const BASE_URL: &str = "ANTHROPIC_BASE_URL";
 /// The spawn-env keys remembered per agent (values of token keys are not).
+/// Claude's custom headers, where a joined launch carries the machine credential's placeholder.
+const JOINED_HEADERS: &str = "ANTHROPIC_CUSTOM_HEADERS";
+
 const REMEMBERED: [&str; 5] = [
     "CLAUDE_CONFIG_DIR",
     "HOME",
@@ -332,6 +335,12 @@ pub fn remember(
                 k.clone(),
                 cmux_vault_egress::placeholder(crate::joined_model_plane::CREDENTIAL_NAME),
             );
+        } else if k == JOINED_HEADERS
+            && crate::joined_model_plane::routes(&BTreeMap::from([(k.clone(), v.clone())]))
+        {
+            // Only that the launch holds the machine credential's placeholder ([`joined_route`]),
+            // never the headers' values: other custom headers may carry a secret.
+            kept.insert(k.clone(), crate::joined_model_plane::header_value());
         }
     }
     let found = find(&kept);
