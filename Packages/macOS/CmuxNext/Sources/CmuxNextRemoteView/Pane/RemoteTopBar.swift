@@ -102,7 +102,7 @@ public final class RemoteTopBarHandle: NSView {
     }()
     /// The capsule's fill and edge (the viewer's raised fill and separator). Drawn on the handle's own layer: a glass
     /// backdrop here blanked the whole pane in window captures (the viewer gallery's faded states, 2026-11-29).
-    public var fill: NSColor = NSColor.windowBackgroundColor.withAlphaComponent(0.92) {
+    public var fill: NSColor = NSColor.black.withAlphaComponent(0.55) {
         didSet { paintCapsule() }
     }
     public var edge: NSColor = .separatorColor {
