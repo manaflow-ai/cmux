@@ -280,7 +280,12 @@ jobs:
                   darwin_builder == "linux" and target["target"].endswith("-apple-darwin")
               )
               if target["darwin_on_linux"]:
-                  target["runner"] = os.environ["LINUX_RUNNER"]
+                  # The darwin cross leg compiles the same fat-LTO acpmux lib as the musl legs, so on the nightly
+                  # path it takes LINUX_FAT_RUNNER on attempt 1 too: on a cmux-linux slot (memory.max 14 GiB) the
+                  # kernel SIGKILLed that rustc every hour, so no cmux-tui tree published from 11-27 23:02Z on and
+                  # nightly-next could not promote (cmux-tui-artifacts run 46173475162, job 141071546232, groups 2
+                  # and 10). Leo: "YOU CANNOT HAVE A SINGLE LANE THAT IS UNRELIABLE FOR NIGHTLIES."
+                  target["runner"] = os.environ["LINUX_FAT_RUNNER"] or os.environ["LINUX_RUNNER"]
                   target["cross"] = True
 
           target_set = os.environ["TARGET_SET"]
@@ -378,7 +383,13 @@ jobs:
     # 60 fit the 16 vCPU Blacksmith legs with a warm sticky disk; a 4 vCPU
     # GitHub-hosted runner builds every fat-LTO cargo group cold (see "Make
     # room on a GitHub-hosted Linux runner").
-    timeout-minutes: 120
+    # FEAT_BUILD_HUNG_SLOT: a feat-cmux-next push's first attempt builds in the one feat-push group (one running,
+    # one pending), so a build whose runner died (outside shutdown signal, job still 'in_progress') holds the
+    # channel's only build slot until this timeout. 2026-11-29: run 46213756130 (window 02:00Z) sat in its three
+    # build jobs (141193163998, 141193164034, 141196300186) past 100 min while that branch's builds end in 5-10
+    # min; the cli channel stayed on b18fd87 (deploy_lag cli 108 min over 60). The first attempt gets 40 min;
+    # a re-run (attempt > 1, retry runners) and every other ref keep 120.
+    timeout-minutes: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && github.run_attempt == 1) && 40 || 120 }}
     permissions:
       contents: read
     strategy:

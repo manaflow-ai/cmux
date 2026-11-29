@@ -1,10 +1,9 @@
-// "Needs your input" is one colour everywhere (Leo 2026-10-21: the pill's dot was grey in one place
-// and yellow in another for the same state). Every webview mark for a chat that waits on the user
-// takes the theme's attention colour, which the app ships as `--agent-warning`
-// (AgentPaneTheme.swift: `"warning": css(tokens.attention)`), the same Palette.attention the native
-// sidebar, tab strip and priority rows draw. A theme whose accent is grey makes the accent and the
-// attention colour differ, so a mark that took the accent reads as idle. This loads the real
-// stylesheets in Chromium, in the order the app imports them, and reads each mark's computed colour.
+// "Needs your input" is one look everywhere: the question card's (Lucas, 2026-11-28). Every webview
+// mark for a chat that waits on the user takes the muted ink, with the question card's own icon where
+// it had a dot (needsYou/NeedsYouMark.tsx), never the theme's attention yellow (`--agent-warning`) or
+// the accent. Before, the same state was yellow on one surface and grey on the question card. This
+// loads the real stylesheets in Chromium, in the order the app imports them, and reads each mark's
+// computed colour.
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
@@ -34,20 +33,20 @@ await requireBrowserLane("needs-input-mark-color.test.ts", async () => {
     .join("\n");
 
   // Each surface that marks "needs your input", and which of its properties carries the mark. The
-  // question card and its folded pill are not here: they say it in muted words with a grey question
-  // icon, no colour (Lucas, 2026-11-24, question/questionCard.css).
+  // question card and its folded pill set the look: muted words with a grey question icon
+  // (question/questionCard.css).
   const marks = [
     [
       "Needs your input jump pill",
-      `<span class="acpmux-jump-latest acpmux-needs-you-pill"><span class="acpmux-needs-you-dot"></span></span>`,
-      ".acpmux-needs-you-pill .acpmux-needs-you-dot",
-      "background",
+      `<span class="acpmux-jump-latest acpmux-needs-you-pill"><svg class="acpmux-needs-you-mark"></svg></span>`,
+      ".acpmux-needs-you-pill .acpmux-needs-you-mark",
+      "color",
     ],
     [
       "Needs you header badge",
-      `<span class="acpmux-needs-you-count"><span class="acpmux-needs-you-dot"></span></span>`,
-      ".acpmux-needs-you-count .acpmux-needs-you-dot",
-      "background",
+      `<span class="acpmux-needs-you-count"><svg class="acpmux-needs-you-mark"></svg></span>`,
+      ".acpmux-needs-you-count .acpmux-needs-you-mark",
+      "color",
     ],
     [
       "sidebar session mark",
@@ -88,7 +87,7 @@ await requireBrowserLane("needs-input-mark-color.test.ts", async () => {
     ],
   ] as const;
 
-  // A grey accent (the bug's theme) and a light one, each with a yellow attention colour.
+  // A grey accent and a blue one, each with a yellow attention colour the marks must not take.
   const themes = [
     { name: "grey accent", accent: "rgb(142, 142, 147)", warning: "rgb(255, 204, 0)" },
     { name: "blue accent", accent: "rgb(10, 132, 255)", warning: "rgb(230, 160, 20)" },
@@ -103,7 +102,7 @@ await requireBrowserLane("needs-input-mark-color.test.ts", async () => {
   });
 
   for (const theme of themes) {
-    test(`every needs-input mark is the attention colour: ${theme.name}`, async () => {
+    test(`every needs-input mark is the muted ink, except on surfaces not moved yet: ${theme.name}`, async () => {
       const p = await browser!.newPage();
       const style = `--agent-accent:${theme.accent};--cmux-accent:${theme.accent};--agent-warning:${theme.warning};--agent-muted:rgb(120, 120, 120);--agent-danger:rgb(255, 59, 48)`;
       const body = marks.map(([name, html]) => `<div data-mark="${name}">${html}</div>`).join("");
@@ -118,7 +117,18 @@ await requireBrowserLane("needs-input-mark-color.test.ts", async () => {
         marks as unknown as [string, string, string, string][],
       );
       await p.close();
-      expect(Object.fromEntries(looks)).toEqual(Object.fromEntries(marks.map(([name]) => [name, theme.warning])));
+      // Surfaces not moved yet keep the attention colour (styles.css --acpmux-attention-mark); the
+      // pill, the badge and the status lines are the muted ink.
+      const attention = new Set([
+        "Chief dock status",
+        "suggested task dot",
+        "sidebar session mark",
+        "floating chat status",
+        "home list dot",
+      ]);
+      expect(Object.fromEntries(looks)).toEqual(
+        Object.fromEntries(marks.map(([name]) => [name, attention.has(name) ? theme.warning : "rgb(120, 120, 120)"])),
+      );
     });
   }
 });
