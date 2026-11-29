@@ -491,7 +491,7 @@ final class ChatReplayPlayer {
         } catch let error as AgentFeatureUnavailable where !chat.source.isOffline {
             // A kept recording stays on screen here too: a Mac that cannot read the replay
             // does not draw "unavailable" over the one this phone already plays.
-            if state != .ready { state = .unavailable(error.message) }
+            state = .unavailable(error.message)
             return
         } catch {
             // The kept recording stays on screen; only a replay with none says it failed.
