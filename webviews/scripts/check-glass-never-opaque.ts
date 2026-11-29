@@ -42,13 +42,13 @@ const TOOLTIP = /tooltip|\.ui-hint\b|\.ui-card\b|hover-?card|\[role=["']?tooltip
 // The hover previews, suggestion lists, hover action bars, toasts and the thread minimap's card that
 // still drew their own or the solid popup surface a month after that ask (Leo 2026-10-21: "WHERE IS
 // THE GLASS EVERYWHERE ALL THESE STUPID F***ING HOVER TOOLTIPS AND HOVER PREVIEW SHIT") are named
-// here too, so none goes solid again.
+// here too, so none goes solid again. The model picker's account card is not on the list: it is a
+// ui/Popover (#66084), whose popup draws `ui-popup ui-glass` itself, so its own className names no glass.
 const REQUIRED_GLASS_CLASSES = new Set([
   "acpmux-omni",
   "page-menu",
   "acpmux-header-preview",
   "acpmux-file-search",
-  "acpmux-cols-card",
   "acpmux-drop-refusal",
   "hm-suggestions",
   "hc-msg-toolbar",
