@@ -1,4 +1,4 @@
-import { type LocalShareControl } from "../hybrid/LocalShareSlider";
+import type { SessionInfoLocalShare } from "./localShareControl";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, useContext } from "react";
 import { useChatDisplay } from "../chatDisplay";
 import { PanelToggle } from "../header/PanelToggle";
@@ -191,7 +191,7 @@ export function useSessionInfo({
   /// Environment's Remote Control switch (App.tsx, remoteControl.ts): absent, no row.
   remoteControl?: { on: boolean; set: (on: boolean) => void };
   /// AutoCloud's share of this Mac (hybrid/LocalShareSlider.tsx), drawn where Remote Control's row was.
-  localShare?: LocalShareControl;
+  localShare?: SessionInfoLocalShare;
   /// Environment's cloud controls (hybrid/HybridMounts.tsx), in Remote Control's place.
   cloud?: SessionInfoCloudControl;
   /// Sends the chat's agent its `/compact` (Context's and Usage's Compact); unset where it cannot reach.

@@ -76,7 +76,11 @@ export function SessionInfoPlaceEnd({
           ⌄
         </span>
       </MenuButton>
-      <MenuPopup align="end" label={t("hybrid.place")} className="acpmux-menu acpmux-picker-menu acpmux-hybrid-pin-menu">
+      <MenuPopup
+        align="end"
+        label={t("hybrid.place")}
+        className="acpmux-menu acpmux-picker-menu acpmux-hybrid-pin-menu"
+      >
         <MenuRadioGroup value={control.pin} onValueChange={(next) => pick(control, next as HybridPin)}>
           {PLACES.map((pin) => (
             <MenuRadioItem key={pin} value={pin} closeOnClick>
