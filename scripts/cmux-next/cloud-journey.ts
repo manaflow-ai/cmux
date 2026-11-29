@@ -1846,7 +1846,9 @@ export async function runEnsureBench(args: { api: Api; journey: Journey; backend
 export async function failedTurnWhy(exec: Exec, session: string, last: string): Promise<string> {
   const h = await exec(`${GUEST}"$c" acp tail ${shq(session)} 2>&1 | grep -E '"kind":"turn_error"' | tail -1`, 45_000).catch(() => null);
   const why = /"error":"((?:[^"\\]|\\.)*)"/.exec(h?.stdout ?? "")?.[1] ?? "";
-  return (why || last).slice(-300);
+  if (why || last.trim()) return (why || last).slice(-300);
+  // No turn_error and no message: run 46204103686 recorded only "acp wait exit 1: ". Name what the session did record.
+  return `no turn_error recorded; ${await sessionTailFacts(exec, session)}`;
 }
 
 /** A cold claim has no warm receipt, so it uses the same credential transfer after bind. */
@@ -2736,7 +2738,7 @@ export function tailFacts(tail: string): string {
     if (!TAIL_WHY_KINDS.has(kind)) continue;
     const m = r.msg ?? {};
     const text = kind === "claude.system.api_retry"
-      ? `attempt ${m.attempt ?? "?"}/${m.max_retries ?? "?"} ${m.error ?? ""}`.trim()
+      ? `attempt ${m.attempt ?? "?"}/${m.max_retries ?? "?"}${m.error_status != null ? ` HTTP ${m.error_status}` : ""} ${m.error ?? ""}`.trim()
       : String(m.error ?? m.text ?? m.code ?? m.status ?? JSON.stringify(m)).trim();
     why.delete(kind);
     why.set(kind, text.slice(-160));
@@ -2744,7 +2746,9 @@ export function tailFacts(tail: string): string {
   if (!counts.size) return "the session's records could not be read";
   const kinds = [...counts].map(([k, n]) => `${k}=${n}`).join(" ");
   const reasons = [...why].map(([k, t]) => `${k}: ${t}`).join("; ");
-  return `session records ${kinds}${reasons ? `; ${reasons}` : ""}`.slice(0, 600);
+  // The why goes first: probeRow keeps 300 chars of the step's detail, and a real turn's kind counts alone ran past
+  // that, so 13 reply timeouts in 11-26..28 exported counts cut mid-word and never the retries' cause (rfd0135).
+  return `${reasons ? `${reasons}; ` : ""}session records ${kinds}`.slice(0, 600);
 }
 
 /** {@link tailFacts} for a session on the guest; never throws. */
@@ -3703,6 +3707,12 @@ export type ProbeExtra = {
   login_kind?: "oauth" | "team";
   /** A team-mode fallback's all-spent words (never written as a field: probeRow puts them in `error` only when the team route is missing). */
   team_spent_detail?: string;
+  /**
+   * The create answer's own server split (cmux-platform#1484 value.timings: path, total_ms, each step's ms since the
+   * request's entry), so a claimed spare's create -> created is read per step, not only as one number: run 46203794790
+   * read create -> created 8857 ms on a spare bound 1308 s earlier, and nothing said where it went. Null: none answered.
+   */
+  create_server_ms?: CreateServerMs | null;
   /** The Cloud scroll-stress probe's counts (SCROLL_PROBE_STEP), only when it measured. */
   terminal_scroll?: TerminalScroll;
   failure_facts?: FailureFacts;
@@ -3713,6 +3723,30 @@ export type FailureFacts = {
   timeline: GuestTimelineFacts | null;
   timeline_error?: string;
 };
+
+export type CreateServerMs = { path: string | null; total_ms: number | null; steps: Record<string, number> };
+
+/** The create answer's server split, step names as tokens only (probe.json is public); null when none answered. */
+export function createServerMs(answer: unknown): CreateServerMs | null {
+  const t = answerTimings(answer);
+  if (!t) return null;
+  const steps = Object.fromEntries(Object.entries(t.steps).filter(([k]) => TOKEN.test(k)));
+  return { path: t.outcome !== null && TOKEN.test(t.outcome) ? t.outcome : null, total_ms: t.totalMs, steps };
+}
+
+/** One line for the step detail: each server step with the ms it took after the one before (steps are cumulative). */
+export function createServerLine(split: CreateServerMs | null): string {
+  if (!split) return "server split: none answered";
+  let prev = 0;
+  const parts = Object.entries(split.steps)
+    .sort((x, y) => x[1] - y[1])
+    .map(([k, at]) => {
+      const d = Math.round(at - prev);
+      prev = at;
+      return `${k} ${d}`;
+    });
+  return `server ${split.path ?? "?"} ${split.total_ms === null ? "?" : Math.round(split.total_ms)} ms${parts.length ? `: ${parts.join(", ")}` : ""}`;
+}
 
 /** A reason or state as a bare token, or null: no id, address, path or free text gets through. */
 const TOKEN = /^[a-z][a-z0-9_]{0,39}$/;
@@ -4527,11 +4561,15 @@ def call(f, s, i, method, p):
             if m.get('error'):
                 err = m['error']
                 text = method + ': ' + json.dumps(err)[:400]
-                raise (Retryable if ((err.get('data') or {}).get('retryable') is True) else RuntimeError)(text)
+                raise (Retryable if restarting(err) else RuntimeError)(text)
             return m.get('result')
 class Retryable(RuntimeError):
     pass
-# acpmux answers a start cut by its own restart with data.retryable (daemon.restarting: "Send the request again in a
+def restarting(err):
+    d = err.get('data') or {}
+    return d.get('retryable') is True or 'daemon.restarting' in (d.get('errorKind'), d.get('reason'))
+# acpmux answers a start cut by its own restart with data.retryable, or errorKind daemon.restarting with no retryable key
+# (run 46207849288, 2026-11-29: code -32603, sent once, @@nostart, staging rolled back) (daemon.restarting: "Send the request again in a
 # few seconds"), and while it restarts its socket refuses connections or is not there yet. The start sends it again
 # for up to RETRY_S, as the app does, and gives up on anything else. A cut start may still have made the session
 # (run 45885585817): the resend's "name is taken" then names that session, which the start takes by name.
@@ -4632,7 +4670,7 @@ if sid is not None:
                     if m.get('error'):
                         err = m['error']
                         text = 'session/prompt: ' + json.dumps(err)[:400]
-                        raise (Retryable if ((err.get('data') or {}).get('retryable') is True) else RuntimeError)(text)
+                        raise (Retryable if restarting(err) else RuntimeError)(text)
                     break
             mark('prompt_accepted')
             print('@@prompted', flush=True)
@@ -6661,9 +6699,11 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           J.firstText.mark("created");
           // The claim's report (cmux-platform#1418): null until the answer carries it; claimed_spare once the guest says.
           const spare = spareFields(v);
-          Object.assign(probeExtra, spare, { claimed_spare: null });
+          const server = createServerMs(v);
+          Object.assign(probeExtra, spare, { claimed_spare: null, create_server_ms: server });
+          console.log(`create machine: ${createServerLine(server)}`);
           if (process.env.GITHUB_ACTIONS === "true") console.log(spareNotice(backendName, process.env.JOURNEY_PHASE ?? "", spare));
-          return { value: v.machine, detail: `${machine} status ${v.machine.status}${room.refusals ? `; waited ${Math.round(room.waitedMs / 1000)} s for room (${room.refusals} cloud.quota refusals)` : ""}` };
+          return { value: v.machine, detail: `${machine} status ${v.machine.status}; ${createServerLine(server)}${room.refusals ? `; waited ${Math.round(room.waitedMs / 1000)} s for room (${room.refusals} cloud.quota refusals)` : ""}` };
         });
     // The client-session mint needs only the machine's id: start it now so it runs beside the wait for running, not
     // inside the agent's start (run 46146598393: start 4275 ms, 875 of it on the guest, the rest the exec route).
