@@ -51,6 +51,53 @@ claim_mod = importlib.util.module_from_spec(_claim_spec)
 _claim_spec.loader.exec_module(claim_mod)
 
 
+class CloudClaimTokenWalkTests(unittest.TestCase):
+    """cmux#24569, 2026-11-29 (run 46213130334): the run's github.token was spent ("API rate limit exceeded for
+    installation"), the part had no other token and stored no rows for over 24 h."""
+
+    def setUp(self):
+        claim_mod.SPENT_TOKENS.clear()
+        self.addCleanup(claim_mod.SPENT_TOKENS.clear)
+        patcher = mock.patch.dict(os.environ, {"GH_TOKEN": "job", "PERF_CRON_POOL_TOKENS": "pool1 pool2"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.seen = []
+
+    def gh(self, answers):
+        def run(cmd, env=None, **kw):
+            token = env.get("GH_TOKEN")
+            self.seen.append(token)
+            self.assertNotIn("PERF_CRON_POOL_TOKENS", env)
+            code, err = answers.get(token, (0, ""))
+            return subprocess.CompletedProcess(cmd, code, stdout=b'{"ok": "%s"}' % token.encode(), stderr=err.encode())
+        return run
+
+    LIMIT = (1, "gh: API rate limit exceeded for installation ID 1 (HTTP 403)")
+    DEAD = (1, "gh: Bad credentials (HTTP 401)")
+
+    def test_a_spent_job_token_and_a_refused_pool_token_read_with_the_next_and_are_not_tried_again(self):
+        run = self.gh({"job": self.LIMIT, "pool1": self.DEAD})
+        with mock.patch.object(claim_mod.subprocess, "run", run):
+            self.assertEqual(claim_mod.gh_json("repos/o/r/actions/artifacts?name=x"), {"ok": "pool2"})
+            self.assertEqual(claim_mod.gh_bytes("repos/o/r/actions/artifacts/1/zip"), b'{"ok": "pool2"}')
+        self.assertEqual(self.seen, ["job", "pool1", "pool2", "pool2"])
+
+    def test_every_token_refused_raises_the_last_refusal(self):
+        run = self.gh({"job": self.LIMIT, "pool1": self.LIMIT, "pool2": self.LIMIT})
+        with mock.patch.object(claim_mod.subprocess, "run", run):
+            with self.assertRaises(RuntimeError) as caught:
+                claim_mod.gh_json("repos/o/r/actions/artifacts?name=x")
+        self.assertIn("token 3 of 3", str(caught.exception))
+        self.assertIn("rate limit", str(caught.exception))
+
+    def test_an_error_that_is_no_token_refusal_does_not_walk(self):
+        run = self.gh({"job": (1, "gh: Not Found (HTTP 404)")})
+        with mock.patch.object(claim_mod.subprocess, "run", run):
+            with self.assertRaises(RuntimeError):
+                claim_mod.gh_bytes("repos/o/r/actions/artifacts/1/zip")
+        self.assertEqual(self.seen, ["job"])
+
+
 class CloudClaimRowsTests(unittest.TestCase):
     """scripts/cmux-next/cloud-claim-rows.py: production journey probe rows to the cloud-claim part's rows."""
 
@@ -285,14 +332,24 @@ class DecideTests(unittest.TestCase):
 
     def test_a_due_part_with_a_goal_goes_before_the_other_due_parts(self):
         state = cron.empty_state(T0)
-        state["part_stored"] = {"chat-anim": {"at": cron.iso(at(1))}, "motion": {"at": cron.iso(T0)}}
+        state["part_stored"] = {"chat-anim": {"at": cron.iso(at(1))}, "throughput": {"at": cron.iso(T0)}}
         t = at(cron.PART_STALE_HOURS + 2)
         self.assertEqual(cron.PART_BY_NAME["chat-anim"].get("goal"), "typing-latency")
         self.assertEqual(cron.PART_BY_NAME["web-ui-god"].get("goal"), "god-chat-ratios")
         state["last"] = {"rows": {"sidebar.400.scroll.frame@host": {"p95": 1}}}  # sidebar: no stored rows, a row read
-        self.assertEqual(cron.part_order(state, ["build", "motion", "sidebar", "fresh", "chat-anim"], t),
-                         ["build", "fresh", "chat-anim", "sidebar", "motion"],
+        self.assertEqual(cron.part_order(state, ["build", "throughput", "sidebar", "fresh", "chat-anim"], t),
+                         ["build", "fresh", "chat-anim", "sidebar", "throughput"],
                          "only a part with no row anywhere goes before the goal's part")
+
+    def test_the_tab_parts_feed_tabs_keep_speed(self):
+        # tabs-keep-speed: after a launch-dead tip the cron moved on (e21b1262, 2026-11-29) with switch, motion and tabs
+        # 26th, 25th and 15th of 30 Mac parts, behind six goal parts of 30-60 min each, past the goal's 24 h window.
+        for name in ("motion", "switch", "tabs"):
+            self.assertEqual(cron.PART_BY_NAME[name].get("goal"), "tabs-keep-speed", name)
+        state = cron.empty_state(T0)
+        state["part_stored"] = {"switch": {"at": cron.iso(T0)}, "throughput": {"at": cron.iso(T0)}}
+        t = at(cron.PART_STALE_HOURS + 2)
+        self.assertEqual(cron.part_order(state, ["build", "throughput", "switch"], t), ["build", "switch", "throughput"])
 
     def test_chat_snappy_feeds_snappy_enter_paint(self):
         # snappy-enter-paint: NOW's chat_snappy_send_paint_p95_ms read one run (e7e5eceb, 2026-11-25) for 2 days while
@@ -302,42 +359,42 @@ class DecideTests(unittest.TestCase):
         self.assertTrue(re.match(part["goal_rows"], "chat_snappy.none.send_paint@cmux20-bench"))
         self.assertFalse(re.match(part["goal_rows"], "chat_snappy.offline.send_paint@cmux20-bench"))
         state = cron.empty_state(T0)
-        state["part_stored"] = {"chat-snappy": {"at": cron.iso(at(1))}, "motion": {"at": cron.iso(T0)}}
+        state["part_stored"] = {"chat-snappy": {"at": cron.iso(at(1))}, "throughput": {"at": cron.iso(T0)}}
         t = at(cron.PART_STALE_HOURS + 2)
-        self.assertEqual(cron.part_order(state, ["build", "motion", "chat-snappy"], t)[:2], ["build", "chat-snappy"])
+        self.assertEqual(cron.part_order(state, ["build", "throughput", "chat-snappy"], t)[:2], ["build", "chat-snappy"])
 
     def test_memory_agents_goes_right_after_the_build_once_due(self):
         # memory-per-chat: the part feeds NOW's chat_memory_vs_empty_ratio; without a goal it sat behind every stale
         # Mac part and tips were given up before it ran (2026-11-23..26).
         self.assertEqual(cron.PART_BY_NAME["memory-agents"].get("goal"), "memory-per-chat")
         state = cron.empty_state(T0)
-        state["part_stored"] = {"memory-agents": {"at": cron.iso(at(1))}, "motion": {"at": cron.iso(T0)},
+        state["part_stored"] = {"memory-agents": {"at": cron.iso(at(1))}, "throughput": {"at": cron.iso(T0)},
                                 "stress": {"at": cron.iso(T0)}}
         t = at(cron.PART_STALE_HOURS + 2)
-        self.assertEqual(cron.part_order(state, ["build", "motion", "stress", "memory-agents"], t),
-                         ["build", "memory-agents", "motion", "stress"])
+        self.assertEqual(cron.part_order(state, ["build", "throughput", "stress", "memory-agents"], t),
+                         ["build", "memory-agents", "throughput", "stress"])
 
     def test_a_part_with_a_goal_that_is_not_due_goes_before_the_other_parts_not_due_in_a_batch(self):
         state = cron.empty_state(T0)
         t = at(1)
-        state["part_stored"] = {"chat-anim": {"at": cron.iso(t)}, "motion": {"at": cron.iso(t)}}
-        self.assertEqual(cron.part_order(state, ["build", "motion", "chat-anim"], t), ["build", "motion", "chat-anim"])
-        self.assertEqual(cron.part_order(state, ["build", "motion", "chat-anim"], t, tail_by_age=True),
-                         ["build", "chat-anim", "motion"])
+        state["part_stored"] = {"chat-anim": {"at": cron.iso(t)}, "throughput": {"at": cron.iso(t)}}
+        self.assertEqual(cron.part_order(state, ["build", "throughput", "chat-anim"], t), ["build", "throughput", "chat-anim"])
+        self.assertEqual(cron.part_order(state, ["build", "throughput", "chat-anim"], t, tail_by_age=True),
+                         ["build", "chat-anim", "throughput"])
         # A due part still goes before it.
-        state["part_stored"]["motion"] = {"at": cron.iso(T0)}
+        state["part_stored"]["throughput"] = {"at": cron.iso(T0)}
         late = at(cron.PART_STALE_HOURS + 0.5)
-        self.assertEqual(cron.part_order(state, ["build", "chat-anim", "motion"], late, tail_by_age=True),
-                         ["build", "motion", "chat-anim"])
+        self.assertEqual(cron.part_order(state, ["build", "chat-anim", "throughput"], late, tail_by_age=True),
+                         ["build", "throughput", "chat-anim"])
 
     def test_the_part_furthest_past_its_store_goes_first_of_a_batchs_parts_not_due(self):
         # Detector: a part past cadence behind N fresher parts. Before, the parts not due kept their PARTS order.
         state = cron.empty_state(T0)
         t = at(10)
-        state["part_stored"] = {"motion": {"at": cron.iso(at(9))}, "stress": {"at": cron.iso(at(2))},
+        state["part_stored"] = {"throughput": {"at": cron.iso(at(9))}, "stress": {"at": cron.iso(at(2))},
                                 "sidebar": {"at": cron.iso(at(9))}}
-        self.assertEqual(cron.part_order(state, ["build", "motion", "sidebar", "stress"], t, tail_by_age=True),
-                         ["build", "stress", "motion", "sidebar"])
+        self.assertEqual(cron.part_order(state, ["build", "throughput", "sidebar", "stress"], t, tail_by_age=True),
+                         ["build", "stress", "throughput", "sidebar"])
 
     def test_chat_size_goes_right_after_the_requested_part_of_a_batch_whose_parts_stored_together(self):
         # 2026-11-28: the 19 Mac parts all stored at 08:05Z (870585ff); the batch preempted at 14:21Z restarted from
@@ -2513,6 +2570,7 @@ class PlanReportTests(unittest.TestCase):
                 mock.patch.object(cron, "tree_published", lambda sha, deadline=None: True), \
                 mock.patch.object(cron, "github_busy", lambda *a: None), \
                 mock.patch.object(cron, "frame_pacing_runs", lambda repo: []), \
+                mock.patch.object(cron, "harness_parity_runs", lambda repo: []), \
                 mock.patch.object(cron, "is_ancestor", lambda a, b: False), \
                 mock.patch.object(cron, "supported_parts_at", lambda sha: ["motion"]):
             cron.cmd_plan(argparse.Namespace(repo="o/r", dir=d, tip="HEAD", yield_mode="queued", no_mac=False, output=out))
@@ -4138,6 +4196,7 @@ class NoHostTipTests(OneRunRule):
                     mock.patch.object(cron, "tree_published", lambda sha, deadline=None: False), \
                     mock.patch.object(cron, "github_busy", lambda *a: None), \
                     mock.patch.object(cron, "frame_pacing_runs", lambda repo: []), \
+                    mock.patch.object(cron, "harness_parity_runs", lambda repo: []), \
                     mock.patch.object(cron, "is_ancestor", lambda a, b: False), \
                     mock.patch.object(cron, "supported_parts_at", lambda sha: ["motion", "web-ui"]), \
                     mock.patch.object(cron, "gh_request", lambda *a, **k: {}), \
@@ -4171,6 +4230,7 @@ class NoHostTipTests(OneRunRule):
                     mock.patch.object(cron, "tree_published", lambda sha, deadline=None: sha == published), \
                     mock.patch.object(cron, "github_busy", lambda *a: None), \
                     mock.patch.object(cron, "frame_pacing_runs", lambda repo: []), \
+                    mock.patch.object(cron, "harness_parity_runs", lambda repo: []), \
                     mock.patch.object(cron, "is_ancestor", lambda a, b: False), \
                     mock.patch.object(cron, "supported_parts_at", lambda sha: ["motion", "web-ui"]), \
                     mock.patch.object(cron, "gh_request", lambda *a, **k: {}), \
@@ -4201,6 +4261,7 @@ class NoHostTipTests(OneRunRule):
                     mock.patch.object(cron, "tree_published", tree_published), \
                     mock.patch.object(cron, "github_busy", lambda *a: None), \
                     mock.patch.object(cron, "frame_pacing_runs", lambda repo: []), \
+                    mock.patch.object(cron, "harness_parity_runs", lambda repo: []), \
                     mock.patch.object(cron, "is_ancestor", lambda a, b: ancestors.append(a) or False), \
                     mock.patch.object(cron, "supported_parts_at", lambda sha: ["motion", "web-ui"]), \
                     mock.patch.object(cron, "gh_request", lambda *a, **k: {}), \
@@ -4242,6 +4303,7 @@ class NoHostTipTests(OneRunRule):
                     mock.patch.object(cron, "tree_published", tree_published), \
                     mock.patch.object(cron, "github_busy", lambda *a: None), \
                     mock.patch.object(cron, "frame_pacing_runs", lambda repo: []), \
+                    mock.patch.object(cron, "harness_parity_runs", lambda repo: []), \
                     mock.patch.object(cron, "is_ancestor", lambda a, b: False), \
                     mock.patch.object(cron, "supported_parts_at", lambda sha: ["motion", "web-ui"]), \
                     mock.patch.object(cron, "gh_request", lambda *a, **k: {}), \
@@ -4666,6 +4728,7 @@ class BisectBudgetTests(unittest.TestCase):
                 mock.patch.object(cron, "tip_due", lambda state, t: False), \
                 mock.patch.object(cron, "github_busy", lambda *a: None), \
                 mock.patch.object(cron, "frame_pacing_runs", lambda repo: []), \
+                mock.patch.object(cron, "harness_parity_runs", lambda repo: []), \
                 mock.patch.object(cron, "is_ancestor", lambda a, b: False), \
                 mock.patch.object(cron, "supported_parts_at", lambda sha: ["motion"]), \
                 mock.patch.object(cron.time, "monotonic", lambda: clock[0]), \
@@ -4803,6 +4866,7 @@ class NotMeasuringTests(unittest.TestCase):
                 mock.patch.object(cron, "tree_published", lambda sha, deadline=None: True), \
                 mock.patch.object(cron, "github_busy", lambda *a: None), \
                 mock.patch.object(cron, "frame_pacing_runs", lambda repo: []), \
+                mock.patch.object(cron, "harness_parity_runs", lambda repo: []), \
                 mock.patch.object(cron, "is_ancestor", lambda a, b: False), \
                 mock.patch.object(cron, "supported_parts_at", lambda sha: ["motion"]), \
                 mock.patch.object(cron, "gh_request", gh):
@@ -6021,6 +6085,7 @@ class LinuxControllerRouteTests(unittest.TestCase):
                 mock.patch.object(cron, "sanitize_state", return_value=[]), \
                 mock.patch.object(cron, "not_measuring_reason", return_value=""), \
                 mock.patch.object(cron, "drop_dead_measurement", return_value=None), \
+                mock.patch.object(cron, "harness_parity_runs", return_value=[]), \
                 mock.patch.object(cron, "commit_has", return_value=True), \
                 mock.patch.object(cron, "decide", return_value=dict(decision)):
             cron.plan(o)
@@ -6105,6 +6170,7 @@ class BatchTests(unittest.TestCase):
                 mock.patch.object(cron, "tree_published", lambda sha, deadline=None: True), \
                 mock.patch.object(cron, "github_busy", lambda *a: None), \
                 mock.patch.object(cron, "frame_pacing_runs", lambda repo: []), \
+                mock.patch.object(cron, "harness_parity_runs", lambda repo: []), \
                 mock.patch.object(cron, "is_ancestor", lambda a, b: False), \
                 mock.patch.object(cron, "supported_parts_at", lambda sha: parts), \
                 mock.patch.object(cron, "controller_idle_hosts", lambda *a, **k: None):

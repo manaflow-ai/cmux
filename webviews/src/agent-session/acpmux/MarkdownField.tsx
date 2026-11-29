@@ -33,6 +33,7 @@ import { inlineCaretPlugin } from "./composer/inlineCaret";
 import { followActionsWidth, flashThumbOnLength } from "./composerScrollLane";
 import { followTextCenter } from "./composerTextCenter";
 import { caretInView } from "./composer/caretInView";
+import { frameCaretScroll } from "./composer/frameCaretScroll";
 import { fieldGrowth } from "./composer/fieldGrowth";
 import { commandEdit, setSlashNames, slashTokensPlugin, slashTriggerAt } from "./composer/slashTokens";
 import {
@@ -49,7 +50,7 @@ import { deeplinkTitlesPlugin, type DeeplinkTitles } from "./composer/deeplinkTi
 import { mentionChipsPlugin } from "./composer/mentionChips";
 import { CMUX_LINK_ICONS, knownCmuxLink, subscribeCmuxLinks } from "./chips/cmuxLinkResolve";
 import { iconMaskUrl } from "./icons/iconMask";
-import { TOOL_MENTIONS, toolOfHref } from "./toolMentions";
+import { toolOfHref, TOOL_MENTIONS } from "./toolMentions";
 import { subscribeLanguage, translate } from "./i18n";
 import { subscribeIconFamily } from "./icons/iconPack";
 import { cmuxLinkLook } from "./chips/cmuxLinkLook.experiment";
@@ -80,7 +81,7 @@ import { baseKeymap, chainCommands, lift, selectAll } from "@milkdown/kit/prose/
 import { closeHistory, redo, redoDepth, undo, undoDepth } from "@milkdown/kit/prose/history";
 import { keymap } from "@milkdown/kit/prose/keymap";
 import { splitListItem } from "@milkdown/kit/prose/schema-list";
-import { Plugin, Selection, TextSelection, EditorState, type Transaction } from "@milkdown/kit/prose/state";
+import { EditorState, Plugin, Selection, TextSelection, type Transaction } from "@milkdown/kit/prose/state";
 import { Fragment, type Node as ProseNode, Slice } from "@milkdown/kit/prose/model";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import type { RemarkParser } from "@milkdown/kit/transformer";
@@ -778,6 +779,8 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
   // When Paste as Plain Text last started (⌘⇧V or `plainPaste`): the next paste goes in plain.
   const plainPasteAt = useRef(-Infinity);
   // The paste event whose edits are one undo step now (`beginPasteStep`).
+  /// The markdown this field reported through `onChange` that the `value` has not come back as yet.
+  const echoes = useRef<string[]>([]);
   const pasteStep = useRef<PasteStep>({ event: undefined, timer: undefined });
   // Set when a chip's node went out for what takes its place (`removeInline` with `caret`: Edit in
   // Prompt, Keep as .txt): the next insert is in the same undo step, so an undo brings the chip back.
@@ -1484,6 +1487,8 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                 // A value applied from outside comes back unchanged: not the user's edit.
                 if (markdown === known.current) return;
                 known.current = markdown;
+                echoes.current.push(markdown);
+                if (echoes.current.length > 8) echoes.current.shift();
                 if (!touched.current) {
                   touched.current = true;
                   latest.current.onFirstInput?.();
@@ -1643,6 +1648,8 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
         .use(keepCaret)
         // A rewrap with no edit (the actions' width, a resize) keeps the caret in view too.
         .use($prose(() => caretInView(FADE_BAND_PX)))
+        // A typed key's caret scroll lays the field out in the key's frame, not in its task.
+        .use($prose(() => frameCaretScroll()))
         // The field's height moves to its text's on one motion; a value from outside lands at once.
         .use($prose(() => fieldGrowth(() => applyingValue.current)))
         .use(blockKeys)
@@ -1760,7 +1767,19 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
 
   // A value from outside (a send cleared it, the menu wrote a command) replaces the document.
   useLayoutEffect(() => {
-    if (value === known.current) return;
+    if (value === known.current) {
+      echoes.current.length = 0;
+      return;
+    }
+    // The render of an earlier edit of this field arriving after a later one (a paste's text, then its
+    // chip put in the same task): the value is that edit's echo, not an outside write, and writing it
+    // back would take the chip out again.
+    const echoed = echoes.current.indexOf(value);
+    if (echoed >= 0) {
+      echoes.current.splice(0, echoed + 1);
+      return;
+    }
+    echoes.current.length = 0;
     // Before the editor exists the new value becomes its default content.
     known.current = value;
     if (editor.current) return setDocument(value);
