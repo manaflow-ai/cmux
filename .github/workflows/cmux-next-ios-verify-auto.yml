@@ -105,6 +105,10 @@ jobs:
       group: cmux-ios-verify-auto-request-${{ github.event.pull_request.number }}${{ (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id)) || '' }}
       cancel-in-progress: true
     steps:
+      - name: Record the job's deadline for rate-limit waits
+        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
+        run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 70 * 60 ))" >> "$GITHUB_ENV"'
+
       # The dispatch goes out on the job's GITHUB_TOKEN first (Leo, 2026-11-29: in-repo steps such as this one use
       # the job GITHUB_TOKEN, its own per-repo bucket, not the shared App token), then on the cmux-bot App's: the
       # repository's GITHUB_TOKEN budget (1,000/h, every cmux workflow's) was spent with its reset 1719 s and 3560 s
@@ -192,6 +196,12 @@ jobs:
               [ "$wait_s" -le "$IOS_VERIFY_RESET_WAIT_S" ] \
                 || park "rate limit spent; it resets in ${wait_s}s, past the ${IOS_VERIFY_RESET_WAIT_S}s wait"
               echo "::notice title=cmux ios verify (auto)::every token's rate limit is spent; waiting ${wait_s}s for the soonest reset, then dispatching once more"
+              # The job's deadline (JOB_END_EPOCH, scripts/ci/job_deadline.sh): a wait the runner would cut off is a named red, not a cancel.
+              if [ -n "${JOB_END_EPOCH:-}" ] && [ "${wait_s:-0}" -gt $((JOB_END_EPOCH - 90 - $(date +%s))) ]; then
+                until_z="$(date -u -d "@$(($(date +%s) + wait_s))" +%H:%MZ 2>/dev/null || date -u -r "$(($(date +%s) + wait_s))" +%H:%MZ)"
+                echo "::error title=GitHub rate limit::rate-limited until $until_z; not waiting ${wait_s}s: the job ends first (JOB_END_EPOCH). Rerun after $until_z."
+                exit 1
+              fi
               [ "$wait_s" -le 0 ] || sleep "$wait_s"
               dispatch || park "rate limit still refused after waiting ${wait_s}s for its reset"
               requested
@@ -428,6 +438,15 @@ jobs:
             # Each test shard's route and its wait, so the slot route's share and the queue it skipped are read
             # from the run summaries (an ios-live slot run carries slot_wait_s; a fleet run, its step id).
             python3 -I scripts/ci/ios_verify_routes.py "$RUNNER_TEMP/ios-verify-record.json" >> "$GITHUB_STEP_SUMMARY" || true
+          fi
+          # 4 (STALE_TOOLING_EXIT): feat-cmux-next fixed the simulator tooling after this head forked, and the steps run
+          # the head's copy, so ios_verify.py refused before running anything (#65866). That is the PR's state, not a
+          # broken base: red here put this workflow on NOW as a base red (run 46237383819, PR #66797). Nothing is
+          # posted, cmux/ios-fast stays pending, and the next request at a head with the base merged in verifies it.
+          if [[ "$rc" == 4 ]]; then
+            echo "::warning title=cmux ios verify (auto)::#$PR at ${SHA:0:12} predates a feat-cmux-next fix to the simulator tooling; merge the base into the PR, nothing was verified or posted"
+            echo "### cmux ios verify #$PR at ${SHA:0:12}: base-merge first (stale simulator tooling); nothing verified, cmux/ios-fast stays pending" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
           [[ "$rc" == 76 ]] && { echo "::notice title=cmux ios verify (auto)::steps detached in the fleet queue; their check runs dispatch this verify again when they end, which posts the record (cmux/ios-fast stays pending)"; echo "steps detached in the fleet queue: the record posts when they end" >> "$GITHUB_STEP_SUMMARY"; exit 0; }
           [[ "$rc" == 75 ]] && { echo "::error title=cmux ios verify (auto)::a step was still queued for a simulator worker at 60 min; no verdict, nothing posted, cmux/ios-fast stays pending"; exit 75; }
