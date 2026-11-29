@@ -261,6 +261,10 @@ pub(super) struct Wanted {
     pub binary: Option<Binary>,
     /// Where the bytes are read from: the binary's url under [`files_base`].
     pub fetch_url: Option<String>,
+    /// The size of the zstd copy published beside it (`<fetch_url>.zst`), when the set names one
+    /// (`zst_size`, scripts/ci/cmux_tui_team_sign.py pack): [`Store::fetch`] reads that copy,
+    /// decompressing and hashing as it arrives, and falls back to the plain file on any failure.
+    pub zst_size: Option<u64>,
 }
 
 /// `https://files.cmux.com/cmux-tui/`, or [`BASE_ENV`], ending in `/`.
@@ -298,7 +302,12 @@ pub(super) fn wanted(payload: &LivePayload, base: &str) -> Result<Vec<Wanted>, S
             if *name == "cmux-tui" {
                 return Err(format!("the live build has no cmux-tui for {TARGET}"));
             }
-            out.push(Wanted { file: (*file).to_owned(), binary: None, fetch_url: None });
+            out.push(Wanted {
+                file: (*file).to_owned(),
+                binary: None,
+                fetch_url: None,
+                zst_size: None,
+            });
             continue;
         };
         let published = format!("{name}-{TARGET}");
@@ -320,6 +329,7 @@ pub(super) fn wanted(payload: &LivePayload, base: &str) -> Result<Vec<Wanted>, S
             file: (*file).to_owned(),
             binary: Some(binary.clone()),
             fetch_url: Some(fetch_url),
+            zst_size: None,
         });
     }
     Ok(out)
@@ -379,10 +389,16 @@ pub(super) fn team_signed(
                 wanted.file
             );
             let fetch_url = url.replacen(channel::FILES_PREFIX, base, 1);
+            // The zstd copy beside it (`pack`), its size bounding the download; a set from before
+            // `pack` names none and the plain file is read.
+            let zst_size = field("zst_size")
+                .and_then(Value::as_u64)
+                .filter(|zst| *zst > 0 && *zst <= channel::BINARY_MAX_BYTES);
             Ok(Wanted {
                 file: wanted.file,
                 binary: Some(Binary { url, sha256: sha256.to_owned(), size }),
                 fetch_url: Some(fetch_url),
+                zst_size,
             })
         })
         .collect()
@@ -450,6 +466,78 @@ pub(super) fn download(url: &str, to: &Path, max: u64) -> Result<(), String> {
     }
 }
 
+/// `url`, a zstd frame of at most `max` bytes, decompressed into `to` as it arrives and hashed on
+/// the way: `to` holds `binary`'s bytes (its size and sha256) or this fails.
+pub(super) fn download_zst(url: &str, to: &Path, max: u64, binary: &Binary) -> Result<(), String> {
+    let mut child = None;
+    let source: Box<dyn std::io::Read> = if let Some(path) = url.strip_prefix("file://") {
+        let file = fs::File::open(path).map_err(|e| format!("{url}: {e}"))?;
+        if file.metadata().map_err(|e| format!("{url}: {e}"))?.len() > max {
+            return Err(format!("{url} is over {max} bytes"));
+        }
+        Box::new(file.take(max))
+    } else {
+        let mut spawned = cmux_process::Command::new("curl")
+            .args(["-fsS", "--proto", "=https", "--max-time", "900", "-A", "cmux-app-try/1"])
+            .args(["--max-filesize", &max.to_string(), "-o", "-"])
+            .arg(url)
+            .stdin(cmux_process::Stdio::null())
+            .stdout(cmux_process::Stdio::piped())
+            .stderr(cmux_process::Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("curl: {e}"))?;
+        let stdout = spawned.stdout.take().ok_or("curl: no stdout")?;
+        child = Some(spawned);
+        Box::new(stdout.take(max))
+    };
+    let unpacked = unpack_into(source, to, binary);
+    if let Some(mut child) = child {
+        // Read to the end (or failed): curl has written all it will; a short read kills it.
+        if unpacked.is_err() {
+            let _ = child.kill();
+        }
+        let output = child.wait_with_output().map_err(|e| format!("curl: {e}"))?;
+        if !output.status.success() {
+            return Err(format!("{url}: {}", String::from_utf8_lossy(&output.stderr).trim()));
+        }
+    }
+    unpacked.map_err(|error| format!("{url}: {error}"))
+}
+
+/// `source`'s zstd frame decompressed into `to`, its size and sha256 `binary`'s.
+fn unpack_into(source: Box<dyn std::io::Read>, to: &Path, binary: &Binary) -> Result<(), String> {
+    use std::io::Write as _;
+    let mut decoder = zstd::stream::read::Decoder::new(source).map_err(|e| e.to_string())?;
+    let mut out = std::io::BufWriter::new(
+        fs::File::create(to).map_err(|e| format!("{}: {e}", to.display()))?,
+    );
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 1 << 20];
+    let mut size = 0u64;
+    loop {
+        let read = decoder.read(&mut buffer).map_err(|e| e.to_string())?;
+        if read == 0 {
+            break;
+        }
+        size += read as u64;
+        if size > binary.size {
+            return Err(format!("unpacks to over {} bytes", binary.size));
+        }
+        let chunk = buffer.get(..read).unwrap_or_default();
+        hasher.update(chunk);
+        out.write_all(chunk).map_err(|e| e.to_string())?;
+    }
+    out.flush().map_err(|e| e.to_string())?;
+    if size != binary.size {
+        return Err(format!("unpacks to {size} bytes, not {}", binary.size));
+    }
+    let have = format!("{:x}", hasher.finalize());
+    if have != binary.sha256 {
+        return Err(format!("unpacks to sha256 {have}, not {}", binary.sha256));
+    }
+    Ok(())
+}
+
 pub(super) fn sha256_file(path: &Path) -> Result<String, String> {
     let mut file = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut hasher = Sha256::new();
@@ -499,7 +587,9 @@ impl Store {
     }
 
     /// The build's bytes of `wanted` in the store, downloaded unless already
-    /// there, size and sha256 checked before anything else reads them.
+    /// there, size and sha256 checked before anything else reads them. A file whose set names a
+    /// zstd copy is read from that (about a third of the bytes: `cmux-tui` 211 MB is 73 MB),
+    /// decompressed and hashed as it arrives; any failure there reads the plain file instead.
     pub(super) fn fetch(&self, wanted: &Wanted) -> Result<Option<PathBuf>, String> {
         let (Some(binary), Some(url)) = (&wanted.binary, &wanted.fetch_url) else {
             return Ok(None);
@@ -510,6 +600,14 @@ impl Store {
         }
         let dir = blob.parent().ok_or("the store has no folder")?;
         fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        if let Some(zst_size) = wanted.zst_size {
+            let part = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+            let packed = format!("{url}.zst");
+            if download_zst(&packed, part.path(), zst_size, binary).is_ok() {
+                part.persist(&blob).map_err(|e| e.to_string())?;
+                return Ok(Some(blob));
+            }
+        }
         let part = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
         download(url, part.path(), binary.size)?;
         let size = fs::metadata(part.path()).map_err(|e| e.to_string())?.len();
@@ -522,6 +620,18 @@ impl Store {
         }
         part.persist(&blob).map_err(|e| e.to_string())?;
         Ok(Some(blob))
+    }
+
+    /// [`Store::fetch`] of every file at once (each its own download), the results in `files`' order.
+    pub(super) fn fetch_all(&self, files: &[Wanted]) -> Vec<Result<Option<PathBuf>, String>> {
+        std::thread::scope(|scope| {
+            let running: Vec<_> =
+                files.iter().map(|wanted| scope.spawn(move || self.fetch(wanted))).collect();
+            running
+                .into_iter()
+                .map(|fetch| fetch.join().unwrap_or_else(|_| Err("a fetch panicked".to_owned())))
+                .collect()
+        })
     }
 
     /// A copy of `path` by its sha256, so a rollback or `undo` has its bytes.

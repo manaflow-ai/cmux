@@ -16,8 +16,9 @@ def fake_git(blobs_head: dict, blobs_base: dict, changed: list, fork: str = "f" 
     def git(*args, check=True):
         if args[0] == "merge-base":
             return fork
-        if args[0] == "diff":
-            return "\n".join(changed)
+        if args[0] == "diff":  # git diff -- PATHS lists only those paths
+            paths = args[args.index("--") + 1:]
+            return "\n".join(f for f in changed if f in paths)
         if args[0] == "rev-parse":
             rev, path = args[-1].split(":", 1)
             return (blobs_base if rev.startswith("origin/") else blobs_head).get(path, "")
@@ -57,9 +58,91 @@ class StaleTooling(unittest.TestCase):
         branch = f'if [[ "$rc" == {ios_verify.STALE_TOOLING_EXIT} ]]; then'
         self.assertIn(branch, wf)
         tail = wf.split(branch, 1)[1]
-        self.assertLess(tail.index("exit 0"), tail.index("fi\n"))
+        self.assertLess(tail.index("            exit 0\n"), tail.index("\n          fi\n"))
         self.assertLess(wf.index(branch), wf.index('[[ "$rc" -le 1 ]] ||'))
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+LOOP = "scripts/ci/ios_verify.py"
+
+
+class LoopToolingFromBase(unittest.TestCase):
+    """cmux#54206 was refused eight times on 11-29 (runs 46250980788 ... 46274049238) for base changes to
+    ios_verify.py and proof_record.py, which the automatic run executes from feat-cmux-next, not from the head."""
+
+    def test_loop_files_do_not_count_when_the_loop_runs_from_base(self):
+        git = fake_git({LOOP: "old"}, {LOOP: "new"}, [LOOP])
+        with mock.patch.object(ios_verify, "git", git):
+            self.assertEqual(ios_verify.stale_tooling("a" * 40, "origin/feat-cmux-next",
+                                                      ios_verify.tooling_for(Path("/tmp/head"))), [])
+
+    def test_loop_files_count_from_the_head_checkout(self):
+        git = fake_git({LOOP: "old"}, {LOOP: "new"}, [LOOP])
+        with mock.patch.object(ios_verify, "git", git):
+            self.assertEqual(ios_verify.stale_tooling("a" * 40, "origin/feat-cmux-next",
+                                                      ios_verify.tooling_for(None)), [LOOP])
+
+    def test_step_files_count_either_way(self):
+        git = fake_git({PAIR: "old"}, {PAIR: "new"}, [PAIR])
+        with mock.patch.object(ios_verify, "git", git):
+            for at in (None, Path("/tmp/head")):
+                self.assertEqual(ios_verify.stale_tooling("a" * 40, "origin/feat-cmux-next",
+                                                          ios_verify.tooling_for(at)), [PAIR])
+
+    def test_main_passes_the_scripts_at_tooling(self):
+        src = (Path(__file__).resolve().parents[1] / "scripts/ci/ios_verify.py").read_text()
+        self.assertIn("tooling_for(SCRIPTS_AT)", src)
+
+
+class RefusalIsSeen(unittest.TestCase):
+    wf = (Path(__file__).resolve().parents[1] / ".github/workflows/cmux-next-ios-verify-auto.yml").read_text()
+
+    def test_stale_refusal_is_an_error_and_a_pr_comment(self):
+        branch = f'if [[ "$rc" == {ios_verify.STALE_TOOLING_EXIT} ]]; then'
+        body = self.wf.split(branch, 1)[1].split("\n          fi\n", 1)[0]
+        self.assertIn("::error title=cmux ios verify (auto)::", body)
+        self.assertIn('issues/$PR/comments', body)
+        self.assertIn("cmux-ios-verify-base-merge-first $SHA", body)
+
+    def test_catch_up_reruns_red_verify_dispatches(self):
+        catch = self.wf.split("  catch-up:", 1)[1]
+        self.assertIn("-f event=workflow_dispatch", catch)
+        rescue = catch.split("vruns=", 1)[1]
+        # A run whose catch-up job was cancelled reads `cancelled` with its verify job red (run 46277597250).
+        self.assertIn('"$conclusion" =~ ^(failure|cancelled)$', rescue)
+        self.assertIn('select(.name == "cmux ios verify" and .conclusion == "failure")', rescue)
+        self.assertIn('gh run rerun "$id" --job "$job"', rescue)
+
+
+SIM = "scripts/ci/cmux-next-ios-sim.sh"
+
+
+def fake_git3(head: dict, fork: dict, base: dict):
+    def git(*args, check=True):
+        if args[0] == "merge-base":
+            return "f" * 40
+        rev, path = args[-1].split(":", 1)
+        return (base if rev.startswith("origin/") else fork if rev == "f" * 40 else head).get(path, "")
+    return git
+
+
+class AutoRunsPastBaseOnlyHarnessChanges(unittest.TestCase):
+    """#54206 at ae42bdcb: the base changed cmux-next-ios-sim.sh a minute after the head merged it (#67715)."""
+
+    def test_base_only_change_runs_in_the_auto_path(self):
+        git = fake_git3({SIM: "old"}, {SIM: "old"}, {SIM: "new"})
+        with mock.patch.object(ios_verify, "git", git), mock.patch.object(ios_verify, "SCRIPTS_AT", Path("/tmp/h")):
+            self.assertTrue(ios_verify.auto_tolerates("a" * 40, "origin/feat-cmux-next", [SIM]))
+
+    def test_head_edit_of_a_base_changed_file_still_refuses(self):
+        git = fake_git3({SIM: "mine"}, {SIM: "old"}, {SIM: "new"})
+        with mock.patch.object(ios_verify, "git", git), mock.patch.object(ios_verify, "SCRIPTS_AT", Path("/tmp/h")):
+            self.assertFalse(ios_verify.auto_tolerates("a" * 40, "origin/feat-cmux-next", [SIM]))
+
+    def test_a_head_checkout_run_still_refuses(self):
+        git = fake_git3({SIM: "old"}, {SIM: "old"}, {SIM: "new"})
+        with mock.patch.object(ios_verify, "git", git), mock.patch.object(ios_verify, "SCRIPTS_AT", None):
+            self.assertFalse(ios_verify.auto_tolerates("a" * 40, "origin/feat-cmux-next", [SIM]))
