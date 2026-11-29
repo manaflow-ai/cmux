@@ -1122,3 +1122,73 @@ async fn the_parsed_host_seq_read_from_the_end_is_the_fold_from_the_start() {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+/// A chat's first checkpoint with no host running (`checkpoint_after_load`) folds the closed
+/// segments from their kind copies (`Store::scan_adoption_heads`), not every line: each host's
+/// adoption resumed from it recovers what a fold of the whole log does, and the checkpoint names
+/// its line, so the next fold seeks past it (`scan_heads_from`). Read whole, a 1 GB god chat's
+/// first start read 1.08 GB more in the background, and each later start a whole segment again
+/// (`stress::god_chat`, nightly 46249700897).
+#[tokio::test]
+async fn a_first_unstarted_checkpoint_from_the_copies_matches_a_whole_read() {
+    let incarnations = ["inc", "old", "gone", "next"];
+    let mut open = hosted_log_of(40, 2);
+    // A Claude subagent the log spawned and moved to the background in a closed turn.
+    let mut claude = hosted_log_of(40, 2);
+    let last_start = claude.records.iter().rposition(|r| r.kind == "turn_started").unwrap();
+    claude.records.truncate(last_start);
+    claude.turn(500, 1);
+    claude.update(
+        json!({"sessionUpdate": "subagent_spawned", "subagentSessionId": "kid", "name": "k"}),
+    );
+    claude.update(json!({"sessionUpdate": "subagent_progress", "subagentSessionId": "kid", "background": true}));
+    claude.end_turn(500);
+    for turn in 600..640 {
+        claude.turn(turn, 2);
+        claude.end_turn(turn);
+    }
+    open.push("mux", "stopped", json!({}), false);
+    for (n, log) in [open, claude].iter().enumerate() {
+        let root =
+            std::env::temp_dir().join(format!("acpmux-adopt-copies-{}", uuid::Uuid::now_v7()));
+        let mut cfg = Config::default();
+        cfg.store.mode = StoreMode::Local;
+        cfg.store.segment_bytes = 64 * 1024;
+        let store = crate::store::open(&cfg.store, &root).unwrap();
+        store.save(&serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA, "id": "chat0", "name": "chat0", "harness": "claude",
+            "cwd": "/tmp", "status": "idle", "createdAt": 1, "updatedAt": 2,
+        })).unwrap()).unwrap();
+        for record in &log.records {
+            store.append("chat0", record).unwrap();
+        }
+        store.close_log("chat0");
+        drop(store);
+        let hub = Hub::new(cfg.clone(), crate::store::open(&cfg.store, &root).unwrap());
+        let session = hub.resolve("chat0").unwrap();
+        session.seq.store(log.records.len() as u64, Ordering::SeqCst);
+        let events = hub.store.session_dir("chat0").unwrap().join("events");
+        let segments = std::fs::read_dir(&events).unwrap().count();
+        assert!(segments > 2, "log {n}: {segments} segments, the fold reads no copy");
+        hub.catch_up(&session);
+        let whole: Vec<String> =
+            incarnations.iter().map(|i| adoption_state(&hub, &session, i)).collect();
+        let settled = hub.settled_seq(&session);
+        let point = hub.fold_unstarted(&session, settled).expect("a checkpoint");
+        assert!(point.next.is_some(), "log {n}: the checkpoint names no line to resume past");
+        hub.save_adoption_checkpoint(&session, point);
+        let bytes = hub.store.adoption_checkpoint("chat0").expect("saved");
+        let file = hub.store.session_dir("chat0").unwrap().join("adoption-checkpoint.json");
+        for (incarnation, whole) in incarnations.iter().zip(&whole) {
+            let _ = std::fs::remove_file(&file);
+            hub.store.save_adoption_checkpoint("chat0", bytes.clone()).unwrap();
+            let inputs = hub.fold_inputs(&session);
+            let used = hub.adoption_checkpoint(&session, incarnation, &inputs).is_some();
+            assert!(used || *incarnation != "next", "log {n}: the next host did not resume");
+            let state = adoption_state(&hub, &session, incarnation);
+            assert_eq!(&state, whole, "log {n} {incarnation}");
+        }
+        hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
