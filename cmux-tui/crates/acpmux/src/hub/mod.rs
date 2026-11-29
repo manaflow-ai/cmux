@@ -686,7 +686,8 @@ pub(crate) use peers::{
 };
 pub use permission_groups::PERMISSION_GROUP_OPERATIONS;
 pub(crate) use permissions::drop_display_lines;
-pub(crate) use question_ask::{is_question, question_prompt};
+pub(crate) use question_ask::is_question;
+pub(crate) use questions::question_prompt;
 pub(crate) use start_gate::host_label;
 pub use subsession_send::Delivery;
 pub use vm_boundary::vm_boundary_peer_approves;
@@ -2701,6 +2702,7 @@ impl Hub {
             codex_answer_asked: StdMutex::default(),
             launch_env: StdMutex::new(None),
             credential: StdMutex::new(None),
+            credential_set: Notify::new(),
             route_switch: AtomicBool::new(false),
             profile_respawn: AtomicBool::new(false),
             respawn_when_quiet: AtomicBool::new(false),
