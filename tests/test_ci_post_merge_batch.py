@@ -275,6 +275,30 @@ class PlanAndJudgeTest(unittest.TestCase):
         self.assertEqual(plan["base"], "c" * 40)
         self.assertEqual(pmb.plan_batch("a" * 40, runs, self.suites, lambda base: None or [], lambda rid: False)["suites"], ["web", "rust"])
 
+    def test_tip_compile_keeps_package_changes_after_a_no_verdict_batch(self) -> None:
+        suites = {
+            **self.suites,
+            "tip-test-compile": pmb.Suite("tip-test-compile", "tip.yml", ["Packages/**"], {}),
+        }
+        runs = [run(2, "b" * 40, "2026-11-21T10:00:00Z"), run(1, "c" * 40, "2026-11-21T09:00:00Z")]
+        paths = {"b" * 40: ["webviews/src/x.ts"], "c" * 40: ["Packages/Example/Tests/ExampleTests.swift"]}
+        jobs = {
+            2: [{"name": pmb.TIP_COMPILE_JOB, "conclusion": "success",
+                 "steps": [{"name": pmb.TIP_COMPILE_PASS_STEP, "conclusion": "skipped"}]}],
+            1: [{"name": pmb.TIP_COMPILE_JOB, "conclusion": "success",
+                 "steps": [{"name": pmb.TIP_COMPILE_PASS_STEP, "conclusion": "success"}]}],
+        }
+        plan = pmb.plan_batch("a" * 40, runs, suites, paths.__getitem__,
+                              tip_verified=lambda rid: pmb.tip_compile_passed(jobs[rid]))
+        self.assertEqual(plan["base"], "b" * 40)
+        self.assertEqual(plan["tip_compile_base"], "c" * 40)
+        self.assertEqual(plan["suites"], ["web", "tip-test-compile"])
+
+        plan = pmb.plan_batch("a" * 40, runs[:1], suites, paths.__getitem__,
+                              tip_verified=lambda rid: pmb.tip_compile_passed(jobs[rid]))
+        self.assertEqual(plan["tip_compile_base"], "--all")
+        self.assertEqual(plan["suites"], ["web", "tip-test-compile"])
+
     def test_job_id_matches_matrix_legs(self) -> None:
         self.assertEqual(self.suites["rust"].job_id("test (linux, 1)"), "test")
         self.assertEqual(self.suites["rust"].job_id("other"), "")
@@ -679,7 +703,10 @@ class WiringTest(unittest.TestCase):
                 # #61885 folded several Swift checks into one workflow); an expression is plan's output of its name.
                 if isinstance(v, str) and "${{" not in v:
                     continue
-                self.assertEqual(v, f"${{{{ needs.plan.outputs.{k} }}}}", f"{key}: {k}")
+                expected = f"${{{{ needs.plan.outputs.{k} }}}}"
+                if (key, k) == (pmb.TIP_COMPILE_SUITE, "base"):
+                    expected = "${{ needs.plan.outputs.tip_compile_base || needs.plan.outputs.base }}"
+                self.assertEqual(v, expected, f"{key}: {k}")
             if key == "gallery-health":
                 self.assertEqual(job["with"]["base"], "${{ needs.plan.outputs.base }}")
             self.assertNotIn("name", job, f"{key}: the caller job's name must be the suite key")
@@ -1034,6 +1061,41 @@ class DispatchProbeRetryTests(unittest.TestCase):
         with self.assertRaises(RuntimeError), unittest.mock.patch("sys.stderr"):
             pmb.dispatch_probe("o/r", "feat-cmux-next", self.probe, api=api, sleep=lambda s: None)
         self.assertEqual(calls.count("POST"), 3)
+
+
+class JudgeEarlierRunUnreadableTest(unittest.TestCase):
+    """Batch 46199718366's judge died on one earlier run's jobs read (HTTP 502, then a dropped stream) and judged nothing."""
+
+    def judge(self, bad: int):
+        args = Namespace(mode="batch", manifest=str(pmb.MANIFEST), repo="o/r", branch="feat-cmux-next", run_id="70",
+                         sha="f" * 40, reds_dir="", dry_run=True, summary=None, github_output=None)
+        seen: list = []
+
+        def run_jobs(repo, rid, api=None):
+            if int(rid) == bad:
+                raise RuntimeError(f"gh api GET repos/o/r/actions/runs/{rid}/jobs: stream error: stream ID 1; CANCEL; received from peer")
+            return []
+
+        def new_reds(sha, verdicts, runs, jobs_of, *a, **k):
+            seen.append(jobs_of(60))
+            return [], []
+
+        with mock.patch.object(pmb, "run_jobs", run_jobs), mock.patch.object(pmb, "list_runs", return_value=[]), \
+                mock.patch.object(pmb, "new_reds", new_reds), mock.patch.object(pmb, "stuck_reds", return_value=[]), \
+                mock.patch.object(pmb, "red_states", return_value=""), mock.patch("sys.stderr"):
+            return pmb.cmd_judge(args), seen
+
+    def test_an_unreadable_earlier_run_reads_as_unjudged(self) -> None:
+        code, seen = self.judge(60)
+        self.assertEqual(code, 0)
+        self.assertEqual(seen, [({}, False)])
+
+    def test_an_unreadable_own_run_still_fails_the_judge(self) -> None:
+        with self.assertRaises(RuntimeError):
+            self.judge(70)
+
+    def test_a_dropped_stream_is_a_transient_read(self) -> None:
+        self.assertTrue(pmb.TRANSIENT_READ.search("gh api GET x: stream error: stream ID 1; CANCEL; received from peer"))
 
 
 class JudgeOriginUnreadableTest(unittest.TestCase):
