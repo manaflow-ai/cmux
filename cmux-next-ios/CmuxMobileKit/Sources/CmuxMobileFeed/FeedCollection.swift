@@ -231,6 +231,12 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private(set) var cellsConfigured = 0
     /// A snapshot or a layout batch is still on its way (tests wait for it).
     var hasPendingWork: Bool { applyScheduled || batchInFlight }
+    /// Main-thread seconds spent applying changes (applyPending, commit, the background layouts' hop back):
+    /// FeedApplyCostTests reads it.
+    private(set) var applySeconds: CFTimeInterval = 0
+    /// Changed rows above the screen are laid out before they show (FEED-15). Off only in
+    /// FeedApplyCostTests, to measure the rule's cost against the one before it.
+    var laysOutRowsAboveScreen = true
     /// A prefetch is laying rows out off the main thread (tests wait for it).
     var isPrefetching: Bool { !prefetching.isEmpty }
 
@@ -487,8 +493,9 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     }
 
     private func applyPending() {
-        #if DEBUG
         let t0 = CACurrentMediaTime()
+        defer { applySeconds += CACurrentMediaTime() - t0 }
+        #if DEBUG
         defer { FeedCellTiming.log("applyPending y=\(Int(collectionView?.contentOffset.y ?? 0))", t0) }
         #endif
         applyScheduled = false
@@ -539,12 +546,27 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             commit(next, keys: keys, relayout: mounted)
             return
         }
-        // Changed rows near the screen (one screen above and below) are laid out off the main thread
-        // before the change shows; rows further away when they come in. A first load shows at once:
-        // the table asks the heights of the rows it shows, and those are laid out then.
+        // Changed rows near the screen (one screen above and below) and every changed row above the
+        // screen are laid out off the main thread before the change shows; rows further below when they
+        // come in. A row above the screen left at the table's 140 pt guess took its height later, in the
+        // table's own layout pass (`_applyContentSizeDeltaImmediately`: an accessibility walk, a scroll),
+        // and moved every row on screen by its height less 140 (FEED-15, aee7db2c). It is the same one
+        // walk of `keys` as before: a changed row before the first row on screen is above it, and only
+        // the changed rows are laid out, never the unchanged rows above.
+        // A first load shows at once: the table asks the heights of the rows it shows, and those are laid out then.
         if !shownOrder.isEmpty {
             let near = nearIDs(next)
-            let missing = keys.filter { !unchanged.contains($0.0) && near.contains($0.0) && layouts.cached($0.1) == nil }.map(\.1)
+            // Changed rows before the first row on screen are above it, when that row stays in the list
+            // (else none is known to be above the reader: a filter switch lays out what is near, as before).
+            let firstOnScreen = laysOutRowsAboveScreen ? firstRowOnScreen() : nil
+            var above: [FeedRowKey] = [], passedFirst = false
+            var missing: [FeedRowKey] = []
+            for (id, key) in keys {
+                if id == firstOnScreen { passedFirst = true }
+                guard !unchanged.contains(id), layouts.cached(key) == nil else { continue }
+                if near.contains(id) { missing.append(key) } else if !passedFirst, firstOnScreen != nil { above.append(key) }
+            }
+            if passedFirst { missing += above }
             if !missing.isEmpty { computeInBackground(missing); return }
         }
         commit(next, keys: keys, unchanged: unchanged)
@@ -554,6 +576,14 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private func mountedIDs() -> Set<String> {
         guard let collectionView, let dataSource else { return [] }
         return Set((collectionView.indexPathsForVisibleRows ?? []).filter { $0.section == 1 }.compactMap { dataSource.itemIdentifier(for: $0) })
+    }
+
+    /// The first event row with any part on screen (rows before it in the order are wholly above it).
+    private func firstRowOnScreen() -> String? {
+        guard let collectionView, let dataSource else { return nil }
+        let top = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
+        let rows = (collectionView.indexPathsForVisibleRows ?? []).filter { $0.section == 1 }.sorted()
+        return rows.first { collectionView.rectForRow(at: $0).maxY > top }.flatMap { dataSource.itemIdentifier(for: $0) }
     }
 
     /// The rows on screen and one screen above and below them, read at their places in `next` and in
@@ -579,12 +609,15 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
+                    let t0 = CACurrentMediaTime()
                     self.batchInFlight = false
                     // A layout for a key that changed meanwhile is dropped (a newer one is or will be cached).
                     let current = Dictionary((self.pending ?? []).map { ($0.id, self.key(for: $0)) }, uniquingKeysWith: { first, _ in first })
                     for layout in built where current[layout.key.item.id].map({ $0 == layout.key }) ?? true {
                         self.layouts.store(layout, for: layout.key)
                     }
+                    // applyPending counts its own time.
+                    self.applySeconds += CACurrentMediaTime() - t0
                     self.applyScheduled = true
                     self.applyPending()
                 }
