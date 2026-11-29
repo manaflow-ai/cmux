@@ -136,6 +136,42 @@ cli_env() {
   return 0
 }
 # True when the recorded pid is still that copy's process.
+# A fleet step's own keychain. A step runs with its own empty HOME (build-fleet buildEnv: HOME=<job>/home), where the
+# Security framework finds no keychain preferences and no login keychain, so the copy's first login-Keychain write
+# (the Cloud install key's Secure Enclave blob, MacInstallStore.enclave) asks SecurityAgent to create one, a dialog
+# nobody answers, and LoginKeychain's no-UI call answers -25308 instead: the copy never mints its install token and
+# every Cloud call fails "credential.mint_failed" (cloud-mvp readback run 46230376495, 2026-11-29). Pair e2e met the
+# same gap and fixed it in its own rig only (cmux_next_pair_e2e.py RigKeychain); here every side copy's launch gets
+# one. Only in a fleet step (CMUX_CI_STEP_KEY) whose HOME is not the account's, and only when that HOME has no
+# default keychain: a person's keychains, and a step HOME that has one, are never touched. The keychain is
+# HOME/Library/Keychains/login.keychain-db, unlocked with no lock timeout, its random password only in argv; it goes
+# with the step HOME. SIDE_INSTANCE_STEP_KEYCHAIN=0 turns it off; SIDE_INSTANCE_SECURITY stands in for tests.
+step_keychain() {
+  [[ "${SIDE_INSTANCE_STEP_KEYCHAIN:-1}" != 0 && -n "${CMUX_CI_STEP_KEY:-}" ]] || return 0
+  local sec="${SIDE_INSTANCE_SECURITY:-/usr/bin/security}" account home kc pw out
+  [[ -x "$sec" ]] || return 0
+  account="$(python3 -c 'import os, pwd; print(os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir))')" || return 0
+  home="$(cd "$HOME" 2>/dev/null && pwd -P)" || return 0
+  [[ "$home" != "$account" ]] || return 0
+  # The default it names, when it names one that exists (`security` prints it quoted and indented).
+  out="$("$sec" default-keychain -d user 2>/dev/null | tr -d '"' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')" || out=""
+  [[ -n "$out" && -f "$out" ]] && return 0
+  mkdir -p "$HOME/Library/Preferences" "$HOME/Library/Keychains" && chmod 700 "$HOME/Library/Preferences" "$HOME/Library/Keychains"
+  kc="$HOME/Library/Keychains/login.keychain-db"
+  pw="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
+  [[ -f "$kc" ]] || "$sec" create-keychain -p "$pw" "$kc" >/dev/null 2>&1 \
+    || { echo "side-instance: $name: the step's keychain could not be made; Keychain writes of the copy will fail" >&2; return 0; }
+  # A keychain left by an earlier launch of this step keeps its own password: unlock fails, and it is made anew.
+  if ! "$sec" unlock-keychain -p "$pw" "$kc" >/dev/null 2>&1; then
+    "$sec" delete-keychain "$kc" >/dev/null 2>&1 || true
+    "$sec" create-keychain -p "$pw" "$kc" >/dev/null 2>&1 && "$sec" unlock-keychain -p "$pw" "$kc" >/dev/null 2>&1 \
+      || { echo "side-instance: $name: the step's keychain could not be unlocked" >&2; return 0; }
+  fi
+  "$sec" set-keychain-settings "$kc" >/dev/null 2>&1 || true
+  "$sec" list-keychains -d user -s "$kc" >/dev/null 2>&1 && "$sec" default-keychain -d user -s "$kc" >/dev/null 2>&1 \
+    || { echo "side-instance: $name: the step's keychain could not be made the default" >&2; return 0; }
+  echo "$name: the step's own login keychain (its HOME had none): $kc"
+}
 running() {
   local pid; pid="$(pid_of)"; [[ -n "$pid" ]] || return 1
   local exe; exe="$(ps -o comm= -p "$pid" 2>/dev/null || true)"
@@ -272,7 +308,8 @@ park_start() {
   done
   if [[ ! -s "$ready" ]]; then
     echo "side-instance: the park display was not ready: $(tail -c 300 "$dir/park.log" 2>/dev/null)" >&2
-    pkill -f "$park/Contents/MacOS/park-display --pid-file $dir/pid" 2>/dev/null || true
+    # No kill by name: park-display ends itself when it cannot get a screen (10 s, park-display.m), and the
+    # memo below stops later starts from opening another until the Mac restarts.
     [[ -n "$boot" ]] && { mkdir -p "$root/.park-display"; echo "$park $boot" >"$memo"; }
     return 1
   fi
@@ -503,6 +540,7 @@ PY
     # --stdout/--stderr: the copy's own output, which `open` otherwise drops, so a copy that dies or hangs before
     # its socket answers says why (hot-verify.py launch_failure; a look on 2026-11-28 said only "nothing within
     # 120 s").
+    step_keychain
     rm -f "$dir/app.stdout.log" "$dir/app.stderr.log"
     open_args=(-n --stdout "$dir/app.stdout.log" --stderr "$dir/app.stderr.log")
     [[ "$placement" == front ]] || open_args+=(-g)
