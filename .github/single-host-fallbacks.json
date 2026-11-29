@@ -83,9 +83,9 @@
       "after_minutes": 5
     },
     "CI_OVERFLOW_LINUX": {
-      "fallback": "an overflow switch, not a host: unset (the default), the job takes cmux-linux, the shared owned Linux runner label (vars.CI_OVERFLOW_LINUX || 'cmux-linux'); an operator sets it to another Linux pool label only during an outage of those runners and deletes it after, which puts new runs back on cmux-linux",
+      "fallback": "an overflow switch, not a host: unset (the default), own-branch Linux jobs take cmux-linux, the label on the shared Linux runners (vars.CI_OVERFLOW_LINUX || 'cmux-linux'); an operator or the watchdog sets it only during an outage of those runners and deletes it after, which puts new runs back on cmux-linux",
       "after_minutes": 5,
-      "note": "The Linux twin of CI_OVERFLOW_MAC. Read by cmux-next-ios-verify-requeue.yml job requeue and cmux-tui-artifacts.yml job cmux-next-daemon-tests (its DAEMON_POOL defer check)."
+      "note": "Read by cmux-next-ios-verify-requeue.yml and cmux-tui-artifacts.yml (scripts/ci/one_linux_label.py)."
     },
     "CI_OVERFLOW_MAC": {
       "fallback": "an overflow switch, not a host: unset (the default), every own-branch Mac job that needs only a plain Mac with Xcode 26.6 takes cmux-mac, the label on the 60 shared Mac runners (vars.CI_OVERFLOW_MAC || 'cmux-mac'); an operator or the watchdog sets it to a bare Blacksmith macOS label only during an outage of those runners and deletes it after, which puts new runs back on cmux-mac",

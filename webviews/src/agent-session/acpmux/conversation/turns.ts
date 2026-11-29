@@ -1721,20 +1721,25 @@ export function sameShape(a: unknown, b: unknown, depth: number): boolean {
   return true;
 }
 
-/// "New since you looked" draws above the "Worked for" that holds or just precedes it, never under
-/// it: the place the person left can fall before the turn's work, inside it or at its end, and the
-/// fold draws the last two the same way, under its line. A reply or a steer between them is
-/// something the person read, so the divider stays under that.
+/// "New since you looked" rides the turn's closest "Worked for", drawn above it, wherever the place
+/// the person left falls: before the turn's work, inside it, at its end, or between their own steers
+/// and the replies around them. A line before it or after it, whichever is fewer rows away (the
+/// earlier on a tie). Leo, 2026-11-29: "ok i just saw "8 new messages" settle in between two of my
+/// steered messages instead of going on the closest worked for. new or old, doesn't matter".
+/// A turn with no "Worked for" keeps the divider where it fell.
 function sinceAboveWorked(body: AcpmuxRow[]): AcpmuxRow[] {
   const at = body.findIndex((row) => row.kind === SINCE_DIVIDER);
   if (at < 0) return body;
-  let worked = at - 1;
-  for (; worked >= 0 && body[worked]!.kind !== WORKED; worked -= 1) {
-    const row = body[worked]!;
-    if ((row.kind === "user" && !isReceivedLine(row)) || (isReply(row) && !row.foldedReply)) return body;
-  }
-  if (worked < 0) return body;
-  return [...body.slice(0, worked), body[at]!, ...body.slice(worked, at), ...body.slice(at + 1)];
+  let before = at - 1;
+  while (before >= 0 && body[before]!.kind !== WORKED) before -= 1;
+  let after = at + 1;
+  while (after < body.length && body[after]!.kind !== WORKED) after += 1;
+  const worked =
+    before >= 0 && (after >= body.length || at - before <= after - at) ? before : after < body.length ? after : -1;
+  if (worked < 0 || worked === at + 1) return body;
+  const rest = [...body.slice(0, at), ...body.slice(at + 1)];
+  const to = worked < at ? worked : worked - 1;
+  return [...rest.slice(0, to), body[at]!, ...rest.slice(to)];
 }
 
 /// The agent's replies and the person's own steers: what a turn draws as it ran, with no work to fold.
