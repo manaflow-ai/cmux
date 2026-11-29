@@ -29,14 +29,21 @@ afterEach(() => {
   delete (globalThis as { window?: unknown }).window;
 });
 
-function run(name: string, snapshot: Partial<AcpmuxSnapshot>, forkSeq: number | undefined, args = "") {
+function run(
+  name: string,
+  snapshot: Partial<AcpmuxSnapshot>,
+  forkSeq: number | undefined,
+  args = "",
+  place: { sideAvailable: boolean; tabForkable?: boolean } = { sideAvailable: true },
+  files: Parameters<typeof handleCmuxCommand>[4] = [],
+) {
   (globalThis as { window?: unknown }).window = { cmuxAcpmuxActions: actions };
   const deps = {
     snapshot: { rows: [], connection: "connected", canFork: true, ...snapshot } as AcpmuxSnapshot,
     forkSeq,
     commandState: () => ({
       summary: true,
-      sideAvailable: true,
+      ...place,
       canContinue: true,
       sideSessions: true,
       session: true,
@@ -46,7 +53,7 @@ function run(name: string, snapshot: Partial<AcpmuxSnapshot>, forkSeq: number | 
     ignoreFailure: (result: Promise<unknown>) => void result.catch(() => undefined),
     t: (key: string) => key,
   } as unknown as CmuxCommandDeps;
-  return handleCmuxCommand(deps, named(name), args);
+  return handleCmuxCommand(deps, named(name), args, false, files);
 }
 
 for (const name of ["fork", "side"]) {
@@ -76,5 +83,34 @@ for (const name of ["fork", "side"]) {
 
 test("/fork and /side with nothing to fork yet say so instead of doing nothing", () => {
   for (const name of ["fork", "side"]) expect(run(name, { isWorking: false }, undefined)).toBe("notice.forkNothingYet");
+  expect(calls).toEqual([]);
+});
+
+// Quick Chat's panel, a chat on a peer Mac: no side chat opens beside it, so a bare /fork or /side
+// forks into a new chat tab, as /fork always did there (Fork Conversation's own fork).
+const noSide = { sideAvailable: false, tabForkable: true };
+for (const name of ["fork", "side"]) {
+  test(`/${name} where no side chat opens forks a working chat into a new tab as it is now`, () => {
+    expect(run(name, { isWorking: true }, 7, "", noSide)).toBe(true);
+    expect(calls).toEqual([{ method: "chat.forkTo", params: {} }]);
+  });
+
+  test(`/${name} where no side chat opens forks an idle chat into a new tab through its latest turn`, () => {
+    expect(run(name, { isWorking: false }, 7, "", noSide)).toBe(true);
+    expect(calls).toEqual([{ method: "chat.fork", params: { throughSeq: 7 } }]);
+  });
+
+  test(`/${name} <prompt> where no side chat opens says so and forks nothing`, () => {
+    expect(run(name, { isWorking: true }, 7, "a prompt", noSide)).toBe("composer.cmuxSideUnavailable");
+    expect(run(name, { isWorking: true }, 7, "", { sideAvailable: false })).toBe("composer.cmuxSideUnavailable");
+    expect(calls).toEqual([]);
+  });
+}
+
+test("/side where no side chat opens keeps staged files and forks nothing", () => {
+  const file = { id: "a1", name: "shot.png" } as unknown as NonNullable<
+    Parameters<typeof handleCmuxCommand>[4]
+  >[number];
+  expect(run("side", { isWorking: true }, 7, "", noSide, [file])).toBe("composer.cmuxSideUnavailable");
   expect(calls).toEqual([]);
 });

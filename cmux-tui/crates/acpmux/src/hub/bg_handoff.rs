@@ -29,6 +29,10 @@ pub(super) fn handed_off(output: &str) -> bool {
         .is_some_and(|line| line.starts_with(HANDED_OFF))
 }
 
+/// What a dropped end's sent mark holds: it never reached the chat, so it is no earlier end of a
+/// loop (`bg_notify::bg_own_end_recently`).
+pub(super) const HANDED_OFF_MARK: &[u8] = b"handed-off";
+
 /// Whether task `id`'s end in `dir` is dropped rather than sent: it went well (`ok`), its chat is
 /// `idle`, and its output ends with [`HANDED_OFF`].
 /// A dropped end is marked sent at `mark`, so no restart owes it.
@@ -37,7 +41,7 @@ pub(super) fn drops_end(dir: &Path, id: &str, ok: bool, idle: bool, mark: &Path)
         let read = bg_run::read_output(dir, id, None, TAIL).unwrap_or_default();
         handed_off(&String::from_utf8_lossy(&read.data))
     };
-    if drops && let Err(e) = crate::home_fs::write(mark, b"") {
+    if drops && let Err(e) = crate::home_fs::write(mark, HANDED_OFF_MARK) {
         tracing::warn!(mark = %mark.display(), "a handed-off task end was not marked: {e}");
     }
     drops

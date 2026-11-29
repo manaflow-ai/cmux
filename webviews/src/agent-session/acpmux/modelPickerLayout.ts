@@ -30,12 +30,13 @@ export type ModelPickerProps = {
   /// vendor ("Opus 5.5") and its family ("Opus") for a narrow row; `title` names the model in the
   /// tooltip of the row's mark-only chip. Away from the row the chip shows `label`.
   chip?: { short?: string; family?: string; title?: string };
-  /// A harness switch in flight: the chip draws this harness's mark and name until it starts.
+  /// A harness switch in flight the chat does not run yet (`harness` names another): the chip draws
+  /// this harness's mark and name until it starts; one `harness` already names draws its model.
   switching?: { harness: string; name: string; mark?: string };
   /// The chip's secondary text after the model: the chosen effort, when it is not the default.
   detail?: string;
   /// The chip's logo, name and effort as one value (chipFace.ts). When given, it is what the chip
-  /// draws (a switch to another harness still draws that harness); `label`, `detail` and
+  /// draws (a switch to a harness `harness` does not name yet still draws that harness); `label`, `detail` and
   /// `detailShort` then only feed the menu.
   face?: ChipFace;
   /// How much of the context window the chat has used ("42% of context used"), shown in the

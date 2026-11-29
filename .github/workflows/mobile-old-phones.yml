@@ -39,8 +39,8 @@ on:
       CMUX_BOT_APP_KEY:
         description: The bot App's key; its token reads the phone list on the App's own quota
         required: false
-      # Declared only so the lint sees them: the dial job's environment holds the test account, and GitHub uses an
-      # environment's secret over one a caller passes, so callers pass none of these.
+      # The dial job's environment holds the test account and its value wins over a passed one, but a declared secret
+      # a caller does not pass reads empty there (run 46199225010), so callers pass both.
       CMUX_DOGFOOD_STACK_EMAIL:
         required: false
       CMUX_DOGFOOD_STACK_PASSWORD:

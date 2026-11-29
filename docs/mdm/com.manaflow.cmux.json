@@ -263,6 +263,17 @@
       "title" : "Message Layout",
       "type" : "string"
     },
+    "agentPane.display.liveLineTokens" : {
+      "default" : "off",
+      "description" : "Show how many tokens a running turn has written so far, after its time.",
+      "enum" : [
+        "off",
+        "total",
+        "split"
+      ],
+      "title" : "Tokens on the Working Line",
+      "type" : "string"
+    },
     "agentPane.display.minimap" : {
       "default" : "compact",
       "description" : "What runs down the chat's edge.",
@@ -553,6 +564,14 @@
       "maximum" : 4000,
       "minimum" : 600,
       "title" : "Shimmer Speed",
+      "type" : "number"
+    },
+    "agentPane.display.thinking.shimmerSteps" : {
+      "default" : 0,
+      "description" : "Moves the continuous shimmer in this many even steps a pass. 0 glides it smoothly.",
+      "maximum" : 120,
+      "minimum" : 0,
+      "title" : "Shimmer Steps",
       "type" : "number"
     },
     "agentPane.display.transcriptLook" : {
@@ -3919,7 +3938,15 @@
     },
     "browser.siteEngines" : {
       "default" : {
-
+        "amazon.com/gp/video" : "webkit",
+        "disneyplus.com" : "webkit",
+        "hulu.com" : "webkit",
+        "max.com" : "webkit",
+        "music.apple.com" : "webkit",
+        "netflix.com" : "webkit",
+        "primevideo.com" : "webkit",
+        "spotify.com" : "webkit",
+        "tv.apple.com" : "webkit"
       },
       "description" : "Sites that always open in chromium or webkit, such as spotify.com.",
       "properties" : {
@@ -4143,8 +4170,8 @@
       "type" : "boolean"
     },
     "cloud.useMyGitHubLogin" : {
-      "default" : false,
-      "description" : "Cloud machines use the cmux GitHub App by default. Turn this on to share this Mac’s personal GitHub CLI login with machines you start. To remove a shared login, run cmux github login forget on that machine.",
+      "default" : true,
+      "description" : "Cloud machines you start use this Mac’s GitHub CLI login for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine.",
       "title" : "Use My GitHub Login on Cloud Machines",
       "type" : "boolean"
     },
@@ -5425,16 +5452,16 @@
       "title" : "Claude Code and Codex Customization",
       "type" : "boolean"
     },
-    "labs.automations" : {
-      "default" : false,
-      "description" : "Show the cloud automations and webhook editor in Settings. Still being shaped.",
-      "title" : "Automations",
-      "type" : "boolean"
-    },
     "labs.appStore" : {
       "default" : false,
       "description" : "Browse, install and update apps for cmux. Still being shaped.",
       "title" : "Show App Store",
+      "type" : "boolean"
+    },
+    "labs.automations" : {
+      "default" : false,
+      "description" : "Show the cloud automations and webhook editor in Settings. Still being shaped.",
+      "title" : "Automations",
       "type" : "boolean"
     },
     "labs.bundledCodexAppServer" : {
@@ -8434,6 +8461,12 @@
       ],
       "title" : "Update Channel",
       "type" : "string"
+    },
+    "updates.checkExtensions" : {
+      "default" : false,
+      "description" : "Checks your installed extensions for new versions every few hours and sends a notification when one is available.",
+      "title" : "Check for Extension Updates",
+      "type" : "boolean"
     },
     "updates.checkIntervalSeconds" : {
       "default" : 3600,
