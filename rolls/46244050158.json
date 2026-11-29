@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46244050158",
+  "recorded_at": "2026-11-29T09:42:52Z",
+  "reason": "image inputs changed in 36d808c2db8af37316cf8793d00bb951f759c4cc..fbab1c49272cc269670fef9daab7c0ba35814ac9; cmux-tui c467467fae34, the commit the Cloud machine channel serves (pinned c84b5e14b976)",
+  "dry_run": false,
+  "cmux_tui": "c467467fae34a5f1ea009d9a90391a33e7664d66",
+  "fixes": [
+    {
+      "sha": "fbab1c49272cc269670fef9daab7c0ba35814ac9",
+      "mergedAt": "2026-11-29T08:44:40Z",
+      "subject": "cloud image probe: record where Chrome is stuck when the browser host's first call times out (roll 46234670709) (#67224)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-29T09:42:52Z",
+    "snapshot_id": "sh-be9b9d41c923465ebed46e05710f6cc0",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46244050158): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "517e297eeafb7cf25bd8c9c1bf5ab84c4ad5592a",
+    "image": "cloud-native-auto-c467467f-46244050158-1",
+    "revision": "ci-46244050158-1",
+    "at": "2026-11-29T09:42:52Z"
+  },
+  "rolled_back": false
+}
