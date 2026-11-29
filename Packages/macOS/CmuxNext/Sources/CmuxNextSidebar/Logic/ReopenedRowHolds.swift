@@ -13,7 +13,8 @@ public import Observation
 /// enters at its old place as one new row, and no other row moves or hides.
 @MainActor @Observable
 public final class ReopenedRowHolds {
-    /// How long a hold waits for the document to show the commit at most: a row is never kept out for longer.
+    /// How long a hold waits, after the reopen's reply, for the document to show the commit. The hold starts before the
+    /// request, so a row stays out for the request plus at most this; a failed request releases at once.
     public static let limit: Duration = .seconds(1)
 
     public struct Hold: Equatable, Sendable {
@@ -64,11 +65,11 @@ public final class ReopenedRowHolds {
 
     /// Releases `id` once `applied` returns (the store holds everything the daemon committed before the reopen's
     /// reply: its workspaces, their personal rows and the document's move) and `catchingUp` is false (the sidebar
-    /// document shows it); at `limit` at the latest.
+    /// document shows it); at `limit` after this call (the reply) at the latest.
     public func release(_ id: Int, after applied: @escaping @MainActor @Sendable () async -> Void,
                         catchingUp: @escaping @MainActor @Sendable () -> Bool) {
         // task-owner: ReopenedRowHolds (one per reopen); ends at the document's catch-up or the limit, whichever is first.
-        // main-hop-allow: one per Cmd-Shift-T; it waits off the frame and its main work is one array removal, at 1 s at most.
+        // main-hop-allow: one per Cmd-Shift-T; it waits off the frame and its main work is one array removal, at `limit` after the reply at most.
         let placed = Task { @MainActor [weak self] in
             await applied()
             let (caught, later) = ObservationStream<Bool>.current { !catchingUp() }
