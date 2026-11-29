@@ -1652,7 +1652,7 @@ try {
     ],
     configFile: path.join(webviews, "vite.config.acpmux-pane.mjs"),
     // PROFILE=1 keeps names, so the adopt profile names the pane's own functions.
-    build: { outDir: out, emptyOutDir: true, ...(PROFILE || process.env.RENDER_TRACE === "1" ? { minify: false } : {}) },
+    build: { outDir: out, emptyOutDir: true, ...(PROFILE ? { minify: false } : {}) },
     logLevel: "error",
   });
   const bundle = async (entry: string): Promise<string> => {
@@ -2287,7 +2287,6 @@ try {
         polling: 250,
       });
       if (castCdp) await castCdp.send("Page.stopScreencast").catch(() => undefined);
-      if (process.env.RENDER_TRACE === "1") console.log("PANE_TRACE " + JSON.stringify(await page.evaluate(() => (window as unknown as { __paneTrace?: unknown[] }).__paneTrace ?? [])));
       if (TRACE) console.log(`${mode} relaunch bottom band:\n  ${(await page.evaluate(bottomBand)).join("\n  ")}`);
       if (WIRE_TRACE) {
         // The page's own launch marks (perf.ts `launchTimeline`), on the same clock as the wire lines.
