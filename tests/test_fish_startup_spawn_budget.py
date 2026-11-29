@@ -358,6 +358,9 @@ _cmux_tmux_publish_cmux_environment
         live_tmpdir = root / "tmux-live"
         live_tmpdir.mkdir()
         live_env = dict(os.environ, TMUX_TMPDIR=str(live_tmpdir))
+        # An inherited TMUX names the caller's server, which tmux prefers over
+        # TMUX_TMPDIR; the kill-server cleanup below would then end it.
+        live_env.pop("TMUX", None)
         started = subprocess.run(
             [tmux_bin, "new-session", "-d", "-s", "cmux-fish-batch-test"],
             env=live_env,
