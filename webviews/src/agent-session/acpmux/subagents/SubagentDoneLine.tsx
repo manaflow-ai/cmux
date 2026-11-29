@@ -178,7 +178,8 @@ function DoneLine({
   const label = t(labelKey, { name });
   const reasonKey = agent.state === "cancelled" && agent.stopReason ? STOP_REASON_LABEL[agent.stopReason] : undefined;
   // Its own time once ended; none when its start and end were stamped at one moment.
-  const time = spanDuration(t, elapsed(agent, agent.endedAt ?? row.at));
+  // None when its start is unknown (subagent.ts `startUnknown`).
+  const time = agent.startUnknown ? undefined : spanDuration(t, elapsed(agent, agent.endedAt ?? row.at));
   // A sub-session's failure is on its own session row.
   const error = agent.state === "failed" ? (agent.error ?? child?.error) : undefined;
   // While acpmux retries it, or settles whether it will, Restart would run it a second time.
