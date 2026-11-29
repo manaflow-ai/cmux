@@ -62,6 +62,8 @@ pub enum Ask {
     McpCall(Box<Result<super::mcp_call::McpCall, String>>),
     /// `cmux machine request` as this machine (`machine_request.rs`).
     MachineRequest(Box<Result<super::machine_request::MachineAsk, String>>),
+    /// `cmux machine replace` as this machine (`machine_replace.rs`).
+    MachineReplace(Box<Result<super::machine_replace::ReplaceAsk, String>>),
     Handoff(Result<HandoffReport, String>),
     /// A fresh chat's agent home pull before its harness spawns (`agent_home_pull.rs`): the
     /// bearer is minted here, the pull runs on its own thread.
@@ -185,6 +187,9 @@ fn run<H: Http>(rx: &Receiver<Msg<H>>, stop: &Arc<Stop>, now: fn() -> u64, log: 
                         Ask::McpCall(ask) => answer_mcp(client.as_deref_mut(), *ask, now()),
                         Ask::MachineRequest(ask) => {
                             answer_machine_request(client.as_deref_mut(), *ask, now())
+                        }
+                        Ask::MachineReplace(ask) => {
+                            answer_machine_replace(client.as_deref_mut(), *ask, now())
                         }
                         Ask::AppsListener(port, proc_root) => {
                             let peer = super::apps_call::peer_uid(&stream);
@@ -345,6 +350,22 @@ pub fn answer_machine_request<H: Http>(
         return github::refusal("vm.unbound", "this machine is not bound to cmux Cloud yet");
     };
     client.machine_request(&ask, now_wall_ms)
+}
+
+/// One machine replace, sent off the agent poll loop like the machine request.
+pub fn answer_machine_replace<H: Http>(
+    client: Option<&mut CloudClient<H>>,
+    ask: Result<super::machine_replace::ReplaceAsk, String>,
+    now_wall_ms: u64,
+) -> Value {
+    let ask = match ask {
+        Ok(ask) => ask,
+        Err(why) => return github::refusal("request.invalid", &why),
+    };
+    let Some(client) = client else {
+        return github::refusal("vm.unbound", "this machine is not bound to cmux Cloud yet");
+    };
+    client.machine_replace(&ask, now_wall_ms)
 }
 
 /// One hosted MCP message, sent off the agent poll loop like the apps routes.

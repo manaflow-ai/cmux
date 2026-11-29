@@ -28,6 +28,13 @@ use serde::Serialize;
 /// to `cmux machine --help` (cmux-tui `MACHINE_HELP`) flips it.
 pub const MACHINE_REQUEST_ON_THIS_BUILD: bool = true;
 
+/// Whether cmux Cloud answers `cmux machine replace` (cmux-platform's `cloud.vm.machine.replace`
+/// handler). The card names the command only once it does.
+pub const MACHINE_REPLACE_ON_THIS_BUILD: bool = false;
+
+/// The break-glass for a wedged machine (RFD 0214 sections 9 and 13).
+pub const REPLACE_COMMAND: &str = "cmux machine replace --for \"what is wedged\"";
+
 /// How an agent asks for more than it has.
 pub const REQUEST_COMMAND: &str =
     "cmux machine request --vcpu N --mem M [--fanout K] [--kind mac|gpu] --for \"why\" --until ...";
@@ -192,6 +199,11 @@ impl CanGet {
             out.push_str(&format!(
                 " is not on this build yet; until it is, {}.\n",
                 self.request.until_then
+            ));
+        }
+        if MACHINE_REPLACE_ON_THIS_BUILD {
+            out.push_str(&format!(
+                "- Cloud machine wedged: `{REPLACE_COMMAND}` makes a fresh one from its disk, the same size; the old one is stopped, kept.\n"
             ));
         }
         out

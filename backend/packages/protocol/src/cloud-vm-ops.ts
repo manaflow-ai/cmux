@@ -167,4 +167,29 @@ export const CloudVmMachineRequest = vmDef(
   "Ask for more capacity for the work this machine runs: grows it live within the creator's plan, or says what it takes (over the plan, a kind not offered); past one machine, makes a fan-out of K machines and answers its handle (each machine's id). Never waits for a machine to be ready."
 )
 
-export const cloudVmOps = [CloudVmSelfGet, CloudVmNetworkPolicy, CloudVmReceiverLifecycle, CloudVmStatusReport, CloudVmEventEmit, CloudVmAttentionEmit, CloudVmMachineRequest] as const
+/**
+ * `cmux machine replace` from the agent on a wedged Cloud machine (RFD 0214 sections 9 and 13; Leo, 2026-11-29: "it has a
+ * few break in case of glass type things if it needs"). The platform makes a fresh VM from this machine's disk (its
+ * snapshot), the same size and creator, then stops the old one (kept, not deleted). One `cloud.vm.machine.replace` audit
+ * line per call: who, why, size, $/h, outcome.
+ */
+export const CloudVmMachineReplace = vmDef(
+  "cloud.vm.machine.replace",
+  "mutation",
+  Schema.Struct({
+    machine: MachineId,
+    for: Short(500)
+  }),
+  Schema.Struct({
+    outcome: Schema.Literals(["replaced", "refused", "unavailable"]),
+    message: Schema.String,
+    old_machine: Schema.String,
+    machine: Schema.optionalKey(Schema.String),
+    size: Schema.optionalKey(Schema.Struct({ name: Schema.optionalKey(Schema.String), vcpu: Schema.Number, mem_gib: Schema.Number })),
+    usd_per_hour: Schema.optionalKey(Schema.Number),
+    code: Schema.optionalKey(Schema.String)
+  }),
+  "Replace this wedged machine: a fresh VM from its disk (snapshot), the same size and creator; the old one is stopped, not deleted. Answers the new machine's id."
+)
+
+export const cloudVmOps = [CloudVmSelfGet, CloudVmNetworkPolicy, CloudVmReceiverLifecycle, CloudVmStatusReport, CloudVmEventEmit, CloudVmAttentionEmit, CloudVmMachineRequest, CloudVmMachineReplace] as const

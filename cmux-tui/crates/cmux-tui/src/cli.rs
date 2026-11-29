@@ -315,6 +315,7 @@ mod machine_link;
 #[cfg(unix)]
 mod machine_list_reads;
 #[cfg(unix)]
+mod machine_replace;
 mod machine_request;
 #[cfg(unix)]
 mod mobile_pair_requests;
@@ -1230,6 +1231,7 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| cloud_auth_handoff_relay::run_if_requested(args))
         .or_else(|| cloud_install_post::run_if_requested(args))
         .or_else(|| machine_request::run_if_requested(args))
+        .or_else(|| machine_replace::run_if_requested(args))
         .or_else(|| machine_link::run_if_requested(args))
         .or_else(|| mobile_pair_requests::run_if_requested(args))
         .or_else(|| machine_join::run_if_requested(args))
@@ -2099,6 +2101,8 @@ USAGE
   cmux machine <selector> session list
   cmux machine <selector> session <selector> open
   cmux machine request --vcpu N [--mem GIB] [--fanout K] [--kind linux|mac|gpu] --for \"why\" [--until DONE|2h] [--json]
+  cmux machine request --vcpu N --for WHY   (on a Cloud machine: more capacity)
+  cmux machine replace --for WHY            (on a Cloud machine: a fresh one from this disk)
 ";
 
 const SESSION_HELP_PREFIX: &str = "\

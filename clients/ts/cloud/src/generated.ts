@@ -2632,6 +2632,26 @@ export interface CloudOps {
       readonly delivered: boolean
     }
   }
+  /** Replace this wedged machine: a fresh VM from its disk (snapshot), the same size and creator; the old one is stopped, not deleted. Answers the new machine's id. No idempotency key: a report or event is a fresh fact and nothing replays. VM installs only (kind vm, grant vm-self, its own bound machine). */
+  readonly "cloud.vm.machine.replace": {
+    readonly params: {
+      readonly machine: MachineId
+      readonly for: string
+    }
+    readonly result: {
+      readonly outcome: "replaced" | "refused" | "unavailable"
+      readonly message: string
+      readonly old_machine: string
+      readonly machine?: string
+      readonly size?: {
+        readonly name?: string
+        readonly vcpu: number | "Infinity" | "-Infinity" | "NaN"
+        readonly mem_gib: number | "Infinity" | "-Infinity" | "NaN"
+      }
+      readonly usd_per_hour?: number | "Infinity" | "-Infinity" | "NaN"
+      readonly code?: string
+    }
+  }
   /** Ask for more capacity for the work this machine runs: grows it live within the creator's plan, or says what it takes (over the plan, a kind not offered); past one machine, makes a fan-out of K machines and answers its handle (each machine's id). Never waits for a machine to be ready. No idempotency key: a report or event is a fresh fact and nothing replays. VM installs only (kind vm, grant vm-self, its own bound machine). */
   readonly "cloud.vm.machine.request": {
     readonly params: {
@@ -4957,6 +4977,7 @@ export const cloudOpMeta = {
   "cloud.usage.current": { class: "read", idempotency: "forbidden", owner: "cloud:CloudDO", risk: "read" },
   "cloud.vm.attention.emit": { class: "mutation", idempotency: "none", owner: "cloud:CloudDO", risk: "execute" },
   "cloud.vm.event.emit": { class: "mutation", idempotency: "none", owner: "cloud:CloudDO", risk: "execute" },
+  "cloud.vm.machine.replace": { class: "mutation", idempotency: "none", owner: "cloud:CloudDO", risk: "execute" },
   "cloud.vm.machine.request": { class: "mutation", idempotency: "none", owner: "cloud:CloudDO", risk: "execute" },
   "cloud.vm.network_policy": { class: "read", idempotency: "forbidden", owner: "cloud:CloudDO", risk: "read" },
   "cloud.vm.receiver.lifecycle": { class: "mutation", idempotency: "none", owner: "cloud:CloudDO", risk: "execute" },

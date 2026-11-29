@@ -45,6 +45,16 @@ Agents can call the `machine_request` tool (acpmux MCP) instead. The answer come
 
 Sizes: sm 2/4, md 4/8, lg 8/16, lgx 12/24, xl 16/32, 2xl 32/64 (vCPU / GiB).
 `cmux machine request --help` has the rest.
+
+## Machine wedged?
+
+```
+cmux machine replace --for \"docker daemon hangs, reboot did not help\"
+```
+
+A fresh machine is made from this one's disk, the same size; this one is stopped, not deleted.
+Your files come along; running processes and this session do not. The answer names the new
+machine. Agents can call the `machine_replace` tool (acpmux MCP) instead.
 "
     )
 }

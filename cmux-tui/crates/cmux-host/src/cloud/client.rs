@@ -860,6 +860,18 @@ impl<H: Http> CloudClient<H> {
         super::machine_request::reply_for(&answer)
     }
 
+    /// `cmux machine replace` as this machine's `vm` install (`machine_replace.rs`, checked
+    /// before it gets here): the op names this machine, never the caller's.
+    pub fn machine_replace(
+        &mut self,
+        ask: &super::machine_replace::ReplaceAsk,
+        now_wall_ms: u64,
+    ) -> Value {
+        let request = super::machine_replace::request(ask, &self.bound.machine);
+        let answer = self.op(&request, now_wall_ms);
+        super::machine_replace::reply_for(&answer)
+    }
+
     /// One MCP message to the platform's `/mcp` as this machine's `vm` install (`mcp_call.rs`,
     /// checked before it gets here). A 401 drops the cached bearer and retries once.
     pub fn mcp_call(&mut self, call: &super::mcp_call::McpCall, now_wall_ms: u64) -> Value {

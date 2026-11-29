@@ -1596,6 +1596,10 @@ fn agent_ask(line: &str, paths: &Paths) -> Option<Ask> {
         let ask = super::machine_request::check_ask(ask);
         return Some(Ask::MachineRequest(Box::new(ask)));
     }
+    if let Some(ask) = msg.get(super::machine_replace::REQUEST_KEY) {
+        let ask = super::machine_replace::check_ask(ask);
+        return Some(Ask::MachineReplace(Box::new(ask)));
+    }
     if let Some(ask) = msg.get(super::mcp_call::CALL_KEY) {
         return Some(Ask::McpCall(Box::new(super::mcp_call::check_call(ask))));
     }

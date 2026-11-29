@@ -106,7 +106,8 @@ fn the_tools_say_they_message_other_sessions_instead_of_the_shell() {
             "machine_read",
             "machine_edit",
             "machine_exec",
-            "machine_request"
+            "machine_request",
+            "machine_replace"
         ]
     );
     let send = tools[0]["description"].as_str().unwrap();
