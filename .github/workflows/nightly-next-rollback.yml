@@ -241,6 +241,5 @@ jobs:
         if: always() && steps.mirror-action.outputs.ready == 'true'
         shell: bash
         run: |
-          for d in "$GITHUB_WORKSPACE"; do
-            if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
-          done
+          d="$GITHUB_WORKSPACE"
+          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
