@@ -2008,6 +2008,9 @@ async fn dispatch_method(
             let disallowed_tools = disallowed_tools::disallowed_tools(meta)?;
             let additional_directories = crate::hub::additional_dirs::requested(&params).await?;
             let stop_condition = crate::hub::stop_condition::requested(meta)?;
+            // The role addresses it claims as it starts (`hub/start_roles.rs`), checked before
+            // anything is made.
+            let start_roles = crate::hub::start_roles::requested(meta)?;
             // Read-only work in a folder not trusted (`hub/restricted.rs`): review, or narrower.
             let restricted = crate::hub::restricted::requested(meta)?;
             let policy =
@@ -2167,6 +2170,9 @@ async fn dispatch_method(
                 && !tags.is_empty()
             {
                 hub.set_tags(&s, Some(tags), &[], None);
+            }
+            if !start_roles.is_empty() {
+                hub.claim_start_roles(&s, &start_roles);
             }
             if remote_start {
                 let peer = super::remote_guard::settles_as_peer(conn.origin, conn.auth, &params);

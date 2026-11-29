@@ -151,6 +151,7 @@ pub const ACPMUX_REQUEST_META: &[&str] = &[
     "requireFullAccess",
     "resend",
     "restricted",
+    "roles",
     "route",
     "senderHarness",
     "senderHarnessChecked",

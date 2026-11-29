@@ -91,6 +91,7 @@ const TAKES_VALUE: &[&str] = &[
     "--name",
     "--target",
     "--timeout",
+    "--topic",
 ];
 
 /// Which machine the chat starts on.
@@ -138,6 +139,9 @@ pub(super) struct Request {
     /// `--make-room`: at a machine cap, free the machine the refusal offers (cap.rs [`cap::room`])
     /// and start again once.
     pub make_room: bool,
+    /// `--topic T`: the role address (`topic:T`) the chat claims on its machine once it started
+    /// (chat_start/topic.rs), so every sender reaches it by one address.
+    pub topic: Option<String>,
     /// A deadline a caller already holds (the carrier fault drill's one `--timeout`): every step is bounded by it,
     /// with or without a prompt and `--wait`. `None`: [`Deadline::of`] reads `--timeout` from the run's start.
     pub until: Option<Instant>,
@@ -263,6 +267,7 @@ pub(super) fn send_existing(
         wait,
         timeout: timeout.unwrap_or(DEFAULT_TIMEOUT).min(MAX_TIMEOUT),
         make_room: false,
+        topic: None,
         until: None,
         allow_large: false,
         timings: false,
@@ -378,6 +383,7 @@ pub(super) fn wait_on(
         wait: true,
         timeout: timeout.min(MAX_TIMEOUT),
         make_room: false,
+        topic: None,
         account: None,
         until: None,
         allow_large: false,
@@ -566,6 +572,7 @@ pub(super) fn parse(
     let mut target = None;
     let mut wait = false;
     let mut make_room = false;
+    let mut topic = None;
     let mut allow_large = false;
     let mut timings = false;
     let mut no_focus = false;
@@ -605,6 +612,7 @@ pub(super) fn parse(
             "--account" => account = Some(value()?),
             "--name" => name = Some(value()?),
             "--target" => target = Some(value()?),
+            "--topic" => topic = Some(super::chat_start::topic::address(&value()?)?),
             "--timeout" => {
                 timeout = super::chat_send::timeout_value(&value()?)?.min(MAX_TIMEOUT);
             }
@@ -716,6 +724,7 @@ pub(super) fn parse(
         wait,
         timeout,
         make_room,
+        topic,
         until: None,
         allow_large,
         timings,
@@ -1974,6 +1983,12 @@ fn steps(
     if let Err(outcome) = apply_settings(runner, request, machine_id, session, &answer, deadline) {
         return outcome;
     }
+    // `--topic`: the chat claims its address on the machine before its first prompt goes.
+    if let Some(address) = request.topic.as_deref() {
+        use super::chat_start::topic;
+        let exec = |script: &str| exec(runner, machine_id, script);
+        topic::claim_on_machine(exec, GUEST_PRELUDE, address, session, &mut answer);
+    }
 
     let Some(prompt) = request.prompt.as_deref() else {
         // No prompt: the chat is ready once start-session returned; `--wait` has no turn to wait on.
@@ -2411,6 +2426,7 @@ pub(super) fn send(
         wait: false,
         timeout: DEFAULT_TIMEOUT,
         make_room: false,
+        topic: None,
         until: None,
         allow_large: false,
         timings: false,

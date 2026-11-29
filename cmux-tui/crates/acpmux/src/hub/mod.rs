@@ -421,6 +421,7 @@ mod start_gate;
 pub(crate) mod start_mode;
 mod start_mode_state;
 mod start_retry;
+pub(crate) mod start_roles;
 mod start_watch;
 mod startup;
 #[cfg(test)]
