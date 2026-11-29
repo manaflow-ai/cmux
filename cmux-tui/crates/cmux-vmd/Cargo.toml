@@ -16,10 +16,17 @@ cmux-egress.workspace = true
 async-trait.workspace = true
 axum.workspace = true
 base64.workspace = true
+bytes.workspace = true
 chrono.workspace = true
 cmux-process.workspace = true
 cmux-scope.workspace = true
 cmux-tui-machine-protocol.workspace = true
+# The edge proxy: the host's edge CA and leaf certificates, and the OS trust roots upstream.
+cmux-vault-egress.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util = { workspace = true, features = ["service", "tokio"] }
 libc.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
@@ -27,8 +34,12 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tokio.workspace = true
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 uuid.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
+futures-util.workspace = true
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem"] }
 cmux-egress = { workspace = true, features = ["capture"] }
 tokio.workspace = true

@@ -1748,8 +1748,12 @@ function AccessMenu({
     ? { id: value, name: t(PICKER_LABELS.approvesAll), icon: "shield-alert" }
     : reportedMode;
   const fullAccess = answeredForYou || unrestricted(value);
-  // The label reserves the longest mode name (composerLocation.css draws it unseen under the shown one), so picking a mode never resizes the chip or moves the model chip (Leo, cmux#53226: "the model picker doesn't move around and stuff
-  // when i select cloud, change modes and stuff"). A wider mode at 400 px once shortened the model's level to "Med".
+  // The row's fit counts the room of the longest name a pick can show (`.acpmux-mode-room`,
+  // composerRowFit.ts), so picking another mode never changes the row's forms: the model chip stays
+  // where it is (Leo, cmux#53226: "the model picker doesn't move around and stuff when i select
+  // cloud, change modes and stuff"; a wider mode at 400 px took the row's room, and the row's fit
+  // shortened the model's level to "Med" to make it). The chip itself hugs its label, its chevron
+  // right after it: the label no longer holds that room as blank space ("Auto      ⌄", cmux#68790).
   const widest = [...modes.map((choice) => choice.name), offMenu?.name, currentMode?.name].reduce<string>(
     (longest, name) => (name && name.length > longest.length ? name : longest),
     "",
@@ -1844,8 +1848,10 @@ function AccessMenu({
           aria-haspopup="menu"
         >
           <ModeIcon modeId={value} icon={currentMode?.icon} />
-          <span className="acpmux-mode-text" data-fit-part="access" data-fit-forms="full" data-widest={widest}>
+          <span className="acpmux-mode-text" data-fit-part="access" data-fit-forms="full">
             {currentMode?.name ?? label}
+            {/* The longest name, unseen and out of the row: the row's fit counts its room, the chip hugs its label. */}
+            <span className="acpmux-mode-room" data-label={widest} aria-hidden="true" />
           </span>
           <ChevronIcon />
         </MenuButton>
