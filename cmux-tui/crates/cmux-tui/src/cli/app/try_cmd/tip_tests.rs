@@ -138,11 +138,11 @@ fn lease_takes_the_freshest_idle_slot_and_records_phases() {
     keep_once(&store, &host, 3).unwrap();
     keep_once(&store, &host, 3).unwrap();
     let first = lease(&store, &host, Some("me".into())).unwrap();
-    assert_eq!(first["slot"], "tip-1");
+    assert_eq!(first["copy"], "tip-1");
     assert_eq!(first["stale"], false);
     assert!(first.pointer("/lease/phases_ms/total").and_then(Value::as_u64).is_some());
     let second = lease(&store, &host, None).unwrap();
-    assert_eq!(second["slot"], "tip-2");
+    assert_eq!(second["copy"], "tip-2");
     let pool = store.read().unwrap();
     assert_eq!(pool.slots[0].state, State::Leased);
     assert_eq!(pool.slots[0].holder.as_deref(), Some("me"));
@@ -181,7 +181,7 @@ fn a_slot_that_stops_answering_is_skipped_and_reset() {
     keep_once(&store, &host, 2).unwrap();
     host.dead_sockets.borrow_mut().push("/tmp/tip-1.sock".into());
     let leased = lease(&store, &host, None).unwrap();
-    assert_eq!(leased["slot"], "tip-2");
+    assert_eq!(leased["copy"], "tip-2");
     assert_eq!(store.read().unwrap().slots[0].state, State::Missing);
 }
 
