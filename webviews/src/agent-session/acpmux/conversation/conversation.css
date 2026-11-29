@@ -7144,6 +7144,29 @@ a.cv-sha:focus-visible {
     opacity: 1;
   }
 }
+/* `cv-enter` at its ease-out (cubic-bezier(0, 0, 0.58, 1)) values, three jumps between each: a streamed
+   block's entrance (`.cv-enter` below says why stepped). */
+@keyframes cv-enter-stepped {
+  0% {
+    opacity: 0;
+    animation-timing-function: steps(3, end);
+  }
+  25% {
+    opacity: 0.378;
+    animation-timing-function: steps(3, end);
+  }
+  50% {
+    opacity: 0.685;
+    animation-timing-function: steps(3, end);
+  }
+  75% {
+    opacity: 0.907;
+    animation-timing-function: steps(3, end);
+  }
+  100% {
+    opacity: 1;
+  }
+}
 /* The recap card's live entrances (the rules under prefers-reduced-motion: no-preference). */
 @keyframes cv-recap-rise {
   from {
@@ -7201,8 +7224,14 @@ a.cv-sha:focus-visible {
      streaming reply: a key typed under the stream painted in 36 to 38 ms at p95 against 16 at rest
      (Leo: "improve performance (chat, everything related)"). The fresh words and a table's rows below
      end the same way. */
+  /* Stepped, not smooth: while a smooth fade of a streamed block ran, WebKit spent a key typed in the
+     composer 6 ms more to paint (composer-typing L1 webkit, to_paint p95 32 -> 26; L3, 100k rows,
+     31 -> 25.5), and a reply starts a block about every 300 ms. Any jump timing kept that cost off,
+     3 to 5 steps alike, so the fade takes 12: the ease-out curve's own values at each quarter, three
+     steps in each, frame-paced at the arrival's 180 ms (Leo: "improve performance (chat, everything
+     related)"). */
   .cv-enter {
-    animation: cv-enter var(--agent-motion-arrive, 80ms) var(--agent-ease-out, ease-out) backwards;
+    animation: cv-enter-stepped var(--agent-motion-arrive, 80ms) linear backwards;
   }
   /* A row's entry holds nothing once it ends (backwards, not both): its end is the row's own rest
      (opacity 1, no translate), and a translate held past it would win over the one a row's glide
