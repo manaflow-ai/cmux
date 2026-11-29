@@ -85,8 +85,8 @@ jobs:
     # head's ready-to-land or full-ci labeled event requests; with either 0, opened and synchronize do, as before.
     if: ${{ github.event_name == 'pull_request' && github.repository == 'manaflow-ai/cmux' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' && format('{0}', vars.CI_IOS_VERIFY_PROOF) != '0' && ((github.event.action == 'labeled' && github.event.pull_request.draft != true && (vars.CI_HEAVY_AT_LAND || '1') != '0' && (vars.CI_IOS_VERIFY_AT_LAND || '1') != '0') || (github.event.action != 'labeled' && ((vars.CI_HEAVY_AT_LAND || '1') == '0' || (vars.CI_IOS_VERIFY_AT_LAND || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: cmux-linux
-    # The dispatch may wait out a whole hour's quota window (IOS_VERIFY_RESET_WAIT_S), so 70.
-    timeout-minutes: 70
+    # A spent pool parks the head (below) instead of holding this runner until its reset, so 10.
+    timeout-minutes: 10
     permissions:
       actions: write
     concurrency:
@@ -110,6 +110,7 @@ jobs:
           repositories: ${{ github.event.repository.name }}
           permission-actions: write
       - name: Dispatch the verify run on feat-cmux-next
+        id: dispatch
         env:
           # Each its own API hour, tried in order: github.token, the cmux-bot App, then the quota-goblin CI pool tokens
           # (CI_POOL_TOKEN_1/2), so a spent hour on two identities still dispatches before any wait. A missing one drops
@@ -118,9 +119,9 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           SHA: ${{ github.event.pull_request.head.sha }}
-          # A whole hourly window and a minute: a spent pool returns only at its reset, which can be 60 min away,
-          # and the job stays in progress (pending), never red, while it waits.
-          IOS_VERIFY_RESET_WAIT_S: '3660'
+          # A reset this close is cheaper to wait for than to park. Past it the head parks: the request held a
+          # cmux-linux runner asleep up to an hour per PR (05:05-06:23Z 11-29: 13 such jobs, 154 runner-min of 162).
+          IOS_VERIFY_RESET_WAIT_S: '120'
         run: |
           set -uo pipefail
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::bad head $SHA"; exit 1; }
@@ -159,24 +160,39 @@ jobs:
             echo "::error title=cmux ios verify (auto)::$1; rerun this job's failed jobs, or run \`cmux ios verify --pr $PR\`"
             exit 1
           }
+          # Every pool spent past a short wait: park the head under the key cmux-next-ios-verify-requeue.yml lists
+          # (no fleet step yet, so ids `none`); its 20-min pass dispatches the head once a pool has room again.
+          park() {
+            : > "$RUNNER_TEMP/ios-verify-parked"
+            echo "parked=ios-verify-parked-$PR-$SHA-none" >> "$GITHUB_OUTPUT"
+            echo "::notice title=cmux ios verify (auto)::$1; parked #$PR at ${SHA:0:12} for cmux-next-ios-verify-requeue.yml"
+            echo "### cmux ios verify #$PR at ${SHA:0:12}: parked ($1); cmux-next-ios-verify-requeue.yml dispatches it again every 20 min" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
           for try in 1 2 3; do
             dispatch && requested
-            # Every pool spent: each returns only at its reset. Wait for the soonest (bounded by a whole window),
-            # once; the job is in progress meanwhile, so the head reads pending, not red.
+            # Every pool spent: each returns only at its reset. A reset within IOS_VERIFY_RESET_WAIT_S is waited
+            # for, once; any other parks the head, so the runner goes back and the head still gets its run.
             if grep -qi 'rate limit' "$err"; then
               reset="$(spent_reset)"
-              [ "${reset:-0}" -gt 0 ] 2>/dev/null || refused "rate limit spent and its reset time unreadable"
+              [ "${reset:-0}" -gt 0 ] 2>/dev/null || park "rate limit spent and its reset time unreadable"
               wait_s=$(( reset - $(date +%s) + 5 ))
               [ "$wait_s" -le "$IOS_VERIFY_RESET_WAIT_S" ] \
-                || refused "rate limit spent; it resets in ${wait_s}s, past the ${IOS_VERIFY_RESET_WAIT_S}s bound"
+                || park "rate limit spent; it resets in ${wait_s}s, past the ${IOS_VERIFY_RESET_WAIT_S}s wait"
               echo "::notice title=cmux ios verify (auto)::every token's rate limit is spent; waiting ${wait_s}s for the soonest reset, then dispatching once more"
               [ "$wait_s" -le 0 ] || sleep "$wait_s"
-              dispatch || refused "rate limit still refused after waiting ${wait_s}s for its reset"
+              dispatch || park "rate limit still refused after waiting ${wait_s}s for its reset"
               requested
             fi
             sleep $((try * 10))
           done
           refused "dispatch refused 3 times: $(tail -n 1 "$err")"
+      - name: Park the head for cmux-next-ios-verify-requeue.yml
+        if: ${{ steps.dispatch.outputs.parked != '' }}
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/ios-verify-parked
+          key: ${{ steps.dispatch.outputs.parked }}
 
   # -fleet: the gateway runner's hook takes only job ids ending in it.
   verify-fleet:

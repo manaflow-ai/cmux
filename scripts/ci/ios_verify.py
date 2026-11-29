@@ -265,11 +265,11 @@ def step_key(step: dict, head: str, pr: int, strict: bool = False, attempt: str 
     return f"ios-verify-{pr}-{head}-{step['mode']}-{shard}{pinned}-{digest}"
 
 
-def stream(cmd: list[str], tag: str) -> tuple[int, str]:
+def stream(cmd: list[str], tag: str, env: dict | None = None) -> tuple[int, str]:
     """Run CMD, echo each line to stderr as "[TAG] line" while it runs, and return its exit code and output. A
     capture-only run printed nothing until the step ended, so a step waiting in the fleet queue (a pinned worker busy
     with a runner job) looked hung: two proofs sat silent for 90 min and ended at the caller's timeout, exit 124."""
-    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, env=env)
     lines = []
     for line in p.stdout:
         lines.append(line)
@@ -361,7 +361,10 @@ def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "
     else:
         wait = 0
     t0 = time.monotonic()
-    code, text = stream(cmd, step["name"])
+    # CMUX_CI_PR names the PR to cmux-ci: where the controller is out of reach (a 429, a Freestyle lane) its broker
+    # route runs the PR's head only with the number, and a detached checkout of the head has no branch to read it
+    # from (2026-11-29: cmux#66373's proof, attempt r3, refused "not a commit of main" on all four steps).
+    code, text = stream(cmd, step["name"], {**os.environ, "CMUX_CI_PR": str(pr)})
     m = BROKER_ID.search(text) or STEP_ID.search(text)
     return {"name": step["name"], "mode": step["mode"], "worker": step["worker"], "args": step["args"],
             "step": m.group(1) if m else None,
@@ -630,7 +633,9 @@ def baseline(repo: str, base_ref: str, work: Path, budget: int | None = None,
             break
         try:
             merge = (gh_json("api", f"repos/{repo}/pulls/{number}") or {}).get("merge_commit_sha")
-            comments = gh_json("api", f"repos/{repo}/issues/{number}/comments?per_page=100")
+            # `or []`: an empty answer (the lane broker's, on a busy minute) parses to None, and iterating it
+            # crashed the poster after every step had passed (cmux#65567 attempt 2, 12/12 green, no proof posted).
+            comments = gh_json("api", f"repos/{repo}/issues/{number}/comments?per_page=100") or []
         except SystemExit:
             continue
         nightly_hit = in_nightly(merge, nightly)
@@ -760,9 +765,9 @@ def rerun_gate(repo: str, sha: str) -> str:
     """Rerun the PR's `cmux/ios-fast` job at SHA so it reads the proof; a job not run yet reads it when it runs."""
     try:
         runs = gh_json("api", f"repos/{repo}/actions/workflows/pr-router.yml/runs?head_sha={sha}&per_page=5")
-        for run in runs.get("workflow_runs", []):
+        for run in (runs or {}).get("workflow_runs", []):
             jobs = gh_json("api", f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100")
-            for j in jobs.get("jobs", []):
+            for j in (jobs or {}).get("jobs", []):
                 if j["name"] == GATE_JOB and j.get("status") == "completed" and j.get("conclusion") != "skipped":
                     how = proof_record.rerun_gate_job(repo, run["id"], j["id"])
                     return f"reran {GATE_JOB} (job {j['id']}; {how})"
