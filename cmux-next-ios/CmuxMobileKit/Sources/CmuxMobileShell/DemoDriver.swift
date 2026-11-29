@@ -977,11 +977,10 @@ struct DemoDriver {
         let defined = model.session.sendPasteAndSubmit(check,
                                                        notSent: { inputFailed = true },
                                                        maybeSent: { inputFailed = true })
-        guard defined, await until(15, {
-            model.rowsForSaving()?.split(separator: "\n").contains {
-                $0.trimmingCharacters(in: .whitespaces) == "defined-" + nonce
-            } == true
-        }), !inputFailed else { step("live-attach no image-check-command"); return false }
+        let definedLine = "defined-" + nonce
+        guard defined, await until(15, { Self.screenHasLine(model, definedLine) }), !inputFailed else {
+            step("live-attach no image-check-command"); return false
+        }
         // A command prefix in the terminal, then the composer's normal attachment-path insertion.
         model.sendText("cmux_attachment_check ")
         model.composerText = ""
@@ -990,11 +989,7 @@ struct DemoDriver {
             step("live-attach no image-send"); return false
         }
         model.session.send(Data([13]))
-        guard await until(15, {
-            model.rowsForSaving()?.split(separator: "\n").contains {
-                $0.trimmingCharacters(in: .whitespaces) == marker
-            } == true
-        }) else { step("live-attach no image-readback"); return false }
+        guard await until(15, { Self.screenHasLine(model, marker) }) else { step("live-attach no image-readback"); return false }
         step("live-attach image-sent readback=\(marker) original=\(original.count) destination=\(sendDirectory)")
         // Leave the temporary image folders before the rig removes its received files.
         let rigDirectory = (root as NSString).deletingLastPathComponent
@@ -1611,3 +1606,11 @@ final class FailedLastTurnSource: AgentSessionSource {
     func send(_ intent: AgentClientIntent) { inner.send(intent) }
 }
 #endif
+
+extension DemoDriver {
+    /// Demo `live-attach`'s read-back: whether a line of the terminal's screen text is `line`.
+    @MainActor static func screenHasLine(_ model: TerminalModel, _ line: String) -> Bool {
+        guard let text = model.demoScreenText() else { return false }
+        return text.split(separator: "\n").contains { $0.trimmingCharacters(in: .whitespaces) == line }
+    }
+}
