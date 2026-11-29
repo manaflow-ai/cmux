@@ -69,6 +69,20 @@ import UIKit
         return ("e\(path.row)", table.rectForRow(at: path).minY - top)
     }
 
+    /// Where `id`'s top is now, from the top of the screen: the same row read before, followed by its
+    /// id as FeedShiftProbe follows it (a row above that shrinks may bring its own top on screen).
+    static func y(of id: String, _ table: UITableView) -> CGFloat? {
+        guard let row = Int(id.dropFirst()), table.numberOfSections > 1, row < table.numberOfRows(inSection: 1) else { return nil }
+        return table.rectForRow(at: IndexPath(row: row, section: 1)).minY - (table.contentOffset.y + table.adjustedContentInset.top)
+    }
+
+    /// The reader's row (read before the change) moved by at most half a point.
+    static func expectStays(_ before: (id: String, y: CGFloat)?, _ table: UITableView, _ what: String) {
+        guard let before else { return }
+        let after = y(of: before.id, table)
+        #expect(abs((after ?? .infinity) - before.y) <= 0.5, "\(what) and the reader's row \(before.id) moved \((after ?? .infinity) - before.y) pt")
+    }
+
     /// A row two screens of rows above the reader grows three lines: the rows on screen stay.
     @Test func aRowAboveTheScreenGrows() async {
         var rig = await Self.rig(reader: 60)
@@ -76,10 +90,7 @@ import UIKit
         let before = Self.reader(rig.table)
         #expect(before?.id == "e60", "placed at \(before?.id ?? "nil"), not e60")
         await rig.change(56, extra: 3)
-        let after = Self.reader(rig.table)
-        #expect(after?.id == before?.id, "the reader's row went from \(before?.id ?? "nil") to \(after?.id ?? "nil")")
-        #expect(abs((after?.y ?? .infinity) - (before?.y ?? 0)) <= 0.5,
-                "a row above the screen grew and the reader's row moved \((after?.y ?? .infinity) - (before?.y ?? 0)) pt")
+        Self.expectStays(before, rig.table, "a row above the screen grew")
     }
 
     /// The row across the top edge grows three lines: its part on screen and the rows below it stay;
@@ -90,10 +101,7 @@ import UIKit
         let before = Self.reader(rig.table)
         #expect(before?.id == "e60", "placed at \(before?.id ?? "nil"), not e60")
         await rig.change(59, extra: 3)
-        let after = Self.reader(rig.table)
-        #expect(after?.id == before?.id, "the reader's row went from \(before?.id ?? "nil") to \(after?.id ?? "nil")")
-        #expect(abs((after?.y ?? .infinity) - (before?.y ?? 0)) <= 0.5,
-                "the row across the top grew and the reader's row moved \((after?.y ?? .infinity) - (before?.y ?? 0)) pt")
+        Self.expectStays(before, rig.table, "the row across the top grew")
     }
 
     /// The row across the top edge shrinks three lines: the rows below it stay.
@@ -103,10 +111,7 @@ import UIKit
         let before = Self.reader(rig.table)
         #expect(before?.id == "e60", "placed at \(before?.id ?? "nil"), not e60")
         await rig.change(59, extra: 0)
-        let after = Self.reader(rig.table)
-        #expect(after?.id == before?.id, "the reader's row went from \(before?.id ?? "nil") to \(after?.id ?? "nil")")
-        #expect(abs((after?.y ?? .infinity) - (before?.y ?? 0)) <= 0.5,
-                "the row across the top shrank and the reader's row moved \((after?.y ?? .infinity) - (before?.y ?? 0)) pt")
+        Self.expectStays(before, rig.table, "the row across the top shrank")
     }
 }
 #endif
