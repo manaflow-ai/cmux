@@ -115,8 +115,8 @@ import UIKit
         #expect(spent <= laidForLast + 10 * ChatNativeLayouts.batch,
                 "a width change laid out \(spent) rows off the main thread for \(laidForLast) rows at the last width")
         #expect(list.layoutsPending == 0)
-        let nativeRowsExact = list.layout.items.filter { list.canLayOut($0.id) }.allSatisfy { $0.exact }
-        #expect(nativeRowsExact, "a native row kept its estimate")
+        let estimated = list.layout.items.filter { list.canLayOut($0.id) && !$0.exact }.map(\.id)
+        #expect(estimated.isEmpty, "\(estimated.count) native rows kept their estimate: \(estimated.prefix(8))")
     }
 
     /// The rows around the screen get their layout first: a width change's batches start at the

@@ -577,10 +577,17 @@ final class ChatNativeLayouts {
                     self.queued[job.id] = nil
                 }
                 var landed: [String] = []
-                for (job, layout) in made where self.entries[job.id].map({ $0.revision < job.revision || $0.expanded != job.expanded }) ?? true {
-                    self.entries[job.id] = Entry(revision: job.revision, expanded: job.expanded, layout: layout)
-                    self.madeOffMain += 1
-                    landed.append(job.id)
+                for (job, layout) in made {
+                    if self.entries[job.id].map({ $0.revision < job.revision || $0.expanded != job.expanded }) ?? true {
+                        self.entries[job.id] = Entry(revision: job.revision, expanded: job.expanded, layout: layout)
+                        self.madeOffMain += 1
+                        landed.append(job.id)
+                    } else if let entry = self.entries[job.id], entry.revision == job.revision, entry.expanded == job.expanded {
+                        // Made on the main thread while this batch was out (its cell was shown,
+                        // `makeNow`): that made no reload, so its row still weighs its estimate. A
+                        // turn shown whole had every row made so and kept estimates for good.
+                        landed.append(job.id)
+                    }
                 }
                 if !landed.isEmpty { ready(landed) }
             }
