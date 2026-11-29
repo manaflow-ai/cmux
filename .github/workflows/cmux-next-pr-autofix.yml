@@ -1533,10 +1533,10 @@ jobs:
             fi
           done
           : > "$RUNNER_TEMP/pr-autofix.patch"
-          if (( ${#tracked[@]} )); then git diff --binary -- "${tracked[@]}" >> "$RUNNER_TEMP/pr-autofix.patch"; fi
+          if (( ${#tracked[@]} )); then git diff --binary -- ${tracked[@]+"${tracked[@]}"} >> "$RUNNER_TEMP/pr-autofix.patch"; fi
           if (( ${#untracked[@]} )); then
-            git add -A -- "${untracked[@]}"
-            git diff --cached --binary -- "${untracked[@]}" >> "$RUNNER_TEMP/pr-autofix.patch"
+            git add -A -- ${untracked[@]+"${untracked[@]}"}
+            git diff --cached --binary -- ${untracked[@]+"${untracked[@]}"} >> "$RUNNER_TEMP/pr-autofix.patch"
           fi
           cp "$RUNNER_TEMP/autofix.txt" "$RUNNER_TEMP/pr-autofix.txt"
           if [[ ! -s "$RUNNER_TEMP/pr-autofix.patch" ]]; then
