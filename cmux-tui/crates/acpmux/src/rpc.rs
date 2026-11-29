@@ -1158,6 +1158,10 @@ pub mod method {
     /// The same poller's cached GET of any repository path (`pr_poller::Poller::get`):
     /// `{path, freshSecs?}` -> `{data, poller}`.
     pub const MUX_GITHUB_READ: &str = "_acpmux/github/read";
+    /// One `gh` write run for a caller on this daemon's local socket with the caller's own token,
+    /// metered against GitHub's secondary write limits (`server/github_write.rs`):
+    /// `{args, env, cwd?}` -> `{exitCode, stdout, stderr, class}`.
+    pub const MUX_GITHUB_WRITE: &str = "_acpmux/github/write";
     /// Worktree cleanup (`server/worktrees.rs`).
     pub const MUX_WORKTREE_REPORT: &str = "_acpmux/worktree/report";
     pub const MUX_WORKTREE_CLEAN: &str = "_acpmux/worktree/clean";
