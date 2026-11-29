@@ -1,11 +1,14 @@
 //! `acpmux ls` reads a down `ssh://` peer's sessions over ssh: while the peer link to a machine
 //! is reconnecting or offline, its rows here are the last ones the link brought, and a hung far
-//! daemon or a link stuck redialing leaves them stale for as long as it lasts (huge-blue,
-//! 2026-11-20). ssh itself often still works, so each such peer is asked
-//! `acpmux --json ls --machine local` over a plain ssh login, all of them at once, each bounded
-//! by the caller's deadline (`ls_far.rs`), [`LS_DEADLINE`] at most; the rows it answers replace
-//! that machine's rows here, marked `via: "ssh"`. A peer that does not answer in time costs one stderr line and keeps the rows
-//! the link left.
+//! daemon or a link stuck redialing leaves them stale for as long as it lasts (2026-11-20). ssh
+//! itself often still works, so each such peer is asked `acpmux --json ls --machine local` over a
+//! plain ssh login, bounded by [`LS_DEADLINE`]; the rows it answers replace that machine's rows
+//! here, marked `via: "ssh"`. A peer that does not answer costs one stderr line and keeps the rows
+//! the link left, or its last ssh rows, marked `stale`.
+//!
+//! The daemon runs those logins and keeps their rows (`server/ssh_listings.rs`): `ls` makes one
+//! socket request and forks no ssh, so a script polling `ls` against many peers costs the same as
+//! one call. Only a daemon too old to have that method has the CLI read them itself ([`local`]).
 //!
 //! The ssh destination is the peer record's own, checked (`peer::ssh_target`), and the script is
 //! acpmux's fixed text. The far `acpmux` may be off a non-login PATH: `$HOME/.local/bin/acpmux`
@@ -59,15 +62,66 @@ pub(crate) fn down_ssh_peers(peers: &[Value]) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Every down ssh peer's rows read over ssh, in parallel: (the peers that answered, their rows).
-/// A peer that failed is said on stderr unless `quiet`.
+/// Every down ssh peer's rows as the daemon kept them, waiting for its reads by `deadline` at
+/// most: (the peers that answered, their rows). A peer without rows is said on stderr unless
+/// `quiet`; one answered from rows kept before a failed read is said too.
 pub(crate) async fn rows(
+    client: &crate::client::Client,
+    peers: impl std::future::Future<Output = Vec<Value>>,
+    quiet: bool,
+    deadline: Instant,
+) -> (Vec<String>, Vec<Value>) {
+    let deadline = deadline.min(Instant::now() + LS_DEADLINE);
+    let wait = deadline.saturating_duration_since(Instant::now());
+    let params = json!({"waitMs": u64::try_from(wait.as_millis()).unwrap_or(u64::MAX)});
+    let reply = match client.request(crate::server::ssh_listings::METHOD, params).await {
+        Ok(reply) => reply,
+        Err(e) if crate::cli::host_vault::method_not_found(&e) => {
+            return local(client.socket(), &peers.await, quiet, deadline).await;
+        }
+        Err(e) => {
+            if !quiet {
+                eprintln!("acpmux: the down peers' sessions over ssh were not read: {e}");
+            }
+            return (Vec::new(), Vec::new());
+        }
+    };
+    let mut answered = Vec::new();
+    let mut all = Vec::new();
+    for peer in reply.get("peers").and_then(Value::as_array).into_iter().flatten() {
+        let Some(name) = peer.get("name").and_then(Value::as_str) else { continue };
+        let error = peer.get("error").and_then(Value::as_str);
+        match peer.get("rows").and_then(Value::as_array) {
+            Some(rows) => {
+                all.extend(rows.iter().cloned());
+                answered.push(name.to_owned());
+                if let Some(why) = error.filter(|_| !quiet) {
+                    let at = peer.get("asOfMs").and_then(Value::as_u64).unwrap_or(0);
+                    let age = crate::store::now_ms().saturating_sub(at) / 1000;
+                    eprintln!(
+                        "acpmux: {name}'s link is down and its ssh listing failed: {why}; \
+                         its sessions are as read {age}s ago"
+                    );
+                }
+            }
+            None if !quiet => eprintln!(
+                "acpmux: {name}'s link is down and its sessions over ssh were not read: {}",
+                error.unwrap_or("no answer")
+            ),
+            None => {}
+        }
+    }
+    (answered, all)
+}
+
+/// [`rows`] read by this process, for a daemon without `_acpmux/ssh_listings`: in parallel,
+/// shared with other CLIs through a cache file per destination.
+async fn local(
     socket: &Path,
     peers: &[Value],
     quiet: bool,
     deadline: Instant,
 ) -> (Vec<String>, Vec<Value>) {
-    let deadline = deadline.min(Instant::now() + LS_DEADLINE);
     let reads = destinations(peers).into_iter().map(|(destination, names)| async move {
         let path = cache_path(socket, &destination);
         let read = READS
@@ -106,7 +160,7 @@ pub(crate) async fn rows(
 }
 
 /// The WebSocket port changes the peer route, but SSH uses only its login destination.
-fn destinations(peers: &[Value]) -> BTreeMap<String, BTreeSet<String>> {
+pub(crate) fn destinations(peers: &[Value]) -> BTreeMap<String, BTreeSet<String>> {
     let mut destinations = BTreeMap::<_, BTreeSet<_>>::new();
     for (name, destination) in down_ssh_peers(peers) {
         destinations.entry(destination).or_default().insert(name);
@@ -182,7 +236,7 @@ fn cached_read(path: &Path, deadline: Instant, read: impl FnOnce() -> Listing) -
 }
 
 /// One peer's listing over ssh, by `deadline`.
-fn read(destination: &str, deadline: Instant) -> Result<Vec<Value>, String> {
+pub(crate) fn read(destination: &str, deadline: Instant) -> Result<Vec<Value>, String> {
     let argv = crate::cli::hosts::ssh_argv(destination, SCRIPT).map_err(|e| e.to_string())?;
     let mut cmd = cmux_process::Command::new("ssh");
     cmd.args(argv);
@@ -221,7 +275,7 @@ fn parse(stdout: &[u8]) -> Result<Vec<Value>, String> {
 }
 
 /// A far row as this machine names it: the peer's row, `HOST/NAME`, read over ssh.
-fn tag(host: &str, row: Value) -> Value {
+pub(crate) fn tag(host: &str, row: Value) -> Value {
     let mut row = crate::hub::Hub::remote_summary(host, row);
     if let Some(fields) = row.as_object_mut() {
         fields.insert("via".into(), json!(VIA));

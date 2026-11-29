@@ -25517,6 +25517,12 @@
         "ty": "json"
       }
     },
+    "request:_acpmux/ssh_listings": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "request:_acpmux/start_mode": {
       "/_meta": {
         "ty": "object"
@@ -41050,6 +41056,12 @@
       }
     },
     "response:_acpmux/side": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:_acpmux/ssh_listings": {
       "/data/*untyped*": {
         "ty": "json",
         "nullable": true

@@ -3015,6 +3015,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/ssh_listings",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/autocloud_enroll",
       "params": true,
       "result": true

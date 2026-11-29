@@ -99,8 +99,7 @@ fn cli(home: &Path, args: &[&str]) -> Output {
     cli_on(home, None, args)
 }
 
-/// `cli` with `path` first on its PATH: `acpmux ls` reads a down peer over ssh itself
-/// (`cli/ls_ssh.rs`), so it needs the stand-in `ssh` the daemon has.
+/// `cli` with `path` first on its PATH.
 fn cli_on(home: &Path, path: Option<&Path>, args: &[&str]) -> Output {
     let mut cmd = daemon_env::command(home, daemon_env::Agents::StandIn, &[]);
     if let Some(dir) = path {
@@ -457,6 +456,48 @@ fn ls_lists_a_down_ssh_peers_sessions_read_over_ssh() {
     assert_eq!(pair.calls("ls"), 1);
     let table = cli_on(&pair.a.home, Some(&pair.dir), &["ls"]);
     assert!(String::from_utf8_lossy(&table.stdout).contains("lane-x"), "{}", text(&table));
+}
+
+/// `acpmux ls` forks no ssh: the daemon reads a down peer and keeps its rows, so a script
+/// polling `ls` costs one ssh per peer per freshness window, not one per call. Each `ls` here
+/// has a trap `ssh` first on its PATH that records any call; only the daemon has the stand-in.
+#[test]
+fn polling_ls_reads_a_down_ssh_peer_once_from_the_daemon() {
+    let pair = Pair::start("poll");
+    assert_ne!(pair.peer_state(), json!("connected"));
+    let trap = scratch("polltrap");
+    let tripped = trap.join("tripped");
+    write_exe(
+        &trap.join("ssh"),
+        &format!("#!/bin/sh\necho \"$@\" >> '{}'\nexit 255\n", tripped.display()),
+    );
+    let polls = 12;
+    let asks: Vec<_> = (0..polls)
+        .map(|i| {
+            let (home, trap) = (pair.a.home.clone(), trap.clone());
+            std::thread::spawn(move || {
+                // Half at once, half after the first read landed.
+                if i >= polls / 2 {
+                    std::thread::sleep(Duration::from_millis(300));
+                }
+                cli_on(&home, Some(&trap), &["--json", "ls"])
+            })
+        })
+        .collect();
+    for listed in asks.into_iter().map(|t| t.join().expect("an ls")) {
+        assert!(listed.status.success(), "{}", text(&listed));
+        let rows = json_of(&listed);
+        let found = rows["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["peer"] == "box" && r["name"] == "box/lane-x" && r["via"] == "ssh");
+        assert!(found, "no box/lane-x over ssh: {rows}");
+    }
+    assert_eq!(pair.calls("ls"), 1, "{polls} polls of ls read the peer more than once");
+    let forked = fs::read_to_string(&tripped).unwrap_or_default();
+    assert!(forked.is_empty(), "acpmux ls forked ssh itself: {forked}");
+    let _ = fs::remove_dir_all(&trap);
 }
 
 #[test]
