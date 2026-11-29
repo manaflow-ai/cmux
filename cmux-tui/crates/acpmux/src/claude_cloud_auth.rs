@@ -87,7 +87,11 @@ where
             crate::codex_cloud_auth::file_var(&path, key)
         }
     };
-    let origin = var("CMUX_CODEROUTER_URL").filter(|origin| origin.starts_with("https://"))?;
+    // An owner image takes the origin as [`team_pair`] does (`team_origin`): a per-home file that
+    // kept only the OpenAI pair hides the image's origin from `model_plane_var`, and every
+    // explicit Cloud start refused with no route (production probe, 2026-11-28 07:45Z on).
+    let origin = if owner { inputs.team_origin() } else { var("CMUX_CODEROUTER_URL") }
+        .filter(|origin| origin.starts_with("https://"))?;
     let base = var("ANTHROPIC_BASE_URL").unwrap_or_else(|| origin.clone());
     let key = var("ANTHROPIC_API_KEY").unwrap_or_else(|| PLACEHOLDER_KEY.to_owned());
     cloud_pair(origin, base, key, resolves).await
@@ -351,7 +355,7 @@ pub(crate) fn apply_machine_login(
     let at = argv.iter().position(|arg| arg == "--").unwrap_or(argv.len());
     // Claude takes only the last flag. Keep file settings in place, including policy rules,
     // and refuse a launch that would require copying an existing flag's settings into argv.
-    if argv[..at].iter().any(|arg| arg == "--settings" || arg.starts_with("--settings=")) {
+    if argv.iter().take(at).any(|arg| arg == "--settings" || arg.starts_with("--settings=")) {
         return false;
     }
     let clears = [
@@ -615,6 +619,42 @@ pub(crate) fn apply_team(
     }
     env.insert(crate::routes::UNSET_KEY.to_owned(), unset.join(","));
     env.extend(pair);
+}
+
+/// The Claude pair the machine plane would fill (`cloud_model_plane::fill_*`) for an own-mode
+/// launch on a Cloud machine, put on the launch's unset list so it keeps its own sign-in. The
+/// plane resolves on any machine made with the team's edge rule, a spare readied while the team
+/// was in gateway mode too, so the fill would route a person who chose own (or whose team turned
+/// gateway mode off before they claimed it) through the gateway (cloud-journey-prod run
+/// 46180763455). As the image launcher's own mode (`cmux_agent_drop_model_plane_env`), only a
+/// name the profile does not set and whose value the launch would get is the plane's (or none).
+pub(crate) fn drop_plane_pair(
+    env: &mut BTreeMap<String, String>,
+    effective: &BTreeMap<String, String>,
+    plane: &BTreeMap<String, String>,
+) {
+    let mut unset: Vec<String> = env
+        .get(crate::routes::UNSET_KEY)
+        .map(|list| list.split(',').filter(|k| !k.is_empty()).map(str::to_owned).collect())
+        .unwrap_or_default();
+    let before = unset.len();
+    for key in ["ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY"] {
+        let Some(planed) = plane.get(key).filter(|v| !v.is_empty()) else { continue };
+        if env.contains_key(key) || unset.iter().any(|k| k == key) {
+            continue;
+        }
+        let theirs = effective.get(key).filter(|v| !v.is_empty());
+        let plane_value = |v: &String| {
+            v == planed
+                || (key == "ANTHROPIC_API_KEY" && v == crate::cloud_model_plane::PLACEHOLDER)
+        };
+        if theirs.is_none_or(plane_value) {
+            unset.push(key.to_owned());
+        }
+    }
+    if unset.len() != before {
+        env.insert(crate::routes::UNSET_KEY.to_owned(), unset.join(","));
+    }
 }
 
 #[cfg(test)]
