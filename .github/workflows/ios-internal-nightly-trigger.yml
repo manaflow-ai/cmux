@@ -140,9 +140,10 @@ jobs:
     # The release App secrets (CMUX_FFI_RELEASE_APP_*) live only in the ffi-release environment (deployment
     # policy: feat-cmux-next only, the ref a YOLO dispatch runs on). Without it the mint below read an empty
     # app id, fell back to the job token, and the ref create failed again (run 46085910676, 2026-11-28).
-    environment:
-      name: ffi-release
-      deployment: false
+    # ffi-release keeps its feat-cmux-next-only branch policy, so this job records the deployment
+    # (deployment: false is only for the secrets-only environments in
+    # tests/test_ci_secrets_only_environments_log_no_deployment.py).
+    environment: ffi-release
     permissions:
       # contents: write pushes the ios-yolo/ stack branch; actions: write dispatches the builder;
       # pull-requests: write tells a PR it was left out.
