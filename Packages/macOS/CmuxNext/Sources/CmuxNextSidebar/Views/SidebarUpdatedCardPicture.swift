@@ -13,7 +13,7 @@ import CmuxNextDesign
 @MainActor
 struct SidebarUpdatedCardPicture {
     /// What the picture shows; a picture is drawn only for an equal key.
-    nonisolated struct Key: Hashable, Codable, Sendable {
+    nonisolated struct Key: Hashable, Sendable {
         var title: String
         var whatsNewTitle: String
         var width: Double
@@ -29,6 +29,9 @@ struct SidebarUpdatedCardPicture {
             self.scale = Double(scale)
             self.appearance = appearance?.rawValue ?? ""
         }
+
+        /// The key as kept beside its picture: its fields, one per line (no coder in the first frame's turn).
+        var text: String { [title, whatsNewTitle, "\(width)", "\(height)", "\(scale)", appearance].joined(separator: "\n") }
     }
 
     /// Where the picture and its key are kept: the app's defaults, read from memory in the first frame (no disk read
@@ -42,16 +45,16 @@ struct SidebarUpdatedCardPicture {
 
     /// The kept picture for `key`; nil when none was kept for it.
     func load(_ key: Key) -> CGImage? {
-        guard let kept = defaults.dictionary(forKey: Self.defaultsKey), let keyData = kept["key"] as? Data,
-              (try? JSONDecoder().decode(Key.self, from: keyData)) == key, let png = kept["png"] as? Data,
+        guard let kept = defaults.dictionary(forKey: Self.defaultsKey), kept["key"] as? String == key.text,
+              let png = kept["png"] as? Data,
               let source = CGImageSourceCreateWithData(png as CFData, nil) else { return nil }
         return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
 
     /// Keeps `image` as the picture of `key`.
     func save(_ image: CGImage, for key: Key) {
-        guard let keyData = try? JSONEncoder().encode(key),
-              let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return }
-        defaults.set(["key": keyData, "png": png], forKey: Self.defaultsKey)
+        // main-actor-ok(NSBitmapImageRep): one PNG of the card (tens of KB) once per settled look per run, from an AppKit image rep.
+        guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return }
+        defaults.set(["key": key.text, "png": png], forKey: Self.defaultsKey)
     }
 }
