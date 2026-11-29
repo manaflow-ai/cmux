@@ -58,7 +58,8 @@ struct PagedListShiftLedger {
         return offset - unlaid
     }
 
-    /// A sample was taken: the next interval starts empty.
+    /// The interval ended (a layout pass, or an update, as the list leaves it): the next one starts
+    /// empty. The list ends it at the same points whether or not a probe samples it.
     mutating func reset() {
         explained = 0
         pending = 0
