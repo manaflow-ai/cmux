@@ -378,7 +378,7 @@ pub(super) fn op(request: &Value) -> OpResult {
             })
         })
         .collect();
-    let mut out = json!({
+    let mut out = match json!({
         "set": set,
         "title": set.title(),
         "summary": set.summary(),
@@ -387,13 +387,16 @@ pub(super) fn op(request: &Value) -> OpResult {
         "tunableKey": TUNABLE_KEY,
         "default": DEFAULT,
         "sets": sets,
-    });
+    }) {
+        Value::Object(map) => map,
+        _ => serde_json::Map::new(),
+    };
     if let Some(state) = r.state {
-        out["plan"] = json!(set.plan(state));
-        out["staticGlyph"] = json!(set.static_glyph(state));
-        out["blockedMark"] = json!(set.blocked_mark(state.blocked_kind()));
-        out["doneMark"] = json!(set.done_mark());
-        out["errorMark"] = json!(set.error_mark());
+        out.insert("plan".into(), json!(set.plan(state)));
+        out.insert("staticGlyph".into(), json!(set.static_glyph(state)));
+        out.insert("blockedMark".into(), json!(set.blocked_mark(state.blocked_kind())));
+        out.insert("doneMark".into(), json!(set.done_mark()));
+        out.insert("errorMark".into(), json!(set.error_mark()));
     }
     reply(&out)
 }

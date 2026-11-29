@@ -252,9 +252,7 @@ pub fn figure_draws(figure: Figure, b: Rect, large: bool, blend: Blend) -> Vec<D
             let tips =
                 [point(b, 0.5, 1.0), point(b, 1.0, 0.5), point(b, 0.5, 0.0), point(b, 0.0, 0.5)];
             let mut path = vec![mv(tips[0])];
-            for index in 1..=4 {
-                let tip = tips[index % 4];
-                let previous = tips[index - 1];
+            for (previous, tip) in tips.iter().zip(tips.iter().cycle().skip(1)) {
                 path.push(PathOp::Quad {
                     cx: cx + (previous.0 + tip.0 - 2.0 * cx) * 0.12,
                     cy: cy + (previous.1 + tip.1 - 2.0 * cy) * 0.12,

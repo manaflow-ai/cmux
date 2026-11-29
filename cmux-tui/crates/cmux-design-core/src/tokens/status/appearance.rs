@@ -645,7 +645,7 @@ struct SettleStep {
 pub(super) fn op(request: &Value) -> OpResult {
     let r: AppearanceRequest = parse(request)?;
     let config = r.config.unwrap_or_default();
-    let mut out = json!({
+    let mut out = match json!({
         "config": config,
         "isStatic": config.is_static(),
         "style": config.style(r.hint),
@@ -654,12 +654,16 @@ pub(super) fn op(request: &Value) -> OpResult {
         "settleScale": SETTLE_SCALE,
         "settleKeys": [SETTLE_SCALE_KEY, SETTLE_TINT_KEY],
         "tunables": descriptors(),
-    });
+    }) {
+        Value::Object(map) => map,
+        _ => serde_json::Map::new(),
+    };
     if let Some(root) = &r.root {
         let (settings, diagnostics) = parse_settings(root);
-        out["settings"] = json!(settings);
-        out["diagnostics"] = json!(diagnostics);
-        out["iconSet"] = json!(IconSet::resolved(settings.icon_set.as_deref(), None));
+        out.insert("settings".into(), json!(settings));
+        out.insert("diagnostics".into(), json!(diagnostics));
+        let icon_set = IconSet::resolved(settings.icon_set.as_deref(), None);
+        out.insert("iconSet".into(), json!(icon_set));
     }
     if let Some(colors) = &r.colors {
         let tints: serde_json::Map<String, Value> = Tint::ALL
@@ -669,15 +673,15 @@ pub(super) fn op(request: &Value) -> OpResult {
                 (key.unwrap_or_default(), json!(colors.color_for(*t)))
             })
             .collect();
-        out["colors"] = Value::Object(tints);
+        out.insert("colors".into(), Value::Object(tints));
     }
     if let Some(glyph) = &r.glyph {
-        out["tintTarget"] =
-            json!(tint_target(glyph).map(|(l, k)| json!({"layer": l, "keyPath": k})));
+        let target = tint_target(glyph).map(|(l, k)| json!({"layer": l, "keyPath": k}));
+        out.insert("tintTarget".into(), json!(target));
         if let Some(bounds) = r.bounds {
             let rect = glyph_rect(bounds, glyph, &config, r.dot_diameter);
-            out["glyphRect"] = json!(rect);
-            out["shape"] = json!(glyph_shape(glyph, rect, &config));
+            out.insert("glyphRect".into(), json!(rect));
+            out.insert("shape".into(), json!(glyph_shape(glyph, rect, &config)));
         }
     }
     if let Some(settle) = r.settle {
@@ -694,7 +698,7 @@ pub(super) fn op(request: &Value) -> OpResult {
                 return Err(OpError::Invalid("a settle step needs apply or play".into()));
             }
         }
-        out["settle"] = json!({"state": state, "trace": trace});
+        out.insert("settle".into(), json!({"state": state, "trace": trace}));
     }
     reply(&out)
 }

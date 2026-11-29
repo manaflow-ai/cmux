@@ -145,40 +145,44 @@ struct FrameRequest {
 /// `cell` gives the fit and font size, `fitted` its origin; a `mask` comes back normalized.
 pub(super) fn op(request: &Value) -> OpResult {
     let r: FrameRequest = parse(request)?;
-    let mut out = json!({
+    let mut out = match json!({
         "frames": BRAILLE_FRAMES.iter().map(char::to_string).collect::<Vec<_>>(),
         "fullCell": FULL_CELL,
         "referenceSize": REFERENCE_SIZE,
         "cacheLimit": CACHE_LIMIT,
-    });
+    }) {
+        Value::Object(map) => map,
+        _ => serde_json::Map::new(),
+    };
     if let Some(cycle) = r.cycle {
         let unix = r.unix_time.ok_or_else(|| OpError::Invalid("cycle needs unixTime".into()))?;
-        out["phase"] = json!(phase(unix, cycle));
+        out.insert("phase".into(), json!(phase(unix, cycle)));
         if let Some(media) = r.media_time {
-            out["beginTime"] = json!(begin_time(media, unix, cycle));
+            out.insert("beginTime".into(), json!(begin_time(media, unix, cycle)));
         }
     }
     if let (Some(side), Some(scale)) = (r.side, r.scale) {
         let px = pixels(side, scale);
-        out["pixels"] = json!(px);
+        out.insert("pixels".into(), json!(px));
         if let Some(px) = px {
             let (p, s, family) = braille_key(px, scale, r.family.as_deref());
-            out["brailleKey"] = json!({"pixels": p, "scale": s, "family": family});
-            out["nativeKey"] = json!(native_key(px, scale));
-            out["nativePoints"] = json!(native_points(px, scale));
+            out.insert("brailleKey".into(), json!({"pixels": p, "scale": s, "family": family}));
+            out.insert("nativeKey".into(), json!(native_key(px, scale)));
+            out.insert("nativePoints".into(), json!(native_points(px, scale)));
             if let Some(cell) = &r.cell {
                 let fit = braille_fit(px, cell.width, cell.height);
-                out["fit"] = json!(fit);
-                out["fontSize"] = json!(fit.map(|f| REFERENCE_SIZE * f));
+                out.insert("fit".into(), json!(fit));
+                out.insert("fontSize".into(), json!(fit.map(|f| REFERENCE_SIZE * f)));
             }
             if let Some(b) = &r.fitted {
                 let (x, y) = braille_origin(px, b.x, b.y, b.width, b.height);
-                out["origin"] = json!({"x": x, "y": y});
+                out.insert("origin".into(), json!({"x": x, "y": y}));
             }
         }
     }
     if let Some(mask) = &r.mask {
-        out["mask"] = json!(normalize(mask, r.mask_kind.unwrap_or(MaskKind::Braille)));
+        let kind = r.mask_kind.unwrap_or(MaskKind::Braille);
+        out.insert("mask".into(), json!(normalize(mask, kind)));
     }
     reply(&out)
 }
