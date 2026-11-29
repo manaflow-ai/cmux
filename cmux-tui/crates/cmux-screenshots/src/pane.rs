@@ -284,13 +284,10 @@ impl Pane {
             return false;
         };
         let parts: Vec<&str> = rest.split('/').filter(|p| !p.is_empty()).collect();
-        let Some((_, folders)) = parts.split_last() else {
-            return false;
-        };
-        if folders.len() > source.rule.depth {
+        if parts.is_empty() || parts.len() - 1 > source.rule.depth {
             return false;
         }
-        folders.iter().enumerate().all(|(level, name)| {
+        parts[..parts.len() - 1].iter().enumerate().all(|(level, name)| {
             let entry = Entry {
                 kind: EntryKind::Folder,
                 hidden: false,

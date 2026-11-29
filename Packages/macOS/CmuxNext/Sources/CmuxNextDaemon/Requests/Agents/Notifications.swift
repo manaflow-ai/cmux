@@ -31,7 +31,7 @@ extension AckTabNotificationsRequest {
 }
 
 /// The retained ledger (at most 256), newest first (`notification-ack-v1`).
-extension ListNotificationsRequest {
+public struct ListNotificationsRequest: DaemonRequest {
     public struct Entry: Decodable, Sendable, Hashable, Identifiable {
         public var id: String
         public var title: String
@@ -56,4 +56,8 @@ extension ListNotificationsRequest {
     public struct Response: Decodable, Sendable, Equatable {
         public var notifications: [Entry]
     }
+    public static let command = "list-notifications"
+    public static let requiredCapability: String? = DaemonCapability.notificationAck.rawValue
+    public var limit: Int?
+    public init(limit: Int? = nil) { self.limit = limit }
 }
