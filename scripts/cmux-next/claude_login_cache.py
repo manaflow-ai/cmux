@@ -22,12 +22,80 @@ import hashlib
 import json
 import subprocess
 import time
+import urllib.error
+import urllib.request
 
 TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN"
+# The journey's login pool (claude-login-pool.ts): one `claude setup-token` login per line. The repository's
+# CLAUDE_CODE_OAUTH_TOKEN is shared with claude.yml and a dozen journeys; its limit turned proof run 46236449453's
+# start-chat (staging and prod, both past every machine step) into "API Error 429 rate limit".
+POOL_ENV = "CMUX_JOURNEY_CLAUDE_OAUTH_POOL"
+PREFLIGHT_URL = "https://api.anthropic.com/v1/messages"
+PREFLIGHT_MODEL = "claude-haiku-5-5"
 
 
 def token_from(env) -> str:
-    return (env.get(TOKEN_ENV) or "").strip()
+    """The first candidate login (pool, then CLAUDE_CODE_OAUTH_TOKEN), unasked: what `valid` checks at parse time."""
+    found = candidates(env)
+    return found[0] if found else ""
+
+
+def candidates(env) -> list[str]:
+    """claude-login-pool.ts claudeLoginCandidates: the pool lines, then CLAUDE_CODE_OAUTH_TOKEN; trimmed, each once."""
+    out: list[str] = []
+    for value in [*str(env.get(POOL_ENV) or "").splitlines(), env.get(TOKEN_ENV)]:
+        token = str(value or "").strip()
+        if token and not token.startswith("#") and token not in out:
+            out.append(token)
+    return out
+
+
+def classify(status: int, headers) -> tuple[str, str]:
+    """claude-login-pool.ts classifyLoginProbe: ("ok"|"spent"|"invalid"|"unknown", a reason with no token)."""
+    unified = "".join(c for c in str((headers or {}).get("anthropic-ratelimit-unified-status") or "") if c.isalnum() or c in "._-")
+    reset = str((headers or {}).get("anthropic-ratelimit-unified-reset") or "")
+    reset_words = f" resets {time.strftime('%Y-%m-%dT%H:%MZ', time.gmtime(int(reset)))}" if reset.isdigit() else ""
+    if 200 <= status < 300:
+        if unified == "rejected":
+            return "spent", f"HTTP {status} unified=rejected{reset_words}"
+        return "ok", f"HTTP {status}" + (f" unified={unified}" if unified else "")
+    if status == 429:
+        return "spent", "HTTP 429" + (f" unified={unified}" if unified else "") + reset_words
+    if status in (401, 403):
+        return "invalid", f"HTTP {status}"
+    return "unknown", f"HTTP {status}"
+
+
+def probe(token: str, timeout: float = 10.0) -> tuple[str, str]:
+    """One max_tokens 1 request the way Claude Code signs in. Never raises, never prints the token."""
+    request = urllib.request.Request(PREFLIGHT_URL, method="POST", data=json.dumps(
+        {"model": PREFLIGHT_MODEL, "max_tokens": 1, "messages": [{"role": "user", "content": "."}]}).encode(), headers={
+        "authorization": f"Bearer {token}", "anthropic-beta": "oauth-2025-04-20",
+        "anthropic-version": "2023-06-01", "content-type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as answer:
+            return classify(answer.status, {k.lower(): v for k, v in answer.headers.items()})
+    except urllib.error.HTTPError as error:
+        return classify(error.code, {k.lower(): v for k, v in (error.headers or {}).items()})
+    except Exception as error:  # network, timeout: the run still uses it, as before the pool
+        return "unknown", f"no answer ({type(error).__name__})"
+
+
+def pick(env, ask=None) -> tuple[str, list[str]]:
+    """claude-login-pool.ts pickClaudeLogin: the first ok candidate, else the first unknown one, else "" (every
+    one spent or refused). Also one public line per candidate asked: its slot and answer, never the token."""
+    ask = ask or probe
+    found = candidates(env)
+    lines: list[str] = []
+    first_unknown = ""
+    for slot, token in enumerate(found):
+        status, reason = ask(token)
+        lines.append(f"slot {slot} of {len(found)} {status} ({reason})")
+        if status == "ok":
+            return token, lines
+        if status == "unknown" and not first_unknown:
+            first_unknown = token
+    return first_unknown, lines
 
 
 def valid(token: str) -> bool:
