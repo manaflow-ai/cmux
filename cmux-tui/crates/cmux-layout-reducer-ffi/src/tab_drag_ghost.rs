@@ -8,9 +8,9 @@
 
 use cmux_layout_reducer::tab_drag_ghost::{
     self as ghost, GhostLayout, GhostMotion, LifecycleEvent, Phase, Point, Rect, Spring,
+    SpringParameters,
     WindowCandidate,
 };
-use cmux_motion::SpringParameters;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -271,7 +271,7 @@ pub unsafe extern "C" fn cmux_tab_drag_ghost_motion_set_has_preview(
     unsafe { with_motion(state, |m| m.set_has_preview(has_preview != 0)) };
 }
 
-/// Advances by `dt` seconds; true while anything still moves (false for a
+/// Advances by `dt` seconds; 1 while anything still moves (0 for a
 /// null `state`).
 ///
 /// # Safety
@@ -280,9 +280,9 @@ pub unsafe extern "C" fn cmux_tab_drag_ghost_motion_set_has_preview(
 pub unsafe extern "C" fn cmux_tab_drag_ghost_motion_step(
     state: *mut CmuxTabDragGhostMotion,
     dt: f64,
-) -> bool {
+) -> u8 {
     // SAFETY: forwarded contract.
-    unsafe { with_motion(state, |m| m.step(dt)) }.unwrap_or(false)
+    u8::from(unsafe { with_motion(state, |m| m.step(dt)) }.unwrap_or(false))
 }
 
 /// Jumps every spring to its target.
@@ -434,6 +434,6 @@ pub extern "C" fn cmux_tab_drag_lifecycle_step(
 pub extern "C" fn cmux_tab_drag_ghost_motion_eq(
     a: CmuxTabDragGhostMotion,
     b: CmuxTabDragGhostMotion,
-) -> bool {
-    a == b
+) -> u8 {
+    u8::from(a == b)
 }
