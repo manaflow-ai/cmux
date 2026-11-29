@@ -157,14 +157,11 @@ jobs:
           # an older commit installs its pin's prefix, and some pins were PR heads squashed away.
           # Tag commits (cmux-tui-v*, cmux-app-ffi-*) and the cmux-next-dev release target join them.
           # A release lookup right after a rate-limit wait can answer a transient "release not found" (run
-          # 46240257631); retry before failing, and still fail: a pruner must never guess at missing windows.
+          # 46240257631); retry once before failing, and still fail: a pruner must never guess at missing windows.
           release_assets_retry() {
-            local n
-            for n in 1 2 3 4; do
-              gh release view "$1" --repo "$REPOSITORY" --json "$2" --jq "$3" && return 0
-              sleep $((n * 15))
-            done
-            return 1
+            gh release view "$1" --repo "$REPOSITORY" --json "$2" --jq "$3" && return 0
+            sleep 20
+            gh release view "$1" --repo "$REPOSITORY" --json "$2" --jq "$3"
           }
           {
             git log -p --format= origin/main origin/feat-cmux-next -- \
