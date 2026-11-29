@@ -27,7 +27,7 @@ for (const { engine, scenario, recording } of recordings) {
   console.log("DUMP firstchange", change);
   for (let i = Math.max(0, change - 2); i < Math.min(upto, change + 7); i++) {
     const f = frames[i];
-    console.log("DUMP f" + i, Math.round(f.t), "st", Math.round(f.scrollTop), keys.map((k) => `${k.slice(0, 14)}=${f.els[k] ? f.els[k].top.toFixed(1) + "/" + f.els[k].height.toFixed(1) : "-"}`).join(" "), "fe", Math.round(f.fromEnd), "DOM", f.els.__dom, (f.marks ?? []).join(","));
+    console.log("DUMP f" + i, Math.round(f.t), "st", Math.round(f.scrollTop), keys.map((k) => `${k.slice(0, 14)}=${f.els[k] ? f.els[k].top.toFixed(1) + "/" + f.els[k].height.toFixed(1) : "-"}`).join(" "), "fe", Math.round(f.fromEnd), "DOM", f.els.__dom, "DBG", f.els.__dbg, (f.marks ?? []).join(","));
   }
   for (const a of recording.animations.filter((a: any) => a.frame < upto)) console.log("DUMP anim", JSON.stringify(a));
 }

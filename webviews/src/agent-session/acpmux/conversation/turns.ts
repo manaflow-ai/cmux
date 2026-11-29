@@ -924,6 +924,7 @@ export function turnViewFrom(
     const last = at === starts.length - 1;
     const live = working && last;
     dated[at] = showsTimestamp(times[at]!, visible === undefined ? undefined : times[visible], now, fromStart);
+    if (typeof window !== "undefined" && String(rows[start]!.id).startsWith("local-")) ((window as any).__turnDbg ??= []).push(`at=${at} first=${first} reuse=${reuse} lead=${lead} dated=${dated[at]} visible=${visible} prev=${JSON.stringify(visible === undefined ? null : times[visible])} me=${JSON.stringify(times[at])} kinds=${rows.slice(start - 3, start + 1).map((r) => r.kind + ":" + r.id).join(",")}`);
     // A quiet background turn that draws work keeps its answer in sight (`foldedWithoutWork`).
     const turnFolded = foldedWithoutWork(rows, start + 1, end, foldedBackground);
     const shaped = shapedTurn(
