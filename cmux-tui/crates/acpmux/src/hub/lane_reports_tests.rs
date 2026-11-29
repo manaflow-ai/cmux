@@ -950,7 +950,7 @@ fn restart_links(hub: &Arc<Hub>, path: &std::path::Path) -> usize {
 #[tokio::test]
 async fn a_lane_started_before_a_daemon_restart_still_reports_its_failed_turn() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join(super::LINKS_FILE);
+    let path = dir.path().join(super::links_file::FILE);
     let hub = test_hub();
     hub.lane_links_open(path.clone());
     let start = || NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() };
@@ -982,7 +982,7 @@ async fn a_lane_started_before_a_daemon_restart_still_reports_its_failed_turn() 
 #[tokio::test]
 async fn a_link_comes_back_only_while_its_tag_names_its_open_parent() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join(super::LINKS_FILE);
+    let path = dir.path().join(super::links_file::FILE);
     let hub = test_hub();
     hub.lane_links_open(path.clone());
     let start = || NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() };
@@ -1027,7 +1027,7 @@ async fn a_link_comes_back_only_while_its_tag_names_its_open_parent() {
 #[test]
 fn the_links_file_reads_back_what_it_wrote_and_nothing_from_a_bad_one() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join(super::LINKS_FILE);
+    let path = dir.path().join(super::links_file::FILE);
     let mut links = BTreeMap::new();
     links.insert("l1".to_owned(), Link { parent: "p".into(), asked: true, ..Link::default() });
     let file = json!({"links": super::links_file::saved(&links)});
