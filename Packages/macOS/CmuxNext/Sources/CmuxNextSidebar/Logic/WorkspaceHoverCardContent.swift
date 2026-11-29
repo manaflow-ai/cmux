@@ -87,9 +87,6 @@ struct WorkspaceHoverCardContent: Equatable {
     /// The `ports` entry the port rows come from, for the user's card (`cardFacts`).
     var portsText: String?
 
-    /// The card lists this many checklist items, then how many more.
-    static let visibleChecklistLimit = 6
-
     /// The card for `workspace` with the default options and no history (the classic card's facts).
     static func make(_ workspace: SidebarWorkspace, machine: SidebarMachine?, now: Date,
                      pullRequests: SidebarPullRequestBadge? = nil, home: String = NSHomeDirectory()) -> Self {
@@ -102,90 +99,50 @@ struct WorkspaceHoverCardContent: Equatable {
     /// what its agents did since. `pullRequests`: the row's pull request badge
     /// (`SidebarSessionTree.pullRequests`), for the repository and the state; `home`: this Mac's
     /// home folder, which is no fact.
+    ///
+    /// Which facts show and in which order, the layout's cut, the history and its stats are the Rust rules'
+    /// (`sidebar_hover_card_rules`, `RustSidebarHoverCard`); this rebuilds each fact's icon and words from its kind.
     static func make(_ workspace: SidebarWorkspace, machine: SidebarMachine?, now: Date,
                      options: WorkspaceHoverCardOptions, timeline: [SidebarTimelineEntry], looked: Date? = nil,
                      pullRequests: SidebarPullRequestBadge? = nil, home: String = NSHomeDirectory(),
                      portLinks: (String) -> [WorkspacePortLinks.Link]? = { WorkspacePortLinks().links($0) }) -> Self {
-        var card = facts(workspace, machine: machine, now: now, pullRequests: pullRequests, home: home, showsGit: options.showsGit)
-        // Keep the hover card in step with the row: a local host plus the same
-        // session title is metadata without information and gets no fact row.
-        card.facts.removeAll { fact in
-            WorkspaceRowContent.nonRedundantDetail(fact.text, title: workspace.title) == nil
-        }
-        if let looked, let text = sinceLooked(timeline, after: looked) {
-            card.facts.insert(Fact(icon: .historyRecent, text: text, kind: sinceLookedKind), at: 0)
-        }
+        let remote = machine.flatMap { $0.kind == .local ? nil : $0 }
+        let source = Source(workspace: workspace, remote: remote, badge: pullRequests, timed: options.showsTimings,
+                            work: WorkspaceHoverCardWork.facts(workspace.detail),
+                            origin: WorkspaceHoverCardOrigin.facts(workspace.detail, style: .shipped, title: workspace.title))
+        let ports = workspace.ports.flatMap { $0.isEmpty ? nil : $0 }
+        let links = options.showsPorts ? ports.flatMap(portLinks) : nil
+        var card = WorkspaceHoverCardContent(
+            title: workspace.title, icon: remote.map(hostIcon) ?? workspace.kind.iconName,
+            age: workspace.lastActivity.flatMap { age(since: $0, now: now) }, facts: [],
+            activity: workspace.activity, activityStyle: workspace.activityStyle)
         card.options = options
-        var timeline = timeline
-        // The newest wait, while the workspace still waits, says why (the row's own reason).
-        if let first = timeline.first, first.kind == .waiting, first.text == nil, case .waiting = workspace.activity {
-            timeline[0].text = needsInputReason(workspace)
+        let request = RustSidebarHoverCard.CardRequest(
+            workspace: rustWorkspace(workspace, work: source.work, origin: source.origin), machine: machine.map(RustSidebarHoverCard.Machine.init),
+            now: now.timeIntervalSince1970, options: .init(options), timeline: timeline.map(RustSidebarHoverCard.Entry.init),
+            pull_requests: .list(pullRequests), home: home, since_looked: looked.flatMap { sinceLooked(timeline, after: $0) },
+            port_links: links?.count)
+        guard let reply = RustSidebarHoverCard.card(request) else { return card }
+        card.facts = reply.facts.compactMap(source.fact)
+        if reply.host, let remote {
+            card.host = card.facts.first { $0.kind == "machine" } ?? source.machineFact(remote, tone: connectionTone(remote.status))
         }
-        if !options.showsGit { card.facts.removeAll { $0.kind == "branch" || $0.kind == "pullRequest" } }
-        if options.showsPorts, let ports = workspace.ports, !ports.isEmpty, let links = portLinks(ports), !links.isEmpty {
-            card.ports = links.map { Fact(icon: .network, text: $0.label, kind: "ports", link: $0.url) }
-            card.portsText = ports
-        } else if options.showsPorts, let ports = workspace.ports, !ports.isEmpty {
-            // No port to open in the entry (a hook's words), or no answer: the entry reads as before.
-            let at = card.facts.firstIndex { $0.kind == "machine" || $0.kind == "status" || $0.kind == "more" || $0.isPreview }
-            card.facts.insert(Fact(icon: .network, text: ports, kind: "ports"), at: at ?? card.facts.count)
+        card.activitySince = reply.activity_since ? workspace.detail.activitySince : nil
+        card.timeline = reply.timeline.compactMap { listing in
+            guard timeline.indices.contains(listing.index) else { return nil }
+            var entry = timeline[listing.index]
+            entry.text = listing.text
+            return entry
         }
-        if !options.showsTimings {
-            card.activitySince = nil
-            for index in card.facts.indices { card.facts[index].since = nil }
+        card.stats = reply.stats.map {
+            Strings.timelineStats(prompts: $0.prompts, worked: $0.worked >= 1 ? elapsed(since: now.addingTimeInterval(-$0.worked), now: now) : nil)
         }
-        // The History lists what was asked and what happened, never acpmux's inbox notices
-        // ("[inbox] New messages from other agents…"); the stats still count their work.
-        let shown = timeline.filter { entry in
-            if entry.isNotice { return false }
-            return switch entry.kind {
-            case .prompt, .started: options.showsPrompts
-            case .waiting, .finished, .failed: options.showsWaiting
-            }
+        card.ports = reply.ports.compactMap { row in
+            row.index.flatMap { links?.indices.contains($0) == true ? links?[$0] : nil }
+                .map { Fact(icon: .network, text: $0.label, kind: "ports", link: $0.url) }
         }
-        switch options.layout {
-        case .classic:
-            break
-        case .compact:
-            card.timeline = Array(shown.prefix(options.historyRows))
-        case .timeline:
-            card.timeline = Array(shown.prefix(options.historyRows))
-            if options.showsTimings { card.stats = stats(timeline, now: now) }
-        case .log:
-            // The history alone: only why the workspace waits (its reason, else "Needs you") stays above it.
-            card.facts.removeAll { !Self.keptOverHistory.contains($0.kind) }
-            card.timeline = Array(shown.prefix(options.historyRows))
-            if options.showsTimings { card.stats = stats(timeline, now: now) }
-        case .minimal:
-            card.facts.removeAll { !Self.keptOverHistory.contains($0.kind) && $0.kind != "task" }
-            if !card.facts.contains(where: { $0.kind == "task" }),
-               let prompt = timeline.first(where: { $0.kind == .prompt && $0.text != nil })?.text {
-                // Above the "Needs you" line, which stays the card's last.
-                let at = card.facts.firstIndex { $0.kind == needsYouKind } ?? card.facts.count
-                card.facts.insert(Fact(icon: .composerSend, text: prompt, lines: 2, kind: "task"), at: at)
-            }
-        }
+        card.portsText = reply.ports_text ? ports : nil
         return card
-    }
-
-    /// "Prompts: 4 · Worked 12m" over `timeline` (newest first): the time from each prompt or
-    /// start to the next moment after it that is a wait, finish, failure or later prompt, a running
-    /// turn until `now`. Nil with neither prompts nor worked time.
-    static func stats(_ timeline: [SidebarTimelineEntry], now: Date) -> String? {
-        let prompts = timeline.filter { $0.kind == .prompt }.count
-        var worked: TimeInterval = 0
-        var end: Date? = now
-        for entry in timeline {
-            switch entry.kind {
-            case .waiting, .finished, .failed: end = entry.date
-            case .prompt, .started:
-                if let stop = end { worked += max(0, stop.timeIntervalSince(entry.date)) }
-                // An older prompt with no end between worked until this one.
-                end = entry.date
-            }
-        }
-        guard prompts > 0 || worked > 0 else { return nil }
-        return Strings.timelineStats(prompts: prompts, worked: worked >= 1 ? elapsed(since: now.addingTimeInterval(-worked), now: now) : nil)
     }
 
     private static let clockFormatter: DateFormatter = {
@@ -223,109 +180,112 @@ struct WorkspaceHoverCardContent: Equatable {
                     accessory: share.map { .ring($0, tone: .secondary) })
     }
 
-    /// The facts card (the classic layout): one row per meaningful fact. Without `showsGit` the
-    /// place reads as the folder alone (no branch, no repository from a pull request).
-    private static func facts(_ workspace: SidebarWorkspace, machine: SidebarMachine?, now: Date,
-                              pullRequests: SidebarPullRequestBadge?, home: String, showsGit: Bool) -> Self {
-        let remote = machine.flatMap { $0.kind == .local ? nil : $0 }
-        var facts: [Fact] = []
+    /// The workspace as the Rust rules read it, with the words they pass through (the usage line, the agent's former
+    /// name, each presence line) already said here.
+    static func rustWorkspace(_ workspace: SidebarWorkspace, work: [Fact], origin: [Fact]) -> RustSidebarHoverCard.Workspace {
         let detail = workspace.detail
-        let previewLine = Self.preview(workspace, pullRequests: pullRequests, showsGit: showsGit)
-        if let reason = needsInputReason(workspace) {
-            facts.append(Fact(icon: .statusNeedsinput, text: reason, lines: 3, kind: "needsInput", iconTone: .attention))
-        }
-        // What the row's marks mean, which their tooltips said before rows lost them (a1315's cut 3): that
-        // notifications are muted.
-        if workspace.muted { facts.append(Fact(icon: .notification, text: Strings.notificationsMuted, mark: "bell.slash", kind: mutedKind)) }
-        // The person's own notes and the lane they pinned (classic's description and status).
-        if let notes = workspace.workspaceDescription?.trimmingCharacters(in: .whitespacesAndNewlines), !notes.isEmpty {
-            facts.append(Fact(icon: .textDescription, text: notes, lines: 6, kind: "description"))
-        }
-        if let status = workspace.taskStatus {
-            facts.append(Fact(icon: status.iconName, text: status.title, mark: status.symbol, kind: "taskStatus"))
-        }
-        // The unread notification's text, which a compact row no longer draws by default; without
-        // one, how many items are unread (rows draw no count, `SidebarRowBadgeStyle`).
-        if let text = workspace.notificationText, !text.isEmpty {
-            facts.append(Fact(icon: .notification, text: text, lines: 2, kind: "notification"))
-        } else if case let .count(n) = workspace.unread, n > 0 {
-            facts.append(Fact(icon: .notification, text: Strings.unreadCount(n), kind: "unread"))
-        }
-        let identity = workspace.agentDisplayName.map { name in
-            workspace.agentFormerName.flatMap { $0 == name ? nil : Strings.formerlyKnownAs(name, former: $0) } ?? name
-        }
-        if workspace.agentName != nil || identity != nil {
-            let text = [identity, workspace.agentName, detail.model].compactMap { $0 }.joined(separator: " · ")
-            facts.append(Fact(icon: .agentChat, text: text, kind: "agent"))
-        }
-        if let usage = usageFact(detail) { facts.append(usage) }
-        if let task = detail.task { facts.append(Fact(icon: .textDescription, text: task, lines: 3, kind: "task")) }
-        // What its agents run below their turns now: how many subagents and commands, and which
-        // (Leo 2026-11-01: "being able to see the # of associated subagents and whatnot").
-        facts += WorkspaceHoverCardWork.facts(detail)
-        // Who made it and why, when an agent or a script did (Leo 2026-11-19: "acpmux should
-        // expose these a lot better"); a workspace the person made says nothing new.
-        let origin = WorkspaceHoverCardOrigin.shipped
-        if !WorkspaceHoverCardOrigin.isFooter(origin) { facts += WorkspaceHoverCardOrigin.facts(detail, style: origin, title: workspace.title) }
-        // Terminals the freeing tier ended at their prompt; showing the workspace starts them again.
-        if case let freed = workspace.tabs.filter(\.isFreed).count, freed > 0 {
-            facts.append(Fact(icon: .actionSnooze, text: Strings.freedTerminals(freed), lines: 2, kind: "freed"))
-        }
-        for presence in workspace.presence.prefix(2) {
-            facts.append(Fact(icon: toolIcon(presence.activity), text: Strings.presenceLine(presence), kind: "presence"))
-        }
-        if let command = detail.command { facts.append(Fact(icon: .terminal, text: command, since: detail.commandSince, kind: "command")) }
-        if let place = Self.place(workspace, pullRequests: showsGit ? pullRequests : nil, home: home, showsGit: showsGit) { facts.append(place) }
-        let pullRequest = pullRequestFact(workspace, pullRequests: pullRequests)
-        if previewLine != .pullRequest, let pullRequest { facts.append(pullRequest) }
-        if let remote {
-            // The machine and whether it is reachable, as a dot (Codex's sidebar card); a machine
-            // that is not connected says how, in its color, under it.
-            let tone = connectionTone(remote.status)
-            facts.append(Fact(icon: hostIcon(remote), text: remote.kind == .cloud ? Strings.hoverCloud : remote.name,
-                              mark: remote.kind == .cloud ? nil : Self.machineSymbol(remote) ?? "globe", kind: "machine",
-                              accessory: .dot(tone), machine: remote.name))
-            if let word = connectionWord(remote.status) {
-                facts.append(Fact(icon: .statusDisconnected, text: word, kind: "machineStatus", ink: tone))
+        let unread = if case let .count(n) = workspace.unread { n } else { 0 }
+        let listed = { (fact: Fact) in RustSidebarHoverCard.Listed(kind: fact.kind, text: fact.text) }
+        return RustSidebarHoverCard.Workspace(
+            title: workspace.title, needs_input: detail.needsInput, muted: workspace.muted, description: workspace.workspaceDescription,
+            task_status: workspace.taskStatus?.title, notification_text: workspace.notificationText, unread: unread,
+            agent_display_name: workspace.agentDisplayName, agent_former_name: workspace.agentFormerName,
+            formerly: workspace.agentDisplayName.flatMap { name in workspace.agentFormerName.map { Strings.formerlyKnownAs(name, former: $0) } },
+            agent_name: workspace.agentName, model: detail.model, usage: usageFact(detail)?.text, context_tokens: detail.contextTokens,
+            context_window: detail.contextWindow, task: detail.task, work: work.map(listed), origin: origin.map(listed),
+            origin_footer: WorkspaceHoverCardOrigin.isFooter(.shipped), freed: workspace.tabs.filter(\.isFreed).count,
+            presence: workspace.presence.map(Strings.presenceLine), command: detail.command, command_since: detail.commandSince != nil,
+            directory: workspace.directory, branch: workspace.branch, pull_request: workspace.pullRequest, ports: workspace.ports,
+            last_message: workspace.lastMessage, reported: (workspace.reported?.entries ?? []).map(\.displayText),
+            checklist: workspace.checklist.map(\.text), waits_for_person: workspace.activity.waitsForPerson,
+            needs_you_chip: workspace.agentChip == .needsYou, activity_since: detail.activitySince != nil,
+            last_activity: workspace.lastActivity?.timeIntervalSince1970)
+    }
+
+    /// What a card's facts come from: each Rust fact names its source by `kind` and `index`; its icon, marks and
+    /// localized words are said here.
+    private struct Source {
+        var workspace: SidebarWorkspace
+        var remote: SidebarMachine?
+        var badge: SidebarPullRequestBadge?
+        /// Whether running facts say how long they have run (`showsTimings`).
+        var timed: Bool
+        var work: [Fact]
+        var origin: [Fact]
+
+        func fact(_ rule: RustSidebarHoverCard.Fact) -> Fact? {
+            let text = rule.text ?? ""
+            let count = rule.count ?? 0
+            let index = rule.index ?? 0
+            let kind = rule.kind
+            var fact: Fact
+            switch kind {
+            case "needsInput": fact = Fact(icon: .statusNeedsinput, text: text, kind: kind, iconTone: .attention)
+            case mutedKind: fact = Fact(icon: .notification, text: Strings.notificationsMuted, mark: "bell.slash", kind: kind)
+            case "description": fact = Fact(icon: .textDescription, text: text, kind: kind)
+            case "taskStatus":
+                guard let status = workspace.taskStatus else { return nil }
+                fact = Fact(icon: status.iconName, text: text, mark: status.symbol, kind: kind)
+            case "notification": fact = Fact(icon: .notification, text: text, kind: kind)
+            case "unread": fact = Fact(icon: .notification, text: Strings.unreadCount(count), kind: kind)
+            case "agent": fact = Fact(icon: .agentChat, text: text, kind: kind)
+            case "usage": return usageFact(workspace.detail)
+            case "task": fact = Fact(icon: rule.index == nil ? .textDescription : .composerSend, text: text, kind: kind)
+            case "freed": fact = Fact(icon: .actionSnooze, text: Strings.freedTerminals(count), kind: kind)
+            case "presence":
+                guard workspace.presence.indices.contains(index) else { return nil }
+                fact = Fact(icon: toolIcon(workspace.presence[index].activity), text: text, kind: kind)
+            case "command": fact = Fact(icon: .terminal, text: text, since: rule.timed == true ? workspace.detail.commandSince : nil, kind: kind)
+            case "branch": fact = Fact(icon: .gitBranch, text: text, kind: kind)
+            case "folder": fact = Fact(icon: .folder, text: text, kind: kind)
+            case "pullRequest":
+                fact = Fact(icon: .gitPullrequest, text: text, kind: kind)
+                if let at = rule.index, let items = badge?.items, items.indices.contains(at), let tone = rule.tone?.hover {
+                    fact.status = Strings.pullRequestState(items[at].state)
+                    fact.statusTone = tone
+                    fact.iconTone = tone
+                    fact.additions = rule.additions
+                    fact.deletions = rule.deletions
+                }
+            case "machine":
+                guard let remote else { return nil }
+                fact = machineFact(remote, tone: rule.tone?.hover ?? .secondary)
+            case "machineStatus":
+                guard let remote, let word = word(rule.word, status: remote.status) else { return nil }
+                fact = Fact(icon: .statusDisconnected, text: word, kind: kind, ink: rule.tone?.hover)
+            case "status":
+                let entries = workspace.reported?.entries ?? []
+                guard entries.indices.contains(index) else { return nil }
+                fact = Fact(icon: .listBulletItem, text: text, mark: entries[index].icon, image: entries[index].image)
+            case "more": fact = Fact(icon: .overflowMore, text: Strings.statusMore(count), kind: kind)
+            case "checklist":
+                guard workspace.checklist.indices.contains(index) else { return nil }
+                fact = Fact(icon: .listBulletItem, text: text, mark: workspace.checklist[index].state.symbol, kind: kind)
+            case Fact.lastReplyKind: fact = Fact(icon: .agentChatList, text: text, kind: kind)
+            case needsYouKind:
+                fact = Fact(icon: .statusNeedsinput, text: Strings.priorityNeedsYou, kind: kind, ink: .attention, iconTone: .attention)
+            case sinceLookedKind: fact = Fact(icon: .historyRecent, text: text, kind: kind)
+            case "ports": fact = Fact(icon: .network, text: text, kind: kind)
+            default:
+                // A running work or origin line, as its own part of the card made it.
+                let own = work.indices.contains(index) && work[index].kind == kind ? work : origin
+                guard own.indices.contains(index) else { return nil }
+                fact = own[index]
+                if !timed { fact.since = nil }
+                fact.isPreview = rule.preview == true
+                return fact
             }
+            fact.lines = rule.lines
+            fact.isPreview = rule.preview == true
+            return fact
         }
-        // As many entries as the row shows, then how many more (the daemon keeps up to 64).
-        let entries = workspace.reported?.entries ?? []
-        for entry in entries.prefix(SidebarWorkspaceStatus.visibleEntryLimit) {
-            facts.append(Fact(icon: .listBulletItem, text: entry.displayText, mark: entry.icon, image: entry.image))
+
+        /// The machine and whether it is reachable, as a dot (Codex's sidebar card).
+        func machineFact(_ remote: SidebarMachine, tone: HoverCardTone) -> Fact {
+            Fact(icon: hostIcon(remote), text: remote.kind == .cloud ? Strings.hoverCloud : remote.name,
+                 mark: remote.kind == .cloud ? nil : machineSymbol(remote) ?? "globe", kind: "machine",
+                 accessory: .dot(tone), machine: remote.name)
         }
-        if entries.count > SidebarWorkspaceStatus.visibleEntryLimit {
-            facts.append(Fact(icon: .overflowMore, text: Strings.statusMore(entries.count - SidebarWorkspaceStatus.visibleEntryLimit), kind: "more"))
-        }
-        // The checklist, each item with its state's mark, as many as the status block shows.
-        for item in workspace.checklist.prefix(Self.visibleChecklistLimit) {
-            facts.append(Fact(icon: .listBulletItem, text: item.text, mark: item.state.symbol, kind: "checklist"))
-        }
-        if workspace.checklist.count > Self.visibleChecklistLimit {
-            facts.append(Fact(icon: .overflowMore, text: Strings.statusMore(workspace.checklist.count - Self.visibleChecklistLimit), kind: "more"))
-        }
-        // The preview, the card's last line under the metadata: the pull request's state when the
-        // workspace has one, else the agent chat's last reply (two lines at most, Leo 2026-10-19,
-        // Claude desktop's session card). A wait says why in the first row, so no reply shows.
-        switch previewLine {
-        case .pullRequest:
-            if var pullRequest { pullRequest.isPreview = true; facts.append(pullRequest) }
-        case .message(let message):
-            facts.append(Fact(icon: .agentChatList, text: message, lines: 2, kind: Fact.lastReplyKind, isPreview: true))
-        case .needsYou:
-            // The reason row or the waiting status row says it already, so no reply shows under
-            // it. With neither (a chip that needs the person), the preview says "Needs you".
-            guard needsInputReason(workspace) == nil, !workspace.activity.waitsForPerson else { break }
-            facts.append(Fact(icon: .statusNeedsinput, text: Strings.priorityNeedsYou, kind: needsYouKind, ink: .attention,
-                              iconTone: .attention, isPreview: true))
-        case .empty:
-            break
-        }
-        if WorkspaceHoverCardOrigin.isFooter(origin) { facts += WorkspaceHoverCardOrigin.facts(detail, style: origin, title: workspace.title) }
-        return WorkspaceHoverCardContent(
-            title: workspace.title, icon: remote.map(hostIcon) ?? workspace.kind.iconName,
-            age: workspace.lastActivity.flatMap { age(since: $0, now: now) }, facts: facts, host: facts.first { $0.kind == "machine" },
-            activity: workspace.activity, activityStyle: workspace.activityStyle, activitySince: detail.activitySince)
     }
 
     /// What the card's last line says (Leo 2026-10-21): the latest meaningful status, and the
@@ -342,9 +302,6 @@ struct WorkspaceHoverCardContent: Equatable {
         case empty
     }
 
-    /// The facts the history-first layouts (`log`, `minimal`) keep above it: why the workspace
-    /// waits and what changed since the person looked.
-    static let keptOverHistory: Set<String> = ["needsInput", mutedKind, needsYouKind, sinceLookedKind]
     /// The workspace's notifications are muted.
     static let mutedKind = "muted"
 
@@ -352,27 +309,17 @@ struct WorkspaceHoverCardContent: Equatable {
     static let needsYouKind = "needsYou"
 
     /// The preview for `workspace`: a wait first, then a pull request (unless `showsGit` is off),
-    /// then the last reply. Pure.
+    /// then the last reply (the Rust rules' `preview`).
     static func preview(_ workspace: SidebarWorkspace, pullRequests: SidebarPullRequestBadge?, showsGit: Bool = true) -> Preview {
-        if needsInputReason(workspace) != nil || workspace.agentChip == .needsYou { return .needsYou }
-        if workspace.activity.waitsForPerson { return .needsYou }
-        if showsGit, newestPullRequest(pullRequests) != nil || workspace.pullRequest?.isEmpty == false { return .pullRequest }
-        if let message = lastReply(workspace) { return .message(message) }
-        return .empty
-    }
-
-    /// Why the workspace waits on the person, trimmed; a blank reason is none.
-    static func needsInputReason(_ workspace: SidebarWorkspace) -> String? {
-        guard let reason = workspace.detail.needsInput?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty
-        else { return nil }
-        return reason
-    }
-
-    /// The agent chat's last reply worth a line: none while a task says more.
-    private static func lastReply(_ workspace: SidebarWorkspace) -> String? {
-        guard workspace.detail.task == nil, let message = workspace.lastMessage?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !message.isEmpty else { return nil }
-        return message
+        let request = RustSidebarHoverCard.PreviewRequest(workspace: rustWorkspace(workspace, work: [], origin: []),
+                                                          pull_requests: .list(pullRequests), shows_git: showsGit)
+        let reply = RustSidebarClient.call(RustSidebarHoverCard.op, request, as: RustSidebarHoverCard.PreviewReply.self)
+        switch reply?.preview {
+        case "needs_you": return .needsYou
+        case "pull_request": return .pullRequest
+        case "message": return reply?.message.map(Preview.message) ?? .empty
+        default: return .empty
+        }
     }
 
     /// The card's fields for the user's card (`ctx.card`).
@@ -435,24 +382,29 @@ struct WorkspaceHoverCardContent: Equatable {
         return HoverCardRowContent(text: line, ink: tone == .secondary ? .secondary : tone, accessory: bars)
     }
 
+    private static func connection(_ status: SidebarMachine.Status) -> RustSidebarHoverCard.ConnectionReply? {
+        RustSidebarClient.call(RustSidebarHoverCard.op, RustSidebarHoverCard.ConnectionRequest(status: RustSidebarHoverCard.snake(status.rawValue)),
+                               as: RustSidebarHoverCard.ConnectionReply.self)
+    }
+
     /// A machine's link as a color: green connected, yellow on its way, red when it cannot connect,
     /// grey when paused (it resumes on attach).
     static func connectionTone(_ status: SidebarMachine.Status) -> HoverCardTone {
-        switch status {
-        case .connected, .updateAvailable, .connecting, .reconnecting: .success
-        case .installing, .updateRequired, .installRequired, .pausing, .resuming, .deleting, .disconnected: .attention
-        case .offline, .authFailed, .unreachable, .failed: .danger
-        case .paused, .pausedIdle: .secondary
-        }
+        connection(status)?.tone.hover ?? .secondary
     }
 
     /// What a machine that is not plainly connected is doing, nil when connected.
     static func connectionWord(_ status: SidebarMachine.Status) -> String? {
-        switch status {
-        case .connected, .updateAvailable, .connecting, .reconnecting: nil
-        case .offline: Strings.statusOffline
-        case .installing: Strings.statusInstalling
-        default: Strings.attentionStatus(status)
+        word(connection(status)?.word, status: status)
+    }
+
+    /// The rules' word for a machine's link, said.
+    private static func word(_ word: String?, status: SidebarMachine.Status) -> String? {
+        switch word {
+        case "offline": Strings.statusOffline
+        case "installing": Strings.statusInstalling
+        case "attention": Strings.attentionStatus(status)
+        default: nil
         }
     }
 
@@ -461,72 +413,13 @@ struct WorkspaceHoverCardContent: Equatable {
     /// workspace that never left home says nothing by naming the user (Leo 2026-10-21). Any
     /// `/Users/<name>` counts, `/Users/Shared` too: a folder one level under `/Users` is a home.
     static func meaningfulFolder(_ directory: String?, home: String = NSHomeDirectory()) -> String? {
-        guard var path = directory?.trimmingCharacters(in: .whitespacesAndNewlines), !path.isEmpty else { return nil }
-        if path == "~" || path.hasPrefix("~/") { path = (home as NSString).appendingPathComponent(String(path.dropFirst())) }
-        let parts = (path as NSString).standardizingPath.split(separator: "/", omittingEmptySubsequences: true)
-        let homeParts = (home as NSString).standardizingPath.split(separator: "/", omittingEmptySubsequences: true)
-        if parts.isEmpty || parts == homeParts || parts == ["root"] { return nil }
-        if parts.count == 2, parts[0] == "home" || parts[0] == "Users" { return nil }
-        return String(parts[parts.count - 1])
+        RustSidebarClient.call(RustSidebarHoverCard.op, RustSidebarHoverCard.FolderRequest(directory: directory, home: home),
+                               as: RustSidebarHoverCard.FolderReply.self)?.folder
     }
-
-    /// The repository's name ("cmux"): the newest pull request's (`owner/repo`), else the folder's
-    /// when the workspace is on a branch (a checkout's folder is its repository); nil when neither
-    /// says.
-    /// A worktree's folder that spells its whole branch ("lane--fix-card" on `lane/fix-card`) says
-    /// the branch twice, so it names nothing. A folder that only matches the branch's last part
-    /// ("card" on `feature/card`) is a repository like any other.
-    static func repositoryName(pullRequests: SidebarPullRequestBadge?, folder: String?, branch: String?) -> String? {
-        if let repository = newestPullRequest(pullRequests)?.repository, let name = repository.split(separator: "/").last, !name.isEmpty {
-            return String(name)
-        }
-        guard let branch, !branch.isEmpty, let folder else { return nil }
-        func letters(_ text: some StringProtocol) -> String { String(text.lowercased().filter { $0.isLetter || $0.isNumber }) }
-        return letters(folder) == letters(branch) ? nil : folder
-    }
-
-    /// Where the workspace works, as one line: "cmux · feat-cmux-next" on a branch, the folder
-    /// alone off one, nil in the home folder with no branch. Without `showsGit`, the folder only.
-    static func place(_ workspace: SidebarWorkspace, pullRequests: SidebarPullRequestBadge?, home: String,
-                      showsGit: Bool = true) -> Fact? {
-        let folder = meaningfulFolder(workspace.directory, home: home)
-        if showsGit, let branch = workspace.branch, !branch.isEmpty {
-            let repository = repositoryName(pullRequests: pullRequests, folder: folder, branch: branch)
-            let text = [repository, branch].compactMap { $0 }.joined(separator: WorkspaceRowContent.separator)
-            return Fact(icon: .gitBranch, text: text, kind: "branch")
-        }
-        return folder.map { Fact(icon: .folder, text: $0, kind: "folder") }
-    }
-
     /// The pull request the card names: the newest open or merged one, else the newest.
     static func newestPullRequest(_ badge: SidebarPullRequestBadge?) -> SidebarPullRequestItem? {
         guard let items = badge?.items else { return nil }
         return items.first { $0.state != .closed } ?? items.first
-    }
-
-    /// The pull request row: the newest one's state word and number in its color, its icon in
-    /// that color, its size; else the hook's `pr` status entry as reported. Nil without either.
-    static func pullRequestFact(_ workspace: SidebarWorkspace, pullRequests: SidebarPullRequestBadge?) -> Fact? {
-        if let item = newestPullRequest(pullRequests) {
-            let tone = pullRequestTone(item.state)
-            let text = item.title.isEmpty ? "#\(item.number)" : "#\(item.number) \(item.title)"
-            return Fact(icon: .gitPullrequest, text: text, kind: "pullRequest", status: Strings.pullRequestState(item.state),
-                        statusTone: tone, additions: item.additions > 0 ? item.additions : nil,
-                        deletions: item.deletions > 0 ? item.deletions : nil, iconTone: tone)
-        }
-        guard let pr = workspace.pullRequest, !pr.isEmpty else { return nil }
-        return Fact(icon: .gitPullrequest, text: pr, kind: "pullRequest")
-    }
-
-    /// A pull request state's color, as the row's badge and the pull request card color it.
-    static func pullRequestTone(_ state: SidebarPullRequestItem.State) -> HoverCardTone {
-        switch state {
-        case .passing: .success
-        case .merged: .merged
-        case .failing: .danger
-        case .conflict, .draft: .attention
-        case .closed: .tertiary
-        }
     }
 
     /// The SF Symbol a machine's header draws when it has one (its own icon, else the device kind its daemon
