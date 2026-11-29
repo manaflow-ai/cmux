@@ -7877,7 +7877,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
             J.secrets.push(v.token);
             return { token: v.token, vm_id: String(v.vm_id), api_base_url: String(v.api_base_url) };
           },
-          status: async (timeoutMs) => String((await row(timeoutMs))?.status ?? "unread"),
+          // A refused read throws, so the sample says why (`unread (HTTP 401 ...)`), not a bare `unread`.
+          status: async (timeoutMs) => String((await api.read("cloud.machine.get", { machine: created.id }, timeoutMs ?? 30_000))?.status ?? "unread"),
           provider,
           fillPct: resumeFill,
           deadlineAt: resumeDeadlineAt,
