@@ -570,6 +570,10 @@ fn capacity_rate_limits_and_refused_connections_are_waited_out() {
         &delays
     ));
     assert!(!super::waits_it_out(RetryReason::Transport, dropped, &delays));
+    // A joined machine's route refusing its credential is waited out until it answers
+    // (`turn_errors::is_route_refused`, lane VMs 2026-11-29 02:08Z).
+    let route = crate::turn_errors::route_refused_text();
+    assert!(super::waits_it_out(RetryReason::Transport, &route, &delays));
     assert!(!super::waits_it_out(RetryReason::Transport, "API Error: Connection error.", &delays));
     assert!(!super::waits_it_out(RetryReason::AgentExited, refused, &delays));
     assert!(!super::waits_it_out(RetryReason::RateLimit, "", &[]));
