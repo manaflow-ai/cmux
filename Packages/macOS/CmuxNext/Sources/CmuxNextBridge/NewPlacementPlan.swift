@@ -81,13 +81,13 @@ public nonisolated struct NewPlacementPlan: Equatable, Sendable {
 
 extension NewPlacementPlan {
     /// Rust chooses the missing split frames and restores the single renderer's Cmd-T size last.
-    public static func newTabPrefetch(parked: CGSize, splits: [CGSize], cached: [CGSize]) -> [CGSize] {
-        struct Size: Codable {
+    nonisolated public static func newTabPrefetch(parked: CGSize, splits: [CGSize], cached: [CGSize]) -> [CGSize] {
+        nonisolated struct Size: Codable {
             var width: Double, height: Double
             init(_ size: CGSize) { width = size.width; height = size.height }
             var size: CGSize { CGSize(width: width, height: height) }
         }
-        struct Request: Encodable { var parked: Size, splits: [Size], cached: [Size] }
+        nonisolated struct Request: Encodable { var parked: Size, splits: [Size], cached: [Size] }
         guard let data = try? JSONEncoder().encode(Request(parked: Size(parked), splits: splits.map(Size.init), cached: cached.map(Size.init))) else { return [] }
         var output = [UInt8](repeating: 0, count: 1024), length = 0
         let code: Int32 = data.withUnsafeBytes { request in

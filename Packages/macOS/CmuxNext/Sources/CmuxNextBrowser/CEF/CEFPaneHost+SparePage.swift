@@ -1,4 +1,5 @@
 import Foundation
+import CmuxNextWakeups
 
 /// How a tab joins this host's live Chromium window (`addToWindow`): it takes the spare page made
 /// ahead (`CEFSpareWindow`), else Chromium makes its browser now (`tab_add`). Chromium's UI thread is
@@ -62,12 +63,18 @@ extension CEFPaneHost {
             self.runtime.shim?.loadURL(browser, url)
             // The safety net: a first navigation that never committed loads once more, so the worst case is a slow
             // open, never an empty tab. Once only, never after a commit, never over another address the tab was
-            // sent to meanwhile: no second load of a page that opened.
-            try? await Task.sleep(for: budget)
-            guard self.runtime.tabsByBrowser[browser] === tab, tab.browserID == browser, !tab.isClosed, tab.committedURL == nil,
-                  Self.isSameAddress(tab.state.url, url) else { return }
-            CEFPageFreeze.devTools.thaw(browser, runtime: self.runtime)
-            self.runtime.shim?.loadURL(browser, url)
+            // sent to meanwhile: no second load of a page that opened. A deadline, not a sleep: one per page,
+            // dropped when it fires.
+            let deadline = DemandTimer(owner: "CEFPaneHost.adoptedCommit")
+            self.adoptedCommitDeadlines[browser] = deadline
+            deadline.schedule(after: budget, reason: "adopted page commit check") { @MainActor [weak self, weak tab] in
+                guard let self else { return }
+                self.adoptedCommitDeadlines[browser] = nil
+                guard let tab, self.runtime.tabsByBrowser[browser] === tab, tab.browserID == browser, !tab.isClosed,
+                      tab.committedURL == nil, Self.isSameAddress(tab.state.url, url) else { return }
+                CEFPageFreeze.devTools.thaw(browser, runtime: self.runtime)
+                self.runtime.shim?.loadURL(browser, url)
+            }
         }
         // Never inside Chromium's creation stack (this may run inside OnAfterCreated, `windowCreated`).
         endOfTurn { [weak self] in self?.adoptParkedTabs() }

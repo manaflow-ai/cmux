@@ -332,7 +332,7 @@ struct ComputerUseSetupWindowTests {
         var holdReads = false
         var holdFinds = false
         var running = true
-        func isRunning() -> Bool { running }
+        func isRunning() async -> Bool { running }
         private var waiting: [CheckedContinuation<Void, Never>] = []
 
         func find() async -> SettingsWindowMatch? {

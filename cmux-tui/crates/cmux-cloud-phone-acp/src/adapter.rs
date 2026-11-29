@@ -187,11 +187,7 @@ impl Adapter {
             return Ok(error(id, -32602, "sessionId is required"));
         };
         let Some(tab) = self.tabs.get(session) else {
-            return Ok(error(
-                id,
-                -32000,
-                "Cloud chat is not in this machine's directory; reconnect to refresh",
-            ));
+            return Ok(error(id, -32000, "Cloud chat is not in this machine's directory"));
         };
         let surface = tab.surface;
         if method == "_acpmux/attach" || method == "_acpmux/info" {

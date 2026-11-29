@@ -23,17 +23,19 @@ extension CloudPlaceFlows {
             let reply = await Self.readStart(core, stateDir: stateDir, session: session)
             guard let self else { return }
             startReads.remove(session)
-            var start: Any?
-            // main-actor-ok: that chat's `{start: {cloud, reason?, sinceMs?}}`, a few scalars, once per Show.
-            if let reply, let answer = try? JSONSerialization.jsonObject(with: reply) as? [String: Any],
-               let value = answer["start"] as? [String: Any], JSONSerialization.isValidJSONObject(value) {
-                start = value
-            }
+            let start: Any? = reply.flatMap(Self.startValue)
             // A read under an older revision still shows; the header's next read asks again.
             starts[session] = (revision, start)
             startsLanded &+= 1
         }
         return kept?.start
+    }
+
+    /// That chat's `{start: {cloud, reason?, sinceMs?}}` from Rust's reply, decoded off the main actor.
+    nonisolated fileprivate static func startValue(_ reply: Data) -> [String: Any]? {
+        guard let answer = try? JSONSerialization.jsonObject(with: reply) as? [String: Any],
+              let value = answer["start"] as? [String: Any], JSONSerialization.isValidJSONObject(value) else { return nil }
+        return value
     }
 
     /// `cloud_hybrid_start` off the main actor: Rust reads the session's newest Show from disk.
@@ -47,12 +49,15 @@ extension CloudPlaceFlows {
     func controlAnswer(session: String, control: ControlFacts) -> [String: Any]? {
         if controlAsked?.facts != control { controlAsked = (control, [:]) }
         if let known = controlAsked?.answers[session] { return known }
-        // main-actor-ok: one row of eight scalars per open chat, sent once per change of the facts per chat, not per read.
-        guard let request = try? JSONEncoder().encode(control.with(session: session)), let reply = core("cloud_move_place_control", request),
-              // main-actor-ok: Rust's `{blocked, holders, keep}` for this chat's control.
-              let answer = try? JSONSerialization.jsonObject(with: reply) as? [String: Any] else { return nil }
+        guard let answer = Self.askControl(core, control.with(session: session)) else { return nil }
         controlAsked?.answers[session] = answer
         return answer
+    }
+
+    /// One `cloud_move_place_control` ask: the facts encode and Rust's answer decodes off the main actor.
+    nonisolated fileprivate static func askControl(_ core: Core, _ facts: ControlFacts) -> [String: Any]? {
+        guard let request = try? JSONEncoder().encode(facts), let reply = core("cloud_move_place_control", request) else { return nil }
+        return try? JSONSerialization.jsonObject(with: reply) as? [String: Any]
     }
 
     /// ``computerStatus(session:place:)``, reused while the chat's `at` and `start` are unchanged; a chat with a move in its
@@ -71,7 +76,7 @@ extension CloudPlaceFlows {
 
     /// What Rust needs to say whether the header's cloud control is blocked or every slot is held (`priority::ControlFacts`).
     /// Facts only: a plan id is mapped to its slots in Rust (`priority::plan_of_id`); a plan not read is `planKnown: false`.
-    public struct ControlFacts: Encodable, Sendable, Equatable {
+    public nonisolated struct ControlFacts: Encodable, Sendable, Equatable {
         public struct Chat: Encodable, Sendable, Equatable {
             public var session: String, title: String, pin: String, at: String, hasWork: Bool, activeAtMs: UInt64
             public var priority: String, litAtMs: UInt64?

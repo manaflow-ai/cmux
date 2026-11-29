@@ -147,7 +147,7 @@ public struct MoveToAutoCloudImport {
         // --first-chat opens each moved project's first chat once its steps finish and records
         // when it was ready, so `cmux migrate report` has a real person's time to first chat.
         let ran = try await cli(["migrate", "apply", file.path, "--first-chat", "--json"], Self.applyTimeout, gate.map(Self.stepLines))
-        let applied = try? JSONDecoder().decode(Applied.self, from: ran.output)
+        let applied = Self.applied(ran.output)
         guard ran.status == 0 else { throw MoveToAutoCloudFailure.apply(applied?.reason ?? ran.reason) }
         guard let applied else { throw MoveToAutoCloudFailure.apply(ran.reason) }
         gate?.report(1)
@@ -164,9 +164,17 @@ public struct MoveToAutoCloudImport {
     /// Apply's stderr lines into the card's progress: each step's line says how far the run is.
     static func stepLines(_ gate: ProgressGate) -> @Sendable (String) -> Void {
         { line in
-            guard let fraction = (try? JSONDecoder().decode(Step.self, from: Data(line.utf8)))?.progress else { return }
+            guard let fraction = stepFraction(line) else { return }
             MainDelivery().run { gate.report(fraction) }
         }
+    }
+
+    /// Apply's reply, decoded off the main actor.
+    nonisolated static func applied(_ output: Data) -> Applied? { try? JSONDecoder().decode(Applied.self, from: output) }
+
+    /// How far one of apply's stderr step lines says the run is, decoded off the main actor.
+    nonisolated static func stepFraction(_ line: String) -> Double? {
+        (try? JSONDecoder().decode(Step.self, from: Data(line.utf8)))?.progress
     }
 
     /// The card's progress only goes forward: a step line that lands after the run's end is dropped.

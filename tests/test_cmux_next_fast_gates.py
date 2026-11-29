@@ -2520,6 +2520,15 @@ class WebviewsChecksGate(unittest.TestCase):
         self.assertEqual(self.module.added(dump(1276995), dump(1180412)), [])
         self.assertEqual(self.module.added(dump(1276995) + "Error: new crash\n", dump(1180412)), ["Error: new crash"])
 
+    def test_a_layers_finding_keys_without_its_line_list(self):
+        # A removed line above a raw z-index moved check-layers' `(lines 312)` to 311: the base's finding, not new.
+        def red(lines: str, now: int = 1) -> str:
+            return f"  webviews/src/x/hatHeader.css: {now} raw z-index, baseline 0 (lines {lines})\n"
+        self.assertEqual(self.module.added(red("311"), red("312")), [])
+        self.assertEqual(self.module.added(red("40, 311"), red("41, 312")), [])
+        self.assertEqual(self.module.added(red("40, 311", 2), red("312")),
+                         ["  webviews/src/x/hatHeader.css: 2 raw z-index, baseline 0 (lines 40, 311)"])
+
     def test_a_mktemp_log_dir_keys_without_its_random_suffix(self):
         # cmux#54186's fast gates (run 46043766720): the base's bundle red, charged as one new `log:` line.
         def red(suffix: str, tmp: str = "/tmp") -> str:
