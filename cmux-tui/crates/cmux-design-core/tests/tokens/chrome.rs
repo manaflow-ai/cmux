@@ -1,4 +1,4 @@
-//! Chrome metrics parity: ports TopRowAlignmentTests (the PaneChromeMetrics cases; TopRowLine stays
+//! Chrome metrics parity (plus SidebarCustomization.swift goldens): ports TopRowAlignmentTests (the PaneChromeMetrics cases; TopRowLine stays
 //! with window/top_row), SidebarCardMetricsTests, SidebarBandTokensTests, SignInButtonTests (the
 //! metrics cases; the AppKit view cases stay Swift) and ThinScrollerTrackTests
 //! (Packages/macOS/CmuxNext/Tests/CmuxNextDesignTests/), case by case.
@@ -493,4 +493,40 @@ fn gooey_tabs_take_the_subtle_tone() {
     );
     let looks = op("small_looks", &json!({}));
     assert_eq!(looks["titleAreaSubtleShare"], json!(0.5));
+}
+
+// MARK: SidebarCustomization.swift SidebarRowDecoration.parse
+
+#[test]
+fn a_decoration_reads_its_row_and_props() {
+    let out = op(
+        "chrome_sidebar_row_decoration",
+        &json!({"props": {"row": "w1", "icon": "star", "weight": "bold", "indicator": "dot", "badge": "hi"}}),
+    );
+    assert_eq!(
+        out,
+        json!({"row": "w1", "decoration": {"icon": "star", "weight": "bold", "indicator": "dot", "badge": "hi", "glyph": null}})
+    );
+    let titled = op(
+        "chrome_sidebar_row_decoration",
+        &json!({"props": {"row": "", "title": "Docs", "weight": "heavy", "indicator": "default"}}),
+    );
+    assert_eq!(titled["row"], json!("title:Docs"));
+    assert_eq!(titled["decoration"]["weight"], Value::Null, "unknown values are ignored");
+    assert_eq!(
+        titled["decoration"]["indicator"],
+        Value::Null,
+        "default keeps the shared indicator"
+    );
+    assert_eq!(op("chrome_sidebar_row_decoration", &json!({"props": {"icon": "x"}})), Value::Null);
+}
+
+#[test]
+fn decoration_text_caps_count_characters() {
+    use cmux_design_core::tokens::chrome::decoration::prefix;
+    let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+    assert_eq!(prefix(&family.repeat(3), 1), family, "one emoji is one Character");
+    let long = "b".repeat(50);
+    let out = op("chrome_sidebar_row_decoration", &json!({"props": {"row": "w", "badge": long}}));
+    assert_eq!(out["decoration"]["badge"], json!("b".repeat(40)));
 }

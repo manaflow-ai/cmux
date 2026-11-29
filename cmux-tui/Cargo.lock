@@ -2134,6 +2134,7 @@ dependencies = [
  "cmux-theme-tokens",
  "serde",
  "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]

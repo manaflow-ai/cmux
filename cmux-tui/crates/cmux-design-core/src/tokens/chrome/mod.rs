@@ -4,6 +4,7 @@
 //! Ops: `tokens.chrome_*` (with the aliases `pane_chrome`, `tab_corner`, `sidebar_row`,
 //! `sidebar_hover_card` and `small_looks`). Live values (density, settings, scale) come in the request.
 
+pub mod decoration;
 pub mod pane;
 pub mod sidebar_row;
 pub mod small_looks;
@@ -280,6 +281,21 @@ struct LooksReply {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct DecorationRequest {
+    props: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    glyph: Option<decoration::SidebarRowGlyph>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DecorationReply {
+    row: String,
+    decoration: decoration::SidebarRowDecoration,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ToneRequest {
     #[serde(default)]
     title_area_tone: TitleAreaTone,
@@ -465,6 +481,14 @@ pub fn call(name: &str, request: &Value) -> OpResult {
         "chrome_effective_title_area_tone" => {
             let r: ToneRequest = parse(request)?;
             reply(&small_looks::effective_title_area_tone(r.title_area_tone, r.gooey_tabs))
+        }
+        // {props, glyph?} -> {row, decoration} or null (SidebarRowDecoration.parse)
+        "chrome_sidebar_row_decoration" => {
+            let r: DecorationRequest = parse(request)?;
+            reply(
+                &decoration::parse(&r.props, r.glyph)
+                    .map(|(row, decoration)| DecorationReply { row, decoration }),
+            )
         }
         _ => Err(OpError::Unknown),
     }
