@@ -6504,10 +6504,10 @@ GUARD_WORKFLOWS = {
                                       "request's red is its",
         "tooling-tests-base-red": "decides whether tooling-tests skips while the base is red (base_red_skip.py); "
                                   "it checks nothing itself",
+        # #66021: a base push saves tooling-tests' verdict to the Actions cache for pull requests' decide.
+        "tooling-tests-verdict": "push-only (its `if:`): saves tooling-tests' verdict to the cache "
+                                 "(base_red_skip.py record); it checks nothing itself",
         "tooling-tests-fail-fast": _FAIL_FAST,
-        # #66021: a feat-cmux-next push saves tooling-tests' verdict for the pull requests' decide to restore.
-        "tooling-tests-verdict": "push-only (its `if:`): saves tooling-tests' verdict to the Actions cache "
-                                 "(base_red_skip.py record); it checks nothing itself, and no pull request's red is its",
         # #59643: on a full-ci or ready-to-land label, decides which tier the base merge reruns (head_tier.py).
         "full-carry": "decides which tier a labelled base merge reruns (head_tier.py), continue-on-error; it "
                       "checks nothing itself",
@@ -6654,8 +6654,8 @@ PACKAGE_JOBS = {
                   "cmux-tui/crates/cmux-auto-session/", "cmux-tui/crates/cmux-braid-carrier/",
                   "cmux-tui/crates/cmux-braid-class/", "cmux-tui/crates/cmux-braid-path/",
                   "cmux-tui/crates/cmux-bundle/", "cmux-tui/crates/cmux-cloud-disk/",
-                  "cmux-tui/crates/cmux-cloud-handlers/", "cmux-tui/crates/cmux-cloud-start-core/",
-                  "cmux-tui/crates/cmux-cloud-phone-acp/",  # the phone's Cloud chat over ACP (#64482)
+                  "cmux-tui/crates/cmux-cloud-handlers/", "cmux-tui/crates/cmux-cloud-phone-acp/",
+                  "cmux-tui/crates/cmux-cloud-start-core/",
                   "cmux-tui/crates/cmux-cloud-wire/", "cmux-tui/crates/cmux-composer-send/",
                   "cmux-tui/crates/cmux-deadline/", "cmux-tui/crates/cmux-egress/", "cmux-tui/crates/cmux-fault/",
                   "cmux-tui/crates/cmux-felt/", "cmux-tui/crates/cmux-follow-cam/",
