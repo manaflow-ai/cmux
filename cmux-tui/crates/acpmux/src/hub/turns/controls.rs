@@ -3,10 +3,20 @@
 use super::*;
 
 impl Hub {
+    /// Whether the failover onto profile `to` is skipped because it runs through the local
+    /// CodeRouter (the built-in `cmux` profile or route) and this chat is on a Cloud machine or
+    /// came over a remote connection (`fallback_start::coderouter_fallback_skipped`).
+    pub(super) async fn no_coderouter_fallback(&self, session: &Session, to: &str) -> bool {
+        let cfg = self.config.read().await;
+        let Some(profile) = cfg.harnesses.get(to) else { return false };
+        let remote = session.meta().remote_origin;
+        super::fallback_start::coderouter_fallback_skipped(cfg.cloud_host, remote, to, profile)
+    }
+
     /// The profile to fall over to, when the current one names one that exists.
     pub(super) async fn fallback_profile(&self, session: &Session) -> Option<String> {
         let cfg = self.config.read().await;
-        let agent = session.read_meta(|m| m.harness.clone());
+        let agent = session.meta().harness;
         let to = cfg.harnesses.get(&agent)?.fallback.clone()?;
         if to == agent || !cfg.harnesses.contains_key(&to) {
             return None;
@@ -100,10 +110,8 @@ impl Hub {
                         session.stderr_tail.lock().unwrap().iter().cloned().collect();
                     if let Some(last) = tail.iter().rev().find(|line| explains_exit(line)).cloned()
                     {
-                        e.message = format!(
-                            "agent process closed ({}): {last}",
-                            session.read_meta(|m| m.harness.clone())
-                        );
+                        e.message =
+                            format!("agent process closed ({}): {last}", session.meta().harness);
                     }
                 }
                 return Err(e);

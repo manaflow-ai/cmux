@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { deleteMachine, heldByFamily, nameFamily, readWithRetry, stalePicks, statusCounts, summaryMarkdown, sweepPicks } from "./cloud-test-sweep.ts";
+import { deleteMachine, readWithRetry, stalePicks, statusCounts, summaryMarkdown, sweepPicks } from "./cloud-test-sweep.ts";
 import { FAILED_JOURNEY_MS, SHORT_JOURNEY_MS } from "./cloud-journey.ts";
 
 const H = 3_600_000;
@@ -134,43 +134,5 @@ describe("deleteMachine", () => {
     expect(await deleteMachine(denied.send, recheck, 3, noWait)).toEqual({ ok: false, error: "auth.forbidden" });
     expect(denied.sent()).toBe(1);
     expect(reads).toBe(0);
-  });
-});
-
-describe("held by name family", () => {
-  test("a run's tag, vm id and digits fold into one family", () => {
-    expect(nameFamily("cloud journey auto jr-mx13t8hf")).toBe("cloud journey auto <tag>");
-    expect(nameFamily("cloud start bench jr-abc123 spare 3")).toBe("cloud start bench <tag> spare N");
-    expect(nameFamily("resume vm_0f3c14ed47aab96082ef cell 3600")).toBe("resume <vm> cell N");
-    expect(nameFamily(undefined)).toBe("(no name)");
-    expect(nameFamily("  ")).toBe("(no name)");
-  });
-  test("families sort by count, each with its states, and the summary names them", () => {
-    const rows = [
-      { name: "wake echo jr-a1", status: "running" },
-      { name: "wake echo jr-b2", status: "running" },
-      { name: "wake echo jr-c3", status: "paused" },
-      { name: "cloud journey auto jr-d4", status: "paused" },
-      { status: "running" },
-    ];
-    const f = heldByFamily(rows);
-    expect(f[0]).toEqual({ family: "wake echo <tag>", count: 3, by_status: { running: 2, paused: 1 }, oldest_min: null, active_1h: 0 });
-    expect(f.map((x) => x.family)).toEqual(["wake echo <tag>", "(no name)", "cloud journey auto <tag>"]);
-    expect(heldByFamily(rows, 1)).toHaveLength(1);
-    const md = summaryMarkdown({ backend: "staging", dry_run: false, min_age_hours: 24, scopes: [{ scope: "personal", before: { running: 3 }, families: f, picks: [] }] });
-    expect(md).toContain("| personal | wake echo <tag> | 3 | running 2, paused 1 | ? | 0 |");
-  });
-  test("a family names its oldest row's age and how many were active in the last hour", () => {
-    // Run 46213544972: 44 journey rows held, 0 picked, and nothing said whether they were live runs or leftovers.
-    const now = Date.UTC(2026, 10, 29, 2, 0);
-    const rows = [
-      { name: "cloud journey auto jr-a1", status: "running", created_at: now - 20 * 60_000, last_active_at: now - 60_000 },
-      { name: "cloud journey auto jr-b2", status: "running", created_at: now - 200 * 60_000, last_active_at: now - 2 * 3_600_000 },
-      { name: "cloud journey auto jr-c3", status: "paused", created_at: now - 95 * 60_000 },
-    ];
-    const [f] = heldByFamily(rows, 12, now);
-    expect(f).toEqual({ family: "cloud journey auto <tag>", count: 3, by_status: { running: 2, paused: 1 }, oldest_min: 200, active_1h: 1 });
-    const md = summaryMarkdown({ backend: "staging", dry_run: false, min_age_hours: 24, scopes: [{ scope: "personal", before: {}, families: [f], picks: [] }] });
-    expect(md).toContain("| personal | cloud journey auto <tag> | 3 | running 2, paused 1 | 200 min | 1 |");
   });
 });

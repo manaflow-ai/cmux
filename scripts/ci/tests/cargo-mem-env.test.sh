@@ -14,11 +14,7 @@ printf '#!/bin/sh\necho 8\n' > "$tmp/bin/getconf"; chmod +x "$tmp/bin/getconf"
 echo "0::/slot" > "$tmp/proc-cgroup"
 echo max > "$tmp/cg/memory.max"
 echo $((14 * 1073741824)) > "$tmp/cg/slot/memory.max"
-# A fake MemTotal too: cargo-mem-jobs.sh caps by MemTotal when it is under the cgroup's, so the runner's own RAM leaked
-# in, and on a 31 GiB runner the uncapped case got -j5 and the lock (fast tier run 46252042197, base b341a7c3).
-echo "MemTotal:       $((1024 * 1048576)) kB" > "$tmp/meminfo"
 export PATH="$tmp/bin:$PATH" CARGO_GROUPS_CGROUP_ROOT="$tmp/cg" CARGO_GROUPS_PROC_CGROUP="$tmp/proc-cgroup" RUNNER_TEMP="$tmp"
-export CARGO_GROUPS_MEMINFO="$tmp/meminfo"
 unset CARGO_BUILD_JOBS RUSTC_WRAPPER CARGO_GROUPS_GIANTS CARGO_GROUPS_GIANT_LOCK CARGO_GROUPS_NO_GIANT_LOCK || true
 fail() { echo "FAIL: $*"; exit 1; }
 

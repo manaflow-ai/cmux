@@ -12,9 +12,7 @@
 //! thinking between actions, and hides only on [`CursorEvent::Hide`]: the
 //! agent's turn ended, its session ended, its process exited, the person
 //! stopped it, or Computer Use or its grants were turned off
-//! ([`Lifecycle`]). One backstop, from classic cmux: a drawn cursor with no
-//! event for [`crate::cursor_draw::LINGER`] hides too, so a lost turn end
-//! never leaves it on screen.
+//! ([`Lifecycle`]). No timer decides that.
 
 use serde::{Deserialize, Serialize};
 

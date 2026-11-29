@@ -51,9 +51,6 @@ name: Cloud capture account provision
 #
 # With `grant_email` set, the run only gives that existing capture test account (cmux-cloud-capture…@manaflow.dev,
 # e.g. the no-team owner account) the `pro` operator plan: no password change, nothing sealed or uploaded.
-#
-# With `id_only: true`, the run only prints the target's existing account's Stack user id (GET requests only): the id
-# the device hub's TURN_SELF_ACCOUNTS names, after the provision run that first logged it has expired.
 
 on:
   workflow_dispatch:
@@ -72,11 +69,6 @@ on:
         type: string
         required: false
         default: ""
-      id_only:
-        description: "Only print the target's existing account's Stack user id (read-only: no rotation, no bundle, no write)"
-        type: boolean
-        required: false
-        default: false
       team_only:
         description: "With target production-team: only make the existing account a member of the company team (no rotation, no bundle)"
         type: boolean
@@ -118,16 +110,16 @@ jobs:
           sparse-checkout-cone-mode: true
 
       - name: libsodium
-        if: inputs.grant_email == '' && !inputs.team_only && !inputs.id_only && inputs.probe_teams == 0 && inputs.plan_only == ''
+        if: inputs.grant_email == '' && !inputs.team_only && inputs.probe_teams == 0 && inputs.plan_only == ''
         run: |
           set -euo pipefail
-          if ! ldconfig -p | grep 'libsodium\.so\.23' >/dev/null; then
+          if ! ldconfig -p | grep -q 'libsodium\.so\.23'; then
             sudo apt-get update -qq
             sudo apt-get install -y -qq --no-install-recommends libsodium23
           fi
 
       - name: Grant the operator plan only
-        if: inputs.probe_teams == 0 && inputs.grant_email != '' && inputs.target != 'production' && inputs.target != 'production-team' && inputs.target != 'production-control' && inputs.target != 'production-provider' && inputs.target != 'journey-production' && inputs.target != 'platform-production' && !inputs.id_only
+        if: inputs.probe_teams == 0 && inputs.grant_email != '' && inputs.target != 'production' && inputs.target != 'production-team' && inputs.target != 'production-control' && inputs.target != 'production-provider' && inputs.target != 'journey-production' && inputs.target != 'platform-production'
         env:
           NEXT_PUBLIC_STACK_PROJECT_ID: ${{ vars.NEXT_PUBLIC_STACK_PROJECT_ID }}
           NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY: ${{ vars.NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY }}
@@ -135,17 +127,8 @@ jobs:
           GRANT_EMAIL: ${{ inputs.grant_email }}
         run: python3 scripts/ci/cloud_capture_provision.py --grant-only "$GRANT_EMAIL"
 
-      - name: Print the account's Stack user id only
-        if: inputs.id_only && inputs.grant_email == '' && !inputs.team_only && inputs.probe_teams == 0 && inputs.plan_only == ''
-        env:
-          NEXT_PUBLIC_STACK_PROJECT_ID: ${{ vars.NEXT_PUBLIC_STACK_PROJECT_ID }}
-          NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY: ${{ vars.NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY }}
-          STACK_SECRET_SERVER_KEY: ${{ secrets.STACK_SECRET_SERVER_KEY }}
-          TARGET: ${{ inputs.target || 'capture' }}
-        run: python3 scripts/ci/cloud_capture_provision.py --target "$TARGET" --id-only
-
       - name: Join the company team only
-        if: inputs.probe_teams == 0 && inputs.grant_email == '' && inputs.team_only && !inputs.id_only
+        if: inputs.probe_teams == 0 && inputs.grant_email == '' && inputs.team_only
         env:
           NEXT_PUBLIC_STACK_PROJECT_ID: ${{ vars.NEXT_PUBLIC_STACK_PROJECT_ID }}
           NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY: ${{ vars.NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY }}
@@ -154,7 +137,7 @@ jobs:
         run: python3 scripts/ci/cloud_capture_provision.py --target "$TARGET" --team-only
 
       - name: Set the journey account's plan only
-        if: inputs.plan_only != '' && inputs.target == 'journey-production' && inputs.grant_email == '' && !inputs.team_only && inputs.probe_teams == 0 && !inputs.id_only
+        if: inputs.plan_only != '' && inputs.target == 'journey-production' && inputs.grant_email == '' && !inputs.team_only && inputs.probe_teams == 0
         env:
           NEXT_PUBLIC_STACK_PROJECT_ID: ${{ vars.NEXT_PUBLIC_STACK_PROJECT_ID }}
           NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY: ${{ vars.NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY }}
@@ -163,7 +146,7 @@ jobs:
         run: python3 scripts/ci/cloud_capture_provision.py --target journey-production --plan-only "$PLAN"
 
       - name: Make the probe teams only
-        if: inputs.probe_teams > 0 && inputs.grant_email == '' && !inputs.team_only && !inputs.id_only
+        if: inputs.probe_teams > 0 && inputs.grant_email == '' && !inputs.team_only
         env:
           NEXT_PUBLIC_STACK_PROJECT_ID: ${{ vars.NEXT_PUBLIC_STACK_PROJECT_ID }}
           NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY: ${{ vars.NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY }}
@@ -173,7 +156,7 @@ jobs:
         run: python3 scripts/ci/cloud_capture_provision.py --target "$TARGET" --probe-teams "$PROBE_TEAMS"
 
       - name: Provision and seal
-        if: inputs.grant_email == '' && !inputs.team_only && !inputs.id_only && inputs.probe_teams == 0 && inputs.plan_only == ''
+        if: inputs.grant_email == '' && !inputs.team_only && inputs.probe_teams == 0 && inputs.plan_only == ''
         env:
           NEXT_PUBLIC_STACK_PROJECT_ID: ${{ vars.NEXT_PUBLIC_STACK_PROJECT_ID }}
           NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY: ${{ vars.NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY }}
@@ -182,7 +165,7 @@ jobs:
         run: python3 scripts/ci/cloud_capture_provision.py --target "$TARGET" --out "$RUNNER_TEMP/sealed-secrets"
 
       - name: Upload the sealed bundle (ciphertext only)
-        if: inputs.grant_email == '' && !inputs.team_only && !inputs.id_only && inputs.probe_teams == 0 && inputs.plan_only == ''
+        if: inputs.grant_email == '' && !inputs.team_only && inputs.probe_teams == 0 && inputs.plan_only == ''
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: sealed-secrets

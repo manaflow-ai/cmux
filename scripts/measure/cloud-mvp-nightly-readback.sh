@@ -56,10 +56,6 @@ name="cloudmvp"
 rec_pid=""
 cleanup() {
   [[ -n "$rec_pid" ]] && kill -TERM "$rec_pid" 2>/dev/null && wait "$rec_pid" 2>/dev/null
-  "$side" stop "$name" >/dev/null 2>&1 || true
-  # The copy's own keychain (prepare made it) goes before the copy's folder, the step HOME's list and default back.
-  [[ -n "${app:-}" ]] && { python3 "$root/scripts/measure/cloud-mvp-nightly-readback.py" keychain-end --app "$app" \
-    --config "${config:-$work}" --out "$out" || echo "CMR keychain: the copy's keychain was not put back" >&2; }
   "$side" remove "$name" >/dev/null 2>&1 || true
   [[ -n "${mnt:-}" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
   rm -rf "$work"
@@ -85,35 +81,6 @@ printf 'def add(a, b):\n    return a + b\n' >"$folder/calc.py"
 git -C "$folder" init -q && git -C "$folder" add -A \
   && git -C "$folder" -c user.name=readback -c user.email=readback@example.invalid commit -qm init
 
-# The copy's install key (MacInstallStore.enclave: a NIGHTLY copy is no debug build) goes into the login keychain of
-# the HOME the app runs with, the step's own (work/steps/ID/home on a fleet worker). Run 46226940184 on cmux11s found
-# that keychain locked in the app's session: the mint answered keychain(-25308) and the machine list never loaded, so
-# AutoCloud stayed off. The step gets a keychain of its own in that HOME, empty password, no auto-lock, unlocked here
-# in the step's console session (the one `open` starts the copy in), as fresh_home_launch_smoke.login_keychain does.
-# Every `security` call is scoped to the step's HOME and CFFIXED_USER_HOME, so the worker account's own keychain, its
-# default and its search list are untouched; the step HOME and this keychain go with the step.
-step_keychain() {
-  local home="${HOME:?}" kc scoped
-  scoped=(env -i HOME="$home" CFFIXED_USER_HOME="${CFFIXED_USER_HOME:-$home}" USER="${USER:-}" PATH=/usr/bin:/bin:/usr/sbin:/sbin)
-  if "${scoped[@]}" security show-keychain-info >/dev/null 2>&1; then
-    echo "CMR keychain: the step HOME's default keychain is unlocked"; return 0
-  fi
-  # Only a step's own HOME: on the account's real home this would replace a person's default keychain.
-  if [[ "$(cd "$home" && pwd -P)" == "$(cd "$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')" 2>/dev/null && pwd -P)" ]]; then
-    echo "CMR keychain: HOME is the account's own and its keychain is locked; not replacing it" >&2; return 1
-  fi
-  kc="$home/Library/Keychains/cmux-readback.keychain-db"
-  mkdir -p "$home/Library/Keychains"
-  [[ -e "$kc" ]] || "${scoped[@]}" security create-keychain -p "" "$kc" || return 1
-  "${scoped[@]}" security unlock-keychain -p "" "$kc" || return 1
-  "${scoped[@]}" security set-keychain-settings "$kc" || return 1
-  "${scoped[@]}" security list-keychains -d user -s "$kc" || return 1
-  "${scoped[@]}" security default-keychain -d user -s "$kc" || return 1
-  "${scoped[@]}" security show-keychain-info "$kc" >/dev/null 2>&1 || return 1
-  echo "CMR keychain: the step's own, unlocked in this session ($kc)"
-}
-step_keychain || { echo "CMR FAIL rig: could not make the step's own unlocked keychain in $HOME"; exit 3; }
-
 # Settings and sign-in before the first launch, in the copy's own config and token store only.
 python3 scripts/measure/cloud-mvp-nightly-readback.py prepare --app "$app" --config "$config" --out "$out" || exit 3
 
@@ -127,7 +94,6 @@ done
 grep -q '^READY' "$out/rec.log" || { echo "CMR FAIL rig: recorder did not start: $(head -c 300 "$out/rec.log")"; exit 3; }
 # The New Tab page, its composer and its Runs On control are a CEF page, which builds no accessibility tree unless
 # the app is launched with CMUX_NEXT_ACCESSIBILITY=1 (run 46142896615 read 0 nodes and called the control missing).
-eval "$("$side" cli-env "$name")"  # the copy's CLI at the copy, not the runner's acpmux
 CMUX_NEXT_ACCESSIBILITY=1 "$side" launch "$name" --front -- --skip-onboarding >&2 || exit 3
 python3 scripts/measure/cloud-mvp-nightly-readback.py run --app "$app" --pid-file "$CMUX_SIDE_ROOT/$name/pid" \
   --control-socket "$("$side" socket "$name")" --config "$config" --folder "$folder" --dmg "$dmg" \

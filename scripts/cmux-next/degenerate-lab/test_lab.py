@@ -124,21 +124,6 @@ class Jobs(unittest.TestCase):
         self.assertIn("LAB-FAIL daemon x0.1 idle: god attach p95 over budget", fails)
         self.assertTrue(all(len(line) <= lab.LOG_LINE for line in fails))
 
-    def test_a_killed_compiler_names_its_signal(self):
-        """Runs 46145570589, 46148652685: rustc was SIGKILLed and the job log showed only warnings."""
-        died = ("  process didn't exit successfully: `/home/runner/.rustup/toolchains/x/bin/rustc --crate-name acpmux "
-                + "--extern a=b " * 400 + "` (signal: 9, SIGKILL: kill)")
-        log = "\n".join(["warning: unused"] * 40 + ["error: could not compile `acpmux` (lib test)", "", "Caused by:", died])
-        lines = lab.failure_lines(101, log)
-        self.assertEqual(lines[1], "process didn't exit successfully: rustc (signal: 9, SIGKILL: kill)")
-        out = lab.result_lines({"part": "chat", "scale": 0.02, "load": "idle", "exit": 101, "failure": lines})
-        self.assertIn("LAB-FAIL chat x0.02 idle: process didn't exit successfully: rustc (signal: 9, SIGKILL: kill)", out)
-
-    def test_the_lab_build_fits_a_pool_slot(self):
-        env = lab.cargo_env(lab.argparse.Namespace(target_dir=None, out=tempfile.mkdtemp()))
-        self.assertEqual(env["CARGO_PROFILE_RELEASE_LTO"], "off")
-        self.assertEqual(env["CARGO_PROFILE_RELEASE_CODEGEN_UNITS"], "16")
-
     def test_the_plan_is_one_job_per_part_scale_and_load(self):
         jobs = lab.plan(lab.PRESETS["nightly"])
         names = [j["name"] for j in jobs]
@@ -180,82 +165,6 @@ class Jobs(unittest.TestCase):
                                  capture_output=True, text=True)
             self.assertEqual(run.returncode, 0, run.stderr)
             self.assertTrue((t / "out" / "summary.md").exists())
-
-
-
-done_today = load("done_today")
-
-
-class DoneToday(unittest.TestCase):
-    KEY = "cmux-next-degenerate-lab-2026-11-28"
-
-    def art(self, **kw):
-        a = {"name": self.KEY, "expired": False, "workflow_run": {"head_branch": "nightly-next"}}
-        a.update(kw)
-        return a
-
-    def test_tonights_nightly_artifact_counts(self):
-        self.assertTrue(done_today.done({"artifacts": [self.art()]}, self.KEY))
-
-    def test_another_day_branch_or_expired_does_not(self):
-        for a in (self.art(name="cmux-next-degenerate-lab-2026-11-27"), self.art(workflow_run={"head_branch": "lane/x"}),
-                  self.art(expired=True)):
-            self.assertFalse(done_today.done({"artifacts": [a]}, self.KEY), a)
-        self.assertFalse(done_today.done({}, self.KEY))
-
-    def test_cli_reads_a_bad_listing_as_not_done(self):
-        r = subprocess.run([sys.executable, "-I", str(HERE / "done_today.py"), self.KEY], input="not json",
-                           capture_output=True, text=True, check=True)
-        self.assertEqual(r.stdout.strip(), "false")
-
-    def test_marking_run_is_the_newest_nightly_marker(self):
-        listing = {"artifacts": [
-            self.art(created_at="2026-11-29T00:50:00Z", workflow_run={"head_branch": "nightly-next", "id": 1}),
-            self.art(created_at="2026-11-29T02:24:00Z", workflow_run={"head_branch": "nightly-next", "id": 2}),
-            self.art(created_at="2026-11-29T03:00:00Z", workflow_run={"head_branch": "lane/x", "id": 3}),
-            self.art(created_at="2026-11-29T03:00:00Z", expired=True, workflow_run={"head_branch": "nightly-next", "id": 4}),
-        ]}
-        self.assertEqual(done_today.marking_run(listing, self.KEY), 2)
-        self.assertIsNone(done_today.marking_run({"artifacts": [self.art()]}, self.KEY))
-
-    def test_cli_run_id(self):
-        listing = json.dumps({"artifacts": [self.art(workflow_run={"head_branch": "nightly-next", "id": 46207768846})]})
-        cmd = [sys.executable, "-I", str(HERE / "done_today.py"), self.KEY, "--run-id"]
-        r = subprocess.run(cmd, input=listing, capture_output=True, text=True, check=True)
-        self.assertEqual(r.stdout.strip(), "46207768846")
-        r = subprocess.run(cmd, input="not json", capture_output=True, text=True, check=True)
-        self.assertEqual(r.stdout.strip(), "")
-
-
-class PrivateTmp(unittest.TestCase):
-    """The TMPDIR the store takes: a workspace under another user's home moves it to /tmp (run 46117643851)."""
-
-    def test_own_folder_is_kept(self):
-        with tempfile.TemporaryDirectory() as d:
-            out = Path(d) / "out"
-            got = lab.private_tmp(out)
-            if lab.ancestor_refused(got) is None and got == out / "tmp":
-                self.assertEqual(got.stat().st_mode & 0o777, 0o700)
-
-    def test_foreign_owner_moves_to_tmp(self):
-        real = lab.os.getuid
-        lab.os.getuid = lambda: real() + 4242
-        try:
-            with tempfile.TemporaryDirectory() as d:
-                self.assertIn("owned by uid", lab.ancestor_refused(Path(d)) or "")
-        finally:
-            lab.os.getuid = real
-        with tempfile.TemporaryDirectory() as d:
-            calls = []
-            orig = lab.ancestor_refused
-            lab.ancestor_refused = lambda p: calls.append(p) or "owned by uid 1"
-            try:
-                got = lab.private_tmp(Path(d) / "out")
-            finally:
-                lab.ancestor_refused = orig
-            self.assertEqual(got.parent, Path("/tmp"))
-            self.assertEqual(got.stat().st_mode & 0o777, 0o700)
-            got.rmdir()
 
 
 if __name__ == "__main__":

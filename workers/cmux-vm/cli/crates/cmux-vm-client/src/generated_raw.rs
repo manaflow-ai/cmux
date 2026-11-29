@@ -17205,7 +17205,7 @@ impl Client {
     }
     /**Issue an agent key
 
-    Issue an agent key. Requires the vm:write scope, from a credential that is not itself an agent key or limited to specific resources. The key reaches only VMs labelled cmux.agent=<its id> (plus any labels the issuer is confined to); every VM it creates gets those labels. Defaults: scopes vm:read, vm:write, vm:exec, ttlSeconds 14400 (at most 86400, never past the issuer's expiry), maxVms 5 (at most 20), maxUsdPerHour 2 (at most 50). When it expires or is revoked, its VMs and their client sessions are deleted within minutes; a VM a client still holds a live client session for is kept up to 24 hours longer, then deleted.
+    Issue an agent key. Requires the vm:write scope, from a credential that is not itself an agent key or limited to specific resources. The key reaches only VMs labelled cmux.agent=<its id> (plus any labels the issuer is confined to); every VM it creates gets those labels. Defaults: scopes vm:read, vm:write, vm:exec, ttlSeconds 14400 (at most 86400, never past the issuer's expiry), maxVms 5 (at most 20), maxUsdPerHour 2 (at most 50). When it expires or is revoked, its VMs and their client sessions are deleted within minutes.
 
     Sends a `POST` request to `/v1/agent-keys`
 
@@ -17253,7 +17253,7 @@ impl Client {
     }
     /**Revoke an agent key and delete its VMs
 
-    Revoke an agent key at once, then delete its VMs and their client sessions (the background cleanup finishes anything left). A VM a client still holds a live client session for is kept up to 24 hours, then deleted; revoke that session to free it sooner. Allowed for the credential that issued it, an admin key or team admin, and the agent key itself. Anything else is 404.
+    Revoke an agent key at once, then delete its VMs and their client sessions (the background cleanup finishes anything left). Allowed for the credential that issued it, an admin key or team admin, and the agent key itself. Anything else is 404.
 
     Sends a `DELETE` request to `/v1/agent-keys/{keyId}`
 

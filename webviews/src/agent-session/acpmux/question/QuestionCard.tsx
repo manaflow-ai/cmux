@@ -1,7 +1,6 @@
 import React, { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Icon } from "../icons/Icon";
-import { NeedsYouLabel } from "../needsYou/NeedsYouMark";
 import { experimentArm } from "../../../experiments/experiment";
 import { COMPOSER_READY_EVENT } from "../composerFocus";
 import { Check, ChevronRight } from "../conversation/icons";
@@ -112,6 +111,7 @@ type ReplyHandler = (reply: QuestionReply) => void | Promise<unknown>;
 /// Folding keeps the pending card mounted, so choices and custom text survive. A question closes
 /// from its header and reopens from the Needs your input pill; a consent has no close (Deny is its no).
 function PendingAsk({ question, onReply }: { question: AgentQuestion; onReply: ReplyHandler }) {
+  const t = useT();
   const cardId = useId();
   const [open, setOpen] = useState(true);
   const ask = useRef<HTMLDivElement>(null);
@@ -149,7 +149,8 @@ function PendingAsk({ question, onReply }: { question: AgentQuestion; onReply: R
           onClick={() => setOpen(true)}
         >
           <span className="acpmux-question-status-pill">
-            <NeedsYouLabel />
+            <Icon name="status.question" size={14} />
+            {t("question.needsInput")}
             <ChevronRight size={12} className="acpmux-question-status-chevron" />
           </span>
         </button>
@@ -578,7 +579,8 @@ function PendingQuestion({
       {!hidden && (
         <div className="acpmux-question-bar" ref={bar}>
           <span>
-            <NeedsYouLabel />
+            <Icon name="status.question" size={14} />
+            {t("question.needsInput")}
           </span>
           <div className="acpmux-question-bar-actions">
             {/* The questions Send still waits for: one line beside the pager that steps to them, so

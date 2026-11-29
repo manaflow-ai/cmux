@@ -49,49 +49,7 @@ live_code_list() { # BIN OUT
   [[ -z "$dylibs" ]] || echo "live-code build: the executable loads its modules from another image (a dynamic product, not linked in):"$'\n'"$dylibs" >&2
   echo "live-code build: dyld_info -exports, its first lines:" >&2
   xcrun dyld_info -exports "$bin" 2>&1 | sed -n 1,6p >&2 || true
-  live_code_why_unexported "$bin" "$out" >&2 || true
   return 1
-}
-
-# Which of the reasons an empty list has: the module's symbols not in the binary at all (another image,
-# or stripped), in it but private external (hidden: an export list or a visibility flag at link or
-# compile time), or exported under names live_code_ours does not read. And the flags the link took.
-live_code_why_unexported() { # BIN OUT
-  local bin="$1" out="$2" pat
-  pat="$(live_code_module_pattern)"
-  echo "live-code build: export trie: $(xcrun dyld_info -exports "$bin" 2>/dev/null | grep -c '0x') entries, not weak-def: $(xcrun dyld_info -exports "$bin" 2>/dev/null | grep '0x' | grep -vc 'weak-def')"
-  xcrun dyld_info -exports "$bin" 2>/dev/null | grep '0x' | grep -v 'weak-def' | sed -n 1,5p
-  local nmout="$out/nm-m.txt"
-  nm -m "$bin" 2>/dev/null | grep -E '_\$s' | grep -E "$pat" > "$nmout" || true
-  echo "live-code build: symbol table: $(wc -l < "$nmout" | tr -d ' ') module Swift symbols; external $(grep -c ') external ' "$nmout"), private external $(grep -c 'private external' "$nmout")"
-  sed -n 1,3p "$nmout"
-  # The whole symbol table, not just the module's: stripped (no locals), or no Swift at all, or Swift
-  # under module names the pattern misses.
-  { nm -a "$bin" 2>/dev/null || true; } | python3 -I "$(dirname "${BASH_SOURCE[0]}")/why_unexported.py" symbols
-  printf 'live-code build: symbol table load commands:'
-  otool -l "$bin" 2>/dev/null | grep -A5 -E 'cmd LC_(SYMTAB|DYSYMTAB)$' | grep -E 'nsyms|nlocalsym|nextdefsym|nundefsym' | tr -s ' ' | tr '\n' ' '
-  echo
-  local log="$out/xcodebuild.log"
-  [[ -f "$log" ]] || return 0
-  echo "live-code build: the executable's link (its flags, paths cut):"
-  grep -E '(clang|swiftc|ld)[^ ]* .*-o [^ ]*/cmux-next-exe( |$)' "$log" | tail -1 | tr ' ' '\n' \
-    | grep -E '^-' | grep -vE '^-(L|F|I|iframework|isystem)' | sort | uniq -c | sort -rn | sed -n 1,60p | tr '\n' ' '
-  echo
-  grep -E '(clang|swiftc|ld)[^ ]* .*-o [^ ]*/cmux-next-exe( |$)' "$log" | tail -1 | grep -oE -- '-(exported_symbol|exported_symbols_list|unexported_symbol|no_exported_symbols|dead_strip|x|S|static|fvisibility)[^ ]*( [^ -][^ ]*)?' | sort | uniq -c
-  # Every step that made or changed the executable or the app module (not the first ten Ld lines):
-  # a Strip or a copy over it after the link explains a binary with no symbols at all.
-  grep -E '^(Ld|Strip|CreateUniversalBinary|Libtool|Copy|Ditto|PrelinkedObject|GenerateDSYMFile) ' "$log" \
-    | grep -E 'cmux-next-exe|CmuxNextApp[./ ]|CmuxNextApp$' | sed -n 1,40p
-  echo "live-code build: Strip steps in the build: $(grep -cE '^Strip ' "$log" || true)"
-  # The link's output against the binary read here: a link that wrote elsewhere leaves $bin a stale copy.
-  local linked
-  linked="$(grep -E '(clang|swiftc|ld)[^ ]* .*-o [^ ]*/cmux-next-exe( |$)' "$log" | tail -1 | grep -oE -- ' -o [^ ]+' | tail -1 | sed 's/^ -o //')"
-  echo "live-code build: the link wrote ${linked:-(no -o)}; read here: $bin (written by this build: $([[ ! -f "$out/list.err" ]] && echo unknown || { [[ "$bin" -nt "$out/list.err" ]] && echo yes || echo "no, a stale copy"; }))"
-  # Bitcode inputs make the link an LTO link, which internalizes a main executable's globals unless
-  # -export_dynamic is on it (live_code_xcodebuild_args passes it). The file list comes as
-  # `-filelist PATH[,DIR]` or inside an `@RESPONSE` file.
-  grep -E '(clang|swiftc|ld)[^ ]* .*-o [^ ]*/cmux-next-exe( |$)' "$log" | tail -1 \
-    | python3 -I "$(dirname "${BASH_SOURCE[0]}")/why_unexported.py" link-inputs
 }
 
 # dyld_info -fixups prints a bind's target as "<this-image>/NAME" in 4096 bytes, so a name longer

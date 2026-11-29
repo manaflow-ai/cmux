@@ -6,9 +6,8 @@ const css = readFileSync(join(import.meta.dir, "conversation.css"), "utf8");
 const gallery = readFileSync(join(import.meta.dir, "transcript.gallery.ts"), "utf8");
 
 test("background activity has one secondary tone; a row's words light on hover or keyboard focus, never its glyph; a received message never", () => {
-  // The level, or the theme's floor where the level would read under 4.5:1 (ThemeTokens.toolRowInkFloor).
   expect(css).toContain(
-    "--cv-activity-text: color-mix(in srgb, var(--cv-fg) max(var(--instrument-ink-tool-row, 58%), var(--agent-tool-row-floor, 0%)), transparent);",
+    "--cv-activity-text: color-mix(in srgb, var(--cv-fg) var(--instrument-ink-tool-row, 58%), transparent);",
   );
   // Codex parity (Lucas, 2026-11-06): only the words light, under the pointer or keyboard focus; a
   // click or an opened row leaves no white behind. A sent message's row keeps one steady tone. An

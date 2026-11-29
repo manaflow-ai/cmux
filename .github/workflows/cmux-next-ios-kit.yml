@@ -307,7 +307,7 @@ jobs:
         with:
           name: cmux-next-ios-link-ffi-xcframework
           path: cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework
-          retention-days: 3
+          retention-days: 1
           if-no-files-found: error
 
   # The kit's iOS simulator test build (what kit-tests' sim-pack step builds on a Mac) on the build fleet, from a
@@ -370,10 +370,8 @@ jobs:
 
       # Shadow only: the same pool suite as the Mac's products get (kit-sim-pool, the in-job submit), on these
       # products. Advisory: it never fails the run.
-      # cmux-linux is also served by GCP pool runners off the tailnet: the shadow run asks first. Off the tailnet it
-      # submits by OIDC to the controller's public route (reach=public, scripts/ci/ios_sim_public.py), except on a
-      # pull request: the token's commit is then the merge commit, not the head these products were built from. On a
-      # no it is left out with a notice (it is advisory; kit-sim-pool covers the run the pool judges).
+      # cmux-linux is also served by GCP pool runners off the tailnet: the shadow run asks first and, on a no, is left
+      # out with a notice (it is advisory; kit-sim-pool's owned-Mac submit covers the run the pool judges).
       - name: Does this runner reach the controller
         id: reach
         if: steps.upload.outcome == 'success' && (vars.CMUX_IOS_KIT_SIM_FLEET || 'shadow') == 'shadow'
@@ -383,12 +381,11 @@ jobs:
 
       - name: Fleet pool run on the fleet's build (shadow)
         id: pool
-        if: steps.reach.outputs.reach == 'yes' || (steps.reach.outputs.reach == 'public' && github.event_name != 'pull_request')
+        if: steps.reach.outputs.reach == 'yes'
         continue-on-error: true
         timeout-minutes: 50
         env:
           CONTROLLER: ${{ vars.CMUX_FLEET_CONTROLLER }}
-          REACH: ${{ steps.reach.outputs.reach }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           PRODUCTS: ${{ github.run_id }}/kit-sim-fleet-products-${{ github.run_id }}-${{ github.run_attempt }}
           LABEL: fleet pool on the build fleet's build (shadow)
@@ -408,7 +405,6 @@ jobs:
     permissions:
       contents: read
       actions: read  # the fleet-built xcframework: this run's jobs and artifacts
-      id-token: write  # sim-supply off the tailnet asks the controller's public route (scripts/ci/ios_sim_public.py)
     outputs:
       # kit-sim-pool reads this through needs, with no jobs API poll (its poll 403ed every minute, run 45826673120).
       sim_uploaded: ${{ steps.sim-products.outputs.ready == 'true' }}
@@ -684,7 +680,19 @@ jobs:
           [[ -n "$CONTROLLER" ]] || { echo "no CMUX_FLEET_CONTROLLER variable"; exit 1; }
           client="$RUNNER_TEMP/fleet-client"
           mkdir -p "$client" "$RUNNER_TEMP/sim-linux"
-          python3 -I "$GITHUB_WORKSPACE/scripts/ci/fleet_client_fetch.py" fetch "$client" "$CONTROLLER"
+          curl -fsS -m 30 "$CONTROLLER/v1/client/manifest" -o "$client/manifest.json"
+          python3 - "$client" "$CONTROLLER" <<'PY'
+          import hashlib, json, sys, urllib.request
+          from pathlib import Path
+          root, controller = Path(sys.argv[1]), sys.argv[2]
+          for name, digest in json.loads((root / "manifest.json").read_text())["files"].items():
+              if "/" in name or name.startswith("."):
+                  raise SystemExit(f"bad client file name {name!r}")
+              data = urllib.request.urlopen(f"{controller}/v1/client/files/{name}", timeout=30).read()
+              if hashlib.sha256(data).hexdigest() != digest:
+                  raise SystemExit(f"{name}: sha256 mismatch")
+              (root / name).write_bytes(data)
+          PY
           # The test targets the pool run leaves out: the ones skipped everywhere, and with "on" the bundles that stay
           # on the Mac (scripts/ci/ios_sim_bundles.py). Exit 3: every bundle stays on the Mac, so nothing is submitted.
           skip_file="$RUNNER_TEMP/sim-linux/skips"
@@ -740,7 +748,6 @@ jobs:
         env:
           CMUX_IOS_SIM_LINUX: ${{ vars.CMUX_IOS_SIM_LINUX || 'shadow' }}
           KIT_SIM_PART: mac
-          KIT_SIM_PREBUILT: ${{ steps.sim-pack.outcome }}
         run: bash ../../scripts/ci/ios-kit-sim-mac-test.sh
 
       # verdict: pass, fail (the pool ran the tests and some failed) or none (no verdict: submit, queue, phone or
@@ -823,7 +830,6 @@ jobs:
           REASON: ${{ steps.sim-linux.outputs.reason }}
           CMUX_IOS_SIM_LINUX: ${{ vars.CMUX_IOS_SIM_LINUX || 'shadow' }}
           KIT_SIM_PART: fallback
-          KIT_SIM_PREBUILT: ${{ steps.sim-pack.outcome }}
         run: |
           echo "::notice title=Mac fallback::iOS simulator tests on this Mac: $REASON"
           bash ../../scripts/ci/ios-kit-sim-mac-test.sh
@@ -867,7 +873,6 @@ jobs:
           CMUX_MOBILE_KIT_TEST_TARGETS: CmuxMobileInstantPerfTests
           TEST_RUNNER_CMUX_INSTANT_PERF_OUT: ${{ runner.temp }}/instant-perf/ios-simulator.jsonl
           UDID: ${{ steps.ios-sim.outputs.udid || steps.ios-sim-fallback.outputs.udid }}
-          KIT_SIM_PREBUILT: ${{ steps.sim-pack.outcome }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/instant-perf"
@@ -891,18 +896,8 @@ jobs:
             echo "::error::no available iOS 26 iPhone simulator on this runner" >&2
             exit 1
           fi
-          # The build/test split (scripts/ci/ios-kit-sim-mac-test.sh): with the pool build's products in this
-          # DerivedData, run the bench from them (test-without-building) instead of rebuilding the bench's own
-          # target graph (197 s of the step on base run 46148625284). Without them (no pool build, or it failed on a
-          # neighbour's compile error) the bench builds only its own target, as CMUX_MOBILE_KIT_TEST_TARGETS says.
-          derived="${CMUX_DERIVED_DATA_SLOT:-$RUNNER_TEMP/dd-ios-sim}"
-          action=test
-          if [[ "$KIT_SIM_PREBUILT" == success ]] && compgen -G "$derived/Build/Products/*.xctestrun" >/dev/null; then
-            action=test-without-building
-          fi
-          echo "bench: xcodebuild $action"
-          xcodebuild "$action" -scheme CmuxMobileKit-Package -destination "id=$UDID,arch=arm64" \
-            -enableCodeCoverage NO -derivedDataPath "$derived" CODE_SIGNING_ALLOWED=NO -quiet \
+          xcodebuild test -scheme CmuxMobileKit-Package -destination "id=$UDID,arch=arm64" \
+            -enableCodeCoverage NO -derivedDataPath "${CMUX_DERIVED_DATA_SLOT:-$RUNNER_TEMP/dd-ios-sim}" CODE_SIGNING_ALLOWED=NO -quiet \
             -only-testing:CmuxMobileInstantPerfTests \
             -resultBundlePath "$RUNNER_TEMP/instant-perf-ios.xcresult" && status=0 || status=$?
           out="$RUNNER_TEMP/instant-perf/ios-simulator.jsonl"
@@ -986,11 +981,8 @@ jobs:
   # controller (a tailnet peer), and reports the pool's verdict and seconds next to the Mac simulator step's.
   # Advisory in "shadow". `cmux-linux` is also served by GCP pool runners (cmux-runner-pool-s1a-*) that are not on the
   # tailnet: there the submit timed out after 3 x 30 s and read "the controller did not answer" (run 45912028627). So
-  # the job asks first (`kit_sim_fleet.sh reach`, 2 x 5 s). Off the tailnet this runner submits by OIDC to the
-  # controller's public route (reach=public: https://gh-events.cmux.com/github/ios-sim, audience cmux-ios-sim,
-  # scripts/ci/ios_sim_public.py), so no Mac is held to submit. Only a runner with neither route (reach=no) hands the
-  # submit to kit-sim-pool-mac, the fallback (cmuxterm-hq docs/handbook/unreachable-from-here-read-as-down.md).
-  # Leo, 2026-11-28: "aren't they on yet? They need to be on, and they need to be serving all of these things."
+  # the job asks first (`kit_sim_fleet.sh reach`, 2 x 5 s), and on a no kit-sim-pool-mac submits from an owned Mac,
+  # which is on the tailnet (cmuxterm-hq docs/handbook/unreachable-from-here-read-as-down.md).
   kit-sim-pool:
     needs: [runner, kit-tests]
     name: CmuxMobileKit iOS simulator tests (fleet pool)
@@ -999,7 +991,6 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: read
-      id-token: write  # off the tailnet the public route reads the repository, commit and run from this job's OIDC token
     outputs:
       reach: ${{ steps.reach.outputs.reach }}
       products: ${{ steps.wait.outputs.products }}
@@ -1031,11 +1022,10 @@ jobs:
 
       - name: Fleet pool run
         id: pool
-        if: ${{ steps.reach.outputs.reach == 'yes' || steps.reach.outputs.reach == 'public' }}
+        if: ${{ steps.reach.outputs.reach == 'yes' }}
         timeout-minutes: 50
         env:
           CONTROLLER: ${{ vars.CMUX_FLEET_CONTROLLER }}
-          REACH: ${{ steps.reach.outputs.reach }}
           HEAD_SHA: ${{ github.sha }}
           PRODUCTS: ${{ steps.wait.outputs.products }}
           LABEL: fleet pool
@@ -1059,8 +1049,7 @@ jobs:
           echo "::error title=iOS simulator tests::the fleet pool ran the simulator tests and some failed (Fleet pool run step)"
           exit 1
 
-  # kit-sim-pool's submit from an owned Mac, the fallback: only when its runner reached neither the controller nor its
-  # public route (reach=no; a public route that answers submits from kit-sim-pool's own runner). The owned Macs
+  # kit-sim-pool's submit from an owned Mac, only when its runner had no route to the controller. The owned Macs
   # (cmux-mac, not vars.CI_OVERFLOW_MAC: its overflow is a Blacksmith Mac, also off the tailnet) are tailnet peers, as
   # kit-tests' in-job submit already relies on. The job only submits and waits on the pool; it builds nothing.
   kit-sim-pool-mac:

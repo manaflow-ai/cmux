@@ -699,11 +699,6 @@ def round_once(n: int, process, inst: Instance, app: Path, env: dict, before: di
     row["marks"] = marks
     if which == "chat":
         row["page_painted_ms"] = marks.get(PAGE_PAINTED_MARK)
-        # A round that never got usable still drew its chat: the page's own marks split its paint time (a usable
-        # round reads them after its live turn, below). Every chat round of run 2 failed on "l5 workspaces not
-        # back", so `page.*` never landed and the ~1 s from transport_open to page_painted could not be split.
-        if not ok and process.poll() is None:
-            marks.update(page_marks(inst))
     row["front_after"] = front(inst.topology())
     row["usable"] = ok
     row["quit_to_usable_ms"] = round((done - asked) * 1000) if ok else None

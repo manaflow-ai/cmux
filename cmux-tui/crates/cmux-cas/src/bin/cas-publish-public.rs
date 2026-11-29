@@ -7,15 +7,10 @@
 //! ```text
 //! cas-publish-public archive --dir D --kind K --name N --version V (--sha256 H | --sha512 H) [--strip N] FILE
 //! cas-publish-public cargo-lock --dir D --lock Cargo.lock [--lock ...] --crates DIR   # DIR of NAME-VERSION.crate
-//! cas-publish-public npm-lock --dir D --lock package-lock.json [--lock ...] (--cacache DIR | --tarballs DIR)...
-//!     # DIR: npm's ~/.npm/_cacache, or a folder of `npm pack` NAME-VERSION.tgz files
 //! cas-publish-public list --dir D
 //! ```
 
-use cmux_cas::public::{
-    Algo, Checksum, Kind, Public, Source, cargo_lock_checksums, npm_cacache_path,
-    npm_lock_integrities, npm_pack_name,
-};
+use cmux_cas::public::{Algo, Checksum, Kind, Public, Source, cargo_lock_checksums};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -31,11 +26,10 @@ fn main() -> ExitCode {
 
 fn run() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
-    let cmd = args.next().ok_or("a command: archive, cargo-lock, npm-lock or list")?;
+    let cmd = args.next().ok_or("a command: archive, cargo-lock or list")?;
     let (mut dir, mut kind, mut name, mut version) = (None, None, None, None);
     let (mut sum, mut strip, mut file, mut lock, mut crates) =
         (None, 0usize, None, Vec::new(), None);
-    let (mut cacache, mut tarballs) = (Vec::new(), Vec::new());
     while let Some(a) = args.next() {
         let mut val = || args.next().ok_or_else(|| format!("{a} needs a value"));
         match a.as_str() {
@@ -52,8 +46,6 @@ fn run() -> Result<(), String> {
             "--strip" => strip = val()?.parse().map_err(|_| "--strip needs a number")?,
             "--lock" => lock.push(PathBuf::from(val()?)),
             "--crates" => crates = Some(PathBuf::from(val()?)),
-            "--cacache" => cacache.push(PathBuf::from(val()?)),
-            "--tarballs" => tarballs.push(PathBuf::from(val()?)),
             _ if !a.starts_with("--") => file = Some(PathBuf::from(a)),
             _ => return Err(format!("unknown option {a}")),
         }
@@ -114,57 +106,6 @@ fn run() -> Result<(), String> {
                 }
             }
             println!("{{\"published\":{published},\"missing\":{missing},\"refused\":{refused}}}");
-        }
-        "npm-lock" => {
-            if lock.is_empty() {
-                return Err("--lock".into());
-            }
-            if cacache.is_empty() && tarballs.is_empty() {
-                return Err("--cacache or --tarballs: where the tarballs are".into());
-            }
-            // One package version appears in many lock files; publish each once.
-            let mut pins = std::collections::BTreeSet::new();
-            for l in &lock {
-                let text =
-                    std::fs::read_to_string(l).map_err(|e| format!("{}: {e}", l.display()))?;
-                let found =
-                    npm_lock_integrities(&text).map_err(|e| format!("{}: {e}", l.display()))?;
-                pins.extend(found.into_iter().map(|(n, v, c)| (n, v, c.hex)));
-            }
-            let (mut published, mut missing, mut refused, mut files, mut bytes) =
-                (0u64, 0u64, 0u64, 0u64, 0u64);
-            for (n, v, hex) in pins {
-                let candidates = cacache
-                    .iter()
-                    .filter_map(|d| npm_cacache_path(d, &hex))
-                    .chain(tarballs.iter().map(|d| d.join(npm_pack_name(&n, &v))));
-                let Some(tgz) = candidates.filter_map(|p| std::fs::read(p).ok()).next() else {
-                    missing = missing.saturating_add(1);
-                    continue;
-                };
-                let source = Source {
-                    kind: Kind::Npm,
-                    name: n.clone(),
-                    version: v,
-                    checksum: Checksum::new(Algo::Sha512, &hex).map_err(|e| e.to_string())?,
-                };
-                // An npm tarball's one top folder (`package/`) is dropped: the files land as
-                // they do under node_modules/NAME/.
-                match public.publish_archive(&source, &tgz, 1) {
-                    Ok(p) => {
-                        published = published.saturating_add(1);
-                        files = files.saturating_add(p.files);
-                        bytes = bytes.saturating_add(p.bytes);
-                    }
-                    Err(e) => {
-                        refused = refused.saturating_add(1);
-                        eprintln!("refused {n}: {e}");
-                    }
-                }
-            }
-            println!(
-                "{{\"published\":{published},\"missing\":{missing},\"refused\":{refused},\"files\":{files},\"bytes\":{bytes}}}"
-            );
         }
         other => return Err(format!("unknown command {other}")),
     }

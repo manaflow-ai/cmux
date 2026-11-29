@@ -145,10 +145,6 @@ import Testing
         #expect(CloudGitHubCloneToken.parse(Data(#"{"token":"ghs_abc_1"}"#.utf8)) == CloudGitHubCloneToken(token: "ghs_abc_1"))
         #expect(CloudGitHubCloneToken.parse(Data(#"{"token":"ghp_abc"}"#.utf8)) == nil)
         #expect(CloudGitHubCloneToken.parse(Data(#"{"token":"ghs_a b"}"#.utf8)) == nil)
-        // GitHub's newer format (cmux#66109): ~390 bytes with `-` and `.`.
-        let long = "ghs_" + String(repeating: "a", count: 200) + "." + String(repeating: "B", count: 120) + "-" + String(repeating: "c9_", count: 20)
-        #expect(CloudGitHubCloneToken.parse(Data(#"{"token":"\#(long)"}"#.utf8)) == CloudGitHubCloneToken(token: long))
-        #expect(CloudGitHubCloneToken.parse(Data(#"{"token":"ghs_"}"#.utf8)) == nil)
         #expect(CloudGitHubCloneToken.parse(Data("[]".utf8)) == nil)
     }
 }

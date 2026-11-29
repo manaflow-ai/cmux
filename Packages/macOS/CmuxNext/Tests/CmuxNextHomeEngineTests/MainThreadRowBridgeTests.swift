@@ -86,7 +86,7 @@ import Testing
     static func inboxRows(_ count: Int) throws -> [HomeInboxRequest.Row] {
         let rows: [[String: Any]] = (0..<count).map { index in
             ["id": "conv-\(index)", "kind": index % 3 == 0 ? "chief" : "dm", "name": "Chief \(index)",
-             "unread": 0, "activity_at": "2026-11-27T00:00:00Z", "pinned": false, "marked_unread": false]
+             "unread": 0, "activityAt": "2026-11-27T00:00:00Z", "pinned": false, "markedUnread": false]
         }
         return try JSONDecoder().decode([HomeInboxRequest.Row].self, from: JSONSerialization.data(withJSONObject: rows))
     }

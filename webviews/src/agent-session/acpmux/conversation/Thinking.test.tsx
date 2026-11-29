@@ -286,7 +286,7 @@ test("the words back after a retry roll nothing in, and no old words rise again"
   expect(container.querySelector("output.cv-thinking")?.hasAttribute("data-roll")).toBe(false);
 });
 
-test("no needs-input dot: not while an ask waits, not when it opens under a drawn line, not once answered", () => {
+test("the needs-input dot grows in only when an ask opens under a drawn line, and shrinks out once answered", () => {
   const at = (waiting?: "permission") =>
     act(() =>
       root!.render(
@@ -296,12 +296,13 @@ test("no needs-input dot: not while an ask waits, not when it opens under a draw
       ),
     );
   at("permission");
-  expect(container.querySelector(".cv-waiting")).not.toBeNull();
-  expect(container.querySelector(".cv-needs-input-glyph")).toBeNull();
+  expect(container.querySelector(".cv-needs-input-glyph")).not.toBeNull();
+  expect(container.querySelector(".cv-needs-input-glyph.is-asked")).toBeNull();
   at();
-  expect(container.querySelector(".cv-needs-input-glyph")).toBeNull();
+  expect(container.querySelector(".cv-needs-input-glyph.is-answered")).not.toBeNull();
   at("permission");
-  expect(container.querySelector(".cv-needs-input-glyph")).toBeNull();
+  expect(container.querySelector(".cv-needs-input-glyph.is-asked")).not.toBeNull();
+  expect(container.querySelector(".cv-needs-input-glyph.is-answered")).toBeNull();
 });
 
 /// A transcript's live line pulse (liveLinePulse.ts) driven by hand: `emit` stands for a chunk the line

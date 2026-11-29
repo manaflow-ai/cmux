@@ -24,7 +24,7 @@ Pick the first that exists:
 
 | Waiting for | Use |
 | --- | --- |
-| A run or a PR's checks, then a message when done | the `run_wait` tool (it waits through the machine's one GitHub poller, else one shared `gh` watch) |
+| A run or a PR's checks, then a message when done | the `run_wait` tool (it uses glaeda-gh when installed, else one shared `gh` watch) |
 | A PR to settle or merge, now in this call | the `pr_wait` tool (repeat it for longer; it costs no GitHub calls) |
 | No acpmux tools | `timeout 1800 gh run watch RUN_ID --repo OWNER/REPO --exit-status`, or `timeout 1800 gh pr checks N --watch --interval 30` |
 

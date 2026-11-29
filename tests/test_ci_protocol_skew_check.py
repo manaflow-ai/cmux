@@ -5,7 +5,6 @@ python3 -m unittest tests/test_ci_protocol_skew_check.py
 """
 from __future__ import annotations
 
-import base64
 import contextlib
 import io
 import json
@@ -80,7 +79,7 @@ class SkewTests(unittest.TestCase):
     def run_gate(self, base: str) -> tuple[int, str]:
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = skew.main(["--base", base, "--nightly-feed", "", "--stable-feed", ""])
+            code = skew.main(["--base", base, "--nightly-feed", ""])
         return code, out.getvalue()
 
     def test_a_new_initialize_key_fails_against_a_relay_that_refuses_unknown_keys(self) -> None:
@@ -148,22 +147,6 @@ class SkewTests(unittest.TestCase):
         code, out = self.run_gate(base)
         self.assertEqual(code, 0, out)
 
-    def test_a_test_file_naming_a_strict_decoder_passes(self) -> None:
-        base = self.base(strips=True)
-        self.repo.commit({"cmux-tui/crates/x/tests/readers.rs":
-                          'const S: &str = "#[serde(deny_unknown_fields)]";\n',
-                          "cmux-tui/crates/x/src/wire_tests.rs": "#[serde(deny_unknown_fields)]\nstruct A;\n"})
-        code, out = self.run_gate(base)
-        self.assertEqual(code, 0, out)
-
-    def test_a_comment_naming_a_strict_decoder_passes(self) -> None:
-        base = self.base(strips=True)
-        self.repo.commit({"cmux-tui/crates/x/src/hello.rs":
-                          "//! both sides decode with\n//! `deny_unknown_fields`, so the hello stays fixed\n"
-                          "/// a peer's `.strict()` schema\nstruct H;\n"})
-        code, out = self.run_gate(base)
-        self.assertEqual(code, 0, out)
-
     def test_a_resource_operation_newly_refusing_extra_params_fails(self) -> None:
         self.repo.commit({skew.RESOURCE_SPEC: '{"a": {"params": {"extra": false}}}'})
         base = self.base(strips=True)
@@ -199,25 +182,6 @@ class SkewTests(unittest.TestCase):
         code, out = self.run_gate(base)
         self.assertEqual(code, 0, out)
 
-    def test_sends_reads_the_page_once_and_matches_git_grep(self) -> None:
-        # One read per commit, not one `git grep` per method (a loaded host's pre-push sat 20+ min in that loop).
-        nested = "webviews/src/agent-session/deep/more.tsx"
-        head = self.repo.commit({PAGE: "send('session/new')\nx = `_acpmux/sessions`\n", nested: 'a("initialize")',
-                                 "webviews/src/other.ts": 'send("_acpmux/status")'})
-        calls = []
-        real = skew.git
-        skew.git = lambda *a, **k: (calls.append(a[0]), real(*a, **k))[1]
-        try:
-            for method in ("session/new", "_acpmux/sessions", "initialize", "_acpmux/status", "session", "a"):
-                grep = subprocess.run(["git", "grep", "-q", "-E", f"[\"'`]{__import__('re').escape(method)}[\"'`]",
-                                       head, "--", skew.PAGE]).returncode == 0
-                self.assertEqual(skew.sends(head, method), grep, method)
-        finally:
-            skew.git = real
-        self.assertEqual(calls.count("ls-tree"), 1)
-        self.assertFalse(skew.sends("0" * 40, "session/new"))  # a ref that does not resolve: an empty page
-        self.assertFalse(skew.sends(self.repo.commit({}) + "~99", "session/new"))
-
 
 class FeedTests(unittest.TestCase):
     def test_the_highest_build_names_the_nightly(self) -> None:
@@ -230,86 +194,6 @@ class FeedTests(unittest.TestCase):
             self.assertEqual(skew.nightly_commit(Path(f.name).as_uri()), "b" * 40)
         finally:
             os.unlink(f.name)
-
-    def test_every_build_the_feed_serves_highest_first_once(self) -> None:
-        a, b = "a" * 40, "b" * 40
-        feed = "".join(f"<item><sparkle:version>{v}</sparkle:version><cmux:sourceCommit xmlns:cmux=\"x\">{c}"
-                       "</cmux:sourceCommit></item>" for v, c in ((5, a), (9, b), (3, a)))
-        with tempfile.NamedTemporaryFile("w", suffix=".xml", delete=False) as f:
-            f.write(feed)
-        try:
-            self.assertEqual(skew.shipped_commits(Path(f.name).as_uri()), [b, a])
-        finally:
-            os.unlink(f.name)
-
-    def test_an_unreadable_feed_is_none_not_empty(self) -> None:
-        self.assertIsNone(skew.shipped_commits(Path("/nonexistent/feed.xml").as_uri()))
-
-    def test_an_item_without_source_commit_reads_its_notes_head(self) -> None:
-        sha = "d" * 40
-        with tempfile.TemporaryDirectory() as d:
-            feed = Path(d, "feed.xml")
-            feed.write_text("<item><sparkle:version>7</sparkle:version></item>"
-                            "<item><sparkle:version>8</sparkle:version></item>")
-            Path(d, "7.json").write_text(json.dumps({"build": "7", "head": sha}))
-            notes = Path(d).as_uri() + "/{build}.json"
-            self.assertEqual(skew.shipped_commits(feed.as_uri(), notes), [sha])
-            self.assertEqual(skew.shipped_commits(feed.as_uri()), [])
-
-    def test_the_channel_file_names_its_commit(self) -> None:
-        sha = "c" * 40
-        payload = base64.b64encode(json.dumps({"channel": "cloud-machine", "commit": sha}).encode()).decode()
-        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
-            json.dump({"payload": payload, "signature": "x"}, f)
-        try:
-            self.assertEqual(skew.channel_commit(Path(f.name).as_uri()), sha)
-        finally:
-            os.unlink(f.name)
-
-
-class ShippedWindowTests(unittest.TestCase):
-    """The gate judges every shipped build, not only the newest NIGHTLY."""
-
-    setUp = SkewTests.setUp
-    tearDown = SkewTests.tearDown
-    base = SkewTests.base
-
-    def feed(self, *commits: str) -> str:
-        items = "".join(f"<item><sparkle:version>{9 - i}</sparkle:version><cmux:sourceCommit xmlns:cmux=\"x\">{c}"
-                        "</cmux:sourceCommit></item>" for i, c in enumerate(commits))
-        path = Path(self.tmp.name) / f"feed-{len(commits)}-{commits[0][:6]}.xml"
-        path.write_text(items)
-        return path.as_uri()
-
-    def test_an_older_stable_build_still_judged(self) -> None:
-        # The stable app's page sends _acpmux/old_thing; the base and the newest NIGHTLY no longer do.
-        stable = self.base(strips=False, page='send("_acpmux/attach"); send("_acpmux/old_thing")')
-        base = self.repo.commit({PAGE: 'send("_acpmux/attach")'})
-        # This change drops _acpmux/old_thing from the relay: the stable app's chats would be refused.
-        self.repo.commit({skew.POLICY: policy(requests=["_acpmux/attach", "session/new"])})
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            code = skew.main(["--base", base, "--nightly-feed", self.feed(base), "--stable-feed", self.feed(stable)])
-        self.assertEqual(code, 1, out.getvalue())
-        self.assertIn(f"stable {stable[:11]}", out.getvalue())
-
-    def test_the_channel_commit_is_the_base(self) -> None:
-        live = self.base(strips=False)
-        self.repo.commit({"README.md": "x"})
-        payload = base64.b64encode(json.dumps({"commit": live}).encode()).decode()
-        channel = Path(self.tmp.name) / "cloud-machine.json"
-        channel.write_text(json.dumps({"payload": payload}))
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            code = skew.main(["--channel-base", channel.as_uri(), "--nightly-feed", "", "--stable-feed", ""])
-        self.assertEqual(code, 0, out.getvalue())
-
-    def test_an_unreadable_channel_is_exit_2_not_a_hold(self) -> None:
-        self.base(strips=False)
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            code = skew.main(["--channel-base", Path("/nonexistent/c.json").as_uri(), "--nightly-feed", ""])
-        self.assertEqual(code, 2, out.getvalue())
 
 
 if __name__ == "__main__":

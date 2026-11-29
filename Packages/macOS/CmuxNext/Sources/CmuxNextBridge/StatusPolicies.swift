@@ -12,24 +12,16 @@ public struct TerminalVisibility: Hashable, Sendable {
     public var windowShown: Bool
     /// cmux is the active app.
     public var appActive: Bool
-    /// The terminal is the focused content of the key window: the pane the person is in, not
-    /// only one on screen beside it (a split, Home's terminals beside its chat).
-    public var focused: Bool
 
-    public init(tabSelected: Bool, paneOnScreen: Bool, windowShown: Bool, appActive: Bool, focused: Bool = false) {
+    public init(tabSelected: Bool, paneOnScreen: Bool, windowShown: Bool, appActive: Bool) {
         self.tabSelected = tabSelected
         self.paneOnScreen = paneOnScreen
         self.windowShown = windowShown
         self.appActive = appActive
-        self.focused = focused
     }
 
     /// The user can see the terminal now.
     public var isVisible: Bool { tabSelected && paneOnScreen && windowShown && appActive }
-
-    /// The user is in the terminal now: visible and focused. Only this reads a finish on sight
-    /// (https://github.com/manaflow-ai/cmux/issues/66250); a pane merely on screen keeps its ring.
-    public var isWatched: Bool { isVisible && focused }
 
     public static let hidden = TerminalVisibility(tabSelected: false, paneOnScreen: false, windowShown: false, appActive: false)
 }

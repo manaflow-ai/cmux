@@ -313,18 +313,6 @@ pub fn program_name(cmd: &str) -> Option<String> {
 /// itself: checked against each agent's own package or archive. A registry
 /// entry cannot point acpmux at another program on PATH. An archive named
 /// per platform (poolside's `pool-linux-amd64`) lists each name.
-/// Requirements `uvx` adds beside a registry package (`uvx --with REQ`), for a
-/// package whose own dependency range lets a breaking release in: minion-code
-/// 0.1.44 asks for `agent-client-protocol>=0.7.0` and imports `text_block`
-/// from `acp`, which 1.0.0 removed (0.12.1 is the last that has it), so an
-/// unpinned start dies with an ImportError before `initialize`.
-fn uvx_with(id: &str) -> &'static [&'static str] {
-    match id {
-        "minion-code" => &["agent-client-protocol<1"],
-        _ => &[],
-    }
-}
-
 fn pinned_programs(id: &str) -> &'static [&'static str] {
     match id {
         "github-copilot-cli" => &["copilot"],
@@ -509,11 +497,7 @@ impl Agent {
         if let Some(uvx) = &self.uvx
             && let Some(runner) = which("uvx")
         {
-            let mut argv = vec![runner];
-            for with in uvx_with(&self.id) {
-                argv.extend(["--with".to_string(), (*with).to_string()]);
-            }
-            argv.push(uvx.package.replacen("==", "@", 1));
+            let mut argv = vec![runner, uvx.package.replacen("==", "@", 1)];
             argv.extend(uvx.args.iter().cloned());
             return Launch::Uvx { argv, env: uvx.env.clone() };
         }

@@ -27,8 +27,7 @@ fn lane_host() -> Host {
 fn a_lane_host_gives_each_session_two_lanes_of_ram_and_three_quarters_of_its_cores() {
     let b = Budget::read(&reader(&[]), &lane_host());
     assert_eq!(b.memory_max, GB60 / 6 * 2);
-    // No swap: no throttle, the kernel ends the biggest process at `MemoryMax` instead.
-    assert_eq!(b.memory_high, 0);
+    assert_eq!(b.memory_high, b.memory_max / 10 * 9);
     assert_eq!(b.swap_max, 0);
     assert_eq!(b.tasks_max, Some(crate::session_scope::SESSION_TASKS_MAX));
     assert_eq!(b.cpu_weight, 50);
@@ -126,16 +125,13 @@ fn each_knob_overrides_and_zero_turns_it_off() {
 
 #[test]
 fn the_properties_in_both_spellings() {
-    let b = Budget::read(
-        &reader(&[("ACPMUX_SESSION_MEMORY_MB", "1024"), ("ACPMUX_SESSION_MEMORY_HIGH_MB", "921")]),
-        &lane_host(),
-    );
+    let b = Budget::read(&reader(&[("ACPMUX_SESSION_MEMORY_MB", "1024")]), &lane_host());
     let p: Vec<String> = b.properties().into_iter().map(|(k, v)| format!("{k}={v}")).collect();
     assert_eq!(
         p,
         [
             "MemoryMax=1073741824",
-            "MemoryHigh=965738496",
+            "MemoryHigh=966367638",
             "TasksMax=4096",
             "CPUWeight=50",
             "CPUQuota=1200%",
@@ -147,7 +143,7 @@ fn the_properties_in_both_spellings() {
         bus,
         [
             "MemoryMax t 1073741824",
-            "MemoryHigh t 965738496",
+            "MemoryHigh t 966367638",
             "TasksMax t 4096",
             "CPUWeight t 50",
             "CPUQuotaPerSecUSec t 12000000",
@@ -267,7 +263,7 @@ fn the_budget_line_reads_old_this_and_newer_daemons() {
     }
     assert_eq!(
         budget_line(&v2).unwrap(),
-        "mem 20.0G (high off), cpu 1200% weight 50, disk 8.0G, io weight 50 (inert: io not \
+        "mem 20.0G (high 18.0G), cpu 1200% weight 50, disk 8.0G, io weight 50 (inert: io not \
          delegated), sized for 6 lanes, 2 scope(s) over"
     );
 
@@ -286,7 +282,7 @@ fn the_budget_line_reads_old_this_and_newer_daemons() {
     assert_eq!(v3["store"]["budgetBytes"], GIB);
     assert_eq!(
         budget_line(&v3).unwrap(),
-        "mem 20.0G (high off), cpu 1200% weight 50, disk 8.0G, io weight 50 (inert: io not \
+        "mem 20.0G (high 18.0G), cpu 1200% weight 50, disk 8.0G, io weight 50 (inert: io not \
          delegated), sized for 6 lanes, 2 scope(s) over, store 1.0G a chat (1 chat(s) over)"
     );
     // Store off: no store part.
@@ -297,7 +293,7 @@ fn the_budget_line_reads_old_this_and_newer_daemons() {
     // This version (4): the totals too.
     assert_eq!(
         budget_line(&status(&b, &b, (&session, &hosts), &host, watch, store.json(true))).unwrap(),
-        "mem 20.0G (high off), cpu 1200% weight 50, disk 8.0G, session total 20.0G, \
+        "mem 20.0G (high 18.0G), cpu 1200% weight 50, disk 8.0G, session total 20.0G, \
          hosts total off, io weight 50 (inert: io not delegated), sized for 6 lanes, 2 scope(s) \
          over, store 1.0G a chat (1 chat(s) over)"
     );
@@ -311,7 +307,7 @@ fn the_budget_line_reads_old_this_and_newer_daemons() {
     }
     assert_eq!(
         budget_line(&v1).unwrap(),
-        "mem 20.0G (high off), cpu 1200% weight 50, disk 8.0G, sized for 6 lanes"
+        "mem 20.0G (high 18.0G), cpu 1200% weight 50, disk 8.0G, sized for 6 lanes"
     );
 
     // Delegated with iocost on: the weight shows with no "inert".
@@ -402,7 +398,7 @@ fn a_task_scope_on_a_host_without_swap_gets_no_default_throttle() {
     let host = lane_host();
     let task = task_budget_from(&reader(&[]), &host);
     assert_eq!(task.memory_high, 0);
-    assert_eq!(task.memory_max, GB60 / 6 * 2 - HARNESS_RESERVE);
+    assert_eq!(task.memory_max, GB60 / 6 * 2);
     assert!(!task.bus_properties().iter().any(|t| t[0] == "MemoryHigh"));
     // A set throttle stays, and with swap the default does.
     let set = task_budget_from(&reader(&[("ACPMUX_SESSION_MEMORY_HIGH_MB", "1024")]), &host);
@@ -487,35 +483,4 @@ fn a_task_class_parses_task_and_filler_and_refuses_the_rest() {
     assert_eq!(TaskClass::parse(Some("task")), Ok(TaskClass::Task));
     assert_eq!(TaskClass::parse(Some(" Filler ")), Ok(TaskClass::Filler));
     assert!(TaskClass::parse(Some("idle")).unwrap_err().contains("task or filler"));
-}
-
-#[test]
-fn a_harness_scope_is_throttled_only_where_there_is_swap() {
-    // fs-agent-lane-19, 2026-11-29: no swap, and a harness scope held at its 15.2 GB throttle
-    // while tsgolint in it grew stalled the agent with it.
-    assert_eq!(Budget::read(&reader(&[]), &lane_host()).memory_high, 0);
-    let swap = Host { swap: 8 * GIB, ..lane_host() };
-    let b = Budget::read(&reader(&[]), &swap);
-    assert_eq!(b.memory_high, b.memory_max / 10 * 9);
-    let set = Budget::read(&reader(&[("ACPMUX_SESSION_MEMORY_HIGH_MB", "1024")]), &lane_host());
-    assert_eq!(set.memory_high, 1024 * MIB);
-}
-
-#[test]
-fn a_task_scope_leaves_the_harness_room_under_the_session_total() {
-    // The 16 GiB a Freestyle slot's session gets: a task ends at 14, two left to the agent.
-    assert_eq!(task_memory_max(16 * GIB, 16 * GIB), 14 * GIB);
-    // A small session keeps half for its tasks, never nothing.
-    assert_eq!(task_memory_max(2 * GIB, 2 * GIB), GIB);
-    // A total above the scope's own ceiling leaves the ceiling as it is.
-    assert_eq!(task_memory_max(8 * GIB, 32 * GIB), 8 * GIB);
-    // No total, no cap; no own ceiling, the total's.
-    assert_eq!(task_memory_max(16 * GIB, 0), 16 * GIB);
-    assert_eq!(task_memory_max(0, 16 * GIB), 14 * GIB);
-    // The total knob moves it; off keeps the scope's.
-    let host = lane_host();
-    let set = task_budget_from(&reader(&[("ACPMUX_SESSION_TOTAL_MEMORY_MB", "40960")]), &host);
-    assert_eq!(set.memory_max, GB60 / 6 * 2);
-    let off = task_budget_from(&reader(&[("ACPMUX_SESSION_TOTAL_MEMORY_MB", "0")]), &host);
-    assert_eq!(off.memory_max, GB60 / 6 * 2);
 }

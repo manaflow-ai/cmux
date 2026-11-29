@@ -632,26 +632,17 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             }
             Ok(())
         }
-        Command::Frame { session, built, tree } => {
+        Command::Frame { session, built } => {
             let client = connect(true).await?;
-            // Outside a chat a loop names only its tree: the chats that worked in it get the frame.
-            let outside = session == "@" && std::env::var_os("ACPMUX_SESSION_ID").is_none();
-            let id = if outside && tree.is_some() {
-                String::new()
-            } else {
-                crate::cli::resolve::control_id(&client, &session).await?
-            };
-            let tree = tree.map(|t| std::path::absolute(&t).unwrap_or(t));
-            let mut params = json!({"sessionId": id, "built": built});
-            if let (Some(tree), Some(obj)) = (&tree, params.as_object_mut()) {
-                obj.insert("tree".into(), json!(tree.to_string_lossy()));
-            }
-            let v = client.request(method::MUX_TURN_FRAMES, params).await?;
+            let id = crate::cli::resolve::control_id(&client, &session).await?;
+            let v = client
+                .request(method::MUX_TURN_FRAMES, json!({"sessionId": id, "built": built}))
+                .await?;
             if json_out {
                 print_json(&v);
             } else if v.get("asked").and_then(Value::as_bool) == Some(true) {
-                let chats = v.get("chats").and_then(Value::as_array).map_or(1, Vec::len);
-                println!("frame asked in {chats} chat(s)");
+                let turn = v.get("turnId").and_then(Value::as_str).unwrap_or_default();
+                println!("frame asked for turn {turn}");
             } else {
                 let why = v.get("reason").and_then(Value::as_str);
                 println!("no frame: {}", why.unwrap_or("the daemon took none"));
@@ -953,7 +944,6 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             take_back,
             from_snapshot,
             as_harness,
-            send_env,
         }) => {
             if abort {
                 return super::session_move::end_stale(
@@ -980,7 +970,6 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                 slow_ok,
                 from_snapshot,
                 as_harness,
-                send_env,
             };
             super::session_move::run(args, json_out).await
         }
@@ -1119,9 +1108,6 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     if let Some(line) = crate::hub::views::other_build_hosts_line(&v) {
                         println!("{line}");
                     }
-                    if let Some(line) = crate::hub::breaker_status_line(&v) {
-                        println!("{line}");
-                    }
                     println!(
                         "policy:   {}",
                         v.get("permissionPolicy").and_then(Value::as_str).unwrap_or("")
@@ -1214,14 +1200,11 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             }
             Ok(())
         }
-        Command::DaemonHeapDump { start, stop, top } => {
-            crate::cli::daemon_heap::run(start, stop, top, json_out).await
-        }
         Command::DaemonFelt => crate::cli::daemon_felt::run(json_out).await,
         Command::DaemonWatchdogHold => crate::cli::watchdog_hold::run().await,
         Command::DaemonPlacement { message } => crate::cli::daemon_placement::run(&message).await,
-        Command::DaemonStats { by, sort, since, top } => {
-            crate::cli::daemon_stats::run(by, sort, &since, top, json_out).await
+        Command::DaemonStats { by, since, top } => {
+            crate::cli::daemon_stats::run(by, &since, top, json_out).await
         }
         #[cfg(unix)]
         Command::DaemonPrune { apply } => crate::daemon::prune::run_command(apply, json_out).await,
@@ -1998,7 +1981,8 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             }
             Ok(())
         }
-        Command::DaemonRun { .. }
+        Command::Router(_)
+        | Command::DaemonRun { .. }
         | Command::Stdio { .. }
         | Command::CliAgent { .. }
         | Command::UniichatAgent { .. }

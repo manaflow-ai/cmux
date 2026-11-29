@@ -34,8 +34,7 @@ final class ProjectPaletteBridge {
             rootLevel = palette.model.nav.top?.id
             return true
         case .update(let model, let push):
-            // Stepped aside for GitHub's page (``opensGitHub``), the page still updates: it comes back with these rows.
-            guard session == request.id, palette.isVisible || palette.isSteppedAside, let page = pages.last else { return false }
+            guard session == request.id, palette.isVisible, let page = pages.last else { return false }
             if !push, model.page == page.model.page {
                 let changed = page.model != model
                 page.model = model
@@ -112,9 +111,6 @@ final class ProjectPaletteBridge {
                           let event = row.activation(in: model.page, query: model.query) else { return }
                     let input = page.activationEvent
                     page.activationEvent = nil
-                    // GitHub's page opens in the app's sign-in panel and takes the keys: the palette steps aside for it
-                    // and comes back on this page when the panel closes, with the repositories (cmux#55104).
-                    if model.page == .github, Self.opensGitHub.contains(row.id) { controller()?.stepAsideOnNextResign() }
                     view?.sendProjectPaletteEvent(event, session: session, input: input)
                 })
             )
@@ -124,10 +120,6 @@ final class ProjectPaletteBridge {
         continuation.yield(items)
         continuation.finish()
     }
-
-    /// The GitHub page's rows that open github.com (webviews `SourcePicker.tsx` `githubRows`): Connect to GitHub,
-    /// Choose more repositories, Add organization.
-    static let opensGitHub: Set<String> = ["\0connection", "\0more", "\0addAccount"]
 
     private func activationEvent() -> NSEvent? {
         guard let event = NSApp.currentEvent, let panel = controller()?.visiblePanel, event.window === panel,

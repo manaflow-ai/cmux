@@ -270,7 +270,7 @@ impl Hub {
         );
         let deadline = tokio::time::Instant::now() + INTERRUPT_GRACE;
         // Bounded: an agent that stopped reading its input is ended all the same.
-        if let Some(sid) = session.read_meta(|m| m.agent_session_id.clone()) {
+        if let Some(sid) = session.meta().agent_session_id {
             let cancel = child.notify(method::SESSION_CANCEL, json!({"sessionId": sid}));
             match tokio::time::timeout_at(deadline, cancel).await {
                 Ok(Ok(())) => {}

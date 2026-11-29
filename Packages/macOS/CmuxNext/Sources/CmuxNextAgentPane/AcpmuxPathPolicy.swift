@@ -148,15 +148,6 @@ nonisolated enum AcpmuxPathPolicy {
                 }
                 peerCwd = cwd
                 params = fields
-            } else if method == "acp.trust.get", let cwd = fields["cwd"] as? String {
-                // A read of a folder's trust answer reaches nothing in it, so it is not held to the
-                // pane's roots: a chat opened from the CLI (`cmux agents chat new --cwd`) lands in a
-                // workspace whose roots need not hold its folder, and a refused read left the pane
-                // with a stale question it could not clear (cmux#66062). Shape only, as named.
-                guard isPeerFolder(cwd) else { return .failure(Refusal(error: .pathInvalid, requestID: id, method: method)) }
-                fields.removeValue(forKey: "cwd")
-                peerCwd = cwd
-                params = fields
             }
         }
         // Product rule 1: session/new (adopt too) without a cwd gets the pane's workspace root;
@@ -167,7 +158,7 @@ nonisolated enum AcpmuxPathPolicy {
         if method == "session/new" {
             var fields = params as? [String: Any] ?? [:]
             // A GitHub repository with no folder (`github:owner/name`): only a Cloud start clones one.
-            if let cwd = fields["cwd"] as? String, AgentPaneGitHubFolder.isRepository(cwd) {
+            if let cwd = fields["cwd"] as? String, AgentPaneGitHubFolder.isGitHub(cwd) {
                 return .failure(Refusal(error: .pathInvalid, requestID: id, method: method, reason: AgentPaneGitHubFolder.cloudOnlyReason))
             }
             var meta = fields["_meta"] as? [String: Any]
@@ -185,13 +176,10 @@ nonisolated enum AcpmuxPathPolicy {
             }
             // A folder that no longer exists on this Mac (a reboot wiped a temporary folder, a
             // worktree was removed): one the host handed the page re-resolves as no folder; an
-            // extra folder is dropped; only a cwd the person named is refused, naming it. A cwd in
-            // the agent-home folders is "No folder", never the person's pick, so a missing one is made
-            // again rather than refused (persona walk P1 step 0a082d21: a fresh New Tab on "No folder"
-            // showed "That folder no longer exists").
+            // extra folder is dropped; only a cwd the person named is refused, naming it.
             if !onPeer {
                 if let cwd = fields["cwd"] as? String, canonical(cwd) == nil {
-                    guard scope.inheritedCwds.contains(cwd) || scope.agentHome?.home.contains(cwd) == true else {
+                    guard scope.inheritedCwds.contains(cwd) else {
                         logger.error("agent pane start refused: folder \(cwd, privacy: .public) no longer exists")
                         return .failure(Refusal(error: .pathInvalid, requestID: id, method: method,
                                                 reason: missingReason, missingPath: cwd))

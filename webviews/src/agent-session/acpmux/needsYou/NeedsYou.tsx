@@ -32,7 +32,6 @@ import { HEADER_GLYPH } from "../header/chatHeaderToolsModel";
 import { HeaderIcon } from "../header/HeaderIcon";
 import { useT, type StringKey } from "../i18n";
 import { Icon } from "../icons/Icon";
-import { NeedsYouMark } from "./NeedsYouMark";
 import { useAnswerHoldSet } from "../answerHold";
 import { KeyHint } from "../../../ui/KeyHint";
 import { nextShortAge, shortAge } from "../sessionList";
@@ -57,7 +56,6 @@ import {
   type NeedsYouMode,
   type NeedsYouPlace,
 } from "./needsYouModel";
-import { cssEscape } from "../../../cssEscape";
 
 export type { NeedsYouActions, NeedsYouPlace } from "./needsYouModel";
 
@@ -162,7 +160,7 @@ export function NeedsYouButton({
         <HeaderIcon name="inbox" size={HEADER_GLYPH} />
         {count > 0 && (
           <span className="acpmux-needs-you-count">
-            <NeedsYouMark size={12} />
+            <span className="acpmux-needs-you-dot" aria-hidden="true" />
             {count > 99 ? "99+" : count}
           </span>
         )}
@@ -286,7 +284,7 @@ export function NeedsYouPanel({
   useLayoutEffect(() => {
     if (!keyed || pressedFor.current === keyed) return;
     pressedFor.current = keyed;
-    const row = panel.current?.querySelector(`[data-item-id="${cssEscape(keyed.id)}"] .acpmux-needs-you-item`);
+    const row = panel.current?.querySelector(`[data-item-id="${CSS.escape(keyed.id)}"] .acpmux-needs-you-item`);
     if (row) answerButton(row, keyed.key)?.click();
   }, [keyed]);
   // One set of row actions for the panel's life, each calling what `actions` holds now.

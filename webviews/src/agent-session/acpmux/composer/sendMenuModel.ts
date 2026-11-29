@@ -13,9 +13,8 @@ import { FORK_ICON } from "../icons/forkIcon";
 
 export type SendChoice = "send" | "queue" | "side";
 
-/** `/side`, which Send in side chat runs with the draft as its prompt (cmuxCommands.ts). By name:
- * `/fork` shares its action (cmux#65863). */
-export const SIDE_COMMAND = CMUX_COMMANDS.find((command) => command.name === "side");
+/** `/side`, which Send in side chat runs with the draft as its prompt (cmuxCommands.ts). */
+export const SIDE_COMMAND = CMUX_COMMANDS.find((command) => command.action === "side");
 
 export type SendKey = {
   /** Command held (⌘). */

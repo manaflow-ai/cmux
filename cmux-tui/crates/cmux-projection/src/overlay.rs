@@ -77,7 +77,6 @@ fn is_git_pack(path: &str) -> bool {
 }
 
 /// The most files one readahead batch asks for, by default ([`crate::tune::readahead_files`]).
-#[cfg(test)]
 const BATCH_FILES: usize = crate::tune::DEFAULT_READAHEAD_FILES;
 /// The most entries one readahead pick looks at, skipped ones included, so a fault never walks a
 /// big folder for nothing.
@@ -588,8 +587,6 @@ pub struct Overlay {
     checked_empty: Mutex<HashSet<u32>>,
     /// Inodes re-listed since the mount last asked, for it to tell the kernel.
     to_invalidate: Mutex<Vec<u64>>,
-    /// What the sync status ([`sync`]) reads: warmed files, the bulk copy's progress.
-    sync: crate::sync_status::Tracker,
 }
 
 /// Keys this thread is fetching; dropping it lets others waiting on them go on.
@@ -627,6 +624,38 @@ fn fnv(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
         (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
     })
+}
+
+fn check(ret: libc::c_int) -> Result<(), i32> {
+    if ret < 0 {
+        Err(std::io::Error::last_os_error().raw_os_error().unwrap_or(EIO))
+    } else {
+        Ok(())
+    }
+}
+
+fn fd_chmod(file: &fs::File, mode: u32) -> Result<(), i32> {
+    // SAFETY: the descriptor is open for the call.
+    check(unsafe { libc::fchmod(file.as_raw_fd(), crate::upper::mode_t(mode & 0o7777)) })
+}
+
+fn fd_chown(file: &fs::File, uid: u32, gid: u32) -> Result<(), i32> {
+    // SAFETY: the descriptor is open for the call.
+    check(unsafe { libc::fchown(file.as_raw_fd(), uid, gid) })
+}
+
+fn fd_utimes(file: &fs::File, atime: Option<SetTime>, mtime: Option<SetTime>) -> Result<(), i32> {
+    let spec = |time: Option<SetTime>| match time {
+        None => libc::timespec { tv_sec: 0, tv_nsec: libc::UTIME_OMIT },
+        Some(SetTime::Now) => libc::timespec { tv_sec: 0, tv_nsec: libc::UTIME_NOW },
+        Some(SetTime::At(ns)) => libc::timespec {
+            tv_sec: ns.div_euclid(1_000_000_000),
+            tv_nsec: ns.rem_euclid(1_000_000_000),
+        },
+    };
+    let times = [spec(atime), spec(mtime)];
+    // SAFETY: the descriptor is open and `times` has the two elements futimens reads.
+    check(unsafe { libc::futimens(file.as_raw_fd(), times.as_ptr()) })
 }
 
 /// Reads up to `size` bytes at `offset`, fewer at the end of the file.
@@ -837,7 +866,6 @@ impl Overlay {
             generation,
             checked_empty: Mutex::new(HashSet::new()),
             to_invalidate: Mutex::new(Vec::new()),
-            sync: crate::sync_status::Tracker::default(),
         };
         // Pins an earlier daemon recorded hold before anything is evicted (their paths are
         // resolved in this manifest; one it no longer has pins nothing).
@@ -2754,13 +2782,6 @@ pub mod bulk;
 
 #[path = "overlay_extend.rs"]
 mod extend;
-
-#[path = "overlay_fd.rs"]
-mod fd;
-use fd::{check, fd_chmod, fd_chown, fd_utimes};
-
-#[path = "overlay_sync_status.rs"]
-mod sync;
 pub use extend::Extended;
 
 #[cfg(test)]

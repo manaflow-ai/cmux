@@ -646,14 +646,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cmux-device-kind"
-version = "0.1.0"
-dependencies = [
- "libc",
- "serde",
-]
-
-[[package]]
 name = "cmux-encode"
 version = "0.1.0"
 dependencies = [
@@ -673,7 +665,6 @@ version = "0.1.0"
 name = "cmux-hub-host"
 version = "0.1.0"
 dependencies = [
- "cmux-device-kind",
  "cmux-file-lock",
  "cmux-process",
  "cmux-rd-proto",
@@ -713,7 +704,7 @@ dependencies = [
 
 [[package]]
 name = "cmux-rd-host"
-version = "0.2.11"
+version = "0.2.10"
 dependencies = [
  "async-io",
  "cc",

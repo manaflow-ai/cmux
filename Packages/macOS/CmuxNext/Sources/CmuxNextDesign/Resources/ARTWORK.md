@@ -16,6 +16,5 @@ terms. Works first published 1978–2002 (US copyright until 2047) do not ship.
 - `BackdropArt/<id>.avif`: the full image of the dark starter set, in the app.
 
 `scripts/cmux-next/art/render_backdrop_art.py` renders the images from the Commons downloads;
-`scripts/cmux-next/art/generate_backdrop_art.py` writes the title strings and the bundled files
-from the manifest (`--check` reports drift); every build runs it (BackdropArtEntriesPlugin) to write
-`BackdropArt.swift` and `BackdropArt+Entries.swift`, which are not in git.
+`scripts/cmux-next/art/generate_backdrop_art.py` writes `BackdropArt.swift`, the title strings and
+the bundled files from the manifest (`--check` reports drift).

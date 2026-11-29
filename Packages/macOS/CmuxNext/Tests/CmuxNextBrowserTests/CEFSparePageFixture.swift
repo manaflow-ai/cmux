@@ -123,10 +123,6 @@ nonisolated enum SpareSpy {
     nonisolated(unsafe) static var nextBrowser: Int32 = 30
     /// Every page-state call in order: `freeze <b>`, `thaw <b>` (either freeze path), `move <b>`, `activate <b>`, `load <b>`.
     nonisolated(unsafe) static var log: [String] = []
-    /// Each `cmux_shim_devtools_call`: the browser, method, parameters and the message id it answered (unique,
-    /// as Chromium's are, so one call's answer never ends another's wait).
-    nonisolated(unsafe) static var devToolsSent: [(browser: Int32, method: String, params: String, message: Int32)] = []
-    nonisolated(unsafe) static var nextDevToolsMessage: Int32 = 1
     /// What `cmux_shim_tab_set_frozen` answers (1: the renderer-path freeze took the page).
     nonisolated(unsafe) static var setFrozenAnswer: Int32 = 1
     nonisolated(unsafe) static var forkAPI: Int32 = 27
@@ -160,8 +156,6 @@ nonisolated enum SpareSpy {
         activated = []
         closed = []
         loads = []
-        devToolsSent = []
-        nextDevToolsMessage = 1
         log = []
         webAuthnModes = []
         createWindowCalls = 0
@@ -215,14 +209,10 @@ nonisolated enum SpareSpy {
         }
         let devToolsCall: @convention(c) (Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32 = { browser, method, params in
             let text = params.map { String(cString: $0) } ?? ""
-            let name = method.map { String(cString: $0) } ?? ""
-            if name == "Page.setWebLifecycleState" {
+            if method.map({ String(cString: $0) }) == "Page.setWebLifecycleState" {
                 SpareSpy.log.append("\(text.contains("frozen") ? "freeze" : "thaw") \(browser) devtools")
             }
-            let message = SpareSpy.nextDevToolsMessage
-            SpareSpy.nextDevToolsMessage += 1
-            SpareSpy.devToolsSent.append((browser, name, text, message))
-            return message
+            return 1
         }
         let setWebAuthnMode: @convention(c) (Int32, Int32) -> Int32 = { browser, mode in
             SpareSpy.webAuthnModes.append((browser, mode))

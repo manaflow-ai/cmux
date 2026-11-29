@@ -19,7 +19,19 @@ derived_data="${2:?usage: fleet-scheme-app.sh JOB_ID DERIVED_DATA}"
 work="$(mktemp -d "${TMPDIR:-/tmp}/fleet-scheme-app.XXXXXX")"
 trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work/client"
-python3 -I "$(dirname "${BASH_SOURCE[0]}")/../ci/fleet_client_fetch.py" fetch "$work/client" "$CONTROLLER"
+curl -fsS -m 30 "$CONTROLLER/v1/client/manifest" -o "$work/client/manifest.json"
+python3 -I - "$work/client" "$CONTROLLER" <<'PY'
+import hashlib, json, sys, urllib.request
+from pathlib import Path
+root, controller = Path(sys.argv[1]), sys.argv[2]
+for name, digest in json.loads((root / "manifest.json").read_text())["files"].items():
+    if "/" in name or name.startswith("."):
+        raise SystemExit(f"bad client file name {name!r}")
+    data = urllib.request.urlopen(f"{controller}/v1/client/files/{name}", timeout=30).read()
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise SystemExit(f"{name}: sha256 mismatch")
+    (root / name).write_bytes(data)
+PY
 CMUX_CI_CONTROLLER="$CONTROLLER" python3 "$work/client/ci-client.py" artifact "$job" "$work/cmux.app.zip"
 products="$derived_data/Build/Products/Debug"
 rm -rf -- "$products"

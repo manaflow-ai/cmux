@@ -55,7 +55,6 @@ await requireBrowserLane("agent-pane-attach-external.test.ts", async () => {
     expect(await page.evaluate(() => window.cmuxAcpmuxBridge?.composerState?.())).toEqual({
       text: "",
       attachments: [],
-      start_refused: null,
     });
 
     // The host's answers, added to the actions the page installed once its client was up.

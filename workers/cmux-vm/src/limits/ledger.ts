@@ -22,12 +22,7 @@ export type { LedgerStorage } from "./storage.ts";
 
 /** The subset of Durable Object storage the ledger uses. Values come back untyped and are checked on read. */
 
-/**
- * `create` is its own budget: a VM create (or fork) spends it, not `write`, so a burst of pauses, starts and other
- * lifecycle writes cannot refuse a create with 429 `rate` (staging saw 157 pause 429s refuse creates in one window).
- * `mesh` is its own budget too, for mesh, device and ACL writes.
- */
-export type RateClass = "read" | "write" | "create" | "exec" | "files" | "mesh";
+export type RateClass = "read" | "write" | "exec" | "files";
 
 export interface RateRule {
   /** Requests allowed per minute (also the burst size). */
@@ -207,8 +202,8 @@ export const CREATE_SEND_GRACE_MS = 10 * 60 * 1000;
  * exact-slug read answered 404. The provider refuses a second VM at a slug ("409 CONFLICT: that slug is already used by
  * another VM in your account"; nothing here passes `reassignSlug`), so a resend can never make a second VM: either the
  * first send made nothing and this one creates it, or it answers 409 and the read after it adopts the first send's VM.
- * It is the provider create budget (PROVIDER_CREATE_BUDGET_MS, the send's own timeout) plus 30 s, so no two of this
- * key's sends are waiting on the provider's first answer at once, and it sits well inside the platform's 5-minute create retry
+ * It is the provider create budget (PROVIDER_CREATE_BUDGET_MS, the send's timeout, background polls included) plus
+ * 30 s, so no two of this key's sends are open at once, and it sits well inside the platform's 5-minute create retry
  * window (cmux-platform `CREATE_RETRY_WINDOW_MS`). Before this, the resend waited the whole CREATE_SEND_GRACE_MS: one
  * provider timeout failed every retry of that create (staging vm_9fca061251a7f47ec504, 2026-11-26: 1 timed-out send,
  * then 7 refused retries and cloud.provider.unavailable). It was a fixed 150 s, sized for the old 120 s send timeout;
@@ -216,8 +211,6 @@ export const CREATE_SEND_GRACE_MS = 10 * 60 * 1000;
  * (production 2026-11-28 17:25-17:55Z: 35 sends cut at 45 s, then 111 retries refused at the send fence and
  * create_overdue). Settling a cancellation as "nothing was made" still waits CREATE_SEND_GRACE_MS: no provider answer
  * backs that one.
- * A send the provider accepted (202) may still be polled past this (PROVIDER_CREATE_ANSWER_WAIT_MS); a resend then is
- * one more create at the same unique slug, which the provider refuses (409) and the exact-slug read adopts.
  */
 export const CREATE_RESEND_AFTER_MS = PROVIDER_CREATE_BUDGET_MS + 30_000;
 type Dispatch = { readonly state: "ready" | "sent" | "rejected"; readonly at?: number | undefined };

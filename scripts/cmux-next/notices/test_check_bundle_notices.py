@@ -264,7 +264,7 @@ class CheckBundleNoticesTest(unittest.TestCase):
         "Contents/Resources/bin/cmux-holder",
         "Contents/Resources/bin/cmux-app-host",
         "Contents/Resources/bin/cmux-agent-screen-detection",
-        "Contents/Resources/bin/cmux-cloud-plugin",
+        "Contents/Resources/bin/cmux-cloud",
         "Contents/Resources/bin/cmux-diff-sidecar",
         "Contents/Resources/bin/cmux-mobile-host",
         "Contents/Helpers/cmux-remote-browser-host.app/Contents/MacOS/cmux-remote-browser-host",

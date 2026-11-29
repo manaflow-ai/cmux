@@ -47,17 +47,8 @@ await requireBrowserLane("composer-hat-material.test.ts", async () => {
     await vite?.close();
   });
 
-  async function open(
-    colorScheme: "light" | "dark",
-    attributes: Record<string, string>,
-    contrast: "more" | "no-preference" = "no-preference",
-  ): Promise<Page> {
-    const page = await browser!.newPage({
-      viewport: { width: 420, height: 400 },
-      deviceScaleFactor: 2,
-      colorScheme,
-      contrast,
-    });
+  async function open(colorScheme: "light" | "dark", attributes: Record<string, string>): Promise<Page> {
+    const page = await browser!.newPage({ viewport: { width: 420, height: 400 }, deviceScaleFactor: 2, colorScheme });
     const { port } = vite!.httpServer!.address() as { port: number };
     await page.goto(`http://127.0.0.1:${port}${HARNESS}`);
     await page.waitForFunction(() => document.documentElement.dataset.harnessReady === "1");
@@ -69,17 +60,6 @@ await requireBrowserLane("composer-hat-material.test.ts", async () => {
         document.documentElement.style.colorScheme = colorScheme;
       },
       { attributes, colorScheme },
-    );
-    // The card's box-shadow eases between looks (HOVER GLASS RING, #51652), so pinning the case's
-    // scheme above starts a fade from the root's dark look; read the look a case rests in, not a
-    // mid-fade oklab() list. Transitions only: a spinner never finishes.
-    await page.evaluate(() =>
-      Promise.all(
-        document
-          .getAnimations()
-          .filter((animation) => animation instanceof CSSTransition)
-          .map((animation) => animation.finished.catch(() => undefined)),
-      ),
     );
     return page;
   }
@@ -113,8 +93,8 @@ await requireBrowserLane("composer-hat-material.test.ts", async () => {
 
   for (const colorScheme of ["light", "dark"] as const)
     for (const window of windows)
-      test(`${colorScheme}, ${window.name}, Increase Contrast: the hat's top is lit and the card under it is not`, async () => {
-        const page = await open(colorScheme, { ...window.attributes, "data-theme": colorScheme }, "more");
+      test(`${colorScheme}, ${window.name}: the hat's top is lit and the card under it is not`, async () => {
+        const page = await open(colorScheme, { ...window.attributes, "data-theme": colorScheme });
         const hat = await style(page, "hat");
         const hatted = await style(page, "hatted");
         const bare = await style(page, "bare");
@@ -129,29 +109,6 @@ await requireBrowserLane("composer-hat-material.test.ts", async () => {
         expect(layerAlpha(hatted.shadow, RETURN_BAND), "card return").toBeGreaterThan(0.05);
         // A card with no hat keeps its own top light.
         expect(layerAlpha(bare.shadow, SPECULAR_BAND), "bare card band").toBeGreaterThan(0.2);
-        await page.close();
-      });
-
-  // The borderless chat composer (#60450, Lucas 2026-11-26: "remove the border from the agent chat, and
-  // make it have a shadow instead"): outside Increase Contrast the card draws no ring and no light rim,
-  // only its depth, with a hat over it or not. A joined hat gives up only its outline there, so its top
-  // keeps the stack's material light, the same light a standalone stack card draws.
-  for (const colorScheme of ["light", "dark"] as const)
-    for (const window of windows)
-      test(`${colorScheme}, ${window.name}: the borderless card draws no light, and the hat keeps the stack's (#60450)`, async () => {
-        const page = await open(colorScheme, { ...window.attributes, "data-theme": colorScheme });
-        const hat = await style(page, "hat");
-        const goal = await style(page, "goal");
-        for (const id of ["bare", "hatted"]) {
-          const card = await style(page, id);
-          for (const geometry of [SPECULAR_BAND, RETURN_BAND, SHEEN])
-            expect(layerAlpha(card.shadow, geometry), `${id} ${geometry}`).toBe(-1);
-          expect(card.shadow, `${id} keeps its depth`).not.toBe("none");
-        }
-        expect(layerAlpha(hat.shadow, SPECULAR_BAND), "hat specular band").toBeGreaterThan(0.2);
-        expect(layerAlpha(hat.shadow, SHEEN), "hat sheen").toBeGreaterThan(0.03);
-        expect(layerAlpha(hat.shadow, SPECULAR_BAND)).toBeCloseTo(layerAlpha(goal.shadow, SPECULAR_BAND), 3);
-        expect(layerAlpha(hat.shadow, SHEEN)).toBeCloseTo(layerAlpha(goal.shadow, SHEEN), 3);
         await page.close();
       });
 
@@ -192,16 +149,12 @@ await requireBrowserLane("composer-hat-material.test.ts", async () => {
       });
 
   for (const colorScheme of ["light", "dark"] as const)
-    test(`${colorScheme}, Increase Contrast: standalone stack cards share the composer's edge light`, async () => {
-      const page = await open(
-        colorScheme,
-        {
-          "data-cmux-see-through": "",
-          "data-glass": "plain",
-          "data-theme": colorScheme,
-        },
-        "more",
-      );
+    test(`${colorScheme}: standalone stack cards share the composer's edge light`, async () => {
+      const page = await open(colorScheme, {
+        "data-cmux-see-through": "",
+        "data-glass": "plain",
+        "data-theme": colorScheme,
+      });
       const bare = await style(page, "bare");
       for (const id of ["goal", "question", "pinned"]) {
         const card = await style(page, id);

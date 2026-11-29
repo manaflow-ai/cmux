@@ -4,9 +4,6 @@ use super::*;
 
 pub(super) type ClientSurfaceSizes = HashMap<SurfaceId, HashMap<u64, (u16, u16)>>;
 
-/// Size-report update payload: (changed, name, kind, previous size).
-pub(crate) type ClientSizeUpdate = (bool, Option<String>, Option<String>, Option<(u16, u16)>);
-
 pub(super) type SurfaceResizeAcceptance = (bool, Option<u64>);
 
 pub(super) type AppliedClientSize =
@@ -26,7 +23,7 @@ pub(super) struct ClientResizeRequest {
 
 pub(super) struct PreparedControlClientResize {
     pub(super) request: ClientResizeRequest,
-    pub(super) attached: Option<ClientSizeUpdate>,
+    pub(super) attached: Option<crate::server::ClientSizeUpdate>,
 }
 
 pub(super) enum SurfaceResizeRestore {
@@ -54,7 +51,7 @@ pub(crate) struct ControlClientResize {
     pub accepted: bool,
     pub reservation_id: Option<u64>,
     pub effective_size: Option<(u16, u16)>,
-    pub attached: Option<ClientSizeUpdate>,
+    pub attached: Option<crate::server::ClientSizeUpdate>,
     pub rollback: ClientSizeRollback,
 }
 

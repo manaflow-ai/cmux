@@ -11,6 +11,7 @@
     "corner.pane",
     "corner.popup",
     "corner.rule",
+    "corner.toast",
     "ink.frame.dark",
     "ink.frame.light",
     "ink.hover",

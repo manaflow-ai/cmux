@@ -16,12 +16,12 @@
 # Exit: the host half's exit (0 measured, 1 failed, 3 unreachable), 2 bad arguments, 4 no viewer address,
 # 5 a half was refused at submit (a refused viewer means the host is never sent; a refused host cancels the viewer), 6 a Mac is offline, paused or reserved,
 # 7 the worker list could not be read (a slow or unreachable controller, not a missing Mac: retry)
-# (--queue-anyway queues behind a pause or offline Mac instead, never someone else's reservation (a lease you hold passes); each half is pinned strictly, so it waits for that Mac and never moves).
+# (--queue-anyway queues behind it instead; each half is pinned strictly, so it waits for that Mac and never moves).
 # Whenever the launcher exits, it cancels any of its steps still queued or running, so no half outlives it.
 set -uo pipefail
 [[ $# -ge 2 ]] || { sed -n '3,4p' "$0" >&2; exit 2; }
 host_mac=$1 viewer_mac=$2; shift 2
-[[ "$host_mac" =~ ^[A-Za-z0-9.-]+$ && "$viewer_mac" =~ ^[A-Za-z0-9.-]+$ && "$host_mac" != "$viewer_mac" ]] \
+[[ "$host_mac" =~ ^[a-z0-9-]+$ && "$viewer_mac" =~ ^[a-z0-9-]+$ && "$host_mac" != "$viewer_mac" ]] \
   || { echo "HOST_MAC and VIEWER_MAC are two different fleet Mac names" >&2; exit 2; }
 ref="" viewer_ip="" run_args=() host_labels=() queue_anyway=
 while [[ $# -gt 0 ]]; do
@@ -49,51 +49,21 @@ common=(--class exclusive --measurement --label measure --script "$script" --ref
 
 # A strictly pinned step on a paused Mac (disk, runner_job, host_lock) or a reserved one sits in the queue until the
 # Mac frees up, hours at a time: the probe on a disk-paused viewer waited 140 min before the outer timeout. Ask first.
-# --queue-anyway still refuses a reserved Mac: a fleet lease holds it for its owner's whole run, and a strictly pinned
-# half behind it never starts (2026-11-29: the probe sat 2 h on cmux17 under another lane's lease, printing only
-# "still queued"). A paused Mac frees up when its runner job ends; a reservation does not, so only pauses queue.
-for mac in "$host_mac" "$viewer_mac"; do
-  table=$(cmux-ci workers --name "$mac" --table 2>&1); rc=$?
-  line=$(awk -v m="$mac" '$1 == m' <<<"$table" | head -1)
-  why=""
-  # A slow controller is not a missing Mac: say so, so the caller retries instead of picking another Mac.
-  (( rc == 0 )) || { echo "launch: could not read the worker list for $mac (cmux-ci workers exit $rc): $(tail -1 <<<"$table"); retry, raise CMUX_CI_READ_TIMEOUT, or pass --queue-anyway" >&2; exit 7; }
-  # The reservation is read from the worker JSON: the --table form prints no RESERVED line on every route (a lane VM's
-  # cmux-ci printed none for cmux17 while its lease held it), so a grep of the table passed a reserved Mac.
-  # A worker's reservation outlives its lease by a heartbeat or more: a lease released and re-granted to you still
-  # showed the old holder (2026-11-29 07:45Z, rc=6 with both Macs leased). The lease list is the truth: a reservation
-  # whose lease id is no longer listed is stale and passes.
-  leases=$(cmux-ci lease list 2>/dev/null)
-  reserved=$(cmux-ci workers --name "$mac" 2>/dev/null | LEASES="$leases" python3 -c '
-import json, os, socket, sys, time
-# A lease this caller holds is its own pin (the controller takes pins from the lease owner account): pass it.
-mine = {"node:" + socket.gethostname().split(".")[0], os.environ.get("CMUX_CI_ACCOUNT", "")} - {"", "node:"}
-try: o = json.load(sys.stdin)
-except ValueError: sys.exit()
-w = o.get(sys.argv[1]) if isinstance(o, dict) else None
-r = (w or {}).get("reservation") or {}
-held = r.get("state") == "reserved" and (r.get("until") or 0) > time.time()
-import re
-lid = re.search(r"lease-[A-Za-z0-9-]+", r.get("purpose") or "")
-# Only a live row names its lease in brackets ("[lease-...]"); the list also prints ended leases bare ("lease lease-...
-# of cmux17 ended ..."), so a bare substring match kept a swept lease live (2026-11-29 09:20Z, rc=6 on a Mac you hold).
-if held and lid and os.environ.get("LEASES") and "[%s]" % lid.group(0) not in os.environ["LEASES"]:
-    print("mine")  # its row still reads state=reserved: let the state check pass it too
-    sys.exit()
-if held and r.get("owner") in mine:
-    print("mine")
-elif held:
-    print("reserved by %s until %s: %s" % (r.get("owner"), time.strftime("%H:%MZ", time.gmtime(r["until"])), (r.get("purpose") or "")[:160]))
-' "$mac")
-  # Your own lease shows the Mac as state=reserved in the table: that is the Mac you hold, so it counts as online.
-  own=""; [[ "$reserved" == mine ]] && { own=1; reserved=""; }
-  [[ -n "$reserved" ]] && { echo "launch: $mac is $reserved; pick another Mac (--queue-anyway never waits out a reservation)" >&2; exit 6; }
-  [[ -n "$queue_anyway" ]] && continue
-  [[ -n "$line" ]] || why="not in the worker list"
-  [[ -z "$why" && "$line" != *" state=online "* && ! ( -n "$own" && "$line" == *" state=reserved "* ) ]] && why="offline (${line%%  healthy=*})"
-  [[ -z "$why" && "$line" != *" paused=- "* ]] && why="claims paused: $(grep -oE 'paused=[^ ]+' <<<"$line")"
-  [[ -z "$why" ]] || { echo "launch: $mac is $why; pick another Mac or pass --queue-anyway" >&2; exit 6; }
-done
+if [[ -z "$queue_anyway" ]]; then
+  for mac in "$host_mac" "$viewer_mac"; do
+    table=$(cmux-ci workers --name "$mac" --table 2>&1); rc=$?
+    line=$(grep -E "^$mac " <<<"$table" | head -1)
+    why=""
+    # A slow controller is not a missing Mac: say so, so the caller retries instead of picking another Mac.
+    (( rc == 0 )) || { echo "launch: could not read the worker list for $mac (cmux-ci workers exit $rc): $(tail -1 <<<"$table"); retry, raise CMUX_CI_READ_TIMEOUT, or pass --queue-anyway" >&2; exit 7; }
+    [[ -n "$line" ]] || why="not in the worker list"
+    [[ -z "$why" && "$line" != *" state=online "* ]] && why="offline (${line%%  healthy=*})"
+    [[ -z "$why" && "$line" != *" paused=- "* ]] && why="claims paused: $(grep -oE 'paused=[^ ]+' <<<"$line")"
+    reserved=$(grep -E "^RESERVED $mac:" <<<"$table" | head -1)
+    [[ -z "$why" && -n "$reserved" ]] && why="$reserved"
+    [[ -z "$why" ]] || { echo "launch: $mac is $why; pick another Mac or pass --queue-anyway" >&2; exit 6; }
+  done
+fi
 
 # Cancel what this launcher queued when it exits: a half whose partner never arrives otherwise holds its Mac for the
 # 30 min pair wait (the viewer, when the host half is refused at submit) and a probe can wait on a paused Mac for hours.

@@ -64,7 +64,7 @@ jobs:
           args=()
           if [ "$EXECUTE" = true ]; then args+=(--execute); fi
           python3 scripts/ci/repair-nightly-appcast-content-types.py \
-            --endpoint-url "$R2_ENDPOINT" ${args[@]+"${args[@]}"}
+            --endpoint-url "$R2_ENDPOINT" "${args[@]}"
       - name: Verify all four public HEAD responses
         if: inputs.execute
         run: |

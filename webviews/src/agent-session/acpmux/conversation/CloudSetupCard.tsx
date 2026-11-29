@@ -1,12 +1,11 @@
 import { useId } from "react";
 import { useT } from "../i18n";
-import { cloudSetupAction, cloudSetupName, type CloudSetupAction, type CloudSetupNeed } from "../cloudSetup";
+import { type CloudSetupAction, type CloudSetupNeed, cloudSetupAction, cloudSetupName } from "../cloudSetup";
 import type { ConnectProgress } from "../claudeConnect";
 import { ConnectCard, type ConnectCardLook } from "../ConnectCard";
 import { CloudSetupSteps } from "./CloudSetupSteps";
-import { WaitSpinner } from "./WaitSpinner";
 import type { CloudSetupStepsLook } from "./cloudSetupStep";
-import { Button } from "../../../ui/Button";
+import { Spinner } from "./icons";
 
 export function CloudSetupCard({
   need,
@@ -75,14 +74,13 @@ export function CloudSetupCard({
         />
       ) : pending ? (
         <output className="acpmux-cloud-start__status" aria-busy="true">
-          <WaitSpinner size={14} />
+          <Spinner size={14} loading />
           <span>{t("cloudSetup.waiting")}</span>
         </output>
       ) : null}
       <span className="acpmux-cloud-ask__actions acpmux-cloud-setup__actions">
         {!family && !onApiKey && !pending && (
-          <Button
-            bare
+          <button
             type="button"
             className="acpmux-cloud-ask__button"
             data-role="default"
@@ -91,22 +89,22 @@ export function CloudSetupCard({
             onClick={() => onSetUp?.(action)}
           >
             {t("picker.cloud.connectFamily", { name })}
-          </Button>
+          </button>
         )}
         {!family && !onApiKey && pending && onCancel && (
-          <Button bare type="button" className="acpmux-cloud-ask__button" data-action="cancel" onClick={onCancel}>
+          <button type="button" className="acpmux-cloud-ask__button" data-action="cancel" onClick={onCancel}>
             {t("picker.setup.cancel")}
-          </Button>
+          </button>
         )}
         {!pending && onRunHere && (
-          <Button bare type="button" className="acpmux-cloud-ask__button" data-action="run-here" onClick={onRunHere}>
+          <button type="button" className="acpmux-cloud-ask__button" data-action="run-here" onClick={onRunHere}>
             {runHereLabel}
-          </Button>
+          </button>
         )}
         {!pending && onDismiss && (
-          <Button bare type="button" className="acpmux-cloud-ask__button" data-action="dismiss" onClick={onDismiss}>
+          <button type="button" className="acpmux-cloud-ask__button" data-action="dismiss" onClick={onDismiss}>
             {t("harness.notNow")}
-          </Button>
+          </button>
         )}
       </span>
     </section>

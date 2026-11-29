@@ -1,4 +1,3 @@
-import CmuxNextCompat
 import Foundation
 import WebKit
 
@@ -16,23 +15,22 @@ extension WebKitTab {
 }
 
 /// WebKit adds each standard load's URL to the page's visited-link store, which colours `:visited`
-/// links. The private `_addsVisitedLinks` property (WKWebViewPrivate.h, on by default) turns that off for
-/// one web view; a WebKit without it keeps adding, as before.
-///
-/// The KVC key is `addsVisitedLinks`, not `_addsVisitedLinks`: KVC's setter search for `_addsVisitedLinks`
-/// is `set_addsVisitedLinks:` / `_set_addsVisitedLinks:`, which WebKit lacks, so setting it raised
-/// NSUnknownKeyException and crashed every agent-driven tab (manaflow-ai/cmux#65913). For
-/// `addsVisitedLinks` KVC finds the private `_setAddsVisitedLinks:` and `_addsVisitedLinks` accessors.
+/// links. The private `_addsVisitedLinks` (WKWebViewPrivate.h, on by default) turns that off for one
+/// web view; a WebKit without it keeps adding, as before.
 enum WebKitVisitedLinks {
-    static let key = "addsVisitedLinks"
+    // crash-allow: making a selector from a string never raises; every use is behind responds(to:) on it.
+    static let setter = NSSelectorFromString("_setAddsVisitedLinks:")
 
     static func stopAdding(_ webView: WKWebView) {
-        CheckedKVC.set(key, to: false, on: webView)
+        // crash-allow: guarded by responds(to:) on the private setter the KVC key resolves to; absent on older WebKit, skipped.
+        guard webView.responds(to: setter) else { return } // crash-allow: same guard
+        webView.setValue(false, forKey: "_addsVisitedLinks")
     }
 
     /// Whether `webView` adds its loads as visited links (nil: this WebKit has no switch).
     static func adds(_ webView: WKWebView) -> Bool? {
-        guard CheckedKVC.hasSetter(webView, forKey: key) else { return nil }
-        return (CheckedKVC.get(key, of: webView) as? NSNumber)?.boolValue
+        guard webView.responds(to: setter) else { return nil }
+        // crash-allow: guarded by responds(to:) on the setter above; WebKit declares the getter with it (one @property).
+        return (webView.value(forKey: "_addsVisitedLinks") as? NSNumber)?.boolValue
     }
 }

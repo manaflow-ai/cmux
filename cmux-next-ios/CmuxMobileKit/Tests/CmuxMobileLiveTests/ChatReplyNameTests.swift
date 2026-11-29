@@ -31,11 +31,6 @@ import Testing
             == "46908: Attention ring timing")
     }
 
-    @Test func aForksKeptTitleIsItsName() throws {
-        #expect(try session(["name": "antigravity-4-fork", "title": "GitHub Screen Layout", "titleSource": "kept"]).chatName
-            == "GitHub Screen Layout")
-    }
-
     @Test func muxNamesAreNotNames() throws {
         for name in ["claude", "claude-3", "claude-fork-2", "dispatch-019a3f2e", "optchat-sub-home-a12"] {
             #expect(try session(["name": name, "title": prompt, "titleSource": "prompt"]).chatName == nil, "\(name)")

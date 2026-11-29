@@ -277,13 +277,6 @@ enum TabLifecycle {
         let beside = invocation.besideCaller ? ctx.services.paneController(for: pane) : nil // An agent's tab beside its chat: selected there, or moved out (AgentBesidePlacement).
         if invocation.besideCaller {
             agentTab = AgentBesidePlacement.placed(invocation, pane: pane, controller: beside, services: ctx.services, then: agentTab)
-            // In the column that is already there, right after the agent's own tab, else the selected one, not at the
-            // strip's end (Leo, ask-9a479b69cf: "it'd be nice if you could literally open the tab right after your existing tab").
-            if !invocation.newColumnBeside, !invocation.besideTakesFocus,
-               let anchor = AgentBesidePlacement.anchor(in: pane.tabs, session: invocation.callerAgentSession,
-                                                        sessions: cache?.agentMarks.sessions ?? [:], selected: beside?.selectedTab) {
-                agentTab = NewTabSlot.placing(after: anchor, services: ctx.services, then: agentTab)
-            }
         }
         let background = placement?.background ?? (scripted || invocation.opensInBackground)
         // A script's tab aimed at Home's dock opens beside it (HomeDockOpens); an agent's beside its chat by AgentBesidePlacement.

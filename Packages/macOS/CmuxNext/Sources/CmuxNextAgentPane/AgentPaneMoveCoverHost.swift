@@ -11,8 +11,9 @@ public protocol AgentPaneMoveCoverHost: NSView {
 }
 
 extension AgentPaneView {
-    /// A parked spare's exact-size frame covers its move until the live page draws at its resting size.
+    /// A parked spare's own frame covers its move until WebKit draws again. Chromium uses its move hold instead.
     public func coverMove(in host: any AgentPaneMoveCoverHost, size: CGSize, limit: Duration, mark: @escaping (String) -> Void) {
+        if pageDrawsOverCovers { return placeMovedChromiumPage() }
         let appearance = host.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
         let own = redraw.takeRememberedFrame(size: size, appearance: appearance)
         let image = size == .zero || host.launchImageView != nil ? nil : own ?? AgentPaneNewTabFrame.shared.image(size: size, appearance: appearance)
@@ -23,15 +24,9 @@ extension AgentPaneView {
             host.onLaunchImageCleared = { [weak self] in self?.revealMovedPage() }
         }
         let imageView = image == nil ? nil : host.launchImageView
-        let clear = { [weak host, weak imageView] in
+        hideMovedPage(overPicture: image != nil) { [weak host, weak imageView] in
             mark("newTab.cover.cleared")
             if let imageView { host?.clearLaunchImage(ifShowing: imageView) }
-        }
-        if pageDrawsOverCovers {
-            placeMovedChromiumPage()
-            _ = whenMovedPageShows(clear)
-        } else {
-            hideMovedPage(overPicture: image != nil, until: clear)
         }
     }
 }

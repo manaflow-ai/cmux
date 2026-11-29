@@ -87,14 +87,14 @@ if [[ -n "$build_sha" ]]; then
   . scripts/measure/app-at-commit.sh
   # The commit's worktree lives outside $out, so report.tgz holds its build log and not its tree.
   at_dir="$(mktemp -d)"
-  trap 'measure_remove_scratch "$at_dir"' EXIT
+  trap 'rm -rf -- "$at_dir"' EXIT
   app="$(measure_app_at_commit "$build_sha" ttilaunch "$at_dir/at" --no-global-cli-links ${configuration[@]+"${configuration[@]}"} 2>"$out/reload.log")"
   if [[ $? -ne 0 || -z "$app" || ! -d "$app" ]]; then
     echo "TTI build failed: the build at $build_sha printed no app path" >&2
     tail -n 60 "$out/reload.log" >&2
     exit 3
   fi
-  trap 'python3 scripts/cmux-next/tag_teardown.py "$app" >/dev/null 2>&1; measure_remove_scratch "$at_dir"' EXIT
+  trap 'python3 scripts/cmux-next/tag_teardown.py "$app" >/dev/null 2>&1; rm -rf -- "$at_dir"' EXIT
   source_args=(--app "$app")
 elif [[ "$dmg" == build ]]; then
   echo "TTI build $(git rev-parse HEAD) config $config"

@@ -1,5 +1,4 @@
 import AuthenticationServices
-import CmuxNextCompat
 
 /// A sign-in request from another app's `ASWebAuthenticationSession`, which
 /// macOS hands cmux as the default browser.
@@ -33,7 +32,8 @@ final class SystemWebAuthRequest: WebAuthSessionRequest {
     static func callback(of callback: ASWebAuthenticationSession.Callback?) -> WebAuthCallback {
         guard let object = callback as NSObject? else { return .none }
         func string(_ key: String) -> String? {
-            guard let value = CheckedKVC.get(key, of: object) as? String,
+            // crash-allow: value(forKey:) runs only after responds(to:) found the getter, so an unknown key cannot raise
+            guard object.responds(to: NSSelectorFromString(key)), let value = object.value(forKey: key) as? String,
                   !value.isEmpty else { return nil }
             return value
         }

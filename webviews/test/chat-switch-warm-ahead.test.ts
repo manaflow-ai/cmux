@@ -8,9 +8,7 @@
 //
 //   - the first frame of a switch to a chat folded ahead draws the very row objects folded ahead;
 //   - the turns shaped ahead are reused whole by that frame's shaping;
-//   - a chat that ran on after it was folded ahead draws what it says now, not the rows folded ahead;
-//   - an idle page folds each kept tail once, then stops: more recent chats than it keeps folded did
-//     not fold the evicted ones again in every idle slot (composer-typing bench: 2.4 ms of each key).
+//   - a chat that ran on after it was folded ahead draws what it says now, not the rows folded ahead.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import type { AcpmuxDirectClient as DirectClient, WarmedChat } from "../src/agent-session/acpmux/direct";
@@ -63,8 +61,6 @@ const DONE: Step = ["mux", "turn_result", { status: "completed" }];
 class Daemon {
   readonly sessionA: string;
   readonly sessionB: string;
-  /** More listed chats past A and B. */
-  readonly more: string[] = [];
   readonly pages = new Map<string, Step[]>();
   hold?: string;
   private held?: { socket: Socket; message: Message };
@@ -116,7 +112,7 @@ class Daemon {
     if (message.method === "initialize")
       result = { protocolVersion: 1, _meta: { acpmux: { origin: "local", extensions: [], operations: [] } } };
     else if (message.method === "_acpmux/watch")
-      result = { sessions: [this.sessionA, this.sessionB, ...this.more].map((id) => this.summary(id)) };
+      result = { sessions: [this.summary(this.sessionA), this.summary(this.sessionB)] };
     else if (message.method === "_acpmux/attach") {
       const records = (this.pages.get(sessionId) ?? []).map(([dir, kind, msg], at) => ({
         sessionId,
@@ -254,36 +250,6 @@ test("a chat that ran on after it was folded ahead draws what it says now", asyn
     expect(words).toContain("Changelog entry added.");
     expect(words).toContain("Tagged v1.2.");
   } finally {
-    client.close();
-  }
-});
-
-test("an idle page with more kept chats than it keeps folded folds each once, then stops", async () => {
-  const daemon = new Daemon("warm-bounded");
-  const A = daemon.sessionA;
-  daemon.more.push(...Array.from({ length: 5 }, (_, at) => `warm-bounded-${at}`));
-  for (const sessionId of [A, daemon.sessionB, ...daemon.more])
-    daemon.pages.set(sessionId, [prompt(`Work in ${sessionId}`), reply(sessionId, "Done."), DONE]);
-  // An earlier page showed every chat, so each has a kept tail.
-  const earlier = await connect(daemon, daemon.sessionB);
-  for (const sessionId of [...daemon.more, A]) await earlier.client.select(sessionId);
-  earlier.client.close();
-  const { client } = await connect(daemon, A);
-  const folds: string[] = [];
-  let fourth: () => void = () => undefined;
-  const folded = new Promise<void>((resolve) => (fourth = resolve));
-  const stop = client.onWarmed((warmed) => {
-    folds.push(warmed.sessionId);
-    if (folds.length === 4) fourth();
-  });
-  try {
-    await folded;
-    // Six chats it could fold, four it keeps: four folds, each a different chat, and none is left to
-    // fold (before, the fifth evicted the first, which came back as the next to fold, forever).
-    expect(new Set(folds).size).toBe(4);
-    expect((client as unknown as { nextToWarm(): string | undefined }).nextToWarm()).toBeUndefined();
-  } finally {
-    stop();
     client.close();
   }
 });

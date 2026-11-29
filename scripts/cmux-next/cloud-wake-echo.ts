@@ -66,19 +66,10 @@ export type WakeCycle = {
   warnings: string[];
   guest: GuestMarks | null;
   state_json: boolean;
-  /** Status changes read every 10 s during the hold, ms after the pause answered. */
-  hold_status?: { ms: number; status: string }[];
   state_wake: unknown;
   start_retries?: string[];
   start_attempts?: StartAttempt[];
 };
-
-/**
- * The runner's clock: epoch ms that only move forward (performance.timeOrigin + performance.now()), so an NTP step or
- * slew on the runner during a cycle cannot shift wake_at against the answer, the first exec or the offset samples.
- * Date.now() is the wall clock, which can step backwards: every runner-side mark in a cycle comes from here instead.
- */
-export const runnerNow = (): number => performance.timeOrigin + performance.now();
 
 /** Phases from marks already on the runner clock, as ms after wake_at (null: not marked). */
 export function phasesOf(m: WakeCycle["marks_ms"]): { phases: Partial<Record<Phase, number>>; warnings: string[] } {
@@ -182,17 +173,9 @@ export function streakStop(cycles: Pick<WakeCycle, "ok" | "error" | "guest">[], 
  */
 const signed = (ms: number) => `${ms >= 0 ? "+" : ""}${Math.round(ms)}`;
 
-/** The process on an outbound packet's local port ("out tcp 169.254.77.2:34652>..."), as the sniffer's ss read it. */
-export function senderOf(p: [number, string, string], procs?: Record<string, string>): string {
-  if (!procs || p[1] !== "out") return "";
-  const port = /:(\d+)>/.exec(p[2])?.[1];
-  const who = port ? procs[port] : undefined;
-  return who ? ` (${who})` : "";
-}
-
 export function pauseHeld(gapsLog: string, armedAt: number | null, minGapMs: number, at?: { offset: number; wakeAt: number }): string {
   if (armedAt === null) return "";
-  const gaps: { resumed_wall: number; wall_gap: number; woke_by?: { peer?: string; proc?: string; rcv_after_resume_ms?: number }[] }[] = [];
+  const gaps: { resumed_wall: number; wall_gap: number }[] = [];
   for (const line of gapsLog.split("\n")) {
     if (!line.trim().startsWith("{")) continue;
     try {
@@ -201,33 +184,14 @@ export function pauseHeld(gapsLog: string, armedAt: number | null, minGapMs: num
     } catch { /* a torn line */ }
   }
   if (gaps.some((g) => g.wall_gap >= minGapMs)) return "";
-  // The sniffer's lines (sniff.log, root, beside the probe): the first packets after each resume, kernel order.
-  const sniffs: { resumed_wall: number; pkts: [number, string, string][]; procs?: Record<string, string> }[] = [];
-  for (const line of gapsLog.split("\n")) {
-    if (!line.trim().startsWith("{")) continue;
-    try {
-      const g = JSON.parse(line.trim());
-      if (typeof g.resumed_wall === "number" && Array.isArray(g.pkts)) sniffs.push(g);
-    } catch { /* a torn line */ }
-  }
   const top = gaps.reduce<(typeof gaps)[number] | null>((a, g) => (a && a.wall_gap >= g.wall_gap ? a : g), null);
   const longest = top ? Math.round(top.wall_gap) : 0;
   // Where the longest gap sat against the start, runner clock: late to stop (ends after wake_at) or woke early (before).
   const where = top && at
     ? `, stopped ${signed(top.resumed_wall - top.wall_gap - at.offset - at.wakeAt)} and resumed ${signed(top.resumed_wall - at.offset - at.wakeAt)} ms from wake_at`
     : "";
-  // The flows that received data as the guest ran again (the probe's ss lastrcv): what woke a machine that reads paused.
-  const woke = top?.woke_by?.length
-    ? `; data in at the resume: ${top.woke_by.slice(0, 3).map((w) => `${w.peer ?? "?"} ${w.proc ?? ""} ${signed(w.rcv_after_resume_ms ?? 0)} ms`.replace(/\s+/g, " ")).join(", ")}`
-    : "";
-  const sn = top ? sniffs.find((x) => Math.abs(x.resumed_wall - top.resumed_wall) < 1_500) : undefined;
-  const firstOut = sn ? sn.pkts.findIndex((p) => p[1] === "out") : -1;
-  const before = sn ? sn.pkts.slice(0, firstOut < 0 ? sn.pkts.length : firstOut).filter((p) => p[1] === "in") : [];
-  const sniffed = sn
-    ? `; packets after the resume: ${before.length ? `in before any out: ${before.slice(0, 3).map((p) => p[2]).join(" | ")}` : "none in before the guest's first send"}; first: ${sn.pkts.slice(0, 4).map((p) => `${p[1]} ${p[2]}${senderOf(p, sn.procs)}`).join(" | ") || "none in 3 s"}`
-    : "";
   return gaps.length
-    ? `the pause did not hold: since the arm the guest's longest tick gap was ${longest} ms (${gaps.length} gaps)${where}, under the hold's ${minGapMs} ms${woke}${sniffed}`
+    ? `the pause did not hold: since the arm the guest's longest tick gap was ${longest} ms (${gaps.length} gaps)${where}, under the hold's ${minGapMs} ms`
     : `the pause did not hold: the guest ticked through the hold with no gap over 1 s since the arm`;
 }
 
@@ -359,13 +323,9 @@ export function intentMarkdown(cycles: WakeCycle[], leadsMs: number[], targetMs 
 /** The deployment the run measured (meta.deploy, read by the journey before and after the cycles), never an API version. */
 function deployLines(meta: Record<string, unknown>): string[] {
   const d = meta.deploy as Record<string, { commit: string | null; commit_unavailable: string | null } | undefined> | undefined;
-  // An updater swap mid-run is a different product than the one asked about: name it so its cycles are not read as the starting build's.
-  const swap = meta.daemon_before && meta.daemon_after && meta.daemon_before !== meta.daemon_after
-    ? [`**Updater swap during the run**: daemon ${String(meta.daemon_before)} -> ${String(meta.daemon_after)}; cycles straddle two builds (guest-updater.json has the swap).`] : [];
-  if (!d) return ["Serving deploy: not read.", ...swap];
+  if (!d) return ["Serving deploy: not read."];
   const one = (k: string) => (d[k]?.commit ? d[k]!.commit!.slice(0, 12) : `unread (${d[k]?.commit_unavailable ?? "not read"})`);
-  const lines = [`Serving deploy: platform ${one("platform_before")} before, ${one("platform_after")} after; API ${one("api_before")}. Daemon ${String(meta.daemon_before ?? "?")} at running, ${String(meta.daemon_after ?? "?")} at the end.`];
-  return [...lines, ...swap];
+  return [`Serving deploy: platform ${one("platform_before")} before, ${one("platform_after")} after; API ${one("api_before")}. Daemon ${String(meta.daemon_before ?? "?")} at running, ${String(meta.daemon_after ?? "?")} at the end.`];
 }
 
 export function wakeEchoMarkdown(cycles: WakeCycle[], meta: Record<string, unknown>): string {
@@ -402,9 +362,9 @@ export function wakeEchoMarkdown(cycles: WakeCycle[], meta: Record<string, unkno
 export async function clockOffset(exec: Exec, n = 4): Promise<{ offset: number; rtt: number } | null> {
   let best: { offset: number; rtt: number } | null = null;
   for (let k = 0; k < n; k++) {
-    const t0 = runnerNow();
+    const t0 = Date.now();
     const r = await exec("date +%s%3N", 30_000).catch(() => null);
-    const t1 = runnerNow();
+    const t1 = Date.now();
     const g = r && /^\d{13}$/m.exec(r.stdout)?.[0];
     if (!g) continue;
     const s = { offset: Number(g) - (t0 + t1) / 2, rtt: t1 - t0 };
@@ -424,8 +384,6 @@ export type WakeEchoDeps = {
   wake: (recordAttempt?: (attempt: StartAttempt) => void) => Promise<void | string[]>;
   status: (timeoutMs?: number) => Promise<string>;
   holdMs: number;
-  /** Diagnostic: close outbound 443 links and reject new ones but the API host's while the machine sleeps (probe.py quiet). */
-  quiet?: boolean;
   deadlineAt?: number;
   failStreak?: number;
   log: (line: string) => void;
@@ -448,7 +406,7 @@ export async function pauseWithReconciliation(
   status: () => Promise<string>,
   startedAt: number,
   deadlineMs: number,
-  now: () => number = runnerNow,
+  now: () => number = Date.now,
   wait: (ms: number) => Promise<void> = sleepMs,
 ): Promise<{ pausedMs: number; warnings?: string[] }> {
   const answer = await request();
@@ -488,7 +446,7 @@ export async function setupProbe(d: Pick<WakeEchoDeps, "exec" | "guest" | "netHo
   return s;
 }
 
-const ENSURE_PROBE = `if ! [ -s ${WAKE_DIR}/pid ] || ! kill -0 "$(cat ${WAKE_DIR}/pid)" 2>/dev/null; then nohup setsid python3 ${WAKE_DIR}/probe.py run ${WAKE_DIR} >> ${WAKE_DIR}/probe.log 2>&1 < /dev/null & echo $! > ${WAKE_DIR}/pid; echo @@started; sleep 1; fi; echo "@@probe $(cat ${WAKE_DIR}/pid)"; if ! [ -s ${WAKE_DIR}/sniff.pid ] || ! sudo -n kill -0 "$(cat ${WAKE_DIR}/sniff.pid)" 2>/dev/null; then sudo -n sh -c 'nohup setsid python3 ${WAKE_DIR}/probe.py sniff ${WAKE_DIR} >> ${WAKE_DIR}/sniff.err 2>&1 < /dev/null & echo $! > ${WAKE_DIR}/sniff.pid' 2>/dev/null || echo "@@nosniff"; fi`;
+const ENSURE_PROBE = `if ! [ -s ${WAKE_DIR}/pid ] || ! kill -0 "$(cat ${WAKE_DIR}/pid)" 2>/dev/null; then nohup setsid python3 ${WAKE_DIR}/probe.py run ${WAKE_DIR} >> ${WAKE_DIR}/probe.log 2>&1 < /dev/null & echo $! > ${WAKE_DIR}/pid; echo @@started; sleep 1; fi; echo "@@probe $(cat ${WAKE_DIR}/pid)"`;
 
 const STEADY = new Set(["running", "paused"]);
 
@@ -507,7 +465,7 @@ export async function startWithRetry(
   status: () => Promise<string>,
   deadlineMs: number,
   sleep: (ms: number) => Promise<void>,
-  now: () => number = runnerNow,
+  now: () => number = Date.now,
 ): Promise<string[]> {
   const notes: string[] = [];
   const t0 = now();
@@ -534,19 +492,19 @@ export async function startWithRetry(
 
 /** Runs an exec until it answers (the guest can be unreachable for a moment after the machine reads running). */
 async function execAnswered(d: WakeEchoDeps, command: string, deadlineMs: number, sleep: (ms: number) => Promise<void>) {
-  const end = runnerNow() + deadlineMs;
+  const end = Date.now() + deadlineMs;
   for (;;) {
     try {
       return await d.exec(command, 60_000);
     } catch (e) {
-      if (runnerNow() >= end) throw e;
+      if (Date.now() >= end) throw e;
       await sleep(1_000);
     }
   }
 }
 
 /** Polls the machine's status until it reads running or paused (out of pausing, starting, ...), by a deadline. */
-export async function settle(status: (timeoutMs?: number) => Promise<string>, deadlineMs: number, sleep: (ms: number) => Promise<void>, now: () => number = runnerNow): Promise<string> {
+export async function settle(status: (timeoutMs?: number) => Promise<string>, deadlineMs: number, sleep: (ms: number) => Promise<void>, now: () => number = Date.now): Promise<string> {
   const end = now() + deadlineMs;
   let last = "unread";
   for (;;) {
@@ -582,11 +540,6 @@ export async function runWakeEcho(d: WakeEchoDeps, n: number): Promise<WakeCycle
       const minGap = Math.max(0, d.holdMs - 500);
       const arm = await execAnswered(d, `${d.guest}rm -f ${WAKE_DIR}/result.${i}.json; echo '{"seq":${i},"marker":"${marker(i)}","min_gap_ms":${minGap}}' > ${WAKE_DIR}/arm; ${ENSURE_PROBE}; echo "@@armed_at $(date +%s%3N)"`, 120_000, sleep);
       if (!arm.stdout.includes("@@probe")) throw new Error(`arm: ${short(arm.stderr || arm.stdout)}`);
-      if (d.quiet) {
-        const q = await d.exec(`sudo -n python3 ${WAKE_DIR}/probe.py quiet ${d.netHost} 2>&1`, 30_000).catch((e) => ({ stdout: String(e), stderr: "" }));
-        const peers = /@@quiet (\{.*\})/.exec(q.stdout)?.[1];
-        c.warnings.push(peers ? `quiet: new 443 rejected but the API host and cmux-rd: ${peers}` : `quiet failed: ${short(q.stdout)}`);
-      }
       const armedAtRaw = Number(/@@armed_at (\d+)/.exec(arm.stdout)?.[1]);
       const armedAt = Number.isFinite(armedAtRaw) && armedAtRaw > 0 ? armedAtRaw : null;
       // Before the pause, with the guest idle: more samples here lower the min round trip the error comes from.
@@ -599,26 +552,10 @@ export async function runWakeEcho(d: WakeEchoDeps, n: number): Promise<WakeCycle
         c.paused_ms = pause.pausedMs;
         c.warnings.push(...(pause.warnings ?? []));
       }
-      // Run 46236740600: 5 of 8 pauses broke 9-69 s in with no packet in before the guest's first send, and our
-      // read paths never start a non-running machine. A read-only status sample every 10 s through the hold shows
-      // whether the provider itself reports the machine running again (and when), or still paused while it ticks.
-      const holdEnd = runnerNow() + d.holdMs;
-      const holdStatus: { ms: number; status: string }[] = [];
-      for (let t = runnerNow(); t < holdEnd; t = runnerNow()) {
-        await sleep(Math.min(10_000, holdEnd - t));
-        if (runnerNow() >= holdEnd - 1_000) break;
-        const at = runnerNow();
-        const s = await d.status(5_000).catch((e) => `unread (${short(String((e as Error)?.message ?? e))})`);
-        const ms = Math.round(at - (holdEnd - d.holdMs));
-        if (!holdStatus.length || holdStatus[holdStatus.length - 1]!.status !== s) holdStatus.push({ ms, status: s });
-        const left = holdEnd - runnerNow();
-        if (left > 0 && left < 10_000) { await sleep(left); break; }
-      }
-      c.hold_status = holdStatus;
-      if (holdStatus.some((h) => h.status !== "paused")) c.warnings.push(`hold status: ${holdStatus.map((h) => `${h.status}@${h.ms}`).join(" ")}`);
-      const wakeAt = runnerNow();
+      await sleep(d.holdMs);
+      const wakeAt = Date.now();
       const retries = await d.wake((attempt) => (c.start_attempts ??= []).push(attempt));
-      c.answered_ms = Math.round(runnerNow() - wakeAt);
+      c.answered_ms = Date.now() - wakeAt;
       if (retries && retries.length) { c.start_retries = retries; c.warnings.push(`start retried: ${retries.join("; ")}`); }
       // Read the result back: exec polls (the guest may not answer yet) until the probe's file is there.
       const end = wakeAt + 150_000;
@@ -626,19 +563,19 @@ export async function runWakeEcho(d: WakeEchoDeps, n: number): Promise<WakeCycle
       let heldChecked = false;
       for (;;) {
         const r = await d.exec(`cat ${WAKE_DIR}/result.${i}.json 2>/dev/null; echo; echo "@@done"`, 20_000).catch(() => null);
-        if (r && c.first_exec_ms === null) c.first_exec_ms = Math.round(runnerNow() - wakeAt);
-        if (r && r.stdout.includes("{")) { out = r.stdout; c.read_ms = Math.round(runnerNow() - wakeAt); break; }
+        if (r && c.first_exec_ms === null) c.first_exec_ms = Date.now() - wakeAt;
+        if (r && r.stdout.includes("{")) { out = r.stdout; c.read_ms = Date.now() - wakeAt; break; }
         // The guest answers but no result yet: once it has run 15 s (a 50 ms tick logs any gap at once), a log with
         // no held gap since the arm means the guest never stopped, and waiting out the 150 s finds nothing more.
-        if (r && !heldChecked && c.first_exec_ms !== null && runnerNow() - wakeAt > c.first_exec_ms + 15_000) {
+        if (r && !heldChecked && c.first_exec_ms !== null && Date.now() - wakeAt > c.first_exec_ms + 15_000) {
           heldChecked = true;
-          const gl = await d.exec(`${d.guest}tail -n 50 ${WAKE_DIR}/gaps.log 2>/dev/null; tail -n 12 ${WAKE_DIR}/sniff.log 2>/dev/null; echo "@@gaps"`, 20_000).catch(() => null);
+          const gl = await d.exec(`${d.guest}tail -n 50 ${WAKE_DIR}/gaps.log 2>/dev/null; echo "@@gaps"`, 20_000).catch(() => null);
           const again = await d.exec(`cat ${WAKE_DIR}/result.${i}.json 2>/dev/null; echo`, 20_000).catch(() => null);
-          if (again && again.stdout.includes("{")) { out = again.stdout; c.read_ms = Math.round(runnerNow() - wakeAt); break; }
+          if (again && again.stdout.includes("{")) { out = again.stdout; c.read_ms = Date.now() - wakeAt; break; }
           const held = gl && gl.stdout.includes("@@gaps") ? pauseHeld(gl.stdout, armedAt, minGap, c.offset_pre_ms === null ? undefined : { offset: c.offset_pre_ms, wakeAt }) : "";
           if (held) throw new Error(`${held} (machine read paused in ${c.paused_ms ?? "?"} ms, start answered in ${c.answered_ms} ms)`);
         }
-        if (runnerNow() > end) break;
+        if (Date.now() > end) break;
         await sleep(1000);
       }
       if (!out) {
@@ -694,7 +631,6 @@ export async function runWakeEcho(d: WakeEchoDeps, n: number): Promise<WakeCycle
     const stop = streakStop(cycles, streakMax);
     if (stop) { d.log(`wake-echo: ${stop}, stopping`); d.onStop?.(`${stop} after ${cycles.length} of ${n}`); break; }
   }
-  if (d.quiet) await d.exec(`sudo -n python3 ${WAKE_DIR}/probe.py unquiet 2>&1`, 30_000).catch(() => null);
   return cycles;
 }
 

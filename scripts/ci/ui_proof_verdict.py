@@ -118,7 +118,6 @@ FIX_TITLE = re.compile(r"^\s*(?:fix|hotfix|bugfix)(?:\([^)]*\))?!?:|^\s*fix(?:es
                        r"|^[^:\n]{1,60}:\s*(?:fix|hotfix|bugfix)(?:es|ed)?\b|^[^:\n]{1,60}\b(?:fix|hotfix|bugfix):", re.I)
 FIX_NO_LOOK = "Fix to an existing surface, no new UI: lands without a look (Leo 2026-11-28)"
 DECLARED_NOT_NEW = re.compile(r"^\s*Visible-UI:\s*none\b", re.M | re.I)
-LOOK_CMD = "cmux-ci hot-verify {pr} --look --record"  # works from any host; exit 3 = a look is already queued
 PREVIEW = "preview: cmux app try {pr} | cmux customize use pr:{pr} | try-pr.sh {pr}"
 # A look that could not run is a failure with its reason, never a pending that waits for ever.
 LOOK_FAILED = "UI look could not run"
@@ -226,7 +225,7 @@ def verdict(need: str, body: str, records: dict[str, dict | None], added_ui: lis
         return "success", FIX_NO_LOOK
     if not diffed:
         what = "no screens diffed against NIGHTLY" if passing else "no look at this head"
-        return "pending", f"Visual change, {what}: {LOOK_CMD.format(pr=pr)}; {preview}"[:140]
+        return "pending", f"Visual change, {what}: hot-verify.py look --pr {pr} --record; {preview}"[:140]
     best = max(diffed, key=lambda r: len(r.get("captures") or []))
     if added_ui and not DECLARED_NOT_NEW.search(body or ""):
         if not DECLARED_COMPLETE.search(body or ""):
@@ -497,7 +496,7 @@ def show_both(path: str) -> list[str]:
 def look_failed(reason: str, pr: str | int = "N", again: bool = False) -> tuple[str, str]:
     """The (state, description) of a look that could not run: failure, with its reason and the next step."""
     why = " ".join((reason or "no reason given").split())
-    then = "one more look is queued" if again else LOOK_CMD.format(pr=pr)
+    then = "one more look is queued" if again else f"hot-verify.py look --pr {pr} --record"
     return "failure", f"{LOOK_FAILED}: {why}; {then}"[:140]
 
 
@@ -727,13 +726,6 @@ def sweep(repo: str, tokens: list[str], hours: float, now: dt.datetime | None = 
 # at HEAD when (1) every first-parent step from HEAD back to R is a merge commit (a push of the PR's own is not), and
 # (2) every file the PR changes at HEAD (the merge commit's diff against the base tip) has the same blob at R and at
 # HEAD. Then HEAD is the base tip outside the PR's files and R's text inside them: what the look saw, on a newer base.
-# (2') a file whose blob moved still counts when the PR's own patch to it is unchanged: the base merge rewrote lines
-# the PR does not touch (cmux#65423, 2026-11-29: looked at 76b57638, the train merged #65784's ComputerIcon edit into
-# ComposerContext.tsx, a file the PR also edits, and the head 95a67abc waited for a new Mac look with its own diff
-# byte-identical). Own patch: the PR's diff against its base, read as the compare of R against the first merged base
-# commit (three dots: from R's fork point) and of HEAD against the last merged one; equal per file once hunk headers
-# (line numbers alone) are dropped, as git patch-id does. A conflict resolution inside the PR's own hunks changes the
-# patch and carries nothing. Both compares are PR-sized: the base side is the merge-base, never the base's history.
 # Reads are the small Git-data and directory listings (a compare of a base merge 246 commits back is over 2 MB).
 # Anything unread or past the caps carries nothing: the head waits for its own look, as before. land-judge's iOS
 # carry (leo-workspace tools/land_judge/engine.py ios_proven_carry) holds the same two conditions for a SHIP.
@@ -768,7 +760,7 @@ def base_merge_carry(repo: str, older: str, head: str, files: list[str], token: 
     call = call or api
     if not (older and head and files):
         return "unread: an older head, the head and the PR's files are all needed"
-    at, merges, bases = head, 0, []
+    at, merges = head, 0
     while at != older:
         parents = [p.get("sha") for p in (call(f"repos/{repo}/git/commits/{at}", token) or {}).get("parents") or []]
         if len(parents) != 2:
@@ -776,40 +768,14 @@ def base_merge_carry(repo: str, older: str, head: str, files: list[str], token: 
         merges += 1
         if merges > CARRY_MAX_MERGES:
             return f"{older[:12]} is not within {CARRY_MAX_MERGES} first-parent merges of {head[:12]}"
-        bases.append(parents[1])
         at = parents[0]
     if len({f.rpartition("/")[0] for f in files}) > CARRY_MAX_DIRS:
         return f"the PR's files span more than {CARRY_MAX_DIRS} directories"
     then, now = _blobs(repo, older, files, token, call), _blobs(repo, head, files, token, call)
     moved = [f for f in files if then.get(f) != now.get(f)]
     if moved:
-        changed = own_patch_changed(repo, older, bases[-1], head, bases[0], moved, token, call)
-        if changed:
-            return f"the PR's own changes differ from {older[:12]}: {', '.join(changed[:3])}"
+        return f"the PR's own files differ from {older[:12]}: {', '.join(moved[:3])}"
     return ""
-
-
-_HUNK = re.compile(r"^@@ .*$", re.M)
-
-
-def _own_patches(repo: str, base: str, ref: str, token: str, call) -> dict[str, str | None]:
-    """path -> the PR's own patch to it at REF (compare BASE...REF: from their merge-base), None when GitHub sent
-    no patch text (binary, or past its size cap)."""
-    out = call(f"repos/{repo}/compare/{base}...{ref}", token) or {}
-    return {f.get("filename"): (None if f.get("patch") is None else _HUNK.sub("@@", f["patch"]))
-            for f in out.get("files") or []}
-
-
-def own_patch_changed(repo: str, older: str, older_base: str, head: str, head_base: str, files: list[str],
-                      token: str, call) -> list[str]:
-    """FILES whose own patch at HEAD (against HEAD_BASE) is not the one at OLDER (against OLDER_BASE's merge-base
-    with OLDER); unread or patchless counts as changed."""
-    try:
-        then = _own_patches(repo, older_base, older, token, call)
-        now = _own_patches(repo, head_base, head, token, call)
-    except Exception:  # noqa: BLE001 - unread carries nothing
-        return list(files)
-    return [f for f in files if then.get(f) is None or then.get(f) != now.get(f)]
 
 
 def carried_records(repo: str, sha: str, comments: list[dict], suites, bots: list[str], can_write, files,
@@ -1042,14 +1008,8 @@ def main(argv: list[str] | None = None) -> int:
         (out / "proof-record.md").write_text(text)
         print(text)
         if args.post:
-            posted = proof_record.gh_run(["gh", "pr", "comment", str(args.pr), "--repo", args.repo, "--body-file",
-                                          str(out / "proof-record.md")])
-            if posted.returncode:
-                # The record is kept, never dropped: it is in OUT, and the printed command posts it.
-                print(f"ui proof: the record was not posted ({posted.returncode}): {posted.stderr.strip()[-400:]}\n"
-                      f"post it with: gh pr comment {args.pr} --repo {args.repo} --body-file {out / 'proof-record.md'}",
-                      file=sys.stderr)
-                return 5
+            subprocess.run(["gh", "pr", "comment", str(args.pr), "--repo", args.repo, "--body-file",
+                            str(out / "proof-record.md")], check=True)
             print(rerun_gate(args.repo, args.head), file=sys.stderr)
         return 0 if record["verdict"] == "pass" else 1
     if args.cmd == "post-record":

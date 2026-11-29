@@ -11,25 +11,6 @@ Design: plans/cmux-next/ios-testflight-builder-DESIGN.md.
   ios_internal_builder.py status [--json]                print the last tick
 """
 from __future__ import annotations
-import os as _jd_os, sys as _jd_sys  # noqa: E402
-_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
-try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
-    import job_deadline  # noqa: E402
-except ImportError:  # a sparse or one-file checkout without the sibling: the same check, inline
-    class job_deadline:  # noqa: N801
-        _real = __import__("time").sleep
-
-        @staticmethod
-        def sleep(want, what="a GitHub API call", *, reset_at=None, sleep=None, **_kw):
-            import time as t
-            fn = sleep or t.sleep
-            end = int(float(_jd_os.environ.get("JOB_END_EPOCH") or 0))
-            if fn is job_deadline._real and end and t.time() + want > end - 90:
-                until = t.strftime("%H:%MZ", t.gmtime(reset_at or t.time() + want))
-                print(f"::error title=GitHub rate limit::{what}: rate-limited until {until}; not waiting {int(want)}s: "
-                      f"the job ends first (JOB_END_EPOCH). Rerun after {until}.", flush=True)
-                raise SystemExit(1)
-            fn(want)
 
 import argparse
 import dataclasses
@@ -301,7 +282,7 @@ def _gh_api(args: list[str], runner=subprocess.run, sleep=time.sleep, attempts: 
             wait = 10 * 2 ** attempt  # 10 s, 20 s, 40 s: inside a secondary limit's usual window
             print(f"::warning::gh api {args[0]}: {detail}; retry {attempt + 1}/{attempts - 1} in {wait}s",
                   file=sys.stderr)
-            job_deadline.sleep(wait, "gh api (rate limit)", sleep=sleep)
+            sleep(wait)
     raise GitHubUnavailable(detail)
 
 
@@ -344,7 +325,7 @@ def with_api_wait(read, budget: dt.timedelta, what: str, runner=subprocess.run, 
             wait = min(left, API_WAIT_STEP_S if reset is None else reset + 5)
             print(f"::warning::GitHub API unavailable for {what}: {str(error)[:200]}; trying again in {int(wait)}s "
                   f"({int(left)}s of {int(budget.total_seconds())}s left)")
-            job_deadline.sleep(wait, "GitHub read (rate limit)", sleep=sleep)
+            sleep(wait)
     raise GitHubUnavailable(f"{what}: gave up after 10000 tries")
 
 

@@ -15,8 +15,8 @@
 #   host-built libcmux_mobile_ffi.so; no emulator runs here).
 #
 # - release (feat-cmux-next pushes and dispatches of the branch tip only):
-#   calls cmux-mobile-ffi-release.yml (workflow_call) with this run's id,
-#   source sha and checksum; it publishes the apple job's xcframework and bindings as the
+#   dispatches cmux-mobile-ffi-release.yml with this run's id, source sha and
+#   checksum; it publishes the apple job's xcframework and bindings as the
 #   prerelease cmux-mobile-ffi-<source sha> and pins it in
 #   Packages/Shared/CmuxMobileFFI, which ios/CmuxiOS links. The rust job checks
 #   the pin (scripts/cmux-next/check-mobile-ffi-pin.sh) on feat-cmux-next.
@@ -43,8 +43,6 @@ on:
       - "cmux-tui/rust-toolchain.toml"
       - "cmux-tui/crates/cmux-terminal-sizing/**"
       - "cmux-tui/crates/cmux-mobile-core/**"
-      - "cmux-tui/crates/cmux-feed-push-core/**"
-      - "cmux-tui/crates/cmux-cloud-config/**"
       - "cmux-tui/crates/cmux-mobile-ffi/**"
       - "cmux-tui/crates/cmux-cloud-wire/**"
       # The rest of the published library's inputs (check-mobile-ffi-pin.sh --list-inputs).
@@ -348,9 +346,9 @@ jobs:
                   awk '$2 == "T" && $3 ~ /^_(uniffi|ffi)_cmux_mobile_ffi_/ { print substr($3, 2) }' | sort -u
               )
               {
-                printf 'extern void %s(void);\n' ${symbols[@]+"${symbols[@]}"}
+                printf 'extern void %s(void);\n' "${symbols[@]}"
                 echo 'int main(void) { const void *volatile p[] = {'
-                printf '  (const void *)&%s,\n' ${symbols[@]+"${symbols[@]}"}
+                printf '  (const void *)&%s,\n' "${symbols[@]}"
                 echo '  0 }; return p[0] == 0; }'
               } > "$work/$slice.c"
               echo 'int main(void) { return 0; }' > "$work/empty.c"
@@ -396,21 +394,6 @@ jobs:
           print("CmuxMobileFFI-Package" if "CmuxMobileFFI-Package" in schemes else "CmuxMobileFFI")
           ')"
           echo "simulator $udid, scheme $scheme"
-          # Boot the iPhone before xcodebuild does, three tries: CoreSimulator on a busy host can
-          # drop the boot ("Unable to boot the Simulator ... SimLaunchHostService: Connection
-          # invalid", exit 65 in 18 s), and xcodebuild never tries a second time. Between tries
-          # the device is shut down so the next boot starts clean.
-          booted=0
-          for try in 1 2 3; do
-            if xcrun simctl bootstatus "$udid" -b >/dev/null 2>&1; then booted=1; break; fi
-            echo "::warning::simulator $udid did not boot (try $try of 3); shutting it down and trying again"
-            xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true
-            sleep $((try * 5))
-          done
-          if [[ "$booted" != 1 ]]; then
-            echo "::error::simulator $udid did not boot in 3 tries; the host's CoreSimulator is unwell" >&2
-            exit 1
-          fi
           xcodebuild test -scheme "$scheme" -destination "id=$udid" \
             -derivedDataPath "${CMUX_DERIVED_DATA_SLOT:-$RUNNER_TEMP}/dd-sim" CODE_SIGNING_ALLOWED=NO
 
@@ -581,26 +564,24 @@ jobs:
           if-no-files-found: error
 
   release:
-    name: release
+    name: dispatch the release
     needs: apple
     # The branch tip only (no `ref` input): the tag names the commit this run is for.
     if: ${{ !cancelled() && needs.apple.result == 'success' && github.ref == 'refs/heads/feat-cmux-next' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && inputs.ref == '' }}
-    # Called in this run, not dispatched: `gh workflow run` spends the
-    # repository's shared Actions installation REST budget, which every base
-    # build found spent (HTTP 403 on all six tries, run 46205839614; a 404
-    # before the file was registered, run 46195253810). A local workflow_call
-    # needs no API call and no registration, and the called publish downloads
-    # this run's artifact without one.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 5
     permissions:
-      contents: read
-      actions: read
-    uses: ./.github/workflows/cmux-mobile-ffi-release.yml
-    with:
-      run_id: ${{ format('{0}', github.run_id) }}
-      source: ${{ needs.apple.outputs.source }}
-      checksum: ${{ needs.apple.outputs.checksum }}
-    # The base pin's push identity only (repo-level, not signing material); the
-    # FFI release App credentials stay in the called jobs' ffi-release environment.
-    secrets:
-      CMUX_PR_AUTOFIX_APP_ID: ${{ secrets.CMUX_PR_AUTOFIX_APP_ID }}
-      CMUX_PR_AUTOFIX_APP_KEY: ${{ secrets.CMUX_PR_AUTOFIX_APP_KEY }}
+      actions: write
+    steps:
+      - name: Dispatch cmux-mobile-ffi-release.yml
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SOURCE: ${{ needs.apple.outputs.source }}
+          CHECKSUM: ${{ needs.apple.outputs.checksum }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh workflow run cmux-mobile-ffi-release.yml --ref feat-cmux-next \
+            -f run_id="$GITHUB_RUN_ID" -f source="$SOURCE" -f checksum="$CHECKSUM"
+          echo "dispatched cmux-mobile-ffi-release.yml for ${SOURCE:0:12} (checksum $CHECKSUM)" | tee -a "$GITHUB_STEP_SUMMARY"

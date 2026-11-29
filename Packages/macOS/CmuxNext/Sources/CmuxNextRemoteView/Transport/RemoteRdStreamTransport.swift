@@ -322,9 +322,10 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
         while let message = try? engine.core.popMessage() {
             switch message {
             case let .control(json):
-                if let text = engine.clipboard?.receive(control: json) { _ = state.withLock { $0.clipboardTexts?.yield(text) } }
+                if let text = engine.clipboard?.receive(control: json) {
+                    _ = state.withLock { $0.clipboardTexts?.yield(text) }
+                }
                 guard let control = try? RemoteRdControl.parse(json) else { continue }
-                if let line = Self.noteHost(control), !engine.handshake.isEnded { engine.endReason = line }
                 if case let .service(service, body) = control, service == hello.service, !engine.handshake.isEnded {
                     applySurfaceStreams(body)
                     _ = state.withLock { $0.services?.yield(body) }

@@ -14,7 +14,6 @@ import sys
 import json
 import os
 import subprocess
-from functools import lru_cache
 from pathlib import Path
 
 import yaml
@@ -27,20 +26,8 @@ RESTORE = ("actions/cache/restore@", "./.github/actions/cache-restore")
 CACHE = ("actions/cache", "./.github/actions/cache-")
 
 
-# libyaml's loader when the wheel has it, and each workflow parsed once: this guard read all 8 MB of workflows
-# three times with the pure-Python loader, and tests/test_ci_cache_restore_receipt.py runs it six times, so the
-# cache-receipts step ran past its 300 s in post-merge batch runs 46164328032 and 46215482993. Read only: callers
-# never change a document they get back.
-_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-
-
-@lru_cache(maxsize=None)
-def load_workflow(name: str) -> dict:
-    return yaml.load((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"), Loader=_LOADER)
-
-
 def cache_steps(workflow: str) -> list[tuple[str, dict]]:
-    document = load_workflow(workflow)
+    document = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text(encoding="utf-8"))
     found = []
     for job_name, job in document["jobs"].items():
         for step in job.get("steps", []):
@@ -91,7 +78,7 @@ def main() -> int:
     for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
         if path.name in NIGHTLY_WORKFLOWS:
             continue
-        workflow = load_workflow(path.name)
+        workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
         for job_name, step in cache_steps(path.name):
             key, cache_path = step["with"]["key"], step["with"]["path"]
             if not (key.startswith("spm-") and cache_path == ".ci-source-packages"):
@@ -181,7 +168,7 @@ def main() -> int:
     signing_secret = ("IOS_", "ASC_API_", "APPLE_")
     writers = 0
     for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
-        document = load_workflow(path.name)
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
         for job_name, job in (document.get("jobs") or {}).items():
             if not reads_secret_prefix(job, "CI_CACHE_R2_"):
                 continue
@@ -231,7 +218,7 @@ def main() -> int:
 
     # Exercise the actual decision script: manual cache seeding must not
     # start app builds or publish, even when other dispatch flags are set.
-    nightly = load_workflow("nightly.yml")
+    nightly = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
     decision = next(
         step for step in nightly["jobs"]["decide"]["steps"] if step.get("id") == "decide"
     )["with"]["script"]

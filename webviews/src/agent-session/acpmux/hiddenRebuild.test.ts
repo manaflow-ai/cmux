@@ -2,7 +2,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { SWAP_HANDOFF_KEY } from "../../pages/shared/swapHandoff";
-import { drawnAwayScript } from "../../../test/support/drawnAwayScript";
 import {
   type HiddenRebuildTimers,
   installHiddenRebuild,
@@ -123,36 +122,4 @@ test("a small page, a shown page, and one that holds an edit keep their document
   clock.run();
   expect(reloads).toBe(1);
   stopEdited();
-});
-
-test("a page parked drawn keeps its document until the engine stops drawing it", () => {
-  // The host's own drawn-away script (PageWebView+DrawnAway.swift): the page reads hidden, the engine
-  // still draws it, and the pane shows what it draws the moment it takes the tab back.
-  const view = new JSDOM("<!doctype html><body></body>", {
-    url: "http://cmux-page.localhost/agent/index.html",
-    runScripts: "outside-only",
-    pretendToBeVisual: true,
-  }).window as unknown as Window & typeof globalThis & { eval: (code: string) => unknown };
-  let engine: DocumentVisibilityState = "visible";
-  Object.defineProperty(view.Document.prototype, "visibilityState", { configurable: true, get: () => engine });
-  const clock = manual();
-  let reloads = 0;
-  const stop = installHiddenRebuild(view.document, {
-    grownFrames: 1,
-    hiddenMs: 5,
-    recheckMs: 5,
-    reload: () => reloads++,
-    timers: clock.timers,
-  });
-  grow(5);
-  view.eval(drawnAwayScript(true));
-  expect(view.document.visibilityState).toBe("hidden");
-  clock.run();
-  expect(reloads).toBe(0);
-  // The parking lets it go hidden for real (past its keep): now it rebuilds.
-  engine = "hidden";
-  view.document.dispatchEvent(new view.Event("visibilitychange"));
-  clock.run();
-  expect(reloads).toBe(1);
-  stop();
 });

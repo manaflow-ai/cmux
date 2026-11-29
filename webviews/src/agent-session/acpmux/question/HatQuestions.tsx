@@ -34,7 +34,6 @@ import { DismissButton } from "../../../ui/DismissButton";
 import { useAnswerHold } from "../answerHold";
 import { useT, type StringKey } from "../i18n";
 import { Icon } from "../icons/Icon";
-import { NeedsYouMark } from "../needsYou/NeedsYouMark";
 import { hasCutText } from "./cutText";
 import { inlineText } from "./inlineText";
 import { keepShown, type HatAnswer, type HatQuestion, type HatTag } from "./hatModel";
@@ -429,7 +428,7 @@ export function HatQuestions({
         >
           {folded ? (
             <button type="button" className="acpmux-hat-questions__chip" onClick={() => setOpen(true)}>
-              <NeedsYouMark size={12} className="acpmux-hat-questions__mark" />
+              <span className="acpmux-hat-questions__mark" aria-hidden="true" />
               <span>{t("hat.questions.position", { n: index + 1, total: drawn.length })}</span>
               <Icon name="disclosure.expanded" size={12} />
             </button>
@@ -442,7 +441,7 @@ export function HatQuestions({
               data-whole={whole || undefined}
             >
               <div className="acpmux-hat-questions__head">
-                <NeedsYouMark className="acpmux-hat-questions__mark" />
+                <span className="acpmux-hat-questions__mark" aria-hidden="true" />
                 {shown.tag && <span className="acpmux-hat-questions__tag">{t(TAG_KEY[shown.tag])}</span>}
                 {shown.who && <span className="acpmux-hat-questions__who">{shown.who}</span>}
                 {shown.about && <span className="acpmux-hat-questions__about">{inlineText(shown.about)}</span>}

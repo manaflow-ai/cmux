@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { probeOptionsFromArgv } from "../scripts/cmux-vm-image/agent-tools-probe";
-import { ensureOutputFile, ensureStallCommand, harnessEnsureScript, harnessGate, judgeEnsure, pickerHarnesses, regressionGate } from "../scripts/cmux-vm-image/harness-gate";
+import { ensureOutputFile, harnessEnsureScript, harnessGate, judgeEnsure, pickerHarnesses, regressionGate } from "../scripts/cmux-vm-image/harness-gate";
 
 // The image roll's harness gate (incident 2026-11-16, staging roll run 43919811234): a candidate image is promoted only
 // when a booted guest of it passes `acp ensure` for every harness the Cloud chat picker offers.
@@ -175,28 +175,5 @@ describe("image roll harness gate", () => {
     const probe = readFileSync(path.join(HERE, "../scripts/cmux-vm-image/agent-tools-probe.ts"), "utf8");
     const body = probe.slice(probe.indexOf("export async function agentToolsProbe"));
     expect(body.slice(0, body.indexOf("\n}\n"))).toContain("await harnessEnsureChecks(");
-  });
-});
-
-describe("a timed-out ensure names what it was waiting on (roll 46234670709: gemini, nothing after the colon)", () => {
-  test("the stall read prints load, memory and the harness's processes, and the verdict stays a timeout", async () => {
-    const out = await new Promise<string>((resolve, reject) => {
-      const child = spawn("bash", ["-c", `exec -a ensure-stall-probe-x7 sleep 30 & ${ensureStallCommand("ensure-stall-probe-x7")}; kill %1`], { stdio: ["ignore", "pipe", "pipe"] });
-      let text = "";
-      child.stdout.on("data", (d) => (text += d));
-      child.on("error", reject);
-      child.on("close", () => resolve(text));
-    });
-    expect(out).toMatch(/^@@stall ensure-stall-probe-x7: load \d/);
-    expect(out).toContain("mem-available-mb");
-    expect(out).toContain("ensure-stall-probe-x7 30");
-    const verdict = judgeEnsure("gemini", `${out}@@exit 124\n`);
-    expect(verdict.ok).toBe(false);
-    expect(verdict.detail).toContain("did not finish within 120 s: @@stall");
-  });
-  test("the guest script reads the stall only on exit 124", () => {
-    const script = harnessEnsureScript({ cmux: "/opt/cmux/cmux-tui", cwd: "/home/cmux/w", outDir: "/tmp/g", harnesses: ["gemini"] });
-    expect(script).toContain('e=$?; if [ "$e" = 124 ]; then echo "@@stall gemini');
-    expect(script).toContain('echo "@@exit $e"');
   });
 });

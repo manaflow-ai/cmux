@@ -306,10 +306,6 @@ extension CloudDaemon {
         var args = fields
         args["op"] = op
         args["machine"] = id
-        // How long this waits, so Rust's resume of a paused machine (its asks again) ends inside it with the
-        // machine's own answer ("not running"), never this bound's "cmux did not answer" ("Couldn't reach cmux Cloud").
-        let (seconds, attoseconds) = timeout.components
-        args["answer_within_ms"] = Int(clamping: max(seconds, 0)) * 1000 + Int(clamping: max(attoseconds, 0) / 1_000_000_000_000_000)
         let body: Data
         do {
             // The child's own HTTP deadlines end first; this one only bounds a child that hangs.

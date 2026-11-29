@@ -198,45 +198,5 @@ class ShimTests(unittest.TestCase):
         self.assertEqual(shim.parse_overrides(["encode=1"]), {"Encode": 1.0})
 
 
-class MapBudgetTests(unittest.TestCase):
-    """shadow-leo for Leo (c-b8f3358600, "fast retrieval of bench reference per product area"): the screen-share stage
-    budgets live in the area map, an over-budget run fails naming the stage, a stage with no value is a loud UNKNOWN."""
-
-    probe = _load("screen_share_probe_under_test", HERE / "probes" / "screen_share.py")
-
-    def test_budgets_come_from_the_area_map(self):
-        self.assertIsNone(self.probe.BUDGETS_FALLBACK)
-        self.assertEqual(self.probe.BUDGETS, self.probe.FALLBACK_BUDGETS)
-
-    def test_a_map_without_the_area_falls_back_and_says_why(self):
-        with tempfile.TemporaryDirectory() as d:
-            bad = Path(d) / "map.toml"
-            bad.write_text('[[area]]\nname = "Other"\n')
-            budgets, why = self.probe.map_budgets(bad)
-            self.assertEqual(budgets, self.probe.FALLBACK_BUDGETS)
-            self.assertIn("Screen sharing", why)
-            bad.write_text("not = [toml")
-            self.assertIn("does not load", self.probe.map_budgets(bad)[1])
-
-    def test_over_budget_names_the_stage_and_missing_is_unknown(self):
-        rows = [{"row": n, "budget_ms": ms, "cmux": {"null": "no ledger"}} for n, ms in self.probe.BUDGETS.items()]
-        rows[list(self.probe.BUDGETS).index("Encode")]["cmux"] = {"p50": 30.0, "p95": 40.0, "source": "ledger"}
-        with tempfile.TemporaryDirectory() as d:
-            source, out = Path(d) / "budget.json", Path(d) / "gate.json"
-            source.write_text(json.dumps({"budget": {"schema": self.probe.BUDGET_SCHEMA, "rows": rows}}))
-            buf = io.StringIO()
-            with contextlib.redirect_stdout(buf):
-                code = gate.check(self.probe, str(source), out=str(out))
-            text = buf.getvalue()
-            rec = json.loads(out.read_text())
-        self.assertEqual(code, 1)
-        self.assertEqual((rec["verdict"], rec["stage"]), ("fail", "Encode"))
-        self.assertIn("Encode p50 30 ms is over its 8 ms budget", text)
-        self.assertIn("Input UNKNOWN: no value", text)
-        self.assertIn("**Unknown (no value, not judged):", text)
-        self.assertIn("Input", rec["unknown"])
-        self.assertIn("relevance-map.toml", rec["budgets_source"])
-
-
 if __name__ == "__main__":
     unittest.main()

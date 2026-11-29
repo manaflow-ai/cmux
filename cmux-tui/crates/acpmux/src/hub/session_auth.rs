@@ -225,8 +225,10 @@ impl Facts {
         let mut out = self.answer();
         out.detail = one_sentence(&out.detail);
         if matches!(out.state, State::SignedOut | State::Expired | State::RouteAuthNeeded) {
-            // The route's kind names the party before the error's words do.
+            // The route's kind names the party before the error's words do: a 401 on the cmux
+            // model router is the cmux account whatever the agent printed.
             out.credential = match route_kind {
+                Some(routes::RouteKind::CmuxRouter) => Some(Credential::Cmux),
                 Some(routes::RouteKind::DirectApiKey) => Some(Credential::ApiKey),
                 _ if out.state == State::RouteAuthNeeded => None,
                 _ => out.credential.or(Some(Credential::Login)),
@@ -380,9 +382,8 @@ impl Hub {
                 return Err(provider_route());
             }
             if super::spawn::launch_requires_claude_machine_login(&meta) {
-                profile.env = crate::server::claude_machine_login_env(&cfg).ok_or_else(|| {
-                    super::spawn::claude_route_unavailable("claude.auth.no_machine_login")
-                })?;
+                profile.env = crate::server::claude_machine_login_env(&cfg)
+                    .ok_or_else(super::spawn::claude_route_unavailable)?;
                 return Ok((profile, None));
             }
         }
@@ -591,7 +592,7 @@ impl Hub {
                 let source_turn_id = self
                     .resolve(id)
                     .ok()
-                    .and_then(|s| s.read_meta(|m| m.last_turn.clone()))
+                    .and_then(|s| s.meta().last_turn)
                     .and_then(|v| v.get("turnId").and_then(Value::as_str).map(str::to_owned));
                 if let Ok(changed_session) = self.resolve(id) {
                     let current = {
@@ -700,9 +701,7 @@ impl Hub {
         let dir = routes::places(&*self.config.read().await).0;
         let mut best: Option<(String, TurnEvidence)> = None;
         for s in self.sessions() {
-            if s.read_meta(|m| m.harness.clone()) != harness
-                || like.cwd != Some(s.read_meta(|m| m.cwd.clone()).as_path())
-            {
+            if s.meta().harness != harness || like.cwd != Some(s.meta().cwd.as_path()) {
                 continue;
             }
             // A chat whose log is not read yet (a deferred start) has only its summary.
@@ -777,7 +776,7 @@ fn route_of(
     profile_env: &BTreeMap<String, String>,
 ) -> Result<Option<(routes::Route, &'static str)>, String> {
     let workspace = meta.session_env.get("CMUX_WORKSPACE_ID").map(String::as_str);
-    let chosen = routes::spawn_route(bindings, &meta.id, workspace, family, profile_env);
+    let chosen = routes::spawn_route(dir, bindings, &meta.id, workspace, family, profile_env);
     spawn_route_for(dir, chosen, family)
 }
 
@@ -796,7 +795,7 @@ fn target_route(
         None => {
             let mut bindings = bindings.clone();
             bindings.chats.clear();
-            routes::spawn_route(&bindings, "", None, family, profile_env)
+            routes::spawn_route(dir, &bindings, "", None, family, profile_env)
         }
     };
     spawn_route_for(dir, chosen, family).map_err(RpcError::invalid_params)

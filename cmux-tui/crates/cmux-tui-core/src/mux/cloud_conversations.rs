@@ -24,10 +24,10 @@ pub(crate) struct CloudServices {
     appkv: OnceLock<AppKvSink>,
     /// The Cloud machines' state sockets (`apps-machine-state-watch`).
     #[cfg(unix)]
-    pub(crate) machine_state: crate::machine_state_push::MachineStatePush,
+    pub(crate) machine_state: crate::server::machine_state_push::MachineStatePush,
     /// The Forum page's hosted forum (server/forum_routed.rs), set up on the first `forum.*` op.
     #[cfg(unix)]
-    pub(crate) forum: OnceLock<crate::forum_owner::ForumOwner>,
+    pub(crate) forum: OnceLock<crate::server::forum_routed::ForumOwner>,
 }
 
 /// Whether `event` belongs to the daemon's own `appkv:<user>` stream.

@@ -406,26 +406,17 @@ async fn internet_down_kills_the_internet_path_and_leaves_the_lan() {
 
 #[tokio::test]
 async fn one_seed_is_one_link() {
-    async fn run(seed: u64) -> Vec<i128> {
+    async fn run(seed: u64) -> Vec<u128> {
         let profile = ProfileFile::builtin().get("lossy-10").unwrap().clone();
         let shaper =
             Shaper::start(echo_server().await, profile, seed, &Trace::new()).await.unwrap();
         let mut client = TcpStream::connect(shaper.addr()).await.unwrap();
         let mut took = Vec::new();
         for _ in 0..6 {
-            took.push(round_trip(&mut client, 3_000).await.as_millis() as i128);
+            // Rounded to 50 ms: the scheduler's own wake-up noise is below it.
+            took.push((round_trip(&mut client, 3_000).await.as_millis() + 25) / 50);
         }
         took
     }
-    // Each round trip within NOISE_MS of the other run's. Not rounded to buckets: a round trip on
-    // a bucket's edge flips with any wake-up noise (rc-faults 2026-11-29: 1,425 ms rounded to 28 in
-    // one run and 29 in the other while the storm test loaded the CPU). The seed's own draws are
-    // far coarser: 0-300 ms of jitter per segment and a 10% loss that costs an RTO.
-    const NOISE_MS: i128 = 60;
-    let near = |a: &[i128], b: &[i128]| a.iter().zip(b).all(|(x, y)| (x - y).abs() <= NOISE_MS);
-    let (first, again) = (run(9).await, run(9).await);
-    assert!(near(&first, &again), "one seed, two links: {first:?} vs {again:?}");
-    // And the seed is what decides it: another seed's link is not within the noise.
-    let other = run(10).await;
-    assert!(!near(&first, &other), "seeds 9 and 10 made one link: {first:?} vs {other:?}");
+    assert_eq!(run(9).await, run(9).await);
 }

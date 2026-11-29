@@ -1,11 +1,9 @@
 # Publishes a cmux-mobile-ffi build as a release and pins it for the iOS app
-# (RFD 0213 slice 1). cmux-mobile-ffi.yml's `release` job calls it
-# (workflow_call) after a feat-cmux-next build's apple job passes, with that
-# run's id, source sha and checksum; a hand dispatch republishes an older run.
-# A separate workflow because cmux-mobile-ffi.yml also runs on wildcard
-# feature-branch pushes, where no job may read the FFI release App credentials
-# (tests/test_ci_signing_secrets_need_release_environment.py): these jobs read
-# them from their own ffi-release environment, never from the caller.
+# (RFD 0213 slice 1). cmux-mobile-ffi.yml's `release` job dispatches it after a
+# feat-cmux-next build's apple job passes, with that run's id, source sha and
+# checksum. A separate, dispatch-only workflow because cmux-mobile-ffi.yml also
+# runs on wildcard feature-branch pushes, where no job may read the FFI release
+# App credentials (tests/test_ci_signing_secrets_need_release_environment.py).
 #
 # - publish: checks the run is cmux-mobile-ffi.yml on feat-cmux-next at SOURCE
 #   with a green apple job, downloads its xcframework artifact, and publishes
@@ -22,43 +20,6 @@
 name: cmux-mobile-ffi-release
 
 on:
-  # Called by cmux-mobile-ffi.yml in the same run: no `gh workflow run`, whose
-  # REST call the shared Actions installation budget refused (run 46205839614).
-  workflow_call:
-    inputs:
-      run_id:
-        description: "The calling cmux-mobile-ffi.yml run (github.run_id)"
-        required: true
-        type: string
-      source:
-        description: "The commit that run built (40-hex sha)"
-        required: true
-        type: string
-      checksum:
-        description: "The SwiftPM checksum of its CmuxMobileFFIFFI.xcframework.zip"
-        required: true
-        type: string
-    secrets:
-      CMUX_PR_AUTOFIX_APP_ID:
-        required: false
-      CMUX_PR_AUTOFIX_APP_KEY:
-        required: false
-      # CMUX_FFI_RELEASE_APP_ID and CMUX_FFI_RELEASE_APP_KEY are not declared
-      # here on purpose. Declared, a called job's secrets.NAME is the caller's
-      # value, and the caller never passes them, so it was empty and the
-      # publish's create-github-app-token failed with no app-id (run
-      # 46247187514). Undeclared, the publish and repin jobs read them from
-      # their own ffi-release environment. actionlint does not know about
-      # environment secrets in a called workflow; .github/actionlint.yaml
-      # ignores that one finding for this file.
-  # Kept for the manual workflow_dispatch below (a republish by hand): GitHub
-  # registers a workflow off the default branch only once an event runs it, and
-  # `gh workflow run` answers 404 for one it never registered (run 46195253810).
-  # Both jobs need inputs.source, so this push runs nothing.
-  push:
-    branches: [feat-cmux-next]
-    paths:
-      - ".github/workflows/cmux-mobile-ffi-release.yml"
   workflow_dispatch:
     inputs:
       run_id:
@@ -82,9 +43,8 @@ env:
 jobs:
   publish:
     name: publish release
-    # The exact protected ref only (the ffi-release environment admits only it),
-    # with a build to publish: called by the build's release job, or dispatched.
-    if: ${{ github.ref == 'refs/heads/feat-cmux-next' && inputs.source != '' }}
+    # Dispatch-only on the exact protected ref (the ffi-release environment admits only it).
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 15
     # Never cancelled: two runs of one commit publish one at a time, so the
@@ -114,8 +74,7 @@ jobs:
     steps:
       # The build is cmux-mobile-ffi.yml's run RUN_ID: a feat-cmux-next push (or
       # dispatch of the tip) of SOURCE, whose apple job passed. Anything else, a
-      # hand dispatch included, publishes nothing. Called in that run itself, the
-      # caller's `needs: apple` already holds it, so no REST read is spent.
+      # hand dispatch included, publishes nothing.
       - name: The build run is cmux-mobile-ffi.yml's on feat-cmux-next at SOURCE
         env:
           GH_TOKEN: ${{ github.token }}
@@ -125,13 +84,6 @@ jobs:
           set -euo pipefail
           [[ "$SOURCE" =~ ^[0-9a-f]{40}$ && "$CHECKSUM" =~ ^[0-9a-f]{64}$ && "$RUN_ID" =~ ^[0-9]+$ ]] \
             || { echo "::error::source, checksum and run_id must be a 40-hex sha, a 64-hex checksum and a run id" >&2; exit 1; }
-          if [[ "$RUN_ID" == "$GITHUB_RUN_ID" ]]; then
-            [[ "$GITHUB_WORKFLOW_REF" == "$GH_REPO/.github/workflows/cmux-mobile-ffi.yml@refs/heads/feat-cmux-next" \
-               && "$GITHUB_SHA" == "$SOURCE" ]] \
-              || { echo "::error::called by $GITHUB_WORKFLOW_REF at $GITHUB_SHA, not cmux-mobile-ffi.yml on feat-cmux-next at $SOURCE" >&2; exit 1; }
-            echo "called by run $RUN_ID itself after its apple job passed"
-            exit 0
-          fi
           read -r path branch sha event < <(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" \
             --jq '[.path, .head_branch, .head_sha, .event] | @tsv')
           [[ "$path" == .github/workflows/cmux-mobile-ffi.yml && "$branch" == feat-cmux-next && "$sha" == "$SOURCE" \
@@ -141,16 +93,7 @@ jobs:
             --jq '[.jobs[] | select(.name | startswith("apple")) | .conclusion] | first // ""')"
           [[ "$apple" == success ]] || { echo "::error::run $RUN_ID's apple job is '$apple', not success" >&2; exit 1; }
 
-      # This run's own artifact through the runtime service (no REST budget).
-      - if: ${{ inputs.run_id == format('{0}', github.run_id) }}
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          name: CmuxMobileFFIFFI.xcframework
-          path: ${{ runner.temp }}/artifact
-
-      # A hand dispatch's older run's artifact (a REST read).
-      - if: ${{ inputs.run_id != format('{0}', github.run_id) }}
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: CmuxMobileFFIFFI.xcframework
           path: ${{ runner.temp }}/artifact
@@ -257,7 +200,7 @@ jobs:
     # Only after this run published. A release older than the pin pins nothing
     # (publish-mobile-ffi-repin.sh); a build that failed leaves the pin to the
     # next one (check-mobile-ffi-pin.sh fails base after 90 min behind).
-    if: ${{ github.ref == 'refs/heads/feat-cmux-next' && inputs.source != '' && needs.publish.result == 'success' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next' && needs.publish.result == 'success' }}
     environment: ffi-release
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 20

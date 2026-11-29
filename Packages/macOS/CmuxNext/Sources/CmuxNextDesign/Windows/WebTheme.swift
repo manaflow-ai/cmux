@@ -185,7 +185,6 @@ public nonisolated struct WebTheme: Equatable, Sendable {
             // glass.css lays the menu tint at 100% - (100% - its level tint) × this, so a web menu is as much denser
             // as a native one, and its own inks read over any page.
             "--cmux-menu-clear": Self.menuClear(tokens),
-            "--cmux-glass-ink-secondary": Self.glassInkSecondary(tokens),
             "--cmux-text": Self.css(tokens.textPrimary),
             "--cmux-text-secondary": Self.css(tokens.textSecondary),
             "--cmux-text-tertiary": Self.css(tokens.textTertiary),
@@ -593,11 +592,6 @@ public nonisolated struct WebTheme: Equatable, Sendable {
         let design = DesignSettings.shared
         return [Borders.current.mode.rawValue, design.fontSmoothing.rawValue, design.appFont ?? "", "\(design.liquidGlass)", "\(design.previousGlass)", "\(design.menuLook)", "\(ChromeTunables.dividerStrength.value)", design.effectiveTitleAreaTone.rawValue,
                 "\(design.titleAreaContrast)", "\(Metrics.mainPaneChromeShade(isDark: false))", "\(Metrics.mainPaneChromeShade(isDark: true))"]
-    }
-
-    /// The glass secondary ink's share of the text as a color-mix percentage (``GlassMenuMaterial/webSecondaryInk(for:)``).
-    static func glassInkSecondary(_ tokens: ThemeTokens) -> String {
-        "\(Int((GlassMenuMaterial.webSecondaryInk(for: tokens) * 100).rounded()))%"
     }
 
     /// `--cmux-menu-clear` for `tokens` (``GlassMenuMaterial/webClear(for:)``), to 3 decimals: 1 where the theme keeps

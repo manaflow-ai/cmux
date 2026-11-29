@@ -12,9 +12,8 @@ import {
   SNAPSHOT_LIVE_GLOBAL,
   SNAPSHOT_MISS_GLOBAL,
   SNAPSHOT_SHOWN_GLOBAL,
-  type SnapshotLive,
   TRANSCRIPT_ROWS_RELEASED_ATTRIBUTE,
-  SNAPSHOT_TYPED_ATTRIBUTE,
+  type SnapshotLive,
 } from "./shared";
 import { watchLaunchSettle } from "../launchSettle";
 import { COMPOSER_READY_EVENT } from "../composerFocus";
@@ -51,27 +50,6 @@ function liveSide(): SnapshotLive {
 /// Whether the boot script drew a snapshot this document still shows.
 export function showsChatSnapshot(): boolean {
   return !!shown() && typeof document !== "undefined" && !!document.querySelector(SNAPSHOT_HOST_TAG);
-}
-
-/// How far the drawn copy's bottom stack (`.acpmux-dock`) reaches over its transcript's view, in px:
-/// 0 when no copy shows. The copy draws the stack as the chat last showed it (a queued prompt with
-/// it); the live page's first frame may draw it shorter, its queue waiting for acpmux's list
-/// (direct.ts `drawTailWhileConnecting`), so the transcript keeps this room under its last row until
-/// that state comes (VirtualTranscript `copyHold`). `notices` selects, under the stack, the notices
-/// that lie over the transcript's foot (noticeSlotModel.ts `DOCK_NOTICE`): their height is returned
-/// apart, as the transcript takes it apart. One layout read, at the transcript's mount.
-export function chatSnapshotDock(notices: string): { space: number; notice: number } {
-  const none = { space: 0, notice: 0 };
-  if (!showsChatSnapshot()) return none;
-  const root = document.querySelector(SNAPSHOT_HOST_TAG)?.shadowRoot;
-  const dock = root?.querySelector(".acpmux-dock");
-  const box = dock?.getBoundingClientRect();
-  const view = root?.querySelector(".acpmux-scroll")?.getBoundingClientRect();
-  if (!dock || !box || !view || box.height <= 0) return none;
-  const space = Math.max(0, Math.min(box.height, view.bottom - box.top));
-  let notice = 0;
-  if (space > 0) for (const line of dock.querySelectorAll(notices)) notice += line.getBoundingClientRect().height;
-  return { space, notice };
 }
 
 /// What the composer in an element shows, or undefined when it has no prompt (its editor's root; the
@@ -186,6 +164,7 @@ export function removeChatSnapshot(doc: Document = document, held?: { ms: number
 
 /// The live prompt's editable, once its editor is up (MarkdownField.tsx).
 const LIVE_PROMPT = '.acpmux-composer-prompt [contenteditable="true"]';
+const LIVE_PLACEHOLDER = ".acpmux-composer-prompt .acpmux-md-placeholder";
 /// How long the copy's prompt field (skeleton.ts) waits for the live prompt after the swap. Past it the
 /// field goes: a chat whose page drew no prompt (a question card in its place) has none to fill.
 const SKELETON_WAIT_MS = 10_000;
@@ -203,11 +182,11 @@ export function handOverSkeleton(doc: Document = document): void {
   if (!field || !view || handingOver.has(field)) return;
   handingOver.add(field);
   let timer: number | undefined;
+  let hidden: HTMLElement | null = null;
   const finish = () => {
     view.removeEventListener(COMPOSER_READY_EVENT, finish);
     view.clearTimeout(timer);
-    // The live placeholder shows again with the field gone; the live editor's own draft hides it.
-    doc.documentElement.removeAttribute(SNAPSHOT_TYPED_ATTRIBUTE);
+    if (hidden) hidden.style.removeProperty("visibility");
     const text = field.innerText ?? field.textContent ?? "";
     const focused = doc.activeElement === field;
     const live = doc.querySelector<HTMLElement>(LIVE_PROMPT);
@@ -222,10 +201,11 @@ export function handOverSkeleton(doc: Document = document): void {
     finish();
     return;
   }
-  // The live placeholder under the field would show through its typed text until the handover: hidden
-  // while the field holds text (markdownField.css), the attribute kept by the field's own input
-  // (skeleton.ts), so a word typed while this waits hides it too, and a live composer mounted later.
-  doc.documentElement.toggleAttribute(SNAPSHOT_TYPED_ATTRIBUTE, (field.textContent ?? "").length > 0);
+  // The live placeholder under the field would show through its typed text until the handover.
+  if ((field.textContent ?? "").length > 0) {
+    hidden = doc.querySelector<HTMLElement>(LIVE_PLACEHOLDER);
+    hidden?.style.setProperty("visibility", "hidden");
+  }
   view.addEventListener(COMPOSER_READY_EVENT, finish);
   timer = view.setTimeout(finish, SKELETON_WAIT_MS);
 }

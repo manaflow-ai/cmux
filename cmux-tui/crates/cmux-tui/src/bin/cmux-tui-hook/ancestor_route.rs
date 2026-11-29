@@ -112,10 +112,8 @@ mod platform {
         let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
         // `pid (comm) state ppid ...`; comm may hold spaces, parentheses and
         // bytes that are not UTF-8.
-        let after_comm = std::str::from_utf8(
-            stat.get(stat.iter().rposition(|b| *b == b')')?.checked_add(1)?..)?,
-        )
-        .ok()?;
+        let after_comm =
+            std::str::from_utf8(&stat[stat.iter().rposition(|b| *b == b')')? + 1..]).ok()?;
         let parent = after_comm.split_whitespace().nth(1)?.parse().ok()?;
         let environ = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
         let environment = environ

@@ -17,8 +17,6 @@
 /// }
 /// ```
 public nonisolated struct NotificationSoundPreferences: Hashable, Sendable, Codable {
-    /// The master volume's key.
-    public static let volumeKey = "notifications.sounds.volume"
     /// Master volume, 0 to 1; every level's volume is a share of it.
     public var volume: Double = Self.volumeDefault
     /// Each sound cmux plays itself stops after this many seconds; 0 plays it to its end.

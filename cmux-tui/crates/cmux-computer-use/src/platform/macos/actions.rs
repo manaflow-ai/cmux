@@ -5,7 +5,6 @@
 
 use super::ax::{Ax, ax_error};
 use super::input::{self, Route};
-use super::locked_keys::{FOCUS_UNREAD, focus_unread, locked, locked_key_route};
 use super::sys::Cf;
 use super::{MacDesktop, Target, keymap, readback, roles, workspace};
 use crate::desktop::*;
@@ -233,10 +232,7 @@ impl MacDesktop {
             }
             return Ok(Route::Hid);
         }
-        let (app, win) = match self.ax_window(t) {
-            Err(DesktopError::TargetNotFound(_)) if locked() => return locked_key_route(t),
-            found => found?,
-        };
+        let (app, win) = self.ax_window(t)?;
         // Read strictly: which window has the keys must be known.
         let focused = app.try_element("AXFocusedWindow").map_err(|_| focus_unread(t))?;
         let is_key = focused.as_ref().is_some_and(|f| f.same(&win));
@@ -483,6 +479,17 @@ fn menu_role_once(el: &Ax) -> DResult<Option<String>> {
     let has_menu = menu_of(el).ok_or_else(unread)?.is_some();
     Ok(roles::opens_menu(&role, in_web, has_menu).then_some(role))
 }
+
+/// The refusal when which window has the keys cannot be read.
+fn focus_unread(t: &Target) -> DesktopError {
+    DesktopError::Unsupported(format!(
+        "{FOCUS_UNREAD} for over a second, so no keys were sent to window {}; take a screenshot of the app, or use set_value or perform_action",
+        t.window.id
+    ))
+}
+
+/// The start of [`focus_unread`]'s text, which [`MacDesktop::key_route`] reads again on.
+const FOCUS_UNREAD: &str = "which window of the app has the keys did not answer";
 
 /// Whether the element is, or sits inside, web content (an `AXWebArea`),
 /// read strictly: a read that fails on the way, or a walk past its bound,

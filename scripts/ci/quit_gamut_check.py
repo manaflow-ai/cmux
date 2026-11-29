@@ -181,14 +181,6 @@ def quit_app(app: App, path: str) -> tuple[str | None, int | None]:
         why = press_cmd_q(app)
         if why:
             return why, None
-        app.quit_confirm = None
-        try:
-            process.wait(timeout=CONFIRM_LOOK_S)
-        except subprocess.TimeoutExpired:
-            # cmux asks before it quits (app.confirmQuit defaults to always), so a person's Cmd-Q is Cmd-Q then
-            # Quit in that sheet: every cmdq row of startup-matrix 2026-11-29 (step 45f7688f) sat 20 s on it.
-            if startup.cua_argv():
-                app.quit_confirm = answer_quit_confirm(process.pid, round((time.monotonic() - asked) * 1000))
     elif path == "scripted" or path in KEEP_SESSIONS:
         action = "quit" if path == "scripted" else "quitKeepSessions"
         reply = l5.call(app.sock, "action.run", {"action": action}, timeout=10)
@@ -281,26 +273,6 @@ def cua_cmd_q(pid: int) -> str | None:
     return None
 
 
-CONFIRM_LOOK_S = 1.5
-
-
-def answer_quit_confirm(pid: int, shown_ms: int) -> dict:
-    """Press Quit in the app's quit confirmation (a window with both Quit and Cancel). What was pressed, or why not."""
-    wins = startup.walk(startup.cua("list_windows", {"pid": pid}), lambda o: isinstance(o, dict) and "window_id" in o)
-    for win in [w for w in wins if w.get("is_on_screen", True)][:6]:
-        state = startup.cua("get_window_state", {"pid": pid, "window_id": win["window_id"], "include_screenshot": False,
-                                                 "include_accessibility_tree": True, "max_depth": 30,
-                                                 "max_elements": 400})
-        hit, labels = startup.open_button(state, "Quit")
-        if hit is None or not any(label.endswith(":Cancel") for label in labels):
-            continue
-        reply = startup.press_element(pid, win["window_id"], hit)
-        if reply.get("error"):
-            return {"looked_ms": shown_ms, "error": f"Quit in the confirmation not pressed: {reply['error'][-200:]}"}
-        return {"looked_ms": shown_ms, "pressed": "Quit", "window_id": win["window_id"]}
-    return {"looked_ms": shown_ms, "error": "no quit confirmation on screen"}
-
-
 def what_holds(pid: int) -> str:
     """Each on-screen window of the app with its title and buttons, for a quit that did not end it."""
     wins = startup.walk(startup.cua("list_windows", {"pid": pid}), lambda o: isinstance(o, dict) and "window_id" in o)
@@ -336,14 +308,6 @@ def self_test() -> int:
     try:
         assert cua_cmd_q(42) is None and calls[-1] == ("hotkey", 25333), calls
         assert what_holds(42) == '1 "" buttons=AXButton:Quit,AXButton:Cancel', what_holds(42)
-        calls.clear()
-        startup.cua = lambda tool, args: (calls.append((tool, args.get("window_id"))) or
-                                          {"list_windows": {"windows": [{"window_id": 1}]},
-                                           "get_window_state": {"tree": '[2] AXButton "Cancel"\n[3] AXButton "Quit"'}}
-                                          .get(tool, {"ok": True}))
-        pressed = answer_quit_confirm(42, 1500)
-        assert pressed == {"looked_ms": 1500, "pressed": "Quit", "window_id": 1}, pressed
-        assert calls[-1] == ("click", 1), calls
     finally:
         startup.cua = real
     print("quit_gamut_check self-test: ok")
@@ -685,8 +649,6 @@ class Gamut:
             why, quit_ms = None, None
             failures.append(str(error))
         row["quit_ms"] = quit_ms
-        if getattr(self.app, "quit_confirm", None):
-            row["quit_confirm"] = self.app.quit_confirm
         if why:
             row["not_run"] = why
             if self.app.process.poll() is None:
@@ -974,10 +936,6 @@ def table(rows: list[dict]) -> str:
             notes = (f"from open: spawn {r.get('open_to_spawn_ms')}, first window {r.get('open_to_first_window_ms')}, "
                      f"settled {r.get('open_to_settled_ms')}; prompt wait {r.get('prompt_wait_ms')}; syspolicyd "
                      f"{gate.get('syspolicyd_span_ms')}, XProtect {gate.get('xprotect_span_ms')} ms; {notes}")
-        elif r.get("quit_confirm"):
-            c = r["quit_confirm"]
-            notes = (f"quit confirmation: {c.get('pressed') and 'Quit pressed' or c.get('error')} "
-                     f"{c.get('looked_ms')} ms after Cmd-Q; {notes}")
         elif r.get("cold") or r.get("load"):
             notes = f"{json.dumps(r.get('cold') or r.get('load'))}; {notes}"
         if r.get("launch"):

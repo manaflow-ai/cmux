@@ -108,8 +108,6 @@ SWIFT_TEST = (
     # The sidebar layout reducer's cargo test and the pinned CCmuxAppFFI check: the workspace
     # manifest, lockfile, toolchain and cargo config, besides the crates SWIFT_JOB_INPUTS names.
     "cmux-tui/Cargo.toml", "cmux-tui/Cargo.lock", "cmux-tui/rust-toolchain.toml", "cmux-tui/.cargo",
-    # The layout reducer step sources it for its warm target dir on a self-hosted Mac outside pull requests.
-    "scripts/ci/fleet-rust-cache.sh",
     # Read by the bundle-server-helper and signing script tests.
     "cmux-tui/crates/cmux-server-core/tests/fixtures/app-service-agent.plist", "cmux-helper.entitlements",
     "scripts/sign-cmux-bundle-helpers.sh",

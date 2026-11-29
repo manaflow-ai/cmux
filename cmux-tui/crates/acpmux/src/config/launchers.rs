@@ -111,8 +111,11 @@ fn verify_launchers_checked(
     let candidates: Vec<(String, Vec<String>)> = cfg
         .harnesses
         .iter()
-        // fleet-only-ok: the base already checks these; this only drops the CodeRouter arm.
-        .filter(|(_, p)| is_subrouter_proxy(&p.argv))
+        .filter(|(n, p)| {
+            is_subrouter_proxy(&p.argv)
+                || (n.as_str() == super::CODEROUTER_CLAUDE_PROFILE
+                    && p.kind == HarnessKind::ClaudeStdio)
+        })
         .map(|(n, p)| (n.clone(), p.argv.clone()))
         .collect();
     let checked: Vec<_> = std::thread::scope(|scope| {

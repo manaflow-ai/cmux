@@ -105,18 +105,8 @@ describe("create to streamed first text", () => {
       "not json",
       JSON.stringify({ kind: "stderr", msg: { text: "401 invalid x-api-key" } }),
     ].join("\n");
-    expect(tailFacts(tail)).toBe("claude.system.api_retry: attempt 2/10 authentication_failed; stderr: 401 invalid x-api-key; session records session_start=1 claude.system.api_retry=2 stderr=1");
-    // Run 46208856682 (team mode): 13 retries read "attempt 10/14 unknown"; the HTTP status says which hop refused.
-    const status = JSON.stringify({ kind: "claude.system.api_retry", msg: { attempt: 10, max_retries: 14, error_status: 502, error: "unknown" } });
-    expect(tailFacts(status)).toBe("claude.system.api_retry: attempt 10/14 HTTP 502 unknown; session records claude.system.api_retry=1");
+    expect(tailFacts(tail)).toBe("session records session_start=1 claude.system.api_retry=2 stderr=1; claude.system.api_retry: attempt 2/10 authentication_failed; stderr: 401 invalid x-api-key");
     expect(tailFacts("")).toBe("the session's records could not be read");
-    // A real turn writes many kinds; probeRow keeps 300 chars of the reply step, so the retries' cause must lead.
-    const busy = [
-      ...["created", "host_started", "initialize", "claude.stdin", "response", "status", "user_message", "turn_started", "session/prompt", "claude.system.hook_started", "claude.system.hook_response", "claude.system.session_title_changed", "claude.control_response", "available_commands_update", "claude.command_lifecycle", "turn_queued", "claude.system.init", "session_info_update", "config_option_update", "tools", "claude.system.status", "claude.rate_limit_event"].map((kind) => JSON.stringify({ kind, msg: {} })),
-      ...Array.from({ length: 10 }, (_, i) => JSON.stringify({ kind: "claude.system.api_retry", msg: { attempt: i + 1, max_retries: 10, error: "rate_limit" } })),
-    ].join("\n");
-    const row = probeRow("p", [{ step: "reply", status: "fail", ms: 300_000, detail: noReplyError(300_000, "", undefined, undefined, tailFacts(busy)) }]);
-    expect(row.error).toContain("claude.system.api_retry: attempt 10/10 rate_limit");
     expect(noReplyError(300_000, "", undefined, undefined, "session records turn_start=1")).toBe("no reply within 300 s; last: ; session records turn_start=1");
   });
 
@@ -226,19 +216,6 @@ k = int(open(n).read()) if os.path.exists(n) else 0
 open(n, 'w').write(str(k + 1))
 if k < 2: sys.exit(4)
 print('{"kind":"turn_started"}', flush=True)
-print(${JSON.stringify(text)}, flush=True)
-time.sleep(10)`);
-    expect(result.status).toBe(0);
-    expect(result.stdout.trim()).toMatch(/^@@first-text \d+ -?\d+$/);
-  });
-
-  test("follows again a stream that ended after its turn started but before text (runs 46177960997, 46235291578)", () => {
-    const text = JSON.stringify(chunk("agent_message_chunk", "I'm on Earth."));
-    const result = runTail(`n = os.path.join(os.path.dirname(sys.argv[0]), 'n')
-k = int(open(n).read()) if os.path.exists(n) else 0
-open(n, 'w').write(str(k + 1))
-print('{"kind":"turn_started"}', flush=True)
-if k < 2: sys.exit(0)
 print(${JSON.stringify(text)}, flush=True)
 time.sleep(10)`);
     expect(result.status).toBe(0);
@@ -483,13 +460,10 @@ describe("every chat start waits for an owner machine before session_start", () 
     const acp = src.indexOf("let promptedWithStart = false;");
     expect(reserved).toBeGreaterThan(-1);
     expect(acp).toBeGreaterThan(reserved);
-    const reservedBranch = src.slice(reserved, src.indexOf("let reservedChat", reserved));
-    const wait = reservedBranch.indexOf("await ownerKindStep();");
-    expect(wait).toBeGreaterThan(-1);
-    expect(reservedBranch.indexOf('J.firstText.mark("session_start")')).toBeGreaterThan(wait);
-    // The acp start reads the owner kind inside the start's own exec (startAfterOwnerKind, cmux#66513), falling back
-    // to ownerKindStep's wait: the session still starts only on an owner machine, in one trip.
-    const acpBranch = src.slice(src.lastIndexOf("} else {", acp), acp);
-    expect(acpBranch).toContain("startAfterOwnerKind(exec, command, 120_000, ownerKindStep,");
+    for (const branch of [src.slice(reserved, src.indexOf("let reservedChat", reserved)), src.slice(src.lastIndexOf("} else {", acp), acp)]) {
+      const wait = branch.indexOf("await ownerKindStep();");
+      expect(wait).toBeGreaterThan(-1);
+      expect(branch.indexOf('J.firstText.mark("session_start")')).toBeGreaterThan(wait);
+    }
   });
 });

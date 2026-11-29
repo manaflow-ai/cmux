@@ -88,7 +88,6 @@ jobs:
     secrets:
       GLAEDA_ROUTE_APP_KEY: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
       CMUX_BOT_APP_KEY: ${{ secrets.CMUX_BOT_APP_KEY }}
-      BASE_RED_READ_TOKEN: ${{ secrets.BASE_RED_READ_TOKEN }}
     permissions:
       contents: read
       actions: read

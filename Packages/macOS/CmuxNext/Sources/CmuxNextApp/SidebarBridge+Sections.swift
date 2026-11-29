@@ -134,13 +134,13 @@ extension SidebarBridge {
                                                  entries: entries, customize: true)
     }
 
-    /// The open workspace a pinned workspace's tile names (drawn in Pinned reads pinned, Leo 2026-11-29: "nor can i do anything
-    /// with right clicking the workspace"), or nil (another item, a closed or another device's workspace, or a workspace tile
-    /// in a section other than Pinned, which keeps its item menu: Remove from Section, Remove from Sidebar).
+    /// The open workspace a pinned workspace's tile names, or nil (another item, a closed or
+    /// another device's workspace, or a workspace tile in a section other than Pinned, which keeps
+    /// its item menu: Remove from Section, Remove from Sidebar).
     func pinnedWorkspaceID(ofItem id: LayoutItemID) -> SidebarWorkspaceID? {
         guard let ref = (model.layout.item(id) ?? model.listedItem(id))?.ref,
               let (workspace, _) = WorkspaceLayoutRefs(machines: services.machines).workspace(for: ref),
-              model.layout.section(SidebarLayoutDocument.pinnedSectionID)?.items.contains(where: { $0.id == id }) == true || PinCommands(context: AppActionContext(services: services)).isWorkspacePinned(workspace) else { return nil }
+              PinCommands(context: AppActionContext(services: services)).isWorkspacePinned(workspace) else { return nil }
         return SidebarWorkspaceID(workspace.id)
     }
 
@@ -153,18 +153,13 @@ extension SidebarBridge {
         return items
     }
 
-    /// The right-click menu of a layout item: Hide only on app items. An item in Pinned leads with Unpin (Leo 2026-11-29: "there also needs to be the option to unpin").
+    /// The right-click menu of a layout item: Hide only on app items.
     func layoutItemMenu(_ id: LayoutItemID) -> NSMenu? {
-        let tile = model.layout.item(id), item = tile ?? model.listedItem(id), target = ActionTargetRef(kind: .sidebarItem, id: id.rawValue)
-        let pinned = model.layout.section(SidebarLayoutDocument.pinnedSectionID)?.items.contains(where: { $0.id == id }) == true
+        let tile = model.layout.item(id), item = tile ?? model.listedItem(id)
         let entries = services.registry.contextMenuEntries(for: .sidebarItem, removing: ChiefSidebar.menuRemovals(isApp: item?.owningAppID != nil, isChief: item.map { SidebarTransientItem.chiefAnchors.contains($0.ref) } == true, isTile: tile != nil)
-            .union(Self.pendingEdits(id, document: services.sidebarDoc.store)).union(pinned || services.sidebarLayout.document.isTopRow(id) ? ["sidebar.item.remove"] : []))
-        let menu = services.registry.makeContextMenu(for: .sidebarItem, target: target, entries: entries, customize: true)
-        guard pinned else { return menu }
-        let unpin = services.registry.makeContextMenu(for: .sidebarItem, target: target, entries: [.action("sidebar.item.remove")]).items.filter { !$0.isSeparatorItem }
-        unpin.forEach { $0.menu?.removeItem($0) }
-        (unpin + (menu.items.isEmpty ? [] : [.separator()])).reversed().forEach { menu.insertItem($0, at: 0) }
-        return menu
+            .union(Self.pendingEdits(id, document: services.sidebarDoc.store)).union(services.sidebarLayout.document.isTopRow(id) ? ["sidebar.item.remove"] : []))
+        return services.registry.makeContextMenu(for: .sidebarItem, target: ActionTargetRef(kind: .sidebarItem, id: id.rawValue),
+                                                 entries: entries, customize: true)
     }
 
     /// The item menu rows an item `id` does not offer while its add waits for the daemon (a Chief just dragged in): an

@@ -33,86 +33,67 @@ public enum TurnRow: Identifiable, Hashable, Sendable {
 
 extension AgentTurn {
     public var rows: [TurnRow] {
-        TurnRowBuilder.rows(items, hidden: hiddenToolCalls, permissionTools: TurnRowBuilder.permissionTools(items)).rows
-    }
-}
-
-/// The row rules (`AgentTurn.rows`) over `items[from...]`, with the item each row starts at, so
-/// a list that changes at its tail builds rows from there only (`SubagentRowsMemo`).
-enum TurnRowBuilder {
-    /// The tool calls a permission request covers (their pending row hides under its card).
-    static func permissionTools(_ items: [TurnItem]) -> Set<String> {
-        Set(items.compactMap { item -> String? in
-            if case .permission(let record) = item { return record.request.toolCall.id }
-            return nil
-        })
-    }
-
-    static func rows(_ items: [TurnItem], hidden: Set<String>, permissionTools: Set<String>,
-                     from: Int = 0) -> (rows: [TurnRow], starts: [Int]) {
         var rows: [TurnRow] = []
-        var starts: [Int] = []
         var pending: [ACPToolCall] = []
-        var pendingStart = 0
-        func add(_ row: TurnRow, _ start: Int) {
-            rows.append(row)
-            starts.append(start)
-        }
         func flush() {
             switch pending.count {
             case 0: break
-            case 1: add(.tool(pending[0]), pendingStart)
-            default: add(.toolGroup(id: pending[0].id, calls: pending), pendingStart)
+            case 1: rows.append(.tool(pending[0]))
+            default: rows.append(.toolGroup(id: pending[0].id, calls: pending))
             }
             pending = []
         }
-        for index in from..<max(from, items.count) {
-            switch items[index] {
+        // Permission requests render as their own card; hide the pending tool row they cover.
+        let permissionTools = Set(items.compactMap { item -> String? in
+            if case .permission(let record) = item { return record.request.toolCall.id }
+            return nil
+        })
+        for item in items {
+            switch item {
             case .tool(let call):
-                if hidden.contains(call.id) {
+                if hiddenToolCalls.contains(call.id) {
                     continue
                 } else if !call.diffs.isEmpty {
                     flush()
-                    add(.edit(call), index)
+                    rows.append(.edit(call))
                 } else if permissionTools.contains(call.id), call.status == .pending {
                     continue
                 } else if WhoElseCall(call) != nil {
                     // "Who else is working on these files" stands alone: its row draws as the card.
                     flush()
-                    add(.tool(call), index)
+                    rows.append(.tool(call))
                 } else if call.hasImages {
                     // A call that holds pictures (a screenshot, an image the agent sent) stands
                     // alone, its pictures drawn under its line (`ToolRowView`), never folded
                     // into a group's summary.
                     flush()
-                    add(.tool(call), index)
+                    rows.append(.tool(call))
                 } else {
-                    if pending.isEmpty { pendingStart = index }
                     pending.append(call)
                 }
             case .thought(let id, let text):
                 // Thoughts sit inside the work run without breaking a group.
                 flush()
-                add(.thought(id: id, text: text), index)
+                rows.append(.thought(id: id, text: text))
             case .message(let id, let markdown):
                 flush()
-                add(.message(id: id, markdown: markdown), index)
+                rows.append(.message(id: id, markdown: markdown))
             case .permission(let record):
                 flush()
-                add(.permission(record), index)
+                rows.append(.permission(record))
             case .question(let question):
                 flush()
-                add(.question(question.id), index)
+                rows.append(.question(question.id))
             case .subagents(let id, let ids):
                 flush()
-                add(.subagents(id: id, ids: ids), index)
+                rows.append(.subagents(id: id, ids: ids))
             case .steer(let message):
                 flush()
-                add(.steer(message), index)
+                rows.append(.steer(message))
             }
         }
         flush()
-        return (rows, starts)
+        return rows
     }
 }
 

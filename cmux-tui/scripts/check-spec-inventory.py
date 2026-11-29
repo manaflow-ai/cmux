@@ -633,14 +633,7 @@ def serialized_literal_event_names(source: str) -> set[str]:
     return names
 
 
-# machine_state_push.rs left server/ in #64801 (RFD 0174 step 3b); its apps-cloud-machine
-# event still goes to the app on its control connection.
-CONTROL_EVENT_MODULES = (
-    "server/url_open.rs",
-    "server/clipboard_read.rs",
-    "server/activity.rs",
-    "machine_state_push.rs",
-)
+CONTROL_EVENT_MODULES = ("server/url_open.rs", "server/clipboard_read.rs", "server/activity.rs")
 
 
 # server/ modules (and their child directories) whose events are not in the
@@ -651,9 +644,6 @@ SERVER_MODULES_OUTSIDE_RAW_SDK = frozenset(
     {
         "agent_session_attach",
         "agent_session_stream",  # Existing attach events moved here; same wire family.
-        # cmux#66086: rides the owner's agent session attachment stream, dispatched
-        # beside agent-session-attach; same wire family.
-        "agent_session_host_call",
         "loopback_forward",
         "scripts",
         "terminal_snapshot",

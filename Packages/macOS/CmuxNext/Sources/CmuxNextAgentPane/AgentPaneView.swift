@@ -363,9 +363,11 @@ public final class AgentPaneView: NSView {
         // The page paints its own background with the theme's opacity;
         // WebKit's opaque backing would hide a translucent window's backdrop.
         // macOS has no public switch, so this uses WebKit's
-        // `_setDrawsBackground:` SPI through checked KVC (as `WebKitTab`
-        // does); without it the pane keeps WebKit's backing.
-        CheckedKVC.set("drawsBackground", to: false, on: webView)
+        // `_setDrawsBackground:` SPI through KVC, checked first (as
+        // `WebKitTab` does); without it the pane keeps WebKit's backing.
+        if webView.responds(to: NSSelectorFromString("_setDrawsBackground:")) {
+            webView.setValue(false, forKey: "drawsBackground")
+        }
         // Web Inspector and profiling for the pane in every build (Inspect Element, Cmd-Opt-I).
         webView.isInspectable = true
         model.onSaveFile = { [weak self] save in try await self?.savePanel.save(save, window: self?.window) ?? false }

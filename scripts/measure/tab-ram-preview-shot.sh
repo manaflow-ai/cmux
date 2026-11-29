@@ -83,7 +83,6 @@ ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$work/app/cmux NIGHT
 hdiutil detach "$mnt" >/dev/null; mnt=""
 "$side" make "$name" --from "$work/app/cmux NIGHTLY.app" --label "cmux tab RAM preview" >&2 || exit 3
 app="$("$side" path "$name")"
-eval "$("$side" cli-env "$name")"  # the copy's CLI at the copy, not the runner's acpmux
 "$side" launch "$name" --front -- --skip-onboarding >&2 || exit 3
 python3 scripts/measure/tab-ram-preview-shot.py --app "$app" --pid-file "$CMUX_SIDE_ROOT/$name/pid" \
   --control-socket "$("$side" socket "$name")" --harness "$harness" --cwd "$work/chats" --dmg "$dmg" \

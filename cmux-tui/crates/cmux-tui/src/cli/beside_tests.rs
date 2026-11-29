@@ -141,36 +141,3 @@ fn a_split_keeps_the_command_and_a_rename_carries_the_name() {
     assert_eq!(rename.as_ref().map(|r| r["name"].clone()), Some(json!("dev")));
     assert!(rename_params(&Map::new(), "ws_a", &json!({"tab_id": "tab_new"})).is_none());
 }
-
-#[test]
-fn a_browser_goes_right_after_the_agents_latest_tab_in_the_pane() {
-    let tabs = json!({"value": [
-        {"id": "tab_a", "index": 0, "focused": true, "extra": {}},
-        {"id": "tab_b", "index": 1, "focused": false, "extra": {"created_by": {"kind": "agent", "session": "s1"}}},
-        {"id": "tab_c", "index": 2, "focused": false, "extra": {"created_by": {"kind": "agent", "session": "s1"}}},
-        {"id": "tab_d", "index": 3, "focused": false, "extra": {"created_by": {"kind": "agent", "session": "s2"}}},
-    ]});
-    assert_eq!(anchor_tab(&tabs, Some("s1")).as_deref(), Some("tab_c"));
-}
-
-#[test]
-fn with_no_tab_of_its_own_a_browser_goes_right_after_the_selected_tab() {
-    let tabs = json!([
-        {"id": "tab_a", "index": 0, "focused": false},
-        {"id": "tab_b", "index": 1, "focused": true},
-        {"id": "tab_c", "index": 2, "focused": false},
-    ]);
-    assert_eq!(anchor_tab(&tabs, Some("s9")).as_deref(), Some("tab_b"));
-    assert_eq!(anchor_tab(&tabs, None).as_deref(), Some("tab_b"), "a person's terminal too");
-    assert_eq!(anchor_tab(&json!([]), Some("s9")), None, "an empty pane keeps the strip's end");
-}
-
-#[test]
-fn the_pane_read_names_the_landing_pane() {
-    let create = json!({"machine": "current", "session": "current", "url": "https://a.test/"});
-    let list = pane_tabs_params(create.as_object().unwrap(), "ws_a", "pane_right");
-    assert_eq!(
-        Value::Object(list),
-        json!({"machine": "current", "session": "current", "workspace": "ws_a", "pane": "pane_right"})
-    );
-}

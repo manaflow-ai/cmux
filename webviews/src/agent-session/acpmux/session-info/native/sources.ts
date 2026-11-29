@@ -1,10 +1,9 @@
 // Session Info's Sources, drawn by the App (SourcesSection.tsx): what the chat read, five then View
-// all N. A file opens in a tab (one outside the chat's folders as a path chip opens it,
-// sourcesSectionModel.ts `openSourceFile`); a link opens as one in the chat does (sessionInfoLinks.ts),
-// and a pull request's menu also opens its diff (View diff).
+// all N. A file in the chat's folder opens in a tab; a link opens beside the chat, and a pull
+// request's menu also opens its diff (View diff).
 import type { Translate } from "../../i18n";
 import type { SummarySource, SummarySourceKind } from "../../summary/sessionSummary";
-import { SOURCES_SHOWN, sourceLabels, sourcePath } from "../sourcesSectionModel";
+import { SOURCES_SHOWN, scopedPath, sourceLabels } from "../sourcesSectionModel";
 import type { NativeInfoActions, NativeInfoRow, NativeInfoSection } from "./model";
 import { nativeExternalUrl, safeExternalUrl } from "./links";
 import { extraFolderName } from "../../extraFolders";
@@ -23,7 +22,7 @@ export type SourcesInput = {
   sources: readonly SummarySource[];
   /// The folders the chat sees beside its own (acpmux `additionalDirectories`), listed first.
   folders?: readonly string[];
-  /// The chat's folder, which a relative file path is under.
+  /// The chat's folder: a file outside it does not open.
   cwd?: string;
   onOpenFile?: (path: string) => unknown;
   onOpenBeside?: (url: string) => void;
@@ -69,7 +68,7 @@ export function sourcesSection(
   });
   const labels = sourceLabels(t, sources);
   const sourceRows = shown.map((source, index): NativeInfoRow => {
-    const path = source.kind === "file" ? sourcePath(source.label, cwd) : undefined;
+    const path = source.kind === "file" ? scopedPath(source.label, cwd) : undefined;
     const failure = path ? input.failures?.[path] : undefined;
     const row: NativeInfoRow = {
       id: source.image ? `image:${source.image.id}` : `${source.kind}:${source.url ?? source.label}`,

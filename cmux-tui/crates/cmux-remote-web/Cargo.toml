@@ -26,14 +26,3 @@ wasm-bindgen.workspace = true
 getrandom = { version = "0.3", features = ["wasm_js"] }
 getrandom-02 = { package = "getrandom", version = "0.2", features = ["js"] }
 
-# The daemon side of the handshake, native only: tests/daemon_interop.rs runs the browser client
-# against cmux-remote's own accept_secure_link, so a wire change on either side fails here.
-[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-async-trait.workspace = true
-bytes.workspace = true
-cmux-remote.workspace = true
-futures-util.workspace = true
-serde_json.workspace = true
-tokio.workspace = true
-# examples/ws_daemon.rs: the WebSocket front the browser test (webviews/test/remote-web-browser) dials.
-tokio-tungstenite.workspace = true

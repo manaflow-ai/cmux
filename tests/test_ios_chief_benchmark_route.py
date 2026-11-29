@@ -90,8 +90,8 @@ class ChiefBenchmarkRouteTests(unittest.TestCase):
         # Keep production exit propagation too; the unrelated app packaging needs
         # a real app and is deliberately outside this portable route test.
         status = script.index('if [[ "${test_status:-0}" -ne 0 ]]')
-        # The script's own DerivedData root line (a slot runner's root, else the kept one).
-        dd_root = script.index('dd_root="${CMUX_DERIVED_DATA_SLOT:-$kept_dd}"\n')
+        # The script's own DerivedData root line (a slot runner's root, else $work).
+        dd_root = script.index('dd_root="${CMUX_DERIVED_DATA_SLOT:-$work}"\n')
         dd_root_line = script[dd_root:script.index("\n", dd_root) + 1]
         harness = root / "route.sh"
         harness.write_text(
@@ -99,7 +99,6 @@ class ChiefBenchmarkRouteTests(unittest.TestCase):
             'mode="$1"; work="$2"; out="$3"; summary="$out/SUMMARY.md"\n'
             'device_type="test-device"; runtime="test-runtime"; reduce_motion=0\n'
             'note() { printf "%s\\n" "$*" | tee -a "$summary"; }\n'
-            'kept_dd="$work"\n'
             # The script's own sim_create (stock here: no worker helper in the env).
             + dd_root_line
             + script[script.index("# sim_create NAME"):script.index("# --- end sim_create")]

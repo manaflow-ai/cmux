@@ -13,15 +13,16 @@ built nothing and is passed over.
 --wait seconds; nothing when the run's build for a target ended without one (the push is then carried by
 the next point, which is forward-only: the same inputs would have failed this push's own build too).
 
-NO_SELF_WAITER: point-x86_64 waits for its own run's build job, not a `wait` on its own run. That waiter
-(POINT_AT_UPLOAD) held a runner through the build to skip the build job's 266-356 s delta save: 1,718
-runner-min over 206 runs 01-07Z on 2026-11-29 for 32 points.
+POINT_AT_UPLOAD: a push that builds runs `wait` on its own run too (`self-x86_64`), so point-x86_64 starts when
+the binary is uploaded instead of when the build job ends: the workspace delta pack and save after the upload
+took 266-356 s on 4 builds 09:00-10:18Z on 2026-11-28 (jobs 140947298764, 140939170962, 140932761510,
+140929057634), and the channel's next point waited for them.
 
 Every `find` lookup that fails prints nothing, and the push builds as before.
 
 WAIT_THROUGH_REFUSALS: a `wait` read that fails (a 403 for the cmux-bot App's spent hourly quota, a 5xx, a
 timeout) is one miss, and the wait polls again until its --wait budget, which outlasts the quota's hourly reset.
-It used to end the wait at once with nothing, so the point job skipped: run 46156562765's own-run waiter read
+It used to end the wait at once with nothing, so the point job skipped: run 46156562765's self-x86_64 read
 "API rate limit exceeded for installation" at 14:49:15Z on 2026-11-28, 6 s into a build that then uploaded,
 and its point never ran. No run pointed the channel from 13:11:58Z (d0e92049e) while merges landed every
 minute or so.

@@ -237,7 +237,7 @@ impl Hub {
         if ask.trim().is_empty() {
             return;
         }
-        let cwd = session.read_meta(|m| m.cwd.clone());
+        let cwd = session.meta().cwd;
         let fresh = {
             let mut all = tasks();
             match all.get_mut(&session.id) {

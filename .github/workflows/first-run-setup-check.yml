@@ -45,7 +45,6 @@ jobs:
   walk-fleet:
     name: first run setup walk submit (advisory)
     if: ${{ github.repository_owner == 'manaflow-ai' && (vars.CI_FIRST_RUN_SETUP_CHECK || '1') != '0' && (github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) }}
-    # The fork branch is never taken (the job's if needs manaflow-ai); it gives a fork run a hosted path (tests/test_ci_fork_runner_routing.py).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (linux-pickers-gone gateway)
     # The scheme-debug read waits up to 10 min for the head's app; the submit then ends in about a minute.
     timeout-minutes: 20
@@ -61,8 +60,6 @@ jobs:
           fetch-depth: 1
           sparse-checkout: |
             scripts/ci/fleet_compile_result.py
-            .gitmodules
-            scripts/ci/fleet_client_fetch.py
           sparse-checkout-cone-mode: false
       - name: Read the head's app from the build fleet
         id: app
@@ -90,7 +87,19 @@ jobs:
             # (as nightly-pr-build.yml and fleet-scheme-app.sh do).
             [[ -n "$CONTROLLER" ]] || { echo "::warning title=first run setup::no cmux-ci client and no controller; not judged"; exit 0; }
             fresh="$RUNNER_TEMP/fleet-client"; mkdir -p "$fresh"
-            python3 -I "$GITHUB_WORKSPACE/scripts/ci/fleet_client_fetch.py" fetch "$fresh" "$CONTROLLER"
+            curl -fsS -m 30 "$CONTROLLER/v1/client/manifest" -o "$fresh/manifest.json"
+            python3 -I - "$fresh" "$CONTROLLER" <<'PY'
+          import hashlib, json, sys, urllib.request
+          from pathlib import Path
+          root, controller = Path(sys.argv[1]), sys.argv[2]
+          for name, digest in json.loads((root / "manifest.json").read_text())["files"].items():
+              if "/" in name or name.startswith("."):
+                  raise SystemExit(f"bad client file name {name!r}")
+              data = urllib.request.urlopen(f"{controller}/v1/client/files/{name}", timeout=30).read()
+              if hashlib.sha256(data).hexdigest() != digest:
+                  raise SystemExit(f"{name}: sha256 mismatch")
+              (root / name).write_bytes(data)
+          PY
             printf '#!/bin/sh\nCMUX_CI_CONTROLLER=%q exec python3 -I %q "$@"\n' "$CONTROLLER" "$fresh/ci-client.py" > "$fresh/cmux-ci"
             chmod +x "$fresh/cmux-ci"
             client="$fresh/cmux-ci"

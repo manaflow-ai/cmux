@@ -9,15 +9,12 @@ import Testing
         try DriverParams(method: "page.goto", json: .object(fields))
     }
 
-    /// Untyped `throws`: a trailing closure's thrown type is inferred as `any Error`.
-    private func message(_ body: () throws -> Void) -> String? {
-        do {
+    private func message(_ body: () throws(DriverError) -> Void) -> String? {
+        do throws(DriverError) {
             try body()
             return nil
-        } catch let error as DriverError {
-            return error.message
         } catch {
-            return "unexpected error: \(error)"
+            return error.message
         }
     }
 

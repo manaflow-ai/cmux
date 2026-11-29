@@ -23,25 +23,6 @@ them and checks four legs per phone build:
 """
 
 from __future__ import annotations
-import os as _jd_os, sys as _jd_sys  # noqa: E402
-_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
-try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
-    import job_deadline  # noqa: E402
-except ImportError:  # a sparse or one-file checkout without the sibling: the same check, inline
-    class job_deadline:  # noqa: N801
-        _real = __import__("time").sleep
-
-        @staticmethod
-        def sleep(want, what="a GitHub API call", *, reset_at=None, sleep=None, **_kw):
-            import time as t
-            fn = sleep or t.sleep
-            end = int(float(_jd_os.environ.get("JOB_END_EPOCH") or 0))
-            if fn is job_deadline._real and end and t.time() + want > end - 90:
-                until = t.strftime("%H:%MZ", t.gmtime(reset_at or t.time() + want))
-                print(f"::error title=GitHub rate limit::{what}: rate-limited until {until}; not waiting {int(want)}s: "
-                      f"the job ends first (JOB_END_EPOCH). Rerun after {until}.", flush=True)
-                raise SystemExit(1)
-            fn(want)
 
 import argparse
 import json
@@ -88,12 +69,9 @@ def runs_request(repo: str, token: str) -> urllib.request.Request:
 RETRY_CODES = {403, 429, 500, 502, 503, 504}
 
 
-# The longest wait for GitHub's quota reset when no earlier list can answer instead. GitHub's rate limit window
-# is one hour, so x-ratelimit-reset is never further than that: waiting the whole window means a spent quota
-# delays the run instead of failing it. Run 46188049903 (feat-cmux-next 52f104fdd8) hit a spent quota with its
-# reset over the old 20 min bound and no cached list, and went red on a read, not on a phone. The job's
-# 75 min timeout covers this wait plus the retries.
-RESET_WAIT_MAX_S = 60 * 60 + 60
+# The longest wait for GitHub's quota reset when no earlier list can answer instead. The job's 30 min timeout
+# covers it plus the retries.
+RESET_WAIT_MAX_S = 20 * 60
 
 
 def fetch_runs(repo: str, token: str, *, opener=urllib.request.urlopen, sleep=time.sleep, now=time.time,
@@ -136,7 +114,7 @@ def fetch_runs(repo: str, token: str, *, opener=urllib.request.urlopen, sleep=ti
                     or not 0 <= left <= reset_wait_max):
                 raise SystemExit(f"::error::{why}") from None
             print(f"::warning::{why}; the quota resets in {int(left)} s, reading again then", file=sys.stderr)
-            job_deadline.sleep(left + 5, "runs read (rate limit)", sleep=sleep)
+            sleep(left + 5)
             reset_waited = True
 
 

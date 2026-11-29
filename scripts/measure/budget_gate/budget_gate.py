@@ -172,13 +172,10 @@ def markdown(title, rows, label, overrides):
     lines += ["| Stage | Budget p50 | Measured p50 | Verdict | From |", "| --- | ---: | ---: | --- | --- |"]
     for r in rows:
         measured = "–" if r["p50"] is None else f"{r['p50']:g} ms"
-        verdict = {"over": "**over**", "ok": "ok", "not measured": "**UNKNOWN** (no value)"}.get(r["verdict"], r["verdict"])
+        verdict = {"over": "**over**", "ok": "ok"}.get(r["verdict"], r["verdict"])
         lines.append(f"| {r['stage']} | {r['budget_ms']:g} ms | {measured} | {verdict} | {r['source']} |")
     over = [r["stage"] for r in rows if r["verdict"] == "over"]
-    unknown = [r["stage"] for r in rows if r["verdict"] == "not measured"]
     lines += ["", f"**Over budget: {', '.join(over)}**" if over else "Every measured stage is within budget."]
-    if unknown:
-        lines.append(f"**Unknown (no value, not judged): {', '.join(unknown)}**")
     return "\n".join(lines) + "\n"
 
 
@@ -222,9 +219,6 @@ def check(probe, source, out=None, summary=None, overrides=None):
         verdict, stage, reason = "fail", "nothing judged", "nothing judged: no stage was measured"
     else:
         verdict, stage, reason = "pass", None, "every measured stage is within its budget"
-    base["unknown"] = [r["stage"] for r in rows if r["verdict"] == "not measured"]
-    base["budgets_source"] = getattr(probe, "BUDGETS_SOURCE", None) if not getattr(probe, "BUDGETS_FALLBACK", None) \
-        else f"fallback: {probe.BUDGETS_FALLBACK}"
     record = dict(base, label=label, rows=rows, over=over, verdict=verdict, stage=stage,
                   last_stage_reached="judged", reason=reason,
                   suspect=_suspect(probe, source) if verdict == "fail" else None)
@@ -235,14 +229,6 @@ def check(probe, source, out=None, summary=None, overrides=None):
         with open(summary, "a") as f:
             f.write(text)
     print(text, end="")
-    fallback = getattr(probe, "BUDGETS_FALLBACK", None)
-    if fallback:
-        print(f"::warning title={tag}: budgets unknown::budgets unknown: {fallback}; judged on the probe's fallback budgets")
-    for r in rows:
-        if r["verdict"] == "not measured":
-            # Fail open, loudly: a stage with no value is UNKNOWN on its own line, never a quiet pass or a null.
-            print(f"::warning title={tag}: {r['stage']} unknown::{r['stage']} UNKNOWN: no value ({r['source']}); "
-                  f"its {r['budget_ms']:g} ms budget was not judged")
     if not measured:
         print(f"::error title={tag}::nothing judged: no stage was measured")
         return 2

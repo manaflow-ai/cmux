@@ -3,9 +3,7 @@
 
 use super::super::Response;
 use super::*;
-use crate::tree_reply_text::LINES_WRITTEN_KEY;
 use proptest::prelude::*;
-use serde_json::Value;
 
 /// Keys near `lines_written_before_read` in order, keys that need escapes, and the key itself.
 fn key() -> impl Strategy<Value = String> {

@@ -7,12 +7,10 @@ over its 5 s bound, 4.0 s of it the second try's plan of the tree the first try 
 
 Times hot-verify.py's snapshot(REPO) in this process, ROUNDS times per arm, the arms alternated: the part of plan()
 that resolves a dir: source to a commit, all of what this change touches (plan's merge-base and rule reads are the
-same in every arm, and a shallow CI checkout has no base to merge with):
-  before  CMUX_HOT_VERIFY_KEEP_INDEX=0: each snapshot through a throwaway copy of the index (as until cmux#65678)
-  kept    the kept index copy (hot-verify.py kept_index) with a bare `add -A` (CMUX_HOT_VERIFY_STATUS_ADD=0, as
-          until add_changed): its untracked walk visits every path, which git's untracked cache never serves
-  after   the kept copy, `git status` (the untracked cache) naming what `add -A` stages (add_changed)
-The kept arms' copies are made once before the rounds (the after arm's first-use cost is the `first` sample).
+same in both arms, and a shallow CI checkout has no base to merge with):
+  before  CMUX_HOT_VERIFY_KEEP_INDEX=0: each snapshot through a throwaway copy of the index (as until this change)
+  after   the kept index copy (hot-verify.py kept_index), made once before the rounds (its first-use cost is the
+          `first` sample)
 Each arm has its own scratch CMUX_HOT_VERIFY_CACHE. Nothing in REPO changes. Prints one JSON document; with OUT,
 writes it there too.
 
@@ -44,12 +42,9 @@ def load():
     return module
 
 
-ARMS = {"before": ("0", "0"), "kept": ("1", "0"), "after": ("1", "1")}  # (KEEP_INDEX, STATUS_ADD)
-
-
-def timed(hv, repo: Path, cache: Path, arm: str) -> float:
+def timed(hv, repo: Path, cache: Path, keep: bool) -> float:
     os.environ["CMUX_HOT_VERIFY_CACHE"] = str(cache)
-    os.environ["CMUX_HOT_VERIFY_KEEP_INDEX"], os.environ["CMUX_HOT_VERIFY_STATUS_ADD"] = ARMS[arm]
+    os.environ["CMUX_HOT_VERIFY_KEEP_INDEX"] = "1" if keep else "0"
     began = time.monotonic()
     hv.snapshot(repo)
     return round((time.monotonic() - began) * 1000, 1)
@@ -65,13 +60,12 @@ def main() -> int:
     hv = load()
     hv.hot()  # its import is not the plan phase's
     with tempfile.TemporaryDirectory(prefix="app-try-plan-") as scratch:
-        caches = {arm: Path(scratch) / arm for arm in ARMS}
-        first = timed(hv, repo, caches["after"], "after")
-        timed(hv, repo, caches["kept"], "kept")
-        samples: dict[str, list[float]] = {arm: [] for arm in ARMS}
+        caches = {arm: Path(scratch) / arm for arm in ("before", "after")}
+        first = timed(hv, repo, caches["after"], True)
+        samples: dict[str, list[float]] = {"before": [], "after": []}
         for _ in range(args.rounds):
-            for arm in ARMS:
-                samples[arm].append(timed(hv, repo, caches[arm], arm))
+            for arm in ("before", "after"):
+                samples[arm].append(timed(hv, repo, caches[arm], arm == "after"))
     report = {"schema": 1, "repo": str(repo), "files": len(hv.git(repo, "ls-files", "-z").split("\0")),
               "host": platform.node(), "os": platform.platform(), "rounds": args.rounds, "first_ms": first,
               "samples_ms": samples, "p50_ms": {arm: statistics.median(v) for arm, v in samples.items()}}

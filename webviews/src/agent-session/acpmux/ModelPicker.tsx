@@ -75,7 +75,6 @@ import { CloudServedContext, cloudPickerState, cloudPickerFamily, cloudPickerRea
 import { pickerHeightBounds, cloudPickerFloor, rememberLocalPickerHeight } from "./modelPickerLayout";
 import { focusRoute } from "../../ui/focusRoute";
 import { intl } from "../../ui/intl";
-import { Button } from "../../ui/Button";
 type ModelChoice = {
   id: string;
   name: string;
@@ -486,8 +485,7 @@ const ModelRow = memo(function ModelRow({
       </PickerOption>
       {update}
       <span className="pointer-events-none absolute right-1.5 flex items-center">
-        <Button
-          bare
+        <button
           type="button"
           className={`acpmux-mp-favorite pointer-events-auto grid size-6 cursor-default place-items-center rounded-control border-0 bg-transparent p-0 text-muted hover:text-fg ${favorite ? "" : "invisible group-hover:visible focus-visible:visible"}`}
           aria-label={starLabel}
@@ -496,7 +494,7 @@ const ModelRow = memo(function ModelRow({
           onClick={() => onStar(modelId)}
         >
           <StarGlyph filled={favorite} size={14} />
-        </Button>
+        </button>
         {checked && (
           <span className="grid size-6 place-items-center text-muted">
             <CheckIcon />
@@ -876,19 +874,6 @@ export function ModelPicker(props: ModelPickerProps) {
   );
   const currentEntry = harnesses.find((entry) => entry.ids.includes(harness ?? ""));
   const current = currentEntry ?? harnesses[0];
-  // The chip draws one harness: the one a switch to another harness is starting (or holds for the
-  // next prompt), else the running one. The menu opens on that same harness, lists its models and
-  // checks no row of the harness being left: chip, rail and list never disagree (cmux#66540: a
-  // switch from OpenCode drew "Claude Code" on the chip over OpenCode's tab with Beam Free checked).
-  // A switch the summary already runs (harnessSwitch.ts names the target as the chat's harness, with
-  // its picked model) draws that model: a launch profile folded into its family's tab
-  // ("Claude Code SR2 internal") is in no tab's ids, and drew its harness name until the session
-  // answered (#65875). Only a switch the summary does not name yet (a harness set up first) draws
-  // its target harness.
-  const switchingTo =
-    switching && switching.harness !== harness && !current?.ids.includes(switching.harness) ? switching : undefined;
-  const switchEntry = switchingTo ? harnesses.find((entry) => entry.ids.includes(switchingTo.harness)) : undefined;
-  const chipEntry = switchingTo ? switchEntry : current;
   const currentCloudUnavailable =
     !!cloudServed && (!currentEntry || (cloudNeedsConnection(currentEntry) && !cloudDisconnected(currentEntry)));
   // The rail's first tab lists the starred models of every harness; each row keeps its harness.
@@ -1115,13 +1100,11 @@ export function ModelPicker(props: ModelPickerProps) {
   }, [quickOpen, focusPrompt]);
   const show = useCallback(() => {
     // A held pick of another harness opens on its tab: the picker shows what the next message runs.
-    // A switch under way opens on its target, the harness the chip names.
-    const opensOn = heldEntry ?? switchEntry;
-    setSelectedHarness(opensOn?.id ?? harness ?? current?.id);
+    setSelectedHarness(heldEntry?.id ?? harness ?? current?.id);
     setActiveHarness(
       Math.max(
         0,
-        railHarnesses.findIndex((entry) => (opensOn ? entry === opensOn : entry.ids.includes(harness ?? ""))),
+        railHarnesses.findIndex((entry) => (heldEntry ? entry === heldEntry : entry.ids.includes(harness ?? ""))),
       ),
     );
     setQuery("");
@@ -1140,7 +1123,7 @@ export function ModelPicker(props: ModelPickerProps) {
     setOpen(true);
     if (open) search.current?.focus();
     else trigger.current?.focus();
-  }, [current, harness, heldEntry, switchEntry, lang, open, props.model, railHarnesses]);
+  }, [current, harness, heldEntry, lang, open, props.model, railHarnesses]);
   const showRef = useRef(show);
   useLayoutEffect(() => {
     showRef.current = show;
@@ -1217,8 +1200,8 @@ export function ModelPicker(props: ModelPickerProps) {
     return () => window.removeEventListener("keydown", key);
   }, [quick, open, quickOpen, parked]);
   useEffect(() => {
-    if (!open) setSelectedHarness(switchEntry?.id ?? harness);
-  }, [harness, switchEntry?.id, open]);
+    if (!open) setSelectedHarness(harness);
+  }, [harness, open]);
   useEffect(() => {
     if (active >= rowCount) setActive(Math.max(rowCount - 1, 0));
   }, [active, rowCount]);
@@ -1727,7 +1710,9 @@ export function ModelPicker(props: ModelPickerProps) {
     if (!event.defaultPrevented && event.target === event.currentTarget)
       keyDown(event as unknown as ReactKeyboardEvent<HTMLInputElement>);
   };
-  // Browsing another harness in the open menu changes neither the chip's mark nor its name.
+  // The chip draws one harness: the one a switch to another harness is starting, else the running
+  // one. Browsing another harness in the open menu changes neither its mark nor its name.
+  const switchingTo = switching && !current?.ids.includes(switching.harness) ? switching : undefined;
   // A folder profile draws its own mark (its icon or family), as its rail tab does, not its id's.
   // A switch draws its target's mark: the one it names, else that harness's own.
   const switchingMark = switchingTo
@@ -1754,9 +1739,6 @@ export function ModelPicker(props: ModelPickerProps) {
   const chipHarness = face.mark;
   const detail = reasoningMenu === "separate" && layoutEffort ? undefined : face.detail;
   const detailShort = detail ? face.detailShort : undefined;
-  // The person's level the start model lacks: drawn as theirs, marked, its title saying why.
-  const unfit = detail ? face.detailUnfit : undefined;
-  const unfitAttrs = unfit ? { "data-effort-unfit": "", title: unfit } : {};
   const forkText = held ? t("picker.forkNext", { harness: held.name }) : undefined;
   const chipLabel = face.name;
   // The controls row's forms of the chip (composerRowFit.ts); a switch draws its target's name whole.
@@ -1812,12 +1794,7 @@ export function ModelPicker(props: ModelPickerProps) {
   const asIcon = showChipIcon ? "" : " icon";
   const effortFace = detail && (
     <>
-      <span
-        className="acpmux-model-detail"
-        data-fit-part="effort"
-        data-fit-forms={detailShort ? "full" : "full short"}
-        {...unfitAttrs}
-      >
+      <span className="acpmux-model-detail" data-fit-part="effort" data-fit-forms={detailShort ? "full" : "full short"}>
         {detail}
       </span>
       {detailShort && (
@@ -1826,7 +1803,6 @@ export function ModelPicker(props: ModelPickerProps) {
           data-fit-part="effort"
           data-fit-forms="short"
           data-label={detailShort}
-          {...unfitAttrs}
         />
       )}
     </>
@@ -1934,9 +1910,8 @@ export function ModelPicker(props: ModelPickerProps) {
               }}
               menu={{
                 ...quick,
-                // The running session's Fast and levels are the harness being left's, not the switch's.
-                ...(currentCloudUnavailable || switchingTo ? { fast: undefined } : {}),
-                ...(quickEffort && !currentCloudUnavailable && !switchingTo
+                ...(currentCloudUnavailable ? { fast: undefined } : {}),
+                ...(quickEffort && !currentCloudUnavailable
                   ? {
                       effort: {
                         ...quickEffort,
@@ -1961,10 +1936,10 @@ export function ModelPicker(props: ModelPickerProps) {
                 ...(!cloudServed && props.setup ? { setup: props.setup } : {}),
                 // This harness's top models, the running one among them; a signed-out harness lists none.
                 models:
-                  modelsNeeded && chipEntry && listsModels(chipEntry)
+                  modelsNeeded && current && listsModels(current)
                     ? quickSections(
-                        chipEntry,
-                        switchingTo ? undefined : props.model,
+                        current,
+                        props.model,
                         (model) => !model.unavailable || !!model.codexUpdateVersion,
                         lang,
                       ).shown.map((model) => quickRow("", model))
@@ -1972,31 +1947,27 @@ export function ModelPicker(props: ModelPickerProps) {
                 // The running model's row: an alias row ("opus") whose release the session reports
                 // ("claude-opus-5-5") is the running one. Matched on the raw id alone, no row ran:
                 // the Effort column showed the first row's levels and a level pick switched model.
-                current:
-                  currentCloudUnavailable || switchingTo
-                    ? undefined
-                    : (props.predictedModel ??
-                      (modelsNeeded &&
-                      props.model &&
-                      current &&
-                      !current.models.some((model) => model.id === props.model)
-                        ? (current.models.find((model) => model.release === props.model)?.id ?? props.model)
-                        : props.model)),
-                ...(picksOwnModel(chipEntry?.family) ? { ownModel: true } : {}),
+                current: currentCloudUnavailable
+                  ? undefined
+                  : (props.predictedModel ??
+                    (modelsNeeded && props.model && current && !current.models.some((model) => model.id === props.model)
+                      ? (current.models.find((model) => model.release === props.model)?.id ?? props.model)
+                      : props.model)),
+                ...(picksOwnModel(current?.family) ? { ownModel: true } : {}),
                 onModel: (id) => {
                   quickPicked.current = true;
                   onLand(id);
                 },
                 inlineEffort: onCombo !== undefined,
                 onModelEffort: (id, effort) => {
-                  if (chipEntry) pickQuickToPrompt({ id, name: id, family: chipEntry.id, effort });
+                  if (current) pickQuickToPrompt({ id, name: id, family: current.id, effort });
                 },
                 search: { find: quickSearch, pick: pickQuickToPrompt },
                 ...(quickFamilies
                   ? {
                       families: {
                         list: quickFamilies,
-                        current: switchingTo ? switchEntry?.id : cloudServed ? currentEntry?.id : current?.id,
+                        current: cloudServed ? currentEntry?.id : current?.id,
                         onPick: pickQuickToPrompt,
                         ...(onAddAgent ? { onAddHarness: onAddAgent } : {}),
                         ...(forkHarnesses || (!harnessFixed && onHarness) ? { onLaunch: pickProfile } : {}),
@@ -2194,14 +2165,14 @@ export function ModelPicker(props: ModelPickerProps) {
               <output className="acpmux-mp-auth flex flex-none items-center gap-2 border-b-[0.5px] border-edge px-3 py-2 text-detail text-muted">
                 <span className="min-w-0 flex-1">{sessionAuthText}</span>
                 {canSessionLogin(props.sessionAuth) && props.onSessionLogin && (
-                  <Button bare type="button" className="acpmux-mp-auth-action" onClick={() => props.onSessionLogin?.()}>
+                  <button type="button" className="acpmux-mp-auth-action" onClick={() => props.onSessionLogin?.()}>
                     {authLoginText(props.sessionAuth, t)}
-                  </Button>
+                  </button>
                 )}
                 {props.onSessionAuthRefresh && (
-                  <Button bare type="button" className="acpmux-mp-auth-action" onClick={props.onSessionAuthRefresh}>
+                  <button type="button" className="acpmux-mp-auth-action" onClick={props.onSessionAuthRefresh}>
                     {t("harnesses.checkAgain")}
-                  </Button>
+                  </button>
                 )}
               </output>
             )}
@@ -2234,8 +2205,7 @@ export function ModelPicker(props: ModelPickerProps) {
                 keyboard={keyDown}
               />
               {catalogRefresh && (
-                <Button
-                  bare
+                <button
                   type="button"
                   className="grid size-7 flex-none cursor-default place-items-center rounded-control border-0 bg-transparent p-0 text-muted hover:bg-hover hover:text-fg"
                   data-refresh-status={refreshStatus}
@@ -2249,7 +2219,7 @@ export function ModelPicker(props: ModelPickerProps) {
                   ) : (
                     <Icon name="action.reload" size={14} />
                   )}
-                </Button>
+                </button>
               )}
             </div>
             <ScrollArea fade className="min-h-0 flex-1" viewportClassName={MODELS_VIEWPORT}>
@@ -2265,8 +2235,7 @@ export function ModelPicker(props: ModelPickerProps) {
                   <div className="acpmux-mp-folder-profiles mb-1 border-b-[0.5px] border-edge pb-1">
                     <div className="px-2 py-1 text-detail text-muted">{t("picker.thisFolder")}</div>
                     {folderProfiles.map((entry) => (
-                      <Button
-                        bare
+                      <button
                         type="button"
                         key={`folder-profile:${entry.id}`}
                         className={`acpmux-mp-row ${modelRow} ${rowFill(selectedHarness === entry.id)}`}
@@ -2278,7 +2247,7 @@ export function ModelPicker(props: ModelPickerProps) {
                       >
                         <span className="acpmux-menu-label flex-1 truncate">{entry.name}</span>
                         {folderNote(entry) && <span className="acpmux-quick-value">{folderNote(entry)}</span>}
-                      </Button>
+                      </button>
                     ))}
                   </div>
                 )}
@@ -2303,8 +2272,7 @@ export function ModelPicker(props: ModelPickerProps) {
                   !starredView &&
                   (cloudDisconnected(selected) || (!signInNote && offersLinkedClaudeConnect(selected))) &&
                   signInAction && (
-                    <Button
-                      bare
+                    <button
                       type="button"
                       className={`acpmux-mp-row acpmux-mp-login ${modelRow} ${rowFill(false)} !h-auto py-1`}
                       data-cloud-connect=""
@@ -2319,20 +2287,19 @@ export function ModelPicker(props: ModelPickerProps) {
                         </span>
                         {signInNote && <span className="text-detail text-muted">{signInNote}</span>}
                       </span>
-                    </Button>
+                    </button>
                   )}
                 {selected && !searching && !starredView && missingHere(selected) ? (
                   <>
                     <div className={emptyNote}>{t("harnesses.notInstalledNamed", { agent: selected.name })}</div>
                     {onAddAgent && (
-                      <Button
-                        bare
+                      <button
                         type="button"
                         className={`acpmux-mp-row acpmux-mp-login ${modelRow} ${rowFill(false)}`}
                         onClick={addHarness}
                       >
                         <span className="acpmux-menu-label flex-1 truncate">{t("harnesses.install")}</span>
-                      </Button>
+                      </button>
                     )}
                   </>
                 ) : selected && !searching && !starredView && signInNote && !cloudDisconnected(selected) ? (
@@ -2344,8 +2311,7 @@ export function ModelPicker(props: ModelPickerProps) {
                     )}
                     {signInAction && pickerState(selected) === "unsupported" ? (
                       // Cloud cannot run it yet: the Connect row's second line says so, spaced as "Not connected".
-                      <Button
-                        bare
+                      <button
                         type="button"
                         className={`acpmux-mp-row acpmux-mp-login ${modelRow} ${rowFill(false)} !h-auto py-1`}
                         data-cloud-connect=""
@@ -2363,11 +2329,10 @@ export function ModelPicker(props: ModelPickerProps) {
                             {t("picker.cloud.comingSoon")}
                           </span>
                         </span>
-                      </Button>
+                      </button>
                     ) : (
                       signInAction && (
-                        <Button
-                          bare
+                        <button
                           type="button"
                           className={`acpmux-mp-row acpmux-mp-login ${modelRow} ${rowFill(false)}`}
                           onClick={() => {
@@ -2378,7 +2343,7 @@ export function ModelPicker(props: ModelPickerProps) {
                           <span className="acpmux-menu-label flex-1 truncate">
                             {signInAction.label ?? t("harness.logIn")}
                           </span>
-                        </Button>
+                        </button>
                       )
                     )}
                     {pickerState(selected) === "unsupported" && !signInAction && (
@@ -2394,17 +2359,15 @@ export function ModelPicker(props: ModelPickerProps) {
                       : (selected.folder?.diagnostic ?? unavailableText)}
                   </div>
                 ) : selectedOther && selected.folder?.state === "needs-enable" ? (
-                  <Button
-                    bare
+                  <button
                     type="button"
                     className={`acpmux-mp-row ${modelRow} ${rowFill(false)}`}
                     onClick={() => enableProfile(selected)}
                   >
                     <span className="acpmux-menu-label flex-1 truncate">{t("harness.enable")}</span>
-                  </Button>
+                  </button>
                 ) : selectedOther && selected.folder && visible.length === 0 && !query ? (
-                  <Button
-                    bare
+                  <button
                     type="button"
                     className={`acpmux-mp-row ${modelRow} ${rowFill(false)}`}
                     onClick={() => {
@@ -2413,7 +2376,7 @@ export function ModelPicker(props: ModelPickerProps) {
                     }}
                   >
                     <span className="acpmux-menu-label flex-1 truncate">{t("picker.newChat")}</span>
-                  </Button>
+                  </button>
                 ) : visible.length === 0 ? (
                   <div className={emptyNote}>
                     {starredView && !query
@@ -2490,8 +2453,7 @@ export function ModelPicker(props: ModelPickerProps) {
                   />
                 )}
                 {olderCount > 0 && !(selectedOther && selected?.folder && visible.length === 0) && (
-                  <Button
-                    bare
+                  <button
                     type="button"
                     className={`acpmux-mp-older ${modelRow} ${rowFill(false)} text-muted`}
                     aria-expanded={olderOpen}
@@ -2502,7 +2464,7 @@ export function ModelPicker(props: ModelPickerProps) {
                     <span className={`flex-none ${olderOpen ? "rotate-180" : ""}`} aria-hidden="true">
                       <ChevronIcon />
                     </span>
-                  </Button>
+                  </button>
                 )}
               </PickerOptionList>
             </ScrollArea>
@@ -2513,8 +2475,7 @@ export function ModelPicker(props: ModelPickerProps) {
               update && (
                 <div className="acpmux-mp-update flex flex-none items-center gap-1 border-t-[0.5px] border-edge p-1.5 pl-2.5">
                   <span className="min-w-0 flex-1 truncate text-detail text-muted">{updateText}</span>
-                  <Button
-                    bare
+                  <button
                     type="button"
                     className={`acpmux-mp-update-run ${updateButton} ${rowFill(false)}`}
                     onClick={() => {
@@ -2523,15 +2484,14 @@ export function ModelPicker(props: ModelPickerProps) {
                     }}
                   >
                     {t("harness.update")}
-                  </Button>
-                  <Button
-                    bare
+                  </button>
+                  <button
                     type="button"
                     className={`acpmux-mp-update-skip ${updateButton} ${rowFill(false)}`}
                     onClick={update.skip}
                   >
                     {t("harness.skipVersion")}
-                  </Button>
+                  </button>
                 </div>
               )
             )}
@@ -2549,8 +2509,7 @@ export function ModelPicker(props: ModelPickerProps) {
               fastMode &&
               (!reasoningMenu || fastLocked) && (
                 <div className="flex-none border-t-[0.5px] border-edge p-1.5">
-                  <Button
-                    bare
+                  <button
                     type="button"
                     className={`acpmux-mp-fast ${modelRow} ${rowFill(false)} justify-between`}
                     aria-pressed={fastModeIsOn(fastMode)}
@@ -2561,7 +2520,7 @@ export function ModelPicker(props: ModelPickerProps) {
                     <span className="text-detail text-dim">
                       {fastModeIsOn(fastMode) ? fastMode.onLabel : fastMode.offLabel}
                     </span>
-                  </Button>
+                  </button>
                 </div>
               )
             )}

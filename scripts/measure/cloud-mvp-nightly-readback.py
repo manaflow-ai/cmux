@@ -42,8 +42,6 @@ lkr = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(lkr)
 
 SETTINGS = {"experiments.cloudToggle": True, "cloud.autoCloud": True}
-# The server's plan answer for this run (server_plan), for the failure line.
-PLAN: dict = {}
 
 
 def set_dotted(root: dict, key: str, value) -> None:
@@ -64,20 +62,6 @@ def prepare(app: Path, config: Path, out: Path) -> int:
     print(f"CMR settings {' '.join(f'{k}={json.dumps(v)}' for k, v in SETTINGS.items())} in the copy's own cmux-next.json")
     sys.path.insert(0, str(ROOT / "scripts" / "ci"))
     import cmux_next_pair_e2e as e2e  # noqa: E402  (the Mac token store's path and format)
-    with open(app / "Contents" / "Info.plist", "rb") as handle:
-        bundle = plistlib.load(handle)["CFBundleIdentifier"]
-    # The copy's own file keychain, before its first launch. A fleet step runs with its own empty HOME, so the
-    # copy (launched with that HOME) has no default keychain; its install key's first Keychain add, made with no
-    # UI, then answered -25308 (errSecInteractionNotAllowed) and the Cloud machine list failed credential.mint_failed
-    # (run 46226940184, NIGHTLY 4621784168701: "no Runs On control"). The pair rig met the same and keeps a
-    # keychain of its own (RigKeychain); the readback takes it. A person's own shell (the account's HOME) keeps the
-    # account's keychains, as before.
-    if os.path.realpath(os.path.expanduser("~")) != os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir):
-        try:
-            print(f"CMR keychain: {rig_keychain(e2e, app, bundle).start()}")
-        except SystemExit as stop:
-            print(f"CMR FAIL rig: keychain: {stop.code}")
-            return 3
     try:
         session = e2e.signin_session()
         if session is None:
@@ -99,24 +83,6 @@ def prepare(app: Path, config: Path, out: Path) -> int:
     return 0
 
 
-def rig_keychain(e2e, app: Path, bundle: str):
-    """The copy's own keychain (cmux_next_pair_e2e.RigKeychain), in a folder next to the copy."""
-    return e2e.RigKeychain(str(app), bundle=bundle, label="cloudmvp")
-
-
-def keychain_end(app: Path) -> int:
-    """The copy's keychain goes and the step HOME's search list and default come back (a no-op when prepare set
-    none up); before the copy's folder is removed."""
-    sys.path.insert(0, str(ROOT / "scripts" / "ci"))
-    import cmux_next_pair_e2e as e2e  # noqa: E402
-    try:
-        with open(app / "Contents" / "Info.plist", "rb") as handle:
-            bundle = plistlib.load(handle)["CFBundleIdentifier"]
-    except (OSError, KeyError, plistlib.InvalidFileException):
-        return 0  # no copy, so prepare never made its keychain
-    return 0 if rig_keychain(e2e, app, bundle).end() else 1
-
-
 BLOCKED = ["Sign In to Use Cloud", "Start Free Trial", "Set Up Cloud", "Cloud Hours Used Up", "Trial Ended",
            "Trials Full Today", "Could Not Move", "Paused While This Mac Slept"]
 STARTS = ["Starting Here", "Cloud Ready", "Moving to Cloud", "In Cloud"]
@@ -125,8 +91,6 @@ PROMPTS = {"auto": ("Spell the word ocean backwards in capital letters. Reply wi
 
 
 UNSIGNED = False
-# The copy under test (run): its app path and pid, for app_trust.
-COPY: dict = {}
 
 
 class ProductFailure(Exception):
@@ -297,25 +261,12 @@ def new_tab_page(sock: str, pid: int, folder: str) -> dict:
     """A terminal on FOLDER, then the person's Cmd-N there: the New Tab page, which inherits the terminal's folder."""
     made = lkr.rpc(sock, "action.run", {"action": "newTab", "cwd": folder, "focus": True}, timeout=30)
     time.sleep(3)
-    windows = [window_brief(w) for w in lkr.windows_of(pid)]
     wid = window_id(pid)
     key = lkr.cua("hotkey", {"pid": pid, "window_id": wid, "keys": ["cmd", "n"]})
     page = lkr.wait_for(lambda: (lambda seen: seen if composer(seen) and has_text(seen, "Runs On") else None)(nodes(pid)), 40, step=1)
     if not page:
         page = lkr.wait_for(lambda: (lambda seen: seen if composer(seen) else None)(nodes(pid)), 10, step=1)
-    return {"terminal": made, "cmd_n": key, "cmd_n_window": wid, "windows": windows, "seen": page or nodes(pid)}
-
-
-def window_brief(window: dict) -> dict:
-    """What decides which window a key goes to: id, title, on screen, key, size."""
-    bounds = window.get("bounds") or {}
-    return {"id": window.get("window_id"), "title": str(window.get("title") or "")[:60],
-            "on_screen": window.get("is_on_screen"), "key": window.get("is_key"),
-            "size": [bounds.get("width"), bounds.get("height")]}
-
-
-def windows_note(step: dict) -> str:
-    return f"Cmd-N went to window {step.get('cmd_n_window')} of {step.get('windows')}"
+    return {"terminal": made, "cmd_n": key, "seen": page or nodes(pid)}
 
 
 def send_prompt(pid: int, seen: list, text: str) -> dict:
@@ -367,171 +318,6 @@ def pick_runs_on(pid: int, seen: list, label: str) -> dict:
     return {"picked": label, "role": radio.get("role"), "reply": reply}
 
 
-# errSecInteractionNotAllowed: the keychain the copy's process reaches is locked in its session, so the call could only
-# prompt (LoginKeychain.withoutUI turns the prompt into this status). Run 46226940184 on cmux11s: the install token mint
-# answered keychain(-25308) and this script called the missing Runs On control a product failure.
-KEYCHAIN_LOCKED_MARKS = ("-25308", "User interaction is not allowed")
-
-
-def keychain_locked(gate: dict) -> str:
-    """Why the gate is the rig's when the copy's Keychain was locked in its session (else empty).
-
-    The step's own login keychain (`step_keychain` in the .sh) is made and unlocked before launch, so a -25308 here
-    means the Mac's session refused it anyway: a person's Mac, unlocked at login, does not answer it."""
-    text = json.dumps(gate.get("machines") or {}) + json.dumps(gate.get("auth") or {})
-    if any(mark in text for mark in KEYCHAIN_LOCKED_MARKS):
-        return ("the copy's Keychain is locked in its session (errSecInteractionNotAllowed, -25308), so it could not "
-                "mint its install token: the display Mac's keychain, not the app")
-    return ""
-
-
-def cloud_gate(sock: str) -> dict:
-    """What the copy's Cloud account read when AutoCloud stayed off: signed in, machine list loaded, its error.
-
-    The page asks cloud.plan.get only once the list loaded (AgentPaneCloudMachines+App.swift), so a list that
-    never loaded leaves the plan unknown and AutoCloud off even on an active plan."""
-    auth = lkr.rpc(sock, "auth.status", timeout=15)
-    machines = lkr.rpc(sock, "cloud.machines", timeout=15)
-    gate = {"auth": {k: auth.get(k) for k in ("signed_in", "restoring", "email", "team_id", "backend",
-                                               "cloud_environment", "cloud_unavailable", "error")},
-            "machines": {"loaded": machines.get("loaded"), "count": len(machines.get("machines") or []),
-                         "last_error": machines.get("last_error"), "error": machines.get("error")}}
-    if auth.get("error"):
-        cause = f"auth.status did not answer ({auth['error']})"
-    elif not auth.get("signed_in"):
-        cause = "the app is not signed in to Cloud (" + ("restoring" if auth.get("restoring") else "signed out") + ")"
-    elif auth.get("cloud_unavailable"):
-        cause = f"Cloud is unavailable to the app: {auth['cloud_unavailable']}"
-    elif machines.get("error"):
-        cause = f"cloud.machines did not answer ({machines['error']})"
-    elif not machines.get("loaded") or machines.get("last_error"):
-        cause = ("the Cloud machine list never loaded, so the page never read the plan"
-                 + (f" (last error: {machines['last_error']})" if machines.get("last_error") else ""))
-    else:
-        cause = (f"signed in as {auth.get('email')} (team {auth.get('team_id')}) with the machine list loaded, so "
-                 "cloud.plan.get answered a plan that is not active for this team")
-    if "Mac app connected" in str(machines.get("last_error") or ""):
-        gate["app_trust"] = app_trust(COPY.get("app"), COPY.get("pid"))
-        cause += f"; app trust: {trust_text(gate['app_trust'])}"
-    gate["cause"] = cause
-    print(f"CMR cloud gate: {json.dumps(gate)}", flush=True)
-    return gate
-
-
-def server_plan(sock: str, store: Path | None) -> dict:
-    """The Cloud plan the server answers this copy's account, read-only: `POST {backend}/v1/read cloud.plan.get` with the
-    access token the copy traded into its own token store (the op the page and CloudService.readPlan ask). The Runs On
-    control mounts only on `plan_state` `active` (AgentPaneCloudPlan.swift, autoCloud.ts), so a run that misses it names
-    the account's plan, not a guess. The token goes in no argv, log or artifact; only the plan fields are kept."""
-    import urllib.error
-    import urllib.request
-    plan: dict = {"source": "cloud.plan.get"}
-    try:
-        auth = lkr.rpc(sock, "auth.status", timeout=15)
-        backend = (auth.get("backend") or "").rstrip("/")
-        plan["backend"] = backend or None
-        token = json.loads(store.read_text() or "{}").get("accessToken") if store and store.is_file() else None
-        if not backend or not token:
-            plan["error"] = "no backend" if not backend else "no access token in the copy's token store"
-            return plan
-        teams = [auth.get("team_id"), None] if auth.get("team_id") else [None]
-        for team in teams:
-            headers = {"authorization": f"Bearer {token}", "content-type": "application/json"}
-            if team:
-                headers["x-cmux-team"] = team
-            request = urllib.request.Request(f"{backend}/v1/read", data=json.dumps({"op": "cloud.plan.get", "params": {}}).encode(),
-                                             headers=headers, method="POST")
-            try:
-                with urllib.request.urlopen(request, timeout=20) as response:
-                    body = json.loads(response.read() or b"{}")
-                    plan["http"] = response.status
-            except urllib.error.HTTPError as error:
-                plan["http"] = error.code
-                plan["error"] = error.read(300).decode("utf-8", "replace")
-                if team:  # the app asks with its team (x-cmux-team); a refusal there is the one the page meets
-                    plan["team_refused"] = {"team": team, "http": error.code, "error": plan["error"]}
-                continue
-            value = body.get("value") if isinstance(body, dict) and "value" in body else body
-            value = value if isinstance(value, dict) else {}
-            plan.update({"team": team, "plan_state": value.get("plan_state"), "plan_id": value.get("plan_id"),
-                         "max_size": value.get("max_size")})
-            plan.pop("error", None)
-            break
-    except Exception as error:  # the plan line is evidence for the verdict, never the verdict
-        plan["error"] = f"{type(error).__name__}: {error}"
-    return plan
-
-
-def plan_text(plan: dict) -> str:
-    if plan.get("plan_state") is not None or plan.get("plan_id") is not None:
-        text = f"{plan.get('plan_state')} (plan_id {plan.get('plan_id')}, max_size {plan.get('max_size')})"
-        refused = plan.get("team_refused")
-        if refused and plan.get("team") is None:  # active only without the team the app sends
-            text += f" without a team; with team {refused['team']} the server answered HTTP {refused['http']}: {refused['error'][:200]}"
-        return text
-    return f"unread ({plan.get('error') or 'no plan_state in the reply'})"
-
-
-def _run(argv: list, timeout: float = 30) -> str:
-    import subprocess
-    try:
-        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
-        return (done.stdout or "") + (done.stderr or "")
-    except Exception as error:  # evidence only
-        return f"{type(error).__name__}: {error}"
-
-
-def team_of(path: Path) -> str:
-    """The Team ID `codesign -dv` names for PATH: a team, "not set" (ad hoc or unsigned) or the error."""
-    out = _run(["codesign", "-dv", str(path)])
-    found = re.search(r"^TeamIdentifier=(.+)$", out, re.M)
-    if found:
-        return found.group(1).strip()
-    if not path.exists():
-        return "missing"
-    return (out.strip().splitlines() or ["unread"])[-1][:160]
-
-
-def app_trust(app: str | None, pid: int | None) -> dict:
-    """Why the copy's daemon has no `credential` provider ("needs the cmux Mac app connected"): the app registers the
-    family only on a connection the daemon verified (cmux-tui server/app_trust.rs). A team-signed daemon takes only a
-    team code signature; an ad hoc app offers only its install key (FrontendInstallKeyStores.forApp), which only a
-    daemon with no team takes. So: the Team ID of the copy's app and of its bundled daemon, the executable the running
-    daemon of this copy was started from, and the app's own
-    cloud.relay log lines (CloudCredentialProvider.register). Read-only; run 46228594848 failed with no such facts."""
-    trust: dict = {}
-    if not app:
-        return {"error": "no copy app path"}
-    bundle = Path(app)
-    main = bundle / "Contents/MacOS"
-    exes = sorted(p for p in main.iterdir() if p.is_file()) if main.is_dir() else []
-    trust["app_team"] = team_of(exes[0]) if exes else "missing"
-    daemon = bundle / "Contents/Resources/bin/cmux"
-    trust["bundled_daemon_team"] = team_of(daemon)
-    ps = _run(["ps", "-axo", "pid=,ppid=,command="])
-    rows = [line.strip() for line in ps.splitlines() if "cmux-tui" in line or "/bin/cmux " in line or line.rstrip().endswith("/bin/cmux")]
-    ours = [row for row in rows if str(bundle) in row]
-    trust["daemons_of_copy"] = ours[:4]
-    trust["other_daemons"] = len(rows) - len(ours)
-    if not ours and rows:
-        trust["other_daemon_sample"] = rows[:3]
-    if pid:
-        trust["app_pid"] = pid
-        lines = _run(["log", "show", "--last", "10m", "--style", "compact", "--predicate",
-                      f'processID == {int(pid)} AND subsystem == "com.cmuxterm.app.next" AND category == "cloud.relay"'], timeout=90)
-        trust["relay_log"] = [line[-240:] for line in lines.splitlines() if "credential provider" in line][-6:]
-    return trust
-
-
-def trust_text(trust: dict) -> str:
-    if trust.get("error"):
-        return trust["error"]
-    log = trust.get("relay_log") or []
-    return (f"app team {trust.get('app_team')}, bundled daemon team {trust.get('bundled_daemon_team')}, "
-            f"{len(trust.get('daemons_of_copy') or [])} daemon(s) from the copy ({trust.get('other_daemons')} other), "
-            f"app relay log: {log[-1] if log else 'no credential provider line'}")
-
-
 def step_chat(sock: str, pid: int, folder: str, out: Path, name: str, runs_on: str, starts: dict | None) -> dict:
     page = new_tab_page(sock, pid, folder)
     seen = page.pop("seen")
@@ -541,23 +327,15 @@ def step_chat(sock: str, pid: int, folder: str, out: Path, name: str, runs_on: s
     require_tree(seen, f"{name}: the New Tab page")
     if not composer(seen):
         raise RigFailure(f"{name}: no composer field in the tree, so the New Tab page's controls were not read "
-                         f"({read_note()}; {windows_note(step)})")
+                         f"({read_note()})")
     blocked = blocked_label(seen)
     if blocked:
         raise ProductFailure(f"{name}: the New Tab page shows {blocked}")
     if not has_text(seen, "Runs On"):
         # The control mounts only where AutoCloud is on: cloud.autoCloud and a Cloud plan the server reads as active
-        # (webviews/src/agent-session/acpmux/autoCloud.ts autoCloudOn, App.tsx newTabHybridShown). The page reads the
-        # plan only signed in and after the machine list loads (AgentPaneCloudMachines+App.swift), so name which.
-        gate = cloud_gate(sock)
-        step["cloud_gate"] = gate
-        locked = keychain_locked(gate)
-        if locked:
-            raise RigFailure(f"{name}: no Runs On control: {locked}; {gate['cause']}")
-        plan = PLAN.get("read") or {}
+        # (webviews/src/agent-session/acpmux/autoCloud.ts autoCloudOn, App.tsx newTabHybridShown).
         raise ProductFailure(f"{name}: no Runs On control on the New Tab page with its composer read (cloudToggle and "
-                             f"autoCloud on); the server reads the account's Cloud plan as {plan_text(plan)}; "
-                             f"{gate['cause']}; {read_note()}")
+                             f"autoCloud on, so AutoCloud read the account's Cloud plan as not active; {read_note()})")
     step["pick"] = pick_runs_on(pid, seen, runs_on)
     seen = nodes(pid)
     step.update(dump(pid, out / name, "02-picked", seen))
@@ -675,7 +453,6 @@ def run(args) -> int:
     with open(app / "Contents" / "Info.plist", "rb") as handle:
         info = plistlib.load(handle)
     pid = int(lkr.wait_for(lambda: Path(args.pid_file).is_file() and Path(args.pid_file).read_text().strip(), 60) or 0)
-    COPY.update({"app": args.app, "pid": pid})
     receipt: dict = {"dmg": args.dmg, "app_version": info.get("CFBundleVersion"),
                      "app_short_version": info.get("CFBundleShortVersionString"), "app_commit": info.get("CMUXCommit"),
                      "steps": []}
@@ -717,12 +494,6 @@ def run(args) -> int:
         verdict("settings", ok, " ".join(f"{k}={json.dumps(v)}" for k, v in read.items()))
         if not ok:
             raise ProductFailure("settings: the keys did not read back on")
-
-        # The plan before the auto check: every "no Runs On" then says whether the account or the app is at fault.
-        plan = server_plan(sock, None if UNSIGNED else Path((out / "token-store-path").read_text().strip()))
-        PLAN["read"] = plan
-        receipt["cloud_plan"] = {k: v for k, v in plan.items() if k != "backend"}
-        print(f"CMR plan {plan_text(plan)} (source {plan['source']} at {plan.get('backend')}, team {plan.get('team')})", flush=True)
 
         auto = step_chat(sock, pid, args.folder, out, "auto", "Hybrid", None)
         auto.pop("_t0", None)
@@ -812,7 +583,7 @@ def run(args) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=["prepare", "run", "keychain-end"])
+    parser.add_argument("mode", choices=["prepare", "run"])
     parser.add_argument("--app", required=True)
     parser.add_argument("--config", required=True)
     parser.add_argument("--out", required=True)
@@ -825,8 +596,6 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     if args.mode == "prepare":
         return prepare(Path(args.app), Path(args.config), out)
-    if args.mode == "keychain-end":
-        return keychain_end(Path(args.app))
     return run(args)
 
 

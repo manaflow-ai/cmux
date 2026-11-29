@@ -382,31 +382,6 @@ export type VmRepositoryShape = Partial<VmHealthRepositoryMethods> & {
     readonly limit: number;
   }) => Effect.Effect<CloudVmTunnelRow[], VmDatabaseError>;
   /**
-   * Personal network rows nothing has used since `idleBefore`: the row is
-   * older than the bound, the owner has no machine on this provider that is
-   * not destroyed or that changed since the bound, and no live tunnel joins
-   * the network. Oldest first. The provider still refuses to delete a network
-   * that has members, so this query is the first of two gates.
-   */
-  readonly listIdleNetworkCandidates?: (input: {
-    readonly idleBefore: Date;
-    readonly limit: number;
-  }) => Effect.Effect<CloudVmNetworkRow[], VmDatabaseError>;
-  /** How many rows `listIdleNetworkCandidates` would return with no limit. */
-  readonly countIdleNetworkCandidates?: (input: {
-    readonly idleBefore: Date;
-  }) => Effect.Effect<number, VmDatabaseError>;
-  /**
-   * Deletes one network row if it is still an idle candidate, holding the
-   * same per-owner advisory lock as `upsertNetwork`, so a create that is
-   * provisioning the owner's network either commits first (the row is kept)
-   * or provisions a fresh row after. Returns whether the row was deleted.
-   */
-  readonly deleteIdleNetwork?: (input: {
-    readonly id: string;
-    readonly idleBefore: Date;
-  }) => Effect.Effect<boolean, VmDatabaseError>;
-  /**
    * Tunnel rows for provider tunnel ids, revoked or not. Ids with no row are
    * absent: the provider account may hold tunnels this database never issued.
    */
@@ -1791,30 +1766,6 @@ function networkUpsertLockKey(input: { readonly userId: string; readonly provide
   return `network:${input.provider}:${input.userId}`;
 }
 
-/**
- * A personal Freestyle network nothing has used since `idleBefore`. Only a
- * destroyed machine row counts as gone (a failed row may still hold a
- * provider VM), and a machine row touched since the bound keeps the network.
- */
-function idleNetworkPredicate(idleBefore: Date): SQL {
-  const bound = idleBefore.toISOString();
-  return and(
-    eq(cloudVmNetworks.provider, "freestyle"),
-    sql`${cloudVmNetworks.updatedAt} < ${bound}::timestamptz`,
-    sql`not exists (
-      select 1 from ${cloudVms}
-      where ${cloudVms.userId} = ${cloudVmNetworks.userId}
-        and ${cloudVms.provider} = ${cloudVmNetworks.provider}
-        and (${cloudVms.status} <> 'destroyed' or ${cloudVms.updatedAt} >= ${bound}::timestamptz)
-    )`,
-    sql`not exists (
-      select 1 from ${cloudVmTunnels}
-      where ${cloudVmTunnels.networkId} = ${cloudVmNetworks.id}
-        and ${cloudVmTunnels.revokedAt} is null
-    )`,
-  )!;
-}
-
 /** The Postgres-backed repository. Workflows wrap it with the analytics sink (see workflows.ts). */
 export const vmRepositoryLiveShape: VmRepositoryShape = {
   beginSnapshotRequest,
@@ -2221,46 +2172,6 @@ export const vmRepositoryLiveShape: VmRepositoryShape = {
         ))
         .orderBy(asc(activity))
         .limit(input.limit);
-    }),
-
-  listIdleNetworkCandidates: (input) =>
-    dbEffect("listIdleNetworkCandidates", async () => {
-      const db = cloudDb();
-      return await db
-        .select()
-        .from(cloudVmNetworks)
-        .where(idleNetworkPredicate(input.idleBefore))
-        .orderBy(asc(cloudVmNetworks.updatedAt))
-        .limit(input.limit);
-    }),
-
-  countIdleNetworkCandidates: (input) =>
-    dbEffect("countIdleNetworkCandidates", async () => {
-      const db = cloudDb();
-      const [row] = await db
-        .select({ value: count() })
-        .from(cloudVmNetworks)
-        .where(idleNetworkPredicate(input.idleBefore));
-      return Number(row?.value ?? 0);
-    }),
-
-  deleteIdleNetwork: (input) =>
-    dbEffect("deleteIdleNetwork", async () => {
-      const db = cloudDb();
-      return db.transaction(async (tx) => {
-        const [target] = await tx
-          .select({ userId: cloudVmNetworks.userId, provider: cloudVmNetworks.provider })
-          .from(cloudVmNetworks)
-          .where(eq(cloudVmNetworks.id, input.id))
-          .limit(1);
-        if (!target) return false;
-        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${networkUpsertLockKey(target)}, 0))`);
-        const deleted = await tx
-          .delete(cloudVmNetworks)
-          .where(and(eq(cloudVmNetworks.id, input.id), idleNetworkPredicate(input.idleBefore)))
-          .returning({ id: cloudVmNetworks.id });
-        return deleted.length > 0;
-      });
     }),
 
   findTunnelsByProviderTunnelIds: (provider, providerTunnelIds) =>

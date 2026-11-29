@@ -343,9 +343,6 @@ struct Inner {
     appending: std::sync::RwLock<()>,
     /// One checkpoint at a time.
     checkpointing: Mutex<()>,
-    /// The seal began (`Store::seal`): a checkpoint writes no `session.json` from here on, and one
-    /// under way stops before its next one ([`checkpoint`] module, `Inner::last_checkpoint`).
-    sealing: AtomicBool,
     timer: Mutex<Timer>,
     wake: Condvar,
     /// Why the daemon must stop (`Store::stop_reason`).
@@ -457,10 +454,6 @@ struct Order {
     /// The shutdown's last checkpoint ran (`Inner::last_checkpoint`): the home is the next
     /// daemon's, so no checkpoint, metadata image or retirement is written from here on.
     sealed: bool,
-    /// The shutdown's last checkpoint left the chats' new lines and metadata images to the next
-    /// daemon's replay of the journal (`checkpoint::Inner::checkpoint_once`): no LSN written, and
-    /// no work undone.
-    left_to_replay: bool,
 }
 
 impl Order {
@@ -551,7 +544,6 @@ impl JournalStore {
             chats_fallback: Mutex::new(()),
             appending: std::sync::RwLock::new(()),
             checkpointing: Mutex::new(()),
-            sealing: AtomicBool::new(false),
             timer: Mutex::new(Timer::default()),
             wake: Condvar::new(),
             stop,
@@ -972,18 +964,6 @@ impl Store for JournalStore {
             Store::scan_back_indexed(&self.inner.local, id, after, before, skip, visit)
         })
     }
-    fn scan_back_checked(
-        &self,
-        id: &str,
-        after: u64,
-        before: u64,
-        skip: &dyn Fn(&[u8], &[u8]) -> bool,
-        visit: &mut dyn FnMut(EventRecord) -> bool,
-    ) -> Result<()> {
-        self.inner.fenced(id, || {
-            Store::scan_back_checked(&self.inner.local, id, after, before, skip, visit)
-        })
-    }
     fn tail_after(&self, id: &str, after: u64) -> Result<(u64, u64)> {
         self.inner.fenced(id, || Store::tail_after(&self.inner.local, id, after))
     }
@@ -1097,9 +1077,6 @@ impl Store for JournalStore {
     fn stop_reason(&self) -> Option<tokio::sync::watch::Receiver<Option<String>>> {
         Some(self.inner.stop.subscribe())
     }
-    fn appended_lsn(&self) -> Option<u64> {
-        Some(self.inner.journal.last_lsn())
-    }
     fn durability(&self) -> Option<Durability> {
         let inner = Arc::downgrade(&self.inner);
         let asker = Arc::downgrade(&self.inner);
@@ -1164,7 +1141,6 @@ impl Store for JournalStore {
             let _order = self.inner.order.lock_or_recover();
             Store::seal(&self.inner.local);
         }
-        self.inner.sealing.store(true, std::sync::atomic::Ordering::SeqCst);
         self.inner.last_checkpoint();
         // Its threads end on their own (the drop joins them): the checkpointer and the folder
         // syncer have nothing left to do once the last checkpoint synced the logs and folders.
@@ -1174,12 +1150,7 @@ impl Store for JournalStore {
         // The writer's end at the handover is the seal's, not a failure (`WriterEnded`).
         self.inner.ending.store(true, std::sync::atomic::Ordering::SeqCst);
         let order = self.inner.order.lock_or_recover();
-        // The last checkpoint covered everything (nothing frozen, no work left): the journal is
-        // handed over holding no record, so the next start reads none of it again (a clean
-        // restart read the newest segment whole, up to 64 MiB: cmux-next-degenerate-lab's god
-        // chat, 22.7 MB at store open for a 20.9 MB log).
-        let compacted = if order.frozen || order.has_work() { 0 } else { order.checkpointed };
-        if let Err(error) = self.inner.journal.seal_compacted(SEAL_WAIT, compacted) {
+        if let Err(error) = self.inner.journal.seal(SEAL_WAIT) {
             tracing::error!("seal the event journal: {error}");
             // Fail closed: a frozen store's record may not be durable.
             let frozen = order.frozen;

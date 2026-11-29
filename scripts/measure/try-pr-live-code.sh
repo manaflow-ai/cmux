@@ -134,7 +134,7 @@ cleanup() { "$try" 1 --stop >"$out/stop.log" 2>&1 || true; }
 trap cleanup EXIT
 # The copy as try-pr.sh makes it (same app, label and --live-code), open in front, then captured.
 "$side" make pr-1 --from "$app" --label "cmux PR #1" --live-code >"$out/make.log" 2>&1
-"$side" launch pr-1 --front -- --skip-onboarding >"$out/launch.log" 2>&1
+"$side" launch pr-1 --front >"$out/launch.log" 2>&1
 live="$CMUX_SIDE_ROOT/pr-1/live-code"
 for _ in $(seq 1 300); do grep -q 'live code: watching' "$live/live-code.log" 2>/dev/null && break; sleep 0.2; done
 grep -q 'live code: watching' "$live/live-code.log" || { echo "try-pr-live-code: the copy never watched $live" >&2; exit 1; }

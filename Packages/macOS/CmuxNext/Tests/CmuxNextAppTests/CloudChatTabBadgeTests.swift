@@ -64,16 +64,11 @@ import Testing
         #expect(cell.machineLayer?.string as? String == Self.lease)
     }
 
-    /// A Cloud machine's desktop tab draws the cloud like a Cloud chat, not the word "Cloud"
-    /// (https://github.com/manaflow-ai/cmux/issues/66910), unless it already names a machine.
-    @Test func aCloudDesktopTabDrawsTheCloud() throws {
+    /// A Cloud machine's desktop tab says Cloud too, unless it already names a machine.
+    @Test func aCloudDesktopTabSaysCloud() {
         var item = TabItem(id: TabID("t"), title: "Desktop")
         item.setCloudBadgeIfUnbadged()
-        #expect(item.machineBadge == Strings.cloudMachineBadge && item.machineBadgeIcon == .cloud)
-        let (cell, close) = try Self.cell(item)
-        defer { close() }
-        #expect(cell.machineLayer == nil, "the tab drew the word Cloud")
-        #expect(cell.machineIconLayer != nil)
+        #expect(item.machineBadge == Strings.cloudMachineBadge && item.machineBadgeIcon == nil)
         var named = Self.item(chat: false, cloud: true)
         named.setCloudBadgeIfUnbadged()
         #expect(named.machineBadge == Self.lease)

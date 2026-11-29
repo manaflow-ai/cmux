@@ -25,6 +25,7 @@
 //! it is the same guarded receive as today's.
 
 use std::collections::HashMap;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
@@ -34,7 +35,6 @@ use super::{
     AgentTransfers, BundleFiles, CALL_TIMEOUT, Failure, MAX_MOVES, Move, Refusal, SurfaceId,
     guard_for, host_gate, is_plain_id, lock, tab_session, vm_word,
 };
-use crate::agent_transfer_state::{HistoryLater, Owed, Prefix, Stage};
 use crate::mux::Mux;
 use crate::panic_free::JsonFields;
 
@@ -43,6 +43,36 @@ use crate::panic_free::JsonFields;
 const HISTORY_TIMEOUT: Duration = Duration::from_secs(120);
 /// At most this many turns kept by a prepare.
 const MAX_KEEP_TURNS: u64 = 1 << 20;
+
+/// What the daemon holds for tail-first moves.
+#[derive(Default)]
+pub(super) struct HistoryLater {
+    /// Prepares made here (source), by `prepareId`.
+    prefixes: Mutex<HashMap<String, Prefix>>,
+    /// Stages made here (target), by `stageId`.
+    stages: Mutex<HashMap<String, Stage>>,
+    /// Moves begun here whose history is still on this machine, by
+    /// `transferId` (kept past the commit).
+    owed: Mutex<HashMap<String, Owed>>,
+}
+
+#[derive(Clone)]
+pub(super) struct Prefix {
+    pub(super) session: String,
+    pub(super) after_seq: u64,
+    pub(super) history_later: bool,
+    touched: Instant,
+}
+
+struct Stage {
+    touched: Instant,
+}
+
+struct Owed {
+    session: String,
+    through_seq: u64,
+    touched: Instant,
+}
 
 impl HistoryLater {
     /// The prepare `prepare_id` made here, if it is `session`'s.

@@ -5,7 +5,6 @@
 use super::text::{self, standard_order, trim_space};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use unicode_segmentation::UnicodeSegmentation;
 
 /// A Chief the directory knows.
 #[derive(Debug, Clone, Deserialize)]
@@ -47,8 +46,7 @@ fn cloud_id(user: &str) -> String {
     if user.starts_with("user_") { user.to_owned() } else { format!("user_{user}") }
 }
 
-/// `HomeDirectory.readTeamMembers`: the owner's `members[]`, me left out, sorted by name, each id once
-/// (the first in that order, as Swift's `seen` filter keeps).
+/// `teamMembers(from:me:)`: the owner's `members[]`, me left out, sorted by name.
 pub fn members(value: &Value, me: Option<&str>) -> Vec<Member> {
     let me = me.map(cloud_id);
     let mut result: Vec<Member> = value
@@ -71,8 +69,6 @@ pub fn members(value: &Value, me: Option<&str>) -> Vec<Member> {
         })
         .collect();
     result.sort_by(|a, b| standard_order(&a.name, &b.name));
-    let mut seen = std::collections::HashSet::new();
-    result.retain(|m| seen.insert(m.id.clone()));
     result
 }
 
@@ -190,8 +186,7 @@ pub fn channel_plan(
     conversation: &str,
 ) -> Value {
     let title = trim_space(title);
-    // Swift's `String.count`: grapheme clusters, so an emoji with joiners counts once.
-    let count = title.graphemes(true).count();
+    let count = title.chars().count();
     if count == 0 || count > 200 {
         return json!({"error": {"code": "validation.invalid", "field": "title"}});
     }
@@ -218,7 +213,6 @@ pub fn channel_plan(
             Person::Account { account } => json!({
                 "op": "participants.add",
                 "idempotency_key": format!("{key}:add:{i}"),
-                "origin": "user",
                 "params": {"conversation": conversation, "participant": {"id": account, "kind": "human"}},
             }),
         })

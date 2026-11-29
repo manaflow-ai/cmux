@@ -73,9 +73,9 @@ const MACHINE_GRACE: Duration = Duration::from_secs(30 * 60);
 /// `--from-folder`, `--no-folder`, `--cwd` on the machine, `--wait`, `--timeout`, `--timings`,
 /// `--attach`, no prompt: each is the Cloud start's own, or its refusal).
 ///
-/// `--name` is taken: the chat here takes it (`agents chat new --name`), and its move carries the
-/// name to the machine (`transfer_in`'s `name`). `--force` is not: its `NAME-2` to `NAME-9` is the
-/// Cloud start's own (`cloud start-chat --force`).
+/// `--name` is taken: the Cloud start refuses it (a Cloud chat has no name of its own), but the
+/// chat here takes it (`agents chat new --name`), and its move carries the name to the machine
+/// (`transfer_in`'s `name`), so a named Cloud start runs at once instead of refusing.
 ///
 /// `--attach` is taken only when `attach` (the flag, [`attach_on`]) says so: the chat here gets the
 /// files with its first prompt (small ones inline, larger ones uploaded to it), and a move does not
@@ -94,12 +94,7 @@ pub(super) fn takes(start: &Start, machine: &Machine, attach: bool) -> Option<St
         && !start.wait
         && start.timeout.is_none()
         && !start.allow_large
-        && !start.timings
-        // The Cloud start's own: a chat started here first would drop them.
-        && start.account.is_none()
-        && !start.make_room
-        && !start.no_focus
-        && !start.force;
+        && !start.timings;
     match machine {
         _ if !plain => None,
         Machine::New => Some("new".to_owned()),
@@ -143,14 +138,14 @@ pub(super) fn account(
 }
 
 /// Whether a hybrid start takes `--attach` ([`crate::feature_flags::hybrid_attach_enabled`]).
-pub(super) fn attach_on() -> bool {
+fn attach_on() -> bool {
     crate::feature_flags::hybrid_attach_enabled(
         &|name| std::env::var(name).ok(),
         &crate::feature_flags::disables,
     )
 }
 
-pub(super) fn flag() -> Option<bool> {
+fn flag() -> Option<bool> {
     crate::feature_flags::hybrid_chat_start_flag(
         &|name| std::env::var(name).ok(),
         &crate::feature_flags::disables,
@@ -826,11 +821,6 @@ impl Drive for Live {
 
     fn pause_machine(&mut self) {
         let Some(machine) = self.machine.clone() else { return };
-        // Live sync with a paused machine would only redial it: it stops first.
-        #[cfg(unix)]
-        if let Err(error) = crate::link::live_stop_chat(&self.session) {
-            eprintln!("cmux chat start: stopping live sync of {}: {error:#}", self.session);
-        }
         let mut runner = cloud_start_chat::SelfRunner::new(&self.global);
         let paused = step_result(&runner.cmux(&pause_words(&machine)));
         println!("{}", json!({"paused": machine, "ok": paused.is_ok()}));

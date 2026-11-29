@@ -162,94 +162,7 @@ def prompt_driver_failure(prompt: dict) -> str | None:
             f"Accessibility, or install CuaDriver")
 
 
-class CuaSession:
-    """One `cua-driver mcp` stdio session for the whole run. cua-driver keeps a get_window_state snapshot only inside
-    the process that read it, so a `cua-driver call click` in a new process refused the `<snapshot_id>:<index>` token
-    from the read before it ("Call get_window_state, then pass <snapshot_id>:5"): startup-matrix fresh-install step
-    d23d68c1 at 150dce56, all three rounds, Open never pressed. Reading and pressing in one process keeps the snapshot
-    (leo-workspace tools/mac_prompt_sweep.py McpSession, the same cause on cmux18)."""
-
-    def __init__(self, argv: list[str], timeout: float = 60.0):
-        self.timeout, self.n = timeout, 0
-        self.p = subprocess.Popen(argv + ["mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL, text=True, bufsize=1)
-        self.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
-                                "clientInfo": {"name": "startup_paths", "version": "1"}})
-        self.p.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
-        self.p.stdin.flush()
-
-    def rpc(self, method: str, params: dict) -> dict:
-        import select
-        self.n += 1
-        self.p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.n, "method": method, "params": params}) + "\n")
-        self.p.stdin.flush()
-        end = time.monotonic() + self.timeout
-        while time.monotonic() < end:
-            ready, _, _ = select.select([self.p.stdout], [], [], max(0.0, end - time.monotonic()))
-            if not ready:
-                break
-            line = self.p.stdout.readline()
-            if not line:
-                raise RuntimeError(f"cua-driver mcp {method}: exited")
-            try:
-                msg = json.loads(line)
-            except ValueError:
-                continue
-            if msg.get("id") == self.n:
-                if "error" in msg:
-                    raise RuntimeError(f"cua-driver mcp {method}: {json.dumps(msg['error'])[:300]}")
-                return msg.get("result") or {}
-        raise RuntimeError(f"cua-driver mcp {method}: no answer in {self.timeout:.0f} s")
-
-    def call(self, tool: str, args: dict) -> dict:
-        """A tools/call answer in `cua call`'s shape: structuredContent's keys (snapshot_id among them) plus the text as
-        `markdown`, or {"error": text} when the driver refused."""
-        res = self.rpc("tools/call", {"name": tool, "arguments": args})
-        text = "\n".join(c.get("text", "") for c in res.get("content") or [] if isinstance(c, dict) and c.get("type") == "text")
-        if res.get("isError"):
-            return {"error": text[-300:] or "refused"}
-        out = dict(res["structuredContent"]) if isinstance(res.get("structuredContent"), dict) else {}
-        if not out and text:
-            try:
-                parsed = json.loads(text)
-                if isinstance(parsed, dict):
-                    return parsed
-            except ValueError:
-                pass
-        if text:
-            out.setdefault("markdown", text)
-        return out
-
-    def close(self) -> None:
-        try:
-            self.p.stdin.close()
-            self.p.wait(timeout=5)
-        except (OSError, subprocess.SubprocessError):
-            self.p.kill()
-
-
-_SESSION: CuaSession | None = None
-_SESSION_DEAD: str | None = None
-
-
 def cua(tool: str, args: dict) -> dict:
-    """One driver call, through the run's `cua-driver mcp` session; a process per call only when no session starts
-    (an older driver without `mcp`), which cannot press a snapshot token."""
-    global _SESSION, _SESSION_DEAD
-    if _SESSION is None and _SESSION_DEAD is None:
-        try:
-            _SESSION = CuaSession(cua_argv())
-            import atexit
-            atexit.register(_SESSION.close)
-        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-            _SESSION_DEAD = str(error)[-200:]
-    if _SESSION is not None:
-        try:
-            return _SESSION.call(tool, args)
-        except (OSError, RuntimeError, ValueError) as error:
-            _SESSION.close()
-            _SESSION, _SESSION_DEAD = None, str(error)[-200:]
-            return {"error": f"cua-driver mcp: {_SESSION_DEAD}"}
     code, out = run_text(cua_argv() + ["call", tool, json.dumps(args)], timeout=60)
     try:
         return json.loads(out) if code == 0 else {"error": out[-300:]}
@@ -266,8 +179,8 @@ def walk(obj, pred, out=None) -> list:
     return out
 
 
-def open_button(state: dict, want: str = "Open") -> tuple[dict | None, list[str]]:
-    """The button named WANT (Open) in a get_window_state reply, and every button's role and name seen. cua-driver's AX tree
+def open_button(state: dict) -> tuple[dict | None, list[str]]:
+    """The Open button in a get_window_state reply, and every button's role and name seen. cua-driver's AX tree
     gives each element an element_token and not always a frame, so either one makes it pressable."""
     labels, hit = [], None
     for element in walk(state, lambda o: isinstance(o, dict) and "role" in o
@@ -277,7 +190,7 @@ def open_button(state: dict, want: str = "Open") -> tuple[dict | None, list[str]
         name = next((str(element.get(k)).strip() for k in ("title", "label", "description", "value")
                      if str(element.get(k) or "").strip()), "")
         labels.append(f"{element.get('role')}:{name}"[:60])
-        if hit is None and name == want:
+        if hit is None and name == "Open":
             hit = element
     if hit is None:
         # Some cua-driver builds give the tree as text lines (`[12] AXButton "Open"`), not as element objects.
@@ -285,33 +198,12 @@ def open_button(state: dict, want: str = "Open") -> tuple[dict | None, list[str]
             for line in text.splitlines():
                 for index, role, name in TEXT_TREE_BUTTON.findall(line):
                     labels.append(f"{role}:{name}"[:60])
-                    if hit is None and name.strip() == want:
+                    if hit is None and name.strip() == "Open":
                         hit = {"role": role, "element_index": int(index), "name": name.strip(), "line": line.strip()[:200]}
                         token = TEXT_TREE_TOKEN.search(line)
                         if token:
                             hit["element_token"] = token.group(1)
-    if hit is not None and "element_index" in hit and "element_token" not in hit:
-        # Text-tree drivers take an index only as `<snapshot_id>:<index>` from the same get_window_state reply
-        # ("Call get_window_state, then pass \"<snapshot_id>:5\"": startup-matrix fresh-install 2026-11-29, step
-        # d20b5883, both rounds refused, so Open was never pressed and the launch sat 150 s on the prompt).
-        sid = snapshot_id(state)
-        if sid:
-            hit["element_token"] = f"{sid}:{hit['element_index']}"
     return hit, labels
-
-
-def snapshot_id(state) -> str | None:
-    """The snapshot id of a get_window_state reply: a snapshot_id key anywhere in it, or `snapshot_id: X` in its text."""
-    for found in walk(state, lambda o: isinstance(o, dict) and o.get("snapshot_id")):
-        return str(found["snapshot_id"])
-    for text in walk(state, lambda o: isinstance(o, str) and "snapshot" in o):
-        m = SNAPSHOT_ID.search(text)
-        if m:
-            return m.group(1)
-    return None
-
-
-SNAPSHOT_ID = re.compile(r'snapshot[_ ]id\W{0,3}([\w.-]+)')
 
 
 TEXT_TREE_BUTTON = re.compile(r'\[(\d+)\]\s*(AX\w*Button)\b[^"\n]*"([^"\n]*)"')
@@ -764,40 +656,8 @@ def self_test() -> int:
     finally:
         cua = real
     assert reply.get("ok") and reply["pressed_by"] == "target" and len(reply["refused"]) == 2, (reply, calls)
-    hit, _ = open_button({"snapshot_id": "s42", "tree": '[7] AXButton "Cancel"\n[8] AXButton "Open"'})
-    assert hit["element_token"] == "s42:8" and press_candidates(hit)[0] == {"element_token": "s42:8"}, hit
-    hit, _ = open_button({"tree": 'snapshot_id: s43\n[8] AXButton "Open"'})
-    assert hit["element_token"] == "s43:8", hit
     hit, labels = open_button({"elements": [{"role": "AXButton", "title": "Open", "element_token": "t1"}]})
     assert hit and hit["element_token"] == "t1" and labels == ["AXButton:Open"], (hit, labels)
-    # Read and press in one mcp process: the snapshot from get_window_state is still there for the click.
-    d = tempfile.mkdtemp()
-    fake_driver = Path(d) / "cua-driver"
-    fake_driver.write_text("#!" + sys.executable + "\n" + "\n".join([
-        "import json, sys",
-        "snaps = set()",
-        "for line in sys.stdin:",
-        "    m = json.loads(line)",
-        "    if 'id' not in m: continue",
-        "    if m['method'] == 'initialize': r = {'capabilities': {}}",
-        "    elif m['params']['name'] == 'get_window_state':",
-        "        snaps.add('s9'); r = {'content': [{'type': 'text', 'text': '[8] AXButton \"Open\"'}], 'structuredContent': {'snapshot_id': 's9'}}",
-        "    else:",
-        "        ok = m['params']['arguments'].get('element_token', '').split(':')[0] in snaps",
-        "        r = {'content': [{'type': 'text', 'text': 'pressed' if ok else 'stale'}], 'isError': not ok}",
-        "    print(json.dumps({'jsonrpc': '2.0', 'id': m['id'], 'result': r}), flush=True)"]))
-    fake_driver.chmod(0o755)
-    session = CuaSession([str(fake_driver)], timeout=10)
-    try:
-        hit, _ = open_button(session.call("get_window_state", {"pid": 1, "window_id": 2}))
-        assert hit and hit["element_token"] == "s9:8", hit
-        assert session.call("click", {"pid": 1, "window_id": 2, "element_token": hit["element_token"]}) == \
-            {"markdown": "pressed"}
-        assert session.call("click", {"element_token": "s1:8"}) == {"error": "stale"}
-    finally:
-        session.close()
-        fake_driver.unlink()
-        os.rmdir(d)
     shape = tree_shape({"window": {"role": "AXWindow"}, "markdown": "x" * 50})
     assert "1 elements {'AXWindow': 1}" in shape and "text 50 chars" in shape, shape
     print("startup_paths self-test: ok")

@@ -67,8 +67,6 @@ for kv in ${host_env[@]+"${host_env[@]}"}; do
 done
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
-# measure_remove_scratch: a build tree here holds a read-only Go module cache, which a bare rm -rf cannot remove.
-. scripts/measure/remove-scratch.sh
 work="$root/.build/chief-latency"
 sides=(before)
 [[ -n "$after" ]] && sides+=(after)
@@ -79,7 +77,7 @@ remove_trees() {
   git worktree prune 2>/dev/null || true
 }
 remove_trees
-measure_remove_scratch "$work"
+rm -rf "$work"
 mkdir -p "$work/home/.local/bin"
 case "$(uname -s)" in
   Darwin)

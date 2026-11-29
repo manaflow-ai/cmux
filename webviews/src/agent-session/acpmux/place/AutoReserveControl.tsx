@@ -11,7 +11,6 @@ import {
   type MoveReason,
 } from "./autoReserveModel";
 import "./autoReserve.css";
-import { rangeDrag } from "../../../ui/rangeRelease";
 
 const percent = (share: number) => intl.NumberFormat(currentLanguage(), { style: "percent" }).format(share);
 const clock = (atMs: number) =>
@@ -85,8 +84,6 @@ export function AutoReserveControl({
         <div className="acpmux-reserve-slider">
           <input
             type="range"
-            // Ends a drag whose release the page never hears (rangeRelease.ts).
-            {...rangeDrag()}
             min={0}
             max={RESERVE_STOPS.length - 1}
             step={1}

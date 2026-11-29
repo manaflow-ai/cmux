@@ -9,8 +9,8 @@ import Foundation
 /// Every token is opaque `#rrggbb`. Each pair in ``contract`` meets its WCAG 2
 /// minimum: 4.5:1 for text, 3:1 for UI marks. By default the accent is
 /// neutral: the foreground's lightness without hue (the no-blue rule);
-/// ``ThemeAccent`` can give it the theme's own hue instead: a palette color
-/// (a named hue only checks which color reads as it, ``namedAccent(slot:hue:_:)``).
+/// ``ThemeAccent`` can give it the theme's own hue instead. No hue is
+/// hard-coded.
 ///
 /// ```swift
 /// let app = AppTheme.derive(from: .ghosttyDefault)
@@ -134,50 +134,13 @@ public struct AppTheme: Hashable, Sendable {
         case .named(let named): accent = named
         }
         let neutral = AppColor.fromOKLCH(AppColor.OKLCH(l: AppColor.oklch(fg).l, c: 0, h: 0))
-        if let slot = accent.slot, let hue = accent.hue { return namedAccent(slot: slot, hue: hue, palette) }
+        if let slot = accent.slot { return colorful(palette, slot, slot + 8) }
         guard accent == .theme else { return neutral }
         for slot in [ThemeAccent.magenta, .blue, .cyan].compactMap(\.slot) {
             let color = colorful(palette, slot, slot + 8)
             if AppColor.oklch(color).c >= huedChroma { return color }
         }
         return neutral
-    }
-
-    /// A color reads as a named hue within this many degrees of it.
-    private static let accentHueTolerance = 45.0
-    /// The chromatic ANSI slots (1-6 and their bright variants), searched in this order.
-    private static let huedSlots = [1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14]
-
-    /// Degrees between two hues, 0...180.
-    private static func hueDistance(_ a: Double, _ b: Double) -> Double {
-        let d = abs(a - b).truncatingRemainder(dividingBy: 360)
-        return d > 180 ? 360 - d : d
-    }
-
-    /// How far `color` is from `hue` in degrees, or nil for a gray (no hue to compare).
-    private static func distance(_ color: ThemeRGB, toHue hue: Double) -> Double? {
-        let lch = AppColor.oklch(color)
-        return lch.c >= huedChroma ? hueDistance(lch.h, hue) : nil
-    }
-
-    /// A named accent's starting color: its ANSI slot (the more colorful variant) when that reads
-    /// as the hue; else the theme's own color nearest the hue (Vesper's "cyan" slot is pink, its
-    /// bright green a mint cyan); else Ghostty's default for the name. Many themes give a slot
-    /// another hue (Rose Pine, Vesper: cyan is rose), so the slot alone drew a red accent for a
-    /// person who picked Cyan (https://github.com/manaflow-ai/cmux/issues/66144). Same as
-    /// `namedAccent` in appTheme.ts.
-    static func namedAccent(slot: Int, hue: Double, _ palette: [ThemeRGB]) -> ThemeRGB {
-        let own = colorful(palette, slot, slot + 8)
-        if let ownDistance = distance(own, toHue: hue), ownDistance <= accentHueTolerance { return own }
-        var nearest: ThemeRGB?
-        var nearestDistance = Double.infinity
-        for index in huedSlots {
-            guard let d = distance(palette[index], toHue: hue), d <= accentHueTolerance, d < nearestDistance else { continue }
-            nearest = palette[index]
-            nearestDistance = d
-        }
-        let defaults = ghosttyDefaultPalette.map { ThemeRGB(hex: $0) }
-        return nearest ?? colorful(defaults, slot, slot + 8)
     }
 
     private static func derive(_ bg: ThemeRGB, _ fg: ThemeRGB, _ palette: [ThemeRGB], accent accentSource: AccentSource,

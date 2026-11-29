@@ -109,8 +109,7 @@ final class OnboardingPageProvider: PageProvider {
             guard let pane = ComputerUsePermissionPane(rawValue: try Self.string(params, "pane")) else {
                 throw PageError.invalidParams("unknown pane")
             }
-            // Only the person's own click opens System Settings with the drag panel (cmux#65901).
-            model.computerUse.personAllows(pane)
+            model.computerUse.allow(pane)
         case "cmux.onboarding.computerUse.restart": model.computerUse.restart()
         case "cmux.onboarding.makeItYours.workStyle":
             guard let value = WorkStyle(rawValue: try Self.string(params, "value")) else { throw PageError.invalidParams("unknown work style") }

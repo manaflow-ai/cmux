@@ -36,12 +36,8 @@ final class TabAndGroupTargetSource: PaletteTargetSource {
 
     /// Reopen and Delete Saved Tab Group… pick a saved group of the machine
     /// they act on (Reopen only one that is not open); any other action
-    /// gets the kind's whole list (Move Pane to Workspace…: but the focused pane's workspace).
+    /// gets the kind's whole list.
     func targets(of kind: ActionTargetKind, for action: ActionID) -> [PaletteTargetOption] {
-        if kind == .workspace, action == "pane.moveToWorkspace", let window = services.windows.active {
-            let own = TabMoves.paneWorkspace(window.focusedPane?.pane, services: services) ?? window.state.workspaceID
-            return targets(of: kind).filter { $0.id != own }
-        }
         guard kind == .tabGroup, action == "tabGroup.reopenSaved" || action == "tabGroup.deleteSaved" else { return targets(of: kind) }
         return services.activeDaemon.store.savedTabGroups.filter { action != "tabGroup.reopenSaved" || $0.openGroup == nil }.map { saved in
             PaletteTargetOption(id: saved.id.rawValue, title: Self.named(saved.name), symbol: "bookmark")

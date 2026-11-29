@@ -33,7 +33,6 @@ import { vmApiTenantOf, type VmApiTenant, type VmApiTenantPurpose } from "./team
 import { ensurePersonalTenant, personalTenantTarget, type EnsurePersonalTenantReply } from "./team-vm-api-personal.ts"
 import { PersonalTenantStore } from "./team-vm-api-personal-store.ts"
 import { personalTenantStack, type PersonalTenantStack } from "./team-vm-api-personal-stack.ts"
-import { PersonalTenantSolo, personalTenantStep } from "./team-vm-api-personal-solo.ts"
 import { personalTeamIdFor, stackTeamIdFor, userIdFor } from "./domains/user.ts"
 import { listMembers } from "./domains/team-members.ts"
 import type { SshPresence } from "./team-ssh-presence.ts"
@@ -50,6 +49,9 @@ import { HostReplicaDrops, hostsLeavingOwner } from "./team-host-replica-drop.ts
 export type { SignInRules } from "./team-sign-in-rules.ts"
 /** The principal of the plain member view in event effects (no user: no own devices). */
 const MEMBER_VIEW: Principal = { identity: "view:member", kind: "session" }
+
+/** How long one confirmed solo-membership read of a personal VM tenant is reused. */
+const PERSONAL_SOLO_CACHE_MS = 30_000
 
 export class TeamDO extends OwnerDO<TeamState> {
   constructor(ctx: DurableObjectState, raw: RawEnv) {
@@ -206,18 +208,31 @@ export class TeamDO extends OwnerDO<TeamState> {
     if (!target || !intent) return null
     if (purpose === "cleanup") return target
     if (this.personalTenantOwner(entity) !== intent.marker.user) return null
-    const source = await personalTenantStep(entity, "stackUser", () => this.personalStackUser(intent.marker.user))
+    const source = await this.personalStackUser(intent.marker.user)
     if (source !== intent.marker.stack_user || userIdFor(this.env.STACK_PROJECT_ID, source) !== intent.marker.user) return null
     // The ordinary Stack mirror receives deletion webhooks even though this logical owner is personal.
     const canonical = stackTeamIdFor(this.env.STACK_PROJECT_ID, target.tenant)
     if (canonical === entity) return null
     const mirror = this.env.TEAM_DO.get(this.env.TEAM_DO.idFromName(canonical))
-    const status = await personalTenantStep(entity, "mirrorState", () => mirror.vmApiTenantState(canonical))
+    const status = await mirror.vmApiTenantState(canonical)
     if (status !== "unknown" && status !== "active") return null
-    return (await personalTenantStep(entity, "stackMembers", () => this.personalSolo.solo(target.tenant, intent.marker.stack_user))) ? target : null
+    // Solo membership is re-read (briefly cached), not trusted from provisioning: anyone added to the
+    // tenant's Stack team could otherwise reach the owner's personal VMs through the VM API.
+    return (await this.personalTenantSolo(target.tenant, intent.marker.stack_user)) ? target : null
   }
 
-  private readonly personalSolo = new PersonalTenantSolo(() => this.personalStack ?? personalTenantStack(this.env))
+  private personalSoloChecked: { readonly key: string; readonly at: number } | undefined
+  private async personalTenantSolo(tenant: string, stackUser: string): Promise<boolean> {
+    const key = `${tenant}\n${stackUser}`, now = Date.now()
+    if (this.personalSoloChecked?.key === key && now - this.personalSoloChecked.at < PERSONAL_SOLO_CACHE_MS) return true
+    this.personalSoloChecked = undefined
+    const stack = this.personalStack ?? personalTenantStack(this.env)
+    if (!stack) return false
+    const members = await stack.members(tenant)
+    if (members.length !== 1 || members[0] !== stackUser) return false
+    this.personalSoloChecked = { key, at: now }
+    return true
+  }
 
   private readonly personalTenantStore = new PersonalTenantStore(this.sqlStore)
   private personalTenantWakeAt(): number | null { try { return this.personalTenantStore.read()?.nextAt ?? null } catch { return null } }

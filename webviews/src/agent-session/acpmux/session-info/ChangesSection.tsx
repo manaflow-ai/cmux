@@ -38,7 +38,6 @@ import {
   changesOrder,
 } from "./changesSectionModel";
 import { WindowedRows } from "./WindowedRows";
-import { pageOpensLink } from "./sessionInfoLinks";
 
 const ROW_ICON = rowIconSize(12);
 const KIND_LABELS: Record<ChangeKind, StringKey> = {
@@ -154,7 +153,7 @@ function PullRequestRow({
         href={pr.url}
         aria-describedby={hover.open ? card : undefined}
         onClick={(event) => {
-          if (!onOpenBeside || !pageOpensLink(pr.url) || event.metaKey || event.ctrlKey || event.shiftKey) return;
+          if (!onOpenBeside || event.metaKey || event.ctrlKey || event.shiftKey) return;
           event.preventDefault();
           onOpenBeside(pr.url);
         }}

@@ -71,12 +71,7 @@ fn notice(daemon: &Daemon, surface: u64, matches: impl Fn(&Value) -> bool) -> Va
         if let Some(found) = notices(daemon, surface).into_iter().find(|row| matches(row)) {
             return found;
         }
-        assert!(
-            Instant::now() < deadline,
-            "no such notice on surface {surface}: {:?}; every notice: {:?}",
-            notices(daemon, surface),
-            all_notices(daemon)
-        );
+        assert!(Instant::now() < deadline, "no such notice: {:?}", notices(daemon, surface));
         std::thread::sleep(Duration::from_millis(50));
     }
 }
@@ -413,12 +408,7 @@ fn a_killed_agent_posts_one_notice_and_dedupes_after_daemon_restart() {
     let (surface, session) = chat(&daemon);
     let other_surface = second_tab(&daemon, &session);
     let (marker_surface, marker_session) = chat(&daemon);
-    // The tabs by their stable ids: the restart below numbers surfaces anew.
-    let target_tabs = [tab_resource(&daemon, surface), tab_resource(&daemon, other_surface)];
-    let marker_tab = tab_resource(&daemon, marker_surface);
-    let tabs = |daemon: &Daemon| -> Vec<u64> {
-        target_tabs.iter().map(|tab| surface_of(daemon, tab)).collect()
-    };
+    let tabs = [surface, other_surface];
     let mut acpmux = Acpmux::connect(&daemon, &session);
     let mut marker = Acpmux::connect(&daemon, &marker_session);
 
@@ -432,7 +422,6 @@ fn a_killed_agent_posts_one_notice_and_dedupes_after_daemon_restart() {
     let killed = acpmux.prompt_then_kill_agent(&session);
     assert!(killed.get("error").is_some(), "the killed turn unexpectedly answered: {killed}");
     let first = {
-        let tabs = tabs(&daemon);
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
             if let Some(found) = all_notices(&daemon).into_iter().find(|row| {
@@ -452,7 +441,6 @@ fn a_killed_agent_posts_one_notice_and_dedupes_after_daemon_restart() {
     };
     let first_id = first["id"].clone();
     let target_errors = |daemon: &Daemon| -> Vec<Value> {
-        let tabs = tabs(daemon);
         all_notices(daemon)
             .into_iter()
             .filter(|row| tabs.contains(&row["surface"].as_u64().unwrap_or_default()))
@@ -475,7 +463,7 @@ fn a_killed_agent_posts_one_notice_and_dedupes_after_daemon_restart() {
 
     restart(&daemon);
     marker.prompt(&marker_session, "marker after restart");
-    notice(&daemon, surface_of(&daemon, &marker_tab), |row| {
+    notice(&daemon, marker_surface, |row| {
         row["body"].as_str().is_some_and(|body| body.contains("marker after restart"))
     });
     let after_restart = target_errors(&daemon);

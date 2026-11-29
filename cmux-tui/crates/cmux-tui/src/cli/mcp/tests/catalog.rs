@@ -62,9 +62,7 @@ fn every_tool_is_reachable_from_the_cmux_cli_and_no_excluded_operation_is() {
         if let Some((args, _)) = cases.iter().find(|(_, operation)| operation == wire) {
             // The `session` and `client` scopes are on `cmux` too since #38290, and their
             // operations stay off MCP (v2_tools.rs, SESSION_REASON and its siblings).
-            // `settings` too since #60719 (`cmux settings explain` reads settings.get), which
-            // MCP keeps off for SETTINGS_REASON.
-            if matches!(args.first(), Some(&"session" | &"client" | &"settings")) {
+            if matches!(args.first(), Some(&"session" | &"client")) {
                 continue;
             }
             assert_eq!(

@@ -342,27 +342,6 @@ export function litGlyph(tokens: ThemeTokens): ThemeRGB {
   return mixed(lit, primary, high);
 }
 
-/**
- * ThemeTokens.toolRowInkFloor: the least share of the primary text at which a tool row's ink (the
- * text color at a share, over the opaque window) reads at text contrast; 1 when even the text falls short.
- */
-/** A little over the text line: the page mixes the ink in 8-bit channels and antialiases it (ThemeTokens.toolRowInkContrast). */
-export const TOOL_ROW_INK_CONTRAST = 4.6;
-
-export function toolRowInkFloor(tokens: ThemeTokens): number {
-  const surface = withAlpha(tokens.windowBackground, 1);
-  const primary = composited(tokens.textPrimary, surface);
-  if (contrast(primary, surface) < TOOL_ROW_INK_CONTRAST) return 1;
-  let low = 0;
-  let high = 1;
-  for (let step = 0; step < 12; step += 1) {
-    const mid = (low + high) / 2;
-    if (contrast(mixed(surface, primary, mid), surface) >= TOOL_ROW_INK_CONTRAST) high = mid;
-    else low = mid;
-  }
-  return high;
-}
-
 /** `rgba(r, g, b, a)` with 0-255 channels, as WebTheme.css and AgentPaneTheme.css write it. */
 export function css(color: ThemeRGB): string {
   const channel = (value: number) => Math.round(value * 255);

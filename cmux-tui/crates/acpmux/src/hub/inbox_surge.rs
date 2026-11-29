@@ -131,7 +131,7 @@ impl Hub {
         crate::surge_triage::set_key(&mut msg, "surge", next.json());
         // The caller retries a failed append. A parked copy must not be replayed behind it.
         let _order = session.append_lock.lock().unwrap_or_else(|e| e.into_inner());
-        self.catch_up_locked(session, false);
+        self.catch_up_locked(session);
         let (event, stored) =
             self.append_at_locked(session, "mux", kind, msg, None, None, true, true);
         if !stored {

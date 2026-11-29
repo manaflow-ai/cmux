@@ -101,11 +101,6 @@ run_reload --tag "$TAG" --build-only --derived-data "$TMP_DIR/dd" --config bench
 grep -qx "ARCHS=$host_arch" "$ARGS" || fail "a measurement step's Release build is not ARCHS=$host_arch: $(grep ARCH "$ARGS" || true)"
 grep -qx 'ONLY_ACTIVE_ARCH=YES' "$ARGS" || fail "a measurement step's Release build does not set ONLY_ACTIVE_ARCH=YES"
 grep -qx "acpmux-archs=$host_arch" "$ARGS" || fail "a measurement step bundles a universal acpmux: $(grep acpmux-archs "$ARGS")"
-# A light step too (launch-tti step 8775fd97, --class light, failed its x86_64 link of CmuxNextApp).
-RUN_ENV=(CMUX_CI_STEP_CLASS=light)
-run_reload --tag "$TAG" --build-only --derived-data "$TMP_DIR/dd" --config bench
-grep -qx "ARCHS=$host_arch" "$ARGS" || fail "a light step's Release build is not ARCHS=$host_arch: $(grep ARCH "$ARGS" || true)"
-grep -qx "acpmux-archs=$host_arch" "$ARGS" || fail "a light step bundles a universal acpmux: $(grep acpmux-archs "$ARGS")"
 RUN_ENV=(CMUX_CI_STEP_CLASS=exclusive CMUX_RELOAD_NATIVE_ARCH=0)
 run_reload --tag "$TAG" --build-only --derived-data "$TMP_DIR/dd" --config bench
 ! grep -q '^ARCHS=' "$ARGS" || fail "CMUX_RELOAD_NATIVE_ARCH=0 did not keep the universal build"

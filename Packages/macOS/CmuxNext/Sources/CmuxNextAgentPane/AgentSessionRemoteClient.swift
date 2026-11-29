@@ -74,9 +74,6 @@ public nonisolated protocol AgentSessionRemoteClient: Sendable {
     /// `prompt`. Answers `{sessionId, prompted, notSent?}`: the side chat's id on that machine, and
     /// why acpmux did not take `prompt` when it did not.
     func side(throughSeq: Int?, prompt: String?, promptID: String) async throws -> Data
-    /// The app's answer to a call an agent in the chat made on that machine (`.hostCall`,
-    /// `agent-session-host-call-v1`, cmux#66086): `result` (JSON) or a refusal's code and message.
-    func hostReply(callID: UInt64, result: Data?, errorCode: String?, errorMessage: String?) async throws
 }
 
 extension AgentSessionRemoteClient {
@@ -132,8 +129,6 @@ extension AgentSessionRemoteClient {
     public func login(_ op: String, _ fields: [String: String]) async throws -> Data {
         Data(#"{"refused":{"reason":"unsupported"}}"#.utf8)
     }
-    /// A daemon without `agent-session-host-call-v1` sends no call to answer.
-    public func hostReply(callID: UInt64, result: Data?, errorCode: String?, errorMessage: String?) async throws {}
     /// A daemon without `agent-session-btw-v1` asks no side question.
     public func btw(_ question: String) async throws -> Data {
         throw AgentSessionRemoteError(code: "agent_session.btw_unsupported", message: "Update cmux on that machine to ask a side question here.")
@@ -182,10 +177,6 @@ public nonisolated enum AgentSessionRemoteEvent: Sendable, Equatable {
     case changed(Data)
     /// Who is in the chat now (`_acpmux/presence` params, the whole set on every change).
     case presence(Data)
-    /// An agent in the chat asks this app for one operation on the chat's own place here
-    /// (`{callId, operation, params}`, `agent-session-host-call-v1`, cmux#66086); the wire checks
-    /// it against ``CloudCallerPolicy`` and answers with ``AgentSessionRemoteClient/hostReply``.
-    case hostCall(Data)
     /// The attachment ended (`lagged`, `overflow`, `acpmux_closed`, `detached`, or the daemon
     /// connection dropped); the page reconnects and replays from the newest seq it holds.
     case closed(String)

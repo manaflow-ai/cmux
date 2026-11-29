@@ -307,25 +307,6 @@ def remap_link(argv, tmp, k):
 WARM_BUILD_S = 4800  # the untimed warm build from a cold slot (see Loop.reload's warm call)
 
 
-def failure_lines(text, limit=1500):
-    """A failed reload.sh's compiler `error:` lines, from its output and the xcodebuild log it names
-    (`==> log: PATH`), else its tail. Step 2e5202168283826e8d6f9ade kept only the tail, xcodebuild's list of
-    the failed target's files, and lost the error itself."""
-    logs = re.findall(r"^==> log: (\S.*?)\s*$", text, re.M)
-    build_log = ""
-    if logs and os.path.exists(logs[-1]):
-        build_log = open(logs[-1], errors="replace").read()
-    seen, errors = set(), []
-    for line in (build_log + "\n" + text).splitlines():
-        line = line.strip()
-        if re.search(r"(^|\s)(error|fatal error):\s", line) and line not in seen:
-            seen.add(line)
-            errors.append(line)
-    if not errors:
-        return text[-limit:]
-    return ("%d error line(s): " % len(errors) + " | ".join(errors[:12]))[:limit * 2]
-
-
 def timed(argv, cwd=None, timeout=600):
     t = time.monotonic()
     p = subprocess.run(argv, cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=timeout)
@@ -349,14 +330,8 @@ class Loop:
         self.started = now_ms()
         self.watch = Watcher()
         self.launches = []  # Popen of every launch-ready this run started
-        # console-session.sh runs the app as the console user, who may not be this runner's user. mkdtemp's 0700 dir and a
-        # home the app cannot write left it binding no socket: step 73f0f7a4's seed got "control socket never answered"
-        # (Errno 2, no socket file). launch-ready.sh opens both to 0777 for the same reason.
         self.sock_dir = tempfile.mkdtemp(prefix="dlc.", dir="/tmp")
-        os.chmod(self.sock_dir, 0o777)
         self.home = os.path.join(self.out, "home")
-        os.makedirs(self.home, exist_ok=True)
-        os.chmod(self.home, 0o777)
         os.makedirs(os.path.join(self.out, "logs"), exist_ok=True)
         self.app = None
 
@@ -389,7 +364,7 @@ class Loop:
         t1 = now_ms()
         text = open(logpath, errors="replace").read()
         if rc != 0:
-            raise RuntimeError("reload.sh %s exited %d: %s" % (label, rc, failure_lines(text)))
+            raise RuntimeError("reload.sh %s exited %d: %s" % (label, rc, text[-1500:]))
         m = re.findall(r"^App path:[ \t]*\n[ \t]*(\S.*\.app)[ \t]*$", text, re.M)  # reload.sh: the path on the next line
         if not m:
             raise RuntimeError("reload.sh %s printed no App path" % label)
@@ -490,11 +465,9 @@ class Loop:
         if os.path.exists(sock):
             os.unlink(sock)
         p, outp, _, pid = self.launch("prime", 40)
-        # In the app's session too, as launch-ready.sh runs its seed: the socket is the console user's.
-        seed = subprocess.run(["scripts/ci/frame-pacing/console-session.sh", "/usr/bin/python3", "-I",
-                               os.path.join(self.repo, "scripts/measure/launch-ready-seed.py"), sock, "--windows", "1",
+        seed = subprocess.run(["/usr/bin/python3", "-I", "scripts/measure/launch-ready-seed.py", sock, "--windows", "1",
                                "--workspaces", "1", "--front", "tab", "--stay"], cwd=self.repo, capture_output=True,
-                              text=True, timeout=180, env=dict(os.environ, GITHUB_WORKSPACE=self.repo))
+                              text=True, timeout=180)
         with open(os.path.join(self.out, "logs", "seed.out"), "w") as f:
             f.write(seed.stdout + seed.stderr)
         # The terminal tab the seed left in front, read while the priming app still runs: every quit leaves it in front

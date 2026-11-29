@@ -55,10 +55,6 @@ on:
       - "docs/ci/health-report.md"
       - "docs/privacy.md"
       - "docs/network-requirements.md"
-      - "docs/ci/cmux-next-workflow-notes.md"
-      - "docs/benches/coverage-map.md"
-      - "README.md"
-      - "README.ja.md"
       - "**/notices/**"
       - "vendor/stack-auth-swift-sdk-prerelease/README.cmux.md"
       - "cmux-tui/README.md"
@@ -290,7 +286,6 @@ jobs:
             !/webviews/bench/
             Package.swift
             /web/data/model-catalog/
-            /web/services/upstreamError.ts
             /examples/gallery/gallery.json
 
       # A draft head runs the cheap tier: the Linux guards and checks, no macOS, web app, Swift package or
@@ -496,7 +491,7 @@ jobs:
               done < <(git ls-tree --name-only "$BASE_SHA" -- tests/test-execution.toml tests/test-execution.d/ 2>/dev/null \
                 | grep -E '^tests/(test-execution\.toml|test-execution\.d/[^/]+\.toml)$' || true)
               if [ "${#registry_base_files[@]}" -gt 0 ] \
-                && git --literal-pathspecs archive "$BASE_SHA" -- ${registry_base_files[@]+"${registry_base_files[@]}"} | tar -x -C "$registry_base"; then
+                && git --literal-pathspecs archive "$BASE_SHA" -- "${registry_base_files[@]}" | tar -x -C "$registry_base"; then
                 registry_base_args=(--test-registry-base "$registry_base")
               fi
             fi
@@ -628,7 +623,7 @@ jobs:
                   trusted_inputs+=("$trusted_path")
                 done < <(git ls-tree -r --name-only "$trusted_base" -- cmux.xcodeproj/project.pbxproj Packages | grep -E '(^cmux\.xcodeproj/project\.pbxproj$|^Packages/[^/]+/[^/]+/Package\.swift$)')
                 if [ "${#trusted_inputs[@]}" -gt 0 ]; then
-                  git --literal-pathspecs archive "$trusted_base" -- ${trusted_inputs[@]+"${trusted_inputs[@]}"} \
+                  git --literal-pathspecs archive "$trusted_base" -- "${trusted_inputs[@]}" \
                     | tar -x -C "$trusted_root" || true
                 fi
               fi

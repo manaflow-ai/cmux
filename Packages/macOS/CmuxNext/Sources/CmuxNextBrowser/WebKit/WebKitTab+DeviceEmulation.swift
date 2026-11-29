@@ -1,5 +1,4 @@
 import AppKit
-import CmuxNextCompat
 import WebKit
 
 /// The daemon's emulation record in WebKit, what Safari's Responsive Design
@@ -28,7 +27,9 @@ extension WebKitTab: BrowserEmulating {
 
     /// 0 clears the override (the window's backing scale again).
     private func setOverrideDeviceScaleFactor(_ factor: CGFloat) {
-        // KVC finds the private _setOverrideDeviceScaleFactor:; a WebKit without it is skipped.
-        CheckedKVC.set("overrideDeviceScaleFactor", to: factor, on: webView)
+        // crash-allow: WebKit private selector, only checked with responds(to:) (no unknown-selector exception).
+        guard webView.responds(to: NSSelectorFromString("_setOverrideDeviceScaleFactor:")) else { return }
+        // crash-allow: KVC write of the private setter confirmed above (KVC finds _setOverrideDeviceScaleFactor:).
+        webView.setValue(factor, forKey: "overrideDeviceScaleFactor")
     }
 }

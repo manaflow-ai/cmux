@@ -74,18 +74,6 @@ def rows_from(receipts: list[dict]) -> tuple[list[dict], list[str]]:
     return rows, incomplete
 
 
-def causes_from(summary: dict) -> list[str]:
-    """graceful-swap-fleet.py's named causes (summary.json latency.<series>-cause, no_change_cause): why warm run 0 of
-    a series drew nothing, e.g. "the pages are not on the dev server". Without them the report said only "never
-    changed in 0 runs" (perf cron step f2b405abd30d, 2026-11-28), and the cause sat in a Mac log nobody could read (pure)."""
-    latency = summary.get("latency") if isinstance(summary, dict) else None
-    out = []
-    for key, value in (latency.items() if isinstance(latency, dict) else ()):
-        if key.endswith("-cause") and isinstance(value, dict) and value.get("cause"):
-            out.append(f"{key[:-len('-cause')]}: {str(value['cause'])[:300]}")
-    return out
-
-
 def tool_path(out: str) -> str:
     """PATH with bun and ffmpeg, as graceful-swap-fleet.sh finds them: the account's tool folders, the private bun."""
     path = os.environ.get("PATH", "")
@@ -105,8 +93,8 @@ def tool_path(out: str) -> str:
     return path
 
 
-def measure(args, out: str) -> tuple[list[dict], int, dict]:
-    """Run graceful-swap-fleet.py's latency series; its receipts, exit status and summary.json."""
+def measure(args, out: str) -> tuple[list[dict], int]:
+    """Run graceful-swap-fleet.py's latency series; its receipts and exit status."""
     scratch = tempfile.mkdtemp(prefix="gsw-cron-")
     try:
         path = tool_path(scratch)
@@ -127,22 +115,16 @@ def measure(args, out: str) -> tuple[list[dict], int, dict]:
                 receipts.append(json.load(f))
         except (OSError, ValueError):
             continue
-    try:
-        with open(os.path.join(out, "summary.json")) as f:
-            summary = json.load(f)
-    except (OSError, ValueError):
-        summary = {}
-    return receipts, status, summary
+    return receipts, status
 
 
-def report_of(receipts: list[dict], status, runs: int, error: str | None = None, summary: dict | None = None) -> dict:
+def report_of(receipts: list[dict], status, runs: int, error: str | None = None) -> dict:
     """report.json: the rows, and every reason a surface has no p95 row (`incomplete`): the bench's own exit status
     and any error of this script come first, so the cron's part outcome (perf-cron.py note_part_outcomes) and NOW
     name the cause, not only its symptom (pure)."""
     rows, incomplete = rows_from(receipts)
     causes = ([f"graceful-swap-cron.py: {error}"] if error else []) + \
-        ([f"graceful-swap-fleet.py exited {status}"] if status not in (0, None) and incomplete else []) + \
-        (causes_from(summary or {}) if incomplete else [])
+        ([f"graceful-swap-fleet.py exited {status}"] if status not in (0, None) and incomplete else [])
     report = {"rows": rows, "bench_status": status, "series": SERIES, "runs": runs}
     if causes or incomplete:
         report["incomplete"] = causes + incomplete
@@ -157,13 +139,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--runs", type=int, default=20)
     args, _rest = parser.parse_known_args(argv)  # split-spring's own args are not this suite's
     out = os.path.join(args.out or os.path.dirname(os.path.abspath(args.json)), "graceful-swap")
-    receipts, status, error, summary = [], None, None, {}
+    receipts, status, error = [], None, None
     try:
         os.makedirs(out, exist_ok=True)
-        receipts, status, summary = measure(args, out)
+        receipts, status = measure(args, out)
     except Exception as exc:  # any failure still writes the report, with this as its reason
         error = f"{type(exc).__name__}: {exc}"[:200]
-    report = report_of(receipts, status, args.runs, error, summary)
+    report = report_of(receipts, status, args.runs, error)
     with open(args.json, "w") as f:
         json.dump(report, f, indent=1)
     for r in report["rows"]:

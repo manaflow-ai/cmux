@@ -26,9 +26,9 @@ import { TimedLabel } from "./TurnTokens";
 import { useTranscriptDisclosure } from "./transcriptDisclosureModel";
 import { formatDuration } from "./turns";
 import { useSubsessionInfo } from "../subagents/subsessions";
-import { WaitingOnContext } from "./waitingOn";
-import { WaitingWords } from "./WaitingWords";
+import { WAITING_LABEL, WaitingOnContext } from "./waitingOn";
 import { StatusVerb } from "./StatusVerb";
+import { LiveShimmer } from "./LiveShimmer";
 import { workingParts, WorkingCountsContext } from "./workingForModel";
 import { clockSizerAcrossUnits } from "../../../ui/Typography";
 /// Over the work (`row.below` false), `onToggle` opens and closes the running turn's work under the
@@ -88,7 +88,11 @@ export function WorkingFor({
       {waiting ? (
         // The live spot's one shimmer, never plain or white words (Leo, 2026-11-22: "if it's in the
         // thinking spot with the timer, it needs to have the glimmer and teh same looking fucking text").
-        <WaitingWords waiting={waiting} className="cv-worked__label" />
+        <output className="cv-worked__label cv-waiting cv-thinking is-shimmer" data-waiting={waiting}>
+          <span className="cv-shimmer__row">
+            <LiveShimmer label={t(WAITING_LABEL[waiting])} />
+          </span>
+        </output>
       ) : doing || row.thinkingNow ? (
         <>
           {/* A new call rolls the words through the line's faded edges (ui/motion/TextRoll.tsx). */}

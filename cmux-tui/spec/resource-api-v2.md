@@ -420,10 +420,7 @@ machine's workspaces; a workspace or group of one machine is refused in
 another machine's section (`cross_machine`); an app section takes no items
 (`provider_owned`); a machine section cannot be removed. Pinned and custom
 sections keep a closed workspace or an empty group (`keeps_closed`); a
-machine section shows only live workspaces. A machine section may be a
-remote group (`host_group: true`, its header drawn even when the sidebar is
-one list) or carry `host_group_opt_out: true` (a person removed that
-header); each is absent when false. `sidebar.get` reads it as
+machine section shows only live workspaces. `sidebar.get` reads it as
 `{revision, sections, items}` (each section and item carries its
 forward-compatible keys in `extra`). Each section has `scroll`: `fixed`
 (it stays visible, in the fixed stack at the top, or at the bottom for the

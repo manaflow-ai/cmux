@@ -254,7 +254,7 @@ impl Hub {
         if !family {
             return None;
         }
-        let link = session.read_meta(|m| m.subsession.clone()).filter(|l| !l.offered)?;
+        let link = session.meta().subsession.filter(|l| !l.offered)?;
         let parent = self
             .sessions
             .lock()

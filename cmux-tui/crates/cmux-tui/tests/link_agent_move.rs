@@ -145,9 +145,6 @@ struct Source {
     /// Requests left that find the daemon still restarting: lost, or (for a tab named by its
     /// public id) "not an agent tab" while its restore has not run.
     outage: u32,
-    /// Requests left, after a restart, that find the tab back in its slot but its chat record
-    /// not restored yet: "not an agent tab", by slot or by public id alike.
-    restoring: u32,
 }
 
 /// How many requests find a killed source still restarting.
@@ -169,13 +166,6 @@ impl Source {
             } else {
                 Reply::Drop
             };
-        }
-        if self.restarted
-            && self.restoring > 0
-            && (request.get("surface").is_some() || request.get("tab").is_some())
-        {
-            self.restoring -= 1;
-            return Reply::Error("agent_transfer.unknown_tab", "not an agent tab".into());
         }
         let slot = if self.restarted { self.slot } else { Some(SURFACE) };
         if request
@@ -980,41 +970,6 @@ mod agent_move {
             source.slot = Some(SURFACE + 60);
         }
         world.surface.store(SURFACE + 60, Ordering::SeqCst);
-        world.target_down.store(false, Ordering::SeqCst);
-        let (code, answer) = world.run_move();
-        assert_eq!(code, 0, "{answer}");
-        assert_eq!(answer["transfer_id"], json!("xfer_1"));
-        let source = world.source.lock().unwrap();
-        assert_eq!(source.committed.as_deref(), Some("xfer_1"), "closed here: {answer}");
-        assert_eq!(source.begun, 1, "no second move of the landed chat");
-        assert!(source.aborted.is_empty());
-        assert_eq!(world.target.lock().unwrap().landed.len(), 1, "landed once");
-    }
-
-    #[test]
-    fn a_rerun_by_the_new_slot_before_the_source_restores_the_tab_closes_the_landed_chat() {
-        // kill-mid-move drill off-src, run 46223036523 (cloud-local after-finish): the chat
-        // landed, the source was powered off before its commit, and the Retry named the tab's
-        // new slot (17 -> 23) while the restarted source listed it but had not restored its chat
-        // record yet. The slot read answered "not an agent tab", so the rerun found no record of
-        // the move, began a second one, was refused, and the chat stayed open in two places.
-        let world = World::new(Target { finish: Finish::LandThenGoDown, ..Target::default() });
-        {
-            let mut source = world.source.lock().unwrap();
-            source.tab_ids = true;
-            source.keeps_token = true;
-        }
-        let (code, answer) = world.run_move();
-        assert_eq!(code, 1);
-        assert_eq!(answer["error_code"], json!("move_unresolved"), "{answer}");
-
-        {
-            let mut source = world.source.lock().unwrap();
-            source.restarted = true;
-            source.slot = Some(SURFACE + 6);
-            source.restoring = 3;
-        }
-        world.surface.store(SURFACE + 6, Ordering::SeqCst);
         world.target_down.store(false, Ordering::SeqCst);
         let (code, answer) = world.run_move();
         assert_eq!(code, 0, "{answer}");

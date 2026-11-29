@@ -140,47 +140,4 @@ struct NotificationSoundPlayerTests {
         #expect(spy.used.last?.files == ["Ding": kept.appending(path: "Ding.wav")])
         #expect(spy.used.last?.maxSeconds == 4)
     }
-
-    /// A new master volume reaches a sound still playing, keeping its share of it, and the gate hands
-    /// it over only when the volume moved (https://github.com/manaflow-ai/cmux/issues/66101).
-    @Test func aNewMasterVolumeReachesASoundStillPlaying() throws {
-        let (player, sounds, _) = player()
-        player.play("Glass", volume: 0.4, banner: false) // an event at half of a 0.8 master
-        let glass = try #require(sounds()["Glass"])
-        player.retune(from: 0.8, to: 0.2)
-        #expect(abs(glass.volume - 0.1) < 0.0001)
-        player.retune(from: 0, to: 0.6)
-        #expect(abs(glass.volume - 0.6) < 0.0001, "from silence a sound takes the new master")
-
-        @MainActor final class Spy: NotificationSoundPlaying {
-            var retuned: [[Double]] = []
-            func play(_ name: String, volume: Double, banner: Bool) {}
-            func retune(from old: Double, to new: Double) { retuned.append([old, new]) }
-        }
-        let spy = Spy()
-        let gate = NotificationSoundGate(player: spy)
-        var prefs = NotificationSoundPreferences()
-        prefs.volume = 0.3
-        gate.apply(prefs)
-        gate.apply(prefs)
-        #expect(spy.retuned == [[1, 0.3]])
-        #expect(gate.volume == 0.3)
-    }
-
-    /// `"default"` with no banner plays the person's alert sound at the volume, not a beep the volume
-    /// never reaches; with a banner the banner carries it.
-    @Test func theDefaultSoundFollowsTheVolumeWhenCmuxPlaysIt() throws {
-        final class Box { var sounds: [String: Recorder] = [:] }
-        let box = Box()
-        let player = NotificationSoundPlayer(clock: clock, load: { name, _ in
-            let sound = Recorder()
-            box.sounds[name] = sound
-            return sound
-        }, alertSound: { "/System/Library/Sounds/Tink.aiff" })
-        player.play("default", volume: 1, banner: true)
-        #expect(box.sounds.isEmpty, "a banner carries the default sound")
-        player.play("default", volume: 0.25, banner: false)
-        let alert = try #require(box.sounds["/System/Library/Sounds/Tink.aiff"])
-        #expect(alert.plays == 1 && alert.volume == 0.25)
-    }
 }

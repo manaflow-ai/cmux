@@ -45,7 +45,6 @@ pub mod owner;
 mod park;
 pub mod pass;
 pub mod paused_clean;
-pub mod paused_clean_apply;
 pub mod policy;
 pub mod procs;
 pub mod restore;

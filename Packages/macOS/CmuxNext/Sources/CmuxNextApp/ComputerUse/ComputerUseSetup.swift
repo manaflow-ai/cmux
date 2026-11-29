@@ -115,7 +115,7 @@ final class ComputerUseSetup {
     init(inputs: @escaping @MainActor () -> Inputs,
          read: @escaping @Sendable () async -> Read = ComputerUseSetup.noRead,
          resolveHelper: @escaping @Sendable (URL?) async -> URL? = ComputerUseSetup.embeddedHelper,
-         openURL: @escaping @MainActor (URL) -> Void = { _ = NSWorkspace.shared.openInForeground($0) }, // in front: the drag panel docks to it
+         openURL: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.openInBackground($0) },
          restartHelper: @escaping @MainActor () async -> Void = ComputerUseSetup.noHelperRestart,
          requestPermission: @escaping @MainActor (ComputerUsePermissionPane) -> Void = { _ in },
          enableSetting: @escaping @MainActor () -> Void = {},
