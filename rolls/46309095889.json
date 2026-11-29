@@ -1,0 +1,85 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46309095889",
+  "recorded_at": "2026-11-29T21:11:06Z",
+  "reason": "cmux-tui 5cded66c657f changes the image's cmux-tui (pinned 0e5c3cc1d307)",
+  "dry_run": false,
+  "cmux_tui": "5cded66c657f1df0006b1a0389e882c04b7fc3c6",
+  "fixes": [
+    {
+      "sha": "ee1e79345c86ea6ed68b8c2476e049f07b18fa2e",
+      "mergedAt": "2026-11-29T20:36:35Z",
+      "subject": "Agent pane: lazy chunks ship packed in the app (CMUX-570, -2.8 MB; carries #61184) (#68406)"
+    },
+    {
+      "sha": "2c2700792e24c2a2e32610667357a3ff7625e6a2",
+      "mergedAt": "2026-11-29T20:30:23Z",
+      "subject": "acpmux: a session scope's heavy tools (tsgolint, cargo) size themselves to its room (#68189)"
+    },
+    {
+      "sha": "7d2417b5ad1488044cdaf2776601a1163ca14e0c",
+      "mergedAt": "2026-11-29T20:28:03Z",
+      "subject": "acpmux: one gate for the agent CLIs the daemon starts unasked (#68320)"
+    },
+    {
+      "sha": "679ba6fb0de8d3aa9bf38934ac779595d9bd56f7",
+      "mergedAt": "2026-11-29T20:27:55Z",
+      "subject": "daemon sends min_protocol; TUI remote accepts the conn-core protocol window (#67758)"
+    },
+    {
+      "sha": "779a8b73196957b5b3b0ff6ddd206bfa23f9374a",
+      "mergedAt": "2026-11-29T20:27:22Z",
+      "subject": "acpmux: a hub start refusal names what was asked and what would take it (#67525)"
+    },
+    {
+      "sha": "5b94578504b13c6e02d6f49344e60c9b644b5dea",
+      "mergedAt": "2026-11-29T20:27:19Z",
+      "subject": "cmux vm usage: your Cloud usage from the one meter, in Rust (#68203)"
+    },
+    {
+      "sha": "e11bb4f5790ab78bd75a40421d1bf63efccad6c0",
+      "mergedAt": "2026-11-29T20:23:45Z",
+      "subject": "acpmux: every in-tree client hello carries the ABI (RFD 0178 build 3) (#67959)"
+    },
+    {
+      "sha": "d0ad20167501d62610f659f76015a2ade96fa1e3",
+      "mergedAt": "2026-11-29T20:15:15Z",
+      "subject": "cmux-window-rules: Run and hand-off banner words in Rust (swift-out step A) (#68552)"
+    },
+    {
+      "sha": "85eb760c2f081951a126b24d8a9dc7d325b42bce",
+      "mergedAt": "2026-11-29T20:10:49Z",
+      "subject": "cmux-source-scan: name the #[path] map type so clippy's type_complexity passes (#68456)"
+    },
+    {
+      "sha": "d3dd40c22d71ceae4a34b7279a9d1314418e14c9",
+      "mergedAt": "2026-11-29T20:06:54Z",
+      "subject": "cmux-tui, acpmux: no dial or link-up waits on the last-good fsync (write behind, coalesced) (#68042)"
+    },
+    {
+      "sha": "c3a73d8be548f8ccad69febab8c6e1707c7d9791",
+      "mergedAt": "2026-11-29T19:59:08Z",
+      "subject": "cmux-next checks: green the fleet-client, gateway-fallback, fast-tier-cargo route and submodule-reset suites (#68265)"
+    },
+    {
+      "sha": "585a5ebd7340e891cf7e95e43e99b23e4f89f922",
+      "mergedAt": "2026-11-29T19:50:38Z",
+      "subject": "CmuxNextSidebar: hover card facts from the Rust sidebar_hover_card_rules op (#68252)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-11-29T21:11:06Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
