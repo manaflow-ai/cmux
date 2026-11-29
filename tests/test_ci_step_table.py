@@ -550,9 +550,12 @@ class NightlyGateTest(unittest.TestCase):
         # Keep it out of their shared pool, as the other integration suites already are.
         self.assertTrue(hooks.alone)
         self.assertFalse(types.alone)
-        for step in (hooks, types):
+        # The typecheck's bound fits two whole-tree passes (the merge, then the base worktree when the merge is red)
+        # under load: at 360 s that second pass ran out with no verdict and the rerun went green (jobs 141123081239,
+        # 141217465638, 141297814681).
+        for step, bound in ((hooks, 360), (types, 900)):
             self.assertTrue(step.blocks)
-            self.assertEqual((step.job, step.tier, step.timeout), ("linux", "push", 360))
+            self.assertEqual((step.job, step.tier, step.timeout), ("linux", "push", bound))
             self.assertEqual(step.needs, ("bun", "node"))
         # The hook tests run on throwaway repositories and read only the hook's own files of the real tree, so a
         # webviews source change routes the typecheck alone (Leo, 2026-11-23: "de facto, im asking for 99% fewer
@@ -3587,6 +3590,35 @@ class FailFastTest(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertFalse(ran, out)
         self.assertIn("step heavy skipped: blocking step cheap-red failed (fail-fast)", out)
+
+    def test_a_red_stops_a_step_already_running(self) -> None:
+        # #67181's linux job (141274038697): red at 07:52:27, then 4.7 min more for a step already running.
+        steps = {
+            "red-soon": ci_steps.Step(name="red-soon", job="linux", run="sleep 1; exit 3", timeout=10, reuse=False),
+            "long": ci_steps.Step(name="long", job="linux", run="sleep 60; touch ran-long", timeout=900, reuse=False),
+        }
+        tbl = ci_steps.Table(jobs={"linux": "x"}, steps=steps, setup={})
+        for alone_on_red in (False, True):
+            with self.subTest(alone_on_red=alone_on_red), tempfile.TemporaryDirectory() as d:
+                out = io.StringIO()
+                old = os.getcwd()
+                os.chdir(d)
+                started = time.monotonic()
+                try:
+                    with mock.patch.object(ci_steps, "route", return_value={"linux": ["long", "red-soon"]}):
+                        code = ci_steps.run_job(tbl, "linux", None, out=out, workers=2, fail_fast=True,
+                                                alone_on_red=alone_on_red)
+                finally:
+                    os.chdir(old)
+                took = time.monotonic() - started
+                self.assertEqual(code, 1, out.getvalue())
+                if alone_on_red:
+                    # The post-merge batch is that commit's only run: every step runs to its end.
+                    self.assertGreaterEqual(took, 55, out.getvalue())
+                    self.assertNotIn("stopped", out.getvalue())
+                else:
+                    self.assertLess(took, 20, out.getvalue())
+                    self.assertIn("step long stopped: blocking step red-soon failed (fail-fast)", out.getvalue())
 
     def test_off_runs_every_step(self) -> None:
         code, out, ran = self.run_it(False)
