@@ -1,5 +1,5 @@
 //! Harness profile files (BRING-YOUR-OWN-HARNESS H1): one declarative TOML
-//! file per harness, also accepted in cmux-next.json `agents.harnesses` and in a
+//! file per harness, also accepted in cmux.json `agents.harnesses` and in a
 //! managed (company) folder. Each file maps onto one [`HarnessProfile`]; the
 //! extra display, capability, auth and sessions data goes to [`ProfileMeta`].
 //!
@@ -7,10 +7,8 @@
 //! 1. managed: `/Library/Application Support/cmux/harnesses/*.toml` (macOS),
 //!    `/etc/cmux/harnesses/*.toml` (other unix);
 //! 2. user files: `$XDG_CONFIG_HOME/cmux/harnesses/*.toml`, default
-//!    `~/.config/cmux/harnesses/` (`~/.config/cmux-next/harnesses/` on macOS);
-//! 3. cmux-next.json `agents.harnesses` (never classic cmux's cmux.json: the
-//!    app copies its keys into cmux-next.json once the person accepts the
-//!    Classic import).
+//!    `~/.config/cmux/harnesses/`;
+//! 3. cmux.json `agents.harnesses`.
 //!
 //! acpmux's own config.json and PATH discovery rank below all three
 //! (`Config::join_profiles`). One bad file never stops the others: it gets a
@@ -35,8 +33,8 @@ mod env_refs;
 mod sessions;
 use env_refs::is_reference;
 pub use env_refs::{
-    env_ref_names, file_secret, file_secret_unwrapped, has_env_refs, has_keychain_refs,
-    keychain_lookup, parse_security_password, resolve_env_refs,
+    env_ref_names, file_secret, has_env_refs, has_keychain_refs, keychain_lookup,
+    parse_security_password, resolve_env_refs,
 };
 pub use sessions::{
     FieldSelector, SESSION_BUILTIN_ADAPTERS, SESSION_DATA_ADAPTERS, SESSION_FIELDS, SessionsResume,
@@ -62,12 +60,12 @@ pub struct ProfileSources {
     /// The user's harness folder: every write (`cmux harness add`, icons,
     /// endpoints) goes here.
     pub user_dir: Option<PathBuf>,
-    /// The person's folder (`~/.config/cmux/harnesses`, `cmux-next` on macOS) when a DEV build keeps
+    /// The person's folder (`~/.config/cmux/harnesses`) when a DEV build keeps
     /// `user_dir` in its own acpmux home: read below `user_dir`, never written,
     /// so a DEV build offers the person's own harnesses (`claude-sr2`) without
     /// putting its test profiles in front of shipped builds.
     pub person_dir: Option<PathBuf>,
-    /// cmux-next.json (its `agents.harnesses` object).
+    /// cmux.json (its `agents.harnesses` object).
     pub cmux_json: Option<PathBuf>,
 }
 
@@ -77,10 +75,9 @@ impl ProfileSources {
     pub fn current() -> Self {
         let xdg = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty());
         let explicit_config = xdg.is_some();
-        let config_base =
-            xdg.map(PathBuf::from).or_else(|| dirs::home_dir().map(|h| h.join(".config")));
-        // cmux NEXT's own folder (`cmux-next` on macOS) holds the harnesses.
-        let config_dir = config_base.as_ref().map(|base| base.join(cmux_config::NEXT_DIR));
+        let config_dir = xdg
+            .map(|v| PathBuf::from(v).join("cmux"))
+            .or_else(|| dirs::home_dir().map(|home| home.join(".config").join("cmux")));
         let managed = if std::env::consts::OS == "macos" {
             PathBuf::from("/Library/Application Support/cmux/harnesses")
         } else {
@@ -94,8 +91,7 @@ impl ProfileSources {
     }
 
     /// The sources for the managed folder, the person's config folder
-    /// (`~/.config/cmux`, `~/.config/cmux-next` on macOS), cmux-next.json
-    /// and a DEV build's own harness folder, if any.
+    /// (`~/.config/cmux`) and a DEV build's own harness folder, if any.
     fn with_build_dir(
         managed: PathBuf,
         config_dir: Option<PathBuf>,
@@ -110,7 +106,7 @@ impl ProfileSources {
             managed: vec![managed],
             user_dir,
             person_dir,
-            cmux_json: Some(crate::user_settings::resolved_path()),
+            cmux_json: config_dir.map(|d| d.join("cmux.json")),
         }
     }
 
@@ -131,7 +127,7 @@ impl ProfileSources {
 /// `root` is the default acpmux home. `None` for every other home: NIGHTLY,
 /// cmux NEXT, RC, release and a standalone acpmux keep the person's folder.
 ///
-/// The user folder (`~/.config/cmux-next/harnesses`) is per person, not per
+/// The user folder (`~/.config/cmux/harnesses`) is per person, not per
 /// build, so a profile a DEV build or a dogfood script wrote there showed in
 /// every shipped build's model picker (hq#2569 item 11: a fake agent "P"
 /// with models m1 and m2 in cmux NEXT). A DEV build never writes it; it still
@@ -259,14 +255,6 @@ pub struct ProfileMeta {
     pub source: ProfileSource,
     /// The file (or cmux.json) the profile came from.
     pub source_path: String,
-    #[serde(skip)]
-    pub content_revision: Option<String>,
-    #[serde(skip)]
-    pub credential_instance: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cloud_enabled: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub endpoint_preset: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
     /// The `icon` value: an agent mark id, a glyph, an emoji, an SF Symbol
@@ -289,12 +277,6 @@ pub struct ProfileMeta {
     /// The agent whose cmux hooks report status for a terminal harness.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hooks: Option<String>,
-    /// `no_model = true`: the harness calls no model (a bench or probe agent `acpmux cli-agent`
-    /// wraps, `/bin/echo`), so its chats spend nothing. Declared, never inferred from the argv:
-    /// `cli-agent` can wrap a model CLI too. Its chats' `usageStats` read zero tokens, stamped
-    /// each pass (`hub/usage_view.rs`), where no transcript would leave them null (unmetered).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub no_model: bool,
 }
 
 /// Every profile from every source, and every problem found.
@@ -368,8 +350,6 @@ struct FileModels {
 #[serde(deny_unknown_fields)]
 struct ProfileFile {
     schema: Option<u32>,
-    cloud_enabled: Option<bool>,
-    endpoint_preset: Option<String>,
     /// Required in a file; in cmux.json the object key is the id.
     id: Option<String>,
     name: Option<String>,
@@ -390,8 +370,6 @@ struct ProfileFile {
     auth: Option<AuthNotes>,
     sessions: Option<SessionsSpec>,
     hooks: Option<String>,
-    #[serde(default, alias = "noModel")]
-    no_model: bool,
 }
 
 // ---------------------------------------------------------------- loading
@@ -458,21 +436,8 @@ fn load_dir(dir: &Path, source: ProfileSource, out: &mut LoadedProfiles) {
         };
         let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned());
         let parsed = parse_profile_toml(&text, &path, stem.as_deref(), source);
-        let parsed = parsed.map(|(id, profile, mut meta, warnings)| {
-            if source == ProfileSource::UserFile
-                && crate::byo_endpoint::Kind::of_env(&profile.env).is_some()
-            {
-                meta.content_revision = Some(content_revision(&text));
-            }
-            (id, profile, meta, warnings)
-        });
         insert(out, parsed);
     }
-}
-
-pub(crate) fn content_revision(text: &str) -> String {
-    use sha2::{Digest, Sha256};
-    format!("{:x}", Sha256::digest(text.as_bytes()))
 }
 
 /// The file's text after the size, type and owner checks: a profile runs a
@@ -648,12 +613,7 @@ pub fn parse_profile_toml(
     let file: ProfileFile = toml::from_str(text).map_err(|e| {
         vec![Diagnostic::error(&shown, stem, e.message().to_string(), toml_fix(&e, text))]
     })?;
-    build(file, path, stem, source, None, source == ProfileSource::Managed).map(
-        |(id, profile, mut meta, warnings)| {
-            meta.credential_instance = crate::agent_credentials::stored_instance(text);
-            (id, profile, meta, warnings)
-        },
-    )
+    build(file, path, stem, source, None, source == ProfileSource::Managed)
 }
 
 /// Parse a folder profile (`<folder>/.cmux/harnesses/<id>.toml`, H4) with the
@@ -941,10 +901,6 @@ fn build(
     let meta = ProfileMeta {
         source,
         source_path: shown,
-        content_revision: None,
-        credential_instance: None,
-        cloud_enabled: file.cloud_enabled,
-        endpoint_preset: file.endpoint_preset,
         display_name: file.name,
         icon,
         loaded_icon,
@@ -954,7 +910,6 @@ fn build(
         models_command: models_file.command,
         model_details: details,
         hooks: file.hooks,
-        no_model: file.no_model,
     };
     Ok((id, profile, meta, warnings))
 }

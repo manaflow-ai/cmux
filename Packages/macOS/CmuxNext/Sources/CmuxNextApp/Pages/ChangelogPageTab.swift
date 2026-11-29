@@ -3,7 +3,7 @@ import CmuxNextIcons
 import CmuxNextPages
 import CmuxNextUpdater
 
-nonisolated extension InternalPageID {
+extension InternalPageID {
     static let changelog = InternalPageID(rawValue: "changelog")
 }
 
@@ -66,7 +66,7 @@ final class ChangelogPageTab: InternalPageProvider {
 }
 
 nonisolated enum ChangelogPageStrings {
-    static var title: String { String(localized: "changelog.page.title", defaultValue: "What's New", table: "Handlers", bundle: .module.inAppLanguage) }
+    static var title: String { String(localized: "changelog.page.title", defaultValue: "What's New", table: "Handlers", bundle: .module) }
 }
 
 extension PageFactory {

@@ -38,10 +38,6 @@ pub(crate) struct RestorePoint {
     /// The last transfer record through `seq` that decides authority, as `(seq, blocked)`.
     pub(crate) transfer_authority: Option<(u64, bool)>,
     pub(crate) queue: super::queue::QueueCarry,
-    /// The prompts a `prompt_stop_requested` through `seq` names (`auto_resume.rs`
-    /// `seed_prompt_stops`); none in a point saved before it was carried.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) prompt_stops: Option<Vec<String>>,
 }
 
 impl Hub {
@@ -53,7 +49,7 @@ impl Hub {
             return None;
         }
         // A fork's log joins its parent's (`store/fork_view.rs`): it is read whole.
-        if session.read_meta(|m| m.fork_seq).is_some() {
+        if session.meta().fork_seq.is_some() {
             return None;
         }
         let record = self.record_at(session, point.seq)?;
@@ -63,15 +59,10 @@ impl Hub {
     /// The record at `seq`, read from the end of the records before `seq + 1`: a page of the log,
     /// never the segment that holds it (`Store::scan_back`). `events` from `seq - 1` parsed that
     /// whole segment, as much as a fold of the log the point is there to skip.
-    pub(super) fn record_at(&self, session: &Session, seq: u64) -> Option<EventRecord> {
-        self.record_in(&session.id, seq)
-    }
-
-    /// [`Self::record_at`] of the chat `id`.
-    pub(super) fn record_in(&self, id: &str, seq: u64) -> Option<EventRecord> {
+    fn record_at(&self, session: &Session, seq: u64) -> Option<EventRecord> {
         let mut found = None;
         self.store
-            .scan_back(id, seq - 1, seq + 1, &|_, _| false, &mut |rec| {
+            .scan_back(&session.id, seq - 1, seq + 1, &|_, _| false, &mut |rec| {
                 found = Some(rec);
                 false
             })
@@ -82,7 +73,7 @@ impl Hub {
     /// Saves `point` for `session`'s next load. A failed write leaves the last one, which is
     /// still right.
     pub(super) fn save_restore_point(&self, session: &Session, mut point: RestorePoint) {
-        if session.read_meta(|m| m.fork_seq).is_some() || point.seq == 0 {
+        if session.meta().fork_seq.is_some() || point.seq == 0 {
             return;
         }
         let Some(record) = self.record_at(session, point.seq) else { return };

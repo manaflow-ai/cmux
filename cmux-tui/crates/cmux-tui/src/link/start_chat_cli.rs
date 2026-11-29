@@ -47,8 +47,8 @@
 //!   chosen cloud environment (`cloud.startChat`'s `environment`; absent: the
 //!   personal Default).
 //! - `preflight --local FOLDER`: asked before any machine or lease is made for the send: every
-//!   absolute folder goes on, whatever its size; attached local folders project first and fall
-//!   back to the existing head-first seed or held-copy path ([`preflight`]).
+//!   absolute folder goes on, whatever its size; one past the copy's limits goes as a first pass
+//!   ([`preflight`], `sync_cli::size_cap`).
 //! - `import --entries JSON`: takes in the sends the App kept in its user
 //!   defaults before this did ([`Ledger::import`]), once, on upgrade.
 //!
@@ -83,7 +83,7 @@ use pick::{Candidate, Destination};
 const USAGE: &str = "usage: cmux link start-chat plan --request JSON\n       \
 cmux link start-chat pin --key KEY --account ACCOUNT --machine ID [--workspace ID]\n       \
 cmux link start-chat create-begin --key KEY --account ACCOUNT --name NAME --create-key CREATE_KEY\n       \
-cmux link start-chat create-sent --key KEY --account ACCOUNT --team TEAM --create-key CREATE_KEY [--route relay|direct]\n       \
+cmux link start-chat create-sent --key KEY --account ACCOUNT --team TEAM --create-key CREATE_KEY\n       \
 cmux link start-chat create-refused --key KEY --account ACCOUNT --create-key CREATE_KEY\n       \
 cmux link start-chat target-pane --key KEY --account ACCOUNT --machine ID --pane PANE\n       \
 cmux link start-chat strand --key KEY --account ACCOUNT --machine ID\n       \
@@ -125,47 +125,23 @@ pub(super) fn run(args: &[String]) -> i32 {
             })
         }),
         "pin" => match (flags.key(), flags.account(), flags.one("--machine"), flags.workspace()) {
-            (Some(key), Some(account), Some(machine), Some(workspace)) => Some(pin_with_provider(
-                &ledger,
-                &key,
-                account,
-                machine,
-                workspace,
-                flags.one("--provider"),
-            )),
+            (Some(key), Some(account), Some(machine), Some(workspace)) => {
+                Some(pin(&ledger, &key, account, machine, workspace))
+            }
             _ => None,
         },
         "create-begin" => {
             match (flags.key(), flags.account(), flags.one("--name"), flags.one("--create-key")) {
                 (Some(key), Some(account), Some(name), Some(create_key)) => {
-                    Some(create_begin_with_provider(
-                        &ledger,
-                        &key,
-                        account,
-                        name,
-                        create_key,
-                        flags.one("--provider"),
-                    ))
+                    Some(create_begin(&ledger, &key, account, name, create_key))
                 }
                 _ => None,
             }
         }
         "create-sent" => {
-            // `--route relay|direct`: how the create goes out; not given, the relay.
-            let route = match flags.all("--route").as_slice() {
-                [] => Some(None),
-                [route] if ["relay", "direct"].contains(route) => Some(Some(*route)),
-                _ => None,
-            };
-            match (
-                flags.key(),
-                flags.account(),
-                flags.one("--team"),
-                flags.one("--create-key"),
-                route,
-            ) {
-                (Some(key), Some(account), Some(team), Some(create_key), Some(route)) => {
-                    Some(create_sent(&ledger, &key, account, team, create_key, route))
+            match (flags.key(), flags.account(), flags.one("--team"), flags.one("--create-key")) {
+                (Some(key), Some(account), Some(team), Some(create_key)) => {
+                    Some(create_sent(&ledger, &key, account, team, create_key))
                 }
                 _ => None,
             }
@@ -201,9 +177,9 @@ pub(super) fn run(args: &[String]) -> i32 {
             }
             copy.run(&ledger, &|socket: &Path, local: &Path, remote: &str| {
                 if copy.seed_only {
-                    push_seed_only(socket, local, remote, &copy.subpath, &copy.key)
+                    push_seed_only(socket, local, remote, &copy.subpath)
                 } else {
-                    push(socket, local, remote, &copy.subpath, &copy.key)
+                    push(socket, local, remote, &copy.subpath)
                 }
             })
         }),
@@ -255,10 +231,8 @@ impl Keys {
         }
     }
 
-    /// `create_routes`: this ledger keeps a sent create's route (`create-sent --route`), so the
-    /// App may send a person's own create direct; without it every create is the relay's.
     fn json(&self) -> Value {
-        json!({"create_key": self.create, "tab_key": self.tab, "remote_place": self.place, "create_routes": true})
+        json!({"create_key": self.create, "tab_key": self.tab, "remote_place": self.place})
     }
 }
 
@@ -312,14 +286,12 @@ pub(super) fn valid_workspace(workspace: &str) -> bool {
 
 /// What `plan` reads: the send, the account it began in, the Mac workspace it
 /// came from, and the Cloud machines the App's list for that account named.
-/// A new send reuses the person's own machine (`pick::reuse`), so `user` names who is signed in.
+/// (The App also sends who is signed in, `user`; no plan reads it now that a
+/// new send never reuses a listed machine.)
 #[derive(serde::Deserialize)]
 struct PlanRequest {
     key: String,
     account: String,
-    /// Who is signed in (the server's user id): only a machine they made is reused.
-    #[serde(default)]
-    user: Option<String>,
     /// The Mac workspace of the tab that sent; None for a send from no workspace.
     #[serde(default)]
     workspace: Option<String>,
@@ -328,12 +300,9 @@ struct PlanRequest {
     #[serde(default)]
     loaded: bool,
     /// The machines the account's list named: a pinned retry keeps one while it
-    /// is listed; a new send can reuse an eligible one. Their titles keep a new name unique.
+    /// is listed; a new send takes none, and their titles keep its name unique.
     #[serde(default)]
     machines: Vec<Candidate>,
-    /// Readiness selected a machine login for Claude ahead of automatic placement.
-    #[serde(default)]
-    claude_machine_login: bool,
     /// Machines in the App's store that its list did not name yet (made
     /// since): a send pinned to one keeps it, but none is picked.
     #[serde(default)]
@@ -353,14 +322,8 @@ struct PlanRequest {
     ensure_project: Option<bool>,
     #[serde(default)]
     reservation_key: Option<String>,
-    /// The listed machine where Settings sign-in completed for this send.
-    #[serde(default)]
-    machine: Option<String>,
     #[serde(default)]
     platform: Option<String>,
-    /// An explicit infrastructure provider. Omitted preserves the backend default.
-    #[serde(default)]
-    provider: Option<String>,
     /// The size a new machine needs for the chat's folder (`preflight`'s `needed_size`: `md`, `lg`, `xl`); none or
     /// `sm` is the platform's chat size. A larger one is never a warm spare: those are all `sm`.
     #[serde(default)]
@@ -374,12 +337,6 @@ struct PlanRequest {
     /// nothing grows.
     #[serde(default)]
     plan_max: Option<String>,
-    /// Machines this send's automatic pick took and could not connect to (the App's "didn't connect": paused and
-    /// never resumed, stuck starting). A send that names no machine never takes one again: its pin to one not made
-    /// for it is dropped, no reuse picks it, and with nothing else of the person's it makes a new machine
-    /// ([`pick::Candidate::unreachable`]). A machine the person chose (`machine`) is never left this way.
-    #[serde(default)]
-    unreachable: Vec<String>,
 }
 
 /// How `plan` asks the cmux platform for a workspace's machine: `ensure` with a credential.
@@ -422,13 +379,6 @@ fn plan_with_calls(
         return refused("bad_request", "the account is too long or has control characters");
     }
     if request
-        .provider
-        .as_deref()
-        .is_some_and(|provider| !matches!(provider, "gcp" | "own-host" | "freestyle"))
-    {
-        return refused("bad_request", "the provider must be gcp, own-host or freestyle");
-    }
-    if request
         .size
         .as_deref()
         .is_some_and(|size| !matches!(size, "sm" | "md" | "lg" | "xl" | "2xl"))
@@ -437,6 +387,10 @@ fn plan_with_calls(
             "bad_request",
             "the size is not a Cloud machine size (sm, md, lg, xl, 2xl)",
         );
+    }
+    // A machine larger than the chat size is never a warm spare (every spare is `sm`): no reservation goes for it.
+    if larger_than_chat(request.size.as_deref()) {
+        request.reservation_key = None;
     }
     let workspace = request.workspace.as_deref();
     if workspace.is_some_and(|workspace| !valid_workspace(workspace)) {
@@ -451,137 +405,37 @@ fn plan_with_calls(
     if request.reservation_key.as_deref().is_some_and(|key| !valid_key(key)) {
         return refused("bad_request", "the reservation key is not a UUID");
     }
-    // A larger, environment-specific or explicit-provider machine cannot bind the warm spare
-    // (every spare is a default-provider `sm`).
-    let compose_key = request.reservation_key.clone();
-    if request.environment.is_some()
-        || larger_than_chat(request.size.as_deref())
-        || request.provider.is_some()
-    {
-        request.reservation_key = None;
-    }
-    let selected = request.machine.as_ref();
-    let environment = request.environment.as_deref();
-    if let Some(id) = selected {
-        let Some(vm) = request.machines.iter().find(|vm| &vm.id == id && request.loaded) else {
-            return refused("not_found", "the selected machine is no longer listed");
-        };
-        if !vm.matches_environment(environment) {
-            return environment_mismatch();
-        }
-        if let Some(refusal) =
-            preflight::too_small(request.size.as_deref(), request.bytes, &vm.preflight_machine())
-        {
-            return refusal;
-        }
-    }
     let mut keys = Keys::of(&request.key);
     let send = Send::new(&request.key, &request.account);
-    match Ledger::update(ledger, |pins| {
-        selected.is_none().then(|| pins.pending_create(&send)).flatten()
-    }) {
+    match Ledger::update(ledger, |pins| pins.pending_create(&send)) {
         Ok(Some(pending)) => {
-            if pending.provider.as_deref() != request.provider.as_deref() {
-                return refused(
-                    "provider_conflict",
-                    "this send is already pinned to another provider",
-                );
-            }
             if let Some(key) = &pending.create_key {
                 keys.create = key.clone();
             }
             if !pending.refused {
                 return json!({"ok": true, "machine": null, "new_name": pending.name,
             "create_team": pending.team, "create_sent": pending.sent, "create_key": keys.create,
-            "create_route": pending.route, "create_routes": true,
             "tab_key": keys.tab, "remote_place": keys.place});
             }
         }
         Ok(None) => {}
         Err(error) => return refused("ledger_failed", format!("{error:#}")),
     }
-    for vm in &mut request.machines {
-        vm.claude_ready = request.claude_machine_login
-            && vm.claude_ready
-            && preflight::too_small(
-                request.size.as_deref(),
-                request.bytes,
-                &vm.preflight_machine(),
-            )
-            .is_none();
-        vm.unreachable = selected.is_none() && request.unreachable.contains(&vm.id);
-    }
     let planned = Ledger::update(ledger, |pins| {
-        // A send pinned to a machine it reused that then could not connect goes on without it: the pin is
-        // dropped, so the pick below reuses another machine of the person's or makes a new one. A machine made
-        // for this send keeps its pin: its own start bounds and replaces it.
-        if selected.is_none()
-            && let Some(pinned) = pins.machine(&send)
-            && request.unreachable.contains(&pinned)
-            && !pins.made(&send, &pinned)
-        {
-            pins.forget(&send);
-        }
-        let pinned = pins.machine(&send);
-        let mut destination = if let Some(id) = selected {
-            Destination::Machine(id.clone())
-        } else {
-            pick::destination(
-                &send,
-                pins,
-                &request.machines,
-                &request.stored,
-                request.loaded,
-                environment,
-            )
-        };
-        if request.provider.is_some()
-            && pins.provider(&send).as_deref() != request.provider.as_deref()
-            && matches!(destination, Destination::Machine(_))
-        {
-            return Err(anyhow::anyhow!("this send is already pinned to another provider"));
-        }
-        // A new send reuses the person's own machine, unless it asks for what that machine may not
-        // be: a Cloud image of its own (`environment`: a machine boots in its image only when made),
-        // a size above the chat size, or a disk grown for the folder. Those make a new machine.
-        let reusable = request.provider.is_none()
-            && request.environment.is_none()
-            && !larger_than_chat(request.size.as_deref())
-            && preflight::grown_disk_gib(
-                request.size.as_deref(),
-                request.bytes,
-                request.plan_max.as_deref(),
-            )
-            .is_none();
-        if destination == Destination::New && reusable {
-            if let Some(id) = pick::reuse(
-                pins,
-                &request.machines,
-                &request.account,
-                workspace,
-                request.user.as_deref(),
-            ) {
-                destination = Destination::Machine(id);
-            }
-        }
+        let destination =
+            pick::destination(&send, pins, &request.machines, &request.stored, request.loaded);
         if let Destination::Machine(id) = &destination {
-            pins.record_made_with_provider(id, &send, false, request.provider.as_deref());
+            pins.record(id, &send);
             // A retry of an older send keeps its machine, never the workspace's newer one,
             // and a machine another workspace has never becomes this one's too.
             if let Some(workspace) = workspace {
                 pick::claim(pins, workspace, &request.account, id);
             }
         }
-        let reused_ready = matches!(&destination, Destination::Machine(id)
-            if selected.is_none() && pinned.as_ref() != Some(id));
-        Ok((destination, reused_ready))
-    })
-    .and_then(|planned| planned);
-    if matches!(&planned, Ok((Destination::EnvironmentMismatch, _))) {
-        return environment_mismatch();
-    }
+        destination
+    });
     let repo = request.local.as_deref().and_then(folder_repo);
-    let project_key = if matches!(&planned, Ok((Destination::New, _))) {
+    let project_key = if matches!(&planned, Ok(Destination::New)) {
         match request.local.as_deref().map(|local| project::folder_key(ledger, local)).transpose() {
             Ok(key) => key.flatten(),
             Err(error) => return refused("ledger_failed", format!("{error:#}")),
@@ -592,17 +446,14 @@ fn plan_with_calls(
     // Read the credential once: project ensure and reservation bind use the same human session.
     let (mut credential, mut install) = (String::new(), String::new());
     if request.credential_on_stdin
-        && (request.reservation_key.is_some()
-            || (compose_key.is_some() && matches!(&planned, Ok((_, true))))
-            || ensures(&request, project_key.as_deref()))
+        && (request.reservation_key.is_some() || ensures(&request, project_key.as_deref()))
     {
         let _ = stdin.read_line(&mut credential).and_then(|_| stdin.read_line(&mut install));
     }
     let credential = (credential.trim(), install.as_str()); // the bind's team: the install token's
     let mut line = keys.json();
     let fields = match planned {
-        Ok((Destination::EnvironmentMismatch, _)) => return environment_mismatch(),
-        Ok((Destination::Machine(id), reused_ready)) => {
+        Ok(Destination::Machine(id)) => {
             let (pane, made) = match Ledger::update(ledger, |pins| pins.retry_facts(&send, &id)) {
                 Ok(facts) => facts,
                 Err(error) => return refused("ledger_failed", format!("{error:#}")),
@@ -621,34 +472,15 @@ fn plan_with_calls(
             {
                 return refusal;
             }
-            // This send picked an existing ready machine, leaving the composer spare unused.
-            // A retry on an existing pin may have bound the reservation and takes no release path.
-            if let Some(key) = compose_key.filter(|_| reused_ready && !credential.0.is_empty()) {
-                let _ = reservation(
-                    &reservations::Call {
-                        action: reservations::Action::Release,
-                        compose_key: key.to_lowercase(),
-                        send_key: None,
-                        environment: request.environment.clone(),
-                        platform: request.platform.clone(),
-                        team: spare_warm::install_team(credential.1),
-                    },
-                    credential.0,
-                );
-            }
-            // `falls_back`: the automatic path found this machine (the person named none and it was not made for
-            // this send), so when it can't connect the App plans again with it `unreachable` and the send goes on
-            // on a new machine, never ending on "didn't connect" (cmux#64395's general fix).
-            let falls_back = selected.is_none() && made.is_null();
-            json!({"ok": true, "machine": id, "target_pane": pane, "ensured": made, "falls_back": falls_back})
+            json!({"ok": true, "machine": id, "target_pane": pane, "ensured": made})
         }
-        Ok((Destination::New, _)) if ensures(&request, project_key.as_deref()) => {
+        Ok(Destination::New) if ensures(&request, project_key.as_deref()) => {
             let ask = Ensure {
                 // The send's own create key, never the Mac workspace's id: the platform binds
                 // one machine per workspace it is named, so a second chat from the same Mac
-                // workspace would get the first chat's machine back. A send gets here only when the
-                // person has no machine to reuse (`pick::reuse`); a retry of this send names the
-                // same key and so reaches the machine its first try made.
+                // workspace would get the first chat's machine back. Every new Cloud start is a
+                // workspace, and a machine, of its own; a retry of this send names the same key
+                // and so reaches the machine its first try made.
                 workspace: keys.create.clone(),
                 create_key: keys.create,
                 repo: repo.clone(),
@@ -670,13 +502,10 @@ fn plan_with_calls(
                     request.plan_max.as_deref(),
                 ),
             };
-            // The platform's machine route takes a cmux access token with a team claim (the install
-            // token), never the session's: the session's answered 401 to every environment ensure.
-            let ensure_with = ensure_credential(credential);
-            let answer = if ensure_with.is_empty() {
+            let answer = if credential.0.is_empty() {
                 Err(crate::cli::PlatformCallError::Status { status: 401, code: "", facts: None })
             } else {
-                ensure(&ask, ensure_with)
+                ensure(&ask, credential.0)
             };
             match answer {
                 Ok(body) => {
@@ -688,16 +517,6 @@ fn plan_with_calls(
                     let line = ensure_answer(Ok(body));
                     let Some(id) = line.get("machine").and_then(Value::as_str) else { return line };
                     let made = line.get("created") == Some(&json!(true)); // pinned before the App opens anything there
-                    if let Some(selected) = environment
-                        && !ensured_in_environment(&line, selected)
-                        && !(can_use_environment_cache(&line, selected)
-                            && request
-                                .machines
-                                .iter()
-                                .any(|vm| vm.id == id && vm.matches_environment(environment)))
-                    {
-                        return environment_mismatch();
-                    }
                     if let Err(error) = Ledger::update(ledger, |pins| {
                         pins.record_made(id, &send, made);
                         if let Some(workspace) = workspace {
@@ -738,7 +557,6 @@ fn plan_with_calls(
                         "created": line.get("created"), "snapshot": line.get("snapshot"),
                         "environment": line.get("environment"),
                         "environment_id": line.get("environment_id"), "setup": line.get("setup"),
-                        "selected_environment": environment,
                     }})
                 }
                 // The platform made no machine: the App makes it, as before.
@@ -754,7 +572,7 @@ fn plan_with_calls(
                 Err(error) => return ensure_answer(Err(error)),
             }
         }
-        Ok((Destination::New, _)) => {
+        Ok(Destination::New) => {
             reservation_destination(ledger, &request, &send, workspace, credential, reservation)
         }
         Err(error) => return refused("ledger_failed", format!("{error:#}")),
@@ -821,22 +639,10 @@ fn larger_than_chat(size: Option<&str>) -> bool {
     size.is_some_and(|size| size != "sm")
 }
 
-/// The credential a workspace machine's ensure sends: the install token (a cmux access token with a
-/// team claim, what the platform's machine route verifies), else the session's for an App that sent none.
-fn ensure_credential<'a>((session, install): (&'a str, &'a str)) -> &'a str {
-    match install.trim() {
-        "" => session,
-        token => token,
-    }
-}
-
 /// Whether the send's new machine is the platform's workspace machine: the folder has a project key (a local folder),
 /// the account is the personal one (the App spells it `user/` with no team: workspace machines are made in
 /// the personal team) and the App handed over the credential.
 fn ensures(request: &PlanRequest, project_key: Option<&str>) -> bool {
-    if request.provider.is_some() {
-        return false;
-    }
     let personal = request
         .account
         .split_once('/')
@@ -870,25 +676,6 @@ pub(super) fn made_no_machine(error: &crate::cli::PlatformCallError) -> bool {
         } => true,
         _ => false,
     }
-}
-
-fn ensured_in_environment(line: &Value, selected: &str) -> bool {
-    let Some(actual) = line["environment_id"].as_str() else { return false };
-    actual == selected
-        || (selected.starts_with("env_") && actual.starts_with("denv_") && line["created"] == true)
-}
-
-fn can_use_environment_cache(line: &Value, selected: &str) -> bool {
-    line["environment_id"]
-        .as_str()
-        .is_none_or(|actual| selected.starts_with("env_") && actual.starts_with("denv_"))
-}
-
-fn environment_mismatch() -> Value {
-    refused(
-        "environment_mismatch",
-        "The chosen machine cannot serve the selected Cloud environment.",
-    )
 }
 
 /// A cloud environment's id, as the cmux platform makes them: `env_` and 24 hex digits.
@@ -928,28 +715,6 @@ fn folder_repo(local: &str) -> Option<String> {
     }
     let config = std::fs::read_to_string(git_common_dir(local)?.join("config")).ok()?;
     github_repo(&origin_url(&config)?)
-}
-
-/// The project id a folder's agent memory is keyed by (`cmux link memory plan`): the folder's
-/// normalised git remote, else, with a ledger, this installation's folder id in it (the one a
-/// start-chat copy records). `None`: not a folder, or no remote and no ledger.
-pub(in crate::link) fn memory_project_id(
-    ledger: Option<&Path>,
-    folder: &Path,
-) -> anyhow::Result<Option<String>> {
-    let Some(local) = folder.to_str() else { return Ok(None) };
-    match ledger {
-        Some(ledger) => project::folder_key(ledger, local),
-        None => Ok(git_common_dir(folder)
-            .and_then(|dir| std::fs::read_to_string(dir.join("config")).ok())
-            .and_then(|config| origin_url(&config))
-            .and_then(|remote| project::remote_key(&remote))),
-    }
-}
-
-/// The start-chat ledger this Mac keeps, if it has a state folder.
-pub(in crate::link) fn default_ledger() -> Option<PathBuf> {
-    ledger::path()
 }
 
 /// The git directory that holds the config of the repository `folder` is in: the nearest `.git` at or above
@@ -1061,12 +826,9 @@ impl Ensure {
         }
         let project_key = match optional("--project-key")? {
             Some(key) => Some(project::normalize_key(&key)?),
-            // Without a project key the ensure needs the repository, or the cloud environment it boots in
-            // (`cloud new-machine --environment`: the platform injects its variables and runs its setup).
+            // Without a project key the ensure needs the repository.
             None => {
-                if repo.is_none() {
-                    environment.as_ref()?;
-                }
+                repo.as_ref()?;
                 None
             }
         };
@@ -1118,16 +880,7 @@ impl Ensure {
         if stdin.read_line(&mut credential).is_err() || credential.trim().is_empty() {
             return refused("unauthorized", "no cmux credential on stdin");
         }
-        let mut line = ensure_answer(self.post(credential.trim()));
-        if let Some(environment) = &self.environment
-            && line["ok"] == true
-        {
-            if !ensured_in_environment(&line, environment) {
-                return environment_mismatch();
-            }
-            line["selected_environment"] = json!(environment);
-        }
-        line
+        ensure_answer(self.post(credential.trim()))
     }
 
     /// `POST /v1/workspaces/{W}/machine` as `credential`. A platform this cannot reach (a bad `--platform`) is
@@ -1337,21 +1090,10 @@ pub(super) fn pin(
     machine: &str,
     workspace: Option<&str>,
 ) -> Value {
-    pin_with_provider(ledger, key, account, machine, workspace, None)
-}
-
-fn pin_with_provider(
-    ledger: &Path,
-    key: &str,
-    account: &str,
-    machine: &str,
-    workspace: Option<&str>,
-    provider: Option<&str>,
-) -> Value {
     match Ledger::update(ledger, |pins| {
         let send = Send::new(key, account);
         let before = pins.machine(&send);
-        pins.record_pin_with_provider(machine, &send, provider);
+        pins.record_pin(machine, &send);
         if let Some(workspace) = workspace {
             let repick = before.as_deref().is_some_and(|before| {
                 before != machine
@@ -1370,19 +1112,8 @@ fn pin_with_provider(
 }
 
 fn create_begin(ledger: &Path, key: &str, account: &str, name: &str, create_key: &str) -> Value {
-    create_begin_with_provider(ledger, key, account, name, create_key, None)
-}
-
-fn create_begin_with_provider(
-    ledger: &Path,
-    key: &str,
-    account: &str,
-    name: &str,
-    create_key: &str,
-    provider: Option<&str>,
-) -> Value {
     match Ledger::update(ledger, |pins| {
-        pins.begin_create(&Send::new(key, account), name, create_key, provider)
+        pins.begin_create(&Send::new(key, account), name, create_key)
     }) {
         Ok(true) => json!({"ok": true}),
         Ok(false) => refused("not_found", "no matching create key"),
@@ -1390,16 +1121,9 @@ fn create_begin_with_provider(
     }
 }
 
-fn create_sent(
-    ledger: &Path,
-    key: &str,
-    account: &str,
-    team: &str,
-    create_key: &str,
-    route: Option<&str>,
-) -> Value {
+fn create_sent(ledger: &Path, key: &str, account: &str, team: &str, create_key: &str) -> Value {
     match Ledger::update(ledger, |pins| {
-        pins.mark_create_sent(&Send::new(key, account), team, create_key, route)
+        pins.mark_create_sent(&Send::new(key, account), team, create_key)
     }) {
         Ok(true) => json!({"ok": true}),
         Ok(false) => refused("not_found", "no pending create"),
@@ -1463,111 +1187,24 @@ pub(super) type Push<'a> = dyn Fn(&Path, &Path, &str) -> Result<Value, Value> + 
 /// chat still sees the whole checkout. The send's copy counts as finished then
 /// ([`StartCopy::run`]): the chat may open in that folder, so a retry of the send
 /// never pushes over it. What a later delta builds on waits for the fill to be
-/// done (`seed_cli`'s record). A folder outside git that the machine has nothing of
-/// takes the held copy (`seed_cli::held`), which answers at its head the same way.
-/// A projection goes before all of these ([`project_first`]).
-fn push(
-    socket: &Path,
-    local: &Path,
-    remote: &str,
-    subpath: &str,
-    chat: &str,
-) -> Result<Value, Value> {
-    projected_or(
-        || project_first(socket, local, remote, chat),
-        || super::seed_cli::push(socket, local, remote, Some(subpath)),
-    )
-    .inspect(|pushed| live_after_copy(pushed, socket, local, remote, chat))
-}
-
-/// A chat whose folder was seeded or copied onto its machine syncs both ways live from then on
-/// (`cmux link live`, sync_cli/live.rs; Leo: "we need to be able to toggle a chat on and off of
-/// autocloud"). A projected folder does not: its files are read from this Mac on first use, and
-/// the live follower's first scan would read every one of them through the mount. Its start runs
-/// on its own and posts any failure.
-fn live_after_copy(pushed: &Value, socket: &Path, local: &Path, remote: &str, chat: &str) {
-    if pushed.get("mode").and_then(Value::as_str) == Some("projected") {
-        eprintln!(
-            "cmux link start-chat: {} is projected; live sync stays off for it (lazy reads)",
-            local.display()
-        );
-        return;
-    }
-    super::sync_cli::live::start_detached(socket, local, remote, chat);
-}
-
-/// The projection when `project` makes one, else `seed_or_copy`'s push: the head-first
-/// seed or held copy with the chat's subpath, which opens the chat at its head while the
-/// machine fills the rest, never the whole copy first. A machine without `projection-v1`
-/// (every one whose image predates it) takes that path.
-fn projected_or(
-    project: impl FnOnce() -> Result<Value, Option<super::sync_cli::project::Fallback>>,
-    seed_or_copy: impl FnOnce() -> anyhow::Result<super::seed_cli::Pushed>,
-) -> Result<Value, Value> {
-    let fell = match project() {
-        Ok(projected) => return Ok(projected),
-        Err(fell) => fell,
-    };
-    seed_or_copy()
-        .map(|pushed| {
-            let mut fields = pushed_fields(&pushed.json());
-            if let (Some(fell), Some(fields)) = (&fell, fields.as_object_mut()) {
-                fields.insert("projection_fallback".into(), fell.json());
-            }
-            fields
-        })
-        .map_err(|error| {
-            let mut line = super::seed_cli::failure(&error);
-            if let (Some(fell), Some(line)) = (&fell, line.as_object_mut()) {
-                line.insert("projection_fallback".into(), fell.json());
-            }
-            line
-        })
-}
-
-/// An attached folder is projected when that is on, whatever its size or whether it is a git
-/// repository (sync_cli/project.rs); only a GitHub repository the person picked is cloned: the chat
-/// opens on all of it at once, its files read from this Mac on first use. An error when it is not:
-/// with no fallback when projection was off or not asked for, and with one
-/// ([`super::sync_cli::project::Fallback`], said on stderr and carried on the answer line) for any
-/// failure to project, so the caller seeds or copies as before (head first), never silently. Both
-/// pushes try it first: the App's first copy asks (`--on-seed-refusal ask`), and a folder its
-/// machine's disk cannot hold would end there, refused, before a projection that needs no room was
-/// tried.
-fn project_first(
-    socket: &Path,
-    local: &Path,
-    remote: &str,
-    chat: &str,
-) -> Result<Value, Option<super::sync_cli::project::Fallback>> {
-    let outcome = super::sync_cli::project::outcome(super::sync_cli::project::start(
-        socket, local, remote, chat,
-    ));
-    match outcome {
-        Ok(answer) => Ok(json!({"mode": "projected", "projected": answer.get("data").cloned()})),
-        Err(fell) => {
-            if let Some(fell) = &fell {
-                fell.announce("cmux link start-chat", local);
-            }
-            Err(fell)
-        }
-    }
+/// done (`seed_cli`'s record).
+fn push(socket: &Path, local: &Path, remote: &str, subpath: &str) -> Result<Value, Value> {
+    super::seed_cli::push(socket, local, remote, Some(subpath))
+        .map(|pushed| pushed_fields(&pushed.json()))
+        .map_err(|error| super::seed_cli::failure(&error))
 }
 
 /// [`push`] that never copies: a refused seed is `seed_refused`
-/// (`--on-seed-refusal ask`). A projection is no copy: it is tried first, as in [`push`].
+/// (`--on-seed-refusal ask`).
 fn push_seed_only(
     socket: &Path,
     local: &Path,
     remote: &str,
     subpath: &str,
-    chat: &str,
 ) -> Result<Value, Value> {
-    projected_or(
-        || project_first(socket, local, remote, chat),
-        || super::seed_cli::push_seed_only(socket, local, remote, Some(subpath)),
-    )
-    .inspect(|pushed| live_after_copy(pushed, socket, local, remote, chat))
+    super::seed_cli::push_seed_only(socket, local, remote, Some(subpath))
+        .map(|pushed| pushed_fields(&pushed.json()))
+        .map_err(|error| super::seed_cli::failure(&error))
 }
 
 /// What the copy's answer carries of the push's own line: how it went
@@ -1577,17 +1214,8 @@ fn push_seed_only(
 /// answered at the seed's head.
 fn pushed_fields(line: &Value) -> Value {
     let mut fields = serde_json::Map::new();
-    // The caller owns chat/folder paths (including the selected subpath) and
-    // whether this preparation is new or cached. Transport metadata cannot replace them.
-    for key in [
-        "mode",
-        "fallback_code",
-        "fallback_why",
-        "install_url",
-        "skipped_files",
-        "filling",
-        "projected",
-    ] {
+    for key in ["mode", "fallback_code", "fallback_why", "install_url", "skipped_files", "filling"]
+    {
         if let Some(value) = line.get(key).filter(|value| !value.is_null()) {
             fields.insert(key.to_string(), value.clone());
         }
@@ -1886,15 +1514,19 @@ fn join(base: &str, name: &str) -> String {
     if base.ends_with('/') { format!("{base}{name}") } else { format!("{base}/{name}") }
 }
 
-/// A copied folder keeps its local basename. Each copy already has a distinct
-/// place (`fresh_place`), so equal basenames do not share a destination.
+/// A copied folder's name on a machine: its own name and a short hash
+/// (32-bit FNV-1a, low 24 bits) of where it is on this Mac, so two folders
+/// with one name never share a copy. The same name Move to Cloud gives
+/// (`CloudMoveFolder.remoteName`).
 pub(super) fn remote_name(root: &str) -> String {
-    root.trim_end_matches('/')
-        .rsplit('/')
-        .next()
-        .filter(|name| !name.is_empty() && *name != "." && *name != "..")
-        .unwrap_or("folder")
-        .to_owned()
+    let mut hash: u32 = 0x811c_9dc5;
+    for byte in root.bytes() {
+        hash ^= u32::from(byte);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    let name = root.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+    let name = if name.is_empty() { "folder" } else { name };
+    format!("{name}-{:06x}", hash & 0x00ff_ffff)
 }
 
 /// `--flag value` pairs; a flag may repeat (`--work-root`).

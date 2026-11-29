@@ -12,11 +12,10 @@ public import Foundation
 /// `/gp/video`. A leading `*.` and a scheme are ignored. The most specific pattern wins (the
 /// longest host, then the longest path). Only `http` and `https` pages match.
 ///
-/// The default sends sites whose protected (DRM) media does not play in cmux's Chromium to WebKit.
-/// Chromium loads the Widevine CDM and gets MediaKeys, but it has no VMP signing, so a license
-/// server that enforces VMP never answers its license request: Spotify plays a track's clear lead
-/// (about 10 s), stalls, and skips to the next track (issue 57785; plans/cmux-next/browser.md,
-/// open question 6). Setting the key replaces the whole list, so a person can remove a default site.
+/// The default sends sites whose protected (DRM) media does not play in cmux's Chromium to WebKit:
+/// the Chromium build has no Widevine CDM that installs, no H.264/AAC (`proprietary_codecs`) and
+/// no VMP signing (plans/cmux-next/browser.md, open question 6). Setting the key replaces the
+/// whole list, so a person can remove a default site.
 public nonisolated struct BrowserSiteEngines: Sendable, Hashable {
     /// Normalized pattern (lowercase host, optional `/path`) to engine.
     public let rules: [String: BrowserDefaultEngine]

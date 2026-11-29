@@ -67,8 +67,7 @@ pub(super) async fn handle(
             }
             // Read before the stop: the purge forgets the session.
             let files = own_transcripts(hub, &session.meta());
-            let why = crate::close_why::CloseWhy::by("app", "its workspace was purged");
-            if let Err(e) = hub.kill_why(&session, true, why).await {
+            if let Err(e) = hub.kill(&session, true).await {
                 tracing::warn!(session = %session.id, "workspace purge failed: {}", e.message);
                 continue;
             }
@@ -87,7 +86,7 @@ pub(super) async fn handle(
 fn of_workspace(hub: &Hub, workspace: &str) -> Vec<Arc<Session>> {
     hub.sessions()
         .into_iter()
-        .filter(|s| s.read_meta(|m| m.workspace_id.clone()).as_deref() == Some(workspace))
+        .filter(|s| s.meta().workspace_id.as_deref() == Some(workspace))
         .collect()
 }
 

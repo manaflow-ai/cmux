@@ -16,7 +16,7 @@ impl Connection {
         let mux = Mux::new_for_test("new-screen-origin", crate::SurfaceOptions::default());
         let outbound = Arc::new(BoundedOutbound::default());
         let writer = MessageWriter::new(QueuedSink { outbound, control: None });
-        let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+        let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
         if let Some(role) = role {
             origin_gate::set_role_for_test(&mux, client, role);
         }

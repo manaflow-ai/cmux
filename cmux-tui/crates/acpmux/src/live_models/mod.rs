@@ -82,20 +82,7 @@ pub async fn probe(
     cwd: &Path,
     timeout: Duration,
 ) -> Result<Vec<LiveModel>> {
-    probe_as(cli, argv, env, cwd, timeout, crate::background_cli::Asker::Person).await
-}
-
-/// `probe` for `asker`: a `Background` one's CLI starts at background priority
-/// (`background_cli::lower_at_exec_tokio`).
-pub async fn probe_as(
-    cli: Cli,
-    argv: &[String],
-    env: &BTreeMap<String, String>,
-    cwd: &Path,
-    timeout: Duration,
-    asker: crate::background_cli::Asker,
-) -> Result<Vec<LiveModel>> {
-    let mut child = Probe::spawn(cli, argv, env, cwd, asker).await?;
+    let mut child = Probe::spawn(cli, argv, env, cwd).await?;
     let listed = tokio::time::timeout(timeout, async {
         match cli {
             Cli::Claude => claude::list(&mut child).await,
@@ -116,8 +103,7 @@ pub async fn codex_rate_limits(
     cwd: &Path,
     timeout: Duration,
 ) -> Result<Value> {
-    let mut child =
-        Probe::spawn(Cli::Codex, argv, env, cwd, crate::background_cli::Asker::Person).await?;
+    let mut child = Probe::spawn(Cli::Codex, argv, env, cwd).await?;
     let read = tokio::time::timeout(timeout, codex::rate_limits(&mut child)).await;
     child.kill().await;
     read.map_err(|_| anyhow!("the usage limits did not arrive within {} s", timeout.as_secs()))?
@@ -136,7 +122,6 @@ impl Probe {
         argv: &[String],
         env: &BTreeMap<String, String>,
         cwd: &Path,
-        asker: crate::background_cli::Asker,
     ) -> Result<Self> {
         let (program, rest) = argv.split_first().ok_or_else(|| anyhow!("no program to run"))?;
         let family = match cli {
@@ -172,9 +157,6 @@ impl Probe {
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::null())
                 .kill_on_drop(true);
-            if asker == crate::background_cli::Asker::Background {
-                crate::background_cli::lower_at_exec_tokio(&mut cmd);
-            }
             cmd
         };
         // As an agent spawn: the login values this probe's env plan takes (`login_env::ChildEnv`).
@@ -228,7 +210,7 @@ pub(crate) fn text<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
 
 /// The program's identity for the cache: its real path, size and
 /// modification time. Unset when the program cannot be read.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CacheKey {
     pub program: PathBuf,
     pub len: u64,
@@ -270,8 +252,8 @@ impl Cache {
         cache_path(&self.dir, harness)
     }
 
-    /// Every cached list whose program is unchanged, by harness, with that program's identity.
-    pub fn load_all(&self) -> BTreeMap<String, (Vec<LiveModel>, CacheKey)> {
+    /// Every cached list whose program is unchanged, by harness.
+    pub fn load_all(&self) -> BTreeMap<String, Vec<LiveModel>> {
         let mut out = BTreeMap::new();
         let Ok(entries) = std::fs::read_dir(&self.dir) else { return out };
         for entry in entries.flatten() {
@@ -283,24 +265,20 @@ impl Cache {
             else {
                 continue;
             };
-            if let Some(listed) = self.load(harness, None) {
-                out.insert(harness.to_owned(), listed);
+            if let Some(models) = self.load(harness, None) {
+                out.insert(harness.to_owned(), models);
             }
         }
         out
     }
 
     /// The cached list for `harness` when its program is unchanged (and is
-    /// `program`, when given), with the identity it was read under.
-    pub fn load(
-        &self,
-        harness: &str,
-        program: Option<&Path>,
-    ) -> Option<(Vec<LiveModel>, CacheKey)> {
+    /// `program`, when given).
+    pub fn load(&self, harness: &str, program: Option<&Path>) -> Option<Vec<LiveModel>> {
         let file: CacheFile<Vec<LiveModel>> =
             serde_json::from_slice(&std::fs::read(self.path(harness)).ok()?).ok()?;
         let current = CacheKey::of(program.unwrap_or(&file.key.program))?;
-        (current == file.key && !file.models.is_empty()).then_some((file.models, current))
+        (current == file.key && !file.models.is_empty()).then_some(file.models)
     }
 
     /// Keeps `models` for `harness` (write to a temporary file, then rename).
@@ -450,9 +428,7 @@ pub fn overlay(models: &mut [Value], live: &[LiveModel]) {
         if let Some(fast) = model.fast {
             entry["fast"] = json!(fast);
         }
-        if !model.service_tiers.is_empty()
-            || (model.fast == Some(false) && entry.get("serviceTiers").is_some())
-        {
+        if !model.service_tiers.is_empty() {
             entry["serviceTiers"] = json!(model.service_tiers);
         }
     }

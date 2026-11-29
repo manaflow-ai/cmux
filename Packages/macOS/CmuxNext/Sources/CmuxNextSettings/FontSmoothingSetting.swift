@@ -35,17 +35,15 @@ public nonisolated struct FontSmoothingSetting {
     ///
     /// - Parameters:
     ///   - fileURL: the settings file (``CmuxConfigFile/defaultURL(home:environment:)``).
-    ///   - managed: the managed (MDM) values, which win over the file; by default only this setting's key
-    ///     (``ManagedPreferenceLocation/reader(keys:environment:)``: not the whole schema, CMUX-631).
+    ///   - managed: the managed (MDM) values, which win over the file.
     ///   - defaults: the app's defaults.
     /// - Returns: the mode written.
     @discardableResult
     public static func applyBeforeLaunch(fileURL: URL = CmuxConfigFile.defaultURL(),
-                                         managed: (any ManagedPreferenceReader)? = nil,
+                                         managed: any ManagedPreferenceReader = ManagedPreferenceLocation.defaultReader(),
                                          defaults: UserDefaults = .standard) -> FontSmoothing {
-        let managed = (managed ?? ManagedPreferenceLocation.reader(keys: [configPath.joined(separator: ".")])).read()
-        let reply = SettingsRust.answer("effective.value_at", ["source": .string((try? CmuxConfigFile.source(at: fileURL)) ?? ""), "path": .array(configPath.map(JSONValue.string)), "managed": ["forced": .object(managed.forced), "recommended": .object(managed.recommended)]])
-        let mode = parse(reply["value"].map { JSONValue.object([:]).setting($0, at: configPath) } ?? .object([:])).0
+        let root = (try? JSONC.parse(CmuxConfigFile.source(at: fileURL))) ?? .object([:])
+        let mode = parse(EffectiveSettings.merge(file: root, managed: managed.read(), team: .none).root).0
         ProcessFontSmoothing.apply(mode, to: defaults)
         return mode
     }

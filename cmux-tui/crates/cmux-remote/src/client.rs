@@ -1,12 +1,10 @@
 use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use cmux_remote_protocol::{
-    Lane, OperationId, ProcessEvent, ProcessId, ProcessTerminalSnapshot, RequestId, RpcError,
-    RpcEvent, RpcRequest, RpcResponse, Service, ServiceControl, WorkspaceRequest,
-    WorkspaceResponse,
+    Lane, OperationId, ProcessId, RequestId, RpcError, RpcEvent, RpcRequest, RpcResponse, Service,
+    ServiceControl, WorkspaceRequest, WorkspaceResponse,
 };
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
@@ -21,17 +19,6 @@ use crate::services::{MessageStream, ServicesError};
 /// offer a new session. Every other carrier failure keeps the code
 /// `transport`.
 pub const SESSION_UNAVAILABLE_CODE: &str = "session-unavailable";
-
-/// RFD 0164 A6 (no dead view), off by default: set to `1` to send terminal
-/// snapshots on the control lane, so a snapshot taken when the link returns
-/// is not queued behind the bulk lane's replay of the output missed during
-/// the drop. [`WorkspaceClient::set_snapshot_resume`] overrides it per client.
-pub const SNAPSHOT_RESUME_ENV: &str = "CMUX_REMOTE_SNAPSHOT_RESUME";
-
-fn snapshot_resume_from_env() -> bool {
-    std::env::var(SNAPSHOT_RESUME_ENV)
-        .is_ok_and(|value| matches!(value.trim(), "1" | "on" | "true"))
-}
 
 type PendingResponse = Result<RpcResponse, RpcError>;
 type RequestRegistry = Arc<Mutex<WorkspaceRequestRegistry>>;
@@ -65,7 +52,6 @@ pub struct WorkspaceClient {
     cancellation: WorkspaceRpcChannel,
     bulk: WorkspaceRpcChannel,
     dropped_cancellations: mpsc::Sender<DroppedWorkspaceRequest>,
-    snapshot_resume: AtomicBool,
 }
 
 struct WorkspaceRpcChannel {
@@ -261,40 +247,11 @@ impl WorkspaceClient {
             cancellation,
             bulk,
             dropped_cancellations,
-            snapshot_resume: AtomicBool::new(snapshot_resume_from_env()),
         }))
     }
 
     pub fn multiplexer(&self) -> &Arc<ServiceMultiplexer> {
         &self.multiplexer
-    }
-
-    /// Whether terminal snapshots go on the control lane ([`SNAPSHOT_RESUME_ENV`]).
-    pub fn snapshot_resume(&self) -> bool {
-        self.snapshot_resume.load(Ordering::Relaxed)
-    }
-
-    pub fn set_snapshot_resume(&self, enabled: bool) {
-        self.snapshot_resume.store(enabled, Ordering::Relaxed);
-    }
-
-    /// Snapshot-first resume of a terminal after the link returns: the
-    /// daemon's current screen first, then `events` skips the output the
-    /// snapshot already holds while the missed bytes replay behind it.
-    /// With [`Self::snapshot_resume`] on, the snapshot overtakes the replay
-    /// on the control lane.
-    pub async fn resume_terminal(
-        &self,
-        process: ProcessId,
-        events: &ProcessEventStream,
-    ) -> Result<ProcessTerminalSnapshot, RpcError> {
-        match self.request(WorkspaceRequest::SnapshotProcessTerminal { process }).await? {
-            WorkspaceResponse::ProcessTerminalSnapshot { snapshot } => {
-                events.skip_through(snapshot.through_sequence);
-                Ok(snapshot)
-            }
-            _ => Err(RpcError::new("protocol", "invalid snapshot-process-terminal response")),
-        }
     }
 
     pub async fn request(&self, request: WorkspaceRequest) -> Result<WorkspaceResponse, RpcError> {
@@ -351,7 +308,7 @@ impl WorkspaceClient {
         request: WorkspaceRequest,
         timeout: Option<(u64, Duration)>,
     ) -> Result<PendingWorkspaceRequest, RpcError> {
-        let channel = self.channel(rpc_traffic_class(&request, self.snapshot_resume()));
+        let channel = self.channel(rpc_traffic_class(&request));
         let timeout_ms = timeout.map(|(milliseconds, _)| milliseconds);
         let deadline = timeout.map(|(_, duration)| tokio::time::Instant::now() + duration);
         let cancellable = crate::workspace::request_supports_cancellation(&request);
@@ -467,7 +424,7 @@ impl WorkspaceClient {
             .await
             .map_err(transport_error)?;
         await_opened(&stream, Lane::Bulk).await?;
-        Ok(ProcessEventStream::new(MessageStream::with_lane(Arc::new(stream), Lane::Bulk)))
+        Ok(ProcessEventStream { messages: MessageStream::with_lane(Arc::new(stream), Lane::Bulk) })
     }
 }
 
@@ -534,32 +491,16 @@ impl Drop for PendingWorkspaceRequest {
 
 pub struct ProcessEventStream {
     messages: MessageStream,
-    /// Output at or below this sequence is already on screen (a snapshot's
-    /// `through_sequence`); `receive` drops it.
-    skip_through: AtomicU64,
 }
 
 impl ProcessEventStream {
-    fn new(messages: MessageStream) -> Self {
-        Self { messages, skip_through: AtomicU64::new(0) }
-    }
-
-    /// Drop output events at or below `sequence`; the floor only rises.
-    pub fn skip_through(&self, sequence: u64) {
-        self.skip_through.fetch_max(sequence, Ordering::Relaxed);
-    }
-
     pub async fn receive(&self) -> Result<Option<RpcEvent>, RpcError> {
-        loop {
-            let Some(encoded) = self.messages.receive().await.map_err(transport_error)? else {
-                return Ok(None);
-            };
-            let event: RpcEvent = serde_json::from_slice(&encoded)
-                .map_err(|error| RpcError::new("protocol", error.to_string()))?;
-            if !covered_by_snapshot(&event, self.skip_through.load(Ordering::Relaxed)) {
-                return Ok(Some(event));
-            }
-        }
+        let Some(encoded) = self.messages.receive().await.map_err(transport_error)? else {
+            return Ok(None);
+        };
+        serde_json::from_slice(&encoded)
+            .map(Some)
+            .map_err(|error| RpcError::new("protocol", error.to_string()))
     }
 
     pub async fn close(&self) -> Result<(), RpcError> {
@@ -706,16 +647,8 @@ fn rpc_lane(class: RpcTrafficClass) -> Lane {
     }
 }
 
-fn covered_by_snapshot(event: &RpcEvent, skip_through: u64) -> bool {
-    matches!(event.event, ProcessEvent::Stdout { .. } | ProcessEvent::Stderr { .. })
-        && event.sequence <= skip_through
-}
-
-fn rpc_traffic_class(request: &WorkspaceRequest, snapshot_resume: bool) -> RpcTrafficClass {
+fn rpc_traffic_class(request: &WorkspaceRequest) -> RpcTrafficClass {
     match request {
-        WorkspaceRequest::SnapshotProcessTerminal { .. } if snapshot_resume => {
-            RpcTrafficClass::Control
-        }
         WorkspaceRequest::WriteProcess { .. } => RpcTrafficClass::ProcessInput,
         WorkspaceRequest::ResizeProcess { .. } | WorkspaceRequest::SignalProcess { .. } => {
             RpcTrafficClass::ProcessControl
@@ -745,8 +678,7 @@ fn rpc_traffic_class(request: &WorkspaceRequest, snapshot_resume: bool) -> RpcTr
         | WorkspaceRequest::ComputerUseCapabilitiesV1
         | WorkspaceRequest::InvokeComputerUse { .. }
         | WorkspaceRequest::CancelComputerUse { .. }
-        | WorkspaceRequest::ReplaceMachineSecrets { .. }
-        | WorkspaceRequest::ReplaceGitHostToken { .. } => RpcTrafficClass::Control,
+        | WorkspaceRequest::ReplaceMachineSecrets { .. } => RpcTrafficClass::Control,
         WorkspaceRequest::CancelRequest { .. } => RpcTrafficClass::Cancellation,
     }
 }

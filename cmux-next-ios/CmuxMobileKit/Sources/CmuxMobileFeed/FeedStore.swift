@@ -173,12 +173,7 @@ public final class FeedStore {
     /// The Feed before live data: sample items only with mock content on (DEBUG).
     static func initialItems(mockContentEnabled: Bool) -> [FeedItem] {
         #if DEBUG
-        if mockContentEnabled {
-            let now = Date()
-            // `-cmux-mobile-feed-marks`: one short row per kind of sender first, for screenshots of the avatars.
-            let marks = CommandLine.arguments.contains("-cmux-mobile-feed-marks") ? FeedStore.markSamples(now: now) : []
-            return marks + FeedStore.mockItems(now: now)
-        }
+        if mockContentEnabled { return FeedStore.mockItems(now: Date()) }
         #endif
         return []
     }
@@ -211,7 +206,6 @@ public final class FeedStore {
             #if DEBUG
             if FeedStressRig.shared.config.logsChurn { FeedStore.logChange(from: oldValue, to: items) }
             #endif
-            if !items.isEmpty { markKnown() }
             onItemsChange?(items)
         }
     }
@@ -369,11 +363,10 @@ public final class FeedStore {
             }
             guard !back.isEmpty else { continue }
             windowLimit = max(windowLimit, items.count + back.count)
-            // At their time, a stable sort as `mergeHistory`'s: the window's own rows are newer
-            // than any page on disk and do not move, and an older row the window kept (an open
-            // ask, a reply on its way) goes below the page's newer events. Appended after it, the
-            // page put that ask above newer events until the next re-sort moved it under the reader.
-            setItems((items + back).sorted { $0.createdAt > $1.createdAt })
+            // Below the rows shown, in the order they left: the rows on screen do not move.
+            var next = items
+            next.append(contentsOf: back)
+            setItems(next)
             return
         }
     }
@@ -399,17 +392,20 @@ public final class FeedStore {
     /// The filtered list and the count, kept with the items instead of
     /// recomputed by every body that reads them.
     private func refreshDerived() {
-        // In time order, newest first, as `items` is, for every filter: an open ask sits at its
-        // own time like any event, and one that closes keeps its place in that order (Aziz,
-        // 2026-11-29: no pinned Needs you group; the Needs you chip and the tab's badge find the
-        // open ones). Closed, it no longer keeps its own row: FeedStacks may fold it with its chat.
-        let visible = items.filter {
-            !$0.isDone && filter.matches($0) && !mutedWorkspaces.contains($0.workspaceID) && !isOnClosedTab($0)
-        }
+        let visible = Self.pinningNeedsYou(items.filter { !$0.isDone && filter.matches($0) && !mutedWorkspaces.contains($0.workspaceID) })
         if visible != visibleItems { visibleItems = visible }
-        let open = Set(items.lazy.filter { $0.needsYou && !$0.isDone && !self.isOnClosedTab($0) }.map(\.id))
+        let open = Set(items.lazy.filter { $0.needsYou && !$0.isDone }.map(\.id))
         if open != needsYouIDs { needsYouIDs = open }
         if open.count != needsYouCount { needsYouCount = open.count }
+    }
+
+    /// Needs you first: the asks still waiting on the person lead the list, newest first among
+    /// them, then every other event newest first. The Mac's Feed pins its open requests the same
+    /// way (CmuxNextFeed `FeedLedger`, section 0), so an ask never sinks under later turns.
+    nonisolated static func pinningNeedsYou(_ items: [FeedItem]) -> [FeedItem] {
+        // Stable: each group keeps the order it came in (newest first).
+        guard items.contains(where: \.needsYou) else { return items }
+        return items.filter(\.needsYou) + items.filter { !$0.needsYou }
     }
 
     /// Whether the Feed knows the ask with acpmux permission `permissionID` from `mac` closed:
@@ -465,12 +461,6 @@ public final class FeedStore {
     }
     /// Called after every change (live mode saves the Feed with `FeedArchive`).
     @ObservationIgnored public var onItemsChange: (@MainActor ([FeedItem]) -> Void)?
-    /// Called once when the live source has answered, including an empty Feed. The archive
-    /// uses this to remember that an empty result is known, so a relaunch does not show a
-    /// spinner while waiting for a list that was already read.
-    @ObservationIgnored public var onKnownData: (@MainActor () -> Void)?
-    /// The live source or an account archive has answered at least once this run.
-    public private(set) var hasKnownData = false
     public var filter: FeedFilter = .all {
         didSet { if filter != oldValue { refreshDerived() } }
     }
@@ -481,29 +471,6 @@ public final class FeedStore {
     public enum SyncState: Hashable, Sendable { case connecting, live }
     public var mutedWorkspaces: Set<String> = [] {
         didSet { if mutedWorkspaces != oldValue { refreshDerived() } }
-    }
-    /// Each Mac's open tabs, by Mac id (``FeedOpenTabs``): a row whose tab closed is not listed.
-    /// A Mac not here (not heard from yet) hides nothing. The rows stay in the store and the
-    /// archive, so a tab a reconnect's partial tree left out comes back with the next tree.
-    @ObservationIgnored private var openTabs: [String: FeedOpenTabs] = [:]
-
-    /// `macID`'s open tabs changed (its tree arrived, or the launch snapshot was read).
-    public func setOpenTabs(_ tabs: FeedOpenTabs, macID: String) {
-        guard !macID.isEmpty, openTabs[macID] != tabs else { return }
-        openTabs[macID] = tabs
-        refreshDerived()
-    }
-
-    /// `macID` was removed from the account: its rows are no longer checked against its tabs.
-    public func forgetOpenTabs(macID: String) {
-        guard openTabs.removeValue(forKey: macID) != nil else { return }
-        refreshDerived()
-    }
-
-    /// Whether `item` is hidden because its tab was closed (see ``FeedItem/outlivesItsTab``).
-    public func isOnClosedTab(_ item: FeedItem) -> Bool {
-        guard !openTabs.isEmpty, let mac = item.macID, let tabs = openTabs[mac] else { return false }
-        return !item.outlivesItsTab && tabs.closes(item)
     }
     /// Events that arrived while the person was scrolled away from the top.
     public private(set) var unseenNewIDs: [String] = []
@@ -521,28 +488,10 @@ public final class FeedStore {
             if read.contains(item.id) { item.isRead = true }
             return item
         }
-        hasKnownData = !items.isEmpty
         self.answersLocally = answersLocally
         reindex()
         refreshDerived()
         memoryPressure.register(self) { [weak self] in self?.relieveMemoryPressure() }
-    }
-
-    /// Marks even an empty live result as known. This is separate from `items` because an
-    /// empty reply does not change the array and therefore does not trigger `onItemsChange`.
-    public func markKnown() {
-        guard !hasKnownData else { return }
-        hasKnownData = true
-        onKnownData?()
-    }
-
-    /// Starts a new account/team Feed source before its snapshot or live reply
-    /// arrives. The rows are replaced separately so an uncached team can show
-    /// its first-load placeholder without inheriting the previous team's state.
-    public func resetKnownData() {
-        hasKnownData = false
-        evictedDoneIDs = []
-        refreshError = nil
     }
 
     /// Pull to refresh: re-reads the Mac's sessions and open asks through
@@ -590,14 +539,12 @@ public final class FeedStore {
     /// of the same asks does nothing.
     public private(set) var needsYouIDs: Set<String> = []
 
-    public func count(_ filter: FeedFilter) -> Int { items.count(where: { filter.matches($0) && !isOnClosedTab($0) }) }
+    public func count(_ filter: FeedFilter) -> Int { items.count(where: filter.matches) }
 
     public func insert(_ item: FeedItem, atTop: Bool) {
         if !atTop { unseenNewIDs.append(item.id) }
         var next = items
-        // At its place in time: above every event that is not newer. A live event is the newest
-        // and goes first; an older one (a Mac's request read on connect) goes where its time is.
-        next.insert(item, at: next.firstIndex { $0.createdAt <= item.createdAt } ?? next.endIndex)
+        next.insert(item, at: 0)
         setItems(next)
     }
 
@@ -674,10 +621,8 @@ public final class FeedStore {
     /// deleted by the caller); nothing is saved for it any more.
     public func clearForSignOut() {
         onItemsChange = nil
-        onKnownData = nil
         actions = nil
         replaceAll([])
-        hasKnownData = false
         useSpill(nil)
         evictedDoneIDs = []
         useReadMarks(nil)
@@ -696,7 +641,6 @@ public final class FeedStore {
             next.isDone = items[index].isDone
             next.resolution = items[index].resolution ?? item.resolution
             next.replies = items[index].replies
-            next.keepPlace(of: items[index])
             if items[index] != next { items[index] = next }
         } else {
             insert(item, atTop: atTop)
@@ -720,7 +664,6 @@ public final class FeedStore {
                 merged.pending = next[index].pending ?? item.pending
                 merged.error = next[index].error ?? item.error
                 merged.createdAt = next[index].createdAt
-                merged.keepPlace(of: next[index])
                 next[index] = merged
             } else {
                 positions[item.id] = next.count
@@ -836,9 +779,7 @@ public final class FeedStore {
     /// Shown on a permission card while its Allow is signed and sent to the Mac.
     public static let sendingAllow = "Sending…"
 
-    /// `settled`: called once an Allow went out (true) or failed (false), for a haptic that
-    /// confirms the outcome rather than the tap; never called for a Deny.
-    public func respond(_ id: String, option: ACPPermissionOption, settled: (@MainActor (Bool) -> Void)? = nil) {
+    public func respond(_ id: String, option: ACPPermissionOption) {
         if let actions, let item = item(id: id), case .permission(let request) = item.kind {
             guard item.pending == nil else { return }
             let attempt = item.attempt + 1
@@ -860,10 +801,8 @@ public final class FeedStore {
                         $0.resolution = Self.allowedText(option.name)
                         $0.isRead = true
                     }
-                    settled?(true)
                 } catch {
                     if actions.isAlreadyAnswered(error) { return settleAnsweredElsewhere(id, attempt: attempt) }
-                    if option.isAllow { settled?(false) }
                     mutate(id) {
                         guard $0.attempt == attempt else { return }
                         $0.pending = nil
@@ -883,12 +822,10 @@ public final class FeedStore {
                 try? await Task.sleep(for: delay)
                 mutate(id) { $0.pending = nil }
                 applyRespond(id, option: option)
-                settled?(true)
             }
             return
         }
         applyRespond(id, option: option)
-        if option.isAllow { settled?(true) }
     }
 
     /// The card's line after an Allow: the option's own words when they say more than

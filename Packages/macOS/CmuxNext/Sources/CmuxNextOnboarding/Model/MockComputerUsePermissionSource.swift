@@ -11,8 +11,6 @@ public final class MockComputerUsePermissionSource: ComputerUsePermissionSource 
     public private(set) var restartCount = 0
     /// How many times the step asked for a fresh read.
     public private(set) var recheckCount = 0
-    /// What ``personGestureNow`` answers (tests set false for a posted click or a call with no input).
-    public var personGestureNow = true
     public var current: ComputerUsePermissions {
         didSet { continuations.values.forEach { $0.yield(current) } }
     }
@@ -41,10 +39,6 @@ public final class MockComputerUsePermissionSource: ComputerUsePermissionSource 
     public func openSettings(_ pane: ComputerUsePermissionPane) { opened.append(pane) }
 
     public func recheck() { recheckCount += 1 }
-
-    /// How many times a drop asked for a read that may restart the helper.
-    public private(set) var recheckAfterGrantCount = 0
-    public func recheckAfterGrant() { recheckAfterGrantCount += 1 }
 
     /// Turns the mock on: the grants stop reporting off.
     public func enable() {

@@ -154,9 +154,9 @@ async fn tee_change_samples(count: usize) -> Vec<Vec<u128>> {
             v1.set_status(
                 &session,
                 if (round * 200 + n).is_multiple_of(2) {
-                    crate::hub::NotWaiting::Ready
+                    crate::store::SessionStatus::Ready
                 } else {
-                    crate::hub::NotWaiting::Idle
+                    crate::store::SessionStatus::Idle
                 },
             );
             eventually(|| v2.hub.snapshot().seq() > before).await;
@@ -559,9 +559,7 @@ fn hub_book_session(n: usize, state: &str) -> crate::mesh::BookSession {
         daemon_id: "d-machine-b".into(),
         harness: "claude".into(),
         state: state.into(),
-        stuck_reason: None,
         last_seen_at: 5,
-        ..Default::default()
     }
 }
 

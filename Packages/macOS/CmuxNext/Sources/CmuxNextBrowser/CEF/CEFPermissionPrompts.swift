@@ -1,44 +1,12 @@
 import Foundation
 
 /// Chromium permission requests cmux asks about in the prompt bar
-/// (location, camera, microphone, clipboard, notifications; PERMISSION_PROMPT,
-/// `CEFShim/src/shim_permissions.mm`), decided
+/// (location; PERMISSION_PROMPT, `CEFShim/src/shim_permissions.mm`), decided
 /// with the shared store like WebKit's (`SitePermissionRequest`). Chromium
 /// remembers Allow and Block itself as well.
 struct CEFPermissionPrompts {
-    /// `CEF_PERMISSION_TYPE_CLIPBOARD`.
-    static let clipboard: Int64 = 1 << 4
     /// `CEF_PERMISSION_TYPE_GEOLOCATION`.
     static let geolocation: Int64 = 1 << 8
-    /// `CEF_PERMISSION_TYPE_CAMERA_STREAM`, `_CAMERA_PAN_TILT_ZOOM`, `_MIC_STREAM`.
-    static let camera: Int64 = 1 << 2
-    static let cameraPanTiltZoom: Int64 = 1 << 1
-    static let microphone: Int64 = 1 << 12
-    /// `CEF_PERMISSION_TYPE_NOTIFICATIONS`: asked alone; an allowed site's notifications show as
-    /// cmux banners (`BrowserWebNotificationScript`).
-    static let notifications: Int64 = 1 << 15
-
-    /// Not a CEF bit: the shim sends it for getDisplayMedia() (`kPermissionDisplayCapture`).
-    static let displayCapture: Int64 = 1 << 30
-
-    /// The prompt-bar question for a request's bits (`kHostPermissions` in
-    /// `permission_prompt_policy.h`); nil for a set the bar does not ask.
-    /// Chromium groups a page's camera and microphone into one request,
-    /// and pan-tilt-zoom comes with the camera.
-    static func kind(of permissions: Int64) -> BrowserPermissionKind? {
-        if permissions == clipboard { return .clipboard }
-        if permissions == geolocation { return .location }
-        if permissions == displayCapture { return .screenShare }
-        if permissions == notifications { return .notifications }
-        guard permissions != 0, permissions & ~(camera | cameraPanTiltZoom | microphone) == 0 else { return nil }
-        let wantsCamera = permissions & (camera | cameraPanTiltZoom) != 0
-        let wantsMicrophone = permissions & microphone != 0
-        switch (wantsCamera, wantsMicrophone) {
-        case (true, true): return .cameraAndMicrophone
-        case (true, false): return .camera
-        default: return .microphone
-        }
-    }
 
     /// Tokens Chromium still waits on: a question whose request Chromium
     /// ended while the store loaded never reaches the bar.
@@ -53,7 +21,7 @@ struct CEFPermissionPrompts {
         case .permissionDismissed(_, let token):
             // Chromium shows one prompt per tab at a time; its question is gone.
             guard Self.waiting.remove(token) != nil else { return }
-            for prompt in tab.pendingPrompts where prompt.kind.isChromiumPermission { prompt.respond(.cancel) }
+            for prompt in tab.pendingPrompts where prompt.kind == .permission(.location) { prompt.respond(.cancel) }
         case .passwordPrompt(_, let promptID, let json):
             CEFPasswordPrompts(tab: tab).arrived(promptID: promptID, json: json)
         default:
@@ -63,56 +31,19 @@ struct CEFPermissionPrompts {
 
     private func ask(token: Int32, permissions: Int64, origin: String) {
         let runtime = tab.runtime
-        guard let kind = Self.kind(of: permissions), let site = URL(string: origin).flatMap(PageInfoSite.origin(of:)) else {
+        guard permissions == Self.geolocation, let site = URL(string: origin).flatMap(PageInfoSite.origin(of:)) else {
             return runtime.permissionContinue(token, .dismiss)
         }
-        tab.pageInfoActivity.recordRequest(kind.siteKinds)
+        tab.pageInfoActivity.recordRequest([.location])
         Self.waiting.insert(token)
         let tab = tab
-        let gate = BrowserSystemCaptureGate.shared
-        let notify: BrowserSystemCaptureGate.Notify = { [weak tab] notice, answer in
-            guard let tab else { return answer(.cancel) }
-            tab.enqueuePrompt(notice, origin: site, completion: answer)
-        }
-        if kind == .screenShare {
-            // Chromium captures in cmux's process: with Screen Recording off the capture fails
-            // after an Allow (#66672), so macOS is asked first and the page refused until it is on.
-            guard gate.allowsScreenShare(pending: tab.pendingPrompts, notify: notify) else {
-                Self.waiting.remove(token)
-                return runtime.permissionContinue(token, .deny)
-            }
-            // Sharing the screen is asked every time and never remembered for the site.
-            tab.enqueuePrompt(.permission(kind), origin: site) { response in
-                Self.waiting.remove(token)
-                runtime.permissionContinue(token, response == .allowOnce || response == .allow ? .grant : .deny)
-            }
-            return
-        }
         let ask: @MainActor (BrowserPromptKind, String, @escaping (BrowserPromptResponse) -> Void) -> Void = { kind, origin, answer in
             guard Self.waiting.contains(token) else { return answer(.cancel) }
             tab.enqueuePrompt(kind, origin: origin, completion: answer)
         }
-        SitePermissionRequest(kind: kind, origin: site, store: tab.sitePermissions).decide(ask: ask) { [weak tab] outcome in
-            guard outcome == .grant, let tab else {
-                Self.waiting.remove(token)
-                return runtime.permissionContinue(token, outcome)
-            }
-            // A camera or microphone the site may use still needs macOS's grant for cmux.
-            gate.prepareDevices(for: kind, pending: { [weak tab] in tab?.pendingPrompts ?? [] }, notify: notify) {
-                Self.waiting.remove(token)
-                runtime.permissionContinue(token, outcome)
-            }
-        }
-    }
-}
-
-private extension BrowserPromptKind {
-    /// A question `CEFPermissionPrompts` puts in the bar for Chromium.
-    var isChromiumPermission: Bool {
-        switch self {
-        case .permission(.location), .permission(.camera), .permission(.microphone), .permission(.cameraAndMicrophone), .permission(.screenShare),
-             .permission(.clipboard), .permission(.notifications): true
-        default: false
+        SitePermissionRequest(kind: .location, origin: site, store: tab.sitePermissions).decide(ask: ask) { outcome in
+            Self.waiting.remove(token)
+            runtime.permissionContinue(token, outcome)
         }
     }
 }

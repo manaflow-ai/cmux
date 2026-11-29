@@ -18,7 +18,7 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
     let infoFeedURLProvider: () -> String?
     /// Whether the running build is a cmux DEV/staging build that is not on the public release
     /// train. When `true`, the driver must never surface the public appcast's update pill (see
-    /// ``UpdateFeedResolver/isDevLikeBundleIdentifier(_:)``).
+    /// ``UpdateController/isDevLikeBundleIdentifier(_:)``).
     let isDevLikeBundle: Bool
     /// Host actions the driver delegates upward. Held weak; set by ``UpdateController``.
     weak var actionDelegate: (any UpdateActionDelegate)?
@@ -37,9 +37,7 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
     /// Sparkle's held reply, kept until the app ends so a refused quit can stage it again.
     var quitInstall: (item: SUAppcastItem, install: () -> Void, cancel: (() -> Void)?)?
     /// The host's helper is quitting the app for ``quitInstall`` (``commitQuitInstall()``).
-    var quitInstallCommitted = false { didSet { clicksWhileQuitCommitted = 0 } }
-    /// Install clicks since ``quitInstallCommitted`` was set: a repeat one escalates (``UpdateController/installStagedUpdate()``).
-    var clicksWhileQuitCommitted = 0
+    var quitInstallCommitted = false
     /// Replaces the baked feed when set (``UpdateController/feedOverride``).
     var feedOverride: String?
     /// The release ring whose `sparkle:channel` tags are accepted (``UpdateController/ring``).
@@ -83,9 +81,8 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
     /// Bytes the download in progress received. Sparkle reports each network chunk (thousands a
     /// second, on the main thread); the model hears of them only when the shown percent changes.
     private var downloadedBytes: UInt64 = 0
-    /// The update a legacy/classic Sparkle silent driver staged (`willInstallUpdateOnQuit`), which
-    /// never reaches ``backgroundItem``; read only while its "Restart to Complete Update" state
-    /// holds. NEXT release bundles disable this path in their plist.
+    /// The update Sparkle's own silent driver staged (`willInstallUpdateOnQuit`), which never
+    /// reaches ``backgroundItem``; read only while its "Restart to Complete Update" state holds.
     var quitInstallItem: SUAppcastItem?
     /// The update whose relaunch the gate holds, so the host still names it as the staged
     /// update a click installs; read only while that held state is the model's.

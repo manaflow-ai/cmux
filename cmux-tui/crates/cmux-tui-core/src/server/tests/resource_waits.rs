@@ -2,18 +2,13 @@
 
 use super::*;
 
-/// One past the old per-connection cap of detached waits (8); no count bounds them now.
-const WAITS_PAST_OLD_CAP: usize = 9;
-/// Past the old caps of resource streams (64 per connection, 256 per daemon).
-const STREAMS_PAST_OLD_CAP: usize = 300;
-
 #[test]
 fn browser_provider_clients_share_one_process_without_sharing_client_state() {
     let mux = test_mux();
     let first_writer = test_writer();
-    let first = mux.control_clients().register(ClientTransport::Unix, first_writer.clone());
+    let first = mux.control_clients.register(ClientTransport::Unix, first_writer.clone());
     let second_writer = test_writer();
-    let second = mux.control_clients().register(ClientTransport::Unix, second_writer.clone());
+    let second = mux.control_clients.register(ClientTransport::Unix, second_writer.clone());
     let command = |tab_id: &str, target_id: &str| Command::RegisterBrowserProvider {
         provider_id: "browser-process-1".into(),
         endpoint: "ws://localhost:9222/devtools/browser/one".into(),
@@ -59,7 +54,7 @@ fn protocol_v1_is_rejected_before_returning_a_zero_view_terminal_snapshot() {
     mux.surface_exited(surface.id);
 
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let current_request = serde_json::to_string(&json!({
@@ -111,7 +106,7 @@ fn protocol_v1_is_rejected_before_returning_a_zero_view_terminal_snapshot() {
 fn terminal_waits_do_not_block_ping_or_stream_cancel_on_the_same_connection() {
     let mux = test_mux();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let create = resource_request(
@@ -214,7 +209,7 @@ fn terminal_waits_do_not_block_ping_or_stream_cancel_on_the_same_connection() {
 fn connection_terminal_wait_coalesces_more_than_attach_capacity() {
     let mux = test_mux();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let create = resource_request(
@@ -271,7 +266,7 @@ fn connection_terminal_wait_coalesces_more_than_attach_capacity() {
 fn read_run_connection_terminal_wait_new_matches_only_output_after_the_call() {
     let mux = test_mux();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let create = resource_request(
@@ -326,7 +321,7 @@ fn read_run_connection_terminal_wait_new_matches_only_output_after_the_call() {
 fn request_cancel_suppresses_target_response_and_reuses_request_id_and_capacity() {
     let mux = test_mux();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let create = resource_request(
@@ -366,7 +361,7 @@ fn request_cancel_suppresses_target_response_and_reuses_request_id_and_capacity(
         assert!(Instant::now() < waiting_deadline, "terminal wait did not subscribe");
         std::thread::yield_now();
     }
-    assert_eq!(mux.control_clients().resource_wait_admission.active(), 1);
+    assert_eq!(mux.control_clients.resource_wait_admission.active(), 1);
 
     let cancel = resource_request(
         "cancel-reused-request-id",
@@ -380,7 +375,7 @@ fn request_cancel_suppresses_target_response_and_reuses_request_id_and_capacity(
     assert_eq!(canceled["ok"], true, "{canceled}");
     assert_eq!(canceled["result"], json!({"canceled":true}));
     assert_eq!(
-        mux.control_clients().resource_wait_admission.active(),
+        mux.control_clients.resource_wait_admission.active(),
         0,
         "cancel confirmation preceded worker permit release"
     );
@@ -419,7 +414,7 @@ fn request_cancel_suppresses_target_response_and_reuses_request_id_and_capacity(
     assert_eq!(replacement["result"]["matched"], true, "{replacement}");
 
     let cleanup_deadline = Instant::now() + Duration::from_secs(1);
-    while mux.control_clients().resource_wait_admission.active() != 0 {
+    while mux.control_clients.resource_wait_admission.active() != 0 {
         assert!(Instant::now() < cleanup_deadline, "completed wait retained admission");
         std::thread::yield_now();
     }
@@ -430,9 +425,9 @@ fn request_cancel_suppresses_target_response_and_reuses_request_id_and_capacity(
 fn request_cancel_wakes_wait_exit_and_is_connection_local() {
     let mux = test_mux();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let (other_writer, other_outbound) = captured_writer();
-    let other = mux.control_clients().register(ClientTransport::Unix, other_writer.clone());
+    let other = mux.control_clients.register(ClientTransport::Unix, other_writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let other_scheduler =
@@ -494,7 +489,7 @@ fn request_cancel_wakes_wait_exit_and_is_connection_local() {
     assert!(handle_connection_message(&mux, client, &owner_cancel, &writer, &scheduler));
     assert_eq!(pop_json(&outbound)["result"], json!({"canceled":true}));
     assert_eq!(
-        mux.control_clients().resource_wait_admission.active(),
+        mux.control_clients.resource_wait_admission.active(),
         0,
         "wait_exit cancel confirmation preceded worker permit release"
     );
@@ -510,7 +505,7 @@ fn completion_winner_queues_target_response_before_cancel_false() {
     let mux = test_mux();
     let (writer, outbound, target_send_entered, release_target_send) =
         blocking_control_writer("ordered-target");
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let create = resource_request(
@@ -589,7 +584,7 @@ fn completion_winner_queues_target_response_before_cancel_false() {
     assert_eq!(canceled["id"], "ordered-cancel", "{canceled}");
     assert_eq!(canceled["result"], json!({"canceled":false}));
     let cleanup_deadline = Instant::now() + Duration::from_secs(1);
-    while mux.control_clients().resource_wait_admission.active() != 0 {
+    while mux.control_clients.resource_wait_admission.active() != 0 {
         assert!(Instant::now() < cleanup_deadline, "completed wait retained admission");
         std::thread::yield_now();
     }
@@ -600,11 +595,11 @@ fn completion_winner_queues_target_response_before_cancel_false() {
 fn request_cancel_and_completion_have_one_atomic_winner() {
     let mux = test_mux();
     let writer = test_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer);
+    let client = mux.control_clients.register(ClientTransport::Unix, writer);
     for index in 0..128 {
         let request_id = ResourceRequestId::parse(format!("request-race-{index}")).unwrap();
         let (canceled, worker_permit) =
-            mux.control_clients().install_resource_wait(client, &request_id).unwrap();
+            mux.control_clients.install_resource_wait(client, &request_id).unwrap();
         let barrier = Arc::new(std::sync::Barrier::new(2));
         let completion = std::thread::scope(|scope| {
             let completion_barrier = barrier.clone();
@@ -613,14 +608,14 @@ fn request_cancel_and_completion_have_one_atomic_winner() {
             let completion_mux = mux.clone();
             let completion = scope.spawn(move || {
                 completion_barrier.wait();
-                let won = completion_mux.control_clients().begin_resource_wait_completion(
+                let won = completion_mux.control_clients.begin_resource_wait_completion(
                     client,
                     &completion_id,
                     &completion_canceled,
                 );
                 if won {
                     completion_canceled.mark_response_attempted();
-                    completion_mux.control_clients().finish_resource_wait(
+                    completion_mux.control_clients.finish_resource_wait(
                         client,
                         &completion_id,
                         &completion_canceled,
@@ -630,8 +625,7 @@ fn request_cancel_and_completion_have_one_atomic_winner() {
                 won
             });
             barrier.wait();
-            let cancellation = match mux.control_clients().cancel_resource_wait(client, &request_id)
-            {
+            let cancellation = match mux.control_clients.cancel_resource_wait(client, &request_id) {
                 ResourceWaitCancel::Missing => false,
                 ResourceWaitCancel::Canceled(lifecycle) => {
                     lifecycle.wait_for_worker_finish();
@@ -650,7 +644,7 @@ fn request_cancel_and_completion_have_one_atomic_winner() {
         );
         drop(worker_permit);
     }
-    assert_eq!(mux.control_clients().resource_wait_admission.active(), 0);
+    assert_eq!(mux.control_clients.resource_wait_admission.active(), 0);
     assert!(disconnect_client(&mux, client, false));
 }
 
@@ -658,7 +652,7 @@ fn request_cancel_and_completion_have_one_atomic_winner() {
 fn idle_terminal_wait_worker_registers_once_without_polling() {
     let mux = test_mux();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let create = resource_request(
@@ -715,7 +709,7 @@ fn idle_terminal_wait_worker_registers_once_without_polling() {
     assert!(handle_connection_message(&mux, client, &cancel, &writer, &scheduler));
     assert_eq!(pop_json(&outbound)["result"], json!({"canceled":true}));
     let cleanup_deadline = Instant::now() + Duration::from_secs(1);
-    while mux.control_clients().resource_wait_admission.active() != 0 {
+    while mux.control_clients.resource_wait_admission.active() != 0 {
         assert!(Instant::now() < cleanup_deadline, "idle wait retained admission");
         std::thread::yield_now();
     }
@@ -733,7 +727,7 @@ fn connection_wait_exit_resolves_durable_detached_terminal_after_restart() {
     let session = "connection-wait-exit-restart";
     let first = Mux::open_persistent(session, SurfaceOptions::default(), &root).unwrap();
     let (writer, outbound) = captured_writer();
-    let client = first.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = first.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(first.surface_operation_admission.clone()));
     let create = resource_request(
@@ -771,7 +765,7 @@ fn connection_wait_exit_resolves_durable_detached_terminal_after_restart() {
 
     let reopened = Mux::open_persistent(session, SurfaceOptions::default(), &root).unwrap();
     let (writer, outbound) = captured_writer();
-    let client = reopened.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = reopened.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(reopened.surface_operation_admission.clone()));
     let wait = resource_request(
@@ -805,7 +799,7 @@ fn connection_wait_exit_resolves_durable_detached_terminal_after_restart() {
 fn idle_wait_exit_workers_do_not_poll_the_terminal_registry() {
     let mux = test_mux();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let create = resource_request(
@@ -825,7 +819,7 @@ fn idle_wait_exit_workers_do_not_poll_the_terminal_registry() {
             .unwrap();
     mux.reset_terminal_exit_state_query_count_for_test();
 
-    for index in 0..WAITS_PAST_OLD_CAP {
+    for index in 0..RESOURCE_WAITS_PER_CLIENT_CAPACITY {
         let wait = resource_request(
             &format!("idle-exit-wait-{index}"),
             "terminal.wait_exit",
@@ -839,8 +833,10 @@ fn idle_wait_exit_workers_do_not_poll_the_terminal_registry() {
         assert!(handle_connection_message(&mux, client, &wait, &writer, &scheduler));
     }
     let admission_deadline = Instant::now() + Duration::from_secs(2);
-    while mux.terminal_exit_waiter_count_for_test(&terminal_id) != WAITS_PAST_OLD_CAP
-        || mux.terminal_exit_state_query_count_for_test() != WAITS_PAST_OLD_CAP as u64
+    while mux.terminal_exit_waiter_count_for_test(&terminal_id)
+        != RESOURCE_WAITS_PER_CLIENT_CAPACITY
+        || mux.terminal_exit_state_query_count_for_test()
+            != RESOURCE_WAITS_PER_CLIENT_CAPACITY as u64
     {
         assert!(Instant::now() < admission_deadline, "exit waits did not become idle");
         std::thread::yield_now();
@@ -848,20 +844,20 @@ fn idle_wait_exit_workers_do_not_poll_the_terminal_registry() {
     std::thread::sleep(Duration::from_millis(350));
     assert_eq!(
         mux.terminal_exit_state_query_count_for_test(),
-        WAITS_PAST_OLD_CAP as u64,
+        RESOURCE_WAITS_PER_CLIENT_CAPACITY as u64,
         "idle wait_exit workers polled the registry"
     );
 
     assert!(disconnect_client(&mux, client, false));
     let cleanup_deadline = Instant::now() + Duration::from_secs(2);
-    while mux.control_clients().resource_wait_admission.active() != 0 {
+    while mux.control_clients.resource_wait_admission.active() != 0 {
         assert!(Instant::now() < cleanup_deadline, "canceled exit waits stayed blocked");
         std::thread::yield_now();
     }
     assert_eq!(mux.terminal_exit_waiter_count_for_test(&terminal_id), 0);
     assert_eq!(
         mux.terminal_exit_state_query_count_for_test(),
-        WAITS_PAST_OLD_CAP as u64,
+        RESOURCE_WAITS_PER_CLIENT_CAPACITY as u64,
         "cancellation performed a redundant terminal query"
     );
 }
@@ -870,7 +866,7 @@ fn idle_wait_exit_workers_do_not_poll_the_terminal_registry() {
 fn wait_exit_deadline_performs_only_one_final_targeted_query() {
     let mux = test_mux();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let create = resource_request(
@@ -912,7 +908,7 @@ fn wait_exit_deadline_performs_only_one_final_targeted_query() {
     );
 
     let cleanup_deadline = Instant::now() + Duration::from_secs(1);
-    while mux.control_clients().resource_wait_admission.active() != 0 {
+    while mux.control_clients.resource_wait_admission.active() != 0 {
         assert!(Instant::now() < cleanup_deadline, "bounded exit wait retained admission");
         std::thread::yield_now();
     }
@@ -923,7 +919,7 @@ fn wait_exit_deadline_performs_only_one_final_targeted_query() {
 fn concurrent_terminal_close_settles_unbounded_connection_wait_exit() {
     let mux = test_mux();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let create = resource_request(
@@ -988,7 +984,7 @@ fn concurrent_terminal_close_settles_unbounded_connection_wait_exit() {
     assert_eq!(mux.terminal_exit_waiter_count_for_test(&terminal_id), 0);
 
     let cleanup_deadline = Instant::now() + Duration::from_secs(1);
-    while mux.control_clients().resource_wait_admission.active() != 0 {
+    while mux.control_clients.resource_wait_admission.active() != 0 {
         assert!(Instant::now() < cleanup_deadline, "settled exit wait retained admission");
         std::thread::yield_now();
     }
@@ -999,7 +995,7 @@ fn concurrent_terminal_close_settles_unbounded_connection_wait_exit() {
 fn disconnect_cancels_unbounded_terminal_waits_and_releases_worker_capacity() {
     let mux = test_mux();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let create = resource_request(
@@ -1017,7 +1013,7 @@ fn disconnect_cancels_unbounded_terminal_waits_and_releases_worker_capacity() {
     let terminal_id =
         created["result"]["value"]["terminal_id"].as_str().expect("created terminal ID");
 
-    for index in 0..WAITS_PAST_OLD_CAP {
+    for index in 0..RESOURCE_WAITS_PER_CLIENT_CAPACITY {
         let wait = resource_request(
             &format!("unbounded-wait-{index}"),
             "terminal.wait",
@@ -1032,14 +1028,33 @@ fn disconnect_cancels_unbounded_terminal_waits_and_releases_worker_capacity() {
         assert!(handle_connection_message(&mux, client, &wait, &writer, &scheduler));
     }
     let admission_deadline = Instant::now() + Duration::from_secs(2);
-    while mux.control_clients().resource_wait_admission.active() != WAITS_PAST_OLD_CAP {
+    while mux.control_clients.resource_wait_admission.active() != RESOURCE_WAITS_PER_CLIENT_CAPACITY
+    {
         assert!(Instant::now() < admission_deadline, "wait workers did not start");
         std::thread::sleep(Duration::from_millis(2));
     }
 
+    let rejected = resource_request(
+        "unbounded-wait-rejected",
+        "terminal.wait",
+        json!({
+            "machine":"current",
+            "session":"current",
+            "terminal":terminal_id,
+            "pattern":"cmux-pattern-that-never-matches-rejected",
+        }),
+        None,
+    );
+    assert!(handle_connection_message(&mux, client, &rejected, &writer, &scheduler));
+    let rejection = pop_json(&outbound);
+    assert_eq!(rejection["id"], "unbounded-wait-rejected");
+    assert_eq!(rejection["error"]["code"], "operation.failed");
+    assert_eq!(rejection["error"]["details"]["extra"]["reason_code"], "terminal_wait_capacity");
+    assert_eq!(rejection["error"]["details"]["extra"]["scope"], "client");
+
     assert!(disconnect_client(&mux, client, false));
     let cleanup_deadline = Instant::now() + Duration::from_secs(2);
-    while mux.control_clients().resource_wait_admission.active() != 0 {
+    while mux.control_clients.resource_wait_admission.active() != 0 {
         assert!(
             Instant::now() < cleanup_deadline,
             "disconnected unbounded waits retained worker capacity"
@@ -1052,7 +1067,7 @@ fn disconnect_cancels_unbounded_terminal_waits_and_releases_worker_capacity() {
 fn writer_close_cancels_unbounded_wait_before_client_registry_cleanup() {
     let mux = test_mux();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let create = resource_request(
@@ -1080,7 +1095,7 @@ fn writer_close_cancels_unbounded_wait_before_client_registry_cleanup() {
         None,
     );
     assert!(handle_connection_message(&mux, client, &wait, &writer, &scheduler));
-    assert_eq!(mux.control_clients().resource_wait_admission.active(), 1);
+    assert_eq!(mux.control_clients.resource_wait_admission.active(), 1);
     let terminal_id = TerminalPublicId::parse(terminal_id).unwrap();
     let waiting_deadline = Instant::now() + Duration::from_secs(1);
     while mux.terminal_exit_waiter_count_for_test(&terminal_id) != 1 {
@@ -1090,18 +1105,18 @@ fn writer_close_cancels_unbounded_wait_before_client_registry_cleanup() {
 
     writer.close();
     assert!(
-        mux.control_clients().contains(client),
+        mux.control_clients.contains(client),
         "test must isolate writer failure from registry disconnect"
     );
     let cleanup_deadline = Instant::now() + Duration::from_secs(2);
-    while mux.control_clients().resource_wait_admission.active() != 0 {
+    while mux.control_clients.resource_wait_admission.active() != 0 {
         assert!(
             Instant::now() < cleanup_deadline,
             "closed writer retained terminal wait worker capacity"
         );
         std::thread::sleep(Duration::from_millis(2));
     }
-    assert!(mux.control_clients().contains(client));
+    assert!(mux.control_clients.contains(client));
     assert!(disconnect_client(&mux, client, false));
 }
 
@@ -1109,7 +1124,7 @@ fn writer_close_cancels_unbounded_wait_before_client_registry_cleanup() {
 fn zero_timeout_terminal_waits_complete_once_and_release_worker_capacity() {
     let mux = test_mux();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let create = resource_request(
@@ -1162,45 +1177,167 @@ fn zero_timeout_terminal_waits_complete_once_and_release_worker_capacity() {
     assert_eq!(response["result"]["state"], "pending");
 
     let cleanup_deadline = Instant::now() + Duration::from_secs(2);
-    while mux.control_clients().resource_wait_admission.active() != 0 {
+    while mux.control_clients.resource_wait_admission.active() != 0 {
         assert!(Instant::now() < cleanup_deadline, "zero-timeout wait retained capacity");
         std::thread::sleep(Duration::from_millis(2));
     }
     assert!(disconnect_client(&mux, client, false));
 }
 
-/// No count refuses a resource stream (the old caps were 64 per connection and
-/// 256 per daemon): one connection holds 300 and still opens one more by
-/// request. A disconnect keeps counting the permits its workers hold until they
-/// exit, so a drain waits for them.
 #[test]
-fn resource_streams_are_not_capped_by_count() {
+fn resource_stream_capacity_is_stable_and_reused_after_worker_exit() {
     let mux = test_mux();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
-    let mut permits = Vec::new();
-    for index in 0..STREAMS_PAST_OLD_CAP as u64 {
-        let stream_id = test_stream_id(index + 1);
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let mut installed = Vec::new();
+    for index in 0..RESOURCE_STREAMS_PER_CLIENT_CAPACITY {
+        let stream_id = test_stream_id(index as u64 + 1);
         let stream = writer.start_stream(&json!({})).unwrap();
-        let (_, permit) = mux
-            .control_clients()
+        let (canceled, worker_permit) = mux
+            .control_clients
             .install_resource_stream(client, &stream_id, stream)
-            .expect("no stream count refuses a stream");
-        permits.push(permit);
+            .expect("stream below the per-client capacity");
+        installed.push((stream_id, canceled, worker_permit));
     }
-    assert_eq!(mux.control_clients().resource_stream_admission.active(), STREAMS_PAST_OLD_CAP);
-    let duplicate = mux.control_clients().install_resource_stream(
-        client,
-        &test_stream_id(1),
-        writer.start_stream(&json!({})).unwrap(),
+    assert_eq!(
+        mux.control_clients.resource_stream_admission.active(),
+        RESOURCE_STREAMS_PER_CLIENT_CAPACITY
     );
-    assert!(matches!(duplicate, Err(ResourceStreamInstallError::Duplicate)));
 
-    let extra_id = test_stream_id(10_000);
+    let overflow_id = test_stream_id(10_000);
+    let denied_outbound = writer.start_stream(&json!({})).unwrap();
+    let denied =
+        register_resource_outbound(&mux, client, &overflow_id, &denied_outbound, "session.events");
+    let Err(denied) = denied else { panic!("stream above capacity was admitted") };
+    assert_eq!(denied.code, "operation.failed");
+    assert!(!denied_outbound.is_open(), "denied stream retained an open outbound handle");
+    assert_eq!(
+        mux.control_clients.resource_stream_admission.active(),
+        RESOURCE_STREAMS_PER_CLIENT_CAPACITY,
+        "denied stream consumed admission capacity"
+    );
+    let open_overflow = |request_id: &str| {
+        resource_request(
+            request_id,
+            "session.events",
+            json!({
+                "machine":"current",
+                "session":"current",
+                "stream_id":overflow_id,
+            }),
+            None,
+        )
+    };
+    let scheduler =
+        Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
+    assert!(handle_connection_message(
+        &mux,
+        client,
+        &open_overflow("stream-overflow-first"),
+        &writer,
+        &scheduler,
+    ));
+    let first_rejection = pop_json(&outbound);
+    assert_eq!(first_rejection["error"]["code"], "operation.failed");
+    assert_eq!(
+        first_rejection["error"]["details"]["extra"]["reason_code"],
+        "resource_stream_capacity"
+    );
+    assert_eq!(first_rejection["error"]["details"]["extra"]["scope"], "client");
+    assert_eq!(
+        first_rejection["error"]["details"]["extra"]["limit"],
+        RESOURCE_STREAMS_PER_CLIENT_CAPACITY
+    );
+
+    let (first_id, first_canceled, first_worker_permit) = installed.remove(0);
+    drop(
+        mux.control_clients
+            .take_resource_stream(client, &first_id)
+            .expect("installed stream remains registered"),
+    );
+    assert!(first_canceled.load(Ordering::Acquire));
+    assert!(handle_connection_message(
+        &mux,
+        client,
+        &open_overflow("stream-overflow-worker-still-live"),
+        &writer,
+        &scheduler,
+    ));
+    assert_eq!(pop_json(&outbound)["error"]["code"], "operation.failed");
+
+    drop(first_worker_permit);
+    assert!(handle_connection_message(
+        &mux,
+        client,
+        &open_overflow("stream-overflow-reused"),
+        &writer,
+        &scheduler,
+    ));
+    assert_eq!(pop_json(&outbound)["id"], "stream-overflow-reused");
+    assert_eq!(pop_json(&outbound)["type"], "stream_item");
+    let cancel = resource_request(
+        "stream-overflow-cancel",
+        "stream.cancel",
+        json!({
+            "machine":"current",
+            "session":"current",
+            "stream":overflow_id,
+        }),
+        None,
+    );
+    assert!(handle_connection_message(&mux, client, &cancel, &writer, &scheduler));
+    assert_eq!(pop_json(&outbound)["reason"], "canceled");
+    assert_eq!(pop_json(&outbound)["id"], "stream-overflow-cancel");
+
+    for (stream_id, _, worker_permit) in installed {
+        drop(mux.control_clients.take_resource_stream(client, &stream_id));
+        drop(worker_permit);
+    }
+    assert!(disconnect_client(&mux, client, false));
+    assert!(
+        mux.control_clients
+            .resource_stream_admission
+            .wait_until_idle(Instant::now() + Duration::from_secs(2)),
+        "ended streams retained server worker capacity"
+    );
+}
+
+#[test]
+fn resource_stream_server_capacity_survives_disconnect_until_workers_exit() {
+    let mux = test_mux();
+    let writer = test_writer();
+    let mut clients = Vec::new();
+    let mut worker_permits = Vec::new();
+    for client_index in 0..(RESOURCE_STREAMS_SERVER_CAPACITY / RESOURCE_STREAMS_PER_CLIENT_CAPACITY)
+    {
+        let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+        let mut client_permits = Vec::new();
+        for stream_index in 0..RESOURCE_STREAMS_PER_CLIENT_CAPACITY {
+            let id = test_stream_id(
+                (client_index * RESOURCE_STREAMS_PER_CLIENT_CAPACITY + stream_index + 1) as u64,
+            );
+            let stream = writer.start_stream(&json!({})).unwrap();
+            let (_, permit) = mux
+                .control_clients
+                .install_resource_stream(client, &id, stream)
+                .expect("stream below the server capacity");
+            client_permits.push(permit);
+        }
+        clients.push(client);
+        worker_permits.push(client_permits);
+    }
+    assert_eq!(
+        mux.control_clients.resource_stream_admission.active(),
+        RESOURCE_STREAMS_SERVER_CAPACITY
+    );
+
+    let (extra_writer, extra_outbound) = captured_writer();
+    let extra = mux.control_clients.register(ClientTransport::Unix, extra_writer.clone());
+    let extra_id = test_stream_id(20_000);
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let open = resource_request(
-        "stream-past-old-cap",
+        "server-stream-overflow",
         "session.events",
         json!({
             "machine":"current",
@@ -1209,35 +1346,34 @@ fn resource_streams_are_not_capped_by_count() {
         }),
         None,
     );
-    assert!(handle_connection_message(&mux, client, &open, &writer, &scheduler));
-    assert_eq!(pop_json(&outbound)["id"], "stream-past-old-cap");
-    assert_eq!(pop_json(&outbound)["type"], "stream_item");
-    let cancel = resource_request(
-        "stream-past-old-cap-cancel",
-        "stream.cancel",
-        json!({
-            "machine":"current",
-            "session":"current",
-            "stream":extra_id,
-        }),
-        None,
-    );
-    assert!(handle_connection_message(&mux, client, &cancel, &writer, &scheduler));
-    assert_eq!(pop_json(&outbound)["reason"], "canceled");
-    assert_eq!(pop_json(&outbound)["id"], "stream-past-old-cap-cancel");
+    assert!(handle_connection_message(&mux, extra, &open, &extra_writer, &scheduler,));
+    let rejection = pop_json(&extra_outbound);
+    assert_eq!(rejection["error"]["code"], "operation.failed");
+    assert_eq!(rejection["error"]["details"]["extra"]["reason_code"], "resource_stream_capacity");
+    assert_eq!(rejection["error"]["details"]["extra"]["scope"], "server");
+    assert_eq!(rejection["error"]["details"]["extra"]["limit"], RESOURCE_STREAMS_SERVER_CAPACITY);
 
-    assert!(disconnect_client(&mux, client, false));
-    assert!(
-        mux.control_clients().resource_stream_admission.active() >= STREAMS_PAST_OLD_CAP,
-        "a disconnect dropped the permits its workers still hold"
+    assert!(disconnect_client(&mux, clients[0], false));
+    let still_rejected = mux.control_clients.install_resource_stream(
+        extra,
+        &extra_id,
+        extra_writer.start_stream(&json!({})).unwrap(),
     );
-    drop(permits);
-    assert!(
-        mux.control_clients()
-            .resource_stream_admission
-            .wait_until_idle(Instant::now() + Duration::from_secs(2)),
-        "ended streams kept their permits"
-    );
+    assert!(matches!(still_rejected, Err(ResourceStreamInstallError::ServerCapacity)));
+    drop(worker_permits.remove(0));
+    let (_, extra_permit) = mux
+        .control_clients
+        .install_resource_stream(extra, &extra_id, extra_writer.start_stream(&json!({})).unwrap())
+        .expect("disconnect cleanup is reusable after its workers exit");
+
+    for client in clients.into_iter().skip(1) {
+        assert!(disconnect_client(&mux, client, false));
+    }
+    drop(worker_permits);
+    drop(mux.control_clients.take_resource_stream(extra, &extra_id));
+    drop(extra_permit);
+    assert!(disconnect_client(&mux, extra, false));
+    assert_eq!(mux.control_clients.resource_stream_admission.active(), 0);
 }
 
 /// `screen wait --pattern '^READY$'` (bench round 3, T2): a wait pattern is
@@ -1247,7 +1383,7 @@ fn resource_streams_are_not_capped_by_count() {
 fn w4j_connection_terminal_wait_pattern_anchors_match_at_each_line() {
     let mux = test_mux();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let create = resource_request(

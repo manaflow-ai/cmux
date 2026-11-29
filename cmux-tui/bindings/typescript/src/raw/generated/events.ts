@@ -1,5 +1,5 @@
 /* This file is generated. Do not edit by hand. */
-/* cmux-tui mux protocol 12; the IR SHA-256 is SDK_IR_SHA256 in metadata.ts. */
+/* cmux-tui mux protocol 12, IR 025cbb0172e56aa5d02e44c8fa0baaff67cfb3074e6ac2812b0d2c73ccd1d5b8. */
 
 
 import type * as T from "./types.js";
@@ -23,8 +23,6 @@ export type AgentChangedEvent = { event: "agent-changed" } & {
   "source": T.AgentSource;
   "state": T.AgentState;
   "surface": T.Id;
-  /** The terminal's public id (`term_…`). The record's `surface` is the terminal's first tab placement; a client finds every tab that shows the terminal by this id, whatever surface a restore or a reopen gave the tab. */
-  "terminal_id"?: string;
   "updated_at_ms": bigint;
 };
 
@@ -81,18 +79,6 @@ export type AgentPresenceChangedEvent = { event: "agent-presence-changed" } & {
   "updated_at_ms": (bigint) | null;
 };
 
-/** Protocol v12; emission: emitted; streams: subscribe. */
-export type AgentSessionShareChangedEvent = { event: "agent-session-share-changed" } & {
-  "session": string;
-};
-
-/** Protocol v12; emission: emitted; streams: control. */
-export type AppsCloudMachineEvent = { event: "apps-cloud-machine" } & {
-  "kind": "record" | "live" | "lost";
-  "machine": string;
-  "record"?: T.JsonValue;
-};
-
 /** Protocol v5; emission: emitted; streams: subscribe. */
 export type BellEvent = { event: "bell" } & {
   "surface": T.Id;
@@ -142,11 +128,6 @@ export type ClientChangedEvent = { event: "client-changed" } & {
 /** Protocol v6; emission: emitted; streams: subscribe. */
 export type ClientDetachedEvent = { event: "client-detached" } & {
   "client": bigint;
-};
-
-/** Protocol v12; emission: emitted; streams: control. */
-export type ClientDisconnectedByEvent = { event: "client-disconnected-by" } & {
-  "by"?: T.SizeDetachActor;
 };
 
 /** Protocol v9; emission: serialized-never-emitted; streams: subscribe. */
@@ -305,14 +286,6 @@ export type ConversationRunChangedEvent = { event: "conversation-run-changed" } 
   "conversation": string;
   "run": (T.JsonValue) | null;
   "steps": Array<T.JsonValue>;
-};
-
-/** Protocol v12; emission: emitted; streams: subscribe. */
-export type ConversationScheduledChangedEvent = { event: "conversation-scheduled-changed" } & {
-  "conversation": string;
-  "participant": string;
-  "removed"?: T.JsonValue;
-  "scheduled"?: T.JsonValue;
 };
 
 /** Protocol v12; emission: emitted; streams: subscribe. */
@@ -484,12 +457,6 @@ export type ParticipantAvatarChangedEvent = { event: "participant-avatar-changed
 /** Protocol v12; emission: emitted; streams: subscribe. */
 export type PersonalChangedEvent = { event: "personal-changed" } & {
   "personal_revision": bigint;
-};
-
-/** Protocol v12; emission: emitted; streams: control. */
-export type PhoneOpenLinkEvent = { event: "phone-open-link" } & {
-  "terminal_id": string;
-  "url": string;
 };
 
 /** Protocol v12; emission: emitted; streams: subscribe. */
@@ -837,8 +804,6 @@ export type KnownCmuxEvent =
   | AgentInventoryChangedEvent
   | AgentInventoryWatchEndedEvent
   | AgentPresenceChangedEvent
-  | AgentSessionShareChangedEvent
-  | AppsCloudMachineEvent
   | BellEvent
   | BookmarksChangedEvent
   | BrowserStateEvent
@@ -846,7 +811,6 @@ export type KnownCmuxEvent =
   | ClientAttachedEvent
   | ClientChangedEvent
   | ClientDetachedEvent
-  | ClientDisconnectedByEvent
   | CloudConversationChangedEvent
   | CloudConversationLiveEvent
   | CloudConversationPresenceEvent
@@ -867,7 +831,6 @@ export type KnownCmuxEvent =
   | ConversationInboxChangedEvent
   | ConversationLiveEvent
   | ConversationRunChangedEvent
-  | ConversationScheduledChangedEvent
   | ConversationTypingEvent
   | DaemonShutdownEvent
   | DetachedEvent
@@ -891,7 +854,6 @@ export type KnownCmuxEvent =
   | PaneClosedEvent
   | ParticipantAvatarChangedEvent
   | PersonalChangedEvent
-  | PhoneOpenLinkEvent
   | ProgramStatusChangedEvent
   | RenderDeltaEvent
   | RenderStateEvent
@@ -940,7 +902,6 @@ export type SerializedButNotEmittedEvent =
 export type KnownSubscribeEvent =
   | AgentChangedEvent
   | AgentPresenceChangedEvent
-  | AgentSessionShareChangedEvent
   | BellEvent
   | BookmarksChangedEvent
   | ChiefChangedEvent
@@ -966,7 +927,6 @@ export type KnownSubscribeEvent =
   | ConversationInboxChangedEvent
   | ConversationLiveEvent
   | ConversationRunChangedEvent
-  | ConversationScheduledChangedEvent
   | ConversationTypingEvent
   | EmptyEvent
   | FeedReportsChangedEvent

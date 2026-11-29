@@ -6,7 +6,7 @@
 //!   (a)): a unix socket connection whose `initialize` carried a matching
 //!   `callerSession`. A request field never names the caller. `send` reaches
 //!   a descendant or the caller's own parent; `get` and `stop` a descendant.
-//! - `start {parent?, prompt, name?, harness?, model?, effort?, cwd?, worktree?, fork?}`: `parent`
+//! - `start {parent?, prompt, name?, harness?, model?, effort?, cwd?, worktree?}`: `parent`
 //!   (`acpmux new|run --parent`) names the session the child starts under, of any harness
 //!   family. A caller names itself or a descendant it may write to
 //!   (`Hub::subsession_write_target`, as `send` and `stop`); the person (the app's proof) names
@@ -137,16 +137,10 @@ async fn handle(
     }
     if m == method::MUX_SUBSESSION_START {
         let parent = start_parent(hub, conn, params)?;
-        // A person's machine holds only the UI and its coordinators: an agent's helper with no
-        // host goes to a fleet host, as a lane started by `dispatch` that reports to its caller.
-        let mut fleet_note = None;
-        if let Some(answer) = start_on_fleet(hub, conn, params, &mut fleet_note).await {
-            return Ok(answer);
-        }
         // Weighed before anything starts: a refused placement makes no child.
         let placed = super::place::subsession_host(hub, str_param(params, "host")).await?;
         let text = |k: &str| str_param(params, k).map(str::to_owned);
-        let mut req = StartRequest {
+        let req = StartRequest {
             prompt: text("prompt").unwrap_or_default(),
             name: text("name"),
             harness: text("harness"),
@@ -162,55 +156,9 @@ async fn handle(
             local: super::remote_guard::control_of(conn.origin, conn.auth, params)
                 != crate::hub::Control::Web,
         };
-        // Only inherit the history of the agent making the call. A named descendant or
-        // person-started child still receives just its brief unless the caller requests a fork.
-        if params.get("fork").is_none()
-            && conn.caller() == Some(parent.id.as_str())
-            && req.own_launch_option().is_none()
-        {
-            let meta = parent.meta();
-            let has_history =
-                meta.agent_session_id.is_some() && (meta.turn_count > 0 || parent.turn().is_some());
-            req.fork = has_history
-                && (meta
-                    .agent_capabilities
-                    .as_ref()
-                    .is_some_and(|caps| crate::hub::offers_fork(Some(caps)))
-                    || hub.forks_any_turn(&meta) == Some(true));
-        }
-        // RFD 0144 piece 7: a working sub-agent on a fork of this Cloud machine, only with the
-        // hidden `cloud.autoCloud` key on (`placement/sub_fork.rs`); off, nothing here runs.
-        let sub_fork = crate::placement::sub_fork::start_plan(
-            crate::placement::sub_fork::enabled(),
-            req.worktree,
-            crate::placement::sub_fork::this_machine().as_deref(),
-        );
-        let checkout = req.cwd.clone().unwrap_or_else(|| parent.read_meta(|m| m.cwd.clone()));
-        let fork_outcome = crate::placement::sub_fork::on_start(
-            &sub_fork,
-            &req.prompt,
-            req.model.as_deref(),
-            &checkout,
-        )
-        .await;
-        // Ran on a fork: its files are back in the checkout; nothing starts here.
-        if let Some(outcome) = fork_outcome.as_ref().filter(|o| !o.runs_here()) {
-            let mut answer = serde_json::Map::new();
-            answer.insert("subFork".into(), json!(outcome));
-            if let Some(placed) = placed {
-                answer.insert("placed".into(), json!(placed));
-            }
-            return Ok(Value::Object(answer));
-        }
         let mut started = hub.start_subsession(&parent, req).await?;
         if let Some(placed) = placed {
             started.set("placed", json!(placed));
-        }
-        if let Some(note) = fleet_note {
-            started.set("fleetNote", json!(note));
-        }
-        if let Some(outcome) = fork_outcome {
-            started.set("subFork", json!(outcome));
         }
         return Ok(started);
     }
@@ -274,10 +222,7 @@ async fn handle(
                 .ok_or_else(|| RpcError::invalid_params("sessionId is required"))?;
             let target = hub.subsession_write_target(&caller, key, false)?;
             let close = params.get("close").and_then(Value::as_bool).unwrap_or(false);
-            // An agent's stop_session: recorded as `mcp` by the caller (`close_why.rs`).
-            let actor = crate::close_why::CloseActor::new("mcp").session(Some(&caller.id));
-            let why = crate::close_why::CloseWhy::from_params(actor, params);
-            hub.subsession_stop_why(&target, close, why).await
+            hub.subsession_stop(&target, close).await
         }
         method::MUX_SUBSESSION_RETRY => {
             let key = str_param(params, "sessionId")
@@ -286,63 +231,5 @@ async fn handle(
             hub.subsession_retry(&caller, &target, str_param(params, "subagentId")).await
         }
         other => Err(RpcError::method_not_found(other)),
-    }
-}
-
-/// `start` on a fleet host (`place::subsession_off_here`): the helper is dispatched to the host
-/// `pick` places it on, the answer naming it (`placedOn`). `None`: it starts here as before;
-/// `note` says why when it was meant to go and could not.
-async fn start_on_fleet(
-    hub: &std::sync::Arc<crate::hub::Hub>,
-    conn: &std::sync::Arc<Conn>,
-    params: &Value,
-    note: &mut Option<String>,
-) -> Option<Value> {
-    use super::place::{SubsessionAsk, fleet_host, subsession_off_here, subsession_place_off};
-    let ask = SubsessionAsk {
-        host: str_param(params, "host").is_some_and(|h| !h.trim().is_empty()),
-        agent: conn.caller().is_some() && !conn.is_person(),
-        here_files: str_param(params, "cwd").is_some()
-            || params.get("worktree").and_then(Value::as_bool) == Some(true),
-        fork: params.get("fork").and_then(Value::as_bool) == Some(true)
-            || str_param(params, "parent").is_some(),
-    };
-    let registry = crate::placement::load_registry();
-    let here = crate::hub::host_label();
-    if !subsession_off_here(registry.as_ref(), here, ask, subsession_place_off()) {
-        return None;
-    }
-    let prompt = str_param(params, "prompt").filter(|p| !p.trim().is_empty())?;
-    let Some(peer) =
-        fleet_host(hub, super::place::brief_work(prompt), str_param(params, "harness")).await
-    else {
-        *note = Some(format!(
-            "{here} is a machine a person works at, but no fleet host has room; started here"
-        ));
-        return None;
-    };
-    let mut ask = json!({"brief": prompt, "host": peer});
-    for key in ["name", "harness", "model", "effort"] {
-        if let Some(v) = str_param(params, key) {
-            ask.set(key, json!(v));
-        }
-    }
-    match super::requests::dispatch_request(hub, conn, crate::rpc::method::MUX_DISPATCH, ask, None)
-        .await
-    {
-        Ok(mut answer) => {
-            answer.set("placedOn", json!(peer));
-            answer.set(
-                "placed",
-                json!(format!(
-                    "started on {peer}, not {here}: {here} is a machine a person works at, so helpers run on fleet hosts (pass host \"local\" to start it here)"
-                )),
-            );
-            Some(answer)
-        }
-        Err(e) => {
-            *note = Some(format!("dispatch to {peer} failed ({}); started here", e.message));
-            None
-        }
     }
 }

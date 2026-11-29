@@ -633,14 +633,7 @@ def serialized_literal_event_names(source: str) -> set[str]:
     return names
 
 
-# machine_state_push.rs left server/ in #64801 (RFD 0174 step 3b); its apps-cloud-machine
-# event still goes to the app on its control connection.
-CONTROL_EVENT_MODULES = (
-    "server/url_open.rs",
-    "server/clipboard_read.rs",
-    "server/activity.rs",
-    "machine_state_push.rs",
-)
+CONTROL_EVENT_MODULES = ("server/url_open.rs", "server/clipboard_read.rs", "server/activity.rs")
 
 
 # server/ modules (and their child directories) whose events are not in the
@@ -651,9 +644,6 @@ SERVER_MODULES_OUTSIDE_RAW_SDK = frozenset(
     {
         "agent_session_attach",
         "agent_session_stream",  # Existing attach events moved here; same wire family.
-        # cmux#66086: rides the owner's agent session attachment stream, dispatched
-        # beside agent-session-attach; same wire family.
-        "agent_session_host_call",
         "loopback_forward",
         "scripts",
         "terminal_snapshot",
@@ -661,31 +651,15 @@ SERVER_MODULES_OUTSIDE_RAW_SDK = frozenset(
 )
 
 
-# Modules of cmux-tui-core that hold control-protocol serializers outside
-# src/server/ (the tree JSON, `tree_wire`: RFD 0174 server cycle step 2).
-WIRE_MODULES_BELOW_SERVER = ("tree_wire",)
-
-
 def server_module_sources() -> list[str]:
     """Production source of every Rust file under src/server/ (server.rs's
     child modules), sorted by path. server.rs moves code into these files, so
     they are read the same way as server.rs; test files, inline test modules
     and SERVER_MODULES_OUTSIDE_RAW_SDK are left out."""
-    sources = []
-    # Wire modules below `server` (RFD 0174: breaking cmux-tui-core's cycle at
-    # `server` moves serializers mux needs out of it) are read the same way.
-    for name in WIRE_MODULES_BELOW_SERVER:
-        module = TUI / "crates/cmux-tui-core/src" / f"{name}.rs"
-        if module.is_file():
-            sources.append(strip_rust_test_modules(module.read_text()))
-        directory = module.with_suffix("")
-        if directory.is_dir():
-            for path in sorted(directory.rglob("*.rs")):
-                if not path.name.endswith("_tests.rs") and "tests" not in path.parts:
-                    sources.append(strip_rust_test_modules(path.read_text()))
     root = TUI / "crates/cmux-tui-core/src/server"
     if not root.is_dir():
-        return sources
+        return []
+    sources = []
     for path in sorted(root.rglob("*.rs")):
         parts = path.relative_to(root).parts
         if (
@@ -730,12 +704,6 @@ def event_names() -> set[str]:
         module_tokens = rust_tokens(source)
         module_constants = rust_string_constants(module_tokens)
         names.update(json_macro_event_names(module_tokens, module_constants))
-
-    # The VM activity stream's worker sends `activity-changed` itself, below server since #67161.
-    activity = TUI / "crates/cmux-tui-core/src/activity_stream.rs"
-    if activity.exists():
-        source = strip_rust_comments(strip_rust_test_modules(activity.read_text()))
-        names.update(json_macro_event_names(rust_tokens(source), {}))
 
     # The local conversation owner builds its subscribe-stream events itself.
     conversations = TUI / "crates/cmux-tui-core/src/conversation_store.rs"
@@ -790,7 +758,7 @@ def runtime_event_stream_hints() -> dict[str, set[str]]:
     add(function_event_names(server, "subscribed_event_json"), "subscribe")
     add(function_event_names(server, "tree_delta_json"), "subscribe-deltas")
     # tree-selection-deltas-v1 (#32408): a delta subscriber that also says it reads them gets the
-    # workspace's whole selection and its presentation in their own serializers (tree_wire/tree_json.rs).
+    # workspace's whole selection and its presentation in their own serializers (tree_json.rs).
     for serializer in ("selection_changed_json", "workspace_presentation_changed_json"):
         if re.search(rf"\bfn\s+{serializer}(?:\s*<[^>]*>)?\s*\(", server):
             add(function_event_names(server, serializer), "subscribe-deltas")
@@ -802,10 +770,6 @@ def runtime_event_stream_hints() -> dict[str, set[str]]:
             function_event_names(server, "complete_daemon_shutdown_after_ack"),
             "control",
         )
-    # kick_client's connection-wide notice reaches the kicked client on whatever
-    # stream it holds, so it is a control-connection event like the shutdown one.
-    if re.search(r"\bfn\s+kick_client(?:\s*<[^>]*>)?\s*\(", server):
-        add(function_event_names(server, "kick_client"), "control")
     add(
         first_function_event_names(server, "render_state_message", "render_state_json"),
         "attach-render",
@@ -1199,7 +1163,7 @@ def mux_protocol_version() -> int:
 
 def secondary_protocols() -> dict[str, object]:
     host_source = strip_rust_comments(
-        (TUI / "crates/cmux-terminal-host-protocol/src/terminal_host_protocol.rs").read_text()
+        (TUI / "crates/cmux-tui-core/src/terminal_host_protocol.rs").read_text()
     )
     host_body = rust_enum_body(host_source, "MessageKind")
     host_messages = {
@@ -1218,12 +1182,9 @@ def secondary_protocols() -> dict[str, object]:
         camel_to_snake(name)
         for name in rust_enum_variants(provider_source, "ProviderRequest")
     }
-    # `Unknown` is how a reader takes an event a newer provider sends (#67458), not an event on
-    # the wire.
     provider_events = {
         camel_to_snake(name)
         for name in rust_enum_variants(provider_source, "ProviderEvent")
-        if name != "Unknown"
     }
 
     agent_source = strip_rust_comments(
@@ -1536,7 +1497,7 @@ def validate_secondary_protocols(
         fail("terminal-host v1 message inventory drift")
     terminal_host_doc = (SPEC / "terminal-host.md").read_text()
     terminal_host_source = (
-        TUI / "crates/cmux-terminal-host-protocol/src/terminal_host_protocol.rs"
+        TUI / "crates/cmux-tui-core/src/terminal_host_protocol.rs"
     ).read_text()
     source_documented_host = set(
         re.findall(

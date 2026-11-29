@@ -1,5 +1,4 @@
 import CmuxNextCompat
-import CmuxNextDaemon
 import CmuxNextWakeups
 import Foundation
 
@@ -100,46 +99,34 @@ nonisolated enum AgentPaneGitProcess {
         return environment
     }
 
-    /// The user's login-shell PATH first (so a wrapper such as a `gh` shim ahead of
-    /// `/opt/homebrew/bin` wins, as it does in their terminal), then the App's own PATH, then the
-    /// folders an app launched from Finder lacks.
-    static func toolFolders(_ app: [String: String], loginPath: String? = rememberedLoginPath()) -> [String] {
+    /// The App's own PATH, then the folders an app launched from Finder lacks.
+    static func toolFolders(_ app: [String: String]) -> [String] {
         let home = app["HOME"] ?? NSHomeDirectory()
-        let login: [String] = (loginPath ?? "").split(separator: ":").map(String.init)
-        let own: [String] = (app["PATH"] ?? "").split(separator: ":").map(String.init)
-        let installed: [String] = AcpmuxEnvironment.installDirectories.map { directory in
-            directory.hasPrefix("~/") ? home + "/" + directory.dropFirst(2) : directory
-        }
-        let folders = login + own + installed
+        let folders = (app["PATH"] ?? "").split(separator: ":").map(String.init)
+            + AcpmuxEnvironment.installDirectories.map { $0.hasPrefix("~/") ? home + "/" + $0.dropFirst(2) : $0 }
         var seen: Set<String> = []
         return folders.filter { $0.hasPrefix("/") && seen.insert($0).inserted }
     }
 
-    /// The login PATH the app captured (``LoginEnvironment/rememberedPath()``): one small file read,
-    /// next to the gh process it picks, so a fresh capture counts at once.
-    static func rememberedLoginPath() -> String? {
-        LoginEnvironment.shared.rememberedPath()
-    }
-
     /// git did not finish before the deadline.
     static var timedOutMessage: String {
-        String(localized: "agentPane.error.gitTimedOut", defaultValue: "Git didn't finish in time.", bundle: .localizedModule)
+        String(localized: "agentPane.error.gitTimedOut", defaultValue: "Git didn't finish in time.", bundle: .module)
     }
 
     /// git was stopped before it finished, for a reason other than its deadline.
     static var stoppedMessage: String {
-        String(localized: "agentPane.error.gitStopped", defaultValue: "Git was stopped before it finished.", bundle: .localizedModule)
+        String(localized: "agentPane.error.gitStopped", defaultValue: "Git was stopped before it finished.", bundle: .module)
     }
 
     /// The chat's repository holds the home folder.
     static var homeRepositoryMessage: String {
         String(localized: "agentPane.error.gitHomeRepository",
-               defaultValue: "This repository holds your home folder, so the Changes view won't change it.", bundle: .localizedModule)
+               defaultValue: "This repository holds your home folder, so the Changes view won't change it.", bundle: .module)
     }
 
     /// The chat's session runs on another machine.
     static var remoteMessage: String {
         String(localized: "agentPane.error.gitRemote", defaultValue: "Staging and commits work only for chats on this Mac.",
-               bundle: .localizedModule)
+               bundle: .module)
     }
 }

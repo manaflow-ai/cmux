@@ -76,7 +76,7 @@ impl Mux {
     /// only: no frame can make a connection a member, and a member is never the owner.
     #[cfg(unix)]
     pub(in crate::server) fn is_native_team_member(&self, client: u64) -> bool {
-        let signed_team = self.control_clients().state.lock().ok().is_some_and(|state| {
+        let signed_team = self.control_clients.state.lock().ok().is_some_and(|state| {
             state.clients.get(&client).is_some_and(|record| {
                 matches!(record.transport, ClientTransport::Remote)
                     && record.native_vm_kind == Some(Some(VmKind::Team))
@@ -123,12 +123,8 @@ fn display_name(raw: Option<&str>) -> String {
 /// the first `set-client-info`, else the fallback). `None` when the peer is gone.
 fn bound_author(mux: &Mux, client: u64, name: Option<&str>) -> Option<Value> {
     let peer = member_peer(mux, client)?;
-    let mut authors = mux
-        .control_clients()
-        .agent_sessions
-        .proxy_authors
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let mut authors =
+        mux.control_clients.agent_sessions.proxy_authors.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(author) = authors.get(&client) {
         // Only this module binds a remote member; a bind under another id is never reused.
         return (author["id"].as_str() == Some(peer.user.as_str())).then(|| author.clone());
@@ -219,7 +215,7 @@ fn set_client_info(
             .map(str::to_owned)
             .collect::<Vec<_>>()
     });
-    if mux.control_clients().set_info(client, name, kind, capabilities).is_err() {
+    if mux.control_clients.set_info(client, name, kind, capabilities).is_err() {
         return refuse(writer, id, Refusal::NotTrusted);
     }
     if bound_author(mux, client, person.as_deref()).is_none() {
@@ -258,7 +254,7 @@ pub(in crate::server) fn team_list(mux: &Mux, client: u64) -> Value {
     // either; a list that cannot be read shows no chat.
     let tagged =
         if listed.is_empty() { Some(Default::default()) } else { side_known::tagged_now(mux) };
-    let known = &mux.control_clients().agent_sessions.sides;
+    let known = &mux.control_clients.agent_sessions.sides;
     let mut chats: Vec<Value> = listed
         .into_iter()
         .filter(|(_, session, _)| {
@@ -286,5 +282,26 @@ fn id_byte(b: u8) -> bool {
 }
 
 #[cfg(test)]
-#[path = "agent_session_member_tests.rs"]
-mod tests;
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_member_name_is_one_short_line_or_the_fallback() {
+        assert_eq!(display_name(Some("  Ana  ")), "Ana");
+        assert_eq!(display_name(None), FALLBACK_NAME);
+        assert_eq!(display_name(Some("")), FALLBACK_NAME);
+        assert_eq!(display_name(Some("Ana\nOwner")), FALLBACK_NAME);
+        assert_eq!(display_name(Some("A\u{202E}na")), FALLBACK_NAME);
+        assert_eq!(display_name(Some(&"x".repeat(65))), FALLBACK_NAME);
+    }
+
+    #[test]
+    fn only_a_cloud_account_id_is_a_member() {
+        assert!(valid_user("user_0123456789abcdef0123"));
+        assert!(!valid_user("42"));
+        assert!(!valid_user("user_"));
+        assert!(!valid_user("user_a b"));
+        assert!(!valid_user("tailnet:ana@example.com"));
+        assert!(!valid_user("guest:abc"));
+    }
+}

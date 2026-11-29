@@ -585,7 +585,7 @@ impl Hub {
     /// a failed append): what the host reported is then unknown.
     fn reported_by_left_host(&self, session: &Session) -> Option<FullAccessView> {
         use crate::rpc::method;
-        let own = session.read_meta(|m| m.agent_session_id.clone());
+        let own = session.meta().agent_session_id;
         let own = known_id(own.as_deref());
         let mut modes: Option<Value> = None;
         let mut mode: Option<String> = None;
@@ -919,7 +919,7 @@ impl Hub {
     /// `session` is idle unless it was closed.
     fn idle_unless_closed(&self, session: &Session) {
         if session.status() != SessionStatus::Closed {
-            self.set_status(session, NotWaiting::Idle);
+            self.set_status(session, SessionStatus::Idle);
         }
     }
 }

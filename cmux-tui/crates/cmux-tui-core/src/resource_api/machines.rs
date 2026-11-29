@@ -12,9 +12,8 @@ impl LocalResourceMachineService {
     fn remote_machine_records(&self, keep: impl Fn(&str, &str) -> bool) -> Vec<Value> {
         #[cfg(unix)]
         if let Some(mux) = self.mux.upgrade()
-            && let Some((publisher, records)) = mux.clients.remote_machine_catalog(&keep)
-            && (crate::server_hooks::server_hooks().conversation_principal)(&mux, publisher)
-                == crate::conversation_store::LOCAL_USER
+            && let Some((publisher, records)) = mux.control_clients.remote_machine_catalog(keep)
+            && mux.conversation_principal(publisher) == crate::conversation_store::LOCAL_USER
         {
             return records;
         }

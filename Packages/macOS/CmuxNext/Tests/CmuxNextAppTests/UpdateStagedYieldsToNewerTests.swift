@@ -18,15 +18,10 @@ import CmuxNextWakeupsTestSupport
         private var count = 0
         private var waiting: [CheckedContinuation<Void, Never>] = []
         private var released = 0
-        private var current: String
-        /// The feed's body; a test swaps it (a build's deltas get listed).
-        var xml: String {
-            get { lock.withLock { current } }
-            set { lock.withLock { current = newValue } }
-        }
+        let xml: String
         let held: Bool
         init(xml: String, held: Bool = false) {
-            self.current = xml
+            self.xml = xml
             self.held = held
         }
         var fetches: Int { lock.withLock { count } }
@@ -286,20 +281,20 @@ import CmuxNextWakeupsTestSupport
         #expect(h.sparkle.cancels == 0)
     }
 
-    /// A click on Install while a probe runs does not wait for it (Leo 2026-11-29: "go restart to update asap"):
-    /// it installs the staged build at once, and the probe's answer replaces nothing.
-    @Test func anInstallClickedWhileAProbeRunsInstallsAtOnce() async throws {
+    /// A click on Install while a probe runs joins that probe (a583): the newer Dev build it finds
+    /// replaces the staged one once, and the click carries over to it.
+    @Test func anInstallClickedWhileAProbeRunsTakesTheNewerBuild() async throws {
         let h = Self.make(ring: "dev", held: true)
         h.updater.preflightOverride = { nil }
-        var installs = 0
-        h.updater.installStaged = { installs += 1 }
         h.updater.checkForUpdates()
         try #require(await eventually { h.feed.fetches == 1 })
         h.updater.installClicked()
-        #expect(installs == 1, "the click waited on the probe")
         h.feed.release()
+        try #require(await eventually { h.sparkle.cancels == 1 }, "the click installed the staged build though Dev build 500 is out")
         try await Task.sleep(for: .milliseconds(100))
-        #expect(h.sparkle.cancels == 0, "the probe replaced the build the click installed")
+        #expect(h.sparkle.cancels == 1, "the probe and the click both cancelled")
+        #expect(h.sparkle.backgroundChecks == 1)
+        #expect(h.updater.installAfterSwap, "the click does not carry over to build 500")
     }
 
     /// After a click on Install no scheduled probe runs, and none is armed again; the click's own
@@ -309,7 +304,7 @@ import CmuxNextWakeupsTestSupport
         h.updater.preflightOverride = { nil }
         try await h.clock.waitForSleeper()
         h.updater.installClicked()
-        try #require(await eventually { h.feed.fetches == 1 && !h.updater.stagedRefresh.clickWaits }, "the click did not read the feed ahead")
+        try #require(await eventually { h.feed.fetches == 1 && !h.updater.stagedRefresh.clickWaits }, "the click did not read the feed")
         h.clock.advance(by: .seconds(Self.interval))
         try await Task.sleep(for: .milliseconds(100))
         #expect(h.feed.fetches == 1, "a scheduled probe ran after the click on Install")

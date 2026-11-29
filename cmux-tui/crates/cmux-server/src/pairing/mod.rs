@@ -13,7 +13,6 @@ pub(crate) mod messages;
 mod native;
 mod network;
 mod protect;
-pub mod unpair;
 
 use std::path::Path;
 
@@ -25,7 +24,6 @@ use crate::error::{Error, Result};
 
 pub use credentials::EnrolledIdentity;
 pub use network::Network;
-pub use unpair::unpair;
 
 pub const DEFAULT_API: &str = "https://cloud-api.cmux.dev";
 // A lost begin reply may have made a code. It expires within ten minutes,
@@ -59,16 +57,6 @@ pub trait Transport {
     fn machine_join(&self, _join: &enrollment::MachineJoin, _api: &str, _name: &str) -> Value {
         machine_join::failed("server.pair.machine_join_unavailable")
     }
-}
-
-/// The API origin `server pair` uses: `--api-origin` when the person gave one (the egress
-/// gate then lets its host through), else [`DEFAULT_API`]; [`api_origin`]-checked.
-pub fn named_api_origin(flag: Option<&str>) -> Result<String> {
-    let Some(flag) = flag else { return api_origin(DEFAULT_API) };
-    let api = api_origin(flag)?;
-    // The person named this host (--api-origin); a redirect off it is still checked.
-    cmux_egress::allow_named(&api);
-    Ok(api)
 }
 
 /// Canonical HTTPS origin only: no path, userinfo, query or fragment.
@@ -371,7 +359,3 @@ fn verification_uri(response: &Value, begun: &Begun) -> Option<String> {
         && matches!(query.as_slice(),[(key,value)] if key.as_ref()=="c" && value.as_ref()==begun.code.as_str()))
         .then(|| uri.to_string())
 }
-
-#[cfg(test)]
-#[path = "egress_named_tests.rs"]
-mod egress_named_tests;

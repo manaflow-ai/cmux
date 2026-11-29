@@ -114,9 +114,9 @@ struct TerminalChatOfflineRelaunchTests {
     }
 
     static func waitUntil(_ timeout: Duration = .seconds(5), _ done: () -> Bool) async -> Bool {
-        var deadline = AwakeDeadline(timeout)
+        let deadline = ContinuousClock.now + timeout
         while !done() {
-            guard deadline.hasTimeLeft() else { return false }
+            guard ContinuousClock.now < deadline else { return false }
             try? await Task.sleep(for: .microseconds(200)) // test: polls the condition until a deadline
         }
         return true

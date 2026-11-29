@@ -27,7 +27,7 @@ fn hook_append(terminal: &TerminalPublicId, event: &str, key: &str) -> String {
 fn a_hook_at_rest_gets_a_replayed_receipt_from_the_server_handler() {
     let mux = test_mux();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let create = resource_request(

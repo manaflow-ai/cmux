@@ -12,7 +12,7 @@ import { HAND_PROVIDERS } from "./providers/index.ts"
  * `sandbox` code in any machine of their own.
  *
  * Adapters live in providers/<name>/hand.ts, each with its own hands-only key in the environment;
- * Freestyle, E2B and Daytona are written (providers/index.ts). Modal, Blaxel, a Docker host, a
+ * one is written today (providers/index.ts). E2B, Daytona, Modal, Blaxel, a Docker host, a
  * Kubernetes pod and any SSH host are thin adapters of the same five calls, listed below as stubs
  * until written.
  */
@@ -34,10 +34,6 @@ export interface CreateInput {
 
 export interface SandboxProvider {
   readonly id: string
-  /** The env var holding this provider's hands-only key; a team's own key stands in for it (withProviderKey). */
-  readonly keyVar?: keyof Env
-  /** One cheap read with the key (a team key's test): ok, and the provider's HTTP status (null: no answer). */
-  probe?(env: Env): Promise<{ readonly ok: boolean; readonly status: number | null }>
   /** The provider's key and image are set on this deployment (it can make sandboxes). */
   ready(env: Env): boolean
   /** The provider's key is set (it can list and delete what was made, even with no image now). */
@@ -50,16 +46,6 @@ export interface SandboxProvider {
   remove(env: Env, id: string): Promise<boolean>
   /** Machines with a hand tag and this deployment's name prefix. */
   list(env: Env, prefix: string): Promise<ReadonlyArray<MadeMachine>>
-}
-
-/**
- * The environment with a team's own key in place of the deployment's for `provider` (team-provider-keys.ts):
- * every adapter call reads its key from the env, so a sandbox made, run and deleted with this env is on
- * the team's account. Unknown providers, or ones with no key var, get the env unchanged.
- */
-export const withProviderKey = (env: Env, provider: string, key: string): Env => {
-  const v = PROVIDERS[provider]?.keyVar
-  return v ? ({ ...env, [v]: key } as Env) : env
 }
 
 /** A provider whose adapter is not written yet: it answers that no key is configured (docs/chief-hands.md). */
@@ -95,6 +81,8 @@ const testProvider: SandboxProvider = {
 export const PROVIDERS: Readonly<Record<string, SandboxProvider>> = Object.fromEntries(
   [
     ...HAND_PROVIDERS,
+    stub("e2b", "HAND_E2B_API_KEY"),
+    stub("daytona", "HAND_DAYTONA_API_KEY"),
     stub("modal", "HAND_MODAL_TOKEN"),
     stub("blaxel", "HAND_BLAXEL_API_KEY"),
     stub("docker", "HAND_DOCKER_HOST"),
