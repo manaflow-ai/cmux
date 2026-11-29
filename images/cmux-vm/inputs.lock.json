@@ -647,27 +647,27 @@
   "programs": [
     {
       "name": "cmux-tui",
-      "version": "b579b62ce2c987f3bc53801715acd0c953200b18",
-      "url": "https://files.cmux.com/cmux-tui/b579b62ce2c987f3bc53801715acd0c953200b18/machine/cmux-tui-x86_64-unknown-linux-musl",
-      "sha256": "d413d209b81d8294f35c28097a1f0181e8c3ac975a93a6bb0266566ec280c238",
-      "size": 237959408,
+      "version": "d79ce1e5b24861d967e7bdc47ef18355f5d8c356",
+      "url": "https://files.cmux.com/cmux-tui/d79ce1e5b24861d967e7bdc47ef18355f5d8c356/machine/cmux-tui-x86_64-unknown-linux-musl",
+      "sha256": "2d2add2d430a920b7eb4abb12236a69aa54edf4b217364028cfaa8f13531869a",
+      "size": 231381616,
       "format": "raw",
       "fileName": "cmux-tui",
       "bin": { "acpmux": "cmux-tui", "cmux": "cmux-tui", "cmux-tui": "cmux-tui" },
       "versionArgs": ["--version"],
-      "source": "https://files.cmux.com/cmux-tui/b579b62ce2c987f3bc53801715acd0c953200b18/machine/ (the Cloud machine build, write-once; pinned by images/cmux-vm/pin-cmux-tui.ts)"
+      "source": "https://files.cmux.com/cmux-tui/d79ce1e5b24861d967e7bdc47ef18355f5d8c356/machine/ (the Cloud machine build, write-once; pinned by images/cmux-vm/pin-cmux-tui.ts)"
     },
     {
       "name": "cmux-tui-hook",
-      "version": "b579b62ce2c987f3bc53801715acd0c953200b18",
-      "url": "https://files.cmux.com/cmux-tui/b579b62ce2c987f3bc53801715acd0c953200b18/machine/cmux-tui-hook-x86_64-unknown-linux-musl",
-      "sha256": "97f593447ca9d369f1e01d79e82aad04c74f8b0ed4a546e24c2414b5154edd78",
-      "size": 7813096,
+      "version": "d79ce1e5b24861d967e7bdc47ef18355f5d8c356",
+      "url": "https://files.cmux.com/cmux-tui/d79ce1e5b24861d967e7bdc47ef18355f5d8c356/machine/cmux-tui-hook-x86_64-unknown-linux-musl",
+      "sha256": "ca30a25e9dfb3a3c78020d63e293d0862c698aa499ab84bb1bebf147ac7a7f00",
+      "size": 7858368,
       "format": "raw",
       "fileName": "cmux-tui-hook",
       "bin": { "cmux-tui-hook": "cmux-tui-hook" },
       "versionArgs": [],
-      "source": "https://files.cmux.com/cmux-tui/b579b62ce2c987f3bc53801715acd0c953200b18/machine/ (the Cloud machine build, write-once; pinned by images/cmux-vm/pin-cmux-tui.ts)"
+      "source": "https://files.cmux.com/cmux-tui/d79ce1e5b24861d967e7bdc47ef18355f5d8c356/machine/ (the Cloud machine build, write-once; pinned by images/cmux-vm/pin-cmux-tui.ts)"
     },
     {
       "name": "optchat-chief",
@@ -681,20 +681,6 @@
       "versionArgs": ["--version"],
       "expect": "b45ce4c71f2096ca25f006da5488f2b7ad5e6534",
       "source": "https://files.cmux.com/optchat-chief/b45ce4c71f2096ca25f006da5488f2b7ad5e6534/manifest.json (the Cloud Chief host build, published by .github/workflows/cloud-chief-machine.yml)"
-    },
-    {
-      "name": "coderouter",
-      "version": "0.3.11",
-      "url": "https://github.com/manaflow-ai/coderouter-releases/releases/download/v0.3.11/coderouter-linux-x64",
-      "sha256": "733961fcc6b24e2edb5d9efa19b152731ed86c99dd24a6d30d31106523bcbc25",
-      "size": 7039200,
-      "format": "raw",
-      "fileName": "coderouter",
-      "bin": { "coderouter": "coderouter", "cr": "coderouter" },
-      "versionArgs": ["--version"],
-      "expect": "0.3.11",
-      "checksumsUrl": "https://github.com/manaflow-ai/coderouter-releases/releases/download/v0.3.11/SHA256SUMS",
-      "checksumsName": "coderouter-linux-x64"
     },
     {
       "name": "claude",
