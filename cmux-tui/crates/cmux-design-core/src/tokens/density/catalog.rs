@@ -805,7 +805,7 @@ pub const ALL: &[Entry] = &[
         Group::Other,
         "Toolbar and omnibar",
         "Toolbar icon size",
-        "Back, forward and reload glyph boxes.",
+        "Glyph boxes of the back, forward, reload buttons.",
         8.0,
         32.0,
         0.5,
