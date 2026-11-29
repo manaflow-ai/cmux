@@ -207,6 +207,64 @@
           ]
         },
         {
+          "key": "agents.chats.cloudOffload",
+          "name": "cloudOffload",
+          "note": "Off by default: nothing leaves this machine until the person turns it on (cmuxterm-hq docs/design/cloud-session-history.md decision 4: \"Idle days before offload: 14 (recommended), shown in Settings\"). On, with cloud history set up: the acpmux daemon's retention worker, after the cold archive pass, uploads every cold-archived, idle or closed chat unchanged for cloudOffloadAfterDays, verifies it and keeps a stub; opening the chat fetches it back. The newest 20 chats always stay. Read from the settings file at each pass (cmux-tui acpmux hub/cloud_offload.rs).",
+          "title": {
+            "key": "settings.chats.cloudOffload",
+            "text": "Keep Chat History in the Cloud"
+          },
+          "help": {
+            "key": "settings.chats.cloudOffload.help",
+            "text": "Old chats move to cmux Cloud and download again when you open them."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "agents",
+            "chats",
+            "history",
+            "cloud",
+            "offload",
+            "upload",
+            "disk",
+            "storage",
+            "old"
+          ]
+        },
+        {
+          "key": "agents.chats.cloudOffloadAfterDays",
+          "name": "cloudOffloadAfterDays",
+          "note": "Idle days before Keep Chat History in the Cloud offloads a chat: days with no new record and no change. 14 by default (cmuxterm-hq docs/design/cloud-session-history.md decision 4). Also the days of Claude's and Codex's transcript copies (hub/transcript_offload.rs).",
+          "title": {
+            "key": "settings.chats.cloudOffloadAfterDays",
+            "text": "Keep Chats on This Mac For"
+          },
+          "help": {
+            "key": "settings.chats.cloudOffloadAfterDays.help",
+            "text": "Days unused before a chat moves to the cloud. Open chats never move."
+          },
+          "kind": "number",
+          "range": {
+            "min": 1,
+            "max": 3650,
+            "step": 1,
+            "unit": "days"
+          },
+          "default": 14,
+          "keywords": [
+            "agents",
+            "chats",
+            "history",
+            "cloud",
+            "offload",
+            "idle",
+            "days",
+            "disk",
+            "storage"
+          ]
+        },
+        {
           "key": "agents.chats.archiveInactive",
           "name": "archiveInactive",
           "note": "Never by default (Leo, 2026-11-18: \"there's the archived/settled chats for it, etc\", the Claude app's Archive inactive sessions). A number of days: the acpmux daemon archives every chat with no activity for that long (tags archived=<ms> and archivedBy=auto), never one that is running or waiting, has background commands or subagents, is pinned or is a side chat; a pass every 10 minutes, read from the settings file at each pass (cmux-tui acpmux hub/inactive_archive.rs). The daemon also reads a plain number of days.",

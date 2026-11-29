@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.chats.cloudOffloadAfterDays.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Days unused before a chat moves to the cloud. Open chats never move."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عدد أيام عدم الاستخدام قبل أن تنتقل الدردشة إلى السحابة. لا تنتقل الدردشات المفتوحة أبدًا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dani nekorištenja prije nego što razgovor pređe u oblak. Otvoreni razgovori se nikad ne premještaju."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dage uden brug, før en chat flyttes til skyen. Åbne chats flyttes aldrig."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tage ohne Nutzung, bevor ein Chat in die Cloud wandert. Offene Chats nie."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Días sin uso antes de que un chat pase a la nube. Los chats abiertos nunca se mueven."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jours sans utilisation avant qu’une discussion passe dans le cloud. Les discussions ouvertes ne bougent jamais."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Giorni di inutilizzo prima che una chat passi al cloud. Le chat aperte non vengono mai spostate."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チャットがクラウドに移動するまでの未使用日数。開いているチャットは移動しません。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ចំនួនថ្ងៃមិនប្រើ មុនពេលការជជែកផ្លាស់ទៅពពក។ ការជជែកដែលកំពុងបើកមិនដែលផ្លាស់ទីទេ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "채팅이 클라우드로 옮겨지기 전 사용하지 않은 일수. 열린 채팅은 옮겨지지 않습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dager uten bruk før en chat flyttes til skyen. Åpne chatter flyttes aldri."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dni bez użycia, po których czat trafia do chmury. Otwarte czaty nigdy nie są przenoszone."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dias sem uso antes de um chat ir para a nuvem. Chats abertos nunca são movidos."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дней без использования, после которых чат переносится в облако. Открытые чаты не переносятся."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "จำนวนวันที่ไม่ได้ใช้ก่อนแชทจะย้ายไปยังคลาวด์ แชทที่เปิดอยู่จะไม่ถูกย้าย"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bir sohbetin buluta taşınmasından önceki kullanılmayan gün sayısı. Açık sohbetler asla taşınmaz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Днів без використання, після яких чат переходить у хмару. Відкриті чати не переносяться."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Số ngày không dùng trước khi cuộc trò chuyện chuyển lên đám mây. Cuộc trò chuyện đang mở không bao giờ bị chuyển."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聊天未使用多少天后移至云端。打开的聊天不会移动。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聊天未使用多少天後移至雲端。開啟的聊天不會移動。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

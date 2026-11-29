@@ -1,0 +1,4 @@
+{
+  "agent": "userOnly",
+  "why": "Uploads the person's chat history to cmux Cloud: only the person turns it on."
+}
