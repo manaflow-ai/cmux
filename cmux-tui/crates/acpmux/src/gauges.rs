@@ -525,7 +525,6 @@ pub struct PromptLegs {
     pub to_agent: Latencies,
     pub link_in: Latencies,
     pub link_write: Latencies,
-    pub link_notice_block: Latencies,
     /// Prompt frames queued on a link and not yet written, by (peer, request key).
     queued: Mutex<std::collections::HashMap<(String, String), Instant>>,
     queued_n: AtomicUsize,
@@ -563,7 +562,6 @@ impl PromptLegs {
             "toAgent": self.to_agent.status(),
             "linkIn": self.link_in.status(),
             "linkWrite": self.link_write.status(),
-            "linkNoticeBlock": self.link_notice_block.status(),
         })
     }
 }

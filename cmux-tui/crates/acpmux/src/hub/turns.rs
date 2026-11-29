@@ -412,12 +412,10 @@ impl Hub {
         joined: &super::digest::DigestTurn,
         admission: &super::prompt_admission::Admission,
     ) -> Result<Value, RpcError> {
-        // Each prompt's setup is ordered by its admission (`prompt_admission.rs`): resolving an
-        // uploaded block can block in a worker, and a later prompt must not claim the chat while
-        // the earlier one is still on its way to the queue. It is let go when the prompt is
-        // accepted (a queued one is accepted inside `queue_slot` and then waits there for the
-        // whole turn ahead of it: held that long, the next prompt would never queue), at the
-        // latest right after `queue_slot`, and in any case when its lease lapses.
+        // Admission (`prompt_admission.rs`) orders each prompt's setup: resolving an upload can
+        // block in a worker, and a later prompt must not claim the chat before the earlier one
+        // queues. It is let go on accept (a queued one inside `queue_slot`, where it waits out
+        // the turn ahead: held that long, the next could not queue), else after `queue_slot`.
         crate::gauges::prompt_leg(|l| &l.to_admitted);
         let admitted = || admission.release();
         #[cfg(test)]
