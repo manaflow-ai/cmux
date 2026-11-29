@@ -327,9 +327,7 @@ final class CloudMachineSession {
         linkDropped = CloudLinkError.isDrop(error)
         linkRefusal.ended(error)
         linkPhase = .failed(message)
-        notUpRedial.ended(error, machine: machine, stillWanted: { [weak self, before = self.suspends] in
-            self.map { !$0.disconnected && $0.suspends == before && $0.machine.status == .running && $0.linkEnded != nil && !$0.appConnecting } ?? false
-        }) { [weak self] in self?.connect() }
+        notUpRedial.ended(error, machine: machine) { [weak self, before = self.suspends] in if self?.suspends == before { self?.connect() } }
         guard let refresher else { return }
         linkEndRead.ended(dropped: linkDropped, paused: machine.status == .paused, connects: connects,
                           connectsNow: { [weak self] in self?.connects }, read: refresher)
@@ -385,11 +383,8 @@ final class CloudMachineSession {
     /// Where the machine is on its way to a usable daemon.
     var stage: CloudMachineStage { stageInput.stage }
 
-    /// The machine's status as the person sees it (``CloudMachine/effectiveStatus(daemonConnected:)``).
-    var effectiveStatus: CloudMachine.Status {
-        if case .connected = daemon.store.connectionState { return machine.effectiveStatus(daemonConnected: true) }
-        return machine.effectiveStatus(daemonConnected: false)
-    }
+    /// The machine's status as the person sees it (``CloudMachine/effectiveStatus(daemon:)``).
+    var effectiveStatus: CloudMachine.Status { machine.effectiveStatus(daemon: daemon.store.connectionState) }
 
     /// Retry after a failure (the progress view's Retry or Resume, a user gesture): the record is read first (the idle
     /// auto-pause may have parked the machine behind it), then a paused machine resumes (``attach(origin:)``) or an ended

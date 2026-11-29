@@ -31,10 +31,10 @@ public final class CloudNotUpRedial {
         return answer
     }
 
-    /// The link ended with `error` on `machine`: a refusal as not up yet runs `redial` after the next wait, unless
-    /// `stillWanted` says otherwise by then (a pause, a disconnect, a connect that already ran, a machine that stopped).
-    public func ended(_ error: any Error, machine: CloudMachine, stillWanted: @escaping @MainActor () -> Bool,
-                      redial: @escaping @MainActor () -> Void) {
+    /// The link ended with `error` on `machine`: a refusal as not up yet runs `redial` after the next wait. `redial`
+    /// decides whether a dial still applies then (the session's own connect refuses a disconnected session, one already
+    /// connecting or connected, and a machine that is not live; the session checks a pause in between itself).
+    public func ended(_ error: any Error, machine: CloudMachine, redial: @escaping @MainActor () -> Void) {
         pending?.cancel()
         pending = nil
         guard case .notUp? = error as? CloudLinkError, let wait = delay(machine, refusals) else { return }
@@ -44,7 +44,15 @@ public final class CloudNotUpRedial {
             try? await Task.sleep(for: wait)
             guard let self, !Task.isCancelled else { return }
             pending = nil
-            if stillWanted() { redial() }
+            redial()
         }
+    }
+}
+
+extension CloudMachine {
+    /// ``effectiveStatus(daemonConnected:)`` for a daemon in `state`: only a connected daemon counts.
+    public func effectiveStatus(daemon state: DaemonConnectionState) -> Status {
+        if case .connected = state { return effectiveStatus(daemonConnected: true) }
+        return effectiveStatus(daemonConnected: false)
     }
 }
