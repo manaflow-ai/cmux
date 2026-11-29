@@ -411,8 +411,8 @@ _cmux_private_path_chain() {
     # $(...) subshell around /usr/bin/realpath: that forked subshell waits on
     # its child from inside a function, and when the terminal is revoked
     # mid-startup the orphaned subshell (PPID 1) spins in zsh's job wait at
-    # ~100% CPU forever with realpath left a zombie (6 days, 5 cores per
-    # ultra, 2026-11-29). Nothing forks here now.
+    # ~100% CPU forever with realpath left a zombie (seen running 6 days).
+    # Nothing forks here now.
     canonical="${start:A}"
     [[ -n "$canonical" ]] || return 1
     [[ "$canonical" == "$start" ]] || _cmux_private_path_chain_resolved "$canonical"
