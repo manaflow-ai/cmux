@@ -26,7 +26,7 @@ extension ScreenContentView {
     /// the tick itself, a change shows at most 4 refreshes after its turn.
     static let commitBound = 3
     /// The most frame ticks a change waits for a surface that asks for more than ``commitBound``
-    /// (``PaneCommitSurface/commitWaitTicks``; no surface in the app asks since 2026-11-28, when a Chromium page stopped
+    /// (``PaneCommitSurface/commitWaitTicks``; no surface in the app asks since 2026-11-28, as a Chromium page stopped
     /// waiting to lay out at a size it took ahead). 8 refreshes, 67 ms at 120 Hz.
     static let longestCommitWait = 8
 
