@@ -305,6 +305,13 @@ class SettledShotCacheTests(unittest.TestCase):
             self.assertEqual(worker.shot_dir("swift", BASE), Path(tmp) / "shots" / "swift" / BASE)
             self.assertNotIn(w.WEB_SHOTS, w.OLD_WEB_SHOTS)
 
+    def test_a_before_a_cold_vite_drew_first_is_never_reused(self):
+        """The preshoot's agent-pane.access-offer before, its vite's first frame, read 7.91% changed against every
+        warm after (#65743, 11-28): the folder and the content keys from before Gallery.warm_up are retired."""
+        self.assertEqual(w.WEB_SHOTS, "web-warmed")
+        self.assertIn("web-settled", w.OLD_WEB_SHOTS)
+        self.assertEqual(w.CONTENT_SCHEMA, "ui-preview-content/3")
+
     def test_a_before_cached_the_old_way_is_shot_again_and_dropped(self):
         with tempfile.TemporaryDirectory() as tmp:
             worker = FakeWorker(Path(tmp))

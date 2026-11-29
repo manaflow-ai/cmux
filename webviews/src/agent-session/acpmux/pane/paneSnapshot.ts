@@ -1,3 +1,4 @@
+import { chatOpenRefusal } from "../chatUnavailable";
 import { registerViewBridge } from "./viewBridges";
 import { startDevMotionAudit } from "../devMotionAudit";
 import { openFork, openInOwnTab } from "../conversation/openFork";
@@ -176,7 +177,7 @@ import {
   pageClientLink,
   paneSends,
 } from "../sendWhenReady";
-import { revealedSubagent, SUBAGENT_REVEAL } from "../subagents/subagentPanes";
+import { paneReveal } from "../subagents/subagentPanes";
 import { newChatFolder } from "../startFolderModel";
 import { dismissPlanScopeDrift, keepPlanScopeArea } from "../planScopeDriftStore";
 import { setPaneNotices } from "../paneNoticeStore";
@@ -440,6 +441,9 @@ export type PaneSnapshotArgs = {
   /// When the pane's trouble began (`troubleSince` below): bounds the bare "Reconnecting…".
   setHostTroubleSince: React.Dispatch<React.SetStateAction<number | undefined>>;
   setHostRestoring: React.Dispatch<React.SetStateAction<HostRestoring | undefined>>;
+  /// The chat's Cloud machine is paused (cloudSleep.ts `cloudChatAsleep`), read at each failure: the
+  /// loop rests instead of asking again (hostRetry.ts `rest`), and the machine's wake asks.
+  cloudAsleep: React.RefObject<boolean>;
   runPendingAdoption: React.RefObject<() => void>;
   freshRef: React.RefObject<boolean>;
   inheritedFolderRef: React.MutableRefObject<string | undefined>;
@@ -586,6 +590,7 @@ export function paneSnapshotEffect({
   setLinkDown,
   setHostTroubleSince,
   setHostRestoring,
+  cloudAsleep,
   runPendingAdoption,
   freshRef,
   inheritedFolderRef,
@@ -1107,6 +1112,20 @@ export function paneSnapshotEffect({
   let stopped = false;
   /// The host's `acpmux-daemon-answered` already asked once in this slow spell (hostRetry.ts `hostWakeAsks`).
   let answerSpent = false;
+  /// The chat's Cloud machine is paused (hostRetry.ts `rest`, cloudSleep.ts): no timer asks again and
+  /// nothing is said. The chat keeps the rows it shows; the machine's wake asks again (`retryHost`).
+  const restAsleep = () => {
+    stopped = true;
+    // A rest is no trouble: the machine's wake starts a fresh recovery, with its own quick asks and
+    // deadlines, not one already past its bound from before the pause (else its first failed ask
+    // would stop the loop for good and say the failure at once).
+    failingSince = undefined;
+    troubleSince = undefined;
+    retryDelay = RETRY_FIRST_MS;
+    setHostTroubleSince(undefined);
+    setLinkDown(false);
+    setHostErrorShown(false);
+  };
   /// The user asked to retry while an attempt was in flight; run a full one when it ends.
   let retryPending = false;
   // A seeded first prompt (onboarding's first task). Swift hands it out once, so it is kept
@@ -1168,6 +1187,7 @@ export function paneSnapshotEffect({
     // its identity, without unmounting ComposerContext and losing a pending machine selection.
     reconnectingRef.current = true;
     cloudTypingPrewarm.reset();
+    let requestedSession: string | undefined;
     // A `reconnect` only looks for a daemon; after its definite refusal this ask starts one (`startOnAsk`).
     const asksReconnect = reconnect && !startOnAsk;
     startOnAsk = false;
@@ -1198,6 +1218,8 @@ export function paneSnapshotEffect({
         linkScheme?: unknown;
         sessionMustExist?: boolean;
         revealTurn?: unknown;
+        /// The subagent this tab's last page showed (AgentPaneShownSubagent.swift), for a fresh page.
+        subagentPane?: unknown;
         wake?: unknown;
         chooseFolder?: boolean;
         folderNeeded?: { reason?: unknown };
@@ -1233,6 +1255,7 @@ export function paneSnapshotEffect({
       // What another chat handed this new Cloud chat, by its token, read once (commandPlace.ts).
       const received = receiveHandedCloudStart(answered, reconnect, handoffStore(), Date.now());
       const host = received.host;
+      requestedSession = host.sessionId;
       if (received.folder) setHandedFolder(received.folder);
       // A started Cloud chat's pick of another agent: this new Cloud chat's Cloud send starts on it
       // (cloudAgentPick.ts), and this Mac's own remembered pick stays as it was (cmux#51731).
@@ -1246,13 +1269,14 @@ export function paneSnapshotEffect({
       // are the subagent's from the first frame, not the chat's until the client connects (the 41 px
       // composer drop and 40 to 28 px header of a subagent opening into a split, Leo 2026-11-22:
       // "they need to be able to load faster and without layout shifts"). The reveal after connect
-      // runs again and changes nothing. A page built again after its hidden one let go (the person
-      // left the workspace) gets no reveal: the wake state says which subagent the pane showed, so it
-      // never comes back as the chat's own pane.
-      const wokenPane = !reconnect ? readWake(host.wake)?.subagentPane : undefined;
-      if (typeof host.revealTurn === "string" && revealedSubagent(host.revealTurn) !== undefined)
-        revealRef.current(host.revealTurn);
-      else if (wokenPane !== undefined) revealRef.current(SUBAGENT_REVEAL + wokenPane);
+      // runs again and changes nothing. A page built again (its hidden one let go, a crash, a reload)
+      // gets no reveal: the wake state, else the host (`subagentPane`), says which subagent the pane
+      // showed, so it never comes back as the chat's own pane (subagentPanes.ts `paneReveal`).
+      const subagentReveal = paneReveal(
+        host.revealTurn,
+        !reconnect ? { woken: readWake(host.wake)?.subagentPane, shown: host.subagentPane } : undefined,
+      );
+      if (subagentReveal !== undefined) revealRef.current(subagentReveal);
       acpmuxPerf.markAgent("handshakeReady");
       acpmuxPerf.markLaunch("handshakeReady");
       if (typeof host.autoCloudStartKey === "string") setAutoCloudStartKey(host.autoCloudStartKey);
@@ -1527,7 +1551,12 @@ export function paneSnapshotEffect({
             troubleForMs: failingSince - troubleSince,
             upForMs: failingSince - connectedAt,
             waitMs: lost.wait,
+            asleep: cloudAsleep.current === true,
           });
+          if (step.kind === "rest") {
+            restAsleep();
+            return;
+          }
           stopped = step.kind === "retry" && step.slow === true;
           if (step.kind === "stop") return;
           retryTimer = window.setTimeout(() => void connectHost(), jitteredDelay(step.waitMs));
@@ -3159,6 +3188,21 @@ export function paneSnapshotEffect({
     } catch (error) {
       if (!cancelled) {
         acpWire.lifecycle("handshake failed", { message: String(error) });
+        const refusal = chatOpenRefusal(error);
+        if (requestedSession && refusal) {
+          const refused = {
+            ...emptySnapshot(),
+            connection: "failed",
+            missingSession: requestedSession,
+            openRefusal: refusal,
+          };
+          snapshotRef.current = refused;
+          setSnapshot(refused);
+          setHostError(undefined);
+          setHostErrorShown(false);
+          setAwaitsChat(false);
+          return;
+        }
         setSnapshot((current) => ({ ...current, connection: `connecting: ${String(error)}` }));
         // A chat too large to open says so in plain words; the reply's byte count stays in the log.
         const tooLarge = hostRefusedTooLarge(error);
@@ -3199,8 +3243,15 @@ export function paneSnapshotEffect({
         // is asked to start at once. Only a chat too large to open waits for the line's Retry.
         const step = startsNext
           ? { kind: "retry" as const, waitMs: RETRY_FIRST_MS }
-          : hostRetryStep({ error, troubleForMs: Date.now() - troubleSince, waitMs: retryDelay });
+          : hostRetryStep({
+              error,
+              troubleForMs: Date.now() - troubleSince,
+              waitMs: retryDelay,
+              asleep: cloudAsleep.current === true,
+            });
         stopped = step.kind === "retry" && step.slow === true;
+        // A paused Cloud machine's chat rests (cmux#57136): no timer, nothing said.
+        if (step.kind === "rest") restAsleep();
         if (step.kind === "retry" && restartGate.mayAsk()) {
           retryTimer = window.setTimeout(() => void connectHost(), jitteredDelay(step.waitMs));
           retryDelay = nextRetryDelay(
@@ -3257,7 +3308,8 @@ export function paneSnapshotEffect({
   const wake = (event: Event) => {
     if (cancelled || !restartGate.mayAsk() || directClient.current) return;
     const hidden = document.visibilityState === "hidden";
-    if (!hostWakeAsks({ event: event.type, stopped, connecting, hidden, answerSpent })) return;
+    const asleep = cloudAsleep.current === true;
+    if (!hostWakeAsks({ event: event.type, stopped, connecting, hidden, answerSpent, asleep })) return;
     answerSpent = event.type === "acpmux-daemon-answered";
     if (retryTimer !== undefined) window.clearTimeout(retryTimer);
     retryTimer = undefined;

@@ -365,6 +365,10 @@ class NightlyGateTest(unittest.TestCase):
                 (["Packages/macOS/CmuxNext/Sources/A.swift"], ["next-ffi-caller-ratchet", "next-state-roots"]),
                 (["cmux-tui/crates/x/src/lib.rs"], ["next-state-roots"]),
                 (["webviews/src/a.tsx"], ["next-state-roots"]),
+                # 11-29: #57226's merge left duplicate rows in the Classic ids baseline (read by check-state-roots.sh)
+                # and no landing head ran the check, since the baseline was not an input.
+                (["scripts/cmux-next/classic-ids-baseline.tsv"], ["next-state-roots"]),
+                (["scripts/cmux-next/state-roots-baseline.tsv"], ["next-state-roots"]),
                 (["cmux-tui/crates/x/include/x.h"], ["next-ffi-caller-ratchet"]),
                 ([".github/workflows/x.yml"], ["next-base-red-classifier"]),
                 (["webviews/src/a.test.tsx"], []),
@@ -450,6 +454,12 @@ class NightlyGateTest(unittest.TestCase):
         self.assertEqual(hooks.run, "python3 tests/test_web_lint_prepush.py")
         self.assertNotIn("test_web_lint_prepush.py", types.run)
         self.assertIn("bun run typecheck", types.run)
+        # A pull request is charged only the type errors its merge adds (the merge parent's are the base's); a push
+        # keeps the plain check so the base tier's own verdict stays red (cmux#39287, run 46210538087).
+        self.assertIn('"${GITHUB_EVENT_NAME:-}" == pull_request', types.run)
+        self.assertIn("fast_gate_webviews_checks.py --no-install --repo .. --base", types.run)
+        self.assertIn("--only typecheck", types.run)
+        self.assertIn("scripts/ci/fast_gate_webviews_checks.py", types.inputs)
         # The real-push fixture suite exhausted 360 s alongside the routed checks (run 46167738798).
         # Keep it out of their shared pool, as the other integration suites already are.
         self.assertTrue(hooks.alone)
@@ -505,13 +515,13 @@ class NightlyGateTest(unittest.TestCase):
                 self.assertIn("pr-pipeline.yml", start)
                 self.assertIn("phone speed gate", why["pr-pipeline.yml"])
                 self.assertEqual(jobs, ["linux"])
-                # A crate's Rust source also reaches the persisted-formats registry and next-state-roots (land_gate
-                # steps on every cmux-tui/crates/*/src .rs). The idle daemon tests read Cargo.lock but are tier B: post-merge.
-                # The .rs also reaches the privacy and egress registries (egress-scan-guards) and the spawn-owner
-                # ratchet (next-spawn-owner-ratchet), both land_gate.
+                # A crate's Rust source also reaches the persisted-formats registry, next-state-roots and
+                # next-crash-safety (land_gate steps on every cmux-tui/crates/*/src .rs). The idle daemon tests read
+                # Cargo.lock but are tier B: post-merge. The .rs also reaches the privacy and egress registries
+                # (egress-scan-guards) and the spawn-owner ratchet (next-spawn-owner-ratchet, #64665), both land_gate.
                 expected = {"cmux-tui/crates/cmux-terminal-projection/src/lib.rs":
                                 ["egress-scan-guards", "persisted-formats", "next-state-roots",
-                                 "next-spawn-owner-ratchet", "phone-speed-icount"],
+                                 "next-spawn-owner-ratchet", "next-crash-safety", "phone-speed-icount"],
                             "cmux-tui/Cargo.lock": ["rust-notices", "phone-speed-icount"]
                             }.get(path, ["phone-speed-icount"])
                 self.assertEqual(only, expected)
@@ -1557,6 +1567,60 @@ class SetupTest(unittest.TestCase):
             ci_steps.main(["run", "--job", "linux"])
         self.assertTrue(run.call_args.kwargs["alone_on_red"])
 
+    def test_alone_on_red_skips_an_alone_step_past_the_jobs_budget(self) -> None:
+        # Base linux, 11-28: on a red base every routed alone step ran, one after another (28 of 15 to 65
+        # minutes), and the job was cancelled at its 85-minute timeout on every run after cmux#64297: no verdict.
+        with tempfile.TemporaryDirectory() as tmp:
+            body = (f'[step.big]\njob = "linux"\nalone = true\nrun = "touch {tmp}/big"\n'
+                    '[step.red]\njob = "linux"\nrun = "exit 3"\n')
+            buffer = io.StringIO()
+            code = ci_steps.run_job(table(body), "linux", None, out=buffer, alone_on_red=True,
+                                    alone_deadline=time.time() + 30)
+            out = buffer.getvalue()
+            self.assertEqual(code, 1, out)
+            self.assertFalse(Path(tmp, "big").exists(), out)
+        self.assertIn("step big skipped:", out)
+        self.assertIn("of the job's budget left (blocking step red failed", out)
+
+    def test_alone_on_red_cuts_an_alone_step_at_the_jobs_budget(self) -> None:
+        body = ('[step.big]\njob = "linux"\nalone = true\ntimeout = 600\nrun = "sleep 60"\n'
+                '[step.red]\njob = "linux"\nrun = "exit 3"\n')
+        buffer = io.StringIO()
+        start = time.monotonic()
+        with mock.patch.object(ci_steps, "ALONE_MIN_LEFT", 0):
+            code = ci_steps.run_job(table(body), "linux", None, out=buffer, alone_on_red=True,
+                                    alone_deadline=time.time() + 2)
+        out = buffer.getvalue()
+        self.assertLess(time.monotonic() - start, 30, out)
+        self.assertEqual(code, 1, out)
+        self.assertIn("step big was cut at the job's budget", out)
+        self.assertNotIn("step big ran past", out)
+
+    def test_alone_on_red_rotates_the_alone_steps_by_turn(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            body = (f'[step.first]\njob = "linux"\nalone = true\nrun = "echo first >> {tmp}/order"\n'
+                    f'[step.second]\njob = "linux"\nalone = true\nrun = "echo second >> {tmp}/order"\n'
+                    '[step.red]\njob = "linux"\nrun = "exit 3"\n')
+            buffer = io.StringIO()
+            ci_steps.run_job(table(body), "linux", None, out=buffer, alone_on_red=True,
+                             alone_deadline=time.time() + 3600, alone_turn=3)
+            self.assertEqual(Path(tmp, "order").read_text().split(), ["second", "first"], buffer.getvalue())
+
+    def test_the_base_workflow_gives_its_alone_steps_a_budget_inside_the_job_timeout(self) -> None:
+        wf = yaml.safe_load((ROOT / ".github/workflows/cmux-next-base-linux.yml").read_text())
+        job = wf["jobs"]["linux"]
+        run = next(s for s in job["steps"] if str(s.get("name", "")).startswith("Run the routed"))
+        self.assertEqual(run["env"]["CI_RUN_ALONE_ON_RED"], "1")
+        self.assertEqual(run["env"]["CI_ALONE_TURN"], "${{ github.run_number }}")
+        budgets = [int(m) for m in re.findall(r"CI_ALONE_DEADLINE=\$\(\( *start \+ (\d+) \* 60 *\)\)", run["run"])]
+        self.assertEqual(len(budgets), 2, run["run"])
+        self.assertLess(budgets[0], budgets[1])
+        # The post steps (Name the merges: 3 minutes) and the record job need the rest.
+        # The job's bound is its matrix leg's (cmux#65852 sized the linux leg at 330 minutes).
+        self.assertEqual(job["timeout-minutes"], "${{ matrix.minutes }}")
+        leg = next(leg for leg in job["strategy"]["matrix"]["include"] if leg["job"] == "linux")
+        self.assertLessEqual(budgets[1] + 5, leg["minutes"])
+
     def test_a_failed_alone_step_skips_the_alone_steps_after_it(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             body = ('[step.first]\njob = "linux"\nalone = true\nrun = "exit 2"\n'
@@ -2416,7 +2480,8 @@ class RepositoryAdvisoryStepsTest(unittest.TestCase):
         self.assertIn("scripts/ci/ci_steps.py", sparse)
         step = next(s for s in body["steps"] if s.get("name") == "Run the advisory steps")
         self.assertIs(step.get("continue-on-error"), True)
-        self.assertIn('ci_steps.py run --job advisory --label "$LABEL" "${only[@]}"', step["run"])
+        # bash 3.2 (macOS) reads an empty "${only[@]}" under set -u as unbound: the guarded form (cmux#65969).
+        self.assertIn('ci_steps.py run --job advisory --label "$LABEL" ${only[@]+"${only[@]}"}', step["run"])
         self.assertIn('only=(--only "capture design-spec perf-section cloud-backend")', step["run"])
         names = [s.get("name", "") for s in body["steps"]]
         for gone in ("Check the description cites each changed surface's spec",
@@ -3241,6 +3306,29 @@ class FailFastTest(unittest.TestCase):
     def test_the_post_merge_batch_runs_everything(self) -> None:
         code, out, ran = self.run_it(True, alone_on_red=True)
         self.assertTrue(ran, out)
+
+    def test_an_alone_step_runs_when_no_blocking_step_is_red(self) -> None:
+        # 11-29 01:22Z, run 46210747087: an advisory red and an alone step under --fail-fast; the alone step's
+        # run read a `red` that had been rebound from the Event to None, and the job died on AttributeError.
+        steps = {
+            "advisory-red": ci_steps.Step(name="advisory-red", job="linux", run="exit 3", timeout=10, reuse=False,
+                                          blocks=False),
+            "big": ci_steps.Step(name="big", job="linux", run="touch ran-big", timeout=900, reuse=False,
+                                 alone=True),
+        }
+        tbl = ci_steps.Table(jobs={"linux": "x"}, steps=steps, setup={})
+        with tempfile.TemporaryDirectory() as d:
+            out = io.StringIO()
+            old = os.getcwd()
+            os.chdir(d)
+            try:
+                with mock.patch.object(ci_steps, "route", return_value={"linux": ["big", "advisory-red"]}):
+                    code = ci_steps.run_job(tbl, "linux", None, out=out, workers=1, fail_fast=True)
+                ran = os.path.exists("ran-big")
+            finally:
+                os.chdir(old)
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertTrue(ran, out.getvalue())
 
     def test_the_linux_job_turns_it_on_with_an_off_switch(self) -> None:
         text = (ROOT / ".github" / "workflows" / "pr-pipeline.yml").read_text(encoding="utf-8")
