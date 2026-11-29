@@ -370,6 +370,7 @@ export type CloudMachine = {
   readonly hourly_rate_usd?: number | "Infinity" | "-Infinity" | "NaN" | null
   readonly paused_hourly_rate_usd?: number | "Infinity" | "-Infinity" | "NaN" | null
   readonly running_since?: number | null
+  readonly provider?: string | null
   readonly running_seconds_period?: number | null
   readonly desktop?: boolean
   readonly evict_at?: number | null
