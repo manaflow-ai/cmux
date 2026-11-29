@@ -147,7 +147,7 @@ public extension AddressBarSurface {
 }
 
 /// `Backing` on the wire: `{"kind": "flat" | "clear" | "glass", ...}` (`BackingWire`).
-extension AddressBarSurface.Backing: Codable {
+nonisolated extension AddressBarSurface.Backing: Codable {
     private nonisolated enum Key: String, CodingKey { case kind, coverage, hover, tints }
 
     public nonisolated init(from decoder: any Decoder) throws {
