@@ -17,10 +17,6 @@ extension DaemonService {
         isLive ? identity : nil
     }
 
-    /// Whether ``liveIdentity`` is set, read without copying the identity: a check per machine on every
-    /// observation pass (Settings' runner watch, the sign-in pick) spent 47 ms/s copying identities to compare with nil.
-    public var isLive: Bool { connection != nil && store.holdsLiveIdentity }
-
     /// ``liveIdentity`` from the identity the store holds (the current or last handshake's),
     /// whether the service holds a connection, and the store's connection state.
     public nonisolated static func liveIdentity(_ held: DaemonIdentity?, connected: Bool,
