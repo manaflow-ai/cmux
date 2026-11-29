@@ -1496,17 +1496,19 @@ jobs:
       # upload leaves no marker, which only widens the next run's range. It is uploaded last, once the repair
       # landed: a run whose push left held files to the next run (steps.push.outputs.left) ends green but
       # uploads none, so the next run's "since" still covers them.
+      # base-autofix-since.sh reads any completed run, so the marker also needs every exports and
+      # formatting job this run used to have succeeded or skipped: a failed one repaired nothing.
       - name: Write the own-exports marker
-        if: needs.action-areas.outputs.mac_busy != 'true' && needs.pushed-exports.outputs.deferred != 'true' && steps.push.outputs.left != 'true'
+        if: needs.action-areas.outputs.mac_busy != 'true' && needs.pushed-exports.outputs.deferred != 'true' && steps.push.outputs.left != 'true' && !contains(fromJSON('["failure","cancelled"]'), needs.action-exports.result) && !contains(fromJSON('["failure","cancelled"]'), needs.action-exports-linux.result) && !contains(fromJSON('["failure","cancelled"]'), needs.settings-exports-linux.result) && !contains(fromJSON('["failure","cancelled"]'), needs.pushed-exports.result) && !contains(fromJSON('["failure","cancelled"]'), needs.webviews-fmt.result)
         run: printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/base-autofix-own-exports.txt"
       - name: Upload the own-exports marker
-        if: needs.action-areas.outputs.mac_busy != 'true' && needs.pushed-exports.outputs.deferred != 'true' && steps.push.outputs.left != 'true'
+        if: needs.action-areas.outputs.mac_busy != 'true' && needs.pushed-exports.outputs.deferred != 'true' && steps.push.outputs.left != 'true' && !contains(fromJSON('["failure","cancelled"]'), needs.action-exports.result) && !contains(fromJSON('["failure","cancelled"]'), needs.action-exports-linux.result) && !contains(fromJSON('["failure","cancelled"]'), needs.settings-exports-linux.result) && !contains(fromJSON('["failure","cancelled"]'), needs.pushed-exports.result) && !contains(fromJSON('["failure","cancelled"]'), needs.webviews-fmt.result)
         continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: base-autofix-own-exports
           path: ${{ runner.temp }}/base-autofix-own-exports.txt
-          retention-days: 14
+          retention-days: 3
           if-no-files-found: error
 
   # When the ghostty gitlink moves, pins its GhosttyKit checksum
