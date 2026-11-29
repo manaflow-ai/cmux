@@ -19,16 +19,11 @@ struct ChatComposerField: UIViewRepresentable {
     /// A copied image or file pasted into the field (edit menu Paste or
     /// Command-V): the composer attaches it.
     var onPasteAttachments: (() -> Void)?
-    /// The attachment strip's height above the field inside the card (0:
-    /// none): the field gives it that much of the cap.
-    var stripReserve: CGFloat = 0
-    /// Where the screen reads the field's strip overlap (`ComposerFieldRef`).
-    var fieldRef: ComposerFieldRef?
     /// The draft gained or lost a line (typed, or set from outside): the bottom stack's next
     /// height change moves on `ComposerLineMotion`, not the stack's slower spring.
     var onLineChange: (() -> Void)?
 
-    static var maxLines: Int { ComposerHeightCap.lines }
+    static let maxLines = ComposerFieldHeight.defaultMaxLines
     static let accessibilityIdentifier = "chat.composer.field"
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -62,8 +57,6 @@ struct ChatComposerField: UIViewRepresentable {
 
     private func update(_ view: ChatComposerTextView, context: Context) {
         context.coordinator.parent = self
-        fieldRef?.view = view
-        view.stripReserve = stripReserve
         view.onPasteAttachments = onPasteAttachments == nil ? nil : { [weak coordinator = context.coordinator] in
             coordinator?.parent.onPasteAttachments?()
         }

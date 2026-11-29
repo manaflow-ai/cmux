@@ -178,15 +178,9 @@ struct TerminalComposer: View {
         VStack(alignment: .leading, spacing: 0) {
             // Inside the field, where the text starts: one attachment sits
             // over the draft's first letter, never in the far corner from send.
-            // Strip and text share the cap (#52712): the field gives the strip
-            // its height, and the page's inset leaves out what reaches above the
-            // field's own height, so no row moves (Leo, 2026-11-23: "simply
-            // have it within the top part of the composer. the inner area grows
-            // at the top. no shift, nothing.").
             if !model.attachments.isEmpty {
                 AttachmentStrip(model: model)
                     .padding(.leading, -AttachmentStrip.edgeInset)
-                    .frame(height: ComposerHeightCap.stripHeight, alignment: .top)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             fieldRow
@@ -236,9 +230,7 @@ struct TerminalComposer: View {
                 onReturn: { send() },
                 shouldInsert: { model.composerShouldInsert($0) },
                 onPasteAttachments: model.attachmentsAvailable ? { pasteFromClipboard() } : nil,
-                autocorrect: autocorrect,
-                stripReserve: ComposerHeightCap.stripReserve(hasAttachments: !model.attachments.isEmpty),
-                fieldRef: model.composerField
+                autocorrect: autocorrect
             )
             primaryButton
                 .padding(.vertical, TerminalDockMetrics.fieldPadding)

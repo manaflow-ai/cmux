@@ -35,9 +35,6 @@ struct ChatComposer: View {
     /// shown over the composer (the draft stays). Empty: none offered.
     var cmuxCommands: [CmuxSlashCommand] = []
     var runCmuxCommand: (@MainActor (CmuxSlashCommand, String) async -> String?)?
-    /// Where the screen reads how far the attachment strip reaches above the
-    /// field's own height (the transcript's inset leaves it out).
-    var fieldRef: ComposerFieldRef?
     @State private var showPhotos = false
     @AppStorage(ComposerFooterFactsMode.key) private var footerFactsMode = ComposerFooterFactsMode.off.rawValue
     private let voice = AgentVoiceLauncher.shared
@@ -383,21 +380,13 @@ struct ChatComposer: View {
     private var card: some View {
         VStack(alignment: .leading, spacing: 0) {
             if !collapsed {
-                // Strip and text share the cap: the field gives the strip its
-                // height, and the transcript's inset leaves out what reaches above
-                // the field's own height, so no row moves (Leo, 2026-11-23: "simply
-                // have it within the top part of the composer. the inner area grows
-                // at the top. no shift, nothing.").
                 if !attachments.isEmpty || preparingVideos > 0 {
                     attachmentStrip
-                        .frame(height: ComposerHeightCap.stripHeight, alignment: .top)
                 }
                 // Return starts a new line, the send button sends; a hardware
                 // keyboard's Return sends, Shift-Return starts a new line.
                 ChatComposerField(text: $text, placeholder: placeholder, isFocused: focus, onSend: sendFromKeyboard,
                                   onPasteAttachments: pasteAttachments,
-                                  stripReserve: ComposerHeightCap.stripReserve(hasAttachments: !attachments.isEmpty || preparingVideos > 0),
-                                  fieldRef: fieldRef,
                                   onLineChange: { store.lineMotionPending = true })
                     .padding(.horizontal, 16)
                     .padding(.top, 14)
