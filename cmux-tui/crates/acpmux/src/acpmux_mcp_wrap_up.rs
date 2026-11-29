@@ -15,9 +15,9 @@ use serde_json::{Value, json};
 pub(super) const NAME: &str = "wrap_up";
 /// What every chat with the tool is told: when to call it and how.
 pub(super) const STEER: &str = "When a turn did work, call wrap_up as your last step: a two or \
-three sentence recap including what is not done or verified; ask and actions only when a decision \
+three sentence recap with what is not done or verified; ask and actions only when a decision \
 waits on the person; learned only after a correction or a failed then working command. Then end \
-the turn without repeating the recap.";
+the turn; do not repeat the recap.";
 /// The most answers the box draws.
 const MAX_ACTIONS: usize = 2;
 /// The longest answer a button takes.
