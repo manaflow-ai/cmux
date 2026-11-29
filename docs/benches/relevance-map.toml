@@ -278,12 +278,18 @@ name = "Agent chat transcript (web)"
 paths = ["webviews/src/agent-session"]
 benches = ["webviews/bench/transcript-*.bench.ts", "webviews/bench/chat-*.bench.ts", "webviews/bench/million-event-chat.bench.ts", "snappy", "typing", "pane-resize-drag"]
 tests = ["bash scripts/ci/run-webviews-tests.sh src/agent-session"]
+# A count, not a time (RFD 0225 gap 5): the same verdict on any runner.
+budget = "at 100,000 transcript rows: a streamed token makes at most 4 drawn rows new and reuses every turn before the live one"
+checks = ["cd webviews && bun test test/transcript-rows-at-scale.test.ts"]
 
 [[area]]
 name = "Sidebar chat list (web)"
 paths = ["webviews/src/sidebar"]
 benches = ["webviews/bench/sidebar-chats-*.bench.ts", "webviews/bench/all-chats-list.bench.ts", "webviews/bench/session-*.bench.ts"]
 tests = ["bash scripts/ci/run-webviews-tests.sh src/sidebar"]
+# Counts, not times (RFD 0225 gap 5): the chat lists this sidebar shows, one changed chat draws one row.
+budget = "Sidebar chats at 1,000 rows and All chats: one changed chat draws only its row; a clock minute only the rows whose age moved"
+checks = ["cd webviews && bun test test/sidebar-chats-row-renders.test.tsx", "cd webviews && bun test test/all-chats-row-renders.test.tsx"]
 
 [[area]]
 name = "Sidebar chats page (web)"
