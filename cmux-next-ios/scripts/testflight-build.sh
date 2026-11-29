@@ -458,12 +458,49 @@ key=$(printf '%s\n' "$(git -C "$repo" rev-parse "$sha:cmux-next-ios/rust")" \
   "$(git -C "$repo" rev-parse "$sha:cmux-tui/vendor/smoltcp")" | shasum | cut -c1-16)
 xcf_dest="$work/src/cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework"
 mkdir -p "$(dirname "$xcf_dest")"
+# The R2 seed (2026-11-29, Leo: "and faster testflight publishes?"). Every INTERNAL archive on a runner without
+# this cache built the xcframework cold, 255 s of the archive job (run 46206375568), though
+# ios-link-ffi-cache-seed.yml had already put the build of the same inputs in R2: every feat-cmux-next push seeds
+# cmux-next-ios-link-ffi-xcf-fleet-v1-<scripts/ci/ios_link_ffi_key.py>, the git object ids of every input
+# build-xcframework.sh reads, the checked-in Swift bindings among them, computed here at $sha. Only that workflow's
+# r2 job writes there (feat-cmux-next pushes, the next-cache-writer environment); the read is the public URL. A
+# missing object, a slow download (past 150 s) or any failure builds as before. CMUX_MOBILE_FFI_SEED=0 skips it.
+seed_ffi() {
+  local dest=$1 py=python3 narrow url tmp started=$SECONDS
+  [[ ${CMUX_MOBILE_FFI_SEED:-1} != 0 ]] || return 1
+  command -v zstd >/dev/null 2>&1 || { log "xcframework: no zstd for the R2 seed"; return 1; }
+  # ios_link_ffi_key.py needs tomllib (3.11+); a Mac's python3 may be the system 3.9 beside Homebrew's.
+  python3 -I -c 'import tomllib' 2>/dev/null || py=/opt/homebrew/bin/python3
+  # The key script as of $sha (scripts/ is not in the archived source).
+  git -C "$repo" show "$sha:scripts/ci/ios_link_ffi_key.py" >"$private/ios_link_ffi_key.py" 2>/dev/null || return 1
+  narrow=$(cd "$repo" && "$py" -I "$private/ios_link_ffi_key.py" --ref "$sha" 2>/dev/null) || narrow=""
+  [[ $narrow =~ ^[0-9a-f]{32}$ ]] || { log "xcframework: no R2 seed key"; return 1; }
+  url="${CMUX_MOBILE_FFI_SEED_URL:-https://ci-cache-next.cmux.com/v1/any/objects}/cmux-next-ios-link-ffi-xcf-fleet-v1-$narrow.tar.zst"
+  tmp=$(mktemp -d "$private/ffi-seed.XXXXXX")
+  if curl --fail --silent --show-error --location --max-time 150 -o "$tmp/seed.tar.zst" "$url" 2>"$tmp/curl.err" &&
+      mkdir "$tmp/xcf" && zstd -q -dc "$tmp/seed.tar.zst" | tar -xf - -C "$tmp/xcf" &&
+      [[ -f "$tmp/xcf/Info.plist" ]] &&
+      [[ -z $(find "$tmp/xcf" ! -type f ! -type d -print -quit) ]]; then
+    rm -rf "$dest"
+    mv "$tmp/xcf" "$dest"
+    rm -rf "$tmp"
+    log "xcframework: R2 seed hit $narrow in $((SECONDS - started)) s"
+    notes+=("CmuxMobileLinkFFI.xcframework came from the R2 seed $narrow (ios-link-ffi-cache-seed.yml's build of the same inputs).")
+    return 0
+  fi
+  log "xcframework: no R2 seed $narrow ($(head -c 200 "$tmp/curl.err" 2>/dev/null)); building"
+  rm -rf "$tmp"
+  return 1
+}
 if [[ -n "${CMUX_MOBILE_XCFRAMEWORK:-}" ]]; then
   cp -R "$CMUX_MOBILE_XCFRAMEWORK" "$xcf_dest"
   notes+=("CmuxMobileLinkFFI.xcframework came from CMUX_MOBILE_XCFRAMEWORK, not built from this SHA.")
 elif [[ -d "$cache/xcframework/$key/CmuxMobileLinkFFI.xcframework" ]]; then
   echo "xcframework: cache hit $key"
   cp -R "$cache/xcframework/$key/CmuxMobileLinkFFI.xcframework" "$xcf_dest"
+elif seed_ffi "$xcf_dest"; then
+  rm -rf "$cache/xcframework/$key"; mkdir -p "$cache/xcframework/$key"
+  cp -R "$xcf_dest" "$cache/xcframework/$key/"
 else
   log "xcframework: building (key $key)"
   mkdir -p "$cache/cmux-mobile-rust-target"

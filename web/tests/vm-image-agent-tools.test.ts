@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { agentStepPlan, DAEMON_TERMINAL_TRIES, stallEvidenceCommand, workspaceEnsureCommand, attachedComputerUse, computerUseWorkerCommand, CU_SERVER, gatewayProblems, LEGACY_CU_SERVER, parseRecordedLaunch, probeOptionsFromArgv, rdActivateCommand, rdConnectCommand, rdOtherUserCommand, rdReadCommand, rdStaticCheckCommand, RECORD_TRIES, recorderScript, recordSteps, requiredTools, screenshotShowsDisplay, staticCheckCommand, toolListProblems, videoToolProblems } from "../scripts/cmux-vm-image/agent-tools-probe";
+import { agentStepPlan, browserStallDiagnosticsCommand, DAEMON_TERMINAL_TRIES, stallEvidenceCommand, workspaceEnsureCommand, attachedComputerUse, computerUseWorkerCommand, CU_SERVER, gatewayProblems, LEGACY_CU_SERVER, parseRecordedLaunch, probeOptionsFromArgv, rdActivateCommand, rdConnectCommand, rdOtherUserCommand, rdReadCommand, rdStaticCheckCommand, RECORD_TRIES, recorderScript, recordSteps, requiredTools, screenshotShowsDisplay, staticCheckCommand, toolListProblems, videoToolProblems } from "../scripts/cmux-vm-image/agent-tools-probe";
 import { readFileSync as readSource } from "node:fs";
 import {
   A11Y_SCRIPT,
@@ -23,6 +23,7 @@ import {
   cuaRefuseScript,
   agentToolsFiles,
   agentToolsLinkCommand,
+  namedCheck,
   agentToolsProfileScript,
   browserRoleBakePhases,
   CUA_UNIT,
@@ -1075,6 +1076,19 @@ describe("refusedFirstUsePackages", () => {
   });
 });
 
+describe("browserStallDiagnosticsCommand", () => {
+  test("parses as shell, times a fresh Chrome start, and prints only the host env values it names", async () => {
+    const command = browserStallDiagnosticsCommand();
+    expect((await runChild("bash", ["-n", "-c", command], { timeout: 20_000 })).status).toBe(0);
+    expect(command).toContain("chrome-start-ms=");
+    expect(command).toContain("/proc/pressure/");
+    const env = "DISPLAY=:99\nCMUX_BROWSER_HOST_EGRESS=isolated\nGITHUB_TOKEN=ghp_secret\nFONTCONFIG_FILE=/etc/fonts/fonts.conf\n";
+    const sed = /sed -E '([^']+)'/.exec(command)?.[1] ?? "";
+    const out = (await runChild("sed", ["-E", sed], { input: env, timeout: 20_000 })).stdout;
+    expect(out).toBe("DISPLAY=:99\nCMUX_BROWSER_HOST_EGRESS=isolated\nGITHUB_TOKEN=(set)\nFONTCONFIG_FILE=/etc/fonts/fonts.conf\n");
+  });
+});
+
 describe("image tools (bc, browser on PATH)", () => {
   test("the profile exports the baked browser and the bake links and runs it headless", async () => {
     const m = await import("../scripts/cmux-vm-image/agent-tools");
@@ -1107,5 +1121,26 @@ describe("the probe asks a slow clone's daemon for its workspace again (roll 461
     expect(out.code).toBe(0);
     expect(out.stdout).toMatch(/^uptime: \S+s load: /);
     expect(out.stdout).toMatch(/daemon(: no cmux-tui server process| \d+ threads: )/);
+  });
+});
+
+describe("a failing agent-tools-link check names itself (rolls 46227523819, 46228478948: status 1, stderr empty)", () => {
+  test("a silent test failure prints its label and the diagnostic, and stops the chain", async () => {
+    const cmd = [namedCheck("agent-tools-link", "units not running", "! true", "echo saw-active"), "echo after"].join(" && ");
+    const r = await runChild("sh", ["-c", cmd], { timeout: 20_000 });
+    expect(r.status).toBe(1);
+    expect(r.stdout).not.toContain("after");
+    expect(r.stderr).toContain("agent-tools-link: check failed: units not running");
+    expect(r.stderr).toContain("saw-active");
+  });
+  test("a passing check prints nothing extra, and every link check is named", async () => {
+    const r = await runChild("sh", ["-c", `${namedCheck("s", "ok", "true", "echo no")} && echo after`], { timeout: 20_000 });
+    expect(r.status).toBe(0);
+    expect(r.stdout.trim()).toBe("after");
+    expect(r.stderr).toBe("");
+    const link = agentToolsLinkCommand("/opt/x/chrome");
+    for (const label of ["browser link and headless run", "cmux and cmux-cua executable", "display and cua units not running at bake", "cmux --version"])
+      expect(link).toContain(`agent-tools-link: check failed: ${label}`);
+    await bashSyntax(link);
   });
 });
