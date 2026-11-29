@@ -162,6 +162,10 @@ path = "tests/test_cmux_next_fast_gates.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_next_fast_tier_seed_coalesce.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_next_fixture_host_names.py"
 lane = "linux-guard"
 
@@ -568,10 +572,6 @@ path = "tests/test_cmux_tui_tree_handoff.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_cmux_tui_tree_request_waits_out_limit.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_cmux_tui_tree_key_verb.py"
 lane = "linux-guard"
 
@@ -581,6 +581,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_tui_tree_request_rerun.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cmux_tui_tree_request_waits_out_limit.py"
 lane = "linux-guard"
 
 [[test]]
