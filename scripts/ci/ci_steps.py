@@ -20,9 +20,9 @@ the job's first steps on a thread of its own. A step with `alone = true` runs by
 and is skipped (a notice, not a failure) once a step with `blocks = true` has failed: the job is red
 already, and the re-run that fixes it runs the step anyway. `--alone-on-red` (or CI_RUN_ALONE_ON_RED=1) runs it all the same: the
 post-merge batch has no re-run, so a base that stays red would otherwise never run its alone steps.
-On a red job those alone steps get a time budget: `--alone-deadline EPOCH` (or CI_ALONE_DEADLINE) is when the last
+With --alone-on-red those alone steps get a time budget, red job or green: `--alone-deadline EPOCH` (or CI_ALONE_DEADLINE) is when the last
 of them must have ended. One starts only with ALONE_MIN_LEFT seconds left, its timeout cut to what is left, and one
-cut short is skipped with a warning, not called red: the job is red already. `--alone-turn N` (or CI_ALONE_TURN, the
+cut short is skipped with a warning, not called red: no verdict, and a later run takes its turn. `--alone-turn N` (or CI_ALONE_TURN, the
 run number) rotates which one starts first, so a base that stays red runs each of them in turn, not the first few
 every time (28 alone steps of 15 to 65 minutes fill no 85-minute job: base linux ran into its timeout on every run
 after cmux#64297, 10:07Z and 11:32Z on 11-28, so neither showed a verdict).
@@ -127,6 +127,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 TABLE = ROOT / "ci" / "steps.toml"
+# One file per step beside the table (RFD 0212, conflict-free by construction): `ci/steps.d/NAME.toml` holds the one
+# table `[step.NAME]`, and `load` merges them into the table's steps. Two pull requests that each add a step add two
+# files and never conflict; tests/test_ci_step_table.py refuses a new step in ci/steps.toml itself.
+ENTRIES = "steps.d"
+ENTRY_NAME = re.compile(r"[A-Za-z0-9_-]+")
 MAX_JOBS = 8
 SETUP_TIMEOUT = 600
 # Each `[tools]` command, all started together after the setup: a download and a checksum, not a build.
@@ -330,8 +335,51 @@ def parse(doc: dict) -> Table:
     return Table(jobs=dict(jobs), steps=steps, setup=dict(setup), tools=dict(tools))
 
 
+def merge_entries(doc: dict, entries: Mapping[str, str]) -> dict:
+    """The table's document with each `steps.d/NAME.toml` text (ENTRIES) merged in as its step NAME."""
+    steps = dict(doc.get("step") or {})
+    for name, text in sorted(entries.items()):
+        where = f"ci/{ENTRIES}/{name}.toml"
+        if not ENTRY_NAME.fullmatch(name):
+            raise TableError(f"{where}: a step file is named NAME.toml, NAME of letters, digits, `-` and `_`")
+        try:
+            raw = tomllib.loads(text)
+        except tomllib.TOMLDecodeError as error:
+            raise TableError(f"{where}: {error}") from error
+        if set(raw) != {"step"} or not isinstance(raw["step"], dict) or set(raw["step"]) != {name}:
+            raise TableError(f"{where}: holds the one table [step.{name}] and nothing else")
+        if name in steps:
+            raise TableError(f"step {name}: in both ci/steps.toml and {where}")
+        steps[name] = raw["step"][name]
+    return {**doc, "step": steps}
+
+
+def entry_texts(path: Path = TABLE) -> dict[str, str]:
+    """NAME -> text of each step file beside the table at PATH (none when it has no ENTRIES directory)."""
+    entries = path.parent / ENTRIES
+    if not entries.is_dir():
+        return {}
+    return {f.stem: f.read_text(encoding="utf-8") for f in sorted(entries.glob("*.toml"))}
+
+
+def raw_steps(path: Path = TABLE) -> dict:
+    """Every step's TOML table, the table's and its step files' (`tomllib.loads(...)["step"]`, merged)."""
+    return merge_entries(tomllib.loads(path.read_text(encoding="utf-8")), entry_texts(path))["step"]
+
+
+def table_texts(path: Path = TABLE) -> list[str]:
+    """The table's text and each step file's: what a reader that greps the step table for a command reads."""
+    return [path.read_text(encoding="utf-8"), *entry_texts(path).values()]
+
+
 def load(path: Path = TABLE) -> Table:
-    return parse(tomllib.loads(path.read_text(encoding="utf-8")))
+    return parse(merge_entries(tomllib.loads(path.read_text(encoding="utf-8")), entry_texts(path)))
+
+
+def step_file(path: str) -> str | None:
+    """The step a `ci/steps.d/NAME.toml` path defines, else None."""
+    match = re.fullmatch(rf"ci/{re.escape(ENTRIES)}/({ENTRY_NAME.pattern})\.toml", path)
+    return match.group(1) if match else None
 
 
 def named_input(glob: str) -> bool:
@@ -345,6 +393,9 @@ def routed(step: Step, paths: list[str] | None, pr_scope: bool = False) -> bool:
     named inputs route it, and a change to the pipeline does not route every step (see the module's `--pr-scope`)."""
     narrow = pr_scope and step.pr_scope and not step.nightly and not step.land_gate
     if not step.inputs or paths is None or (not narrow and any(p in PIPELINE_PATHS for p in paths)):
+        return True
+    # A step's own file routes that step, and only it: a change to one step reruns that step, not the table.
+    if any(step_file(p) == step.name for p in paths):
         return True
     patterns = [glob_pattern(g) for g in step.inputs if not narrow or named_input(g)]
     ignored = [(g.startswith("!"), glob_pattern(g.lstrip("!"))) for g in reversed(step.ignore)]
@@ -917,19 +968,21 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
             # (the post-merge batch, which nothing re-runs) runs it anyway: it is that commit's only run of it.
             alone = [s for s in local if s.alone]
             # Not `red`: run_and_print reads that Event when it runs an alone step below.
-            red_before_alone = next((r.step.name for r in results if not r.ok and r.step.blocks), None)
-            if red_before_alone is not None and alone_on_red and alone_deadline is not None and alone:
-                # Red already: a turn of the order, so each alone step gets its run on a base that stays red.
+            # The budget holds on a green job too: batch 46246862008 (11-29) had no blocking red before its alone
+            # steps, so none was bounded and they ran one after another for 170 min (10:07Z to 12:57Z, past the
+            # 120-minute CI_ALONE_BUDGET_MINUTES); its linux job held every later batch for 3 h 36 min.
+            if alone_on_red and alone_deadline is not None and alone:
+                # A turn of the order, so each alone step gets its run on a base whose budget fits only some.
                 turn = alone_turn % len(alone)
                 alone = alone[turn:] + alone[:turn]
             for s in alone:
                 failed = next((r.step.name for r in results if not r.ok and r.step.blocks), None)
                 if failed is None and stop_name:
                     failed = stop_name[0]  # a remote step's red: its result joins `results` at the end
-                if failed is None:
+                if failed is None and (not alone_on_red or alone_deadline is None):
                     results.append(run_and_print(s))
                     continue
-                if not alone_on_red:
+                if failed is not None and not alone_on_red:
                     print(f"::notice title=Step table::step {s.name} skipped: blocking step {failed} failed",
                           file=out)
                     results.append(Result(s, 0, 0.0, "", skipped=True))
@@ -938,9 +991,10 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
                     results.append(run_and_print(s))
                     continue
                 left = int(alone_deadline - time.time())
+                why = f"blocking step {failed} failed" if failed is not None else "no blocking step failed yet"
                 if left < ALONE_MIN_LEFT:
                     print(f"::notice title=Step table::step {s.name} skipped: {max(left, 0)} s of the job's budget "
-                          f"left (blocking step {failed} failed; a later run takes its turn)", file=out)
+                          f"left ({why}; a later run takes its turn)", file=out)
                     results.append(Result(s, 0, 0.0, "", skipped=True))
                     continue
                 cut = left < s.timeout
@@ -948,7 +1002,7 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
                 result.step = s
                 if cut and result.code is None:
                     print(f"::warning title=Step table::step {s.name} was cut at the job's budget after {left} s "
-                          f"(its timeout is {s.timeout} s; blocking step {failed} failed): no verdict, a later run "
+                          f"(its timeout is {s.timeout} s; {why}): no verdict, a later run "
                           f"takes its turn", file=out)
                     result = Result(s, 0, result.seconds, result.output, skipped=True)
                 results.append(result)
@@ -1042,7 +1096,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="run the `alone` steps even after a blocking step failed (the post-merge batch: no re-run); "
                         "CI_RUN_ALONE_ON_RED=1 says the same")
     x.add_argument("--alone-deadline", type=float, default=float(os.environ.get("CI_ALONE_DEADLINE") or 0) or None,
-                   help="with --alone-on-red on a red job: the Unix time the alone steps must have ended by "
+                   help="with --alone-on-red, red or green: the Unix time the alone steps must have ended by "
                         "(CI_ALONE_DEADLINE)")
     x.add_argument("--alone-turn", type=int, default=int(os.environ.get("CI_ALONE_TURN") or 0),
                    help="with --alone-deadline: which alone step starts first, rotating (CI_ALONE_TURN)")
