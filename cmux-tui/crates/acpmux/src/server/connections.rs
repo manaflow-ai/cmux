@@ -1169,35 +1169,11 @@ fn installed_claude_cli(config: &config::Config) -> Option<Cli> {
     Some(cli)
 }
 
-/// Sends the current state to watching connections; with `only_changed`, only when it is not
-/// the state the last note sent (`Hub::send_connections_note`).
-async fn announce(hub: &Arc<Hub>, only_changed: bool) {
-    let (dir, home, sources) = places(hub).await;
-    if let Ok(state) = blocking(move || state(dir.as_deref(), &home, &sources)).await {
-        let state = include_native_sign_ins(hub, state).await;
-        hub.send_connections_note(json!({ CONNECTIONS_NOTE: state }), only_changed);
-    }
-}
-
-/// `announce` without holding up the caller's answer.
-pub(crate) fn announce_later(hub: &Arc<Hub>) {
-    let hub = hub.clone();
-    announce_scope()
-        .spawn_named("connections announce", async move { announce(&hub, false).await });
-}
-
-/// `announce_later` for a credential read that failed: a watcher that hears it reads the
-/// credential again, so a failure on a state nothing changed sends nothing.
-fn announce_if_changed_later(hub: &Arc<Hub>) {
-    let hub = hub.clone();
-    announce_scope().spawn_named("connections announce", async move { announce(&hub, true).await });
-}
-
-/// The owner of the connection-state announcements [`announce_later`] sends.
-pub(super) fn announce_scope() -> &'static cmux_scope::Scope {
-    static SCOPE: std::sync::OnceLock<cmux_scope::Scope> = std::sync::OnceLock::new();
-    SCOPE.get_or_init(|| cmux_scope::Scope::new("connections announce"))
-}
+mod announce;
+use announce::announce_if_changed_later;
+pub(crate) use announce::announce_later;
+#[cfg(test)]
+pub(super) use announce::announce_scope;
 
 /// `_acpmux/connections/chatgpt.import`: refused on any connection but the local socket (the
 /// remote relay and the web listener never reach a login file here) and unless the daemon's

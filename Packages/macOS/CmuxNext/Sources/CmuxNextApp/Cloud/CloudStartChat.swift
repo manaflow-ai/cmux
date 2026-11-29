@@ -369,7 +369,6 @@ extension CloudStartChat {
             guard let host = services?.agentTabs.host as? AcpmuxHost,
                   let environment = try? await host.readyEnvironment() else { return nil }
             let (changes, continuation) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
-            // Only a changed state syncs again: a repeated one read the same credential again (cmux-next lookup churn).
             let socket = environment.watchConnectionChanges(onEnd: { continuation.finish() },
                                                             onReady: { continuation.yield(()) }) { continuation.yield(()) }
             continuation.onTermination = { _ in socket.cancel() }

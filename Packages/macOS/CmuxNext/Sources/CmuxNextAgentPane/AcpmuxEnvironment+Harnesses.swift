@@ -1,4 +1,5 @@
 import CmuxEgress
+import CmuxNextCompat
 public import Foundation
 import Network
 
@@ -337,10 +338,8 @@ extension AcpmuxEnvironment {
 
 /// Whether each `_acpmux/connections.changed` line names a state other than the last one seen.
 /// One per watch connection: a new watch's first note is always new.
-public final class ConnectionsChangeFilter: @unchecked Sendable {
-    // lock-scope: last is read and written only inside isNew.
-    private let lock = NSLock()
-    private var last: Data?
+public final class ConnectionsChangeFilter: Sendable {
+    private let last = Mutex<Data?>(nil)
 
     public init() {}
 
@@ -350,10 +349,10 @@ public final class ConnectionsChangeFilter: @unchecked Sendable {
         guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
               let params = object["params"],
               let state = try? JSONSerialization.data(withJSONObject: params, options: [.sortedKeys]) else { return true }
-        lock.lock()
-        defer { lock.unlock() }
-        guard state != last else { return false }
-        last = state
-        return true
+        return last.withLock { last in
+            guard state != last else { return false }
+            last = state
+            return true
+        }
     }
 }
