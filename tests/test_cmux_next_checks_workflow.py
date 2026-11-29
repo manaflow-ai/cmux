@@ -2709,6 +2709,11 @@ class FastTierStartsWarm(unittest.TestCase):
             with self.subTest(job=name):
                 self.assertIn("github.repository == 'manaflow-ai/cmux'", job.get("if", ""))
                 self.assertIn("github.ref == 'refs/heads/feat-cmux-next'", job.get("if", ""))
+                if "uses" in job:
+                    # A reusable-workflow call (coalesce: base-coalesce.yml) cannot name an environment and gets
+                    # no writer secret: it passes none down.
+                    self.assertNotIn("secrets", job, "a reusable-workflow call passes no cache-writer secret")
+                    continue
                 self.assertEqual(workflow_jobs.resolve(job).environment, {"name": NEXT_WRITER})
         # One lane per pool, not one for the workflow: seed run 39396578253 sat queued on
         # blacksmith-12vcpu-macos-26 from 08:53 to past 20:50 on 2026-10-20 while holding the
