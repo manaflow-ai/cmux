@@ -1,0 +1,72 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46312770585",
+  "recorded_at": "2026-11-29T21:46:51Z",
+  "reason": "cmux-tui c173873d320c changes the image's cmux-tui (pinned d0ad20167501)",
+  "dry_run": false,
+  "cmux_tui": "c173873d320c14b5b33f5e4186973072c82a8f70",
+  "fixes": [
+    {
+      "sha": "7314afbd332be027a85b8dc8628bd286835bb9f9",
+      "mergedAt": "2026-11-29T20:38:27Z",
+      "subject": "cmux-host: wake sockets name their owner and peer role (#67100)"
+    },
+    {
+      "sha": "5dba5918362311246493eaf633756e94225ab7db",
+      "mergedAt": "2026-11-29T20:38:04Z",
+      "subject": "acpmux ls: a listing that names its machines reads only their down peers over ssh (#67717)"
+    },
+    {
+      "sha": "ee1e79345c86ea6ed68b8c2476e049f07b18fa2e",
+      "mergedAt": "2026-11-29T20:36:35Z",
+      "subject": "Agent pane: lazy chunks ship packed in the app (CMUX-570, -2.8 MB; carries #61184) (#68406)"
+    },
+    {
+      "sha": "2c2700792e24c2a2e32610667357a3ff7625e6a2",
+      "mergedAt": "2026-11-29T20:30:23Z",
+      "subject": "acpmux: a session scope's heavy tools (tsgolint, cargo) size themselves to its room (#68189)"
+    },
+    {
+      "sha": "7d2417b5ad1488044cdaf2776601a1163ca14e0c",
+      "mergedAt": "2026-11-29T20:28:03Z",
+      "subject": "acpmux: one gate for the agent CLIs the daemon starts unasked (#68320)"
+    },
+    {
+      "sha": "679ba6fb0de8d3aa9bf38934ac779595d9bd56f7",
+      "mergedAt": "2026-11-29T20:27:55Z",
+      "subject": "daemon sends min_protocol; TUI remote accepts the conn-core protocol window (#67758)"
+    },
+    {
+      "sha": "779a8b73196957b5b3b0ff6ddd206bfa23f9374a",
+      "mergedAt": "2026-11-29T20:27:22Z",
+      "subject": "acpmux: a hub start refusal names what was asked and what would take it (#67525)"
+    },
+    {
+      "sha": "5b94578504b13c6e02d6f49344e60c9b644b5dea",
+      "mergedAt": "2026-11-29T20:27:19Z",
+      "subject": "cmux vm usage: your Cloud usage from the one meter, in Rust (#68203)"
+    },
+    {
+      "sha": "e11bb4f5790ab78bd75a40421d1bf63efccad6c0",
+      "mergedAt": "2026-11-29T20:23:45Z",
+      "subject": "acpmux: every in-tree client hello carries the ABI (RFD 0178 build 3) (#67959)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-29T21:46:51Z",
+    "snapshot_id": "sh-b995329ce66745ebbbfdc26d2c5cfd2e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46312770585): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "3b7051c1d446ce7e89c6a3d815c8fbf1672df3c8",
+    "image": "cloud-native-auto-c173873d-46312770585-1",
+    "revision": "ci-46312770585-1",
+    "at": "2026-11-29T21:46:51Z"
+  },
+  "rolled_back": false
+}
