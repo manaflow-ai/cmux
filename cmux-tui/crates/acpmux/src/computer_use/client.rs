@@ -113,6 +113,11 @@ pub trait Daemon: Send + Sync {
     fn not_running(&self) -> Option<String> {
         None
     }
+    /// The person's latest prompt in agent session `session` (a chat's id, or a terminal
+    /// agent's `terminal:<id>:<pid>`), for the ask check ([`super::person_ask`]).
+    fn person_prompt(&self, _session: &str) -> super::person_ask::PersonPrompt {
+        super::person_ask::PersonPrompt::Unknown
+    }
 }
 
 /// Where a workspace named `id` sits in a `list-workspaces` answer: its `name`.
@@ -318,6 +323,23 @@ impl Daemon for SocketDaemon {
 
     fn workspace_name(&self, id: &str) -> Option<String> {
         workspace_name_in(&self.request("list-workspaces", json!({})).ok()?, id)
+    }
+
+    fn person_prompt(&self, session: &str) -> super::person_ask::PersonPrompt {
+        use super::person_ask::{PersonPrompt, from_agent_list, from_info, terminal_of};
+        // A terminal's agent: the daemon's last prompt of it (its prompt-submit hook).
+        if let Some(terminal) = terminal_of(session) {
+            return match self.request("list-agents", json!({"terminal": terminal})) {
+                Ok(data) => from_agent_list(&data, terminal),
+                Err(_) => PersonPrompt::Unknown,
+            };
+        }
+        // A chat: its hub's record of the person's own prompts.
+        let params = json!({"sessionId": session, "waitLogs": false});
+        match acpmux_request(crate::rpc::method::MUX_INFO, params) {
+            Ok(info) => from_info(&info),
+            Err(_) => PersonPrompt::Unknown,
+        }
     }
 
     fn not_running(&self) -> Option<String> {
@@ -565,6 +587,9 @@ pub struct Caller<D: Daemon> {
     attached: std::sync::Arc<Mutex<Option<Endpoint>>>,
     /// No presence connection ([`Self::detached`]): the session outlives this process.
     detached: bool,
+    /// An agent's session: a call on this computer needs the person's request
+    /// ([`Self::with_person_ask`]); None for the person's own CLI.
+    ask: Option<super::person_ask::Gate>,
 }
 
 /// Where the agent cursor's tag comes from.
@@ -592,7 +617,24 @@ impl<D: Daemon> Caller<D> {
             tag: Mutex::new(CursorTag::default()),
             attached: std::sync::Arc::new(Mutex::new(None)),
             detached: false,
+            ask: None,
         }
+    }
+
+    /// The same caller for an agent's session: its calls on this computer run only when the
+    /// person asked for Computer Use ([`super::person_ask`]), except on a cmux Cloud machine.
+    pub fn with_person_ask(mut self) -> Self {
+        if super::person_ask::applies_here() {
+            self.ask = Some(super::person_ask::Gate::default());
+        }
+        self
+    }
+
+    /// The same caller with the ask check whatever the machine (tests).
+    #[cfg(test)]
+    pub fn with_person_ask_anywhere(mut self) -> Self {
+        self.ask = Some(super::person_ask::Gate::with_recheck(Duration::ZERO));
+        self
     }
 
     /// The same caller with no presence connection (`session/attach`): its session outlives
@@ -736,6 +778,26 @@ impl<D: Daemon> Caller<D> {
             .and_then(|a| a.remove("machine"))
             .and_then(|m| m.as_str().map(str::trim).map(str::to_owned))
             .filter(|m| !m.is_empty());
+        // The person's request is the bridge's, never the tool's: out of every call's arguments,
+        // and checked for this agent's calls on this computer ([`super::person_ask`]).
+        if let Some(arguments) = arguments.as_object_mut() {
+            let gate = self.ask.as_ref().filter(|_| self.origin.is_none() && machine.is_none());
+            match gate {
+                Some(gate) => {
+                    if let Err(message) =
+                        gate.check(name, arguments, || self.daemon.person_prompt(&self.session))
+                    {
+                        return Outcome::Failed {
+                            code: super::person_ask::NOT_ASKED.into(),
+                            message,
+                        };
+                    }
+                }
+                None => {
+                    arguments.remove(cmux_computer_use::tools::PERSON_ASKED_ARG);
+                }
+            }
+        }
         if self.origin.is_some() && (machine.is_some() || name == "list_machines") {
             // A call another machine sent runs here, never one hop further.
             return Outcome::Failed {

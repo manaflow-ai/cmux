@@ -368,7 +368,9 @@ fn dispatch_command(
         Command::Notify { title, body, level, surface, source } => {
             cmd_frontend::notify(mux, actor, title, body, level, surface, source)
         }
-        Command::ListAgents { surface, state } => cmd_frontend::list_agents(mux, surface, state),
+        Command::ListAgents { surface, state, terminal } => {
+            cmd_frontend::list_agents_of(mux, surface, state, terminal.as_deref())
+        }
         Command::ReportAgent { surface, state, source, session } => {
             cmd_frontend::report_agent(mux, surface, state, source, session)
         }

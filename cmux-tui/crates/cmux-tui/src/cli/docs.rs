@@ -250,7 +250,10 @@ pub(super) const GUIDES: &[Guide] = &[
         topic: "Script cmux Computer Use: several app steps in one cmux_exec call",
         keywords: &["cu", "computer", "desktop", "gui"],
         text: "In cmux_exec, `cu.<tool>(args)` is `cmux.cu_<tool>(args)` (cmux Computer Use, \
-        built in): pass a known title or app name as window_id. Use list_windows for discovery. Chain \
+        built in). Only when the person asks you in this conversation to see or use their \
+        screen or an app, never on your own or to understand a pasted screenshot: the first \
+        call after each new message of theirs passes person_asked, their words that ask for \
+        it, or it throws not_asked (then ask them). Pass a known title or app name as window_id. Use list_windows for discovery. Chain \
         reads and actions with loops and conditions in ONE script. Each call is its own \
         Computer Use call (its own call id, the person's settings and approval cards apply to \
         each). In a script an acting call skips its settle screenshot unless you pass \
@@ -262,7 +265,8 @@ pub(super) const GUIDES: &[Guide] = &[
         `cu.find(tree, {role, name})` finds an element in a get_ui_tree result (a RegExp \
         matches, `cu.findAll` lists, `cu.elements(tree)` flattens); act on its `id` as \
         element_id. Roles are plain: button, text_field, text, checkbox, link. \
-        Fill and submit a form: `const t = await cu.get_ui_tree({window_id: \"Sign up\"}); \
+        Fill and submit a form: `const t = await cu.get_ui_tree({window_id: \"Sign up\", \
+        person_asked: \"sign me up with ada@example.com\"}); \
         const window_id = t.window_id; \
         await cu.set_value({window_id, element_id: cu.find(t, {role: \"text_field\", name: \
         /email/i}).id, value: \"ada@example.com\"}); await cu.click({window_id, element_id: \

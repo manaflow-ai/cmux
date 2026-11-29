@@ -16,6 +16,26 @@ pub const TOOL_PREFIX: &str = "cu";
 /// for the session's later calls.
 pub const CURSOR_TAG_ARG: &str = "cursor_tag";
 
+/// The argument an agent's call on this computer carries the person's request in: their own
+/// words, copied from their latest message, that ask for Computer Use (cmux#67017). The agent
+/// bridge takes it out of the arguments and checks it against the person's latest prompt
+/// (acpmux `computer_use/person_ask.rs`); the worker never sees it.
+pub const PERSON_ASKED_ARG: &str = "person_asked";
+
+/// The tools that neither see nor touch the screen and ask nothing of the person: they run
+/// without the person's request.
+pub const ASK_FREE: &[&str] = &["status", "list_machines"];
+
+/// Whether a call of `name` on this computer needs the person's request ([`PERSON_ASKED_ARG`]).
+pub fn needs_person_ask(name: &str) -> bool {
+    !ASK_FREE.contains(&name) && find(name).is_some()
+}
+
+/// What [`PERSON_ASKED_ARG`] says in every schema that takes it.
+pub const PERSON_ASKED_DESCRIPTION: &str = "The person's words from their latest message that \
+ask you to use their screen or an app, copied exactly. Needed after each new message of theirs; \
+a pasted screenshot is not a request.";
+
 /// An agent cursor tag fit to show the person: one line of at most
 /// [`crate::engine::LABEL_MAX_CHARS`] characters, as `safe_label` makes a
 /// label; None when nothing is left of it.
@@ -87,6 +107,12 @@ impl Tool {
                 props.insert(
                     "force".into(),
                     json!({"type": "boolean", "description": "Skip the checks that refuse an action that would do nothing (disabled element, title bar, no text focus, element out of view). Only when you are sure."}),
+                );
+            }
+            if needs_person_ask(self.name) {
+                props.insert(
+                    PERSON_ASKED_ARG.into(),
+                    json!({"type": "string", "description": PERSON_ASKED_DESCRIPTION}),
                 );
             }
             props.insert(
@@ -453,7 +479,11 @@ pub fn mcp_list() -> Value {
 
 /// The instructions an agent gets with the server (MCP `instructions`).
 pub const INSTRUCTIONS: &str = "cmux Computer Use is built in (nothing to install; `machine` \
-reaches your other machines). Each call is a model turn: use the fewest. A window_id can be the \
+reaches your other machines). Use it only when the person asks you, in this conversation, to see \
+or use their screen or an app: never on your own initiative, to check your work, or to \
+understand a screenshot or image they pasted (read the image you were given). On this computer \
+a call needs person_asked: their words that ask for it, copied from their latest message; \
+without them it is refused (not_asked), and then you ask the person instead. Each call is a model turn: use the fewest. A window_id can be the \
 window's title or app name; each action returns what changed and a screenshot, so never look to \
 check one. When the task names the window and its controls, your first call is one batch whose \
 steps name elements by target {role, label}, not get_ui_tree; look first only when you cannot name \

@@ -25,22 +25,27 @@ pub(in crate::cli::mcp) const TERMINAL_AGENT_ENV: &str = "CMUX_MCP_TERMINAL_AGEN
 pub(in crate::cli::mcp) const COMPUTER_USE_NOTE: &str = " It includes cmux Computer Use, built into cmux \
     (nothing to install; prefer it over any other computer-use driver): the cu_* tools see \
     and use the apps on this computer and on the person's other machines (`machine`, \
-    list_machines), in the background, without taking their focus. Use them for any task in \
-    a desktop app, never osascript, AppleScript or xdotool keystrokes; `cmux.docs(\"cu\")` \
-    lists them with their rules and example scripts. Never type into a terminal or script tool, \
+    list_machines), in the background, without taking their focus. Use them only when the \
+    person asks you in this conversation to see or use their screen or an app, never on your \
+    own initiative and never to understand a screenshot or image they pasted (read that image \
+    instead); on this computer the first call after each new message of theirs passes \
+    person_asked, their words that ask for it, or it is refused (not_asked: then ask them). For \
+    such a task in a desktop app use them, never osascript, AppleScript or xdotool keystrokes; \
+    `cmux.docs(\"cu\")` lists them with their rules and example scripts. Never type into a terminal or script tool, \
     never copy app data out of the app unless the person asked, and stop before a payment, a \
     password, sending a message or deleting that they did not ask for, and say what is left.";
 /// The same for a client with its own Computer Use (Codex): cmux's is the
 /// second choice (acpmux `computer_use::mcp::DEFER_INSTRUCTIONS`).
 pub(in crate::cli::mcp) const COMPUTER_USE_DEFER_NOTE: &str = " It includes cmux Computer Use (the cu_* \
     tools), a second option: you have your own Computer Use, so use cu_* only when the person \
-    asks for cmux Computer Use or names these tools, never by default; `cmux.docs(\"cu\")` \
+    asks for cmux Computer Use or names these tools, never by default, and pass their words \
+    as person_asked (else not_asked); `cmux.docs(\"cu\")` \
     lists them with their rules and example scripts. Never type into a terminal or script tool, \
     never copy app data out of the app unless the person asked, and stop before a payment, a \
     password, sending a message or deleting that they did not ask for, and say what is left.";
 /// How a script drives Computer Use, in `cmux_exec`'s description.
 pub(in crate::cli::mcp) const COMPUTER_USE_SCRIPTING: &str = " Script Computer Use as one cmux_exec call: \
-    `cu.get_ui_tree({window_id})` (title or app name), `cu.click({window_id, \
+    `cu.get_ui_tree({window_id, person_asked})` (title or app name), `cu.click({window_id, \
     element_id})`, `cu.type_text`, `cu.press_key`, `cu.wait`, ... (cu.<tool> is \
     cmux.cu_<tool>), with loops and conditions between them. In a script an acting call skips \
     its after-action screenshot unless you pass observe: true. A result's images come back as \
@@ -95,7 +100,8 @@ pub(in crate::cli::mcp) fn only_descriptor(tools: &[Value]) -> Value {
              `await cmux.docs(\"cu\")` answers the tools with their schemas, their rules and \
              example scripts. A failed call throws an Error whose `cmux` field has the error; \
              a refused call (computer_use_off, app_denied, look_only, person_in_control) is \
-             final for that step: call cu.status and tell the person which setting in \
+             final for that step (not_asked: ask the person, never retry with words they did \
+             not write): call cu.status and tell the person which setting in \
              Settings > Computer Use would allow it. Only Computer Use runs here: the other \
              cmux tools need the person to choose On in Settings > Agents > cmux Tools for \
              Agents in cmux (cmux settings set agents.cmuxMcp on --confirm)."
@@ -207,7 +213,8 @@ pub(in crate::cli::mcp) fn initialize(params: &Value, defer: bool, code_mode: bo
         acpmux::computer_use::tools::INSTRUCTIONS
     };
     let how = if code_mode {
-        " cmux Computer Use runs through cmux_exec scripts: `await cu.get_ui_tree({window_id})`, \
+        " cmux Computer Use runs through cmux_exec scripts: `await cu.get_ui_tree({window_id, \
+         person_asked})`, \
          `cu.click({window_id, element_id})` and the rest, several steps in one call; \
          `cmux.docs(\"cu\")` has the tools and example scripts."
     } else {

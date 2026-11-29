@@ -1465,6 +1465,26 @@ pub(super) fn persons_prompt(agent: Option<&str>, provenance: Option<&Value>) ->
         && !is_subagent_resume(provenance)
 }
 
+/// Whether a prompt holds the person's own words (`computer_use/person_ask.rs`, cmux#67017):
+/// [`persons_prompt`], and no prompt that names another sender or no one for sure (a task's or an
+/// offer's result, an unverified prompt), whatever its `agent`.
+pub(super) fn persons_words(agent: Option<&str>, provenance: Option<&Value>) -> bool {
+    let kind = provenance.and_then(|p| p.get("kind")).and_then(Value::as_str);
+    persons_prompt(agent, provenance)
+        && !crate::prompt_provenance::is_unverified(provenance)
+        && !crate::prompt_provenance::is_trigger(provenance)
+        && !matches!(
+            kind,
+            Some(
+                "agent_message"
+                    | "session_message"
+                    | "task_result"
+                    | "offer_result"
+                    | "agent_digest"
+            )
+        )
+}
+
 /// Whether a prompt is the Resume of a stopped subagent (`subagent_resume.rs`): acpmux's own ask
 /// of the chat's agent, never the person's words.
 fn is_subagent_resume(provenance: Option<&Value>) -> bool {

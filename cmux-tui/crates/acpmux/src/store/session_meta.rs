@@ -227,6 +227,12 @@ pub struct SessionMeta {
     /// phase says whether it paid the agent boot (goal `cloud-instant-start`). Never stored.
     #[serde(skip)]
     pub start_pool: Option<&'static str>,
+    /// The person's own latest prompt (never another agent's message or a trigger's), whole up
+    /// to `computer_use::person_ask::KEPT_CHARS`: what Computer Use on this computer checks an
+    /// agent's `person_asked` words against (`computer_use/person_ask.rs`, cmux#67017). Memory
+    /// only, never stored: after a daemon restart the agent asks the person again.
+    #[serde(skip)]
+    pub person_prompt: Option<String>,
     #[serde(default)]
     pub last_prompt: Option<String>,
     #[serde(default)]

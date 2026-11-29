@@ -59,8 +59,11 @@ pub async fn run(primary: bool) -> Result<()> {
     crate::parent_watch::exit_with_parent();
     // The agent's cmux workspace (its pane's or its chat's env): its name tags the agent's cursor.
     let workspace = var(WORKSPACE_ENV);
-    let caller =
-        Arc::new(Caller::new(SocketDaemon::from_env(), session, label).with_workspace(workspace));
+    let caller = Arc::new(
+        Caller::new(SocketDaemon::from_env(), session, label)
+            .with_workspace(workspace)
+            .with_person_ask(),
+    );
     serve(caller, primary, tokio::io::BufReader::new(tokio::io::stdin()), tokio::io::stdout()).await
 }
 
@@ -82,7 +85,7 @@ pub fn client_defers(params: &Value, primary: bool) -> bool {
 }
 
 /// What an agent that has its own Computer Use is told.
-pub const DEFER_INSTRUCTIONS: &str = "You have your own Computer Use (Codex Computer Use); use it for anything on this computer's screen. These cmux-computer-use tools are a second option: use them only when the person asks for cmux Computer Use (or names these tools), never by default. When the person does ask, work in the background as cmux Computer Use does: pass a known title or app name as window_id to get_ui_tree or screenshot, then act on element ids or screenshot pixels. Use list_windows for discovery.";
+pub const DEFER_INSTRUCTIONS: &str = "You have your own Computer Use (Codex Computer Use); use it for anything on this computer's screen. These cmux-computer-use tools are a second option: use them only when the person asks for cmux Computer Use (or names these tools), never by default. When the person does ask, pass their words as person_asked and work in the background as cmux Computer Use does: pass a known title or app name as window_id to get_ui_tree or screenshot, then act on element ids or screenshot pixels. Use list_windows for discovery.";
 
 /// The prefix of each tool's description for such an agent (also the folded
 /// `cu_*` tools of `cmux mcp serve` when its client is Codex).

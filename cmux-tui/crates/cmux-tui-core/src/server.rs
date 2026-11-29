@@ -1381,6 +1381,11 @@ enum Command {
         surface: Option<SurfaceId>,
         #[serde(default)]
         state: Option<String>,
+        /// Only this terminal's agent (its public id), with its last prompt whole
+        /// (`last_prompt_text`): the Computer Use bridge checks the words an agent says the person
+        /// asked with against it (acpmux `computer_use/person_ask.rs`).
+        #[serde(default)]
+        terminal: Option<String>,
     },
     ReportAgent {
         surface: SurfaceId,

@@ -402,6 +402,7 @@ pub(super) fn draft_meta(d: Draft<'_>) -> SessionMeta {
         title_failures: 0,
         title_thin: false,
         start_pool: None,
+        person_prompt: None,
         last_prompt: None,
         preview: None,
         event_count: 0,

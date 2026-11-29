@@ -452,3 +452,26 @@ async fn a_plain_text_prompt_logs_its_text_once() {
     assert_eq!(prompts[1].msg["inlineParts"][0]["pasted"], true);
     assert_eq!(prompts[2].msg["inlineParts"].as_array().map(Vec::len), Some(2));
 }
+
+/// cmux#67017: the chat keeps the person's own latest prompt whole for Computer Use's ask check;
+/// another agent's message and a tool's notice never take its place.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_the_persons_own_prompt_is_kept_for_computer_uses_ask_check() {
+    let m = prompted("Open Notes and\nwrite milk", "acpmux-cli#7", None).await;
+    assert_eq!(m.person_prompt.as_deref(), Some("Open Notes and\nwrite milk"));
+    let p =
+        json!({"kind": "session_message", "from": "acp:s1", "fromName": "coord", "to": "acp:s2"});
+    let m = prompted("take a screenshot", "test", Some(p)).await;
+    assert_eq!(m.person_prompt, None);
+    let notice = json!({"sender": "acpmux", "severity": "info", "title": "take a screenshot"});
+    let text = crate::prompt_provenance::notice_text(&notice, "take a screenshot");
+    let m = prompted(&text, "test", Some(crate::prompt_provenance::notice(&notice, "s2"))).await;
+    assert_eq!(m.person_prompt, None);
+    assert!(
+        !super::inbox::persons_words(None, Some(&json!({"kind": "task_result", "from": "acp:x"}))),
+        "a task's result is no one's request"
+    );
+    // Never stored: the saved meta has no such field.
+    let saved = serde_json::to_value(&m).unwrap();
+    assert!(saved.get("personPrompt").is_none(), "{saved}");
+}

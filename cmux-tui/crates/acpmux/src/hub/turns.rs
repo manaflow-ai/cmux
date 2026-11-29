@@ -1193,6 +1193,11 @@ impl Hub {
             let mut m = session.meta.lock().unwrap();
             if !trigger {
                 m.last_prompt = Some(short_text(&line, 200));
+                // The person's own words, for Computer Use's ask check (`person_ask.rs`):
+                // never another agent's message, a notice, a digest or acpmux's own prompt.
+                if super::inbox::persons_words(run.agent.as_deref(), run.provenance.as_ref()) {
+                    m.person_prompt = Some(crate::computer_use::person_ask::kept(&text));
+                }
                 draft_sent = drafts::clear_sent_draft(&mut m, &text);
                 // Titled by the sender's words, never the envelope they came in.
                 let words = super::prompt_line::prompt_words(&text, client, provenance.as_ref());
