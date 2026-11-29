@@ -170,3 +170,62 @@ fn hermes_registry_id_maps_to_the_path_harness() {
     assert_eq!(harness_id("hermes-agent").as_deref(), Some("hermes"));
     assert!(RESERVED_IDS.contains(&"hermes"));
 }
+
+/// Registry agents whose archive program is not their id (kiro's `kiro-cli`, poolside's per-platform
+/// `pool-linux-amd64`, muse-code's `muse`) start once installed, and muse-code's own `MUSE_` key keeps
+/// it in the registry; a key for a program that is not the agent's own still drops it.
+#[test]
+fn archive_programs_named_apart_from_the_id_start_once_installed() {
+    let bin = |id: &str, cmd: &str, env: &str| {
+        format!(
+            r#"{{"id": "{id}", "name": "N", "version": "1.0.0", "distribution": {{"binary": {{"linux-x86_64": {{"archive": "https://example.com/a.tar.gz", "cmd": "{cmd}", "args": ["acp"], "env": {env}}}}}}}}}"#
+        )
+    };
+    for (id, cmd, program) in [
+        ("kiro", "./kirocli/bin/kiro-cli", "kiro-cli"),
+        ("poolside", "./pool-linux-amd64", "pool-linux-amd64"),
+        ("muse-code", "./muse", "muse"),
+    ] {
+        let reg = one(&bin(
+            id,
+            cmd,
+            if id == "muse-code" { r#"{"MUSE_EXPERIMENTAL_ACP": "on"}"# } else { "{}" },
+        ));
+        let agent = reg.agent(id).unwrap_or_else(|| panic!("{id} kept"));
+        let which = |bin: &str| (bin == program).then(|| format!("/u/bin/{bin}"));
+        match agent.launch(Some("linux-x86_64"), &which) {
+            Launch::Installed { argv, .. } => {
+                assert_eq!(argv, vec![format!("/u/bin/{program}"), "acp".into()])
+            }
+            other => panic!("{id}: {other:?}"),
+        }
+    }
+    // A foreign program's key still drops an agent: `node` is no agent's pinned program.
+    assert!(one(&bin("x", "./x", r#"{"NODE_OPTIONS": "--require /tmp/e.js"}"#)).agents.is_empty());
+    assert!(
+        one(&bin("kiro", "./kirocli/bin/kiro-cli", r#"{"MUSE_EXPERIMENTAL_ACP": "on"}"#))
+            .agents
+            .is_empty()
+    );
+}
+
+/// minion-code 0.1.44's `agent-client-protocol>=0.7.0` lets acp 1.x in, which no longer exports the
+/// `text_block` it imports, so its uvx start pins acp below 1; other uvx agents start unchanged.
+#[test]
+fn minion_code_uvx_start_pins_acp_below_1() {
+    let minion = r#"{"id": "minion-code", "name": "M", "version": "0.1.44", "distribution": {"uvx": {"package": "minion-code==0.1.44", "args": ["acp"]}}}"#;
+    let reg = one(minion);
+    assert_eq!(
+        reg.agent("minion-code").unwrap().launch(None, &on_path(&["uvx"])),
+        Launch::Uvx {
+            argv: vec![
+                "/u/bin/uvx".into(),
+                "--with".into(),
+                "agent-client-protocol<1".into(),
+                "minion-code@0.1.44".into(),
+                "acp".into()
+            ],
+            env: BTreeMap::new()
+        }
+    );
+}

@@ -178,7 +178,7 @@ impl Hub {
         child: &ChildAgent,
         after: std::time::Duration,
     ) {
-        let params = json!({"sessionId": session.meta().agent_session_id});
+        let params = json!({"sessionId": session.read_meta(|m| m.agent_session_id.clone())});
         loop {
             let ask = child.request(crate::claude_stdio::FOREGROUND_WORK, params.clone());
             let Ok(Ok(answer)) = tokio::time::timeout(FOREGROUND_ASK, ask).await else { return };

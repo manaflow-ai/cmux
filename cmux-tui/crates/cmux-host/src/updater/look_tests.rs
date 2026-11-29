@@ -31,7 +31,10 @@ fn a_run_keeps_when_it_saw_the_build_and_its_last_wait_past_the_swap() {
     let l = Look::next(Some(l), Seen::Swapped("ba9876543210ff".into()), T + 120_000);
     assert_eq!(l.seen_at, Some(T + 120_000));
     assert_eq!(l.waited, None);
-    assert_eq!(l.swapped, Some(Swap { commit: "ba9876543210".into(), at: T + 120_000 }));
+    assert_eq!(
+        l.swapped,
+        Some(Swap { commit: "ba9876543210".into(), at: T + 120_000, turns_lost: None })
+    );
 }
 
 #[test]
@@ -63,7 +66,10 @@ fn a_pending_update_names_the_swap_its_check_did_not_save() {
     assert_eq!(l.outcome, "swapped");
     assert_eq!(l.seen_at, Some(T));
     assert_eq!(l.waited.as_deref(), Some("busy:turn"));
-    assert_eq!(l.swapped, Some(Swap { commit: "0123456789ab".into(), at: T + 20_000 }));
+    assert_eq!(
+        l.swapped,
+        Some(Swap { commit: "0123456789ab".into(), at: T + 20_000, turns_lost: None })
+    );
     // A look that saved the swap is kept as it is.
     let later = Look::next(Some(l), Seen::Failed, T + 40_000);
     assert_eq!(Look::with_pending(Some(later.clone()), A, T + 20_000), later);
@@ -96,6 +102,7 @@ fn report_reads_the_state_and_the_pending_file() {
         cmux_tui_hook: String::new(),
         old_cmux_tui: String::new(),
         started_at: T / 1000 + 20,
+        turns_at_restart: Some(vec!["s1".into()]),
     };
     super::super::save_pending(&paths, &pending).unwrap();
     let block = report(&paths).unwrap();
@@ -115,7 +122,10 @@ fn a_flip_reports_whether_its_build_stayed_and_later_checks_keep_it() {
     // The flip's check did not live to save its swap: settling fills it in.
     let busy = Look::next(None, Seen::Busy("turn".into()), T);
     let up = Look::settle(Some(busy), A, T + 5_000, Settle::Updated, T + 60_000);
-    assert_eq!(up.swapped, Some(Swap { commit: A[..12].to_owned(), at: T + 5_000 }));
+    assert_eq!(
+        up.swapped,
+        Some(Swap { commit: A[..12].to_owned(), at: T + 5_000, turns_lost: None })
+    );
     assert_eq!(
         up.to_json()["settled"],
         json!({"commit": &A[..12], "outcome": "updated", "at": T + 60_000})
@@ -144,4 +154,21 @@ fn the_report_carries_the_settled_flip() {
     let report = report(&paths).unwrap();
     assert_eq!(report["settled"]["commit"], &A[..12]);
     assert_eq!(report["settled"]["outcome"], "updated");
+}
+
+#[test]
+fn the_swap_carries_turns_lost_once_counted_and_only_for_its_own_build() {
+    let up = Look::settle(None, A, T, Settle::Updated, T + 30_000);
+    assert!(up.to_json()["swapped"].get("turns_lost").is_none(), "absent until counted");
+    let counted = up.clone().with_turns_lost(A, Some(0));
+    assert_eq!(counted.to_json()["swapped"]["turns_lost"], 0);
+    // Later checks keep it with the swap.
+    let later = Look::next(Some(counted.clone()), Seen::Current, T + 90_000);
+    assert_eq!(later.swapped, counted.swapped);
+    // Another build's count does not land on this swap.
+    let other = up.clone().with_turns_lost("ffffffffffffffff", Some(3));
+    assert_eq!(other.swapped, up.swapped);
+    // The next flip starts uncounted.
+    let next = Look::next(Some(counted), Seen::Swapped("fedcba9876543210".into()), T + 99_000);
+    assert_eq!(next.swapped.unwrap().turns_lost, None);
 }

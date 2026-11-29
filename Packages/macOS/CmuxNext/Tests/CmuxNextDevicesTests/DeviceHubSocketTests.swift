@@ -95,6 +95,9 @@ final class HubRecordingClock: Clock, @unchecked Sendable {
         #expect(DeviceHubPush(text: #"{"type":"session.denied","sessionId":"s1"}"#) == .sessionDenied(sessionID: "s1"))
         #expect(DeviceHubPush(text: #"{"type":"session.revoked","sessionId":"s1","reason":"device_removed"}"#)
             == .sessionRevoked(sessionID: "s1", reason: "device_removed"))
+        // approve_failed's step rides with its reason, so a tab and a probe can say which setup part threw.
+        #expect(DeviceHubPush(text: #"{"type":"session.revoked","sessionId":"s1","reason":"approve_failed","step":"relay"}"#)
+            == .sessionRevoked(sessionID: "s1", reason: "approve_failed:relay"))
         #expect(DeviceHubPush(text: #"{"type":"session.ended","sessionId":"s1","reason":"bye"}"#) == .sessionEnded(sessionID: "s1", reason: "bye"))
         // P7: a pushed or moved share. Absent fields read as an ordinary ticket (above), malformed ones too.
         #expect(ticket.pushed == false && ticket.movedFrom == nil)
@@ -231,6 +234,16 @@ final class HubRecordingClock: Clock, @unchecked Sendable {
         #expect(log.all == [.state(.connecting), .state(.connected), .state(.signedOut)])
         #expect(!log.all.contains { if case .state(.reconnecting) = $0 { true } else { false } })
         #expect(connector.count.value == 1)
+    }
+
+    /// URLSession fails a WebSocket receive idle past `timeoutIntervalForRequest`; between pings the
+    /// hub's pong is the only frame, so the socket's session must outlast the ping (#54449 went to 60 s
+    /// while the shared REST transport kept 30 s, and every socket timed out between pings).
+    @Test func theSocketSessionOutlastsThePingInterval() {
+        let timeout = URLSessionDeviceHubConnector.makeTransport().configuration.timeoutIntervalForRequest
+        let ping = TimeInterval(DeviceHubSocket.defaultPingInterval.components.seconds)
+        #expect(timeout > ping)
+        #expect(timeout == TimeInterval(URLSessionDeviceHubConnector.idleTimeout.components.seconds))
     }
 
     @Test func onlyTheReplacedRemovedAndSignedOutCloseCodesAreTerminal() {
