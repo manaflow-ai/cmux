@@ -182,6 +182,24 @@ def main():
         "cmux-tui-rd-x86_64-unknown-linux-gnu"],
         f"the pointer names the tree, its acpmux and cmux-rd binaries, and no notices: {after}")
 
+    # The commit's committer time rides along as "committed_at", so lane hosts can
+    # take the newer of this file and the controller's marker; when git cannot
+    # read the commit the field is left out, never guessed.
+    _check("committed_at" not in channel, f"no committed_at when git cannot read the commit: {after}")
+    with tempfile.TemporaryDirectory() as repo:
+        git_env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+                       GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid",
+                       GIT_AUTHOR_DATE="2026-11-28T23:00:00+00:00", GIT_COMMITTER_DATE="2026-11-29T04:10:00+00:00")
+        subprocess.run(["git", "init", "-q", repo], check=True, env=git_env)
+        subprocess.run(["git", "-C", repo, "commit", "-q", "--allow-empty", "-m", "x"], check=True, env=git_env)
+        head = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], check=True, env=git_env,
+                              capture_output=True, text=True).stdout.strip()
+        result, after, _ = run(GITHUB_SHA=head, POINT_GIT_DIR=repo)
+        timed = json.loads(after or "{}")
+        _check(result.returncode == 0 and timed.get("commit") == head and
+               timed.get("committed_at") == "2026-11-29T04:10:00+00:00",
+               f"the pointer carries the commit's committer time: {after} {result.stderr}")
+
     # An older commit: moved, by a swap on the bytes that were compared.
     result, after, uploads = run(pointer(OLD))
     _check(result.returncode == 0 and commit_of(after) == SHA, f"an older pointer moves forward: {result.stdout}{result.stderr}")

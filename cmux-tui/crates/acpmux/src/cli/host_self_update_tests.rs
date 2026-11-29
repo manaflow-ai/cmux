@@ -628,6 +628,73 @@ async fn a_marker_that_is_on_decides_acpmuxs_build_over_the_r2_channel() {
     assert!(!files.asked().iter().any(|u| u.contains("/v1/artifacts/")));
 }
 
+/// `files` with `url`'s JSON body given `"committed_at": at`.
+fn committed(mut files: Files, url: &str, at: &str) -> Files {
+    let body = files.bodies.get_mut(url).expect("a body to stamp");
+    let mut doc: Value = serde_json::from_slice(body).unwrap();
+    doc["committed_at"] = json!(at);
+    *body = doc.to_string().into_bytes();
+    files
+}
+
+/// On 2026-11-29 the controller's marker stood on one commit for 5 hours while the R2
+/// channel moved on, and every lane host kept the marker's build (17853 s behind the
+/// branch). When both name their commit's committer time, the later one decides.
+#[tokio::test]
+async fn an_r2_channel_newer_than_the_marker_decides_acpmuxs_build() {
+    let r2s = fake_acpmux(NEW, Some(NEW));
+    let markers = fake_acpmux(STALE, Some(STALE));
+    let stamped = |r2_at: Option<&str>, marker_at: Option<&str>| {
+        let mut files = with_marker(serving(&r2s), "on", &markers);
+        if let Some(at) = r2_at {
+            files = committed(files, &channel_url(CHANNEL).unwrap(), at);
+        }
+        if let Some(at) = marker_at {
+            files = committed(files, &marker_url(), at);
+        }
+        files
+    };
+
+    let peer = FakePeer::new("self-r2-newer");
+    let files = stamped(Some("2026-11-29T04:14:00Z"), Some("2026-11-28T23:00:00+00:00"));
+    let plan = ready_from_controller(&peer, &files).await;
+    assert_eq!(plan.picked.source, Source::R2, "{:?}", plan.picked);
+    let why = plan.picked.marker_skipped.clone().unwrap_or_default();
+    assert!(why.contains("newer than the marker"), "{why}");
+    assert_eq!((plan.commit.as_str(), plan.sha256.as_str()), (COMMIT, sha_of(&r2s).as_str()));
+    assert!(
+        !files.asked().iter().any(|u| u.contains("/v1/artifacts/")),
+        "the marker's build is not fetched"
+    );
+    drop(plan);
+
+    // The marker newer, either time missing or unreadable: the marker decides, as before.
+    for (case, r2_at, marker_at) in [
+        ("the marker is newer", Some("2026-11-28T23:00:00Z"), Some("2026-11-29T04:14:00Z")),
+        ("the same time", Some("2026-11-29T04:14:00Z"), Some("2026-11-29T04:14:00Z")),
+        ("no time on the channel", None, Some("2026-11-28T23:00:00Z")),
+        ("no time on the marker", Some("2026-11-29T04:14:00Z"), None),
+        ("an unreadable time", Some("yesterday"), Some("2026-11-28T23:00:00Z")),
+    ] {
+        let peer = FakePeer::new(&format!("self-r2-newer-{}", case.replace(' ', "-")));
+        let plan = ready_from_controller(&peer, &stamped(r2_at, marker_at)).await;
+        assert_eq!(plan.picked.source, Source::Controller, "{case}: {:?}", plan.picked);
+        assert_eq!(plan.commit, MARKER_COMMIT, "{case}");
+    }
+
+    // A newer channel without this host's build leaves the marker's build, not an error.
+    let peer = FakePeer::new("self-r2-newer-no-target");
+    let mut files = with_marker(Files::default(), "on", &markers);
+    files.bodies.insert(
+        channel_url(CHANNEL).unwrap(),
+        channel_json(&[("cmux-tui-acpmux-sparc64-unknown-linux-musl", sha_of(&r2s).as_str())]),
+    );
+    let files = committed(files, &channel_url(CHANNEL).unwrap(), "2026-11-29T04:14:00Z");
+    let files = committed(files, &marker_url(), "2026-11-28T23:00:00Z");
+    let plan = ready_from_controller(&peer, &files).await;
+    assert_eq!(plan.picked.source, Source::Controller, "{:?}", plan.picked);
+}
+
 #[tokio::test]
 async fn an_r2_that_cannot_be_read_does_not_stop_the_controllers_marker() {
     let peer = FakePeer::new("self-marker-r2-down");

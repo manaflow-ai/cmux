@@ -104,6 +104,11 @@ pub(crate) struct Channel {
     /// at once. Missing in channel files from before the field: every host.
     #[serde(default)]
     pub(super) rollout: cmux_rollout::Rollout,
+    /// The commit's committer time (RFC 3339). With the controller marker's own, the
+    /// later one decides acpmux's build ([`newer_than_marker`]). Missing in channel files
+    /// from before the field: the marker decides, as before.
+    #[serde(default)]
+    pub(super) committed_at: Option<String>,
 }
 
 impl Channel {
@@ -334,6 +339,9 @@ struct MarkerFile {
     /// sha256s by binary, then by target: `"sha256:<hex>"`.
     #[serde(default)]
     binaries: BTreeMap<String, BTreeMap<String, String>>,
+    /// The commit's committer time (RFC 3339); missing in markers from before the field.
+    #[serde(default)]
+    committed_at: Option<String>,
 }
 
 /// A marker a self-update installs from.
@@ -341,6 +349,37 @@ struct MarkerFile {
 pub(super) struct Marker {
     commit: String,
     sha256: String,
+    committed_at: Option<String>,
+}
+
+/// An RFC 3339 committer time, `None` when absent or unreadable.
+fn committed_time(at: Option<&str>) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+    at.and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+}
+
+/// Why the R2 channel decides over a marker that is on: both name their commit's committer
+/// time, the channel's is later, and it has this host's build. feat-cmux-next lands by squash
+/// merge, so a later committer time is a later commit on the branch. On 2026-11-29 the
+/// controller's marker stood 5 hours behind the channel and lane hosts kept its build, 17853 s
+/// behind the branch: a marker that stopped moving must cost nothing. A file without the field,
+/// or a time that does not parse, keeps the marker-first pick.
+fn newer_than_marker(feed: &Channel, marker: &Marker, target: &str) -> Option<String> {
+    if feed.commit == marker.commit || feed.sha256_for(target).is_err() {
+        return None;
+    }
+    let ours = committed_time(feed.committed_at.as_deref())?;
+    let theirs = committed_time(marker.committed_at.as_deref())?;
+    (ours > theirs).then(|| {
+        format!(
+            "the R2 channel's commit {} ({ours}) is newer than the marker's {} ({theirs})",
+            short(&feed.commit),
+            short(&marker.commit)
+        )
+    })
+}
+
+fn short(commit: &str) -> &str {
+    commit.get(..12).unwrap_or(commit)
 }
 
 impl Marker {
@@ -368,7 +407,7 @@ impl Marker {
             .strip_prefix("sha256:")
             .filter(|hex| lower_hex(hex, 64))
             .ok_or_else(|| format!("its sha256 for {target} is not a sha256"))?;
-        Ok(Marker { commit: file.commit, sha256: sha.to_owned() })
+        Ok(Marker { commit: file.commit, sha256: sha.to_owned(), committed_at: file.committed_at })
     }
 }
 
@@ -577,6 +616,14 @@ pub(super) async fn prepare(
                     .and_then(|f| f.revokes(&marker.sha256, Some(marker.commit.as_str()))) =>
             {
                 format!("the marker names a revoked build ({why})")
+            }
+            Ok(marker)
+                if let Some(why) = feed
+                    .as_ref()
+                    .ok()
+                    .and_then(|f| newer_than_marker(f, &marker, paths.target)) =>
+            {
+                why
             }
             Ok(marker) => {
                 let picked = Picked {
