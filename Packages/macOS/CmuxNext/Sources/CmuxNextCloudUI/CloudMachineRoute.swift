@@ -150,8 +150,13 @@ public struct CloudMachineRoute: Sendable {
     /// on the machine now (1.9 to 2.5 s of every start, 2026-11-21). Any other one is read again, so a refusal is always
     /// the machine's answer now. The app does not see a restart it did not make: an agent service that went down since
     /// the read ends the start at the chat's own start instead of here.
+    ///
+    /// `ownSignIn`: whether the machine's own Claude sign-in works now (its live `claude auth status`). A Claude chat with
+    /// no connection on a machine with no model-route report starts only on that: without it the chat launched with no
+    /// `ANTHROPIC_BASE_URL` and died on "Not logged in · Please run /login" (2026-11-29 06:33Z and 07:04Z), so the start
+    /// ends with ``routeUnavailable(machine:)`` instead (``refusesUnreported(_:family:carriesConnection:)``).
     public func prepare(serves: @MainActor () -> Bool = { true }, carriesConnection: Bool = false, family: String? = nil, ahead: String? = nil,
-                        requiresCredentialCapability: Bool = false,
+                        requiresCredentialCapability: Bool = false, ownSignIn: @MainActor () async -> Bool = { false },
                         _ update: @escaping @Sendable () async -> Void) async throws {
         let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.cloud")
         var checked: (verdict: Verdict, agent: Agent?)?
@@ -169,7 +174,8 @@ public struct CloudMachineRoute: Sendable {
             }
         }
         if let route = checked {
-            if Self.starts(route.verdict, agent: route.agent, carriesConnection: carriesConnection) {
+            if Self.starts(route.verdict, agent: route.agent, carriesConnection: carriesConnection),
+               !Self.refusesUnreported(route.verdict, family: family, carriesConnection: carriesConnection) || (await ownSignIn()) {
                 logger.info("cloud start chat: \(machineID ?? "", privacy: .public) already serves this start (\(route.verdict.rawValue, privacy: .public), \(route.agent?.summary ?? "no agent", privacy: .public)); no update")
                 return
             }
@@ -187,6 +193,10 @@ public struct CloudMachineRoute: Sendable {
         } catch let refused as Refused {
             if requiresCredentialCapability, !(await serves()) { throw tooOldFailure }
             if refused.verdict == .unsupported {
+                if Self.refusesUnreported(refused.verdict, family: family, carriesConnection: carriesConnection), !(await ownSignIn()) {
+                    logger.info("cloud start chat: \(machineID ?? "", privacy: .public) has no model-route report after its update and its Claude has no working sign-in; refusing with no route")
+                    throw Self.routeUnavailable(machine: machineID ?? "")
+                }
                 logger.info("cloud start chat: \(machineID ?? "", privacy: .public) has no model-route report after its update, or the update did not end in time; starting on its own software")
                 return
             }
@@ -204,6 +214,20 @@ public struct CloudMachineRoute: Sendable {
             if Self.needsConnection(refused.verdict, agent: refused.agent, carriesConnection: carriesConnection) { throw NeedsConnection() }
             throw CloudMoveFailure(message: refused.message, retry: machineID.map { .move(machineID: $0) })
         }
+    }
+
+    /// A Claude chat with no connection of its own on a machine with no model-route report (``Verdict/unsupported``):
+    /// nothing says its agent reaches a model, so it starts only on the machine's verified own sign-in (``prepare``'s
+    /// `ownSignIn`). Any other agent, or a chat that carries its connection, starts on the image's software as before.
+    public nonisolated static func refusesUnreported(_ verdict: Verdict, family: String?, carriesConnection: Bool) -> Bool {
+        verdict == .unsupported && family == "claude" && !carriesConnection
+    }
+
+    /// The start's failure when it ends with no model route for Claude (``refusesUnreported(_:family:carriesConnection:)``):
+    /// acpmux's `agent_session.route_unavailable` words (``CloudStartSessionStrings/routeUnavailable``), Retry on the machine.
+    public nonisolated static func routeUnavailable(machine: String) -> CloudMoveFailure {
+        CloudMoveFailure(message: CloudStartSessionStrings.routeUnavailable(machine, id: machine, agent: "claude", agentName: "Claude", router: false),
+                         retry: .move(machineID: machine))
     }
 
     private var tooOldFailure: CloudMoveFailure {
