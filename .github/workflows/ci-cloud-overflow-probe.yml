@@ -162,7 +162,7 @@ jobs:
       # Reads only (this run's probe jobs, and the queued and in-progress listings when a probe stalls):
       # cmux-bot's installation has its own pool, so the watch's polling stops spending the repository
       # GITHUB_TOKEN's 1,000/h that every workflow shares (the NEXT nightly's notarization step ran
-      # out of it on 2026-11-04). Read-only: force-cancel and re-run stay on the workflow token
+      # out of it on 2026-11-04). Read-only: re-run stays on the workflow token, force-cancel tries it first
       # (GH_FALLBACK_TOKEN), as do refused reads; variable writes stay on the switch token.
       - name: Mint the cmux-bot read token
         id: cmux-bot-token
