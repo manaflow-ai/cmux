@@ -63,20 +63,32 @@ enum BrowserSystemCaptureStatus: Equatable, Sendable {
     /// macOS fix); a device macOS refuses just fails to start, like in Chrome.
     func prepareDevices(for kind: BrowserPermissionKind, pending prompts: @escaping @MainActor () -> [BrowserPrompt],
                         notify: @escaping Notify, proceed: @escaping @MainActor () -> Void) {
-        let captures = BrowserSystemCapture.needed(by: kind).filter { $0 != .screenRecording }
-        guard captures.contains(where: { access.status($0) != .granted }) else { return proceed() }
         let access = access
+        let captures = BrowserSystemCapture.needed(by: kind).filter { $0 != .screenRecording }
+        var missing = false
+        for capture in captures where access.status(capture) != .granted { missing = true }
+        guard missing else {
+            proceed()
+            return
+        }
         // task-owner: one wait on macOS's own camera/microphone alert; the page's request waits on it, nothing to cancel
         Task { @MainActor in
-            for capture in captures {
-                switch access.status(capture) {
-                case .granted: continue
-                case .notDetermined: if await access.requestDevice(capture) { continue }
-                case .denied: break
-                }
-                Self(access: access).tell(capture, pending: prompts(), notify: notify)
-            }
+            await Self.ask(captures, access: access, pending: prompts, notify: notify)
             proceed()
+        }
+    }
+
+    /// `prepareDevices`'s wait, out of its Task closure: the Xcode 26.6 cross swiftc crashed
+    /// (signal 6, then 11 in ClosureLifetimeFixup) on the loop inlined in the closure.
+    private static func ask(_ captures: [BrowserSystemCapture], access: any BrowserSystemCaptureAccess,
+                            pending prompts: @MainActor () -> [BrowserPrompt], notify: Notify) async {
+        for capture in captures {
+            switch access.status(capture) {
+            case .granted: continue
+            case .notDetermined: if await access.requestDevice(capture) { continue }
+            case .denied: break
+            }
+            Self(access: access).tell(capture, pending: prompts(), notify: notify)
         }
     }
 
