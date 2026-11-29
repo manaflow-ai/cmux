@@ -33,6 +33,13 @@ on:
 
 permissions: {}
 
+# A tip push keys on its sha and never cancels: the window's first push must run (base-coalesce.yml decides the
+# skips), and a pending run replaced by a newer one would drop that window. A pr-router.yml call is held by the
+# caller's group (whose same-head handoffs queue on purpose), so it takes its own run's group here.
+concurrency:
+  group: nightly-pr-build-${{ github.workflow == 'nightly pr build' && github.event_name == 'push' && github.sha || format('{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: false
+
 jobs:
   # One run per 30-minute window on the tip: the first push of each window runs the jobs below over every commit
   # since the last tip this ran on (needs.coalesce.outputs.base); the window's other pushes skip them, no runner

@@ -6,6 +6,7 @@ import { readUnread, subscribeUnread } from "./conversation/unreadState";
 import { useHeightsSettledFor } from "./conversation/unsettledHeights";
 import { PANE_PAINTED_MARK } from "./firstLoadWatch";
 import { useStopThroughReconnect } from "./stopThroughReconnect";
+import { transcriptLoading } from "./transcript/transcriptLoading";
 import React, {
   useCallback,
   useEffect,
@@ -133,7 +134,7 @@ import { goalHatPlace } from "./goalHat.experiment";
 import { jumpLatestPlace } from "./jumpPlace.experiment";
 import { hatSide } from "./jumpPlace";
 import { hatPillPlace } from "./hatPillPlace.experiment";
-import { githubFolder, githubFolderRepo } from "./githubRepos";
+import { githubFolder, githubFolderRepo, isCloneFolder } from "./githubRepos";
 import { setFolderUseTimes } from "./addedRepos";
 import { useSendAfterCheckout } from "./sendAfterCheckout";
 import { composerPlace } from "./composerPlace.experiment";
@@ -769,6 +770,7 @@ import {
   swapChatSnapshot,
   watchChatSnapshot,
 } from "./chatSnapshot/live";
+import { SNAPSHOT_TRANSIENT_ATTRIBUTE } from "./chatSnapshot/shared";
 import { snapshotDraft } from "./chatSnapshot/restoredDraft";
 import { watchLaunchSettle } from "./launchSettle";
 import { watchLaunchInputEcho } from "./launchInputEcho";
@@ -1525,7 +1527,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     clientSnapshot.summary?.hostKind !== "cloud" && !clientSnapshot.summary?.host
       ? (clientSnapshot.summary?.cwd ?? projectDraft ?? blockedHarness?.folder) || undefined
       : undefined;
-  const catalogCwd = githubFolderRepo(catalogFolder) ? undefined : catalogFolder;
+  const catalogCwd = isCloneFolder(catalogFolder) ? undefined : catalogFolder;
   const catalog = useHarnessCatalog(catalogSource, clientSnapshot.catalog, undefined, catalogCwd);
   // A Cmd-T adoption reads the folder's harnesses again (the parked spare's read had no tab's roots); the
   // catalog keeps drawing until the new answer lands.
@@ -4937,7 +4939,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       // Back on This Mac the chip names This Mac's folder from before Cloud, not Cloud's.
       setProjectDraft(localDraftBeforeCloud.current.draft);
       localDraftBeforeCloud.current = undefined;
-    } else if (githubFolderRepo(projectDraft)) {
+    } else if (isCloneFolder(projectDraft)) {
       setProjectDraft("");
     }
     composerModeNow.current = mode;
@@ -4952,17 +4954,17 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // The person's own pick here stays; else Cloud starts where their last Cloud chat did (a GitHub repository, or a
     // folder of this Mac the host grants again), never the tab's folder's GitHub origin or No folder (cmux#53226).
     const own =
-      shown !== undefined && shown !== "" && (shown === pickedProject.current || (!late && githubFolderRepo(shown)));
+      shown !== undefined && shown !== "" && (shown === pickedProject.current || (!late && isCloneFolder(shown)));
     // A folder of this Mac is granted as a pick is, which only a chat not started yet takes.
     const last = own
       ? undefined
-      : cloudPickChoices(newTab?.cloudStartedProject).find((folder) => githubFolderRepo(folder) || freshRef.current);
+      : cloudPickChoices(newTab?.cloudStartedProject).find((folder) => isCloneFolder(folder) || freshRef.current);
     const fallback = cloudSourcePick(shown) ?? "";
     if (sandboxModeRows.mode !== "cloud") localDraftBeforeCloud.current = { draft: projectDraft };
     // A late answer changes nothing it does not name, nor the folder already shown.
     if (late && (last === undefined || last === shown)) return;
     if (last === undefined) setProjectDraft(fallback);
-    else if (githubFolderRepo(last)) {
+    else if (isCloneFolder(last)) {
       // The person's own pick from before: a Cloud start here records it again.
       pickedProject.current = last;
       setProjectDraft(last);
@@ -8481,7 +8483,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       // A GitHub repository from a new Cloud chat's folder menu (githubRepos.ts, `github:owner/name`) is
       // no folder on this Mac: the host has nothing to check, and the Cloud start sends it as its `cwd`. It
       // replaces a folder request still out (a pick, the grant of Cloud's remembered folder), as a newer pick does.
-      if (!peer && githubFolderRepo(cwd)) {
+      if (!peer && isCloneFolder(cwd)) {
         dropFolderRequest.current?.();
         folderPick.current += 1;
         // The ended request's question and any checkout under way go with it, as a deferred repository's do.
@@ -10595,6 +10597,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                   focusComposer={() => composerHandle.current?.focus()}
                                                                   // Quick Chat's panel stacks its composer below the transcript.
                                                                   dock={quick ? undefined : dock}
+                                                                  dockPending={
+                                                                    !quick && !childRows && !snapshot.listedSessions
+                                                                  }
                                                                   stackOutside={
                                                                     !quick && composerPlaceArm === "outside"
                                                                   }
@@ -10720,11 +10725,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                   onColdOpenShown={coldOpenShown}
                                                                   // Still reading the chat: what lands after a blank or partly blank
                                                                   // first paint fades in rather than popping (shared/loadFade.ts).
-                                                                  loading={
-                                                                    !childRows &&
-                                                                    snapshot.sessionId !== undefined &&
-                                                                    snapshot.chatRead !== true
-                                                                  }
+                                                                  loading={transcriptLoading(
+                                                                    snapshot,
+                                                                    transcriptRows.length,
+                                                                    Boolean(childRows),
+                                                                  )}
                                                                   afterLatest={
                                                                     childRows || snapshot.canLoadNewer
                                                                       ? undefined
@@ -10858,6 +10863,18 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const pinnedDrawn = useLeavingAsks(pinnedAsks, shownSessionId);
   const bottomStack = bottomAsks(liveBottomAsk, pinnedAsks.length, trustFold.present || pinnedDrawn.leaving.size > 0);
   const hasBottomAsk = bottomStack.holdsKeys;
+  // The folder question the next launch's first frame won't draw (one only this page's memory holds, or
+  // one folding away): the relaunch copy leaves it out, and the whole stack when it is the stack's only
+  // card, so the copy's dock is the live page's at the swap (it drew a 91 px ask the live page did not).
+  const trustTransient = trustFold.present && (!trustOpen || !trustAsk.drawnAtLaunch);
+  const trustOnlyTransient =
+    trustTransient &&
+    pinnedDrawn.asks.length === 0 &&
+    !hasPermissionGroups &&
+    !individualPermission &&
+    !childAsk &&
+    !secret &&
+    toolCards.length === 0;
   // A folder confirmation can be pending while the New Tab stays mounted. Keep the same ask in
   // that surface too: the regular composer is deliberately hidden behind the New Tab, so leaving
   // the ask there would strand the prompt with no Use or Cancel action.
@@ -10929,6 +10946,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     <div
       className="acpmux-permission acpmux-asks-stack"
       data-leaving={bottomStack.leaving || undefined}
+      /* Only the folder question, and the next launch won't draw it: the relaunch copy leaves the stack out. */
+      {...(trustOnlyTransient ? { [SNAPSHOT_TRANSIENT_ATTRIBUTE]: "" } : {})}
       /* Its card's tooltips open above it, over the transcript, not over the question (#56534). */
       data-tooltip-escape=""
     >
@@ -10945,7 +10964,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         />
       )}
       {trustFold.present && trustShown && (
-        <div ref={trustFold.ref} className="cv-fold acpmux-trust-fold" inert={!trustOpen || undefined}>
+        <div
+          ref={trustFold.ref}
+          className="cv-fold acpmux-trust-fold"
+          inert={!trustOpen || undefined}
+          /* The next launch's first frame won't draw this question (useFolderTrustAsk askDrawnAtLaunch):
+             the relaunch copy leaves it out, as the live page will (chatSnapshot/shared.ts). */
+          {...(trustTransient ? { [SNAPSHOT_TRANSIENT_ATTRIBUTE]: "" } : {})}
+        >
           <TrustAsk
             ask={trustShown}
             agent={snapshot.summary?.harness ? agentName(snapshot.summary.harness) : t("trust.agent")}
