@@ -1392,6 +1392,23 @@ class CountTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual((rows[0]["n"], rows[0]["sums"]["vmsDeleted"], rows[0]["sums"]["agentKeys"]), (2, 5, 2))
 
+    def test_count_covers_every_delete_paths_msg(self):
+        # interim coordinator 2026-11-29: the count must cover each delete path's line.
+        for needle in ("machine.reaped", "cloud.machine.test_reaped", "cloud.machine.evicted", "machine.reap_stranded",
+                       "cloud.carrier.delete", "cmux-vm agent reaper", "turn machine deleted"):
+            self.assertTrue(logs.count_needle_ok(needle), needle)
+        evicted = event({"level": "warn", "event": "cloud.machine.evicted", "stream": "team-object-1", "team": TEAM,
+                         "machine": VM, "reason": "idle", "evict_at": 1, "archive": None}, status=200)
+        stranded = event({"msg": "machine.reap_stranded", "mode": "warn", "why": "dirty", "team": TEAM, "machine": VM,
+                          "vm": "vm_provider_1"}, status=200)
+        head, rows = logs.count_totals({"cloud.machine.evicted": ([evicted], 1, 0),
+                                        "machine.reap_stranded": ([stranded], 1, 0)}, 1)
+        self.assertEqual(head["per_needle"]["cloud.machine.evicted"]["events"], 1)
+        self.assertEqual(head["per_needle"]["machine.reap_stranded"]["events"], 1)
+        got = {r["needle"]: {k: v for k, v in r.items() if k not in ("day", "needle", "n")} for r in rows}
+        self.assertEqual(got["cloud.machine.evicted"], {"event": "cloud.machine.evicted", "reason": "idle"})
+        self.assertEqual(got["machine.reap_stranded"], {"msg": "machine.reap_stranded", "mode": "warn", "why": "dirty"})
+
     def test_count_refuses_free_text_needles_and_more_than_seven_days(self):
         for inputs, want in (({"needles": "hunter2 words"}, "msg literals"),
                              ({"needles": "machine.reaped", "days": "8"}, "days: 1-7"),

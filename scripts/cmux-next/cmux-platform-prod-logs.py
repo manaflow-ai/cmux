@@ -321,6 +321,8 @@ PLATFORM_MSGS = frozenset({
     "machine.reap_deferred",
     "machine.reap_protected",
     "machine.reaped",
+    # Reaper.ts strandedHold: an expired machine the reaper held (or, in warn mode, would hold) because work was left.
+    "machine.reap_stranded",
     "machine.rejoin_retire_failed",
     "machine.repo_fetch",
     "machine.resize.guest_shape",
@@ -1282,7 +1284,7 @@ def snapshot_event(j):
 # (`cloud:<team>`, the Durable Object the alarm ran in) as a tag, and fixed words and ints. A machine's name, its
 # origin label and every time (created_at, expires_at, deleted_at, evict_at) are dropped.
 MACHINE_EVENTS = frozenset({"cloud.machine.test_reaped", "cloud.machine.test_reap_due", "cloud.machine.purged",
-                            "cloud.machine.evict_due"})
+                            "cloud.machine.evict_due", "cloud.machine.evicted"})
 MACHINE_EVENT_FIELDS = {"team": ID, "machine": ID, "reason": TOKEN, "status": TOKEN, "refused": TOKEN, "hours": INT}
 
 
@@ -1728,6 +1730,9 @@ def count_key(log):
     key, sums = {}, {}
     for k, v in log.items():
         if PUBLIC_FIELDS.get(k) == ID or WORK_MACHINE_FIELDS.get(k) == ID:
+            continue
+        if isinstance(v, str) and v.startswith("h:"):
+            # A tagged value (a machine object's stream) would split the count per object.
             continue
         if isinstance(v, (bool, str)):
             key[k] = v
