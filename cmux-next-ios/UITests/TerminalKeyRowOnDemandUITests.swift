@@ -50,8 +50,11 @@ final class TerminalKeyRowOnDemandUITests: XCTestCase {
         // cmux-next-ios/FlowSuite/README.md, from cmux#53325): its bottom edge is at or above the keyboard's top.
         XCTAssertLessThanOrEqual(key.frame.maxY, keyboard.frame.minY + 0.5,
                                  "the key row (\(key.frame)) overlaps the keyboard (\(keyboard.frame))")
-        XCTAssertGreaterThan(key.frame.minY, keyboard.frame.minY - 160,
-                             "the key row (\(key.frame)) floats far above the keyboard (\(keyboard.frame))")
+        // Classic's dock: the row sits on the composer (which grows with its draft), never floating
+        // up over terminal text.
+        XCTAssertLessThanOrEqual(key.frame.maxY, field.frame.minY, "the key row sits above the composer")
+        XCTAssertGreaterThan(key.frame.maxY, field.frame.minY - 60,
+                             "the key row (\(key.frame)) floats far above the composer (\(field.frame))")
 
         // Keyboard up, scroll the terminal up (a finger dragging down over the rows): the key row
         // stays (Leo, 2026-11-29: "when you scroll up it disappears").
