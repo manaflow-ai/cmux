@@ -170,7 +170,9 @@ pub fn agent_host_incompatible(
     };
     let details = json!({"ours": ours.json(), "theirs": theirs.json(), "update": side, "link": "agent-host", "hostBuild": host_build});
     let mut data = typed(recovery, details);
-    data["message"] = json!(message);
+    if let Some(fields) = data.as_object_mut() {
+        fields.insert("message".to_owned(), json!(message));
+    }
     (message, data)
 }
 
