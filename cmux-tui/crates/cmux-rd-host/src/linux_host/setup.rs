@@ -306,6 +306,26 @@ pub fn host_virtual_drop_in(display: u32) -> String {
     )
 }
 
+/// The X cookie of display `display` when it is the Cloud image's agent display: its Xvfb runs
+/// with `-auth ~/.cache/cmux-display/Xauthority-N` (web/scripts/cmux-vm-image/agent-tools.ts),
+/// and a headless `enable` that ran before that display was up picked the same number for the
+/// host ([`free_display`] saw no socket yet). The host then found the image's Xvfb on its
+/// display, did not start its own, and connected without a cookie: "Authorization required,
+/// but no authorization protocol specified". `None` with `XAUTHORITY` already set (the session's
+/// or `--xauthority`), a display that is not local, or no such cookie file.
+pub fn agent_display_xauthority(
+    display: Option<&str>,
+    xauthority: Option<&str>,
+    home: &Path,
+) -> Option<PathBuf> {
+    if xauthority.is_some_and(|x| !x.trim().is_empty()) {
+        return None;
+    }
+    let n = display_number(display?)?;
+    let cookie = home.join(".cache/cmux-display").join(format!("Xauthority-{n}"));
+    cookie.is_file().then_some(cookie)
+}
+
 /// Set in the host's environment by [`host_virtual_drop_in`]: the virtual display this host
 /// starts on demand.
 pub const VIRTUAL_DISPLAY_ENV: &str = "CMUX_VIRTUAL_DISPLAY";

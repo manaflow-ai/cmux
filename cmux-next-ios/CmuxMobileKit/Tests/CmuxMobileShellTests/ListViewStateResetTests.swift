@@ -1,3 +1,4 @@
+#if os(iOS)  // ShellLaunchOptions and its reset are iOS only: the kit's macOS swift test builds this file too.
 import CmuxMobileModel
 import Foundation
 import Testing
@@ -36,3 +37,4 @@ import Testing
         #expect(defaults.string(forKey: groupBy) == "folder")
     }
 }
+#endif

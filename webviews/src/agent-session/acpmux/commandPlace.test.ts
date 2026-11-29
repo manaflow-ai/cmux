@@ -27,7 +27,6 @@ test("--on takes the CLI's words before a command's arguments", () => {
 
 const started = {
   summary: true,
-  forkable: true,
   sideAvailable: true,
   canContinue: true,
   sideSessions: true,
@@ -37,7 +36,7 @@ const started = {
   cwd: "/work/app",
 };
 /// A chat tab with no turn yet: its first Send starts it, here or in Cloud.
-const unstarted = { ...started, summary: false, forkable: false, session: false, canContinue: false };
+const unstarted = { ...started, summary: false, session: false, canContinue: false };
 
 function owned(text: string) {
   const command = composerCommand(text);
@@ -56,7 +55,7 @@ test("/cd --on cloud in a new chat picks its folder for a Cloud start, read as /
   expect(cmuxCommandRefusal(cd.command, "--on vm ../lib", unstarted)).toBe("composer.cmuxOnPlace");
 });
 
-test("a started chat's /side and /cd --on cloud open New Cloud Chat; /fork and /continue say why not", () => {
+test("a started chat's /side, /fork and /cd --on cloud open New Cloud Chat; /continue says why not", () => {
   const withCloud = { ...started, cloudStart: true };
   expect(cmuxCommandRefusal(owned("/side").command, "--on cloud fix it", withCloud)).toBeUndefined();
   // A Cloud start needs nothing to fork: a chat with no finished turn still opens one.
@@ -76,11 +75,11 @@ test("a started chat's /side and /cd --on cloud open New Cloud Chat; /fork and /
   expect(cmuxCommandRefusal(owned("/side").command, "--on cloud fix", { ...unstarted, cloudStart: true })).toBe(
     "composer.cmuxSideUnavailable",
   );
-  for (const [text, args] of [
-    ["/fork", "--on cloud"],
-    ["/continue", "--on cloud codex"],
-  ] as const)
-    expect(cmuxCommandRefusal(owned(text).command, args, withCloud)).toBe("composer.cmuxOnCloudCarries");
+  expect(cmuxCommandRefusal(owned("/continue").command, "--on cloud codex", withCloud)).toBe(
+    "composer.cmuxOnCloudCarries",
+  );
+  // /fork is /side by another name (cmux#65863): `--on cloud` opens New Cloud Chat with its prompt.
+  expect(cmuxCommandRefusal(owned("/fork").command, "--on cloud fix", withCloud)).toBeUndefined();
 });
 
 test("--on here, a Cloud chat's --on cloud, and no --on keep each command as it was", () => {
