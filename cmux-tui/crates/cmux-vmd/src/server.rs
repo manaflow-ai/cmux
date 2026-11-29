@@ -10,11 +10,19 @@
 //! GET    /v1/machines/{id}/files?path=P      raw bytes
 //! PUT    /v1/machines/{id}/files?path=P      raw bytes (&mode=octal)
 //! POST   /v1/machines/{id}/exec       {program, args?, env?, cwd?, stdin? (b64), timeout_ms?}
-//! GET    /v1/machines/{id}/ports
+//! GET    /v1/machines/{id}/ports         open forwards: {ports: [{port, protocol, host_addr, url, ...}]}
+//! POST   /v1/machines/{id}/ports         {port, protocol?: "tcp"}: forward a guest port to the host
+//! DELETE /v1/machines/{id}/ports/{port}  close that forward
+//! POST   /v1/machines/{id}/quarantine   {reason}: drop all its traffic (it keeps running)
+//! POST   /v1/machines/{id}/release      undo a quarantine
+//! GET    /v1/abuse                    per machine: limits' drop counters, egress IP, quarantine
 //! GET    /v1/snapshots
 //! DELETE /v1/snapshots/{id}
 //! POST   /v1/snapshots/{id}/fork      same body as create (image ignored)
-//! GET    /v1/host                     capacity for placement: memory budget, machines by state, slots, disk
+//! GET    /v1/placement                counted capacity for cross-host placement (place.rs, vmd-capacity/v1)
+//! GET    /v1/host                     capacity for placement: memory budget, machines by state, slots, disk, draining
+//! POST   /v1/host/drain               {deadline_ms?}: refuse new work, write every machine to disk (reboot prep)
+//! POST   /v1/host/undrain             take work again (the drain outlives a reboot)
 //! GET    /healthz                     (no token)
 //! /v1/vms..., /v1/templates...        cmux-platform's own-host contract (ownhost.rs)
 //! ```
@@ -34,6 +42,7 @@ use base64::engine::general_purpose::STANDARD as B64;
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::forward::Forwards;
 use crate::host::{CreateRequest, ExecRequest, Host, VmdError};
 use crate::ownhost::OwnHost;
 
@@ -43,21 +52,41 @@ pub const MAX_BODY: usize = 192 * 1024 * 1024;
 #[derive(Clone)]
 struct AppState {
     host: Arc<Host>,
+    forwards: Arc<Forwards<Arc<Host>>>,
     token: Arc<str>,
 }
 
+/// The API with port forwards listening on loopback only.
 pub fn router(host: Arc<Host>, own: Arc<OwnHost>, token: String) -> Router {
-    let state = AppState { host, token: token.into() };
+    router_with_forward_bind(host, own, token, std::net::Ipv4Addr::LOCALHOST.into())
+}
+
+/// The API with port forwards listening on `forward_bind` (`--forward-bind`).
+pub fn router_with_forward_bind(
+    host: Arc<Host>,
+    own: Arc<OwnHost>,
+    token: String,
+    forward_bind: std::net::IpAddr,
+) -> Router {
+    let forwards = Forwards::new(host.clone(), forward_bind);
+    let state = AppState { host, forwards, token: token.into() };
     let api = Router::new()
         .route("/v1/machines", post(create).get(list))
         .route("/v1/machines/{id}", get(get_one).delete(remove))
         .route("/v1/host", get(host_capacity))
+        .route("/v1/host/drain", post(drain))
+        .route("/v1/host/undrain", post(undrain))
         .route("/v1/machines/{id}/pause", post(pause))
         .route("/v1/machines/{id}/resume", post(resume))
         .route("/v1/machines/{id}/snapshot", post(snapshot))
         .route("/v1/machines/{id}/files", get(read_file).put(write_file))
         .route("/v1/machines/{id}/exec", post(exec))
-        .route("/v1/machines/{id}/ports", get(ports))
+        .route("/v1/machines/{id}/ports", get(ports).post(open_port))
+        .route("/v1/machines/{id}/ports/{port}", delete(close_port))
+        .route("/v1/machines/{id}/quarantine", post(quarantine))
+        .route("/v1/machines/{id}/release", post(release))
+        .route("/v1/abuse", get(abuse))
+        .route("/v1/placement", get(placement))
         .route("/v1/snapshots", get(snapshots))
         .route("/v1/snapshots/{id}", delete(remove_snapshot))
         .route("/v1/snapshots/{id}/fork", post(fork))
@@ -136,11 +165,33 @@ async fn get_one(State(st): State<AppState>, Path(id): Path<String>) -> ApiResul
 
 async fn remove(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult {
     st.host.delete(&id).await?;
+    st.forwards.close_machine(&id);
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 async fn host_capacity(State(st): State<AppState>) -> ApiResult {
     Ok(Json(json!({"host": st.host.capacity()})).into_response())
+}
+
+#[derive(serde::Deserialize, Default)]
+struct DrainBody {
+    #[serde(default)]
+    deadline_ms: Option<u64>,
+}
+
+async fn drain(State(st): State<AppState>, body: Bytes) -> ApiResult {
+    let body = if body.is_empty() {
+        DrainBody::default()
+    } else {
+        serde_json::from_slice::<DrainBody>(&body)
+            .map_err(|e| VmdError::InvalidInput(format!("drain body: {e}")))?
+    };
+    let deadline = std::time::Duration::from_millis(body.deadline_ms.unwrap_or(300_000));
+    Ok(Json(json!({"host": st.host.drain(deadline).await?})).into_response())
+}
+
+async fn undrain(State(st): State<AppState>) -> ApiResult {
+    Ok(Json(json!({"host": st.host.undrain().await?})).into_response())
 }
 
 #[derive(Deserialize)]
@@ -172,6 +223,22 @@ async fn resume(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult
 async fn snapshot(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult {
     let (snapshot, timing) = st.host.snapshot(&id).await?;
     Ok((StatusCode::CREATED, Json(json!({"snapshot": snapshot, "timing": timing}))).into_response())
+}
+
+async fn placement(State(st): State<AppState>) -> ApiResult {
+    let facts = crate::place::HostFacts {
+        name: crate::place::kernel_hostname(),
+        accepting: !st.host.config().root.join(crate::place::DRAIN_FILE).exists(),
+        mem_total_mib: crate::place::mem_total_mib(),
+        threads: std::thread::available_parallelism().map_or(1, |n| n.get() as u64),
+        at_unix_ms: crate::fleet::now_ms(),
+    };
+    let record = crate::place::HostCapacity::from_books(
+        &st.host.capacity(),
+        &st.host.contract_capacity(),
+        &facts,
+    );
+    Ok(Json(record).into_response())
 }
 
 async fn snapshots(State(st): State<AppState>) -> ApiResult {
@@ -239,8 +306,68 @@ async fn exec(
 
 async fn ports(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult {
     st.host.get(&id)?;
-    // Inbound is denied by default and no forward API exists yet: nothing is exposed.
-    Ok(Json(json!({"ports": []})).into_response())
+    Ok(Json(json!({"ports": st.forwards.list(&id)})).into_response())
+}
+
+#[derive(Deserialize)]
+struct OpenPort {
+    port: u16,
+    #[serde(default)]
+    protocol: Option<String>,
+}
+
+async fn open_port(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<OpenPort>,
+) -> ApiResult {
+    match req.protocol.as_deref() {
+        None | Some("tcp") => {}
+        Some(p) => {
+            return Err(VmdError::InvalidInput(format!("only tcp is forwarded, not {p}")).into());
+        }
+    }
+    let info = st.forwards.open(&id, req.port).await?;
+    Ok((StatusCode::CREATED, Json(info)).into_response())
+}
+
+async fn close_port(
+    State(st): State<AppState>,
+    Path((id, port)): Path<(String, u16)>,
+) -> ApiResult {
+    st.host.get(&id)?;
+    if st.forwards.close(&id, port) {
+        Ok(StatusCode::NO_CONTENT.into_response())
+    } else {
+        Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "forward_not_found",
+            format!("no forward of port {port}"),
+        ))
+    }
+}
+
+#[derive(Deserialize)]
+struct QuarantineBody {
+    reason: String,
+}
+
+async fn quarantine(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<QuarantineBody>,
+) -> ApiResult {
+    let m = st.host.quarantine(&id, &body.reason).await?;
+    Ok(Json(m).into_response())
+}
+
+async fn release(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    let m = st.host.release(&id).await?;
+    Ok(Json(m).into_response())
+}
+
+async fn abuse(State(st): State<AppState>) -> ApiResult {
+    Ok(Json(st.host.abuse().await?).into_response())
 }
 
 #[cfg(test)]

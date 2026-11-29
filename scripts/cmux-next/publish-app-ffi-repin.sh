@@ -58,6 +58,9 @@ rate_limited() {
   error_lines "$1" | grep -qiE 'rate limit|abuse detection|submitted too quickly' && return 0
   [[ "$status" == 403 && "$(header "$1.headers" x-ratelimit-remaining)" == 0 ]]
 }
+# The job's deadline (JOB_END_EPOCH): no rate-limit wait sleeps into the runner's kill.
+[ -f "$(dirname "${BASH_SOURCE[0]}")/../ci/job_deadline.sh" ] && . "$(dirname "${BASH_SOURCE[0]}")/../ci/job_deadline.sh"
+type job_deadline_fits >/dev/null 2>&1 || job_deadline_fits() { return 0; }
 # rate_limit_wait HEADERS ATTEMPT: sets wait_s and wait_why for the next ask, or fails when the run's bound is spent
 # or the limit lifts after it.
 rate_limit_wait() {
@@ -87,6 +90,10 @@ rate_limit_wait() {
   fi
   if ((left <= 0 || wait_s > left)); then
     wait_why="$wait_why, past this run's ${rate_limit_max}s rate-limit wait (${waited}s waited)"
+    return 1
+  fi
+  if ! job_deadline_fits "$wait_s" "re-pin GitHub read ($wait_why)" 2>/dev/null; then
+    wait_why="$wait_why, past the job's deadline (JOB_END_EPOCH)"
     return 1
   fi
   echo $((waited + wait_s)) >"$rate_limit_waited"
@@ -182,7 +189,7 @@ same_inputs() { # same_inputs A B: exit 0 when the app FFI inputs of commits A a
 previous="$(remote_head "$branch")"
 # The pin at the re-pin branch's head (fetched, since its signed commit may be newer than this checkout).
 pr_pin="" pr_sum=""
-if [[ -n "$previous" ]] && git fetch --quiet --no-tags origin "$previous" 2>/dev/null; then
+if [[ -n "$previous" ]] && git fetch --no-recurse-submodules --quiet --no-tags origin "$previous" 2>/dev/null; then
   pr_dir="$(mktemp -d)"
   # A head without a canonical pin file (one from before the pin moved to app-ffi-pin.json) pins nothing here.
   if git show "$previous:$manifest" >"$pr_dir/Package.swift" 2>/dev/null &&
@@ -626,7 +633,7 @@ for file in "$pin_file" "$manifest"; do
   if ! git diff --quiet "$tip" -- "$file"; then put_file "$file"; fi
 done
 [[ "$pin_commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no signed pin commit" >&2; exit 1; }
-git fetch --no-tags origin "$pin_commit"
+git fetch --no-recurse-submodules --no-tags origin "$pin_commit"
 # The re-pin PR is a stack blocker: every PR that needs the new FFI, and every app build, waits on it landing. The
 # `stack-blocker` label puts its Mac jobs on the nightly slot (scripts/ci/side_lane_placement.py STACK_SLOT) and ranks
 # them right after nightly in glaeda's runner hook, which reads labels from the event payload, so the label goes on an

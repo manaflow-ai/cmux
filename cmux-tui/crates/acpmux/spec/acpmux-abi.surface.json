@@ -1,5 +1,5 @@
 {
-  "revision": 2,
+  "revision": 3,
   "surface": {
     "event:_acpmux/admission_waiting": {
       "/*untyped*": {
@@ -1451,6 +1451,9 @@
         "required": true
       },
       "/session/tags/*": {
+        "ty": "string"
+      },
+      "/session/taint": {
         "ty": "string"
       },
       "/session/timeBreakdown": {
@@ -14426,12 +14429,6 @@
         "nullable": true
       }
     },
-    "request:_acpmux/host_overload": {
-      "/*untyped*": {
-        "ty": "json",
-        "nullable": true
-      }
-    },
     "request:_acpmux/hunk_summary": {
       "/*untyped*": {
         "ty": "json",
@@ -15162,6 +15159,12 @@
         "nullable": true
       }
     },
+    "request:_acpmux/last_replies": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "request:_acpmux/ledger": {
       "/*untyped*": {
         "ty": "json",
@@ -15235,6 +15238,12 @@
         "nullable": true
       }
     },
+    "request:_acpmux/machine_echo": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "request:_acpmux/machine_enroll": {
       "/*untyped*": {
         "ty": "json",
@@ -15260,6 +15269,12 @@
       }
     },
     "request:_acpmux/machine_leave_if_auto": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "request:_acpmux/machine_ports_call": {
       "/*untyped*": {
         "ty": "json",
         "nullable": true
@@ -35407,6 +35422,9 @@
       "/data/session/tags/*": {
         "ty": "string"
       },
+      "/data/session/taint": {
+        "ty": "string"
+      },
       "/data/session/timeBreakdown": {
         "ty": "object",
         "nullable": true
@@ -36911,12 +36929,6 @@
         "nullable": true
       }
     },
-    "response:_acpmux/host_overload": {
-      "/data/*untyped*": {
-        "ty": "json",
-        "nullable": true
-      }
-    },
     "response:_acpmux/hunk_summary": {
       "/data/*untyped*": {
         "ty": "json",
@@ -37013,6 +37025,12 @@
         "nullable": true
       }
     },
+    "response:_acpmux/last_replies": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "response:_acpmux/ledger": {
       "/data/*untyped*": {
         "ty": "json",
@@ -37098,6 +37116,12 @@
         "nullable": true
       }
     },
+    "response:_acpmux/machine_echo": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "response:_acpmux/machine_enroll": {
       "/data/*untyped*": {
         "ty": "json",
@@ -37123,6 +37147,12 @@
       }
     },
     "response:_acpmux/machine_leave_if_auto": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:_acpmux/machine_ports_call": {
       "/data/*untyped*": {
         "ty": "json",
         "nullable": true
@@ -38772,6 +38802,9 @@
         "required": true
       },
       "/data/tags/*": {
+        "ty": "string"
+      },
+      "/data/taint": {
         "ty": "string"
       },
       "/data/timeBreakdown": {
@@ -40641,6 +40674,9 @@
         "required": true
       },
       "/data/sessions/*/tags/*": {
+        "ty": "string"
+      },
+      "/data/sessions/*/taint": {
         "ty": "string"
       },
       "/data/sessions/*/timeBreakdown": {
@@ -42679,6 +42715,9 @@
         "required": true
       },
       "/data/sessions/*/tags/*": {
+        "ty": "string"
+      },
+      "/data/sessions/*/taint": {
         "ty": "string"
       },
       "/data/sessions/*/timeBreakdown": {
