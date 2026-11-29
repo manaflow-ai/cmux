@@ -14,6 +14,7 @@ fn key(harness: &str) -> PoolKey {
         preset: None,
         args: Vec::new(),
         system_prompt_sha256: None,
+        binding: None,
         auth: String::new(),
         account: None,
         binding: None,
