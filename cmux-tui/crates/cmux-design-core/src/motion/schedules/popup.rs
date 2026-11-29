@@ -69,7 +69,7 @@ pub enum PopupEffect {
     /// `Motion.setModel`: the layer's model value for `key`.
     SetModel { key: &'static str, value: Value },
     /// The animation added under `key`.
-    AddAnimation { key: &'static str, animation: Anim },
+    AddAnimation { key: &'static str, animation: Box<Anim> },
     /// Run the completion: now, or when the transaction the animations were added in ends.
     Complete { at_transaction_end: bool },
 }
@@ -144,7 +144,7 @@ fn set_timed(
     animation.timing = Some(FADE_CURVE);
     animation.from = Some(start);
     animation.to = Some(value);
-    effects.push(PopupEffect::AddAnimation { key, animation });
+    effects.push(PopupEffect::AddAnimation { key, animation: Box::new(animation) });
 }
 
 /// `closePopup(pivot:completion:)` (Motion+Popup.swift:51-76): the card fades out while it

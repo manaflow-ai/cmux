@@ -29,7 +29,7 @@ pub fn wiggle(policy: &MotionPolicy, center: Point, angle: f64, phase: f64) -> O
     wiggle.values = [-angle, angle, -angle].iter().map(|&a| json!(turn(center, a))).collect();
     wiggle.timings = vec![Timing::EaseInEaseOut, Timing::EaseInEaseOut];
     wiggle.duration = period;
-    wiggle.time_offset = Some(period * phase.max(0.).min(1.));
+    wiggle.time_offset = Some(period * phase.clamp(0., 1.));
     wiggle.repeat_forever = true;
     wiggle.removed_on_completion = false;
     Some(wiggle)
