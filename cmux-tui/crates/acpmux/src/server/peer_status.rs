@@ -115,6 +115,13 @@ pub(crate) async fn host_health_with(
     // What `_acpmux/autocloud_enroll` saved wins over the settings key (`Enrollment::resolve`).
     let saved = hub.config.read().await.auto_cloud_enroll.clone();
     v.set("autoCloud", json!(crate::autocloud_enroll::report_now(saved.as_ref())));
+    // A Claude session started here from another machine would fail at create with no sign-in
+    // (`claude_cloud_auth::remote_sign_in_missing`): said only when so, so an older reader and a
+    // host that can run one read the same. The automatic pick leaves the host out of a Claude
+    // start (`placement::claude_signin_refusal`).
+    if crate::claude_cloud_auth::remote_sign_in_missing_here() {
+        v.set("signIn", json!({"claude": {"remote": false}}));
+    }
     // What the machine health loop found wrong and could not fix
     // (`machine_health.rs`); none on a machine without the loop.
     if let Some(problems) = super::machine_health::problems().await {
