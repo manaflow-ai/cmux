@@ -82,6 +82,78 @@ import Testing
                                        minOffset: -103, maxOffset: 10_000) == Self.offset)
     }
 
+    /// `target` as the list calls it, for a field at `screenY` on the recording's list (932 pt over an 83 pt
+    /// tab bar, the New Task room 68 pt).
+    static func target(screenY: CGFloat, keyboardTop: CGFloat?, docked: Bool?, focused: Bool) -> CGFloat? {
+        FeedReplyReveal.target(field: field(screenY: screenY), offset: offset, visibleTop: visibleTop, keyboardTop: keyboardTop,
+                               docked: docked, focused: focused, listBottom: offset + 932, systemInset: 83, ownInset: 68,
+                               minOffset: -103, maxOffset: 10_000)
+    }
+
+    @Test func withNoDockedKeyboardTheFieldWithTheKeyboardStillComesIntoView() {
+        // A hardware keyboard: a frame came and none covers the list. The field at 760-800 has the keyboard,
+        // under the New Task room (from 781): up until it ends 12 pt above the room.
+        let y = Self.target(screenY: 760, keyboardTop: nil, docked: false, focused: true)
+        #expect(y == Self.offset + 800 - (781 - FeedReplyReveal.gap))
+        // A field that does not have the keyboard stays where it is.
+        #expect(Self.target(screenY: 760, keyboardTop: nil, docked: false, focused: false) == nil)
+    }
+
+    @Test func beforeTheKeyboardsFirstFrameNothingMoves() {
+        // Reply was tapped and the field, low under the New Task room, took the keyboard, whose first frame
+        // has not come yet: the list waits for it. Moving for no keyboard here came ahead of the keyboard's
+        // own move (e072f717 traced `keyboard none offset 735->771`, 36 pt, before the keyboard's frame).
+        #expect(Self.target(screenY: 760, keyboardTop: nil, docked: nil, focused: true) == nil)
+        // Its frame then says it is docked: the field moves to 12 pt above its top.
+        #expect(Self.target(screenY: 760, keyboardTop: Self.keyboardTop, docked: true, focused: true) == Self.offset + 800 - (585 - FeedReplyReveal.gap))
+    }
+
+    @Test func aDockedKeyboardMovesOnlyACoveredField() {
+        #expect(Self.target(screenY: 418, keyboardTop: Self.keyboardTop, docked: true, focused: true) == nil)
+        #expect(Self.target(screenY: 689, keyboardTop: Self.keyboardTop, docked: true, focused: false) == Self.offset + 729 - (585 - FeedReplyReveal.gap))
+    }
+
+    @Test func theAskLastsOneKeyboardFrame() {
+        var ask = FeedReplyAsk()
+        ask.ask("a")
+        #expect(ask.keyboardFrame(docked: true, focused: nil) { _ in true } == "a")
+        // A later keyboard (another field's, or after this one went down and up) does not move to row a.
+        #expect(ask.keyboardFrame(docked: true, focused: nil) { _ in true } == nil)
+    }
+
+    @Test func theAskEndsWithItsRowsUpdate() {
+        // A keyboard already up (another row's reply) posts no frame for this Reply: once the row's update
+        // ended, a later keyboard frame does not move the list back to it.
+        var ask = FeedReplyAsk()
+        ask.ask("a")
+        ask.updateEnded("b")
+        #expect(ask.row == "a")
+        ask.updateEnded("a")
+        #expect(ask.keyboardFrame(docked: true, focused: nil) { _ in true } == nil)
+    }
+
+    @Test func aClosedReplyIsNeverShown() {
+        // Reply, then Reply again (cancelled) before the keyboard's frame: the frame shows nothing.
+        var ask = FeedReplyAsk()
+        ask.ask("a")
+        #expect(ask.keyboardFrame(docked: true, focused: nil) { $0 != "a" } == nil)
+        // Closing a reply drops the ask at once.
+        ask.ask("a")
+        ask.ask(nil)
+        #expect(ask.row == nil)
+    }
+
+    @Test func theFieldWithTheKeyboardComesFirst() {
+        var ask = FeedReplyAsk()
+        ask.ask("a")
+        #expect(ask.keyboardFrame(docked: true, focused: "b") { _ in true } == "b")
+        // No docked keyboard: only the field that has it, never the ask alone.
+        ask.ask("a")
+        #expect(ask.keyboardFrame(docked: false, focused: nil) { _ in true } == nil)
+        ask.ask("a")
+        #expect(ask.keyboardFrame(docked: false, focused: "a") { _ in true } == "a")
+    }
+
     @Test func theKeyboardReplacesTheNewTaskRoom() {
         // No keyboard: the New Task button's room.
         #expect(FeedReplyReveal.bottomInset(keyboardUp: false, covered: 0, systemInset: 83, room: 68) == 68)
