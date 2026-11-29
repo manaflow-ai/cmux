@@ -36,8 +36,7 @@
       "Verify signed app SSH daemon contract",
       "Verify version surfaces",
       "Wait for the build commit's tree-commit marker",
-      "Wait through GitHub API rate limits in this job's gh calls",
-      "libghostty-vt Zig packages are covered by the notices"
+      "Wait through GitHub API rate limits in this job's gh calls"
     ]
   },
   "workflows": {
@@ -48,7 +47,7 @@
         "Init the ghostty-next submodule (libghostty-vt for cmux-tui-core)": {"plumbing": true},
         "Install zig": {"plumbing": true},
         "Set up pinned cmux-tui Rust": {"plumbing": true},
-        "Every Discover listing installs and shows something, on the build commit": {"pr": "cmux-next-guards.yml:app-store-shelf-pr:Every Discover listing installs and shows something", "note": "the same check on every pull request head that touches a shelf input, landing heads included (cmux#61435; cmux#46903's red was found here); a red here reds the run and files report-nightly-shelf-red, it holds no publish"},
+        "Every Discover listing installs and shows something, on the build commit": {"table": "app-store-shelf", "note": "app-store-shelf-pr in cmux-next-guards.yml and the step table run the same check on every pull request head that touches a shelf input, landing heads included (cmux#61435; cmux#46903's red was found here); a red here reds the run and files report-nightly-shelf-red, it holds no publish"},
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"}},
       "nightly-next-pkg": {
         "Hold the whole Mac before any credential": {"pr": "ci-guards.yml:workflow-guard-tests:Validate a signing job on an owned Mac holds the whole Mac and deletes its keychain"},
@@ -108,7 +107,7 @@
         "Key the Ghostty CLI helper cache": {"plumbing": true, "note": "hashes the helper cache manifest inputs into the actions/cache key; no product check. tests/test_nightly_ghostty_helper_cache.py holds the key to the script's manifest"},
         "Build Ghostty CLI helper": {"nightly_only": "zig builds the Ghostty CLI helper for macOS (universal or arm64) and checks it with lipo on a Mac; ci-macos.yml swift-package-tests builds it only for pull requests into main (ci.yml's static-preflight skips feat-cmux-next)"},
         "Build the cmux-next source archive": {"nightly_only": "zig fetches every Ghostty and ghostty-next package on the macOS helper runner (network, minutes); a new package without a pinned license shows only here. The collector and verifier run on fixtures in cmux-next-guards.yml:static-checks:The nightly's Ghostty license checks pass on fixtures; cmux-next-source-archive.yml runs it for real on ghosttykit-pin/** pushes"},
-        "libghostty-vt Zig packages are covered by the notices": {"pr": "cmux-next-guards.yml:static-checks:The nightly's Ghostty license checks pass on fixtures", "note": "check_ghostty_vt_notices.py --license-manifest on fixture manifests; the real manifests come from the source archive"},
+        "libghostty-vt Zig packages are covered by the notices": {"table": "vt-notices", "note": "the link-graph and package-notices checks this step makes run on a landing head that moves the gitlink or the notices (cmux#65567 moved ghostty-next without its graph; 7 nightlies failed 2026-11-29); the real manifests still come from the source archive"},
         "Strip the Ghostty CLI helper": {"nightly_only": "Apple strip -S -x of the Zig-built helper (the pass prepare-nightly-variant made, now on Linux); only the nightly builds this helper for macOS"}},
       "build-nightly-app": {
         "Start building in-tree acpmux for the compilation cache": {"pr": "cmux-next.yml:cmux-scheme-compile:Build in-tree acpmux for the app bundle", "note": "split into a start and a finish step around the other build steps (#56668)"},
@@ -568,7 +567,7 @@
         "Restore the Ghostty CLI helper": {"plumbing": true, "note": "restore-only actions/cache of the helper nightly-next-one saves, keyed by the helper manifest; no product check"},
         "Build Ghostty CLI helper": {"nightly_only": "zig builds the Ghostty CLI helper for macOS (universal or arm64) and checks it with lipo on a Mac; ci-macos.yml swift-package-tests builds it only for pull requests into main (ci.yml's static-preflight skips feat-cmux-next)"},
         "Build the cmux-next source archive": {"nightly_only": "zig fetches every Ghostty and ghostty-next package on the macOS helper runner (network, minutes); a new package without a pinned license shows only here. The collector and verifier run on fixtures in cmux-next-guards.yml:static-checks:The nightly's Ghostty license checks pass on fixtures; cmux-next-source-archive.yml runs it for real on ghosttykit-pin/** pushes"},
-        "libghostty-vt Zig packages are covered by the notices": {"pr": "cmux-next-guards.yml:static-checks:The nightly's Ghostty license checks pass on fixtures", "note": "check_ghostty_vt_notices.py --license-manifest on fixture manifests; the real manifests come from the source archive"},
+        "libghostty-vt Zig packages are covered by the notices": {"table": "vt-notices", "note": "the link-graph and package-notices checks this step makes run on a landing head that moves the gitlink or the notices (cmux#65567 moved ghostty-next without its graph; 7 nightlies failed 2026-11-29); the real manifests still come from the source archive"},
         "Take the prebuilt app": {"plumbing": true, "note": "nightly_prebuild.py take: waits, bounded, for the compile-only guest's app or compiles here; tests/test_nightly_prebuild.py"},
         "Start Release DerivedData empty": {"plumbing": true},
         "Compute Xcode compilation cache key": {"plumbing": true},
@@ -611,7 +610,7 @@
         "Build Ghostty CLI helper": {"nightly_only": "zig builds the Ghostty CLI helper for macOS (universal or arm64) and checks it with lipo on a Mac; ci-macos.yml swift-package-tests builds it only for pull requests into main (ci.yml's static-preflight skips feat-cmux-next)"},
         "Build the cmux-next source archive": {"nightly_only": "zig fetches every Ghostty and ghostty-next package on the macOS helper runner (network, minutes); a new package without a pinned license shows only here. The collector and verifier run on fixtures in cmux-next-guards.yml:static-checks:The nightly's Ghostty license checks pass on fixtures; cmux-next-source-archive.yml runs it for real on ghosttykit-pin/** pushes"},
         "Mark the kept Zig package cache complete": {"plumbing": true, "note": "zig-cache-kept.sh mark after the source archive fetched every package of the key; tests/test_nightly_next_one_job.py"},
-        "libghostty-vt Zig packages are covered by the notices": {"pr": "cmux-next-guards.yml:static-checks:The nightly's Ghostty license checks pass on fixtures", "note": "check_ghostty_vt_notices.py --license-manifest on fixture manifests; the real manifests come from the source archive"},
+        "libghostty-vt Zig packages are covered by the notices": {"table": "vt-notices", "note": "the link-graph and package-notices checks this step makes run on a landing head that moves the gitlink or the notices (cmux#65567 moved ghostty-next without its graph; 7 nightlies failed 2026-11-29); the real manifests still come from the source archive"},
         "Take the prebuilt app": {"plumbing": true, "note": "nightly_prebuild.py take: waits, bounded, for the compile-only guest's app or compiles here; tests/test_nightly_prebuild.py"},
         "Start Release DerivedData empty": {"plumbing": true},
         "Compute Xcode compilation cache key": {"plumbing": true},
@@ -682,7 +681,7 @@
         "Build Ghostty CLI helper": {"nightly_only": "zig builds the Ghostty CLI helper for macOS (universal or arm64) and checks it with lipo on a Mac; ci-macos.yml swift-package-tests builds it only for pull requests into main (ci.yml's static-preflight skips feat-cmux-next)"},
         "Build the cmux-next source archive": {"nightly_only": "zig fetches every Ghostty and ghostty-next package on the macOS helper runner (network, minutes); a new package without a pinned license shows only here. The collector and verifier run on fixtures in cmux-next-guards.yml:static-checks:The nightly's Ghostty license checks pass on fixtures; cmux-next-source-archive.yml runs it for real on ghosttykit-pin/** pushes"},
         "Mark the kept Zig package cache complete": {"plumbing": true, "note": "zig-cache-kept.sh mark after the source archive fetched every package of the key; tests/test_nightly_next_one_job.py"},
-        "libghostty-vt Zig packages are covered by the notices": {"pr": "cmux-next-guards.yml:static-checks:The nightly's Ghostty license checks pass on fixtures", "note": "check_ghostty_vt_notices.py --license-manifest on fixture manifests; the real manifests come from the source archive"},
+        "libghostty-vt Zig packages are covered by the notices": {"table": "vt-notices", "note": "the link-graph and package-notices checks this step makes run on a landing head that moves the gitlink or the notices (cmux#65567 moved ghostty-next without its graph; 7 nightlies failed 2026-11-29); the real manifests still come from the source archive"},
         "Take the prebuilt app": {"plumbing": true, "note": "nightly_prebuild.py take: waits, bounded, for the compile-only guest's app or compiles here; tests/test_nightly_prebuild.py"},
         "Install the prebuilt app": {"plumbing": true},
         "Sign the prebuilt app's store packages": {"plumbing": true, "note": "prebuild-sign-store.sh: the compile guest holds no store key, so the signer signs the prebuilt app's AppPlatform/store packages in place with store-package-sign.py before codesign"},
