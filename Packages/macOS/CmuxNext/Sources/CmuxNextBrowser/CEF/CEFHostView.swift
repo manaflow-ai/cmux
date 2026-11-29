@@ -649,7 +649,7 @@ final class CEFTabContentView: NSView, PaneMotionSettling, PaneResizeGestureFoll
     /// the page's own background beside it. It lays out once when the drag lands. Only a plain page
     /// holds: a docked DevTools, a side panel or a device fit lay out as before.
     ///
-    /// With `dragResize` at `resizeSync` or `motion.frameOwner.pages` on (S5, fork API 27) the page lays out live instead
+    /// With `dragResize` at `resizeSync` or `motion.frameOwner.pages` on (S5, fork API 27) the page lays out live
     /// and trails its pane: a page window over the pane (the page's, a docked DevTools') waits for its frame at the new
     /// size only when `CMUX_CEF_DRAG_RESIZE_SYNC_MS` gives it a deadline (`CEFLayerHosting.paneResizeDrag`).
     func paneResizeGestureDidChange(active: Bool) {
