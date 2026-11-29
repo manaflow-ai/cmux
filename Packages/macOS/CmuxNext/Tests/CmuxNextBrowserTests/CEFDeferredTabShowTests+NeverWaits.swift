@@ -13,10 +13,9 @@ import Testing
 /// asks the commit to wait no longer than it would for no page, so the change shows in the next display frame. The page
 /// trails its pane instead.
 extension CEFDeferredTabShowTests {
-    /// Each change a pane commit makes to the page's pane: a zoom (larger on both sides), the close of a neighbour
-    /// (larger on one), an unzoom and a split (smaller).
-    @Test(arguments: [CGSize(width: 480, height: 120), CGSize(width: 480, height: 0), CGSize(width: 0, height: 300),
-                      CGSize(width: -200, height: 0), CGSize(width: 0, height: -150)])
+    /// Each change a pane commit makes that grows the page's pane: a zoom (larger on both sides) and the close of a
+    /// neighbour (larger on one side, each way). A shrink draws nothing ahead (`aShrinkingCommitDrawsNothingAhead`).
+    @Test(arguments: [CGSize(width: 480, height: 120), CGSize(width: 480, height: 0), CGSize(width: 0, height: 300)])
     func aPaneCommitOverAStalledPageIsReadyInItsOwnTurn(change: CGSize) throws {
         let (runtime, root) = try Self.runtime()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -35,9 +34,9 @@ extension CEFDeferredTabShowTests {
     }
 
     /// A zoom over the stalled page still gives the page its zoomed size in the change's own turn, clipped to its old
-    /// pane until the zoom shows, so a page that is only slow lays out as early as it can. The zoom shows in the next
-    /// frame whatever the page did, and the page's hold ends there.
-    @Test func aZoomOverAStalledPageSizesItAheadAndShowsInTheNextFrame() throws {
+    /// pane until the zoom shows, so a page that is only slow lays out as early as it can. It is ready in that turn, so
+    /// the zoom shows at the next frame whatever the page did; its hold ends when its container takes the zoomed size.
+    @Test func aZoomOverAStalledPageSizesItAheadAndEndsItsHoldWhenTheZoomShows() throws {
         let (runtime, root) = try Self.runtime()
         defer { try? FileManager.default.removeItem(at: root) }
         let (host, first, window, answers, frames) = try Self.zoomablePage(runtime)
