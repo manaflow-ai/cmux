@@ -255,9 +255,11 @@ pub(super) fn write_durable(path: &Path, bytes: &[u8], replace: bool) -> Result<
         drop(file);
         check()?;
         if replace {
-            crate::home_fs::rename(&temp, path)?;
+            crate::home_fs::rename(&temp, path)
+                .with_context(|| format!("rename {} over {}", temp.display(), path.display()))?;
         } else {
-            crate::home_fs::hard_link(&temp, path)?;
+            crate::home_fs::hard_link(&temp, path)
+                .with_context(|| format!("link {} to {}", path.display(), temp.display()))?;
         }
         Ok(())
     })();

@@ -770,6 +770,11 @@ fn an_agent_leaves_no_process_behind_when_it_exits() {
 
 /// A running agent and what it started end with the daemon even when the
 /// daemon is killed outright: the agent's job is kill-on-close.
+///
+/// The pings are told apart by pid. `acpmux new` still waits on its session when its daemon
+/// dies, and like every client it starts the home's next daemon (`daemon/connect.rs`), which
+/// starts the agent again: those pings are the new daemon's (run 46294394891 showed them under
+/// `daemon run --ready-fd`, parent `acpmux new`), not survivors of the killed one.
 #[test]
 fn a_killed_daemon_takes_its_agents_with_it() {
     let _spawns = spawns();
@@ -790,22 +795,63 @@ fn a_killed_daemon_takes_its_agents_with_it() {
         .expect("spawn acpmux new");
     // The session's agent and the harness's model probe each run both.
     let running = wait_pings_by(&marker, |n| n >= 2, Duration::from_secs(30));
+    let pings = ping_pids(&marker);
     let before = process_tree(&marker);
-    let daemon_pid = daemon.child.id();
     daemon.child.kill().unwrap();
     let _ = daemon.child.wait();
-    let left = wait_pings(&marker, 0, Duration::from_secs(20));
-    let after = if left == 0 { String::new() } else { process_tree(&marker) };
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut left = alive(&pings);
+    while !left.is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(300));
+        left = alive(&pings);
+    }
+    let after = if left.is_empty() { String::new() } else { process_tree(&marker) };
+    // Then the daemon `new` started in its place, and its agents.
     let _ = new.kill();
     let _ = new.wait();
+    let _ = acpmux_agents(&exe, &home).arg("shutdown").output();
+    let rest = wait_pings(&marker, 0, Duration::from_secs(20));
     assert!(running >= 2, "the agent and its background ping did not start:\n{}", daemon.log());
-    assert_eq!(
-        left,
-        0,
-        "processes of a killed daemon's agent survived:\n{}\ndaemon pid {daemon_pid}\nbefore the kill:\n{before}\nafter:\n{after}",
+    assert!(
+        left.is_empty(),
+        "processes of a killed daemon's agent survived: {left:?} of {pings:?}\n{}\nbefore the kill:\n{before}\nafter:\n{after}",
         daemon.log()
     );
+    assert_eq!(
+        rest,
+        0,
+        "the replacement daemon's agents outlived its shutdown:\n{}",
+        process_tree(&marker)
+    );
     let _ = std::fs::remove_dir_all(&home);
+}
+
+/// The pids of the pings with `marker` running now.
+fn ping_pids(marker: &str) -> Vec<u32> {
+    let script = format!(
+        "Get-CimInstance Win32_Process -Filter \"Name='PING.EXE'\" | Where-Object {{ $_.CommandLine -like '*{marker}*' }} | ForEach-Object {{ $_.ProcessId }}"
+    );
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output()
+        .expect("run powershell");
+    String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.trim().parse().ok()).collect()
+}
+
+/// Which of `pids` still run as a ping (a reused pid of another program is not one).
+fn alive(pids: &[u32]) -> Vec<u32> {
+    if pids.is_empty() {
+        return Vec::new();
+    }
+    let list = pids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+    let script = format!(
+        "Get-CimInstance Win32_Process -Filter \"Name='PING.EXE'\" | Where-Object {{ @({list}) -contains $_.ProcessId }} | ForEach-Object {{ $_.ProcessId }}"
+    );
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output()
+        .expect("run powershell");
+    String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.trim().parse().ok()).collect()
 }
 
 /// Stopping a running agent asks first: its process group gets Ctrl+Break

@@ -708,28 +708,33 @@ fn refuse_extended_acl(_file: &std::fs::File, _path: &Path) -> Result<()> {
 /// directory an older build made with inherited wider permissions.
 #[cfg(windows)]
 pub(crate) fn private_state_dir(dir: &Path) -> Result<()> {
-    crate::owner_only::private_dir(dir)?;
+    crate::owner_only::private_dir(dir)
+        .with_context(|| format!("private state directory {}", dir.display()))?;
     Ok(())
 }
 
 #[cfg(windows)]
 pub(crate) fn private_state_file(path: &Path) -> Result<std::fs::File> {
-    Ok(crate::owner_only::open_read(path)?)
+    crate::owner_only::open_read(path)
+        .with_context(|| format!("open private state file {}", path.display()))
 }
 
 #[cfg(windows)]
 pub(crate) fn private_state_rw(path: &Path) -> Result<std::fs::File> {
-    Ok(crate::owner_only::open_rw(path)?)
+    crate::owner_only::open_rw(path)
+        .with_context(|| format!("open private state file {}", path.display()))
 }
 
 #[cfg(windows)]
 pub(crate) fn private_state_create_new(path: &Path) -> Result<std::fs::File> {
-    Ok(crate::owner_only::create_new(path)?)
+    crate::owner_only::create_new(path)
+        .with_context(|| format!("create private state file {}", path.display()))
 }
 
 #[cfg(windows)]
 pub(crate) fn private_state_append(path: &Path) -> Result<std::fs::File> {
-    Ok(crate::owner_only::open_append(path)?)
+    crate::owner_only::open_append(path)
+        .with_context(|| format!("open private state file {}", path.display()))
 }
 
 /// Unix socket path, by the rule every host and client shares
