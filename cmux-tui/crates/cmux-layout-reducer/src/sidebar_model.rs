@@ -153,6 +153,12 @@ pub struct Machines {
     pub marked: Vec<Id>,
     /// With one list (`groupsByComputer` off), the machines whose status a row shows.
     pub status_labels: Vec<Id>,
+    /// `marked` as indices into the request's machines: each id's first entry that passes the
+    /// filter (the app's `uniquingKeysWith: { first, _ in first }` over the filtered list).
+    pub marked_at: Vec<usize>,
+    /// Every entry whose status a row shows, in list order; the app labels each in turn, so the
+    /// last entry of an id listed twice names its status (the app's dictionary writes).
+    pub status_labels_at: Vec<usize>,
 }
 
 /// The machine options of the list layout, from the sections' machines in order.
@@ -162,22 +168,24 @@ pub fn list_machines(listed: &[Machine], groups_by_computer: bool, shows_local: 
         ..Machines::default()
     };
     if !groups_by_computer {
-        for m in listed {
-            if m.kind != "local"
-                && !m.holds_status_label
-                && m.attention
-                && !out.status_labels.contains(&m.id)
-            {
-                out.status_labels.push(m.id.clone());
+        for (at, m) in listed.iter().enumerate() {
+            if m.kind != "local" && !m.holds_status_label && m.attention {
+                out.status_labels_at.push(at);
+                if !out.status_labels.contains(&m.id) {
+                    out.status_labels.push(m.id.clone());
+                }
             }
         }
     }
     let distinct: BTreeSet<&Id> = listed.iter().map(|m| &m.id).collect();
     if distinct.len() > 1 {
+        // Filtered first, then each id's first entry: an id listed as this Mac and again as
+        // another kind keeps the other entry when this Mac draws no mark.
         let mut seen = BTreeSet::new();
-        for m in listed {
-            if seen.insert(&m.id) && (m.kind != "local" || shows_local) {
+        for (at, m) in listed.iter().enumerate() {
+            if (m.kind != "local" || shows_local) && seen.insert(&m.id) {
                 out.marked.push(m.id.clone());
+                out.marked_at.push(at);
             }
         }
     }
