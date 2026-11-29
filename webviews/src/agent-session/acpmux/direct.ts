@@ -12300,6 +12300,8 @@ export class AcpmuxDirectClient {
           // The folders it sees beside its own (acpmux `additionalDirectories`), for Session Info.
           additionalDirectories: summaryExtraFolders(summary.additionalDirectories),
           title: summary.title,
+          // A fork's `kept` title names it before its handle (sessionList.ts `sessionTitle`).
+          titleSource: text(summary.titleSource),
           name: summary.name,
           displayName: text(summary.displayName),
           formerNames: formerNamesOf(summary.formerNames),
