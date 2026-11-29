@@ -42,8 +42,6 @@ WRAPPED = re.compile(r"^\$\{\{\s*(.*?)\s*}}$", re.S)
 REMAINING: dict[str, int] = {
     "ci-queue-janitor-watchdog.yml": 1,  # CI_QUEUE_JANITOR_ON_FLEET: the sweep's repair lever
     "ci-queue-janitor.yml": 1,
-    "cla-policy-guard.yml": 1,  # CI_TRUSTED_RUNNER, pinned by scripts/ci/validate-cla-policy.rb
-    "cla.yml": 1,
     "classic-pr-build.yml": 1,  # CI_EVAL_STEP_GATEWAY
     "cmux-tui-build-package.yml": 2,  # inputs.linux_runner ahead of the overflow switch
     "fleet-compile-check.yml": 1,  # CI_COMPILE_CHECK_GATEWAY
