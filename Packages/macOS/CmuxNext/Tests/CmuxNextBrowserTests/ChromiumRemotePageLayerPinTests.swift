@@ -29,7 +29,8 @@ struct ChromiumRemotePageLayerPinTests {
         var testDescription: String { note }
     }
 
-    static let steps = [
+    /// Not main-actor state: `@Test(arguments:)` reads it outside the suite's actor.
+    nonisolated static let steps: [Step] = [
         Step(from: NSSize(width: 355.5, height: 245), to: NSSize(width: 355.5, height: 387.5),
              layer: NSSize(width: 355.5, height: 245), mask: 0, note: "the pane grows, the layer was fit once"),
         Step(from: NSSize(width: 355.5, height: 245), to: NSSize(width: 354, height: 211),
