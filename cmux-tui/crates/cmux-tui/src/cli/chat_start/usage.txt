@@ -1,0 +1,127 @@
+usage: cmux chat [--on TARGET] [--environment ENV] [--harness HARNESS] [--model MODEL]
+                 [--effort EFFORT] [--mode MODE] [--brief FILE] [--done-merged TEXT]
+                 [--done-in-nightly TEXT] [--done-readback TEXT]
+                 [--account ACCOUNT] [--make-room] [--no-focus]
+                 [--cwd DIR | --from-folder DIR | --no-folder] [--repo URL] [--name NAME]
+                 [--attach FILE]... [-w] [--timeout DURATION] [--dry-run] [--json]
+                 [[--prompt] TEXT]
+
+Starts an agent chat, right here (or in Cloud when this machine is busy) unless --on
+names another target:
+
+  --on auto          This machine when it has room, else a new Cloud VM when you are
+                     signed in and Cloud is on (the default)
+  --on here          This machine, as a tab in the cmux app
+  --on cloud         Today the same as --on vm: your one VM, the one running VM of
+                     several, or a new one when you have none; several and none
+                     running is refused with their names
+  --on vm            Your Cloud VM, or a new one when you have none
+  --on vm:new        A new Cloud VM
+  --on vm:ID|NAME    Your Cloud VM with that id or name (`cmux vm ls`)
+  --on vm:new:NAME   Your Cloud VM named NAME, made when none has that name
+  --on DEVICE        A connected device by its id or name (`cmux machine list`);
+                     it must be yours, running, and run agent chats. A machine
+                     New Agent Chat lists by name (one you added) works too;
+                     the chat shows here, and runs in a folder it picks unless
+                     --cwd names one there (no --wait, --repo or --from-folder)
+  --on MACHINE       A machine you joined (`cmux machine add`), by its name, or
+  --on joined:ID     by its id; acpmux starts the chat there, no ssh needed.
+                     A machine acpmux reaches (`acpmux machine add HOST`, listed by
+                     `cmux machine list`) is a MACHINE too, by its name.
+                     The answer's session_id is HOST/NAME: `cmux chat send HOST/NAME TEXT`,
+                     `cmux chat wait HOST/NAME`
+  CMUX_ON=TARGET names the target when --on is absent.
+  On a Pro, Max or Team plan a Cloud chat (--on cloud, vm, vm:new or vm:ID, with a
+  prompt and none of --cwd, --from-folder, --no-folder, --environment, --wait,
+  --timeout or --timings) starts here at once while its machine starts, then
+  moves there between turns (log: the hybrid-start folder beside cmux's
+  sessions). --attach joins them only with CMUX_HYBRID_ATTACH=1: the files stay
+  here, so that chat's first turn runs here whole and it moves once it ends. CMUX_HYBRID_START=1 turns that on whatever the plan,
+  CMUX_HYBRID_START=0 off; with neither, cloud.autoCloud set to true in
+  cmux-next.json turns it on. `cmux cloud hybrid-status --json` says which.
+  `cmux config set on TARGET` saves a default target (the chat.on setting),
+  used when neither --on nor CMUX_ON names one; `cmux config reset on` clears it.
+
+  --environment ENV  The Cloud environment (its env_ id or its name) a Cloud chat's
+                     new machine boots in, with --on cloud or --on vm:new; without
+                     it, Auto, as in the app's composer
+
+  --harness HARNESS  claude (default), codex, ... (--agent is its old name)
+  --attach FILE      A file the first prompt carries; repeat for more (a chat here).
+                     Any type and size: small files go inline, larger ones are uploaded
+                     to the chat first. A missing or unreadable file starts nothing
+                     and exits non-zero (attach.not_found, not_a_file, unreadable)
+  --model MODEL      The agent's model (here or on a Cloud machine)
+  --effort EFFORT    Its thinking effort: low, medium, high, xhigh, max (what the
+                     harness offers), as the composer's effort picker sets it
+  --mode MODE        The permission mode it starts in (plan, acceptEdits, ...);
+                     the agent's acpmux decides whether it may
+  --cwd DIR          The chat's folder (absolute); for a Cloud chat, a folder on the VM
+  --from-folder DIR  A Cloud chat in a copy of DIR, a folder on this Mac (`.` is this
+                     one): copied as New Cloud chat copies it, .env files, keys and
+                     credentials left out and named. Without it a Cloud chat starts in a
+                     new empty folder on the VM
+  --no-folder        A Cloud chat with no folder, as the composer's No folder: a new
+                     folder of its own on the VM (~/chats/<chat>), nothing copied;
+                     not with --cwd, --from-folder or --repo
+  --repo URL         A chat here in a clone of URL: OWNER/NAME on GitHub or any https
+                     git URL (GitLab's too), @REF for a branch, tag or commit. Cloned
+                     with your git into ~/cmux/repos/HOST/OWNER/NAME, or --cwd DIR;
+                     a clone of it already there is used as it is
+  --name NAME        The chat's name, here or on a Cloud VM (the VM's own name is
+                     --on vm:NAME or vm:new:NAME); a name another chat on that VM
+                     holds is refused
+  --force            With --name on a Cloud VM: take the first free NAME-2 to NAME-9
+                     when another chat there holds NAME
+  --prompt TEXT      A first prompt (`-` reads it from stdin); a Cloud chat needs one
+  --brief FILE       The first prompt, read from FILE (instead of --prompt); a missing
+                     or empty file starts nothing. The prompt ends with a typed
+                     done-when (## Done when (schema brief/v1)) unless it has one
+  --account ACCOUNT  A Cloud chat starts only in this account (user:ID or team:ID)
+  --make-room        A Cloud chat at your machine limit pauses an idle VM first
+  --no-focus         A Cloud chat's tab opens without taking focus
+  --done-merged TEXT, --done-in-nightly TEXT, --done-readback TEXT
+                     The done-when's clauses (what merged ends the work, whether it
+                     must reach the nightly app, who gets the readback); a clause
+                     left out gets its default, and the block ends with a decide line
+  --allow-large      Copy --from-folder even past 20 GB or 500,000 files (a Cloud chat)
+  -w, --wait         Wait for the chat's turn to end and print the reply
+  --timings          Where a Cloud chat's start went, as a table on stderr
+                     (--json always has it as stages)
+  --timeout DURATION How long --wait waits: 30s, 5m, 1h (a bare number is seconds;
+                     default 15m, at most 4h)
+  --dry-run          Start nothing: print the target, the machine, the folder, the
+                     harness and the command the start would run (--json: one object
+                     with dry_run: true). The route is read as the start reads it and
+                     every argument is checked; nothing is cloned, copied or sent
+
+EXAMPLES
+  cmux chat 'Summarize README.md'
+  cmux chat -w 'Summarize README.md'
+  cmux chat send -w 'Now the tests'          (the next prompt to that chat)
+  cmux chat --prompt 'Summarize README.md' --wait --json
+  cmux chat --repo https://gitlab.com/group/project --prompt 'Summarize README.md'
+  cmux chat --on studio-mac 'Run the tests'
+  cmux chat --on vm:new --prompt 'Summarize README.md' --wait --json
+  cmux chat --on vm:new --from-folder . --prompt 'Run the tests' --wait
+  cmux chat --on cloud --environment staging-db --prompt 'Run the migrations' --wait
+  cmux chat --on cloud --no-folder --harness codex --effort high --prompt 'What is 1+1?' -w
+  cmux chat --on cloud --from-folder . --model claude-sonnet-5-5 --effort max -p 'Run the tests'
+  cmux agents chat new --on cloud --harness claude --effort low -- 'What is 1+1?'
+                                            (the same start, by agents chat new's name)
+  cmux chat --on vm:dev --cwd /home/cmux/work --prompt 'Run the tests' --json
+  cmux chat --on auto --brief brief.md --done-merged 'cmux#123 merged' --done-readback me
+  cmux chat --on cloud --dry-run 'Run the tests'   (where it would run; nothing starts)
+
+With --wait the answer has session_id, workspace_id, tab_id and reply, here
+and in Cloud; on another machine (--on MACHINE), session_id and reply. The chat goes on with cmux chat send TEXT --wait, cmux chat wait
+last and cmux chat read last: without a SESSION they mean the last chat this
+terminal started or sent to (`cmux chat send --help`).
+Another folder or repository for a Cloud chat: cmux chat cd SESSION DIR|--repo REPO
+(`cmux chat cd --help`).
+A refused target exits 1 and says what to run next (chat_target.unknown_device,
+ambiguous_device, unknown_vm, which_vm, vm_starting, not_permitted, unavailable,
+signed_out, revoked, no_route).
+Exit codes: 0 ok, 1 refused or the turn failed, 2 bad arguments or the agent
+waits on a permission (chat.permission_waiting), 3 --timeout passed
+(chat.wait_timeout; its details.answer has timed_out: true).
