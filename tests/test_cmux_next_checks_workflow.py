@@ -1815,7 +1815,7 @@ class ReusedWorkspaceSubmodules(unittest.TestCase):
         # checks, path_route, the nightly-next requests and the web bundles take the one Linux label (cmux-linux)
         # now and never land on a mini.
         self.assertEqual(sorted(checked), ["cmux-scheme-compile", "daemon-test", "dev-landing-compile", "fast-tier", "generated-files",
-                                           "release-compile", "swift-canary", "swift-test"])
+                                           "release-compile", "swift-canary", "swift-test", "swift-test-fleet"])
 
 
 
@@ -2709,6 +2709,11 @@ class FastTierStartsWarm(unittest.TestCase):
             with self.subTest(job=name):
                 self.assertIn("github.repository == 'manaflow-ai/cmux'", job.get("if", ""))
                 self.assertIn("github.ref == 'refs/heads/feat-cmux-next'", job.get("if", ""))
+                if "uses" in job:
+                    # A reusable-workflow call (coalesce: base-coalesce.yml) cannot name an environment and gets
+                    # no writer secret: it passes none down.
+                    self.assertNotIn("secrets", job, "a reusable-workflow call passes no cache-writer secret")
+                    continue
                 self.assertEqual(workflow_jobs.resolve(job).environment, {"name": NEXT_WRITER})
         # One lane per pool, not one for the workflow: seed run 39396578253 sat queued on
         # blacksmith-12vcpu-macos-26 from 08:53 to past 20:50 on 2026-10-20 while holding the
@@ -3249,6 +3254,12 @@ def evaluate(expression: str, context: dict):
     run was not cancelled). A context name the test does not set reads as '' (unset).
     """
     text = expression.strip()
+    # A value of several `${{ }}` pieces (the concurrency group's ready_for_review suffix) is their strings joined,
+    # with any literal text between them, as GitHub renders it.
+    pieces = re.split(r"\$\{\{(.*?)\}\}", text)
+    if len(pieces) > 3 or len(pieces) == 3 and (pieces[0] or pieces[2]):
+        return "".join(str(evaluate("${{" + piece + "}}", context)) if index % 2 else piece
+                       for index, piece in enumerate(pieces))
     if text.startswith("${{"):
         text = text[3:].rsplit("}}", 1)[0]
     text = text.replace("!cancelled()", "True")
