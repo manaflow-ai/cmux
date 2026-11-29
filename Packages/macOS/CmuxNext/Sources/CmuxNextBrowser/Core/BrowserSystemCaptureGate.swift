@@ -63,18 +63,23 @@ enum BrowserSystemCaptureStatus: Equatable, Sendable {
                         notify: @escaping Notify, proceed: @escaping @MainActor () -> Void) {
         let captures = BrowserSystemCapture.needed(by: kind).filter { $0 != .screenRecording }
         guard captures.contains(where: { access.status($0) != .granted }) else { return proceed() }
-        let access = access
+        let gate = self
         // task-owner: one wait on macOS's own camera/microphone alert; the page's request waits on it, nothing to cancel
-        Task {
-            for capture in captures {
-                switch access.status(capture) {
-                case .granted: continue
-                case .notDetermined: if await access.requestDevice(capture) { continue }
-                case .denied: break
-                }
-                Self(access: access).tell(capture, pending: prompts(), notify: notify)
-            }
+        Task { @MainActor in
+            await gate.askThenTell(captures, pending: prompts, notify: notify)
             proceed()
+        }
+    }
+
+    /// The loop lives out of `prepareDevices`'s Task closure: swift-frontend 6.3.3's
+    /// SendNonSendable pass crashed (signal 6) on it there, failing every app release compile.
+    private func askThenTell(_ captures: [BrowserSystemCapture], pending prompts: @MainActor () -> [BrowserPrompt],
+                             notify: Notify) async {
+        for capture in captures {
+            let status = access.status(capture)
+            if status == .granted { continue }
+            if status == .notDetermined, await access.requestDevice(capture) { continue }
+            tell(capture, pending: prompts(), notify: notify)
         }
     }
 
