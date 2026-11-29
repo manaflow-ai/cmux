@@ -28,7 +28,7 @@ const MAX_IMPORT_URL_BYTES: i64 = 8_192;
 const MAX_IMPORT_TITLE_BYTES: i64 = 1_024;
 const MAX_IMPORT_TAB_BYTES: i64 = 1_024;
 
-const SCHEMA_VERSION: i64 = 6;
+const SCHEMA_VERSION: i64 = 7;
 
 /// The page search's substring index: every three letters of each visit's folded `search` text
 /// (FTS5 trigram, rowids only), kept by triggers. A word of three letters or more is found by its
@@ -48,6 +48,21 @@ const VISITS_FTS_SQL: &str = "CREATE VIRTUAL TABLE IF NOT EXISTS visits_fts USIN
 
 /// The fewest letters the trigram index can find.
 const INDEXED_WORD: usize = 3;
+
+/// A two-letter word is found through the trigram index too: every place it occurs is either the
+/// first two letters of a trigram, which the index's term list names, or the text's last two
+/// letters, which this expression index holds. SQLite keeps it, so older daemons do too.
+const VISITS_TAIL_SQL: &str =
+    "CREATE INDEX IF NOT EXISTS visits_search_tail ON visits(substr(search, -2));";
+
+/// The index's term list (per connection, nothing on disk), read by a two-letter word.
+const VISITS_VOCAB_SQL: &str =
+    "CREATE VIRTUAL TABLE IF NOT EXISTS temp.visits_fts_vocab USING fts5vocab(main, visits_fts, row);";
+
+/// The newest visits a two-letter word reads before the index. A common one meets its limit
+/// here (its term list is long, so reading it would cost more than this); a rare one does not,
+/// and the index answers.
+const SHORT_WORD_WINDOW: i64 = 2048;
 
 /// The most index hits that drive a search. Past it the words are common, so the newest-first
 /// scan meets its limit early and stays the faster plan.
@@ -243,6 +258,7 @@ impl VisitStore {
             .prepare("SELECT 1 FROM sqlite_master WHERE name = 'visits_fts'")?
             .exists([])?;
         transaction.execute_batch(VISITS_FTS_SQL)?;
+        transaction.execute_batch(VISITS_TAIL_SQL)?;
         if !indexed {
             // A log from before the index: index the text it has; `fill_search` below writes the
             // rest through the update trigger.
@@ -250,6 +266,7 @@ impl VisitStore {
         }
         transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         transaction.commit()?;
+        connection.execute_batch(VISITS_VOCAB_SQL)?;
         let store = Self { connection };
         store.fill_search()?;
         Ok(store)
@@ -390,6 +407,53 @@ impl VisitStore {
         Ok((hits <= cap).then_some(expression))
     }
 
+    /// The two-letter word of `filter` (folded, ASCII) whose index candidates are fewest, as
+    /// the `MATCH` expression of the trigrams it starts (`None`: no trigram starts it) and the
+    /// word, when they name at most `cap` visits. ASCII only: the trigram tokenizer's case fold
+    /// leaves ASCII as the `search` text's fold wrote it, so the term list holds it as is.
+    fn short_drive(
+        &self,
+        filter: &SearchFilter<HistoryKind>,
+        cap: i64,
+    ) -> Result<Option<(Option<String>, String)>, HistoryError> {
+        let mut best: Option<(i64, Option<String>, String)> = None;
+        for word in &filter.words {
+            let word = fold(word);
+            if word.chars().count() != 2 || !word.is_ascii() {
+                continue;
+            }
+            let terms: Vec<(String, i64)> = self
+                .connection
+                .prepare_cached(
+                    "SELECT term, doc FROM temp.visits_fts_vocab \
+                     WHERE term >= ?1 AND term <= ?1 || char(1114111) AND substr(term, 1, 2) = ?1",
+                )?
+                .query_map(params![word], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            let tail: i64 = self
+                .connection
+                .prepare_cached(
+                    "SELECT count(*) FROM (SELECT 1 FROM visits WHERE substr(search, -2) = ?1 LIMIT ?2)",
+                )?
+                .query_row(params![word, cap.saturating_add(1)], |row| row.get(0))?;
+            let candidates =
+                terms.iter().fold(tail, |sum, (_, docs)| sum.saturating_add(*docs));
+            if candidates > cap || best.as_ref().is_some_and(|(fewest, ..)| *fewest <= candidates)
+            {
+                continue;
+            }
+            let expression = (!terms.is_empty()).then(|| {
+                terms
+                    .iter()
+                    .map(|(term, _)| format!("\"{}\"", term.replace('"', "\"\"")))
+                    .collect::<Vec<_>>()
+                    .join(" OR ")
+            });
+            best = Some((candidates, expression, word));
+        }
+        Ok(best.map(|(_, expression, word)| (expression, word)))
+    }
+
     fn visits_matching_capped(
         &self,
         filter: &SearchFilter<HistoryKind>,
@@ -397,20 +461,86 @@ impl VisitStore {
         actor_filter: ActorFilter,
         cap: i64,
     ) -> Result<Vec<Visit>, HistoryError> {
+        self.visits_matching_tuned(filter, limit, actor_filter, cap, SHORT_WORD_WINDOW)
+    }
+
+    fn visits_matching_tuned(
+        &self,
+        filter: &SearchFilter<HistoryKind>,
+        limit: usize,
+        actor_filter: ActorFilter,
+        cap: i64,
+        window: i64,
+    ) -> Result<Vec<Visit>, HistoryError> {
         let columns = "v.id, v.url, v.title, v.visit_time_ms, v.tab, v.actor, v.session_id, v.uid";
-        let mut bindings = Vec::new();
         // A rare word: the index's few hits drive the query (`CROSS JOIN` keeps that order), and
         // the same `LIKE` filters below decide. A common one: the newest-first scan.
-        let mut sql = match self.index_drive(filter, cap)? {
+        if let Some(expression) = self.index_drive(filter, cap)? {
+            let sql = format!(
+                "SELECT {columns} FROM visits_fts CROSS JOIN visits v ON v.id = visits_fts.rowid \
+                 WHERE visits_fts MATCH ? AND v.visit_time_ms >= ?"
+            );
+            return self.run_filtered(sql, vec![Sql::Text(expression)], filter, limit, actor_filter);
+        }
+        let scan = || {
+            let sql = format!("SELECT {columns} FROM visits v WHERE v.visit_time_ms >= ?");
+            self.run_filtered(sql, Vec::new(), filter, limit, actor_filter)
+        };
+        let short = filter.words.iter().any(|word| {
+            let word = fold(word);
+            word.chars().count() == 2 && word.is_ascii()
+        });
+        if !short || cap < 0 {
+            return scan();
+        }
+        // Two letters at most: the newest `window` visits first (every visit at or after the
+        // window's oldest time, so ties stay in). Their matches are the newest of the log's; when
+        // they fill the limit, they are the answer.
+        if window > 0 {
+            let oldest: Option<i64> = self
+                .connection
+                .prepare_cached(
+                    "SELECT visit_time_ms FROM visits ORDER BY visit_time_ms DESC LIMIT 1 OFFSET ?1",
+                )?
+                .query_row(params![window - 1], |row| row.get(0))
+                .optional()?;
+            let Some(oldest) = oldest else { return scan() };
+            let sql = format!(
+                "SELECT {columns} FROM visits v WHERE v.visit_time_ms >= ? AND v.visit_time_ms >= ?"
+            );
+            let newest =
+                self.run_filtered(sql, vec![Sql::Integer(oldest)], filter, limit, actor_filter)?;
+            if newest.len() >= limit {
+                return Ok(newest);
+            }
+        }
+        let Some((expression, word)) = self.short_drive(filter, cap)? else { return scan() };
+        let mut bindings = Vec::new();
+        let candidates = match expression {
             Some(expression) => {
                 bindings.push(Sql::Text(expression));
-                format!(
-                    "SELECT {columns} FROM visits_fts CROSS JOIN visits v ON v.id = visits_fts.rowid \
-                     WHERE visits_fts MATCH ? AND v.visit_time_ms >= ?"
-                )
+                "SELECT rowid FROM visits_fts WHERE visits_fts MATCH ? \
+                 UNION SELECT id FROM visits WHERE substr(search, -2) = ?"
             }
-            None => format!("SELECT {columns} FROM visits v WHERE v.visit_time_ms >= ?"),
+            None => "SELECT id FROM visits WHERE substr(search, -2) = ?",
         };
+        bindings.push(Sql::Text(word));
+        let sql = format!(
+            "SELECT {columns} FROM visits v WHERE v.id IN ({candidates}) AND v.visit_time_ms >= ?"
+        );
+        self.run_filtered(sql, bindings, filter, limit, actor_filter)
+    }
+
+    /// Runs `sql` (its `?`s bound by `bindings`, then `after_ms`) with `filter`'s time, word,
+    /// actor and limit conditions, newest first.
+    fn run_filtered(
+        &self,
+        mut sql: String,
+        mut bindings: Vec<Sql>,
+        filter: &SearchFilter<HistoryKind>,
+        limit: usize,
+        actor_filter: ActorFilter,
+    ) -> Result<Vec<Visit>, HistoryError> {
         bindings.push(Sql::Integer(filter.after_ms.unwrap_or(0)));
         if let Some(before) = filter.before_ms {
             sql.push_str(" AND v.visit_time_ms < ?");
