@@ -103,9 +103,8 @@ jobs:
       # is the design. So a miss asks this workflow's own runs: a push run today whose report marked the day done.
       # A refused read is not a "no": run 46240936015 (08:05Z 11-29) got "API rate limit exceeded for
       # installation" on the runs list, planned the lab anyway and ran the whole matrix a third time that day
-      # (~380 job-min, after 46217841615's 590 and 46228924583's 488). So a read is tried three times, and one
-      # still refused skips the lab before 18:00Z: nightly-next gets many pushes a day, and the next one asks
-      # again. From 18:00Z a refused read plans the lab, so a day the API refuses all day still gets its night.
+      # (~380 job-min, after 46217841615's 590 and 46228924583's 488). So a refused read skips the lab before 18:00Z:
+      # nightly-next gets many pushes a day, and the next one asks again. From 18:00Z a refused read plans the lab, so a day the API refuses all day still gets its night.
       # Leo, 2026-11-28: "de facto, im asking for 99% fewer minutes of ci time, period."
       # (tests/test_ci_degenerate_lab_once_a_day.py)
       - name: Look for tonight's run in this workflow's runs
@@ -117,15 +116,10 @@ jobs:
         run: |
           set -uo pipefail
           day="$(date -u +%Y-%m-%d)"
-          # Three tries, 15 s and 45 s apart: a rate limit or a 5xx is a refusal, not an empty answer.
-          read_api() {
-            local out try
-            for try in 1 2 3; do
-              if out="$(gh api "$@")"; then printf '%s' "$out"; return 0; fi
-              [ "$try" = 3 ] || sleep $(( try == 1 ? 15 : 45 ))
-            done
-            return 1
-          }
+          # One try: a rate limit or a 5xx is a refusal, not an empty answer. No retry loop: the installation
+          # budget is hourly, so a retry 15 or 45 s later only spends more of it
+          # (tests/test_ci_no_github_token_polling.py); the next push asks again.
+          read_api() { gh api "$@"; }
           refused() {
             if [ "$(date -u +%-H)" -ge "$FAIL_OPEN_FROM_HOUR" ]; then
               echo "$1, and it is past ${FAIL_OPEN_FROM_HOUR}:00Z: planning the lab so $day gets its night"
@@ -136,7 +130,7 @@ jobs:
             exit 0
           }
           runs="$(read_api "repos/$GITHUB_REPOSITORY/actions/workflows/cmux-next-degenerate-lab.yml/runs?event=push&branch=$GITHUB_REF_NAME&created=%3E%3D${day}T00:00:00Z&per_page=50" \
-            --jq ".workflow_runs[] | select(.id != $GITHUB_RUN_ID) | .id")" || refused "the runs list was refused three times"
+            --jq ".workflow_runs[] | select(.id != $GITHUB_RUN_ID) | .id")" || refused "the runs list was refused"
           unread=0
           for id in $runs; do
             if ! marked="$(read_api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?filter=latest&per_page=100" \
