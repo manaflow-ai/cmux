@@ -652,11 +652,26 @@ pub enum Request {
         #[serde(default)]
         runs: Option<Vec<RunRow>>,
     },
+    /// `travel_within`; a missing `run_height` is an infinite one.
+    TravelWithin {
+        #[serde(default)]
+        travel: Option<f64>,
+        #[serde(default)]
+        run_height: Option<f64>,
+    },
+    ShortestRun {
+        rows: Vec<RunRow>,
+    },
     OpenFrame {
         motion: InsertMotion,
         opening: Rect,
         target: Rect,
         nudge: f64,
+    },
+    LinkStatus {
+        status: String,
+        #[serde(default)]
+        quiet_resume: bool,
     },
     LabelPlan {
         statuses: Vec<Option<String>>,
@@ -672,6 +687,10 @@ pub enum Request {
         failed: BTreeSet<String>,
         #[serde(default)]
         unloaded: BTreeSet<String>,
+    },
+    SeedLoading {
+        section: SeedSection,
+        launching: bool,
     },
     SeedReady {
         launching: bool,
@@ -701,6 +720,12 @@ pub enum Request {
         folds: Folds,
         group: String,
         serial: u64,
+    },
+    FoldHolds {
+        #[serde(default)]
+        folds: Folds,
+        group: String,
+        collapsed: bool,
     },
     FoldDrop {
         #[serde(default)]
@@ -741,14 +766,29 @@ pub fn respond(request: Request) -> Value {
             };
             json!({ "travel": travel })
         }
+        Request::TravelWithin { travel, run_height } => {
+            let travel = match run_height {
+                Some(height) => travel_within(travel, height),
+                None => travel,
+            };
+            json!({ "travel": travel })
+        }
+        Request::ShortestRun { rows } => json!({ "height": shortest_run(&rows) }),
         Request::OpenFrame { motion, opening, target, nudge } => {
             json!({ "frame": open_frame(motion, opening, target, nudge) })
         }
+        Request::LinkStatus { status, quiet_resume } => json!({
+            "on_its_way": is_on_its_way(&status),
+            "heals": heals_on_its_own(&status, quiet_resume),
+        }),
         Request::LabelPlan { statuses, quiet_resume } => {
             json!({ "verdicts": label_plan(&statuses, quiet_resume) })
         }
         Request::SeedMerge { state, live, launching, failed, unloaded } => {
             json!(seed_merge(state, &live, launching, &failed, &unloaded))
+        }
+        Request::SeedLoading { section, launching } => {
+            json!({ "loading": seed_is_loading(&section, launching) })
         }
         Request::SeedReady { launching, saved_has_rows, shown_has_real_rows } => {
             json!({ "ready": seed_ready(launching, saved_has_rows, shown_has_real_rows) })
@@ -762,6 +802,9 @@ pub fn respond(request: Request) -> Value {
         Request::FoldSettle { mut folds, group, serial } => {
             folds.settle(&group, serial);
             json!({ "folds": folds })
+        }
+        Request::FoldHolds { folds, group, collapsed } => {
+            json!({ "holds": folds.holds(&group, collapsed) })
         }
         Request::FoldDrop { mut folds, group } => {
             let dropped = folds.drop_fold(&group);
