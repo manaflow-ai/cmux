@@ -95,7 +95,7 @@ struct ChiefSidebarItemTests {
         ChiefSidebar.shared.status = ChiefSidebar.Status(activity: .waiting, badge: 2)
         let info = SidebarBridge.itemInfo(for: layout, registered: { _ in true })[Self.chiefItem.id]
         #expect(info?.activity == .waiting)
-        #expect(info?.badge == 2)
+        #expect(info?.badge == nil, "the Chief row counts no badge (cmux#65795)")
         #expect(info?.title == SidebarBuiltIn.chief.title)
         #expect(SidebarBridge.builtInActions[.chief] == "home.openChief")
         #expect(SidebarLayoutDocument.defaults.firstItem(with: .builtIn(.chief)) == nil)
@@ -128,12 +128,12 @@ struct ChiefSidebarItemTests {
         let info = SidebarBridge.itemInfo(for: SidebarLayoutDocument(sections: []), registered: { _ in true },
                                           chiefFavicon: SidebarFavicon(picture), listed: model.listedBuiltIns)[Self.chiefItem.id]
         #expect(info?.activity == .waiting)
-        #expect(info?.badge == 2)
+        #expect(info?.badge == nil, "the Chief row counts no badge (cmux#65795)")
         #expect(info?.favicon != nil)
     }
 
-    /// An unread Chief conversation shows a dot on the item, unless a badge already counts subagents that need you.
-    @Test func anUnreadChiefConversationShowsADotWhereNoBadgeCounts() {
+    /// An unread Chief conversation shows a dot on the item; subagents that need you count no badge on it (cmux#65795).
+    @Test func anUnreadChiefConversationShowsADotAndNoBadge() {
         var info = SidebarBuiltIn.chief.defaultInfo
         ChiefSidebar(lanes: AgentLaneStore()).decorate(&info)
         #expect(!info.unreadDot)
@@ -143,8 +143,8 @@ struct ChiefSidebarItemTests {
         #expect(info.unreadDot)
         chief.status = ChiefSidebar.Status(activity: .waiting, badge: 1, unread: true)
         chief.decorate(&info)
-        #expect(!info.unreadDot)
-        #expect(info.badge == 1)
+        #expect(info.unreadDot)
+        #expect(info.badge == nil)
     }
 
     @Test func foldedHidesIdleSubagentsInNumberOrder() {
