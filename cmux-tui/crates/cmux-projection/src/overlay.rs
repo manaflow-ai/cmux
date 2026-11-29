@@ -56,9 +56,6 @@ const RESTATED_FILE: &str = "restated";
 
 #[path = "overlay_room.rs"]
 mod room;
-#[cfg(test)]
-#[path = "overlay_test_hooks.rs"]
-mod test_hooks;
 #[path = "overlay_whiteouts.rs"]
 mod whiteouts_log;
 
@@ -79,10 +76,6 @@ fn is_git_pack(path: &str) -> bool {
         })
 }
 
-/// The most files one readahead batch asks for, by default ([`crate::tune::readahead_files`]).
-#[cfg(test)]
-#[cfg_attr(not(test), allow(dead_code))]
-const BATCH_FILES: usize = crate::tune::DEFAULT_READAHEAD_FILES;
 /// The most entries one readahead pick looks at, skipped ones included, so a fault never walks a
 /// big folder for nothing.
 const BATCH_SCAN: usize = 4096;
@@ -518,6 +511,15 @@ impl MutationGate {
     fn is_sealed(&self) -> bool {
         self.state.lock().unwrap_or_else(PoisonError::into_inner).sealed
     }
+
+    #[cfg(test)]
+    fn pause_next(&self) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        let (entered, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release) = std::sync::mpsc::channel();
+        *self.pause.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some(TestMutationPause { entered, release });
+        (entered_rx, release_tx)
+    }
 }
 
 /// One folder entry: inode, type, name, and its attributes when the manifest alone answers them.
@@ -675,7 +677,7 @@ fn marked(manifest: &Lower, folder: u32) -> bool {
 /// `skip` names what is not to be read (a hidden path, and for a file a cached one); a skipped
 /// folder is not looked into. The faulting file's size counts against
 /// [`crate::tune::readahead_bytes`], the batch
-/// holds at most [`BATCH_FILES`] files with the faulting one, and a pick looks at most
+/// holds at most [`crate::tune::readahead_files`] files with the faulting one, and a pick looks at most
 /// [`BATCH_SCAN`] entries. Each folder is looked into once, so no file is picked twice.
 fn read_ahead(manifest: &Lower, index: u32, skip: impl Fn(u32, &Entry) -> bool) -> Vec<u32> {
     let Some(faulting) = manifest.entry(index) else { return Vec::new() };
@@ -2183,6 +2185,13 @@ impl Overlay {
     #[must_use]
     pub fn is_sealed(&self) -> bool {
         self.mutation.is_sealed()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pause_next_mutation(
+        &self,
+    ) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        self.mutation.pause_next()
     }
 
     /// Ends open handle `handle`.
