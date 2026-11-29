@@ -80,8 +80,7 @@ class Detach(unittest.TestCase):
 
     def test_off_old_client_unread_jobs_or_sign_in_keep_the_waiting_path(self):
         cases = [dict(env={"IOS_VERIFY_DETACH": "0", "IOS_VERIFY_QUEUE_TIMEOUT_S": "3600"}),
-                 dict(detaches=False), dict(jobs=None),
-                 dict(step={**STEP, "mode": "pair-e2e"})]
+                 dict(detaches=False), dict(jobs=None)]
         for case in cases:
             jobs = case.pop("jobs", [])
             with self.subTest(case=case), mock.patch.object(ios_verify, "sign_in",
@@ -90,6 +89,16 @@ class Detach(unittest.TestCase):
                 self.assertNotIn("--detach", seen[0])
                 self.assertIn("--queue-timeout", seen[0])
                 self.assertEqual(run["result"], "queued")
+
+    def test_sign_in_step_waits_to_the_end_as_the_base_does(self):
+        # cmux-ci refuses --detach with --sign-in (the session needs this client), and a signed-in step takes no
+        # --queue-timeout (#65950): it is followed to its verdict.
+        with mock.patch.object(ios_verify, "sign_in", lambda s: "agent" if s["mode"] == "pair-e2e" else None):
+            run, seen = dispatch([], out=(0, "ok\n"), step={**STEP, "mode": "pair-e2e"})
+        self.assertNotIn("--detach", seen[0])
+        self.assertNotIn("--queue-timeout", seen[0])
+        self.assertIn("--sign-in", seen[0])
+        self.assertEqual(run["result"], "pass")
 
     def test_check_names_are_allowed(self):
         for name in ("1/2: kit", "pair e2e #3 [sim]", "x" * 200, "!!!"):
