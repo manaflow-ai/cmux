@@ -43,6 +43,11 @@ pub(crate) struct MeshBook {
     /// list means "not read yet", not "the hub lists none" (`mesh_book_machines_once_read`).
     #[cfg(feature = "hub-carrier")]
     machines_read: bool,
+    /// Why the hub's last heartbeat or book read failed with a failure that passes (a 503
+    /// `mesh.unavailable`, no answer); None once a read succeeds. While set, `machines` is the
+    /// last list read, not the hub's current one: a name it lacks is "not known", not "not listed".
+    #[cfg(feature = "hub-carrier")]
+    hub_failure: Option<String>,
     /// Woken by each read of `machines` (`apply_mesh_book`).
     #[cfg(feature = "hub-carrier")]
     machines_changed: Arc<tokio::sync::Notify>,
@@ -353,6 +358,7 @@ impl Hub {
             self.set_mesh_book_machines(mine_by_key(&book, own_user, own_daemon, &|_| false));
             let mut book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
             book.machines_read = true;
+            book.hub_failure = None;
             book.machines_changed.notify_waiters();
         }
         let pushed = pushed_health(&book, own_user, own_daemon, &skip);
@@ -364,7 +370,29 @@ impl Hub {
     /// stops.
     #[cfg(feature = "hub-carrier")]
     pub fn set_mesh_book_machines(&self, machines: BTreeMap<String, String>) {
-        self.mesh_book.lock().unwrap_or_else(|e| e.into_inner()).machines = machines;
+        let mut book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
+        book.machines = machines;
+        // A set book is a read one: a move that resolves a name must not wait for a heartbeat.
+        book.machines_read = true;
+        book.machines_changed.notify_waiters();
+    }
+
+    /// Record that the hub's last call failed in a way that passes (`why`), or, with None, that a
+    /// read succeeded. See `MeshBook::hub_failure`.
+    #[cfg(feature = "hub-carrier")]
+    pub(crate) fn set_mesh_hub_failure(&self, why: Option<String>) {
+        let mut book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
+        let changed = book.hub_failure != why;
+        book.hub_failure = why;
+        if changed {
+            book.machines_changed.notify_waiters();
+        }
+    }
+
+    /// Why the hub's last call failed, while it is failing ([`Self::set_mesh_hub_failure`]).
+    #[cfg(feature = "hub-carrier")]
+    pub(crate) fn mesh_hub_failure(&self) -> Option<String> {
+        self.mesh_book.lock().unwrap_or_else(|e| e.into_inner()).hub_failure.clone()
     }
 
     /// The host of the machine whose hub `daemonId` is `key`, when the book lists it as one of

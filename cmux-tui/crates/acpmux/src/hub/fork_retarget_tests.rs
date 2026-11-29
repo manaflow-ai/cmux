@@ -23,13 +23,28 @@ fn hub() -> Arc<Hub> {
                         // Takes its model at spawn, as Claude Code does, and lists two.
                         "listing": {"argv": ["python3", fake], "family": "listing",
                                     "env": {"FAKE_MODEL_ARG": "${model}", "FAKE_NEW_MODE": "strict"},
-                                    "models": ["haiku", "opus"]}},
+                                    "models": ["haiku", "opus"]},
+                        // Cloud credential families (cmux#57418), asking as the others do, so a
+                        // fork across them holds the chat's level.
+                        "claude-like": {"argv": ["python3", fake], "family": "claude",
+                                        "env": {"FAKE_NEW_MODE": "strict"}},
+                        "claude-other": {"argv": ["python3", fake], "family": "claude",
+                                         "env": {"FAKE_NEW_MODE": "strict"}},
+                        // A Codex-family fake (`Family::of_harness` reads the prefix) that has a mode
+                        // that asks: real Codex has none (`web_modes::REFUSED_FAMILIES`), so a fork of
+                        // an asking chat onto it is refused before the credential is ever weighed. Its
+                        // name is not `codex-…`: a profile named or running Codex stays refused
+                        // whatever family it declares (`web_modes::refused_families`).
+                        "fake-codex": {"argv": ["python3", fake], "family": "codex-like",
+                                       "env": {"FAKE_NEW_MODE": "strict"}}},
                      "defaults": {"spawned": {"env": {"FAKE_MODEL_ARG": "${model}"}}},
                      "webAskingModes": {"fake": ["normal", "strict"],
                                          "other": ["normal", "strict"],
                                          "picky": ["normal", "strict"],
                                          "spawned": ["normal", "strict"],
-                                         "listing": ["normal", "strict"]},
+                                         "listing": ["normal", "strict"],
+                                         "claude": ["normal", "strict"],
+                                         "codex-like": ["normal", "strict"]},
                      "defaultHarness": "fake",
                      "titles": {"generate": false}});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
@@ -226,6 +241,42 @@ async fn a_switch_whose_named_model_the_harness_refuses_fails_and_leaves_no_fork
     assert_eq!(fork.meta().harness, "picky");
 }
 
+/// cmux#57418: a Cloud chat's launch credential lives only in acpmux's memory, so a fork that did
+/// not carry it started its agent signed out. A fork onto the same family carries it; one onto
+/// another family does not (a Claude token is not Codex's).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fork_carries_the_chats_cloud_credential_only_to_its_own_family() {
+    let hub = hub();
+    let credential = crate::agent_credentials::AgentCredential::parse(
+        &json!({"env": {"CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-forktest"}}),
+    )
+    .unwrap();
+    let parent = hub
+        .new_session(NewRequest {
+            cwd: Some(std::env::temp_dir()),
+            harness: Some("claude-like".into()),
+            credential: Some(credential.clone()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let held = |s: &Session| s.credential.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert_eq!(held(&parent), Some(credential.clone()));
+
+    let same = hub.fork(&parent, None, None, Default::default(), None, None, true).await.unwrap();
+    assert_eq!(held(&same), Some(credential.clone()), "a fork on the chat's own harness");
+    let claude = hub
+        .fork_to(&parent, to("claude-other"), None, None, Default::default(), None, true)
+        .await
+        .unwrap();
+    assert_eq!(held(&claude), Some(credential), "a fork onto another Claude harness");
+    let codex = hub
+        .fork_to(&parent, to("fake-codex"), None, None, Default::default(), None, true)
+        .await
+        .unwrap();
+    assert_eq!(held(&codex), None, "a Claude token never goes to a Codex fork");
+}
+
 /// A hub whose `lister` harness lists its models (a `model` option, as Claude Code and OpenCode
 /// do) and takes any `set_model`, as Claude Code does; each model set is logged to `calls`.
 fn lister_hub(calls: &std::path::Path) -> Arc<Hub> {
@@ -249,11 +300,16 @@ fn lister_hub(calls: &std::path::Path) -> Arc<Hub> {
     // Another family whose modes (`normal`, `strict`) no list names: a chat in one asks.
     let moded = json!({"argv": ["python3", fake], "family": "moded",
                        "env": {"FAKE_PICKER": "1", "FAKE_PICKER_MODES": "1"}});
+    // Codex's shape: approval modes, and plan as its `collaboration_mode` option.
+    let collab =
+        json!({"argv": ["python3", fake], "family": "collab", "env": {"FAKE_COLLAB": "1"}});
     let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}, "lister": lister,
                                    "nofork": nofork, "lister2": lister2, "moded": moded,
-                                   "native": native, "refuses-asking": refuses_asking},
+                                   "native": native, "refuses-asking": refuses_asking,
+                                   "collab": collab},
                      "webAskingModes": {"lister": ["default", "plan"],
-                                         "moded": ["normal", "strict"]},
+                                         "moded": ["normal", "strict"],
+                                         "collab": ["normal", "strict"]},
                      "defaultHarness": "fake",
                      // New chats start in full access, the default a person has: a fork must
                      // still start at its chat's own level.
@@ -286,7 +342,7 @@ fn last_model_set(calls: &std::path::Path, sid: &str) -> Option<String> {
             }
             _ => None,
         })
-        .last()
+        .next_back()
 }
 
 fn live(hub: &Hub) -> usize {
@@ -736,5 +792,107 @@ async fn fork_catalog_aliases_reach_the_native_spawn_model() {
             assert_eq!(argv[at + 1], "claude-fable-5-2", "{harness}: {alias}");
         }
     }
+    hub.shutdown_all().await;
+}
+
+/// The value of config option `id` on `session`.
+fn option_of(session: &Session, id: &str) -> Option<String> {
+    let meta = session.meta();
+    let opts = meta.config_options.as_deref().and_then(Value::as_array)?;
+    opts.iter().find(|o| o["id"] == id)?["currentValue"].as_str().map(str::to_owned)
+}
+
+async fn chat_on(hub: &Arc<Hub>, harness: &str) -> Arc<Session> {
+    let chat = hub
+        .new_session(NewRequest {
+            harness: Some(harness.into()),
+            cwd: Some(std::env::temp_dir()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    hub.prompt(&chat, vec![json!({"type":"text", "text":"ONE"})], "test", false).await.unwrap();
+    chat
+}
+
+/// A chat in plan forked onto another harness stays in plan there, in that harness's own words:
+/// Claude's `plan` mode onto Codex's `collaboration_mode` plan, and back, onto an ACP Claude
+/// and onto Claude Code's own stdio. It came up in Codex's `default` (fork hammer,
+/// cmux#64233 issuecomment-7240124384). Leo: "we ought to really hammer it hard and just test
+/// tons of variations of it".
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fork_of_a_chat_in_plan_stays_in_plan_on_another_harness() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = lister_hub(&dir.path().join("calls.jsonl"));
+    let mode = |s: &Session| crate::web_modes::mode_of(&s.meta());
+
+    // Claude's plan onto Codex: its collaboration mode plan, its approval mode still asking.
+    let claude = chat_on(&hub, "lister").await;
+    hub.set_mode(&claude, "plan").await.unwrap();
+    let fork = hub
+        .fork_to(&claude, to("collab"), None, None, Default::default(), None, true)
+        .await
+        .unwrap();
+    assert_eq!(fork.meta().harness, "collab");
+    assert_eq!(option_of(&fork, "collaboration_mode").as_deref(), Some("plan"));
+    let approval = mode(&fork);
+    assert!(matches!(approval.as_deref(), Some("normal" | "strict")), "asks less: {approval:?}");
+
+    // Codex's plan onto an ACP Claude and onto Claude Code's stdio: its plan mode.
+    let codex = chat_on(&hub, "collab").await;
+    hub.set_config(&codex, "collaboration_mode", json!("plan")).await.unwrap();
+    assert_eq!(option_of(&codex, "collaboration_mode").as_deref(), Some("plan"));
+    for target in ["lister", "native"] {
+        let fork = hub
+            .fork_to(&codex, to(target), None, None, Default::default(), None, true)
+            .await
+            .unwrap();
+        assert_eq!(fork.meta().harness, target);
+        assert_eq!(mode(&fork).as_deref(), Some("plan"), "onto {target}");
+    }
+
+    // Codex's plan onto Codex: still plan.
+    let fork = hub
+        .fork_to(&codex, to("collab"), None, None, Default::default(), None, true)
+        .await
+        .unwrap();
+    assert_eq!(option_of(&fork, "collaboration_mode").as_deref(), Some("plan"));
+    hub.shutdown_all().await;
+}
+
+/// A chat in plan forked onto a harness with no plan keeps the start mode a fork gets today,
+/// never one that asks less; a chat not in plan is not put in plan.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fork_in_plan_onto_a_harness_without_plan_keeps_its_start_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = lister_hub(&dir.path().join("calls.jsonl"));
+    let mode = |s: &Session| crate::web_modes::mode_of(&s.meta());
+
+    let claude = chat_on(&hub, "lister").await;
+    let plain = hub
+        .fork_to(&claude, to("moded"), None, None, Default::default(), None, true)
+        .await
+        .unwrap();
+    hub.set_mode(&claude, "plan").await.unwrap();
+    let fork = hub
+        .fork_to(&claude, to("moded"), None, None, Default::default(), None, true)
+        .await
+        .unwrap();
+    assert_eq!(fork.meta().harness, "moded");
+    assert_eq!(mode(&fork), mode(&plain), "plan changed the start mode where there is none");
+    let skipped = hub
+        .events(&fork.id, 0, 10_000)
+        .unwrap()
+        .iter()
+        .any(|e| e.kind == "start_default_skipped" && e.msg.get("plan").is_some());
+    assert!(!skipped, "tried a plan the harness does not list");
+
+    // Not in plan: Codex's collaboration mode stays default.
+    hub.set_mode(&claude, "default").await.unwrap();
+    let fork = hub
+        .fork_to(&claude, to("collab"), None, None, Default::default(), None, true)
+        .await
+        .unwrap();
+    assert_eq!(option_of(&fork, "collaboration_mode").as_deref(), Some("default"));
     hub.shutdown_all().await;
 }

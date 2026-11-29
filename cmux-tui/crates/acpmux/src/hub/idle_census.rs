@@ -6,10 +6,10 @@
 use super::*;
 pub(crate) use crate::sidecar_census::Census;
 pub(crate) use crate::sidecar_census::LaunchServers;
-#[cfg(unix)]
-use crate::sidecar_census::classify;
 use crate::sidecar_census::{CENSUS_BUDGET, Servers, from_json, launch_only, resolved};
 pub use crate::sidecar_census::{Sidecar, StoredLaunch};
+#[cfg(unix)]
+use crate::sidecar_census::{classify, unknowns};
 
 /// A refusal is logged at most this often per session.
 const REFUSAL_LOG_EVERY: std::time::Duration = std::time::Duration::from_secs(600);
@@ -17,7 +17,14 @@ const REFUSAL_LOG_EVERY: std::time::Duration = std::time::Duration::from_secs(60
 impl Hub {
     /// Lists what runs under `pid`, the session's harness, against `sidecars`, within
     /// [`CENSUS_BUDGET`].
-    pub(super) async fn idle_census(&self, pid: Option<u32>, sidecars: Option<Servers>) -> Census {
+    /// `handing`: the harness's running shells are waits handed to the daemon
+    /// (`wait_handoff.rs`): a process under it that can be part of one counts as reported.
+    pub(super) async fn idle_census(
+        &self,
+        pid: Option<u32>,
+        sidecars: Option<Servers>,
+        handing: bool,
+    ) -> Census {
         #[cfg(unix)]
         if let (Some(pid), Some(sidecars)) = (pid, sidecars) {
             // The listing, each candidate's argv and the match all run in the bounded task.
@@ -25,7 +32,15 @@ impl Hub {
                 // A reading shared with the pass's other censuses (`agent_host/proc_table.rs`).
                 let found = crate::agent_host::tree::under_shared(pid)?;
                 let (list, path) = (&sidecars.list, sidecars.path.as_deref());
-                Some(classify(&found, pid, list, path, crate::agent_host::tree::identity))
+                let identity = crate::agent_host::tree::identity;
+                if !handing {
+                    return Some(classify(&found, pid, list, path, identity));
+                }
+                let left = unknowns(&found, pid, list, path, identity);
+                Some(match left.into_iter().find(|p| !super::wait_handoff::covers(&p.args)) {
+                    Some(p) => Census::Busy { pid: p.pid, comm: p.args.chars().take(64).collect() },
+                    None => Census::Clear,
+                })
             });
             return match tokio::time::timeout(CENSUS_BUDGET, census).await {
                 Ok(Ok(Some(census))) => census,
@@ -34,7 +49,7 @@ impl Hub {
         }
         // Windows: no census, and closing the job ends everything under it.
         #[cfg(not(unix))]
-        let _ = (pid, sidecars);
+        let _ = (pid, sidecars, handing);
         Census::Unknown
     }
 
@@ -125,6 +140,15 @@ impl Hub {
         };
         let all = child.all_tools.load(std::sync::atomic::Ordering::Relaxed);
         let given = child.given_servers.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        // Codex's answer this start used, with its digest (none while off or unsure).
+        let codex = session
+            .codex_answer
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get()
+            .and_then(|asked| asked.record.clone());
+        // The env its agent started with: its names are recorded, never its values.
+        let env = session.launch_env.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
         meta.idle_launch = stored;
         // The session's namespace, recorded once at its first start (`session_manifest.rs`).
@@ -139,6 +163,9 @@ impl Hub {
         if manifest.is_some() {
             meta.manifest = manifest;
         }
+        let cwd = meta.cwd.clone();
+        crate::session_manifest::keep_codex(on, &mut meta.manifest, &cwd, codex);
+        crate::session_manifest::keep_env(on, &mut meta.manifest, &cwd, env.as_ref());
     }
 
     /// An adopted host's servers, from its session's meta when they were kept for this
@@ -154,7 +181,9 @@ impl Hub {
         incarnation: &str,
         kind: Option<crate::config::HarnessKind>,
     ) {
-        if let Some(stored) = session.meta().idle_launch.filter(|l| l.incarnation == incarnation) {
+        if let Some(stored) =
+            session.read_meta(|m| m.idle_launch.clone()).filter(|l| l.incarnation == incarnation)
+        {
             child.record_launch(LaunchServers::Known {
                 servers: stored.servers,
                 path: stored.path,

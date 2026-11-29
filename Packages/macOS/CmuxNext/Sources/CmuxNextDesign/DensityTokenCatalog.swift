@@ -180,15 +180,6 @@ public nonisolated struct DensityTokenCatalog: Sendable {
     /// The entry for `key`.
     public static func entry(_ key: String) -> Entry? { all.first { $0.key == key } }
 
-    /// The token keys the app reads from a density that the playground does not list: internal flags and ratios
-    /// a person should not tune by hand (`densityScale` scales a preset; baselines are font-metric ratios).
-    public static let unlistedKeys: Set<String> = [
-        "sidebarLineBoxBaseline", "omnibarLineBoxBaseline", "omnibarChromeColumn", "tabStripHeight",
-        "omnibarFieldTrailingGap", "omnibarTrailingPadding", "omnibarTrailingIconSize", "omnibarIconViewSize", "omnibarIconLeading",
-        "omnibarEdgeInset", "omnibarPopupTopOutset", "omnibarPopupSideOutset", "omnibarPopupRowGap", "omnibarPopupBottomPadding",
-        "omnibarPopupCornerRadius", "omnibarPopupRowCornerRadius", "omnibarPopupRowHeight", "composerMaxWidth", "foreground",
-    ]
-
     private static let sidebar = "Sidebar rows", paneList = "Pane tab list", strip = "Tab strip", tab = "Tab content"
     private static let scale = "Scale", toolbar = "Toolbar and omnibar", palette = "Command palette", chat = "Chats", window = "Window and panes"
 
@@ -255,12 +246,12 @@ public nonisolated struct DensityTokenCatalog: Sendable {
               fallback: { Typography.tabTitleSize(Metrics.tokens) }),
         Entry("tabTitleDrop", .horizontalTabs, tab, "Title baseline shift", help: "Moves the title down from optical center.", range: 0...4, step: 0.25,
               fallback: { 0 }),
-        Entry("tabCloseSize", .horizontalTabs, tab, "Close button", help: "The x's slot; its hover plate is at least this.", range: 4...28,
+        Entry("tabCloseSize", .horizontalTabs, tab, "Close button", help: "The x's square and icon.", range: 4...28,
               fallback: { BrowserChromeTuning.value(.closeSize) }),
         Entry("tabCloseGlyphSize", .horizontalTabs, tab, "Close glyph", help: "The x's ink.", range: 4...28, fallback: { BrowserChromeTuning.value(.closeInk) }),
-        Entry("tabCloseCornerRadius", .horizontalTabs, tab, "Close corner", help: "The x's hover plate corner. Default: the tab's corner less the plate's inset.", range: 0...14,
+        Entry("tabCloseCornerRadius", .horizontalTabs, tab, "Close corner", help: "The x's hover plate corner.", range: 0...14,
               fallback: { BrowserChromeTuning.value(.closeCorner) }),
-        Entry("tabTrailingInset", .horizontalTabs, tab, "Trailing padding", help: "From the x's slot to the pill's trailing edge.", range: 0...16,
+        Entry("tabTrailingInset", .horizontalTabs, tab, "Trailing padding", help: "From the x's square to the pill's trailing edge.", range: 0...16,
               fallback: { BrowserChromeTuning.value(.closeTrailing) }),
         // Other: the three axes every derived size follows.
         // A built-in and its copies scale Default's sizes by `densityScale`; their `level` only picks the family.

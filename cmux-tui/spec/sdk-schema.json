@@ -2000,6 +2000,57 @@
     }
    ]
   },
+  "FloatingPane": {
+   "kind": "object",
+   "fields": {
+    "pane": {
+     "type": {
+      "kind": "ref",
+      "name": "Id"
+     },
+     "presence": "required",
+     "nullable": false,
+     "description": "floating-panes-v1: the pane, still a leaf of the screen's layout; x, y, w and h are its frame as fractions of the screen's pane area."
+    },
+    "x": {
+     "type": {
+      "kind": "scalar",
+      "name": "float64"
+     },
+     "presence": "required",
+     "nullable": false,
+     "description": "The left edge, 0 to 1."
+    },
+    "y": {
+     "type": {
+      "kind": "scalar",
+      "name": "float64"
+     },
+     "presence": "required",
+     "nullable": false,
+     "description": "The top edge, 0 to 1."
+    },
+    "w": {
+     "type": {
+      "kind": "scalar",
+      "name": "float64"
+     },
+     "presence": "required",
+     "nullable": false,
+     "description": "The width, 0 to 1."
+    },
+    "h": {
+     "type": {
+      "kind": "scalar",
+      "name": "float64"
+     },
+     "presence": "required",
+     "nullable": false,
+     "description": "The height, 0 to 1."
+    }
+   },
+   "additional_properties": false
+  },
   "Screen": {
    "kind": "object",
    "fields": {
@@ -2177,8 +2228,11 @@
     },
     "floating": {
      "type": {
-      "kind": "ref",
-      "name": "JsonValue"
+      "kind": "array",
+      "items": {
+       "kind": "ref",
+       "name": "FloatingPane"
+      }
      },
      "presence": "optional",
      "nullable": false,
@@ -12784,6 +12838,88 @@
    },
    "additional_properties": false
   },
+  "ColumnDockEdge": {
+   "kind": "enum",
+   "values": [
+    "left",
+    "right",
+    "top",
+    "bottom"
+   ]
+  },
+  "ColumnDockMode": {
+   "kind": "enum",
+   "values": [
+    "docked",
+    "overlay"
+   ]
+  },
+  "ColumnDockRole": {
+   "kind": "enum",
+   "values": [
+    "agent_chat"
+   ]
+  },
+  "ColumnDock": {
+   "kind": "object",
+   "fields": {
+    "edge": {
+     "type": {
+      "kind": "ref",
+      "name": "ColumnDockEdge"
+     },
+     "presence": "required",
+     "nullable": false,
+     "description": "left or right (`dock-columns-v1`), top or bottom (also `edge-docks-v1`)."
+    },
+    "mode": {
+     "type": {
+      "kind": "ref",
+      "name": "ColumnDockMode"
+     },
+     "presence": "required",
+     "nullable": false,
+     "description": "`docked` takes its width out of the scrolling area; `overlay` floats above the scrolling columns."
+    },
+    "role": {
+     "type": {
+      "kind": "ref",
+      "name": "ColumnDockRole"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "description": "`dock-column-role-v1`: what the column is for; omitted when unset."
+    },
+    "permanent": {
+     "type": {
+      "kind": "scalar",
+      "name": "boolean"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "description": "`permanent-dock-v1`: the column stays docked on `edge` for every client; omitted when false."
+    },
+    "pinned": {
+     "type": {
+      "kind": "scalar",
+      "name": "boolean"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "description": "`pinned-dock-v1`: a pinned column (the Home dock); omitted when false."
+    },
+    "allow_tabs": {
+     "type": {
+      "kind": "scalar",
+      "name": "boolean"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "description": "`pinned-dock-v1`: a pinned column takes more tabs; omitted when false."
+    }
+   },
+   "additional_properties": true
+  },
   "LayoutColumnNode": {
    "kind": "object",
    "fields": {
@@ -12814,7 +12950,7 @@
     "dock": {
      "type": {
       "kind": "ref",
-      "name": "JsonValue"
+      "name": "ColumnDock"
      },
      "presence": "optional",
      "nullable": false,
@@ -23044,6 +23180,52 @@
     "See spec/commands.md for the result object."
    ]
   },
+  "record-notification-delivery": {
+   "authority": "control",
+   "since": 12,
+   "capability": "notification-ack-v1",
+   "request": {
+    "kind": "object",
+    "fields": {
+     "notification": {
+      "type": {
+       "kind": "scalar",
+       "name": "uint64"
+      },
+      "presence": "required",
+      "nullable": false
+     },
+     "desktop": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "required",
+      "nullable": false,
+      "description": "shown or suppressed."
+     },
+     "reason": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "description": "Why: viewed, typing, muted, quiet-hours, desktop-never, app-active, poster-no-banner, permission-denied, incognito, digest."
+     }
+    },
+    "additional_properties": false
+   },
+   "result": {
+    "kind": "ref",
+    "name": "JsonValue"
+   },
+   "stream": null,
+   "constraints": [
+    "See spec/commands.md for the result object."
+   ]
+  },
   "set-tab-pinned": {
    "authority": "control",
    "since": 12,
@@ -30779,6 +30961,57 @@
    "stream": null,
    "constraints": [
     "The verified native app only; platform_origin comes from its existing platform resolver and access_token is its cmux install JWT. Neither is a page parameter or the Home lease. action list/get/update/derive maps to GET /v1/cloud-environments, GET or PATCH /v1/cloud-environments/{id}, or POST /v1/environments/derive. Params are the documented per-action object; no arbitrary path or headers. Secrets are write-only and never returned; diagnostics must redact access_token and params. See spec/commands.md."
+   ]
+  },
+  "vault-env": {
+   "authority": "local-admin",
+   "since": 12,
+   "capability": "vault-env-v1",
+   "request": {
+    "kind": "object",
+    "fields": {
+     "action": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "required",
+      "nullable": false
+     },
+     "params": {
+      "type": {
+       "kind": "ref",
+       "name": "JsonValue"
+      },
+      "presence": "required",
+      "nullable": true
+     },
+     "platform_origin": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "required",
+      "nullable": false
+     },
+     "access_token": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "required",
+      "nullable": false
+     }
+    },
+    "additional_properties": false
+   },
+   "result": {
+    "kind": "ref",
+    "name": "JsonValue"
+   },
+   "stream": null,
+   "constraints": [
+    "The verified native app or a local process of this user, with its own install token, as cloud-environment. action list/set/policy/rm/grants maps to GET /v1/vault/env, PUT /v1/vault/env/{name}, PUT /v1/vault/env/{name}/policy, DELETE /v1/vault/env/{name} or GET /v1/vault/grants. set takes the value; the daemon base64s and fingerprints it and wipes it. Replies carry names, revisions, policy and grants, never a value or fingerprint; diagnostics redact access_token and params. See spec/commands.md."
    ]
   },
   "chief-work": {
