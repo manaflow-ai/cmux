@@ -19333,6 +19333,8 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             # The browser-host release (cmux#65808): on PRs only its version job runs, generating the Linux
             # notices the build packages; a red reads the crate graph and its licenses.
             "cmux-browser-host-release.yml",
+            # The Cloud VM image canary: bakes and boots a PR's guest payload on a throwaway image; a red reads it.
+            "cloud-vm-image-canary.yml",
             # React Doctor (da29cd0a): a ratchet over the React projects' own code.
             "cmux-next-react-doctor.yml",
             # The tab switch check: a display Mac measures the pull request head's tab switches (advisory).

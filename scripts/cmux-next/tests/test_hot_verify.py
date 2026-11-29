@@ -1001,7 +1001,11 @@ class PlanTest(unittest.TestCase):
 
         scratch_paths = []
 
-        def apply_overlay(rules, planned, src_tree, side, scratch, settle=True):
+        kept_web = []
+
+        def apply_overlay(rules, planned, src_tree, side, scratch, settle=True, kept=None):
+            # kept: the web a reused copy already took (its state's web_applied), so the run can skip it (#66882).
+            kept_web.append(kept)
             self.assertIsInstance(scratch, Path)
             self.assertTrue(scratch.is_dir())
             (scratch / "overlay-input").write_text("payload")
@@ -1032,6 +1036,7 @@ class PlanTest(unittest.TestCase):
             self.assertEqual(calls[0][1]["try_layers"], ["web"])
             apply_web.assert_called_once()
         elif kept:
+            self.assertEqual(kept_web, [None], "a remade copy took no web yet")
             self.assertFalse(result["copy_reused"])
             self.assertEqual(result["remade_because"], "another golden app")
             self.assertEqual(calls[0][:2], ("remove", "--keep-sign-in"))
@@ -1040,6 +1045,7 @@ class PlanTest(unittest.TestCase):
             self.assertEqual(calls[0][:3], ("make", "--from", str(app)))
             app_build.assert_not_called()
             apply_web.assert_called_once()
+            self.assertEqual(kept_web, [None], "a new copy took no web yet")
             self.assertFalse(scratch_paths[0].exists())
 
     def test_run_needs_an_app(self):
