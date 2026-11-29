@@ -71,7 +71,8 @@ struct TerminalReadFirstR1Bench {
             let attributes: [NSAttributedString.Key: Any] = [.font: UIFont.monospacedSystemFont(ofSize: 30, weight: .regular),
                                                              .foregroundColor: UIColor.green]
             for row in 0..<60 {
-                NSString(string: String(format: "%06d tab %d compiling crate-%d v0.%d.%d in %dms", row, tab, row * 7, row % 13, row % 101, row * 31))
+                let args: [CVarArg] = [row, tab, row * 7, row % 13, row % 101, row * 31]
+                NSString(string: String(format: "%06ld tab %ld compiling crate-%ld v0.%ld.%ld in %ldms", arguments: args))
                     .draw(at: CGPoint(x: 8, y: CGFloat(row) * 36), withAttributes: attributes)
             }
         }
@@ -80,9 +81,11 @@ struct TerminalReadFirstR1Bench {
 
     /// The rows the app keeps for a page whose screen text is `count` rows (`rowsForSaving`).
     nonisolated static func rows(_ tab: Int, count: Int) -> Data {
-        let text = (0..<count).map { row in
-            String(format: "\u{1B}[32m%06ld\u{1B}[0m tab %ld compiling crate-%ld v0.%ld.%ld (/home/dev/src/project/crates/c%ld) in %ldms",
-                   row, tab, row % 977, row % 13, row % 101, row % 31, row % 4099)
+        // Typed lets: the inline `%` arguments made this one expression too slow to type-check.
+        let text = (0..<count).map { (row: Int) -> String in
+            let args: [CVarArg] = [row, tab, row % 977, row % 13, row % 101, row % 31, row % 4099]
+            return String(format: "\u{1B}[32m%06ld\u{1B}[0m tab %ld compiling crate-%ld v0.%ld.%ld (/home/dev/src/project/crates/c%ld) in %ldms",
+                          arguments: args)
         }.joined(separator: "\n")
         return Data((TerminalSeed.rows(fromScreenText: text) ?? "").utf8)
     }
