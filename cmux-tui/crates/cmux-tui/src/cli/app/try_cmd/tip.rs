@@ -42,8 +42,6 @@ const DIR_ENV: &str = "CMUX_TIP_POOL_DIR";
 pub(super) const DEFAULT_SIZE: usize = 3;
 /// How often the keeper looks again.
 const KEEP_EVERY: Duration = Duration::from_secs(20);
-/// A slot's socket must accept within this to be leased.
-const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
 /// A lease never left alone for this long is taken back by the keeper (its holder died).
 const LEASE_MAX_SECS: u64 = 4 * 3600;
 /// How many lease and update records `status` reads back.
@@ -268,7 +266,7 @@ pub(super) trait Host {
     fn commit(&self, name: &str) -> Option<String>;
     /// Swaps the nightly-live publication into the running slot; `true` when the app process was kept.
     fn swap(&self, name: &str) -> Result<bool, String>;
-    /// Whether the slot's socket accepts within the probe timeout.
+    /// Whether the slot's socket accepts a connection.
     fn answers(&self, socket: &str) -> bool;
     /// Whether the slot's app is running.
     fn running(&self, name: &str) -> bool;
@@ -329,7 +327,7 @@ impl Host for SideHost {
     }
 
     fn answers(&self, socket: &str) -> bool {
-        probe(Path::new(socket), PROBE_TIMEOUT)
+        probe(Path::new(socket))
     }
 
     fn running(&self, name: &str) -> bool {
@@ -349,14 +347,10 @@ impl Host for SideHost {
     }
 }
 
-/// Whether a unix socket accepts a connection within `timeout`.
-fn probe(socket: &Path, timeout: Duration) -> bool {
-    let socket = socket.to_path_buf();
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(std::os::unix::net::UnixStream::connect(&socket).is_ok());
-    });
-    rx.recv_timeout(timeout).unwrap_or(false)
+/// Whether a unix socket accepts a connection. A unix connect does not wait on the peer: it is accepted into the
+/// backlog or refused at once, so there is no thread and no timeout to own here.
+fn probe(socket: &Path) -> bool {
+    std::os::unix::net::UnixStream::connect(socket).is_ok()
 }
 
 // ---------------------------------------------------------------- the store
