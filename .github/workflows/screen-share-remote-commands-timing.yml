@@ -282,8 +282,10 @@ jobs:
             -f suite=machine-join -f share=true -f bench=remote-commands-hold -f name="$RCT_TARGET"
           run_id=""
           for _ in $(seq 1 30); do
-            run_id="$(gh run list --workflow machine-vault-e2e.yml --branch feat-cmux-next --event workflow_dispatch \
-              --created ">=$since" --limit 5 --json databaseId,actor --jq '[.[] | select(.actor.login == "github-actions[bot]")][0].databaseId // empty')"
+            # `gh run list --json` has no `actor` field (run 46276165369: "Unknown JSON field"); the REST list has it.
+            run_id="$(gh api -X GET "repos/$GH_REPO/actions/workflows/machine-vault-e2e.yml/runs" \
+              -f branch=feat-cmux-next -f event=workflow_dispatch -f created=">=$since" -f per_page=5 \
+              --jq '[.workflow_runs[] | select(.actor.login == "github-actions[bot]")][0].id // empty')"
             [ -n "$run_id" ] && break
             sleep 5
           done
