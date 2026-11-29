@@ -551,8 +551,13 @@ reached instead of "Thinking"; the model's next sign logs `turn_heard` {turnId}.
 `stalledTurnMs` (default 600000; 0 turns it off): a running turn with no tool call in
 flight whose model has shown no sign for that long has stalled: `lane.stalledSince` (and
 `turn.stalledSince`) say since when, and the lane's state stays `working`. A long build in
-one tool call is in flight, so it never stalls. It is checked when a summary is read, with
-no timer.
+one tool call is in flight, so it stalls only once it runs past the bound it declared
+(`turn.wchan`'s `boundMs`; RFD 0179 idea 15) by 2 min: then `stalledSince` is that time,
+whether or not the model spoke since. It is checked when a summary is read, with no timer.
+`turn.wchan` {toolCallId, title?, startedAt, boundMs?}: what a running turn waits on, its
+oldest tool call in flight (RFD 0179 idea 12): its id, its masked title, when acpmux first
+saw it and the bound it declared (`rawInput.timeout`, such as a Bash timeout); unset when no
+call is in flight. A call past the open-tool cap is not tracked, so it is never the wchan.
 `stalledTurnEndMs` (default 21600000, 6 h; 0 turns it off): a running turn whose model has
 shown no sign of work, counted the same way, for that long (four times that while one of its tool
 calls has not ended; also across a daemon restart: an adopted
@@ -903,9 +908,7 @@ build that includes this command; installing a newer binary does not restart the
 
 **A family resolves to exactly one profile, or fails.** Its `prefer` list, else its only
 profile, else the profile named like it. Two profiles and no preference is an error naming
-both, never a guess. By default `-m claude` is the user's own Claude login. When a CodeRouter
-route is configured (`coderouterClaudeRoute`, below), discovery sets `claude` to prefer
-`claude-cr` then `claude`. The subrouter pool (`claude-sr`) is never preferred automatically;
+both, never a guess. `-m claude` is the user's own Claude login. The subrouter pool (`claude-sr`) is never preferred automatically;
 choose it with `acpmux defaults claude prefer=claude-sr,claude` or `-m claude-sr`.
 
 **Defaults** fill in what the flag leaves out, per family or profile: model, effort, policy,
@@ -1662,15 +1665,6 @@ Stopping a session kills the agent's whole process group, so background shells t
 started stop with it. Resume afterwards is exact, but the agent no longer remembers those
 processes.
 
-## CodeRouter route (configured only)
-
-`coderouterClaudeRoute` in `config.json` (or `ACPMUX_CODEROUTER_CLAUDE_ROUTE` in the daemon or
-login environment, which wins) names a CodeRouter CLI subcommand that runs Claude Code through
-a CodeRouter route. When it is set and `coderouter` (else `cr`) is on PATH, acpmux adds a
-`claude-cr` profile (`coderouter <route>`, kind `claude-stdio`), makes it the first `claude`
-preference and the direct `claude` fallback. Unset, there is no `claude-cr`. The CLI uses its
-own login; acpmux never reads or copies a credential.
-
 ## Subrouter: Claude across many accounts (explicit choice only)
 
 [Subrouter](https://github.com/manaflow-ai/subrouter) is a local proxy that spreads Claude and
@@ -1709,7 +1703,7 @@ Harnesses found on PATH join the configured ones at every start: `claude`, `code
 }
 ```
 
-When no config exists, harnesses are imported from `~/.acpx/config.json` (its `agents` block) and from adapters on PATH. `claude`, `claude-cr` and `claude-sr` are reserved for acpmux's own Claude Code adapter (`claude-stdio`): when `claude` or `sr` is on PATH (or a CodeRouter route is configured), an `~/.acpx` entry of that name is ignored. Only `config.json` rebinds them.
+When no config exists, harnesses are imported from `~/.acpx/config.json` (its `agents` block) and from adapters on PATH. `claude` and `claude-sr` are reserved for acpmux's own Claude Code adapter (`claude-stdio`): when `claude` or `sr` is on PATH, an `~/.acpx` entry of that name is ignored. Only `config.json` rebinds them.
 
 - `permissionPolicy`: `ask` routes `session/request_permission` to attached clients and waits.
   `approve-all`, `approve-reads`, `approve-edits` (reads and edits auto, shell asks), `deny-all`, and `review`
@@ -1776,7 +1770,7 @@ Extensions:
 | --- | --- |
 | `_acpmux/status`, `_acpmux/harnesses`, `_acpmux/sessions` | Daemon and fleet state; status also reports `ready`, `loginEnv`, `listen` and `capabilities`. |
 | `_acpmux/attach {sessionId, afterSeq?, beforeSeq?, limit?, maxBytes?, kinds?, eventStream?}` | Subscribe and get the session detail, a page of events, and `hasMore`. |
-| `_acpmux/detach`, `_acpmux/watch {enabled}` | Unsubscribe; or receive `_acpmux/session_changed` for every session. `{enabled:false}` pauses that and answers `{}`, building no list. |
+| `_acpmux/detach`, `_acpmux/watch {enabled}` | Unsubscribe; or receive `_acpmux/session_changed` for every session. `{enabled:false}` pauses that and answers only the list position (`listEpoch`, `listSeq`), building no list. |
 | `_acpmux/typing {sessionId, on}` | A person in an attached chat starts or stops typing ([presence](#chat-presence)). At most 2 calls a second per connection (`typing.rate_limited`); an `on` lapses after 8 s. |
 | `_acpmux/harness/inventory/watch {enabled}` | Local socket only: [sanitized cached inventory snapshots](docs/inventory-watch.md), with monotonic per-run revisions and no health checks or CLI execution. Requires `harnessInventoryWatch`. |
 | `_acpmux/events {sessionId, sinceSeen?, afterSeq?, beforeSeq?, limit?, maxBytes?, kinds?}` | Page through the log, forwards or backwards, with `hasMore`. Pass `sinceSeen: true` for the first recap page, then `afterSeq: pageThrough` for subsequent pages. The first reply returns `seenSeq: null` and an empty page for a reader without a cursor. A page ends at `maxBytes` of JSON (default 1 MiB, at most 4 MiB). |

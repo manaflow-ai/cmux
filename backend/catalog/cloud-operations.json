@@ -1305,6 +1305,13 @@
             }
           }
         },
+        "person_hold_seconds": {
+          "required": false,
+          "type": {
+            "kind": "primitive",
+            "name": "int64"
+          }
+        },
         "changed_at": {
           "required": true,
           "type": {
@@ -2308,6 +2315,16 @@
           }
         },
         "running_since": {
+          "required": false,
+          "type": {
+            "kind": "nullable",
+            "inner": {
+              "kind": "primitive",
+              "name": "int64"
+            }
+          }
+        },
+        "running_seconds_period": {
           "required": false,
           "type": {
             "kind": "nullable",
@@ -7881,6 +7898,13 @@
       "pattern": "^((user|agent)_[A-Za-z0-9_.-]{1,64}|addr_[0-9A-HJKMNP-TV-Z]{26})$",
       "description": "user_<id>, agent_<name> or addr_<26> (an invited address)."
     },
+    "PemCertificate": {
+      "kind": "primitive",
+      "name": "string",
+      "min_length": 50,
+      "max_length": 8192,
+      "description": "An X.509 signing certificate of the IdP, PEM or base64 DER."
+    },
     "Platform": {
       "kind": "enum",
       "values": [
@@ -7947,6 +7971,15 @@
         "cloud.sandboxes",
         "cloud.connectServices",
         "cloud.idlePause",
+        "cloud.providers",
+        "cloud.regions",
+        "cloud.egress",
+        "agents.harnesses",
+        "agents.models",
+        "projection.folders",
+        "projection.readOnly",
+        "projection.syncBack",
+        "sandbox.local",
         "telemetry.level",
         "updates.channel",
         "updates.minimumVersion",
@@ -8469,6 +8502,39 @@
         }
       }
     },
+    "SamlSettings": {
+      "kind": "object",
+      "fields": {
+        "idp_entity_id": {
+          "required": true,
+          "type": {
+            "kind": "primitive",
+            "name": "string",
+            "min_length": 1,
+            "max_length": 500
+          }
+        },
+        "sso_url": {
+          "required": true,
+          "type": {
+            "kind": "primitive",
+            "name": "string",
+            "max_length": 500,
+            "pattern": "^https:\\/\\/[^\\s]+$"
+          }
+        },
+        "certificates": {
+          "required": true,
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "ref",
+              "name": "PemCertificate"
+            }
+          }
+        }
+      }
+    },
     "ServerCapability": {
       "kind": "primitive",
       "name": "string",
@@ -8673,7 +8739,8 @@
           "type": {
             "kind": "enum",
             "values": [
-              "oidc"
+              "oidc",
+              "saml"
             ]
           }
         },
@@ -8699,7 +8766,7 @@
           }
         },
         "oidc": {
-          "required": true,
+          "required": false,
           "type": {
             "kind": "object",
             "fields": {
@@ -8769,6 +8836,13 @@
                 }
               }
             }
+          }
+        },
+        "saml": {
+          "required": false,
+          "type": {
+            "kind": "ref",
+            "name": "SamlSettings"
           }
         },
         "secret_set": {
@@ -9460,6 +9534,52 @@
         }
       }
     },
+    "TeamEgress": {
+      "kind": "object",
+      "fields": {
+        "mode": {
+          "required": true,
+          "type": {
+            "kind": "enum",
+            "values": [
+              "full",
+              "allowlist",
+              "none"
+            ]
+          }
+        },
+        "presets": {
+          "required": false,
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "enum",
+              "values": [
+                "anthropic",
+                "openai",
+                "openrouter",
+                "opencode",
+                "github",
+                "npm",
+                "pypi",
+                "rust"
+              ]
+            }
+          }
+        },
+        "domains": {
+          "required": false,
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "primitive",
+              "name": "string",
+              "pattern": "^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\\.[a-z0-9-]*[a-z][a-z0-9-]*$"
+            }
+          }
+        }
+      }
+    },
     "TeamId": {
       "kind": "primitive",
       "name": "string",
@@ -10102,6 +10222,229 @@
                 "type": {
                   "kind": "primitive",
                   "name": "boolean"
+                }
+              },
+              "mode": {
+                "required": true,
+                "type": {
+                  "kind": "ref",
+                  "name": "PolicyMode"
+                }
+              }
+            }
+          }
+        },
+        "cloud.providers": {
+          "required": false,
+          "type": {
+            "kind": "object",
+            "fields": {
+              "value": {
+                "required": true,
+                "type": {
+                  "kind": "array",
+                  "items": {
+                    "kind": "primitive",
+                    "name": "string",
+                    "pattern": "^(cmux|byoc:[A-Za-z0-9._-]{1,100})$"
+                  }
+                }
+              },
+              "mode": {
+                "required": true,
+                "type": {
+                  "kind": "ref",
+                  "name": "PolicyMode"
+                }
+              }
+            }
+          }
+        },
+        "cloud.regions": {
+          "required": false,
+          "type": {
+            "kind": "object",
+            "fields": {
+              "value": {
+                "required": true,
+                "type": {
+                  "kind": "array",
+                  "items": {
+                    "kind": "primitive",
+                    "name": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                  }
+                }
+              },
+              "mode": {
+                "required": true,
+                "type": {
+                  "kind": "ref",
+                  "name": "PolicyMode"
+                }
+              }
+            }
+          }
+        },
+        "cloud.egress": {
+          "required": false,
+          "type": {
+            "kind": "object",
+            "fields": {
+              "value": {
+                "required": true,
+                "type": {
+                  "kind": "ref",
+                  "name": "TeamEgress"
+                }
+              },
+              "mode": {
+                "required": true,
+                "type": {
+                  "kind": "ref",
+                  "name": "PolicyMode"
+                }
+              }
+            }
+          }
+        },
+        "agents.harnesses": {
+          "required": false,
+          "type": {
+            "kind": "object",
+            "fields": {
+              "value": {
+                "required": true,
+                "type": {
+                  "kind": "array",
+                  "items": {
+                    "kind": "primitive",
+                    "name": "string",
+                    "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"
+                  }
+                }
+              },
+              "mode": {
+                "required": true,
+                "type": {
+                  "kind": "ref",
+                  "name": "PolicyMode"
+                }
+              }
+            }
+          }
+        },
+        "agents.models": {
+          "required": false,
+          "type": {
+            "kind": "object",
+            "fields": {
+              "value": {
+                "required": true,
+                "type": {
+                  "kind": "array",
+                  "items": {
+                    "kind": "primitive",
+                    "name": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,198}\\*?$"
+                  }
+                }
+              },
+              "mode": {
+                "required": true,
+                "type": {
+                  "kind": "ref",
+                  "name": "PolicyMode"
+                }
+              }
+            }
+          }
+        },
+        "projection.folders": {
+          "required": false,
+          "type": {
+            "kind": "object",
+            "fields": {
+              "value": {
+                "required": true,
+                "type": {
+                  "kind": "array",
+                  "items": {
+                    "kind": "primitive",
+                    "name": "string",
+                    "min_length": 1,
+                    "max_length": 500,
+                    "pattern": "^(~|\\/)"
+                  }
+                }
+              },
+              "mode": {
+                "required": true,
+                "type": {
+                  "kind": "ref",
+                  "name": "PolicyMode"
+                }
+              }
+            }
+          }
+        },
+        "projection.readOnly": {
+          "required": false,
+          "type": {
+            "kind": "object",
+            "fields": {
+              "value": {
+                "required": true,
+                "type": {
+                  "kind": "primitive",
+                  "name": "boolean"
+                }
+              },
+              "mode": {
+                "required": true,
+                "type": {
+                  "kind": "ref",
+                  "name": "PolicyMode"
+                }
+              }
+            }
+          }
+        },
+        "projection.syncBack": {
+          "required": false,
+          "type": {
+            "kind": "object",
+            "fields": {
+              "value": {
+                "required": true,
+                "type": {
+                  "kind": "primitive",
+                  "name": "boolean"
+                }
+              },
+              "mode": {
+                "required": true,
+                "type": {
+                  "kind": "ref",
+                  "name": "PolicyMode"
+                }
+              }
+            }
+          }
+        },
+        "sandbox.local": {
+          "required": false,
+          "type": {
+            "kind": "object",
+            "fields": {
+              "value": {
+                "required": true,
+                "type": {
+                  "kind": "enum",
+                  "values": [
+                    "on",
+                    "required"
+                  ]
                 }
               },
               "mode": {
@@ -27884,6 +28227,11 @@
                   }
                 ]
               },
+              "person_hold_seconds": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
               "changed_at": {
                 "type": "integer",
                 "minimum": -9007199254740991,
@@ -28391,6 +28739,256 @@
               "hard_cap_micros",
               "as_of",
               "names"
+            ],
+            "additionalProperties": true
+          }
+        }
+      }
+    },
+    "cloud.allotment.set": {
+      "class": "mutation",
+      "idempotency": "required",
+      "target": "team",
+      "ancestors": [
+        "user"
+      ],
+      "params": {
+        "selectors": {},
+        "fields": {
+          "action": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "down",
+                "hold",
+                "up"
+              ]
+            }
+          },
+          "auto": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "boolean"
+            }
+          },
+          "auto_max_micros": {
+            "required": false,
+            "type": {
+              "kind": "nullable",
+              "inner": {
+                "kind": "primitive",
+                "name": "int64"
+              }
+            }
+          },
+          "person_hold_seconds": {
+            "required": false,
+            "type": {
+              "kind": "nullable",
+              "inner": {
+                "kind": "enum",
+                "values": [
+                  300,
+                  900,
+                  1800
+                ]
+              }
+            }
+          },
+          "expected_revision": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "decimal"
+            },
+            "description": "Optimistic concurrency cursor revision. Omit for no revision precondition."
+          }
+        },
+        "extra": false
+      },
+      "result": {
+        "kind": "apply",
+        "name": "MutationResult",
+        "arguments": [
+          {
+            "kind": "object",
+            "fields": {
+              "allotment": {
+                "required": true,
+                "type": {
+                  "kind": "ref",
+                  "name": "CloudAllotmentSetting"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "errors": [
+        "auth.forbidden",
+        "auth.sso_required",
+        "auth.unauthenticated",
+        "client.too_old",
+        "cloud.allotment.off",
+        "idempotency.conflict",
+        "owner.unreachable",
+        "revision.conflict",
+        "validation.invalid"
+      ],
+      "owner": "cloud:CloudDO",
+      "risk": "money",
+      "principals": [
+        "session",
+        "install"
+      ],
+      "focuses": false,
+      "queue_offline": false,
+      "remote_relay": "deny",
+      "transport": {
+        "http": {
+          "method": "POST",
+          "path": "/v1/ops"
+        }
+      },
+      "cli": {
+        "path": "cloud allotment set",
+        "visible": false
+      },
+      "mcp": {
+        "expose": "never",
+        "group": "cloud"
+      },
+      "docs": "Answer this team's Cloud allotment proposal (a team admin): down or up moves the pooled monthly commit (to the proposal's figure when it is the proposal, one step otherwise), hold keeps it and snoozes proposals. Without action only auto and auto_max_micros change (the commit and any snooze stay). auto: true applies later proposals without asking, up to auto_max_micros of commit (null: up to the spending cap). person_hold_seconds (300, 900 or 1800; null clears it) keeps a person's machine running that long after their chat, so their next message does not wait on a resume; the held time is metered as running time, and an agent's machine pauses as before. Agent principals are refused; the client asks a person first.",
+      "since": "cloud-1",
+      "input_json_schema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "down",
+              "hold",
+              "up"
+            ]
+          },
+          "auto": {
+            "type": "boolean"
+          },
+          "auto_max_micros": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "person_hold_seconds": {
+            "anyOf": [
+              {
+                "type": "number",
+                "enum": [
+                  300,
+                  900,
+                  1800
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": true,
+        "$defs": {}
+      },
+      "output_json_schema": {
+        "type": "object",
+        "properties": {
+          "allotment": {
+            "$ref": "#/$defs/CloudAllotmentSetting"
+          }
+        },
+        "required": [
+          "allotment"
+        ],
+        "additionalProperties": true,
+        "$defs": {
+          "CloudAllotmentSetting": {
+            "type": "object",
+            "properties": {
+              "commit_micros": {
+                "type": "number",
+                "minimum": 0
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "ask",
+                  "auto"
+                ]
+              },
+              "auto_max_micros": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "tiers": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string",
+                  "enum": [
+                    "standard",
+                    "plus",
+                    "max"
+                  ]
+                }
+              },
+              "snoozed_until": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "person_hold_seconds": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "changed_at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "changed_by": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "commit_micros",
+              "mode",
+              "auto_max_micros",
+              "tiers",
+              "snoozed_until",
+              "changed_at",
+              "changed_by"
             ],
             "additionalProperties": true
           }
@@ -29035,6 +29633,18 @@
                   {
                     "type": "integer",
                     "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "running_seconds_period": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
                     "maximum": 9007199254740991
                   },
                   {
@@ -30979,6 +31589,18 @@
                   }
                 ]
               },
+              "running_seconds_period": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "desktop": {
                 "type": "boolean"
               },
@@ -31985,6 +32607,18 @@
                   }
                 ]
               },
+              "running_seconds_period": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "desktop": {
                 "type": "boolean"
               },
@@ -32616,6 +33250,18 @@
                   }
                 ]
               },
+              "running_seconds_period": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "desktop": {
                 "type": "boolean"
               },
@@ -33165,6 +33811,18 @@
                   }
                 ]
               },
+              "running_seconds_period": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "desktop": {
                 "type": "boolean"
               },
@@ -33705,6 +34363,18 @@
                   {
                     "type": "integer",
                     "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "running_seconds_period": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
                     "maximum": 9007199254740991
                   },
                   {
@@ -34538,6 +35208,18 @@
                   }
                 ]
               },
+              "running_seconds_period": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "desktop": {
                 "type": "boolean"
               },
@@ -35071,6 +35753,18 @@
                   {
                     "type": "integer",
                     "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "running_seconds_period": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
                     "maximum": 9007199254740991
                   },
                   {
@@ -35622,6 +36316,18 @@
                   {
                     "type": "integer",
                     "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "running_seconds_period": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
                     "maximum": 9007199254740991
                   },
                   {
@@ -36210,6 +36916,18 @@
                   }
                 ]
               },
+              "running_seconds_period": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "desktop": {
                 "type": "boolean"
               },
@@ -36756,6 +37474,18 @@
                   }
                 ]
               },
+              "running_seconds_period": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "desktop": {
                 "type": "boolean"
               },
@@ -37289,6 +38019,18 @@
                   {
                     "type": "integer",
                     "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "running_seconds_period": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
                     "maximum": 9007199254740991
                   },
                   {
@@ -39483,6 +40225,18 @@
                   {
                     "type": "integer",
                     "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "running_seconds_period": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
                     "maximum": 9007199254740991
                   },
                   {
@@ -42148,6 +42902,18 @@
                   {
                     "type": "integer",
                     "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "running_seconds_period": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
                     "maximum": 9007199254740991
                   },
                   {
@@ -75145,7 +75911,7 @@
         "expose": "never",
         "group": "team"
       },
-      "docs": "Fetch the issuer's OpenID discovery document and activate the connection (owners and admins). Needs the secret and every domain verified by this team.",
+      "docs": "Activate the connection (owners and admins). OIDC: fetches the issuer's discovery document and needs the secret. SAML: needs a valid IdP certificate. Both need every domain verified by this team.",
       "since": "cloud-1",
       "input_json_schema": {
         "type": "object",
@@ -75178,6 +75944,41 @@
             "pattern": "^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$",
             "description": "A lowercase DNS name such as acme.com."
           },
+          "PemCertificate": {
+            "type": "string",
+            "minLength": 50,
+            "maxLength": 8192,
+            "description": "An X.509 signing certificate of the IdP, PEM or base64 DER."
+          },
+          "SamlSettings": {
+            "type": "object",
+            "properties": {
+              "idp_entity_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "sso_url": {
+                "type": "string",
+                "maxLength": 500,
+                "pattern": "^https:\\/\\/[^\\s]+$"
+              },
+              "certificates": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/PemCertificate"
+                },
+                "minItems": 1,
+                "maxItems": 2
+              }
+            },
+            "required": [
+              "idp_entity_id",
+              "sso_url",
+              "certificates"
+            ],
+            "additionalProperties": true
+          },
           "SsoConnection": {
             "type": "object",
             "properties": {
@@ -75187,7 +75988,8 @@
               "kind": {
                 "type": "string",
                 "enum": [
-                  "oidc"
+                  "oidc",
+                  "saml"
                 ]
               },
               "state": {
@@ -75271,6 +76073,9 @@
                 ],
                 "additionalProperties": true
               },
+              "saml": {
+                "$ref": "#/$defs/SamlSettings"
+              },
               "secret_set": {
                 "type": "boolean"
               },
@@ -75315,7 +76120,6 @@
               "kind",
               "state",
               "domains",
-              "oidc",
               "secret_set",
               "jit",
               "created_at",
@@ -75531,6 +76335,41 @@
             "pattern": "^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$",
             "description": "A lowercase DNS name such as acme.com."
           },
+          "PemCertificate": {
+            "type": "string",
+            "minLength": 50,
+            "maxLength": 8192,
+            "description": "An X.509 signing certificate of the IdP, PEM or base64 DER."
+          },
+          "SamlSettings": {
+            "type": "object",
+            "properties": {
+              "idp_entity_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "sso_url": {
+                "type": "string",
+                "maxLength": 500,
+                "pattern": "^https:\\/\\/[^\\s]+$"
+              },
+              "certificates": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/PemCertificate"
+                },
+                "minItems": 1,
+                "maxItems": 2
+              }
+            },
+            "required": [
+              "idp_entity_id",
+              "sso_url",
+              "certificates"
+            ],
+            "additionalProperties": true
+          },
           "SsoConnection": {
             "type": "object",
             "properties": {
@@ -75540,7 +76379,8 @@
               "kind": {
                 "type": "string",
                 "enum": [
-                  "oidc"
+                  "oidc",
+                  "saml"
                 ]
               },
               "state": {
@@ -75624,6 +76464,9 @@
                 ],
                 "additionalProperties": true
               },
+              "saml": {
+                "$ref": "#/$defs/SamlSettings"
+              },
               "secret_set": {
                 "type": "boolean"
               },
@@ -75668,7 +76511,403 @@
               "kind",
               "state",
               "domains",
-              "oidc",
+              "secret_set",
+              "jit",
+              "created_at",
+              "updated_at"
+            ],
+            "additionalProperties": true
+          }
+        }
+      }
+    },
+    "sso.connection.create_saml": {
+      "class": "mutation",
+      "idempotency": "required",
+      "target": "team",
+      "ancestors": [
+        "team"
+      ],
+      "params": {
+        "selectors": {},
+        "fields": {
+          "idp_entity_id": {
+            "required": true,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 500
+            }
+          },
+          "sso_url": {
+            "required": true,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "max_length": 500,
+              "pattern": "^https:\\/\\/[^\\s]+$"
+            }
+          },
+          "certificates": {
+            "required": true,
+            "type": {
+              "kind": "array",
+              "items": {
+                "kind": "ref",
+                "name": "PemCertificate"
+              }
+            }
+          },
+          "domains": {
+            "required": true,
+            "type": {
+              "kind": "array",
+              "items": {
+                "kind": "ref",
+                "name": "EmailDomain"
+              }
+            }
+          },
+          "jit": {
+            "required": false,
+            "type": {
+              "kind": "object",
+              "fields": {
+                "enabled": {
+                  "required": true,
+                  "type": {
+                    "kind": "primitive",
+                    "name": "boolean"
+                  }
+                },
+                "default_role": {
+                  "required": true,
+                  "type": {
+                    "kind": "enum",
+                    "values": [
+                      "member",
+                      "admin"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "expected_revision": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "decimal"
+            },
+            "description": "Optimistic concurrency cursor revision. Omit for no revision precondition."
+          }
+        },
+        "extra": false
+      },
+      "result": {
+        "kind": "apply",
+        "name": "MutationResult",
+        "arguments": [
+          {
+            "kind": "ref",
+            "name": "SsoConnection"
+          }
+        ]
+      },
+      "errors": [
+        "auth.forbidden",
+        "auth.unauthenticated",
+        "idempotency.conflict",
+        "policy.invalid",
+        "revision.conflict",
+        "validation.invalid"
+      ],
+      "owner": "cloud:TeamDO",
+      "risk": "mutate-shared",
+      "principals": [
+        "session"
+      ],
+      "focuses": false,
+      "queue_offline": false,
+      "remote_relay": "deny",
+      "transport": {
+        "http": {
+          "method": "POST",
+          "path": "/v1/ops"
+        }
+      },
+      "cli": {
+        "path": "team sso create-saml",
+        "visible": true
+      },
+      "mcp": {
+        "expose": "never",
+        "group": "team"
+      },
+      "docs": "Create a SAML 2.0 connection in draft (owners and admins) from the IdP's entity id, sign-on URL and signing certificate. Give the IdP the SP metadata at /v1/sso/saml/metadata/{team}/{connection}, then activate it.",
+      "since": "cloud-1",
+      "input_json_schema": {
+        "type": "object",
+        "properties": {
+          "idp_entity_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "sso_url": {
+            "type": "string",
+            "maxLength": 500,
+            "pattern": "^https:\\/\\/[^\\s]+$"
+          },
+          "certificates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/PemCertificate"
+            },
+            "minItems": 1,
+            "maxItems": 2
+          },
+          "domains": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/EmailDomain"
+            },
+            "minItems": 1,
+            "maxItems": 20
+          },
+          "jit": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "default_role": {
+                "type": "string",
+                "enum": [
+                  "member",
+                  "admin"
+                ]
+              }
+            },
+            "required": [
+              "enabled",
+              "default_role"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "idp_entity_id",
+          "sso_url",
+          "certificates",
+          "domains"
+        ],
+        "additionalProperties": true,
+        "$defs": {
+          "PemCertificate": {
+            "type": "string",
+            "minLength": 50,
+            "maxLength": 8192,
+            "description": "An X.509 signing certificate of the IdP, PEM or base64 DER."
+          },
+          "EmailDomain": {
+            "type": "string",
+            "maxLength": 253,
+            "pattern": "^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$",
+            "description": "A lowercase DNS name such as acme.com."
+          }
+        }
+      },
+      "output_json_schema": {
+        "$ref": "#/$defs/SsoConnection",
+        "$defs": {
+          "SsoConnectionId": {
+            "type": "string",
+            "pattern": "^ssoc_[a-z0-9]{20}$"
+          },
+          "EmailDomain": {
+            "type": "string",
+            "maxLength": 253,
+            "pattern": "^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$",
+            "description": "A lowercase DNS name such as acme.com."
+          },
+          "PemCertificate": {
+            "type": "string",
+            "minLength": 50,
+            "maxLength": 8192,
+            "description": "An X.509 signing certificate of the IdP, PEM or base64 DER."
+          },
+          "SamlSettings": {
+            "type": "object",
+            "properties": {
+              "idp_entity_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "sso_url": {
+                "type": "string",
+                "maxLength": 500,
+                "pattern": "^https:\\/\\/[^\\s]+$"
+              },
+              "certificates": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/PemCertificate"
+                },
+                "minItems": 1,
+                "maxItems": 2
+              }
+            },
+            "required": [
+              "idp_entity_id",
+              "sso_url",
+              "certificates"
+            ],
+            "additionalProperties": true
+          },
+          "SsoConnection": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/SsoConnectionId"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "oidc",
+                  "saml"
+                ]
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "draft",
+                  "active",
+                  "disabled"
+                ]
+              },
+              "domains": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/EmailDomain"
+                }
+              },
+              "oidc": {
+                "type": "object",
+                "properties": {
+                  "issuer": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "pattern": "^https:\\/\\/[^\\s]+$"
+                  },
+                  "client_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "scopes": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 64
+                    }
+                  },
+                  "authorization_endpoint": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 500,
+                        "pattern": "^https:\\/\\/[^\\s]+$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "token_endpoint": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 500,
+                        "pattern": "^https:\\/\\/[^\\s]+$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "jwks_uri": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 500,
+                        "pattern": "^https:\\/\\/[^\\s]+$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "issuer",
+                  "client_id",
+                  "scopes",
+                  "authorization_endpoint",
+                  "token_endpoint",
+                  "jwks_uri"
+                ],
+                "additionalProperties": true
+              },
+              "saml": {
+                "$ref": "#/$defs/SamlSettings"
+              },
+              "secret_set": {
+                "type": "boolean"
+              },
+              "secret_generation": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "jit": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "default_role": {
+                    "type": "string",
+                    "enum": [
+                      "member",
+                      "admin"
+                    ]
+                  }
+                },
+                "required": [
+                  "enabled",
+                  "default_role"
+                ],
+                "additionalProperties": true
+              },
+              "created_at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "updated_at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "state",
+              "domains",
               "secret_set",
               "jit",
               "created_at",
@@ -75780,6 +77019,41 @@
             "pattern": "^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$",
             "description": "A lowercase DNS name such as acme.com."
           },
+          "PemCertificate": {
+            "type": "string",
+            "minLength": 50,
+            "maxLength": 8192,
+            "description": "An X.509 signing certificate of the IdP, PEM or base64 DER."
+          },
+          "SamlSettings": {
+            "type": "object",
+            "properties": {
+              "idp_entity_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "sso_url": {
+                "type": "string",
+                "maxLength": 500,
+                "pattern": "^https:\\/\\/[^\\s]+$"
+              },
+              "certificates": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/PemCertificate"
+                },
+                "minItems": 1,
+                "maxItems": 2
+              }
+            },
+            "required": [
+              "idp_entity_id",
+              "sso_url",
+              "certificates"
+            ],
+            "additionalProperties": true
+          },
           "SsoConnection": {
             "type": "object",
             "properties": {
@@ -75789,7 +77063,8 @@
               "kind": {
                 "type": "string",
                 "enum": [
-                  "oidc"
+                  "oidc",
+                  "saml"
                 ]
               },
               "state": {
@@ -75873,6 +77148,9 @@
                 ],
                 "additionalProperties": true
               },
+              "saml": {
+                "$ref": "#/$defs/SamlSettings"
+              },
               "secret_set": {
                 "type": "boolean"
               },
@@ -75917,7 +77195,6 @@
               "kind",
               "state",
               "domains",
-              "oidc",
               "secret_set",
               "jit",
               "created_at",
@@ -76041,6 +77318,41 @@
             "pattern": "^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$",
             "description": "A lowercase DNS name such as acme.com."
           },
+          "PemCertificate": {
+            "type": "string",
+            "minLength": 50,
+            "maxLength": 8192,
+            "description": "An X.509 signing certificate of the IdP, PEM or base64 DER."
+          },
+          "SamlSettings": {
+            "type": "object",
+            "properties": {
+              "idp_entity_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "sso_url": {
+                "type": "string",
+                "maxLength": 500,
+                "pattern": "^https:\\/\\/[^\\s]+$"
+              },
+              "certificates": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/PemCertificate"
+                },
+                "minItems": 1,
+                "maxItems": 2
+              }
+            },
+            "required": [
+              "idp_entity_id",
+              "sso_url",
+              "certificates"
+            ],
+            "additionalProperties": true
+          },
           "SsoConnection": {
             "type": "object",
             "properties": {
@@ -76050,7 +77362,8 @@
               "kind": {
                 "type": "string",
                 "enum": [
-                  "oidc"
+                  "oidc",
+                  "saml"
                 ]
               },
               "state": {
@@ -76134,6 +77447,9 @@
                 ],
                 "additionalProperties": true
               },
+              "saml": {
+                "$ref": "#/$defs/SamlSettings"
+              },
               "secret_set": {
                 "type": "boolean"
               },
@@ -76178,7 +77494,6 @@
               "kind",
               "state",
               "domains",
-              "oidc",
               "secret_set",
               "jit",
               "created_at",
@@ -76306,6 +77621,41 @@
             "pattern": "^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$",
             "description": "A lowercase DNS name such as acme.com."
           },
+          "PemCertificate": {
+            "type": "string",
+            "minLength": 50,
+            "maxLength": 8192,
+            "description": "An X.509 signing certificate of the IdP, PEM or base64 DER."
+          },
+          "SamlSettings": {
+            "type": "object",
+            "properties": {
+              "idp_entity_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "sso_url": {
+                "type": "string",
+                "maxLength": 500,
+                "pattern": "^https:\\/\\/[^\\s]+$"
+              },
+              "certificates": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/PemCertificate"
+                },
+                "minItems": 1,
+                "maxItems": 2
+              }
+            },
+            "required": [
+              "idp_entity_id",
+              "sso_url",
+              "certificates"
+            ],
+            "additionalProperties": true
+          },
           "SsoConnection": {
             "type": "object",
             "properties": {
@@ -76315,7 +77665,8 @@
               "kind": {
                 "type": "string",
                 "enum": [
-                  "oidc"
+                  "oidc",
+                  "saml"
                 ]
               },
               "state": {
@@ -76399,6 +77750,9 @@
                 ],
                 "additionalProperties": true
               },
+              "saml": {
+                "$ref": "#/$defs/SamlSettings"
+              },
               "secret_set": {
                 "type": "boolean"
               },
@@ -76443,7 +77797,6 @@
               "kind",
               "state",
               "domains",
-              "oidc",
               "secret_set",
               "jit",
               "created_at",
@@ -86489,6 +87842,48 @@
             },
             "maxItems": 2
           },
+          "TeamEgress": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "full",
+                  "allowlist",
+                  "none"
+                ]
+              },
+              "presets": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "anthropic",
+                    "openai",
+                    "openrouter",
+                    "opencode",
+                    "github",
+                    "npm",
+                    "pypi",
+                    "rust"
+                  ]
+                },
+                "maxItems": 16
+              },
+              "domains": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\\.[a-z0-9-]*[a-z][a-z0-9-]*$"
+                },
+                "maxItems": 48
+              }
+            },
+            "required": [
+              "mode"
+            ],
+            "additionalProperties": true
+          },
           "TeamPolicyValues": {
             "type": "object",
             "properties": {
@@ -86798,6 +88193,186 @@
                 "properties": {
                   "value": {
                     "type": "boolean"
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "cloud.providers": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^(cmux|byoc:[A-Za-z0-9._-]{1,100})$"
+                    },
+                    "minItems": 1,
+                    "maxItems": 50
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "cloud.regions": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                    },
+                    "minItems": 1,
+                    "maxItems": 50
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "cloud.egress": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "$ref": "#/$defs/TeamEgress"
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "agents.harnesses": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"
+                    },
+                    "minItems": 1,
+                    "maxItems": 50
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "agents.models": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,198}\\*?$"
+                    },
+                    "minItems": 1,
+                    "maxItems": 100
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "projection.folders": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500,
+                      "pattern": "^(~|\\/)"
+                    },
+                    "minItems": 1,
+                    "maxItems": 100
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "projection.readOnly": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "boolean"
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "projection.syncBack": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "boolean"
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "sandbox.local": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "string",
+                    "enum": [
+                      "on",
+                      "required"
+                    ]
                   },
                   "mode": {
                     "$ref": "#/$defs/PolicyMode"
@@ -87264,6 +88839,48 @@
             },
             "maxItems": 2
           },
+          "TeamEgress": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "full",
+                  "allowlist",
+                  "none"
+                ]
+              },
+              "presets": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "anthropic",
+                    "openai",
+                    "openrouter",
+                    "opencode",
+                    "github",
+                    "npm",
+                    "pypi",
+                    "rust"
+                  ]
+                },
+                "maxItems": 16
+              },
+              "domains": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\\.[a-z0-9-]*[a-z][a-z0-9-]*$"
+                },
+                "maxItems": 48
+              }
+            },
+            "required": [
+              "mode"
+            ],
+            "additionalProperties": true
+          },
           "TeamPolicyValues": {
             "type": "object",
             "properties": {
@@ -87573,6 +89190,186 @@
                 "properties": {
                   "value": {
                     "type": "boolean"
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "cloud.providers": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^(cmux|byoc:[A-Za-z0-9._-]{1,100})$"
+                    },
+                    "minItems": 1,
+                    "maxItems": 50
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "cloud.regions": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                    },
+                    "minItems": 1,
+                    "maxItems": 50
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "cloud.egress": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "$ref": "#/$defs/TeamEgress"
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "agents.harnesses": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"
+                    },
+                    "minItems": 1,
+                    "maxItems": 50
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "agents.models": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,198}\\*?$"
+                    },
+                    "minItems": 1,
+                    "maxItems": 100
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "projection.folders": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500,
+                      "pattern": "^(~|\\/)"
+                    },
+                    "minItems": 1,
+                    "maxItems": 100
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "projection.readOnly": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "boolean"
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "projection.syncBack": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "boolean"
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "sandbox.local": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "string",
+                    "enum": [
+                      "on",
+                      "required"
+                    ]
                   },
                   "mode": {
                     "$ref": "#/$defs/PolicyMode"
@@ -87863,6 +89660,15 @@
               "cloud.sandboxes",
               "cloud.connectServices",
               "cloud.idlePause",
+              "cloud.providers",
+              "cloud.regions",
+              "cloud.egress",
+              "agents.harnesses",
+              "agents.models",
+              "projection.folders",
+              "projection.readOnly",
+              "projection.syncBack",
+              "sandbox.local",
               "telemetry.level",
               "updates.channel",
               "updates.minimumVersion",
@@ -88095,6 +89901,48 @@
               ]
             },
             "maxItems": 2
+          },
+          "TeamEgress": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "full",
+                  "allowlist",
+                  "none"
+                ]
+              },
+              "presets": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "anthropic",
+                    "openai",
+                    "openrouter",
+                    "opencode",
+                    "github",
+                    "npm",
+                    "pypi",
+                    "rust"
+                  ]
+                },
+                "maxItems": 16
+              },
+              "domains": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\\.[a-z0-9-]*[a-z][a-z0-9-]*$"
+                },
+                "maxItems": 48
+              }
+            },
+            "required": [
+              "mode"
+            ],
+            "additionalProperties": true
           },
           "TeamPolicyValues": {
             "type": "object",
@@ -88405,6 +90253,186 @@
                 "properties": {
                   "value": {
                     "type": "boolean"
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "cloud.providers": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^(cmux|byoc:[A-Za-z0-9._-]{1,100})$"
+                    },
+                    "minItems": 1,
+                    "maxItems": 50
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "cloud.regions": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                    },
+                    "minItems": 1,
+                    "maxItems": 50
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "cloud.egress": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "$ref": "#/$defs/TeamEgress"
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "agents.harnesses": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"
+                    },
+                    "minItems": 1,
+                    "maxItems": 50
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "agents.models": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,198}\\*?$"
+                    },
+                    "minItems": 1,
+                    "maxItems": 100
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "projection.folders": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500,
+                      "pattern": "^(~|\\/)"
+                    },
+                    "minItems": 1,
+                    "maxItems": 100
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "projection.readOnly": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "boolean"
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "projection.syncBack": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "boolean"
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "sandbox.local": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "string",
+                    "enum": [
+                      "on",
+                      "required"
+                    ]
                   },
                   "mode": {
                     "$ref": "#/$defs/PolicyMode"
@@ -88856,6 +90884,15 @@
               "cloud.sandboxes",
               "cloud.connectServices",
               "cloud.idlePause",
+              "cloud.providers",
+              "cloud.regions",
+              "cloud.egress",
+              "agents.harnesses",
+              "agents.models",
+              "projection.folders",
+              "projection.readOnly",
+              "projection.syncBack",
+              "sandbox.local",
               "telemetry.level",
               "updates.channel",
               "updates.minimumVersion",
@@ -88950,6 +90987,48 @@
               ]
             },
             "maxItems": 2
+          },
+          "TeamEgress": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "full",
+                  "allowlist",
+                  "none"
+                ]
+              },
+              "presets": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "anthropic",
+                    "openai",
+                    "openrouter",
+                    "opencode",
+                    "github",
+                    "npm",
+                    "pypi",
+                    "rust"
+                  ]
+                },
+                "maxItems": 16
+              },
+              "domains": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\\.[a-z0-9-]*[a-z][a-z0-9-]*$"
+                },
+                "maxItems": 48
+              }
+            },
+            "required": [
+              "mode"
+            ],
+            "additionalProperties": true
           },
           "TeamPolicyValues": {
             "type": "object",
@@ -89260,6 +91339,186 @@
                 "properties": {
                   "value": {
                     "type": "boolean"
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "cloud.providers": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^(cmux|byoc:[A-Za-z0-9._-]{1,100})$"
+                    },
+                    "minItems": 1,
+                    "maxItems": 50
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "cloud.regions": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                    },
+                    "minItems": 1,
+                    "maxItems": 50
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "cloud.egress": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "$ref": "#/$defs/TeamEgress"
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "agents.harnesses": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"
+                    },
+                    "minItems": 1,
+                    "maxItems": 50
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "agents.models": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,198}\\*?$"
+                    },
+                    "minItems": 1,
+                    "maxItems": 100
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "projection.folders": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500,
+                      "pattern": "^(~|\\/)"
+                    },
+                    "minItems": 1,
+                    "maxItems": 100
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "projection.readOnly": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "boolean"
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "projection.syncBack": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "boolean"
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "sandbox.local": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "string",
+                    "enum": [
+                      "on",
+                      "required"
+                    ]
                   },
                   "mode": {
                     "$ref": "#/$defs/PolicyMode"

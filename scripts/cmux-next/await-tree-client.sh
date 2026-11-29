@@ -31,7 +31,7 @@
 # CMUX_TUI_TREE_CLIENT_POLL_SECONDS (default 20). CMUX_TUI_TREE_CLIENT_WAIT_SECONDS=0
 # looks once (the tree, then each candidate's manifest) and exits 1 on a miss
 # without reading any runs list. app-bundle-cmux-tui-client.sh, when it has a fallback tree,
-# waits CMUX_TUI_TREE_CLIENT_FALLBACK_WAIT_SECONDS (default 1500) here, then bundles the
+# waits CMUX_TUI_TREE_CLIENT_FALLBACK_WAIT_SECONDS (default 240) here, then bundles the
 # newest published tree on a miss instead of failing (RFD 0021, row 1).
 # It also sets CMUX_TUI_TREE_CLIENT_UNREADABLE_CHECKS (default 2 there; 0 here, no limit): this wait
 # runs inside nightly-next-one, which holds the one signing Mac, and a runs list it cannot read is no
@@ -45,6 +45,25 @@
 # keeps reading so. That rebuild lands the tree about 30 min after a clean run would: 2026-11-27,
 # NIGHTLY 46057516701 (03fefcf7) stopped at its 1500 s limit, 6 min before artifacts run
 # 46057516735 uploaded the tip's manifest, and bundled the cmux and acpmux CLI of 2bfbcf5a.
+# CMUX_TUI_TREE_CLIENT_REBUILD_ENDS=1 (app-bundle-cmux-tui-client.sh sets it when it has a fallback
+# tree) ends the wait at the first "rebuilding" answer instead: that rebuild lands the tree about
+# 30 min late, past any bound the signing Mac can afford, so the fallback tree goes now and the next
+# NIGHTLY carries the new one. 2026-11-28, NIGHTLY 46123570780 (a1502d27, job 140914811903) read
+# "rebuilding" at 08:31Z, took the grace at 08:41Z, and bundled the fallback tree at 08:47Z anyway:
+# 1869 s of a 52 min signer job, while the next push waited for that Mac (incident #1172).
+# CMUX_TUI_TREE_CLIENT_FAILED_ENDS=1 (app-bundle-cmux-tui-client.sh sets it with a fallback tree, as
+# above) ends the wait at the first check that reads the tree's only publisher failed, on any attempt,
+# instead of a second check for a retry to start: a retry re-runs the failed build, which lands the
+# tree long after the signing Mac should have moved on. 2026-11-28, NIGHTLY 46146914237 (59518be6, job
+# 140986654345) read "failed build-linux" at 13:58:48Z, read it again at 14:03:22Z, then bundled the
+# fallback tree: 254 s of the signing Mac for a second look at a completed, failed run.
+# CMUX_TUI_TREE_CLIENT_COMPILING_ENDS=1 (app-bundle-cmux-tui-client.sh sets it with a fallback tree)
+# ends the wait at the first check that reads the publisher still compiling (pin-cmux-tui.sh
+# run-progress "compiling": a preflight or build job unfinished). A tree run takes 27 to 109 min, so
+# one still compiling is at least a build and a publish away, past the 240 s the signer waits; only a
+# run whose builds are done (publishing) keeps the wait. 2026-11-29: NIGHTLY 46207768934 (48c3f00f,
+# job 141177004420) read "building tree 78556a30" at 01:03:08Z, waited to 01:07:24Z, then bundled
+# the fallback tree; that tree's artifacts run 46207769022 was compiling and failed at 01:52Z.
 #
 # Usage: await-tree-client.sh <tree key> <candidate commit>...
 # Env: CMUX_TUI_PIN_BASE (default https://files.cmux.com/cmux-tui), GH_TOKEN
@@ -68,6 +87,12 @@ rebuild_grace="${CMUX_TUI_TREE_CLIENT_REBUILD_GRACE_SECONDS:-1200}"
 unreadable_limit="${CMUX_TUI_TREE_CLIENT_UNREADABLE_CHECKS:-0}"
 [[ "$unreadable_limit" =~ ^[0-9]+$ ]] || { echo "error: CMUX_TUI_TREE_CLIENT_UNREADABLE_CHECKS must be a whole number" >&2; exit 2; }
 unreadable_limit=$((10#$unreadable_limit))
+rebuild_ends="${CMUX_TUI_TREE_CLIENT_REBUILD_ENDS:-0}"
+[[ "$rebuild_ends" == 0 || "$rebuild_ends" == 1 ]] || { echo "error: CMUX_TUI_TREE_CLIENT_REBUILD_ENDS must be 0 or 1" >&2; exit 2; }
+compiling_ends="${CMUX_TUI_TREE_CLIENT_COMPILING_ENDS:-0}"
+[[ "$compiling_ends" == 0 || "$compiling_ends" == 1 ]] || { echo "error: CMUX_TUI_TREE_CLIENT_COMPILING_ENDS must be 0 or 1" >&2; exit 2; }
+failed_ends="${CMUX_TUI_TREE_CLIENT_FAILED_ENDS:-0}"
+[[ "$failed_ends" == 0 || "$failed_ends" == 1 ]] || { echo "error: CMUX_TUI_TREE_CLIENT_FAILED_ENDS must be 0 or 1" >&2; exit 2; }
 [[ "$wait_seconds" =~ ^[0-9]+$ ]] || { echo "error: CMUX_TUI_TREE_CLIENT_WAIT_SECONDS must be whole seconds" >&2; exit 2; }
 [[ "$rebuild_grace" =~ ^[0-9]+$ ]] || { echo "error: CMUX_TUI_TREE_CLIENT_REBUILD_GRACE_SECONDS must be whole seconds" >&2; exit 2; }
 rebuild_grace=$((10#$rebuild_grace))
@@ -122,20 +147,30 @@ while :; do
     # limit (2026-11-18: owner 44240874997's Linux build failed and the takeover run's Linux
     # builds sat queued on Blacksmith while nightly 44243166776 waited blind).
     # pin-cmux-tui.sh tree-publisher is the reading resolve-tree-pending.sh also uses.
-    publisher="" stuck="" rebuilding=false
+    publisher="" stuck="" rebuilding=false compiling=false
     # Its notes (a rate limit, a failed read) go to a file: an unknown answer prints the last one,
     # so the log says why the runs could not be read (nightly 46095639816 printed only "waiting on").
     publisher_notes="$(mktemp "${TMPDIR:-/tmp}/await-tree-notes.XXXXXX")"
-    found="$(bash "$script_dir/pin-cmux-tui.sh" tree-publisher "$key" "$@" 2>"$publisher_notes" || echo unknown)"
+    found="$(CMUX_TUI_TREE_REPORT_COMPILING="$compiling_ends" bash "$script_dir/pin-cmux-tui.sh" tree-publisher "$key" "$@" 2>"$publisher_notes" || echo unknown)"
     publisher_why="$(grep -v '^$' "$publisher_notes" | tail -1 || true)"
     rm -f "$publisher_notes"
     case "$found" in
       building\ *) publisher="${found#building }" ;;
       rebuilding\ *) publisher="${found#rebuilding }" rebuilding=true ;;
+      compiling\ *) publisher="${found#compiling }" compiling=true ;;
       stuck\ *) stuck="${found#stuck }" ;;
       ended|none) ;;
       *) publisher=unknown ;;
     esac
+    # A publisher whose build failed on attempt MAX_ATTEMPTS (run-progress "failed ... (the last
+    # attempt)") will not publish, and no retry follows: tree-publisher already passed it over and
+    # found no other same-key run. End at this check, not 5 min later at the second (nightly
+    # 46119598955, 2026-11-28, held the signing Mac 5 min on a failed build-linux). An earlier
+    # attempt's failure (a retry may start) and a stalled job (it may get a runner) keep two checks.
+    idle_limit=2
+    [[ "$stuck" == *" is failed "*"(the last attempt): "* ]] && idle_limit=1
+    # With a fallback tree in hand (CMUX_TUI_TREE_CLIENT_FAILED_ENDS=1), any failed publisher ends it now.
+    [[ "$failed_ends" == 1 && "$stuck" == *" is failed "* ]] && idle_limit=1
     case "$publisher" in
       unknown)
         idle_checks=0 unreadable_checks=$(( unreadable_checks + 1 ))
@@ -147,19 +182,27 @@ while :; do
       "")
         unreadable_checks=0 idle_checks=$(( idle_checks + 1 ))
         if [[ -n "$stuck" ]]; then
-          echo "no cmux-tui artifacts run with tree $key is making progress: $stuck (check $idle_checks of 2)" >&2
+          echo "no cmux-tui artifacts run with tree $key is making progress: $stuck (check $idle_checks of $idle_limit)" >&2
         else
           echo "no active cmux-tui artifacts run has tree $key (check $idle_checks of 2)" >&2
         fi ;;
       *)
         idle_checks=0 unreadable_checks=0
+        if [[ "$rebuilding" == true && "$rebuild_ends" == 1 ]]; then
+          echo "error: the cmux-tui artifacts run of ${publisher:0:12} is rebuilding its failed primary macOS leg for tree $key after $elapsed s; that lands the tree about 30 min late, so not holding this job for it (CMUX_TUI_TREE_CLIENT_REBUILD_ENDS=1)" >&2
+          exit 1
+        fi
+        if [[ "$compiling" == true ]]; then
+          echo "error: the cmux-tui artifacts run of ${publisher:0:12} is still compiling tree $key after $elapsed s; a build and a publish land it well past this wait, so not holding this job for it (CMUX_TUI_TREE_CLIENT_COMPILING_ENDS=1)" >&2
+          exit 1
+        fi
         if [[ "$rebuilding" == true ]]; then
           echo "the cmux-tui artifacts run of ${publisher:0:12} is building tree $key (rebuilding its failed primary macOS leg)" >&2
         else
           echo "the cmux-tui artifacts run of ${publisher:0:12} is building tree $key" >&2
         fi ;;
     esac
-    if (( idle_checks >= 2 )); then
+    if (( idle_checks >= idle_limit )); then
       if [[ -n "$stuck" ]]; then
         echo "error: tree $key is not published, no candidate manifest is uploaded, and no cmux-tui artifacts run that builds it is making progress ($stuck); nothing will publish it in time" >&2
       else

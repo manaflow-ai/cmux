@@ -100,7 +100,7 @@ def fail_cause(task: dict, verdict: dict, error: str | None, calls: list[dict], 
         clean = not bg.get("foreground_calls") and not bg.get("keys_leaked") and not bg.get("pointer_drift")
         alerts = verdict.get("system_alerts") or {}
         if clean and (any(ALERT_RE.search(c.get("result_text") or "") for c in calls)
-                      or alerts.get("at_check") or any(w.get("still_open") for w in alerts.get("at_reset") or [])):
+                      or alerts.get("at_check") or alerts.get("during") or any(w.get("still_open") for w in alerts.get("at_reset") or [])):
             return "system_alert"
         return "background_unsafe"
     acting = [c for c in calls if metrics.base_name(c.get("name", "")) in metrics.ACTING]
