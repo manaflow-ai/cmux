@@ -14,11 +14,14 @@ scripts/ci/nightly-source.sh printed. The last line is the one grep:
 from __future__ import annotations
 
 import argparse
-import json
 import re
 import subprocess
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gh_pages  # noqa: E402
+import glaeda_log  # noqa: E402
 
 FROM_GITHUB = re.compile(r"^\S*\s*From https://github\.com/", re.M)
 STATED = re.compile(r"github\.com git fetches this job: (\d+)")
@@ -34,17 +37,17 @@ def gh(*args: str) -> str:
 
 
 def run_logs(repo: str, run: str):
-    pages = gh("api", "--paginate", f"repos/{repo}/actions/runs/{run}/jobs?filter=latest&per_page=100",
-               "--jq", ".jobs[] | {id, name, conclusion}")
-    for line in pages.splitlines():
-        job = json.loads(line)
+    for job in gh_pages.items(gh_pages.gh_json, f"repos/{repo}/actions/runs/{run}/jobs?filter=latest"):
         if job.get("conclusion") in (None, "skipped"):
             continue
-        try:
-            log = gh("api", f"repos/{repo}/actions/jobs/{job['id']}/logs")
-        except subprocess.CalledProcessError:
-            yield job["name"], None
-            continue
+        # this host's glaeda-gh keeps job logs: no API read for one its daemon saw
+        log = glaeda_log.cached_job_log(repo, job["id"])
+        if log is None:
+            try:
+                log = gh("api", f"repos/{repo}/actions/jobs/{job['id']}/logs")
+            except subprocess.CalledProcessError:
+                yield job["name"], None
+                continue
         yield job["name"], log
 
 

@@ -457,6 +457,23 @@ type Received = { seq: number; record: any; via: "live" | "page"; at: number };
  * gap). A live push of a seq it already holds is dropped and counted, as the app drops it (`acp tail -f` does too);
  * live pushes that arrive while it pages are held until the page is in.
  */
+/**
+ * The guest start answer's notes beside its numbers, for the phase line: `session_new_warm true`
+ * from `timings_ms.session_new_warm`, and `agent_home ok false, code agent_home.timeout, ms 5003`
+ * from `agent_home` (cmux-tui-core agent_session_home_pull.rs `Pulled::note`).
+ */
+export function startNotes(data: any): string[] {
+  const out: string[] = [];
+  const warm = data?.timings_ms?.session_new_warm;
+  if (typeof warm === "boolean") out.push(`session_new_warm ${warm}`);
+  const home = data?.agent_home;
+  if (home && typeof home === "object") {
+    const parts = ["ok", "code", "exit", "ms"].filter((k) => home[k] !== undefined).map((k) => `${k} ${home[k]}`);
+    if (parts.length) out.push(`agent_home ${parts.join(", ")}`);
+  }
+  return out;
+}
+
 export class ChatClient {
   received: Received[] = [];
   /** Indexes into `received` where a re-attach's page began. */
@@ -485,6 +502,37 @@ export class ChatClient {
   private reattaching = false;
   /** Each re-attach's tries: when each failed (and why) and when one took, epoch ms, for a fault's timeline. */
   reattachLog: { at: number; text: string }[] = [];
+  /**
+   * The open-and-start's own split, ms each, in order: dial (the client's carrier connect), identify, workspace, tab,
+   * start (`agent-session-start`), attach. The journey's "start agent" step reports it, so M3's number names its cost.
+   */
+  phases: Array<[string, number]> = [];
+  private async phase<T>(name: string, run: () => Promise<T>): Promise<T> {
+    const at = Date.now();
+    try {
+      return await run();
+    } finally {
+      this.phases.push([name, Date.now() - at]);
+    }
+  }
+  /** `phases` as one detail clause: `dial 1602, identify 40, ... ms`, or "" before any. */
+  /**
+   * The guest's own split of `start`, as its `agent-session-start` answer gave it (`timings_ms`,
+   * cmux-tui-core agent_session_start.rs StartTimings::wire): its numeric steps, in the answer's order.
+   */
+  startSplit: Array<[string, number]> = [];
+  /**
+   * What the guest's answer says beside those numbers: `session_new_warm` (acpmux served the
+   * start from a warm agent) and `agent_home` (how the person's agent home pull ended: ok, code,
+   * the machine agent's own ms), each only when the answer carried it.
+   */
+  startNotes: string[] = [];
+  phaseLine(): string {
+    if (!this.phases.length) return "";
+    const notes = this.startNotes.length ? ` (${this.startNotes.join("; ")})` : "";
+    const split = this.startSplit.length ? `; guest start: ${this.startSplit.map(([n, ms]) => `${n} ${ms}`).join(", ")} ms${notes}` : "";
+    return `phases: ${this.phases.map(([n, ms]) => `${n} ${ms}`).join(", ")} ms${split}`;
+  }
   readonly dial: DialLike;
   private ready: Promise<void>;
   private readyNow!: () => void;
@@ -514,19 +562,21 @@ export class ChatClient {
     const session = reply?.ok === true ? String(reply?.data?.session ?? "") : "";
     if (!session) return reply;
     this.session = session;
-    await this.attach(undefined);
+    await this.phase("attach", () => this.attach(undefined));
     return reply;
   }
 
   /** Dial and make the chat tab for `harness`, as the app does for a new Cloud chat, before any start. */
   async openTab(harness: string): Promise<void> {
-    this.dial.start();
-    await Promise.race([this.ready, sleep(90_000).then(() => { throw new Error("the client's dial never connected"); })]);
-    const id = answerOf(await this.dial.request({ cmd: "identify" }));
+    await this.phase("dial", async () => {
+      this.dial.start();
+      await Promise.race([this.ready, sleep(90_000).then(() => { throw new Error("the client's dial never connected"); })]);
+    });
+    const id = answerOf(await this.phase("identify", () => this.dial.request({ cmd: "identify" })));
     const registry = String(id.registry_id ?? "");
     if (!registry) throw new Error(`identify names no registry_id: ${JSON.stringify(id).slice(0, 200)}`);
-    const ws = answerOf(await this.dial.request({ cmd: "create-workspace", name: `chaos ${this.ctx.tag}` }));
-    const tab = answerOf(await this.dial.request({ cmd: "new-conversation-tab", workspace: ws.workspace, agent_session: { host: `registry:${registry}`, harness } }));
+    const ws = answerOf(await this.phase("workspace", () => this.dial.request({ cmd: "create-workspace", name: `chaos ${this.ctx.tag}` })));
+    const tab = answerOf(await this.phase("tab", () => this.dial.request({ cmd: "new-conversation-tab", workspace: ws.workspace, agent_session: { host: `registry:${registry}`, harness } })));
     if (typeof tab.surface !== "number") throw new Error(`new-conversation-tab gave no surface: ${JSON.stringify(tab).slice(0, 200)}`);
     this.surface = tab.surface;
     this.tab = typeof tab.tab_resource_id === "string" ? tab.tab_resource_id : "";
@@ -540,7 +590,13 @@ export class ChatClient {
   async start(harness: string): Promise<any> {
     if (this.surface === null) throw new Error("start before openTab");
     const credentials = this.ctx.credentials ? { credentials: this.ctx.credentials } : {};
-    return this.dial.request({ cmd: "agent-session-start", surface: this.surface, harness, vm_kind: "owner", ...credentials }, 120_000);
+    const reply = await this.phase("start", () => this.dial.request({ cmd: "agent-session-start", surface: this.surface, harness, vm_kind: "owner", ...credentials }, 120_000));
+    const timings = reply?.data?.timings_ms;
+    if (timings && typeof timings === "object") {
+      this.startSplit = Object.entries(timings).filter((e): e is [string, number] => typeof e[1] === "number");
+    }
+    this.startNotes = startNotes(reply?.data);
+    return reply;
   }
 
   /**
@@ -921,6 +977,16 @@ export const HISTORY_SHOWN_MS = 60_000;
 type TurnState = { started: number; running: boolean; status: string; detail: string };
 
 /**
+ * The turn's state as the client sees it: running once the client has streamed step `third` and not yet the last
+ * step, so the fault can be injected without a remote history read. `null` means the client's view does not decide it
+ * (too early, or the output already ended) and history must.
+ */
+export function streamingState(reached: number, third: number, n: number): TurnState | null {
+  if (reached < third || reached >= n) return null;
+  return { started: 1, running: true, status: `running (the client at step ${reached})`, detail: "" };
+}
+
+/**
  * Reads history until the sent turn shows or `budgetMs` passes. One remote read is not an answer: in run 46048495695
  * (drop 60 s) a single read failed while the client was already streaming the turn (step 99), and the catch counted
  * that as 0 turns, "never showed in the chat's history". `error` is the last failed read when no read showed it.
@@ -937,6 +1003,24 @@ export async function turnShown(read: () => Promise<TurnState>, budgetMs: number
       error = (e as Error)?.message ?? String(e);
     }
     if (Date.now() + pauseMs >= until) return { state, error };
+    await sleep(pauseMs);
+  }
+}
+
+/**
+ * A guest command that is safe to run twice (it only writes files of its own), retried while the exec route refuses it
+ * (vm_unavailable, a 502/503/504 from the API) and within `budgetMs`. Run 46116359583: the platform answered the
+ * counting-files write for "session host restart" with 502 vm_unavailable (the provider's exec failed; its message says
+ * "retry") on a running machine whose carrier was fine, and the leg failed at 0 ms; the next leg's write went through.
+ * Any other answer, a good one or a command's own failure, comes back at once.
+ */
+export const EXEC_REFUSED = /\bvm_unavailable\b|\bvm_busy\b|\b50[234] [A-Za-z]/;
+export async function idempotentExec(exec: ChaosExec, command: string, timeoutMs: number, budgetMs: number, pauseMs = 2_000): Promise<{ code: number; stdout: string; stderr: string; tries: number }> {
+  let tries = 0;
+  for (const until = Date.now() + budgetMs; ;) {
+    tries++;
+    const r = await exec(command, timeoutMs).catch((e: Error) => ({ code: 1, stdout: e.message, stderr: "" }));
+    if (r.code === 0 || !EXEC_REFUSED.test(`${r.stdout}${r.stderr}`) || Date.now() + pauseMs >= until) return { ...r, tries };
     await sleep(pauseMs);
   }
 }
@@ -1108,6 +1192,53 @@ export function restartTimelineCommand(sinceMs: number): string {
 }
 
 /**
+ * Each chat's own life on the machine, from the whole daemon.log (not only from the kill): the lines that say a chat was
+ * put to sleep ("hibernated"), woken, started on a delivered credential or with none, or had its credential held again
+ * at adoption, and the restart's session counts. The daemon logs credential names only, never a value. Filtered to
+ * those lines and to `sessions`, so the restart timeline's budget is not spent on them.
+ */
+export const SESSION_LIFE_PATTERN =
+  "hibernated|woke|wake failed|launches on the owner's credential|no delivered credential|held again|credentials\\.managed_route|another family|loaded [0-9]+ (sessions|the chat logs)";
+
+export function sessionLifeCommand(sessions: string[]): string {
+  const ids = sessions.filter((s) => /^[0-9A-Za-z-]+$/.test(s));
+  const only = ids.length ? `grep -E 'session=(${ids.join("|")})|loaded [0-9]+ '` : "cat";
+  return `echo "@@now $(date +%s%3N)"; tail -n 20000 "$HOME"/.acpmux/daemon.log "$HOME"/.cmux/acpmux/daemon.log 2>/dev/null | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' | grep -E "${SESSION_LIFE_PATTERN}" | ${only} | tail -n 60 | cut -c1-260`;
+}
+
+/** Whether `session` was asleep at `killAtMs` (epoch ms, this runner's clock): its last sleep or wake line before it. */
+export type AtKill = "asleep" | "awake" | "unknown";
+
+/**
+ * `sessionLifeCommand`'s answer as each session's lines (`+ms text` from the kill) and its state at the kill: asleep
+ * when its newest "hibernated" line before the kill is newer than its newest "woke" or start line, awake when a start
+ * or wake is newer, unknown when neither shows.
+ */
+export function sessionLife(stdout: string, sessions: string[], killAtMs: number, readAtMs = Number.NaN): Map<string, { atKill: AtKill; lines: string[] }> {
+  const now = Number(/@@now (\d+)/.exec(stdout)?.[1]);
+  const skew = Number.isFinite(now) && Number.isFinite(readAtMs) ? now - readAtMs : 0;
+  const zero = killAtMs + skew;
+  const out = new Map<string, { atKill: AtKill; lines: string[] }>();
+  for (const id of sessions) out.set(id, { atKill: "unknown", lines: [] });
+  const last = new Map<string, { at: number; asleep: boolean }>();
+  for (const raw of stdout.split("\n")) {
+    const m = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\s+(.*)$/.exec(raw.replace(/\x1b\[[0-9;]*m/g, "").trim());
+    if (!m) continue;
+    const at = Math.round(Date.parse(m[1]) - zero);
+    const text = m[2].replace(/\s+/g, " ");
+    for (const id of sessions) {
+      if (!id || !text.includes(`session=${id}`)) continue;
+      const row = out.get(id)!;
+      row.lines.push(`${at >= 0 ? "+" : ""}${at} ms ${text.slice(0, 160)}`);
+      const asleep = /hibernated/.test(text) ? true : /woke|launches on the owner's credential|no delivered credential|managed_route|another family/.test(text) ? false : null;
+      if (asleep !== null && at < 0) last.set(id, { at, asleep });
+    }
+  }
+  for (const [id, l] of last) out.get(id)!.atKill = l.asleep ? "asleep" : "awake";
+  return out;
+}
+
+/**
  * The new daemon's startup phases (`gauges.startup` in its status: each phase's start from the daemon's birth, and how
  * long it took), each as a timeline line at the time it started: which phase held "startup complete" back.
  */
@@ -1231,10 +1362,10 @@ export async function runChaos(ctx: ChaosContext): Promise<ChaosResult[]> {
         out.push(failed(f.name, `the counting files have no folder: the chat's folder could not be read (${facts.text})`));
         continue;
       }
-      const wrote = await ctx.exec(`${ctx.guest}${countingFilesCommand(facts.cwd, tag)}`, 60_000).catch((e: Error) => ({ code: 1, stdout: e.message, stderr: "" }));
+      const wrote = await idempotentExec(ctx.exec, `${ctx.guest}${countingFilesCommand(facts.cwd, tag)}`, 60_000, 60_000);
       const dir = /@@dir (\S+)/.exec(wrote.stdout)?.[1];
       if (!dir) {
-        out.push(failed(f.name, `the counting files could not be written in ${facts.cwd}: ${(wrote.stdout + wrote.stderr).trim().slice(-200)}`));
+        out.push(failed(f.name, `the counting files could not be written in ${facts.cwd} (${wrote.tries} ${wrote.tries === 1 ? "try" : "tries"}): ${(wrote.stdout + wrote.stderr).trim().slice(-200)}`));
         continue;
       }
       const seq = new SeqTerminal(chat.dial, SEQ_LINES, `/tmp/cmux-chaos-seq-${tag}.txt`);
@@ -1253,10 +1384,16 @@ export async function runChaos(ctx: ChaosContext): Promise<ChaosResult[]> {
         reached = chat.reached(tag, from);
         if (reached >= third) break;
       }
-      const shown = await turnShown(() => turnState(ctx, marker, chat.session), HISTORY_SHOWN_MS);
+      // A client streaming step `third` already proves the turn started and runs, so the fault goes in now. Reading
+      // history first is a remote exec that can outlast the rest of the ~20 s turn (run 46116359583, relay cut: the
+      // read took over 10 s on a slow exec route and the fault landed after step 100). History is read only when the
+      // client has not seen the turn mid-way, where it decides whether the turn exists at all.
+      reached = chat.reached(tag, from);
+      const seen = streamingState(reached, third, COUNT_STEPS);
+      const shown = seen ? { state: seen, error: "" } : await turnShown(() => turnState(ctx, marker, chat.session), HISTORY_SHOWN_MS);
       const state = shown.state;
       // History is a remote read: output may have finished while it was in flight.
-      reached = chat.reached(tag, from);
+      if (!seen) reached = chat.reached(tag, from);
       if (state.started === 0) {
         out.push(failed(f.name, shown.error
           ? `the chat's history could not be read within ${HISTORY_SHOWN_MS / 1000} s, so the fault was not injected (the client saw step ${reached}; last read: ${shown.error})`
@@ -1321,6 +1458,13 @@ export async function runChaos(ctx: ChaosContext): Promise<ChaosResult[]> {
         const tries = felt.reattachLog.filter((r) => r.at >= injectedAt).map((r) => ({ at: r.at - injectedAt, text: r.text.replace(/ \(try of \d+ ms\)$/, "") }));
         ctx.log?.(`chaos: ${f.name}: the felt chat's re-attach from the kill: ${tries.length ? refusalTrail(tries) : "none"}; tries: ${felt.reattachLog.filter((r) => r.at >= injectedAt).map((r) => `+${r.at - injectedAt} ${/try of (\d+) ms/.exec(r.text)?.[1] ?? "?"} ms`).join(", ")}`);
         ctx.log?.(`chaos: ${f.name}: the machine's acpmux journal from the kill: ${restartTimeline(tl.stdout, injectedAt, Date.now()) || `nothing read (${tl.stdout.trim().slice(-200)})`}`);
+        // Each chat's sleeps, wakes, starts and held credential names over the whole run: was the felt chat asleep
+        // (its sent login then in no running agent to read back) when the daemon was killed?
+        const ids = [chat.session, felt.session];
+        const lifeOut = await ctx.exec(`${ctx.guest}${sessionLifeCommand(ids)}`, 45_000).catch((e: Error) => ({ code: 1, stdout: e.message, stderr: "" }));
+        const life = sessionLife(lifeOut.stdout, ids, injectedAt, Date.now());
+        for (const [id, row] of life) ctx.log?.(`chaos: ${f.name}: ${id === felt.session ? "felt" : "counting"} chat ${id} at the kill: ${row.atKill}; its lines: ${row.lines.slice(-12).join(" | ") || "none"}`);
+        if (!ok) result.detail += `; the felt chat was ${life.get(felt.session)?.atKill ?? "unknown"} at the kill, the counting chat ${life.get(chat.session)?.atKill ?? "unknown"}`;
       }
       ctx.log?.(`chaos: ${f.name}: ${result.detail}`);
       out.push(result);
@@ -1463,8 +1607,10 @@ export function judgeLoss(input: { n: number; journal: SeqEvent[]; client: SeqEv
   if (!client.length) return { ok: false, text: "the client received no events for the turn" };
   if (reached === 0) return { ok: false, text: "the turn produced no counting steps" };
   const injection = input.injection;
+  let missedArm = "";
   if (injection && (!injection.running || injection.step < Math.ceil(input.n / 3) || injection.step >= input.n)) {
-    problems.push(`the fault was not armed during counting output (step ${injection.step} of ${input.n}, running=${injection.running})`);
+    // A fault that missed the turn is the probe's miss, not lost output: it is named apart so a red reads for what it is.
+    missedArm = `probe miss: the fault was not armed during counting output (step ${injection.step} of ${input.n}, running=${injection.running})`;
   }
   // The machine's journal.
   const bySeq = new Map<number, SeqEvent>();
@@ -1531,10 +1677,11 @@ export function judgeLoss(input: { n: number; journal: SeqEvent[]; client: SeqEv
   };
   steps(journal, "the journal");
   steps(client, "the client");
-  if (problems.length) return { ok: false, text: `lost or doubled output: ${problems.join("; ")}` };
+  const miss = missedArm ? `${missedArm}; ` : "";
+  if (problems.length) return { ok: false, text: `${miss}lost or doubled output: ${problems.join("; ")}` };
   const back = input.reconnects?.length ? `, ${input.reconnects.length} reconnect(s) each resumed at the next seq` : "";
   const covered = input.interrupted ? `steps 1..${n} of ${input.n} (the turn was cut short)` : `all ${n} steps`;
-  return { ok: true, text: `no lost output: seq ${client[0].seq}..${cLast} contiguous, ${covered} once on both sides${back}` };
+  return { ok: !missedArm, text: `${miss}no lost output: seq ${client[0].seq}..${cLast} contiguous, ${covered} once on both sides${back}` };
 }
 
 /** One `terminal.output_read` answer: the offset asked for and what came back. */

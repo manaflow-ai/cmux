@@ -458,8 +458,26 @@ pub(crate) fn explain_no_session(
     reply: &mut Result<Value, RpcError>,
 ) {
     let Err(e) = reply else { return };
-    if e.code != RpcError::not_found("").code
-        || !super::super::peer_forward::names_a_session(m)
+    if e.code != RpcError::not_found("").code {
+        return;
+    }
+    if m == method::MUX_ATTACH {
+        // The dashboard can list a hub chat, but cannot read it with the listener token.
+        // Explain the refusal only to that dashboard, after local and peer routing failed.
+        if conn.origin == Origin::Web
+            && conn.auth == ConnAuth::ListenerToken
+            && !may_reach_hub(conn)
+            && key
+                .is_some_and(|key| hub.mesh_book_resolve(key).is_some() && hub.mesh_may_route(key))
+        {
+            *e = RpcError::new(-32003, "reading this chat requires an enrolled device")
+                .with_data(json!({"reason": "device.required"}));
+        } else if let Some(data) = e.data.get_or_insert_with(|| json!({})).as_object_mut() {
+            data.entry("reason").or_insert_with(|| json!("no_session"));
+        }
+        return;
+    }
+    if !super::super::peer_forward::names_a_session(m)
         || READ_METHODS.contains(&m)
         || WRITE_METHODS.contains(&m)
     {
@@ -503,7 +521,8 @@ pub(crate) async fn prompt(
 }
 
 /// The `HOST/ID` a prompt for `key` goes to through the hub: a chat the hub lists for one of the
-/// person's other machines (`hub/mesh_book.rs`), that nothing here or on an ssh peer resolves.
+/// person's other machines (`hub/mesh_book.rs`), that nothing here or on an ssh peer resolves,
+/// by `key` as asked and by its `HOST/ID`.
 /// None for anything else, which the usual prompt path takes.
 pub(crate) fn hub_prompt_target(hub: &Hub, key: &str) -> Option<String> {
     // A chat named by its handle goes by its id (`Hub::mesh_book_handle`).
@@ -515,7 +534,11 @@ pub(crate) fn hub_prompt_target(hub: &Hub, key: &str) -> Option<String> {
         Some(_) => return None,
         None => format!("{}/{key}", hub.mesh_book_host(key)?),
     };
-    hub.mesh_may_route(&target).then_some(target)
+    // The key as asked, as `hub_only` and the reads above judge it: a bare id a live session
+    // here holds is prompted here, though the book still lists it on the machine it moved back
+    // from until that machine's next heartbeat (`hub/transfer_out.rs`). Its `HOST/ID` never
+    // resolves here, so judging that alone sent the prompt to a machine without it.
+    (hub.mesh_may_route(key) && (target == key || hub.mesh_may_route(&target))).then_some(target)
 }
 
 /// The hub client a read or prompt on `conn` goes through, and the device client when it is
