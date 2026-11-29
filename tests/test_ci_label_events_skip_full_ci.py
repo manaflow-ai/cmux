@@ -195,6 +195,8 @@ def top_level_and_terms(condition: str) -> list[str]:
 
 
 PUSH_OR_DISPATCH_ONLY = re.compile(r"github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'")
+# A top-level `github.event_name == 'push'` (or 'workflow_dispatch', 'schedule') term: never true on a pull request.
+NON_PR_EVENT = re.compile(r"github\.event_name == '(push|workflow_dispatch|schedule)'")
 # `needs.X.result == 'failure'` or `needs.X.outputs.Y == 'value'`: false while X skipped.
 NEEDS_RESULT = re.compile(r"^needs\.([A-Za-z0-9_-]+)\.(result == '(failure|success)'|outputs\.[A-Za-z0-9_-]+ == '[^']+')$")
 
@@ -215,6 +217,8 @@ def reachable_by_label_event(body: dict, condition: str, event: str = "pull_requ
     # A term that holds only on push or dispatch (`... && (github.event_name == 'push' || ... 'workflow_dispatch')`).
     if any(PUSH_OR_DISPATCH_ONLY.fullmatch(term) or any(PUSH_OR_DISPATCH_ONLY.fullmatch(inner)
                                                        for inner in top_level_and_terms(term)) for term in terms):
+        return False
+    if any(NON_PR_EVENT.fullmatch(term) for term in terms):
         return False
     # A job that runs only when a needed job ended failure or success (a fail-fast reporter) runs only when that
     # job ran, and that job carries the guard itself.
@@ -239,6 +243,11 @@ def label_triggered(doc: dict) -> bool:
 
 def main() -> int:
     failures: list[str] = []
+    # A top-level push-only term never runs on a pull request (cmux-next.yml postmerge-batch); one nested in an || can.
+    if reachable_by_label_event({}, "vars.X == 'on' && github.event_name == 'push' && inputs.y == ''"):
+        failures.append("reachable_by_label_event: a top-level github.event_name == 'push' term reads as reachable")
+    if not reachable_by_label_event({}, "(github.event_name == 'push' && a) || github.event_name == 'pull_request'"):
+        failures.append("reachable_by_label_event: a push term inside an || reads as unreachable")
     found: set[str] = set()
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
         doc = yaml.safe_load(path.read_text(encoding="utf-8"))
