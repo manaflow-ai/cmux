@@ -5,6 +5,7 @@
 
 use crate::cli::command::{Cli, Command, aliases, flatten};
 use crate::cli::errors;
+use crate::cli::one_shot::{ONE_SHOT_WORKERS, one_shot_kind, workers_for};
 use crate::cli::run::run_client;
 use crate::daemon::{DaemonOptions, connect};
 use anyhow::Result;
@@ -250,46 +251,6 @@ fn runtime_with(daemon: bool, workers: Option<usize>) -> std::io::Result<tokio::
         builder.worker_threads(workers);
     }
     builder.enable_all().build()
-}
-
-/// Worker threads of a one-shot client call (`one_shot`): the call's future runs on the
-/// main thread (`block_on`), and the client's reader task needs one worker. Still a multi-thread
-/// runtime, so `block_in_place` works.
-const ONE_SHOT_WORKERS: usize = 1;
-
-/// Whether `command` is a one-shot call to the daemon: one connect, one hello, a few requests,
-/// then exit. Each tokio worker is a thread the kernel must schedule twice more, once to park and
-/// once to exit (exit_group waits for every thread), and on a loaded host each waits behind the
-/// busy ones: a worker per core cost `acpmux ls` most of its 812 ms p99 at 10 busy loops per core
-/// (cmux#51033's duress bench), while the call itself needs one.
-fn one_shot(command: &Command) -> bool {
-    matches!(
-        command,
-        Command::Ls(_)
-            | Command::Send { .. }
-            | Command::Register { .. }
-            | Command::Status { .. }
-            | Command::Info { .. }
-            | Command::Last { .. }
-            | Command::Pending
-    )
-}
-
-/// The bound kind of a one-shot call (`client_deadline.rs`): its replies are bounded only
-/// when it is a read.
-fn one_shot_kind(command: &Command) -> Option<crate::client_deadline::Kind> {
-    use crate::client_deadline::Kind;
-    match command {
-        Command::Send { .. } | Command::Register { .. } => Some(Kind::Write),
-        c if one_shot(c) => Some(Kind::Read),
-        _ => None,
-    }
-}
-
-/// The worker count a parsed command runs with: the word rule (`runtime_workers`) first, then one
-/// worker for a one-shot call, else None (tokio's default, one per core).
-fn workers_for(word_rule: Option<usize>, command: Option<&Command>) -> Option<usize> {
-    word_rule.or_else(|| command.filter(|c| one_shot(c)).map(|_| ONE_SHOT_WORKERS))
 }
 
 /// A command line read before any runtime exists: `--version`, `--help` and a refused command
