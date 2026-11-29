@@ -57,49 +57,61 @@ pub struct Declaration {
 
 /// The choice enums' cases: Swift enum name, then each raw value and Debug Settings title, in case order.
 pub const CHOICES: [(&str, &[(&str, &str)]); 9] = [
-    ("AgentPaneHeaderMotion", &[
-        ("still", "Still (shipped)"),
-        ("animated-cue", "Animated: cue (plate grows, activity dot)"),
-        ("animated-spring", "Animated: spring (icons arrive, neighbours glide)"),
-        ("animated-morph", "Animated: morph (icon becomes the tab, hover preview)"),
-    ]),
-    ("AgentPaneTopStripStyle", &[
-        ("default", "Default (chat: tab on the card; New Tab: text above it)"),
-        ("bump", "Bump (tab a few px above, own hairline)"),
-        ("plain", "Plain (floating text, no chrome)"),
-        ("tray", "Tray (filled, tucked under the card)"),
-    ]),
-    ("AgentPaneThoughtHeader", &[
-        ("duration", "Thought for 12s (default)"),
-        ("preview", "Thought, then its first line"),
-    ]),
-    ("AgentPaneThoughtFoldThreshold", &[
-        ("every", "Every finished thought (default)"),
-        ("viewport", "Taller than the transcript"),
-        ("codex", "Taller than seven lines (Codex)"),
-    ]),
-    ("AgentPaneTurnActionsPlacement", &[
-        ("right", "Right (default)"),
-        ("left", "Left"),
-    ]),
-    ("AgentPaneReasoningSliderStyle", &[
-        ("accent", "Accent (current)"),
-        ("minimal", "Minimal (quiet fill, outlined thumb)"),
-    ]),
-    ("AgentPaneModelMenuStyle", &[
-        ("compact", "Compact (default)"),
-        ("full", "Full picker (harness rail and search)"),
-    ]),
-    ("AgentPaneSidebarPreviewVariant", &[
-        ("card", "Card (current)"),
-        ("quiet", "Quiet (flatter)"),
-        ("outline", "Outline (rim, no shadow)"),
-    ]),
-    ("AgentPaneNeedsYouStyle", &[
-        ("pinned", "Pinned list with answers (default)"),
-        ("compact", "Compact list, one line per ask"),
-        ("off", "Off"),
-    ]),
+    (
+        "AgentPaneHeaderMotion",
+        &[
+            ("still", "Still (shipped)"),
+            ("animated-cue", "Animated: cue (plate grows, activity dot)"),
+            ("animated-spring", "Animated: spring (icons arrive, neighbours glide)"),
+            ("animated-morph", "Animated: morph (icon becomes the tab, hover preview)"),
+        ],
+    ),
+    (
+        "AgentPaneTopStripStyle",
+        &[
+            ("default", "Default (chat: tab on the card; New Tab: text above it)"),
+            ("bump", "Bump (tab a few px above, own hairline)"),
+            ("plain", "Plain (floating text, no chrome)"),
+            ("tray", "Tray (filled, tucked under the card)"),
+        ],
+    ),
+    (
+        "AgentPaneThoughtHeader",
+        &[("duration", "Thought for 12s (default)"), ("preview", "Thought, then its first line")],
+    ),
+    (
+        "AgentPaneThoughtFoldThreshold",
+        &[
+            ("every", "Every finished thought (default)"),
+            ("viewport", "Taller than the transcript"),
+            ("codex", "Taller than seven lines (Codex)"),
+        ],
+    ),
+    ("AgentPaneTurnActionsPlacement", &[("right", "Right (default)"), ("left", "Left")]),
+    (
+        "AgentPaneReasoningSliderStyle",
+        &[("accent", "Accent (current)"), ("minimal", "Minimal (quiet fill, outlined thumb)")],
+    ),
+    (
+        "AgentPaneModelMenuStyle",
+        &[("compact", "Compact (default)"), ("full", "Full picker (harness rail and search)")],
+    ),
+    (
+        "AgentPaneSidebarPreviewVariant",
+        &[
+            ("card", "Card (current)"),
+            ("quiet", "Quiet (flatter)"),
+            ("outline", "Outline (rim, no shadow)"),
+        ],
+    ),
+    (
+        "AgentPaneNeedsYouStyle",
+        &[
+            ("pinned", "Pinned list with answers (default)"),
+            ("compact", "Compact list, one line per ask"),
+            ("off", "Off"),
+        ],
+    ),
 ];
 
 /// Every declaration but `harnessPlacement`, whose label, help and titles are localized in Swift.
@@ -356,7 +368,9 @@ pub fn script(attributes: &[(&str, String)]) -> Option<String> {
     }
     let sets: Vec<String> = attributes
         .iter()
-        .map(|(name, value)| format!("document.documentElement.setAttribute('data-{name}', '{value}');"))
+        .map(|(name, value)| {
+            format!("document.documentElement.setAttribute('data-{name}', '{value}');")
+        })
         .collect();
     let sets = sets.join(" ");
     // At document start the parser may not have made <html> yet; the page's scripts run later.
@@ -385,8 +399,9 @@ pub fn document(request: &Value) -> Option<Value> {
     };
     let attributes = attributes(&page);
     let script = script(&attributes);
-    let map: Map<String, Value> =
-        attributes.into_iter().map(|(name, value)| (name.to_owned(), Value::String(value))).collect();
+    let map: Map<String, Value> = attributes
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), Value::String(value)))
+        .collect();
     Some(json!({"attributes": map, "script": script}))
 }
-

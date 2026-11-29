@@ -209,6 +209,11 @@ impl Pane {
 ///   stripped|null, "initialize_keys": [..], "dropped": [..], "params":
 ///   cause|null, "answers": cause|null}` ([`frame_rules`]), the params and
 ///   answers rules for a host that keeps its own pane state.
+/// - `agent_pane_tunables` `{}`: `{"tunables": [..], "choices": {..}}`, the
+///   agent pane's Debug Settings declarations ([`crate::agent_pane_tunables`]).
+/// - `agent_pane_document` `{top_strip, thought_header, thought_fold,
+///   needs_you, needs_you_pill, icon_family|null}`: `{"attributes": {..},
+///   "script": text|null}`, a new page's `<html>` `data-*` attributes.
 pub fn call(op: &str, request: &Value) -> Result<Value, i32> {
     let text = |key: &str| request.get(key).and_then(Value::as_str);
     match op {
@@ -290,6 +295,8 @@ pub fn call(op: &str, request: &Value) -> Result<Value, i32> {
         }
         "session_routing" => crate::session_routing::call(request).ok_or(ERR_INVALID),
         "frame_rules" => frame_rules(request).ok_or(ERR_INVALID),
+        "agent_pane_tunables" => Ok(crate::agent_pane_tunables::table()),
+        "agent_pane_document" => crate::agent_pane_tunables::document(request).ok_or(ERR_INVALID),
         // A pane's own op without a pane.
         op if PANE_OPS.contains(&op) => Err(ERR_NULL),
         _ => Err(ERR_UNKNOWN_OP),
