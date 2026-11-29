@@ -57,7 +57,9 @@ class Response:
 
 
 class RequestTests(unittest.TestCase):
-    def call(self, outcomes: list[object], method: str = "GET") -> tuple[object, list[float], mock.Mock]:
+    def call(
+        self, outcomes: list[object], method: str = "GET", fits: bool = True
+    ) -> tuple[object, list[float], mock.Mock]:
         pauses: list[float] = []
         with mock.patch.object(sync_labels.urllib.request, "urlopen", side_effect=outcomes) as urlopen:
             with mock.patch("builtins.print"):
@@ -68,6 +70,7 @@ class RequestTests(unittest.TestCase):
                     {"name": "x"} if method != "GET" else None,
                     pause=pauses.append,
                     clock=lambda: 1000.0,
+                    fits=lambda *args, **kwargs: fits,
                 )
         return result, pauses, urlopen
 
@@ -103,6 +106,30 @@ class RequestTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.call([refused])
 
+    def test_a_wait_past_the_jobs_deadline_fails_without_pausing(self) -> None:
+        refused = http_error(403, RATE_BODY, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": "1570"})
+        pauses: list[float] = []
+        with mock.patch.object(sync_labels.urllib.request, "urlopen", side_effect=[refused]):
+            with mock.patch("builtins.print"), self.assertRaises(SystemExit) as raised:
+                sync_labels.request(
+                    "GET", URL, "t", pause=pauses.append, clock=lambda: 1000.0, fits=lambda *a, **k: False
+                )
+        self.assertEqual(pauses, [])
+        self.assertIn("does not fit", str(raised.exception))
+
+    def test_the_default_deadline_check_is_the_shared_one(self) -> None:
+        # JOB_END_EPOCH 100 s away: a 575 s wait must be refused by job_deadline.fits.
+        refused = http_error(403, RATE_BODY, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": "1570"})
+        pauses: list[float] = []
+        import time as _time
+
+        env = {"JOB_END_EPOCH": str(int(_time.time()) + 100)}
+        with mock.patch.dict(sync_labels.os.environ, env):
+            with mock.patch.object(sync_labels.urllib.request, "urlopen", side_effect=[refused]):
+                with mock.patch("builtins.print"), self.assertRaises(SystemExit):
+                    sync_labels.request("GET", URL, "t", pause=pauses.append, clock=lambda: 1000.0)
+        self.assertEqual(pauses, [])
+
     def test_repeated_refusals_stop_at_the_bound(self) -> None:
         # Each refusal asks for 2000 s; the second would pass RATE_WAIT_MAX_S.
         outcomes = [
@@ -135,6 +162,12 @@ class WorkflowTests(unittest.TestCase):
         apply = WORKFLOW.read_text().split("\n  apply:\n", 1)[1]
         minutes = int(re.search(r"^    timeout-minutes: (\d+)$", apply, re.M).group(1))
         self.assertGreater(minutes * 60, sync_labels.RATE_WAIT_MAX_S + sum(sync_labels.TRANSIENT_PAUSES_S))
+
+    def test_apply_job_records_its_deadline_from_its_timeout(self) -> None:
+        apply = WORKFLOW.read_text().split("\n  apply:\n", 1)[1]
+        minutes = re.search(r"^    timeout-minutes: (\d+)$", apply, re.M).group(1)
+        self.assertIn(f"bash scripts/ci/job_deadline.sh --set {minutes}\n", apply)
+        self.assertLess(apply.index("job_deadline.sh --set"), apply.index("python3 scripts/ci/sync_labels.py"))
 
     def test_pull_requests_run_these_tests(self) -> None:
         text = WORKFLOW.read_text()

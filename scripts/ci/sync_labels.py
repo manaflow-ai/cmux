@@ -24,6 +24,9 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import job_deadline  # noqa: E402  (the job's end, JOB_END_EPOCH: a wait never runs into the runner's kill)
+
 
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / ".github" / "labels.json"
@@ -90,6 +93,7 @@ def request(
     *,
     pause: Any = time.sleep,
     clock: Any = time.time,
+    fits: Any = job_deadline.fits,
 ) -> Any:
     body = json.dumps(payload).encode() if payload is not None else None
     waited = 0.0
@@ -103,6 +107,13 @@ def request(
             detail = error.read().decode(errors="replace")
             wait = rate_limit_wait_s(error.code, error.headers, detail, clock())
             if wait is not None and waited + wait <= RATE_WAIT_MAX_S:
+                # The job's deadline (JOB_END_EPOCH, set by the workflow) decides
+                # whether the wait fits; fits() prints the named error when not.
+                if not fits(wait, f"{method} {url}", reset_at=clock() + wait):
+                    raise SystemExit(
+                        f"{method} {url} failed: rate limited ({error.code}) and the {wait:.0f} s refill "
+                        "does not fit before this job ends"
+                    ) from error
                 print(
                     f"{method} {url}: rate limited ({error.code}); waiting {wait:.0f} s for the limit to refill",
                     flush=True,
