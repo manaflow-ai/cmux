@@ -24,6 +24,9 @@ final class CloudMachineSession {
     }
 
     @ObservationIgnored let appLink: CloudLinkSession
+    /// A listed machine nothing has used yet, under ``CloudLazyCarriers``: no serve and no dial until a connect or an
+    /// attach (opening a workspace or terminal, a click, a start's or move's wait); a record's running edge leaves it idle.
+    @ObservationIgnored var lazyIdle = false
     /// A workspace close already said this machine is kept (it says so once, not on every close).
     @ObservationIgnored var toldKeptOnClose = false
     /// This Mac's own daemon identity: an app link socket that leads back to
@@ -122,8 +125,8 @@ final class CloudMachineSession {
         if !record.status.isLive, !record.shownStatus.isChanging { interruptedMutation = nil }
         switch record.edge(from: previous, wasResuming: wasResuming, connected: daemon.connection != nil) {
         case .suspend: suspend()
-        case .connect: connect()
-        case .retry: if appConnecting { retryIfHopFails = true } else { retryNow() }
+        case .connect: if !lazyIdle { connect() }
+        case .retry: if lazyIdle { break } else if appConnecting { retryIfHopFails = true } else { retryNow() }
         case nil: break
         }
         if dialOnceStarting { dialIfStarted(record) }
@@ -136,6 +139,7 @@ final class CloudMachineSession {
     /// click never drops a healthy connection, and only a click starts a
     /// paused machine (`cloud.machine.connect` starts it).
     func connect(origin: CloudLinkOrigin = .script) {
+        lazyIdle = false
         guard !disconnected, !machine.holdsConnect(origin: origin, appLink: true) else { return }
         guard machine.status.isLive || origin == .user, !appConnecting, appTicket == nil || linkEnded != nil else { return }
         appConnecting = true
@@ -167,6 +171,7 @@ final class CloudMachineSession {
     /// platform refuses a link to a paused machine (`cloud.machine.paused`), so a connect there, a person's too, failed at once.
     /// A person's resume (or attach during one in flight) dials on the first started record (``dialOnceStarting``).
     func attach(origin: CloudLinkOrigin = .user) {
+        lazyIdle = false
         if origin == .user, machine.shownStatus == .starting { return dialIfStarted(machine) }
         guard !machine.shownStatus.isChanging else { return }
         if machine.shownStatus != .paused || resumer == nil { return connect(origin: origin) }
