@@ -85,6 +85,7 @@ fn stall_threshold_sits_under_the_waiters_replace() {
 /// beat and 1/s check were 3 of them). The serve loop's tick (`hung_holder::BEAT_EVERY`) is
 /// the runtime's beat once it serves, and the check comes each 2.5 s: a stall is still seen
 /// within `STALL` plus one check, well before a waiter replaces the daemon.
+#[cfg(unix)]
 #[test]
 fn the_watch_checks_at_most_every_two_and_a_half_seconds() {
     assert!(CHECK_EVERY >= Duration::from_millis(2500), "{CHECK_EVERY:?}");
@@ -123,6 +124,7 @@ fn a_slow_capture_is_not_read_as_the_process_not_running() {
     let mut steps = Vec::new();
     drive(
         Some(90),
+        None,
         |d| clock.set(clock.get() + d),
         || clock.get(),
         // The runtime beat once at the start, then stalled.
@@ -150,6 +152,7 @@ fn a_late_sleep_is_still_the_process_not_running() {
     let mut steps = Vec::new();
     drive(
         Some(5),
+        None,
         |d| {
             rounds.set(rounds.get() + 1);
             let extra = if rounds.get() == 3 { at(20) } else { Duration::ZERO };
@@ -316,4 +319,80 @@ fn the_linux_capture_names_each_thread() {
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(text.lines().filter(|l| l.starts_with("tid=")).count() >= 1, "{text}");
     assert!(text.contains("state="), "{text}");
+}
+
+/// cmux16, 2026-11-29: a daemon wedged on one std mutex ran 22 hours, its stall logged and nothing
+/// ended it. A stall held to the exit's bound is [`Step::Wedged`], with a capture of its own.
+#[test]
+fn a_stall_held_to_the_exit_bound_is_a_wedge() {
+    let mut watch = Watch::exiting(Some(STALL_EXIT));
+    assert_eq!(watch.check(at(10), at(10), Duration::ZERO), Step::Fine);
+    assert!(matches!(
+        watch.check(at(15), at(10), Duration::ZERO),
+        Step::Stalled { first: true, .. }
+    ));
+    for t in 16..(10 + STALL_EXIT.as_secs()) {
+        let step = watch.check(at(t), at(10), Duration::ZERO);
+        assert!(!matches!(step, Step::Wedged { .. }), "t={t}: {step:?}");
+    }
+    assert_eq!(
+        watch.check(at(10) + STALL_EXIT, at(10), Duration::ZERO),
+        Step::Wedged { silent: STALL_EXIT, capture: true }
+    );
+}
+
+/// A stall that recovers under the bound, or a process that did not run, is never a wedge.
+#[test]
+fn a_recovered_stall_or_a_stopped_process_is_no_wedge() {
+    let mut watch = Watch::exiting(Some(STALL_EXIT));
+    for t in 15..(STALL_EXIT.as_secs() + 5) {
+        let step = watch.check(at(t), at(10), Duration::ZERO);
+        assert!(!matches!(step, Step::Wedged { .. }), "t={t}: {step:?}");
+    }
+    assert!(matches!(watch.check(at(70), at(69), Duration::ZERO), Step::Recovered { .. }));
+    // A machine asleep for an hour: this thread did not run either.
+    let mut watch = Watch::exiting(Some(STALL_EXIT));
+    assert_eq!(watch.check(at(3610), at(10), at(3600)), Step::ProcessLate { gap: at(3600) });
+    // No exit bound: the stall is only recorded, however long.
+    let mut watch = Watch::exiting(None);
+    for t in 15..4000 {
+        let step = watch.check(at(t), at(10), Duration::ZERO);
+        assert!(!matches!(step, Step::Wedged { .. }), "t={t}: {step:?}");
+    }
+}
+
+/// The real loop: a beat stuck at the start reaches the wedge within one check of the bound.
+#[test]
+fn the_watch_loop_exits_a_held_stall_at_its_bound() {
+    use std::cell::Cell;
+    let clock = Cell::new(Duration::ZERO);
+    let mut wedged_at = None;
+    drive(
+        Some(100),
+        Some(STALL_EXIT),
+        |d| clock.set(clock.get() + d),
+        || clock.get(),
+        || Duration::ZERO,
+        |step| {
+            if matches!(step, Step::Wedged { .. }) && wedged_at.is_none() {
+                wedged_at = Some(clock.get());
+            }
+        },
+    );
+    let at = wedged_at.expect("the held stall never reached the exit");
+    assert!(at >= STALL_EXIT && at < STALL_EXIT + CHECK_EVERY, "{at:?}");
+}
+
+#[test]
+fn the_exit_bound_reads_its_override() {
+    assert_eq!(stall_exit_from(None), Some(STALL_EXIT));
+    assert_eq!(stall_exit_from(Some("off")), None);
+    assert_eq!(stall_exit_from(Some("0")), None);
+    assert_eq!(stall_exit_from(Some("120")), Some(Duration::from_secs(120)));
+    // Never under the stall's own threshold, and junk is the default.
+    assert_eq!(stall_exit_from(Some("1")), Some(STALL));
+    assert_eq!(stall_exit_from(Some("soon")), Some(STALL_EXIT));
+    // A wedge exits well before a person gives up on a chat, and past the waiter's replace.
+    #[cfg(unix)]
+    assert!(STALL_EXIT > crate::daemon::hung_holder::SERVING_STALL * 2);
 }
