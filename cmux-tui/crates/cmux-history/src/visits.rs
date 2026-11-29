@@ -3,11 +3,9 @@
 //! Chromium's `History` model, opened in WAL mode with one connection.
 //! Incognito never gets one.
 
-use std::collections::HashMap;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rusqlite::types::Value as Sql;
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use sha2::{Digest, Sha256};
 use url::Url;
@@ -28,7 +26,7 @@ const MAX_IMPORT_URL_BYTES: i64 = 8_192;
 const MAX_IMPORT_TITLE_BYTES: i64 = 1_024;
 const MAX_IMPORT_TAB_BYTES: i64 = 1_024;
 
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 7;
 
 /// SQL for a new stable visit id: 128 bits from SQLite's CSPRNG, as lowercase hex.
 const NEW_UID_SQL: &str = "lower(hex(randomblob(16)))";
@@ -216,8 +214,26 @@ impl VisitStore {
         if !searchable {
             transaction.execute_batch("ALTER TABLE visits ADD COLUMN search TEXT")?;
         }
+        let indexed = transaction
+            .prepare("SELECT 1 FROM sqlite_master WHERE name = 'visits_fts'")?
+            .exists([])?;
+        transaction.execute_batch(VISITS_FTS_SQL)?;
+        transaction.execute_batch(VISITS_TAIL_SQL)?;
+        let summed = transaction
+            .prepare("SELECT 1 FROM sqlite_master WHERE name = 'url_stats'")?
+            .exists([])?;
+        transaction.execute_batch(URL_STATS_SQL)?;
+        if !summed {
+            transaction.execute_batch(URL_STATS_BUILD_SQL)?;
+        }
+        if !indexed {
+            // A log from before the index: index the text it has; `fill_search` below writes the
+            // rest through the update trigger.
+            transaction.execute_batch("INSERT INTO visits_fts(visits_fts) VALUES ('rebuild')")?;
+        }
         transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         transaction.commit()?;
+        connection.execute_batch(VISITS_VOCAB_SQL)?;
         let store = Self { connection };
         store.fill_search()?;
         Ok(store)
@@ -321,43 +337,7 @@ impl VisitStore {
         limit: usize,
         actor_filter: ActorFilter,
     ) -> Result<Vec<Visit>, HistoryError> {
-        let mut sql = String::from(
-            "SELECT id, url, title, visit_time_ms, tab, actor, session_id, uid FROM visits WHERE visit_time_ms >= ?",
-        );
-        let mut bindings = vec![Sql::Integer(filter.after_ms.unwrap_or(0))];
-        if let Some(before) = filter.before_ms {
-            sql.push_str(" AND visit_time_ms < ?");
-            bindings.push(Sql::Integer(before));
-        }
-        // The `search` column is folded, so the words are too.
-        for word in &filter.words {
-            sql.push_str(" AND search LIKE ? ESCAPE '\\'");
-            bindings.push(Sql::Text(format!("%{}%", escape_like(&fold(word)))));
-        }
-        for word in &filter.excluded {
-            sql.push_str(" AND search NOT LIKE ? ESCAPE '\\'");
-            bindings.push(Sql::Text(format!("%{}%", escape_like(&fold(word)))));
-        }
-        match actor_filter {
-            ActorFilter::Mine => sql.push_str(" AND actor = 'person'"),
-            ActorFilter::Agents => sql.push_str(" AND actor = 'agent'"),
-            ActorFilter::All => {}
-        }
-        sql.push_str(" ORDER BY visit_time_ms DESC, id DESC LIMIT ?");
-        bindings.push(Sql::Integer(i64::try_from(limit).unwrap_or(i64::MAX)));
-        let mut statement = self.connection.prepare(&sql)?;
-        let rows = statement.query_map(params_from_iter(bindings), |row| {
-            Ok(Visit {
-                id: row.get(0)?,
-                url: row.get(1)?,
-                title: row.get(2)?,
-                at_ms: row.get(3)?,
-                tab: row.get(4)?,
-                actor: VisitActor::from_db(row.get(5)?, row.get(6)?),
-                uid: row.get(7)?,
-            })
-        })?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        self.visits_matching_capped(filter, limit, actor_filter, INDEX_DRIVE_CAP)
     }
 
     /// [`VisitStore::visits_matching`] as wire entries of `profile`.
@@ -375,65 +355,32 @@ impl VisitStore {
             .collect())
     }
 
-    /// One row per URL the person visited (agent visits are left out), most recent first.
-    ///
-    /// One sequential scan of the table (rowid order, no index walk): each URL keeps its count,
-    /// its last visit and the title of its newest titled visit, then the URLs sort by last
-    /// visit. The `GROUP BY` with a title subquery per URL it replaced grew faster than the log
-    /// (4.3x the per-visit cost from 10k to 100k visits).
+    /// One row per URL the person visited (agent visits are left out), most recent first:
+    /// `limit` rows of `url_stats` by its last-visit index, after summing its stale URLs again.
+    /// The whole-log scan it replaced read every visit on each profile open (41 ms at 100k).
     pub fn summaries(&self, limit: usize) -> Result<Vec<VisitSummary>, HistoryError> {
-        struct Sum {
-            summary: VisitSummary,
-            titled_ms: i64,
-        }
-        let mut statement = self
+        if self
             .connection
-            .prepare("SELECT url, title, visit_time_ms FROM visits WHERE actor = 'person'")?;
-        let mut at: HashMap<String, usize> = HashMap::new();
-        let mut sums: Vec<Sum> = Vec::new();
-        let mut rows = statement.query([])?;
-        while let Some(row) = rows.next()? {
-            let url = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
-            let visit_ms: i64 = row.get(2)?;
-            let index = match at.get(url) {
-                Some(&index) => index,
-                None => {
-                    let index = sums.len();
-                    at.insert(url.to_owned(), index);
-                    sums.push(Sum {
-                        summary: VisitSummary {
-                            url: url.to_owned(),
-                            title: None,
-                            visit_count: 0,
-                            last_visit_ms: visit_ms,
-                        },
-                        titled_ms: i64::MIN,
-                    });
-                    index
-                }
-            };
-            // `at` only holds indexes into `sums`, so this always finds the entry.
-            let Some(sum) = sums.get_mut(index) else {
-                continue;
-            };
-            sum.summary.visit_count = sum.summary.visit_count.saturating_add(1);
-            sum.summary.last_visit_ms = sum.summary.last_visit_ms.max(visit_ms);
-            // The title of the newest visit that has one. A URL's visits mostly repeat its title:
-            // a newer one that matches only moves the time, with no copy.
-            if (sum.summary.title.is_none() || visit_ms > sum.titled_ms)
-                && let Some(title) =
-                    row.get_ref(1)?.as_str_or_null().map_err(rusqlite::Error::from)?
-            {
-                if sum.summary.title.as_deref() != Some(title) {
-                    sum.summary.title = Some(title.to_owned());
-                }
-                sum.titled_ms = visit_ms;
-            }
+            .prepare_cached("SELECT 1 FROM url_stats WHERE stale LIMIT 1")?
+            .exists([])?
+        {
+            let transaction = self.connection.unchecked_transaction()?;
+            transaction.execute_batch(URL_STATS_RESUM_SQL)?;
+            transaction.commit()?;
         }
-        let mut out: Vec<VisitSummary> = sums.into_iter().map(|sum| sum.summary).collect();
-        out.sort_unstable_by_key(|summary| std::cmp::Reverse(summary.last_visit_ms));
-        out.truncate(limit);
-        Ok(out)
+        let mut statement = self.connection.prepare_cached(
+            "SELECT url, title, visits, last_ms FROM url_stats ORDER BY last_ms DESC, url DESC LIMIT ?1",
+        )?;
+        let rows =
+            statement.query_map(params![i64::try_from(limit).unwrap_or(i64::MAX)], |row| {
+                Ok(VisitSummary {
+                    url: row.get(0)?,
+                    title: row.get(1)?,
+                    visit_count: row.get::<_, i64>(2)?.unsigned_abs(),
+                    last_visit_ms: row.get(3)?,
+                })
+            })?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// The visit with `id`, if it exists.
@@ -933,6 +880,17 @@ fn move_aside(path: &Path) -> Result<(), HistoryError> {
     Ok(())
 }
 
+#[path = "visits_search.rs"]
+mod search;
+use search::{
+    INDEX_DRIVE_CAP, URL_STATS_BUILD_SQL, URL_STATS_RESUM_SQL, URL_STATS_SQL, VISITS_FTS_SQL,
+    VISITS_TAIL_SQL, VISITS_VOCAB_SQL,
+};
+
 #[cfg(test)]
 #[path = "visits_summaries_tests.rs"]
 mod summaries_tests;
+
+#[cfg(test)]
+#[path = "visits_index_tests.rs"]
+mod index_tests;
