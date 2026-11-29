@@ -166,6 +166,7 @@ impl SurfaceEncoder for VideoToolbox {
         };
         let result = source.and_then(|buffer| {
             let r = self.encode_buffer(buffer, force_idr || resized, pts_us, out);
+            self.last_from_pixel_buffer = false;
             if buffer != pixel_buffer {
                 // SAFETY: releasing the scaled buffer `scale` returned (back to its pool);
                 // the encode has completed.

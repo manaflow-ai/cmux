@@ -57,6 +57,7 @@ CHECKS = (
     "check:browser-lanes",
     "check:fixed-waits",
     "check:whole-list-rows",
+    "check:unbounded-list-maps",
     "check:design-tokens",
     "check:ui-review",
     "typecheck",
@@ -67,7 +68,20 @@ CHECKS = (
     "check:status-outside-dot",
     "check:bundle-matrix",
     "check:refresh-exports",
+    # Generated-block drift (GENERATED_DRIFT): the generator rewrites its block from its schema on every build.
+    "check:design-scale",
+    "check:motion-scale",
+    "check:instrument-tokens",
+    "check:status-glyphs",
 )
+# A hand edit inside a generated block (desktop.css's design-scale block, a *.generated.* file) passes every other
+# check and is undone by the next build. #66644 hand-wrote --ds-color-accent-text into desktop.css's design-scale
+# block; build-web-bundles.sh regenerated it, moved the source key mid-build, and every `cmux-next web bundle
+# publish` run failed "the build changed a bundle input" from 13:20Z on 2026-11-29 (40 of 60 push runs). These ran
+# only in ci-web's warn-only loop on the base's pushes, never on a pull request. Each takes under 4 s.
+# check:layout-grid stays in ci-web's warn-only loop: it is red on the base (LayoutGrid.swift lacks 40-odd values),
+# and a push run, compared with no base, would turn red on it.
+GENERATED_DRIFT = ("check:design-scale", "check:motion-scale", "check:instrument-tokens", "check:status-glyphs")
 # Per check: ("lint", "") reports and is fixed forward on the nightly (--advisory-out); ("blocks", why) still fails it.
 LINT = ("lint", "")
 CHECK_CLASSES = {
@@ -75,6 +89,7 @@ CHECK_CLASSES = {
     "check:browser-lanes": LINT,
     "check:fixed-waits": LINT,
     "check:whole-list-rows": LINT,
+    "check:unbounded-list-maps": LINT,
     "check:design-tokens": LINT,
     "check:ui-review": LINT,
     "typecheck": ("blocks", "#32056's TS2448 broke every agent pane and was published 2026-11-02"),
@@ -85,6 +100,7 @@ CHECK_CLASSES = {
     "check:status-outside-dot": LINT,
     "check:bundle-matrix": ("blocks", "two pull requests each imported layoutGeometry into VirtualTranscript.tsx: green alone, red merged, 2026-11-27"),
     "check:refresh-exports": LINT,
+    **{check: ("blocks", "#66644 hand-edited desktop.css's design-scale block; every web bundle publish failed 13:20-18:35Z, 2026-11-29") for check in GENERATED_DRIFT},
 }
 # Ratchets introduced together with their baseline and package script: a base without the script cannot run them.
 NEW_CHECK_SCRIPTS = {
