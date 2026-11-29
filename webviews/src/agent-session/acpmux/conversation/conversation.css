@@ -1902,7 +1902,7 @@ img.cv-user__image {
     --cv-table-fade-right calc(var(--agent-motion-in, 120ms) * 4 / 3) var(--agent-ease-out, ease-out);
 }
 .cv-table-block.cv-enter tbody tr {
-  animation: cv-enter-fade var(--agent-motion-in, 180ms) var(--agent-ease-out, ease-out) both;
+  animation: cv-enter-fade var(--agent-motion-in, 180ms) var(--agent-ease-out, ease-out) backwards;
 }
 :root:is([data-cmux-motion="reduced"], [data-cmux-motion="off"]) .cv-table-wrap {
   transition: none;
@@ -7194,8 +7194,15 @@ a.cv-sha:focus-visible {
   }
 }
 @media (prefers-reduced-motion: no-preference) {
+  /* A streamed block's entrance (Markdown.tsx `enter`) holds nothing once it ends (backwards, not
+     both): its end, opacity 1, is the block's own rest. With `both` every block that streamed in kept a
+     finished animation in effect for the life of the reply (52 in one composer-typing L1 run, all of
+     them 0 ms under the minimal motion), and WebKit resolved each of them on every style pass of the
+     streaming reply: a key typed under the stream painted in 36 to 38 ms at p95 against 16 at rest
+     (Leo: "improve performance (chat, everything related)"). The fresh words and a table's rows below
+     end the same way. */
   .cv-enter {
-    animation: cv-enter var(--agent-motion-arrive, 80ms) var(--agent-ease-out, ease-out) both;
+    animation: cv-enter var(--agent-motion-arrive, 80ms) var(--agent-ease-out, ease-out) backwards;
   }
   /* A row's entry holds nothing once it ends (backwards, not both): its end is the row's own rest
      (opacity 1, no translate), and a translate held past it would win over the one a row's glide
@@ -7207,7 +7214,7 @@ a.cv-sha:focus-visible {
      visible transcript when a subagent or command arrives; the row's measured box is already in
      the layout, so only its ink fades in. Message rows keep their dedicated presentation motion. */
   .acpmux-row.acpmux-row--enter:not(.acpmux-user):not(.acpmux-assistant) {
-    animation: cv-enter-fade var(--agent-motion-arrive, 80ms) var(--agent-ease-out, ease-out) both;
+    animation: cv-enter-fade var(--agent-motion-arrive, 80ms) var(--agent-ease-out, ease-out) backwards;
   }
   /* A call's row arriving while the live line hands its words over (Thinking.tsx `useRoll`) waits
      the roll out, so the call's name leaves the line before it lands in its row, never drawn twice
@@ -7545,7 +7552,7 @@ a.cv-sha:focus-visible {
  * A zero token (motion off, the minimal motion under load) makes it zero. */
 .cv-fresh {
   animation: cv-enter-fade var(--cmux-motion-stream, var(--agent-motion-in, 120ms)) /* motion-allow: the look sets the word fade (cmux.agentPane.style/1, #62388); unset, the micro step */
-    var(--cmux-ease-stream, var(--agent-ease-out, ease-out)) both;
+    var(--cmux-ease-stream, var(--agent-ease-out, ease-out)) backwards;
 }
 
 /* Footnotes (Markdown.tsx): a superscript number that scrolls to its note, and the notes
