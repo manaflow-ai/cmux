@@ -2585,9 +2585,12 @@ CMUX_FIRST_TEXT`;
  * (`_meta.acpmux.timing.requestAt` on the first call's usage_update, model_calls.rs), `first_token` its
  * `message_start` and `ttft` the two apart: the API's own wait. `retries` counts Claude Code's `system/api_retry`
  * before the first token (a refused call, its last status), and `cache_write`/`cache_read` the first call's prompt
- * tokens, the size the API reads before it answers. goal: "fix the largest stage of the 17 s" (shadow-leo).
+ * tokens, the size the API reads before it answers. `gap` is the longest quiet stretch on the log before the request
+ * goes out (the kinds on each side and where it starts), and `mcp` the MCP servers init names with their status: prod's
+ * first real split read init at +7.4 s with the agent's first line at +1.4 s, and nothing named the 6 s between.
+ * goal: "fix the largest stage of the 17 s" (shadow-leo).
  */
-export type FirstTurnSplit = { agent_first?: number; agent_init?: number; request?: number; first_token?: number; ttft?: number; first_text?: number; retries: number; retry_status?: string; cache_write?: number; cache_read?: number };
+export type FirstTurnSplit = { agent_first?: number; agent_init?: number; request?: number; first_token?: number; ttft?: number; first_text?: number; retries: number; retry_status?: string; cache_write?: number; cache_read?: number; gap?: { ms: number; after: string; before: string; at: number }; mcp?: string[] };
 
 export function firstTurnSplitCommand(session: string): string {
   return `timeout 60 "$c" acp tail ${shq(session)} --since 0 2>/dev/null | python3 -c ${shq(FIRST_TURN_SPLIT_PY)}`;
@@ -2597,6 +2600,8 @@ const FIRST_TURN_SPLIT_PY = [
   "import json, sys",
   "out = {'retries': 0}",
   "t0 = None",
+  "trail = []",
+  "req_at = None",
   "def put(k, at):",
   "    if t0 is not None and k not in out and isinstance(at, (int, float)):",
   "        out[k] = int(at - t0)",
@@ -2619,8 +2624,15 @@ const FIRST_TURN_SPLIT_PY = [
   "        break",
   "    if e.get('dir') == 'in':",
   "        put('agent_first', at)",
+  "    if 'first_token' not in out and isinstance(at, (int, float)) and len(trail) < 4000:",
+  "        trail.append((at, kind or '?'))",
   "    if kind == 'claude.system.init':",
   "        put('agent_init', at)",
+  "        im = e.get('msg') if isinstance(e.get('msg'), dict) else {}",
+  "        im = im.get('params') if isinstance(im.get('params'), dict) else im",
+  "        ms = im.get('mcp_servers')",
+  "        if isinstance(ms, list) and 'mcp' not in out:",
+  "            out['mcp'] = [str(x.get('name')) + ':' + str(x.get('status')) for x in ms if isinstance(x, dict)][:12]",
   "    if kind == 'claude.system.api_retry' and 'first_token' not in out:",
   "        out['retries'] += 1",
   "        m = e.get('msg') if isinstance(e.get('msg'), dict) else {}",
@@ -2644,10 +2656,15 @@ const FIRST_TURN_SPLIT_PY = [
   "            put('first_token', tm['firstTokenAt'])",
   "            if isinstance(tm.get('requestAt'), (int, float)):",
   "                put('request', tm['requestAt'])",
+  "                req_at = tm['requestAt']",
   "                out['ttft'] = int(tm['firstTokenAt'] - tm['requestAt'])",
   "            for k, f in (('cache_write', 'cachedWriteTokens'), ('cache_read', 'cachedReadTokens')):",
   "                if isinstance(u.get(f), (int, float)):",
   "                    out[k] = int(u[f])",
+  "pts = [(t0, 'turn_started')] + [x for x in trail if req_at is None or x[0] < req_at] + ([(req_at, 'request out')] if req_at is not None else []) if t0 is not None else []",
+  "for (a0, k0), (a1, k1) in zip(pts, pts[1:]):",
+  "    if 'gap' not in out or a1 - a0 > out['gap']['ms']:",
+  "        out['gap'] = {'ms': int(a1 - a0), 'after': k0, 'before': k1, 'at': int(a0 - t0)}",
   "print('@@split ' + json.dumps(out if t0 is not None else {'retries': 0, 'none': 'no turn_started'}))",
 ].join("\n");
 
@@ -2672,6 +2689,8 @@ export function describeFirstTurnSplit(s: FirstTurnSplit & { none?: string }): s
     ...(typeof s.ttft === "number" ? [`API wait ${s.ttft} ms`] : []),
     `${s.retries} retried call(s)${s.retry_status ? ` (last ${s.retry_status})` : ""}`,
     ...(typeof s.cache_write === "number" ? [`prompt ${s.cache_write} written + ${s.cache_read ?? 0} read from cache`] : []),
+    ...(s.gap ? [`longest quiet ${s.gap.ms} ms from +${s.gap.at} ms, after ${s.gap.after} until ${s.gap.before}`] : []),
+    ...(s.mcp ? [`MCP at init ${s.mcp.join(", ") || "none"}`] : []),
   ];
   return `from turn start: ${parts.join(", ") || "no marks"}; ${extra.join("; ")}`;
 }
@@ -3957,11 +3976,17 @@ export const KEY_PROBE_STEP = "clean room: no provider key on the machine";
 export type KeyFinding = { place: "env" | "cmdline" | "file"; where: string; what: string };
 export type KeyProbe = { as_root: boolean; complete: boolean; gaps: string[]; findings: KeyFinding[]; shipped?: KeyFinding[]; scanned: Record<string, number>; unreadable: string[]; truncated: boolean; ms: number };
 
-/** The probe sent as one exec: as root when sudo asks no password, so it reads every process and home. */
+/**
+ * The probe sent as one exec: as root when sudo asks no password, so it reads every process and home. It reads every
+ * file on the machine, the disk's whole contents, so it runs at the lowest CPU and I/O priority: the guest's own work
+ * (the next exec, its journal read) goes first. The walk took its whole 240 s budget in 3 of 4 passing production
+ * runs (11-29), one reading 3973 files in it, and run 46230923865's next execs got no answer after it.
+ */
 export function keyProbeCommand(source: string, args: string[] = []): string {
   if (source.includes("CMUX_KEY_PROBE")) throw new Error("the probe's source holds its own heredoc delimiter");
   const rest = args.map((a) => ` ${shq(a)}`).join("");
-  return `if sudo -n true 2>/dev/null; then p="sudo -n python3"; else p=python3; fi; $p -I -${rest} <<'CMUX_KEY_PROBE'\n${source}\nCMUX_KEY_PROBE`;
+  const yieldTo = `y="nice -n 19"; if command -v ionice >/dev/null 2>&1 && ionice -c 3 true 2>/dev/null; then y="$y ionice -c 3"; fi`;
+  return `${yieldTo}; if sudo -n true 2>/dev/null; then p="sudo -n $y python3"; else p="$y python3"; fi; $p -I -${rest} <<'CMUX_KEY_PROBE'\n${source}\nCMUX_KEY_PROBE`;
 }
 
 /** The probe's answer from its `@@keyprobe ` line; throws when the probe printed none. */
@@ -4799,6 +4824,38 @@ export const WARM_HOME_COMMAND =
 /** The guest-side read of tickets consumed by an app-style home start. */
 export const CLAIMED_MARKERS_COMMAND =
   'for f in "$HOME"/chats/.claimed-*; do [ -f "$f" ] && basename "$f"; done | sort';
+
+/** The guest acpmux's hidden pre-started agents (hub status `pool`, hub/pool/mod.rs pool_view_json). */
+export const POOL_VIEW_COMMAND = '"$c" acp --json daemon status 2>/dev/null';
+
+/**
+ * One line per pooled agent from `acp --json daemon status`: harness, roles, state, and where its folder is
+ * (`reserved` for ~/chats/r<32 hex>, `chat` for another ~/chats folder, `other`), never the path itself. The
+ * journey reads it before and after the reserved home start: run 46237665735 took the reserved folder
+ * (reserved_hit=true) and still paid session_new 4787 ms, run 46233778444 missed it and paid 312 ms, and
+ * neither said which pooled agent the start found. Null when the answer has no pool.
+ */
+export function poolViewLine(stdout: string): string | null {
+  let status: any = null;
+  const lines = stdout.split(/\r?\n/);
+  for (let i = 0; i < lines.length && status === null; i++) {
+    if (!lines[i].trim().startsWith("{")) continue;
+    try { status = JSON.parse(lines.slice(i).join("\n")); } catch { /* not the answer's first line */ }
+  }
+  const entries = status?.pool?.entries ?? status?.data?.pool?.entries;
+  if (!Array.isArray(entries)) return null;
+  if (!entries.length) return "no pooled agents";
+  const where = (cwd: unknown) => {
+    const base = typeof cwd === "string" ? cwd.replace(/\/+$/, "") : "";
+    if (/\/chats\/r[0-9a-f]{32}$/.test(base)) return "reserved";
+    return /\/chats\/[^/]+$/.test(base) ? "chat" : "other";
+  };
+  return entries.map((e: any) => {
+    const roles = Array.isArray(e?.roles) && e.roles.length ? e.roles.join("+") : "plain";
+    const state = typeof e?.state === "string" ? e.state : JSON.stringify(e?.state ?? null);
+    return `${String(e?.harness ?? "?")}${e?.preset ? `/${e.preset}` : ""} ${roles} ${state} in ${where(e?.cwd)}`;
+  }).join("; ");
+}
 
 /** Claimed marker names, excluding unrelated output and duplicate lines. */
 export function parseClaimedMarkers(stdout: string): string[] {
@@ -7617,7 +7674,22 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     // An agent with no login to pass (OpenCode on its free Zen models) gets the later turns with --lifecycle.
     const lifecycle = (provider || argv.includes("--lifecycle")) && !gatewayAny && !only.has("chat") && !only.has("lifecycle") && startVia !== "app" && homeChat !== "reserved";
     await markerBaseline;
+    // The guest's pooled agents (poolViewLine), read before the reserved start and again at its marker read.
+    // Report only: a read that fails is a skip, never the journey's fail.
+    const poolRead = async (step: string) => {
+      const t0 = Date.now();
+      try {
+        const r = await exec(`${GUEST}${POOL_VIEW_COMMAND}`, 30_000);
+        const line = poolViewLine(r.stdout);
+        J.record(line === null
+          ? { step, status: "skip", ms: Date.now() - t0, detail: `no pool in acp daemon status (exit ${r.code})` }
+          : { step, status: "pass", ms: Date.now() - t0, detail: line });
+      } catch (error) {
+        J.record({ step, status: "skip", ms: Date.now() - t0, detail: `pool read failed: ${String((error as Error)?.message ?? error).slice(0, 240)}` });
+      }
+    };
     const recordReservedMarker = async () => {
+      await poolRead("pool after start");
       const markerStarted = Date.now();
       try {
         if (claimedBefore === null) {
@@ -7650,7 +7722,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       // As the acp start below: until /etc/cmux/vm-kind reads owner, agent-auth.sh runs claude in team mode
       // (shared-machine), over settings.json's stub endpoint (run 45791887919: the stub leg's turn answered
       // "No cmux inference gateway is online"). Before session_start, so the send window does not carry it.
-      await ownerKindStep();
+      // Beside the owner read, before session_start: which pooled agent the start can take (poolViewLine).
+      await Promise.all([ownerKindStep(), poolRead("pool before start")]);
       J.firstText.mark("session_start");
       let reservedChat: ChatClient | null = null;
       let started = false;
