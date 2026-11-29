@@ -88,7 +88,11 @@ pub(super) fn keep_acceptance(session: &Session, prompt_id: &str, v: &Value) {
 
 /// Release the overflow receipt once its prompt outcome settles. The token check keeps a late
 /// completion from deleting a newer attempt with the same client prompt id.
-pub(in crate::hub) fn release_acceptance(session: &Session, prompt_id: &str, outcome: &PromptOutcome) {
+pub(in crate::hub) fn release_acceptance(
+    session: &Session,
+    prompt_id: &str,
+    outcome: &PromptOutcome,
+) {
     let token = outcome_token(outcome);
     let mut pending = session.pending_acceptances.lock().unwrap_or_else(|e| e.into_inner());
     if pending.get(prompt_id).is_some_and(|(kept, _)| *kept == token) {

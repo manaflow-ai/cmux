@@ -123,7 +123,10 @@ impl Peer {
 
     /// What one connect attempt's end means ([`crate::peer_link::link_end_class`]), from typed
     /// facts the attempt left: a refused ssh login or token, a `LinkTimings` deadline passed.
-    pub(in crate::peer) fn link_end_class(&self, outcome: &Result<LinkEnd, String>) -> ResumeErrorClass {
+    pub(in crate::peer) fn link_end_class(
+        &self,
+        outcome: &Result<LinkEnd, String>,
+    ) -> ResumeErrorClass {
         let refused =
             self.login_refused.load(Ordering::SeqCst) || self.facts.lock_or_recover().refused;
         let timed_out = self.link_timed_out.load(Ordering::SeqCst);
