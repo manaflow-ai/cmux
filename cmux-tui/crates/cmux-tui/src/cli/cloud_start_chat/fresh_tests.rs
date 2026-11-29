@@ -611,6 +611,50 @@ fn a_cold_machine_that_boots_and_then_hangs_is_given_up_within_the_cold_bound() 
     assert_eq!(spent, Duration::from_secs(5) + start + Duration::from_secs(20), "{spent:?}");
 }
 
+fn listed_linked(id: &str) -> Ran {
+    ok(json!({"account": {"signed_in": true},
+              "machines": [{"title": "dev"},
+                           {"title": "chat-fresh", "machine_id": id, "status": "running", "linked": true}]}))
+}
+
+/// Production 2026-11-29 (cmux `cloud-chat-proof`, run 46245954782): a cold machine was running and linked at the
+/// 90 s bound, its start (approvals keyed restart and all) under way; the run deleted it about 2 s before the app's
+/// start on it answered ok at about 100 s. A linked machine at the bound is up, not hung: it is waited on.
+#[test]
+fn a_linked_machine_still_starting_at_the_bound_is_waited_on_and_starts_on_it() {
+    let mut fake = Fake::new(vec![signed_in(), started(), listed_linked("vm-cold")]);
+    fake.slow.push((1, Duration::from_secs(100)));
+    let began = fake.clock;
+    let Outcome::Done(answer) = run(&mut fake, &request(CWD)) else { panic!("{:?}", fake.ran) };
+    assert_eq!(answer["session_id"], "sess-1");
+    assert_eq!(starts(&fake), 1, "no second machine: {:?}", fake.ran);
+    assert!(!fake.ran.iter().any(|step| step.get(1).map(String::as_str) == Some("kill-machine")));
+    assert!(answer["fresh_retry"].is_null(), "{answer}");
+    let spent = fake.clock.saturating_duration_since(began);
+    assert_eq!(spent, Duration::from_secs(5) + Duration::from_secs(100), "{spent:?}");
+}
+
+/// A linked machine whose start never answers is still given up: it gets one [`UP_BOUND`], not a wait per read.
+#[test]
+fn a_linked_machine_whose_start_never_answers_is_given_up_after_one_up_bound() {
+    let mut answers = vec![signed_in(), not_connected("chat-fresh", "vm-cold")];
+    answers.extend([listed_linked("vm-cold"), listed_linked("vm-cold")]);
+    answers.extend([listed_stuck("vm-cold"), ok(json!({"deleted": true})), signed_in(), started()]);
+    let mut fake = Fake::new(answers);
+    fake.slow.push((1, Duration::from_secs(400)));
+    let began = fake.clock;
+    let Outcome::Done(answer) = run(&mut fake, &request(CWD)) else { panic!("{:?}", fake.ran) };
+    let replaced = &answer["fresh_retry"][0];
+    assert_eq!(replaced["why"], "bound");
+    assert_eq!(replaced["deleted"], true);
+    assert_eq!(starts(&fake), 2);
+    // The bound at 90 s, read (running, linked) to 95 s, UP_BOUND on; read again: given up 160 s after the start.
+    let start = START_BOUND + Duration::from_secs(5) + UP_BOUND + Duration::from_secs(5);
+    assert!(start <= COLD_BOUND, "{start:?}");
+    let spent = fake.clock.saturating_duration_since(began);
+    assert_eq!(spent, Duration::from_secs(5) + start + Duration::from_secs(20), "{spent:?}");
+}
+
 /// Production 2026-11-29 03:30Z (`cloud-chat-replies-production`, run 46217072103): the app refused the start on
 /// its new machine (Claude's model route not there) and was deleting it at the bound. The run waits for the app's
 /// own answer instead of calling the machine stuck, so the failure names the refusal, not `cloud.machine_stuck`.
