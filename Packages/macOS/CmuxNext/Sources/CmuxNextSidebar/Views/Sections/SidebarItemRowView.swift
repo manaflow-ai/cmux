@@ -58,6 +58,8 @@ class SidebarItemRowView: NSView {
     var isPinned: (() -> Bool?)?
     var onUnpin: (() -> Void)?
     var hoverUnpin: SidebarIconButton?
+    /// The leading pin's own Unpin (`SidebarPinToggle`): made the first time a row draws a pin it can unpin.
+    private(set) var pinToggle: SidebarPinToggle?
     /// A double-click on a pinned workspace's row renames it in place (`SidebarItemRowView+Rename`).
     var onRename: (() -> Void)?
     /// The inline rename's editor draws over the title, which stays hidden until it ends.
@@ -222,7 +224,8 @@ class SidebarItemRowView: NSView {
                 : wells ? ((info.favicon == nil ? info.color.map(SidebarStyle.color) : nil) ?? rest).cgColor : nil
             title.textColor = SidebarStyle.titleInk
             icon.alphaValue = SidebarStyle.glyphOpacity
-            pin.alphaValue = SidebarStyle.glyphOpacity
+            pinToggle?.markRestAlpha = SidebarStyle.glyphOpacity
+            pin.alphaValue = pinToggle?.markAlpha ?? SidebarStyle.glyphOpacity
             // An icon is secondary at rest and full strength under the pointer
             // or keyboard focus (the footer's avatar and gear).
             let strong = (style == .icon || showsAvatar) && (isHovered || isPressed || showsMenu || showsKeyFocus)
@@ -326,6 +329,7 @@ class SidebarItemRowView: NSView {
             : bare && !showsSwatchDot ? .zero : iconFrame
         pin.isHidden = !showsPin
         pin.frame = pinFrame
+        layoutPinToggle(over: pinFrame, shows: showsPin)
         // Icon-only items keep their pill around the glyph (a full-width fill reads
         // as a selected row); the profile avatar's pill and click fill its square.
         let pillFrame = style.isIconOnly ? (showsAvatar ? b : iconFrame)
@@ -505,6 +509,23 @@ class SidebarItemRowView: NSView {
     var pinInkFrame: CGRect? {
         guard !pin.isHidden, let image = pin.image, let ink = SidebarGlyphInk.shared.box(of: image, glyph: Self.pinGlyph) else { return nil }
         return Self.drawnInk(ink, image: image, in: pin.frame)
+    }
+
+    /// A drawn pin of a workspace the row can unpin is its own Unpin: a press on it unpins, and under the pointer it
+    /// previews the unpinned state (`SidebarPinToggle`). Not in edit mode, where a press only drags.
+    private func layoutPinToggle(over pinFrame: CGRect, shows: Bool) {
+        let offers = shows && onUnpin != nil && info.workspace != nil && !isEditing
+        if offers, pinToggle == nil {
+            let toggle = SidebarPinToggle(over: pin, label: Strings.unpinWorkspace)
+            toggle.markRestAlpha = SidebarStyle.glyphOpacity
+            toggle.onUnpin = { [weak self] in self?.onUnpin?() }
+            if let workspace = info.workspace {
+                toggle.button.setAccessibilityIdentifier("cmux.sidebar.workspace.\(workspace.rawValue).leadingPin")
+            }
+            addSubview(toggle.button)
+            pinToggle = toggle
+        }
+        pinToggle?.place(over: pinFrame, enabled: offers)
     }
 
     /// The pin's square in the row's coordinates; nil without a pin (tests): Home's glyph square (`SidebarStyle.pinGlyphSide`).

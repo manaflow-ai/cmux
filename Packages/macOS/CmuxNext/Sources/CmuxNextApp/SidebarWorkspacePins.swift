@@ -17,5 +17,13 @@ enum SidebarWorkspacePins {
                 _ = bridge?.services.registry.perform("palette.toggleWorkspacePin", invocation: invocation)
             }
         )
+        // A pinned row's own pin and its hover Unpin say which way (Leo 2026-11-29: "you cant unpin right now"): the
+        // same action with `pinned` set, as the CLI and MCP send it, so the row never pins again where a toggle would.
+        bridge.model.workspaceSetPinned = { [weak bridge] id, pinned in
+            var invocation = ActionInvocation(target: ActionTargetRef(kind: .workspace, id: id.rawValue), origin: .user)
+            invocation.closesRowOnly = true
+            invocation.arguments["pinned"] = .bool(pinned)
+            _ = bridge?.services.registry.perform("palette.toggleWorkspacePin", invocation: invocation)
+        }
     }
 }

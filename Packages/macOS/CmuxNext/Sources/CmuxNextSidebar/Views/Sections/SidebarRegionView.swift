@@ -58,6 +58,13 @@ final class SidebarRegionView: NSView {
     private var pinHook: (isPinned: (WorkspaceID) -> Bool, toggle: (WorkspaceID) -> Void)? {
         docList?.model.workspacePin ?? workspacePin?()
     }
+    /// The App's Pin/Unpin Workspace in a named direction (`SidebarModel.workspaceSetPinned`); a list block reads its list's.
+    var workspaceSetPinned: (() -> ((WorkspaceID, Bool) -> Void)?)?
+    /// Unpins `workspace`, a row this region draws pinned: in that direction, else (no such hook) the toggle.
+    private func unpin(_ workspace: WorkspaceID) {
+        if let set = docList?.model.workspaceSetPinned ?? workspaceSetPinned?() { return set(workspace, false) }
+        pinHook?.toggle(workspace)
+    }
     /// The App's Close Workspace for a band region's workspace rows (`SidebarIntent.close`); a list block sends its list's.
     var onCloseWorkspace: ((WorkspaceID) -> Void)?
     private func closeWorkspace(_ id: WorkspaceID) {
@@ -529,9 +536,11 @@ final class SidebarRegionView: NSView {
             guard let workspace = view?.info.workspace, let pin = self?.pinHook else { return nil }
             return pin.isPinned(workspace)
         }
+        // The row's pin (`SidebarPinToggle`) and its hover Unpin unpin, never toggle: the row is drawn pinned (Leo
+        // 2026-11-29: "i can neither unpin by clicking the pin icon ...").
         view.onUnpin = { [weak self, weak view] in
             guard let workspace = view?.info.workspace else { return }
-            self?.pinHook?.toggle(workspace)
+            self?.unpin(workspace)
         }
         return view
     }

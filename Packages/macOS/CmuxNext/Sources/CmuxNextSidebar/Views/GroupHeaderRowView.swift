@@ -71,6 +71,9 @@ final class GroupHeaderRowView: SidebarRowView {
     /// its menu and editor.
     let pinButton = SidebarIconButton.rowControl(icon: .browserToolbarUnpin, label: GroupEditorStrings.unpin)
     private var pinned = false
+    /// The bar's pin as its own Unpin (`SidebarPinToggle`, Leo 2026-11-29: "i can neither unpin by clicking the pin
+    /// icon"): a press on the pin unpins the group instead of folding it. Made when a pinned group first offers Unpin.
+    private(set) var pinToggle: SidebarPinToggle?
     /// A remote group's machine mark (``SidebarGroup/machine``, ``SidebarHostGroupLook``).
     let machineMark = DecorativeImageView()
     /// A remote group's status dot, in the machine header's colors (`SectionHeaderRowView.tone`).
@@ -116,7 +119,7 @@ final class GroupHeaderRowView: SidebarRowView {
     /// Unpins the group: the pin button of a pinned header (nil where the group has no pin, a machine's).
     var onUnpin: (() -> Void)?
 
-    override var interactiveSubviews: [NSView] { [addButton, moreButton, pinButton] }
+    override var interactiveSubviews: [NSView] { [addButton, moreButton, pinButton] + (pinToggle.map { [$0.button] } ?? []) }
     override var hoverPaintedControls: [NSView] { [addButton, moreButton, pinButton] }
 
     required init(key: SidebarRowKey) {
@@ -350,6 +353,7 @@ final class GroupHeaderRowView: SidebarRowView {
             glyph.symbolInk = ink
             pin.contentTintColor = ink
             chevron.contentTintColor = ink
+            pinToggle?.button.tintOverride = ink
             moreButton.tintOverride = ink
             addButton.tintOverride = ink
             pinButton.tintOverride = ink
@@ -657,6 +661,7 @@ final class GroupHeaderRowView: SidebarRowView {
             let pinX = SidebarStyle.iconColumnCenterX(leading: lead) - (pinInk?.midX ?? pinSide / 2)
             pin.frame = NSRect(x: (pinX * scale).rounded() / scale, y: (b.height - pinSide) / 2, width: pinSide, height: pinSide)
         }
+        layoutPinToggle(shows: showsPin && !renaming)
         // After a pin, the header's own icon and name move one icon column in, as a pinned row's do.
         let inner = showsPin ? SidebarStyle.columns(rowWidth: b.width, leadingOffset: railReach + columns.text - columns.lead) : columns
         glyph.frame = NSRect(x: inner.lead, y: (b.height - glyphSide) / 2, width: glyphSide, height: glyphSide)
@@ -719,6 +724,21 @@ extension GroupHeaderRowView {
     var leadsWithMachineMark: Bool { machineIsShown && hostLook == .leadingMark }
     /// The pinned group's pin square in the header's coordinates; nil when it draws no pin (tests, #38061).
     var pinSquareFrame: CGRect? { pin.isHidden || pin.image == nil ? nil : pin.frame }
+
+    /// A pinned group's drawn pin unpins it on a press and previews the unpinned bar under the pointer
+    /// (`SidebarPinToggle`), as a pinned workspace row's pin does.
+    private func layoutPinToggle(shows: Bool) {
+        let offers = shows && pinned && onUnpin != nil
+        if offers, pinToggle == nil {
+            let toggle = SidebarPinToggle(over: pin, label: GroupEditorStrings.unpin)
+            toggle.onUnpin = { [weak self] in self?.onUnpin?() }
+            toggle.button.tintOverride = pinButton.tintOverride
+            addSubview(toggle.button)
+            pinToggle = toggle
+        }
+        pinToggle?.button.setAccessibilityIdentifier(accessibilityIdentifier().isEmpty ? nil : accessibilityIdentifier() + ".leadingPin")
+        pinToggle?.place(over: pin.frame, enabled: offers)
+    }
     /// The pin's drawn ink in the header's coordinates; nil without a pin (tests).
     var pinInkFrame: CGRect? {
         guard let square = pinSquareFrame, let image = pin.image,

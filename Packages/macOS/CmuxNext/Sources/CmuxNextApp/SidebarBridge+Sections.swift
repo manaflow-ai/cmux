@@ -137,10 +137,14 @@ extension SidebarBridge {
     /// The open workspace a pinned workspace's tile names, or nil (another item, a closed or
     /// another device's workspace, or a workspace tile in a section other than Pinned, which keeps
     /// its item menu: Remove from Section, Remove from Sidebar).
+    /// A tile the sidebar draws in Pinned is pinned, whatever the pin predicate answers (Leo 2026-11-29: "i can neither
+    /// unpin by clicking the pin icon nor can i do anything with right clicking the workspace"): its right-click is
+    /// its workspace's menu, with Unpin, never the generic item menu.
     func pinnedWorkspaceID(ofItem id: LayoutItemID) -> SidebarWorkspaceID? {
         guard let ref = (model.layout.item(id) ?? model.listedItem(id))?.ref,
-              let (workspace, _) = WorkspaceLayoutRefs(machines: services.machines).workspace(for: ref),
-              PinCommands(context: AppActionContext(services: services)).isWorkspacePinned(workspace) else { return nil }
+              let (workspace, _) = WorkspaceLayoutRefs(machines: services.machines).workspace(for: ref) else { return nil }
+        let drawnPinned = model.layout.section(SidebarLayoutDocument.pinnedSectionID)?.items.contains { $0.id == id } == true
+        guard drawnPinned || PinCommands(context: AppActionContext(services: services)).isWorkspacePinned(workspace) else { return nil }
         return SidebarWorkspaceID(workspace.id)
     }
 
