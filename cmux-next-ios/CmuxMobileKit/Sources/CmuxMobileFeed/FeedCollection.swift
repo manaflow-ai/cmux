@@ -442,7 +442,11 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         headerHeight = height
         reconfigureHeader()
         // The table reads the header's new height.
-        UIView.performWithoutAnimation { collectionView?.performBatchUpdates(nil) }
+        UIView.performWithoutAnimation {
+            collectionView?.performBatchUpdates(nil) { [weak self] _ in
+                if let anchor { self?.restoreAfterUpdate(anchor) }
+            }
+        }
         if let anchor { restore(anchor) }
     }
 
@@ -703,7 +707,12 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             UIView.performWithoutAnimation {
                 dataSource.apply(snapshot, animatingDifferences: false)
                 // A shown row has a new height: the table reads the heights again.
-                if heightChanged { collectionView.performBatchUpdates(nil) }
+                if heightChanged {
+                    let kept = anchor
+                    collectionView.performBatchUpdates(nil) { [weak self] _ in
+                        if let kept { self?.restoreAfterUpdate(kept) }
+                    }
+                }
                 if let anchor { restore(anchor) }
                 continueJumpToTop()
             }
@@ -1209,7 +1218,10 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         let animate = animated && !UIAccessibility.isReduceMotionEnabled
         let resize = {
             dataSource.apply(snapshot, animatingDifferences: animate)
-            collectionView.performBatchUpdates(nil) { _ in then?() }
+            collectionView.performBatchUpdates(nil) { [weak self] _ in
+                if !animate, let anchor { self?.restoreAfterUpdate(anchor) }
+                then?()
+            }
             if let anchor { self.restore(anchor) }
             self.continueJumpToTop()
         }
@@ -1303,6 +1315,15 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         let newHeight = layouts.cached(key(for: item))?.height ?? frame.height
         if newHeight < frame.height - 0.5, frame.minY < visibleTop - 0.5 { return nil }
         return Anchor(id: id, delta: frame.minY - collectionView.contentOffset.y)
+    }
+
+    /// A non-animated table update ends a main-queue turn later by setting back the offset it began
+    /// with (`_updateAnimationDidStopWithOldVisibleViews:` -> `_updateVisibleCellsNow:`, #66322), so a
+    /// restore made with the update is undone: the row kept in place is kept again once it ends. A
+    /// scroll begun since keeps what the person did.
+    private func restoreAfterUpdate(_ anchor: Anchor) {
+        guard let collectionView, !collectionView.isTracking, !collectionView.isDecelerating, !jumpingToTop else { return }
+        restore(anchor)
     }
 
     private func restore(_ anchor: Anchor) {
