@@ -449,7 +449,7 @@ impl OwnHost {
             timeout_ms: 60_000,
             ..ExecRequest::default()
         };
-        let (code, _out, err) = self.host.exec(vm, req).await?;
+        let (code, _out, err, _facts) = self.host.exec(vm, req).await?;
         if code != 0 {
             return Err(backend(anyhow::anyhow!(
                 "guest edge setup exited {code}: {}",
