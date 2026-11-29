@@ -51,7 +51,7 @@ final class MacScreenHomeView: MacScreenThemedView {
     private(set) var built: MacScreenHomeSnapshot?
     /// Holds This Mac's joining note until the join has lasted the quiet bound (`hubNoteShows`).
     private lazy var hubJoining = MacScreenHomeSnapshot.hubJoiningHold()
-    /// Rows kept across builds, and the build's wrapping labels.
+    /// The last build's wrapping labels, which `layoutPage` fits.
     let wrappingLabels = MacScreenWrappingLabels()
     /// `.frame(maxWidth: 620).padding(.horizontal, 32)`: the column's width for the page's.
     private lazy var columnWidth = column.widthAnchor.constraint(equalToConstant: 620)
