@@ -66,16 +66,22 @@ enum BrowserSystemCaptureStatus: Equatable, Sendable {
         let access = access
         // task-owner: one wait on macOS's own camera/microphone alert; the page's request waits on it, nothing to cancel
         Task {
+            // No `continue` inside a `switch` inside this loop: that shape crashes the Linux
+            // Release compiler (signal 6 in the mandatory SIL passes).
             for capture in captures {
-                switch access.status(capture) {
-                case .granted: continue
-                case .notDetermined: if await access.requestDevice(capture) { continue }
-                case .denied: break
-                }
-                Self(access: access).tell(capture, pending: prompts(), notify: notify)
+                let granted = await Self.isGranted(capture, by: access)
+                if !granted { Self(access: access).tell(capture, pending: prompts(), notify: notify) }
             }
             proceed()
         }
+    }
+
+    /// Granted already, or granted now by macOS's own alert when it has not asked yet.
+    private static func isGranted(_ capture: BrowserSystemCapture, by access: any BrowserSystemCaptureAccess) async -> Bool {
+        let status = access.status(capture)
+        if status == .granted { return true }
+        if status == .notDetermined { return await access.requestDevice(capture) }
+        return false
     }
 
     private func tell(_ capture: BrowserSystemCapture, pending prompts: [BrowserPrompt], notify: Notify) {
