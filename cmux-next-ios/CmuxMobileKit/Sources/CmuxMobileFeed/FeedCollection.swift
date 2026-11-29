@@ -367,6 +367,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         stackHeads = stacks.heads
         // A folded event is known, not new: showing it later (the stack opened) never counts for the "N new" pill.
         everShown.formUnion(stacks.hidden)
+        // So is an event read back from disk at the end (`loadOlder`): it was spilled before the list showed it.
+        everShown.formUnion(store.takeReadBack())
         pending = stacks.rows
     }
 
@@ -1502,7 +1504,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         return !syncAtTop()
     }
 
-    /// The pill counts the held rows that are new (never shown, not a fold line) while they wait.
+    /// The pill counts the held rows that are new above the reader's row while they wait (the apply at
+    /// rest counts them again, with the row kept in place).
     private func countHeld(_ next: [FeedItem]) {
         let fresh = FeedListPlan.heldNewAbove(next.map(\.id), anchor: visibleAnchor()?.id) {
             shownSet.contains($0) || everShown.contains($0)
