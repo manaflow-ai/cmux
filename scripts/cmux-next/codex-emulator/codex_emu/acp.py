@@ -765,9 +765,10 @@ class Acp(Engine):
     def error_notice(self, turn, thread, message, details, will_retry):
         return  # the translator drops app-server `error` notifications; a failed turn carries its error
 
-    def rate_limits(self, used):
-        self.limits = dict(self.limits, primary=dict(self.limits["primary"], usedPercent=used),
-                           secondary=dict(self.limits["secondary"], usedPercent=used))
+    def rate_limits(self, used, resets_at=None):
+        reset = {"resetsAt": int(resets_at)} if resets_at else {}
+        self.limits = dict(self.limits, primary=dict(self.limits["primary"], usedPercent=used, **reset),
+                           secondary=dict(self.limits["secondary"], usedPercent=used, **reset))
         for t in self.threads.values():
             if not t.parent and not t.ephemeral:
                 self.update(t.id, {"sessionUpdate": "session_info_update", "_meta": {"codexAppServer": {"rateLimits": self.limits}}})

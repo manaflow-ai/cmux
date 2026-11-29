@@ -93,7 +93,7 @@ whole prompt as its text.
 | `patch` | files | One apply_patch over `files` files. |
 | `ask` | kind | An approval or a question. kind is `exec`, `patch`, `permissions` or `question`. |
 | `goal` | | `goal: <objective>` sets a Codex goal. `/goal pause\|resume\|clear` also work. |
-| `usage-limit` | | Fails the turn with Codex's usage-limit error (`usageLimitExceeded`). |
+| `usage-limit` | resets | Fails the turn with Codex's usage-limit error (`usageLimitExceeded`). The limit resets in `resets` hours (default 96). acpmux holds that chat until then and resumes it (`rate_limit_held`, `auto_resume_scheduled`), as it does for real Codex. `resets=0.02` resumes it after about a minute. |
 | `error` | kind | Fails the turn: `fatal`, `capacity` or `auth`. `stream` retries, then recovers. |
 | `md` | sections | A long markdown answer. |
 | `flood`, `seq`, `long`, `think` | chunks, count, duration, lines | Stream tests: no delay, numbered chunks, one chunk a second, reasoning lines. |

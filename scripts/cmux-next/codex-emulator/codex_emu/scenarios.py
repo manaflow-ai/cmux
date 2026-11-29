@@ -22,7 +22,7 @@ SCENARIOS = {
     "patch": (("files",), "an apply_patch over `files` files"),
     "ask": (("kind",), "an approval: kind exec, patch, permissions or question"),
     "goal": ((), "`goal: <objective>`: sets a Codex goal (also `/goal pause|resume|clear|<objective>`)"),
-    "usage-limit": ((), "fails the turn with Codex's usage-limit error"),
+    "usage-limit": (("resets",), "fails the turn with Codex's usage-limit error; the limit resets in `resets` hours (96)"),
     "error": (("kind",), "fails the turn: kind fatal, capacity, auth or stream (stream recovers)"),
     "md": (("sections",), "a long markdown answer of `sections` sections"),
     "flood": (("chunks",), "`chunks` reply chunks with no delay"),
@@ -361,8 +361,8 @@ def reset_text(hours):
 
 
 def usage_limit(ctx, rest):
-    hours = ctx.num("resets", 96.0)
-    ctx.server.rate_limits(100.0)
+    hours = ctx.num("resets", 96.0)  # hours to the reset; acpmux holds the chat until then
+    ctx.server.rate_limits(100.0, time.time() + hours * 3600)
     ctx.turn.failure = {"message": USAGE_LIMIT % reset_text(hours), "codexErrorInfo": "usageLimitExceeded",
                         "additionalDetails": None}
     return

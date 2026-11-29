@@ -124,6 +124,33 @@ def run_check(daemon, harness, name, prompt, cwd, policy="approve-all", wait=180
             "pending": pending, "events": events, "info": info[:4000]}
 
 
+def limit_resume(daemon, cwd, wait=180):
+    t0 = time.time()
+    name = "it-limit-resume"
+    daemon.cli("new", "-m", "codex-emu", "-n", name, "-d", "--cwd", cwd, "--policy", "approve-all",
+               "usage-limit resets=0.011")
+    events = []
+    resumed = False
+    while time.time() - t0 < wait and not resumed:
+        daemon.cli("wait", name, "--timeout", "30", check=False)
+        events = updates(daemon, name)
+        held = [i for i, e in enumerate(events) if e.get("kind") == "rate_limit_held"]
+        resumed = bool(held) and any(e.get("kind") == "turn_result" and (e.get("msg") or {}).get("status") == "completed"
+                                     for e in events[held[0]:])
+        if not resumed:
+            time.sleep(5)
+    seen = {}
+    for e in events:
+        seen[e.get("kind")] = seen.get(e.get("kind"), 0) + 1
+    last = daemon.cli("last", name, check=False).stdout.strip()
+    return {"name": name, "harness": "codex-emu", "prompt": "usage-limit resets=0.011", "ok": resumed,
+            "wait_exit": 0 if resumed else 3, "seconds": round(time.time() - t0, 1),
+            "updates": {k: v for k, v in seen.items() if k in ("turn_error", "rate_limit_held", "auto_resume_scheduled",
+                                                                "rate_limit_lifted", "turn_result")},
+            "missing": [] if resumed else ["a completed turn after the hold"], "last": last[:400], "pending": None,
+            "events": events, "info": ""}
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--acpmux", required=True)
@@ -170,6 +197,8 @@ def main():
         results.append(run_check(daemon, "codex-emu", "it-ask", "ask exec", cwd, policy="ask", expect=("tool_call",)))
         results.append(run_check(daemon, "codex-emu", "it-limit", "usage-limit", cwd,
                                  expect_error="usage limit"))
+        # A limit that resets in about 40 s: acpmux holds the chat, then resumes it by itself.
+        results.append(limit_resume(daemon, cwd))
         rollouts = []
         for dirpath, _, files in os.walk(emu_home):
             rollouts += [os.path.join(dirpath, f) for f in files if f.startswith("rollout-")]

@@ -265,6 +265,18 @@ class AppServerTest(Tmp):
         self.assertEqual(turn["status"], "failed")
         self.assertEqual(turn["error"]["codexErrorInfo"], "usageLimitExceeded")
         self.assertIn("usage limit", turn["error"]["message"])
+        limits = [m["params"]["rateLimits"] for m in w.seen if m.get("method") == "account/rateLimits/updated"]
+        self.assertEqual(limits[-1]["primary"]["usedPercent"], 100.0)
+
+    def test_usage_limit_names_its_reset(self):
+        # acpmux holds the chat until the windows' resetsAt: `resets=` (hours) moves both.
+        w = self.wire("app-server")
+        before = time.time()
+        _, tid = self.start(w, "usage-limit resets=0.5")
+        w.until(self.done(tid))
+        limits = [m["params"]["rateLimits"] for m in w.seen if m.get("method") == "account/rateLimits/updated"][-1]
+        for window in ("primary", "secondary"):
+            self.assertAlmostEqual(limits[window]["resetsAt"], before + 1800, delta=120)
 
     def test_interrupt(self):
         w = self.wire("app-server")

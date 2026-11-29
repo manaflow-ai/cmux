@@ -355,9 +355,10 @@ class AppServer(Engine):
         self.notify("error", {"threadId": thread.id, "turnId": self.turn_of(turn, thread), "willRetry": will_retry,
                               "error": {"message": message, "codexErrorInfo": None, "additionalDetails": details}})
 
-    def rate_limits(self, used):
-        self.limits = dict(self.limits, primary=dict(self.limits["primary"], usedPercent=used),
-                           secondary=dict(self.limits["secondary"], usedPercent=used))
+    def rate_limits(self, used, resets_at=None):
+        reset = {"resetsAt": int(resets_at)} if resets_at else {}
+        self.limits = dict(self.limits, primary=dict(self.limits["primary"], usedPercent=used, **reset),
+                           secondary=dict(self.limits["secondary"], usedPercent=used, **reset))
         self.notify("account/rateLimits/updated", {"rateLimits": self.limits})
 
 

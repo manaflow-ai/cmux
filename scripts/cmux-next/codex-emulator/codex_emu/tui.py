@@ -944,7 +944,7 @@ class Tui(Engine):
             self.event({"type": "error", "message": message})
             self.cells(["%s⚠ %s%s%s" % (YELLOW, message, (" (%s)" % details) if details else "", RESET)])
 
-    def rate_limits(self, used):
+    def rate_limits(self, used, resets_at=None):
         return
 
     # -- approvals and questions ------------------------------------------------------------------
@@ -1031,8 +1031,11 @@ class Tui(Engine):
             self.cells(["%s• %s%s → %s" % (DIM, visible(m.lines[1]).strip(), RESET, decision if not esc else "(dismissed)"), ""])
             m.turn.task and m.turn.task.answer(None if esc else decision, m.rid)
         else:
-            said = {"accept": "%s✔ You approved Codex to run this time%s" % (GREEN, RESET),
-                    "acceptForSession": "%s✔ You approved Codex for this session%s" % (GREEN, RESET)}.get(
+            grant = m.lines[1:2] and "grant these permissions" in m.lines[1]
+            said = {"accept": "%s✔ You %s this time%s" % (GREEN, "granted the permissions" if grant else
+                                                           "approved Codex to run", RESET),
+                    "acceptForSession": "%s✔ You %s for this session%s" % (GREEN, "granted the permissions" if grant
+                                                                            else "approved Codex", RESET)}.get(
                 decision, "%s✗ You did not approve the request%s" % (RED, RESET))
             self.cells([said, ""])
             m.turn.task and m.turn.task.answer(decision, m.rid)
