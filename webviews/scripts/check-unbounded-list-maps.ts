@@ -25,17 +25,27 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const baselinePath = path.join(root, "scripts/unbounded-list-maps-baseline.tsv");
-const MARKER = /visible-only-ok:\s*\S/;
+const MARKER = /visible-only-ok:\s*(?!\*\/)[^\s*]/;
 /** A receiver's last name that means a collection of the app's data, which can grow without a bound. */
 export const DATA_LIST =
   /^(?:all|open|pending|recent|filtered|sorted|visibleNot)?(?:reports|entries|items|rows|lines|sessions|chats|workspaces|messages|events|results|logins|passwords|passkeys|files|tasks|requests|threads|members|history|runs|notifications|turns|commits|records|conversations|channels|artifacts|bookmarks|logs|stashes|notes|comments|cookies|sites|downloads|agents|jobs|prs|issues)$/i;
 /** A receiver named the drawn window of a virtualized list: what is on screen, not the list. */
 const WINDOW = /^(?:virtual\w*|visible\w*|window\w*|shown\w*|drawn\w*|mounted\w*)$/i;
 
+/** Calls whose result is as long as (or no longer than) their receiver. */
+const KEEPS_LENGTH = ["filter", "sort", "toSorted", "toReversed", "reverse", "concat", "flat"];
+
 function lastName(node: ts.Expression): string | undefined {
   let at: ts.Expression = node;
   while (ts.isParenthesizedExpression(at) || ts.isNonNullExpression(at) || ts.isAsExpression(at)) at = at.expression;
   if (ts.isIdentifier(at)) return at.text;
+  // `sessions.filter(...)` and friends are still the sessions.
+  if (
+    ts.isCallExpression(at) &&
+    ts.isPropertyAccessExpression(at.expression) &&
+    KEEPS_LENGTH.includes(at.expression.name.text)
+  )
+    return lastName(at.expression.expression);
   if (ts.isPropertyAccessExpression(at)) return at.name.text;
   if (ts.isElementAccessExpression(at) && ts.isStringLiteral(at.argumentExpression)) return at.argumentExpression.text;
   return undefined;
@@ -50,8 +60,7 @@ function bounded(node: ts.Expression): boolean {
     const name = at.expression.name.text;
     if (name === "slice" || name === "getVirtualItems") return true;
     // `.filter(...)`, `.sort(...)` and friends keep the receiver's bound.
-    if (["filter", "sort", "toSorted", "toReversed", "reverse", "concat", "flat"].includes(name))
-      return bounded(at.expression.expression);
+    if (KEEPS_LENGTH.includes(name)) return bounded(at.expression.expression);
     return false;
   }
   const name = lastName(at);
