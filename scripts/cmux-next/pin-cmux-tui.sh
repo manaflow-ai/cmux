@@ -669,10 +669,13 @@ tree_publisher() {
   fi
 }
 
-# Succeeds when every cmux-tui artifacts run of <sha> ended success because it was coalesced:
-# its coalesce job (base-coalesce.yml, "coalesce / coalesce") succeeded and its tree preflight was
-# skipped, so it built and published nothing by design (cmux-tui-artifacts.yml builds one
-# feat-cmux-next tree per window). Fails on any other run, or when a runs or jobs list is unreadable.
+# Succeeds when every cmux-tui artifacts run of <sha> ended because it was coalesced: its coalesce
+# job (base-coalesce.yml, "coalesce / coalesce") succeeded and its tree preflight was skipped, so it
+# built and published nothing by design (cmux-tui-artifacts.yml builds one feat-cmux-next tree per
+# window). Such a run may end cancelled as well as success: its "keep the feat-cmux-next channel"
+# job shares a concurrency group with the next push's, and GitHub cancels the pending one (run
+# 46270917871 at dff8aab4, 2026-11-29 14:06Z: coalesced, ended cancelled, and the tip's same-tree
+# cmux-tui went red). Fails on any other run, or when a runs or jobs list is unreadable.
 artifacts_runs_coalesced() {
   local sha="$1" api runs ids id jobs
   api="${GITHUB_API_URL:-https://api.github.com}/repos/${GITHUB_REPOSITORY:-manaflow-ai/cmux}"
@@ -680,7 +683,7 @@ artifacts_runs_coalesced() {
   ids="$(python3 -c '
 import json, sys
 runs = json.loads(sys.stdin.read())["workflow_runs"]
-if not runs or any(r.get("status") != "completed" or r.get("conclusion") != "success" for r in runs):
+if not runs or any(r.get("status") != "completed" or r.get("conclusion") not in ("success", "cancelled") for r in runs):
     sys.exit(1)
 for r in runs:
     print(int(r["id"]))
