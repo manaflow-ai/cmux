@@ -1127,8 +1127,8 @@ pub(in crate::cli) mod acp {
     /// reference, and answers the blocks that name them (`acpmux::prompt_uploads`): a message to
     /// a running chat goes through the cmux daemon, which stores and hands over a few hundred bytes
     /// per file, never their bytes. The chat's acpmux resolves an image to an image block its agent
-    /// sees, any other file to its path. The owner token is left out: the daemon keeps the blocks
-    /// in its message list, and a refused prompt's uploads age out with the rest.
+    /// sees, any other file to its path. The owner token is left out: the daemon keeps them in its
+    /// message list, and a refused prompt's uploads age out with the rest.
     pub(in crate::cli) fn upload_references(
         session: &str,
         paths: &[std::path::PathBuf],
@@ -1144,19 +1144,25 @@ pub(in crate::cli) mod acp {
                 let size = file.metadata()?.len();
                 let named =
                     acpmux::attach::reference_for(&client, session, path, file, size, &say).await?;
-                blocks.extend(named.into_iter().map(without_owner));
+                blocks.extend(named.into_iter().map(attachment_of));
             }
             Ok(blocks)
         })
     }
 
-    fn without_owner(mut block: Value) -> Value {
-        if let Some(upload) =
-            block.pointer_mut("/_meta/acpmux/upload").and_then(Value::as_object_mut)
-        {
-            upload.remove("owned");
+    /// The daemon's form of an upload block `acpmux::attach` made (`AgentMessageAttachment`):
+    /// its kind, upload and name, never its owner token.
+    fn attachment_of(block: Value) -> Value {
+        let upload = &block["_meta"]["acpmux"]["upload"];
+        let mut attachment = json!({
+            "kind": if block["type"] == "image" { "image" } else { "file" },
+            "upload_id": upload["uploadId"],
+            "file_name": upload["fileName"],
+        });
+        if let Some(mime) = block["mimeType"].as_str() {
+            attachment["mime_type"] = json!(mime);
         }
-        block
+        attachment
     }
 
     /// Ends the session and deletes its record (`_acpmux/kill` with purge).

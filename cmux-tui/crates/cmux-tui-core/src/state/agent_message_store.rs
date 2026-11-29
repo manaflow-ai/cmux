@@ -55,16 +55,14 @@ pub(crate) struct NewAgentMessage {
     pub(crate) body: String,
     pub(crate) thread_id: Option<String>,
     pub(crate) in_reply_to: Option<String>,
-    /// Files the message carries to acpmux sessions (`cmux agents chat send --attach`): ACP
-    /// prompt blocks that name an upload the sender already made to the receiving chat
-    /// (`acpmux::prompt_uploads`), never the bytes. The pump puts them after the text.
+    /// Files the message carries to acpmux sessions (`cmux agents chat send --attach`): uploads
+    /// the sender already made to the receiving chat, never the bytes (spec
+    /// `AgentMessageAttachment`). The pump puts them after the text as ACP blocks.
     pub(crate) attachments: Vec<Value>,
 }
 
 /// Blocks one message may carry.
 pub(crate) const MAX_ATTACHMENTS: usize = 64;
-/// Bytes of JSON one attachment block may take: a reference, never a file's bytes.
-pub(crate) const MAX_ATTACHMENT_BYTES: usize = 4 * 1024;
 
 /// Filters of `agent.message.list`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -124,10 +122,10 @@ fn validate_body(body: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Each attachment is a reference to an upload the sender made to the receiving chat
-/// (`_meta.acpmux.upload.uploadId`, on an `image` or `resource_link` block): the daemon stores and
-/// hands over only a few hundred bytes per file, and the chat's own acpmux resolves it to the
-/// image the agent sees or the file's path (`acpmux::prompt_uploads`).
+/// Each attachment names an upload the sender made to the receiving chat
+/// (`{kind: image|file, upload_id, file_name, mime_type?}`, spec `AgentMessageAttachment`): the
+/// daemon stores and hands over a few hundred bytes per file, never its bytes, and the chat's own
+/// acpmux resolves it to the image the agent sees or the file's path (`acpmux::prompt_uploads`).
 fn validate_attachments(attachments: &[Value]) -> anyhow::Result<()> {
     if attachments.len() > MAX_ATTACHMENTS {
         return Err(invalid(
@@ -136,30 +134,38 @@ fn validate_attachments(attachments: &[Value]) -> anyhow::Result<()> {
             format!("the message carries {} files; the limit is {MAX_ATTACHMENTS}", attachments.len()),
         ));
     }
-    for block in attachments {
-        let kind = block.get("type").and_then(Value::as_str);
-        let upload = block.pointer("/_meta/acpmux/upload/uploadId").and_then(Value::as_str);
-        if !matches!(kind, Some("image" | "resource_link"))
-            || upload.is_none_or(|id| id.is_empty() || id.len() > 128)
-            || block.get("data").is_some()
-        {
-            return Err(invalid(
-                "attachments",
-                "attachment_not_a_reference",
-                "an attachment must be an image or resource_link block naming an upload to the \
-                 receiving chat (_meta.acpmux.upload.uploadId), never inline bytes"
-                    .to_owned(),
-            ));
-        }
-        if serde_json::to_string(block)?.len() > MAX_ATTACHMENT_BYTES {
-            return Err(invalid(
-                "attachments",
-                "attachment_too_large",
-                format!("an attachment block exceeds {MAX_ATTACHMENT_BYTES} bytes"),
-            ));
+    let plain = |value: Option<&Value>, max: usize| {
+        value.and_then(Value::as_str).is_some_and(|text| {
+            !text.is_empty() && text.len() <= max && !text.chars().any(char::is_control)
+        })
+    };
+    for attachment in attachments {
+        let Some(fields) = attachment.as_object() else {
+            return Err(not_an_attachment());
+        };
+        let known = fields
+            .keys()
+            .all(|key| matches!(key.as_str(), "kind" | "upload_id" | "file_name" | "mime_type"));
+        let kind = fields.get("kind").and_then(Value::as_str);
+        let id_ok = plain(fields.get("upload_id"), 128)
+            && !fields["upload_id"].as_str().unwrap_or_default().contains(char::is_whitespace);
+        let name_ok =
+            plain(fields.get("file_name"), 255) && !fields["file_name"].as_str().unwrap_or("/").contains('/');
+        let mime_ok = fields.get("mime_type").is_none_or(|mime| plain(Some(mime), 128));
+        if !known || !matches!(kind, Some("image" | "file")) || !id_ok || !name_ok || !mime_ok {
+            return Err(not_an_attachment());
         }
     }
     Ok(())
+}
+
+fn not_an_attachment() -> anyhow::Error {
+    invalid(
+        "attachments",
+        "attachment_not_a_reference",
+        "an attachment is {kind: image|file, upload_id, file_name, mime_type?}: an upload to the \
+         receiving chat, never the file's bytes",
+    )
 }
 
 fn validate_sender_name(name: &str) -> anyhow::Result<()> {
