@@ -422,6 +422,11 @@ const MAX_FAILED_AGENTS: usize = 64;
 /// the task's end arrives as its own event.
 pub const STOP_TASK: &str = "_acpmux/claude/stop_task";
 
+/// The hub's `_meta` key on a steer sent now (`_meta.steerNow`) that is the person's own words
+/// (`hub/steer_end.rs`): its line says nothing after them (`steer_batch.rs` `STEP_STOPPED_NOTE`
+/// tells an agent no one asked for the stop, which only an agent's or acpmux's message may say).
+pub const PERSON_STEER_NOW: &str = "personSteerNow";
+
 /// The internal ACP request that moves Claude Code's running work to the
 /// background (Ctrl-B, `hub/processes.rs`), `{sessionId, toolCallId?}`:
 /// Claude Code's `background_tasks` control request, for the task the tool
