@@ -459,3 +459,54 @@ test("a page of rows with no motion mounts with no box read; one with a motion i
     sheet.close();
   }
 });
+
+test("a long row the view cuts reads no box per token while a block in it fades", async () => {
+  // The streaming reply taller than the view: a block that streamed in fades (`.cv-enter`), and every
+  // token's commit in that fade read the row's box, a forced layout of the page under the stream
+  // (composer-typing L1 WebKit). A row the view cuts is not wholly out of it, so its box is not read;
+  // an element it adds below the view's edge is still read and ended.
+  const sheet = page({ top: 0, height: 300 });
+  const observers: Array<(target: Element, ratio: number) => void> = [];
+  class FakeIntersection {
+    constructor(private readonly callback: (entries: Array<Partial<IntersectionObserverEntry>>) => void) {
+      observers.push((target, ratio) =>
+        this.callback([{ target, isIntersecting: ratio > 0, intersectionRatio: ratio }]),
+      );
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  (sheet.window as unknown as { IntersectionObserver: unknown }).IntersectionObserver = FakeIntersection;
+  const reply = sheet.add(sheet.scroller, "acpmux-row", { top: -400, height: 600 });
+  const stop = endOffscreenMotion(sheet.scroller);
+  const proto = sheet.window.HTMLElement.prototype;
+  const read = proto.getBoundingClientRect;
+  let reads = 0;
+  proto.getBoundingClientRect = function (this: HTMLElement) {
+    reads += 1;
+    return read.call(this);
+  };
+  try {
+    observers[0]!(reply, 0.5);
+    const block = sheet.add(reply, "cv-p cv-enter", { top: 150, height: 40 });
+    const fading = sheet.plays(block, sheet.fade());
+    await sheet.flush();
+    const mounted = reads;
+    // Tokens: inline nodes added to the fading block, none with a motion of their own.
+    for (let token = 0; token < 5; token += 1) {
+      block.append(sheet.window.document.createElement("span"));
+      await sheet.flush();
+    }
+    expect(reads).toBe(mounted);
+    expect(fading.finished).toBe(0);
+    // Words below the view's edge in the same row are still drawn at their end.
+    const below = sheet.plays(sheet.add(reply, "acpmux-word", { top: 400, height: 20 }), sheet.fade());
+    await sheet.flush();
+    expect(below.finished).toBe(1);
+  } finally {
+    proto.getBoundingClientRect = read;
+    stop();
+    sheet.close();
+  }
+});

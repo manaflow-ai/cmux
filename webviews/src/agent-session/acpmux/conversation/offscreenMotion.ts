@@ -115,12 +115,23 @@ export function endOffscreenMotion(scroller: HTMLElement | null | undefined): ()
   // mutation or a motion's start in it needs no box read. A row it has not reported yet, or that the
   // view cuts, is read as before. A row that grows past the view's edge is told so in the next frame.
   const whole = new WeakSet<Element>();
+  // The rows the view cuts (some of the row in it, as last laid out): such a row is not wholly out of the
+  // view, so its own motions stay and its box needs no read; its changed elements are still read one by
+  // one. The streaming reply is one once it is taller than the view: a block fading in there (`.cv-enter`,
+  // 80 ms) is a finishable motion of the row, and each streamed token's commit during that fade read the
+  // row's box, a forced layout of the page after React's writes. A key typed in the composer then painted
+  // in 31.5 ms at p95 under a WebKit stream, against 24 with the fade turned off (composer-typing L1,
+  // 60 rows; Leo: "improve performance (chat, everything related)").
+  const cut = new WeakSet<Element>();
   const seen = View?.IntersectionObserver
     ? new View.IntersectionObserver(
         (entries) => {
-          for (const entry of entries)
+          for (const entry of entries) {
             if (entry.isIntersecting && entry.intersectionRatio >= 1) whole.add(entry.target);
             else whole.delete(entry.target);
+            if (entry.isIntersecting && entry.intersectionRatio < 1) cut.add(entry.target);
+            else cut.delete(entry.target);
+          }
         },
         { root: scroller, rootMargin: `${EDGE_PX}px`, threshold: [0, 1] },
       )
@@ -137,6 +148,7 @@ export function endOffscreenMotion(scroller: HTMLElement | null | undefined): ()
       if (!watched.has(row) || row.isConnected) continue;
       watched.delete(row);
       whole.delete(row);
+      cut.delete(row);
       seen!.unobserve(row);
     }
   };
@@ -174,6 +186,7 @@ export function endOffscreenMotion(scroller: HTMLElement | null | undefined): ()
         const outside = (element: Element) =>
           misses(element.getBoundingClientRect(), (view ??= scroller.getBoundingClientRect()));
         for (const row of rows) {
+          if (cut.has(row)) continue;
           const motions = cssOf(row);
           if (motions.some(finishable) && outside(row)) finishAll(motions);
         }
