@@ -24085,6 +24085,39 @@ func (value *NotifyOptions) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// OfferLinkToPhoneRequest is the exact offer-link-to-phone wire payload.
+type OfferLinkToPhoneRequest struct {
+	TerminalID string `json:"terminal_id"`
+	URL        string `json:"url"`
+}
+
+func (value *OfferLinkToPhoneRequest) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode OfferLinkToPhoneRequest: expected object")
+	}
+	var fields struct {
+		TerminalID *string `json:"terminal_id"`
+		URL        *string `json:"url"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode OfferLinkToPhoneRequest: %w", err)
+	}
+	type wire OfferLinkToPhoneRequest
+	var decoded wire
+	if fields.TerminalID == nil {
+		return fmt.Errorf("decode OfferLinkToPhoneRequest: required field terminal_id is missing or null")
+	}
+	decoded.TerminalID = *fields.TerminalID
+	if fields.URL == nil {
+		return fmt.Errorf("decode OfferLinkToPhoneRequest: required field url is missing or null")
+	}
+	decoded.URL = *fields.URL
+	*value = OfferLinkToPhoneRequest(decoded)
+	return nil
+}
+
+type OfferLinkToPhoneResult = PhoneLinkOfferResult
+
 // PageCredentialRequest is the exact page-credential wire payload.
 type PageCredentialRequest struct {
 	Page Presence[string] `json:"-"`
@@ -25526,6 +25559,116 @@ func (value *ReattachViewOptions) UnmarshalJSON(data []byte) error {
 	var decoded wire
 	decoded.Counts = fields.Counts
 	*value = ReattachViewOptions(decoded)
+	return nil
+}
+
+// RecordNotificationDeliveryRequest is the exact record-notification-delivery wire payload.
+type RecordNotificationDeliveryRequest struct {
+	// shown or suppressed.
+	Desktop      string `json:"desktop"`
+	Notification uint64 `json:"notification"`
+	// Why: viewed, typing, muted, quiet-hours, desktop-never, app-active, poster-no-banner, permission-denied, incognito, digest.
+	Reason Presence[string] `json:"-"`
+}
+
+func (value RecordNotificationDeliveryRequest) MarshalJSON() ([]byte, error) {
+	type wire RecordNotificationDeliveryRequest
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.Reason.IsAbsent() {
+		delete(object, "reason")
+	} else if value.Reason.IsNull() {
+		object["reason"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Reason.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode RecordNotificationDeliveryRequest.Reason: %w", err)
+		}
+		object["reason"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *RecordNotificationDeliveryRequest) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode RecordNotificationDeliveryRequest: expected object")
+	}
+	var fields struct {
+		Desktop      *string          `json:"desktop"`
+		Notification *uint64          `json:"notification"`
+		Reason       Presence[string] `json:"reason"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode RecordNotificationDeliveryRequest: %w", err)
+	}
+	type wire RecordNotificationDeliveryRequest
+	var decoded wire
+	if fields.Desktop == nil {
+		return fmt.Errorf("decode RecordNotificationDeliveryRequest: required field desktop is missing or null")
+	}
+	decoded.Desktop = *fields.Desktop
+	if fields.Notification == nil {
+		return fmt.Errorf("decode RecordNotificationDeliveryRequest: required field notification is missing or null")
+	}
+	decoded.Notification = *fields.Notification
+	decoded.Reason = fields.Reason
+	*value = RecordNotificationDeliveryRequest(decoded)
+	return nil
+}
+
+type RecordNotificationDeliveryResult = JSONValue
+
+type RecordNotificationDeliveryOptions struct {
+	// Why: viewed, typing, muted, quiet-hours, desktop-never, app-active, poster-no-banner, permission-denied, incognito, digest.
+	Reason Presence[string] `json:"-"`
+}
+
+func (value RecordNotificationDeliveryOptions) MarshalJSON() ([]byte, error) {
+	type wire RecordNotificationDeliveryOptions
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.Reason.IsAbsent() {
+		delete(object, "reason")
+	} else if value.Reason.IsNull() {
+		object["reason"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Reason.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode RecordNotificationDeliveryOptions.Reason: %w", err)
+		}
+		object["reason"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *RecordNotificationDeliveryOptions) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode RecordNotificationDeliveryOptions: expected object")
+	}
+	var fields struct {
+		Reason Presence[string] `json:"reason"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode RecordNotificationDeliveryOptions: %w", err)
+	}
+	type wire RecordNotificationDeliveryOptions
+	var decoded wire
+	decoded.Reason = fields.Reason
+	*value = RecordNotificationDeliveryOptions(decoded)
 	return nil
 }
 
@@ -39901,6 +40044,13 @@ func (c *Client) Notify(ctx context.Context, title string, body string, options 
 	return result, err
 }
 
+// OfferLinkToPhone sends offer-link-to-phone. Protocol v12; authority local-admin.
+func (c *Client) OfferLinkToPhone(ctx context.Context, terminalID string, url string) (OfferLinkToPhoneResult, error) {
+	var result OfferLinkToPhoneResult
+	err := c.requestGenerated(ctx, commandMetadata["offer-link-to-phone"], "offer-link-to-phone", map[string]any{"terminal_id": terminalID, "url": url}, &result)
+	return result, err
+}
+
 // PageCredential sends page-credential. Protocol v12; authority local-admin.
 func (c *Client) PageCredential(ctx context.Context, options PageCredentialOptions) (PageCredentialResult, error) {
 	var result PageCredentialResult
@@ -40044,6 +40194,18 @@ func (c *Client) ReattachView(ctx context.Context, surface ID, options ReattachV
 		return result, err
 	}
 	err = c.requestGenerated(ctx, commandMetadata["reattach-view"], "reattach-view", params, &result)
+	return result, err
+}
+
+// RecordNotificationDelivery sends record-notification-delivery. Protocol v12; authority control.
+func (c *Client) RecordNotificationDelivery(ctx context.Context, desktop string, notification uint64, options RecordNotificationDeliveryOptions) (RecordNotificationDeliveryResult, error) {
+	var result RecordNotificationDeliveryResult
+	params, err := mergeCommandParams(map[string]any{"desktop": desktop, "notification": notification}, options)
+	if err != nil {
+		err = fmt.Errorf("%w: encode record-notification-delivery parameters: %v", ErrInvalidArgument, err)
+		return result, err
+	}
+	err = c.requestGenerated(ctx, commandMetadata["record-notification-delivery"], "record-notification-delivery", params, &result)
 	return result, err
 }
 

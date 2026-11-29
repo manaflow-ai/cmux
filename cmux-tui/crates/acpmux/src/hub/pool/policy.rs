@@ -239,6 +239,17 @@ impl<T> Pool<T> {
         if key.origin == Origin::Remote {
             return Wanted::default();
         }
+        // A spare never takes a reserved home chat's slot (`reserved.rs`): the reserved entry is
+        // this harness's warm agent in that folder already, on the key a home chat with no pick
+        // asks for. A personal spare moved into the reserved folder on another model replaced it,
+        // so the first home chat started cold (prod journey 45975681836, 11-27: warm-home answered
+        // "another key holds its slot (ready), differing in model"). The spare starts nothing; a
+        // chat that asks for its model starts cold as it would with no spare at all.
+        if role == Role::Spare
+            && self.entries.iter().any(|e| e.reserved && e.key != key && e.key.same_slot(&key))
+        {
+            return Wanted::default();
+        }
         let mut evicted = Vec::new();
         // A new key for an occupied slot: the old entry is discarded.
         let mut i = 0;
@@ -493,8 +504,9 @@ impl<T> Pool<T> {
     }
 
     /// Keep the ready sessions' RSS (`rss`, bytes) at or under `cap`: the
-    /// entry that became ready first is evicted first. Returns the evicted.
-    pub fn enforce_cap(&mut self, cap: u64, rss: impl Fn(&T) -> u64) -> Vec<T> {
+    /// entry that became ready first is evicted first. Returns the evicted, each with whether it
+    /// held the spare role (its spare is held then, `spare_guard.rs`).
+    pub fn enforce_cap(&mut self, cap: u64, rss: impl Fn(&T) -> u64) -> Vec<(T, bool)> {
         let mut out = Vec::new();
         loop {
             let total: u64 = self
@@ -521,9 +533,14 @@ impl<T> Pool<T> {
             let e = self.entries.remove(i);
             e.settle();
             if let Slot::Ready(t) = e.slot {
-                out.push(t);
+                out.push((t, e.spare));
             }
         }
+    }
+
+    /// An entry holds or is starting a session for `key`.
+    pub fn holds(&self, key: &PoolKey) -> bool {
+        self.entries.iter().any(|e| &e.key == key && !matches!(e.slot, Slot::Empty))
     }
 
     /// Mutable access to every ready session (RSS updates).
