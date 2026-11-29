@@ -192,6 +192,7 @@ on:
       - scripts/cmux-next/browser-auth-flows-fixture/**
       - scripts/cmux-next/build_names.py
       - scripts/cmux-next/rj_update.py
+      - scripts/cmux-next/rj_seed.py
       - scripts/cmux-next/hot-verify-ci.py
       - schemas/build-identity/vectors.json
       - scripts/measure/screen-stream-eval/wifi-away-holds.json
@@ -589,6 +590,7 @@ on:
       - scripts/cmux-next/browser-auth-flows-fixture/**
       - scripts/cmux-next/build_names.py
       - scripts/cmux-next/rj_update.py
+      - scripts/cmux-next/rj_seed.py
       - scripts/cmux-next/hot-verify-ci.py
       - schemas/build-identity/vectors.json
       - scripts/measure/screen-stream-eval/wifi-away-holds.json
@@ -1128,8 +1130,8 @@ jobs:
         continue-on-error: true
         timeout-minutes: 3
         env:
-          GH_TOKEN: ${{ steps.base-red-token.outputs.token || github.token }}
-          GH_TOKEN_FALLBACK: ${{ steps.base-red-token.outputs.token && github.token || '' }}
+          GH_TOKEN: ${{ secrets.BASE_RED_READ_TOKEN || github.token }}
+          GH_TOKEN_FALLBACK: ${{ secrets.BASE_RED_READ_TOKEN && github.token || steps.base-red-token.outputs.token || '' }}
         run: python3 -I scripts/ci/base_red_skip.py decide-many --workflow cmux-next.yml --runs 60 --job "cmux-next fast tier (cargo)" >> "$GITHUB_OUTPUT"
 
       # Why: note-359
@@ -1615,7 +1617,7 @@ jobs:
           # Why: 2026-11-24-checks-1.md
           JOB_TIMEOUT_MINUTES: 20
           # Why: 2026-11-24-checks-2.md
-          AFFECTED_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+          AFFECTED_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || steps.prev.outputs.affected_base || '' }}
           # Why: check-exemption-ratchet.py reads an `exemption-raise:` line from it
           PR_BODY: ${{ github.event.pull_request.body }}
         run: bash -e scripts/ci/cmux-next-steps/start-slow-checks.sh
@@ -3654,6 +3656,8 @@ jobs:
           bash scripts/ci/tests/cargo-mem-jobs.test.sh
           # Why: 2026-11-29-at-land-2.md
           bash scripts/ci/tests/cargo-mem-env.test.sh
+          # Thin legs get incremental back only with 24 GiB; a 14 GiB slot SIGKILLed acpmux under it (#65225).
+          bash scripts/ci/tests/thin-incremental.test.sh
           # acpmux and cmux-tui-core compiling at once went past cloud-journey-pr's 14 GiB runner (run 46147374990).
           bash scripts/ci/tests/rustc-heavy-lock.test.sh
 
@@ -4926,8 +4930,8 @@ jobs:
       - name: Red on the base right now?
         id: decide
         env:
-          GH_TOKEN: ${{ steps.base-red-token.outputs.token || github.token }}
-          GH_TOKEN_FALLBACK: ${{ steps.base-red-token.outputs.token && github.token || '' }}
+          GH_TOKEN: ${{ secrets.BASE_RED_READ_TOKEN || github.token }}
+          GH_TOKEN_FALLBACK: ${{ secrets.BASE_RED_READ_TOKEN && github.token || steps.base-red-token.outputs.token || '' }}
         run: python3 -I .base-red-src/scripts/ci/base_red_skip.py decide --workflow cmux-next.yml --job "cmux-next generated files" --events push,workflow_dispatch --dispatch-title "cmux-next base tier" >> "$GITHUB_OUTPUT"
 
   # Why: note-59

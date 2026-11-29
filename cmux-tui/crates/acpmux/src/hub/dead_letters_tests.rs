@@ -21,3 +21,20 @@ fn a_dead_letter_names_the_target_the_reason_and_the_text() {
     d.request["prompt"][0]["text"] = json!(long);
     assert_eq!(super::text_of(&d).chars().count(), TEXT_CHARS + 1);
 }
+
+#[test]
+fn a_burst_of_bounces_about_one_target_wakes_its_sender_once() {
+    use crate::prompt_class::PromptClass;
+    let mut woke = std::collections::HashMap::new();
+    let t0 = 1_000_000;
+    assert_eq!(bounce_class(&mut woke, "s1", "far/a", t0), PromptClass::Result);
+    for i in 1..60 {
+        assert_eq!(bounce_class(&mut woke, "s1", "far/a", t0 + i * 5_000), PromptClass::Fyi);
+    }
+    // another target, or another sender, is news of its own
+    assert_eq!(bounce_class(&mut woke, "s1", "far/b", t0 + 1), PromptClass::Result);
+    assert_eq!(bounce_class(&mut woke, "s2", "far/a", t0 + 1), PromptClass::Result);
+    // past the window from the waking one, the next bounce wakes again
+    assert_eq!(bounce_class(&mut woke, "s1", "far/a", t0 + FOLD_MS), PromptClass::Result);
+    assert_eq!(bounce_class(&mut woke, "s1", "far/a", t0 + FOLD_MS + 1), PromptClass::Fyi);
+}
