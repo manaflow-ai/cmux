@@ -554,7 +554,7 @@ impl Hub {
             if kept.source_decided {
                 self.trust_made_worktree(&kept.made.cwd).await;
             }
-            kept.keep();
+            let _ = kept.keep();
         }
         Ok(reply)
     }
