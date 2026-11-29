@@ -329,7 +329,9 @@ impl CallerStats {
             .map_or(DEFAULT_TOP, |n| usize::try_from(n).unwrap_or(usize::MAX));
         let by_busy = params.get("by").and_then(Value::as_str) == Some("busy");
         let mut v = self.report_sorted_at(now_secs(), since, top, by_busy);
-        v["runtime"] = runtime_json();
+        if let Some(obj) = v.as_object_mut() {
+            obj.insert("runtime".to_owned(), runtime_json());
+        }
         v
     }
 }
