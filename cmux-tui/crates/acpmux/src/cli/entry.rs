@@ -3,7 +3,7 @@
 //! the command in help and errors, and `daemon_prefix` is what the detached
 //! daemon is started with (`<current exe> <prefix…> daemon run`).
 
-use crate::cli::command::{Cli, Command, RouterCmd, aliases, flatten};
+use crate::cli::command::{Cli, Command, aliases, flatten};
 use crate::cli::errors;
 use crate::cli::run::run_client;
 use crate::daemon::{DaemonOptions, connect};
@@ -114,6 +114,12 @@ pub fn main(args: Vec<OsString>, invocation: Invocation) -> Result<()> {
     if args.first().is_some_and(|a| a == crate::bg_hook::HOOK_ARG) {
         return crate::bg_hook::main(args.get(1).map(std::path::PathBuf::from));
     }
+    // A parked wait (`parked_wait.rs`): one `sleep` handed to the platform, no CLI.
+    if args.first().is_some_and(|a| a == crate::parked_wait::ARG) {
+        let rest: Vec<String> =
+            args.iter().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+        return crate::parked_wait::main(&rest);
+    }
     // `cmux github` for an agent session on a machine added from a Mac (`github_lane_mint.rs`):
     // git's credential helper and the `gh` shim the session's env names. No runtime, no daemon
     // start; stdout is git's or gh's alone.
@@ -134,6 +140,12 @@ pub fn main(args: Vec<OsString>, invocation: Invocation) -> Result<()> {
     // A Codex start's PreToolUse hook in a filling checkout (`codex_repo_gate.rs`): no runtime.
     if args.first().is_some_and(|a| a == crate::codex_repo_gate::HOOK_ARG) {
         return crate::codex_repo_gate::main();
+    }
+    // A Codex start's dedupe hooks (`codex_dedupe.rs`): no runtime, and it fails open.
+    if args.first().is_some_and(|a| a == crate::codex_dedupe::HOOK_ARG) {
+        let event = args.get(1).and_then(|a| a.to_str());
+        let dir = args.get(2).map(std::path::Path::new);
+        return crate::codex_dedupe::main(event, dir);
     }
     #[cfg(target_os = "linux")]
     if args.first().is_some_and(|a| a == "__remote-sandbox-canary-unix") {
@@ -230,6 +242,9 @@ fn runtime_with(daemon: bool, workers: Option<usize>) -> std::io::Result<tokio::
     if daemon {
         crate::daemon_priority::raise();
         builder.on_thread_start(crate::daemon_priority::thread_start);
+        // Only a worker parks: a stall capture tells the workers from the blocking pool's threads,
+        // which carry the same name (`daemon/runtime_stall.rs`).
+        builder.on_thread_park(crate::daemon::runtime_stall::mark_worker);
     }
     if let Some(workers) = workers {
         builder.worker_threads(workers);
@@ -311,21 +326,24 @@ fn parse(args: Vec<OsString>, invocation: Invocation) -> Parsed {
     let build_grammar = |front_door| {
         crate::cli::help_examples::attach(Cli::command(), front_door).name(name).bin_name(name)
     };
-    let mut grammar = build_grammar(false);
+    // A call that parses never shows help, so it parses with the bare grammar: walking the
+    // examples onto every command (`help_examples::attach`) was most of what an `acpmux ls`,
+    // `send` or `register` spent before its first syscall, and on a host at load 10x its cores
+    // each millisecond of CPU waits its turn (the duress bench's cpu leg: `start` 750 ms of a
+    // 1,099 ms `ls` p99). Help, a refusal or a recovery reparses with the examples attached.
+    let mut grammar = Cli::command().name(name).bin_name(name);
     let json_out = argv.iter().take_while(|a| *a != "--").any(|a| a == "--json");
     let matches = match grammar.try_get_matches_from_mut(argv.clone()) {
         Ok(matches) => matches,
+        // `--version` reads no example.
+        Err(e) if e.kind() == clap::error::ErrorKind::DisplayVersion => e.exit(),
         // A flag another command takes says which, and what this one does instead; a root word
         // a command group takes names that command; under --json any other is the envelope.
         Err(e) => {
             // Only help and errors need front-door spellings. Normal calls use the
             // unchanged engine grammar, including its canonical variant names.
-            let e = if name == "cmux agent" {
-                grammar = build_grammar(true);
-                grammar.try_get_matches_from_mut(argv.clone()).err().unwrap_or(e)
-            } else {
-                e
-            };
+            grammar = build_grammar(name == "cmux agent");
+            let e = grammar.try_get_matches_from_mut(argv.clone()).err().unwrap_or(e);
             let refusal = crate::cli::unknown_flag::explain(&e, &grammar, &argv, at, name)
                 .or_else(|| crate::cli::unknown_command::explain(&e, &grammar, &argv, at, name));
             if let Some(refusal) = refusal {
@@ -411,18 +429,6 @@ async fn async_main(parsed: Parsed) -> Result<()> {
         None => {
             let client = connect(true).await?;
             crate::tui_entry::run(client, None).await
-        }
-        #[cfg(unix)]
-        Some(Command::Router(RouterCmd::Serve)) => {
-            cmux_coderouter::serve(crate::config::home()).await
-        }
-        // Windows: the router's folder owner-only, its admin socket a local
-        // socket that refuses peers of another user (server/windows_socket.rs).
-        #[cfg(windows)]
-        Some(Command::Router(RouterCmd::Serve)) => {
-            let home = crate::config::home();
-            crate::owner_only::private_dir(&home.join("router"))?;
-            cmux_coderouter::serve_with_admin(home, crate::server::router_admin).await
         }
         Some(Command::DaemonRun {
             listen,
@@ -770,6 +776,22 @@ async fn async_main(parsed: Parsed) -> Result<()> {
             }
         }
         // No daemon: what this binary serves (`capabilities.rs`).
+        Some(Command::RunElsewhereCarrier(args)) => {
+            // The bg task's shell reads the far run's own exit code.
+            match crate::cli::run_elsewhere_carrier::run(args).await {
+                Ok(0) => Ok(()),
+                Ok(code) => {
+                    let e = errors::AppError::new(
+                        errors::Code::Runtime,
+                        "run_elsewhere_exit",
+                        format!("the run exited {code}"),
+                    )
+                    .with_exit(code);
+                    errors::exit_with(&e.into(), cli.json)
+                }
+                Err(e) => errors::exit_with(&e, cli.json),
+            }
+        }
         Some(Command::SubForkJob) => match crate::placement::sub_fork_run::job_main().await {
             Ok(()) => Ok(()),
             Err(e) => errors::exit_with(&e, cli.json),

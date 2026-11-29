@@ -124,7 +124,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: cmux-next-pr-autofix-${{ github.event.pull_request.number }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || '' }}
+  group: cmux-next-pr-autofix-${{ github.event.pull_request.number }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || '' }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 env:
@@ -260,6 +260,9 @@ jobs:
             scripts/ci/pr_router.json
             scripts/ci/job-inputs-always.json
             scripts/ci/same_tree_reuse.json
+            scripts/ci/ci_pool_tokens.py
+            scripts/ci/gh_http.py
+            scripts/ci/gh_budget_wait.sh
           )
           git ls-tree -r --format='%(objecttype) %(objectname)' "$BASE_SHA" -- scripts/cmux-next "${ci_helpers[@]}" | awk '$1 == "blob" { print $2 }' |
             git -c fetch.negotiationAlgorithm=noop fetch --quiet --no-tags --no-write-fetch-head --recurse-submodules=no \
@@ -295,19 +298,43 @@ jobs:
           [[ -x "$checker" ]] || checker="$GITHUB_WORKSPACE/scripts/cmux-next/check-generator-inputs.sh"
           "$checker" --base-ref "$BASE_SHA" --merge-ref HEAD
 
+      # Changed areas reads the files API when the merge commit listed nothing.
+      # The read went out on github.token alone: one bucket shared by every workflow's job token in the repository, so
+      # a spent hour turned this job red with nothing judged (cmuxterm-hq docs/handbook/
+      # shared-ci-credential-quota-reds-every-pr.md). It goes out on a CI pool App first (quota-goblin-N, each its own
+      # installation hour), then github.token, and a rate-limited call moves to the next pool at once
+      # (scripts/ci/ci_pool_tokens.py, gh_budget_wait.sh GH_TOKEN_SPARES; the base's copies). A fork's pull request
+      # gets no secrets and keeps github.token alone, waiting within the job.
+      - name: Mint the CI pool's tokens
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          CI_POOL_APPS: ${{ vars.CMUX_CI_POOL_APPS }}
+          CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
+          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          CI_POOL_PERMISSIONS: '{"contents":"read","pull_requests":"read"}'
+        run: python3 "$RUNNER_TEMP/autofix/scripts/ci/ci_pool_tokens.py"
+      - name: Wait through GitHub API rate limits in this job's gh calls
+        run: |
+          if [[ -f "$RUNNER_TEMP/autofix/scripts/ci/gh_budget_wait.sh" ]]; then bash "$RUNNER_TEMP/autofix/scripts/ci/gh_budget_wait.sh" --install
+          else echo "::warning::the base has no gh_budget_wait.sh; gh calls in this job do not move pools or wait"; fi
       # The same paths as repair's Changed areas step (the files API, an
       # autofix head repairs nothing); only the actions and settings keys are used.
       - name: Changed areas
         id: areas
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
+          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
+          # Every pool spent: wait for a reset within the job (15 min), not past it.
+          GH_BUDGET_WAIT_MAX_SECONDS: '600'
           PR: ${{ github.event.pull_request.number }}
           CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
           LISTED: ${{ steps.changed.outputs.listed }}
           # cargo clippy --fix runs exactly when the clippy check (cmux-tui-spec.yml) does: its skip clause,
           # verbatim (affected-jobs.json pull_request_skip.follows; affected_jobs.py check holds them equal).
           # A feat-cmux-next pull request without full-ci skips both; its push runs the check and the base autofix.
-          AUTOFIX_GATE_CLIPPY: ${{ (github.event_name != 'pull_request' || !startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))) }}
+          AUTOFIX_GATE_CLIPPY: ${{ (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))) }}
         run: |
           set -euo pipefail
           # The base's copy, or the pull request's while the base has no actions area yet.
@@ -368,6 +395,9 @@ jobs:
             scripts/ci/pr_router.json
             scripts/ci/job-inputs-always.json
             scripts/ci/same_tree_reuse.json
+            scripts/ci/ci_pool_tokens.py
+            scripts/ci/gh_http.py
+            scripts/ci/gh_budget_wait.sh
           )
           for helper in "${ci_helpers[@]}"; do
             mkdir -p "$context/$(dirname "$helper")"
@@ -1073,7 +1103,7 @@ jobs:
     # below), 25 otherwise. On 2026-11-23 17:43-23:43Z, 65 of 948 runs ran into the 40-minute limit (about 10,400
     # runner-min/day, a third of the job), 59 of them on Freestyle VMs stalled in the toolchain setups; with the
     # setups bounded below, 98 % of the window's successful runs finish within 22 minutes.
-    timeout-minutes: ${{ (github.event_name != 'pull_request' || !startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))) && 40 || 25 }}
+    timeout-minutes: ${{ (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))) && 40 || 25 }}
     permissions:
       contents: read
       pull-requests: read
@@ -1166,6 +1196,9 @@ jobs:
               scripts/ci/pr_router.json
               scripts/ci/job-inputs-always.json
               scripts/ci/same_tree_reuse.json
+              scripts/ci/ci_pool_tokens.py
+              scripts/ci/gh_http.py
+              scripts/ci/gh_budget_wait.sh
             )
             {
               awk -F '\t' '$2 ~ /^scripts\/cmux-next\// { print $2 }' "$base_manifest"
@@ -1222,17 +1255,41 @@ jobs:
           [[ -x "$checker" ]] || checker="$GITHUB_WORKSPACE/scripts/cmux-next/check-generator-inputs.sh"
           "$checker" --base-ref "$BASE_SHA" --merge-ref HEAD
 
+      # Changed areas reads the files API when the merge commit listed nothing.
+      # The read went out on github.token alone: one bucket shared by every workflow's job token in the repository, so
+      # a spent hour turned this job red with nothing judged (cmuxterm-hq docs/handbook/
+      # shared-ci-credential-quota-reds-every-pr.md). It goes out on a CI pool App first (quota-goblin-N, each its own
+      # installation hour), then github.token, and a rate-limited call moves to the next pool at once
+      # (scripts/ci/ci_pool_tokens.py, gh_budget_wait.sh GH_TOKEN_SPARES; the base's copies). A fork's pull request
+      # gets no secrets and keeps github.token alone, waiting within the job.
+      - name: Mint the CI pool's tokens
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          CI_POOL_APPS: ${{ vars.CMUX_CI_POOL_APPS }}
+          CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
+          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          CI_POOL_PERMISSIONS: '{"contents":"read","pull_requests":"read"}'
+        run: python3 "$RUNNER_TEMP/autofix/scripts/ci/ci_pool_tokens.py"
+      - name: Wait through GitHub API rate limits in this job's gh calls
+        run: |
+          if [[ -f "$RUNNER_TEMP/autofix/scripts/ci/gh_budget_wait.sh" ]]; then bash "$RUNNER_TEMP/autofix/scripts/ci/gh_budget_wait.sh" --install
+          else echo "::warning::the base has no gh_budget_wait.sh; gh calls in this job do not move pools or wait"; fi
       - name: Changed areas
         id: areas
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
+          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
+          # Every pool spent: wait for a reset within the job, not past it.
+          GH_BUDGET_WAIT_MAX_SECONDS: '600'
           PR: ${{ github.event.pull_request.number }}
           CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
           LISTED: ${{ steps.changed.outputs.listed }}
           # cargo clippy --fix runs exactly when the clippy check (cmux-tui-spec.yml) does: its skip clause,
           # verbatim (affected-jobs.json pull_request_skip.follows; affected_jobs.py check holds them equal).
           # A feat-cmux-next pull request without full-ci skips both; its push runs the check and the base autofix.
-          AUTOFIX_GATE_CLIPPY: ${{ (github.event_name != 'pull_request' || !startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))) }}
+          AUTOFIX_GATE_CLIPPY: ${{ (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))) }}
         run: |
           set -euo pipefail
           if git log -1 --format=%B "${{ github.event.pull_request.head.sha }}" | grep -q '^Autofix-Run: '; then
@@ -1431,6 +1488,7 @@ jobs:
           FMT: ${{ steps.areas.outputs.fmt }}
           JOB_INPUTS: ${{ steps.areas.outputs.jobinputs }}
           IOSFFI: ${{ steps.areas.outputs.iosffi }}
+          PHONEAPI: ${{ steps.areas.outputs.phoneapi }}
           CLIPPY: ${{ steps.areas.outputs.clippy }}
           WEBVIEWS: ${{ steps.areas.outputs.webviews }}
           RUST_SETUP: ${{ steps.rust.outcome }}
@@ -1484,6 +1542,13 @@ jobs:
           if [[ "${IOSFFI:-}" == true ]] && grep -q -- '--ios-ffi)' "$AUTOFIX/base-autofix.sh"; then
             if [[ "${RUST_SETUP:-}" == failure ]]; then left "the iPhone app's uniffi Swift bindings" Rust; else args+=(--ios-ffi); fi
           fi
+          # The phone's API contract (phone-api.json, base-autofix.sh 5b2), once the base's script takes --phone-api: the
+          # pull request that changes its inputs carries the regenerated file, so a merge never leaves feat-cmux-next stale
+          # and every open pull request red on committed_contract_is_generated_and_compatible (#54186, then #59376 at
+          # 65a872b1 and b6f7f3ed). The base autofix stays the backstop for merges that cross.
+          if [[ "${PHONEAPI:-}" == true ]] && grep -q -- '--phone-api)' "$AUTOFIX/base-autofix.sh"; then
+            if [[ "${RUST_SETUP:-}" == failure ]]; then left "the phone API contract" Rust; else args+=(--phone-api); fi
+          fi
           [[ "${JOB_INPUTS:-}" == true ]] && grep -q -- '--job-inputs)' "$AUTOFIX/base-autofix.sh" && args+=(--job-inputs)
           [[ -s "$RUNNER_TEMP/webviews-fmt.patch" ]] && args+=(--webviews-fmt-patch "$RUNNER_TEMP/webviews-fmt.patch")
           [[ "$FMT" == true ]] || args+=(--no-fmt)
@@ -1533,10 +1598,10 @@ jobs:
             fi
           done
           : > "$RUNNER_TEMP/pr-autofix.patch"
-          if (( ${#tracked[@]} )); then git diff --binary -- "${tracked[@]}" >> "$RUNNER_TEMP/pr-autofix.patch"; fi
+          if (( ${#tracked[@]} )); then git diff --binary -- ${tracked[@]+"${tracked[@]}"} >> "$RUNNER_TEMP/pr-autofix.patch"; fi
           if (( ${#untracked[@]} )); then
-            git add -A -- "${untracked[@]}"
-            git diff --cached --binary -- "${untracked[@]}" >> "$RUNNER_TEMP/pr-autofix.patch"
+            git add -A -- ${untracked[@]+"${untracked[@]}"}
+            git diff --cached --binary -- ${untracked[@]+"${untracked[@]}"} >> "$RUNNER_TEMP/pr-autofix.patch"
           fi
           cp "$RUNNER_TEMP/autofix.txt" "$RUNNER_TEMP/pr-autofix.txt"
           if [[ ! -s "$RUNNER_TEMP/pr-autofix.patch" ]]; then
@@ -1590,12 +1655,40 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
-          sparse-checkout: scripts/cmux-next
-          sparse-checkout-cone-mode: true
+          sparse-checkout: |
+            /scripts/cmux-next/
+            /scripts/ci/ci_pool_tokens.py
+            /scripts/ci/gh_http.py
+            /scripts/ci/gh_budget_wait.sh
+          sparse-checkout-cone-mode: false
 
+      # This job reads the files API when the areas job handed it no list.
+      # The read went out on github.token alone: one bucket shared by every workflow's job token in the repository, so
+      # a spent hour turned this job red with nothing judged (cmuxterm-hq docs/handbook/
+      # shared-ci-credential-quota-reds-every-pr.md). It goes out on a CI pool App first (quota-goblin-N, each its own
+      # installation hour), then github.token, and a rate-limited call moves to the next pool at once
+      # (scripts/ci/ci_pool_tokens.py, gh_budget_wait.sh GH_TOKEN_SPARES; the base's copies). A fork's pull request
+      # gets no secrets and keeps github.token alone, waiting within the job.
+      - name: Mint the CI pool's tokens
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          CI_POOL_APPS: ${{ vars.CMUX_CI_POOL_APPS }}
+          CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
+          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          CI_POOL_PERMISSIONS: '{"contents":"read","pull_requests":"read"}'
+        run: python3 "$GITHUB_WORKSPACE/scripts/ci/ci_pool_tokens.py"
+      - name: Wait through GitHub API rate limits in this job's gh calls
+        run: |
+          if [[ -f "$GITHUB_WORKSPACE/scripts/ci/gh_budget_wait.sh" ]]; then bash "$GITHUB_WORKSPACE/scripts/ci/gh_budget_wait.sh" --install
+          else echo "::warning::the base has no gh_budget_wait.sh; gh calls in this job do not move pools or wait"; fi
       - name: Generated files this pull request did not cause
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
+          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
+          # Every pool spent: wait for a reset within the job (5 min), not past it.
+          GH_BUDGET_WAIT_MAX_SECONDS: '180'
           PR: ${{ github.event.pull_request.number }}
           CHANGED: ${{ needs.action-areas.outputs.changed }}
         run: |

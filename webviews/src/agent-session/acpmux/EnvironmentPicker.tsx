@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useLocationShortcut } from "./composerControls";
 import { MacBookGlyph } from "./MacBookGlyph";
+import { DeviceGlyphShapes } from "../../ui/DeviceGlyph";
+import { DEVICE_GLYPH_VIEWBOX } from "../../ui/deviceGlyphPaths";
+import { type DeviceKind, useDeviceKind } from "../../ui/deviceKinds";
 import { Button } from "../../ui/Button";
 import { COMBOBOX_VIRTUAL_AFTER, Combobox } from "../../ui/Combobox";
 import { ContextMenu } from "../../ui/ContextMenu";
@@ -1274,7 +1277,7 @@ export function EnvironmentPicker({
             aria-disabled={greyed ? true : undefined}
             // This Mac's row says "This Mac"; its own name is on the row's hover card.
           >
-            <EnvironmentIcon kind={environment.kind} name={environment.label} />
+            <EnvironmentIcon kind={environment.kind} name={environment.label} peer={environment.id} />
             <span className="acpmux-menu-text acpmux-location-name">
               <span className="acpmux-menu-label">
                 {isLocal(environment) ? t("composer.thisMac") : environment.label}
@@ -1402,7 +1405,6 @@ export function EnvironmentPicker({
         side={side}
         flip={flip}
         finalFocus={false}
-        resize={{ id: "composer.environment" }}
       >
         {card?.header}
         {listRows === "run" && <div className="acpmux-env-heading">{t("composer.whereRun")}</div>}
@@ -1436,6 +1438,7 @@ export function EnvironmentPicker({
               {retrying ? t("composer.envCloudChecking") : t("composer.envCloudUnreachable", { when: lastSeenWhen })}
             </span>
             <Button
+              type="button"
               bare
               className="acpmux-env-last-seen-retry ui-ghost ui-ghost-sm"
               disabled={retrying}
@@ -1646,15 +1649,20 @@ function matches(words: readonly string[], text: string): boolean {
 /// A machine's icon: its kind's shape. Another machine draws in its own color (machineColor), so
 /// it reads the same in the chip, this list and the chat's Environment line; this Mac stays quiet
 /// (Leo 2026-10-20: another machine is the news).
-export function EnvironmentIcon({ kind, name }: { kind: EnvironmentKind; name?: string }) {
+/// `peer` names the machine to acpmux (an environment's id; `name` when absent) for its device kind.
+/// The box keeps its size whatever the kind: this Mac's wide MacBook box, else the square one.
+export function EnvironmentIcon({ kind, name, peer }: { kind: EnvironmentKind; name?: string; peer?: string }) {
+  // Only an SSH machine reads its kind; this Mac and an SSH icon with no machine named read none ("").
+  const device = environmentDevice(kind, useDeviceKind(kind === "ssh" ? (peer ?? name ?? "") : ""));
   return (
     <svg
-      className={`acpmux-icon acpmux-location-icon acpmux-env-icon ui-ghost-icon${kind === "local" ? " acpmux-macbook-icon" : ""}`}
+      className={`acpmux-icon acpmux-location-icon acpmux-env-icon ui-ghost-icon${kind === "local" ? " acpmux-macbook-icon" : ""}${device ? " acpmux-device-icon" : ""}`}
       data-kind={kind}
+      data-device={device}
       style={name && kind !== "local" ? { color: machineColor(name) } : undefined}
       width={14}
       height={14}
-      viewBox={kind === "local" ? "0 0 20 16" : "0 0 16 16"}
+      viewBox={device ? DEVICE_GLYPH_VIEWBOX : "0 0 16 16"}
       fill="none"
       stroke="currentColor"
       strokeWidth={1.25}
@@ -1663,8 +1671,10 @@ export function EnvironmentIcon({ kind, name }: { kind: EnvironmentKind; name?: 
       aria-hidden="true"
       focusable="false"
     >
-      {kind === "local" ? (
+      {device === "macbook" ? (
         <MacBookGlyph />
+      ) : device ? (
+        <DeviceGlyphShapes kind={device} />
       ) : kind === "ssh" ? (
         <>
           <rect x="2" y="3" width="12" height="10" rx="1.5" />
@@ -1675,6 +1685,16 @@ export function EnvironmentIcon({ kind, name }: { kind: EnvironmentKind; name?: 
       )}
     </svg>
   );
+}
+
+/// The device glyph a machine of `kind` draws: an SSH machine what its daemon says it is
+/// (`reported`), else its terminal glyph. This Mac always draws the MacBook, whatever this machine
+/// reports (#65784: the reported desktop glyph replaced the icon people knew). A Cloud machine keeps
+/// its own cloud icon (none here).
+export function environmentDevice(kind: EnvironmentKind, reported: DeviceKind | undefined): DeviceKind | undefined {
+  if (kind === "cloud") return undefined;
+  if (kind === "local") return "macbook";
+  return reported;
 }
 
 /// Which machine (the machine chip): a server, as Codex desktop's machine chip.
