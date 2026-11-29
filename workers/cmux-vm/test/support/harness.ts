@@ -13,7 +13,7 @@ import { generateApiKey, hashApiKey, makeStackSessionVerifier, makeStackTeamMemb
 import { makeMemoryMembershipCache } from "../../src/auth/membership-cache.ts";
 import { signWebhookContent } from "../../src/auth/webhook-signature.ts";
 import { makeMemoryWebhookDeliveryStore } from "../../src/db/identity.ts";
-import { ApiKeyStore, AuditStore, OwnershipStore, type ApiKeyRecord, type OwnedResource } from "../../src/db/stores.ts";
+import { ApiKeyStore, AuditStore, identityDifferences, OwnershipConflict, OwnershipStore, type ApiKeyRecord, type OwnedResource } from "../../src/db/stores.ts";
 import type { Scope } from "../../src/domain/scopes.ts";
 import { newApiKeyId, newSnapshotId, newVmId, TenantId, UpstreamId, UserId, type SnapshotId, type VmId } from "../../src/lib/ids.ts";
 import { memoryLimitsLayer, type TenantLimits } from "../../src/limits/service.ts";
@@ -202,7 +202,8 @@ export async function makeHarness(options: HarnessOptions = {}) {
       if (resource.kind === "mesh" && meshRecordFault.before > 0) { meshRecordFault.before--; return yield* Effect.fail(new StoreError({ operation: "ownership.record", cause: "injected before commit" })); }
       if (resource.kind === "vm" && recordFault.before > 0) { recordFault.before--; return yield* Effect.fail(new StoreError({ operation: "ownership.record", cause: "injected before commit" })); }
       const existing = resources.find((r) => r.cmuxId === resource.cmuxId);
-      if (existing && (existing.tenantId !== resource.tenantId || existing.kind !== resource.kind || existing.upstreamId !== resource.upstreamId || existing.createdBy !== resource.createdBy || existing.displayName !== resource.displayName || JSON.stringify(existing.labels) !== JSON.stringify(resource.labels) || JSON.stringify(existing.creation) !== JSON.stringify(resource.creation) || deleted.has(existing.cmuxId))) return yield* Effect.fail(new StoreError({ operation: "ownership.record", cause: "allocation identity conflict" }));
+      const differs = existing === undefined ? [] : identityDifferences({ tenantId: existing.tenantId, kind: existing.kind, upstreamId: existing.upstreamId, createdBy: existing.createdBy, displayName: existing.displayName, labels: existing.labels, creationKey: existing.creation?.key ?? null, creationReceipt: existing.creation?.receipt ?? null, deleted: deleted.has(existing.cmuxId) }, resource);
+      if (differs.length > 0) return yield* Effect.fail(new StoreError({ operation: "ownership.record", cause: new OwnershipConflict({ fields: differs }) }));
       if (!existing) resources.push({ ...resource, createdAt: resource.kind === "mesh" ? resource.createdAt : nextCreatedAt(resource.createdAt) });
       // Mirrors the SQL: recording the same allocation again may commit it, never uncommit it.
       else if (existing.committed === false && resource.committed !== false) resources[resources.indexOf(existing)] = { ...existing, committed: true };
@@ -476,6 +477,8 @@ export async function makeHarness(options: HarnessOptions = {}) {
     },
     /** Whether the ownership row for `cmuxId` is marked deleted. */
     isDeleted: (cmuxId: string) => deleted.has(cmuxId),
+    /** Tombstones an ownership row without touching the provider, as a sweep elsewhere would. */
+    tombstone: (cmuxId: string) => { deleted.add(cmuxId); },
     audit,
     /** Whether `tenant`'s plan allows creating VMs (team_alpha and team_bravo do by default). */
     /** Simulates a redeployed operator catalog while retaining the tenant ledger. */
