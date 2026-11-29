@@ -122,6 +122,11 @@ pub struct NewArgs {
     /// floor; the fleet registry's max_lanes only warns). The daemon logs it.
     #[arg(long)]
     pub force_admit: bool,
+    /// Why this start goes around the router: kept with it in the router's workaround ledger
+    /// when it is pinned to a host at its cap, or carries no placement (`acpmux router ledger`).
+    /// Default: `ACPMUX_PLACE_WHY`.
+    #[arg(long, value_name = "TEXT")]
+    pub why: Option<String>,
     /// With --json, print the whole record, with the command, tool and option catalogs that
     /// `--json` leaves out (about 23 of a Claude session's 27 KB). `acpmux --json session info
     /// NAME` prints them too.

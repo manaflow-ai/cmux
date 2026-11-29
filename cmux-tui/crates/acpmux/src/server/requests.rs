@@ -18,7 +18,7 @@ pub(super) use initialize::note_initialize;
 pub(crate) mod last;
 #[path = "requests/mailbox.rs"]
 mod created_by;
-use created_by::{created_by_stamp, creator_launch};
+use created_by::{created_by_stamp, creator_launch, routed_ask};
 mod mailbox;
 pub(super) mod person_stop;
 mod prompt_sender;
@@ -146,6 +146,14 @@ pub(super) fn ask<'a>(
         waiting,
         // The session this connection proved it runs in: its lane's fan-out cap applies.
         caller: conn.caller().filter(|_| !person),
+        // Set by `session/new` only (`created_by::routed_ask`).
+        route: None,
+        route_why: None,
+        origin: created_by::origin_label(conn.origin),
+        // Who started it on the forwarding daemon, from a proven peer only (`hub/created_by.rs`).
+        created_by: (conn.origin == Origin::Peer)
+            .then(|| mux_meta(params).and_then(|m| m.get(crate::hub::created_by::FIELD)).cloned())
+            .flatten(),
     }
 }
 

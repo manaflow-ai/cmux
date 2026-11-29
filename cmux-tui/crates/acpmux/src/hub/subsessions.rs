@@ -601,6 +601,10 @@ impl Hub {
                 harness: Some(harness.clone()),
                 // The parent's lane holds this child (`lane_fanout.rs`).
                 caller: Some(parent.id.as_str()),
+                route: None,
+                route_why: None,
+                origin: "local",
+                created_by: None,
             })
             .await?;
         // Its worktree is made, and its harness spawns, only in the very folder checked.

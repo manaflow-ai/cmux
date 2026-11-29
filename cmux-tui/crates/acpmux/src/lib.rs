@@ -382,6 +382,7 @@ pub mod route_account;
 mod route_probe;
 pub mod route_shadow;
 pub mod routes;
+pub mod router_ledger;
 pub mod rows;
 pub mod rpc;
 // `acpmux run-ask`: run an accepted forum `run` ask here or through the scheduler.

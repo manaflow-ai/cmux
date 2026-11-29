@@ -14,6 +14,10 @@ fn ask(redirect: bool, person: bool, local: bool, peers: bool) -> Ask<'static> {
         waiting: None,
         harness: None,
         caller: None,
+        route: None,
+        route_why: None,
+        origin: "local",
+        created_by: None,
     }
 }
 

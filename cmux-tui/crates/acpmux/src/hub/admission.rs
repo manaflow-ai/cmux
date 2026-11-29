@@ -508,7 +508,7 @@ impl Hub {
         let (flag, registry, unreadable, source, machine, hosted, here, pool) =
             read.await.map_err(|e| RpcError::internal(e.to_string()))?;
         // Count and reserve under one lock, then render warnings after releasing it.
-        let (verdict, fillers, mut admitted, lane) = {
+        let (verdict, fillers, mut admitted, lane, live) = {
             let mut admitting = self.admitting.0.lock().unwrap_or_else(|e| e.into_inner());
             let (live, fillers) = self.live_sessions(&admitting, &hosted);
             // An agent's create counts against its lane's fan-out cap (`lane_fanout.rs`): the one
@@ -550,6 +550,7 @@ impl Hub {
                     freed: None,
                 },
                 lane,
+                live,
             )
         };
         // Logged beside the admission; a create that asks moves on its verdict
@@ -732,6 +733,29 @@ impl Hub {
                 "session/new refused: over its cap and saturated"
             );
             return Err(saturated_refusal(over, why, suggested.as_deref(), scaling_up));
+        }
+        // A create that went around placement is counted (`router_ledger.rs`, RFD 0220 B6).
+        if let Some(kind) = crate::router_ledger::bypass(
+            ask.route,
+            ask.person,
+            admitted.placed.is_some() || admitted.freed.is_some(),
+            verdict.over.is_some(),
+        ) {
+            crate::router_ledger::record(&crate::router_ledger::Bypass {
+                kind,
+                route: ask.route.unwrap_or(crate::router_ledger::Route::Unrouted),
+                who: ask.who,
+                caller: ask.caller,
+                origin: ask.origin,
+                created_by: ask.created_by.as_ref(),
+                name: ask.name.as_deref(),
+                live,
+                max: registry
+                    .as_deref()
+                    .zip(machine.as_deref())
+                    .and_then(|(r, m)| max_lanes(r, m)),
+                why: ask.route_why.clone(),
+            });
         }
         admitted.warning = match (&verdict.over, &peers) {
             (Some(over), Some(peers)) => Some(self.over_cap_warning(over, peers, &ask, scaling_up)),
@@ -992,6 +1016,15 @@ pub(crate) struct Ask<'a> {
     /// `start_session` parent; None for a person, the app or a script. Its lane's
     /// fan-out cap applies (`lane_fanout.rs`).
     pub caller: Option<&'a str>,
+    /// What placement decided for a `session/new` (`router_ledger::route_of`), for the
+    /// workaround ledger; None for a create it does not watch (a fork, an aside, a sub-session).
+    pub route: Option<crate::router_ledger::Route>,
+    /// The launcher's reason for going around placement (`_meta.acpmux.placeWhy`).
+    pub route_why: Option<String>,
+    /// The connection's origin and, from a proven peer, the `createdBy` it stamped: who and
+    /// from where, for the ledger.
+    pub origin: &'static str,
+    pub created_by: Option<Value>,
 }
 
 /// [`Ask::waiting`]: sends `_acpmux/admission_waiting`'s params to the creating connection.

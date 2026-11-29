@@ -35,3 +35,28 @@ pub(super) async fn creator_launch(conn: &Conn) -> crate::sender_program::Launch
     };
     crate::sender_program::launch_of(pid).await
 }
+
+/// `session/new`'s ask: [`ask`] with what placement decided, for the router's workaround ledger
+/// (`router_ledger.rs`, RFD 0220 B6).
+pub(super) fn routed_ask<'a>(
+    conn: &'a Conn,
+    params: &Value,
+    who: &'a str,
+) -> crate::hub::admission::Ask<'a> {
+    let meta = mux_meta(params);
+    crate::hub::admission::Ask {
+        route: Some(crate::router_ledger::route_of(meta, conn.origin == Origin::Peer)),
+        route_why: crate::router_ledger::why_of(meta),
+        ..ask(conn, params, who)
+    }
+}
+
+/// A connection's origin as the ledger names it.
+pub(super) fn origin_label(origin: Origin) -> &'static str {
+    match origin {
+        Origin::Local => "local",
+        Origin::Web => "web",
+        Origin::LocalApp => "app",
+        Origin::Peer => "peer",
+    }
+}

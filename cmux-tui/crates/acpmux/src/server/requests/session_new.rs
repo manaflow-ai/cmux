@@ -151,7 +151,7 @@ pub(super) async fn create(
     let who = who(conn);
     let mut admitted = match &adopt {
         Some(a) if a.if_live != crate::adopt::IfLive::Fork => None,
-        _ => Some(hub.admit_new(ask(conn, &params, &who)).await?),
+        _ => Some(hub.admit_new(routed_ask(conn, &params, &who)).await?),
     };
     // The session this one takes over from: its harness is kept (`requests/successor.rs`).
     let succ = successor::find(hub, conn, &params, lineage.as_ref(), adopting).await?;

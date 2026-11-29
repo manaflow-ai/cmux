@@ -30,6 +30,7 @@ work: `acpmux host` (and `hosts`, `peer`), `host place`, `host vm-host` and the 
 | Which machine a new session would go to, and why | `acpmux machine pick` |
 | Which machine a build would go to | `acpmux machine pick --build` |
 | Start a session on the machine `pick` chooses | `cmux agent new --machine auto -m codex "fix the flaky test"` |
+| Creates here that went around placement in the last day, with a count per launcher | `acpmux router ledger --since 24h` |
 
 ## Keep them up to date
 
@@ -79,6 +80,16 @@ samples cover a minute, `cpu_p50_pct`, their time-weighted p50 over the last ten
 `cpu_window_s`, the seconds behind it. Each machine's `_acpmux/host_health` `pressure` carries all
 three, so `acpmux machine status --json` shows them per peer and lane-place sizes a host's measured
 lane cap from the link; a host with no p50 yet is unknown there, not full.
+
+A create that went around placement is one line in the router's workaround ledger,
+`router-ledger.jsonl` in the acpmux home (RFD 0220 B6): one that came with no placement decision
+(a bare `ssh HOST acpmux new` or another client's `session/new` with no machine), and one pinned
+to a machine (`--machine HOST` or `--machine local`) that started there at or past its
+`lanes.max_lanes`. A person's own start, an Auto one and one placement moved are not lines. Each
+line names who launched it (`who`, `caller`), from where (`origin`, and a forwarding peer's
+`createdBy`), the host, its live sessions and cap at that moment, and why: `acpmux new --why TEXT`
+(or `ACPMUX_PLACE_WHY`), else `unrouted`. `acpmux --json router ledger --since 24h` prints the
+lines and the count per launcher.
 
 Screen and control consent, an allow, and turning Full access on are the person's: the daemon takes
 them only from the cmux app, never from a shell or an agent.
