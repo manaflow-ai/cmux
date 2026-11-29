@@ -775,8 +775,10 @@ export function VirtualTranscript(props: VirtualTranscriptProps) {
 }
 
 /// A cold open at the chat's end (layoutConversation `roughAbove`): the px above the end measured
-/// whole, the view and the history mounted above it (HISTORY_VIEWPORTS) with a viewport of margin
-/// either side. Undefined when anything is already measured or kept, the box has no height yet, or
+/// whole, the view and a viewport of margin. The history mounted above it (HISTORY_VIEWPORTS) keeps
+/// rough heights in the first commit: it is above the view, so the end anchors it and its measured
+/// heights land in the offset without moving a visible row; measuring it whole there was the first
+/// render's largest single cost. Undefined when anything is already measured or kept, the box has no height yet, or
 /// the chat opens at a saved place in its rows.
 function coldOpenRoughAbove(
   cache: ReadonlyMap<string, unknown>,
@@ -788,7 +790,7 @@ function coldOpenRoughAbove(
   if (cache.size > 0 || kept || resizing || view.height <= 0) return undefined;
   const openAt = view.openAt;
   if (openAt && rows.some((row) => row.id === openAt.rowId)) return undefined;
-  return (HISTORY_VIEWPORTS + 2) * view.height;
+  return 2 * view.height;
 }
 
 function TranscriptView({
