@@ -171,7 +171,7 @@ public struct TerminalTabPage: View {
                         // Past its bound it draws no gray bars: words and Retry instead.
                         TerminalConnectingView(topInset: insets.top, showsPlaceholder: stage == .loading,
                                                screenText: model.cardScreenText,
-                                               rowsLift: rowsLift, rows: model.coldFrameRows, rowsMeasured: model.coldFrameMeasured)
+                                               rowsLift: rowsLift)
                             .ignoresSafeArea()
                             .padding(.bottom, insets.bottom)
                             .transition(.identity)

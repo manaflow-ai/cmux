@@ -1,5 +1,4 @@
-// UIKit decode and the frame-rows scan are iOS only: the bench runs on the kit job's iOS
-// simulator leg.
+// UIKit decode is iOS only: the bench runs on the kit job's iOS simulator leg.
 #if os(iOS)
 import CmuxMobileTerminal
 import CmuxMobileWorkspaces
@@ -21,7 +20,6 @@ import UIKit
 ///
 /// - `frameStore.load(key)`, then `UIImage(data:)` and its decode for display (`preparingForDisplay`,
 ///   what the first draw of the still pays);
-/// - `TerminalFrameRows.measure`, the scan `restoreLastFrame` runs on the still;
 /// - `rowsStore.load(key)`, the UTF-8 decode, and `TerminalSeed.bytes`, the seed fed to the surface.
 ///
 /// The SwiftUI draw of the still and Ghostty's parse of the seed are not in it.
@@ -95,8 +93,7 @@ struct TerminalReadFirstR1Bench {
     static func readFirst(_ store: TerminalFrameStore, _ key: TerminalFrameKey) -> Double? {
         let started = CFAbsoluteTimeGetCurrent()
         guard let data = store.load(key), let image = UIImage(data: data),
-              let prepared = image.preparingForDisplay(), let cgImage = prepared.cgImage else { return nil }
-        _ = TerminalFrameRows.measure(cgImage)
+              image.preparingForDisplay() != nil else { return nil }
         guard let rowData = store.rows.load(key), let rows = String(data: rowData, encoding: .utf8),
               !TerminalSeed.bytes(rows: rows).isEmpty else { return nil }
         return (CFAbsoluteTimeGetCurrent() - started) * 1000
