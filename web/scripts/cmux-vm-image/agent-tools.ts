@@ -899,45 +899,42 @@ export function imageToolsSmokeCommand(): string {
 export const WORK_USER_CMUX_JSON_TEXT = `${JSON.stringify({ mcp: { enabled: true }, agents: { cmuxMcp: "on" } }, null, 2)}\n`;
 
 /**
- * Runs `cmd`; when it fails, names `label` on stderr. The link step's checks are mostly silent `test`s: roll
- * 46227523819 failed agent-tools-link with status 1 and an empty stderr, so nobody could tell which one refused.
+ * One check of a bake step, named on stderr when it fails: `test` and `! systemctl is-active` fail
+ * without a word, and rolls 46227523819 and 46228478948 died at agent-tools-link with stderr empty.
+ * `diag` runs only on failure and adds what the check saw.
  */
-export function namedCheck(label: string, cmd: string): string {
-  return `{ ${cmd}; } || { echo ${sq(`agent-tools-link: check failed: ${label}`)} >&2; false; }`;
+export function namedCheck(step: string, label: string, cmd: string, diag?: string): string {
+  const say = `echo ${sq(`${step}: check failed: ${label}`)} >&2`;
+  return `{ ${cmd}; } || { ${say};${diag ? ` { ${diag}; } >&2 2>&1 || true;` : ""} exit 1; }`;
 }
 
 /** Links the tool dir and writes cmux.json; the wrapper and units are written as files first (installFiles). */
 export function agentToolsLinkCommand(chromium?: string): string {
   const configDir = WORK_USER_CMUX_JSON.slice(0, WORK_USER_CMUX_JSON.lastIndexOf("/"));
-  const owners = `stat -c '%U:%G %a' ${DESKTOP_STARTER} /etc/cmux | tr '\\n' ' '`;
+  const c = (label: string, cmd: string, diag?: string) => namedCheck("agent-tools-link", label, cmd, diag);
   return [
-    ...(chromium ? [namedCheck("browser link and headless smoke", browserLinkCommand(chromium))] : []),
-    namedCheck("tool dir", `install -d -m 0755 ${AGENT_TOOLS_BIN}`),
+    ...(chromium ? [c("browser link and headless run", browserLinkCommand(chromium))] : []),
+    c("tool dir", `install -d -m 0755 ${AGENT_TOOLS_BIN}`),
     // The link may dangle here: in a layered bake the agents layer runs before the app layer installs this
     // lock's cmux-tui (roll 46228478948). agentToolsCmuxCheckCommand checks it once cmux-tui is wired.
-    namedCheck("cmux link", `ln -sfn ${CURRENT_BIN}/cmux-tui ${AGENT_TOOLS_BIN}/cmux`),
-    namedCheck(`${AGENT_TOOLS_BIN}/cmux-cua executable`, `test -x ${AGENT_TOOLS_BIN}/cmux-cua`),
-    namedCheck(`${CURRENT_BIN}/cmux-cua executable`, `test -x ${CURRENT_BIN}/cmux-cua`),
-    namedCheck(`${DESKTOP_STARTER} parses`, `sh -n ${DESKTOP_STARTER}`),
-    namedCheck(`${DESKTOP_STARTER} and /etc/cmux root:root 755`, `test "$(${owners})" = 'root:root 755 root:root 755 ' || { echo "owners: $(${owners})" >&2; false; }`),
-    namedCheck(`${A11Y_SCRIPT} parses`, `bash -n ${A11Y_SCRIPT}`),
-    namedCheck(`${ROOT_PROPERTY_SCRIPT} parses`, `python3 -I -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' ${ROOT_PROPERTY_SCRIPT}`),
-    namedCheck(`${AT_SPI_BUS_LAUNCHER} executable`, `test -x ${AT_SPI_BUS_LAUNCHER}`),
-    namedCheck("dbus-daemon and dbus-send on PATH", "command -v dbus-daemon >/dev/null && command -v dbus-send >/dev/null"),
-    namedCheck("work user config dirs", `install -d -o ${DEVBOX_WORK_USER} -g ${DEVBOX_WORK_USER} ${DEVBOX_WORK_HOME}/.config ${configDir}`),
-    namedCheck(`${WORK_USER_CMUX_JSON} written`, `if [ ! -e ${WORK_USER_CMUX_JSON} ]; then printf '%s' ${sq(WORK_USER_CMUX_JSON_TEXT)} > ${WORK_USER_CMUX_JSON} && chown ${DEVBOX_WORK_USER}:${DEVBOX_WORK_USER} ${WORK_USER_CMUX_JSON}; fi`),
-    namedCheck("systemctl daemon-reload", "systemctl daemon-reload"),
-    namedCheck(`${DISPLAY_UNIT} not active at bake`, `! systemctl is-active --quiet ${DISPLAY_UNIT}`),
-    namedCheck(`${CUA_UNIT} not active at bake`, `! systemctl is-active --quiet ${CUA_UNIT}`),
+    c("cmux link", `ln -sfn ${CURRENT_BIN}/cmux-tui ${AGENT_TOOLS_BIN}/cmux`),
+    c("cmux-cua executable", `test -x ${AGENT_TOOLS_BIN}/cmux-cua && test -x ${CURRENT_BIN}/cmux-cua`, `ls -lL ${AGENT_TOOLS_BIN}/cmux-cua ${CURRENT_BIN}/cmux-cua`),
+    c("desktop starter parses, root-owned 755", `sh -n ${DESKTOP_STARTER} && test "$(stat -c '%U:%G %a' ${DESKTOP_STARTER} /etc/cmux | tr '\\n' ' ')" = 'root:root 755 root:root 755 '`, `stat -c '%n %U:%G %a' ${DESKTOP_STARTER} /etc/cmux`),
+    c("a11y scripts parse, at-spi and dbus present", `bash -n ${A11Y_SCRIPT} && python3 -I -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' ${ROOT_PROPERTY_SCRIPT} && test -x ${AT_SPI_BUS_LAUNCHER} && command -v dbus-daemon >/dev/null && command -v dbus-send >/dev/null`, `ls -l ${AT_SPI_BUS_LAUNCHER}; command -v dbus-daemon dbus-send`),
+    c("work user config dir", `install -d -o ${DEVBOX_WORK_USER} -g ${DEVBOX_WORK_USER} ${DEVBOX_WORK_HOME}/.config ${configDir}`),
+    c("work user cmux.json", `if [ ! -e ${WORK_USER_CMUX_JSON} ]; then printf '%s' ${sq(WORK_USER_CMUX_JSON_TEXT)} > ${WORK_USER_CMUX_JSON} && chown ${DEVBOX_WORK_USER}:${DEVBOX_WORK_USER} ${WORK_USER_CMUX_JSON}; fi`),
+    c("systemctl daemon-reload", "systemctl daemon-reload"),
+    c("display and cua units not running at bake", `! systemctl is-active --quiet ${DISPLAY_UNIT} && ! systemctl is-active --quiet ${CUA_UNIT}`, `systemctl is-active ${DISPLAY_UNIT} ${CUA_UNIT}; systemctl status --no-pager -n 5 ${DISPLAY_UNIT} ${CUA_UNIT}`),
     "echo agent-tools-linked",
   ].join(" && ");
 }
 
-/** After cmux-tui is wired (the app layer, in a layered bake): the tool dir's cmux runs. Its second-last line is the version. */
+/** The tool dir's cmux runs: after wireCmuxTui, when this lock's cmux-tui is in place (the agents layer is too early). */
 export function agentToolsCmuxCheckCommand(): string {
+  const c = (label: string, cmd: string, diag?: string) => namedCheck("agent-tools-cmux", label, cmd, diag);
   return [
-    namedCheck(`${AGENT_TOOLS_BIN}/cmux executable`, `test -x ${AGENT_TOOLS_BIN}/cmux`),
-    namedCheck("cmux --version", `${AGENT_TOOLS_BIN}/cmux --version`),
+    c(`${AGENT_TOOLS_BIN}/cmux executable`, `test -x ${AGENT_TOOLS_BIN}/cmux`, `ls -lL ${AGENT_TOOLS_BIN}/cmux ${CURRENT_BIN}/cmux-tui`),
+    c("cmux --version", `${AGENT_TOOLS_BIN}/cmux --version`),
     "echo agent-tools-cmux-ok",
   ].join(" && ");
 }
