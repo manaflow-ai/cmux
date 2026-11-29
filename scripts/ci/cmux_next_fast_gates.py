@@ -46,6 +46,9 @@ The gates, each the same invocation as its push-time job:
                   (ENTRY_LOGS) grows only as one new file per entry in its directory, so two PRs never conflict on it
   huge files      scripts/ci/check_huge_files.py check --base BASE --head MERGE: no Swift or Rust source file in NOW's
                   code_shape scope newly over 100,000 bytes, and none already over it grows (`list` is the burn-down)
+  test struct literals  scripts/ci/check_test_struct_literals.py check --base BASE --head MERGE: a Rust test literal
+                  the PR adds names every field of a struct from another file only with `..Default::default()` or a
+                  `// struct-literal-ok` comment (green alone, red together: E0063 when another PR adds a field)
   palette coverage  scripts/ci/palette_coverage_gate.py --base BASE: scripts/cmux-next/palette-coverage.py on the merge;
                   fails only on a CLI, menu or right-click action without a palette entry that BASE does not miss
   settings catalog keys  scripts/ci/settings_catalog_keys.py --root MERGE --base-rev BASE: a settings schema text key
@@ -520,6 +523,11 @@ def gates(repo: Path, base: str, merge: str, base_tree: Path, web: bool,
         ("entry logs", [py, "-I", "scripts/ci/entry_logs.py", "check", "--base", base, "--head", merge]),
         # Every pull request, git objects only: no Swift or Rust source file newly over 100,000 bytes, none over it grows.
         ("huge files", [py, "-I", "scripts/ci/check_huge_files.py", "check", "--base", base, "--head", merge]),
+        # Every pull request, Rust text only: a new test literal names every field of another file's struct only with a
+        # `..Default::default()` rest or a `// struct-literal-ok` comment; a field another pull request adds then breaks
+        # no test target (E0063 base reds 2026-11-27 cmux#63023, 2026-11-28 cmux#65161).
+        ("test struct literals", [py, "-I", "scripts/ci/check_test_struct_literals.py", "--repo", str(repo), "check",
+                                  "--base", base, "--head", merge]),
         # Every pull request, git objects only: a change adds no outbound site outside the egress gate, compared
         # with its own base, so a red base cannot excuse it (the guard group's egress step is skipped on most pull
         # requests and excuses a step the base fails too; ten sites reached feat-cmux-next that way, 11-24..26).
