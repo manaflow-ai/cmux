@@ -18,7 +18,7 @@ does for Codex. Each process is one thread around a `select` loop.
 
 Measured on an M-series MacBook Pro, 120 chats each in a 60 s `busy` turn:
 
-- about 10 MB RSS per chat;
+- 10 to 12 MB RSS per chat (9.8 and 11.7 in two runs);
 - 0.09 of one CPU core for all 120 together;
 - about 980 messages a second in total.
 
