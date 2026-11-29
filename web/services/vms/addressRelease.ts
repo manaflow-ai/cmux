@@ -30,7 +30,9 @@
  * parked row has no provider machine by design, and treating it as gone would
  * retire the row and lose the pointer to its snapshot.
  *
- * Off unless CMUX_VM_PAUSED_ADDRESS_RELEASE_HOURS is a positive number.
+ * On by default: a machine paused for 30 minutes parks. Set
+ * CMUX_VM_PAUSED_ADDRESS_RELEASE_HOURS to a positive number of hours to change
+ * the bound, or to "0" or "off" to turn parking off.
  */
 
 import { maxMemoryMbForPlan, maxVcpusForPlan } from "./entitlements";
@@ -61,10 +63,14 @@ export type VmAddressRelease = {
   readonly restoredAt?: number;
 };
 
-/** Hours a machine stays paused before it parks, or null when parking is off (the default). */
+/** Hours a paused machine keeps its address when the env var is unset: 30 minutes. */
+export const VM_PAUSED_ADDRESS_RELEASE_DEFAULT_HOURS = 0.5;
+
+/** Hours a machine stays paused before it parks, or null when parking is turned off ("0" or "off"). */
 export function pausedAddressReleaseHours(env: Readonly<Record<string, string | undefined>> = process.env): number | null {
   const raw = env[VM_PAUSED_ADDRESS_RELEASE_HOURS_ENV]?.trim();
-  if (!raw) return null;
+  if (!raw) return VM_PAUSED_ADDRESS_RELEASE_DEFAULT_HOURS;
+  if (raw.toLowerCase() === "off") return null;
   const hours = Number(raw);
   return Number.isFinite(hours) && hours > 0 ? hours : null;
 }
