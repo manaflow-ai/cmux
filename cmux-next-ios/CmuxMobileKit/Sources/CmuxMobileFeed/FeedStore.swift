@@ -398,22 +398,16 @@ public final class FeedStore {
     /// The filtered list and the count, kept with the items instead of
     /// recomputed by every body that reads them.
     private func refreshDerived() {
-        let visible = Self.pinningNeedsYou(items.filter {
+        // In time order, newest first, as `items` is, for every filter: an open ask sits at its
+        // own time like any event, and one that closes stays where it is (Aziz, 2026-11-29: no
+        // pinned Needs you group; the Needs you chip and the tab's badge find the open ones).
+        let visible = items.filter {
             !$0.isDone && filter.matches($0) && !mutedWorkspaces.contains($0.workspaceID) && !isOnClosedTab($0)
-        })
+        }
         if visible != visibleItems { visibleItems = visible }
         let open = Set(items.lazy.filter { $0.needsYou && !$0.isDone && !self.isOnClosedTab($0) }.map(\.id))
         if open != needsYouIDs { needsYouIDs = open }
         if open.count != needsYouCount { needsYouCount = open.count }
-    }
-
-    /// Needs you first: the asks still waiting on the person lead the list, newest first among
-    /// them, then every other event newest first. The Mac's Feed pins its open requests the same
-    /// way (CmuxNextFeed `FeedLedger`, section 0), so an ask never sinks under later turns.
-    nonisolated static func pinningNeedsYou(_ items: [FeedItem]) -> [FeedItem] {
-        // Stable: each group keeps the order it came in (newest first).
-        guard items.contains(where: \.needsYou) else { return items }
-        return items.filter(\.needsYou) + items.filter { !$0.needsYou }
     }
 
     /// Whether the Feed knows the ask with acpmux permission `permissionID` from `mac` closed:
@@ -599,7 +593,9 @@ public final class FeedStore {
     public func insert(_ item: FeedItem, atTop: Bool) {
         if !atTop { unseenNewIDs.append(item.id) }
         var next = items
-        next.insert(item, at: 0)
+        // At its place in time: above every event that is not newer. A live event is the newest
+        // and goes first; an older one (a Mac's request read on connect) goes where its time is.
+        next.insert(item, at: next.firstIndex { $0.createdAt <= item.createdAt } ?? next.endIndex)
         setItems(next)
     }
 

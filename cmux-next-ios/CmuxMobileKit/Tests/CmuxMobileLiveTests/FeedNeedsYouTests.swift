@@ -3,8 +3,9 @@ import CmuxMobileAgentChat
 import Foundation
 import Testing
 
-/// The Feed's Needs you asks on the iPhone: pinned above the other events (as the Mac's Feed
-/// pins its open requests), and the closed asks Notification Center may let go.
+/// The Feed's Needs you asks on the iPhone: listed at their own time among the other events (no
+/// pinned group; the Needs you chip and the tab's badge find them), and the closed asks
+/// Notification Center may let go.
 @MainActor
 @Suite struct FeedNeedsYouTests {
     static func event(_ id: String, ago: TimeInterval, kind: FeedItem.Kind = .finished, mac: String? = "mac-1") -> FeedItem {
@@ -42,26 +43,7 @@ import Testing
         #expect(store.needsYouCount == 0)
     }
 
-    @Test func openAsksArePinnedAboveNewerEvents() {
-        let store = FeedStore(items: [
-            Self.event("turn-new", ago: 1), Self.ask("p-old", ago: 30), Self.event("turn-mid", ago: 10),
-            Self.ask("p-new", ago: 5), Self.event("terminal", ago: 20, kind: .needsInput),
-        ])
-        // Asks first, newest first among them; then the rest newest first.
-        #expect(store.visibleItems.map(\.id) == ["ask-p-new", "terminal", "ask-p-old", "turn-new", "turn-mid"])
-        #expect(store.needsYouIDs == ["ask-p-new", "ask-p-old", "terminal"])
-    }
-
-    @Test func aClosedAskLeavesThePinsForItsPlaceInTime() {
-        let store = FeedStore(items: [Self.event("turn-new", ago: 1), Self.ask("p1", ago: 30), Self.event("turn-old", ago: 40)])
-        #expect(store.visibleItems.map(\.id) == ["ask-p1", "turn-new", "turn-old"])
-        store.resolveElsewhere("ask-p1", text: "Answered")
-        #expect(store.visibleItems.map(\.id) == ["turn-new", "ask-p1", "turn-old"])
-        #expect(store.needsYouIDs.isEmpty)
-        #expect(store.needsYouCount == 0)
-    }
-
-    @Test func aDoneAskIsNoLongerPinnedOrCounted() {
+    @Test func aDoneAskIsNoLongerListedOrCounted() {
         let store = FeedStore(items: [Self.event("turn", ago: 1), Self.ask("p1", ago: 30)])
         store.markDone("ask-p1")
         #expect(store.visibleItems.map(\.id) == ["turn"])
