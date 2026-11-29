@@ -251,7 +251,7 @@ TERMINAL_STEPS = ("echo-round-trip", "burst-scrollback", "alt-screen", "ctrl-c",
                   "post-reconnect-input")
 
 
-def terminal_leg(simctl, udid, bundle_id, phone_env, phone_log, phone_shot, out, note, background=8):
+def terminal_leg(simctl, udid, bundle_id, phone_env, phone_log, phone_shot, out, note, background=8, mark_dir="/tmp"):
     """The phone driving the paired Mac's real terminal, the six steps the old scripts/e2e/ios-e2e-run.sh ran
     against the iroh-paired legacy app (removed with the phone listener, #42780; base runs failed at its
     preflight from 2026-11-26 on). DEBUG `-cmux-mobile-demo live-terminal` opens the Mac's first terminal;
@@ -263,7 +263,7 @@ def terminal_leg(simctl, udid, bundle_id, phone_env, phone_log, phone_shot, out,
         note("- terminal: FAIL, axe is not installed on this host (scripts/install-axe-ci.sh)")
         return False
     tok = f"{os.getpid():x}{int(time.time()) % 100000:x}"
-    mark = f"/tmp/cmux-term-e2e-{tok}"
+    mark = os.path.join(mark_dir, f"cmux-term-e2e-{tok}")
     results = {}
 
     def launch():

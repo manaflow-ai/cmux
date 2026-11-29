@@ -408,7 +408,7 @@ jobs:
     # require-fresh-tailnet-host.sh fails by design. Same selector as
     # main's (#52293): a Blacksmith RUNNER_POOLS member, else the 6vcpu label.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || contains(fromJSON('["blacksmith-6vcpu-macos-26","blacksmith-12vcpu-macos-26"]'), fromJSON(vars.RUNNER_POOLS || '{}').macos_26) && fromJSON(vars.RUNNER_POOLS || '{}').macos_26 || 'blacksmith-6vcpu-macos-26' }}
-    timeout-minutes: 160
+    timeout-minutes: 120
     environment: ios-e2e
     permissions:
       contents: read
@@ -634,7 +634,7 @@ jobs:
 
       - name: Run iOS E2E (pair-e2e terminal)
         id: pair
-        timeout-minutes: 110
+        timeout-minutes: 95
         run: |
           set -euo pipefail
           if [[ -z "${ZIG:-}" && -n "${CMUX_VT_ZIG:-}" ]]; then export ZIG="$CMUX_VT_ZIG"; fi
