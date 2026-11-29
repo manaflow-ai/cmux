@@ -6555,7 +6555,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     J.guestDiagnostics.push(observation);
     try {
       J.record({ step: `guest updater (${phase})`, status: "skip", ms: observation.duration_ms,
-        detail: `${observation.status}; updater=${observation.updater.look.outcome}${observation.updater.last_failed_step ? `(${observation.updater.last_failed_step})` : ""}; first_ready=${observation.updater.first_ready.outcome}; full evidence: guest-updater.json` });
+        detail: `${observation.status}; updater=${observation.updater.look.outcome}; first_ready=${observation.updater.first_ready.outcome}; full evidence: guest-updater.json` });
     } catch { console.warn("Guest updater evidence could not be written; continuing cleanup"); }
   };
   // The journey-only checks, once the machine runs: after the reply, or after the failure that cut the chat off.
