@@ -154,8 +154,8 @@ extension AgentTabStore {
         let daemon = pane.daemon
         let pending: AgentTabPending
         do {
-            pending = try open(in: pane.pane.handle, of: daemon, session: session, seed: seed, newTab: newTab,
-                               spare: spare, linked: linked, host: host, split: split, around: around)
+            pending = try BenchSpans.measure("newTab.store") { try open(in: pane.pane.handle, of: daemon, session: session, seed: seed, newTab: newTab,
+                                                                         spare: spare, linked: linked, host: host, split: split, around: around) }
         } catch {
             pane.services.registry.refuse((error as? AgentTabRefusal)?.message ?? RefusalStrings.agentTabCreateFailed)
             return false
@@ -165,7 +165,7 @@ extension AgentTabStore {
         let content = split == nil || !focuses ? nil : pane.workspace, intent = content?.beginFocusIntent()
         content?.focus.expect(.tab(pending.key), generation: intent)
         // The selection follows the provisional tab to the created one (`moveSelection`).
-        if select { pane.selectWhenReported(surface: pending.surface) }
+        if select { BenchSpans.measure("newTab.select") { pane.selectWhenReported(surface: pending.surface) } }
         if hidden {
             pane.pendingDock.opened(pending.key)
             pane.apply(pane.snapshot())
