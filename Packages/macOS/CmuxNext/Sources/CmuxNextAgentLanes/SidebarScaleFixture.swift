@@ -26,6 +26,9 @@ public struct SidebarScaleFixture {
     /// The bench step's params, decoded off the main actor.
     nonisolated private static func params(_ json: Data) -> Params { (try? JSONDecoder().decode(Params.self, from: json)) ?? Params() }
 
+    /// A DEBUG fixture call's params as JSON (this and the Chief subagent fixture), encoded off the main actor.
+    public nonisolated static func json(_ params: some Encodable) -> Data? { try? JSONEncoder().encode(params) }
+
     public static func handle(json: Data, localHost: String?, workspaces: [WorkspaceModel],
                               lanes store: AgentLaneStore = .shared, turns: AgentTurnStateStore = .shared) -> [String: Any] {
         let params = Self.params(json)

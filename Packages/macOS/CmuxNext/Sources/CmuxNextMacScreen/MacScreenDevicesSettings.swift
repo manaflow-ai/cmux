@@ -379,7 +379,6 @@ public final class MacScreenDevicesSettings {
                                                                       tone: "neutral", device: "—", host: "—", scope: "—", detail: "", duration: "")
     }
 
-    /// Off the main actor: the entries encode and Rust's rows decode where the caller waits.
     nonisolated static func historyRows(_ entries: [AuditEntry], names: [String: String]) -> [State.HistoryRow] {
         guard let encoded = try? JSONEncoder().encode(entries), let list = try? JSONSerialization.jsonObject(with: encoded),
               let rows = MacScreenRules.rdDevices("rd_devices_history", ["entries": list, "names": names], as: [Wire.Row].self) else { return [] }
