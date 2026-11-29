@@ -83,9 +83,7 @@ await requireBrowserLane("agent-pane-column-edges.test.ts", async () => {
     const painted = (el: Element) => {
       const s = getComputedStyle(el);
       const fill = s.backgroundColor !== "rgba(0, 0, 0, 0)" && s.backgroundColor !== "transparent";
-      // A mark drawn only as a gradient paints too: the ringed dot that starts the live line while
-      // the chat waits for the reader (conversation.css `.cv-needs-input-glyph`). Without it the
-      // line's visible left was its pill, 20px in: the dot's 12px and the 8px gap after it.
+      // A mark drawn only as a gradient paints too (a background image, no fill).
       const image = s.backgroundImage !== "none";
       return fill || image || parseFloat(s.borderLeftWidth) > 0 || s.boxShadow !== "none";
     };
