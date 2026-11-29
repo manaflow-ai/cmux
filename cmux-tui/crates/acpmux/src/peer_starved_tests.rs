@@ -29,6 +29,8 @@ fn starved_time_sums_over_the_window_and_old_seconds_fall_out() {
 /// again when one does.
 #[test]
 fn the_canary_sleeps_while_no_link_loop_watches() {
+    // test-hook-allow: holds no hook; this test's own meter, a static because `canary` takes
+    // it `'static`
     static METER: OnceLock<Starved> = OnceLock::new();
     static GATE: Gate = Gate::new();
     let meter = METER.get_or_init(Starved::default);
@@ -59,6 +61,8 @@ fn the_canary_sleeps_while_no_link_loop_watches() {
 /// A runtime whose one thread is blocked 1.5 s: the canary's next wake records it.
 #[test]
 fn a_blocked_runtime_reads_as_starved() {
+    // test-hook-allow: holds no hook; this test's own meter, a static because `canary` takes
+    // it `'static`
     static METER: OnceLock<Starved> = OnceLock::new();
     static GATE: Gate = Gate::new();
     let meter = METER.get_or_init(Starved::default);

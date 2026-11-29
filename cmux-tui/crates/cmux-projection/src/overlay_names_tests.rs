@@ -114,10 +114,6 @@ fn a_moved_folder_keeps_the_numbers_below_it_and_leaves_its_neighbours() {
     }
 }
 
-fn bench_selected() -> bool {
-    std::env::var_os("CMUX_STRESS").is_some_and(|v| v == "1")
-}
-
 /// p50 and p95 microseconds of one file rename beside `names` upper-only names (a build tree).
 fn rename_cost(names: usize) -> (f64, f64) {
     let state = tempfile::tempdir().unwrap();
@@ -146,15 +142,12 @@ fn rename_cost(names: usize) -> (f64, f64) {
     (samples[samples.len() / 2], samples[samples.len() * 95 / 100])
 }
 
-/// `CMUX_STRESS=1 cargo test -p cmux-projection --release stress_bench_rename -- --nocapture`.
+/// `cargo test -p cmux-projection --release stress_bench_rename -- --ignored --nocapture`.
 /// Budget: one rename beside 100k names costs under 2x the rename beside 10k (it walked every
-/// name before: ~10x).
+/// name before: ~10x). A wall-clock bound: run on purpose, never in the default run.
 #[test]
+#[ignore = "stress bench with a wall-clock bound: run with --ignored"]
 fn stress_bench_rename_beside_a_build_tree() {
-    if !bench_selected() {
-        eprintln!("skipped: set CMUX_STRESS=1");
-        return;
-    }
     let (small_p50, small_p95) = rename_cost(10_000);
     let (big_p50, big_p95) = rename_cost(100_000);
     println!(

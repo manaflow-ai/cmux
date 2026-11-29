@@ -289,6 +289,8 @@ pub(crate) type FarStub =
 type Stubs = Vec<(std::sync::Weak<Hub>, (String, String), FarStub)>;
 
 #[cfg(test)]
+// test-hook-allow: keyed by its hub: each test stubs its own hub, found by that hub's address
+// while it lives
 static STUBS: std::sync::Mutex<Stubs> = std::sync::Mutex::new(Vec::new());
 
 /// Route `hub`'s direct copies to `far`, as machine `machine`, for as long as `hub` lives.

@@ -45,7 +45,12 @@ pub(crate) fn end_own_scope() {
     }
     let Ok(cgroup) = std::fs::read_to_string("/proc/self/cgroup") else { return };
     let Some(dir) = own_scope_dir(&cgroup, std::process::id()) else { return };
-    if let Err(e) = std::fs::write(format!("{dir}/cgroup.kill"), "1") {
+    // Opened to write as it is (no copy and rename: a cgroup file takes the write in place).
+    let kill = crate::home_fs::OpenOptions::new()
+        .write(true)
+        .open(format!("{dir}/cgroup.kill"))
+        .and_then(|mut file| std::io::Write::write_all(&mut file, b"1"));
+    if let Err(e) = kill {
         tracing::warn!("could not end the agent host scope {dir}: {e}");
     }
 }

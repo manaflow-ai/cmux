@@ -46,6 +46,8 @@ impl MemoryKeychain {
     }
 }
 
+// test-hook-allow: keyed by service, the home's id: each test reads and refuses in its own
+// temp home
 pub(super) static KEYCHAIN: MemoryKeychain = MemoryKeychain::new();
 
 impl Store<'_> {
