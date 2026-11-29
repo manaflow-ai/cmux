@@ -497,6 +497,7 @@ impl Hub {
             };
             meta.wait_start = wait_start;
             meta.throwaway = throwaway;
+            // A flag only: after a restart its agent waits for the owner's Mac (`credentials.rs`).
             meta.owner_credential = credential.is_some();
             meta.create_key = create_key;
             meta.placed_by = placed_by;
@@ -517,12 +518,7 @@ impl Hub {
                 session.start_for.store(start_for, Ordering::SeqCst);
             }
             // Before the session is published, so its first spawn already has it; memory only.
-            if let Some(credential) = &credential {
-                // Kept outside this daemon's memory from the start: a restart before the first
-                // reply (an update's, a service restart) reads it back (`kept_credential.rs`).
-                crate::kept_credential::keep(&id, credential);
-            }
-            *session.credential.lock().unwrap_or_else(|e| e.into_inner()) = credential;
+            Self::hold_sent_credential(&session, credential);
             *session.fork_from.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
                 fork_from.clone();
             // In its meta too, written below: a restart before its first start forks it still.
@@ -1415,6 +1411,9 @@ impl Hub {
         // then what any agent start needs; never every other chat's adoption (`startup.rs`).
         self.wait_adopted(session).await;
         self.wait_spawn_ready().await;
+        // A chat on the owner's Cloud credential this daemon no longer holds (it restarted)
+        // waits for the owner's Mac to send it again, and never starts on the machine's route.
+        self.owner_credential_ready(session).await?;
         let meta = session.meta();
         let agent = meta.harness.clone();
         let (profile, defaults) = {
