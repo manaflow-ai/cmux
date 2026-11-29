@@ -509,7 +509,7 @@ export const RowFrame = React.memo(function RowFrame({
   const same = sameRowFrame(a as never, b as never);
   if (!same && (b as { row?: { id?: string } }).row?.id !== "thinking-live") {
     const A = a as Record<string, unknown>, B = b as Record<string, unknown>;
-    for (const k of Object.keys(B)) if (k !== "children" && !sameRowFrame({ [k]: A[k] }, { [k]: B[k] })) (globalThis as any).__xf = ((globalThis as any).__xf ?? {}), ((globalThis as any).__xf[k] = ((globalThis as any).__xf[k] ?? 0) + 1), acpmuxPerf.render("XF:" + k);
+    for (const k of Object.keys(B)) if (k !== "children" && !sameRowFrame({ [k]: A[k] }, { [k]: B[k] })) (globalThis as any).__xf = ((globalThis as any).__xf ?? {}), ((globalThis as any).__xf[k] = ((globalThis as any).__xf[k] ?? 0) + 1), acpmuxPerf.render("XF:" + k + (k === "top" ? ":" + Math.round((B.top as number) - (A.top as number)) : ""));
   }
   return same;
 });
