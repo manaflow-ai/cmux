@@ -375,9 +375,11 @@ pub(crate) fn load_at(home: &std::path::Path) -> Result<Option<MachineCredential
         Err(error) => return Err(error.into()),
         Ok(_) => {}
     }
-    // Read once per change, not on every lookup (`state_read_cache.rs`).
-    let bytes = crate::state_read_cache::read(&path)?;
-    Ok(Some(serde_json::from_slice(&bytes).context("read machine credential")?))
+    let file = crate::config::private_state_file(&path)?;
+    Ok(Some(
+        serde_json::from_reader(std::io::BufReader::new(file))
+            .context("read machine credential")?,
+    ))
 }
 
 pub(crate) fn authority() -> Result<crate::machine_consent::Authority> {

@@ -19,7 +19,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../../../..");
 const ownWebviews = path.join(root, "webviews");
 const requireWebviews = createRequire(path.join(ownWebviews, "package.json"));
-const { createServer, createLogger } = await import(pathToFileURL(requireWebviews.resolve("vite")).href);
+const { createServer } = await import(pathToFileURL(requireWebviews.resolve("vite")).href);
 
 const args = process.argv.slice(2);
 const flag = (name) => {
@@ -211,26 +211,6 @@ const timing = {
 };
 const variants = new Map();
 
-// A relative import from the scratch copy that leaves the copied SOURCES (failureCopy.ts reaching
-// ../../../../web/services/upstreamError, step 2e520216) resolves to the same path in this checkout, so the
-// copy follows the sources' own imports instead of a hand-kept list. Only ComposerFoot.tsx is edited, and it
-// stays in the copy.
-const inSources = (rel) => SOURCES.some((source) => rel === source || rel.startsWith(source + path.sep));
-const outsideSources = {
-  name: "dev-loop-outside-sources",
-  enforce: "pre",
-  async resolveId(source, importer, options) {
-    if (!importer || !source.startsWith(".")) return null;
-    const from = importer.split("?")[0];
-    if (!from.startsWith(scratch + path.sep)) return null;
-    const rel = path.relative(scratch, path.resolve(path.dirname(from), source));
-    if (rel.startsWith("..") || path.isAbsolute(rel) || inSources(rel)) return null;
-    return this.resolve(path.join(root, rel), importer, { ...options, skipSelf: true });
-  },
-};
-// Vite's own errors (a failed import's module and specifier), kept so a page that never gets ready says why.
-const viteErrors = [];
-
 const startProfile = async () => {
   const inspector = await import("node:inspector/promises");
   const session = new inspector.Session();
@@ -279,19 +259,10 @@ try {
       port: 0,
       strictPort: false,
       host: "127.0.0.1",
-      fs: { allow: [scratch, root] },
+      fs: { allow: [scratch, path.join(ownWebviews, "node_modules")] },
     },
-    plugins: [outsideSources, timing],
+    plugins: [timing],
     logLevel: "warn",
-    customLogger: (() => {
-      const logger = createLogger("warn");
-      const error = logger.error.bind(logger);
-      logger.error = (message, options) => {
-        viteErrors.push(String(message).replace(/\x1b\[[0-9;]*m/g, "").slice(0, 2000));
-        return error(message, options);
-      };
-      return logger;
-    })(),
   });
   await server.listen();
   const { port } = server.httpServer.address();
@@ -563,7 +534,6 @@ try {
   status.measured = true;
 } catch (error) {
   report.error = String(error?.stack ?? error);
-  if (viteErrors.length) report.error += `\nVite errors (${viteErrors.length}, first 3):\n${[...new Set(viteErrors)].slice(0, 3).join("\n")}`;
   console.error(`web_swap: ${report.error}`);
 } finally {
   await cleanup();

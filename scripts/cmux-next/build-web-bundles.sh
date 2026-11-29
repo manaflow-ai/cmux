@@ -210,57 +210,20 @@ if [ -n "$REPORT_DIR" ]; then
   mkdir -p "$REPORT_DIR"
   export CMUX_BUNDLE_REPORT_DIR="$REPORT_DIR" CMUX_PAGES_METAFILE="$REPORT_DIR/pages.json"
 fi
-# The builders run at once (ci-runner-min-per-day-100k; Leo, 2026-11-29: "de facto, im asking for 99% fewer
-# minutes of ci time, period."): each writes only its own --out and its own mktemp folder, and the shared
-# inputs are ready above (node_modules from the install, every strings table from the full gen-strings).
-# CMUX_WEB_BUNDLES_PREPARED tells them so: the pane and pages builders skip their own gen-strings rerun
-# (a write of the same tables another builder is reading) and the webviews app its own `bun install`.
-# A builder run alone still prepares its inputs. Each builder's output is held in a file and printed whole
-# when it ends, with its wall time; any failure fails the build, after every builder has ended.
-export CMUX_WEB_BUNDLES_PREPARED=1
-LOGS="$(mktemp -d)"
-trap 'rm -rf "$LOGS"' EXIT
-now() { perl -MTime::HiRes=time -e 'printf "%.1f", time'; }
-BUILDERS=""
-# spawn NAME COMMAND...: starts one builder in the background.
-spawn() {
-  name="$1"; shift
-  (
-    started="$(now)"
-    status=0
-    "$@" > "$LOGS/$name.log" 2>&1 || status=$?
-    printf '%s %s\n' "$status" "$(perl -e 'printf "%.1f", $ARGV[1] - $ARGV[0]' "$started" "$(now)")" > "$LOGS/$name.done"
-  ) &
-  BUILDERS="$BUILDERS $name:$!"
-}
-spawn agent-pane "$ROOT/scripts/cmux-next/build-agent-pane-web.sh" --out "$(out "$PANE")"
+"$ROOT/scripts/cmux-next/build-agent-pane-web.sh" --out "$(out "$PANE")"
 # The Pages build also bundles the artifact iframe runtime; a report run records that graph too.
 # It goes to this builder alone: the webviews app names its own sidecar, so no two share a file.
 if [ -n "$REPORT_DIR" ]; then
-  spawn pages env CMUX_ARTIFACT_RUNTIME_METAFILE="$REPORT_DIR/pages-artifact-runtime.json" \
+  CMUX_ARTIFACT_RUNTIME_METAFILE="$REPORT_DIR/pages-artifact-runtime.json" \
     "$ROOT/scripts/cmux-next/build-pages-web.sh" --out "$(out "$PAGES")"
 else
-  spawn pages "$ROOT/scripts/cmux-next/build-pages-web.sh" --out "$(out "$PAGES")"
+  "$ROOT/scripts/cmux-next/build-pages-web.sh" --out "$(out "$PAGES")"
 fi
-spawn agent-activity "$ROOT/scripts/cmux-next/build-agent-activity-web.sh" --out "$(out "$ACTIVITY")"
-spawn webviews-app "$ROOT/scripts/build-webviews-app.sh" --skip-checks --out "$(out "$APP")"
+"$ROOT/scripts/cmux-next/build-agent-activity-web.sh" --out "$(out "$ACTIVITY")"
+"$ROOT/scripts/build-webviews-app.sh" --skip-checks --out "$(out "$APP")"
 # In-tree, the committed page was checked above.
 if [ -n "$OUT_ROOT" ]; then
-  spawn optchat-inspector "$ROOT/scripts/cmux-next/build-optchat-inspector-web.sh" --out "$(out "$INSPECTOR")"
-fi
-failed=""
-for entry in $BUILDERS; do
-  name="${entry%%:*}"
-  wait "${entry#*:}" || true
-  status=1; took="?"
-  [ -s "$LOGS/$name.done" ] && read -r status took < "$LOGS/$name.done"
-  echo "== $name (${took} s, exit $status)"
-  cat "$LOGS/$name.log"
-  [ "$status" = 0 ] || failed="$failed $name"
-done
-if [ -n "$failed" ]; then
-  echo "error: web bundle builders failed:$failed" >&2
-  exit 1
+  "$ROOT/scripts/cmux-next/build-optchat-inspector-web.sh" --out "$(out "$INSPECTOR")"
 fi
 
 if [ -z "$OUT_ROOT" ] && [ -s "$ROOT/$PAGES/__oops-dropped" ]; then

@@ -15,8 +15,7 @@ struct UiSettingsHostMain {
 
     static func main() {
         UiShellShooter.runIfAsked { _ in scenes() }
-        let usage = "usage: cmux-ui-settings --shoot DIR [--scene S] [--variant V] [--appearance light,dark] | --list\n"
-        FileHandle.standardError.write(Data(usage.utf8))
+        FileHandle.standardError.write(Data("usage: cmux-ui-settings --shoot DIR [--scene NAME,...]\n".utf8))
         exit(64)
     }
 

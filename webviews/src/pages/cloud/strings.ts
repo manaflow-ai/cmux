@@ -184,7 +184,6 @@ export const L = {
   overview: "detail.overview",
   snapshots: "detail.snapshots",
   fieldSize: "field.size",
-  fieldAddress: "field.address",
   fieldImage: "field.image",
   fieldCreated: "field.created",
   fieldIdle: "field.idle",

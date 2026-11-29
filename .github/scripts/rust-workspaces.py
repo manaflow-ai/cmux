@@ -681,9 +681,7 @@ def run(repo: Path, root: str) -> int:
         for name, command in commands:
             print(f"::group::{root}: {' '.join(command)}", flush=True)
             # From the workspace so rustup uses the nearest rust-toolchain.toml.
-            # cargo test runs its binaries one after another, so a test_jobs entry builds them (`--no-run`) and runs
-            # them side by side here; nextest already does, and refuses cargo's --message-format values.
-            if name == "test" and test_jobs > 1 and command[:2] == ["cargo", "test"]:
+            if name == "test" and test_jobs > 1:
                 rc, refusals, binaries = test_binaries(command, repo / root, env)
                 print("::endgroup::", flush=True)
                 if rc == 0:

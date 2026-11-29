@@ -40,37 +40,11 @@ class ChatDrawingIntegrationTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         fixture.row_chat_widget_drawn.assert_called_once()
 
-    def test_experiment_off_reads_unproven_on_routes_never_passed(self):
-        # The user-only experiment is the person's gesture: an unattended run is unproven, not red, not green.
-        drawing = {"checks": {}, "unproven": "needs the person", "skipped_checks": {"drawn_capture": "x"}}
-        fixture = SimpleNamespace(row_chat_widget_drawn=Mock(return_value=drawing))
-        for route_ok, expected in ((True, None), (False, False)):
-            with self.subTest(route_ok=route_ok), \
-                    patch.object(driver, "row_chat_widget_routes", return_value={"checks": {"matched": route_ok}}), \
-                    patch.object(driver, "load", return_value=fixture), contextlib.redirect_stdout(io.StringIO()):
-                result = driver.run_rows(SimpleNamespace(control="isolated"), ["chat_widget"])["chat_widget"]
-                self.assertIs(result["ok"], expected)
-                self.assertEqual(result["skipped_checks"], {"drawn_capture": "x"})
-
     def test_headless_mode_is_skipped_not_proven(self):
         result, fixture = self.run_row({"drawn": True}, control=None)
         self.assertIsNone(result["ok"])
         self.assertIn("skipped", result)
         fixture.row_chat_widget_drawn.assert_not_called()
-
-
-class TypedSdkNpmTests(unittest.TestCase):
-    def test_unpublished_sdk_is_unproven_and_a_wrong_or_unread_version_still_fails(self):
-        package = {"version": "0.3.0"}
-        checks, extra = driver.npm_checks({"version": None, "error": "HTTP 404"}, package)
-        self.assertEqual(checks, {})
-        self.assertIn("on_npm_at_shipped_version", extra["skipped_checks"])
-        self.assertIn("unproven", extra)
-        for npm, ok in (({"version": "0.3.0"}, True), ({"version": "0.2.0"}, False),
-                        ({"version": None, "error": "HTTP 503"}, False),
-                        ({"version": None, "error": "URLError: timed out"}, False)):
-            with self.subTest(npm=npm):
-                self.assertEqual(driver.npm_checks(npm, package), ({"on_npm_at_shipped_version": ok}, {}))
 
 
 fixture = driver.load("chat_drawing_fixture_test", Path(__file__).with_name("ext-rows-chat-widget.py"))
@@ -124,9 +98,7 @@ class ChatFixtureEvidenceTests(unittest.TestCase):
                 base = SimpleNamespace(install_customize=Mock(), capture_marker=Mock())
                 with patch.object(fixture, "_start_transcript") as start:
                     result = fixture.row_chat_widget_drawn(ctx, base)
-                self.assertEqual(result["checks"], {})
-                self.assertIn("user-only experiments.chatWidgets", result["unproven"])
-                self.assertIn("drawn_capture", result["skipped_checks"])
+                self.assertFalse(result["checks"]["experiment_enabled_in_copy"])
                 ctx.rpc.assert_called_once_with("settings.get", {"path": "experiments.chatWidgets"}, timeout=30)
                 ctx.ext.assert_not_called()
                 start.assert_not_called()

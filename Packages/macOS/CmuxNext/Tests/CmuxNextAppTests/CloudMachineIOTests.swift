@@ -89,8 +89,6 @@ struct CloudMachineIOTests {
         #expect(args["op"] as? String == "exec")
         #expect(args["command"] as? String == "echo hi")
         #expect(args["timeout_ms"] as? Int == 40_000)
-        // How long the app waits (the exec's 40 s and 5 s of HTTP): Rust's resume of a paused machine ends inside it.
-        #expect(args["answer_within_ms"] as? Int == 45_000)
         #expect(args["timeoutMs"] == nil)
         #expect(timeout == .seconds(75), "the route's 40 s and 5 s, then 30 s for a child that hangs")
     }

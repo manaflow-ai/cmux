@@ -1246,7 +1246,7 @@ fn idr_reason(req: &EncodeRequest, cause: Option<&'static str>) -> &'static str 
 #[cfg(test)]
 mod tests {
     use super::{
-        idr_reason, stats_due, stats_held, viewer_silent_too_long, wants_ladder, REATTACH_GRACE_NS,
+        idr_reason, stats_due, stats_held, viewer_silent_too_long, wants_ladder,
         STILL_STATS_EVERY_NS,
     };
     use cmux_rd_core::flow::Rect;

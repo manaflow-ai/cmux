@@ -46,7 +46,6 @@ mod park;
 pub mod pass;
 pub mod paused_clean;
 pub mod paused_clean_apply;
-mod paused_clean_worktrees;
 pub mod policy;
 pub mod procs;
 pub mod restore;

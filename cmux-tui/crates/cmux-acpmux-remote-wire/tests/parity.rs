@@ -178,13 +178,3 @@ fn new_chat_starts_once_and_then_has_a_session() {
     let fx = w.done(*task, Ok(r#"{"session":"abc"}"#.into()));
     assert_eq!(frames(&fx)[0]["result"]["sessionId"], "abc");
 }
-
-#[test]
-fn a_newer_daemons_event_kind_is_skipped() {
-    let mut w = attached(false);
-    let event: Event = serde_json::from_str(r#"{"kind":"future_thing","data":"{}"}"#)
-        .expect("an unknown kind still parses");
-    assert!(w.event(event).is_empty());
-    let fx = w.event(Event::Closed { reason: "bye".into() });
-    assert!(matches!(fx[0], Effect::CloseClient));
-}

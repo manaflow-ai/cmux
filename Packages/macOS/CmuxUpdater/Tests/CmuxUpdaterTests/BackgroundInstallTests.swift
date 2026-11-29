@@ -528,22 +528,6 @@ private final class ReopeningHost: UpdateActionDelegate {
         #expect(harness.controller.stagedUpdate?.versionString == "0.64.17")
     }
 
-    /// Leo 2026-11-29: "restart to update is sometimes unresponsive/i click and it doesnt seem to do
-    /// anything". The app committed to quit for an automatic install and the quit never came: every
-    /// click returned "it reopens updated" and nothing happened. The first click still lets the quit
-    /// run; a repeat click installs and relaunches through Sparkle at once.
-    @Test func aRepeatClickWhileACommittedQuitStallsRelaunchesThroughSparkle() {
-        let harness = Harness()
-        let host = ReopeningHost(reopens: true)
-        let ready = stage(harness, host: host, automatic: true)
-        harness.controller.commitQuitInstall()
-        harness.controller.installStagedUpdate()
-        #expect(ready.choice == nil, "the first click stays with the quit in progress")
-        harness.controller.installStagedUpdate()
-        #expect(ready.choice == .install, "a repeat click while the committed quit stalls did nothing")
-        #expect(!harness.controller.waitsToQuitForInstall)
-    }
-
     @Test func aHostWithTheRelaunchGateIsNotAsked() {
         let harness = Harness()
         let host = ReopeningHost(reopens: true)

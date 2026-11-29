@@ -20,15 +20,17 @@ public nonisolated struct CmuxToastDetailCopy: Equatable, Sendable {
 
     /// The plain words of `detail`'s first known code, with the code; for an `fs.*` code this map does not know, a
     /// plain line that the file operation failed, with the code; the raw detail when it names none, or has several
-    /// lines (each its own reason, which one sentence would hide). Rust picks the code (`toast.detailCopy`); the
-    /// words are this file's, localized.
+    /// lines (each its own reason, which one sentence would hide).
     public static func plain(_ detail: String) -> CmuxToastDetailCopy {
-        struct Request: Encodable { let detail: String }
-        struct Reply: Decodable { let code: String? }
-        guard let code = DesignCore.value("toast.detailCopy", Request(detail: detail), else: Reply(code: nil)).code else {
-            return CmuxToastDetailCopy(text: detail)
+        guard !detail.contains(where: \.isNewline) else { return CmuxToastDetailCopy(text: detail) }
+        let found = codes(in: detail)
+        if let code = found.first(where: { words($0) != nil }), let words = words(code) {
+            return CmuxToastDetailCopy(text: words, code: code)
         }
-        return CmuxToastDetailCopy(text: words(code) ?? fileFailed, code: code)
+        if let code = found.first(where: { $0.hasPrefix("fs.") && $0.count > 3 }) {
+            return CmuxToastDetailCopy(text: fileFailed, code: code)
+        }
+        return CmuxToastDetailCopy(text: detail)
     }
 
     /// The line for an `fs.*` code with no words of its own (a code the daemon added later).
@@ -70,5 +72,14 @@ public nonisolated struct CmuxToastDetailCopy: Equatable, Sendable {
     /// The code line under the plain words ("Error code: fs.no_space").
     public static func codeLine(_ code: String) -> String {
         String(format: String(localized: "toast.detail.errorCode", defaultValue: "Error code: %@", bundle: .localizedModule), code)
+    }
+
+    /// The code-shaped words of `detail` in order: runs of lowercase letters, digits, `_` and `.`,
+    /// with no leading or trailing dot ("fs.no_space" out of "...: fs.no_space: ...").
+    static func codes(in detail: String) -> [String] {
+        let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789_.")
+        return detail.split(whereSeparator: { !allowed.contains($0) })
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ".")) }
+            .filter { !$0.isEmpty }
     }
 }

@@ -24,9 +24,7 @@ import Testing
         let tone = WorkspaceHoverCardContent.connectionTone(status)
         #expect(row.accessory == .dot(tone))
         let word = facts.first { $0.kind == "machineStatus" }
-        // #55968 connects optimistically: a reconnecting machine reads as connected (no greyed
-        // machine, no "Reconnecting" word), the same as a connected one.
-        if status == .connected || status == .reconnecting {
+        if status == .connected {
             #expect(tone == .success)
             #expect(word == nil)
         } else {

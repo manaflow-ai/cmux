@@ -64,7 +64,7 @@ async fn finish(
         .ok_or_else(|| RpcError::internal("dispatch session/new returned no sessionId"))?
         .to_owned();
     let session = hub.resolve(&sid)?;
-    let mut record = json!({"briefId":id,"title":title,"brief":brief,"from":from,"to":to,"target":selected,"host":match params.get("host").and_then(Value::as_str) { None => json!("local"), Some("auto") if !forwarded => json!("local"), Some(h) => json!(h) },"stopCondition":stop,"status":"running","sessionId":sid,"harness":session.read_meta(|m| m.harness.clone()),"model":session.read_meta(|m| m.model_request.clone())});
+    let mut record = json!({"briefId":id,"title":title,"brief":brief,"from":from,"to":to,"target":selected,"host":match params.get("host").and_then(Value::as_str) { None => json!("local"), Some("auto") if !forwarded => json!("local"), Some(h) => json!(h) },"stopCondition":stop,"status":"running","sessionId":sid,"harness":session.meta().harness,"model":session.meta().model_request});
     if let Some(key) = idempotency {
         record.set("idempotencyKey", json!(key));
     }
@@ -123,9 +123,7 @@ async fn finish(
     // A peer daemon's connection hears that this host is over its budget, and of no other host.
     let suggestion = match &pressure {
         Some(_) if !from_peer => {
-            let harness = session.meta().harness.clone();
-            let work = crate::server::place::brief_work(&brief);
-            let v = crate::server::place::pick(hub, work, Some(harness.as_str())).await;
+            let v = crate::server::place::pick(hub, crate::server::place::brief_work(&brief)).await;
             let flag = |k: &str| v.get(k).and_then(Value::as_bool) == Some(true);
             (!flag("overloaded") && !flag("local"))
                 .then(|| v.get("pick").and_then(Value::as_str).map(str::to_owned))

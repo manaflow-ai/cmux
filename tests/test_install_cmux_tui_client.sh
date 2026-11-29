@@ -592,9 +592,8 @@ grep -q 'publishes no cmux-app-host for arm64' "$TEST_DIR/require-companions.log
 [ ! -e "$TEST_DIR/RequireCompanions.app/Contents/Resources/bin/cmux-app-host" ]
 echo "PASS: --require-companions refuses a build without the app host"
 
-# The Cloud app server (cmux/cloud) installs beside the app host as bin/cmux-cloud-plugin
-# the same way, never as bin/cmux-cloud (the cmux Cloud CLI people type; CMUX-938);
-# a wrong sha256 is refused and leaves no binary; a build without it removes it.
+# The Cloud app server (cmux/cloud) installs beside the app host as bin/cmux-cloud the
+# same way; a wrong sha256 is refused and leaves no binary; a build without it removes it.
 printf 'cloud arm\n' > "$SERVE/cmux-tui-cloud-server-aarch64-apple-darwin"
 printf 'cloud intel\n' > "$SERVE/cmux-tui-cloud-server-x86_64-apple-darwin"
 CLOUD_ARM_SHA="$(slice_sha "$SERVE/cmux-tui-cloud-server-aarch64-apple-darwin")"
@@ -606,24 +605,19 @@ JSON
 }
 CLOUD_APP="$TEST_DIR/Cloud.app"
 cloud_manifest "$CLOUD_ARM_SHA"
-# An app from before the rename carries bin/cmux-cloud: the install removes it.
-mkdir -p "$CLOUD_APP/Contents/Resources/bin"
-ln -s cmux "$CLOUD_APP/Contents/Resources/bin/cmux-cloud"
 install_remote "$CLOUD_APP" --arch arm64 > "$TEST_DIR/cloud-arm.log" 2>&1
-cmp "$SERVE/cmux-tui-cloud-server-aarch64-apple-darwin" "$CLOUD_APP/Contents/Resources/bin/cmux-cloud-plugin"
-[ -x "$CLOUD_APP/Contents/Resources/bin/cmux-cloud-plugin" ]
-[ ! -e "$CLOUD_APP/Contents/Resources/bin/cmux-cloud" ]
-[ ! -L "$CLOUD_APP/Contents/Resources/bin/cmux-cloud" ]
+cmp "$SERVE/cmux-tui-cloud-server-aarch64-apple-darwin" "$CLOUD_APP/Contents/Resources/bin/cmux-cloud"
+[ -x "$CLOUD_APP/Contents/Resources/bin/cmux-cloud" ]
 [ ! -e "$CLOUD_APP/Contents/Resources/bin/cmux-app-host" ]
 cloud_manifest "$(printf '0%.0s' {1..64})"
 if install_remote "$TEST_DIR/CloudBad.app" --arch arm64 > "$TEST_DIR/cloud-bad.log" 2>&1; then
-  echo "FAIL: a wrong Cloud app server sha256 was accepted" >&2; exit 1
+  echo "FAIL: a wrong cmux-cloud sha256 was accepted" >&2; exit 1
 fi
-[ ! -e "$TEST_DIR/CloudBad.app/Contents/Resources/bin/cmux-cloud-plugin" ]
+[ ! -e "$TEST_DIR/CloudBad.app/Contents/Resources/bin/cmux-cloud" ]
 printf '%s\n' "$MANIFEST_WITHOUT_APP_HOST" > "$SERVE/manifest.json"
 install_remote "$CLOUD_APP" --arch arm64 > "$TEST_DIR/cloud-gone.log" 2>&1
-[ ! -e "$CLOUD_APP/Contents/Resources/bin/cmux-cloud-plugin" ]
-grep -q 'publishes no cmux-cloud-plugin' "$TEST_DIR/cloud-gone.log"
+[ ! -e "$CLOUD_APP/Contents/Resources/bin/cmux-cloud" ]
+grep -q 'publishes no cmux-cloud' "$TEST_DIR/cloud-gone.log"
 echo "PASS: the Cloud app server installs from the same build, a wrong sha256 is refused, and a build without one removes it"
 
 # The agent screen detector installs beside the client as

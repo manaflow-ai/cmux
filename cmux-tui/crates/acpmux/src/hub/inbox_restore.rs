@@ -25,7 +25,7 @@ impl Hub {
     /// read on each restart's first prompt, a cost that grew with the chat (cmux#51494: 85 ms
     /// of a 4 GB chat's first send after a restart, 157 ms after the next, 3 ms at 1 MB).
     pub(in crate::hub) fn restore_inbox(&self, session: &Session) {
-        let mut point = self.read_inbox_point(session);
+        let point = self.read_inbox_point(session);
         // Every record through `through` is in the journal: a point saved at it skips them.
         let through = self.settled_seq(session);
         let carry = self.inbox_point_saves(session);
@@ -52,6 +52,9 @@ impl Hub {
             Default::default();
         let kinds = Self::INBOX_KINDS;
         let mut visit = |e: EventRecord| {
+            if carry && e.seq <= through {
+                seen.push(e.clone());
+            }
             counts.restore(&e);
             let ids = || {
                 let ids = e.msg.get("promptIds").and_then(Value::as_array).cloned();
@@ -152,21 +155,15 @@ impl Hub {
                 }
                 _ => {}
             }
-            // Moved in once the record is read, not cloned first: a chat's point holds every
-            // record its inbox is built from, and a clone of each at every chat's restore held
-            // the whole history twice at once.
-            if carry && e.seq <= through {
-                seen.push(e);
-            }
             true
         };
         // The point's records first, in their log order, then the log past it. And what was
         // changed here but is not in the journal yet (`scan_for_rebuild`).
-        let scanned = match point.as_mut() {
+        let scanned = match &point {
             Some(p) => {
-                for e in std::mem::take(&mut p.records) {
+                p.records.iter().cloned().for_each(|e| {
                     visit(e);
-                }
+                });
                 self.scan_for_rebuild_after(session, p.seq, kinds, &mut visit)
             }
             None => self.scan_for_rebuild(session, kinds, &mut visit),

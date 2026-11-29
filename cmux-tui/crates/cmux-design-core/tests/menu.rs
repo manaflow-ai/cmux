@@ -684,21 +684,3 @@ fn unknown_and_bad_requests() {
         Err(OpError::Invalid(_))
     ));
 }
-
-/// The glass secondary ink keeps 68% where the text reads 4.5:1 at it, and rises in 2% steps for a
-/// soft-text theme: #575279 text on #fffaf3 (~7:1, as Rose Pine Dawn) reads 3.3:1 at 68% and fits at 84%.
-#[test]
-fn the_glass_secondary_ink_is_fitted_per_theme() {
-    let dark = tokens(0x1E1E1E, 0x252526, 0xD4D4D4, 0x9D9D9D, (0x000000, 0.3), true);
-    let dawn = tokens(0xFAF4ED, 0xFFFAF3, 0x575279, 0x797593, (0xFFFFFF, 0.3), false);
-    assert_eq!(material::web_secondary_ink(&dark), 0.68);
-    assert_eq!(material::web_secondary_ink_css(&dark), "68%");
-    assert_eq!(material::web_secondary_ink(&dawn), 0.84);
-    assert_eq!(
-        op("webSecondaryInk", json!({"tokens": dawn})),
-        json!({"value": 0.84, "css": "84%"})
-    );
-    // White text on white: the target caps at the text's own contrast, so the loop ends at once.
-    let blind = tokens(0x000000, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF, (0x000000, 0.0), false);
-    assert_eq!(material::web_secondary_ink(&blind), 0.68);
-}

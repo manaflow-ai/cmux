@@ -36,8 +36,6 @@ mod channel;
 #[cfg(unix)]
 mod helper;
 #[cfg(unix)]
-mod hub_read;
-#[cfg(unix)]
 mod link;
 #[cfg(unix)]
 pub(crate) mod linux;

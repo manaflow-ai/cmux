@@ -16093,16 +16093,6 @@
         "required": true
       }
     },
-    "request:live-auto": {
-      "/op": {
-        "ty": "string",
-        "required": true
-      },
-      "/worktree": {
-        "ty": "string",
-        "nullable": true
-      }
-    },
     "request:machine-listening-tcp": {},
     "request:machine-usage": {},
     "request:mark-workspaces-provider-managed": {
@@ -26423,12 +26413,6 @@
       },
       "/data/workspaces/*/unread_count": {
         "ty": "uint64"
-      }
-    },
-    "response:live-auto": {
-      "/data": {
-        "ty": "json",
-        "required": true
       }
     },
     "response:machine-listening-tcp": {

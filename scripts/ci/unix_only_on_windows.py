@@ -57,12 +57,6 @@ DEFAULT_CRATES = [
     "cmux-tui/crates/cmux-fault",  # an acpmux dev-dependency that --all-targets builds
     "cmux-tui/crates/cmux-tui-core",
     "cmux-tui/crates/cmux-tui",
-    # The rest of cmux-tui-windows-check.yml's `-p` list (tests/test_ci_unix_only_on_windows.py keeps
-    # the two in step): cmux-host's Windows red of 2026-11-27 (std::os::unix in agent_home_pull.rs)
-    # merged green because it was not read here.
-    "cmux-tui/crates/cmux-host",
-    "cmux-tui/crates/cmux-browser-host",
-    "cmux-tui/crates/cmux-tui-lib",
 ]
 
 # rustc's cfg set for x86_64-pc-windows-gnu in a debug `cargo check` (`rustc --print cfg`).
@@ -93,17 +87,12 @@ UNIX_TARGETS = (
 
 # Comments, strings and char literals become spaces (newlines kept), so offsets and lines match
 # the original text and nothing inside them reads as code.
-# Every branch starts with a literal and checks "not after an identifier character" behind it
-# (`b(?<!\wb)`, not `(?<!\w)b`): then re's first-character scan skips the text between matches.
-# A leading lookbehind defeats it, and the scan took 7.8 s of CPU over acpmux, cmux-tui-core,
-# cmux-tui, cmux-host and cmux-browser-host instead of 1.7 s (the same output, file for file).
-_CHAR_TAIL = r"""(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]+\}|.)|[^\\'\n])'"""
 STRIP_RE = re.compile(
-    r"""/(?:/[^\n]*|\*.*?\*/)"""
-    r"""|"(?<!\w")(?:\\.|[^"\\])*\""""
-    r"""|'(?<!\w')""" + _CHAR_TAIL +
-    r"""|b(?<!\wb)(?:r(?P<h>\#*)".*?"(?P=h)|"(?:\\.|[^"\\])*"|'""" + _CHAR_TAIL + ")"
-    r"""|r(?<!\wr)(?P<hr>\#*)".*?"(?P=hr)""",
+    r"""//[^\n]*"""
+    r"""|/\*.*?\*/"""
+    r"""|(?<![\w])b?r(?P<h>\#*)".*?"(?P=h)"""
+    r"""|(?<![\w])b?"(?:\\.|[^"\\])*\""""
+    r"""|(?<![\w])b?'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]+\}|.)|[^\\'\n])'""",
     re.S,
 )
 CFG_ATTR_RE = re.compile(r"#\s*(!)?\s*\[\s*cfg\s*\(")
@@ -915,7 +904,7 @@ def scan(tree: Tree, crate_dir: str, libc_ok: set[str]) -> list[tuple[str, int, 
                 if ident and _module_at(v, pos) + (ident,) in live_decl:
                     continue
                 found[(path, src.line_of(pos), w)] = None
-            if not off or off_names.isdisjoint(_words(src)):
+            if not off or not any(n in src.code for n in off_names):
                 continue
             for at, end, kind in _rels(src):
                 if is_dead(dead, at):

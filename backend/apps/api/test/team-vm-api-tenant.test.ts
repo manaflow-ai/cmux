@@ -93,16 +93,16 @@ it("answers a personal tenant read whose Stack member list failed with a throw (
       create: async (marker: PersonalTenantMarker) => { const receipt = { id: tenant, marker }; found = [receipt]; return receipt },
     }
     expect(await owner.ensureVmApiTenant(personal)).toMatchObject({ status: "ready", target: { team: personal, tenant } })
-    const solo = (owner as unknown as { personalSolo: { checked: unknown } }).personalSolo
+    const solo = owner as unknown as { personalSoloChecked: unknown }
     fail = true
-    solo.checked = undefined
+    solo.personalSoloChecked = undefined
     await expect(owner.vmApiTenant(personal, "operate")).rejects.toThrow("Stack answered 503")
     expect(await owner.vmApiTenant(personal, "cleanup")).toMatchObject({ team: personal, tenant })
     fail = false
     expect(await owner.vmApiTenant(personal, "operate")).toMatchObject({ team: personal, tenant })
     // A definite answer stays null: someone else joined the tenant's Stack team.
     owner.personalStack = { ...owner.personalStack!, members: async () => [t.stackUser, crypto.randomUUID()] }
-    solo.checked = undefined
+    solo.personalSoloChecked = undefined
     expect(await owner.vmApiTenant(personal, "operate")).toBeNull()
   })
 })
@@ -122,9 +122,9 @@ it("shares one Stack member-list read among concurrent personal tenant reads, an
       members: async () => { reads += 1; if (gate) await gate; if (fail) throw new Error("Stack answered 503"); return [t.stackUser] },
       create: async (marker: PersonalTenantMarker) => { const receipt = { id: tenant, marker }; found = [receipt]; return receipt },
     }
-    const solo = (owner as unknown as { personalSolo: { checked: unknown } }).personalSolo
+    const solo = owner as unknown as { personalSoloChecked: unknown }
     expect(await owner.ensureVmApiTenant(personal)).toMatchObject({ status: "ready" })
-    solo.checked = undefined
+    solo.personalSoloChecked = undefined
     reads = 0
     hold()
     const burst = [owner.vmApiTenant(personal, "operate"), owner.vmApiTenant(personal, "operate"), owner.vmApiTenant(personal, "operate")]
@@ -132,7 +132,7 @@ it("shares one Stack member-list read among concurrent personal tenant reads, an
     release()
     for (const answer of await Promise.all(burst)) expect(answer).toMatchObject({ team: personal, tenant })
     expect(reads).toBe(1)
-    solo.checked = undefined
+    solo.personalSoloChecked = undefined
     reads = 0
     fail = true
     hold()

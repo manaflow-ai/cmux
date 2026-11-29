@@ -1,7 +1,7 @@
 # Gemini CLI with its ACP mode. Sign in once by running `gemini`.
 schema = 1
 id = "gemini"
-name = "Antigravity"
+name = "Gemini CLI"
 icon = "gemini"
 protocol = "acp"
 command = "gemini"

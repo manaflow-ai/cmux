@@ -17,7 +17,6 @@ import type { AcpmuxActivity, AcpmuxRow, AcpmuxSnapshot } from "./model";
 import { outputShapesRows } from "./conversation/toolGroups";
 import { stripAnsi } from "./conversation/toolOutputModel";
 import { oneRowChangeFrom } from "./rowChanges";
-import { settledRead, whenSettled } from "./paneSettle";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 
@@ -40,10 +39,8 @@ let seq = 0;
 let epoch = 0;
 
 function notify(id: string): void {
-  whenSettled(`tool:${id}`, () => {
-    const set = listeners.get(id);
-    if (set) for (const listener of set) listener();
-  });
+  const set = listeners.get(id);
+  if (set) for (const listener of set) listener();
 }
 
 export const liveToolOutput = {
@@ -121,7 +118,7 @@ export function useLiveToolRow(row: AcpmuxRow, active: boolean): AcpmuxRow {
   const read = useMemo(
     () =>
       ids.length
-        ? settledRead(() => {
+        ? () => {
             // An entry counts only while the row holds the output it moved on from.
             let newest = 0;
             for (const item of items!) {
@@ -129,7 +126,7 @@ export function useLiveToolRow(row: AcpmuxRow, active: boolean): AcpmuxRow {
               if (entry && entry.drawn === item.tool!.output) newest = Math.max(newest, entry.seq);
             }
             return newest;
-          })
+          }
         : zero,
     [ids, items],
   );
@@ -354,10 +351,6 @@ const STREAMED: ReadonlySet<string> = new Set([
   "tool_call_update",
   "agent_thought_chunk",
   "agent_message_chunk",
-  // A subagent's progress (claude_stdio task_progress, acpmux subagent_progress): 23 records a replay
-  // window under load whose only change was this name (bench replay-under-load RENDERS=1).
-  "claude.system.task_progress",
-  "subagent_progress",
 ]);
 
 /// Every field of the two snapshots is the same object, except `rows`.
