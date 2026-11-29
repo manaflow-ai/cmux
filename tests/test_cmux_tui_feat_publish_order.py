@@ -472,6 +472,25 @@ def main():
             _check(not evaluate(marker["if"], failed), f"{event} {ref}: no marker when the daemon tests are {result}")
         other_key = dict(base, **{f"needs.{DAEMON}.outputs.key": "0" * 40})
         _check(not evaluate(marker["if"], other_key), f"{event} {ref}: no marker when the tested key differs")
+    # A tree another run of the key published (a same-key publisher) is marked once this run's tests pass, even
+    # when this run's own publish never ran and it was cancelled after: run 46255018654 (2026-11-29) passed the
+    # tests, lost the key to run 46255185854's publish, and no run wrote the marker, so the channel sat for 7 h.
+    marker_if = " ".join(str(marker["if"]).split())
+    _check(marker_if.startswith("${{ always() &&") and "cancelled()" not in marker_if,
+           "publish-tree-tested runs on a cancelled run (always(), not !cancelled())")
+    _check("published" in all_jobs[DAEMON].get("outputs", {})
+           and any(step.get("id") == "published" for step in all_jobs[DAEMON]["steps"]),
+           "the daemon tests report whether the tested tree is published")
+    for ref in ("refs/heads/feat-cmux-next", "refs/heads/cmux-tui-pin-0123456789ab"):
+        same_key = context(ref, daemon_result="success")
+        same_key.update({"needs.tree-owner-wait.outputs.unmarked": "false",
+                         f"needs.{DAEMON}.outputs.published": "true",
+                         **{f"needs.{name}.result": "skipped" for name in tree_publishers}})
+        _check(evaluate(marker["if"], same_key), f"{ref}: a tree another run of the key published gets its marker")
+        unpublished = dict(same_key, **{f"needs.{DAEMON}.outputs.published": ""})
+        _check(not evaluate(marker["if"], unpublished), f"{ref}: an unpublished tree gets no marker")
+        failed = dict(same_key, **{f"needs.{DAEMON}.result": "cancelled"})
+        _check(not evaluate(marker["if"], failed), f"{ref}: no marker for a published tree whose tests did not pass")
     marker_steps = [step for step in all_jobs["publish-tree-tested"]["steps"]
                     if "cmux-tui-mark-daemon-tested.sh" in step.get("run", "")]
     writers = [name for name, job in all_jobs.items()
