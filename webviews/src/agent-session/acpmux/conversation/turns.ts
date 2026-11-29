@@ -1832,6 +1832,7 @@ const LIVE_SLOT: Partial<AcpmuxRow> = { below: true };
 function sentHeader(sent: AcpmuxRow, line: AcpmuxRow, expanded: Folds): AcpmuxRow[] {
   if (experimentArm(liveTurnClock) !== "top" || !headsOwnTurn(sent)) return [];
   line.untimed = true;
+  line.headed = true;
   const header: AcpmuxRow = { id: turnHeaderId(sent.id), version: 1, at: sent.at, kind: WORKED, turnPhase: "running" };
   // No turn yet, so no work under it to open.
   if (experimentArm(liveTurnWork) === "folded")
@@ -3946,7 +3947,7 @@ function shapeLiveRows(
   // prompt, where "Worked for" lands when the turn ends (liveTurnClock.experiment.ts); the line at
   // the bottom says only what the agent does now, "Thinking", with no clock.
   const line = shaped.at(-1);
-  if (line?.kind === THINKING) line.untimed = true;
+  if (line?.kind === THINKING) Object.assign(line, { untimed: true, headed: true });
   // The turn's header, in its running phase: the row its end draws "Worked for" in (one id, kind and
   // element from the turn's start to its end; only its phase and words change). Once the answer
   // came, its clock holds where the answer landed; the ended line reads that or more (calls that ran
