@@ -398,8 +398,43 @@ jobs:
         with:
           node-version: ${{ env.CMUX_WEB_NODE_VERSION }}
 
+      # The React Compiler's output (CMUX_VITE_TRANSFORM_CACHE, webviews/reactCompiler.mjs and
+      # scripts/agent-pane/reactCompilerPlugin.mjs), the pattern cmux-tui-build-package.yml uses for the pane.
+      # Without it every run compiled ~1540 functions cold: the agent pane bundle alone took ~9 of the
+      # job's 15-20 minutes on a cmux-linux runner, so these jobs were cancelled at timeout-minutes.
+      # Entries are keyed by each file's exact source, so an old cache is never wrong, only partly used.
+      # A 6-hour bucket; the pane build's own cache (agent-pane-compiler-v1) is the fallback seed.
+      # Best effort: a miss is the cold build every run had.
+      - name: Key the React Compiler cache
+        id: compiler-cache
+        if: ${{ steps.key.outputs.published != 'true' }}
+        continue-on-error: true
+        shell: bash
+        env:
+          LOCK: ${{ hashFiles('webviews/bun.lock') }}
+        run: |
+          prefix="web-bundles-compiler-v1-$LOCK-"
+          { echo "prefix=$prefix"; echo "key=$prefix$(( $(date +%s) / 21600 ))"; echo "dir=$RUNNER_TEMP/react-compiler-cache"; } >> "$GITHUB_OUTPUT"
+          { echo "seeds<<EOF"; echo "$prefix"; echo "agent-pane-compiler-v1-$LOCK-"; echo "EOF"; } >> "$GITHUB_OUTPUT"
+
+      - name: Restore the React Compiler cache
+        id: compiler-cache-restore
+        if: ${{ steps.key.outputs.published != 'true' && steps.compiler-cache.outputs.key != '' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/cache-restore
+        env:
+          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+        with:
+          backend: r2
+          path: ${{ steps.compiler-cache.outputs.dir }}
+          key: ${{ steps.compiler-cache.outputs.key }}
+          restore-keys: ${{ steps.compiler-cache.outputs.seeds }}
+
       - name: Build the web bundles
         if: steps.key.outputs.published != 'true'
+        env:
+          CMUX_VITE_TRANSFORM_CACHE: ${{ steps.compiler-cache.outputs.dir }}
         run: scripts/cmux-next/build-web-bundles.sh --out-root "$RUNNER_TEMP/web-bundles-out"
 
       - name: Pack the archive and the manifest
