@@ -128,10 +128,16 @@ fn an_existing_log_seeds_the_feed_on_first_open() {
         store.record(&visit("https://a.example/", 1, None)).unwrap();
         store.record(&visit("https://b.example/", 2, None)).unwrap();
     }
-    // A log written before the feed existed: drop the feed so the next open seeds it.
+    // A schema-7 log, from before the feed: no feed table, mute table or triggers, so the next open seeds it.
     {
         let connection = rusqlite_open(&path);
-        connection.execute_batch("DROP TABLE sync_changes;").unwrap();
+        connection
+            .execute_batch(
+                "DROP TRIGGER visits_sync_insert; DROP TRIGGER visits_sync_update;
+                 DROP TRIGGER visits_sync_remove; DROP TABLE sync_changes; DROP TABLE sync_mute;
+                 PRAGMA user_version = 7;",
+            )
+            .unwrap();
     }
     let store = VisitStore::open(&path).unwrap();
     let feed = store.sync_changes(0, 100).unwrap();

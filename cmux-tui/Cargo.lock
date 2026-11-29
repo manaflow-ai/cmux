@@ -1670,6 +1670,7 @@ dependencies = [
  "anyhow",
  "base64",
  "cmux-egress",
+ "cmux-history",
  "getrandom 0.3.4",
  "reqwest",
  "ring",
@@ -2146,6 +2147,7 @@ dependencies = [
  "plist",
  "serde",
  "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -2414,6 +2416,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -2968,7 +2971,7 @@ dependencies = [
 
 [[package]]
 name = "cmux-rd-host"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "cc",
  "cmux-encode",
@@ -3209,7 +3212,7 @@ dependencies = [
 name = "cmux-screen-stream"
 version = "0.1.0"
 dependencies = [
- "base64",
+ "cmux-rd-screen",
  "serde",
  "serde_json",
 ]
@@ -3764,6 +3767,7 @@ dependencies = [
  "glob",
  "ignore",
  "libc",
+ "mimalloc",
  "notify",
  "parking_lot",
  "plist",
@@ -3912,6 +3916,7 @@ dependencies = [
  "cmux-url-input",
  "cmux-usage-patterns",
  "crossbeam-channel",
+ "fancy-regex 0.16.2",
  "flate2",
  "fs4",
  "futures-util",
@@ -4490,6 +4495,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "unicode-normalization",
  "unicode-segmentation",
  "uuid",
 ]

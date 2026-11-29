@@ -5,6 +5,7 @@
 
 use crate::cli::command::{Cli, Command, aliases, flatten};
 use crate::cli::errors;
+use crate::cli::one_shot::{ONE_SHOT_WORKERS, one_shot_kind, workers_for};
 use crate::cli::run::run_client;
 use crate::daemon::{DaemonOptions, connect};
 use anyhow::Result;
@@ -250,42 +251,14 @@ fn runtime_with(daemon: bool, workers: Option<usize>) -> std::io::Result<tokio::
         crate::daemon_priority::raise();
         builder.on_thread_start(crate::daemon_priority::thread_start);
         // Only a worker parks: a stall capture tells the workers from the blocking pool's threads,
-        // which carry the same name (`daemon/runtime_stall.rs`).
-        builder.on_thread_park(crate::daemon::runtime_stall::mark_worker);
+        // which carry the same name, and a park is the stall watch's beat (`daemon/runtime_stall.rs`).
+        builder.on_thread_park(crate::daemon::runtime_stall::parked);
+        builder.on_thread_unpark(crate::daemon::runtime_stall::unparked);
     }
     if let Some(workers) = workers {
         builder.worker_threads(workers);
     }
     builder.enable_all().build()
-}
-
-/// Worker threads of a one-shot client call (`one_shot`): the call's future runs on the
-/// main thread (`block_on`), and the client's reader task needs one worker. Still a multi-thread
-/// runtime, so `block_in_place` works.
-const ONE_SHOT_WORKERS: usize = 1;
-
-/// Whether `command` is a one-shot call to the daemon: one connect, one hello, a few requests,
-/// then exit. Each tokio worker is a thread the kernel must schedule twice more, once to park and
-/// once to exit (exit_group waits for every thread), and on a loaded host each waits behind the
-/// busy ones: a worker per core cost `acpmux ls` most of its 812 ms p99 at 10 busy loops per core
-/// (cmux#51033's duress bench), while the call itself needs one.
-fn one_shot(command: &Command) -> bool {
-    matches!(
-        command,
-        Command::Ls(_)
-            | Command::Send { .. }
-            | Command::Register { .. }
-            | Command::Status { .. }
-            | Command::Info { .. }
-            | Command::Last { .. }
-            | Command::Pending
-    )
-}
-
-/// The worker count a parsed command runs with: the word rule (`runtime_workers`) first, then one
-/// worker for a one-shot call, else None (tokio's default, one per core).
-fn workers_for(word_rule: Option<usize>, command: Option<&Command>) -> Option<usize> {
-    word_rule.or_else(|| command.filter(|c| one_shot(c)).map(|_| ONE_SHOT_WORKERS))
 }
 
 /// A command line read before any runtime exists: `--version`, `--help` and a refused command
@@ -347,6 +320,8 @@ fn parse(args: Vec<OsString>, invocation: Invocation) -> Parsed {
         // A flag another command takes says which, and what this one does instead; a root word
         // a command group takes names that command; under --json any other is the envelope.
         Err(e) => {
+            // A cmux word (`acpmux identify`, `acpmux pane current …`) is that cmux command.
+            crate::cli::cmux_forward::forward_cmux_word(&e, &argv, at, name);
             // Only help and errors need front-door spellings. Normal calls use the
             // unchanged engine grammar, including its canonical variant names.
             grammar = build_grammar(name == "cmux agent");
@@ -408,6 +383,10 @@ fn parse(args: Vec<OsString>, invocation: Invocation) -> Parsed {
 async fn async_main(parsed: Parsed) -> Result<()> {
     let Parsed { cli, json_out } = parsed;
     let command = cli.command;
+    // A one-shot call never waits unbounded on a daemon that does not answer (`client_deadline.rs`).
+    if let Some(kind) = command.as_ref().and_then(one_shot_kind) {
+        crate::client_deadline::arm(kind);
+    }
     match command {
         Some(Command::Gh { args }) => crate::cli::gh_shim::run(args).await,
         Some(Command::PrWait(args)) => crate::cli::pr_wait::run(args, json_out).await,
