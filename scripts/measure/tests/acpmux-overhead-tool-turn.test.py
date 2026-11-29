@@ -68,6 +68,25 @@ class ToolTurn(unittest.TestCase):
         self.assertIn('"function_call"', call)
         self.assertIn('exec_command', call)
 
+    def test_responses_codex_code_mode_exec(self):
+        # Codex 0.172+: no top-level tools; one `exec` (JavaScript) tool in an additional_tools
+        # namespace, the shell nested under it. Before this, codex made 0 tool calls a turn.
+        extra = {"type": "additional_tools", "role": "developer", "tools": [
+            {"type": "namespace", "name": "functions", "tools": [
+                {"type": "custom", "name": "exec"}, {"type": "function", "name": "wait"}]}]}
+        call = self.round_trip(
+            "/v1/responses",
+            lambda p: {"stream": True, "model": bench.MODELS["codex"], "input": [extra, {"role": "user", "content": p}]},
+            lambda p, out: {"stream": True, "model": bench.MODELS["codex"], "input": [
+                extra, {"role": "user", "content": p}, {"type": "custom_tool_call_output", "output": out}]})
+        self.assertIn('"custom_tool_call"', call)
+        self.assertIn("tools.exec_command", call)
+
+    def test_responses_side_model_gets_no_tool_call(self):
+        extra = {"type": "additional_tools", "tools": [{"type": "namespace", "tools": [{"type": "custom", "name": "exec"}]}]}
+        self.assertFalse(bench.offers_shell("/v1/responses", {"model": "gpt-5.6-luna", "input": [extra]}))
+        self.assertTrue(bench.offers_shell("/v1/responses", {"model": bench.MODELS["codex"], "input": [extra]}))
+
     def test_chat_bash_takes_only_its_schema_arguments(self):
         tools = [{"type": "function", "function": {"name": "bash", "parameters": {"properties": {"command": {}}}}}]
         call = self.round_trip(

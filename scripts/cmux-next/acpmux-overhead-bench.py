@@ -194,6 +194,28 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply(200, b'{"totalTokens": 10}')
         self.reply(404, b"{}")
 
+    def code_mode_call(self, nonce, cmd):
+        """A Codex code-mode `exec` call whose JavaScript runs CMD through the nested shell tool
+        and returns its output, so the round trip still covers a real shell the harness spawned."""
+        js = (f"const r = await tools.exec_command({{cmd: {json.dumps(cmd)}}});\n"
+              "text(typeof r === 'string' ? r : (r.output ?? JSON.stringify(r)));\n")
+        rid = "resp_bench_" + nonce
+        item = {"type": "custom_tool_call", "id": "ctc_" + nonce, "call_id": "call_" + nonce,
+                "name": "exec", "input": js, "status": "completed"}
+        usage = {"input_tokens": 10, "input_tokens_details": {"cached_tokens": 0}, "output_tokens": 1,
+                 "output_tokens_details": {"reasoning_tokens": 0}, "total_tokens": 11}
+        self.reply(200, sse([
+            ("response.created", {"type": "response.created", "response": {"id": rid, "status": "in_progress"}}),
+            ("response.output_item.added", {"type": "response.output_item.added", "output_index": 0,
+                                            "item": {**item, "status": "in_progress", "input": ""}}),
+            ("response.custom_tool_call_input.delta", {"type": "response.custom_tool_call_input.delta",
+                                                       "output_index": 0, "item_id": item["id"], "delta": js}),
+            ("response.output_item.done", {"type": "response.output_item.done", "output_index": 0, "item": item}),
+            ("response.completed", {"type": "response.completed",
+                                    "response": {"id": rid, "status": "completed", "output": [item], "usage": usage}}),
+        ]), "text/event-stream")
+        return True
+
     def tool_call(self, path, body, nonce, i=0) -> bool:
         """Answer a tool turn's main-loop request with one shell call running TOOL_TURN_CMD (its output
         is the nonce reversed, which the prompt never holds), in the API this path speaks, with the
@@ -209,7 +231,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.reply(200, sse(tool_use_events(model, usage, {"command": cmd, "description": "bench"})), "text/event-stream")
             return True
         if path.endswith("/responses"):
-            names = {t.get("name") for t in tools if isinstance(t, dict)}
+            names = responses_tool_names(body)
+            if "exec" in names and "exec_command" not in names:
+                # Codex 0.172+ code mode: its one tool is `exec` (JavaScript in a V8 isolate) and
+                # the shell is a nested tool on `tools`, so the shell call goes through it.
+                return self.code_mode_call(nonce, cmd)
             if "exec_command" in names:
                 name, arguments = "exec_command", {"cmd": cmd}
             elif "shell_command" in names:
@@ -371,13 +397,35 @@ def tool_turn_cmd(nonce: str, i: int = 0) -> str:
     return f"echo res-$(echo {nonce} | rev)-{i} prio $(ps -o nice=,pri= -p $$)"
 
 
+def responses_tool_names(body) -> set:
+    """Every tool name a Responses request offers: its top-level `tools`, and (Codex 0.172+) the
+    tools of an `additional_tools` input item, grouped in namespaces."""
+    names = set()
+
+    def walk(tools):
+        for t in tools or []:
+            if isinstance(t, dict):
+                if t.get("type") == "namespace":
+                    walk(t.get("tools"))
+                elif t.get("name"):
+                    names.add(t["name"])
+
+    walk(body.get("tools"))
+    for item in body.get("input") or []:
+        if isinstance(item, dict) and item.get("type") == "additional_tools":
+            walk(item.get("tools"))
+    return names
+
+
 def offers_shell(path: str, body) -> bool:
     """The request offers the shell tool Handler.tool_call answers with (a main-loop request)."""
     tools = [t for t in body.get("tools") or [] if isinstance(t, dict)]
     if path.endswith("/messages"):
         return bool(body.get("stream")) and any(t.get("name") == "Bash" for t in tools)
     if path.endswith("/responses"):
-        return any(t.get("name") in ("exec_command", "shell_command", "shell") for t in tools)
+        if body.get("model") not in (None, MODELS["codex"]):
+            return False  # a side model's request (Codex's small model offers the same tools)
+        return bool(responses_tool_names(body) & {"exec", "exec_command", "shell_command", "shell"})
     if path.endswith("/chat/completions"):
         return bool(body.get("stream")) and any((t.get("function") or {}).get("name") == "bash" for t in tools)
     if path.endswith(":streamGenerateContent"):
