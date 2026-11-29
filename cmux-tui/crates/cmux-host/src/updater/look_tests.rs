@@ -132,6 +132,28 @@ fn a_flip_reports_whether_its_build_stayed_and_later_checks_keep_it() {
     assert!(Look::next(None, Seen::Current, T).to_json().get("settled").is_none());
 }
 
+// Leo, 2026-11-29: "WE CANNOT AFFORD TO BE UNRELIABLE WHEN STARTING FUCKING WORK". The census
+// counts the turns each update lost (goal 0) from the settled flip's `turns_lost`.
+#[test]
+fn a_settled_flip_carries_the_turns_its_restart_lost_only_when_read() {
+    let up = Look::settle(None, A, T, Settle::Updated, T + 30_000);
+    assert!(up.to_json()["settled"].get("turns_lost").is_none(), "unread: no field");
+    let read = up.clone().with_turns_lost(Some(0));
+    assert_eq!(
+        read.to_json()["settled"],
+        json!({"commit": &A[..12], "outcome": "updated", "at": T + 30_000, "turns_lost": 0})
+    );
+    assert_eq!(up.clone().with_turns_lost(Some(2)).settled.unwrap().turns_lost, Some(2));
+    // A look with no settled flip stays without one.
+    let none = Look::next(None, Seen::Current, T).with_turns_lost(Some(1));
+    assert!(none.settled.is_none());
+    // A state saved before the field reads back with none.
+    let old: Look = serde_json::from_value(json!({"outcome": "current", "at": T,
+        "settled": {"commit": &A[..12], "outcome": "updated", "at": T}}))
+    .unwrap();
+    assert_eq!(old.settled.unwrap().turns_lost, None);
+}
+
 #[test]
 fn the_report_carries_the_settled_flip() {
     let dir = tempfile::tempdir().unwrap();

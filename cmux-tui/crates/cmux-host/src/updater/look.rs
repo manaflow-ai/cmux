@@ -78,6 +78,11 @@ pub struct Settled {
     pub commit: String,
     pub outcome: String,
     pub at: u64,
+    /// Turns the restarted acpmux ended with no outcome heard (`gauges.turnsLost` in its
+    /// `daemon status`, read once it is ready): the turns this update lost. The goal is 0, as the
+    /// restart waits for idle. None: no acpmux runs here, or it did not answer or is older.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turns_lost: Option<u64>,
 }
 
 /// A flip's end, as [`Settled::outcome`] names it.
@@ -172,8 +177,17 @@ impl Look {
             }
             .to_owned(),
             at,
+            turns_lost: None,
         });
         look
+    }
+
+    /// The look with `turns_lost` on its settled flip (none when no flip settled).
+    pub fn with_turns_lost(mut self, turns_lost: Option<u64>) -> Look {
+        if let Some(settled) = self.settled.as_mut() {
+            settled.turns_lost = turns_lost;
+        }
+        self
     }
 
     /// The block the status report carries.

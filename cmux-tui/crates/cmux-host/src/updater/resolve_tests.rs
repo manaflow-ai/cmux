@@ -92,3 +92,15 @@ fn the_least_input_idle_time_of_the_attached_sessions_is_read_and_absent_from_an
     assert_eq!(attached_input_idle_in("not json"), None);
     assert_eq!(attached_input_idle_in(&list(vec![conn("weird", 1, Some(1))])), None);
 }
+
+/// The turns an update lost are read from the restarted acpmux only once it read its chat logs
+/// (`ready`), where it settles each turn the restart cut; an older acpmux has no gauge.
+#[test]
+fn turns_lost_are_read_once_the_restarted_acpmux_is_ready() {
+    use super::role::turns_lost_of;
+    assert_eq!(turns_lost_of(&json!({"ready": false, "gauges": {"turnsLost": 0}})), Some(None));
+    assert_eq!(turns_lost_of(&json!({"ready": true, "gauges": {"turnsLost": 0}})), Some(Some(0)));
+    assert_eq!(turns_lost_of(&json!({"ready": true, "gauges": {"turnsLost": 3}})), Some(Some(3)));
+    assert_eq!(turns_lost_of(&json!({"ready": true, "gauges": {}})), None, "older acpmux");
+    assert_eq!(turns_lost_of(&json!({"pid": 1})), None, "not a status");
+}

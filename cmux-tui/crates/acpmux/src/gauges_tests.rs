@@ -352,3 +352,14 @@ fn an_idle_worker_keeps_the_worker_lag_small() {
     // Timer granularity is 1 ms; the bound leaves a loaded CI host room.
     assert!(max < 100.0, "the canary woke {max} ms late on an idle runtime");
 }
+
+/// `turnsLost` counts each turn ended `outcome_unknown` (other tests in this process may add
+/// theirs, so only the rise is checked), and `daemon status` carries it.
+#[test]
+fn turns_lost_counts_and_reaches_the_status() {
+    let before = turns_lost();
+    note_turn_lost();
+    note_turn_lost();
+    assert!(turns_lost() >= before + 2);
+    assert!(global().status()["turnsLost"].as_u64().is_some_and(|n| n >= before + 2));
+}

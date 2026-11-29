@@ -1832,7 +1832,8 @@ fn resolve(paths: &Paths, pending: &Pending, rx: &Receiver<Msg>) -> bool {
     );
     match resolved {
         Resolved::Healthy => {
-            commit(paths, pending);
+            let turns_lost = turns_lost_after_restart(paths, rx);
+            commit(paths, pending, turns_lost);
             true
         }
         Resolved::Stopped => false,
@@ -1854,7 +1855,46 @@ fn resolve(paths: &Paths, pending: &Pending, rx: &Receiver<Msg>) -> bool {
     }
 }
 
-fn commit(paths: &Paths, pending: &Pending) {
+/// How long [`turns_lost_after_restart`] waits for the restarted acpmux to read its chat logs:
+/// it settles each turn its restart cut as it reads that chat's log.
+const TURNS_LOST_READ_FOR: Duration = Duration::from_secs(60);
+const TURNS_LOST_POLL: Duration = Duration::from_secs(2);
+
+/// `gauges.turnsLost` of an acpmux `daemon status` once it is `ready` (its chat logs read, so
+/// every turn its restart cut is settled): `Some(None)` while it is not ready, `None` when the
+/// status is not one or its daemon is older than the gauge.
+pub(super) fn turns_lost_of(status: &Value) -> Option<Option<u64>> {
+    let ready = status.get("ready").and_then(Value::as_bool)?;
+    if !ready {
+        return Some(None);
+    }
+    status.pointer("/gauges/turnsLost").and_then(Value::as_u64).map(Some)
+}
+
+/// The turns the acpmux this update restarted lost, for the census (`Settled::turns_lost`): read
+/// from its status once it is ready, within [`TURNS_LOST_READ_FOR`]. None when no acpmux runs
+/// here, it never answered ready in time, or it is older than the gauge.
+fn turns_lost_after_restart(paths: &Paths, rx: &Receiver<Msg>) -> Option<u64> {
+    if !paths.at(ACPMUX_UNIT_FILE).exists() {
+        return None;
+    }
+    let start = Instant::now();
+    loop {
+        let read = acpmux(&["--json", "daemon", "status"])
+            .and_then(|(_, status)| serde_json::from_str::<Value>(status.trim()).ok())
+            .and_then(|status| turns_lost_of(&status));
+        match read {
+            Some(Some(lost)) => return Some(lost),
+            None => return None,
+            Some(None) => {}
+        }
+        if start.elapsed() >= TURNS_LOST_READ_FOR || !wait(rx, TURNS_LOST_POLL) {
+            return None;
+        }
+    }
+}
+
+fn commit(paths: &Paths, pending: &Pending, turns_lost: Option<u64>) {
     let _lock = Lock::take(paths, true);
     if load_pending(paths).as_ref() != Some(pending) {
         return;
@@ -1864,7 +1904,10 @@ fn commit(paths: &Paths, pending: &Pending) {
     state.applied_committed_at = pending.committed_at;
     let took = now().saturating_sub(pending.started_at);
     state.last = Some(format!("updated to {} (serving {took} s after the flip)", pending.commit));
-    state.look = Some(settled_look(state.look.take(), pending, super::look::Settle::Updated));
+    state.look = Some(
+        settled_look(state.look.take(), pending, super::look::Settle::Updated)
+            .with_turns_lost(turns_lost),
+    );
     state.last_at = now();
     clear_pending(paths);
     disarm_guard();
