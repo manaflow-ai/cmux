@@ -208,6 +208,8 @@ pub(super) struct Progress {
     allocated: tokio::sync::Notify,
     /// The relay host the attempt's answer named: the phases line's `region` (RFD 0223).
     relay_host: std::sync::Mutex<Option<String>>,
+    /// The platform's split of the attempt's ticket ([`super::answer::ticket_split`]).
+    ticket_split: std::sync::Mutex<Option<String>>,
 }
 
 /// When one attempt reached each of its steps (see [`PhaseTimes`]).
@@ -271,6 +273,16 @@ impl Progress {
     /// The relay host the attempt's answer named, once it has one.
     pub(super) fn relay_host(&self) -> Option<String> {
         self.relay_host.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+
+    fn set_ticket_split(&self, split: Option<&str>) {
+        *self.ticket_split.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+            split.map(str::to_owned);
+    }
+
+    /// The platform's split of the attempt's ticket, when its answer carried one.
+    pub(super) fn ticket_split(&self) -> Option<String> {
+        self.ticket_split.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 
     /// The marks so far.
@@ -475,6 +487,7 @@ async fn attempt(
     };
     step.mark(|marks| marks.answered = Some(Instant::now()));
     step.set_relay_host(answer.relay.host_str());
+    step.set_ticket_split(answer.server_timing.as_deref());
     let grant = answer
         .grant
         .clone()
@@ -1012,6 +1025,16 @@ struct Attempts {
 }
 
 /// One attempt's route line and phases line.
+/// `line` (a phases line, newline-ended) with ` ticket_split=<name:ms,...>` last when the
+/// platform split the ticket, so readers that take the earlier fields by key read it as before.
+pub(super) fn with_ticket_split(mut line: String, split: Option<&str>) -> String {
+    if let Some(split) = split {
+        let at = line.len() - usize::from(line.ends_with('\n'));
+        line.insert_str(at, &format!(" ticket_split={split}"));
+    }
+    line
+}
+
 fn log_attempt(
     plan: &DialPlan,
     number: u32,
@@ -1023,13 +1046,16 @@ fn log_attempt(
     let outcome = failure.map(|f| f.step);
     let detail = failure.map(|f| f.detail.as_str());
     (plan.log)(route_line(&plan.machine, phase, outcome, detail, elapsed));
-    (plan.phases)(phases_line(
-        &plan.machine,
-        PhasesOf::Attempt(phase),
-        outcome,
-        step.times(),
-        elapsed,
-        step.relay_host().as_deref(),
+    (plan.phases)(with_ticket_split(
+        phases_line(
+            &plan.machine,
+            PhasesOf::Attempt(phase),
+            outcome,
+            step.times(),
+            elapsed,
+            step.relay_host().as_deref(),
+        ),
+        step.ticket_split().as_deref(),
     ));
     // Only an attempt that got its answer built routes to name.
     let marks = step.marks();
