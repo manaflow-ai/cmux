@@ -1003,7 +1003,7 @@ pub(super) fn named_machines(
     host: Option<&str>,
 ) -> Option<std::collections::BTreeSet<String>> {
     let host = host.map(str::trim).filter(|h| !h.is_empty()).map(str::to_ascii_lowercase);
-    let from_patterns = if patterns.is_empty() {
+    let from_patterns: Option<std::collections::BTreeSet<String>> = if patterns.is_empty() {
         None
     } else {
         patterns
