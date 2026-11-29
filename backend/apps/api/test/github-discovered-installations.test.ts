@@ -51,8 +51,7 @@ const link = async (bearer: string, team: string, opts: { orgInstalled: boolean 
   await inDO(testEnv.CONNECTION_DO.get(testEnv.CONNECTION_DO.idFromName(team)), async (instance) => {
     instance.http = gh.http
     // Each test starts with no discovery remembered (a fresh object would have none).
-    instance.ghDiscovery?.clear()
-    instance.ghRepoRefresh?.clear()
+    instance.ghFinder?.forget()
   })
   const connect = await ops(bearer, team, "integration.connect", { provider: "github", sharing: "private" })
   expect(connect.body.ok, JSON.stringify(connect.body)).toBe(true)
@@ -114,7 +113,7 @@ describe("GitHub App installations the person reaches on GitHub serve their Clou
 
     // An owner installs the App on orgco on GitHub's own page. Within the discovery interval the API asks GitHub again.
     opts.orgInstalled = true
-    await inDO(testEnv.CONNECTION_DO.get(testEnv.CONNECTION_DO.idFromName(t.team)), async (instance) => void instance.ghDiscovery.clear())
+    await inDO(testEnv.CONNECTION_DO.get(testEnv.CONNECTION_DO.idFromName(t.team)), async (instance) => void instance.ghFinder.walks.clear())
     const after = await mint(t.token, { team: t.team, repo: "orgco/private-app", permissions: { contents: "read" } })
     expect(after.status, JSON.stringify(after.body)).toBe(200)
   })
@@ -125,7 +124,7 @@ describe("GitHub App installations the person reaches on GitHub serve their Clou
     // The App's user tokens do not expire: GitHub gave no refresh token, so the API stored no authorization to ask with.
     await inDO(testEnv.CONNECTION_DO.get(testEnv.CONNECTION_DO.idFromName(t.team)), async (instance) => {
       instance.ctx.storage.sql.exec(`DELETE FROM github_user_tokens`)
-      instance.ghDiscovery.clear()
+      instance.ghFinder.walks.clear()
     })
     const { resetUserTokensForTest } = await import("../src/integrations/github-user-tokens.ts")
     resetUserTokensForTest()
@@ -142,7 +141,7 @@ describe("GitHub App installations the person reaches on GitHub serve their Clou
     // change GitHub's webhook does not credit to them (another admin, or All repositories).
     expect((await mint(t.token, { team: t.team, repo: "acme/new", permissions: { contents: "read" } })).status).toBe(403)
     gh.routes["https://api.github.com/user/installations/99/repositories"] = () => ok({ repositories: [{ full_name: "acme/web" }, { full_name: "acme/api" }, { full_name: "acme/new" }] })
-    await inDO(testEnv.CONNECTION_DO.get(testEnv.CONNECTION_DO.idFromName(t.team)), async (instance) => void instance.ghRepoRefresh.clear())
+    await inDO(testEnv.CONNECTION_DO.get(testEnv.CONNECTION_DO.idFromName(t.team)), async (instance) => void instance.ghFinder.repoRefreshes.clear())
     const minted = await mint(t.token, { team: t.team, repo: "acme/new", permissions: { contents: "read" } })
     expect(minted.status, JSON.stringify(minted.body)).toBe(200)
     expect(minted.body).toMatchObject({ repo: "acme/new" })
@@ -170,7 +169,7 @@ describe("GitHub App installations the person reaches on GitHub serve their Clou
     const org = (listed.body.value.connections as Array<any>).find((c) => c.provider === "github" && c.account?.name === "orgco")
     const revoked = await ops(t.token, t.team, "integration.revoke", { connection: org.id })
     expect(revoked.body.ok, JSON.stringify(revoked.body)).toBe(true)
-    await inDO(testEnv.CONNECTION_DO.get(testEnv.CONNECTION_DO.idFromName(t.team)), async (instance) => void instance.ghDiscovery.clear())
+    await inDO(testEnv.CONNECTION_DO.get(testEnv.CONNECTION_DO.idFromName(t.team)), async (instance) => void instance.ghFinder.walks.clear())
     const mints = gh.mints().length
     const refused = await mint(t.token, { team: t.team, repo: "orgco/private-app", permissions: { contents: "read" } })
     expect(refused.status).toBe(403)
