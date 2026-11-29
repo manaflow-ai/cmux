@@ -519,8 +519,8 @@ fn statvfs(path: &Path) -> Option<(u64, u64)> {
     (unsafe { libc::statvfs(c.as_ptr(), &mut s) } == 0)
         // fsblkcnt_t is 32 bits on macOS, 64 on Linux; `u64::from` widens either.
         .then(|| {
-            let frsize = u64::from(s.f_frsize);
-            (u64::from(s.f_blocks) * frsize, u64::from(s.f_bavail) * frsize)
+            let frsize = s.f_frsize;
+            (s.f_blocks * frsize, s.f_bavail * frsize)
         })
 }
 
