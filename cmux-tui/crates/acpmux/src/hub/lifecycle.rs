@@ -378,7 +378,8 @@ impl Hub {
                     ),
                 "not_person",
             ),
-            (!meta.session_env.is_empty(), "session_env"),
+            // A Cloud chat's Claude auth choice keys its entry (`PrewarmShape::claude_auth`).
+            (!crate::claude_cloud_auth::only_auth_choice(&meta.session_env), "session_env"),
             (route.is_some(), "route"),
             (!meta.tools.off.is_empty(), "tools_off"),
             (!meta.additional_directories.is_empty(), "additional_directories"),
@@ -401,7 +402,7 @@ impl Hub {
         };
         // Only a shape with no credential of its own is remembered for a spare or the last-used
         // role: those start with no credential, so they never hold one.
-        let claimable = shaped && credential.is_none();
+        let claimable = shaped && credential.is_none() && meta.session_env.is_empty();
         // Every way out of here (an error, or this future dropped) before
         // `ensure_child` took the entry puts it back or ends it.
         let _claim = pooled.as_ref().map(|id| self.pool_claim_guard(id.clone()));

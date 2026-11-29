@@ -175,6 +175,7 @@ actions, including doctor refusal and terminal MCP denial.
 | `omnibar-click.sh` | Omnibar mouse-down to the frame that shows focus. | - | 2026-10-27 | active |
 | `hover-preload.sh` | Pointer sweep over sidebar rows: hover preload wakes and cost. | - | 2026-11-07 | active |
 | `chat-open.sh` | Sidebar click to first content for a chat. | - | 2026-11-03 | active |
+| `chat-open-nightly.sh` | Read-only readback of an installed NIGHTLY on a fleet Mac: its commit, 24 h of `chat-open` lines (painted ms, not loaded in 10 s with `last_step`), the loading view's give-up lines, "cannot reach acpmux" by hour, and acpmux's read of each chat's last turn (10 s cap). Writes `artifacts/chat-open-nightly.{json,md}`. | Leo 2026-11-28, "it mostly just doesnt load" | 2026-11-29 | active |
 | `action-trace.sh` | Each user action's spans (launch, send to first token paint, chat switch, new chat) against its speed-of-light floor, from the daemon's Chrome trace (`CMUX_TRACE_FILE`): the trace JSON and one `ACTION-GAP name dur_us floor_us gap_us` line per span; `--burn=N` for duress. | Leo 2026-11-25, speed of light | 2026-11-25 | active |
 | `pane-compile-cef.sh` | Whether the agent pane's ES-module code cache is consumed on a reload in cmux NEXT's CEF, its compiles and FCP (`--build-at=SHA` per arm). | - | 2026-11-23 | active |
 | `pane-compile-cef-ab.sh` | Both arms of the pane-compile A/B (`--before=SHA --after=SHA`) built and measured in one step on one Mac, interleaved; `ab.json` holds each arm's medians. | - | 2026-11-26 | active |
@@ -399,6 +400,7 @@ actions, including doctor refusal and terminal MCP denial.
 
 | name | what it measures | ticket / owner | last touched | status |
 |---|---|---|---|---|
+| `ci-identical-reruns.py` | Runner-minutes in a window spent on a job whose (workflow, job, input key) had already passed earlier: the ceiling for skip-on-passed-key. Key: job_input_fingerprint, else tree SHA, else run id; reads the controller's timing feed, fleet jobs and run feed, no GitHub calls. | goal ci-runner-min-per-day-50k | 2026-11-25 | active |
 | `workspace-factory.sh` | Throwaway per-job workspace from a read-only seed vs today's step workspaces, one real SwiftPM prebuild (bench workspace-factory). | hq RFD 0005 | 2026-11-17 | active |
 | `workspace-factory` | `wsfactory`, the std-only Rust factory the script builds: seed publish/verify, create, destroy, reconcile. | hq RFD 0005 | 2026-11-17 | active |
 | `ci140-unmapped` | `unmapped.py`: PR job minutes the ci140 reuse measurement could not map to a head SHA, by reason, workflow, job and event, plus a minutes-weighted API sample of their real head SHAs: new head vs the same input as an earlier green. | goal ci-min-per-pr-140 | 2026-11-27 | active |
