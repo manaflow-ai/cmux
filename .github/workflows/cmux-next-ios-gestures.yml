@@ -82,7 +82,9 @@ jobs:
       DETACH: ${{ vars.CI_IOS_GESTURES_DETACH || '1' }}
       REPORT_CHECK: Gesture conflicts (fleet simulator verdict)
     steps:
-      # Only the composite action's folder: the step runs on a fleet Mac, not here.
+      # The composite action and the scripts the step starts: the suite runs on a fleet Mac or an ios-live slot,
+      # not here. #67988 started scripts/ci/ios_sim_run.py without adding it, and every run that reached the step
+      # failed with "can't open file" (46288636077); tests/test_ci_sparse_checkout_runs.py holds the class.
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
@@ -90,6 +92,8 @@ jobs:
             .github/actions/fleet-client
             .gitmodules
             scripts/ci/fleet_client_fetch.py
+            scripts/ci/ios_sim_run.py
+            scripts/ios-live/
           sparse-checkout-cone-mode: false
 
       # A gateway Mac's own ~/.local/bin/cmux-ci can predate --detach; the controller's client
@@ -129,7 +133,9 @@ jobs:
             detach=(--repo "$GITHUB_REPOSITORY" --report-check "$REPORT_CHECK" --detach)
           fi
           status=0
-          "$client" run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --ref "$REF" --timeout 5400 --sim-features none \
+          # A warm ios-live slot first (minutes, no queue), the fleet (detached as above) when no slot is free or this
+          # runner has no `reach` (scripts/ci/ios_sim_run.py; Leo, 2026-11-29: "ios takes priority on ios").
+          python3 -I scripts/ci/ios_sim_run.py --client "$client" --ref "$REF" --timeout 5400 --sim-features none \
             --arg test --arg ui=GestureConflictUITests ${detach[@]+"${detach[@]}"} 2>&1 | tee "$log" || status=${PIPESTATUS[0]}
           if [[ ${#detach[@]} -gt 0 && "$status" == 0 ]] && grep -q ') detached; check run' "$log"; then
             # Submitted: the controller posts "$REPORT_CHECK" on the head when the step ends; no runner waits.
