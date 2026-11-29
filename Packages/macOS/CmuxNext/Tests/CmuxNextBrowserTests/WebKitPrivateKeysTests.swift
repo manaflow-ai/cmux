@@ -26,8 +26,10 @@ import WebKit
         }
     }
 
-    @Test func turningVisitedLinksOffSticks() {
+    /// A bare web view's default depends on its process (off outside an app); the switch sets both ways.
+    @Test func theVisitedLinksSwitchSetsBothWays() {
         let webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        #expect(CheckedKVC.set("addsVisitedLinks", to: true, on: webView))
         #expect((CheckedKVC.get("addsVisitedLinks", of: webView) as? NSNumber)?.boolValue == true)
         #expect(CheckedKVC.set("addsVisitedLinks", to: false, on: webView))
         #expect((CheckedKVC.get("addsVisitedLinks", of: webView) as? NSNumber)?.boolValue == false)

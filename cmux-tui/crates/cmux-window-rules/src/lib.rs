@@ -71,6 +71,9 @@
 //!   last tab closed: it closes; its terminal was lost: it gets a new one).
 //! - [`update_idle`]: whether Update When Idle installs a staged app update
 //!   now, or why it waits (input, a running turn, an unsent draft).
+//! - [`onboarding_first_run`]: the first run's project scan ranking and
+//!   folder rules, the Set Up card's launch route and Chief form, the
+//!   Opacity slider's step and the classic migration's next step.
 //! - [`naming`]: the names a workspace takes (from a moved tab, its front
 //!   tab while no one named it, Name from Activity's prompt and reply).
 //! - [`onboarding_steps`]: the onboarding window's Computer Use step (which
@@ -109,6 +112,7 @@ pub mod notification_policy;
 pub mod notification_rings;
 pub mod notifications;
 pub mod onboarding;
+pub mod onboarding_first_run;
 pub mod onboarding_steps;
 pub mod remote;
 pub mod restore;
