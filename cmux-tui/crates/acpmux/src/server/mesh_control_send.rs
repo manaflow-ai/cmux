@@ -4,6 +4,7 @@
 use super::*;
 use crate::mesh::{HubError, Sender};
 use crate::mesh_control::{Command, ControlRequest, MeshControlRelay, Recipient};
+use cmux_json::JsonSet as _;
 use std::time::Duration;
 
 fn recipient(value: &Value) -> Result<Recipient, RpcError> {
@@ -39,11 +40,102 @@ fn start_params(params: &Value, answer: &str) -> Result<serde_json::Map<String, 
 
 fn error(error: HubError) -> RpcError {
     let code = error.code.as_deref().unwrap_or("mesh.unavailable");
-    RpcError::new(-32000, error.message.clone()).with_data(json!({
+    let mut data = json!({
         // A hub's 5xx or 429 passes too, as `mesh_retry::transient` says.
-        "reason": code, "candidates": error.candidates,
-        "retryable": crate::mesh_retry::transient(&error, false),
-    }))
+        "reason": code, "retryable": crate::mesh_retry::transient(&error, false),
+    });
+    // Only an ambiguous name has candidates; a `null` there read as "no machine fit"
+    // (2026-11-29, `new --machine auto`).
+    if let Some(candidates) = error.candidates {
+        data.set("candidates", candidates);
+    }
+    RpcError::new(-32000, error.message.clone()).with_data(data)
+}
+
+/// What a `new` through the hub asked for: the machine it named, or `auto` and the pick's
+/// choice (`autoPlace`, `cli/place.rs`). Read before the meta is stripped for the peer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Asked {
+    pub(super) host: String,
+    pub(super) auto: bool,
+}
+
+impl Asked {
+    pub(super) fn of(params: &Value, host: &str) -> Self {
+        let auto = params.pointer("/_meta/acpmux/autoPlace").and_then(Value::as_bool) == Some(true);
+        Self { host: host.to_owned(), auto }
+    }
+
+    /// The field and value it matched on, worded as `dead_letters::asked_as` words a send's
+    /// target (`machine `X``), so a refusal names what was asked for one way everywhere.
+    fn asked_as(&self) -> String {
+        if self.auto {
+            format!("machine `auto` (the pick chose `{}`)", self.host)
+        } else {
+            format!("machine `{}`", self.host)
+        }
+    }
+
+    fn json(&self) -> Value {
+        if self.auto {
+            json!({"machine": "auto", "picked": self.host})
+        } else {
+            json!({"machine": self.host})
+        }
+    }
+}
+
+/// A start through the hub that the hub did not pass on, worded so a caller can act: what was
+/// asked (`asked`, `askedAs`), what it matched on (`matched`: a machine the mesh book reaches
+/// only through the hub), why it failed, whether that is the team's hub and not the machine
+/// (`teamWide`), and what would have taken it (`wouldTake`). Before, a hub outage read
+/// `{"reason":"mesh.unavailable","retryable":true,"candidates":null}` and named nothing, for a
+/// machine `machine ls` listed as connected (2026-11-29, four `new`s from a coordinator).
+pub(super) fn start_error(e: HubError, asked: &Asked) -> RpcError {
+    let host = asked.host.as_str();
+    let code = e.code.clone().unwrap_or_else(|| "mesh.unavailable".to_owned());
+    let retryable = crate::mesh_retry::transient(&e, false);
+    // A failure that passes (a 5xx, a 429, no answer) is the hub's: `host` was never asked, and
+    // every machine reached only through the hub fails the same way until it answers.
+    let team_wide = retryable;
+    let matched = format!(
+        "`{host}` is reached only through the mesh hub (`via: hub` in `acpmux machine ls`), so \
+         the start went to the hub's start control for it"
+    );
+    let why = if team_wide {
+        format!(
+            "the mesh hub failed before it passed the start to `{host}` ({}); this is the team's \
+             hub, not `{host}`: every machine reached only through it fails the same way until \
+             it answers",
+            e.message
+        )
+    } else {
+        format!("the mesh hub refused the start for `{host}` ({code}): {}", e.message)
+    };
+    let mut would_take = vec![
+        "`--machine local` (this machine)".to_owned(),
+        "a machine linked directly (an `acpmux machine ls` row without `via: hub`)".to_owned(),
+    ];
+    if team_wide {
+        would_take.push("this same `new` once the hub answers (it is retryable)".to_owned());
+    }
+    let message = format!(
+        "not started on {host}: {why}. Asked for {}; would take it: {}",
+        asked.asked_as(),
+        would_take.join(", ")
+    );
+    let mut data = json!({
+        "reason": code, "peer": host, "via": "hub", "route": "hub",
+        "asked": asked.json(), "askedAs": asked.asked_as(), "matched": matched, "why": why,
+        "teamWide": team_wide, "wouldTake": would_take, "retryable": retryable,
+    });
+    if let Some(status) = e.status {
+        data.set("hubStatus", json!(status));
+    }
+    if let Some(candidates) = e.candidates {
+        data.set("candidates", candidates);
+    }
+    RpcError::new(-32000, message).with_data(data)
 }
 
 /// Mesh controls come from this daemon's own local socket, never from a remote-controlled turn.
@@ -167,6 +259,7 @@ async fn start_through(
     local_only(hub, conn)?;
     let mesh =
         hub.mesh.get().ok_or_else(|| RpcError::new(-32000, "mesh relay is not configured"))?;
+    let asked = Asked::of(params, host);
     let mut p = params.clone();
     super::peer_forward::strip_new_meta(&mut p);
     let meta = p.pointer("/_meta/acpmux");
@@ -211,8 +304,8 @@ async fn start_through(
             crate::mesh_control::submit(&relay, &request)
         })
         .await
-        .map_err(error)?;
-        let receipt = settled(mesh.as_ref(), receipt, until).await?;
+        .map_err(|e| start_error(e, &asked))?;
+        let receipt = settled(mesh.as_ref(), receipt, until, &asked).await?;
         started(receipt, host, name.as_deref(), &key)
     }
     .await;
@@ -237,6 +330,7 @@ async fn settled(
     mesh: &dyn crate::mesh::MeshHub,
     mut receipt: crate::mesh::Receipt,
     until: tokio::time::Instant,
+    asked: &Asked,
 ) -> Result<crate::mesh::Receipt, RpcError> {
     while !matches!(receipt.state.as_str(), "delivered" | "refused" | "expired") {
         let left = until.saturating_duration_since(tokio::time::Instant::now());
@@ -253,7 +347,7 @@ async fn settled(
             Ok(next) => receipt = next,
             // Out of time with the start unanswered: say it is pending, with its message id.
             Err(e) if crate::mesh_retry::transient(&e, false) => break,
-            Err(e) => return Err(error(e)),
+            Err(e) => return Err(start_error(e, asked)),
         }
     }
     Ok(receipt)

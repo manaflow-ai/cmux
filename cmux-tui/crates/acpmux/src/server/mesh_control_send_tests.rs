@@ -97,7 +97,7 @@ async fn a_start_rides_out_a_hub_that_fails_to_answer() {
         then: receipt("delivered", Some("s-1")),
     };
     let until = tokio::time::Instant::now() + START_WAIT;
-    let answer = settled(&hub, receipt("leased", None), until).await.unwrap();
+    let answer = settled(&hub, receipt("leased", None), until, &named()).await.unwrap();
     assert_eq!(answer.state, "delivered");
     assert_eq!(answer.detail.as_deref(), Some("s-1"));
     // Out of time, it says the start is pending (with its message id), not unavailable.
@@ -106,7 +106,7 @@ async fn a_start_rides_out_a_hub_that_fails_to_answer() {
         then: receipt("delivered", Some("s-1")),
     };
     let until = tokio::time::Instant::now() + Duration::from_secs(10);
-    let answer = settled(&hub, receipt("leased", None), until).await.unwrap();
+    let answer = settled(&hub, receipt("leased", None), until, &named()).await.unwrap();
     let pending = started(answer, "host-a", Some("w"), "k").unwrap_err();
     assert_eq!(pending.data.unwrap()["reason"], "mesh.start_pending");
 }
@@ -138,4 +138,70 @@ fn a_new_sent_again_resends_its_unsettled_start() {
     slot.note("new:key-2", &pending);
     slot.note("new:key-2", &Ok(json!({"sessionId": "s-1"})));
     assert_eq!(slot.key(), None);
+}
+
+fn named() -> Asked {
+    Asked { host: "cmux23".into(), auto: false }
+}
+
+/// The hub's answer to every start on 2026-11-29 05:4x..06:40Z: `503 mesh.unavailable`.
+fn hub_503() -> HubError {
+    let mut e = HubError::refused("the hub answered 503 mesh.unavailable");
+    e.code = Some("mesh.unavailable".into());
+    e.status = Some(503);
+    e
+}
+
+/// The four refusals a coordinator saw on 2026-11-29, replayed. Before, each one read
+/// `{"reason":"mesh.unavailable","retryable":true,"candidates":null}` and named nothing: not the
+/// machine, not that the hub (and not the machine) failed, not what would take the start. Now
+/// each names what was asked, what it matched on, why, and what would take it; a team-wide hub
+/// failure never puts the machine into the pick's cooldown (`placement/reach.rs`).
+#[test]
+fn the_four_refusals_of_2026_11_29_name_what_would_take_the_start() {
+    let before = error(hub_503()).data.unwrap();
+    assert_eq!(before, json!({"reason": "mesh.unavailable", "retryable": true}));
+    // 05:4xZ and 06:1xZ: `machine: auto`, the pick chose a machine reached only through the hub.
+    for picked in ["fs-agent-lane-9", "fs-agent-lane-25"] {
+        let params = json!({"_meta": {"acpmux": {"autoPlace": true, "peer": picked}}});
+        let refusal = start_error(hub_503(), &Asked::of(&params, picked));
+        let data = refusal.data.clone().unwrap();
+        assert_eq!(data["asked"], json!({"machine": "auto", "picked": picked}));
+        assert_eq!(data["askedAs"], format!("machine `auto` (the pick chose `{picked}`)"));
+        assert_eq!(data["route"], "hub");
+        assert_eq!(data["peer"], picked);
+        assert_eq!(data["teamWide"], true);
+        assert_eq!(data["retryable"], true);
+        assert_eq!(data["hubStatus"], 503);
+        assert!(data.get("candidates").is_none(), "no null candidates: {data}");
+        assert!(data["wouldTake"][0].as_str().unwrap().contains("--machine local"), "{data}");
+        assert!(refusal.message.contains("this is the team's hub, not"), "{}", refusal.message);
+        assert_eq!(crate::placement::reach::refused_start(&refusal), None, "{picked}");
+    }
+    // 06:3xZ and 06:40Z: `machine: cmux23`, listed connected moments before.
+    for _ in 0..2 {
+        let refusal = start_error(hub_503(), &named());
+        let data = refusal.data.clone().unwrap();
+        assert_eq!(data["asked"], json!({"machine": "cmux23"}));
+        assert_eq!(data["askedAs"], "machine `cmux23`");
+        assert!(data["matched"].as_str().unwrap().contains("`via: hub`"), "{data}");
+        // True: the machine was never asked, and the same start passes once the hub answers.
+        assert_eq!(data["retryable"], true);
+        assert!(refusal.message.starts_with("not started on cmux23: the mesh hub failed"));
+        assert_eq!(crate::placement::reach::refused_start(&refusal), None);
+    }
+}
+
+/// A refusal the hub itself gives (not one that passes) is not retryable and not team-wide.
+#[test]
+fn a_hub_refusal_is_neither_retryable_nor_team_wide() {
+    let mut e = HubError::refused("no such host");
+    e.code = Some("mesh.unknown_recipient".into());
+    e.status = Some(404);
+    let refusal = start_error(e, &named());
+    let data = refusal.data.unwrap();
+    assert_eq!(data["retryable"], false);
+    assert_eq!(data["teamWide"], false);
+    assert_eq!(data["reason"], "mesh.unknown_recipient");
+    assert_eq!(data["wouldTake"].as_array().unwrap().len(), 2, "no retry offered: {data}");
 }
