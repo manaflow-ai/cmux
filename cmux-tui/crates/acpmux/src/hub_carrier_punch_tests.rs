@@ -614,3 +614,117 @@ async fn a_udp_answer_gives_the_public_ip_on_the_punch_port() {
     let found = reflexive::learn(40000, &[], &[at.to_string()]).await;
     assert_eq!(found, Some(("34.118.2.9:40000".parse().unwrap(), reflexive::Learned::UdpIp)));
 }
+
+/// One side of a punch pair across real networks (the netns testbed, two hosts): run by hand,
+/// one process per side, with `PUNCH_PAIR="ROLE BASE RUNS T0 PEERS MODE"` (ROLE dial or
+/// answer, PEERS comma-separated IPs tried on BASE+run, T0 the unix second both start, MODE
+/// claim or legacy). Prints one JSON line per run: whether a Noise-initiator end and a
+/// responder end met on one connection. `legacy` is the pre-claim rule (every accepted
+/// connection is the responder's), so one harness reads before and after.
+#[tokio::test]
+#[ignore = "a measurement run by hand across two network namespaces or hosts"]
+async fn punch_pair_side() {
+    use tokio::io::AsyncReadExt;
+    let spec = std::env::var("PUNCH_PAIR").expect("PUNCH_PAIR");
+    let f: Vec<&str> = spec.split_whitespace().collect();
+    let [role, base, runs, t0, peers, mode] = f.as_slice() else { panic!("PUNCH_PAIR fields") };
+    let (dial, claim) = (*role == "dial", *mode == "claim");
+    let (base, runs, t0): (u16, u16, f64) =
+        (base.parse().unwrap(), runs.parse().unwrap(), t0.parse().unwrap());
+    for run in 0..runs {
+        let port = base + run;
+        let toward: Vec<SocketAddr> =
+            peers.split(',').map(|ip| SocketAddr::new(ip.parse().unwrap(), port)).collect();
+        let nonce = claim.then_some(0x1000 + u64::from(run));
+        let start = t0 + f64::from(run) * 6.0;
+        let listener = punch_listener(port).unwrap();
+        let punches = Arc::new(Punches::default());
+        let (tx, mut rx) = tokio::sync::oneshot::channel();
+        let _guard = nonce
+            .map(|n| punches.claim_nonce(n, if dial { Claim::Dial(tx) } else { Claim::Answer }));
+        // The listener: claimed, a dial's connection goes to its punch and an answer's is the
+        // responder's; legacy, every accepted connection is the responder's.
+        let serving = {
+            let punches = punches.clone();
+            tokio::spawn(async move {
+                while let Ok(Ok((mut tcp, _))) =
+                    tokio::time::timeout(Duration::from_secs(5), listener.accept()).await
+                {
+                    let Some(n) = nonce else { return Some(tcp) };
+                    if preamble_accepted(&tcp).await != Some(n) {
+                        continue;
+                    }
+                    let Some(claimed) = punches.claimed(n) else { continue };
+                    if tcp.write_all(&claim_preamble(n)).await.is_err() {
+                        continue;
+                    }
+                    match claimed {
+                        Claimed::Dial(tx) => {
+                            let _ = tx.send((tcp, toward_any()));
+                            return None;
+                        }
+                        Claimed::Answer => return Some(tcp),
+                    }
+                }
+                None
+            })
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64();
+        tokio::time::sleep(Duration::from_secs_f64((start - now).max(0.0))).await;
+        let opened = open_toward(port, &toward, PUNCH_WINDOW, nonce);
+        // Dial: the initiator's end is its own connect or, claimed, the far side's handed over.
+        // Answer: its own connect or the listener's responder end.
+        let (end, how) = if dial {
+            let (end, how) = tokio::select! {
+                o = opened => (o.map(|(t, _)| t), "connect"),
+                h = &mut rx, if claim => (h.ok().map(|(t, _)| t), "handed"),
+            };
+            match end {
+                None if claim && how == "connect" => {
+                    let late = tokio::time::timeout(Duration::from_secs(1), &mut rx).await;
+                    (late.ok().and_then(|h| h.ok()).map(|(t, _)| t), "handed")
+                }
+                end => (end, how),
+            }
+        } else {
+            let o = opened.await;
+            match o {
+                Some((t, _)) => (Some(t), "connect"),
+                None => (serving.await.ok().flatten(), "accepted"),
+            }
+        };
+        let met = match end {
+            Some(mut t) if dial => {
+                let _ = t.write_all(b"init").await;
+                let mut b = [0u8; 4];
+                matches!(
+                    tokio::time::timeout(Duration::from_secs(3), t.read_exact(&mut b)).await,
+                    Ok(Ok(_))
+                ) && &b == b"resp"
+            }
+            Some(mut t) => {
+                let mut b = [0u8; 4];
+                let ok = matches!(
+                    tokio::time::timeout(Duration::from_secs(3), t.read_exact(&mut b)).await,
+                    Ok(Ok(_))
+                ) && &b == b"init";
+                if ok {
+                    let _ = t.write_all(b"resp").await;
+                }
+                ok
+            }
+            None => false,
+        };
+        println!(
+            "{{\"role\":\"{role}\",\"mode\":\"{mode}\",\"run\":{run},\"how\":\"{how}\",\"met\":{met}}}"
+        );
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+}
+
+fn toward_any() -> SocketAddr {
+    SocketAddr::from(([0, 0, 0, 0], 0))
+}
