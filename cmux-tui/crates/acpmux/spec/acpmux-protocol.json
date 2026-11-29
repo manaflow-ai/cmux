@@ -2032,6 +2032,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/machine_ports_call",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/keys_mint",
       "params": true,
       "result": true
@@ -3599,6 +3605,7 @@
         "autoPlace": true,
         "beforePromptId": true,
         "build": true,
+        "bypassWhy": true,
         "callerKind": true,
         "callerProtocol": true,
         "callerSession": true,
@@ -3664,6 +3671,7 @@
         "resend": true,
         "restricted": true,
         "route": true,
+        "routed": true,
         "senderHarness": true,
         "senderHarnessChecked": true,
         "senderToken": true,
@@ -4460,11 +4468,39 @@
     "CreatedBy": {
       "description": "Who created a session (`hub/created_by.rs`), the shape cmux-tui's\n`workspace.create {created_by}` takes.",
       "properties": {
+        "host": {
+          "description": "The host the create was launched from (`start_gate::host_label` there): this host, or\nthe peer that forwarded it (RFD 0220's workaround ledger).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "kind": {
           "$ref": "#/types/CreatorKind"
         },
+        "lead": {
+          "description": "For an `agent`: the root of `session`'s tree (`Hub::lineage_of`), `session` itself for a\nroot: the lead a bypass is owned by (RFD 0220's NOW row).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "process": {
+          "description": "For a `script`: the program that launched it (`sender_program::find`), e.g.\n`next_autoland`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "session": {
           "description": "The acpmux session whose agent created it; only for `agent`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "via": {
+          "description": "`ssh`: a `script` launched from an ssh login (`ssh HOST acpmux new`), not routed by a\ndaemon (`hub/workaround_ledger.rs`).",
           "type": [
             "string",
             "null"
@@ -5444,14 +5480,22 @@
     },
     "HereDeviceKind": {
       "description": "The kind of device a heartbeat comes from.",
-      "enum": [
-        "mac",
-        "vm",
-        "phone",
-        "web",
-        "other"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "mac",
+            "vm",
+            "phone",
+            "web"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "Also any kind a newer client sends that this daemon doesn't know.",
+          "type": "string"
+        }
+      ]
     },
     "HereKind": {
       "enum": [
