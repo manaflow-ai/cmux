@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_rest)]
 //! What a daemon's log says while the hub carrier asks for its register ticket: a line when it
 //! starts asking, a warn on the first refusal, rate-limited info lines for the refusals after
 //! it (each with the attempt count, the backoff and the last error), and a line when the ticket

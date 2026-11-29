@@ -240,8 +240,6 @@ mod frontend_browser_history;
 mod history_search;
 mod icon_assets;
 mod launch_snapshot;
-#[cfg(unix)]
-pub(crate) mod machine_state_push;
 pub(crate) use launch_snapshot::{
     LAUNCH_SNAPSHOT_FILE, LaunchSnapshotFlush, MAX_LAUNCH_SNAPSHOT_BYTES,
 };
@@ -2181,6 +2179,8 @@ enum Command {
     CloudSelfhostInfo(cloud_conversations::NoParams),
     /// The cloud environment editor; the signed-in person only.
     CloudEnvironment(cloud_conversations::EnvironmentParams),
+    /// The person's own vault (`/v1/vault/env`, `/v1/vault/grants`) for Settings › Environment.
+    VaultEnv(cloud_conversations::EnvironmentParams),
     CloudConversationSnapshot(cloud_conversations::SnapshotParams),
     CloudConversationHistory(cloud_conversations::HistoryParams),
     CloudConversationThread(cloud_conversations::ThreadParams),
@@ -3039,8 +3039,6 @@ const CLIENT_DETACH_WRITE_TIMEOUT: Duration = Duration::from_millis(100);
 const CONNECTION_SURFACE_QUEUE_CAPACITY: usize = 256;
 const CONNECTION_SURFACE_QUEUE_BYTE_CAPACITY: usize = 16 * 1024 * 1024;
 const CONNECTION_SURFACE_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
-const SERVER_SURFACE_WORKER_CAPACITY: usize = 16;
-const SERVER_SURFACE_RETAINED_BYTE_CAPACITY: usize = 16 * 1024 * 1024;
 /// The stack of a resource stream's or a detached wait's worker thread. No
 /// count bounds them: each one's cost is this stack (virtual; the pages it
 /// touches are its RSS), its socket's share of the connection's outbound byte
@@ -3053,11 +3051,14 @@ const RESOURCE_WORKER_STACK_BYTES: usize = 256 * 1024;
 const EVENT_SUBSCRIPTIONS_PER_CLIENT_CAPACITY: usize = 32;
 const EVENT_SUBSCRIPTIONS_SERVER_CAPACITY: usize = 1024;
 
-mod worker_admission;
-pub(crate) use worker_admission::ServerSurfaceOperationAdmission;
-use worker_admission::{
+pub(crate) use crate::worker_admission::ServerSurfaceOperationAdmission;
+use crate::worker_admission::{
     ResourceWorkerAdmission, ResourceWorkerAdmissionError, ResourceWorkerPermit,
     ServerSurfaceAdmissionError, ServerSurfaceBytesPermit,
+};
+#[cfg(test)]
+use crate::worker_admission::{
+    SERVER_SURFACE_RETAINED_BYTE_CAPACITY, SERVER_SURFACE_WORKER_CAPACITY,
 };
 
 mod render_service;

@@ -298,7 +298,8 @@ comes to you."
         let company =
             self.bg_running_in(dir, |r| r.notify && r.id != id && r.subagent.is_none()) > 0;
         let polling = ok && idle && self.bg_own_end_recently(dir, record);
-        let end = TaskEnd { prompt_id, text, provenance, ok, orphan: ended.is_some(), company, polling };
+        let end =
+            TaskEnd { prompt_id, text, provenance, ok, orphan: ended.is_some(), company, polling };
         self.deliver_task_end(session, end, move || {
             if let Err(e) = crate::home_fs::write(&mark, b"") {
                 tracing::warn!(mark = %mark.display(), "a task end was not marked sent: {e}");
@@ -1110,8 +1111,16 @@ mod tests {
         for company in [false, true] {
             assert_eq!(end_hold(true, true, false, true, company, false), Some(None));
             assert_eq!(end_hold(true, false, true, false, company, false), Some(None));
-            assert_eq!(end_hold(true, false, false, false, company, true), None, "a turn may wait on it");
-            assert_eq!(end_hold(false, false, false, true, company, false), None, "a failure wakes");
+            assert_eq!(
+                end_hold(true, false, false, false, company, true),
+                None,
+                "a turn may wait on it"
+            );
+            assert_eq!(
+                end_hold(false, false, false, true, company, false),
+                None,
+                "a failure wakes"
+            );
             assert_eq!(end_hold(false, true, true, true, company, false), None);
         }
         assert_eq!(end_hold(true, false, false, true, true, false), Some(Some(OWN_END_HOLD_MS)));
@@ -1212,15 +1221,22 @@ mod tests {
         drop(inbox);
         // An earlier end of the same command that was handed off (dropped, never shown) is no
         // loop either.
-        std::fs::write(bg_run::notified_path(&dir, "p0"), super::super::bg_handoff::HANDED_OFF_MARK)
-            .unwrap();
+        std::fs::write(
+            bg_run::notified_path(&dir, "p0"),
+            super::super::bg_handoff::HANDED_OFF_MARK,
+        )
+        .unwrap();
         let mut again = ended("p4", &session, 0);
         again.ended_at = Some(now);
         hub.bg_end_to_chat(&session, &dir, &again, None).await;
         {
             let inbox = session.inbox();
             let within = inbox.items.iter().find(|i| i.prompt_id == "bg-done-p4").unwrap().within;
-            assert_eq!(within, Some(crate::hub::inbox::WAKE_DEBOUNCE_MS), "a dropped end is no loop");
+            assert_eq!(
+                within,
+                Some(crate::hub::inbox::WAKE_DEBOUNCE_MS),
+                "a dropped end is no loop"
+            );
         }
         // A build, then its tests: another command, so no loop; it wakes the chat at once.
         let mut chain = ended("p3", &session, 0);

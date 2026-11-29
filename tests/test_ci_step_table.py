@@ -346,6 +346,18 @@ class NightlyGateTest(unittest.TestCase):
         start, why, (jobs, only) = self.landing(["docs/x.md"])
         self.assertNotIn("web-typecheck", only)
 
+    def test_a_workflow_change_runs_the_workflow_shape_guards_on_the_pr_and_the_landing_head(self) -> None:
+        # cmux#58713 (a repeated env block), #57363 and a runs-on without its JIT label each went red only on the
+        # feat-cmux-next push: ci-guards.yml's ci group, which reads every workflow, never ran on the pull request.
+        t = ci_steps.load()
+        paths = [".github/workflows/web-bundle-matrix.yml"]
+        self.assertIn("ci-workflow-shape-guards", ci_steps.route(t, paths, pr_scope=True)["linux"])
+        self.assertIn("ci-workflow-shape-guards", ci_steps.nightly_gate_steps(t, paths))
+        self.assertNotIn("ci-workflow-shape-guards", ci_steps.route(t, ["docs/x.md"], pr_scope=True).get("linux", []))
+        run = t.steps["ci-workflow-shape-guards"].run
+        for test in ("workflows_have_no_repeated_keys", "write_token_jit_label", "no_shallow_dev_fetch"):
+            self.assertIn(test, run)
+
     def test_a_landing_head_that_changes_the_vm_openapi_runs_the_sdk_codegen_check(self) -> None:
         # cmux#63748 and cmux#64283 changed workers/cmux-vm/openapi.json without regenerating the committed clients;
         # cmux-vm-sdk and cmux-vm-clients-rust are push tier, so `cmux VM clients / rust` and `/ sdk` went red on
@@ -581,7 +593,12 @@ PIPELINE_LABEL_GUARD = '!(github.event_name == \'pull_request\' && github.event.
 # adds the label. Unset, the expression reads as PIPELINE_LAND_TIER.
 PIPELINE_LINUX_LAND_TIER = PIPELINE_LAND_TIER.replace(
     "contains(github.event.pull_request.labels.*.name, 'ready-to-land') ||",
-    "(contains(github.event.pull_request.labels.*.name, 'ready-to-land') && (format('{0}', vars.CI_PR_LINUX_AT_LAND) != '1' || (github.event.action == 'labeled' && github.event.label.name == 'ready-to-land'))) ||", 1)
+    "(contains(github.event.pull_request.labels.*.name, 'ready-to-land') && ((format('{0}', vars.CI_PR_LINUX_AT_LAND) != '1' && format('{0}', vars.CI_PR_FULL_AT_LAND) != '1') || (github.event.action == 'labeled' && github.event.label.name == 'ready-to-land'))) ||", 1)
+# CI_PR_FULL_AT_LAND=1 gives the rest of the heavy set (web-browser, ios-runner, ios, mac) the same one-shot rule.
+# Unset, it reads as PIPELINE_LAND_TIER.
+PIPELINE_HEAVY_LAND_TIER = PIPELINE_LAND_TIER.replace(
+    "contains(github.event.pull_request.labels.*.name, 'ready-to-land') ||",
+    "(contains(github.event.pull_request.labels.*.name, 'ready-to-land') && (format('{0}', vars.CI_PR_FULL_AT_LAND) != '1' || (github.event.action == 'labeled' && github.event.label.name == 'ready-to-land'))) ||", 1)
 
 class TableRulesTest(unittest.TestCase):
     def test_the_repository_table_loads(self) -> None:
@@ -1492,7 +1509,7 @@ class SetupTest(unittest.TestCase):
     def test_the_tables_tool_steps_are_push_tier_and_the_workflow_runs_the_pr_tier(self) -> None:
         # web-tests-affected (cmux#63314) is the one pull request tier step with a tool: it runs only the web tests a
         # change reaches, so it exists for the pull request tier; a push runs every web test in the push-tier shards.
-        pr_tier_tool_steps = {"web-tests-affected", "memory-per-item", "vm-image-pins"}  # #62594: the per-PR memory A/B; vm-image-pins: a land_gate (cmux#65143)
+        pr_tier_tool_steps = {"web-tests-affected", "memory-per-item", "vm-image-pins", "api-compat-surface"}  # #62594: the per-PR memory A/B; vm-image-pins: a land_gate (cmux#65143); api-compat-surface: the snapshot check on the PR that changes the schema (cmux#66085)
         for step in ci_steps.load().steps.values():
             if step.job == "linux" and step.needs:
                 self.assertEqual(step.tier, "pr" if step.name in pr_tier_tool_steps else "push", step.name)
@@ -1885,7 +1902,7 @@ class PipelineTest(unittest.TestCase):
                 with self.subTest(picker=name):
                     routed = f"inputs.jobs == '' || contains(fromJSON(inputs.jobs), '{pickers[name]}')"
                     # The picker runs exactly when its job does: the land tier too.
-                    self.assertEqual(job["if"], f"${{{{ ({routed}) && {PIPELINE_LAND_TIER} && {PIPELINE_LABEL_GUARD} }}}}")
+                    self.assertEqual(job["if"], f"${{{{ ({routed}) && {PIPELINE_HEAVY_LAND_TIER} && {PIPELINE_LABEL_GUARD} }}}}")
                     self.assertFalse([s for s in job["steps"] if "ci/run" in s.get("run", "")])
                     self.assertIn(name, wf["jobs"][pickers[name]]["needs"])
                 continue
@@ -1910,7 +1927,7 @@ class PipelineTest(unittest.TestCase):
                 if name in PIPELINE_LAND_TIER_JOBS:
                     # The land tier (#54886's condition and label guard): runs only at the head handed to land.
                     deferred = "!inputs.defer_web_browser && " if name == "web-browser" else ""
-                    tier = PIPELINE_LINUX_LAND_TIER if name == "linux" else PIPELINE_LAND_TIER
+                    tier = PIPELINE_LINUX_LAND_TIER if name == "linux" else PIPELINE_HEAVY_LAND_TIER
                     self.assertEqual(job["if"], f"${{{{ {deferred}({routed}) && {tier} && {PIPELINE_LABEL_GUARD} }}}}")
                 else:
                     self.assertEqual(job["if"], f"${{{{ {routed} }}}}")
@@ -2170,7 +2187,11 @@ class PipelineTest(unittest.TestCase):
             with self.subTest(job=job):
                 self.assertTrue(web_jobs[job]["if"].endswith(
                     "&& (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next') }}"))
-        self.assertEqual(web_jobs["web-tests"]["strategy"]["matrix"]["shard"], ["1/4", "2/4", "3/4", "4/4"])
+        # The shard list is every shard unless a post-merge probe names one (only: web-tests-N, cmux#66350).
+        shard = web_jobs["web-tests"]["strategy"]["matrix"]["shard"]
+        self.assertIn("'[\"1/4\",\"2/4\",\"3/4\",\"4/4\"]') }}", shard)
+        for n in range(1, 5):
+            self.assertIn(f"inputs.only == 'web-tests-{n}' && '[\"{n}/4\"]'", shard)
         pipeline = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
         uploads = {s.get("with", {}).get("name"): s for s in pipeline["jobs"]["linux"]["steps"] if "uses" in s}
         for shard in range(1, 5):

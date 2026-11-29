@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! Adopting a host after a restart reads its chat's log (`open_work`, `last_host_seq`, the
 //! remote env check, the process table). Those reads parse only the records they fold: a long
 //! log is mostly closed turns' agent output (big-red, 2026-10-27: 84 hosted chats, 30 GB of

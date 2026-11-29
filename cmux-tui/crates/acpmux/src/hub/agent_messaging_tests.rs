@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! Agent-to-agent messaging that an agent gets right the first time (round-2 orchestration eval,
 //! 2026-11-08): the session that gave a chat its work sends its next step as a prompt whose reply
 //! answers the send (`inbox.rs` `inbox_route`), a waiting send the receiver's inbox would hold
