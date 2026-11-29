@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxMobileDesign
 import SwiftUI
+import os
 import UIKit
 
 /// One terminal tab inside a workspace (CmuxTabsKit): the model and its
@@ -379,7 +380,13 @@ struct EmbeddedTerminalControllerView: UIViewControllerRepresentable {
 
     func updateUIViewController(_ container: EmbeddedTerminalContainer, context: Context) {
         container.loadViewIfNeeded()
+        // A container that lost the terminal to one gone from the window takes it back.
+        container.adoptIfStranded()
         let controller = container.terminal
+        // Kept by the container: the controller is shared by every page of the tab, and the
+        // one holding it must lay it out for its own page, not for the last page that updated.
+        container.pageInsets = UIEdgeInsets(top: insets.top, left: 0, bottom: insets.bottom, right: 0)
+        container.pageChromeTop = chromeTop ?? insets.top
         guard controller.parent === container else { return }
         controller.setEmbeddedInsets(UIEdgeInsets(top: insets.top, left: 0, bottom: insets.bottom, right: 0))
         // The scrim rides the top bar's collapse inside the same SwiftUI animation, so the
@@ -410,22 +417,99 @@ struct EmbeddedTerminalControllerView: UIViewControllerRepresentable {
 /// those lifetimes, so returning it directly lets an outgoing representable's
 /// delayed teardown detach the controller already used by the incoming page.
 /// Only the child moves; tearing down the old container cannot remove it again.
+private let embeddedContainerLog = Logger(subsystem: "dev.cmux.mobile", category: "terminal-container")
+
 final class EmbeddedTerminalContainer: UIViewController {
     let terminal: TerminalViewController
 
     init(terminal: TerminalViewController) {
         self.terminal = terminal
         super.init(nibName: nil, bundle: nil)
+        Self.containers(of: terminal).add(self)
+    }
+
+    /// Every live container of each terminal, so one leaving the window can hand it on.
+    private static var registry: [ObjectIdentifier: NSHashTable<EmbeddedTerminalContainer>] = [:]
+
+    private static func containers(of terminal: TerminalViewController) -> NSHashTable<EmbeddedTerminalContainer> {
+        let key = ObjectIdentifier(terminal)
+        if let table = registry[key] { return table }
+        registry = registry.filter { !$0.value.allObjects.isEmpty }
+        let table = NSHashTable<EmbeddedTerminalContainer>.weakObjects()
+        registry[key] = table
+        return table
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        // Loading is not showing: a page built off screen (a navigation page restored under
+        // the one shown) leaves the terminal where it is on screen, and takes it as it appears.
+        if !Self.holderIsOnScreen(terminal) { adopt() }
+    }
+
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        // The page coming on screen takes the terminal (the newest of two on screen, as before).
+        if terminal.parent !== self { adopt() }
+    }
+
+    /// Leaving the window with the terminal: a page of the same tab still on screen takes it,
+    /// at once (no SwiftUI update has to come for that page to show its terminal again).
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        guard terminal.parent === self, viewIfLoaded?.window == nil else { return }
+        Self.containers(of: terminal).allObjects
+            .first { $0 !== self && $0.viewIfLoaded?.window != nil }?
+            .adoptIfStranded()
+    }
+
+    /// Takes the terminal back when the container holding it is no longer on screen. One tab
+    /// has one controller; a second page built for it took it in its `viewDidLoad` and kept it
+    /// off screen, and the page on screen drew nothing, or a controller laid out for the
+    /// other page, until the tab was opened again (Aziz, 2026-11-28: "terminal view overlays
+    /// everything").
+    func adoptIfStranded() {
+        guard terminal.parent !== self, viewIfLoaded?.window != nil, !Self.holderIsOnScreen(terminal) else { return }
+        adopt()
+        terminal.view.setNeedsLayout()
+    }
+
+    /// Whether a container on screen holds `terminal` now.
+    static func holderIsOnScreen(_ terminal: UIViewController) -> Bool {
+        terminal.parent?.viewIfLoaded?.window != nil
+    }
+
+    /// The container that held the terminal before this one took it: it gets it back when this
+    /// one goes, even one that never reached a window (a page SwiftUI built and dropped at launch
+    /// left the page on screen with an empty container, a black page).
+    private weak var previousHolder: EmbeddedTerminalContainer?
+    /// This page's insets and chrome line, applied to the terminal whenever this page takes it.
+    var pageInsets: UIEdgeInsets?
+    var pageChromeTop: CGFloat?
+
+    deinit {
+        let terminal = terminal, previous = previousHolder
+        Task { @MainActor in
+            guard terminal.parent == nil else { return }
+            if let previous { previous.adoptIfStranded() } else {
+                EmbeddedTerminalContainer.containers(of: terminal).allObjects
+                    .first { $0.viewIfLoaded?.window != nil }?.adoptIfStranded()
+            }
+        }
+    }
+
+    private func adopt() {
+        embeddedContainerLog.debug("adopt \(ObjectIdentifier(self).debugDescription, privacy: .public) from \(self.terminal.parent.map { ObjectIdentifier($0).debugDescription } ?? "none", privacy: .public) inWindow=\(self.viewIfLoaded?.window != nil, privacy: .public)")
+        if let holder = terminal.parent as? EmbeddedTerminalContainer, holder !== self { previousHolder = holder }
         if terminal.parent != nil {
             terminal.willMove(toParent: nil)
             terminal.view.removeFromSuperview()
             terminal.removeFromParent()
+        } else if terminal.isViewLoaded {
+            // Its last container went away without removing it (its view stayed in that dead tree).
+            terminal.view.removeFromSuperview()
         }
         addChild(terminal)
         terminal.view.translatesAutoresizingMaskIntoConstraints = true
@@ -433,6 +517,10 @@ final class EmbeddedTerminalContainer: UIViewController {
         terminal.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(terminal.view)
         terminal.didMove(toParent: self)
+        // Laid out for this page: a page that held it before left its own insets on it (the
+        // composer and rows sat 26 pt off on a cold launch, over each other on the phone).
+        if let pageInsets { terminal.setEmbeddedInsets(pageInsets) }
+        if let pageChromeTop, terminal.needsChromeTop(pageChromeTop) { terminal.setChromeTop(pageChromeTop) }
     }
 }
 #endif

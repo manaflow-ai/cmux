@@ -49,7 +49,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     let surface = TerminalSurfaceView(frame: .zero)
     /// Embedded: what TabsKit's status bar area (top) and toolbar (bottom,
     /// up to 8 pt above the capsule) cover.
-    private var embeddedInsets = UIEdgeInsets.zero
+    private(set) var embeddedInsets = UIEdgeInsets.zero
     /// Stack bottom <= the chrome's resting line (safe area or toolbar).
     private var stackRestingLimit: NSLayoutConstraint!
     private var tuiTop: NSLayoutConstraint!
