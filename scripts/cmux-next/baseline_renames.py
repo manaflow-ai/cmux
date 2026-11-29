@@ -27,6 +27,16 @@ MOVED_BASELINE_PATHS = {
     # #66779 moved bg_run.rs's runner and its process starts into bg_supervisor.rs; bg_run.rs keeps a file.
     "cmux-tui/crates/acpmux/src/bg_supervisor.rs":
         "cmux-tui/crates/acpmux/src/bg_run.rs",
+    # huge-split-acpmux-hub moved hosts.rs's permission re-ask (2 spawns) into hosts/permission_reask.rs;
+    # hosts.rs keeps a row of 5.
+    "cmux-tui/crates/acpmux/src/hub/hosts/permission_reask.rs":
+        "cmux-tui/crates/acpmux/src/hub/hosts.rs",
+    # huge-split-acpmux-hub moved turns.rs's run_prompt (1 spawn) into turns/run_prompt.rs; turns.rs has none left.
+    "cmux-tui/crates/acpmux/src/hub/turns/run_prompt.rs":
+        "cmux-tui/crates/acpmux/src/hub/turns.rs",
+    # huge-split-acpmux-hub moved turns.rs's pdf attachments root into turns/prompt_blocks.rs.
+    "cmux-tui/crates/acpmux/src/hub/turns/prompt_blocks.rs":
+        "cmux-tui/crates/acpmux/src/hub/turns.rs",
 }
 
 
