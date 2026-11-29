@@ -31,11 +31,11 @@ mod cloud_repo_tools;
 mod cloud_tools;
 mod code_mode;
 mod config;
-mod exec_listing;
 mod customize_kit_tools;
 mod customize_library_tool;
 mod customize_tools;
 mod device_tools;
+mod exec_listing;
 mod keybinding_tools;
 mod keys_tools;
 mod live_code_tools;
@@ -732,7 +732,10 @@ fn serve(global: GlobalArgs, code_mode: bool) -> i32 {
     server.code_mode = code_mode;
     server.computer_use_only = computer_use_only;
     server.allowed = allowed_tools(std::env::var_os(ALLOWED_TOOLS_ENV));
-    server.exec_listings = upstream_listing::default_dir();
+    // Behind acpmux's MCP gateway no notice of this server reaches the client, so a stored first
+    // answer could never be corrected there; the gateway starts a chat from its own kept answers.
+    server.exec_listings = upstream_listing::default_dir()
+        .filter(|_| std::env::var_os(acpmux::mcp_gateway::NO_CLIENT_NOTICES_ENV).is_none());
     server.upstreams = upstream::specs(std::env::var_os(upstream::ENV))
         .into_iter()
         .map(|spec| upstream::Proxied::new(upstream::Upstream::new(spec)))
@@ -743,6 +746,14 @@ fn serve(global: GlobalArgs, code_mode: bool) -> i32 {
         eprintln!("cmux mcp: idle servers keep running: no thread: {error}");
     }
     server.run(io::stdin().lock(), &output)
+}
+
+/// Whether the client of `initialize` `params` lists the tools again on
+/// `notifications/tools/list_changed`: Claude Code does (cmux_exec is always loaded there, and it
+/// re-reads it). Codex and other clients keep their first list, so they never get a stored one.
+fn relists_on_change(params: &Value) -> bool {
+    let name = params.pointer("/clientInfo/name").and_then(Value::as_str).unwrap_or_default();
+    matches!(name.trim().to_ascii_lowercase().as_str(), "claude-code" | "claude code")
 }
 
 /// `cmux mcp tools [--json]`: what `serve` offers and what it leaves out.
@@ -857,9 +868,13 @@ pub(super) struct Server<B> {
     exec_listings: Option<PathBuf>,
     /// A code-mode `tools/list` was answered in this process.
     exec_listed: bool,
-    /// The first answer came from `exec_listings` (its key and tools): `run` works it out again
-    /// once it is sent, and tells the client to list again when it differs.
-    exec_stale: Option<(String, Vec<Value>)>,
+    /// The first answer was not worked out whole (its key, its tools, and whether it is only
+    /// what was known without asking): `run` works it out again once it is sent, and tells the
+    /// client to list again when it differs.
+    exec_stale: Option<(String, Vec<Value>, bool)>,
+    /// The client lists the tools again on `notifications/tools/list_changed` (Claude Code), so
+    /// a stored first answer lasts only until the check after it.
+    relists: bool,
     /// Only cmux Computer Use (`cu_*`, plus `cmux_exec` and `cmux_docs` to
     /// script it): a terminal agent while the cmux tools are off
     /// ([`TERMINAL_AGENT_ENV`]).
@@ -902,6 +917,7 @@ impl<B: Backend> Server<B> {
             exec_listings: None,
             exec_listed: false,
             exec_stale: None,
+            relists: false,
             computer_use_only: false,
             call_cap: None,
             call_meta: None,
@@ -978,6 +994,7 @@ impl<B: Backend> Server<B> {
                 // Codex keeps its own Computer Use first: the folded cu_* tools say so.
                 let defer = acpmux::computer_use::mcp::defers_to_own_computer_use(&params);
                 self.defer = defer;
+                self.relists = relists_on_change(&params);
                 for proxied in &mut self.upstreams {
                     proxied.set_defer(defer);
                 }
@@ -1023,32 +1040,71 @@ impl<B: Backend> Server<B> {
     }
 
     /// The code-mode `tools/list` answer. A `serve` that can tell its client the list changed
-    /// answers its first from the last one stored (`exec_listing`), when there is one, and works
-    /// it out after it is sent ([`Self::check_exec_listing`]); every other answer is worked out
-    /// now, and stored.
+    /// answers its first from the last one stored (`exec_listing`), or with only what it knows
+    /// without asking when none is stored, and works it out after it is sent
+    /// ([`Self::check_exec_listing`]); every other answer is worked out now, and stored.
     fn exec_descriptors(&mut self) -> Vec<Value> {
         let first = !std::mem::replace(&mut self.exec_listed, true);
-        let key = self.exec_listings.as_ref().map(|_| self.exec_key());
+        let key = self.exec_listings.as_ref().and_then(|_| self.exec_key());
+        // Only a client that lists again when told, told only once it is initialized
+        // (`watch::Output::tools_changed`): any other would keep the stored answer for its life.
         if first
             && self.list_changed
+            && self.relists
+            && self.initialized
             && let (Some(dir), Some(key)) = (&self.exec_listings, &key)
             && let Some(tools) = exec_listing::load(dir, key)
         {
-            self.exec_stale = Some((key.clone(), tools.clone()));
+            self.exec_stale = Some((key.clone(), tools.clone(), false));
+            return tools;
+        }
+        // Nothing stored yet (a fresh Cloud VM, a new build): Claude's first turn waits on this
+        // answer, and working it out starts every other server (the hosted one is a round trip
+        // to the platform) and asks the app for its actions. Answer with what is known without
+        // asking, and work the whole one out once it is sent.
+        if first
+            && self.list_changed
+            && self.relists
+            && self.initialized
+            && let (Some(_), Some(key)) = (&self.exec_listings, &key)
+        {
+            let tools = code_mode::descriptors(&self.listed(), self.computer_use_only);
+            self.exec_stale = Some((key.clone(), tools.clone(), true));
             return tools;
         }
         let tools = code_mode::descriptors(&self.list(), self.computer_use_only);
-        if let (Some(dir), Some(key)) = (&self.exec_listings, &key) {
+        if let (Some(dir), Some(key)) = (&self.exec_listings, &key)
+            && self.listed_whole()
+        {
             exec_listing::store(dir, key, &tools);
         }
         tools
     }
 
+    /// The list read the app's actions (a Computer Use only server reads none): an answer worked
+    /// out while the app does not answer lacks every app family, so it is never stored over a
+    /// whole one, nor does it tell the client a whole one changed. (A daemon that does not list
+    /// extension ops answers the same way every time: its list is whole.)
+    fn listed_whole(&self) -> bool {
+        self.computer_use_only || self.actions_loaded
+    }
+
     /// After a stored first answer went out: the answer as it is now, stored, and
     /// `notifications/tools/list_changed` when it is not the one sent.
     fn check_exec_listing(&mut self, output: &watch::Output) {
-        let Some((key, sent)) = self.exec_stale.take() else { return };
+        let Some((key, sent, known_only)) = self.exec_stale.take() else { return };
         let tools = code_mode::descriptors(&self.list(), self.computer_use_only);
+        if !self.listed_whole() {
+            // An answer of only what was known lacks the other servers' tools too: those are
+            // news even while the app does not answer.
+            if known_only && tools != sent {
+                let _ = output.tools_changed();
+            }
+            // The app did not answer: the stored answer, a whole one, stays; the watch tells the
+            // client to list again once the app answers (`watch.rs`). Not checked again here: a
+            // hung app would hold each message up for its read timeout.
+            return;
+        }
         if let Some(dir) = &self.exec_listings {
             exec_listing::store(dir, &key, &tools);
         }
@@ -1059,10 +1115,16 @@ impl<B: Backend> Server<B> {
 
     /// The `exec_listing` key of this chat: its other servers, its client's Computer Use and
     /// whether it offers Computer Use only.
-    fn exec_key(&self) -> String {
-        let upstreams: Vec<(String, String)> =
-            self.upstreams.iter().map(|p| (p.name.clone(), p.prefix.clone())).collect();
-        exec_listing::key(&upstreams, self.defer, self.computer_use_only)
+    ///
+    /// `None` while a call holds one of the servers (its key cannot be read without waiting on
+    /// that call): the answer is then worked out, and not stored.
+    fn exec_key(&self) -> Option<String> {
+        let mut upstreams = Vec::with_capacity(self.upstreams.len());
+        for proxied in &self.upstreams {
+            let inner = proxied.inner.try_lock().ok()?;
+            upstreams.push((proxied.name.clone(), proxied.prefix.clone(), inner.listing_key()));
+        }
+        Some(exec_listing::key(&upstreams, self.defer, self.computer_use_only))
     }
 
     /// Every tool: the daemon operations, the browser host's REPL ops,

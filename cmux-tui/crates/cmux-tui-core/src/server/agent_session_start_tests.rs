@@ -22,6 +22,19 @@ fn an_owner_cloud_start_takes_the_persons_permission_mode() {
     assert_eq!(parsed("bypassPermissions").ok(), Some(false));
 }
 
+/// cmux#66059: a start that names Auto at `session/new` sends no `session/set_mode` (its 5 s wait was the
+/// whole `settle` of a new machine's start); one acpmux refuses is sent again with no mode.
+#[test]
+fn a_named_auto_start_is_sent_again_without_its_mode() {
+    let new = json!({"cwd": "/w", "mcpServers": [], "_meta": {"acpmux": {"mode": "auto", "harness": "claude"}}});
+    assert!(named_auto_mode(&new));
+    let plain = without_named_mode(new);
+    assert!(!named_auto_mode(&plain));
+    assert_eq!(plain.pointer("/_meta/acpmux/harness"), Some(&json!("claude")));
+    assert_eq!(plain.pointer("/_meta/acpmux/mode"), None);
+    assert!(!named_auto_mode(&json!({"_meta": {"acpmux": {"mode": "bypassPermissions"}}})));
+}
+
 /// Lawrence 2026-11-20: "we need to support auto mode for cloud mode for claude harness". A Claude
 /// chat on the caller's own Cloud VM with no pick, under the person's full-access level, moves to
 /// Claude Code's Auto once it started (it keeps Bypass permissions where Claude Code refuses Auto).
@@ -80,13 +93,14 @@ fn timings_name_each_phase_reached() {
         total: Some(1815),
         agent_home: Some(240),
         session_new_warm: Some(false),
+        session_new_unshaped: Some("not_person".to_owned()),
         step: Some("bind"),
     };
     assert_eq!(
         all.wire(),
         json!({"keyed_gate": 1, "acpmux_connect": 2, "acpmux_started": true, "checks": 3,
                "session_new": 1800, "settle": 4, "bind": 5, "total": 1815, "agent_home": 240,
-               "session_new_warm": false})
+               "session_new_warm": false, "session_new_unshaped": "not_person"})
     );
     let gated = StartTimings { keyed_gate: Some(7), total: Some(7), ..Default::default() };
     assert_eq!(gated.wire(), json!({"keyed_gate": 7, "total": 7, "acpmux_started": false}));
@@ -317,6 +331,19 @@ fn a_start_whose_route_cannot_serve_it_names_the_route() {
         assert_eq!(refusal.code(), "agent_session.route_unavailable", "{reason}");
         assert_eq!(data, Some(json!({"reason": reason, "harness": "cmux"})), "{reason}");
     }
+    // The gate that refused rides along as a code; anything but a code is dropped.
+    let gated = LinkError::Rpc(
+        "x".into(),
+        json!({"reason": "route.unavailable", "gate": "claude.team.no_origin"}),
+    );
+    let StartRefused(_, data) = StartRefused::of_session_new(gated).naming(None);
+    assert_eq!(data, Some(json!({"reason": "route.unavailable", "gate": "claude.team.no_origin"})));
+    let prose = LinkError::Rpc(
+        "x".into(),
+        json!({"reason": "route.unavailable", "gate": "Some Text: /home/x"}),
+    );
+    let StartRefused(_, data) = StartRefused::of_session_new(prose).naming(None);
+    assert_eq!(data, Some(json!({"reason": "route.unavailable"})));
     let down = LinkError::Rpc("x".into(), json!({"reason": "route.unavailable"}));
     let StartRefused(refusal, data) = StartRefused::of_session_new(down).naming(None);
     assert_eq!(refusal, Refusal::RouteUnavailable);
@@ -415,6 +442,21 @@ fn only_uncleared_revoked_files_refuse_the_start() {
     assert!(noted.is_none());
 }
 
+/// The pull's note keeps the machine agent's queue wait and bearer mint beside its `ms`, so
+/// the start's `agent_home` names where a slow pull spent its time; nothing else is copied.
+#[test]
+fn the_pull_note_keeps_its_queue_wait_and_mint() {
+    use super::super::agent_session_home_pull::HomePull;
+    let reply = json!({"ok": true, "exit": 0, "ms": 859, "queued_ms": 1100, "mint_ms": 40,
+                       "message": "not copied"});
+    let pull = HomePull::begin(Arc::new(move || reply.clone())).unwrap();
+    let pulled = pull.finish(std::time::Duration::from_secs(5));
+    assert_eq!(
+        pulled.note,
+        json!({"ok": true, "exit": 0, "ms": 859, "queued_ms": 1100, "mint_ms": 40})
+    );
+}
+
 /// A pull that does not answer holds the start no longer than its wait.
 #[test]
 fn a_slow_agent_home_pull_does_not_hold_the_start() {
@@ -472,6 +514,25 @@ fn session_new_warm_reads_the_pool_answer() {
     assert_eq!(of(json!("cold")), Some(false));
     assert_eq!(of(json!("unshaped")), None);
     assert_eq!(super::session_new_warm(&json!({"sessionId": "s"})), None);
+}
+
+/// `session_new_unshaped` names the pool rules an `unshaped` start failed, `unknown` when acpmux
+/// does not say or says something malformed, and nothing for a warm or cold start.
+#[test]
+fn session_new_unshaped_names_the_failed_pool_rule() {
+    let of = |acpmux: Value| {
+        super::session_new_unshaped(&json!({"sessionId": "s", "_meta": {"acpmux": acpmux}}))
+    };
+    let unshaped = |why: Value| of(json!({"startPool": "unshaped", "startPoolWhy": why}));
+    assert_eq!(unshaped(json!("not_person")).as_deref(), Some("not_person"));
+    let both = unshaped(json!("not_person,session_env"));
+    assert_eq!(both.as_deref(), Some("not_person,session_env"));
+    assert_eq!(unshaped(json!("Not Person!")).as_deref(), Some("unknown"));
+    assert_eq!(unshaped(json!(7)).as_deref(), Some("unknown"));
+    assert_eq!(of(json!({"startPool": "unshaped"})).as_deref(), Some("unknown"));
+    assert_eq!(of(json!({"startPool": "warm"})), None);
+    assert_eq!(of(json!({"startPool": "cold"})), None);
+    assert_eq!(super::session_new_unshaped(&json!({"sessionId": "s"})), None);
 }
 
 /// cloud-chat-replies-production, 2026-11-28 02:49Z: a chat started on a Cloud VM ran

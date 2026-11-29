@@ -1,7 +1,6 @@
 // Whether two snapshots of a subagent draw the same row in the agent pane's subagent lists: the
-// summary card's Subagents tab (SubagentsTab.tsx `listRows`), its Subagents section
-// (SubagentStatusList.tsx `SubagentStatusRow`) and the agents pill's list (AgentsPill.tsx
-// `AgentsPillRow`). Every snapshot acpmux sends is new objects, so a row memoized on its agent by
+// summary card's Subagents tab (SubagentsTab.tsx `listRows`) and its Subagents section
+// (SubagentStatusList.tsx `SubagentStatusRow`). Every snapshot acpmux sends is new objects, so a row memoized on its agent by
 // reference drew again on every snapshot, every row of the list, though nothing it shows changed. A
 // row compares the fields it draws instead, by this one table over every field of a Subagent: a new
 // field fails to compile here until it is classed as drawn (compared) or not (null).

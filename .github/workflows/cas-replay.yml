@@ -120,7 +120,9 @@ jobs:
 
       - name: Build cas-replay
         working-directory: cmux-tui
-        run: cargo build --release --locked -p cmux-cas --bin cas-replay
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo build --release --locked -p cmux-cas --bin cas-replay
 
       - name: Stage cas-replay and provenance manifest
         env:
@@ -231,7 +233,9 @@ jobs:
 
       - name: cargo test -p cmux-cas
         working-directory: cmux-tui
-        run: cargo test -p cmux-cas --locked
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo test -p cmux-cas --locked
 
       - name: Download cas-replay executable from R2
         if: needs.cas_replay_build.outputs.artifact_transport == 'r2'
@@ -272,7 +276,7 @@ jobs:
             ${{ runner.temp }}/cas-replay-w1/rows.jsonl
             ${{ runner.temp }}/w1.json
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 3
 
   b1:
     name: cas/1 replay, row B1 (DerivedData seed restore bytes)
@@ -333,7 +337,7 @@ jobs:
             ${{ runner.temp }}/cas-replay-b1/rows.jsonl
             ${{ runner.temp }}/b1.json
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 3
 
   u2:
     name: cas/1 replay, row U2 (Mac update bytes, 20 NIGHTLYs behind)
@@ -430,7 +434,7 @@ jobs:
         run: mkdir -p "$RUNNER_TEMP/u2-marker" && cp "$RUNNER_TEMP/u2.json" "$RUNNER_TEMP/u2-marker/"
 
       - name: Save the marker
-        if: github.event_name == 'push' && steps.seen.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.seen.outputs.cache-hit != 'true'
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ${{ runner.temp }}/u2-marker
@@ -445,7 +449,7 @@ jobs:
             ${{ runner.temp }}/cas-replay-u2/rows.jsonl
             ${{ runner.temp }}/u2.json
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 3
 
   a1:
     name: cas/1 replay, row A1 (acpmux update bytes per published build)
@@ -490,7 +494,7 @@ jobs:
           SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          git fetch --no-tags --depth=1 origin "$SHA"
+          git fetch --no-recurse-submodules --no-tags --depth=1 origin "$SHA"
           git checkout "$SHA" -- scripts/cas tests/test_cas_acpmux_update_replay.py cmux-tui/crates/cmux-cas
 
       - name: Test the replay driver
@@ -515,7 +519,9 @@ jobs:
       - name: Build cas-replay
         if: steps.seen.outputs.cache-hit != 'true'
         working-directory: cmux-tui
-        run: cargo build --release --locked -p cmux-cas --bin cas-replay
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo build --release --locked -p cmux-cas --bin cas-replay
 
       - name: Replay the newest published acpmux builds (A1)
         if: steps.seen.outputs.cache-hit != 'true'
@@ -531,7 +537,7 @@ jobs:
         run: mkdir -p "$RUNNER_TEMP/a1-marker" && cp "$RUNNER_TEMP/a1.json" "$RUNNER_TEMP/a1-marker/"
 
       - name: Save the marker
-        if: github.event_name == 'push' && steps.seen.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.seen.outputs.cache-hit != 'true'
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ${{ runner.temp }}/a1-marker
@@ -546,4 +552,4 @@ jobs:
             ${{ runner.temp }}/cas-replay-a1/rows.jsonl
             ${{ runner.temp }}/a1.json
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 3
