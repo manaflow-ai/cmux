@@ -46,12 +46,6 @@ class BlindSpots(unittest.TestCase):
         self.temp.mkdir()
         self.bin = self.root / "bin"
         self.bin.mkdir()
-        # env.sh logs only through 2026-11-22 (it switches off at 2026-11-23 00:00 UTC): a date pinned inside that
-        # window, so these tests check the hook rather than today's clock. The switch-off tests write their own.
-        self.write_exe("date", f"""#!/bin/sh
-            [ "$*" = "-u +%Y%m%d%H" ] && {{ echo 2026112213; exit 0; }}
-            exec {shutil.which("date")} "$@"
-            """)
         # A gh that answers `gh api rate_limit` like GitHub and anything else with "ok".
         self.write_exe("gh", """#!/bin/sh
             case "$*" in
@@ -188,20 +182,18 @@ class BlindSpots(unittest.TestCase):
         self.assertEqual(out[2:4], ["file", "file"])
         self.assertTrue(out[4].startswith("/"), out)
 
-    def test_the_log_stays_on_through_2026_11_22_and_then_switches_off(self) -> None:
+    def test_the_log_stays_on_at_any_hour(self) -> None:
+        # It used to switch itself off between windows (2026-11-23, 11-28 20:00 UTC); now only the repository
+        # variable API_CALL_LOG=off, read by each workflow's BASH_ENV, turns it off.
         real_date = shutil.which("date")
-        # Off from 2026-11-23, on again for 2026-11-28 12:00 to 20:00 UTC (the token-hour attribution window).
-        for hour, on in (("2026112213", True), ("2026112300", False), ("2026112811", False), ("2026112812", True),
-                         ("2026112819", True), ("2026112820", False), ("2026112900", False),
-                         ("2026112905", False), ("2026112906", True), ("2026112913", True), ("2026112914", False)):
+        for hour in ("2026112213", "2026112300", "2026112820", "2027010100"):
             with self.subTest(hour=hour):
-                # A date that answers env.sh's `date -u +%Y%m%d%H` with this hour, and anything else as usual.
                 self.write_exe("date", f"""#!/bin/sh
                     [ "$*" = "-u +%Y%m%d%H" ] && {{ echo {hour}; exit 0; }}
                     exec {real_date} "$@"
                     """)
                 done = self.step("gh api repos/o/r/pulls/1 >/dev/null")
-                self.assertEqual(bool([c for c in self.lines(done) if "pulls" in c[-1]]), on, done.stderr)
+                self.assertTrue([c for c in self.lines(done) if "pulls" in c[-1]], done.stderr)
                 shutil.rmtree(self.temp / "api-call-log", ignore_errors=True)
 
 
