@@ -4,6 +4,7 @@ import { isEditRow } from "./turnChanges/sessionRows";
 import { LIVE_THINKING, THINKING, WORKING } from "./conversation/turns";
 import { PULSE_FIELDS } from "./conversation/liveLinePulse";
 import { workEnds } from "./conversation/waterfallSpans";
+import { sameLiveWait, type LiveWait } from "./conversation/liveWait";
 
 export const NO_ROWS: readonly AcpmuxRow[] = [];
 
@@ -37,6 +38,15 @@ export function sameReferenceScope(previous: ReferenceScope | undefined, next: R
   );
 }
 
+/// The fields turns.ts shapes as a new object on every snapshot, compared by what they say. The live
+/// line's `liveWait` was a fresh `{ kind, step }` on each streamed event, so under a stream the line's
+/// frame drew again on every one (277 of 277 events in bench/composer-typing.bench.ts stream mode,
+/// while a key was typed in each) though its words had not changed; its content's memo
+/// (ThinkingRow.tsx) already compared it by `sameLiveWait`.
+const SAME_FIELD: Readonly<Record<string, (before: unknown, after: unknown) => boolean>> = {
+  liveWait: (before, after) => sameLiveWait(before as LiveWait | undefined, after as LiveWait | undefined),
+};
+
 /// Whether two rows hold the same value in every own field (one level deep), past `heard`'s.
 function sameFields(previous: AcpmuxRow, next: AcpmuxRow, heard?: ReadonlySet<string>): boolean {
   if (previous === next) return true;
@@ -45,7 +55,10 @@ function sameFields(previous: AcpmuxRow, next: AcpmuxRow, heard?: ReadonlySet<st
   const keys = Object.keys(after);
   return (
     keys.length === Object.keys(before).length &&
-    keys.every((key) => heard?.has(key) || Object.is(before[key], after[key]))
+    keys.every(
+      (key) =>
+        heard?.has(key) || Object.is(before[key], after[key]) || (SAME_FIELD[key]?.(before[key], after[key]) ?? false),
+    )
   );
 }
 
