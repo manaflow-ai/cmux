@@ -319,7 +319,20 @@ impl Hub {
             let description =
                 Some(h.description.unwrap_or_else(|| "a wait its harness ran".into()));
             let cwd = Some(PathBuf::from(&h.cwd)).filter(|p| p.is_dir());
-            match hub.bg_start(session, &h.command, cwd, description, true, false, None).await {
+            match hub
+                .bg_start(
+                    session,
+                    &h.command,
+                    cwd,
+                    description,
+                    true,
+                    false,
+                    None,
+                    None,
+                    crate::session_budget::TaskClass::Task,
+                )
+                .await
+            {
                 Ok(_) => tracing::info!(
                     session = %session.id, command = %h.command,
                     "handed a harness wait to the daemon: it notifies the chat when it ends"
