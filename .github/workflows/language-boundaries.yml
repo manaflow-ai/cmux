@@ -49,7 +49,6 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
           sparse-checkout: |
-            /.gitmodules
             scripts/ci/language_boundaries.py
             .github/language-boundaries.toml
           sparse-checkout-cone-mode: false
