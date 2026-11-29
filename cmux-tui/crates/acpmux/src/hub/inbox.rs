@@ -247,9 +247,7 @@ pub(super) struct Item {
     pub(super) prompt_id: String,
     /// The notice that carried it, once one went in: a resend answers with its outcome.
     pub(super) notice: Option<String>,
-    /// That notice's answer, once it ended (an `inbox_answered` record): a resend's answer.
-    /// Shared: every message a notice carried holds that notice's one answer, not a copy each
-    /// (a restart's restore cloned it per message: 167 MB of 709 MB sampled at start).
+    /// That notice's answer, once it ended (an `inbox_answered` record), one shared by its messages.
     pub(super) answered: Option<std::sync::Arc<super::queue::Answer>>,
     pub(super) thread: String,
     /// Its sender's name, and its session when it has one here (`sender_session`).
@@ -258,10 +256,7 @@ pub(super) struct Item {
     /// The session that asked, as the daemon bound the send (`question_replies::asker_of`): the
     /// only one its reply goes back to. None for a sender no caller token proved.
     pub(super) asker: Option<String>,
-    /// Additive, daemon-derived sender identity. Old records derive this on restore and are not
-    /// rewritten.
-    /// Shared across the messages from one sender (`restore_inbox` interns it): a `Value` copy
-    /// per message held 169 MB of 709 MB sampled at start.
+    /// Additive, daemon-derived sender identity, shared (`intern_sender`); old records derive it.
     pub(super) sender: std::sync::Arc<Value>,
     pub(super) class: PromptClass,
     /// A report of work this chat gave (a lane's report, a task's result): it wakes the chat
@@ -1617,16 +1612,16 @@ impl Hub {
             if went_in {
                 inbox.refused_at = 0;
                 inbox.refusals = 0;
-                let answer = if closed { Err(super::queue::closing_error()) } else { result };
-                let shared = std::sync::Arc::new(answer.clone());
+                let answer =
+                    Arc::new(if closed { Err(super::queue::closing_error()) } else { result });
                 for item in inbox.items.iter_mut().filter(|i| ids.contains(&i.prompt_id)) {
-                    item.answered = Some(shared.clone());
+                    item.answered = Some(answer.clone());
                 }
                 for (_, waiter) in waiters {
-                    waiter.send_replace(Some(answer.clone()));
+                    waiter.send_replace(Some(super::queue::Answer::clone(&answer)));
                 }
                 inbox.settled.notify_waiters();
-                Some(answer)
+                Some(Arc::unwrap_or_clone(answer))
             } else if super::steer_end::is_stopped_steer_refused(&result) {
                 // A Stop kept it out of its turn, or took it back unread: no refusal of the agent's,
                 // so no backoff; it goes in as the next turn (`inbox_review`).
@@ -1729,21 +1724,20 @@ impl Hub {
         let Some(ids) = ids.filter(|ids| scanned.is_ok() && !answered && !ids.is_empty()) else {
             return;
         };
-        let answer = if super::queue::closing(session) {
+        let answer = Arc::new(if super::queue::closing(session) {
             Err(super::queue::closing_error())
         } else {
             result.clone()
-        };
+        });
         {
             let mut inbox = session.inbox();
-            let shared = std::sync::Arc::new(answer.clone());
             for item in inbox.items.iter_mut().filter(|i| ids.contains(&i.prompt_id)) {
-                item.answered = Some(shared.clone());
+                item.answered = Some(answer.clone());
             }
             inbox.settled.notify_waiters();
         }
         let mut msg = json!({"noticePromptId": notice_id, "promptIds": ids});
-        match answer {
+        match Arc::unwrap_or_clone(answer) {
             Ok(answer) => {
                 msg.set("answer", answer);
             }
