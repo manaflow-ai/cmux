@@ -30,9 +30,6 @@ pub use running::connect_running;
 mod snapshot_clear;
 pub(crate) mod start_exe;
 pub(crate) use snapshot_clear::clear_peer_snapshots;
-mod router_owner;
-pub(crate) use router_owner::router_owner_path;
-use router_owner::{ensure_router, release_router};
 mod app_orphan;
 pub(crate) use app_orphan::in_dev_bundle;
 #[cfg(unix)]
@@ -126,6 +123,7 @@ pub(crate) use crate::term_sender;
 use stop_causes::next_signal;
 use stop_causes::{AbortOnDrop, store_asks_to_stop};
 pub use stop_causes::{EXIT_REPAIR, exit_status};
+pub(crate) mod owner_relaunch;
 #[cfg(target_os = "linux")]
 mod restart_backoff;
 pub(crate) mod unused_exit;
@@ -516,23 +514,24 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         }
     }
     #[cfg(unix)]
-    let unix_listener = match (handed.unix(&socket_path()), taken_over.unix) {
+    let unix_listener = match (
+        handed.unix(&socket_path()),
+        taken_over.unix.map(|l| listener_handover::usable(l, &socket_path())),
+    ) {
         (Some(listener), _) => listener,
-        (None, Some(l))
-            if listener_handover::serves_path(&l, &socket_path())
-                && socket_path().exists()
-                && l.set_nonblocking(true).is_ok() =>
-        {
+        (None, Some(Ok(l))) => {
             tracing::info!(
                 "serving {} handed over by the previous daemon",
                 socket_path().display()
             );
             tokio::net::UnixListener::from_std(l)?
         }
-        // A handed listener this start does not serve is closed before it binds: kept open, it
-        // answers the connect that looks for a live daemon at the socket.
-        other => {
-            drop(other);
+        // A handed listener this start does not serve is closed (`usable` drops it) before it
+        // binds: kept open, it answers the connect that looks for a live daemon at the socket.
+        (None, other) => {
+            if let Some(Err(why)) = other {
+                tracing::warn!("the handed-over listener is not served ({why}); binding instead");
+            }
             let ours_or_gone = listener_handover::listener_is_ours_or_gone;
             crate::server::bind_daemon_unix(&socket_path(), ours_or_gone).await?
         }
@@ -590,13 +589,6 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // Under systemd's watchdog: pings only while this socket answers hello (`daemon/watchdog.rs`).
     #[cfg(target_os = "linux")]
     watchdog::start(socket_path());
-    // The local CodeRouter relay (crate cmux-coderouter): `cmux-router` and `local-coderouter`
-    // routes read its port and mint keys from it. Opt-in (the cmux app sets ACPMUX_LOCAL_ROUTER=1).
-    // Its owner ties the router's life to this daemon (daemon/router_owner.rs: the owner FIFO,
-    // shared with the agent hosts, on Unix; a kill-on-close job on Windows).
-    if std::env::var("ACPMUX_LOCAL_ROUTER").as_deref() == Ok("1") {
-        ensure_router();
-    }
     // The dashboard and WebSocket always run. First run picks a loopback port
     // and a random token and saves both, so the URL is stable afterwards.
     // The token is mandatory (plans/cmux-next/identity.md section 4): a saved
@@ -1421,6 +1413,14 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
             Hub::auto_settle_loop(weak.clone())
         });
     }
+    // The Live opt-in as the settings file says it (`presence.live`, off by default;
+    // `hub/presence_setting.rs`): a teammate sees this machine's presence only while it is on.
+    {
+        let weak = weak.clone();
+        crate::supervise::restarting("presence live", &hub.fatal, move || {
+            Hub::presence_live_loop(weak.clone())
+        });
+    }
     // Claude and Codex desktop sessions listed as chats, while `agents.desktopBridge.enabled`
     // (`hub/desktop_bridge.rs`).
     crate::supervise::restarting("desktop bridge", &hub.fatal, move || {
@@ -1747,7 +1747,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         let hub = hub.clone();
         exit_tasks.spawn_named("shutdown-sessions", async move {
             // A signal can arrive while metadata loads. Snapshot every stored session before
-            // detaching or ending hosts. A timeout conservatively keeps their router below.
+            // detaching or ending hosts.
             let _ = metadata.await;
             tracing::debug!(target: HANDOFF_TIMING, "handoff timing: stop has the index");
             if restarting {
@@ -1759,16 +1759,12 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     };
     let mut unfinished_sessions = None;
     let sessions_started = tokio::time::Instant::now();
-    let kept = match tokio::time::timeout_at(cleanup_deadline, &mut sessions).await {
-        Ok(Ok(kept)) => kept,
-        _ => {
-            sessions.abort();
-            unfinished_sessions = Some(sessions);
-            tracing::warn!("agents did not stop within {SHUTDOWN_BUDGET:?}; exiting anyway");
-            // Persistence still runs below, even when session cleanup used its whole grace.
-            usize::MAX
-        }
-    };
+    if !matches!(tokio::time::timeout_at(cleanup_deadline, &mut sessions).await, Ok(Ok(_))) {
+        sessions.abort();
+        unfinished_sessions = Some(sessions);
+        tracing::warn!("agents did not stop within {SHUTDOWN_BUDGET:?}; exiting anyway");
+        // Persistence still runs below, even when session cleanup used its whole grace.
+    }
     let sessions_took = sessions_started.elapsed();
     // A take-over that asked for them gets the connections that hold no state
     // (`server/conn_handover.rs`): their readers stop, what each already read is answered, and
@@ -1812,17 +1808,6 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
             drop(_lock_file);
         })
     };
-    // After the agents: their model streams go through the router.
-    // A lost home's router path may be another daemon's router now: let go of ours, never ask
-    // that path to stop.
-    // Read after the agents: the home may have been lost while they drained.
-    recheck_home();
-    let home_lost = crate::config::home_lost();
-    let _ = tokio::time::timeout(
-        shutdown_left(),
-        tokio::task::spawn_blocking(move || release_router(kept == 0 && !home_lost)),
-    )
-    .await;
     // Cancelled and finished before the removal, so a late retry never puts it back.
     if let Some(retry) = pid_retry {
         retry.abort();
@@ -1906,7 +1891,7 @@ pub(crate) const START_BUDGET: Duration = Duration::from_secs(8);
 #[doc(hidden)]
 pub const HANDOVER_BUDGET: Duration = Duration::from_secs(20);
 
-/// How long a stopping daemon may take to exit: the agents' budget, the router's stop and kill
+/// How long a stopping daemon may take to exit: the agents' budget, the stop and kill
 /// waits, and a margin.
 pub const EXIT_BUDGET: Duration = SHUTDOWN_BUDGET
     .saturating_add(crate::hub::AGENT_END_BUDGET)
