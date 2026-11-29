@@ -297,12 +297,25 @@ def new_tab_page(sock: str, pid: int, folder: str) -> dict:
     """A terminal on FOLDER, then the person's Cmd-N there: the New Tab page, which inherits the terminal's folder."""
     made = lkr.rpc(sock, "action.run", {"action": "newTab", "cwd": folder, "focus": True}, timeout=30)
     time.sleep(3)
+    windows = [window_brief(w) for w in lkr.windows_of(pid)]
     wid = window_id(pid)
     key = lkr.cua("hotkey", {"pid": pid, "window_id": wid, "keys": ["cmd", "n"]})
     page = lkr.wait_for(lambda: (lambda seen: seen if composer(seen) and has_text(seen, "Runs On") else None)(nodes(pid)), 40, step=1)
     if not page:
         page = lkr.wait_for(lambda: (lambda seen: seen if composer(seen) else None)(nodes(pid)), 10, step=1)
-    return {"terminal": made, "cmd_n": key, "seen": page or nodes(pid)}
+    return {"terminal": made, "cmd_n": key, "cmd_n_window": wid, "windows": windows, "seen": page or nodes(pid)}
+
+
+def window_brief(window: dict) -> dict:
+    """What decides which window a key goes to: id, title, on screen, key, size."""
+    bounds = window.get("bounds") or {}
+    return {"id": window.get("window_id"), "title": str(window.get("title") or "")[:60],
+            "on_screen": window.get("is_on_screen"), "key": window.get("is_key"),
+            "size": [bounds.get("width"), bounds.get("height")]}
+
+
+def windows_note(step: dict) -> str:
+    return f"Cmd-N went to window {step.get('cmd_n_window')} of {step.get('windows')}"
 
 
 def send_prompt(pid: int, seen: list, text: str) -> dict:
@@ -522,7 +535,7 @@ def step_chat(sock: str, pid: int, folder: str, out: Path, name: str, runs_on: s
     require_tree(seen, f"{name}: the New Tab page")
     if not composer(seen):
         raise RigFailure(f"{name}: no composer field in the tree, so the New Tab page's controls were not read "
-                         f"({read_note()})")
+                         f"({read_note()}; {windows_note(step)})")
     blocked = blocked_label(seen)
     if blocked:
         raise ProductFailure(f"{name}: the New Tab page shows {blocked}")
