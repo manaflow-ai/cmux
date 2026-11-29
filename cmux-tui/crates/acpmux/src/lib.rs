@@ -48,6 +48,8 @@ pub mod autocloud_enroll;
 pub mod beads;
 pub mod bg_hook;
 pub mod bg_run;
+#[cfg(unix)]
+pub mod bg_supervisor;
 #[path = "cli/bounded_child.rs"]
 pub(crate) mod bounded_child;
 pub mod build_info;
@@ -224,6 +226,7 @@ pub mod idempotency;
 mod job;
 mod joined_model_plane;
 pub mod terminal_autocompact;
+pub mod turns_file;
 #[cfg(test)]
 mod unbuffered_json_reads_tests;
 pub mod working_set;
@@ -497,6 +500,7 @@ pub mod turn_attestation;
 pub(crate) mod turn_errors;
 pub(crate) mod uniichat_endpoint;
 pub(crate) mod unread_records;
+pub(crate) mod update_caller;
 pub mod update_inventory;
 pub mod usage_insights;
 pub mod usage_stats;

@@ -1815,7 +1815,7 @@ class ReusedWorkspaceSubmodules(unittest.TestCase):
         # checks, path_route, the nightly-next requests and the web bundles take the one Linux label (cmux-linux)
         # now and never land on a mini.
         self.assertEqual(sorted(checked), ["cmux-scheme-compile", "daemon-test", "dev-landing-compile", "fast-tier", "generated-files",
-                                           "release-compile", "swift-canary", "swift-test"])
+                                           "release-compile", "swift-canary", "swift-test", "swift-test-fleet"])
 
 
 
@@ -3249,6 +3249,12 @@ def evaluate(expression: str, context: dict):
     run was not cancelled). A context name the test does not set reads as '' (unset).
     """
     text = expression.strip()
+    # A value of several `${{ }}` pieces (the concurrency group's ready_for_review suffix) is their strings joined,
+    # with any literal text between them, as GitHub renders it.
+    pieces = re.split(r"\$\{\{(.*?)\}\}", text)
+    if len(pieces) > 3 or len(pieces) == 3 and (pieces[0] or pieces[2]):
+        return "".join(str(evaluate("${{" + piece + "}}", context)) if index % 2 else piece
+                       for index, piece in enumerate(pieces))
     if text.startswith("${{"):
         text = text[3:].rsplit("}}", 1)[0]
     text = text.replace("!cancelled()", "True")
