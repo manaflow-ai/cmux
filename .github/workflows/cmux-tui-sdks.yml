@@ -209,6 +209,7 @@ on:
       - "schemas/type-scale/type-scale.json"
       - "schemas/design-scale/scene-scale.json"
       - "schemas/sidebar-layout-engine/vectors.json"
+      - "schemas/sidebar-layout-fold/vectors.json"
       - "schemas/sidebar-hover-card-rules/vectors.json"
       - "schemas/sidebar-item-info/vectors.json"
       - "schemas/sidebar-drag-geometry/vectors.json"
@@ -418,6 +419,7 @@ on:
       - "schemas/type-scale/type-scale.json"
       - "schemas/design-scale/scene-scale.json"
       - "schemas/sidebar-layout-engine/vectors.json"
+      - "schemas/sidebar-layout-fold/vectors.json"
       - "schemas/sidebar-hover-card-rules/vectors.json"
       - "schemas/sidebar-item-info/vectors.json"
       - "schemas/sidebar-drag-geometry/vectors.json"
@@ -1498,6 +1500,8 @@ jobs:
         env:
           CMUX_SDK_LIVE_TUI_BIN: ${{ github.workspace }}/cmux-tui/target/debug/cmux-tui
         run: |
+          # Same memory-capped slot as the build above: cap cargo jobs and the giant rustc the same way.
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test -p cmux-sdk --locked --test byte_attachment_live --test typed_state_ops_live --test home_conversation_live --test state_resources_live --test capabilities_per_connection_live -- --nocapture
           cargo test -p cmux-daemon-client --locked --test mirror_live --test mirror_agent_tabs_live --test spaces_live --test session_deltas_live -- --nocapture
 
