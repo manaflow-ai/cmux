@@ -82,11 +82,18 @@ export const queueWaitFor = (settings: CreateAdmissionSettings, deadlineAt: numb
     : Math.min(CREATE_QUEUE_WAIT_CEILING_MS, Math.floor(deadlineAt - now - CREATE_DEADLINE_MARGIN_MS));
 
 /**
- * How long a create's provider call may run, its background polls included (upstream/live-create.ts): under the 300 s
- * a caller's create waits. The slot is held for all of it, so the lease derives from it. 45 s, not 240 s: a create the
- * provider holds gives its slot back sooner (CREATE_SEND_TIMEOUT_MS has the staging data; a patch, not the cause).
+ * How long a create may hold its slot, and its POST may go unanswered (upstream/live-create.ts): under the 300 s a
+ * caller's create waits. The lease derives from it. 45 s, not 240 s: a create the provider holds gives its slot back
+ * sooner (CREATE_SEND_TIMEOUT_MS has the staging data; a patch, not the cause). A create the provider accepted (202)
+ * gives its slot back here too but is polled on, to PROVIDER_CREATE_ANSWER_WAIT_MS.
  */
 export const PROVIDER_CREATE_BUDGET_MS = 45_000;
+
+/**
+ * How long after its send a create the provider accepted (202) is polled for its answer (upstream/live-create.ts
+ * createAnswerBy), held under the caller's deadline less CREATE_DEADLINE_MARGIN_MS. Its slot is not held for this.
+ */
+export const PROVIDER_CREATE_ANSWER_WAIT_MS = 150_000;
 
 /**
  * A slot outlives the longest provider call it covers, then frees itself (a Worker that died mid-create). It was a
