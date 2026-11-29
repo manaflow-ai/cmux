@@ -674,4 +674,35 @@ for input in cmux-tui/spec/sdk-schema.json cmux-tui/spec/api-compat.json \
   [[ "$(remote_show "$surface")" == old ]] || fail "daemon surface was written from stale $input"
 done
 
+# A held Cargo.lock (newer commits changed a manifest) is made again on the moved tip, so the
+# candidate never keeps the tip's stale lock: a --locked swift_parity then failed unnamed and refused
+# the whole repair (runs 46256141765, 46267761313). A lock the fix could not make still waits.
+setup_held_lock() {
+  setup
+  (cd "$tmp/lane" && git pull -q --ff-only origin feat && mkdir -p cmux-tui && echo 'tip v1' > cmux-tui/Cargo.toml \
+    && echo 'lock v1' > cmux-tui/Cargo.lock && git add -A && git commit -q -m "add workspace" && git push -q origin feat)
+  rm -rf "$tmp/bot"; git clone -q --depth=1 -b feat "file://$tmp/remote.git" "$tmp/bot"
+  base="$(git -C "$tmp/bot" rev-parse HEAD)"
+  (cd "$tmp/bot" && echo repaired > "$gen" && echo 'lock from base' > cmux-tui/Cargo.lock \
+    && git commit -q -am "chore(next): base autofix")
+  lane_push cmux-tui/Cargo.toml 'tip v2'
+  cat > "$tmp/locks-fix" <<'FIX'
+#!/usr/bin/env bash
+if [[ "${LOCKS_FIX_LEFT:-}" == 1 ]]; then echo "left: cmux-tui/Cargo.lock (cargo failed)"; exit 1; fi
+echo 'lock for tip v2' > cmux-tui/Cargo.lock
+echo "fixed: cmux-tui/Cargo.lock"
+FIX
+  chmod +x "$tmp/locks-fix"
+}
+setup_held_lock
+CMUX_BASE_AUTOFIX_LOCKS_FIX="$tmp/locks-fix" run > "$tmp/out" 2>&1 || fail "a held lock refused the repair: $(cat "$tmp/out")"
+[[ "$(remote_show cmux-tui/Cargo.lock)" == 'lock for tip v2' ]] || fail "the lock was not made again on the moved tip: $(cat "$tmp/out")"
+[[ "$(remote_show "$gen")" == repaired ]] || fail "the repair beside the remade lock did not land"
+[[ "$(remote_show cmux-tui/Cargo.toml)" == 'tip v2' ]] || fail "the moved tip's manifest was lost"
+setup_held_lock
+moved="$(remote_tip)"
+LOCKS_FIX_LEFT=1 CMUX_BASE_AUTOFIX_LOCKS_FIX="$tmp/locks-fix" run > "$tmp/out" 2>&1 || true
+[[ "$(remote_show cmux-tui/Cargo.lock)" == 'lock v1' ]] || fail "a lock the fix could not make landed: $(cat "$tmp/out")"
+grep -qF cmux-tui/Cargo.lock "$tmp/out" || fail "the run does not name the lock that waits: $(cat "$tmp/out")"
+
 echo "PASS: base autofix lands its repair on a moved feat-cmux-next; files whose inputs moved or that a newer commit wrote wait; the settings exports are regenerated on the newest tip, or land as progress"
