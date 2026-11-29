@@ -985,7 +985,12 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       if (typeof this.changedSlot === "number" && from && from.length === this.snapshot.length)
         markOneRowChange(this.snapshot, from, this.changedSlot);
       if (from && this.firstChanged !== MANY_SLOTS)
-        noteKeptPrefix(this.snapshot, from, Math.min(this.firstChanged ?? Infinity, from.length, this.snapshot.length));
+        noteKeptPrefix(
+          this.snapshot,
+          from,
+          Math.min(this.firstChanged ?? Infinity, from.length, this.snapshot.length),
+          true,
+        );
       this.published = this.snapshot;
       this.changedSlot = undefined;
       this.firstChanged = undefined;
