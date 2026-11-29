@@ -58,12 +58,20 @@ fi
 mkdir -p "$out"
 shape="$crate/shapes/leo-peak.json"
 have_perf=0
+perf_bin=""
 if [[ "$perf" == 1 ]]; then
   command -v perf >/dev/null || sudo apt-get install -y -qq linux-tools-common "linux-tools-$(uname -r)" >/dev/null 2>&1 || true
   sudo sysctl -q kernel.perf_event_paranoid=-1 2>/dev/null || true
-  command -v perf >/dev/null && perf --version >/dev/null 2>&1 && have_perf=1
+  # Ubuntu's /usr/bin/perf is a wrapper that fails when no linux-tools package matches the running (cloud) kernel;
+  # any installed linux-tools perf binary records this kernel's events fine.
+  perf_bin="$(command -v perf || true)"
+  if [[ -z "$perf_bin" ]] || ! "$perf_bin" --version >/dev/null 2>&1; then
+    sudo apt-get install -y -qq linux-tools-generic >/dev/null 2>&1 || true
+    perf_bin="$(ls -1 /usr/lib/linux-tools-*/perf /usr/lib/linux-tools/*/perf 2>/dev/null | sort -V | tail -n 1)"
+  fi
+  [[ -n "$perf_bin" ]] && "$perf_bin" --version >/dev/null 2>&1 && have_perf=1
 fi
-echo "SLOPE-HOST nproc=$(nproc) commit=$(git rev-parse HEAD 2>/dev/null) perf=$have_perf acpmux=$acpmux_exe"
+echo "SLOPE-HOST nproc=$(nproc) commit=$(git rev-parse HEAD 2>/dev/null) perf=$have_perf perf_bin=${perf_bin:-} acpmux=$acpmux_exe"
 hz="$(getconf CLK_TCK)"
 
 cpu_of() { # utime+stime ticks of PID
@@ -90,7 +98,7 @@ for n in "${nlist[@]}"; do
   if [[ -n "$pid" ]]; then
     start_ticks="$(cpu_of "$pid")"
     if [[ "$have_perf" == 1 ]]; then
-      sudo -n perf record -F 499 -g -p "$pid" -o "$run/perf.data" >/dev/null 2>&1 &
+      sudo -n "$perf_bin" record -F 499 -g -p "$pid" -o "$run/perf.data" >/dev/null 2>&1 &
       perf_pid=$!
     fi
     # Sample until the daemon exits; keep the last readable per-thread table. Halfway through, list the
@@ -155,12 +163,12 @@ print("SLOPE", json.dumps(row), flush=True)
 json.dump(row, open(os.path.join(run, "slope.json"), "w"))
 PY
   if [[ -s "$run/perf.data" ]]; then
-    sudo -n perf report -i "$run/perf.data" --no-children --sort symbol --stdio --percent-limit 0.7 2>/dev/null \
+    sudo -n "$perf_bin" report -i "$run/perf.data" --no-children --sort symbol --stdio --percent-limit 0.7 2>/dev/null \
       | grep -v '^#' | grep -v '^$' | grep -E '^ +[0-9]' | head -45 | sed "s/^/PERF n=$n /"
     # Inclusive time per acpmux function: fold each sample's stack ourselves (each function counted once per sample).
     # One pass over the samples, inlined frames not resolved (addr2line per frame took a 25-session profile past the
     # job's hour), bounded; both folds below read it.
-    sudo -n timeout 900 perf script --no-inline -i "$run/perf.data" -F ip,sym >"$run/perf.txt" 2>/dev/null
+    sudo -n timeout 900 "$perf_bin" script --no-inline -i "$run/perf.data" -F ip,sym >"$run/perf.txt" 2>/dev/null
     python3 -I -c '
 import sys, collections, re
 inc = collections.Counter(); total = 0; seen = set()
