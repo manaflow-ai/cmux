@@ -52,8 +52,10 @@ jobs:
           fetch-depth: 1
           sparse-checkout: |
             .github/actions/fleet-client
+            /scripts/ci/fleet_client_fetch.py
             Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarChiefLagTests.swift
             Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ChiefFaceFlushBenchTests.swift
+            .gitmodules
           sparse-checkout-cone-mode: false
 
       - uses: ./.github/actions/fleet-client
@@ -81,12 +83,25 @@ jobs:
             if [[ -f "$tests/$suite.swift" ]]; then suites+=("$suite"); else echo "$suite is not on $REF: skipped"; fi
           done
           if [[ ${#suites[@]} -eq 0 ]]; then echo "no sidebar bench on $REF"; exit 0; fi
-          filter="$(IFS=,; echo "${suites[*]}")"
+          filter="$(IFS=,; echo "${suites[*]-}")"
           status=0
+          # Detached: the controller posts the check run "Sidebar bench (fleet)" on $REF when the step ends (success,
+          # failure, or neutral for no verdict; report_check.go), so the verdict survives the light queue. Waiting with
+          # --queue-timeout 1200 against that queue's 76-116 min p90 cancelled the step unrun and left this job green:
+          # its only run, 46141002045 (step f2775bfa, cancelled), measured nothing (ask-de9083cb60).
+          detach=()
+          if [[ "$("$client" run --help 2>/dev/null || true)" == *--detach* ]]; then
+            detach=(--report-check "Sidebar bench (fleet)" --detach)
+          fi
           "$client" run --class light --script scripts/ci/package-test-lane.sh --ref "$REF" \
             --arg=suite --arg=Packages/macOS/CmuxNext --arg="$filter" --no-supersede \
-            --env=CMUX_SWIFT_PACKAGE_TEST_TIMEOUT_SECONDS=600 \
+            --env=CMUX_SWIFT_PACKAGE_TEST_TIMEOUT_SECONDS=600 ${detach[@]+"${detach[@]}"} \
             --timeout 1500 --queue-timeout 1200 > "$RUNNER_TEMP/sidebar-bench.log" 2>&1 || status=$?
+          if [[ "$status" == 0 && ${#detach[@]} -gt 0 ]] && grep -q ') detached; check run' "$RUNNER_TEMP/sidebar-bench.log"; then
+            cat "$RUNNER_TEMP/sidebar-bench.log"
+            echo "$filter submitted at $REF; the check \"Sidebar bench (fleet)\" carries the verdict" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           step_re='^cmux-ci: step ([0-9a-f]{6,64}) '
           state_re='"state": *"([a-z_]*)"'
           code_re='"exit_code": *(-?[0-9]+)'

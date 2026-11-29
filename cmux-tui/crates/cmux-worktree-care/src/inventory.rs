@@ -210,7 +210,7 @@ fn linked_git_dir(folder: &Path) -> Option<PathBuf> {
 }
 
 /// The common git folder of the repository `folder` is in.
-fn common_dir(folder: &Path) -> Option<PathBuf> {
+pub(crate) fn common_dir(folder: &Path) -> Option<PathBuf> {
     if !folder.is_dir() {
         return None;
     }
@@ -378,7 +378,7 @@ fn change_time_ns(path: &Path) -> u64 {
     }
 }
 
-fn same_path(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
     a == b
         || match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
             (Ok(a), Ok(b)) => a == b,

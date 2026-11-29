@@ -11,6 +11,11 @@
 //               collapsing the compaction and then the next worked for + thinking is weird");
 //   background  a turn starts a background shell, answers and ends; the shell's end lands on the
 //               idle chat afterwards;
+//   typing      a reply streams while the person types the next prompt: the draft wraps past
+//               several lines, takes Shift-Return lines, then is cleared, and the composer grows and
+//               shrinks from a bottom that stays put (Leo, 2026-11-28: "especially the fucking
+//               typing-related speed ones, and especially the fucking correctness of the fucking
+//               layout shifts");
 //   reload      the page reloads onto the same chat: from its first frame nothing drawn moves, and
 //               the composer and the newest row come back where they were.
 // The check is the gallery's box tracker (src/gallery/shift.ts) judged by followJudge.ts, the same one
@@ -110,6 +115,22 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
       pane.record("turn_started", {});
     };
   const ends: Play = async (pane) => pane.record("turn_result", { status: "completed" });
+  /// A draft typed into the composer at a fast typist's pace while `during` plays (the reply streaming).
+  const typeWhile =
+    (keys: (page: Page) => Promise<void>, during: Play): Play =>
+    async (pane, page) => {
+      await page.locator(COMPOSER_EDITOR).first().click();
+      const height = () =>
+        page.evaluate((selector) => document.querySelector(selector)?.getBoundingClientRect().height ?? 0, COMPOSER);
+      const before = await height();
+      await Promise.all([keys(page), during(pane, page)]);
+      // The draft grew the composer by at least a line: a flow whose keys never reach the field would
+      // pass with 0px.
+      expect(await height()).toBeGreaterThan(before + 12);
+    };
+  const DRAFT =
+    "Next, cap the upload queue's retries at five and back off from half a second, doubling each try, " +
+    "and keep the fetch client and the socket reconnect as they are since they already back off well. ";
 
   /// Text each flow must leave in the transcript.
   const DRAWN: Record<Exclude<FlowName, "reload">, string> = {
@@ -118,6 +139,7 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
     compaction: "/compact",
     "compaction-steer": "The cap now lives in one place.",
     background: "The dev server is up on port 5173.",
+    typing: "The queue now backs off like the others.",
   };
   /// Text a step must show once it settles: the live row the flow is about, before its turn folds it away.
   const SHOWS: Record<string, RegExp> = {
@@ -344,6 +366,45 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
           ),
       ],
     ],
+    typing: [
+      ["send", send(`Which retry loops sleep a fixed time? (${turn})`, turn)],
+      [
+        "type while streaming",
+        typeWhile(
+          (page) => page.keyboard.type(DRAFT + DRAFT, { delay: 25 }),
+          stream(
+            chunk,
+            "agent_message_chunk",
+            words(
+              "The upload queue sleeps a fixed second between tries. The fetch client and the socket reconnect " +
+                "already back off, so only the queue needs a cap and a doubling wait.\n\n- fetch client\n" +
+                "- socket reconnect\n- upload queue\n\nThe queue now backs off like the others.",
+            ),
+            60,
+          ),
+        ),
+      ],
+      [
+        "new lines while streaming",
+        typeWhile(
+          async (page) => {
+            for (const line of ["- fetch client", "- socket reconnect", "- upload queue"]) {
+              await page.keyboard.press("Shift+Enter");
+              await page.keyboard.type(line, { delay: 25 });
+            }
+          },
+          stream(chunk, "agent_message_chunk", words(" More on the cap follows once the change lands."), 60),
+        ),
+      ],
+      [
+        "clear draft",
+        async (_pane, page) => {
+          await page.keyboard.press("ControlOrMeta+a");
+          await page.keyboard.press("Backspace");
+        },
+      ],
+      ["turn ends", ends],
+    ],
   });
 
   /// Every finite animation over, then the transcript's offset and height the same over 12 painted frames.
@@ -451,9 +512,15 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
   beforeAll(async () => {
     for (const [name, engine] of engines) browsers.set(name, await engine.launch({ headless: true }));
     const first = browsers.values().next().value!;
+    // Ready on the newest row, not the seeded Answer 10: every flow before this one sent its turns to the
+    // same chat, and past the transcript's mounted history (four windows) Answer 10 is not in the DOM at all,
+    // so a later flow's page waited out its 120 s for it (base web-browser, webkit typing and reload, once the
+    // typing flow's long replies landed).
     pane = await papercutPane(() => current ?? first, {
       turns: 10,
       running: false,
+      ready: TRANSCRIPT_ROW,
+      readyNewest: true,
     });
   });
   afterAll(async () => {
@@ -515,9 +582,9 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
         // The tracker starts on the new document's DOMContentLoaded; the clock stops once the chat is
         // back and has held still.
         await page.reload();
-        // Attached: by the reload flow the earlier flows' turns push Answer 10 a window up, where the
-        // followed view shelves it (#58987, content-visibility: hidden reads as not visible).
-        await page.getByText("Answer 10:", { exact: false }).first().waitFor({ state: "attached", timeout: 120_000 });
+        // The newest row, not Answer 10: by the reload flow the earlier flows' turns push Answer 10 past the
+        // transcript's mounted history, and a shelved row (#58987) reads as not visible.
+        await page.locator(TRANSCRIPT_ROW).last().waitFor({ state: "attached", timeout: 120_000 });
         await settle(page);
         const shift: BoxShift = await page.evaluate(() => window.cmuxBoxTracker!.stop());
         const follow = shift.follow!;
