@@ -591,7 +591,7 @@ int32_t cmux_rd_view_call(CmuxRdView *view, const uint8_t *json, size_t json_len
    Turns media on when welcome lists "clipboard.media"; call once right after
    cmux_rd_clipboard_new (it starts a fresh sync). CMUX_RD_OK. */
 int32_t cmux_rd_clipboard_set_media(CmuxRdClipboard *clipboard, bool media);
-/* The viewer's clipboard holds an item of kind (CMUX_RD_CLIPBOARD_KIND_*): 1
+/* The viewer's clipboard holds an item of kind (0 text, 1 PNG, 2 files): 1
    queued, 0 the host has it, CMUX_RD_ERR_TOO_LARGE over its bound (counted),
    CMUX_RD_ERR_INVALID for malformed bytes, an unknown kind, or media while off. */
 int32_t cmux_rd_clipboard_offer_item(CmuxRdClipboard *clipboard, uint32_t kind,
