@@ -187,7 +187,7 @@ public struct CloudMachineRoute: Sendable {
         } catch let refused as Refused {
             if requiresCredentialCapability, !(await serves()) { throw tooOldFailure }
             if refused.verdict == .unsupported {
-                try await startUnreported(family: family, carriesConnection: carriesConnection, ownSignIn: ownSignIn, logger: logger)
+                try await Self.startUnreported(machine: machineID ?? "", family: family, carriesConnection: carriesConnection, ownSignIn: ownSignIn, logger: logger)
                 return
             }
             // The update gave the machine no route, but the chat's agent reaches a model anyway: the machine's own sign-in,

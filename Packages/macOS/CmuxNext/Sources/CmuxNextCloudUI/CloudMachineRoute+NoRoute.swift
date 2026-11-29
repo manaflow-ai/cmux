@@ -24,12 +24,13 @@ extension CloudMachineRoute {
     /// A machine with no model-route report after its update: the start goes on with the machine's own software,
     /// unless the chat ``refusesUnreported(_:family:carriesConnection:)`` and `ownSignIn` does not answer yes, which
     /// ends it with ``routeUnavailable(machine:)``.
-    func startUnreported(family: String?, carriesConnection: Bool, ownSignIn: (@MainActor () async -> Bool)?, logger: Logger) async throws {
-        if Self.refusesUnreported(.unsupported, family: family, carriesConnection: carriesConnection), await ownSignIn?() != true {
-            logger.info("cloud start chat: \(machineID ?? "", privacy: .public) has no model-route report after its update and its Claude has no working sign-in; refusing with no route")
-            throw await Self.routeUnavailable(machine: machineID ?? "")
+    static func startUnreported(machine: String, family: String?, carriesConnection: Bool, ownSignIn: (@MainActor () async -> Bool)?,
+                                logger: Logger) async throws {
+        if refusesUnreported(.unsupported, family: family, carriesConnection: carriesConnection), await ownSignIn?() != true {
+            logger.info("cloud start chat: \(machine, privacy: .public) has no model-route report after its update and its Claude has no working sign-in; refusing with no route")
+            throw await routeUnavailable(machine: machine)
         }
-        logger.info("cloud start chat: \(machineID ?? "", privacy: .public) has no model-route report after its update, or the update did not end in time; starting on its own software")
+        logger.info("cloud start chat: \(machine, privacy: .public) has no model-route report after its update, or the update did not end in time; starting on its own software")
     }
 
     /// The start's failure when it ends with no model route for Claude (``refusesUnreported(_:family:carriesConnection:)``):
