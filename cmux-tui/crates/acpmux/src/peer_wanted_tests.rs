@@ -101,6 +101,8 @@ async fn an_ask_starts_the_next_attempt_at_once_once_per_cap() {
 /// every 100 ms for ten minutes gets few attempts, each further apart.
 #[tokio::test(start_paused = true)]
 async fn an_unreachable_peer_that_is_always_asked_about_is_dialed_ever_less_often() {
+    // Seeded: the gaps follow from the draws, so a run replays draw for draw.
+    crate::peer_link::test_jitter::seed(7);
     let peer = peer();
     let asking = peer.clone();
     let asker = tokio::spawn(async move {
@@ -118,6 +120,7 @@ async fn an_unreachable_peer_that_is_always_asked_about_is_dialed_ever_less_ofte
         attempts.push(start.elapsed());
     }
     asker.abort();
+    crate::peer_link::test_jitter::clear();
     // Before: one attempt per second (about 600). Now the gap reaches half the slow cap.
     assert!(attempts.len() < 90, "{} attempts in 10 minutes", attempts.len());
     let gaps: Vec<_> = attempts.windows(2).map(|w| w[1] - w[0]).collect();
