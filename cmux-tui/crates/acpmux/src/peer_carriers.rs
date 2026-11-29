@@ -411,6 +411,25 @@ impl Peer {
         self.after_switch(switch);
     }
 
+    /// The ssh path's standby (`peer_paths.rs`: ssh is the path of last resort): stand it by
+    /// once another path has carried well, wake it when none is alive. True while it stands by,
+    /// so the ssh probe holds no connection. `ACPMUX_SSH_STANDBY=0` keeps ssh always open.
+    pub(super) fn ssh_standing_by(&self) -> bool {
+        static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+            std::env::var("ACPMUX_SSH_STANDBY").map_or(true, |v| v.trim() != "0")
+        });
+        if !*ON {
+            return false;
+        }
+        let now = crate::store::now_ms();
+        let switch = self.with_paths(|paths| paths.ssh_standby(now));
+        if switch.is_some() {
+            tracing::info!(peer = %self.name, "another path carries well; the ssh path stands by");
+        }
+        self.after_switch(switch);
+        self.with_paths(|paths| paths.standing_by(Via::Ssh))
+    }
+
     /// The clock moved (a ping tick): paths whose trust ran out are dead.
     pub(super) fn paths_tick(&self) {
         let switch = self.with_paths(|paths| paths.tick(crate::store::now_ms()));
@@ -998,6 +1017,12 @@ impl Peer {
             if !self.with_paths(|paths| paths.has(via)) {
                 return; // taken out of the live set (a tailnet path no longer offered)
             }
+            if via == Via::Ssh && self.ssh_standing_by() {
+                tokio::select! {
+                    () = tokio::time::sleep(PROBE_EVERY) => continue,
+                    _ = stopped.changed() => return,
+                }
+            }
             let now = crate::store::now_ms();
             let serving = self.serving() == Some(via);
             if serving || !self.with_paths(|paths| paths.recovery_due(via, now)) {
@@ -1066,6 +1091,10 @@ impl Peer {
                 _ = ping.tick() => {
                     // The link took this path: its own pings measure it now.
                     if self.serving() == Some(via) && shadow.is_none() {
+                        break;
+                    }
+                    // ssh stands by: its socket and its `-W` process close.
+                    if via == Via::Ssh && shadow.is_none() && self.ssh_standing_by() {
                         break;
                     }
                     self.paths_tick();
