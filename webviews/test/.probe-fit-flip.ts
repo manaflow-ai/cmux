@@ -51,6 +51,87 @@ await page.goto(`http://127.0.0.1:${port}/?mock`);
 await page.waitForFunction(() => "cmuxAcpmuxDebug" in window, null, { timeout: 60_000 });
 await page.evaluate(() => (window as any).cmuxAcpmuxComposer?.({ plainFooter: true }));
 await page.waitForTimeout(1500);
+if (process.argv[3] === "est") {
+  await page.setViewportSize({ width: 470, height: 700 });
+  await page.waitForTimeout(100);
+  const r = await page.evaluate(async () => {
+    const fit = await import(/* @vite-ignore */ "/composerRowFit.ts");
+    const bar = document.querySelector<HTMLElement>(".acpmux-composer-foot")!;
+    const px = (v: string) => parseFloat(v) || 0;
+    const UNITS = ["access", "effort", "mic", "model"];
+    const shows = (part: Element, forms: any) => { const u = part.getAttribute("data-fit-part")!; if (!UNITS.includes(u)) return true; return (part.getAttribute("data-fit-forms") ?? "").split(/\s+/).includes(forms[u]); };
+    const inRow = (part: Element) => { const s = getComputedStyle(part); return s.position !== "absolute" && s.visibility !== "hidden" && s.display !== "none"; };
+    const items = (c: Element): HTMLElement[] => [...c.children].flatMap((ch) => { const s = getComputedStyle(ch); if (s.display === "contents") return items(ch); return s.display === "none" || s.position === "absolute" ? [] : [ch as HTMLElement]; });
+    const log: string[] = [];
+    const widthAt = (el: HTMLElement, then: any): number => {
+      if (el.classList.contains("acpmux-chips")) return row(el, then);
+      let w = el.getBoundingClientRect().width;
+      for (const part of el.querySelectorAll("[data-fit-part]")) {
+        const before = inRow(part); if (before === shows(part, then)) continue;
+        const parent = part.parentElement;
+        const taken = part.getBoundingClientRect().width + (parent ? px(getComputedStyle(parent).columnGap) : 0);
+        log.push(`${before ? "-" : "+"}${part.className}[${part.getAttribute("data-fit-forms")}] ${taken.toFixed(1)} disp=${getComputedStyle(part).display}`);
+        w += before ? -taken : taken;
+      }
+      return w;
+    };
+    const row = (c: HTMLElement, then: any): number => { const ch = items(c); const gap = px(getComputedStyle(c).columnGap); return ch.reduce((s, x) => s + widthAt(x, then), 0) + gap * Math.max(0, ch.length - 1); };
+    const force = (s: number) => { const forms = fit.fitForms(Number.POSITIVE_INFINITY, s); if (s) bar.dataset.fitExtra = String(s); else delete bar.dataset.fitExtra; for (const u of UNITS) { if (forms[u] === "full") bar.removeAttribute(`data-fit-${u}`); else bar.setAttribute(`data-fit-${u}`, forms[u]); } };
+    const out: string[] = [];
+    for (let s = 0; s <= 2; s++) {
+      force(s);
+      log.length = 0;
+      const est0 = row(bar, fit.fitForms(Number.POSITIVE_INFINITY, 0));
+      const real = items(bar).reduce((a, x) => a + x.getBoundingClientRect().width, 0);
+      out.push(`at ${s}: real=${real.toFixed(1)} est(step0)=${est0.toFixed(1)} adj: ${log.join(" | ")}`);
+    }
+    return out.join("\n");
+  });
+  console.log(r);
+  for (const st of [0, 1, 2]) {
+    const info = await page.evaluate(async (st) => {
+      const fit = await import(/* @vite-ignore */ "/composerRowFit.ts");
+      const bar = document.querySelector<HTMLElement>(".acpmux-composer-foot")!;
+      const forms = fit.fitForms(Number.POSITIVE_INFINITY, st);
+      if (st) bar.dataset.fitExtra = String(st); else delete bar.dataset.fitExtra;
+      for (const u of ["access", "effort", "mic", "model"]) { if (forms[u] === "full") bar.removeAttribute(`data-fit-${u}`); else bar.setAttribute(`data-fit-${u}`, forms[u]); }
+      const btn = bar.querySelector<HTMLElement>(".acpmux-model .acpmux-picker-button")!;
+      const cs = getComputedStyle(btn);
+      const kids = [...btn.querySelectorAll<HTMLElement>("*")].map((k) => { const s = getComputedStyle(k); return `${k.className}|${s.display}|${s.position}|${s.visibility}|w${Math.round(k.getBoundingClientRect().width)}|x${Math.round(k.getBoundingClientRect().left)}`; });
+      const item = bar.querySelector<HTMLElement>(".acpmux-picker.acpmux-model")!;
+      const ics = getComputedStyle(item);
+      const itemInfo = `ITEM style="${item.getAttribute("style")}" attrs=${[...item.attributes].map((a) => a.name + "=" + a.value.slice(0, 40)).join(" ")} display=${ics.display} minW=${ics.minWidth} w=${ics.width} flex=${ics.flex} gtc=${ics.gridTemplateColumns} rect=${item.getBoundingClientRect().width} children=${[...item.children].map((c) => c.tagName + "." + c.className + ":" + Math.round(c.getBoundingClientRect().width)).join(",")}`;
+      return itemInfo + `\n btn display=${cs.display} grid=${cs.gridTemplateColumns} minW=${cs.minWidth} w=${btn.getBoundingClientRect().width} wrapper=${getComputedStyle(btn.parentElement!).display}\n  ${kids.join("\n  ")}`;
+    }, st);
+    console.log(`STEP ${st}: ${info}`);
+    await page.locator(".acpmux-composer-foot").screenshot({ path: `/tmp/a018/forced-${st}.png` });
+  }
+  process.exit(0);
+}
+if (process.argv[3] === "fixed") {
+  for (let w = 470; w >= 380; w -= 1) {
+    await page.setViewportSize({ width: w, height: 700 });
+    await page.waitForTimeout(50);
+    const r = await page.evaluate(async () => {
+      const fit = await import(/* @vite-ignore */ "/composerRowFit.ts");
+      const bar = document.querySelector<HTMLElement>(".acpmux-composer-foot")!;
+      const force = (s: number) => {
+        const forms = fit.fitForms(Number.POSITIVE_INFINITY, s);
+        if (s) bar.dataset.fitExtra = String(s); else delete bar.dataset.fitExtra;
+        for (const u of ["access", "effort", "mic", "model"]) {
+          if (forms[u] === "full") bar.removeAttribute(`data-fit-${u}`); else bar.setAttribute(`data-fit-${u}`, forms[u]);
+        }
+      };
+      const orig = bar.dataset.fitExtra ?? "0";
+      const out: number[] = [];
+      for (let s = 0; s <= 4; s++) { force(s); out.push(fit.rowStep(bar)); }
+      force(Number(orig));
+      return `${bar.clientWidth} now=${orig} from0..4->${out.join(",")}`;
+    });
+    console.log("fixed", w, r);
+  }
+  process.exit(0);
+}
 if (process.argv[3] === "sweep") {
   for (let w = 460; w >= 360; w -= 2) {
     await page.setViewportSize({ width: w, height: 700 });
