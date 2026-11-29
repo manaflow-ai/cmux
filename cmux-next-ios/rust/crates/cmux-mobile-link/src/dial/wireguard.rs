@@ -1249,6 +1249,9 @@ struct HybridUnderlay {
     learned: Vec<SocketAddr>,
     /// The selector's quiet route was replayed through the relays.
     suspect_replayed: bool,
+    /// The current direct route went quiet (`Paths::current_quiet`) and what
+    /// it swallowed was replayed through the relays.
+    quiet_replayed: bool,
     /// What is being sent answers the peer's liveness ping: nothing comes
     /// back for it, so it does not start the route's silence watch.
     answering: bool,
@@ -1370,6 +1373,7 @@ impl HybridUnderlay {
             last_turn_source: None,
             learned: Vec::new(),
             suspect_replayed: false,
+            quiet_replayed: false,
             answering: false,
             delayed: std::collections::VecDeque::new(),
             delay_timer: None,
@@ -2124,6 +2128,28 @@ impl HybridUnderlay {
         }
     }
 
+    /// A handshake response we just sent on a direct route goes through the
+    /// relays too. It is the one copy of the answer: the initiator's repeats
+    /// (and its relayed copies) carry the same timestamp, which boringtun
+    /// refuses as a replay, so nothing answers them. The selector's route
+    /// was chosen by probes up to a probe interval old; a direct path that
+    /// flaps (Leo's phone, 2026-11-25: Direct and TURN every 2 to 5 s) drops
+    /// the answer while it still holds the route, and the initiator waits
+    /// out its REKEY_TIMEOUT (5 s) and starts over, every rekey. The copies
+    /// cost one 92-byte datagram per relay per handshake, and the one that
+    /// arrives second is refused by the initiator (no handshake waits on it).
+    fn send_response_on_relays(&mut self, datagram: &[u8], class: SendClass) {
+        if cmux_transport::classify(datagram) != cmux_transport::DatagramClass::WireGuardResponse {
+            return;
+        }
+        if self.paths.suspect() || !self.direct.is_some_and(|route| self.is_direct(route)) {
+            // Sprayed on every route already, or it went on a relay.
+            return;
+        }
+        tracing::debug!("WireGuard sends its handshake response through the relays too");
+        self.send_on_relays(datagram, class);
+    }
+
     /// Through our TURN allocation, and plain UDP to the peer's relayed
     /// addresses (its TURN allocation).
     fn send_on_relays(&mut self, datagram: &[u8], class: SendClass) {
@@ -2450,6 +2476,18 @@ impl HybridUnderlay {
                     self.paths.sent_data(now);
                 }
                 self.maybe_spray(datagram, route);
+                if self.is_direct(route) && self.paths.current_quiet(now) {
+                    // The direct route went quiet under a send: until it
+                    // answers or the selector judges it, what goes out goes
+                    // through the relays too, and once what it swallowed.
+                    if !self.quiet_replayed {
+                        self.quiet_replayed = true;
+                        self.replay_on_relays();
+                    }
+                    self.send_on_relays(datagram, class);
+                } else {
+                    self.quiet_replayed = false;
+                }
                 return true;
             }
             // Refused: the path is gone; the selector picks another next time.
@@ -2674,6 +2712,7 @@ impl Underlay for HybridUnderlay {
         let class = send_class(datagram);
         self.record(datagram, class);
         self.transmit(datagram, class);
+        self.send_response_on_relays(datagram, class);
         self.assist_send(datagram, class);
         self.note_initiation(datagram, class);
     }
@@ -2683,6 +2722,7 @@ impl Underlay for HybridUnderlay {
         let class = send_class_of(datagram, priority);
         self.record(datagram, class);
         self.transmit(datagram, class);
+        self.send_response_on_relays(datagram, class);
         self.assist_send(datagram, class);
         self.note_initiation(datagram, class);
     }
@@ -2750,9 +2790,7 @@ impl Underlay for HybridUnderlay {
         if let Some(rtt_us) = self.paths.take_turn_quiet()
             && let Some(turn) = self.turn.as_ref()
         {
-            // Two silence windows of the quiet route's smoothed RTT
-            // (max(8 x srtt, 200 ms)): the server's leg is part of that round trip.
-            turn.check_server(cmux_wg::silence_window(rtt_us) * 2);
+            turn.check_server(paths::Paths::turn_server_bound(rtt_us));
         }
         due
     }
@@ -3296,6 +3334,90 @@ fn prepare_gathered(
     Ok(Prepared { own_endpoints: endpoints, stun, turn, hop, pending, own_relay_now, turn_missed })
 }
 
+/// Relay first ([`init_before_gather`]): the relay allocations (TURN, and
+/// the hop PoP when one is configured) start now as tasks of their own,
+/// beside the STUN gather on the other half of the link, so a tunnel that
+/// starts before they land takes them over
+/// ([`roam::Session::finish_allocations`]).
+fn start_allocations(
+    options: &DialOptions,
+    early: Option<EarlyTurn>,
+) -> (Option<StunSide>, tokio::task::JoinSet<RelayAllocation>) {
+    let mut pending = tokio::task::JoinSet::new();
+    let mut early = early.unwrap_or_else(|| EarlyTurn::start(options));
+    let stun = early.stun.take();
+    pending.spawn(async move { RelayAllocation::Turn(Box::new(early.carrier().await)) });
+    if hop::configured(options) {
+        let hop_options = options.clone();
+        pending.spawn(async move { RelayAllocation::Hop(hop::allocate(&hop_options).await) });
+    }
+    (stun, pending)
+}
+
+/// Keep a relay allocation that landed during the gather.
+fn take_allocation(
+    result: Result<RelayAllocation, tokio::task::JoinError>,
+    turn: &mut Allocated,
+    hop: &mut Option<HopCarrier>,
+) {
+    match result {
+        Ok(RelayAllocation::Turn(allocated)) => *turn = *allocated,
+        Ok(RelayAllocation::Hop(carrier)) => *hop = carrier,
+        Err(_) => {}
+    }
+}
+
+/// Relay first: whether the gather beside the answer is done, as
+/// [`gather_dial`] ends it. STUN is done (`gathered`) and every allocation
+/// is in; with a hop PoP, once the dial has the relay it needs, the rest
+/// left to the live tunnel.
+fn gather_done(
+    options: &DialOptions,
+    gathered: &Gathered,
+    turn: &Allocated,
+    hop: Option<&HopCarrier>,
+    pending: &tokio::task::JoinSet<RelayAllocation>,
+) -> bool {
+    if pending.is_empty() {
+        return true;
+    }
+    if !hop::configured(options) {
+        return false;
+    }
+    let needs_relay = no_plain_udp(options) || gathered.endpoints.is_empty();
+    !(needs_relay && turn.carrier.is_none() && hop.is_none())
+}
+
+/// Relay first, an answer before the gather ended: what the tunnel starts
+/// on. Host endpoints (or the STUN gather's, if it ended) and the relay
+/// allocations that landed; the rest follows from the session
+/// ([`roam::Session::gather_after_offer`],
+/// [`roam::Session::finish_allocations`]). No proxy refusal ends the dial
+/// here: relay first has the relay to fall back on.
+fn prepare_partial(
+    options: &DialOptions,
+    port: u16,
+    gathered: Option<Gathered>,
+    (allocated, hop, pending): (Allocated, Option<HopCarrier>, tokio::task::JoinSet<RelayAllocation>),
+) -> Prepared {
+    let (mut endpoints, stun) = match gathered {
+        Some(Gathered { endpoints, stun, .. }) => (endpoints, stun),
+        None => (offered(host_endpoints(port, options), options), Vec::new()),
+    };
+    if let Some(refusal) = allocated.refusal.as_ref().filter(|_| allocated.carrier.is_none()) {
+        options.diagnosis.turn_refused_by_proxy(&refusal.to_string(), turn_host(options));
+    }
+    let turn = allocated.carrier;
+    let (relayed, _) = relayed_of(turn.as_ref());
+    endpoints.extend(relayed);
+    if let Some(hop) = &hop {
+        options.timeline.mark("hop_allocated");
+        endpoints.push(hop.relayed.to_string());
+    }
+    let turn_missed = missed_turn(true, turn.as_ref(), options);
+    Prepared { own_endpoints: endpoints, stun, turn, hop, pending, own_relay_now: false, turn_missed }
+}
+
 /// The phone's WireGuard dial: its TURN allocation is `early` (started
 /// beside the signaling reconnect or open) or one it starts now, beside
 /// the STUN gather.
@@ -3327,7 +3449,6 @@ pub(super) fn dial_wireguard<'a>(
         }
         let socket = bind_udp().map_err(transport_error)?;
         let port = socket.local_addr().map_err(transport_error)?.port();
-        let mut gather = Box::pin(gather_dial(&socket, options, early));
         // Relay first (RFD 0142 R1, disco over the relay): `wg-init` goes now
         // with this side's host endpoints, and STUN and TURN run beside the
         // Mac's answer instead of before it. What they find follows as the
@@ -3335,7 +3456,17 @@ pub(super) fn dial_wireguard<'a>(
         // WireGuard, riding the relay once it is joined), as the Mac's own
         // answer already does ([`answer_trickles`]).
         let init_first = init_before_gather(options);
-        let mut done = if init_first { None } else { Some(gather.as_mut().await) };
+        // The relay allocations run beside the STUN gather. Relay first keeps
+        // them tasks of their own, so a tunnel that starts before they land
+        // takes them over; the dial that gathers first waits for them all
+        // ([`gather_dial`]).
+        let (mut done, stun_side, mut pending) = if init_first {
+            let (stun_side, pending) = start_allocations(options, early);
+            (None, stun_side, pending)
+        } else {
+            (Some(gather_dial(&socket, options, early).await), None, tokio::task::JoinSet::new())
+        };
+        let mut gather = init_first.then(|| Box::pin(gather_endpoints(&socket, options, stun_side)));
         let (private_key, public_key) = keypair();
         let (init, prepared) = match done.take() {
             Some(done) => {
@@ -3397,12 +3528,31 @@ pub(super) fn dial_wireguard<'a>(
         let relay_ticket;
         let classes_agreed;
         let screen_agreed;
+        // Relay first: what the gather beside the answer has found so far.
+        let mut stun_done: Option<Gathered> = None;
+        let (mut turn_done, mut hop_done) = (Allocated::default(), None::<HopCarrier>);
         let (peer_key, peer_endpoints, peer_ip, peer_relayed, peer_relayed_tls, peer_version, peer_relay) = loop {
+            if prepared.is_none()
+                && let Some(gathered) = stun_done.take_if(|gathered| {
+                    gather_done(options, gathered, &turn_done, hop_done.as_ref(), &pending)
+                })
+            {
+                let (turn, hop) = (std::mem::take(&mut turn_done), hop_done.take());
+                let done = (gathered, turn, hop, std::mem::take(&mut pending));
+                prepared = Some(prepare_gathered(options, done)?);
+            }
+            let gathering = init_first && prepared.is_none();
             let event = tokio::select! {
                 event = events.next() => event,
                 // Relay first: the gather that runs beside the answer.
-                done = &mut gather, if init_first && prepared.is_none() => {
-                    prepared = Some(prepare_gathered(options, done)?);
+                gathered = async { gather.as_mut().expect("relay first's STUN gather").await },
+                    if gathering && stun_done.is_none() =>
+                {
+                    stun_done = Some(gathered);
+                    continue;
+                }
+                Some(result) = pending.join_next(), if gathering && !pending.is_empty() => {
+                    take_allocation(result, &mut turn_done, &mut hop_done);
                     continue;
                 }
             };
@@ -3474,11 +3624,33 @@ pub(super) fn dial_wireguard<'a>(
             abort_early(early_join.as_ref());
             return Err(DialError::Unexpected("peer overlay address collides".into()));
         }
-        // The answer came before the gather beside it ended: the tunnel takes
+        // The answer came before the gather beside it ended. Relay first
+        // starts the tunnel now, on what is in: the tunnel's socket asks STUN
+        // again and the TURN allocation lands in the session, both announced
+        // as they come ([`roam::Session::gather_after_offer`],
+        // [`roam::Session::finish_allocations`]), so the link
+        // waits on the join, not the gather. The measurement baseline takes
         // the socket only once STUN is done with it (bounded by its clock).
+        let tunnel_first = init_first && prepared.is_none() && !options.tunnel_after_gather;
+        let mut stun_late = false;
         let prepared = match prepared {
             Some(prepared) => prepared,
-            None => prepare_gathered(options, gather.as_mut().await)?,
+            None if tunnel_first => {
+                options.timeline.mark("tunnel_before_gather");
+                stun_late = stun_done.is_none();
+                prepare_partial(options, port, stun_done.take(), (turn_done, hop_done, pending))
+            }
+            None => {
+                let gathered = match stun_done.take() {
+                    Some(gathered) => gathered,
+                    None => gather.as_mut().expect("relay first's STUN gather").await,
+                };
+                while !gather_done(options, &gathered, &turn_done, hop_done.as_ref(), &pending) {
+                    let Some(result) = pending.join_next().await else { break };
+                    take_allocation(result, &mut turn_done, &mut hop_done);
+                }
+                prepare_gathered(options, (gathered, turn_done, hop_done, pending))?
+            }
         };
         drop(gather);
         let Prepared { own_endpoints, stun, turn, hop, pending, own_relay_now, turn_missed } = prepared;
@@ -3518,7 +3690,12 @@ pub(super) fn dial_wireguard<'a>(
         let tunnel = start_tunnel(signaling, spec, options)?;
         options.timeline.mark("tunnel_started");
         tunnel.session.follow(events.session);
-        if init_first {
+        if stun_late {
+            // STUN had not answered yet: the tunnel's socket asks again, and
+            // what it finds follows (the relay allocations follow on their
+            // own, below).
+            tunnel.session.gather_after_offer(options.timeline.clone());
+        } else if init_first {
             // `wg-init` carried host endpoints only: the reflexive and TURN
             // ones go now, through signaling and inside the tunnel.
             options.timeline.mark("endpoints_trickled");
@@ -3918,7 +4095,7 @@ mod tests {
         let reliable = super::super::reliable_agreed(&on, &lanes);
         assert!(reliable);
         assert!(!tunnel_input_lane(&on, &lanes, reliable));
-        let plain = DialOptions { reliable: false, ..on.clone() };
+        let plain = DialOptions { reliable: false, ..on };
         let reliable = super::super::reliable_agreed(&plain, &lanes);
         assert!(tunnel_input_lane(&plain, &lanes, reliable), "a plain link keeps its lane");
     }
@@ -4122,6 +4299,7 @@ mod tests {
         assert!(underlay.learned.contains(&cell_old), "the old socket's cell address is learned");
         // The phone's new socket announces itself.
         underlay.apply(Control::PeerEndpoints {
+            hop: None,
             endpoints: vec![cell_new.to_string(), relayed_new.to_string()],
             relayed: vec![relayed_new.to_string()],
             relayed_tls: vec![],
@@ -4167,6 +4345,7 @@ mod tests {
         underlay.authenticated(Origin { path: UDP_PATH, addr: Some(mapped) });
         assert!(underlay.learned.contains(&mapped));
         underlay.apply(Control::PeerEndpoints {
+            hop: None,
             endpoints: vec![relayed.to_string(), "198.51.100.30:9".to_string()],
             relayed: vec![relayed.to_string()],
             relayed_tls: vec![],
@@ -4265,6 +4444,155 @@ mod tests {
             .expect("the spray reaches the learned address")
             .unwrap();
         assert_eq!(&buffer[..len], b"stream datagram");
+    }
+
+    /// Leo's Mac and phone (2026-11-25, "so between mac and ios connections
+    /// something broke"): the path flipped between Direct and TURN every 2
+    /// to 5 s and WireGuard died with REKEY_TIMEOUT. The selector holds a
+    /// direct path its probes proved, the peer's handshake initiation
+    /// arrives through TURN (the direct path just dropped), and the answer
+    /// went on the direct route alone. The initiator's repeats carry the
+    /// same timestamp, which boringtun refuses, so that lost answer cost a
+    /// 5 s REKEY_TIMEOUT per try. The answer also goes through the relays.
+    #[tokio::test]
+    async fn a_handshake_response_on_a_direct_route_also_goes_through_the_relays() {
+        let direct = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let relay = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        direct.set_nonblocking(true).unwrap();
+        relay.set_nonblocking(true).unwrap();
+        let (direct_addr, relay_addr) = (direct.local_addr().unwrap(), relay.local_addr().unwrap());
+        let (reach_out, _reaches) = mpsc::unbounded_channel();
+        let (_control, control) = mpsc::unbounded_channel();
+        let mut underlay = HybridUnderlay::new(
+            UnderlaySpec {
+                socket: UdpSocket::bind("127.0.0.1:0").await.unwrap(),
+                peer_endpoints: &[direct_addr.to_string(), relay_addr.to_string()],
+                peer_relayed: &[relay_addr.to_string()],
+                peer_relayed_tls: &[],
+                peer_version: WG_VERSION,
+                turn: None,
+                reach_out,
+                path: watch::channel(LinkPath::NoPath).0,
+                route_to: Arc::new(watch::channel(None).0),
+                control,
+                relay_shared: Default::default(),
+            },
+            &DialOptions::default(),
+        );
+        underlay.socket.writable().await.unwrap();
+        let start = Instant::now();
+        for (path, probe) in underlay.poll_probes(start).pings {
+            underlay.on_pong(path, probe, start + Duration::from_millis(1));
+        }
+        let direct_route = Route { carrier: Carrier::Udp, addr: direct_addr };
+        assert_eq!(underlay.paths.current(), Some(direct_route), "the selector holds the direct path");
+        underlay.transmit(b"settle", SendClass::Bulk);
+        assert_eq!(underlay.direct, Some(direct_route));
+        let response = {
+            let mut response = vec![0u8; cmux_transport::classify::WG_RESPONSE_LEN];
+            response[0] = 2;
+            response
+        };
+        let got = |socket: &std::net::UdpSocket| {
+            let mut buffer = [0u8; 2048];
+            std::iter::from_fn(|| socket.recv(&mut buffer).ok().map(|len| buffer[..len].to_vec()))
+                .filter(|datagram| *datagram == response)
+                .count()
+        };
+        let _ = (got(&direct), got(&relay));
+        // The initiation came through the peer's TURN relay; boringtun answers it.
+        underlay.authenticated(Origin { path: UDP_PATH, addr: Some(relay_addr) });
+        underlay.send(&response);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(got(&direct), 1, "the selected direct route carries the answer");
+        assert!(got(&relay) >= 1, "the answer went on the direct route alone; a flap loses it");
+        // Data keeps to the selected route: no relay copy.
+        underlay.send(&[4, 0, 0, 0, 9, 9, 9, 9]);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let mut buffer = [0u8; 2048];
+        assert!(relay.recv(&mut buffer).is_err(), "data went through the relay too");
+    }
+
+    /// The flap itself, in paused time: for two minutes the direct path
+    /// answers for 1 s and drops everything for the next 1.5 s, the relay
+    /// carries every datagram, and the session sends data every 10 ms. A
+    /// handshake initiation arrives through the relay every 1.7 s (a rekey
+    /// lands anywhere in the flap). Each answer that reaches the peer on no
+    /// route is a handshake the initiator restarts after REKEY_TIMEOUT
+    /// (5 s), since its repeats are refused as replays. None may be lost.
+    #[tokio::test(start_paused = true)]
+    async fn a_flapping_direct_path_loses_no_handshake_response() {
+        let direct = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let relay = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        direct.set_nonblocking(true).unwrap();
+        relay.set_nonblocking(true).unwrap();
+        let (direct_addr, relay_addr) = (direct.local_addr().unwrap(), relay.local_addr().unwrap());
+        let (reach_out, _reaches) = mpsc::unbounded_channel();
+        let (_control, control) = mpsc::unbounded_channel();
+        let mut underlay = HybridUnderlay::new(
+            UnderlaySpec {
+                socket: UdpSocket::bind("127.0.0.1:0").await.unwrap(),
+                peer_endpoints: &[direct_addr.to_string(), relay_addr.to_string()],
+                peer_relayed: &[relay_addr.to_string()],
+                peer_relayed_tls: &[],
+                peer_version: WG_VERSION,
+                turn: None,
+                reach_out,
+                path: watch::channel(LinkPath::NoPath).0,
+                route_to: Arc::new(watch::channel(None).0),
+                control,
+                relay_shared: Default::default(),
+            },
+            &DialOptions::default(),
+        );
+        underlay.socket.writable().await.unwrap();
+        let mut response = vec![0u8; cmux_transport::classify::WG_RESPONSE_LEN];
+        response[0] = 2;
+        let delivered = |socket: &std::net::UdpSocket, up: bool| {
+            let mut buffer = [0u8; 2048];
+            let mut count = 0;
+            while let Ok(len) = socket.recv(&mut buffer) {
+                count += usize::from(up && buffer[..len] == response[..]);
+            }
+            count
+        };
+        let step = Duration::from_millis(10);
+        let start = Instant::now();
+        let (mut handshakes, mut lost, mut direct_held_at_loss) = (0, 0, 0);
+        let mut next_handshake = start + Duration::from_millis(3000);
+        while Instant::now() < start + Duration::from_secs(120) {
+            let now = Instant::now();
+            let up = (now - start).as_millis() % 2500 < 1000;
+            let due = underlay.poll_probes(now).pings;
+            for (path, probe) in due {
+                let on_direct = underlay.paths.route_of(path).is_some_and(|route| route.addr == direct_addr);
+                if up || !on_direct {
+                    underlay.on_pong(path, probe, now + Duration::from_millis(300));
+                }
+            }
+            underlay.send(&[4, 0, 0, 0, 1, 2, 3, 4]);
+            let _ = (delivered(&direct, false), delivered(&relay, false));
+            if now >= next_handshake {
+                next_handshake = now + Duration::from_millis(370);
+                handshakes += 1;
+                let held = underlay.direct;
+                underlay.authenticated(Origin { path: UDP_PATH, addr: Some(relay_addr) });
+                underlay.send(&response);
+                if delivered(&direct, up) + delivered(&relay, true) == 0 {
+                    lost += 1;
+                    direct_held_at_loss += usize::from(held.is_some_and(|route| route.addr == direct_addr));
+                }
+            }
+            tokio::time::advance(step).await;
+        }
+        eprintln!(
+            "flap: {handshakes} handshakes, {lost} answers lost ({direct_held_at_loss} on the held direct route)"
+        );
+        assert!(handshakes >= 60);
+        assert_eq!(
+            lost, 0,
+            "{lost} of {handshakes} handshake answers lost: each a 5 s REKEY_TIMEOUT restart"
+        );
     }
 
     /// A liveness pong expects nothing back, so the quiet after it does not
