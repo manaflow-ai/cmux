@@ -206,16 +206,26 @@ jobs:
           EXACT_COMMIT: ${{ inputs.commit }}
         run: test "$(git rev-parse HEAD)" = "$EXACT_COMMIT"
 
-      - name: Restore pinned Node 24.22.1 from the CI cache bucket
+      # setup-node reads node-version-file from the workspace, whose root is another commit
+      # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
+      - name: Check out the Node pins
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .build/node-pin
+          sparse-checkout: /.node-version*
+          sparse-checkout-cone-mode: false
+      - name: Restore pinned Node from the CI cache bucket
         shell: bash
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .build/node-pin/.node-version)" || true
 
       - name: Set up Node.js
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
           # `vp check` and Vitest 5 need Node ^22.18 or ^24.11.
-          node-version: "24.22.1"
+          node-version-file: .build/node-pin/.node-version
           cache: npm
           cache-dependency-path: |
             cmux-tui/bindings/typescript/package-lock.json
@@ -382,7 +392,7 @@ jobs:
           base=()
           if merge_base="$(gh api "repos/$GITHUB_REPOSITORY/compare/feat-cmux-next...$EXACT_COMMIT" --jq .merge_base_commit.sha 2>/dev/null)" \
             && [[ "$merge_base" =~ ^[0-9a-f]{40}$ ]] \
-            && git fetch --quiet --no-tags --depth=1 origin "$merge_base"; then
+            && git fetch --no-recurse-submodules --quiet --no-tags --depth=1 origin "$merge_base"; then
             base=(--base "$merge_base")
           fi
           # Exit 1 is a god file (warn-only while CMUX_NEXT_STYLE_GUARDS is warn); any other code is a broken check.
@@ -900,7 +910,12 @@ jobs:
       # Runnable tests the focused filter selected here; hosted-verification reads it.
       focused_selected: ${{ steps.focused.outputs.selected }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_OVERFLOW_MAC || 'cmux-mac' }}
-    timeout-minutes: 40
+    # 60, not 40: a full run whose runner slot holds no warm target builds clippy's check tree and then each
+    # test group's test tree cold (each `-p` selection resolves its own features, so about 250 crates
+    # build twice). 2026-11-29: jobs 141259961421 and 141263730573 spent 10 min in clippy, 16 in the browser
+    # host group's build and were still building the upgrade-adoption test when 40 min cancelled them with no
+    # verdict; 5 of 20 runs that day ended that way, and two were re-run whole.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -973,17 +988,27 @@ jobs:
       # (tests/support/daemon_env.rs `host_tool`). The macOS runners have no
       # Node, so the focused filter panicked with "node on the test's PATH".
       # Linux runner images carry Node. No package cache: no npm install here.
-      - name: Restore pinned Node 24.22.1 from the CI cache bucket
+      # setup-node reads node-version-file from the workspace, whose root is another commit
+      # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
+      - name: Check out the Node pins
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .build/node-pin
+          sparse-checkout: /.node-version*
+          sparse-checkout-cone-mode: false
+      - name: Restore pinned Node from the CI cache bucket
         shell: bash
         continue-on-error: true
         env:
           TOOLCHAIN_R2_ALL: "1"
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .build/node-pin/.node-version)" || true
 
       - name: Set up Node.js (acpmux web tests)
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "24.22.1"
+          node-version-file: .build/node-pin/.node-version
 
       # On an owned mini, only feat-cmux-next saves. The cache key carries a hash
       # of each mini's Rust environment, and a dispatch on a branch can read only
@@ -1953,15 +1978,25 @@ jobs:
           EXACT_COMMIT: ${{ inputs.commit }}
         run: test "$(git rev-parse HEAD)" = "$EXACT_COMMIT"
 
-      - name: Restore pinned Node 22.23.4 from the CI cache bucket
+      # setup-node reads node-version-file from the workspace, whose root is another commit
+      # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
+      - name: Check out the Node pins
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .build/node-pin
+          sparse-checkout: /.node-version*
+          sparse-checkout-cone-mode: false
+      - name: Restore pinned Node from the CI cache bucket
         shell: bash
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 22.23.4 || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .build/node-pin/.node-version-22)" || true
 
       - name: Set up Node.js
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "22.23.4"
+          node-version-file: .build/node-pin/.node-version-22
           cache: npm
           cache-dependency-path: cmux-tui/bindings/typescript/package-lock.json
 

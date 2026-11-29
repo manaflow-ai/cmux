@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """cmux-next-fast-tier-seed.yml coalesces its per-push jobs to one run per 30-minute window (RFD 0200 tier 3).
 
-The switch keeps today's behavior by default: only vars.NEXT_FAST_TIER_SEED_COALESCE == '1' coalesces. Every
+The switch is checked in, on by default: only vars.NEXT_FAST_TIER_SEED_COALESCE == '0' runs every push. Every
 per-push job (the due check and the content-keyed seeds) needs the coalesce job and skips when it says run=false;
 the Mac seed follows the due check.
 """
@@ -29,9 +29,9 @@ class FastTierSeedCoalesceTests(unittest.TestCase):
         self.assertEqual(job["with"]["hold_minutes"], 30)
         self.assertEqual(job["permissions"], {"actions": "read"})
 
-    def test_the_default_runs_every_push_and_only_1_coalesces(self):
+    def test_the_default_coalesces_and_only_0_runs_every_push(self):
         switch = jobs()["coalesce"]["with"]["no_coalesce"]
-        self.assertEqual(switch, "${{ format('{0}', vars.NEXT_FAST_TIER_SEED_COALESCE) != '1' }}")
+        self.assertEqual(switch, "${{ format('{0}', vars.NEXT_FAST_TIER_SEED_COALESCE) == '0' }}")
 
     def test_every_per_push_job_skips_when_a_newer_window_covers_it(self):
         all_jobs = jobs()
