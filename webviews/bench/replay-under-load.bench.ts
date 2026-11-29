@@ -469,7 +469,9 @@ async function run(): Promise<Reading> {
           "disabled-by-default-v8.gc",
           // TRACE_INVALIDATION=1: which node's style/layout/paint change invalidated each repaint (DevTools'
           // "paint invalidation" records); off by default, since tracking them costs the renderer time itself.
-          ...(process.env.TRACE_INVALIDATION === "1" ? ["disabled-by-default-devtools.timeline.invalidationTracking"] : []),
+          ...(process.env.TRACE_INVALIDATION === "1"
+            ? ["disabled-by-default-devtools.timeline.invalidationTracking"]
+            : []),
         ],
       });
     // RENDERS=1: the components React committed in the window and why each record redrew the pane (perf.ts

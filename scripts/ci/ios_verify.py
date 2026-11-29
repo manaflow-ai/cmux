@@ -173,9 +173,15 @@ def plan(selection: dict, flows: list[dict], workers: list[str], pair: str, slim
 
 
 def delegated(selection: dict) -> list[dict]:
-    return [{"name": f"swift {s['package']} {s['filter']}", "result": "skipped",
+    return [{"name": f"swift {s['package']} {s['filter']}", "result": "skipped", "mode": "delegated",
              "note": "delegated: pr pipeline / mac runs it on this head"} for s in selection.get("swift", [])]
 
+
+
+def test_runs(runs: list[dict]) -> list[dict]:
+    """The simulator test runs whose evidence post_proof reads. A run without a mode (a delegated swift row
+    before it carried one) is not a test: r["mode"] raised KeyError after every shard passed (cmux#66329)."""
+    return [r for r in runs if r.get("mode") == "test" and (r.get("step") or r.get("evidence"))]
 
 # ---------- run ----------
 
@@ -242,7 +248,19 @@ STALE_TOOLING_EXIT = 4  # main(): --no-merge-base on a head older than a fix to 
 # The simulator steps run at --ref HEAD (cmux-ci run takes one ref), so cmux-next-ios-sim.sh and the pair harness are
 # the head's copies even when this loop is the base's (cmux-next-ios-verify-auto.yml). cmux#62242 at 964d43e3 forked
 # before cmux#65147: a 71 min Mac app build, then pair-e2e failed at its credential, a fix the base already had.
-SIM_TOOLING = (SIM_SCRIPT, "scripts/ci/cmux_next_pair_e2e.py", "scripts/ci/ios_verify.py", "scripts/ci/proof_record.py")
+STEP_TOOLING = (SIM_SCRIPT, "scripts/ci/cmux_next_pair_e2e.py")  # what a simulator step runs at --ref HEAD
+LOOP_TOOLING = ("scripts/ci/ios_verify.py", "scripts/ci/proof_record.py")  # what this loop runs, wherever it runs from
+SIM_TOOLING = STEP_TOOLING + LOOP_TOOLING
+# The loop's own files count only when the loop is the head's copy (a run from the head checkout, no --scripts-at).
+# With --scripts-at the loop runs from this checkout (feat-cmux-next in cmux-next-ios-verify-auto.yml), so a base
+# change to ios_verify.py or proof_record.py is already in what runs. Counting them anyway refused #54206 eight times
+# in a day (runs 46250980788, 46255168145, 46260121483, 46274049238): the base changes ios_verify.py about hourly,
+# so a PR could never merge the base fast enough, and each refusal ended green with nothing re-requested.
+
+
+def tooling_for(scripts_at: Path | None) -> tuple[str, ...]:
+    """The tooling files whose head copy this run would execute: the steps' always, the loop's only from the head."""
+    return STEP_TOOLING if scripts_at is not None else SIM_TOOLING
 
 
 def stale_tooling(head: str, base_ref: str, files: tuple[str, ...] = SIM_TOOLING) -> list[str]:
@@ -255,6 +273,27 @@ def stale_tooling(head: str, base_ref: str, files: tuple[str, ...] = SIM_TOOLING
     return [f for f in changed
             if git("rev-parse", "-q", "--verify", f"{head}:{f}", check=False)
             != git("rev-parse", "-q", "--verify", f"{base_ref}:{f}", check=False)]
+
+
+def head_edited(head: str, base_ref: str, files: list[str]) -> list[str]:
+    """Of FILES, the ones HEAD itself changed since it forked from BASE_REF: a harness edit of the PR's own that the
+    base also changed, so running either copy tests something the merge will not have."""
+    fork = git("merge-base", base_ref, head, check=False)
+    if not fork:
+        return list(files)
+    return [f for f in files
+            if git("rev-parse", "-q", "--verify", f"{head}:{f}", check=False)
+            != git("rev-parse", "-q", "--verify", f"{fork}:{f}", check=False)]
+
+
+# The automatic run (--scripts-at) goes on past base-only step tooling changes. Refusing them made a merge-the-base
+# treadmill: feat-cmux-next changes cmux-next-ios-sim.sh several times a day (#67715 merged at 15:14Z, one minute after
+# #54206 merged the base at ae42bdcb, which its verify then refused as well), so a PR could rarely reach a verify. The
+# head carries the harness as it forked; a fail on a fix the base has since gained is a red record its owner reads,
+# and that costs one run where the refusal cost the PR every run. A head that edited a step file the base also changed
+# still refuses: its copy and the base's differ in ways the merge decides.
+def auto_tolerates(head: str, base_ref: str, stale: list[str]) -> bool:
+    return SCRIPTS_AT is not None and bool(stale) and not head_edited(head, base_ref, stale)
 
 
 def unsigned_pair(steps: list[dict], reused: dict) -> list[str]:
@@ -352,7 +391,8 @@ def slot_owner(step: dict, pr: int, attempt: str) -> str:
 def slot_step(step: dict, head: str, pr: int, attempt: str = "1") -> dict | None:
     """STEP run as `ios-live test` on a slot of its own, or None when it could not run there (no free slot, a slot
     tooling failure before the test ran): the caller then sends it to the fleet."""
-    if step["mode"] != "test" or not IOS_LIVE.is_file():
+    # test and build (the plan's only modes a slot takes; pair-e2e needs two signed-in apps, the fleet's).
+    if step["mode"] not in ("test", "build") or not IOS_LIVE.is_file():
         return None
     env = {**os.environ, "IOS_LIVE_OWNER": slot_owner(step, pr, attempt)}
     t0 = time.monotonic()
@@ -422,6 +462,22 @@ def queue_timeout(environ=os.environ) -> int | None:
     bound, the client waits as it always did."""
     raw = (environ.get("IOS_VERIFY_QUEUE_TIMEOUT_S") or "").strip()
     return int(raw) if raw.isdigit() and int(raw) > 0 else None
+
+
+def step_queue_bound(steps: list[dict], reused: dict, flag: int | None, environ=os.environ) -> int:
+    """Seconds an unsigned step may wait in the fleet queue before it parks (0: no bound).
+
+    No signed-in step: --queue-timeout, else IOS_VERIFY_QUEUE_TIMEOUT_S. A signed-in pair-e2e step needs this client
+    to follow it to the end (cmux-ci --sign-in) and is never parked (dispatch_step), so its run keeps the others
+    waiting longer than the short flag, but still to IOS_VERIFY_QUEUE_TIMEOUT_S, never unbounded: run 46229212428
+    (11-29 05:27Z) held a gateway Mac 150 min to its timeout-minutes, cancelled with nothing posted, while one unsigned
+    shard sat 130 min in the fleet queue and the signed step had already been refused at 05:28. Parked, the head's
+    next run reuses each step that ran by its key.
+    """
+    fallback = queue_timeout(environ) or 0
+    if any(sign_in(s) for s in steps if s["name"] not in reused):
+        return fallback
+    return fallback if flag is None else max(flag, 0)
 
 
 def detach_on(environ=os.environ) -> bool:
@@ -536,13 +592,32 @@ def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "
     code, text = stream(cmd, step["name"], {**os.environ, "CMUX_CI_PR": str(pr)})
     m = BROKER_ID.search(text) or STEP_ID.search(text)
     sid = (receipt or {}).get("id") or (m.group(1) if m else None)
-    return {"name": step["name"], "mode": step["mode"], "worker": step["worker"], "args": step["args"],
-            "step": sid,
-            # A controller without check runs makes a --detach client wait for the step instead: its exit is then
-            # the step's verdict, as without --detach.
-            "result": "detached" if receipt else "pass" if code == 0 else
-                      "queued" if wait and code == QUEUED_EXIT else "fail",
-            "exit": code, "seconds": round(time.monotonic() - t0), "tail": text.strip()[-400:]}
+    run = {"name": step["name"], "mode": step["mode"], "worker": step["worker"], "args": step["args"],
+           "step": sid,
+           # A controller without check runs makes a --detach client wait for the step instead: its exit is then
+           # the step's verdict, as without --detach.
+           "result": "detached" if receipt else
+                     "queued" if wait and code == QUEUED_EXIT else run_result(code, bool(sid)),
+           "exit": code, "seconds": round(time.monotonic() - t0), "tail": text.strip()[-400:]}
+    if run["result"] == "error":
+        run["reason"] = not_run_reason(text)
+    return run
+
+
+def run_result(code: int, placed: bool) -> str:
+    """pass on exit 0. A non-zero exit with no step id is `error`: the controller never took the step (placement,
+    dispatch, budget or auth refused), so nothing ran on a simulator. Only a placed step's non-zero exit is `fail`.
+    Before, both were `fail`: cmux#65607's two proofs posted "AppReviewGateUITests failed" after 24 s and 58 s
+    with no step, and its lane read a test red that never ran (as did #62242, #59863, #38805, #62661)."""
+    if code == 0:
+        return "pass"
+    return "fail" if placed else "error"
+
+
+def not_run_reason(text: str) -> str:
+    """The last meaningful line of a step the controller never took, for the record (hosts are scrubbed later)."""
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    return (lines[-1] if lines else "cmux-ci run exited with no output")[:200]
 
 
 def detach_receipt(text: str) -> dict | None:
@@ -1292,7 +1367,13 @@ def main(argv: list[str] | None = None) -> int:
             if got is None:
                 raise SystemExit(f"ios verify: no --from-step ran {s['name']} at {head[:12]}")
             reused[s["name"]] = got
-        stale = [] if merged or a.stale_tooling_ok or not steps else stale_tooling(head, f"origin/{view['baseRefName']}")
+        stale = [] if merged or a.stale_tooling_ok or not steps else stale_tooling(head, f"origin/{view['baseRefName']}",
+                                                                                    tooling_for(SCRIPTS_AT))
+        if stale and auto_tolerates(head, f"origin/{view['baseRefName']}", stale):
+            print(f"ios verify: {view['baseRefName']} changed {', '.join(stale)} after {head[:12]} forked and the head "
+                  "never edited them: running the head's copy (a fail on a base-only harness fix merges the base)",
+                  file=sys.stderr, flush=True)
+            stale = []
         if stale:
             print(f"ios verify: base-merge first: {view['baseRefName']} changed {', '.join(stale)} after {head[:12]} "
                   "forked, and the simulator steps run the head's copy, so this run would test the old harness and can "
@@ -1309,10 +1390,7 @@ def main(argv: list[str] | None = None) -> int:
                   file=sys.stderr, flush=True)
             return UNSIGNED_EXIT
         leased = set() if a.pin_strict or not workers or reused else leased_hosts()
-        # A signed-in pair-e2e step needs this client to follow it to the end (cmux-ci --sign-in), so a run that has
-        # one waits as before; parking the others would only queue it again after they ran.
-        queue_s = 0 if any(sign_in(s) for s in steps if s["name"] not in reused) else (
-            queue_timeout() or 0 if a.queue_timeout is None else max(a.queue_timeout, 0))
+        queue_s = step_queue_bound(steps, reused, a.queue_timeout)
         with cf.ThreadPoolExecutor(max_workers=len(steps) + len(selection["scripts"]) or 1) as pool:
             futs = [pool.submit(lambda r: r, reused[s["name"]]) if s["name"] in reused else
                     pool.submit(run_step, s, head, int(view["number"]), a.pin_strict, a.attempt, workers, leased,
@@ -1344,7 +1422,7 @@ def main(argv: list[str] | None = None) -> int:
                   "cmux/ios-fast stays pending", file=sys.stderr, flush=True)
             return QUEUED_EXIT
         shots, video, unread, base_notes = [], None, [], []
-        tests = [r for r in runs if r["mode"] == "test" and (r.get("step") or r.get("evidence"))]
+        tests = test_runs(runs)
         # The head's reads and the baseline's run at once: each is network-bound, and in turn they added up.
         with cf.ThreadPoolExecutor(max_workers=len(tests) + 1) as pool:
             base_fut = pool.submit(baseline, repo, view["baseRefName"], work, None, base_notes)
