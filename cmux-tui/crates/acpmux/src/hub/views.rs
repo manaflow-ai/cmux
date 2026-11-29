@@ -1284,7 +1284,7 @@ impl Hub {
         // none is stuck. Status costs the same beside 11k closed chats as beside none.
         let sessions = self.indexed_live_sessions();
         let (all, live_ids) = self.session_counts();
-        let (host_pressure, disk, agents, update_pending) = tokio::join!(
+        let (host_pressure, disk, agents) = tokio::join!(
             within_status_budget(async {
                 if loading { Value::Null } else { self.host_pressure_status().await }
             }),
@@ -1299,9 +1299,7 @@ impl Hub {
                     .unwrap_or(Value::Null)
             }),
             within_status_budget(live_agents(&sessions)),
-            within_status_budget(crate::update_pending::status()),
         );
-        let update_pending = update_pending.unwrap_or(Value::Null);
         let (host_pressure, disk) =
             (host_pressure.unwrap_or(Value::Null), disk.unwrap_or(Value::Null));
         // Counts that missed the budget are null, never 0: readers take a missing count as busy
@@ -1462,8 +1460,6 @@ impl Hub {
             // The fleet hold while it holds (`session_hold.rs`): who set it, until when, how
             // many chats it holds. A hold nobody saw idled a host's chats (2026-11-25).
             "fleetHold": self.fleet_hold_shown(),
-            // A deb/rpm upgrade waiting on busy sessions (`update_pending.rs`), else null.
-            "update_pending": update_pending,
         })
     }
 }
