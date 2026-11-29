@@ -752,6 +752,12 @@ pub const SESSION_JOURNAL_PROTOCOL_VERSION: u32 = PER_SURFACE_CLIENT_SIZING_PROT
 pub const TERMINAL_LIFECYCLE_PROTOCOL_VERSION: u32 = 11;
 pub const LIFECYCLE_READINESS_PROTOCOL_VERSION: u32 = 12;
 pub const PROTOCOL_VERSION: u32 = LIFECYCLE_READINESS_PROTOCOL_VERSION;
+/// The oldest client protocol this daemon still serves, sent as `min_protocol`
+/// on `identify {revisions: true}`. A client older than this updates itself;
+/// any client from here to `PROTOCOL_VERSION` connects and gates features on
+/// capabilities (hq `docs/rfd/drafts/compat-rules-capabilities.md`). Raising it
+/// is its own PR.
+pub const MIN_CLIENT_PROTOCOL_VERSION: u32 = 12;
 
 /// The API revisions this build speaks: `(current, oldest it translates)`
 /// (server/api_revision_wire.rs, cmux-tui/spec/api-compat.json).

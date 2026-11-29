@@ -46,6 +46,8 @@ name = "cmux-tui-host"
 path = "src/bin/cmux-tui-host.rs"
 
 [dependencies]
+# The daemon handshake's protocol window (session/remote.rs validate_remote_identity).
+cmux-daemon-conn-core.workspace = true
 # The build identity (daemon skew, SSH re-bootstrap). Only the binaries read
 # it and install it into the library (src/build_identity.rs), so an edit
 # recompiles neither cmux-remote nor the library (cmux-build-identity docs).

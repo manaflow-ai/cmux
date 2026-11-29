@@ -61,7 +61,7 @@ pub mod parts {
 
     pub use crate::panic_free::JsonFields;
     pub use crate::release::{InstallChannel, distribution_version};
-    pub use crate::server::PROTOCOL_VERSION;
+    pub use crate::server::{MIN_CLIENT_PROTOCOL_VERSION, PROTOCOL_VERSION};
 
     /// `(build_id, cli_path)`; both `None` when the entry point installed no build.
     pub fn build_fields() -> (Option<String>, Option<String>) {

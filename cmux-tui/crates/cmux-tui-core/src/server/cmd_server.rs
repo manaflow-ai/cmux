@@ -104,6 +104,8 @@ fn insert_revision_fields(identity: &mut Value) {
     let channel = crate::release::InstallChannel::current();
     identity.insert("api_revision", json!(current));
     identity.insert("min_api_revision", json!(base));
+    // The oldest client protocol served: a client below it updates itself.
+    identity.insert("min_protocol", json!(super::MIN_CLIENT_PROTOCOL_VERSION));
     let (version, oldest) = super::api_revision_wire::identify_versions();
     identity.insert("api_version", json!(version));
     identity.insert("min_api_version", json!(oldest));

@@ -57,11 +57,6 @@ const GATES: &[(&str, usize, &str)] = &[
         2,
         "provider management: range plus capabilities before its first bump",
     ),
-    (
-        "cmux-tui/crates/cmux-tui/src/session/remote.rs",
-        1,
-        "remote session: accept the daemon's range; skew_refusal only outside it",
-    ),
 ];
 
 const ROOTS: &[&str] = &["cmux-tui/crates", "cmux-next-ios/rust/crates"];
