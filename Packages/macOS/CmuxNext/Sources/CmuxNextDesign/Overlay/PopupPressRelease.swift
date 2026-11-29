@@ -10,11 +10,6 @@ import AppKit
 /// after dragging away, not on a row, closes it. The same rules as the page's `pressRelease.ts`.
 @MainActor
 final class PopupPressRelease {
-    /// A release this soon after the press is a click, never a pick or a close (`PRESS_CLICK_MS`).
-    static let clickTime: TimeInterval = 0.15
-    /// How far the pointer moves (points) before the press counts as a drag.
-    static let slop: CGFloat = 4
-
     private weak var panel: NSWindow?
     private let start: CGPoint
     private let startedAt: TimeInterval
@@ -31,7 +26,7 @@ final class PopupPressRelease {
 
     /// The held press is at `point` (screen).
     func dragged(to point: CGPoint) {
-        if !moved { moved = hypot(point.x - start.x, point.y - start.y) >= Self.slop }
+        if !moved { moved = judge(at: point, heldFor: 0).moved }
         guard moved else { return }
         let row = row(at: point)
         if row !== over {
@@ -45,14 +40,42 @@ final class PopupPressRelease {
     enum Outcome: Equatable { case picked, closes, none }
 
     /// The press is released at `point` (screen) at `time`: a row there activates, or the popup
-    /// closes (``Outcome/closes``, the host dismisses it).
+    /// closes (``Outcome/closes``, the host dismisses it). The click time and slop are
+    /// cmux-design-core's `overlay.pressRelease` (`PRESS_CLICK_MS`, as the page's `pressRelease.ts`).
     func released(at point: CGPoint, time: TimeInterval) -> Outcome {
-        if !moved { moved = hypot(point.x - start.x, point.y - start.y) >= Self.slop }
-        let held = time - startedAt >= Self.clickTime
+        let verdict = judge(at: point, heldFor: time - startedAt)
+        moved = verdict.moved
         over?.pressLeft()
         over = nil
-        if moved || held, let row = row(at: point), row.pressReleased() { return .picked }
-        return moved && held ? .closes : .none
+        if verdict.mayPick, let row = row(at: point), row.pressReleased() { return .picked }
+        return verdict.outcome == .closes ? .closes : .none
+    }
+
+    private nonisolated struct Request: Encodable {
+        let moved: Bool
+        let start: Point
+        let point: Point
+        let heldFor: Double
+    }
+
+    private nonisolated struct Point: Encodable {
+        let x: Double
+        let y: Double
+    }
+
+    private nonisolated struct Verdict: Decodable {
+        nonisolated enum Outcome: String, Decodable { case picks, closes, none }
+        let moved: Bool
+        let mayPick: Bool
+        let outcome: Outcome
+    }
+
+    /// The press so far at `point`, held `heldFor` seconds, before any row picks.
+    private func judge(at point: CGPoint, heldFor: TimeInterval) -> Verdict {
+        let request = Request(moved: moved, start: Point(x: start.x, y: start.y),
+                              point: Point(x: point.x, y: point.y), heldFor: heldFor)
+        return DesignCore.value("overlay.pressRelease", request, as: Verdict.self,
+                                else: Verdict(moved: moved, mayPick: false, outcome: .none))
     }
 
     /// The enabled row of the popup under `point` (screen), if any.
