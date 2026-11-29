@@ -44,8 +44,18 @@ from test_seed_derived_data import evaluate, github_context as seed_github_conte
 
 def github_context(event_name, ref="refs/heads/main", **variables):
     """test_seed_derived_data.github_context with Blacksmith macOS on (vars.CI_BLACKSMITH_MACOS): these tests
-    model the Blacksmith routes; BlacksmithMacosOffSwitch reads the switch off."""
-    return seed_github_context(event_name, ref, **{"CI_BLACKSMITH_MACOS": "on", **variables})
+    model the Blacksmith routes; BlacksmithMacosOffSwitch reads the switch off.
+
+    The large pool is pinned to the 12 vCPU label the cascade's large slot counts: #65114 left only 6 vCPU in
+    runners.json's macos_26_large (12 vCPU stranded its jobs), and read from there a job on the large slot and one
+    on the small slot both evaluate to 6 vCPU, so these wiring tests could no longer tell which slot a job read.
+    The pool's members are runners.json's to choose (tests/test_ci_runner_pools_copy.py holds them)."""
+    context = seed_github_context(event_name, ref, **{"CI_BLACKSMITH_MACOS": "on", **variables})
+    if "RUNNER_POOLS" not in variables:
+        pools = json.loads(context["vars"]["RUNNER_POOLS"])
+        pools["macos_26_large"] = LARGE
+        context["vars"]["RUNNER_POOLS"] = json.dumps(pools)
+    return context
 import workflow_jobs  # noqa: E402
 
 
@@ -2635,6 +2645,12 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
         "cmux-next-perf-budgets.yml blacksmith-mac: runs-on[0]",
         # Installs the published NIGHTLY into /Applications and has Sparkle replace and relaunch it: a disposable Mac.
         "nightly-next-update-e2e.yml update: runs-on[0]",
+        # #64600: installs Stable into /Applications and lets Sparkle replace it, so it needs a disposable Mac
+        # (test_ci_paid_queue_pin.py PAID_ONLY_JOBS), the same reason as nightly-next-update-e2e.
+        "stable-next-update-e2e.yml update: runs-on[0]",
+        # Seeds the DerivedData that pr-pipeline.yml's ios-fast-runner reads when it falls back to this pool.
+        # The workspace path has to match that pool, so the seed stays on it.
+        "ios-fast-verdict-seed.yml seed: runs-on[0]",
         # The hosted first-connect TTI legs: the probe's samples are defined on a hosted runner, not an owned Mac.
         "ios-launch-tti-hosted.yml measure: runs-on[0]",
         "stable-next.yml sign: runs-on[0]",
@@ -2667,6 +2683,10 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
         # whenever it is set: read ahead of the gate it wins, as `vars.MACOS_RUNNER_26 || (<gate> || <pool>)` did on
         # stable-next's re-runs. Unknown to the resolver, it used to pass.
         text = self.MACOS_26_RUNNER_VARIABLE.sub("'blacksmith-6vcpu-macos-26'", text)
+        # The macOS 15 pool is the macOS 15 lane, which this switch leaves alone; #64925 gave it Blacksmith macOS 26
+        # as the failover member a dead macOS 15 label moves to, which the over-approximating resolver would read as
+        # a macOS 26 route of its own.
+        text = text.replace("fromJSON(vars.RUNNER_POOLS).macos_15", "'blacksmith-6vcpu-macos-15'")
         try:
             labels = resolve_labels(text, variables={"CI_BLACKSMITH_MACOS": switch})
             return {label for label in labels if isinstance(label, str) and self.BLACKSMITH_MACOS.match(label)}

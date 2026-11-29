@@ -28,6 +28,8 @@ on:
       - "Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeChiefFaces*"
       - "cmux-tui/crates/cmux-home-rules/**"
       - "scripts/cmux-next/scale-fixture-bench.py"
+      - "scripts/cmux-next/bench_launch.py"  # scale-fixture-bench.py imports it
+      - "scripts/cmux-next/tag_teardown.py"  # bench_launch.py imports it
       - "tests/test_scale_fixture_bench.py"
       - ".github/workflows/cmux-next-scale-fixture.yml"
   workflow_dispatch:

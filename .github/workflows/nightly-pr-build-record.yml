@@ -39,6 +39,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /scripts/
+            .gitmodules
           submodules: false
       - name: Key the inputs at the head
         id: key

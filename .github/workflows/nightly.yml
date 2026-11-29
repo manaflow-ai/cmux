@@ -7285,6 +7285,7 @@ jobs:
       contents: read
       actions: read
     steps:
+      - *github-token-for-git
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with: {persist-credentials: false, sparse-checkout: scripts}
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -7410,6 +7411,7 @@ jobs:
       actions: read
       contents: read
     steps:
+      - *github-token-for-git
       # The verdict script is publication tooling at the workflow commit, never the build tree (test_nightly_cmux_tui_resolve).
       - *checkout-publication-tooling-a
       - name: Write one row per signer and flag a split verdict
