@@ -833,7 +833,7 @@ pub(crate) async fn check_cloudflare(base: &str, model: &str, key: &str) -> Resu
     // The person typed this gateway: the gate lets it through (docs/privacy.md "hosts you name").
     cmux_egress::allow_named(base);
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let client = cmux_egress::client_builder("acpmux::byo_endpoint::check_cloudflare")
+    let client = crate::happy_dial::http_client()
         .timeout(FETCH_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
         .build()
