@@ -623,6 +623,6 @@ mod tests;
 
 /// The report a fresh daemon sends for `at_work` at `now_ms`, for scenarios outside this module
 /// (`hub/agent_timer_tests.rs`).
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "cloud_activity_probe_tests.rs"]
 pub(crate) mod probe;

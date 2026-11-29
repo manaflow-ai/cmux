@@ -403,6 +403,6 @@ pub fn decode(item: &str) -> Option<Zeroizing<String>> {
 pub use memory::MemoryStore;
 
 /// A store in memory, for tests: a test module, so its lock unwraps are test code.
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "store_memory_tests.rs"]
 pub mod memory;

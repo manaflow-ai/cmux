@@ -680,5 +680,5 @@ fn legacy_item_provider(record: &Value) -> Option<&'static str> {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod tests;

@@ -21,7 +21,7 @@ mod fold;
 mod page;
 mod serve;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod bench;
 #[cfg(all(test, acpmux_tests_rest))]
 mod tests;

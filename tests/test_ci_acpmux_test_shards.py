@@ -9,7 +9,9 @@ One rustc compiled acpmux's lib with all ~305k lines of its #[cfg(test)] modules
 shard. This checks that:
 
 - every test module declaration in the crate carries a shard gate (a plain #[cfg(test)] test module
-  would compile and run in every shard);
+  would compile and run in every shard), or is a seam: a test module other code reaches into (a
+  hook, a test keychain, the test allocator) stays #[cfg(test)] in every shard, and each of its test
+  functions carries #[cfg(acpmux_tests_<shard>)] so it still runs in one shard only;
 - a module's shard is its top-level module's (hub, server, cli; everything else is rest);
 - scripts/ci/acpmux-test-shards.py places the gate's cmux_next_ tests, and finds none outside it;
 - scripts/ci/cmux-next-daemon-tests.sh sets ACPMUX_TEST_SHARD from it.
@@ -41,6 +43,34 @@ def is_test_module(name: str, attrs: str) -> bool:
     )
 
 
+TEST_ATTR = re.compile(r"^(\s*)#\[(?:test|tokio::test|rstest|test_case)\b", re.M)
+
+
+def module_file(file: pathlib.Path, name: str, attrs: str) -> pathlib.Path | None:
+    path = re.search(r'path\s*=\s*"([^"]+)"', attrs)
+    if path:
+        return file.parent / path.group(1)
+    base = file.parent if file.name in ("mod.rs", "lib.rs") else file.parent / file.stem
+    for candidate in (base / f"{name}.rs", base / name / "mod.rs"):
+        if candidate.exists():
+            return candidate
+    return None
+
+
+def seam_failures(child: pathlib.Path, want: str) -> list[str] | None:
+    """None when `child` is no seam (a test fn with no shard cfg); else the fns in the wrong shard."""
+    text = child.read_text(encoding="utf-8")
+    wrong = []
+    for m in TEST_ATTR.finditer(text):
+        before = text[: m.start()].rstrip().rsplit("\n", 1)[-1].strip()
+        shard = re.fullmatch(r"#\[cfg\(acpmux_tests_(\w+)\)\]", before)
+        if not shard:
+            return None
+        if shard.group(1) != want:
+            wrong.append(f"{child.relative_to(ROOT)}:{text.count(chr(10), 0, m.start()) + 1}: test in shard {shard.group(1)}, its module's is {want}")
+    return wrong
+
+
 def top_module(file: pathlib.Path) -> str:
     rel = file.relative_to(SRC)
     if len(rel.parts) > 1:
@@ -51,6 +81,7 @@ def top_module(file: pathlib.Path) -> str:
 def main() -> int:
     failures: list[str] = []
     gated = 0
+    seams = 0
     for file in sorted(SRC.rglob("*.rs")):
         if file.parts[len(SRC.parts)] == "bin":
             continue
@@ -66,12 +97,18 @@ def main() -> int:
             line = text.count("\n", 0, m.start()) + 1
             where = f"{file.relative_to(ROOT)}:{line}"
             shard = re.match(r"all\(test, acpmux_tests_(\w+)\b", cond)
+            want = (name if top is None else top)
+            want = want if want in SHARDS else "rest"
+            child = module_file(file, name, attrs) if not shard and text[m.end() - 1] == ";" else None
+            seam = seam_failures(child, want) if child else None
+            if seam is not None:
+                failures.extend(seam)
+                seams += 1
+                continue
             if not shard:
                 failures.append(f"{where}: test module `{name}` has no shard gate (write #[cfg(all(test, acpmux_tests_<shard>)...)])")
                 continue
             gated += 1
-            want = (name if top is None else top)
-            want = want if want in SHARDS else "rest"
             if shard.group(1) != want:
                 failures.append(f"{where}: test module `{name}` is in shard {shard.group(1)}, its top module's is {want}")
     if gated < 1000:
@@ -99,7 +136,7 @@ def main() -> int:
         print(f"FAIL: {failure}")
     if failures:
         return 1
-    print(f"OK: {gated} acpmux test modules gated by shard; the daemon gate compiles {placed}")
+    print(f"OK: {gated} acpmux test modules gated by shard, {seams} seams; the daemon gate compiles {placed}")
     return 0
 
 

@@ -80,6 +80,8 @@ fn enrolled_identity() -> (tempfile::TempDir, EnrolledIdentity) {
     (dir, enrolled)
 }
 
+#[cfg(acpmux_tests_hub)]
+
 #[test]
 fn turn_attestation_rejects_reconstructed_closed_session_with_stale_turn() {
     let (_dir, enrolled) = enrolled_identity();
@@ -97,6 +99,8 @@ fn turn_attestation_rejects_reconstructed_closed_session_with_stale_turn() {
     };
     assert_eq!(error, refused("turn_attestation.not_live"));
 }
+
+#[cfg(acpmux_tests_hub)]
 
 #[test]
 fn turn_attestation_signs_enrolled_identity_and_existing_journal_sequence_only() {
@@ -150,6 +154,8 @@ fn turn_attestation_signs_enrolled_identity_and_existing_journal_sequence_only()
     assert!(hub.issue_turn_attestation("another-session", &enrolled, 60_000).is_err());
 }
 
+#[cfg(acpmux_tests_hub)]
+
 #[test]
 fn shared_turn_attestation_vector_matches_platform_preimage() {
     let attestation = TurnAttestation {
@@ -187,6 +193,8 @@ fn shared_turn_attestation_vector_matches_platform_preimage() {
     ));
 }
 
+#[cfg(acpmux_tests_hub)]
+
 #[test]
 fn turn_attestation_requires_authenticated_local_caller() {
     let (hub, session) = fixture();
@@ -223,6 +231,8 @@ pub(super) fn after_live_check() {
     }
 }
 
+#[cfg(acpmux_tests_hub)]
+
 #[test]
 fn turn_attestation_rejects_detach_after_journal_validation() {
     let (_dir, enrolled) = enrolled_identity();
@@ -254,6 +264,8 @@ fn turn_attestation_rejects_detach_after_journal_validation() {
     }
 }
 
+#[cfg(acpmux_tests_hub)]
+
 #[test]
 fn turn_attestation_rejects_replacement_after_journal_validation() {
     for replace_id in [false, true] {
@@ -277,6 +289,8 @@ fn turn_attestation_rejects_replacement_after_journal_validation() {
         }
     }
 }
+
+#[cfg(acpmux_tests_hub)]
 
 #[tokio::test]
 async fn turn_attestation_rejects_transfer_instance_before_kill() {
@@ -303,6 +317,8 @@ async fn turn_attestation_rejects_transfer_instance_before_kill() {
     assert_eq!(session.status(), SessionStatus::Closed);
     assert!(hub.issue_turn_attestation(&session.id, &enrolled, 60_000).is_err());
 }
+
+#[cfg(acpmux_tests_hub)]
 
 #[test]
 fn turn_attestation_rechecks_transfer_fence_after_journal_validation() {
@@ -335,6 +351,8 @@ fn turn_attestation_rechecks_transfer_fence_after_journal_validation() {
     assert!(session.replaced.load(Ordering::SeqCst));
 }
 
+#[cfg(acpmux_tests_hub)]
+
 #[test]
 fn turn_attestation_rechecks_terminal_flags_after_journal_validation() {
     for closing in [false, true] {
@@ -356,6 +374,8 @@ fn turn_attestation_rechecks_terminal_flags_after_journal_validation() {
         );
     }
 }
+
+#[cfg(acpmux_tests_hub)]
 
 #[tokio::test]
 async fn turn_attestation_rejects_killed_session() {

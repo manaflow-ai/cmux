@@ -51,7 +51,7 @@ mod autocloud_enroll;
 pub(crate) mod bg_rearm;
 mod bg_tasks;
 pub(crate) mod browser_workspaces;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "cancel_classes_tests.rs"]
 mod cancel_classes_tests;
 #[cfg(all(test, acpmux_tests_server))]

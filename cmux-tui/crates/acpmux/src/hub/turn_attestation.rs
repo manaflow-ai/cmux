@@ -83,6 +83,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "turn_attestation_tests.rs"]
 mod tests;
