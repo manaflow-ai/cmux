@@ -65,6 +65,8 @@ FLAG_DEFINITION = re.compile(r"\badd_argument\(")
 # itself (git init into a temp or cache directory), never the caller's clone.
 OWN_REPOSITORY = {
     "scripts/measure/warm-tree.sh": "fetches into its own `git init --bare` scratch repository ($gitsrc)",
+    "scripts/cmux-next/media/whats-new-clips.py": "pr_media_git_files fetches pr-media into its own `git init --bare` "
+                                                  "scratch repository",
     "cmux-tui/build-support/notices/fetch_crates.py": "fetches into a fresh `git init` cache directory",
     "scripts/ci/macos-cross.sh": "fetches into a directory it just ran `git init` in",
     "scripts/measure/screen-stream-eval/rate-sweep.py": "fetches into its own `git init` source directory (work/src)",
@@ -72,7 +74,6 @@ OWN_REPOSITORY = {
     "scripts/cmux-next/cloud-journey-proof-record.sh": "fetches only into its own `git init` temp directory of the proof branch",
     "scripts/pr-media.py": "fetches only into its own `git init --bare` cache clone of the media branch",
     "scripts/cmux-next/base-autofix-changed.sh": "fetches into a scratch `git init --bare` repository it just made",
-    "scripts/cmux-next/media/whats-new-clips.py": "pr_media_git_files fetches only into its own `git init --bare` TemporaryDirectory (#67261)",
     "scripts/ci/cmux_next_base_merge_carry.py":
         "clean_merge_tree fetches into a scratch `git init --bare` TemporaryDirectory it just made (#44253)",
     "scripts/cmux-next/base_autofix_pushed_exports.py":
@@ -96,10 +97,14 @@ OWN_REPOSITORY = {
     "scripts/cmux-next/swift-logic-pr-status.py":
         "merge_base and swift_trees fetch only into `git init --bare` repositories partial_repo just made in its work dir",
     "scripts/ci/ci_receipt.py": "the compare read fetches only into a `git init --bare` temporary repository it just made",
+    "scripts/cmux-next/media/whats-new-clips.py":
+        "pr_media_git_files fetches only into a `git init --bare` TemporaryDirectory it just made (#67261)",
     "scripts/ci/cmux-next-steps/dev-landing-place-place-the-compile.sh":
         "fetches only into the `git init --bare` $GAP_REPO it just made",
     "webviews/src/agent-session/acpmux/session-info/commandRules.ts":
         "runs no git: it names a shown command line in words, and lists `git clone`'s --depth as a flag to skip",
+    "scripts/cmux-next/media/whats-new-clips.py":
+        "pr_media_git_files fetches only into a `git init --bare` TemporaryDirectory it just made (#67261)",
 }
 
 

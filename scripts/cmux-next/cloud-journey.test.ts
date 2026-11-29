@@ -23,7 +23,7 @@ import { canonicalKey, carrierDial, carrierTicketProblem, claimToBoundSplit, cla
 import { http as journeyHttp, socketDropped } from "./cloud-journey";
 import { sameSurgeSlots, surgeMachineIds, SURGE_PROOF_REQUEST } from "./cloud-journey";
 import { idleHeldBy, idlePauseDeadlineMs, machineIdleSeconds } from "./cloud-journey";
-import { parseClaimedMarkers, parseWarmHomeAnswer } from "./cloud-journey";
+import { parseClaimedMarkers, parseWarmHomeAnswer, poolViewLine } from "./cloud-journey";
 import { platformVerdict, waitRunning } from "./cloud-journey";
 import { preclaimPhasesText } from "./cloud-journey";
 import { OWN_LOGIN_CHECK, preclaimInstallCommand } from "./cloud-journey";
@@ -69,6 +69,20 @@ describe("cloud journey", () => {
   test("parses claimed reserved-home markers", () => {
     expect(parseClaimedMarkers(".claimed-surface-2\nnoise\n.claimed-surface-1\n.claimed-surface-2\n")).toEqual([".claimed-surface-1", ".claimed-surface-2"]);
     expect(parseClaimedMarkers("\nno marker\n")).toEqual([]);
+  });
+
+  test("the pool view line names each pooled agent's harness, roles, state and folder kind, never its path", () => {
+    const status = JSON.stringify({ pool: { entries: [
+      { harness: "claude", preset: null, cwd: "/home/cmux/chats/r0123456789abcdef0123456789abcdef", roles: ["reserved"], state: "ready" },
+      { harness: "codex", preset: "fast", cwd: "/home/cmux/chats/7", roles: ["spare"], state: "starting" },
+      { harness: "claude", cwd: "/home/cmux/work", roles: [], state: "ready" },
+    ] } }, null, 2);
+    const line = poolViewLine(`slow notice\n${status}\n`);
+    expect(line).toBe("claude reserved ready in reserved; codex/fast spare starting in chat; claude plain ready in other");
+    expect(line).not.toContain("/home/cmux");
+    expect(poolViewLine(JSON.stringify({ pool: { entries: [] } }))).toBe("no pooled agents");
+    expect(poolViewLine("{\"sessions\": []}")).toBeNull();
+    expect(poolViewLine("not json")).toBeNull();
   });
 
   test("parses warm-home answers and unsupported images", () => {
@@ -4522,5 +4536,31 @@ describe("stubRouteVerdict", () => {
   test("no Claude process, and a clean route", () => {
     expect(journey.stubRouteVerdict("settings.json base URL host: 127.0.0.1:1", true)).toBe("cause: no Claude process was running to read");
     expect(journey.stubRouteVerdict("settings.json base URL host: 127.0.0.1:1; pid 9: claude :: CLAUDE_CODE_OAUTH_TOKEN base host ", true)).toStartWith("cause: unknown");
+  });
+});
+
+describe("claudeStubSettingsProgram: the stub's placeholder key never outranks a launch credential", () => {
+  // cloud-move-kill run 46241763436: settings.json's journey-stub key outranked the CLAUDE_CODE_OAUTH_TOKEN the start
+  // passed, so every chat turn reached the stub on journey-stub and the stub step failed in every leg that reached it.
+  const run = (placeholderKey: boolean, seed?: object, credentials = false) => {
+    const home = mkdtempSync(join(tmpdir(), "claude-stub-settings-"));
+    mkdirSync(join(home, ".claude"), { recursive: true });
+    if (seed) writeFileSync(join(home, ".claude/settings.json"), JSON.stringify(seed));
+    if (credentials) writeFileSync(join(home, ".claude/.credentials.json"), "{}");
+    const program = journey.claudeStubSettingsProgram(placeholderKey).replaceAll("/home/cmux", home);
+    const r = spawnSync("python3", ["-I", "-", "4321", join(home, ".config/cmux/agent-auth")], { input: program, encoding: "utf8" });
+    expect(r.stdout.trim()).toBe("stub-ready");
+    const settings = JSON.parse(readFileSync(join(home, ".claude/settings.json"), "utf8"));
+    expect(readFileSync(join(home, ".config/cmux/agent-auth/claude"), "utf8")).toBe("own\n");
+    rmSync(home, { recursive: true, force: true });
+    return settings.env;
+  };
+  test("an agent on its launch credential gets the stub's base URL and no key", () => {
+    expect(run(false)).toEqual({ ANTHROPIC_BASE_URL: "http://127.0.0.1:4321" });
+  });
+  test("a keyless agent gets the placeholder key, unless a login or a key is already there", () => {
+    expect(run(true)).toEqual({ ANTHROPIC_BASE_URL: "http://127.0.0.1:4321", ANTHROPIC_API_KEY: "journey-stub" });
+    expect(run(true, undefined, true)).toEqual({ ANTHROPIC_BASE_URL: "http://127.0.0.1:4321" });
+    expect(run(true, { env: { ANTHROPIC_API_KEY: "mine", X: "1" } })).toEqual({ ANTHROPIC_BASE_URL: "http://127.0.0.1:4321", ANTHROPIC_API_KEY: "mine", X: "1" });
   });
 });
