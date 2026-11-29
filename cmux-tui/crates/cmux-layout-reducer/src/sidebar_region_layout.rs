@@ -8,8 +8,9 @@
 //! list rows, tiles and chips on lines, cards, section lines and each
 //! section's frame ([`RegionLayout`]). Drop-to-pin ([`drop_target`]) and the
 //! two bands' heights ([`band_heights`]) read that layout. The app asks over
-//! `cmux_layout_reducer_json` ops `sidebar_region_layout` ([`respond`]) and
-//! `sidebar_band_heights` ([`band_heights`]).
+//! `cmux_layout_reducer_json` ops `sidebar_region_layout` ([`respond`]),
+//! `sidebar_region_drop` ([`respond_drop`]) and `sidebar_band_heights`
+//! ([`band_heights`]).
 
 use crate::sidebar_drag_geometry::Rect;
 use crate::sidebar_layout::{Alignment, ArrangementLayout, Content, Item, Look, Section};
@@ -869,6 +870,44 @@ pub struct Request {
     pub drop: Vec<DropAt>,
     #[serde(default)]
     pub pinned: Option<PinnedAt>,
+    /// Answer each band section's [`SectionStyle`] too (what the app's views read per item).
+    #[serde(default)]
+    pub styles: bool,
+}
+
+/// How a section's items flow, without its columns (`SectionFlow.Mode`'s case).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FlowKind {
+    Grid,
+    Tiles,
+    Inline,
+}
+
+/// What a band section's views read besides its frames: how its items flow
+/// (none: list rows) and how far its list rows end short of its header's right edge.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SectionStyle {
+    pub section: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow: Option<FlowKind>,
+    pub trailing_trim: f64,
+}
+
+/// Every band section's [`SectionStyle`], in band order (shown or not).
+pub fn section_styles(band: &Band) -> Vec<SectionStyle> {
+    band.sections
+        .iter()
+        .map(|section| SectionStyle {
+            section: section.id.clone(),
+            flow: mode(section, band.look).map(|mode| match mode {
+                Mode::Grid { .. } => FlowKind::Grid,
+                Mode::Tiles { .. } => FlowKind::Tiles,
+                Mode::Inline { .. } => FlowKind::Inline,
+            }),
+            trailing_trim: item_trailing_trim(section, band.look, &band.metrics),
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -878,6 +917,9 @@ pub struct Reply {
     pub drops: Vec<Option<Drop>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pinned_height: Option<f64>,
+    /// Each band section's style, when the request asked for `styles`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sections: Option<Vec<SectionStyle>>,
 }
 
 pub fn respond(request: &Request) -> Reply {
@@ -888,7 +930,24 @@ pub fn respond(request: &Request) -> Reply {
         .map(|at| drop_target(at.x, at.y, &layout, &request.band.sections, at.gap))
         .collect();
     let pinned_height = request.pinned.map(|p| layout.pinned_height(p.available, p.share));
-    Reply { layout, drops, pinned_height }
+    let sections = request.styles.then(|| section_styles(&request.band));
+    Reply { layout, drops, pinned_height, sections }
+}
+
+/// Op `sidebar_region_drop`: a drop over a layout the app already holds, read
+/// against `sections` (the document's, whose item indices the drop counts).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DropRequest {
+    pub layout: RegionLayout,
+    #[serde(default)]
+    pub sections: Vec<Section>,
+    pub x: f64,
+    pub y: f64,
+    pub gap: f64,
+}
+
+pub fn respond_drop(request: &DropRequest) -> Option<Drop> {
+    drop_target(request.x, request.y, &request.layout, &request.sections, request.gap)
 }
 
 /// Op `sidebar_band_heights` (`SidebarBandHeights.resolve`): the two bands'
