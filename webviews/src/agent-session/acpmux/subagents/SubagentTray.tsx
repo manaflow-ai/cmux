@@ -1941,8 +1941,11 @@ function commandTime(command: BackgroundCommand): ReactNode {
 
 /// How long a subagent has run, or ran (subagentGroupModel.ts `elapsed`): one waiting on background work
 /// of its own has not ended, so its time keeps going. Ticking in its own leaf (Elapsed.tsx).
+/// None when its time is unknown (subagentGroupModel.ts `knownElapsed`): never a "0s".
 function agentTime(agent: Subagent): ReactNode {
   const live = ticking(agent);
+  if (agent.startUnknown) return undefined;
+  if (!live && agent.endedAt !== undefined && agent.endedAt - agent.startedAt < 1000) return undefined;
   return (
     <Elapsed
       since={agent.startedAt}
