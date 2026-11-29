@@ -1,5 +1,6 @@
 //! Request and notification handlers for one client connection.
 
+use super::shutdown_reason::shutdown_reason;
 use super::*;
 use crate::heap_future::heap;
 use crate::no_panic::{JsonExt, LockExt};
@@ -917,14 +918,11 @@ async fn new_on_peer(
             "credentials start an agent on this machine only, never on a peer",
         ));
     }
-    // A machine only the mesh hub reaches starts it through the hub's start control
-    // (`mesh_control_send.rs`), as `acpmux session start --machine` does, so a placed
-    // `new` lands there instead of being refused as no peer.
+    // A machine only the mesh hub reaches starts it through the hub (`hub_start_admits`).
     if hub.peer_by_name(peer_name).is_none()
-        && conn.origin == Origin::Local
+        && super::mesh_control_send::hub_start_admits(conn.origin, conn.auth, params)
         && hub.mesh.get().is_some()
         && hub.mesh_book_has_host(peer_name)
-        && !super::trust_gate::gated(conn.origin, params)
     {
         return super::mesh_control_send::start_through_hub(hub, conn, params, peer_name).await;
     }
@@ -1982,28 +1980,11 @@ async fn dispatch_method(
             }
             // The owner's Cloud credential (`agent_credentials.rs`): this socket's, never an agent's.
             let credential = crate::agent_credentials::requested(meta)?;
-            let claude_machine_login =
-                meta.and_then(|meta| meta.get("claudeMachineLogin")) == Some(&Value::Bool(true));
-            let claude_team_route =
-                meta.and_then(|meta| meta.get("claudeTeamRoute")) == Some(&Value::Bool(true));
-            if credential.is_some() || claude_machine_login || claude_team_route {
+            let auth = crate::claude_cloud_auth::requested_env(meta, credential.is_some());
+            if credential.is_some() || !auth.as_ref().is_ok_and(|a| a.is_empty()) {
                 crate::agent_credentials::admit(conn.origin == Origin::Local, conn.caller())?;
             }
-            if (claude_machine_login || claude_team_route) && credential.is_some() {
-                return Err(RpcError::invalid_params(
-                    "an explicit Claude auth choice cannot carry a delivered credential",
-                ));
-            }
-            if claude_machine_login && claude_team_route {
-                return Err(RpcError::invalid_params("conflicting Claude auth choices"));
-            }
-            if claude_machine_login || claude_team_route {
-                let auth = if claude_machine_login { "own" } else { "team" };
-                env.insert("CMUX_CLAUDE_AUTH".into(), auth.into());
-            }
-            if claude_team_route {
-                env.insert(crate::claude_cloud_auth::REQUIRED_TEAM.into(), "1".into());
-            }
+            env.extend(auth?);
             let disallowed_tools = disallowed_tools::disallowed_tools(meta)?;
             let additional_directories = crate::hub::additional_dirs::requested(&params).await?;
             let stop_condition = crate::hub::stop_condition::requested(meta)?;
@@ -2389,6 +2370,8 @@ async fn dispatch_method(
                     hub.resolve(id).ok().filter(|from| from.id == id).map(|from| from.meta())
                 })
             });
+            // A time watch's wake names its due time (`hub/cold_wake.rs` `due_wake`).
+            let provenance = crate::hub::cold_wake::stamp_due(provenance, &params);
             // Who the daemon knows sent it, apart from what the sender claims
             // (`prompt_provenance.rs` `verified`, `transport`, `claimed`): the proven person's
             // prompt carries none; one no proof attributes is `unverified`, never the person's.
@@ -2933,8 +2916,7 @@ async fn dispatch_method(
                     "only this machine's unix socket may hold the daemon's watchdog",
                 ));
             }
-            let held = crate::daemon::watchdog_hold();
-            Ok(json!({"held": held, "until_resume": held}))
+            Ok(crate::daemon_pause::watchdog_hold_reply().await)
         }
         method::MUX_FELT_SNAPSHOT => {
             if !matches!(conn.origin, Origin::Local | Origin::LocalApp) {
@@ -3024,13 +3006,18 @@ async fn dispatch_method(
             // A Cloud chat's coming start (cmux#45953): its owner credential, from this machine's
             // own socket only, as `session/new` takes one; never from an agent's connection.
             let credential = crate::agent_credentials::requested(Some(&params))?;
-            if credential.is_some() {
+            // Its explicit Claude auth choice, as its `session/new` will name it (cmux-tui-core
+            // `agent_session_prewarm.rs`), so the entry keys as that start.
+            let claude_auth =
+                crate::claude_cloud_auth::requested_env(Some(&params), credential.is_some())?;
+            if credential.is_some() || !claude_auth.is_empty() {
                 crate::agent_credentials::admit(conn.origin == Origin::Local, conn.caller())?;
             }
             let shape = crate::hub::PrewarmShape {
                 model: s("model").filter(|m| (1..=200).contains(&m.len())),
                 workspace_id: s("workspaceId").filter(|w| (1..=128).contains(&w.len())),
                 credential,
+                claude_auth,
             };
             let request = crate::hub::PrewarmRequest {
                 harness: s("harness"),
@@ -4889,43 +4876,6 @@ fn stamp_bound_sender(
         fields.insert(crate::prompt_provenance::VERIFIED.to_owned(), json!(true));
     }
     Some(provenance)
-}
-
-/// The longest `_acpmux/shutdown` `reason` the log keeps, in characters.
-const SHUTDOWN_REASON_MAX: usize = 160;
-
-/// The `reason` a client gave for `_acpmux/shutdown`, one line for the log: control characters
-/// become spaces and it is cut at [`SHUTDOWN_REASON_MAX`] characters. A client that gives none
-/// (an older app or CLI) logs `unspecified`, which the daily count of stops reads as unknown.
-fn shutdown_reason(params: &Value) -> String {
-    let given = params.get("reason").and_then(Value::as_str).map(str::trim).unwrap_or_default();
-    if given.is_empty() {
-        return "unspecified".to_owned();
-    }
-    given.chars().take(SHUTDOWN_REASON_MAX).map(|c| if c.is_control() { ' ' } else { c }).collect()
-}
-
-#[cfg(test)]
-mod shutdown_reason_tests {
-    use super::shutdown_reason;
-    use serde_json::json;
-
-    #[test]
-    fn a_stop_logs_the_reason_its_client_gave_on_one_line() {
-        assert_eq!(
-            shutdown_reason(&json!({"reason": "update: build a -> b"})),
-            "update: build a -> b"
-        );
-        assert_eq!(shutdown_reason(&json!({"reason": "two\nlines"})), "two lines");
-        assert_eq!(shutdown_reason(&json!({"reason": "x".repeat(500)})).chars().count(), 160);
-    }
-
-    #[test]
-    fn a_stop_without_a_reason_logs_unspecified() {
-        assert_eq!(shutdown_reason(&json!({})), "unspecified");
-        assert_eq!(shutdown_reason(&json!({"reason": "  "})), "unspecified");
-        assert_eq!(shutdown_reason(&json!({"reason": 7})), "unspecified");
-    }
 }
 
 /// Bounds every await while an incoming prompt is prepared for the hub.
