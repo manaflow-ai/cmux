@@ -303,7 +303,8 @@ async fn a_finish_sets_an_offered_value_as_the_moved_chats_secret_only() {
     }
     let finish = |values: Value| {
         json!({"receiveId": receive_id, "from": {"sessionId": "vm-1/old"}, "epoch": 0,
-               crate::chat_secrets::MOVE_FIELD: values})
+               crate::chat_secrets::MOVE_FIELD: values,
+               "envAsk": {"names": ["LINEAR_TOKEN"]}})
     };
     let refused = hub
         .transfer_request("_acpmux/transfer_finish", &finish(json!({"OPENAI_API_KEY": VALUE})))
@@ -317,6 +318,7 @@ async fn a_finish_sets_an_offered_value_as_the_moved_chats_secret_only() {
         .await
         .unwrap();
     assert!(!moved.to_string().contains(VALUE), "not in the moved answer");
+    assert_eq!(moved["envSent"], json!(["LINEAR_TOKEN"]), "names what it set");
     let held: Vec<String> =
         crate::chat_secrets::list(&new_id).into_iter().map(|(n, _)| n).collect();
     assert_eq!(held, ["LINEAR_TOKEN"]);
