@@ -447,6 +447,16 @@ class ReuseTest(unittest.TestCase):
             text = (ROOT / ".github/workflows" / f).read_text()
             self.assertIn('case "$SUMMARY" in Reused*) desc="$SUMMARY"', text, f)
 
+    def test_the_verdict_may_ask_the_build_fleet_for_the_ffi(self) -> None:
+        # fleet_ios_build.py's route takes the job's OIDC token; without it a hosted Mac builds the FFI itself.
+        pipeline = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
+        self.assertEqual(pipeline["jobs"]["ios-fast"]["permissions"].get("id-token"), "write")
+        for f in ("pr-router.yml", "ios-fast-verdict-dispatch.yml"):
+            jobs = yaml.safe_load((ROOT / ".github/workflows" / f).read_text())["jobs"]
+            for name, job in jobs.items():
+                if job.get("uses") == "./.github/workflows/pr-pipeline.yml":
+                    self.assertEqual(job["permissions"].get("id-token"), "write", f"{f} {name}")
+
     def test_the_plan_and_its_callers_may_read_statuses(self) -> None:
         pipeline = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
         runner = pipeline["jobs"]["ios-fast-runner"]
