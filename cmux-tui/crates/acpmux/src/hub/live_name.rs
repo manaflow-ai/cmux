@@ -40,12 +40,12 @@ impl Hub {
                 if !child.is_alive().await {
                     return;
                 }
-                let name = session.meta().name;
+                let name = session.read_meta(|m| m.name.clone());
                 let params = json!({"sessionId": session.id, "name": name});
                 match child.request_within(crate::claude_stdio::RENAME, params, ANSWER_WITHIN).await
                 {
                     // Renamed again meanwhile: that name too.
-                    Some(Ok(_)) if session.meta().name == name => return,
+                    Some(Ok(_)) if session.read_meta(|m| m.name.clone()) == name => return,
                     Some(Ok(_)) => continue,
                     // The last `/rename` is unanswered, or given up on after a while: soon again.
                     Some(Err(e)) if e.message == crate::claude_stdio::RENAME_IN_FLIGHT => {
