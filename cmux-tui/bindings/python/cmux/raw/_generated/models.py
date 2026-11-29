@@ -576,6 +576,17 @@ class ClientInfo:
     sizes: List[ClientSize]
     transport: ClientTransport
     capabilities: Union[List[str], MissingType] = field(default=MISSING)
+    join: Union[ClientJoin, MissingType] = field(default=MISSING)
+
+
+@dataclass(frozen=True)
+class ClientJoin:
+    __cmux_schema_path__: ClassVar[str] = 'types/ClientJoin'
+    api_revision: Union[int, None]
+    install: Union[str, None]
+    unknown_capabilities: List[str]
+    unknown_capabilities_dropped: int
+    version: Union[str, None]
 
 
 @dataclass(frozen=True)
@@ -7111,6 +7122,7 @@ __all__ = [
     'ChiefWorkAgent',
     'ChiefWorkTask',
     'ClientInfo',
+    'ClientJoin',
     'ClientSize',
     'CloseTerminalResult',
     'CloudConversationPresenceParticipant',

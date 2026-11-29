@@ -387,12 +387,30 @@ pub struct ClientInfo {
     pub capabilities: Option<Vec<String>>,
     pub client: u64,
     pub connected_seconds: u64,
+    /// What the connection said about itself on join (compatibility rule 1: the daemon's inventory of connected builds). Absent from daemons older than this field.
+    #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
+    pub join: Option<ClientJoin>,
     pub kind: Nullable<String>,
     pub name: Nullable<String>,
     #[serde(rename = "self")]
     pub self_: bool,
     pub sizes: Vec<ClientSize>,
     pub transport: ClientTransport,
+}
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClientJoin {
+    /// The API revision the client declared in set-client-info; null when it declared none (revision 12).
+    pub api_revision: Nullable<u32>,
+    /// How the client was installed (npm, pypi, app, other), from set-client-info install; null when it never said.
+    pub install: Nullable<String>,
+    /// Capabilities the client advertised that this daemon does not negotiate (a newer client's feature or an older one's retired name), sorted, at most 64.
+    pub unknown_capabilities: Vec<String>,
+    /// Unknown capability names past the 64 kept, counted and not kept.
+    pub unknown_capabilities_dropped: u64,
+    /// The client's release from set-client-info version (cmux --version), cut to 64 characters; null when it never said.
+    pub version: Nullable<String>,
 }
 
 #[rustfmt::skip]

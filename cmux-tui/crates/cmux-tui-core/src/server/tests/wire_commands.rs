@@ -882,3 +882,47 @@ fn client_sizing_command_updates_list_clients() {
     let listed = handle_command(&mux, client, Command::ListClients, &writer).unwrap();
     assert_eq!(listed[0]["sizes"][0]["size_participating"], false);
 }
+
+/// Compatibility rule 1: an older client's join report (release, install, API
+/// revision, a capability this build does not negotiate) is kept and listed,
+/// so the daemon's inventory names the builds still connected.
+#[test]
+fn list_clients_carries_an_older_clients_join_report() {
+    let mux = test_mux();
+    let writer = test_writer();
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let fresh = handle_command(&mux, client, Command::ListClients, &writer).unwrap();
+    assert_eq!(fresh[0]["join"]["version"], Value::Null);
+    assert_eq!(fresh[0]["join"]["unknown_capabilities"], json!([]));
+
+    handle_command(
+        &mux,
+        client,
+        Command::SetClientInfo {
+            name: Some("old app".to_string()),
+            kind: Some("cmux-next".to_string()),
+            capabilities: Some(vec![
+                VIEW_ATTACHMENT_LEASE_CAPABILITY.to_string(),
+                "retired-feature-v0".to_string(),
+            ]),
+            user_id: None,
+            display_name: None,
+            device_kind: None,
+            device_name: None,
+            device_id: None,
+            api_revision: None,
+            api_version: None,
+            version: Some("0.64.20".to_string()),
+            install: Some("app".to_string()),
+            remote: None,
+        },
+        &writer,
+    )
+    .unwrap();
+    let listed = handle_command(&mux, client, Command::ListClients, &writer).unwrap();
+    let join = &listed[0]["join"];
+    assert_eq!(join["version"], "0.64.20");
+    assert_eq!(join["install"], "app");
+    assert_eq!(join["unknown_capabilities"], json!(["retired-feature-v0"]));
+    assert_eq!(listed[0]["capabilities"], json!([VIEW_ATTACHMENT_LEASE_CAPABILITY]));
+}

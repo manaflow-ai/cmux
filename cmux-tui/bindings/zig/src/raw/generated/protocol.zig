@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "b4ce05d94d9c691c0cd1804e70e359550b231bca9565382a75c1c2196b92522a";
+pub const ir_sha256 = "4ed1866a5f463ca91186e11da1b55b9f83a9393b81f8e6fceb70caaa89245822";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -415,6 +415,8 @@ pub const ClientInfo = struct {
     capabilities: ?[]const []const u8 = null,
     client: u64,
     connected_seconds: u64,
+    /// What the connection said about itself on join (compatibility rule 1: the daemon's inventory of connected builds). Absent from daemons older than this field.
+    join: ?ClientJoin = null,
     kind: wire.Nullable([]const u8),
     name: wire.Nullable([]const u8),
     self: bool,
@@ -423,7 +425,21 @@ pub const ClientInfo = struct {
 
     pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
         "capabilities",
+        "join",
     };
+};
+
+pub const ClientJoin = struct {
+    /// The API revision the client declared in set-client-info; null when it declared none (revision 12).
+    api_revision: wire.Nullable(u32),
+    /// How the client was installed (npm, pypi, app, other), from set-client-info install; null when it never said.
+    install: wire.Nullable([]const u8),
+    /// Capabilities the client advertised that this daemon does not negotiate (a newer client's feature or an older one's retired name), sorted, at most 64.
+    unknown_capabilities: []const []const u8,
+    /// Unknown capability names past the 64 kept, counted and not kept.
+    unknown_capabilities_dropped: u64,
+    /// The client's release from set-client-info version (cmux --version), cut to 64 characters; null when it never said.
+    version: wire.Nullable([]const u8),
 };
 
 pub const ClientSize = struct {

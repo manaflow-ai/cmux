@@ -1830,14 +1830,16 @@ func (value *ChiefWorkTask) UnmarshalJSON(data []byte) error {
 type ClientInfo struct {
 	Attached []ID `json:"attached"`
 	// The capabilities this connection declared in set-client-info that the daemon recognized, sorted (for example agent-cli-hybrid-v1). Absent from daemons older than this field.
-	Capabilities     *[]string                `json:"capabilities,omitempty"`
-	Client           uint64                   `json:"client"`
-	ConnectedSeconds uint64                   `json:"connected_seconds"`
-	Kind             RequiredNullable[string] `json:"-"`
-	Name             RequiredNullable[string] `json:"-"`
-	Self             bool                     `json:"self"`
-	Sizes            []ClientSize             `json:"sizes"`
-	Transport        ClientTransport          `json:"transport"`
+	Capabilities     *[]string `json:"capabilities,omitempty"`
+	Client           uint64    `json:"client"`
+	ConnectedSeconds uint64    `json:"connected_seconds"`
+	// What the connection said about itself on join (compatibility rule 1: the daemon's inventory of connected builds). Absent from daemons older than this field.
+	Join      *ClientJoin              `json:"join,omitempty"`
+	Kind      RequiredNullable[string] `json:"-"`
+	Name      RequiredNullable[string] `json:"-"`
+	Self      bool                     `json:"self"`
+	Sizes     []ClientSize             `json:"sizes"`
+	Transport ClientTransport          `json:"transport"`
 }
 
 func (value ClientInfo) MarshalJSON() ([]byte, error) {
@@ -1884,15 +1886,16 @@ func (value *ClientInfo) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode ClientInfo: expected object")
 	}
 	var fields struct {
-		Attached         *[]ID                         `json:"attached"`
-		Capabilities     optionalNonNullJSON[[]string] `json:"capabilities"`
-		Client           *uint64                       `json:"client"`
-		ConnectedSeconds *uint64                       `json:"connected_seconds"`
-		Kind             RequiredNullable[string]      `json:"kind"`
-		Name             RequiredNullable[string]      `json:"name"`
-		Self             *bool                         `json:"self"`
-		Sizes            *[]ClientSize                 `json:"sizes"`
-		Transport        *ClientTransport              `json:"transport"`
+		Attached         *[]ID                           `json:"attached"`
+		Capabilities     optionalNonNullJSON[[]string]   `json:"capabilities"`
+		Client           *uint64                         `json:"client"`
+		ConnectedSeconds *uint64                         `json:"connected_seconds"`
+		Join             optionalNonNullJSON[ClientJoin] `json:"join"`
+		Kind             RequiredNullable[string]        `json:"kind"`
+		Name             RequiredNullable[string]        `json:"name"`
+		Self             *bool                           `json:"self"`
+		Sizes            *[]ClientSize                   `json:"sizes"`
+		Transport        *ClientTransport                `json:"transport"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode ClientInfo: %w", err)
@@ -1917,6 +1920,12 @@ func (value *ClientInfo) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode ClientInfo: required field connected_seconds is missing or null")
 	}
 	decoded.ConnectedSeconds = *fields.ConnectedSeconds
+	if fields.Join.null {
+		return fmt.Errorf("decode ClientInfo: non-nullable field join is null")
+	}
+	if fields.Join.set {
+		decoded.Join = &fields.Join.value
+	}
 	if !fields.Kind.IsSet() {
 		return fmt.Errorf("decode ClientInfo: required field kind is missing")
 	}
@@ -1938,6 +1947,111 @@ func (value *ClientInfo) UnmarshalJSON(data []byte) error {
 	}
 	decoded.Transport = *fields.Transport
 	*value = ClientInfo(decoded)
+	return nil
+}
+
+type ClientJoin struct {
+	// The API revision the client declared in set-client-info; null when it declared none (revision 12).
+	APIRevision RequiredNullable[uint32] `json:"-"`
+	// How the client was installed (npm, pypi, app, other), from set-client-info install; null when it never said.
+	Install RequiredNullable[string] `json:"-"`
+	// Capabilities the client advertised that this daemon does not negotiate (a newer client's feature or an older one's retired name), sorted, at most 64.
+	UnknownCapabilities []string `json:"unknown_capabilities"`
+	// Unknown capability names past the 64 kept, counted and not kept.
+	UnknownCapabilitiesDropped uint64 `json:"unknown_capabilities_dropped"`
+	// The client's release from set-client-info version (cmux --version), cut to 64 characters; null when it never said.
+	Version RequiredNullable[string] `json:"-"`
+}
+
+func (value ClientJoin) MarshalJSON() ([]byte, error) {
+	type wire ClientJoin
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if !value.APIRevision.IsSet() {
+		return nil, fmt.Errorf("encode ClientJoin: required nullable field api_revision is missing")
+	}
+	if value.APIRevision.IsNull() {
+		object["api_revision"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.APIRevision.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ClientJoin.APIRevision: %w", err)
+		}
+		object["api_revision"] = encodedField
+	}
+	if !value.Install.IsSet() {
+		return nil, fmt.Errorf("encode ClientJoin: required nullable field install is missing")
+	}
+	if value.Install.IsNull() {
+		object["install"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Install.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ClientJoin.Install: %w", err)
+		}
+		object["install"] = encodedField
+	}
+	if !value.Version.IsSet() {
+		return nil, fmt.Errorf("encode ClientJoin: required nullable field version is missing")
+	}
+	if value.Version.IsNull() {
+		object["version"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Version.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ClientJoin.Version: %w", err)
+		}
+		object["version"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *ClientJoin) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode ClientJoin: expected object")
+	}
+	var fields struct {
+		APIRevision                RequiredNullable[uint32] `json:"api_revision"`
+		Install                    RequiredNullable[string] `json:"install"`
+		UnknownCapabilities        *[]string                `json:"unknown_capabilities"`
+		UnknownCapabilitiesDropped *uint64                  `json:"unknown_capabilities_dropped"`
+		Version                    RequiredNullable[string] `json:"version"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode ClientJoin: %w", err)
+	}
+	type wire ClientJoin
+	var decoded wire
+	if !fields.APIRevision.IsSet() {
+		return fmt.Errorf("decode ClientJoin: required field api_revision is missing")
+	}
+	decoded.APIRevision = fields.APIRevision
+	if !fields.Install.IsSet() {
+		return fmt.Errorf("decode ClientJoin: required field install is missing")
+	}
+	decoded.Install = fields.Install
+	if fields.UnknownCapabilities == nil {
+		return fmt.Errorf("decode ClientJoin: required field unknown_capabilities is missing or null")
+	}
+	decoded.UnknownCapabilities = *fields.UnknownCapabilities
+	if fields.UnknownCapabilitiesDropped == nil {
+		return fmt.Errorf("decode ClientJoin: required field unknown_capabilities_dropped is missing or null")
+	}
+	decoded.UnknownCapabilitiesDropped = *fields.UnknownCapabilitiesDropped
+	if !fields.Version.IsSet() {
+		return fmt.Errorf("decode ClientJoin: required field version is missing")
+	}
+	decoded.Version = fields.Version
+	*value = ClientJoin(decoded)
 	return nil
 }
 

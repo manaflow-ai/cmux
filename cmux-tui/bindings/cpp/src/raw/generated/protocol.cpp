@@ -1644,6 +1644,11 @@ Result<Json> Codec<ClientInfo>::encode(const ClientInfo& value) {
     auto encoded_connected_seconds = encode_value(value.connected_seconds);
     if (!encoded_connected_seconds) return std::move(encoded_connected_seconds).error();
     object.emplace("connected_seconds", std::move(encoded_connected_seconds).value());
+    if (value.join) {
+        auto encoded = encode_value(*value.join);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("join", std::move(encoded).value());
+    }
     if (value.kind) {
         auto encoded = encode_value(*value.kind);
         if (!encoded) return std::move(encoded).error();
@@ -1707,6 +1712,12 @@ Result<ClientInfo> Codec<ClientInfo>::decode(const Json& value) {
         if (!decoded) return std::move(decoded).error();
         result.connected_seconds = std::move(decoded).value();
     }
+    const Json* field_join = value.find("join");
+    if (field_join) {
+        auto decoded = decode_value<ClientJoin>(*field_join);
+        if (!decoded) return std::move(decoded).error();
+        result.join = std::move(decoded).value();
+    }
     const Json* field_kind = value.find("kind");
     if (!field_kind) {
         return make_error(ErrorCode::decode, "missing required field 'kind'");
@@ -1759,6 +1770,103 @@ Result<ClientInfo> Codec<ClientInfo>::decode(const Json& value) {
         auto decoded = decode_value<ClientTransport>(*field_transport);
         if (!decoded) return std::move(decoded).error();
         result.transport = std::move(decoded).value();
+    }
+    return result;
+}
+
+Result<Json> Codec<ClientJoin>::encode(const ClientJoin& value) {
+    (void)value;
+    Json::Object object;
+    if (value.api_revision) {
+        auto encoded = encode_value(*value.api_revision);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("api_revision", std::move(encoded).value());
+    } else {
+        object.emplace("api_revision", Json(nullptr));
+    }
+    if (value.install) {
+        auto encoded = encode_value(*value.install);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("install", std::move(encoded).value());
+    } else {
+        object.emplace("install", Json(nullptr));
+    }
+    auto encoded_unknown_capabilities = encode_value(value.unknown_capabilities);
+    if (!encoded_unknown_capabilities) return std::move(encoded_unknown_capabilities).error();
+    object.emplace("unknown_capabilities", std::move(encoded_unknown_capabilities).value());
+    auto encoded_unknown_capabilities_dropped = encode_value(value.unknown_capabilities_dropped);
+    if (!encoded_unknown_capabilities_dropped) return std::move(encoded_unknown_capabilities_dropped).error();
+    object.emplace("unknown_capabilities_dropped", std::move(encoded_unknown_capabilities_dropped).value());
+    if (value.version) {
+        auto encoded = encode_value(*value.version);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("version", std::move(encoded).value());
+    } else {
+        object.emplace("version", Json(nullptr));
+    }
+    return Json(std::move(object));
+}
+
+Result<ClientJoin> Codec<ClientJoin>::decode(const Json& value) {
+    auto source = value.as_object();
+    if (!source) return std::move(source).error();
+    ClientJoin result{};
+    const Json* field_api_revision = value.find("api_revision");
+    if (!field_api_revision) {
+        return make_error(ErrorCode::decode, "missing required field 'api_revision'");
+    }
+    if (field_api_revision) {
+        if (field_api_revision->is_null()) {
+            result.api_revision.reset();
+        } else {
+            auto decoded = decode_value<std::uint32_t>(*field_api_revision);
+            if (!decoded) return std::move(decoded).error();
+            result.api_revision = std::move(decoded).value();
+        }
+    }
+    const Json* field_install = value.find("install");
+    if (!field_install) {
+        return make_error(ErrorCode::decode, "missing required field 'install'");
+    }
+    if (field_install) {
+        if (field_install->is_null()) {
+            result.install.reset();
+        } else {
+            auto decoded = decode_value<std::string>(*field_install);
+            if (!decoded) return std::move(decoded).error();
+            result.install = std::move(decoded).value();
+        }
+    }
+    const Json* field_unknown_capabilities = value.find("unknown_capabilities");
+    if (!field_unknown_capabilities) {
+        return make_error(ErrorCode::decode, "missing required field 'unknown_capabilities'");
+    }
+    if (field_unknown_capabilities) {
+        auto decoded = decode_value<std::vector<std::string>>(*field_unknown_capabilities);
+        if (!decoded) return std::move(decoded).error();
+        result.unknown_capabilities = std::move(decoded).value();
+    }
+    const Json* field_unknown_capabilities_dropped = value.find("unknown_capabilities_dropped");
+    if (!field_unknown_capabilities_dropped) {
+        return make_error(ErrorCode::decode, "missing required field 'unknown_capabilities_dropped'");
+    }
+    if (field_unknown_capabilities_dropped) {
+        auto decoded = decode_value<std::uint64_t>(*field_unknown_capabilities_dropped);
+        if (!decoded) return std::move(decoded).error();
+        result.unknown_capabilities_dropped = std::move(decoded).value();
+    }
+    const Json* field_version = value.find("version");
+    if (!field_version) {
+        return make_error(ErrorCode::decode, "missing required field 'version'");
+    }
+    if (field_version) {
+        if (field_version->is_null()) {
+            result.version.reset();
+        } else {
+            auto decoded = decode_value<std::string>(*field_version);
+            if (!decoded) return std::move(decoded).error();
+            result.version = std::move(decoded).value();
+        }
     }
     return result;
 }

@@ -202,6 +202,7 @@ test "every generated optional non-null field rejects explicit null" {
     try expectExplicitNullRejected(protocol.BrowserProviderSnapshot, "hosting");
     try expectExplicitNullRejected(protocol.BrowserProviderSnapshot, "provider_id");
     try expectExplicitNullRejected(protocol.ClientInfo, "capabilities");
+    try expectExplicitNullRejected(protocol.ClientInfo, "join");
     try expectExplicitNullRejected(protocol.ColumnDock, "allow_tabs");
     try expectExplicitNullRejected(protocol.ColumnDock, "permanent");
     try expectExplicitNullRejected(protocol.ColumnDock, "pinned");

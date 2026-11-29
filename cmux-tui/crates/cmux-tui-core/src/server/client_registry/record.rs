@@ -27,6 +27,8 @@ pub(in crate::server) struct ClientRecord {
     /// sticky for the connection's life.
     pub(in crate::server) remote_device: bool,
     pub(in crate::server) capabilities: HashSet<String>,
+    /// What it said about itself on join (join.rs), for `list-clients`.
+    pub(in crate::server) join: super::join::ClientJoin,
     pub(in crate::server) browser_pointer_owner: Option<BrowserPointerOwner>,
     pub(in crate::server) attached: BTreeMap<SurfaceId, AttachedSurface>,
     pub(in crate::server) view_leases: HashMap<String, (SurfaceId, u64)>,
