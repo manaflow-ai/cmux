@@ -213,9 +213,9 @@ fn a_syscall_names_its_call_and_fd() {
     assert_eq!(blocked_on("running"), None);
 }
 
-/// A capture marks the runtime's workers (they park through [`mark_worker`]) and names the file
-/// a blocked thread's syscall acts on.
-#[cfg(target_os = "linux")]
+/// A capture marks the runtime's workers (they park through [`mark_worker`]) and itself, and names
+/// the file a blocked thread's syscall acts on.
+#[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
 #[test]
 fn the_linux_capture_marks_workers_and_names_a_blocked_fd() {
     use std::io::Read;
@@ -229,12 +229,15 @@ fn the_linux_capture_marks_workers_and_names_a_blocked_fd() {
     runtime.block_on(async { tokio::time::sleep(Duration::from_millis(50)).await });
     let worker_tids: Vec<i64> = workers();
     assert!(!worker_tids.is_empty());
-    // A thread blocked in read(2) on one end of a socket pair.
+    // A thread blocked reading one end of a socket pair (std reads a socket with recvfrom).
     let (mut a, b) = std::os::unix::net::UnixStream::pair().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
     let reader = std::thread::spawn(move || {
+        tx.send(own_tid()).unwrap();
         let mut buf = [0u8; 1];
         let _ = a.read(&mut buf);
     });
+    let reader_tid = rx.recv().unwrap().expect("a reader tid");
     std::thread::sleep(Duration::from_millis(200));
     let dir = tempfile::tempdir().unwrap();
     let file = capture_stacks(dir.path()).expect("a capture file");
@@ -244,8 +247,15 @@ fn the_linux_capture_marks_workers_and_names_a_blocked_fd() {
     assert!(text.starts_with("# workers marked: "), "{text}");
     let marked = text.lines().filter(|l| l.contains(" role=worker")).count();
     assert!(marked >= 2, "{text}");
-    let read_line = text.lines().find(|l| l.contains(" call=read")).unwrap_or_default();
-    assert!(read_line.contains(" fd=socket:["), "{text}");
+    let line_of = |tid: &str| {
+        text.lines().find(|l| l.starts_with(&format!("tid={tid} "))).unwrap_or_default().to_string()
+    };
+    let reader_line = line_of(&reader_tid);
+    assert!(reader_line.contains(" call=recvfrom"), "{text}");
+    assert!(reader_line.contains(" fd=socket:["), "{text}");
+    // The capturing thread is named as itself, never as a thread waiting in read(2).
+    let me = line_of(&own_tid().expect("own tid"));
+    assert!(me.contains(" role=capture") && !me.contains(" call="), "{text}");
 }
 
 /// A runtime whose only worker is blocked is seen by the real thread and named in one capture.

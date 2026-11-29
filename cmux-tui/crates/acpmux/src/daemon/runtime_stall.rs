@@ -402,6 +402,8 @@ fn write_stacks(file: &Path) -> std::io::Result<()> {
 #[cfg(target_os = "linux")]
 fn write_stacks(file: &Path) -> std::io::Result<()> {
     let workers = workers();
+    // This thread reads its own `syscall` file mid-read: name it as the capture, not as a wait.
+    let me = own_tid();
     let mut lines = Vec::new();
     let mut summary = Summary::default();
     for entry in std::fs::read_dir("/proc/self/task")? {
@@ -417,7 +419,8 @@ fn write_stacks(file: &Path) -> std::io::Result<()> {
         let syscall = read("syscall").trim().to_string();
         let wchan = read("wchan").trim().to_string();
         let worker = tid.parse::<i64>().is_ok_and(|t| workers.contains(&t));
-        let blocked = blocked_on(&syscall);
+        let capture = me.as_deref() == Some(tid.as_str());
+        let blocked = if capture { None } else { blocked_on(&syscall) };
         let fd = blocked.and_then(|b| b.fd).and_then(|fd| {
             std::fs::read_link(format!("/proc/self/fd/{fd}")).ok().map(|p| p.display().to_string())
         });
@@ -428,6 +431,9 @@ fn write_stacks(file: &Path) -> std::io::Result<()> {
         );
         if worker {
             line.push_str(" role=worker");
+        }
+        if capture {
+            line.push_str(" role=capture");
         }
         if let Some(b) = blocked {
             line.push_str(&format!(" call={}", b.name));
@@ -447,6 +453,13 @@ fn write_stacks(file: &Path) -> std::io::Result<()> {
         out.push_str(&line);
     }
     std::fs::write(file, out)
+}
+
+/// The calling thread's id, from `/proc/thread-self` ("PID/task/TID").
+#[cfg(target_os = "linux")]
+pub(crate) fn own_tid() -> Option<String> {
+    let link = std::fs::read_link("/proc/thread-self").ok()?;
+    link.file_name().and_then(|n| n.to_str()).map(str::to_string)
 }
 
 /// What a capture's first lines say: the workers' states, and the files threads wait on.
@@ -527,6 +540,14 @@ fn fd_syscall_name(nr: i64) -> Option<&'static str> {
         1 => "write",
         17 => "pread64",
         18 => "pwrite64",
+        19 => "readv",
+        20 => "writev",
+        42 => "connect",
+        43 => "accept",
+        44 => "sendto",
+        45 => "recvfrom",
+        46 => "sendmsg",
+        47 => "recvmsg",
         73 => "flock",
         74 => "fsync",
         75 => "fdatasync",
@@ -538,6 +559,7 @@ fn fd_syscall_name(nr: i64) -> Option<&'static str> {
         264 => "renameat",
         277 => "sync_file_range",
         285 => "fallocate",
+        288 => "accept4",
         316 => "renameat2",
         _ => return None,
     })
@@ -550,6 +572,15 @@ fn fd_syscall_name(nr: i64) -> Option<&'static str> {
         64 => "write",
         67 => "pread64",
         68 => "pwrite64",
+        65 => "readv",
+        66 => "writev",
+        202 => "accept",
+        203 => "connect",
+        206 => "sendto",
+        207 => "recvfrom",
+        211 => "sendmsg",
+        212 => "recvmsg",
+        242 => "accept4",
         32 => "flock",
         82 => "fsync",
         83 => "fdatasync",
