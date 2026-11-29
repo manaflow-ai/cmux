@@ -8,6 +8,10 @@ use std::time::{Duration, Instant};
 const LOG_SEGMENT: u64 = 8 << 20;
 
 fn hub(sessions: &Path) -> Arc<Hub> {
+    hub_with(sessions, LOG_SEGMENT)
+}
+
+fn hub_with(sessions: &Path, segment: u64) -> Arc<Hub> {
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
     let mut cfg: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
@@ -15,7 +19,7 @@ fn hub(sessions: &Path) -> Arc<Hub> {
     }))
     .unwrap();
     cfg.store.mode = crate::config::StoreMode::Memory;
-    Hub::new(cfg, Box::new(LocalStore::new(sessions.to_owned(), LOG_SEGMENT).unwrap()))
+    Hub::new(cfg, Box::new(LocalStore::new(sessions.to_owned(), segment).unwrap()))
 }
 
 fn chat(hub: &Hub, id: &str) -> Arc<Session> {
@@ -285,4 +289,103 @@ fn a_purged_chat_is_not_packed_and_is_forgotten() {
     hub.pack_checked.lock().unwrap().insert("no-such-chat".to_owned(), 1);
     assert!(hub.seal_pack("no-such-chat").unwrap().is_none());
     assert!(!hub.pack_checked.lock().unwrap().contains_key("no-such-chat"));
+}
+
+/// The duress number (`--ignored`, prints; `ACPMUX_DURESS_SESSION=<a session folder>`): a whole
+/// pack of a copy of a real chat's log: its time, the most scratch its work folder held, and the
+/// process's peak memory (VmHWM).
+#[test]
+#[ignore]
+fn duress_whole_pack_of_a_real_chat() {
+    // A copy of a real chat (`ACPMUX_DURESS_SESSION`), or one grown here to
+    // `ACPMUX_DURESS_SYNTH_MB` with `ACPMUX_DURESS_SEGMENT_MB` log segments (CI has no real chat).
+    let src = std::env::var("ACPMUX_DURESS_SESSION").ok().map(PathBuf::from);
+    let synth_mb: Option<u64> =
+        std::env::var("ACPMUX_DURESS_SYNTH_MB").ok().map(|v| v.parse().unwrap());
+    if src.is_none() && synth_mb.is_none() {
+        return;
+    }
+    let id = src
+        .as_ref()
+        .map_or("duress-synth".into(), |s| s.file_name().unwrap().to_string_lossy().into_owned());
+    let root =
+        tempfile::tempdir_in(std::env::var("ACPMUX_DURESS_TMP").unwrap_or("/tmp".into())).unwrap();
+    let sessions = root.path().join("sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    // The store refuses a group-writable ancestor; the temp folder takes the umask.
+    use std::os::unix::fs::PermissionsExt;
+    for d in [root.path(), sessions.as_path()] {
+        std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let segment: u64 = std::env::var("ACPMUX_DURESS_SEGMENT_MB")
+        .map_or(LOG_SEGMENT, |v| v.parse::<u64>().unwrap() << 20);
+    let hub = hub_with(&sessions, segment);
+    let session = if let Some(src) = &src {
+        let st =
+            std::process::Command::new("cp").arg("-a").arg(src).arg(sessions.join(&id)).status();
+        assert!(st.is_ok_and(|s| s.success()));
+        let _ = std::fs::remove_dir_all(sessions.join(&id).join("history-pack"));
+        let meta = hub.store.load(&id).unwrap().expect("a meta");
+        let session = hub.make_session(meta);
+        hub.sessions.lock().unwrap().insert(id.clone(), session.clone());
+        session
+    } else {
+        let session = chat(&hub, &id);
+        let grown = Instant::now();
+        grow(&hub, &session, &sessions, synth_mb.unwrap() << 20, &mut Text(0x9e37_79b9_7f4a_7c15));
+        println!(
+            "DURESS grew {} MB in {:.1}s",
+            log_bytes(&sessions, &id) >> 20,
+            grown.elapsed().as_secs_f64()
+        );
+        session
+    };
+    super::super::transfer_history::PRODUCTION_SIZES.with(|c| c.set(true));
+    let through = session.read_meta(|m| m.last_seq);
+    let store = hub.pack_store(&id).unwrap();
+    let work = root.path().join("work");
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let watcher = {
+        let (work, done) = (work.clone(), done.clone());
+        std::thread::spawn(move || {
+            let mut peak = 0u64;
+            while !done.load(Ordering::Relaxed) {
+                fn size(p: &Path) -> u64 {
+                    std::fs::read_dir(p)
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                        .map(|e| match e.metadata() {
+                            Ok(m) if m.is_dir() => size(&e.path()),
+                            Ok(m) => m.len(),
+                            Err(_) => 0,
+                        })
+                        .sum()
+                }
+                let n = size(&work);
+                peak = peak.max(n);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            peak
+        })
+    };
+    let started = Instant::now();
+    let (manifest, stats, _) = hub.pack_through(&session, through, &store, &work).unwrap();
+    let took = started.elapsed();
+    done.store(true, Ordering::Relaxed);
+    let peak = watcher.join().unwrap();
+    let hwm = std::fs::read_to_string("/proc/self/status")
+        .unwrap_or_default()
+        .lines()
+        .find(|l| l.starts_with("VmHWM"))
+        .unwrap_or("")
+        .to_owned();
+    println!(
+        "DURESS log={} MB seq={through} segments={} took={:.1}s peak_scratch={} MB {hwm} encoded={} MB",
+        log_bytes(&sessions, &id) >> 20,
+        manifest.segments.len(),
+        took.as_secs_f64(),
+        peak >> 20,
+        stats.encoded_bytes >> 20,
+    );
 }
