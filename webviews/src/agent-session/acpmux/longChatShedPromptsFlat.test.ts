@@ -14,13 +14,18 @@ import type { EventRecord } from "./eventRecord";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
 const scope = globalThis as Record<string, unknown>;
+const had = { window: "window" in scope, document: "document" in scope };
+const before = { window: scope.window, document: scope.document };
 beforeAll(() => {
   scope.window = dom.window;
   scope.document = dom.window.document;
 });
 afterAll(() => {
-  delete scope.window;
-  delete scope.document;
+  // Put back what the file found, so the next file sees the same globals.
+  if (had.window) scope.window = before.window;
+  else delete scope.window;
+  if (had.document) scope.document = before.document;
+  else delete scope.document;
 });
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 const settle = async (done: () => boolean, ms: number) => {
