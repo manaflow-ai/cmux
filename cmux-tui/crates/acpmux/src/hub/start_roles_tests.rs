@@ -1,8 +1,8 @@
 //! `start_roles.rs`: session/new's `_meta.acpmux.roles` is checked before the create and
 //! claimed after it.
 
-use super::super::former_names::tests::{chat, hub};
 use super::*;
+use crate::hub::former_names::tests::{chat, hub};
 
 #[test]
 fn requested_reads_trims_and_dedups_role_addresses() {

@@ -2008,7 +2008,7 @@ async fn dispatch_method(
             let disallowed_tools = disallowed_tools::disallowed_tools(meta)?;
             let additional_directories = crate::hub::additional_dirs::requested(&params).await?;
             let stop_condition = crate::hub::stop_condition::requested(meta)?;
-            let start_roles = crate::hub::start_roles::requested(meta)?;
+            let start_roles = crate::hub::Hub::start_roles(meta)?;
             // Read-only work in a folder not trusted (`hub/restricted.rs`): review, or narrower.
             let restricted = crate::hub::restricted::requested(meta)?;
             let policy =

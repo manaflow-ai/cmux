@@ -18,7 +18,7 @@ fn refused(why: &str) -> RpcError {
 /// The role addresses `meta` (the request's `_meta.acpmux`) asks for, trimmed and without
 /// repeats. Absent or null: none. Not a list of text, more than `MAX_ROLES`, or an address that
 /// is no role: refused.
-pub(crate) fn requested(meta: Option<&Value>) -> Result<Vec<String>, RpcError> {
+fn requested(meta: Option<&Value>) -> Result<Vec<String>, RpcError> {
     let Some(value) = meta.and_then(|m| m.get(FIELD)).filter(|v| !v.is_null()) else {
         return Ok(Vec::new());
     };
@@ -43,6 +43,11 @@ pub(crate) fn requested(meta: Option<&Value>) -> Result<Vec<String>, RpcError> {
 }
 
 impl Hub {
+    /// [`requested`]: session/new's `_meta.acpmux.roles`, checked before the session is made.
+    pub(crate) fn start_roles(meta: Option<&Value>) -> Result<Vec<String>, RpcError> {
+        requested(meta)
+    }
+
     /// session/new's `_meta.acpmux.tags` and `roles` on the session just made.
     pub(crate) fn start_tags_and_roles(
         &self,
