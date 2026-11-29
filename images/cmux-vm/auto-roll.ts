@@ -508,6 +508,21 @@ const gitOut = (args: string[]) => {
   return r.stdout.trim();
 };
 
+/**
+ * The line of a failed pin-cmux-tui.ts that says why. Bun ends an uncaught throw with its own banner
+ * ("Bun v1.4.4 (Linux x64)"), so the last stderr line named Bun, not the error: roll 46211767997 (2026-11-29 01:40Z)
+ * read "cmux-tui 25866b365996 is not published for the image: Bun v1.4.4 (Linux x64)" for a build the Cloud machine
+ * channel was serving, and the same pin passed by hand an hour later. The error line wins; else the last line that is
+ * not the banner or a stack frame.
+ */
+export function pinError(stderr: string): string {
+  const lines = stderr.split("\n").map((l) => l.trim()).filter(Boolean);
+  const error = lines.find((l) => /^(error:|\w*Error\b)/u.test(l));
+  if (error) return error;
+  const rest = lines.filter((l) => !/^Bun v\d/u.test(l) && !/^at\s/u.test(l) && !/^\d+\s*\|/u.test(l));
+  return rest.pop() ?? "no stderr";
+}
+
 export type FixCommit = { sha: string; mergedAt: string; subject: string };
 const FIX_LIMIT = 100;
 const fixCommits = (range: string, paths: string[]): FixCommit[] => {
@@ -725,7 +740,7 @@ async function plan(opts: { event: string; commit: string; before: string; dryRu
 
   // What the build would change in the lock (files.cmux.com only); unchanged binaries roll nothing.
   const pin = spawnSync("bun", [path.join(ROOT, "images/cmux-vm/pin-cmux-tui.ts"), "--commit", commit, "--lock", opts.lock], { encoding: "utf8", timeout: 180_000 });
-  if (pin.status !== 0) return none(`cmux-tui ${commit.slice(0, 12)} is not published for the image: ${pin.stderr.trim().split("\n").pop() ?? ""}`);
+  if (pin.status !== 0) return none(`cmux-tui ${commit.slice(0, 12)} could not be pinned (pin-cmux-tui.ts exit ${pin.status ?? pin.signal}): ${pinError(pin.stderr ?? "")}`);
   if ((JSON.parse(pin.stdout) as { unchanged: boolean }).unchanged) return none(`cmux-tui ${commit.slice(0, 12)} carries the pinned binaries`);
 
   const base = gitOk(["merge-base", "--is-ancestor", pinned, commit]) ? pinned : gitOut(["merge-base", pinned, commit]);
