@@ -822,8 +822,8 @@
     },
     {
       "path": "Commands.java",
-      "sha256": "a13915e0b58ba57ca68d0bb8eb413fdfcea2be559870f2ebc8942cf57692717d",
-      "size": 88697
+      "sha256": "b18ed570e6abd12f21bbe3264a18d61f08dd8bec98702193c888dc66e5ec3bd6",
+      "size": 88907
     },
     {
       "path": "ComputerUseApprovalsRequest.java",
@@ -1552,8 +1552,8 @@
     },
     {
       "path": "GeneratedCmuxClient.java",
-      "sha256": "63ffd54b6d68bf998a0cd911560d28eb43c76591fb2cd70328a4045c610c4cb6",
-      "size": 75765
+      "sha256": "2a4544307f9e30458af89245f5cb3677ee5fe86ed988f80a42c1a151fe0ab37b",
+      "size": 75967
     },
     {
       "path": "GetBlobRequest.java",
@@ -1944,6 +1944,11 @@
       "path": "ListWorkspacesSince.java",
       "sha256": "fab2edd7d67aa3d008b3e17cb82782d2833881d308e51153e9d8b2061c41675c",
       "size": 2533
+    },
+    {
+      "path": "LiveAutoRequest.java",
+      "sha256": "be967827d486777b03293ec65f1e2ad32c15be063d1c4aafff3420e7c8573aaa",
+      "size": 2563
     },
     {
       "path": "LivePane.java",
@@ -2367,7 +2372,7 @@
     },
     {
       "path": "Protocol.java",
-      "sha256": "764c56a2cc68cc46366a32eb676f3c00afcc1cc31148305587db740c155fb768",
+      "sha256": "63620f54d354d5298f8cb669c103afb340554ea9be29eaccb26b8fe24ce0309b",
       "size": 8753
     },
     {
@@ -3982,7 +3987,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "4c89c9e40cb86ffcafc1c5d51c619fb685d6b27e5fe3064fb4f62c0a016ae83b",
+  "ir_sha256": "40e540488cce41676447ea3a1887a49c3a854c20f4982b9a1ad8c564256fc977",
   "language": "java",
   "mux_protocol": 12,
   "schema_version": 2
