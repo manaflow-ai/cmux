@@ -6687,7 +6687,7 @@ GUARD_WORKFLOWS = {
                          "dev-landing-place", "release-compile-fast-admission", "compile-status-handoff"), _PLACE),
         **dict.fromkeys(("web-bundles", "same-tree-cmux-tui", "swift-canary-fleet", "app-compile-fleet",
                          "cmux-scheme-compile-fleet", "swift-canary", "fast-tier-fleet", "fast-tier", "fast-tier-cargo",
-                         "swift-test", "fast-tier-fleet-mac",
+                         "swift-test", "swift-test-fleet", "fast-tier-fleet-mac",
                          "daemon-test", "generated-files", "generated-verdict", "release-compile-fast",
                          "release-compile", "swift-exports-cache", "cmux-scheme-compile", "crash-ends-app",
                          "dev-landing-compile", "release-compile-revert", "compile-status",
@@ -6698,6 +6698,9 @@ GUARD_WORKFLOWS = {
                          "push-attribution", "same-tree-status-daemon", "same-tree-status-scheme"), _PUBLISH),
         "pure-checks-coalesce": "the window gate (base-coalesce.yml): decides whether a push runs the pure checks, "
                                 "reads no tree",
+        # #67588 (CI_POSTMERGE_BATCH): the feat-cmux-next push's batch window, the same base-coalesce.yml gate.
+        "postmerge-batch": "the window gate (base-coalesce.yml): decides whether a push runs the heavy jobs, "
+                           "reads no tree",
         "generated-files-base-red": "decides whether generated-files skips while the base is red (base_red_skip.py); "
                                     "it checks nothing itself",
     },
@@ -6845,7 +6848,9 @@ PACKAGE_JOBS = {
                   "schemas/tab-layout-rules/vectors.json", "cmux-next-ios/backend/src/placement.ts",
                   # cmux-mobile-link reaches cmux-hop-relay (#54363); cmux-mobile-link-ffi reaches cmux-vault-e2e
                   # (#56920)
-                  "cmux-tui/crates/cmux-hop-relay/", "cmux-tui/crates/cmux-vault-e2e/")
+                  "cmux-tui/crates/cmux-hop-relay/", "cmux-tui/crates/cmux-vault-e2e/",
+                  # Packages/Shared/CmuxDeviceHub's glyph generator plugin builds from the web's kind table
+                  "webviews/src/ui/deviceGlyphKinds.json")
     },
 }
 SWIFT_PATH_PACKAGE = re.compile(r'\.package\s*\(\s*(?:name:\s*"[^"]*"\s*,\s*)?path:\s*"([^"]+)"')
