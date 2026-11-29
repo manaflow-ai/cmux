@@ -859,7 +859,7 @@ jobs:
       # A hand push compiles on its own commit, inside a taken window too (base-coalesce.yml); lander merges coalesce.
       run_direct_pushes: true
 
-  # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-push-head-preflight.md
+  # Why: 2026-11-26-push-head-preflight.md
   push-head-preflight:
     # Why: note-87. A pull request skips it (its step only asks on a feat-cmux-next push; dependents take a
     # pull request as current): about 7,000 PR runs a day held a runner to print current=true.
@@ -934,7 +934,7 @@ jobs:
       mac_release: ${{ steps.route.outputs.mac_release }}
       swift_canary_targets: ${{ steps.route.outputs.swift_canary_targets }}
       macos: ${{ steps.route.outputs.macos }}
-      # Why: docs/ci/cmux-next-workflow-notes.md#note-97
+      # Why: note-97
       labels: ${{ steps.route.outputs.labels }}
       # Why: note-91
       fast_tier: ${{ steps.route.outputs.fast_tier }}
@@ -961,7 +961,7 @@ jobs:
       # Why: note-12
       generated_host: ${{ steps.route.outputs.generated != 'true' && 'none' || inputs.base_tier == true && 'generated-files' || format('{0}', vars.CI_GENERATED_FILES_LINUX) != '0' && 'generated-files' || github.event_name == 'pull_request' && (startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) && 'generated-files' || !(github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || contains(steps.route.outputs.labels, ',full-ci,')) && steps.route.outputs.swift == 'true' && steps.route.outputs.swift_targets != '' && 'swift-test' || steps.route.outputs.daemon == 'true' && (steps.marker-upload.outcome == 'failure' && 'failed' || steps.tree-final.outputs.tree_state || steps.tree.outputs.tree_state) == 'ready' && 'daemon-test' || 'generated-files' }}
     steps:
-      # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-path-route.md, 2026-11-27-path-route-pool-mirror.md
+      # Why: 2026-11-26-path-route.md, 2026-11-27-path-route-pool-mirror.md
       - id: checkout
         name: Checkout
         if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
@@ -974,7 +974,7 @@ jobs:
           fetch-depth: 2
           filter: blob:none
           sparse-checkout-cone-mode: false
-          # Why: docs/ci/cmux-next-workflow-notes.md#note-558
+          # Why: note-558
           sparse-checkout: |
             /scripts/ci/prefetch-sparse-checkout.sh
             /scripts/ci/path-route-sparse-checkout.txt
@@ -1097,14 +1097,14 @@ jobs:
           GENERATED_LINUX: ${{ format('{0}', vars.CI_GENERATED_FILES_LINUX) != '0' }}
           # Why: 2026-11-24-path_route-2.md
           CI_GREEN_BASE_MERGE_SKIP: ${{ vars.CI_GREEN_BASE_MERGE_SKIP || '1' }}
-          # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-path-route-classify-pull-request-paths.md
+          # Why: 2026-11-26-path-route-classify-pull-request-paths.md
           CI_LAND_CARRY: ${{ vars.CI_LAND_CARRY || '1' }}
           CI_FULL_CI_ONE_SHOT: ${{ vars.CI_FULL_CI_ONE_SHOT || '1' }}
           EVENT_ACTION: ${{ github.event.action }}
           EVENT_LABEL: ${{ github.event.label.name }}
-          # Why: docs/ci/cmux-next-workflow-notes/2026-11-27-path_route-3.md
+          # Why: 2026-11-27-path_route-3.md
           CI_LABELLED_BASE_MERGE_SKIP: ${{ vars.CI_LABELLED_BASE_MERGE_SKIP || '1' }}
-          # Why: docs/ci/cmux-next-workflow-notes/2026-11-27-path_route-4.md
+          # Why: 2026-11-27-path_route-4.md
           CI_RED_BASE_MERGE_RERUN: ${{ vars.CI_RED_BASE_MERGE_RERUN || '1' }}
           CI_CONTENT_BASE_MERGE: ${{ vars.CI_CONTENT_BASE_MERGE || '1' }}
           # Why: 2026-11-29-at-land-2.md
@@ -1363,7 +1363,7 @@ jobs:
           persist-credentials: false
 
       - name: Mint the cmux-bot read token
-        # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-macos-placement-mint-the-cmux-bot-read-token-2.md
+        # Why: 2026-11-26-macos-placement-mint-the-cmux-bot-read-token-2.md
         id: route-token-bot
         if: (startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') && vars.CMUX_BOT_APP_ID != '') && vars.CMUX_BOT_APP_ID != ''
         continue-on-error: true
@@ -1401,7 +1401,7 @@ jobs:
 
       # Why: note-117
       - name: Mint the cmux-bot read token
-        # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-macos-placement-mint-the-cmux-bot-read-token.md
+        # Why: 2026-11-26-macos-placement-mint-the-cmux-bot-read-token.md
         id: snapshot-read-token-bot
         if: (startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') && vars.CMUX_BOT_APP_ID != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && vars.CMUX_BOT_APP_ID != ''
         continue-on-error: true
@@ -2256,7 +2256,7 @@ jobs:
     env:
       CI_CACHE_R2_BUCKET: cmux-ci-cache-next
     steps:
-      # Why: docs/ci/cmux-next-workflow-notes.md#note-stall-step-bounds
+      # Why: note-stall-step-bounds
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 6
         with:
@@ -2337,7 +2337,7 @@ jobs:
         with:
           node-version: "24.22.1"
 
-      # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-bun-cache-warm.md
+      # Why: 2026-11-26-bun-cache-warm.md
       - name: Is this runner's own Bun package cache warm
         id: bun-warm
         timeout-minutes: 1
@@ -2468,7 +2468,7 @@ jobs:
   # Why: 2026-11-24-same-tree-cmux-tui-1.md, note-33
   swift-canary-fleet:
     needs: [path_route, push-head-preflight, macos-placement]
-    # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-swift-canary-fleet.md
+    # Why: 2026-11-26-swift-canary-fleet.md
     if: ${{ !cancelled() && (github.repository_owner == 'manaflow-ai' && vars.CI_COMPILE_CHECK_GATEWAY != '' && needs.path_route.outputs.swift_canary == 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && github.event_name != 'pull_request') && needs.path_route.outputs.at_land != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     name: cmux-next Swift canary (build fleet)
     concurrency:
@@ -2482,7 +2482,7 @@ jobs:
     outputs:
       verdict: ${{ steps.check.outputs.verdict }}
     steps:
-      # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-swift-canary-fleet-check-out-the-fleet-compile-reader.md
+      # Why: 2026-11-26-swift-canary-fleet-check-out-the-fleet-compile-reader.md
       - name: Check out the fleet compile reader
         timeout-minutes: 1
         continue-on-error: true
@@ -2529,7 +2529,7 @@ jobs:
           persist-credentials: false
 
       - name: Mint the cmux-bot read token
-        # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-app-compile-placement-mint-the-cmux-bot-read-token.md
+        # Why: 2026-11-26-app-compile-placement-mint-the-cmux-bot-read-token.md
         id: route-token-bot
         if: (vars.CMUX_BOT_APP_ID != '') && vars.CMUX_BOT_APP_ID != ''
         continue-on-error: true
@@ -2758,7 +2758,7 @@ jobs:
           persist-credentials: false
 
       - name: Mint the cmux-bot read token
-        # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-fast-tier-rerun-placement-mint-the-cmux-bot-read-token.md
+        # Why: 2026-11-26-fast-tier-rerun-placement-mint-the-cmux-bot-read-token.md
         id: route-token-bot
         if: (vars.CMUX_BOT_APP_ID != '') && vars.CMUX_BOT_APP_ID != ''
         continue-on-error: true
@@ -3041,7 +3041,7 @@ jobs:
           persist-credentials: false
 
       - name: Mint the cmux-bot read token
-        # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-fast-tier-handback-placement-mint-the-cmux-bot-read-token-2.md
+        # Why: 2026-11-26-fast-tier-handback-placement-mint-the-cmux-bot-read-token-2.md
         id: route-token-bot
         if: (vars.CMUX_BOT_APP_ID != '') && vars.CMUX_BOT_APP_ID != ''
         continue-on-error: true
@@ -3078,7 +3078,7 @@ jobs:
 
       # Why: note-512
       - name: Mint the cmux-bot read token
-        # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-fast-tier-handback-placement-mint-the-cmux-bot-read-token.md
+        # Why: 2026-11-26-fast-tier-handback-placement-mint-the-cmux-bot-read-token.md
         id: snapshot-read-token-bot
         if: (vars.CMUX_BOT_APP_ID != '') && vars.CMUX_BOT_APP_ID != ''
         continue-on-error: true
@@ -3473,7 +3473,7 @@ jobs:
         if: ${{ startsWith(runner.name, 'fsr-') }}
         run: echo "FSR_CHECKOUT_T0=$(date +%s)" >> "$GITHUB_ENV"
 
-      # Why: docs/ci/cmux-next-workflow-notes.md#note-stall-step-bounds
+      # Why: note-stall-step-bounds
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 6
         with:
@@ -3639,7 +3639,7 @@ jobs:
         if: ${{ steps.reuse.outputs.hit != 'true' && steps.planner-reuse.outputs.hit != 'true' }}
         run: bash scripts/ci/tests/pool-warm-target.test.sh
 
-      # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-cargo-target-delta.md
+      # Why: 2026-11-26-cargo-target-delta.md
       - name: Test the R2 workspace delta
         if: ${{ steps.reuse.outputs.hit != 'true' && steps.planner-reuse.outputs.hit != 'true' }}
         run: |
@@ -3755,7 +3755,7 @@ jobs:
           key: ${{ steps.r2-cargo-key.outputs.registry-key }}
           restore-keys: ${{ steps.r2-cargo-key.outputs.registry-prefix }}
 
-      # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-fast-tier-cargo-delta.md
+      # Why: 2026-11-26-fast-tier-cargo-delta.md
       - name: Restore the workspace delta from R2
         id: r2-cargo-ws
         if: ${{ steps.reuse.outputs.hit != 'true' && steps.r2-cargo-key.outputs.ws-key != '' }}
@@ -3800,7 +3800,7 @@ jobs:
         run: bash scripts/ci/pool-warm-target.sh record fast-tier-cargo /home/runner/cmux-next-fast-tier-cargo-warm
 
       # What this push built on top of the dependency entry, packed (hard links) before the strip below removes it.
-      # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-fast-tier-cargo-delta.md
+      # Why: 2026-11-26-fast-tier-cargo-delta.md
       - name: Pack the workspace delta
         id: r2-cargo-ws-pack
         if: ${{ !cancelled() && (steps.fast-tier.outcome == 'success' || steps.fast-tier.outcome == 'failure') && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.r2-cargo-ws-apply.outcome == 'success' }}
@@ -3812,7 +3812,7 @@ jobs:
             "$RUNNER_TEMP/cargo-delta-out" host | tee -a "$GITHUB_STEP_SUMMARY"
           echo "cargo delta: pack took $((SECONDS - start)) s" | tee -a "$GITHUB_STEP_SUMMARY"
 
-      # Why: 2026-11-24-fast-tier-cargo-9.md, docs/ci/cmux-next-workflow-notes/2026-11-26-fast-tier-cargo-delta.md
+      # Why: 2026-11-24-fast-tier-cargo-9.md, 2026-11-26-fast-tier-cargo-delta.md
       - name: Strip the workspace's own output before the R2 save
         id: r2-cargo-strip
         if: ${{ !cancelled() && (steps.fast-tier.outcome == 'success' || steps.fast-tier.outcome == 'failure') && steps.reuse.outputs.hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.r2-cargo-key.outputs.target-key != '' && steps.r2-cargo-target.outputs.cache-hit != 'true' }}
@@ -3940,7 +3940,7 @@ jobs:
   # Why: note-373
   swift-test:
     needs: [path_route, macos-placement, push-head-preflight, web-bundles]
-    # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-swift-test.md
+    # Why: 2026-11-26-swift-test.md
     if: ${{ (!(github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && (!cancelled() && (needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && needs.path_route.outputs.swift == 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/'))))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     name: cmux-next swift test
     continue-on-error: false
@@ -5061,9 +5061,9 @@ jobs:
         run: *acpmux-stop
 
   generated-files:
-    needs: [path_route, macos-placement, push-head-preflight, web-bundles, generated-files-base-red, generated-files-linux]
-    # Why: note-265
-    if: ${{ !cancelled() && needs.generated-files-linux.outputs.verdict == '' && needs.generated-files-base-red.outputs.base_red != 'true' && ((needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || contains(needs.path_route.outputs.labels, ',full-ci,')) && needs.path_route.outputs.generated_host == 'generated-files') && needs.path_route.outputs.at_land != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    needs: [path_route, macos-placement, push-head-preflight, web-bundles, generated-files-base-red, generated-files-linux, generated-files-fleet]
+    # Why: note-265, 2026-11-29-generated-files-fleet.md
+    if: ${{ !cancelled() && needs.generated-files-fleet.outputs.ran != 'true' && needs.generated-files-linux.outputs.verdict == '' && needs.generated-files-base-red.outputs.base_red != 'true' && ((needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || contains(needs.path_route.outputs.labels, ',full-ci,')) && needs.path_route.outputs.generated_host == 'generated-files') && needs.path_route.outputs.at_land != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     name: cmux-next generated files (Mac fallback)
     # Why: note-266
     concurrency:
@@ -5401,14 +5401,7 @@ jobs:
           CMUX_STRINGS_BEST_EFFORT: "1"
           CMUX_NEXT_JOB_BUILT: plain
         working-directory: ${{ steps.spm-root.outputs.root || github.workspace }}
-        run: |
-          set -euo pipefail
-          # Why: 2026-11-24-daemon-test-1.md
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] && [[ "$(python3 -I -c 'import json, os; print(str((json.load(open(os.environ["GITHUB_EVENT_PATH"])).get("inputs") or {}).get("base_tier", "")).lower())')" != true ]]; then
-            echo "not a base tier dispatch: no pack"
-            exit 0
-          fi
-          scripts/cmux-next/base-autofix-exports-pack.sh "$RUNNER_TEMP/base-exports" | tee -a "$GITHUB_OUTPUT"
+        run: bash scripts/ci/cmux-next-steps/generated-files-linux.sh base-pack
 
       - name: Upload the exports for the base autofix
         if: ${{ steps.reuse.outputs.hit != 'true' && steps.base-exports.outcome == 'success' && steps.base-exports.outputs.name != '' }}
@@ -5426,21 +5419,7 @@ jobs:
           CMUX_STRINGS_BEST_EFFORT: "1"
           CMUX_NEXT_JOB_BUILT: plain
         working-directory: ${{ steps.spm-root.outputs.root || github.workspace }}
-        run: |
-          set -euo pipefail
-          # Why: note-544
-          base="$RUNNER_TEMP/pr-autofix-base"
-          rm -rf "$base" && mkdir -p "$base"
-          git archive HEAD^1 scripts/cmux-next | tar -x -C "$base"
-          pack="$base/scripts/cmux-next/base-autofix-exports-pack.sh"
-          if ! grep -q -- '--pr' "$pack"; then echo "the base's pack script makes no PR pack yet"; exit 0; fi
-          if git log -1 --format=%B HEAD^2 | grep -q '^Autofix-Run: '; then echo "an autofix head: the PR autofix wants no exports"; exit 0; fi
-          areas="$(git diff --no-renames --name-only HEAD^1 HEAD | "$base/scripts/cmux-next/autofix-areas.sh")"
-          if ! grep -qE '^(actions|settings)=true$' <<<"$areas"; then
-            echo "no action or settings inputs changed: the PR autofix wants no exports"
-            exit 0
-          fi
-          "$pack" "$RUNNER_TEMP/pr-exports" --pr | tee -a "$GITHUB_OUTPUT"
+        run: bash scripts/ci/cmux-next-steps/generated-files-linux.sh pr-pack
 
       - name: Upload the exports for the PR autofix
         if: ${{ steps.reuse.outputs.hit != 'true' && steps.pr-exports.outcome == 'success' && steps.pr-exports.outputs.name != '' }}
@@ -5497,6 +5476,40 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           overwrite: true
+
+  # Why: 2026-11-29-generated-files-fleet.md
+  generated-files-fleet:
+    needs: [path_route, push-head-preflight, generated-files-base-red, generated-files-linux]
+    if: ${{ !cancelled() && vars.CI_EVAL_STEP_GATEWAY != '' && vars.CI_GENERATED_FILES_FLEET != '0' && needs.generated-files-linux.outputs.verdict == '' && needs.generated-files-base-red.outputs.base_red != 'true' && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository || github.event_name != 'pull_request' && needs.push-head-preflight.outputs.current == 'true') && needs.path_route.outputs.generated_host == 'generated-files' && needs.path_route.outputs.at_land != 'true' }}
+    name: cmux-next generated files (Mac fallback)
+    runs-on: mac-gateway # frozen-label: CI_EVAL_STEP_GATEWAY
+    timeout-minutes: 90
+    permissions: { contents: read }
+    outputs: { ran: "${{ steps.fleet.outputs.ran }}", patch: "${{ steps.fleet.outputs.patch }}" }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with: { sparse-checkout: scripts/ci/cmux-next-steps, persist-credentials: false }
+      - name: Run the Mac fallback on the build fleet
+        id: fleet
+        env:
+          REF: ${{ github.sha }}
+          BASE_PACK: ${{ github.ref == 'refs/heads/feat-cmux-next' && (github.event_name == 'push' || inputs.base_tier == true) && vars.CMUX_NEXT_BASE_EXPORTS_PACK != '0' }}
+          PR_PACK: ${{ github.event_name == 'pull_request' && vars.CMUX_NEXT_PR_EXPORTS_PACK != '0' }}
+          AUTOFIXED_OK: ${{ github.event.pull_request.base.ref == 'feat-cmux-next' && vars.CMUX_PR_AUTOFIX_PUSH == '1' }}
+          CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
+          CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
+        run: bash scripts/ci/cmux-next-steps/generated-files-fleet.sh submit
+      - if: ${{ always() && steps.fleet.outputs.patch == 'true' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: *patch-up
+      - if: ${{ always() && steps.fleet.outputs.base_exports_name != '' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: "${{ steps.fleet.outputs.base_exports_name }}", path: "${{ runner.temp }}/base-exports", if-no-files-found: error, retention-days: 1 }
+      - if: ${{ always() && steps.fleet.outputs.pr_exports_name != '' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: "${{ steps.fleet.outputs.pr_exports_name }}", path: "${{ runner.temp }}/pr-exports", if-no-files-found: error, retention-days: 1, overwrite: true }
 
   # Why: note-63
   generated-verdict:
@@ -5556,7 +5569,7 @@ jobs:
     outputs:
       verdict: ${{ steps.compile.outputs.verdict }}
     steps:
-      # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-release-compile-fast-check-out-the-fleet-compile-reader.md
+      # Why: 2026-11-26-release-compile-fast-check-out-the-fleet-compile-reader.md
       - name: Check out the fleet compile reader
         timeout-minutes: 1
         continue-on-error: true
@@ -5654,7 +5667,7 @@ jobs:
           ws="${GITHUB_WORKSPACE:-$PWD}"
           rm -f "$ws/.git/index.lock" 2>/dev/null || true
 
-      # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-release-compile-borrow-the-host-s-git-mirror.md
+      # Why: 2026-11-26-release-compile-borrow-the-host-s-git-mirror.md
       - name: Borrow the host's git mirror
         if: ${{ startsWith(env.CMUX_NEXT_RUNNER, 'glaeda-') }}
         continue-on-error: true
@@ -5682,7 +5695,7 @@ jobs:
           echo "$mirror/objects" >> .git/objects/info/alternates
           echo "borrowing $mirror/objects (workspace packs: $(( $(du -sk .git/objects 2>/dev/null | cut -f1 || echo 0) / 1024 )) MiB)"
 
-      # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-release-compile-checkout.md
+      # Why: 2026-11-26-release-compile-checkout.md
       - name: Checkout
         id: checkout
         continue-on-error: true
@@ -5866,9 +5879,9 @@ jobs:
 
   # Why: note-70
   swift-exports-cache:
-    needs: [path_route, checks, generated-files-linux, generated-files, generated-verdict, swift-test, daemon-test]
+    needs: [path_route, checks, generated-files-linux, generated-files, generated-files-fleet, generated-verdict, swift-test, daemon-test]
     # Why: note-292
-    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && needs.path_route.result == 'success' && needs.checks.result == 'success' && (needs.generated-files-linux.result == 'success' && needs.generated-files-linux.outputs.verdict != '' || (needs.generated-files.result == 'success' || needs.generated-files.result == 'skipped' && needs.generated-verdict.result == 'success')) && needs.swift-test.result == 'success' && needs.daemon-test.result == 'success' }}
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && needs.path_route.result == 'success' && needs.checks.result == 'success' && (needs.generated-files-linux.result == 'success' && needs.generated-files-linux.outputs.verdict != '' || (needs.generated-files.result == 'success' || needs.generated-files-fleet.result == 'success' && needs.generated-files-fleet.outputs.ran == 'true' || needs.generated-files.result == 'skipped' && needs.generated-verdict.result == 'success')) && needs.swift-test.result == 'success' && needs.daemon-test.result == 'success' }}
     name: cmux-next Swift exports cache
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-2vcpu-ubuntu-2404' || 'blacksmith-4vcpu-ubuntu-2404') }} # frozen-label: checks out without submodules and has no stale-submodule reset; the next-checks workflow test keeps it off a reused workspace
     timeout-minutes: 10
@@ -5960,7 +5973,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/ci
       - name: Mint the cmux-bot read token
-        # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-dev-daily-place-mint-the-cmux-bot-read-token.md
+        # Why: 2026-11-26-dev-daily-place-mint-the-cmux-bot-read-token.md
         id: route-token-bot
         if: (vars.CMUX_BOT_APP_ID != '') && vars.CMUX_BOT_APP_ID != ''
         continue-on-error: true
@@ -6008,7 +6021,7 @@ jobs:
             "$GAP_REMOTE" "$SHA" || echo "::warning::no history for the cache distances"
           python3 -I scripts/ci/dev_landing_place.py >> "$GITHUB_OUTPUT"
 
-  # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-cmux-scheme-compile-fleet.md
+  # Why: 2026-11-26-cmux-scheme-compile-fleet.md
   cmux-scheme-compile-fleet:
     needs: [path_route, push-head-preflight, dev-daily-tree-wait]
     if: ${{ github.repository_owner == 'manaflow-ai' && inputs.dev_daily != true && (vars.CI_SCHEME_COMPILE_FLEET || '1') != '0' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && ((github.event_name != 'pull_request' || github.event.pull_request.base.ref != 'feat-cmux-next' && contains(needs.path_route.outputs.labels, ',full-ci,') || github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'OWNER') && contains(needs.path_route.outputs.labels, ',dev-build,')) && (!cancelled() && ((inputs.same_tree_sha == '' && needs.path_route.outputs.scheme == 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && (needs.path_route.outputs.tree_state == 'ready' || needs.dev-daily-tree-wait.outputs.tree_state == 'ready')) || (inputs.same_tree_sha != '' && inputs.same_tree_state == 'ready' && contains(inputs.same_tree_tiers, 'scheme'))))) && needs.path_route.outputs.at_land != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
@@ -6710,7 +6723,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: scripts/cmux-next/pin-cmux-tui.sh probe
       - name: Mint the cmux-bot read token
-        # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-dev-landing-place-mint-the-cmux-bot-read-token.md
+        # Why: 2026-11-26-dev-landing-place-mint-the-cmux-bot-read-token.md
         id: route-token-bot
         if: (vars.CMUX_BOT_APP_ID != '') && vars.CMUX_BOT_APP_ID != ''
         continue-on-error: true
@@ -7050,7 +7063,7 @@ jobs:
           gh workflow run cmux-next-dev-daily.yml --repo "$GH_REPO" --ref main -f "source_run_id=$SOURCE_RUN_ID"
           echo "Requested cmux NEXT DEV publication for source run $SOURCE_RUN_ID (manaflow-glaeda-route token)"
 
-      # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-request-cmux-next-dev-publish-dispatch-with-github-token-wai.md
+      # Why: 2026-11-26-request-cmux-next-dev-publish-dispatch-with-github-token-wai.md
       - name: Dispatch with GITHUB_TOKEN, waiting through a rate limit
         if: steps.app-dispatch.outcome != 'success'
         env:
@@ -7102,8 +7115,8 @@ jobs:
       own_checks_green: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
 
   push-attribution:
-    needs: [checks, generated-files-linux, generated-files, generated-verdict, swift-canary, swift-test, daemon-test, release-compile, cmux-scheme-compile, crash-ends-app]
-    # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-push-attribution.md
+    needs: [checks, generated-files-linux, generated-files, generated-files-fleet, generated-verdict, swift-canary, swift-test, daemon-test, release-compile, cmux-scheme-compile, crash-ends-app]
+    # Why: 2026-11-26-push-attribution.md
     if: ${{ (failure() && inputs.dev_daily != true && (github.event_name == 'push' || inputs.same_tree_origin == 'push' || inputs.base_tier == true || inputs.tip_swift_suite == true || inputs.tip_daemon_suite == true) && github.ref == 'refs/heads/feat-cmux-next' && github.repository == 'manaflow-ai/cmux') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     name: cmux-next push attribution
     environment: ${{ github.event_name != 'pull_request' && 'ci-routing-agent' || '' }}
@@ -7523,7 +7536,7 @@ jobs:
           [[ "$state" != error ]] || { echo "::error::no verdict: cmux-next/compile for $SHA: the results service was down and no fallback compile ran ($FAST/$MAC); re-run all jobs"; exit 3; }
           [[ "$state" == success ]] || { echo "::error title=Compile check::the Release compile (fallback) of $SHA failed ($FAST/$MAC); see its log"; exit 1; }
 
-  # Why: docs/ci/cmux-next-workflow-notes.md#note-head-fail-fast
+  # Why: note-head-fail-fast
   app-compile-fleet-fail-fast:
     name: head fail-fast after app compile
     needs: app-compile-fleet
@@ -7535,7 +7548,7 @@ jobs:
       actions: write
       contents: read
 
-  # Why: docs/ci/cmux-next-workflow-notes.md#note-head-fail-fast
+  # Why: note-head-fail-fast
   fast-tier-fail-fast:
     name: head fail-fast after fast tier
     needs: fast-tier
@@ -7547,7 +7560,7 @@ jobs:
       actions: write
       contents: read
 
-  # Why: docs/ci/cmux-next-workflow-notes.md#note-head-fail-fast
+  # Why: note-head-fail-fast
   fast-tier-cargo-fail-fast:
     name: head fail-fast after fast tier (cargo)
     needs: fast-tier-cargo
@@ -7559,7 +7572,7 @@ jobs:
       actions: write
       contents: read
 
-  # Why: docs/ci/cmux-next-workflow-notes.md#note-head-fail-fast
+  # Why: note-head-fail-fast
   web-bundles-fail-fast:
     name: head fail-fast after web bundles
     needs: web-bundles
@@ -7571,11 +7584,11 @@ jobs:
       actions: write
       contents: read
 
-  # Why: docs/ci/cmux-next-workflow-notes.md#note-head-fail-fast
+  # Why: note-head-fail-fast
   generated-files-fail-fast:
     name: head fail-fast after generated files
-    needs: generated-files
-    if: ${{ (failure() && needs.generated-files.result == 'failure' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) && format('{0}', vars.CI_HEAD_FAIL_FAST) != '0') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    needs: [generated-files, generated-files-fleet]
+    if: ${{ (failure() && (needs.generated-files.result == 'failure' || needs.generated-files-fleet.result == 'failure') && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) && format('{0}', vars.CI_HEAD_FAIL_FAST) != '0') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     uses: ./.github/workflows/head-fail-fast.yml
     with:
       workflow: cmux-next.yml
