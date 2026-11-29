@@ -775,7 +775,7 @@ fn a_shared_listings_folder_keeps_only_the_newest_and_a_new_commit_lists_from_th
     let trees = shared_trees(&git_dir);
     assert!(trees.starts_with(&git_dir), "one folder per mirror, shared by every mount of it");
     std::fs::create_dir_all(&trees).unwrap();
-    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    let old = std::time::SystemTime::now() - Duration::from_secs(3600);
     for n in 0..KEPT_LISTINGS + 3 {
         let stale = trees.join(format!("{n:040}"));
         std::fs::write(&stale, b"").unwrap();

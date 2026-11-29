@@ -290,7 +290,7 @@ impl Overlay {
                 }
             }
             Job::Chunk { index, chunk, len, first } => {
-                self.bulk_chunk(index, chunk, len, first, run)
+                self.bulk_chunk(index, chunk, len, first, run);
             }
         }
     }
