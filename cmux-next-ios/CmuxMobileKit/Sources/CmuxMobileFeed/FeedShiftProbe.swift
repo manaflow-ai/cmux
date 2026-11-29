@@ -349,8 +349,10 @@ final class FeedShiftProbe {
             shiftedFrames += 1
             if still { restFrames += 1 }
             let state = table.isTracking ? "drag" : table.isDecelerating ? "decel" : "rest"
-            let line = String(format: "shift %.1f (row %.1f, decel %.1f) %@%@ screen %+.1f scroll %+.1f offset %+.1f (not scroll %+.1f) size %+.1f %@ [%@]",
-                              shift, rowShift, againstShift, state, still ? " still" : "", screenY - last.screenY, wasExplained,
+            // The frame's length: a long frame (the main thread held) in which the deceleration lost
+            // its motion reads as a decel move against its speed, with no row moved.
+            let line = String(format: "shift %.1f (row %.1f, decel %.1f) %@%@ frame %.0f ms screen %+.1f scroll %+.1f offset %+.1f (not scroll %+.1f) size %+.1f %@ [%@]",
+                              shift, rowShift, againstShift, state, still ? " still" : "", (now - previousFrame) * 1000, screenY - last.screenY, wasExplained,
                               offsetMove, wasUnexplained, heightMove, String(read.0.dropFirst("feed.row.".count)),
                               wasActions.joined(separator: ", "))
             note(line)
