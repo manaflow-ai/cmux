@@ -84,23 +84,20 @@ async function teardown(): Promise<void> {
 afterEach(teardown);
 
 const MODELS = [{ id: "opus", name: "Opus" }];
-/// This Mac's acpmux catalog: the machine agents, a local launch profile of Claude Code and of Codex,
-/// a folder's profile, and another product Cloud lists as "Runs on Cloud soon".
+/// This Mac's acpmux catalog, as acpmux reports it: the machine agents; this Mac's launch profiles of
+/// them (`claude-sr2` as its harness file declares it: its own family, Claude's icon; `claude-sr` and
+/// `codex-acp` with no family); a folder's profile; and other products Cloud lists as "Runs on Cloud soon".
 const CATALOG: AcpmuxSnapshot["catalog"] = [
-  { id: "claude", name: "Claude Code", family: "claude", models: MODELS },
-  { id: "claude-sr2", name: "Claude Code (sr2 internal)", family: "claude", models: MODELS },
-  { id: "codex", name: "Codex", family: "codex", models: [] },
-  { id: "codex-work", name: "Codex (work)", models: [] },
-  {
-    id: "claude-repo",
-    name: "Claude Code (repo)",
-    family: "claude",
-    models: [],
-    folder: { folder: "/r", state: "enabled" },
-  },
-  { id: "gemini", name: "Gemini CLI", family: "gemini", models: [] },
+  { id: "claude", name: "Claude Code", models: MODELS },
+  { id: "claude-sr", name: "Claude through the subrouter account pool", models: MODELS },
+  { id: "claude-sr2", name: "Claude Code (sr2 internal)", family: "claude-sr2", icon: "claude", models: MODELS },
+  { id: "codex", name: "Codex", models: [] },
+  { id: "codex-acp", name: "Codex (same as codex)", models: [] },
+  { id: "claude-repo", name: "Claude Code (repo)", models: [], folder: { folder: "/r", state: "enabled" } },
+  { id: "gemini", name: "Gemini CLI", models: [] },
+  { id: "github-copilot", name: "GitHub Copilot", models: [] },
 ];
-const LOCAL_ONLY = ["claude-sr2", "codex-work", "claude-repo"];
+const LOCAL_ONLY = ["claude-sr", "claude-sr2", "codex-acp", "claude-repo"];
 
 const SERVED: CloudServed = { runnableFamilies: ["claude", "codex"], families: { claude: true, codex: true } };
 
@@ -148,7 +145,7 @@ async function pickerHarnesses(snapshot: AcpmuxSnapshot, served?: CloudServed): 
 
 test("a Cloud chat's picker lists none of this Mac's launch profiles when the host says what Cloud serves", async () => {
   const listed = await pickerHarnesses(chat(true), SERVED);
-  expect(listed).toEqual(["claude", "codex", "gemini"]);
+  expect(listed).toEqual(["claude", "codex", "gemini", "github-copilot"]);
   for (const id of LOCAL_ONLY) expect(listed).not.toContain(id);
 });
 
@@ -159,8 +156,7 @@ test("a Cloud chat's picker lists only the machine's agents before the host answ
 
 test("a chat on this Mac keeps its launch profiles", async () => {
   const listed = await pickerHarnesses(chat(false));
-  expect(listed).toContain("claude-sr2");
-  expect(listed).toContain("codex-work");
+  for (const id of ["claude-sr", "claude-sr2", "codex-acp"]) expect(listed).toContain(id);
 });
 
 test("every Cloud entry list drops local-only profiles; host-named harnesses stay", () => {
@@ -168,6 +164,6 @@ test("every Cloud entry list drops local-only profiles; host-named harnesses sta
   for (const list of [cloudServedEntries(entries, SERVED), cloudPickerEntries(entries)])
     for (const id of LOCAL_ONLY) expect(list.map((entry) => entry.id)).not.toContain(id);
   // A harness the host says Cloud serves (an endpoint it reaches) is listed whatever its id.
-  const served = cloudServedEntries(entries, { ...SERVED, servedHarnesses: ["codex-work"] });
-  expect(served.map((entry) => entry.id)).toContain("codex-work");
+  const served = cloudServedEntries(entries, { ...SERVED, servedHarnesses: ["codex-acp"] });
+  expect(served.map((entry) => entry.id)).toContain("codex-acp");
 });

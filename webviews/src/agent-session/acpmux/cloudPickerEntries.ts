@@ -18,7 +18,7 @@ import { CLOUD_MACHINE_AGENTS } from "./harnessModes";
 import { postNative } from "./native";
 import { chatPlace, routeOnOwnCloud } from "./chatMachine";
 import type { CloudServed } from "./cloudServed";
-import { agentKey } from "../shared/agentKey";
+import { agentBrand } from "../shared/agentBrand";
 
 type Entry = ModelPickerProps["catalog"][number];
 
@@ -44,11 +44,19 @@ export function cloudPickerEntries(entries: readonly Entry[]): Entry[] {
     });
 }
 
+/// The brands of the agents a Cloud machine carries (Claude, OpenAI for Codex, OpenCode, pi).
+const MACHINE_BRANDS: ReadonlySet<string> = new Set([...CLOUD_MACHINE_AGENTS].flatMap((id) => agentBrand(id) ?? []));
+
+/// The brand the picker draws and groups `entry` under: its icon's, then its family's, then its id's
+/// (AgentMark.tsx `knownMark`, quickModelMenuModel.ts `groupKey`).
+const brandOf = (entry: Entry) => [entry.icon, entry.family, entry.id].map(agentBrand).find(Boolean);
+
 /** The picker's entries on Cloud when the host says what Cloud serves (`cloud.readiness`, cloudServed.ts):
- *  the machine's agents, the harnesses the host names, and other products' own harnesses (they list as
- *  "Runs on Cloud soon"). Never this Mac's own launch profiles (`claude-sr2`, a profile of Claude Code that
- *  only this Mac's acpmux has) or a folder's profile: grouped into their family's tab they would list in
- *  its account card as accounts the Cloud machine has (cmux#66503). */
+ *  the machine's agents, the harnesses the host names, and other products' harnesses (they list as
+ *  "Runs on Cloud soon"). Never this Mac's own launch profiles of a machine agent (`claude-sr2`: icon
+ *  `claude`, a Claude Code launcher only this Mac has) or a folder's profile: drawn with the agent's mark,
+ *  they fold into its tab, and its account card listed them as accounts of the Cloud machine
+ *  (cmux#66503). */
 export function cloudServedEntries(entries: readonly Entry[], served: CloudServed): Entry[] {
   const named = new Set([
     ...(served.servedHarnesses ?? []),
@@ -57,10 +65,9 @@ export function cloudServedEntries(entries: readonly Entry[], served: CloudServe
   ]);
   return entries.filter((entry) => {
     if (entry.folder) return false;
-    const id = entry.id.toLowerCase();
-    if (CLOUD_MACHINE_AGENTS.has(id) || named.has(entry.id)) return true;
-    // A profile is a harness of another's family (acpmux's `family`, else its id's first word).
-    return (entry.family ?? agentKey(entry.id))?.toLowerCase() === id;
+    if (CLOUD_MACHINE_AGENTS.has(entry.id.toLowerCase()) || named.has(entry.id)) return true;
+    const brand = brandOf(entry);
+    return !brand || !MACHINE_BRANDS.has(brand);
   });
 }
 
