@@ -64,6 +64,7 @@ public final class PersonalStore {
                     : $0.index < $1.index
             }
             workspaceOrderBySession = Dictionary(grouping: workspaceOrder, by: \.sessionID)
+            orderMemos = [:]
         }
     }
     /// Per-terminal themes, keyed `session_id` then terminal key.
@@ -87,6 +88,10 @@ public final class PersonalStore {
     /// `workspaceOrder` split by session (each keeps its personal order), built with it: a machine's sidebar order walks its own
     /// rows, not every row of every machine (580 machines x every row was Leo's NIGHTLY main thread, 2026-11-29).
     @ObservationIgnored private var workspaceOrderBySession: [String: [PersonalWorkspace]] = [:]
+    /// Each session's last ``ordered(_:session:)`` answer, cleared when the list is set (PersonalStore+Order.swift).
+    @ObservationIgnored var orderMemos: [String: PersonalOrderMemo] = [:]
+    /// How many times ``ordered(_:session:)`` walked a list instead of answering from its memo (tests read it).
+    @ObservationIgnored public internal(set) var orderBuilds = 0
     /// `sessions` by id, rebuilt when the list is set.
     @ObservationIgnored private var sessionIndex: [String: SessionRecord] = [:]
     /// `sessionIcons` by id, rebuilt when the list is set.
