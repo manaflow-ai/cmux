@@ -36,7 +36,6 @@ import {
 } from "./cloudMachines";
 import {
   environmentReady,
-  environmentPickable,
   environmentSections,
   knownMachines,
   orderEnvironments,
@@ -46,13 +45,15 @@ import {
   type EnvironmentKind,
   type OffloadKind,
   type OffloadReasons,
+  environmentPickable,
   type PeerGroup,
 } from "./environments";
 import type { PeerLinkDetail } from "./linkState";
 import type { UnavailableGroup } from "./environmentPickerModel";
-import { FolderPopover, isGitHubLocation } from "./FolderPopover";
+import { FolderPopover } from "./FolderPopover";
+import { isGitHubLocation } from "./folderRows";
 import { cloudRepositoryPick, cloudSourceFolders, type CloudFolder } from "./sourcePickerModel";
-import { GitHubMark, GitHubGlyph } from "./GitHubIcons";
+import { GitHubGlyph, GitHubMark } from "./GitHubIcons";
 import { githubFolderRepo, useGitHubPicker, type GitHubPicker } from "./githubRepos";
 import { ExtraFolderList } from "./ExtraFolderList";
 import {
@@ -66,6 +67,9 @@ import type { BrowseRequest, BrowseResult } from "./browseProject";
 import type { Project } from "./ProjectChooser";
 import { ProjectBadge } from "./ProjectBadge";
 import { MacBookGlyph } from "./MacBookGlyph";
+import { DeviceGlyphShapes } from "../../ui/DeviceGlyph";
+import { DEVICE_GLYPH_VIEWBOX } from "../../ui/deviceGlyphPaths";
+import { useDeviceKind } from "../../ui/deviceKinds";
 import { projectSuffixes } from "./projectSuffix";
 import { belowCheckout, folderRepo, isMainCheckout, worktreeName, type ProjectRepo } from "./projectRepos";
 import { isAgentHome, projectLabel, SessionsBy, startedByPerson } from "./sessionList";
@@ -78,7 +82,7 @@ import { machineLoadWarning, type MachineResources } from "./machineResources";
 import { useComposerSettings } from "./composerSettings";
 import { useConnectionQuiet } from "../../ui/lasting";
 import { repickMachine, type RepickMachine } from "./cloudRepick";
-import { CONTEXT_LABELS, splitForMiddleTruncation } from "./composerContextModel";
+import { CONTEXT_LABELS, splitForMiddleTruncation, locationMenuResize } from "./composerContextModel";
 import {
   FOLDER_CHIP_LABELS,
   FOLDERLESS_CLOUD_LABELS,
@@ -89,8 +93,8 @@ import {
   folderMenu,
   type FolderChipState,
 } from "./folderlessCloud";
-import { chatComputerId, ownMachineName, type ChatPlace, routeOnOwnCloud } from "./chatMachine";
-import { useMachineCard } from "./MachineCard";
+import { chatComputerId, ownMachineName, routeOnOwnCloud, type ChatPlace } from "./chatMachine";
+import { useMachineCard } from "./useMachineCard";
 import { AutoIcon } from "./AutoWhere";
 import { AUTO_LOOK } from "./autoWhereModel";
 import { useSameValue } from "./session-info/sameValue";
@@ -1384,6 +1388,7 @@ export function ComposerContext({
               icon={
                 <ComputerIcon
                   name={waiting?.name ?? (currentComputer?.kind === "local" ? undefined : currentComputer?.label)}
+                  peer={!waiting && currentComputer?.kind === "ssh" ? currentComputer.id : undefined}
                 />
               }
               value={waitingName ?? currentComputer?.label ?? t(CONTEXT_LABELS.chooseComputer)}
@@ -1490,14 +1495,7 @@ function BranchPicker({ branch }: { branch: string }) {
         <MenuButton className="acpmux-location-button ui-ghost ui-ghost-sm" label={t("changes.scope.branch")}>
           <LocationFace icon={<BranchIcon />} value={branch} chevron />
         </MenuButton>
-        <MenuPopup
-          side={side}
-          flip={flip}
-          anchor={anchor}
-          className="acpmux-menu acpmux-location-menu"
-          align="end"
-          resize={{ id: "composer.branch" }}
-        >
+        <MenuPopup side={side} flip={flip} anchor={anchor} className="acpmux-menu acpmux-location-menu" align="end">
           <MenuRadioGroup value={branch} onValueChange={() => undefined}>
             <MenuRadioItem value={branch} disabled className="acpmux-menu-item">
               <span className="acpmux-menu-text">
@@ -1737,14 +1735,22 @@ function FolderIcon() {
 }
 
 /// The computer chip's icon, in another machine's own color (machineColor); this Mac's stays quiet.
-function ComputerIcon({ name }: { name?: string }) {
+function ComputerIcon({ name, peer }: { name?: string; peer?: string }) {
+  // Another machine draws its own device glyph once its daemon says what it is (Leo 2026-11-14),
+  // else the laptop it always drew. This Mac always draws the MacBook, whatever kind this machine
+  // reports (#65784: "bring back the old icon"). Only an SSH machine (`peer`) reads a peer's kind;
+  // a Cloud machine keeps the laptop. The box keeps its size.
+  const local = !name;
+  const reported = useDeviceKind(local ? "" : (peer ?? ""));
+  const device = local ? "macbook" : reported;
   return (
     <svg
-      className={`acpmux-icon acpmux-location-icon ui-ghost-icon${name ? "" : " acpmux-macbook-icon"}`}
+      className={`acpmux-icon acpmux-location-icon ui-ghost-icon${local ? " acpmux-macbook-icon" : ""}${device ? " acpmux-device-icon" : ""}`}
+      data-device={device}
       style={name ? { color: machineColor(name) } : undefined}
       width={14}
       height={14}
-      viewBox={name ? "0 0 16 16" : "0 0 20 16"}
+      viewBox={device ? DEVICE_GLYPH_VIEWBOX : "0 0 16 16"}
       fill="none"
       stroke="currentColor"
       strokeWidth={1.25}
@@ -1752,13 +1758,15 @@ function ComputerIcon({ name }: { name?: string }) {
       aria-hidden="true"
       focusable="false"
     >
-      {name ? (
+      {device === "macbook" ? (
+        <MacBookGlyph />
+      ) : device ? (
+        <DeviceGlyphShapes kind={device} />
+      ) : (
         <>
           <rect x="3" y="3.5" width="10" height="7" rx="1.2" />
           <path d="M1.75 12.5h12.5" strokeLinecap="round" />
         </>
-      ) : (
-        <MacBookGlyph />
       )}
     </svg>
   );
@@ -1814,6 +1822,7 @@ function LocationPicker({
   const [query, setQuery] = useState("");
   const [addingExtra, setAddingExtra] = useState(false);
   const { control, anchor, open, setOpen: setPopoverOpen, side, flip } = useLocationPopover();
+  const resize = locationMenuResize(kind);
   const setOpen = (next: boolean) => {
     if (next && closeOnTrustAsk) return;
     setPopoverOpen(next);
@@ -1908,7 +1917,7 @@ function LocationPicker({
         className="acpmux-menu acpmux-location-menu"
         side={side}
         flip={flip}
-        resize={{ id: "composer.location" }}
+        {...(resize ? { resize } : {})}
       >
         <Combobox
           key={addingExtra ? "extra" : "pick"}

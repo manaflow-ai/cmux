@@ -12,6 +12,7 @@ import {
   SNAPSHOT_LIVE_GLOBAL,
   SNAPSHOT_MISS_GLOBAL,
   SNAPSHOT_SHOWN_GLOBAL,
+  SNAPSHOT_TYPED_ATTRIBUTE,
   TRANSCRIPT_ROWS_RELEASED_ATTRIBUTE,
   type SnapshotLive,
 } from "./shared";
@@ -69,6 +70,7 @@ const COMPOSER_PARTS = ["prompt", "text", "tiles", "height"] as const;
 export function composerDifference(): string | undefined {
   const copy = composerShows(document.querySelector(SNAPSHOT_HOST_TAG)?.shadowRoot);
   const live = composerShows(document.getElementById("root"));
+  // l10n-allow: a snapshot diagnostic, not shown
   if (!copy || !live) return "no composer";
   const told = (part: (typeof COMPOSER_PARTS)[number], a: string, b: string) => {
     if (part === "tiles" || part === "height") return `${part} ${a}/${b}`;
@@ -163,7 +165,6 @@ export function removeChatSnapshot(doc: Document = document, held?: { ms: number
 
 /// The live prompt's editable, once its editor is up (MarkdownField.tsx).
 const LIVE_PROMPT = '.acpmux-composer-prompt [contenteditable="true"]';
-const LIVE_PLACEHOLDER = ".acpmux-composer-prompt .acpmux-md-placeholder";
 /// How long the copy's prompt field (skeleton.ts) waits for the live prompt after the swap. Past it the
 /// field goes: a chat whose page drew no prompt (a question card in its place) has none to fill.
 const SKELETON_WAIT_MS = 10_000;
@@ -181,11 +182,11 @@ export function handOverSkeleton(doc: Document = document): void {
   if (!field || !view || handingOver.has(field)) return;
   handingOver.add(field);
   let timer: number | undefined;
-  let hidden: HTMLElement | null = null;
   const finish = () => {
     view.removeEventListener(COMPOSER_READY_EVENT, finish);
     view.clearTimeout(timer);
-    if (hidden) hidden.style.removeProperty("visibility");
+    // The live placeholder shows again with the field gone; the live editor's own draft hides it.
+    doc.documentElement.removeAttribute(SNAPSHOT_TYPED_ATTRIBUTE);
     const text = field.innerText ?? field.textContent ?? "";
     const focused = doc.activeElement === field;
     const live = doc.querySelector<HTMLElement>(LIVE_PROMPT);
@@ -200,11 +201,10 @@ export function handOverSkeleton(doc: Document = document): void {
     finish();
     return;
   }
-  // The live placeholder under the field would show through its typed text until the handover.
-  if ((field.textContent ?? "").length > 0) {
-    hidden = doc.querySelector<HTMLElement>(LIVE_PLACEHOLDER);
-    hidden?.style.setProperty("visibility", "hidden");
-  }
+  // The live placeholder under the field would show through its typed text until the handover: hidden
+  // while the field holds text (markdownField.css), the attribute kept by the field's own input
+  // (skeleton.ts), so a word typed while this waits hides it too, and a live composer mounted later.
+  doc.documentElement.toggleAttribute(SNAPSHOT_TYPED_ATTRIBUTE, (field.textContent ?? "").length > 0);
   view.addEventListener(COMPOSER_READY_EVENT, finish);
   timer = view.setTimeout(finish, SKELETON_WAIT_MS);
 }

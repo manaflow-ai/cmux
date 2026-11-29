@@ -101,6 +101,7 @@ static OVERRIDES: std::sync::Mutex<Option<std::collections::HashMap<String, SshM
 /// A test's ssh program and socket directory for the peer named `peer` (never PATH, which
 /// every test shares).
 #[cfg(test)]
+#[allow(dead_code)] // the hook tests set when they need a fake ssh
 pub(crate) fn override_for_tests(peer: &str, mux: SshMux) {
     let mut overrides = OVERRIDES.lock().unwrap_or_else(|e| e.into_inner());
     overrides.get_or_insert_with(Default::default).insert(peer.to_owned(), mux);
@@ -132,7 +133,10 @@ impl Peer {
     /// `ssh` with this host's master options, when they fit.
     pub(in crate::peer) fn ssh_with_master(&self) -> tokio::process::Command {
         let mux = self.ssh_mux();
-        let mut ssh = tokio::process::Command::new(&mux.program);
+        // In its own low-weight scope, with its ProxyCommand hops (`agent_host/scope.rs`).
+        let (program, lead) = crate::agent_host::scope::low_weight(&mux.program);
+        let mut ssh = tokio::process::Command::new(program);
+        ssh.args(lead);
         if let Some((destination, _)) = self.ssh_parts()
             && let Some(path) = mux.control_path(&destination)
             && let Some(options) = options(&path)
