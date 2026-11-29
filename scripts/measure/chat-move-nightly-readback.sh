@@ -87,6 +87,10 @@ eval "$("$side" env "$name")"
 python3 scripts/measure/chat-move-nightly-readback.py --app "$app" --folder "$folder" --dmg "$dmg" --out "$out" \
   2>&1 | tee "$out/run.log"
 status=${PIPESTATUS[0]}
+# The copy's own output: why its daemon or a chat did not start (side-instance.sh logs).
+if [[ "$status" != 0 ]]; then
+  while IFS= read -r log; do [[ -f "$log" ]] && tail -n 400 "$log" >"$out/$(basename "$log")"; done < <("$side" logs "$name")
+fi
 tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz --exclude token-store-path . 2>/dev/null || true
 echo "CMV exit=$status"
 exit "$status"

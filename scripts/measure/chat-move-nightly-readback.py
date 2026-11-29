@@ -83,7 +83,35 @@ def start_chat(cli: str, env: dict, folder: str, out: Path) -> str:
             return str(sid)
         last = text
         time.sleep(3)  # the copy's daemon may still be starting
+    diagnose(cli, env, out)
     raise Rig(f"no chat started on the copy: {last[-600:]}")
+
+
+# The names whose values decide which acpmux socket the CLI and the copy reach (never a token's value).
+SOCKET_ENV = ("HOME", "TMPDIR", "ACPMUX_HOME", "ACPMUX_SOCKET", "ACPMUX_BIN", "CMUX_BUNDLE_ID", "CMUX_TAG",
+              "CMUX_NEXT_SOCKET_PATH", "CMUX_SOCKET_PATH", "CMUX_AGENTS_DISABLED", "ACPMUX_AGENT_LAUNCH")
+
+
+def diagnose(cli: str, env: dict, out: Path) -> None:
+    """Why no chat started: the socket each side names, what listens, and the copy's own words (diagnose.txt)."""
+    lines = ["# CLI env (socket-deciding names)"]
+    lines += [f"{k}={env[k]!r}" for k in SOCKET_ENV if k in env]
+    lines += [f"inherited {k} (not in LSEnvironment)" for k in sorted(os.environ) if k.startswith("ACPMUX_")]
+    for words in (["app", "health", "--json"], ["acp", "--json", "daemon", "status"]):
+        code, _, text = call(cli, env, words, timeout=60)
+        lines += [f"# cmux {' '.join(words)} -> exit {code}", text[-3000:]]
+    uid = os.getuid()
+    for folder in (Path(f"/tmp/acpmux-{uid}"), Path.home() / ".acpmux" / "builds"):
+        try:
+            lines += [f"# ls {folder}"] + sorted(p.name for p in folder.iterdir())
+        except OSError as error:
+            lines += [f"# ls {folder}: {error}"]
+    ps = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout
+    lines += ["# acpmux processes"] + [l for l in ps.splitlines() if "acpmux" in l or "acp daemon" in l]
+    for log in sorted((Path.home() / ".acpmux" / "builds").glob("*side-chatmove*/daemon.log")):
+        lines += [f"# tail {log}"] + log.read_text(errors="replace").splitlines()[-60:]
+    (out / "diagnose.txt").write_text("\n".join(lines) + "\n")
+    print("CMV diagnose: " + " | ".join(l for l in lines if l.startswith("# cmux") or "=" in l)[:1500])
 
 
 def read_place(cli: str, env: dict, sid: str, place: str) -> tuple[str, dict]:
