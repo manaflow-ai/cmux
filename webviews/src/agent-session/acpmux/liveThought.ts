@@ -126,20 +126,20 @@ export function thoughtOnly(
   next: AcpmuxSnapshot,
 ): { id: string; before: AcpmuxActivity; after: AcpmuxActivity } | undefined {
   const index = oneRowChangeFrom(next.rows, previous.rows);
-  if (index === undefined || !sameButRows(previous, next)) return undefined;
+  if (index === undefined || !sameButRows(previous, next)) return ((globalThis as any).__tprwhy = 'S129', undefined);
   const row = previous.rows[index];
   const now = next.rows[index];
-  if (!row || !now || row.id !== now.id || now.kind !== "activity" || now.streaming !== true) return undefined;
-  if (!sameExcept(row, now, ROW_KEYS)) return undefined;
+  if (!row || !now || row.id !== now.id || now.kind !== "activity" || now.streaming !== true) return ((globalThis as any).__tprwhy = 'S132', undefined);
+  if (!sameExcept(row, now, ROW_KEYS)) return ((globalThis as any).__tprwhy = 'S133', undefined);
   const was = row.items;
   const items = now.items;
-  if (!was || !items || was.length !== items.length || !items.length) return undefined;
+  if (!was || !items || was.length !== items.length || !items.length) return ((globalThis as any).__tprwhy = 'S136', undefined);
   const last = items.length - 1;
-  for (let at = 0; at < last; at += 1) if (was[at] !== items[at]) return undefined;
+  for (let at = 0; at < last; at += 1) if (was[at] !== items[at]) return ((globalThis as any).__tprwhy = 'S138', undefined);
   const before = was[last]!;
   const after = items[last]!;
-  if (!isThought(before) || !isThought(after) || before.tool || after.tool) return undefined;
-  if (!sameExcept(before, after, ITEM_KEYS) || !after.text.startsWith(before.text)) return undefined;
+  if (!isThought(before) || !isThought(after) || before.tool || after.tool) return ((globalThis as any).__tprwhy = 'S141', undefined);
+  if (!sameExcept(before, after, ITEM_KEYS) || !after.text.startsWith(before.text)) return ((globalThis as any).__tprwhy = 'S142', undefined);
   // A short thought is quiet once it is finished, but the live transcript deliberately keeps
   // the current thought visible while it streams. `drewThoughts` proves that this row is the one
   // currently drawing it, so its chunks can stay on the row without redrawing the pane.
@@ -147,10 +147,10 @@ export function thoughtOnly(
   // Under a closed "Working for" that had nothing to open, a thought that is no longer quiet gives it
   // work to open (turns.ts `liveFoldHidesWork`): the pane draws, so the header shows its chevron.
   if (drawnNow === undefined && hiddenUnderFold(next.rows, index)) {
-    if (drewEmptyFold() && !isQuietThought(after)) return undefined;
+    if (drewEmptyFold() && !isQuietThought(after)) { const G=globalThis as any; (G.__tprS150 ??= []).length < 400 && G.__tprS150.push({n: items.length, idx: index, of: next.rows.length, kinds: next.rows.slice(index-2).map((r)=>r.kind+':'+r.id.slice(0,24)+(r.foldEmpty?':E':'')), d: after.endedAt! - after.startedAt!, len: after.text.length}); return (G.__tprwhy = 'S150', undefined); }
     return { id: now.id, before, after };
   }
-  if (!sameThought(drawnNow, before)) return undefined;
+  if (!sameThought(drawnNow, before)) return ((globalThis as any).__tprwhy = 'S153', undefined);
   return { id: now.id, before, after };
 }
 

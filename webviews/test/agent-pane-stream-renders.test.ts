@@ -87,6 +87,8 @@ await requireBrowserLane("agent-pane-stream-renders.test.ts", async () => {
           }),
         kind,
       )) as Record<string, any>;
+      console.log('TPR '+JSON.stringify(await page.evaluate(() => (globalThis as any).__tpr)));
+      console.log('TPR150 '+JSON.stringify(await page.evaluate(() => { const a=(globalThis as any).__tprS150 ?? []; return [a[0], a[1], a[Math.floor(a.length/2)], a.at(-1)]; })));
       await page.close();
       const renders = (run.renders ?? {}) as Record<string, number>;
       // A row's content (VirtualTranscript.tsx RowContent, `content:<id>`) is what draws a streamed

@@ -1448,6 +1448,8 @@ export function paneSnapshotEffect({
             return;
           }
           // Only a thought grew: the row that draws it reads it (liveThought.ts).
+          // TPR37-TMP
+          { const G=globalThis as any; const P=G.__tpr ??= {}; G.__tprwhy=undefined; const k = !drawn ? "nodrawn" : !received ? "noreceived" : streamingRowBlocked() ? "blocked" : pendingPaneDraw.pending ? "pending" : thoughtOnly(received, next) ? "ok" : "no:" + G.__tprwhy; P[k]=(P[k]??0)+1; }
           const thought =
             drawn && received && !streamingRowBlocked() && !pendingPaneDraw.pending
               ? thoughtOnly(received, next)
