@@ -1142,6 +1142,97 @@ REAP_MODES = ("off", "warn", "on")
 SWEEP_CODE = re.compile(r"^[a-z][a-z_]{0,31}(?:\.[a-z][a-z_]{0,31}){0,4}$")
 
 
+# cmux-vm's address census (workers/cmux-vm src/upstream/address-census.ts censusLogLines, cmux#66133): every 5 minutes
+# `cmux_vm_address_census` counts the provider account's VMs by state, splits the address holders into ours and
+# customers' (paused apart), and lists every private network's held addresses against its usable size;
+# `cmux_vm_address_alert` is one network at or over 80%. Unlisted, a read kept 0 rows (cmux run 46220753998,
+# production 11-29 03:01-03:41Z), so nobody could say how full any network was. Kept: counts, ratios, flags, the
+# environment word, and a network's CIDR only when it is a private IPv4 block; a network's provider id and slug never.
+CENSUS_EVENTS = frozenset({"cmux_vm_address_census", "cmux_vm_address_alert", "cmux_vm_address_census_failed"})
+CENSUS_ACCOUNT = ("total", "running", "starting", "paused", "pausing", "stopped", "holding")
+CENSUS_OWNERS = ("internal", "customer", "internalPaused", "customerPaused", "listed")
+CENSUS_ALERT_INTS = ("held", "capacity", "internal", "customer", "internal_paused", "customer_paused")
+CENSUS_ENVIRONMENTS = ("production", "staging", "development", "preview")
+CENSUS_NETWORKS_MAX = 400
+PRIVATE_CIDR = re.compile(r"^(?:10\.(?:25[0-5]|2[0-4]\d|1?\d?\d)|172\.(?:1[6-9]|2\d|3[01])|192\.168)"
+                          r"(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){2}/(?:[89]|[12]\d|3[0-2])$")
+
+
+def census_ratio(v):
+    """A fill ratio 0..2 rounded to 3 places, else None."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 2:
+        return None
+    return round(float(v), 3)
+
+
+def census_cidr(v):
+    """A private IPv4 CIDR block, else None: 10/8, 172.16/12 or 192.168/16, prefix /8-/32."""
+    if not isinstance(v, str):
+        return None
+    return v if PRIVATE_CIDR.match(v) else None
+
+
+def census_ints(src, keys):
+    out = {}
+    if isinstance(src, dict):
+        for k in keys:
+            v = base.typed(INT, src.get(k))
+            if v is not None:
+                out[k] = v
+    return out
+
+
+def census_network(n):
+    """One network's use: CIDR (private only), held, capacity, ratio; `default` named as such; never its id or slug."""
+    if not isinstance(n, dict):
+        return None
+    out = census_ints(n, ("held", "capacity"))
+    cidr = census_cidr(n.get("cidr"))
+    if cidr is not None:
+        out["cidr"] = cidr
+    if n.get("id") == "default":
+        out["default"] = True
+    ratio = census_ratio(n.get("ratio"))
+    if ratio is not None:
+        out["ratio"] = ratio
+    return out or None
+
+
+def census_event(j):
+    """The kept fields of a CENSUS_EVENTS line: counts, ratios, flags, fixed words and private CIDRs only."""
+    out = {"event": j["event"]}
+    if j.get("environment") in CENSUS_ENVIRONMENTS:
+        out["environment"] = j["environment"]
+    account = census_ints(j.get("account"), CENSUS_ACCOUNT)
+    if account:
+        out["account"] = account
+    owners = census_ints(j.get("owners"), CENSUS_OWNERS)
+    if isinstance(j.get("owners"), dict) and isinstance(j["owners"].get("complete"), bool):
+        owners["complete"] = j["owners"]["complete"]
+    if owners:
+        out["owners"] = owners
+    networks = j.get("networks")
+    if isinstance(networks, list):
+        kept = [x for x in (census_network(n) for n in networks[:CENSUS_NETWORKS_MAX]) if x is not None]
+        out["networks"] = sorted(kept, key=lambda x: (-x.get("ratio", 0), x.get("cidr", "")))
+    if isinstance(j.get("networksComplete"), bool):
+        out["networksComplete"] = j["networksComplete"]
+    alerts = base.typed(INT, j.get("alerts"))
+    if alerts is not None:
+        out["alerts"] = alerts
+    out.update(census_ints(j, CENSUS_ALERT_INTS))
+    cidr = census_cidr(j.get("cidr"))
+    if cidr is not None:
+        out["cidr"] = cidr
+    if j.get("network") == "default":
+        out["default"] = True
+    for k in ("ratio", "threshold"):
+        v = census_ratio(j.get(k))
+        if v is not None:
+            out[k] = v
+    return out
+
+
 def snapshot_event(j):
     """The kept fields of a SNAPSHOT_EVENTS line: its event, counts, flags and fixed words only."""
     out = {"event": j["event"]}
@@ -1199,6 +1290,8 @@ def public_log(j):
         return snapshot_event(j), None
     if "msg" not in j and j.get("event") in MACHINE_EVENTS:
         return machine_event(j), None
+    if "msg" not in j and j.get("event") in CENSUS_EVENTS:
+        return census_event(j), None
     msg = j.get("msg")
     if not isinstance(msg, str) or msg not in PLATFORM_MSGS:
         return None, "unlisted"
@@ -1559,7 +1652,8 @@ def window_needle(needles):
     The literal is our own constant, never a tenant's word; any other needle filters only the rows, as before."""
     return needles[0] if len(needles) == 1 and (needles[0] in PLATFORM_MSGS or needles[0] in VM_EVENTS
                                                     or needles[0] in SNAPSHOT_EVENTS
-                                                    or needles[0] in MACHINE_EVENTS) else None
+                                                    or needles[0] in MACHINE_EVENTS
+                                                    or needles[0] in CENSUS_EVENTS) else None
 
 
 def query(token, service, frm, to, offset=None, needle=None):
