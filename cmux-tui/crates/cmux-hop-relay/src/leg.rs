@@ -155,6 +155,20 @@ pub struct HopLeg {
     stats: LegStats,
 }
 
+/// What a leg needs to go on in a successor process (RFD 0142 M3): the
+/// sender's next sequence number, so the peer's receiver sees the stream
+/// continue rather than jump to a fresh random base (which it would read as
+/// up to 1024 lost DATA, or drop as old), the receiver's highest sequence
+/// seen, and the smoothed RTT. Unacked DATA kept for NACK repair and queued
+/// records do not travel: the old process flushes its queues before handing
+/// off, and a NACK for a DATA it sent is answered by the app's own repair.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LegResume {
+    pub next_seq: u32,
+    pub highest: Option<u32>,
+    pub srtt: Option<f64>,
+}
+
 impl HopLeg {
     pub fn new(now: Instant) -> Self {
         let mut seed = [0_u8; 4];
@@ -181,6 +195,20 @@ impl HopLeg {
             srtt: None,
             stats: LegStats::default(),
         }
+    }
+
+    /// A leg that goes on from `resume`, as handed over by a predecessor.
+    pub fn resumed(now: Instant, resume: LegResume) -> Self {
+        let mut leg = Self::new(now);
+        leg.next_seq = resume.next_seq;
+        leg.highest = resume.highest;
+        leg.srtt = resume.srtt;
+        leg
+    }
+
+    /// This leg's [`LegResume`], for a handoff.
+    pub fn resume_point(&self) -> LegResume {
+        LegResume { next_seq: self.next_seq, highest: self.highest, srtt: self.srtt }
     }
 
     fn rtt(&self) -> Duration {
