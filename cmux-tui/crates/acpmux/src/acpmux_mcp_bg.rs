@@ -38,9 +38,9 @@ use std::sync::Arc;
 pub(super) const TOOLS: [&str; 5] = ["bg_start", "bg_list", "bg_output", "bg_stop", "run_wait"];
 
 pub(super) fn tools() -> Vec<Value> {
-    let id =
-        json!({"type": "string", "description": "The task id bg_start or bg_list gave."});
-    let description = json!({"type": "string", "description": "A few words on this call; titles it."});
+    let id = json!({"type": "string", "description": "The task id bg_start or bg_list gave."});
+    let description =
+        json!({"type": "string", "description": "A few words on this call; titles it."});
     vec![
         json!({"name": "bg_start", "description": "Start a background command that survives hibernation and restarts. Returns its task id at once, not the command you sent (bg_list and bg_output read it back). Read it with bg_output.",
             "inputSchema": {"type": "object", "properties": {
@@ -201,6 +201,9 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
                 structured.set("status", json!(status));
                 return ok(format!("{line}\n{text}").trim_end().to_owned(), structured);
             }
+            // Read before `trim_echo`, which drops `notify: true` as a default field: the check
+            // below read it after, so a subagent's start never said where its end goes (#55308).
+            let notifies = r.get("notify") == Some(&json!(true));
             let mut structured = r;
             trim_echo(name, &mut structured);
             structured.set("summary", json!(line));
@@ -221,7 +224,7 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
                 structured.set("droppedStage", json!(stage));
                 structured.set("commandAsGiven", json!(given));
             }
-            if by_subagent && name == "bg_start" && structured.get("notify") == Some(&json!(true)) {
+            if by_subagent && name == "bg_start" && notifies {
                 text.push_str(&format!("\n{SUBAGENT_END}"));
                 // Claude Code shows the structured result, not the text, when there is one.
                 structured.set("endMessage", json!(SUBAGENT_END));

@@ -20,7 +20,7 @@ pub(super) fn tools() -> Vec<Value> {
     vec![
         json!({
             "name": "watch_add",
-            "description": "Wake a chat once, with one message, when one of these sessions ends a turn, asks permission or closes: learn a worker is done or blocked without polling. Or, with at or every and a prompt (no sessions), at a time. Watches and owed wakes survive restarts. Returns the watch id.",
+            "description": "Wake a chat once, with one message, when one of these sessions ends a turn, asks permission or closes, so you need not poll. Or, with at or every and a prompt (no sessions), at a time. Watches and owed wakes survive restarts. Returns the watch id.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -38,12 +38,12 @@ pub(super) fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "watch_ls",
-            "description": "List this machine's watches and the wakes they owe, each with its outbox state (queued, delivering, failed) until accepted.",
+            "description": "List this machine's watches and the wakes they owe, with outbox state until accepted.",
             "inputSchema": {"type": "object", "properties": {}}
         }),
         json!({
             "name": "watch_rm",
-            "description": "Remove a watch: no new wakes; ones it owes still go, and the answer counts them.",
+            "description": "Remove a watch: no new wakes; owed ones still go (counted).",
             "inputSchema": {
                 "type": "object",
                 "properties": {"id": {"type": "string", "description": "The watch id from watch_add or watch_ls."}},

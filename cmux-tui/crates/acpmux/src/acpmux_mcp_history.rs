@@ -25,7 +25,7 @@ pub(super) fn tool() -> Value {
                 "seq": {"type": "integer", "minimum": 1, "description": "A record's seq, as a digest names it."},
                 "offset": {"type": "integer", "minimum": 0, "description": "With seq: a previous answer's nextOffset."},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Outline: how many turns (default 50)."},
-                "before": {"type": "integer", "minimum": 0, "description": "Outline: turns before this line (an older-turns note gives it)."},
+                "before": {"type": "integer", "minimum": 0, "description": "Outline: turns before this line."},
                 "compacted": {"type": "boolean", "description": "Outline: only the turns the newest compaction summarized."},
                 "fresh": {"type": "boolean", "description": "Pack the newest records first (slow if large)."}
             }
