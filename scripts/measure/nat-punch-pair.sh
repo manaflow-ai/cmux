@@ -54,7 +54,11 @@ for l in sys.stdin:
         print(j["executable"])' | tail -n 1)
 [[ -x "$bin" ]] || { echo "nat-punch-pair.sh: acpmux test binary build failed" >&2; exit 1; }
 test=hub_carrier::punch::tests::punch_pair_side
-"$bin" --list --ignored 2>/dev/null | grep -qx "$test: test" || { echo "nat-punch-pair.sh: $test is not in the test binary" >&2; exit 1; }
+# The list into a variable first: `--list | grep -q` under pipefail reads SIGPIPE as "not found".
+listed=$("$bin" --list --ignored 2>&1 || true)
+grep -qxF "$test: test" <<<"$listed" || {
+  echo "nat-punch-pair.sh: $test is not in the test binary $bin; it lists:" >&2
+  grep -F punch <<<"$listed" | head -n 20 >&2 || head -n 20 <<<"$listed" >&2; exit 1; }
 work=$(mktemp -d); cp "$bin" "$work/acpmux-test"; chmod 755 "$work" "$work/acpmux-test"; bin="$work/acpmux-test"
 
 p="np$$"; pub="$p-pub" rtr="$p-rtr" nat="$p-nat" rtr2="$p-rtr2" nat2="$p-nat2"
