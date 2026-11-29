@@ -625,6 +625,13 @@ sys.exit(subprocess.run(["jq", "-r", sys.argv[4], {str(data)!r}]).returncode)
         self.assertEqual(self.since([(9, "lane/x", "c" * 40)])[0], "")
         self.assertEqual(self.since([(7, "feat-cmux-next", "a" * 40)], fail=True)[0], "")
 
+    def test_since_shell_test_passes(self):
+        # scripts/cmux-next/tests/base-autofix-since.test.sh: the 2026-11-29 page of 29 cancelled runs and 1 failure
+        # (it fails on the runs-listing script, "got ''"), another branch's marker, an expired one, a refused read.
+        done = subprocess.run(["bash", str(ROOT / "scripts/cmux-next/tests/base-autofix-since.test.sh")],
+                              capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
     def test_only_a_run_that_kept_its_exports_uploads_the_marker(self):
         # The marker's condition is the deferred job's, negated (mac-exports-deferred): autofix already skips the
         # bot's own repair push and a cancelled run.
