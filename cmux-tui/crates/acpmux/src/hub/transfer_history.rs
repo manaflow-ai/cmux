@@ -110,7 +110,7 @@ struct Prepacked {
 /// ([`Hub::pack_whole_in_pieces`]): 64 of the pack's 4 MiB segments. Small in tests, so a whole
 /// pack of a test chat runs in several pieces.
 fn whole_piece() -> u64 {
-    if test_sizes() { 6 << 20 } else { 256 << 20 }
+    if pack_as_it_grows::test_sizes() { 6 << 20 } else { 256 << 20 }
 }
 
 /// A writer that counts the bytes written through it.
@@ -131,21 +131,8 @@ impl<W: std::io::Write> std::io::Write for Counted<W> {
 /// fork-view lock go and scans on from the last one. Three in tests, so every export and pack
 /// test writes its lines in several passes and checks they are the bytes one pass wrote.
 fn write_lines_pass() -> usize {
-    if test_sizes() { 3 } else { 2_000 }
+    if pack_as_it_grows::test_sizes() { 3 } else { 2_000 }
 }
-#[cfg(test)]
-thread_local! {
-    /// Set by the duress test (`duress_whole_pack_of_a_real_chat`): the sizes a daemon uses, not
-    /// the small ones the other tests use to reach every branch.
-    pub(in crate::hub) static PRODUCTION_SIZES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-fn test_sizes() -> bool {
-    #[cfg(test)]
-    return !PRODUCTION_SIZES.with(|c| c.get());
-    #[cfg(not(test))]
-    false
-}
-
 
 /// The calling thread at the lowest CPU priority, and the threads it starts after: nice 19 on
 /// Linux (a thread's own, inherited by the threads it starts), the background band on macOS.

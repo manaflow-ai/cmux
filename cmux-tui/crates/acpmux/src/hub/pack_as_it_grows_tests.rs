@@ -8,6 +8,10 @@ use std::time::{Duration, Instant};
 const LOG_SEGMENT: u64 = 8 << 20;
 
 fn hub(sessions: &Path) -> Arc<Hub> {
+    hub_with(sessions, LOG_SEGMENT)
+}
+
+fn hub_with(sessions: &Path, segment: u64) -> Arc<Hub> {
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
     let mut cfg: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
@@ -15,7 +19,7 @@ fn hub(sessions: &Path) -> Arc<Hub> {
     }))
     .unwrap();
     cfg.store.mode = crate::config::StoreMode::Memory;
-    Hub::new(cfg, Box::new(LocalStore::new(sessions.to_owned(), LOG_SEGMENT).unwrap()))
+    Hub::new(cfg, Box::new(LocalStore::new(sessions.to_owned(), segment).unwrap()))
 }
 
 fn chat(hub: &Hub, id: &str) -> Arc<Session> {
@@ -417,9 +421,17 @@ fn a_whole_pack_runs_in_pieces_and_is_the_one_pass_pack() {
 #[test]
 #[ignore]
 fn duress_whole_pack_of_a_real_chat() {
-    let Ok(src) = std::env::var("ACPMUX_DURESS_SESSION") else { return };
-    let src = PathBuf::from(src);
-    let id = src.file_name().unwrap().to_string_lossy().into_owned();
+    // A copy of a real chat (`ACPMUX_DURESS_SESSION`), or one grown here to
+    // `ACPMUX_DURESS_SYNTH_MB` with `ACPMUX_DURESS_SEGMENT_MB` log segments (CI has no real chat).
+    let src = std::env::var("ACPMUX_DURESS_SESSION").ok().map(PathBuf::from);
+    let synth_mb: Option<u64> =
+        std::env::var("ACPMUX_DURESS_SYNTH_MB").ok().map(|v| v.parse().unwrap());
+    if src.is_none() && synth_mb.is_none() {
+        return;
+    }
+    let id = src
+        .as_ref()
+        .map_or("duress-synth".into(), |s| s.file_name().unwrap().to_string_lossy().into_owned());
     let root =
         tempfile::tempdir_in(std::env::var("ACPMUX_DURESS_TMP").unwrap_or("/tmp".into())).unwrap();
     let sessions = root.path().join("sessions");
@@ -429,14 +441,30 @@ fn duress_whole_pack_of_a_real_chat() {
     for d in [root.path(), sessions.as_path()] {
         std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
-    let st = std::process::Command::new("cp").arg("-a").arg(&src).arg(sessions.join(&id)).status();
-    assert!(st.is_ok_and(|s| s.success()));
-    let _ = std::fs::remove_dir_all(sessions.join(&id).join("history-pack"));
-    super::super::transfer_history::PRODUCTION_SIZES.with(|c| c.set(true));
-    let hub = hub(&sessions);
-    let meta = hub.store.load(&id).unwrap().expect("a meta");
-    let session = hub.make_session(meta);
-    hub.sessions.lock().unwrap().insert(id.clone(), session.clone());
+    let segment: u64 = std::env::var("ACPMUX_DURESS_SEGMENT_MB")
+        .map_or(LOG_SEGMENT, |v| v.parse::<u64>().unwrap() << 20);
+    let hub = hub_with(&sessions, segment);
+    let session = if let Some(src) = &src {
+        let st =
+            std::process::Command::new("cp").arg("-a").arg(src).arg(sessions.join(&id)).status();
+        assert!(st.is_ok_and(|s| s.success()));
+        let _ = std::fs::remove_dir_all(sessions.join(&id).join("history-pack"));
+        let meta = hub.store.load(&id).unwrap().expect("a meta");
+        let session = hub.make_session(meta);
+        hub.sessions.lock().unwrap().insert(id.clone(), session.clone());
+        session
+    } else {
+        let session = chat(&hub, &id);
+        let grown = Instant::now();
+        grow(&hub, &session, &sessions, synth_mb.unwrap() << 20, &mut Text(0x9e37_79b9_7f4a_7c15));
+        println!(
+            "DURESS grew {} MB in {:.1}s",
+            log_bytes(&sessions, &id) >> 20,
+            grown.elapsed().as_secs_f64()
+        );
+        session
+    };
+    super::PRODUCTION_SIZES.with(|c| c.set(true));
     let through = session.read_meta(|m| m.last_seq);
     let store = hub.pack_store(&id).unwrap();
     let work = root.path().join("work");
