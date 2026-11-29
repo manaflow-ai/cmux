@@ -380,7 +380,7 @@ extension CloudStartChat {
             services.map { app in app.machines.cloud.filter { app.cloud.listedMachineIDs.contains($0.machineID) }.map(\.machine) } ?? []
         }
         services.cloud.setup.readClaudeMachineLogin = { [weak services] id in
-            guard let machine = services?.machines.session(id), machine.effectiveStatus == .running, machine.daemon.liveIdentity != nil else { return false }
+            guard let machine = services?.machines.session(id), machine.effectiveStatus == .running, machine.daemon.isLive else { return false }
             return await AgentSessionAttachClient.isClaudeSignedIn(endpoint: AgentTabRemoteHost.endpoint(on: machine.daemon),
                                                                   ownerLink: CloudMachineLinks(appLink: machine.appLink).ownerLink)
         }
