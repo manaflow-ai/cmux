@@ -1136,6 +1136,8 @@ class HoldOnlyTests(unittest.TestCase):
     def test_main_passes_hold_only_through(self):
         seen = {}
         original = rolling.evaluate
+        output = os.environ.pop("GITHUB_OUTPUT", None)
+        self.addCleanup(lambda: output is None or os.environ.__setitem__("GITHUB_OUTPUT", output))
         try:
             rolling.evaluate = lambda *a, **k: seen.update(k) or (False, "x")
             rolling.main(["--repo", "o/r", "--tip", TIP, "--hold-only"])
