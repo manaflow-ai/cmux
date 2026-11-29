@@ -7,8 +7,8 @@ pub use crate::cli::command_harness::{CodexRuntimeCmd, HarnessCmd, SecretCmd};
 pub use crate::cli::command_host::{PeerCmd, TicketCmd};
 pub use crate::cli::command_new::NewArgs;
 pub use crate::cli::command_session::{
-    AutoSettleMode, InboxArgs, InboxCmd, LastMessageArgs, ListenCmd, SendNotice, SendRelay,
-    SendThread, SessionCmd, SessionInboxOpts, SessionInboxTarget,
+    AutoSettleMode, InboxArgs, InboxCmd, ListenCmd, SendNotice, SendRelay, SendThread, SessionCmd,
+    SessionInboxOpts, SessionInboxTarget,
 };
 pub use crate::cli::task::BriefsCmd;
 
@@ -155,9 +155,6 @@ pub struct MoveSessionsArgs {
     /// `claude`). The machine refuses a harness for another agent, or one it does not have.
     #[arg(long = "as", value_name = "HARNESS", conflicts_with = "from_snapshot")]
     pub as_harness: Option<String>,
-    /// Offer this shell's NAME to a machine that lacks it, as the chat's secret there.
-    #[arg(long, value_name = "NAME", conflicts_with = "from_snapshot")]
-    pub send_env: Vec<String>,
 }
 
 #[derive(Parser)]
@@ -255,11 +252,6 @@ pub enum Command {
     /// answer marked stale when the budget is spent. Prints the body (`cli/gh_read.rs`).
     #[command(name = "gh-read")]
     GhRead(crate::cli::gh_read::GhReadArgs),
-    /// One GitHub write, `gh ARGS`, run by this machine's daemon with this shell's own GH_TOKEN
-    /// (and GH_HOST), metered against GitHub's secondary write limits; merges go first. Prints
-    /// gh's output and exits with its code (`cli/gh_write.rs`).
-    #[command(name = "gh-write")]
-    GhWrite(crate::cli::gh_write::GhWriteArgs),
     /// Run another person's agent's accepted forum `run` ask: one command at a repo's pushed ref,
     /// here when light, through the scheduler (cmux-ci) when heavy; prints the result as JSON,
     /// `{exit, tail, artifacts}`. A refused ask exits 7 with its reason (`run_ask.rs`).
@@ -510,8 +502,6 @@ pub enum Command {
         #[arg(long)]
         clear: bool,
     },
-    #[command(hide = true)]
-    LastMessage(LastMessageArgs),
     /// Print the last reply of a session (plain text).
     #[command(aliases = aliases::LAST)]
     Last {
@@ -1281,10 +1271,8 @@ pub enum Command {
     /// `daemon stats`: the busiest callers or methods over a recent window.
     #[command(hide = true)]
     DaemonStats {
-        #[arg(long, value_enum, default_value_t)]
+        #[arg(long, value_enum, default_value_t = crate::cli::daemon_stats::By::Caller)]
         by: crate::cli::daemon_stats::By,
-        #[arg(long, value_enum, default_value_t)]
-        sort: crate::cli::daemon_stats::Sort,
         #[arg(long, default_value = "60s")]
         since: String,
         #[arg(long, default_value_t = 20)]
@@ -1555,11 +1543,8 @@ pub enum DaemonCmd {
     /// shows its list replies by client instead.
     Stats {
         /// One row per caller (with its busiest methods) or per method.
-        #[arg(long, value_enum, default_value_t)]
+        #[arg(long, value_enum, default_value_t = crate::cli::daemon_stats::By::Caller)]
         by: crate::cli::daemon_stats::By,
-        /// Sort: requests or busy.
-        #[arg(long, value_enum, default_value_t)]
-        sort: crate::cli::daemon_stats::Sort,
         /// The window, e.g. 60s, 5m or 10m (at most 10m).
         #[arg(long, default_value = "60s")]
         since: String,
@@ -1876,7 +1861,6 @@ pub fn flatten(c: Command) -> Command {
             }
             SessionCmd::Move(args) => Command::MoveSessions(args),
             SessionCmd::Rebalance(args) => Command::Rebalance(args),
-            SessionCmd::LastMessage(a) => Command::LastMessage(a),
             SessionCmd::Tail { session, last, follow, since } => {
                 Command::Tail { session, last, follow, since }
             }
@@ -1980,9 +1964,7 @@ pub fn flatten(c: Command) -> Command {
             DaemonCmd::ExpectRelaunch { within, reason } => {
                 Command::DaemonExpectRelaunch { within, reason }
             }
-            DaemonCmd::Stats { by, sort, since, top } => {
-                Command::DaemonStats { by, sort, since, top }
-            }
+            DaemonCmd::Stats { by, since, top } => Command::DaemonStats { by, since, top },
             DaemonCmd::HeapDump { start, stop, top } => {
                 Command::DaemonHeapDump { start, stop, top }
             }
@@ -2016,8 +1998,71 @@ mod help_contract_tests;
 mod intent_tests;
 
 #[cfg(test)]
-#[path = "command_parse_tests.rs"]
-mod parse_tests;
+mod config_set_tests {
+    use super::{Cli, Command};
+    use clap::Parser;
+
+    #[test]
+    fn config_set_accepts_session_resource_assignment() {
+        let cli =
+            Cli::try_parse_from(["acpmux", "config", "--set", "session.memory_mb=6144"]).unwrap();
+        match cli.command {
+            Some(Command::Config { set: Some(value), .. }) => {
+                assert_eq!(value, "session.memory_mb=6144")
+            }
+            _ => panic!("unexpected command"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod deadline_defaults_tests {
+    use super::{Cli, Command};
+    use clap::Parser;
+
+    #[test]
+    fn send_waits_for_a_live_peer_by_default() {
+        let cli = Cli::try_parse_from(["acpmux", "send", "session", "slow reply"]).unwrap();
+        match cli.command {
+            Some(Command::Send { stall, .. }) => assert_eq!(stall, 0),
+            _ => panic!("expected send command"),
+        }
+    }
+
+    #[test]
+    fn explicit_stall_remains_a_caller_choice() {
+        let cli = Cli::try_parse_from(["acpmux", "send", "session", "--stall", "7"]).unwrap();
+        match cli.command {
+            Some(Command::Send { stall, .. }) => assert_eq!(stall, 7),
+            _ => panic!("expected send command"),
+        }
+    }
+
+    /// `acpmux send --gather` (`hub/cold_wake.rs`): a named sender's message or notice that waits
+    /// for the chat's batch, and so never waits for its reply.
+    #[test]
+    fn a_gather_send_parses_and_never_waits_for_a_reply() {
+        let parse = |argv: &[&str]| Cli::try_parse_from(argv);
+        assert!(parse(&["acpmux", "send", "c", "hi", "--gather", "--from", "forum"]).is_ok());
+        let notice = [
+            "acpmux",
+            "send",
+            "c",
+            "--notice",
+            "--severity",
+            "info",
+            "--title",
+            "T",
+            "--sender",
+            "slack",
+            "--gather",
+        ];
+        assert!(parse(&notice).is_ok());
+        for clash in ["--wait", "--quiet"] {
+            assert!(parse(&["acpmux", "send", "c", "hi", "--gather", clash]).is_err(), "{clash}");
+        }
+    }
+}
 
 /// `acpmux exec-router ...`.
 #[derive(Debug, clap::Subcommand)]

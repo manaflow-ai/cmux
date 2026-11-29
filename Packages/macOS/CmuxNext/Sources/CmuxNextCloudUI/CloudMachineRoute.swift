@@ -279,13 +279,6 @@ public struct CloudMachineRoute: Sendable {
         var summary: String { "agent daemon=\(daemonRunning) routed=\(routed) signsIn=\(signsIn)" }
     }
 
-    /// Whether a start brings its model route with its launch, so the machine's own route report does not judge it:
-    /// the chat's own connection (start credentials), or a team start on the team's gateway, whose route acpmux takes
-    /// from the launch (`claude_team_route`, `claude_cloud_auth.rs` `team_origin`). A team start judged as if it carried
-    /// nothing hit ``needsConnection(_:agent:carriesConnection:)`` on every unrouted machine and showed "Connect Claude
-    /// to use Cloud" before the daemon saw the start (prod probe `gui.auto_reply.signed_out`, gateway calls 0, 2026-11-28).
-    public nonisolated static func carriesRoute(connection: Bool, teamRoute: Bool) -> Bool { connection || teamRoute }
-
     /// Whether a machine that answered `verdict` ends the start with ``NeedsConnection``: the chat brings no connection of
     /// its own and its agent (`agent`, when known) has neither the machine's route nor a sign-in of its own there.
     public nonisolated static func needsConnection(_ verdict: Verdict, agent: Agent? = nil, carriesConnection: Bool) -> Bool {

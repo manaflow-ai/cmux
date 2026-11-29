@@ -536,14 +536,6 @@ def any_ring_failed(inventory):
                if isinstance(c, dict) and is_count(c.get("update_failed")))
 
 
-def turns_lost(inventory):
-    """The turns the commit's swaps cut (cmux-platform census rollout `turns_lost`, from each machine's updater
-    `swapped.turns_lost`); 0 when the inventory names none (a census from before the field). A graceful update cuts
-    none, so any is held like an update-failed: the build does not widen past the machines it already cut."""
-    value = inventory.get("turns_lost")
-    return value if is_count(value) else 0
-
-
 def hold(reason):
     print(f"cmux-machine-channel: step holds: {reason}", file=sys.stderr)
     return HOLD
@@ -575,8 +567,6 @@ def step(args):
         return hold(f"the inventory's counts are not counts: {counts}")
     if counts["update_failed"]:
         return hold(f"{counts['update_failed']} update-failed on {current['commit'][:12]} at {pct}%")
-    if turns_lost(inventory):
-        return hold(f"{turns_lost(inventory)} turns lost to the update to {current['commit'][:12]} at {pct}%")
     if counts["updated"] < args.min_updated:
         return hold(f"{counts['updated']} of the {args.min_updated} machines needed run {current['commit'][:12]} at {pct}%")
     now = int(args.now if args.now is not None else time.time())
@@ -611,9 +601,6 @@ def step_rings(args, current, customer, internal):
     failed = max(totals["update_failed"], any_ring_failed(inventory))
     if failed:
         return hold(f"{failed} update-failed on {commit} at {internal}% internal, {customer}% customer")
-    if turns_lost(inventory):
-        return hold(f"{turns_lost(inventory)} turns lost to the update to {commit} at {internal}% internal, "
-                    f"{customer}% customer")
     # The customer ring leaves 0 on the internal ring's evidence; past 0 it gates on its own machines.
     gate = "internal" if ring == "internal" or customer == 0 else "customer"
     updated = ring_counts(inventory, gate)["updated"]
@@ -677,8 +664,6 @@ def first_pct(args):
                 why = f"no inventory of {str(current.get('commit'))[:12]}"
             elif counts[1]:
                 why = f"{counts[1]} update-failed on {current['commit'][:12]}"
-            elif turns_lost(inventory):
-                why = f"{turns_lost(inventory)} turns lost to the update to {current['commit'][:12]}"
             elif counts[0] < args.min_updated:
                 why = f"{counts[0]} of the {args.min_updated} machines needed run {current['commit'][:12]}"
             else:

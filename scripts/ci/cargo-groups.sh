@@ -198,19 +198,8 @@ if [[ -z "${CARGO_BUILD_JOBS:-}" ]]; then
   # artifact was ready 27.5 min after the job started against about 15.5 without the lost attempt, and the channel
   # lag passed 60 min. A rustc wrapper (scripts/ci/cargo-giant-lock.sh) holds an flock around each giant's rustc;
   # every other crate keeps the group's tokens. Fat-LTO legs keep HEAVY_GROUPS_ONE_AT_A_TIME alone.
-  # GIANT_BINS_TOO: a giant's bin is a giant as well. Under ThinLTO with one codegen unit, the cmux-tui and
-  # acpmux-standalone bins' rustc re-optimizes acpmux's or cmux-tui-core's one module (671 s and 547 s against
-  # 981 s for acpmux itself), and outside the lock the acpmux-standalone bin ran beside cmux_tui_core (seconds
-  # 1825-2477 of the 31 GiB darwin cross leg's 3296; cmux-tui-artifacts run 46207769022, job 141174412124). That
-  # window is where the uncapped 31 GiB cmux-oneshot VMs went silent and then lost the runner: 9 of 12 nightly-next
-  # builds, 2170-2920 s into the cargo groups (runs 46217841801, 46198898254 and its fallback, 2026-11-28/29),
-  # each about 150-220 runner-min. Both bins (crate names cmux_tui and acpmux_standalone) take the lock now.
-  # GIANT_LOCK_ON_REQUEST: CARGO_GROUPS_LOCK_GIANTS=1 takes the lock whatever the budget, over the caller's
-  # CARGO_GROUPS_GIANTS. The shipped fat-LTO musl legs build acpmux-standalone in group 1 beside cmux-tui (acpmux
-  # compiles once) and lock only the two bins' fat-LTO rustc (cmux_tui, acpmux_standalone), so the two never link at once.
-  if { [[ -n "$capped$giants_tight" && -z "${CARGO_GROUPS_HEAVY:-}" ]] || [[ -n "${CARGO_GROUPS_LOCK_GIANTS:-}" ]]; } &&
-    [[ -z "${CARGO_GROUPS_NO_GIANT_LOCK:-}" ]] && command -v flock >/dev/null; then
-    export CARGO_GROUPS_GIANTS="${CARGO_GROUPS_GIANTS:-acpmux cmux_tui_core cmux_tui acpmux_standalone}"
+  if [[ -n "$capped$giants_tight" && -z "${CARGO_GROUPS_HEAVY:-}" && -z "${CARGO_GROUPS_NO_GIANT_LOCK:-}" ]] && command -v flock >/dev/null; then
+    export CARGO_GROUPS_GIANTS="${CARGO_GROUPS_GIANTS:-acpmux cmux_tui_core}"
     export CARGO_GROUPS_GIANT_LOCK="$logs/giant.lock"
     export CARGO_GROUPS_INNER_WRAPPER="${RUSTC_WRAPPER:-}"
     RUSTC_WRAPPER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/cargo-giant-lock.sh"

@@ -6,9 +6,7 @@ the program: `cannot find module or crate` in cmux-tui-lib (CMUX-570's cmux-clou
 cmux-agent-screen-detection did this on feat-cmux-next, 11-28).
 
 Fails when a dependency table of crates/cmux-tui/Cargo.toml names a crate the same table of
-crates/cmux-tui-lib/Cargo.toml lacks, or turns on a feature of it that cmux-tui-lib's entry does not
-(reqwest `form` on feat-cmux-next, 11-29: `no method named form` in cmux-tui-lib only).
-Exit 0 clean, 1 drift, 2 broken check.
+crates/cmux-tui-lib/Cargo.toml lacks. Exit 0 clean, 1 drift, 2 broken check.
 """
 import sys
 from pathlib import Path
@@ -20,26 +18,16 @@ except ModuleNotFoundError:  # Python < 3.11: nothing to read the manifests with
     sys.exit(0)
 
 ROOT = Path(__file__).resolve().parents[2] / "cmux-tui" / "crates"
-# cmux-tui itself depends on the lib; its integration tests (tests/it) stay in cmux-tui. The build
-# identity is the binaries' alone (#60340: an edit must not recompile the library); the library takes
-# it optional under cfg(unix) and as a dev-dependency, tables this key set does not match.
-ONLY_IN_BIN = {
-    ("dependencies", "", "cmux-tui-lib"),
-    ("dev-dependencies", "", "cmux-tui-test-modules"),
-    ("dependencies", "", "cmux-build-identity"),
-}
+# cmux-tui itself depends on the lib; its integration tests (tests/it) stay in cmux-tui.
+ONLY_IN_BIN = {("dependencies", "", "cmux-tui-lib"), ("dev-dependencies", "", "cmux-tui-test-modules")}
 TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 
 
-def deps(path: Path) -> dict[tuple[str, str, str], set[str]]:
-    """Each dependency, keyed (table, target, name), with the features its entry turns on."""
+def deps(path: Path) -> set[tuple[str, str, str]]:
     doc = tomllib.loads(path.read_text())
-    tables = [("", doc)] + list(doc.get("target", {}).items())
-    out = {}
-    for target, body in tables:
-        for t in TABLES:
-            for n, spec in body.get(t, {}).items():
-                out[(t, target, n)] = set(spec.get("features", [])) if isinstance(spec, dict) else set()
+    out = {(t, "", n) for t in TABLES for n in doc.get(t, {})}
+    for target, body in doc.get("target", {}).items():
+        out |= {(t, target, n) for t in TABLES for n in body.get(t, {})}
     return out
 
 
@@ -50,19 +38,12 @@ def main() -> int:
     except (OSError, tomllib.TOMLDecodeError) as err:
         print(f"check-cmux-tui-lib-deps: cannot read the manifests: {err}", file=sys.stderr)
         return 2
-    missing = sorted(set(bin_deps) - set(lib_deps) - ONLY_IN_BIN)
+    missing = sorted(bin_deps - lib_deps - ONLY_IN_BIN)
     for table, target, name in missing:
         where = f"[target.{target!r}.{table}]" if target else f"[{table}]"
         print(f"::error file=cmux-tui/crates/cmux-tui-lib/Cargo.toml::{name} is in cmux-tui's {where} "
               f"but not cmux-tui-lib's; cmux-tui-lib compiles cmux-tui/src, add it there too")
-    short = sorted((key, bin_deps[key] - lib_deps[key]) for key in set(bin_deps) & set(lib_deps)
-                   if bin_deps[key] - lib_deps[key])
-    for (table, target, name), features in short:
-        where = f"[target.{target!r}.{table}]" if target else f"[{table}]"
-        print(f"::error file=cmux-tui/crates/cmux-tui-lib/Cargo.toml::{name} in cmux-tui's {where} turns on "
-              f"{', '.join(sorted(features))}, cmux-tui-lib's does not; cmux-tui-lib compiles cmux-tui/src, "
-              f"add the feature there too")
-    return 1 if missing or short else 0
+    return 1 if missing else 0
 
 
 if __name__ == "__main__":

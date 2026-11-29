@@ -137,12 +137,6 @@ async fn handle(
     }
     if m == method::MUX_SUBSESSION_START {
         let parent = start_parent(hub, conn, params)?;
-        // A person's machine holds only the UI and its coordinators: an agent's helper with no
-        // host goes to a fleet host, as a lane started by `dispatch` that reports to its caller.
-        let mut fleet_note = None;
-        if let Some(answer) = start_on_fleet(hub, conn, params, &mut fleet_note).await {
-            return Ok(answer);
-        }
         // Weighed before anything starts: a refused placement makes no child.
         let placed = super::place::subsession_host(hub, str_param(params, "host")).await?;
         let text = |k: &str| str_param(params, k).map(str::to_owned);
@@ -185,7 +179,7 @@ async fn handle(
             req.worktree,
             crate::placement::sub_fork::this_machine().as_deref(),
         );
-        let checkout = req.cwd.clone().unwrap_or_else(|| parent.read_meta(|m| m.cwd.clone()));
+        let checkout = req.cwd.clone().unwrap_or_else(|| parent.meta().cwd.clone());
         let fork_outcome = crate::placement::sub_fork::on_start(
             &sub_fork,
             &req.prompt,
@@ -205,9 +199,6 @@ async fn handle(
         let mut started = hub.start_subsession(&parent, req).await?;
         if let Some(placed) = placed {
             started.set("placed", json!(placed));
-        }
-        if let Some(note) = fleet_note {
-            started.set("fleetNote", json!(note));
         }
         if let Some(outcome) = fork_outcome {
             started.set("subFork", json!(outcome));
@@ -286,63 +277,5 @@ async fn handle(
             hub.subsession_retry(&caller, &target, str_param(params, "subagentId")).await
         }
         other => Err(RpcError::method_not_found(other)),
-    }
-}
-
-/// `start` on a fleet host (`place::subsession_off_here`): the helper is dispatched to the host
-/// `pick` places it on, the answer naming it (`placedOn`). `None`: it starts here as before;
-/// `note` says why when it was meant to go and could not.
-async fn start_on_fleet(
-    hub: &std::sync::Arc<crate::hub::Hub>,
-    conn: &std::sync::Arc<Conn>,
-    params: &Value,
-    note: &mut Option<String>,
-) -> Option<Value> {
-    use super::place::{SubsessionAsk, fleet_host, subsession_off_here, subsession_place_off};
-    let ask = SubsessionAsk {
-        host: str_param(params, "host").is_some_and(|h| !h.trim().is_empty()),
-        agent: conn.caller().is_some() && !conn.is_person(),
-        here_files: str_param(params, "cwd").is_some()
-            || params.get("worktree").and_then(Value::as_bool) == Some(true),
-        fork: params.get("fork").and_then(Value::as_bool) == Some(true)
-            || str_param(params, "parent").is_some(),
-    };
-    let registry = crate::placement::load_registry();
-    let here = crate::hub::host_label();
-    if !subsession_off_here(registry.as_ref(), here, ask, subsession_place_off()) {
-        return None;
-    }
-    let prompt = str_param(params, "prompt").filter(|p| !p.trim().is_empty())?;
-    let Some(peer) =
-        fleet_host(hub, super::place::brief_work(prompt), str_param(params, "harness")).await
-    else {
-        *note = Some(format!(
-            "{here} is a machine a person works at, but no fleet host has room; started here"
-        ));
-        return None;
-    };
-    let mut ask = json!({"brief": prompt, "host": peer});
-    for key in ["name", "harness", "model", "effort"] {
-        if let Some(v) = str_param(params, key) {
-            ask.set(key, json!(v));
-        }
-    }
-    match super::requests::dispatch_request(hub, conn, crate::rpc::method::MUX_DISPATCH, ask, None)
-        .await
-    {
-        Ok(mut answer) => {
-            answer.set("placedOn", json!(peer));
-            answer.set(
-                "placed",
-                json!(format!(
-                    "started on {peer}, not {here}: {here} is a machine a person works at, so helpers run on fleet hosts (pass host \"local\" to start it here)"
-                )),
-            );
-            Some(answer)
-        }
-        Err(e) => {
-            *note = Some(format!("dispatch to {peer} failed ({}); started here", e.message));
-            None
-        }
     }
 }

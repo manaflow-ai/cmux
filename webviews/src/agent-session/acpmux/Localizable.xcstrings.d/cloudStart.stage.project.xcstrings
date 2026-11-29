@@ -2,133 +2,133 @@
   "sourceLanguage" : "en",
   "strings" : {
     "cloudStart.stage.project" : {
-      "comment" : "Agent pane: the quiet line under the person's message while a new Cloud chat's machine links a folder of this Mac (projected: nothing is copied, its files are read from this Mac on first use)",
+      "comment" : "Agent pane: the quiet line under the person's message while a new Cloud chat's machine connects the project folder of this Mac (projected: its files are read from this Mac on first use, nothing is copied)",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Linking your folder"
+            "value" : "Connecting your project"
           }
         },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "جارٍ ربط مجلدك"
+            "value" : "جارٍ ربط مشروعك"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Povezivanje vašeg foldera"
+            "value" : "Povezivanje vašeg projekta"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tilknytter din mappe"
+            "value" : "Forbinder dit projekt"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dein Ordner wird verknüpft"
+            "value" : "Dein Projekt wird verbunden"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vinculando tu carpeta"
+            "value" : "Conectando tu proyecto"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Liaison de votre dossier"
+            "value" : "Connexion de votre projet"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Collegamento della tua cartella"
+            "value" : "Collegamento del tuo progetto"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "フォルダをリンクしています"
+            "value" : "プロジェクトを接続しています"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "កំពុងភ្ជាប់ថតរបស់អ្នក"
+            "value" : "កំពុងភ្ជាប់គម្រោងរបស់អ្នក"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "폴더를 연결하는 중"
+            "value" : "프로젝트 연결 중"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kobler til mappen din"
+            "value" : "Kobler til prosjektet ditt"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Łączenie Twojego folderu"
+            "value" : "Łączenie Twojego projektu"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vinculando sua pasta"
+            "value" : "Conectando seu projeto"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Связывание вашей папки"
+            "value" : "Подключение вашего проекта"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "กำลังลิงก์โฟลเดอร์ของคุณ"
+            "value" : "กำลังเชื่อมต่อโปรเจกต์ของคุณ"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Klasörünüz bağlanıyor"
+            "value" : "Projeniz bağlanıyor"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Зв’язування вашої папки"
+            "value" : "Підключення вашого проєкту"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Đang liên kết thư mục của bạn"
+            "value" : "Đang kết nối dự án của bạn"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在链接你的文件夹"
+            "value" : "正在连接你的项目"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在連結你的資料夾"
+            "value" : "正在連接你的專案"
           }
         }
       }

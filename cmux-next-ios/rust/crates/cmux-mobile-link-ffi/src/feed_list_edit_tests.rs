@@ -80,9 +80,9 @@ fn a_row_that_needs_you_is_never_folded_and_leads_no_stack() {
     ask.keeps_own_row = true;
     let items = [a("a4"), a("a3"), ask.clone(), a("a2"), a("a1")];
     assert_eq!(stack(&items, &[], &[]).0, ["a4", "fold:a4", "ask", "a2", "fold:a2"]);
-    // An ask just above its chat's older events: they are not folded under it.
-    let above = [ask, a("a2"), a("a1")];
-    assert_eq!(stack(&above, &[], &[]).0, ["ask", "a2", "fold:a2"]);
+    // An ask first (the Feed pins them): the chat's later events are not folded under it.
+    let pinned = [ask, a("a2"), a("a1")];
+    assert_eq!(stack(&pinned, &[], &[]).0, ["ask", "a2", "fold:a2"]);
     // An answer on its way or a refused answer stays in sight too.
     let mut refused = a("a2");
     refused.keeps_own_row = true;
@@ -139,4 +139,67 @@ fn a_removal_is_an_edit() {
 #[test]
 fn a_re_sort_rebuilds() {
     assert_eq!(feed_snapshot_edit(ids(&["a", "b", "c"]), ids(&["b", "a", "c"])), None);
+}
+
+fn mv(id: &str, before: Option<&str>) -> FeedMoveStep {
+    FeedMoveStep { id: id.into(), before: before.map(Into::into), moved: true }
+}
+
+fn ins(id: &str, before: Option<&str>) -> FeedMoveStep {
+    FeedMoveStep { id: id.into(), before: before.map(Into::into), moved: false }
+}
+
+fn moved(old: &[&str], new: &[&str], movers: &[&str], limit: u32) -> Option<FeedMovePlan> {
+    feed_move_edit(ids(old), ids(new), ids(movers), limit)
+}
+
+#[test]
+fn an_answered_ask_is_a_row_move() {
+    let old = ["ask-new", "ask-old", "new", "mid", "last"];
+    let new = ["ask-new", "new", "mid", "ask-old", "last"];
+    assert_eq!(feed_snapshot_edit(ids(&old), ids(&new)), None);
+    let edit = moved(&old, &new, &["ask-old"], 4).unwrap();
+    assert!(edit.removed.is_empty());
+    assert_eq!(edit.steps, [mv("ask-old", Some("last"))]);
+    assert_eq!(feed_move_edit_applied(edit, ids(&old)), new);
+    // The oldest event of all: it goes after the last row.
+    let to_end = moved(&["ask", "a", "b"], &["a", "b", "ask"], &["ask"], 4).unwrap();
+    assert_eq!(to_end.steps, [mv("ask", None)]);
+    assert_eq!(feed_move_edit_applied(to_end, ids(&["ask", "a", "b"])), ["a", "b", "ask"]);
+    // An ask that opens again goes back up.
+    let back = moved(&["a", "b", "ask"], &["ask", "a", "b"], &["ask"], 4).unwrap();
+    assert_eq!(feed_move_edit_applied(back, ids(&["a", "b", "ask"])), ["ask", "a", "b"]);
+}
+
+#[test]
+fn a_move_carries_inserts_and_removals() {
+    let old = ["ask-1", "ask-2", "a", "b", "c"];
+    let new = ["ask-2", "n1", "a", "ask-1", "c", "n2"];
+    let edit = moved(&old, &new, &["ask-1"], 4).unwrap();
+    assert_eq!(edit.removed, ["b"]);
+    assert_eq!(edit.steps, [ins("n2", None), mv("ask-1", Some("c")), ins("n1", Some("a"))]);
+    assert_eq!(feed_move_edit_applied(edit, ids(&old)), new);
+    // Two asks answered at once.
+    let both_new = ["a", "ask-1", "b", "c", "ask-2"];
+    let both = moved(&old, &both_new, &["ask-1", "ask-2"], 4).unwrap();
+    assert_eq!(feed_move_edit_applied(both, ids(&old)), both_new);
+}
+
+#[test]
+fn other_reorders_still_rebuild() {
+    assert_eq!(moved(&["ask", "a", "b"], &["b", "a", "ask"], &["ask"], 4), None);
+    assert_eq!(moved(&["a", "b"], &["b", "a"], &[], 4), None);
+    assert_eq!(moved(&["a", "b"], &["b", "a"], &["gone"], 4), None);
+    let asks = ["ask0", "ask1", "ask2", "ask3", "ask4"];
+    let old: Vec<&str> = asks.iter().copied().chain(["a"]).collect();
+    let new: Vec<&str> = ["a"].into_iter().chain(asks.iter().copied()).collect();
+    assert_eq!(moved(&old, &new, &asks, 4), None);
+    let edit = moved(&old, &new, &asks, 5).unwrap();
+    assert_eq!(feed_move_edit_applied(edit, ids(&old)), new);
+}
+
+#[test]
+fn the_same_mover_twice_counts_once() {
+    let edit = moved(&["ask", "a"], &["a", "ask"], &["ask", "ask"], 1).unwrap();
+    assert_eq!(edit.steps, [mv("ask", None)]);
 }

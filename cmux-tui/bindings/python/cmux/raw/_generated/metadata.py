@@ -8,7 +8,7 @@ from typing import Mapping, Optional, Tuple
 
 SCHEMA_VERSION = 2
 MUX_PROTOCOL = 12
-IR_SHA256 = 'b4ce05d94d9c691c0cd1804e70e359550b231bca9565382a75c1c2196b92522a'
+IR_SHA256 = '6558219fc95c08d3a088c88dbc9c81015f042cad7dacb50a02c64d081d016c7b'
 
 
 @dataclass(frozen=True)
@@ -2023,18 +2023,6 @@ COMMANDS = {
             'known': CommandFieldMetadata(12, 'list-workspaces-known-v1'),
             'limit': CommandFieldMetadata(12, 'list-workspaces-limit-v1'),
             'since': CommandFieldMetadata(None, 'workspace-list-delta-v1'),
-        },
-    ),
-    'live-auto': CommandMetadata(
-        'live-auto',
-        'local-admin',
-        12,
-        'live-auto-v1',
-        ('local-admin',),
-        None,
-        {
-            'op': CommandFieldMetadata(None, None),
-            'worktree': CommandFieldMetadata(None, None),
         },
     ),
     'machine-listening-tcp': CommandMetadata(
@@ -4248,20 +4236,6 @@ COMMANDS = {
         'subscribe',
         {
             'terminal_ids': CommandFieldMetadata(None, None),
-        },
-    ),
-    'vault-env': CommandMetadata(
-        'vault-env',
-        'local-admin',
-        12,
-        'vault-env-v1',
-        ('local-admin',),
-        None,
-        {
-            'access_token': CommandFieldMetadata(None, None),
-            'action': CommandFieldMetadata(None, None),
-            'params': CommandFieldMetadata(None, None),
-            'platform_origin': CommandFieldMetadata(None, None),
         },
     ),
     'vt-state': CommandMetadata(

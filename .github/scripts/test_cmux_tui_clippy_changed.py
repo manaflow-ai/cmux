@@ -482,25 +482,9 @@ class ClippyChangedTests(unittest.TestCase):
         self.assertIn("::error title=cmux-tui clippy::clippy found compile errors in pkg-a, pkg-c", result.stdout)
         self.assertIn("(pkg-a, pkg-c): FAIL; not linted (red on the base): pkg-d", result.stdout)
 
-    def test_an_older_verdict_holds_while_its_red_files_are_unchanged(self) -> None:
-        # 2026-11-29: cmux-tui-lib's inputs moved ~30 times an hour, so the exact-input match never held and one
-        # base red failed 109 of 147 clippy-changed steps after ~580 s each.
-        verdict = self.record_verdict("crates/d/src/lib.rs")
-        row = json.loads(verdict.read_text())["red"]["pkg-d"]
-        self.assertEqual(row["file_oids"], {"cmux-tui/crates/d/src/lib.rs":
-                                            self.git("rev-parse", "HEAD:cmux-tui/crates/d/src/lib.rs").strip()})
-        self.change("cmux-tui/crates/c/src/lib.rs")  # pkg-d's path dependency moves on the base
-        self.change("cmux-tui/crates/d/tests/it.rs", "#[test]\nfn t2() {}\n")  # and pkg-d itself, elsewhere
-        base = self.head()
-        self.change("cmux-tui/crates/a/tests/journey.rs", "#[test]\nfn t3() {}\n")
-        result = self.run_check("--base", base, env_extra={"CMUX_CLIPPY_BASE_VERDICT": str(verdict)})
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-c", *LINT]])
-        self.assertIn("its red files did not, so it is red there too", result.stdout)
-
     def test_an_older_verdict_whose_inputs_changed_since_is_not_trusted(self) -> None:
         verdict = self.record_verdict("crates/d/src/lib.rs")
-        self.change("cmux-tui/crates/d/src/lib.rs", "pub fn fixed() {}\n")  # the red file itself moves on the base
+        self.change("cmux-tui/crates/c/src/lib.rs")  # pkg-d's path dependency moves on the base
         base = self.head()
         self.change("cmux-tui/crates/a/tests/journey.rs", "#[test]\nfn t3() {}\n")
         result = self.run_check("--base", base, env_extra={"CMUX_CLIPPY_BASE_VERDICT": str(verdict)})

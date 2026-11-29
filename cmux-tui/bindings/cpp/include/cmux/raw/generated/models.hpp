@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "b4ce05d94d9c691c0cd1804e70e359550b231bca9565382a75c1c2196b92522a";
+inline constexpr std::string_view kProtocolIrSha256 = "6558219fc95c08d3a088c88dbc9c81015f042cad7dacb50a02c64d081d016c7b";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -482,7 +482,6 @@ struct ListTerminalCommandsRequest;
 struct ListTerminalsRequest;
 struct ListWorkspaceGroupsRequest;
 struct ListWorkspacesRequest;
-struct LiveAutoRequest;
 struct MachineListeningTcpRequest;
 struct MachineUsageRequest;
 struct MarkWorkspacesProviderManagedRequest;
@@ -652,7 +651,6 @@ struct UrlOpenRequest;
 struct UrlOpenClaimRequest;
 struct UrlOpenResultRequest;
 struct UrlOpenSubscribeRequest;
-struct VaultEnvRequest;
 struct VtStateRequest;
 struct WaitForRequest;
 struct WsListenRequest;
@@ -4044,12 +4042,6 @@ struct ListWorkspacesRequest {
     friend bool operator==(const ListWorkspacesRequest&, const ListWorkspacesRequest&) = default;
 };
 
-struct LiveAutoRequest {
-    std::string op{};
-    Field<std::string> worktree{};
-    friend bool operator==(const LiveAutoRequest&, const LiveAutoRequest&) = default;
-};
-
 enum class NotificationLevel {
     info,
     warning,
@@ -6939,14 +6931,6 @@ struct UrlOpenResultRequest {
 struct UrlOpenSubscribeRequest {
     std::vector<std::string> terminal_ids{};
     friend bool operator==(const UrlOpenSubscribeRequest&, const UrlOpenSubscribeRequest&) = default;
-};
-
-struct VaultEnvRequest {
-    std::string access_token{};
-    std::string action{};
-    std::optional<JsonValue> params{};
-    std::string platform_origin{};
-    friend bool operator==(const VaultEnvRequest&, const VaultEnvRequest&) = default;
 };
 
 struct ViewportPaneWidthResult {
@@ -9900,12 +9884,6 @@ struct Codec<ListWorkspacesRequest> {
 };
 
 template <>
-struct Codec<LiveAutoRequest> {
-    static Result<Json> encode(const LiveAutoRequest& value);
-    static Result<LiveAutoRequest> decode(const Json& value);
-};
-
-template <>
 struct Codec<MachineListeningTcpRequest> {
     static Result<Json> encode(const MachineListeningTcpRequest& value);
     static Result<MachineListeningTcpRequest> decode(const Json& value);
@@ -10917,12 +10895,6 @@ template <>
 struct Codec<UrlOpenSubscribeRequest> {
     static Result<Json> encode(const UrlOpenSubscribeRequest& value);
     static Result<UrlOpenSubscribeRequest> decode(const Json& value);
-};
-
-template <>
-struct Codec<VaultEnvRequest> {
-    static Result<Json> encode(const VaultEnvRequest& value);
-    static Result<VaultEnvRequest> decode(const Json& value);
 };
 
 template <>

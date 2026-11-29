@@ -1,4 +1,3 @@
-import AppKit
 @testable import CmuxNextApp
 import CmuxNextBrowser
 import CmuxNextCloud
@@ -280,30 +279,6 @@ import Testing
         #expect(try await row("tab_state_live")["control"]?.stringValue == "person")
         session.end()
         withExtendedLifetime(asking) {}
-    }
-
-    /// A Cloud machine's desktop tab is a plain pane, like a chat: its chrome shows no address bar row
-    /// (https://github.com/manaflow-ai/cmux/issues/66910). A remote view tab of another host keeps it.
-    @Test func aCloudDesktopTabShowsNoOmnibar() throws {
-        func chrome(_ record: RemoteViewTabRecord) -> (RemoteViewPageTab, BrowserChromeView) {
-            let tab = RemoteViewPageTab(id: BrowserTabID(rawValue: UUID().uuidString), engine: .webkit, profile: BrowserProfileID(rawValue: UUID()),
-                                        url: record.url, decision: .confirm(record), closeTab: {}, connect: { _ in }, loginKeychain: LoginKeychain())
-            let chrome = BrowserChromeView(tab: tab)
-            chrome.frame = NSRect(x: 0, y: 0, width: 900, height: 600)
-            chrome.layoutSubtreeIfNeeded()
-            return (tab, chrome)
-        }
-        let cloud = try #require(RemoteViewTabRecord(host: "vm-1", target: .virtual, mode: .view, cloudDesktop: true, cloudRd: true))
-        let (cloudTab, cloudChrome) = chrome(cloud)
-        #expect(cloudTab.hidesToolbar)
-        #expect(!cloudChrome.showsToolbarRow, "the Cloud desktop drew a browser omnibar over the pane")
-        cloudChrome.toggleOmnibar()
-        #expect(!cloudChrome.showsToolbarRow, "Toggle Omnibar never brings an address bar onto the pane")
-
-        let plain = try #require(RemoteViewTabRecord(host: "localhost", target: .virtual, mode: .view))
-        let (plainTab, plainChrome) = chrome(plain)
-        #expect(!plainTab.hidesToolbar)
-        #expect(plainChrome.showsToolbarRow)
     }
 
     /// The method `cmux app remote-views` sends is one the app registers in every build.

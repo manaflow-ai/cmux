@@ -366,41 +366,6 @@ struct CloudAgentCredentialRefresherTests {
         #expect(reads == 1, "a native harness's pick is not retried here: its start says so")
     }
 
-    /// Production probe, 2026-11-28 06Z to 21Z: `cmux cloud start-session` and a chat's first send record Cloud first
-    /// use's pick for the chat (``CloudAgentCredentials/use(choice:chat:machine:harness:claudeAuth:)``), and their
-    /// prewarm reads it directly, so #64262's fallback never reached them: an unreadable Claude token saved with an
-    /// instance still failed "The connection is temporarily unavailable". Both now retry, then take the machine's route.
-    @Test func aStartsRecordedInstancePickRetriesThenStartsOnTheMachinesRoute() async throws {
-        let instance = "c0ffee00-0000-4000-8000-000000000002"
-        var failures = 0, reads = 0
-        let credentials = CloudAgentCredentials { _ in
-            reads += 1
-            if reads <= failures { return Data(#"{"error":"nope"}"#.utf8) }
-            return Data(#"{"family":"claude","kind":"claude-token","env":{"ANTHROPIC_AUTH_TOKEN":"sk-ant-oat-fixture"},"credential_instance":"\#(instance)"}"#.utf8)
-        }
-        let pick = CloudSetup.Choice.connection(id: "claude-token", family: "claude", credentialInstance: instance)
-        credentials.use(choice: pick, chat: "tab", machine: "m", harness: "claude")
-        failures = 2
-        let launch = try #require(try await credentials.launchCredential(chat: "tab", machine: "m", harness: "claude"))
-        #expect(launch.connectionID == "claude-token" && reads == 3, "the start's read: two unavailable reads, then the credential")
-
-        reads = 0
-        failures = .max
-        #expect(try await credentials.launchCredential(chat: "tab", machine: "m", harness: "claude") == nil, "the start: the machine's own route")
-        #expect(reads == CloudAgentCredentials.unavailableRetries + 1)
-        reads = 0
-        #expect(try await credentials.launchCredentialOrMachineRoute(for: pick, harness: "claude", model: nil) == nil, "the prewarm: the same")
-        #expect(reads == CloudAgentCredentials.unavailableRetries + 1)
-
-        reads = 0
-        let gemini = CloudSetup.Choice.connection(id: "gemini-key", family: "gemini", credentialInstance: instance)
-        credentials.use(choice: gemini, chat: "g", machine: "m", harness: "gemini")
-        await #expect(throws: CloudAgentCredentials.Failure.unavailable(connection: "gemini-key")) {
-            try await credentials.launchCredential(chat: "g", machine: "m", harness: "gemini")
-        }
-        #expect(reads == 1, "Gemini has no other route: its start says so")
-    }
-
     @Test func anotherMacCannotDeliverOrWithdrawTheSameNamedConnection() async throws {
         let instance = UUID().uuidString
         let data = try keyReply(kind: "api-key", instance: instance, key: "fixture-key")

@@ -211,7 +211,7 @@ impl Routes {
 #[cfg(unix)]
 fn same_user(stream: &tokio::net::UnixStream) -> bool {
     // SAFETY: geteuid has no preconditions.
-    crate::server::stream_peer_uid(stream) == Some(unsafe { libc::geteuid() })
+    stream.peer_cred().is_ok_and(|cred| cred.uid() == unsafe { libc::geteuid() })
 }
 
 /// Dial one session circuit to `key`: the stream, or the refusal as `{reason, error}`. Refused

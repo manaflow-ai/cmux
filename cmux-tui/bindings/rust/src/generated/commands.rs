@@ -2306,17 +2306,6 @@ pub struct ListWorkspacesRequest {
 pub type ListWorkspacesResult = T::Tree;
 
 #[rustfmt::skip]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct LiveAutoRequest {
-    pub op: String,
-    #[serde(default, skip_serializing_if = "Optional::is_missing")]
-    pub worktree: Optional<String>,
-}
-
-#[rustfmt::skip]
-pub type LiveAutoResult = T::JsonValue;
-
-#[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct MachineListeningTcpRequest {
 }
@@ -4577,18 +4566,6 @@ pub type UrlOpenSubscribeResult = T::GuestUrlSubscribeResult;
 
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct VaultEnvRequest {
-    pub access_token: String,
-    pub action: String,
-    pub params: Nullable<T::JsonValue>,
-    pub platform_origin: String,
-}
-
-#[rustfmt::skip]
-pub type VaultEnvResult = T::JsonValue;
-
-#[rustfmt::skip]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VtStateRequest {
     pub surface: T::Id,
 }
@@ -5414,10 +5391,6 @@ impl CmuxClient {
             self.require_capability_field("list-workspaces", "workspace-list-delta-v1")?;
         }
         self.execute(&LIST_WORKSPACES_METADATA, &request)
-    }
-
-    pub fn live_auto(&mut self, request: LiveAutoRequest) -> Result<LiveAutoResult> {
-        self.execute(&LIVE_AUTO_METADATA, &request)
     }
 
     pub fn machine_listening_tcp(&mut self, request: MachineListeningTcpRequest) -> Result<T::MachineListeningTcpResult> {
@@ -6498,10 +6471,6 @@ impl CmuxClient {
 
     pub fn url_open_subscribe(&mut self, request: UrlOpenSubscribeRequest) -> Result<CmuxStream> {
         self.execute_stream(&URL_OPEN_SUBSCRIBE_METADATA, &request)
-    }
-
-    pub fn vault_env(&mut self, request: VaultEnvRequest) -> Result<VaultEnvResult> {
-        self.execute(&VAULT_ENV_METADATA, &request)
     }
 
     pub fn vt_state(&mut self, request: VtStateRequest) -> Result<T::VtStateResult> {

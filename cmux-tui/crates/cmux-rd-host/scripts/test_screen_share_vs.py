@@ -1692,39 +1692,5 @@ class HostEnv(unittest.TestCase):
             vs.checked_env(["CMUX_RD_TIMING_LOG=/tmp/x"])
 
 
-class ReachAdmissionTest(unittest.TestCase):
-    """A plain reach call's bound adds the driver host's fan-out admission (REACH_ADMIT_S): on 2026-11-29
-    every clock probe of the rate leg, parked behind its own clock-serve on the driver host, timed out at 80 s."""
-
-    def test_reach_run_bound_adds_admission(self):
-        seen = {}
-
-        def fake_run(argv, **kw):
-            seen["timeout"] = kw["timeout"]
-            return argparse.Namespace(returncode=0, stdout="ok\n", stderr="")
-
-        real = vs.subprocess.run
-        vs.subprocess.run = fake_run
-        try:
-            vs.Remote("cmux17", "reach").run("true", timeout=80)
-            self.assertEqual(seen["timeout"], 80 + vs.REACH_ADMIT_S)
-            vs.Remote("cmux17", "ssh").run("true", timeout=80)
-            self.assertEqual(seen["timeout"], 80)
-            self.assertEqual(vs.SpoolRemote("cmux17").admit_s, 0)
-        finally:
-            vs.subprocess.run = real
-
-    def test_readline_admission_only_before_first_line(self):
-        import queue
-        import time
-        proc = argparse.Namespace(lines=queue.Queue(), admit_s=0.4)
-        threading.Timer(0.2, proc.lines.put, ("first\n",)).start()
-        # The deadline is already past: only the admission wait lets the first line in.
-        self.assertEqual(vs.readline(proc, time.time() - 0.01), "first\n")
-        started = time.time()
-        self.assertIsNone(vs.readline(proc, time.time() + 0.05))
-        self.assertLess(time.time() - started, 0.3)
-
-
 if __name__ == "__main__":
     unittest.main()

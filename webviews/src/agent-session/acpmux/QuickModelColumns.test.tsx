@@ -4,8 +4,8 @@ import { afterEach, expect, test } from "bun:test";
 import React, { act, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { ChatAccounts, NewChatAccount, ChatAccountList } from "./chatAccounts";
-import { menuSizeNames, type QuickFamily, type QuickModel } from "./quickModelMenuModel";
+import type { ChatAccountList, ChatAccounts, NewChatAccount } from "./chatAccounts";
+import type { QuickFamily, QuickModel } from "./quickModelMenuModel";
 import { authText, type SessionAuth } from "./sessionAuth";
 import { translate } from "./i18n";
 import { settleReact } from "../../../test/support/domTeardown";
@@ -150,9 +150,7 @@ function Harness({
   auth?: SessionAuth;
   session?: Session;
 }) {
-  // A pick that lands (session.landsPicks): the chat runs the picked model's harness from then on.
-  const [landed, setLanded] = useState<QuickModel>();
-  const own = landed?.family ?? session.family ?? "claude";
+  const own = session.family ?? "claude";
   const [open, setOpen] = useState(false);
   const [effort, setEffort] = useState(startEffort);
   const trigger = useRef<HTMLButtonElement | null>(null);
@@ -181,11 +179,7 @@ function Harness({
       chip={{ "data-menu": "model", label: "Model", title: "Model" }}
       menu={{
         models: [],
-        ...(landed
-          ? { current: landed.id }
-          : session.current === null
-            ? {}
-            : { current: session.current ?? "claude-Opus" }),
+        ...(session.current === null ? {} : { current: session.current ?? "claude-Opus" }),
         ...(session.signIn ? { signIn: session.signIn } : {}),
         onModel() {},
         inlineEffort: true,
@@ -244,7 +238,6 @@ function Harness({
           current: own,
           onPick(row) {
             calls.picks.push(row);
-            if (session.landsPicks) setLanded(row);
           },
           stars: { has: () => false, toggle() {} },
         },
@@ -265,7 +258,6 @@ type Session = {
   family?: string;
   accounts?: ChatAccountList;
   signIn?: string;
-  landsPicks?: boolean;
 };
 
 async function openMenu(
@@ -315,53 +307,18 @@ const click = async (node: HTMLElement) => {
   await settle();
 };
 
-// An empty Starred tab has no model, so no account: its corner draws a plain person ring, not a
-// button (Lucas 2026-11-28: an empty corner read as missing).
-test("the Starred tab is always first; an empty one draws a plain person ring in the corner", async () => {
+// First-run cuts (2026-11-21): a corner with no account to show draws nothing, not an empty person
+// ring. The rail's fill still runs up through it.
+test("the Starred tab is always first; an empty one draws no avatar in the corner", async () => {
   await openMenu();
   expect(tabs()[0]!.getAttribute("aria-label")).toBe("Starred");
   await click(tabs()[0]!);
   expect(popup().querySelector(".acpmux-cols-note")?.textContent).toBe("No starred models");
   const corner = popup().querySelector(".acpmux-cols-corner")!;
   expect(corner).not.toBeNull();
-  expect(corner.querySelector(".acpmux-cols-avatar[data-empty] svg")).not.toBeNull();
-  expect(corner.querySelector(".acpmux-cols-avatar-badge")).toBeNull();
+  expect(corner.querySelector(".acpmux-cols-profile")).toBeNull();
+  expect(corner.querySelector(".acpmux-cols-avatar")).toBeNull();
   expect(corner.querySelector("button")).toBeNull();
-});
-
-// Lucas 2026-11-28: an unstar changed the menu's size. Starred leads the rail, so a star on or off
-// reordered the names its size is keyed on, and the menu measured again mid-change.
-test("a star on or off never changes the names the menu's size is measured from", () => {
-  const starredOf = (...models: QuickModel[]): QuickFamily => ({
-    id: "starred",
-    name: "Starred",
-    starred: true,
-    models,
-    more: [],
-  });
-  const rail = [claude, codex, gemini];
-  const none = menuSizeNames(rail);
-  expect(menuSizeNames([starredOf(codex.models[1]!, claude.models[0]!), ...rail])).toEqual(none);
-  expect(menuSizeNames([starredOf(claude.models[0]!), ...rail])).toEqual(none);
-});
-
-// Lucas 2026-11-28: a starred model of another harness moved the menu to that harness's tab as the
-// switch landed, and the picked row flew in from the search row.
-test("a starred model of another harness keeps Starred as its switch lands", async () => {
-  const starred: QuickFamily = {
-    id: "starred",
-    name: "Starred",
-    starred: true,
-    models: [model("claude", "Opus"), model("codex", "Astra", { efforts: ["low", "high"] })],
-    more: [],
-  };
-  const calls = await openMenu([starred, claude, codex, gemini], "medium", undefined, { landsPicks: true });
-  await click(tab("Starred"));
-  await click(row("Astra"));
-  expect(calls.picks.at(-1)?.id).toBe("codex-Astra");
-  expect(tab("Starred").getAttribute("aria-selected")).toBe("true");
-  expect(rows().map((node) => node.querySelector(".acpmux-cols-name")?.textContent)).toEqual(["Opus", "Astra"]);
-  expect(popup().querySelector("[data-flipping]")).toBeNull();
 });
 
 test("the running model shows its session levels, lowest first, with the current one checked", async () => {
@@ -1136,44 +1093,18 @@ const cardWho = () => {
   };
 };
 const openCard = () => click(popup().querySelector<HTMLElement>(".acpmux-cols-profile")!);
-const onSr2 = { family: "claude-sr2", current: "claude-sr2-Opus", signIn: "SR2 account pool (sr2 claude)" };
+const onSr2 = { family: "claude-sr2", current: "claude-sr2-Opus", signIn: "SR2 token (sr2 claude)" };
 
-test("a chat on SR2 names its harness, not CLI login nor the launcher's pool, and the tab under it (#63167, #66547)", async () => {
+test("a chat on SR2 names the SR2 sign-in acpmux reports, not CLI login, and its harness by name (#63167)", async () => {
   await openMenu([claudeCode, sr2, codex], "medium", undefined, { ...onSr2, accounts: noRoutes });
   const avatar = popup().querySelector<HTMLElement>(".acpmux-cols-profile")!;
   expect(avatar.getAttribute("aria-label")).not.toContain("CLI login");
   await openCard();
   const who = cardWho();
-  expect(who.name).toBe("Claude Code (sr2 internal)");
-  expect(who.detail).toBe("Claude Code");
+  expect(who.name).toBe("SR2 token");
+  expect(who.detail).toBe("Claude Code (sr2 internal)");
   expect(who.rows).not.toContain("CLI login");
 });
-
-// cmux#66547: a chat Chief started with `cmux agents chat new --harness claude-sr2` read "SR2 token"
-// (a Cloud-only account to the person) while their own new chat on the same harness read "Claude
-// Code (sr2 internal)". Both run the same launcher: whatever a launcher harness reports, the card
-// names the account exactly as the composer does before any sign-in is reported.
-// The first case is the composer's default: a new chat on the harness, nothing reported yet.
-const sr2Default = { name: "Claude Code (sr2 internal)", detail: "Claude Code" };
-for (const signIn of [
-  undefined,
-  "SR2 token (sr2 claude)",
-  "SR2 account pool (sr2 claude)",
-  "Subrouter account pool (sr claude proxy)",
-]) {
-  test(`a chat on a launcher harness reporting ${signIn ?? "nothing"} shows the composer's default account (#66547)`, async () => {
-    await openMenu([claudeCode, sr2, codex], "medium", undefined, {
-      family: "claude-sr2",
-      current: "claude-sr2-Opus",
-      accounts: noRoutes,
-      ...(signIn ? { signIn } : {}),
-    });
-    await openCard();
-    const who = cardWho();
-    expect({ name: who.name, detail: who.detail }).toEqual(sr2Default);
-    expect(`${who.name} ${who.detail} ${who.rows.join(" ")}`).not.toMatch(/token|pool/i);
-  });
-}
 
 test("a Claude Code chat with no route bound names its reported subscription (#63167)", async () => {
   await openMenu([claudeCode, codex], "medium", undefined, {
@@ -1246,7 +1177,7 @@ test("the card never names the account twice: Claude Code over Claude Code (#660
 
 test("a harness this Mac does not have draws no avatar in the corner", async () => {
   await openMenu();
-  await click(tab("Antigravity"));
+  await click(tab("Gemini"));
   const corner = popup().querySelector(".acpmux-cols-corner")!;
   expect(corner.querySelector(".acpmux-cols-profile")).toBeNull();
   expect(corner.querySelector(".acpmux-cols-avatar")).toBeNull();
@@ -1414,7 +1345,7 @@ test("an unknown verdict draws no readiness row, before or during a search", asy
 
 test("a harness this Mac does not have keeps its Install row beside the chat's readiness", async () => {
   await openMenu(undefined, undefined, cases[0]!.auth);
-  await click(tab("Antigravity"));
+  await click(tab("Gemini"));
   expect(authRow()?.textContent).toContain(translate("auth.login.expired", { agent: "Claude Code" }));
   expect(
     [...popup().querySelectorAll("[role=listbox] [role=button]")].some(
@@ -1425,9 +1356,9 @@ test("a harness this Mac does not have keeps its Install row beside the chat's r
 
 test("a harness this Mac does not have leads its list with its note and Install row, above its models", async () => {
   await openMenu();
-  await click(tab("Antigravity"));
+  await click(tab("Gemini"));
   const rows = [...popup().querySelectorAll("[role=listbox][aria-label] > .acpmux-cols-row")]
     .filter((row) => row.closest("[role=listbox]")?.getAttribute("aria-label") === translate("picker.model"))
     .map((row) => row.textContent?.trim());
-  expect(rows.slice(0, 3)).toEqual(["Antigravity not installed", translate("harnesses.install"), "Pro"]);
+  expect(rows.slice(0, 3)).toEqual(["Gemini not installed", translate("harnesses.install"), "Pro"]);
 });

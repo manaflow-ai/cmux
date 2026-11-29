@@ -1,8 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useMemo, useRef, useState, useEffect } from "react";
 import { Combobox } from "../../ui/Combobox";
 import { Popover } from "../../ui/Popover";
 import { usePopoverTrigger } from "../../ui/popoverTrigger";
-import { BranchGlyph } from "./BranchGlyph";
 import type { BrowseRequest, BrowseResult } from "./browseProject";
 import { useLocationShortcut } from "./composerControls";
 import { MenuFolderIcon, PlusIcon } from "./ComposerPickers";
@@ -11,7 +10,7 @@ import type { ExtraFolderRows } from "./extraFolders";
 import { widestLines, type FitLine } from "./folderFit";
 import { LockIcon, GitHubGlyph } from "./GitHubIcons";
 import { folderUsedAt, mergeByRecentUse, readAddedRepos, rememberAddedRepo, type AddedRepo } from "./addedRepos";
-import { githubFolder, githubFolderRepo, type GitHubStatus, reopenAfterConnect } from "./githubRepos";
+import { githubFolder, githubFolderRepo, type GitHubStatus } from "./githubRepos";
 import { isGitHubLocation, keptRows, shownRows, type RowBlock, type ShownRows } from "./folderRows";
 import { useT } from "./i18n";
 import { FOLDER_MENU_LIST_CAP, folderMenuShortest, useLocationOpener, useLocationPopover } from "./locationPopover";
@@ -59,7 +58,6 @@ export function FolderPopover({
   sources,
   cloningRepository,
   pendingRepository,
-  macPaths = false,
   remote = false,
 }: {
   label: string;
@@ -89,9 +87,6 @@ export function FolderPopover({
   cloningRepository?: string;
   /// A GitHub repository picked with This Mac picked, not checked out yet: Return checks it out (cmux#53226).
   pendingRepository?: string;
-  /// Cloud picked for a chat from this Mac, whose list is this Mac's folders (ComposerContext cloudListsThisMac):
-  /// a typed path of this Mac is offered too, as with This Mac, and the Cloud start copies it.
-  macPaths?: boolean;
 }) {
   const t = useT();
   const [query, setQuery] = useState("");
@@ -108,10 +103,9 @@ export function FolderPopover({
   const [reopenGitHub, setReopenGitHub] = useState<{ from: GitHubStatus | undefined }>();
   const githubState = sources?.github?.state;
   const githubConnectOut = githubState !== undefined && (githubState.waiting || githubState.connecting === true);
-  const reopen = reopenGitHub && githubState ? reopenAfterConnect(reopenGitHub.from, githubState) : "wait";
-  if (reopenGitHub && reopen !== "wait") {
+  if (reopenGitHub && githubState?.connecting !== true && githubState?.status !== reopenGitHub.from) {
     setReopenGitHub(undefined);
-    if (reopen === "reopen") {
+    if (githubState?.status?.state === "ready") {
       setSourcesPage("github");
       setSourcesOpen(true);
     }
@@ -220,7 +214,7 @@ export function FolderPopover({
       return next;
     });
   };
-  const typedPath = (!cloud || macPaths) && /^(?:\/|~\/)/.test(typed) && !shown.has(typed) ? typed : undefined;
+  const typedPath = !cloud && /^(?:\/|~\/)/.test(typed) && !shown.has(typed) ? typed : undefined;
   // The GitHub repositories added as projects, read as the menu opens.
   const [added, setAdded] = useState<readonly AddedRepo[]>(NO_REPOS);
   // The repositories a listed folder is a clone of: that folder is their row. Listing the account's
@@ -837,9 +831,27 @@ function CheckIcon() {
   );
 }
 
-/// The folder picker's branch glyph: the same ChatGPT/Claude one the composer draws (BranchGlyph.tsx).
 function BranchIcon() {
-  return <BranchGlyph className="acpmux-icon" size={12} />;
+  return (
+    <svg
+      className="acpmux-icon"
+      width={12}
+      height={12}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.5}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <circle cx="4.5" cy="3.5" r="1.5" />
+      <circle cx="4.5" cy="12.5" r="1.5" />
+      <circle cx="11.5" cy="5.5" r="1.5" />
+      <path d="M4.5 5v6M11.5 7c0 2.5-2 3-7 4" />
+    </svg>
+  );
 }
 
 function ChevronRightIcon() {

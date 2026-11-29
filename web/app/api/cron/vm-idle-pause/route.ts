@@ -15,7 +15,7 @@ export async function GET(request: Request): Promise<Response> {
       const result = await runVmWorkflow(enforceVmIdlePause());
       console.info("[VM] cron idle pause", JSON.stringify(result));
       // Paused machines past CMUX_VM_PAUSED_ADDRESS_RELEASE_HOURS give their
-      // private address back (services/vms/addressRelease.ts); 30 min by default.
+      // private address back (services/vms/addressRelease.ts); off by default.
       const addressRelease = await runVmWorkflow(releasePausedAddresses()).catch((error: unknown) => {
         reportCronFailure("vm-idle-pause", error, {}, { stage: "address_release", level: "warning" });
         return null;

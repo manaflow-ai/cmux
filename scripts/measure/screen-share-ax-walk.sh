@@ -84,7 +84,6 @@ for probe in "${probes[@]}"; do
   "$side" make "$name" --from "$app" --label "cmux ssax" >"$log" 2>&1 || { echo "SSAX probe=$probe setup failed (make)"; status=1; continue; }
   copy="$("$side" path "$name")"
   bid="$(pb "$copy" CFBundleIdentifier)"
-  eval "$("$side" cli-env "$name")"  # the copy's CLI at the copy, not the runner's acpmux
   "$side" launch "$name" --front -- --skip-onboarding >>"$log" 2>&1 || { echo "SSAX probe=$probe setup failed (launch)"; status=1; continue; }
   sock="$("$side" socket "$name")"
   for _ in $(seq 1 90); do [[ -S "$sock" ]] && break; sleep 1; done

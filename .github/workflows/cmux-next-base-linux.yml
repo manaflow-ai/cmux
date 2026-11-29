@@ -78,17 +78,6 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
-      # The pool admits a job on one job's need (17 GiB). The linux leg is not one job's: every step of the table
-      # on a red base, cold cargo `gate` builds among them, for up to 80 minutes. Run 46206931100 (job
-      # 141171770222, cmux-runner-pool-c1f-0313-2, 11-29 00:58Z) ran the VM's disk to zero: "No space left on
-      # device" on /home/runner2/actions-runner/_diag, the log stopped 25 min in and the leg ended red with no
-      # step named. Declare this leg's need like the package legs do. Never fails the leg.
-      # Why: scripts/ci/pool-disk-need.sh
-      - name: Make room for this leg on a pool runner
-        if: matrix.job == 'linux' && runner.environment == 'self-hosted'
-        continue-on-error: true
-        timeout-minutes: 5
-        run: bash scripts/ci/pool-disk-need.sh 45
       - name: List the paths changed since the last green run
         timeout-minutes: 4
         env:
@@ -184,23 +173,6 @@ jobs:
           fi
           echo "::error::Failed twice on this tip: $again"
           exit 1
-      # The record job learns which legs passed from these markers, not from the REST jobs list: that read
-      # shares the installation's hourly quota and answered HTTP 403 on all 4 tries in run 46206931100
-      # (11-29 03:09-03:12Z), so the green 'base web-browser' tip went unrecorded. Artifacts ride the
-      # runner's own token.
-      - name: Mark this leg green for the record job
-        if: success()
-        timeout-minutes: 3
-        run: printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/green-tip"
-      - name: Upload the green marker
-        if: success()
-        timeout-minutes: 3
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: base-green-${{ matrix.job }}
-          path: ${{ runner.temp }}/green-tip
-          retention-days: 1
-          if-no-files-found: error
       - name: Name the merges since the last green tip
         if: failure()
         timeout-minutes: 3
@@ -235,38 +207,51 @@ jobs:
     name: record the green tips
     # The table legs hold no write token while they run the base's code. This job runs none of it: it writes
     # one ref per green leg outside refs/heads, which starts no workflow. When it fails the run's legs keep their
-    # verdicts and the next run routes as it did before this job existed. It reads which legs passed from the
-    # base-green-JOB markers they upload (a matrix leg has no output of its own); a leg that failed or was cut
-    # uploads none.
+    # verdicts and the next run routes as it did before this job existed. It reads which legs passed from this
+    # run's own job list (a matrix leg has no output of its own).
     needs: linux
     if: ${{ always() && github.repository_owner == 'manaflow-ai' }}
     continue-on-error: true
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
-    # The markers' download takes seconds, its pushes up to 120 s each.
+    # The jobs read's retries take up to 150 s, its pushes up to 120 s each.
     timeout-minutes: 10
     permissions:
+      actions: read
       contents: write
     steps:
-      - name: Read which legs passed
-        # Matches nothing when no leg passed; the step after says so.
-        continue-on-error: true
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: base-green-*
-          path: green
       - name: Write each green leg's tip under refs/cmux-ci/base-JOB-tip
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Before, the legs were read from the REST jobs list, which answered HTTP 403 (the installation's
-          # shared quota) in 2 of 3 runs on 11-28 (46147369726, 46154621189) and on all 4 tries in 46206931100.
-          green=""
-          for marker in green/base-green-*/green-tip; do
-            [[ -f "$marker" ]] || continue
-            [[ "$(head -c 40 "$marker")" == "$GITHUB_SHA" ]] || { echo "::warning::$marker names another tip; skipped"; continue; }
-            job="${marker#green/base-green-}"
-            green+="${job%/green-tip} "
-          done
+          # The jobs read is retried after a refusal: on 11-28 it answered HTTP 403 in 2 of 3 runs (46147369726,
+          # 46154621189), so their green 'base web-browser' tips went unrecorded and the next runs routed wider.
+          green="$(python3 - <<'PY'
+          import json, os, sys, time, urllib.error, urllib.request
+          url = (f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/"
+                 f"{os.environ['GITHUB_RUN_ID']}/attempts/{os.environ['GITHUB_RUN_ATTEMPT']}/jobs?per_page=100")
+          request = urllib.request.Request(url, headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}",
+                                                         "Accept": "application/vnd.github+json"})
+          jobs = None
+          for wait in (0, 15, 45, 90):
+              time.sleep(wait)
+              try:
+                  with urllib.request.urlopen(request, timeout=30) as answer:
+                      jobs = json.load(answer).get("jobs") or []
+                  break
+              except urllib.error.HTTPError as error:
+                  if error.code not in (403, 429) and error.code < 500:
+                      raise
+                  print(f"jobs read answered HTTP {error.code}; trying again", file=sys.stderr)
+              except (urllib.error.URLError, TimeoutError) as error:
+                  print(f"jobs read failed ({error}); trying again", file=sys.stderr)
+          if jobs is None:
+              sys.exit("the jobs read failed 4 times; nothing recorded")
+          for job in jobs:
+              name = str(job.get("name") or "")
+              if name in ("base linux", "base web-browser") and job.get("conclusion") == "success":
+                  print(name.removeprefix("base "))
+          PY
+          )"
           [[ -n "$green" ]] || { echo "::notice::No leg passed on this tip; nothing to record."; exit 0; }
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
           for job in $green; do

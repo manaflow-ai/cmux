@@ -362,41 +362,9 @@ struct Attachment {
     /// The session's descendants this attachment follows
     /// (`agent-session-children-v1`): their changes are streamed too.
     children: Mutex<HashSet<String>>,
-    /// A person's writable chat (`activity::is_chat_person`): its attach and its prompts' first
-    /// streamed record are the wake-to-first-echo marks (`activity::ECHO_CAPABILITY`).
-    person: bool,
-    /// This attachment's key in the echo marks, unique in the daemon.
-    echo_key: u64,
 }
 
 impl Attachment {
-    /// A person's prompt went out on this attachment: the wake echo's input.
-    fn arm_echo(&self) {
-        if self.person
-            && let Some(mux) = self.mux.upgrade()
-        {
-            mux.activity.arm_chat_echo(self.echo_key);
-        }
-    }
-
-    /// The prompt armed by [`Self::arm_echo`] never reached acpmux.
-    fn disarm_echo(&self) {
-        if self.person
-            && let Some(mux) = self.mux.upgrade()
-        {
-            mux.activity.disarm_chat_echo(self.echo_key);
-        }
-    }
-
-    /// A record went out to this attachment's person: the echo of an armed prompt.
-    fn note_streamed(&self) {
-        if self.person
-            && let Some(mux) = self.mux.upgrade()
-        {
-            mux.activity.note_chat_output(self.echo_key);
-        }
-    }
-
     /// The connection echoed `agent-session-presence-v1` in `set-client-info`.
     fn wants_presence(&self) -> bool {
         self.mux.upgrade().is_some_and(|mux| {
@@ -1969,9 +1937,6 @@ fn submit_steering_prompt(
     {
         meta.insert("steer".to_owned(), json!(true));
     }
-    // A person's prompt is the input whose echo, the first record streamed back to them, ends a
-    // wake (armed before the send: a record may come before the acceptance).
-    attachment.arm_echo();
     // The request's own reply comes at the end of the turn: it is listened to only until the
     // acceptance and forgotten then, so a queued prompt holds no call slot past it (permission
     // answers stay possible while turns queue). At most [`MAX_CALLS`] listen at once.
@@ -1987,7 +1952,6 @@ fn submit_steering_prompt(
         Ok(request) => request,
         Err(refusal) => {
             attachment.prompts.lock().unwrap_or_else(|e| e.into_inner()).remove(&prompt_id);
-            attachment.disarm_echo();
             return Err(refusal.into());
         }
     };

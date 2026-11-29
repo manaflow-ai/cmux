@@ -1333,13 +1333,6 @@ impl Translator {
         if let Some(effort) = effort {
             update.set("effort", json!(effort));
         }
-        // The chat's permission mode as it starts (Leo, 2026-11-22: "are their permissions/model
-        // locked right then and there?"). Claude Code runs a subagent's tool calls under its
-        // chat's permissions, so the card says which; its model above is fixed here, at spawn.
-        let mode = self.mode.lock().await.clone();
-        if !mode.is_empty() {
-            update.set("permissionMode", json!(mode));
-        }
         // It outlives a stopped turn: a client keeps it running past one.
         if background {
             update.set("background", json!(true));
@@ -1457,5 +1450,16 @@ pub(super) fn relabel_auto_background(text: &str) -> String {
 }
 
 #[cfg(test)]
-#[path = "inbound_relabel_tests.rs"]
-mod relabel_tests;
+mod relabel_tests {
+    use super::relabel_auto_background;
+
+    #[test]
+    fn an_automatic_move_is_not_called_manual() {
+        let said = "Command was manually backgrounded by user with ID: b1. Output is being written to: /t/b1.output.";
+        assert_eq!(
+            relabel_auto_background(said),
+            "Command was moved to the background (ID: b1). Output is being written to: /t/b1.output."
+        );
+        assert_eq!(relabel_auto_background("ok"), "ok");
+    }
+}

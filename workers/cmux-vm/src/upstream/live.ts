@@ -14,7 +14,7 @@ import { makeRetireVm } from "./live-retire.ts";
 import { makeClientSessions } from "./live-client-sessions.ts";
 import { makeStatFile } from "./live-file-stat.ts";
 import { vmInstanceIdentity } from "./live-identity.ts";
-import { admitSend, DEFAULT_START_POLL_MS, GROW_START_POLLS, makeDurableCreate, makeRecoverCreation, makeInspectCancellation, makeDeleteCancellation } from "./live-create.ts";
+import { admitSend, makeDurableCreate, makeRecoverCreation, makeInspectCancellation, makeDeleteCancellation } from "./live-create.ts";
 import { UpstreamId } from "../lib/ids.ts";
 import type { Environment } from "../policy.ts";
 import type { CreateAdmissionClient } from "../limits/create-admission.ts";
@@ -81,6 +81,14 @@ export interface UpstreamConfig {
   /** The environment's provider create queue (limits/create-admission.ts); none sends every create at once. */
   readonly createAdmission?: CreateAdmissionClient;
 }
+
+/**
+ * A disk grow needs a running VM. One asked of a VM the provider still reports "starting" (a
+ * Cloud chat grows its disk right after the machine first answers, while the provider's state can
+ * lag: production 2026-11-26 01:08-01:29Z, 18 such 409s) waits for it, at most this many reads.
+ */
+const GROW_START_POLLS = 30;
+const DEFAULT_START_POLL_MS = 2_000;
 
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 /** Booting, snapshotting and shutting down can take longer than a read. */
@@ -251,7 +259,7 @@ export function makeUpstreamClient(config: UpstreamConfig): UpstreamClientServic
 
     startVm: (_vm, { owns }, priority) => Effect.gen(function* () {
       const id = yield* idOf(owns);
-      const admit = admitSend(config.createAdmission, `start:${crypto.randomUUID()}`, undefined, priority?.background === true, priority?.tenant, undefined, "start");
+      const admit = admitSend(config.createAdmission, `start:${crypto.randomUUID()}`, undefined, priority?.background === true, priority?.tenant);
       const release = yield* (config.createAdmission === undefined ? admit : timedStep("admit", admit));
       // The slot goes back after the answer (waitUntil), not before it: the release was a second round trip to the
       // environment's one queue object on every start's response path (cmuxterm-hq goals/cloud-resume-gap.md). A

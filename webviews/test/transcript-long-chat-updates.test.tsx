@@ -8,7 +8,6 @@ import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import type { TurnView } from "../src/agent-session/acpmux/conversation/turns";
 import { teardownDom } from "./support/domTeardown";
 import { installTranscriptScrollHeight } from "./support/transcriptScrollHeight";
-import { resizeObservers } from "./support/resizeObservers";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -16,9 +15,8 @@ const dom = new JSDOM("<!doctype html><div id=root></div>", {
   virtualConsole: new VirtualConsole(),
 });
 const scope = globalThis as Record<string, unknown>;
-// Each element's ResizeObserver callback, which the test fires as a redrawn row would. Each one also
-// reports its row's first size, as the browser's does (support/resizeObservers.ts).
-const { ResizeObserver, observers } = resizeObservers();
+// Each element's ResizeObserver callback, which the test fires as a redrawn row would.
+const observers = new Map<Element, (entries: { target: Element }[]) => void>();
 const replacements: Record<string, unknown> = {
   window: dom.window,
   document: dom.window.document,
@@ -33,7 +31,16 @@ const replacements: Record<string, unknown> = {
     unobserve() {}
     disconnect() {}
   },
-  ResizeObserver,
+  ResizeObserver: class {
+    constructor(private readonly callback: (entries: { target: Element }[]) => void) {}
+    observe(target: Element) {
+      observers.set(target, this.callback);
+    }
+    unobserve(target: Element) {
+      observers.delete(target);
+    }
+    disconnect() {}
+  },
   requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
   cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
   IS_REACT_ACT_ENVIRONMENT: true,

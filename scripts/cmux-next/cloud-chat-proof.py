@@ -142,14 +142,11 @@ ENV = {
 }
 # The token goes to `cloud secret set` on stdin only; no CLI call inherits it.
 ENV.pop(claude_login_cache.TOKEN_ENV, None)
-ENV.pop(claude_login_cache.POOL_ENV, None)
 # The Codex login goes only to the import's 0600 file (codex_chatgpt_import.py); no CLI call inherits it.
 CODEX_AUTH = os.environ.get("CODEX_AUTH_JSON", "")
 ENV.pop("CODEX_AUTH_JSON", None)
 # A Codex chat's imported chatgpt-plan connection (codex_chatgpt_import.Import), cleared in finish() after the quit.
 CODEX_IMPORT = None
-# A Claude chat's own fresh acpmux home (the app's and this proof's CLI calls), removed in finish() after the quit.
-CLAUDE_ACP_HOME = None
 # The cached login entries this run stored, removed in finish().
 CACHED_LOGINS: list[str] = []
 # The Claude connections this run added (claude_login_cache.connect), removed in finish().
@@ -355,9 +352,6 @@ def finish(result: str) -> None:
         record("clear codex import", 1 if left else 0, "", ", ".join(left))
         if left and result == "pass":
             result = "fail: codex import left on the runner"
-    if CLAUDE_ACP_HOME:
-        # After the quit, as the Codex import's home: the run's acpmux home leaves the runner.
-        shutil.rmtree(CLAUDE_ACP_HOME, ignore_errors=True)
     if FOLDER_PROOF_DIR:
         shutil.rmtree(FOLDER_PROOF_DIR, ignore_errors=True)
     if CONFIG_DIR:
@@ -829,15 +823,6 @@ if (not claude_chat(args.agent) and not args.cleanup_machine and not args.cleanu
         finish(f"fail: {imported['error_code']}")
     ENV["ACPMUX_HOME"] = imported["home"]
     launch.extend(["--env", f"ACPMUX_HOME={imported['home']}"])
-elif not args.cleanup_machine and not args.cleanup_tag and not args.paused_capture:
-    # A Claude chat runs on a fresh acpmux home too. A DEV build's daemon lives in its own home, and the proof's
-    # `cmux cloud connect claude` (no ACPMUX_HOME) reached the user's ~/.acpmux instead: no daemon there
-    # (run 46214019386 prod: cloud_connect.no_daemon), or another app's, which took the run's connection while
-    # the app under test had none. One home for the app and this proof's CLI calls; removed in finish().
-    CLAUDE_ACP_HOME = tempfile.mkdtemp(prefix="ccp-acp-", dir="/tmp")  # short: its socket fits 104 bytes
-    os.chmod(CLAUDE_ACP_HOME, 0o700)
-    ENV["ACPMUX_HOME"] = CLAUDE_ACP_HOME
-    launch.extend(["--env", f"ACPMUX_HOME={CLAUDE_ACP_HOME}"])
 if CONFIG_FILE:
     # Its own cmux.json, as the socket: LaunchServices passes the app only what --env names.
     launch.extend(["--env", f"CMUX_NEXT_CONFIG_FILE={CONFIG_FILE}"])
@@ -1099,13 +1084,6 @@ if args.paused_capture:
     paused_capture(args.paused_capture)
 
 if args.cache_claude_login:
-    # The first login of the pool whose account still has quota (claude_login_cache.pick), before any machine.
-    CLAUDE_TOKEN, rotation = claude_login_cache.pick(os.environ)
-    evidence["claude_login"]["rotation"] = rotation
-    if not CLAUDE_TOKEN:
-        record("pick claude login", 1, "", "infra: claude login spent: every slot is spent or refused: " + "; ".join(rotation))
-        finish("fail: pick claude login")
-    record("pick claude login", 0, "; ".join(rotation), "")
     # The entries the start reads for this account (CloudCredentialLogin.loadAny): its team's, then its personal one.
     entries = claude_login_cache.names(actual)
     if not entries:
@@ -1188,9 +1166,7 @@ record("cloud start-chat", code, "", failure_text(err, out) if code != 0 else ""
        session_id=clean(answer.get("session_id") or "") or None,
        guest_host=clean(answer.get("host") or "") or None,
        elapsed_ms=round((time.monotonic() - chat_started) * 1000),
-       **({"app_link_log": app_link_log(LINK_LOG_SINCE), "app_link_state": app_link_state(args.tag)} if code != 0 else {}),
-       # A codex start the gate refused with the import ok: what the app's daemon made of the imported connection.
-       **({"codex_connections": CODEX_IMPORT.seen()} if code != 0 and CODEX_IMPORT is not None else {}))
+       **({"app_link_log": app_link_log(LINK_LOG_SINCE), "app_link_state": app_link_state(args.tag)} if code != 0 else {}))
 # A failed chat answers on stderr: the machine it made is at details.machine_id (chat.turn_failed)
 # or details.answer.machine_id (the other failures).
 failure = error_object(err, out).get("details") or {}

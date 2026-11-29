@@ -33,9 +33,7 @@ Caused by:
 
 
 class RetryTests(unittest.TestCase):
-    def run_script(
-        self, cargo_output: str, *, mem_available_gib: int | None = None, cores: int = 8
-    ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    def run_script(self, cargo_output: str) -> tuple[subprocess.CompletedProcess[str], list[str]]:
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp) / "repo"
             (repo / "cmux-tui").mkdir(parents=True)
@@ -66,25 +64,8 @@ class RetryTests(unittest.TestCase):
 
             env = dict(os.environ)
             env["PATH"] = f"{bin_dir}{os.pathsep}{env['PATH']}"
+            env["CARGO_BUILD_JOBS"] = "4"
             env["RUNNER_TEMP"] = tmp
-            if mem_available_gib is None:
-                env["CARGO_BUILD_JOBS"] = "4"
-            else:
-                # A whole VM with no memory.max: the budget is MemAvailable, the cores a fake getconf's.
-                env.pop("CARGO_BUILD_JOBS", None)
-                getconf = bin_dir / "getconf"
-                getconf.write_text(f"#!/usr/bin/env bash\necho {cores}\n", encoding="utf-8")
-                getconf.chmod(0o755)
-                proc_cgroup = Path(tmp) / "proc-cgroup"
-                proc_cgroup.write_text("0::/runner.service\n", encoding="utf-8")
-                (Path(tmp) / "cg" / "runner.service").mkdir(parents=True)
-                (Path(tmp) / "cg" / "runner.service" / "memory.max").write_text("max\n", encoding="utf-8")
-                meminfo = Path(tmp) / "meminfo"
-                kb = mem_available_gib * 1048576
-                meminfo.write_text(f"MemTotal: {kb} kB\nMemAvailable: {kb} kB\n", encoding="utf-8")
-                env["CARGO_GROUPS_CGROUP_ROOT"] = str(Path(tmp) / "cg")
-                env["CARGO_GROUPS_PROC_CGROUP"] = str(proc_cgroup)
-                env["CARGO_GROUPS_MEMINFO"] = str(meminfo)
             result = subprocess.run(
                 ["bash", str(repo / "scripts" / "ci" / SCRIPT.name)],
                 cwd=repo,
@@ -106,24 +87,6 @@ class RetryTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(calls, ["jobs=4", "jobs=2", "jobs=1"])
         self.assertIn("failed after 3 attempts", result.stderr)
-
-    def test_a_vm_short_of_two_giants_keeps_one_giants_memory_aside(self) -> None:
-        # Job 141276173202 (run 46240504017, 2026-11-29): 28 GiB and 8 cores ran 7 jobs, the acpmux lib test
-        # rustc beside six others, and the kernel SIGKILLed it (peak 25.0 GiB). One job is the giant's 16 GiB;
-        # the other 12 GiB hold 3 more at 4 GiB each.
-        result, calls = self.run_script(COMPILE_ERROR, mem_available_gib=28)
-        self.assertEqual(calls, ["jobs=4"])
-        self.assertIn("one giant's 16 GiB kept aside", result.stdout)
-        self.assertIn("compile one at a time", result.stdout)
-
-    def test_memory_for_two_giants_keeps_its_jobs(self) -> None:
-        result, calls = self.run_script(COMPILE_ERROR, mem_available_gib=64, cores=32)
-        self.assertEqual(calls, ["jobs=16"])
-        self.assertNotIn("compile one at a time", result.stdout)
-
-    def test_a_slot_below_one_giant_sizes_from_the_whole_budget(self) -> None:
-        result, calls = self.run_script(COMPILE_ERROR, mem_available_gib=14)
-        self.assertEqual(calls, ["jobs=3"])
 
 
 if __name__ == "__main__":

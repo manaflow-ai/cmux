@@ -71,12 +71,8 @@ struct TerminalReadFirstR1Bench {
             let attributes: [NSAttributedString.Key: Any] = [.font: UIFont.monospacedSystemFont(ofSize: 30, weight: .regular),
                                                              .foregroundColor: UIColor.green]
             for row in 0..<60 {
-                let crate: Int = row * 7
-                let minor: Int = row % 13
-                let patch: Int = row % 101
-                let ms: Int = row * 31
-                let line = String(format: "%06d tab %d compiling crate-%d v0.%d.%d in %dms", row, tab, crate, minor, patch, ms)
-                NSString(string: line).draw(at: CGPoint(x: 8, y: CGFloat(row) * 36), withAttributes: attributes)
+                NSString(string: String(format: "%06d tab %d compiling crate-%d v0.%d.%d in %dms", row, tab, row * 7, row % 13, row % 101, row * 31))
+                    .draw(at: CGPoint(x: 8, y: CGFloat(row) * 36), withAttributes: attributes)
             }
         }
         return try #require(image.jpegData(compressionQuality: 0.7))
@@ -84,18 +80,10 @@ struct TerminalReadFirstR1Bench {
 
     /// The rows the app keeps for a page whose screen text is `count` rows (`rowsForSaving`).
     nonisolated static func rows(_ tab: Int, count: Int) -> Data {
-        // Each value its own constant: the one expression of seven computed varargs took the type
-        // checker past its limit on a fleet simulator host (land-47189 tip 699509fc).
-        let lines: [String] = (0..<count).map { (row: Int) -> String in
-            let crate: Int = row % 977
-            let minor: Int = row % 13
-            let patch: Int = row % 101
-            let dir: Int = row % 31
-            let ms: Int = row % 4099
-            return String(format: "\u{1B}[32m%06ld\u{1B}[0m tab %ld compiling crate-%ld v0.%ld.%ld (/home/dev/src/project/crates/c%ld) in %ldms",
-                          row, tab, crate, minor, patch, dir, ms)
-        }
-        let text = lines.joined(separator: "\n")
+        let text = (0..<count).map { row in
+            String(format: "\u{1B}[32m%06ld\u{1B}[0m tab %ld compiling crate-%ld v0.%ld.%ld (/home/dev/src/project/crates/c%ld) in %ldms",
+                   row, tab, row % 977, row % 13, row % 101, row % 31, row % 4099)
+        }.joined(separator: "\n")
         return Data((TerminalSeed.rows(fromScreenText: text) ?? "").utf8)
     }
 

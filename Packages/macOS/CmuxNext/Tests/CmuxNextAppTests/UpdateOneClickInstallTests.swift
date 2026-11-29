@@ -33,7 +33,6 @@ import Testing
     /// relaunches once staged; no Restart to Update click is needed.
     @Test func theFooterButtonsClickDownloadsThenInstallsAndRelaunches() async {
         let (updater, effects) = Self.make(oneClick: true)
-        updater.foundUpdateAsksOnCard = false // the footer button: a download deferred on a metered link
         updater.debugIndicatorPhase = .checking
         updater.debugIndicatorPhase = .available(version: "2.0.0")
         let button = updater.availableButton
@@ -74,7 +73,6 @@ import Testing
     /// the answered ask at the end both fail if the phase change did nothing at all.
     @Test func offTheClickStillOnlyDownloads() async throws {
         let (updater, effects) = Self.make(oneClick: false)
-        updater.foundUpdateAsksOnCard = false // the footer button: a download deferred on a metered link
         updater.debugIndicatorPhase = .available(version: "2.0.0")
         #expect(updater.availableButton == UpdateAvailableButton(version: "2.0.0"))
         #expect(updater.availableButton?.label == UpdaterStrings.updateAvailableNamed("2.0.0"))

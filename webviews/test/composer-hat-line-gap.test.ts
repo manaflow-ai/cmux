@@ -38,12 +38,8 @@ await requireBrowserLane("composer-hat-line-gap.test.ts", async () => {
   const webviews = path.resolve(import.meta.dir, "..");
   let vite: Awaited<ReturnType<typeof createServer>> | undefined;
   let browser: Browser | undefined;
-  // Increase Contrast (the gallery's highContrast): the only look whose card still draws the top line
-  // the pill sits in. The default card has no outline, only its depth (composerStates.css BORDERLESS
-  // COMPOSER; Lucas, 2026-11-26: "remove the border from the agent chat, and make it have a shadow
-  // instead"), as composer-rim-gallery.test.ts reads it.
   const stageURL = (variant: string, theme: string) =>
-    `http://127.0.0.1:${(vite!.httpServer!.address() as { port: number }).port}${galleryFrame(ENTRY, { variant, frame: "component", width: 640, theme, highContrast: 1 })}`;
+    `http://127.0.0.1:${(vite!.httpServer!.address() as { port: number }).port}${galleryFrame(ENTRY, { variant, frame: "component", width: 640, theme })}`;
 
   beforeAll(async () => {
     vite = await createServer({

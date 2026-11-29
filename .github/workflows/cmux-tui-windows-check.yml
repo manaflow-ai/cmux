@@ -29,7 +29,6 @@ on:
   pull_request:
     branches: [feat-cmux-next]
     paths:
-      - "schemas/deeplinks/web-routes.json"
       - "Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/Localizable.xcstrings.d/**"
       - "schemas/settings/source/general.json"
       - "schemas/type-scale/scene-type.json"
@@ -153,7 +152,6 @@ on:
       - "schemas/sidebar-item-info/vectors.json"
       - "schemas/sidebar-drag-geometry/vectors.json"
       - "schemas/sidebar-region-layout/vectors.json"
-      - "schemas/sidebar-row-rules/vectors.json"
       - "schemas/settings/source/notifications.json"
       - ".github/workflows/nightly.yml"
       - "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneCloudFolder.swift"
@@ -193,7 +191,6 @@ on:
       - "schemas/settings/source/row-facts.json"
       - "schemas/settings/source/samples.json"
       - "schemas/window-registry/vectors.json"
-      - "schemas/window-registry-store/vectors.json"
   workflow_dispatch:
 
 concurrency:

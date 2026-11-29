@@ -31,53 +31,73 @@ public struct HomeGroupActions: Sendable {
     // MARK: Reading
 
     /// What the group info sheet shows for `id`; nil when the list has no such conversation.
-    /// The rules (``HomeGroupActionsRules``) decide what it allows; Swift adds the words and muting.
     public func info(_ id: ConversationID) -> HomeGroupInfo? {
         guard let row = store.rows.first(where: { $0.id == id }) else { return nil }
         let me = store.me?.id
-        let rules = HomeGroupActionsRules.info(row, me: me)
-        var byID: [String: Participant] = [:]
-        for participant in row.summary.participants where byID[participant.id.rawValue] == nil {
-            byID[participant.id.rawValue] = participant
-        }
-        let members = rules.members.compactMap { byID[$0] }.map { HomeGroupMember($0, me: me) }
+        let members = row.summary.participants.map { HomeGroupMember($0, me: me) }
+        let ordered = members.filter(\.isMe) + members.filter { !$0.isMe }
         let title = row.summary.title.isHomeInternalID ? "" : row.summary.title
         return HomeGroupInfo(conversation: id, isGroup: row.kind == .group, title: title, displayTitle: row.title,
-                             members: members, canMute: muting.canMute(id), muted: muting.isMuted(id) || row.summary.muted,
-                             memberCount: row.summary.memberCount,
-                             chiefReplies: rules.showsChiefReplies ? (row.summary.chiefReplies ?? .default) : nil,
-                             canAddPeople: rules.canAddPeople, canRename: rules.canRename)
+                             members: ordered, canMute: muting.canMute(id), muted: muting.isMuted(id) || row.summary.muted,
+                             memberCount: row.summary.memberCount, chiefReplies: Self.chiefReplies(of: row),
+                             canAddPeople: Self.isMyCloudChief(row, me: me) || (row.kind == .group && row.summary.declaredKind != .chief),
+                             canRename: row.kind == .group && row.summary.declaredKind != .chief)
     }
 
     /// `id` is my Cloud Chief's conversation (people are added and removed there, though it is no group).
     private func sharesMyChief(_ id: ConversationID) -> Bool {
-        store.rows.first { $0.id == id }.map { HomeGroupActionsRules.info($0, me: store.me?.id).isMyCloudChief } ?? false
+        store.rows.first { $0.id == id }.map { Self.isMyCloudChief($0, me: store.me?.id) } ?? false
+    }
+
+    /// My Cloud Chief's own conversation: I share it with teammates there (cmux#25569); the owner
+    /// takes only people of a shared team, never another agent.
+    static func isMyCloudChief(_ row: InboxRow, me: ParticipantID?) -> Bool {
+        guard row.summary.owner == .cloud, let me else { return false }
+        return row.summary.isMyChiefLine(me: me)
+    }
+
+    /// The Chiefs Reply setting the group info shows: nil for a DM, a group without a Chief, or a
+    /// local group (its owner has no setting); else the owner's, ``ChiefReplyPolicy/default`` when it names none.
+    static func chiefReplies(of row: InboxRow) -> ChiefReplyPolicy? {
+        // Someone else's Chief conversation shared with me: only its owner sets anything there.
+        guard row.kind == .group, row.summary.declaredKind != .chief, row.summary.owner == .cloud,
+              row.summary.participants.contains(where: \.isChief) else { return nil }
+        return row.summary.chiefReplies ?? .default
     }
 
     /// The people the user can add to `id`: contacts not already in it.
     public func addable(to id: ConversationID) -> [HomeContact] {
         let row = store.rows.first { $0.id == id }
-        let all = contacts()
-        let indices = HomeGroupActionsRules.addable(all.map(HomeGroupActionsRules.Contact.init), present: row?.summary.participants.map(\.id) ?? [],
-                                                    peopleOnly: row?.kind == .chief)
-        return indices.filter { all.indices.contains($0) }.map { all[$0] }
+        let present = Set(row?.summary.participants.map(\.id) ?? [])
+        let peopleOnly = row?.kind == .chief
+        return contacts().filter { !present.contains($0.id) && !(peopleOnly && $0.source == .agent) }
     }
 
     /// The names in a comma-separated list (`--people "Aziz, leo@example.com"`), trimmed, without empties.
     public static func names(in list: String) -> [String] {
-        HomeGroupActionsRules.names(in: list)
+        list.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
     }
 
     /// The member of `id` that `text` names: by id, else by name (any case).
     public func member(_ text: String, in id: ConversationID) -> ParticipantID? {
-        HomeGroupActionsRules.member(text, in: store.rows.first { $0.id == id }?.summary.participants ?? [])
+        let participants = store.rows.first { $0.id == id }?.summary.participants ?? []
+        return Self.match(text, in: participants.map { ($0.id, $0.visibleName) })
     }
 
     /// The contact `text` names: by id, else by name (any case), else a person or Chief of another
     /// conversation of mine with that name.
     public func contact(_ text: String) -> ParticipantID? {
-        HomeGroupActionsRules.contact(text, contacts: contacts().map(HomeGroupActionsRules.Contact.init), participants: store.rows.flatMap(\.summary.participants),
-                                      me: store.me?.id)
+        if let id = Self.match(text, in: contacts().map { ($0.id, $0.name) }) { return id }
+        let me = store.me?.id
+        let known = store.rows.flatMap(\.summary.participants).filter {
+            $0.id != me && ($0.kind == .human || $0.isChief) && $0.membership == .active
+        }
+        return Self.match(text, in: known.map { ($0.id, $0.visibleName) })
+    }
+
+    private static func match(_ text: String, in people: [(ParticipantID, String)]) -> ParticipantID? {
+        if let byID = people.first(where: { $0.0.rawValue == text }) { return byID.0 }
+        return people.first { !$0.1.isEmpty && $0.1.localizedCaseInsensitiveCompare(text) == .orderedSame }?.0
     }
 
     // MARK: Changes

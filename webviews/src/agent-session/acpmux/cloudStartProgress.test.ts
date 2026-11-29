@@ -521,35 +521,6 @@ test("the host's waking push says Waking machine on the machine step until it en
   expect(cloudStartPushed(machine, { key: "k-1", waking: "yes" })?.waking).toBeUndefined();
 });
 
-// ask-17e4ae3662 (Austin): "surfacing right errors (ie cloud machine did not start, repo did not clone, claude
-// has no more usage etc) as well as the sign ins": the host's `details.surface` (cmux-cloud-start-core
-// `surface::surface`) names what failed and its next step on the card, beside the host's words.
-test("a failure the host names keeps what failed and its next step for the card", () => {
-  const clone = cloudStartEnded(begun(), "k-1", {
-    ok: false,
-    code: "cloud.clone_failed",
-    message: "The repository did not clone on the Cloud machine, so /w/r is not there: fatal: repository not found",
-    details: { surface: { what: "repoDidNotClone", next: "repoAccess" } },
-  });
-  expect(clone?.surface).toEqual({ what: "repoDidNotClone", next: "repoAccess" });
-  expect(clone?.message).toContain("fatal: repository not found");
-  for (const [what, next] of [
-    ["machineDidNotStart", "retry"],
-    ["agentOutOfUsage", "waitForUsage"],
-    ["agentNotSignedIn", "agentSignIn"],
-    ["cloudSignedOut", "cloudSignIn"],
-  ] as [string, string][]) {
-    const ended = cloudStartEnded(begun(), "k-1", { ok: false, code: "x", details: { surface: { what, next } } });
-    expect(ended?.surface as unknown).toEqual({ what, next });
-  }
-  // A surface the card has no words for, or none, shows the host's words alone, as before.
-  for (const details of [undefined, {}, { surface: { what: "nope", next: "retry" } }, { surface: "repoDidNotClone" }]) {
-    expect(cloudStartEnded(begun(), "k-1", { ok: false, code: "x", details })?.surface).toBeUndefined();
-  }
-  // A later failure without one drops the earlier's.
-  expect(cloudStartEnded({ ...clone!, state: "starting" }, "k-1", { ok: false, code: "x" })?.surface).toBeUndefined();
-});
-
 test("one clock from the Send: the host's machine push and each later stage never reset it (cmux#66059)", () => {
   // The host's preflight and readiness reads run before its `machine` push: the clock counted 6s, then the push
   // restarted it at 0s ("starting cloud machine - 6s and then goes back to starting cloud machine - 0s").
@@ -586,25 +557,4 @@ test("one clock from the Send: the host's machine push and each later stage neve
   );
   expect(held.startedAt).toBeUndefined();
   expect(cloudStartSignedIn(held, "s", 30_000)).toMatchObject({ startedAt: 30_000, machineStartedAt: 30_000 });
-});
-
-test("a Cloud start says why it failed: the agent out of usage, or the machine not started", () => {
-  const begun = cloudStartBegun("k", "fix the build", "/Users/me/paint");
-  const usage = cloudStartEnded(begun, "k", {
-    ok: false,
-    code: "cloud_start_failed",
-    message: "Claude AI usage limit reached|1795900000",
-  });
-  expect(usage?.message).toBe(translate("cloudStart.agentOutOfUsage"));
-  expect(
-    cloudStartEnded(begun, "k", { ok: false, code: "agent_error", message: "429 rate_limit_error" })?.message,
-  ).toBe(translate("cloudStart.agentOutOfUsage"));
-  expect(cloudStartEnded(begun, "k", { ok: false, code: "cloud_start_failed" })?.message).toBe(
-    translate("cloudStart.machineNotStarted"),
-  );
-  // The host's own sentence (a repository that didn't clone) stays as it is.
-  expect(
-    cloudStartEnded(begun, "k", { ok: false, code: "cloud_start_failed", message: "Couldn't clone acme/paint." })
-      ?.message,
-  ).toBe("Couldn't clone acme/paint.");
 });

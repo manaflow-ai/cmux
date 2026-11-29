@@ -18,45 +18,8 @@
 #[path = "cmux-tui/identify.rs"]
 mod identify;
 
-// mimalloc on musl Linux, as acpmux-standalone (RFD 0156). The Linux packages are static musl
-// builds, and musl's malloc keeps freed pages: on the shipped musl build at 1,000 items
-// (infinite-items-linux.sh musl=1, run 46246245739) this daemon held 631 MB PSS, 545 MB of it
-// anonymous heap, and grew 153 MB over one day of the freeing clock. A measurement build's dhat
-// allocator (`dhat-heap`, heap_profile.rs) takes its place.
-#[cfg(all(target_os = "linux", target_env = "musl", not(feature = "dhat-heap")))]
-#[global_allocator]
-static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
-
-/// mimalloc's options for a long-lived daemon, acpmux-standalone's (RFD 0156, measured there):
-/// freed pages go back at once (`purge_delay` 0), arenas commit only what they touch, a thread heap
-/// keeps no free small pages (`page_full_retain` 0), collects every 1000 generic calls, and arenas
-/// reserve 64 MiB at a time. Ids from mimalloc.h's `mi_option_e` (libmimalloc-sys 0.1.49, v3).
-#[cfg(all(target_os = "linux", target_env = "musl", not(feature = "dhat-heap")))]
-fn tune_allocator() {
-    const MI_OPTION_ARENA_EAGER_COMMIT: std::ffi::c_int = 4;
-    const MI_OPTION_PURGE_DELAY: std::ffi::c_int = 15;
-    const MI_OPTION_ARENA_RESERVE: std::ffi::c_int = 23;
-    const MI_OPTION_GENERIC_COLLECT: std::ffi::c_int = 34;
-    const MI_OPTION_PAGE_FULL_RETAIN: std::ffi::c_int = 36;
-    unsafe extern "C" {
-        fn mi_option_set(option: std::ffi::c_int, value: std::ffi::c_long);
-    }
-    // SAFETY: plain integer options of the linked mimalloc (libmimalloc-sys); read at each purge,
-    // collect, arena reservation or thread heap start.
-    unsafe {
-        mi_option_set(MI_OPTION_PURGE_DELAY, 0);
-        mi_option_set(MI_OPTION_ARENA_EAGER_COMMIT, 0);
-        mi_option_set(MI_OPTION_PAGE_FULL_RETAIN, 0);
-        mi_option_set(MI_OPTION_GENERIC_COLLECT, 1000);
-        mi_option_set(MI_OPTION_ARENA_RESERVE, 64 * 1024);
-    }
-}
-
 #[cfg(not(all(windows, feature = "windows-thin-exe")))]
 fn main() -> std::process::ExitCode {
-    // Before any thread starts, so every thread heap reads `page_full_retain`.
-    #[cfg(all(target_os = "linux", target_env = "musl", not(feature = "dhat-heap")))]
-    tune_allocator();
     // The library reads the build identity at run time: cmux-build-identity's
     // build script reruns on every source edit, so only this crate and the
     // link rebuild, not the library (cmux-tui-lib src/build_identity.rs).

@@ -132,7 +132,7 @@ async fn handle(
                 .ok_or_else(|| {
                     RpcError::invalid_params("this plan approval has no keep-planning option")
                 })?;
-            let harnesses = harnesses(params, target, &session.read_meta(|m| m.harness.clone()))?;
+            let harnesses = harnesses(params, target, &session.meta().harness)?;
             let build_id = format!("build-{}", uuid::Uuid::new_v4().simple());
             let local = control != crate::hub::Control::Web;
             let (builds, failed) =

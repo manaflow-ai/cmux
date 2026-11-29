@@ -93,14 +93,13 @@ fn timings_name_each_phase_reached() {
         total: Some(1815),
         agent_home: Some(240),
         session_new_warm: Some(false),
-        session_new_unshaped: Some("not_person".to_owned()),
         step: Some("bind"),
     };
     assert_eq!(
         all.wire(),
         json!({"keyed_gate": 1, "acpmux_connect": 2, "acpmux_started": true, "checks": 3,
                "session_new": 1800, "settle": 4, "bind": 5, "total": 1815, "agent_home": 240,
-               "session_new_warm": false, "session_new_unshaped": "not_person"})
+               "session_new_warm": false})
     );
     let gated = StartTimings { keyed_gate: Some(7), total: Some(7), ..Default::default() };
     assert_eq!(gated.wire(), json!({"keyed_gate": 7, "total": 7, "acpmux_started": false}));
@@ -331,19 +330,6 @@ fn a_start_whose_route_cannot_serve_it_names_the_route() {
         assert_eq!(refusal.code(), "agent_session.route_unavailable", "{reason}");
         assert_eq!(data, Some(json!({"reason": reason, "harness": "cmux"})), "{reason}");
     }
-    // The gate that refused rides along as a code; anything but a code is dropped.
-    let gated = LinkError::Rpc(
-        "x".into(),
-        json!({"reason": "route.unavailable", "gate": "claude.team.no_origin"}),
-    );
-    let StartRefused(_, data) = StartRefused::of_session_new(gated).naming(None);
-    assert_eq!(data, Some(json!({"reason": "route.unavailable", "gate": "claude.team.no_origin"})));
-    let prose = LinkError::Rpc(
-        "x".into(),
-        json!({"reason": "route.unavailable", "gate": "Some Text: /home/x"}),
-    );
-    let StartRefused(_, data) = StartRefused::of_session_new(prose).naming(None);
-    assert_eq!(data, Some(json!({"reason": "route.unavailable"})));
     let down = LinkError::Rpc("x".into(), json!({"reason": "route.unavailable"}));
     let StartRefused(refusal, data) = StartRefused::of_session_new(down).naming(None);
     assert_eq!(refusal, Refusal::RouteUnavailable);
@@ -499,25 +485,6 @@ fn session_new_warm_reads_the_pool_answer() {
     assert_eq!(of(json!("cold")), Some(false));
     assert_eq!(of(json!("unshaped")), None);
     assert_eq!(super::session_new_warm(&json!({"sessionId": "s"})), None);
-}
-
-/// `session_new_unshaped` names the pool rules an `unshaped` start failed, `unknown` when acpmux
-/// does not say or says something malformed, and nothing for a warm or cold start.
-#[test]
-fn session_new_unshaped_names_the_failed_pool_rule() {
-    let of = |acpmux: Value| {
-        super::session_new_unshaped(&json!({"sessionId": "s", "_meta": {"acpmux": acpmux}}))
-    };
-    let unshaped = |why: Value| of(json!({"startPool": "unshaped", "startPoolWhy": why}));
-    assert_eq!(unshaped(json!("not_person")).as_deref(), Some("not_person"));
-    let both = unshaped(json!("not_person,session_env"));
-    assert_eq!(both.as_deref(), Some("not_person,session_env"));
-    assert_eq!(unshaped(json!("Not Person!")).as_deref(), Some("unknown"));
-    assert_eq!(unshaped(json!(7)).as_deref(), Some("unknown"));
-    assert_eq!(of(json!({"startPool": "unshaped"})).as_deref(), Some("unknown"));
-    assert_eq!(of(json!({"startPool": "warm"})), None);
-    assert_eq!(of(json!({"startPool": "cold"})), None);
-    assert_eq!(super::session_new_unshaped(&json!({"sessionId": "s"})), None);
 }
 
 /// cloud-chat-replies-production, 2026-11-28 02:49Z: a chat started on a Cloud VM ran

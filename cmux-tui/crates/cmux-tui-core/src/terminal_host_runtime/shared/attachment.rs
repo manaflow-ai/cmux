@@ -381,8 +381,8 @@ impl HostAttachment {
         &self,
         payload: &[u8],
     ) -> Result<InputAckReceipt, ConfirmedInputFailure> {
-        // InputAck responses need the protocol that has them even when the record advertises support.
-        if !self.record.supports_input_ack || self.protocol_version < INPUT_ACK_PROTOCOL_VERSION {
+        // InputAck responses require protocol v4 even when the record advertises support.
+        if !self.record.supports_input_ack || self.protocol_version < PROTOCOL_VERSION {
             return Err(ConfirmedInputFailure::Known(std::io::Error::new(
                 std::io::ErrorKind::Unsupported,
                 "terminal host cannot acknowledge receipted input",

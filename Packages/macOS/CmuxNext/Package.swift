@@ -197,7 +197,7 @@ let daemonSwiftSettings: [SwiftSetting] = [
 /// line together (scripts/cmux-next/repin-app-ffi.sh), never anything else.
 /// scripts/cmux-next/check-app-ffi-pin.sh fails CI when the FFI sources
 /// differ from the pinned source sha.
-// app-ffi-pin-checksum: 6cc34f6e2147b3f6139f8ec66dc7a54894036799facfcbdcd32a750792d60fe1
+// app-ffi-pin-checksum: e2b1bec03f7c9c209fadf4bd168b38306c9ad3e3cde2537f589d5e1796a3d9ff
 struct AppFFIPin: Decodable {
     let url: String
     let checksum: String
@@ -247,12 +247,6 @@ let uiLayerPreviewProducts: [Product] = [
     // The UI shell's HomeEngine host (Prototypes/UiLayerHost cmux-ui-home --shoot) draws HomeEngine's playgrounds
     // from an incremental build of HomeEngine and what it needs, without the app composition root.
     .library(name: "CmuxNextUiHomeModules", targets: ["CmuxNextHomeEngine"]),
-    // The UI shell's view-module hosts (cmux-ui-layout, -browser, -agentpane, -screen --shoot): one product per
-    // module, so a push to one rebuilds only that module, what it needs and its small host.
-    .library(name: "CmuxNextUiLayoutModules", targets: ["CmuxNextLayout"]),
-    .library(name: "CmuxNextUiBrowserModules", targets: ["CmuxNextBrowser"]),
-    .library(name: "CmuxNextUiAgentPaneModules", targets: ["CmuxNextAgentPane"]),
-    .library(name: "CmuxNextUiScreenModules", targets: ["CmuxNextMacScreen"]),
     // The UI shell's Settings window and Cloud UI hosts (cmux-ui-settings, cmux-ui-cloud --shoot): one product per
     // module, so a push to one rebuilds only that module, what it needs and its small host.
     .library(name: "CmuxNextUiSettingsModules", targets: ["CmuxNextSettingsWindow"]),
@@ -472,7 +466,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextHomeModel",
                 "CmuxNextHostPressure",
                 "CmuxNextHostPressureTunables",
-                "CmuxNextHostPressureUI",
                 "CmuxNextHostedChief",
                 "CmuxNextIcons",
                 "CmuxNextImportCards",
@@ -551,8 +544,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextActions",
                 "CmuxNextAgentPane",
-                // The banner badge for an OSC 7501 alert (StatusNotificationImage, ProgramStatusNotification).
-                "CmuxNextBridge",
                 "CmuxNextCompat",
                 "CmuxNextControl",
                 "CmuxNextDaemon",
@@ -986,7 +977,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextImportSuggestions",
                 "CmuxNextOnboarding",
                 "CmuxNextSettings",
-                "CmuxNextWakeups",
             ],
             resources: [.process("Resources")],
             swiftSettings: uiSwiftSettings
@@ -1226,12 +1216,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextCompat",
                 "CmuxNextDaemon",
             ],
-            swiftSettings: daemonSwiftSettings,
-            // The FFI's request and reply types cmux-tui/bindings/codegen/swift_ffi/window_rules.json lists,
-            // generated from the Rust crate cmux-window-rules by every build (never committed, RFD 0048).
-            plugins: [
-                .plugin(name: "WindowRulesWireTypesPlugin"),
-            ]
+            swiftSettings: daemonSwiftSettings
         ),
         .target(
             name: "CmuxNextFocusUI",
@@ -1615,19 +1600,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextHostPressure",
             ],
             swiftSettings: daemonSwiftSettings
-        ),
-        // Host pressure's gauges (RFD 0182 B10): the one view that draws every pressure the verdict
-        // carries (cmux-host-budget `gauges.rs` computes them), out of CmuxNextApp; the popover places it.
-        .target(
-            name: "CmuxNextHostPressureUI",
-            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
-                "CmuxNextCompat",
-                "CmuxNextDesign",
-                "CmuxNextHostPressure",
-                "CmuxNextHostPressureTunables",
-            ],
-            resources: [.process("Resources")],
-            swiftSettings: uiSwiftSettings
         ),
         // VS Code (Inline): the one `serve-web` server on 127.0.0.1 behind Open Folder in VS Code
         // (Inline) and Stop/Restart VS Code Inline Server. The App opens its URL in a browser tab.
@@ -2079,8 +2051,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextWakeups",
                 .product(name: "CmuxEgress", package: "CmuxEgress"),
             ],
-            swiftSettings: daemonSwiftSettings,
-            plugins: ["DeviceGlyphGeneratorPlugin"]
+            swiftSettings: daemonSwiftSettings
         ),
         .testTarget(
             name: "CmuxNextDevicesTests",
@@ -2113,10 +2084,10 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             ],
             swiftSettings: uiSwiftSettings
         ),
-        // CmuxScreenKit's rules are Rust (cmux-rd-core screen_kit); its
-        // Swift is thin wrappers over the C ABI, so its tests link
-        // CCmuxAppFFI here instead of running in their own package.
         .testTarget(
+            // CmuxScreenKit's rules are Rust (cmux-rd-core screen_kit); its
+            // Swift is thin wrappers over the C ABI, so its tests link
+            // CCmuxAppFFI here instead of running in their own package.
             name: "CmuxScreenKitTests",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CCmuxAppFFI",
@@ -2532,7 +2503,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             ],
             resources: [.process("Resources")],
             swiftSettings: uiSwiftSettings,
-            // BackdropArt.swift (the enum and titles) and BackdropArt+Entries.swift (the works' records), from art/manifest.json.
+            // BackdropArt+Entries.swift (the works' records), from art/manifest.json.
             plugins: [.plugin(name: "BackdropArtEntriesPlugin")]
         ),
         // Runs scripts/cmux-next/art/generate_backdrop_art.py --entries-out into its work directory.
@@ -2619,8 +2590,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         ),
         // Runs cmux-tui/bindings/codegen/swift_app/generate.py --out into its work directory.
         .plugin(name: "DaemonWireTypesPlugin", capability: .buildTool()),
-        // Runs cmux-tui/bindings/codegen/swift_ffi/generate.py --out into its work directory.
-        .plugin(name: "WindowRulesWireTypesPlugin", capability: .buildTool()),
         // Runs scripts/cmux-next/gen-daemon-capabilities.py --swift-out into its work directory.
         .plugin(name: "DaemonCapabilitiesPlugin", capability: .buildTool()),
         .testTarget(
@@ -3262,7 +3231,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: ["CmuxNextActions"],
             swiftSettings: uiSwiftSettings
         ),
-        .plugin(name: "DeviceGlyphGeneratorPlugin", capability: .buildTool(), path: "Plugins/DeviceGlyphGeneratorPlugin"),
     ] + [appFFI]
 
 /// Targets in the Linux shape, each with every dependency it names also in it.

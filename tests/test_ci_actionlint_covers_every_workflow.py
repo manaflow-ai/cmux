@@ -62,8 +62,7 @@ def main() -> int:
     invocation = [
         line.strip()
         for line in step.splitlines()
-        # Lines that run the linter; `ACTIONLINT="$RUNNER_TEMP/actionlint" python3 ...` hands its path to a test.
-        if line.strip().startswith('"$RUNNER_TEMP/actionlint"')
+        if '"$RUNNER_TEMP/actionlint"' in line
     ]
     check(
         invocation == ['"$RUNNER_TEMP/actionlint"'],

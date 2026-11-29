@@ -80,10 +80,7 @@ use auto_mode::{
 mod prewarm;
 pub(crate) use prewarm::chat_folder_prewarm_on;
 pub(super) use prewarm::prewarm;
-pub use prewarm::{
-    AGENT_SESSION_PREWARM_CAPABILITY, AGENT_SESSION_PREWARM_CHAT_FOLDER_CAPABILITY,
-    AGENT_SESSION_PREWARM_CLAUDE_AUTH_CAPABILITY,
-};
+pub use prewarm::{AGENT_SESSION_PREWARM_CAPABILITY, AGENT_SESSION_PREWARM_CHAT_FOLDER_CAPABILITY};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -496,10 +493,6 @@ pub(crate) struct StartTimings {
     /// false when a pooled shape found none ready (it paid the agent boot), None when acpmux
     /// does not say or the start is one its pool never serves.
     session_new_warm: Option<bool>,
-    /// acpmux's `startPoolWhy`: for a start its pool never serves (`startPool` `unshaped`), the
-    /// first pool rule it failed (`not_person`, `session_env`, ...), so a Cloud start's row says
-    /// what kept it off a warm agent.
-    session_new_unshaped: Option<String>,
     /// The phase the start was in last ([`StartTimings::at`]): a bare `refused` names it in
     /// `data.step`, so its reader knows which call acpmux refused (the 2026-11-27T20:12Z
     /// notify-banner-click row said only "acpmux refused the request").
@@ -513,20 +506,6 @@ fn session_new_warm(created: &Value) -> Option<bool> {
         "cold" => Some(false),
         _ => None,
     }
-}
-
-/// acpmux's `startPoolWhy` for an `unshaped` `session/new` (`StartTimings::session_new_unshaped`):
-/// the comma-joined snake_case rule names, else `unknown` (an older acpmux says only `unshaped`).
-fn session_new_unshaped(created: &Value) -> Option<String> {
-    let pool = created.pointer("/_meta/acpmux")?;
-    if pool.get("startPool").and_then(Value::as_str)? != "unshaped" {
-        return None;
-    }
-    let why = pool.get("startPoolWhy").and_then(Value::as_str).filter(|w| {
-        (1..=200).contains(&w.len())
-            && w.bytes().all(|b| b.is_ascii_lowercase() || b == b'_' || b == b',')
-    });
-    Some(why.unwrap_or("unknown").to_owned())
 }
 
 /// Milliseconds since `since`, saturating.
@@ -587,9 +566,6 @@ impl StartTimings {
         out.insert("acpmux_started".to_owned(), json!(self.acpmux_started));
         if let Some(warm) = self.session_new_warm {
             out.insert("session_new_warm".to_owned(), json!(warm));
-        }
-        if let Some(why) = &self.session_new_unshaped {
-            out.insert("session_new_unshaped".to_owned(), json!(why));
         }
         Value::Object(out)
     }
@@ -1257,15 +1233,7 @@ impl StartRefused {
                 .and_then(Value::as_str)
                 .filter(|reason| ROUTE_REASONS.contains(reason))
         {
-            let mut facts = json!({"reason": reason});
-            // Which of acpmux's route checks refused (`claude.team.no_origin`): a code, never text.
-            if let Some(gate) = data.get("gate").and_then(Value::as_str).filter(|gate| {
-                gate.len() <= 64
-                    && gate.bytes().all(|b| b.is_ascii_lowercase() || b == b'.' || b == b'_')
-            }) {
-                facts.insert("gate", json!(gate));
-            }
-            return Self(Refusal::RouteUnavailable, Some(facts));
+            return Self(Refusal::RouteUnavailable, Some(json!({"reason": reason})));
         }
         // A permission policy the agent cannot keep (acpmux `policy_unenforceable`: a remote
         // start asks for `ask`, and an ACP agent with no mode that asks cannot hold it) is
@@ -1444,7 +1412,6 @@ fn start_and_bind(
     timings.session_new = Some(ms_since(spawn));
     let created = created?;
     timings.session_new_warm = session_new_warm(&created);
-    timings.session_new_unshaped = session_new_unshaped(&created);
     let settle = Instant::now();
     timings.at("settle");
     let session = created

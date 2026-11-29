@@ -5,9 +5,7 @@
 //! index whenever a word has three letters, -1 never uses it), and the index matches the log.
 
 use proptest::prelude::*;
-use rusqlite::types::Value as Sql;
 
-use super::search::SHORT_WORD_WINDOW;
 use super::*;
 
 /// The query `visits_matching_with_actor` ran before the index.
@@ -103,11 +101,6 @@ const QUERIES: &[&str] = &[
     "zzqx",
     "e",
     "a ru",
-    "st",
-    "sh",
-    "ge",
-    "le",
-    "s5",
 ];
 
 #[derive(Clone, Debug)]
@@ -209,19 +202,6 @@ fn assert_same(
         for cap in [-1, 0, 1, 3, INDEX_DRIVE_CAP] {
             let got = store.visits_matching_capped(filter, *limit, *actor, cap).unwrap();
             prop_assert_eq!(&got, &expected, "cap {} filter {:?}", cap, filter);
-            // The two-letter path: no window (the index alone), windows smaller than the log
-            // (ties at their edge), and the shipped one.
-            for window in [0, 1, 5, SHORT_WORD_WINDOW] {
-                let got = store.visits_matching_tuned(filter, *limit, *actor, cap, window).unwrap();
-                prop_assert_eq!(
-                    &got,
-                    &expected,
-                    "cap {} window {} filter {:?}",
-                    cap,
-                    window,
-                    filter
-                );
-            }
         }
         prop_assert_eq!(
             store.visits_matching_with_actor(filter, *limit, *actor).unwrap(),
@@ -248,7 +228,6 @@ proptest! {
             .execute_batch(
                 "DROP TRIGGER visits_fts_insert; DROP TRIGGER visits_fts_delete;
                  DROP TRIGGER visits_fts_update; DROP TABLE visits_fts;
-                 DROP INDEX visits_search_tail;
                  UPDATE visits SET search = NULL WHERE id % 2 = 0;
                  PRAGMA user_version = 5;",
             )
@@ -280,17 +259,6 @@ fn a_rare_word_reads_the_index_not_the_log() {
     assert!(store.index_drive(&common, 10).unwrap().is_none());
     let short = SearchFilter::<HistoryKind>::words(vec!["ne".into()]);
     assert!(store.index_drive(&short, INDEX_DRIVE_CAP).unwrap().is_none());
-    // Two letters: the trigrams they start ("nee") name the one visit.
-    let (expression, word) = store.short_drive(&short, INDEX_DRIVE_CAP).unwrap().unwrap();
-    assert_eq!((expression.as_deref(), word.as_str()), (Some("\"nee\""), "ne"));
-    let found = store.visits_matching_tuned(&short, 10, ActorFilter::Mine, INDEX_DRIVE_CAP, 0);
-    assert_eq!(found.unwrap().iter().map(|v| v.at_ms).collect::<Vec<_>>(), [1_700_000_000_007]);
-    // At the text's end ("...page" ends in "ge"), only the tail index names them.
-    let tail = SearchFilter::<HistoryKind>::words(vec!["ge".into()]);
-    let (_, word) = store.short_drive(&tail, INDEX_DRIVE_CAP).unwrap().unwrap();
-    assert_eq!(word, "ge");
-    let found = store.visits_matching_tuned(&tail, 100, ActorFilter::Mine, INDEX_DRIVE_CAP, 0);
-    assert_eq!(found.unwrap().len(), 50);
     let found = store.visits_matching(&rare, 10).unwrap();
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].url, "https://site.example/7");

@@ -206,9 +206,8 @@ pub(super) struct Progress {
     marks: std::sync::Mutex<Marks>,
     /// Woken once the relay allocated the attempt's first link ([`Marks::first_allocated`]).
     allocated: tokio::sync::Notify,
-    /// The relay host the attempt's answer named (the phases line's `region`, RFD 0223) and
-    /// the platform's split of its ticket ([`super::answer::ticket_split`]).
-    relay_host: std::sync::Mutex<(Option<String>, Option<String>)>,
+    /// The relay host the attempt's answer named: the phases line's `region` (RFD 0223).
+    relay_host: std::sync::Mutex<Option<String>>,
 }
 
 /// When one attempt reached each of its steps (see [`PhaseTimes`]).
@@ -264,13 +263,13 @@ impl Progress {
         write(&mut self.marks.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
     }
 
-    fn set_relay_host(&self, host: Option<&str>, split: Option<&str>) {
+    fn set_relay_host(&self, host: Option<&str>) {
         *self.relay_host.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-            (host.map(str::to_owned), split.map(str::to_owned));
+            host.map(str::to_owned);
     }
 
-    /// The relay host the attempt's answer named and its ticket split, once it has them.
-    pub(super) fn relay_host(&self) -> (Option<String>, Option<String>) {
+    /// The relay host the attempt's answer named, once it has one.
+    pub(super) fn relay_host(&self) -> Option<String> {
         self.relay_host.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 
@@ -475,7 +474,7 @@ async fn attempt(
         None => plan.source.fetch(&plan.machine, Some(&key)).await.map_err(source_failure)?,
     };
     step.mark(|marks| marks.answered = Some(Instant::now()));
-    step.set_relay_host(answer.relay.host_str(), answer.server_timing.as_deref());
+    step.set_relay_host(answer.relay.host_str());
     let grant = answer
         .grant
         .clone()
@@ -738,10 +737,11 @@ impl RouteAttempt<'_> {
         connection.set_resume_hooks(self.resume.clone());
         // A paused machine is woken by any byte: an idle session sends none
         // while it reads asleep (cmux-platform#1849).
-        connection.set_sleep_gate(Arc::new(super::sleep_gate::MachineSleep::new(
-            plan.source.clone(),
-            plan.machine.clone(),
-        )));
+        connection.set_sleep_gate(Arc::new(super::sleep_gate::MachineSleep {
+            source: plan.source.clone(),
+            machine: plan.machine.clone(),
+            look: super::sleep_gate::look_time(),
+        }));
         let multiplexer = ServiceMultiplexer::new(connection.clone(), EndpointRole::Client);
         // A grant that does not admit mux control is refused here, before the
         // reply line says ok.
@@ -1023,16 +1023,14 @@ fn log_attempt(
     let outcome = failure.map(|f| f.step);
     let detail = failure.map(|f| f.detail.as_str());
     (plan.log)(route_line(&plan.machine, phase, outcome, detail, elapsed));
-    let (host, split) = step.relay_host();
-    let line = phases_line(
+    (plan.phases)(phases_line(
         &plan.machine,
         PhasesOf::Attempt(phase),
         outcome,
         step.times(),
         elapsed,
-        host.as_deref(),
-    );
-    (plan.phases)(super::contract::with_ticket_split(line, split.as_deref()));
+        step.relay_host().as_deref(),
+    ));
     // Only an attempt that got its answer built routes to name.
     let marks = step.marks();
     if let Some(ssh) = marks.ssh {

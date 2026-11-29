@@ -510,8 +510,7 @@
         "pinned-files-mirror.yml",
         "repo-archive-store.yml",
         "signing-keychain-macos.yml",
-        "tailnet-stable-node-move.yml",
-        "vmd-snapshot-store.yml"
+        "tailnet-stable-node-move.yml"
       ],
       "status": "proposed; semantics and caller migration not yet proven"
     }
@@ -2157,12 +2156,6 @@
     },
     {
       "path": ".github/workflows/repo-archive-store.yml",
-      "area": "infrastructure-operations",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/vmd-snapshot-store.yml",
       "area": "infrastructure-operations",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"

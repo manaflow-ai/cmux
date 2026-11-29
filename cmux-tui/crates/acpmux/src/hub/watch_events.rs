@@ -4,7 +4,6 @@ use super::Hub;
 use super::watches::{Watch, summary};
 use crate::rpc::{RpcError, method};
 use crate::server::wait::Until;
-use cmux_json::{JsonGet as _, JsonSet as _};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -121,12 +120,11 @@ pub fn remote_page(id: &str, after: u64, pattern: Option<&str>) -> Value {
 
 pub fn seed(hub: &Hub, key: &str, _pattern: Option<&str>) -> Cursor {
     let s = summary(hub, key);
-    let await_fresh =
-        s.get_bool("stale") == Some(true) || s.get_str("status") == Some("unreachable");
+    let await_fresh = s["stale"] == true || s["status"] == "unreachable";
     Cursor { initial: Some(s), await_fresh, ..Default::default() }
 }
 fn selected(until: &[String], s: &Value) -> Option<&'static str> {
-    if s.get_bool("stale") == Some(true) || s.get_str("status") == Some("unreachable") {
+    if s["stale"] == true || s["status"] == "unreachable" {
         return None;
     }
     ["permission", "closed", "done", "ready"].into_iter().find(|state| {
@@ -165,21 +163,20 @@ pub async fn collect(hub: &Hub, w: &mut Watch, key: &str) -> Result<(Vec<String>
             .map_err(|_| RpcError::internal("peer watch page timed out"))?;
             let page = match answer {
                 Ok(page) => {
-                    s.set("missing", json!(false));
+                    s["missing"] = json!(false);
                     page
                 }
                 Err(error)
-                    if error.code == RpcError::not_found("").code
-                        && s.get_bool("missing") == Some(true) =>
+                    if error.code == RpcError::not_found("").code && s["missing"] == true =>
                 {
                     json!({"events": []})
                 }
                 Err(error) => return Err(error),
             };
-            end = page.get_u64("lastSeq");
-            more = page.get_bool("hasMore") == Some(true);
+            end = page["lastSeq"].as_u64();
+            more = page["hasMore"] == true;
             let events: Vec<crate::store::EventRecord> =
-                serde_json::from_value(page.get("events").cloned().unwrap_or_default())
+                serde_json::from_value(page["events"].clone())
                     .map_err(|e| RpcError::internal(format!("watch events: {e}")))?;
             // The page holds only the kinds read below: the records it passed over (a prompt
             // and its images, tool output) are read all the same, so the cursor moves past
@@ -199,10 +196,10 @@ pub async fn collect(hub: &Hub, w: &mut Watch, key: &str) -> Result<(Vec<String>
                 &remote_page(id, c.seq, w.match_text.as_deref()),
             )
             .await?;
-            end = page.get_u64("lastSeq");
-            more = page.get_bool("hasMore") == Some(true);
+            end = page["lastSeq"].as_u64();
+            more = page["hasMore"] == true;
             through = page.get("pageThrough").and_then(Value::as_u64);
-            serde_json::from_value(page.get("events").cloned().unwrap_or_default())
+            serde_json::from_value(page["events"].clone())
                 .map_err(|e| RpcError::internal(format!("hub watch events: {e}")))?
         } else {
             Vec::new()
@@ -261,16 +258,11 @@ pub async fn collect(hub: &Hub, w: &mut Watch, key: &str) -> Result<(Vec<String>
                 ("mux", "permission_request" | "permission_reissued")
                     if w.until.iter().any(|u| u == "permission") =>
                 {
-                    candidates.push((
-                        "permission",
-                        format!("permission:{}", e.msg.get("permissionId").unwrap_or(&Value::Null)),
-                    ));
+                    candidates
+                        .push(("permission", format!("permission:{}", e.msg["permissionId"])));
                 }
                 ("mux", "permission_decision") => {
-                    c.permission_wakes.remove(&format!(
-                        "permission:{}",
-                        e.msg.get("permissionId").unwrap_or(&Value::Null)
-                    ));
+                    c.permission_wakes.remove(&format!("permission:{}", e.msg["permissionId"]));
                 }
                 ("mux", "harness_sandbox_failed" | "remote_sandbox")
                     if w.until.iter().any(|u| u == "blocked") =>
@@ -285,19 +277,18 @@ pub async fn collect(hub: &Hub, w: &mut Watch, key: &str) -> Result<(Vec<String>
                     }
                 }
                 ("mux", "turn_result") => {
-                    c.turn_mark = format!("turn:{}", e.msg.get("turnId").unwrap_or(&Value::Null));
-                    c.unread =
-                        e.msg.get("unread").or_else(|| s.get("unread")) == Some(&Value::Bool(true));
+                    c.turn_mark = format!("turn:{}", e.msg["turnId"]);
+                    c.unread = e.msg.get("unread").unwrap_or(&s["unread"]) == &Value::Bool(true);
                     let blocked = w.until.iter().any(|u| u == "blocked")
-                        && (e.msg.get_str("status") == Some("failed")
+                        && (e.msg["status"] == "failed"
                             || crate::session_liveness::blocked_reply(&c.reply).is_some());
                     if blocked {
-                        if let Some(error) = e.msg.get_str("errorText") {
+                        if let Some(error) = e.msg["errorText"].as_str() {
                             c.reply = error.to_owned();
                         }
                         candidates.push(("blocked", c.turn_mark.clone()));
                     }
-                    let status = if e.msg.get_u64("pendingPermissions").unwrap_or(0) > 0 {
+                    let status = if e.msg["pendingPermissions"].as_u64().unwrap_or(0) > 0 {
                         "waiting"
                     } else {
                         "ready"
@@ -311,16 +302,15 @@ pub async fn collect(hub: &Hub, w: &mut Watch, key: &str) -> Result<(Vec<String>
                         }
                     }
                 }
-                ("mux", "status") if e.msg.get_str("status") == Some("closed") => {
+                ("mux", "status") if e.msg["status"] == "closed" => {
                     if let Some(state) = selected(&w.until, &json!({"status": "closed"})) {
                         candidates.push((state, "closed".into()));
                     }
                 }
                 ("mux", "status") if !c.turn_mark.is_empty() => {
-                    if let Some(state) = selected(
-                        &w.until,
-                        &json!({"status": e.msg.get("status"), "unread": c.unread}),
-                    ) && state != "permission"
+                    if let Some(state) =
+                        selected(&w.until, &json!({"status": e.msg["status"], "unread": c.unread}))
+                        && state != "permission"
                     {
                         candidates.push((state, c.turn_mark.clone()));
                     }
@@ -346,7 +336,7 @@ pub async fn collect(hub: &Hub, w: &mut Watch, key: &str) -> Result<(Vec<String>
         c.await_fresh = false;
     }
     initial(&w.until, filter, key, c, &mut found);
-    if s.get_bool("missing") == Some(true)
+    if s["missing"] == true
         && let Some(state) = selected(&w.until, &s)
     {
         emit(filter, key, &s, c, &mut vec![(state, "closed".into())], &mut found);
@@ -360,25 +350,13 @@ fn initial(until: &[String], filter: Filter, key: &str, c: &mut Cursor, found: &
         // A match watch looks for its text in turns that end after it was armed: the turn that
         // had already ended (the journal read from its start) is no news. Without this a watch
         // armed on a helper whose last reply held the text fired at once and was spent.
-        // It stays no news: that turn is spent, so a later status record that names it again
-        // (the agent hibernating to idle, or resuming to ready) does not wake the watch either.
-        // Without this, a one-shot `match` watch armed on a ready helper whose last reply held
-        // the text fired minutes later, at the helper's hibernation, on that old turn.
         if filter.is_some() && matches!(state, "ready" | "done") {
-            c.last_resolve = if c.turn_mark.is_empty() {
-                let turn = s.pointer("/lastTurn/turnId").unwrap_or(&Value::Null);
-                format!("turn:{turn}")
-            } else {
-                c.turn_mark.clone()
-            };
             return;
         }
         let mark = if state == "closed" {
             "closed".into()
-        } else if matches!(state, "ready" | "done")
-            && s.pointer("/lastTurn/turnId").is_some_and(|t| !t.is_null())
-        {
-            format!("turn:{}", s.pointer("/lastTurn/turnId").unwrap_or(&Value::Null))
+        } else if matches!(state, "ready" | "done") && !s["lastTurn"]["turnId"].is_null() {
+            format!("turn:{}", s["lastTurn"]["turnId"])
         } else if !c.last_candidate.is_empty() {
             c.last_candidate.clone()
         } else {

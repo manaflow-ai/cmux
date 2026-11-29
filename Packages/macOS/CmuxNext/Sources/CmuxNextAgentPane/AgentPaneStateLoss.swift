@@ -133,11 +133,11 @@ public nonisolated final class AgentPaneStateLoss: Sendable {
     @MainActor
     public func showNotices(in window: NSWindow, pairedSealCleared: @escaping @MainActor () async -> Bool) async {
         for message in Self.notices(for: await take(), pairedSealCleared: false) {
-            _ = CmuxToastCenter.shared.show(CmuxToast(id: "state-lost-draft", message: message, duration: .seconds(12), cause: .background), in: window)
+            _ = CmuxToastCenter.shared.show(CmuxToast(id: "state-lost-draft", message: message, duration: .seconds(12)), in: window)
         }
         guard await pairedSealCleared() else { return }
         for message in Self.notices(for: [], pairedSealCleared: true) {
-            _ = CmuxToastCenter.shared.show(CmuxToast(id: "state-lost-paired", message: message, duration: .seconds(12), cause: .background), in: window)
+            _ = CmuxToastCenter.shared.show(CmuxToast(id: "state-lost-paired", message: message, duration: .seconds(12)), in: window)
         }
     }
 

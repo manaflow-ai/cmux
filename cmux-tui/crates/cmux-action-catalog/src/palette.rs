@@ -32,7 +32,6 @@ pub static ALIASES: &[(&str, &[&str])] = &[
     ("moveSurfaceToPaneUp", &["move to split above", "move to top split", "move to upper split", "move tab to split above", "send tab up"]),
     ("newCloudMachine", &["machine"]),
     ("palette.moveTabToNewWorkspace", &["move to new workspace", "send tab to new workspace"]),
-    ("pane.moveToWorkspace", &["move pane to workspace", "move pane to other workspace", "send pane to workspace", "move split to workspace"]),
     ("pane.setBackground", &["background"]),
     ("remote.connect", &["machine", "ssh"]),
     ("tab.duplicateToNewSplit", &["duplicate to split", "duplicate to new split", "duplicate tab to split", "clone to split"]),

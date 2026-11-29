@@ -43,9 +43,6 @@ jobs:
 
       - name: Cancel this pull request's runs on older heads
         env:
-          # The CI pool Apps' tokens first, each its own hour; github.token (the repository's shared 1,000 an hour,
-          # spent at #65985's ios verify dispatch) last, held at its floor (the script's GITHUB_TOKEN_FLOOR).
-          GH_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}

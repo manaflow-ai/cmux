@@ -30667,61 +30667,6 @@
           }
         }
       }
-    },
-    "browser.systemCapture.screenRecording": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ can’t share your screen: Screen Recording is off for %2$@. In System Settings › Privacy & Security › Screen & System Audio Recording, turn on %3$@; reopen %4$@."
-          }
-        }
-      }
-    },
-    "browser.systemCapture.camera": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ can’t use your camera: camera access is off for %2$@. Turn on %3$@ in System Settings › Privacy & Security › Camera."
-          }
-        }
-      }
-    },
-    "browser.systemCapture.microphone": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ can’t use your microphone: microphone access is off for %2$@. Turn on %3$@ in System Settings › Privacy & Security › Microphone."
-          }
-        }
-      }
-    },
-    "browser.systemCapture.openSettings": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open System Settings"
-          }
-        }
-      }
-    },
-    "browser.systemCapture.notNow": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not Now"
-          }
-        }
-      }
     }
   },
   "version": "1.0"

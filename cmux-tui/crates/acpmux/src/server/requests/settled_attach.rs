@@ -41,7 +41,7 @@ pub(super) fn reply(
     let filter = view.key.filter()?;
     // Read before the page, as the attach does: a forward page that reads to the log's end
     // holds every record up to it.
-    let last = s.read_meta(|m| m.last_seq);
+    let last = s.meta().last_seq;
     // More logged since the view than a few pages hold: the plain attach reads the newest page
     // back from the log's end, which costs that page. The forward read from the view would cost
     // every record logged since, of any kind, to learn it is more than a page: on Leo's daemon a

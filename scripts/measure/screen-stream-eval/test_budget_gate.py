@@ -56,23 +56,6 @@ class GateTests(unittest.TestCase):
         self.assertIn("::error title=screen share budget: Screen::Screen p50 20.7 ms is over its 12 ms budget", printed)
         self.assertIn("**Over budget: Screen**", summary)
 
-    def test_screen_row_names_the_display_rate(self):
-        # Screen waits for a vsync, so its floor is the Hz: the row says which rate it was measured at.
-        source = results(render=28.2)
-        parts = source["targets"]["rd"]["split"]["key"]["input_to_capture_parts"]
-        parts.update({"refresh_hz": 120, "mode_hz": 60})
-        code, record, printed, _ = self.run_gate(source)
-        self.assertEqual(code, 1)
-        screen = next(r for r in record["rows"] if r["stage"] == "Screen")
-        self.assertEqual(screen["source"], "render @ 60 Hz")
-        self.assertIn("(render @ 60 Hz)", printed)
-        parts.pop("mode_hz")
-        _, record, _, _ = self.run_gate(source)
-        self.assertEqual(next(r for r in record["rows"] if r["stage"] == "Screen")["source"], "render @ 120 Hz")
-        parts.pop("refresh_hz")
-        _, record, _, _ = self.run_gate(source)
-        self.assertEqual(next(r for r in record["rows"] if r["stage"] == "Screen")["source"], "render")
-
     def test_every_stage_over_is_named(self):
         code, record, printed, _ = self.run_gate(results(encode=9.5, decode=6.0, total=80.0))
         self.assertEqual(code, 1)

@@ -42,13 +42,10 @@ export const SIDE_SESSION_METHOD = "_acpmux/btw";
 /// relay; in mock mode (`native()` false, an in-page daemon with no relay) from the daemon itself.
 export function pendingReader(
   native: () => boolean,
-  offline: () => boolean,
   host: (op: string, params: Record<string, unknown>) => Promise<unknown>,
   daemon: (method: string, params: Record<string, unknown>) => Promise<unknown>,
 ): ReadPending {
   return async (sessionId) => {
-    // A client with no connection (direct.ts `fed`) reads nothing: the host's asks are not its to read.
-    if (offline()) return undefined;
     const info = (
       native() ? await host(PENDING_ASKS_OP, { sessionId }) : await daemon("_acpmux/info", { sessionId })
     ) as { pending?: unknown } | null | undefined;

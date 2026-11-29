@@ -182,8 +182,6 @@ pub(super) fn parse(
         .or_else(|| env("CMUX_CLOUD_API_URL"))
         .ok_or("--api (or CMUX_CLOUD_API_URL) names the cmux API")?;
     let api = secure_origin(&api)?;
-    // The person named this API (--api or CMUX_CLOUD_API_URL); a redirect off it is still checked.
-    cmux_egress::allow_named(&api);
     let token = token.unwrap_or_else(|| {
         if super::api_tokens::env_credential(env).is_some() {
             TokenSource::Env
@@ -319,7 +317,6 @@ impl Machine<'_> {
             app_version: None,
             local_only: false,
             max_bytes: None,
-            answer_within_ms: None,
         };
         let (_, mut answer) = perform(&self.http, &request, now_ms).await;
         if answer.status == 401 && self.renew().await {
@@ -354,19 +351,14 @@ fn now_ms() -> u64 {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
-/// The client setup's own cmux API calls go out on.
-fn http_client() -> Result<reqwest::Client, String> {
-    cmux_egress::client_builder("cmux_tui::cli::inference_setup")
+async fn setup(options: &Options) -> Result<(), String> {
+    let token = backend_token(&options.token, options.team.as_deref()).await?;
+    let http = cmux_egress::client_builder("cmux_tui::cli::inference_setup")
         .default_headers(cmux_build_space::headers().map_err(|e| e.to_string())?)
         .redirect(reqwest::redirect::Policy::none())
         .user_agent(concat!("cmux/", env!("CARGO_PKG_VERSION")))
         .build()
-        .map_err(|e| e.to_string())
-}
-
-async fn setup(options: &Options) -> Result<(), String> {
-    let token = backend_token(&options.token, options.team.as_deref()).await?;
-    let http = http_client()?;
+        .map_err(|e| e.to_string())?;
     let machine = Machine { http, options, token: std::sync::Mutex::new(token) };
     if let Some(gw) = &options.gateway {
         // Naming a gateway machine asks for the gateway path: it either works end to end or the team's routing goes

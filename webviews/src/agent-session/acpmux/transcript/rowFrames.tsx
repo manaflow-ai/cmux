@@ -28,7 +28,7 @@ import { SUBAGENT_DONE, SUBAGENT_STARTED, SUBAGENT_ROW, isRunGroup } from "../su
 import { SUBAGENTS } from "../subagents/subagentFold";
 import { type NativeRegistry, type OpenDiff } from "../rows/rowProps";
 import { NoticeRow } from "../rows/NoticeRow";
-import { isRowClone, rowKind } from "../virtualTranscriptModel";
+import { rowKind } from "../virtualTranscriptModel";
 import { type QueueDrawn } from "./drawnHeight";
 import { OlderRowFade } from "./OlderRowFade";
 import { rowDomId } from "./rowDomId";
@@ -234,10 +234,6 @@ export function drawRowFrames(
       }
       const next = nextDrawnRow(rows, absoluteIndex);
       const prev = prevDrawnRow(rows, absoluteIndex);
-      // A field-for-field clone of the row its content last drew keeps that object
-      // (`RowFrameCache.drawnRow`): a frame drawn again for its place alone does not draw its content again.
-      const drawnBefore = cache.drawnRow(frameId);
-      const contentRow = drawnBefore && isRowClone(drawnBefore, row) ? drawnBefore : row;
       const kind = rowKind(row);
       const Component = view.registry[kind] ?? NoticeRow;
       const controls = opensDisclosure ? disclosureControls(rows, absoluteIndex + 1) : undefined;
@@ -307,7 +303,7 @@ export function drawRowFrames(
           <RowContent
             Component={Component}
             liveTools={view.streams}
-            row={contentRow}
+            row={row}
             replyActions={hasReplyActions(row, next)}
             sessionId={view.sessionId}
             onToggleActivity={view.onToggleActivity}
@@ -320,7 +316,7 @@ export function drawRowFrames(
         </RowFrame>
       );
       const span = rowPropsWindow(rows, absoluteIndex);
-      rowFrames.push(cache.put(frameId, rows, span.first, span.last, element, contentRow));
+      rowFrames.push(cache.put(frameId, rows, span.first, span.last, element));
     }
   cache.end();
   return rowFrames;

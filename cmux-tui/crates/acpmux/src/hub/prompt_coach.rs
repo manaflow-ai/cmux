@@ -183,7 +183,7 @@ impl Hub {
         let answer = match rewriter {
             Some(rewrite) => rewrite(prompt),
             None => {
-                let harness = session.read_meta(|m| m.harness.clone());
+                let harness = session.meta().harness;
                 match self
                     .complete_own(
                         Some(&harness),

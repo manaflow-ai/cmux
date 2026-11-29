@@ -5,7 +5,6 @@ use cmux_json::JsonSet as _;
 
 mod host_build;
 mod host_load;
-mod reserve_shadow;
 
 pub(crate) use host_build::{
     host_build_differs, live_host_build, other_build_host_line, other_build_hosts_line,
@@ -638,7 +637,7 @@ impl Hub {
         // Only which way to read past the copy: the meta can lag the log (the append seam saves
         // the copy before it counts the record there, and a hard stop or an open before the
         // log's catch-up leaves it behind), so it never decides whether the copy is used.
-        let last = session.read_meta(|m| m.last_seq);
+        let last = session.meta().last_seq;
         let mut seeded = None;
         if let Some(mut copy) = path
             .as_ref()
@@ -946,7 +945,12 @@ impl Hub {
                     turn_id: t.turn_id,
                     prompt_id: t.prompt_id,
                     turn_seq: t.turn_seq,
-                    wchan: t.doing.wchan_row(),
+                    wchan: t.doing.wchan().map(|(id, c)| crate::protocol::session::Wchan {
+                        tool_call_id: id,
+                        title: c.title,
+                        started_at: c.started_at,
+                        bound_ms: c.bound_ms,
+                    }),
                     activity: t.doing.activity,
                 }
             }),
@@ -1180,7 +1184,7 @@ impl Hub {
         with_tools: bool,
         change_row: Option<u64>,
     ) -> Value {
-        self.live_row_value(session, with_tools, change_row)
+        render_row(&self.row_inputs(session, with_tools, change_row))
     }
 
     pub fn session_detail(&self, session: &Session) -> Value {

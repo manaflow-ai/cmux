@@ -36,7 +36,7 @@ pub fn agent_name(harness: &str) -> String {
         "claude" => "Claude Code",
         "codex" => "Codex",
         "opencode" => "OpenCode",
-        "gemini" => "Antigravity",
+        "gemini" => "Gemini CLI",
         "cursor" => "Cursor",
         "pi" => "Pi",
         other => other,

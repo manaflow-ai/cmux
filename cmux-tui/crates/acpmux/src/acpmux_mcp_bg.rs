@@ -201,9 +201,6 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
                 structured.set("status", json!(status));
                 return ok(format!("{line}\n{text}").trim_end().to_owned(), structured);
             }
-            // Read before `trim_echo`, which drops `notify: true` as a default field: the check
-            // below read it after, so a subagent's start never said where its end goes (#55308).
-            let notifies = r.get("notify") == Some(&json!(true));
             let mut structured = r;
             trim_echo(name, &mut structured);
             structured.set("summary", json!(line));
@@ -224,7 +221,7 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
                 structured.set("droppedStage", json!(stage));
                 structured.set("commandAsGiven", json!(given));
             }
-            if by_subagent && name == "bg_start" && notifies {
+            if by_subagent && name == "bg_start" && structured.get("notify") == Some(&json!(true)) {
                 text.push_str(&format!("\n{SUBAGENT_END}"));
                 // Claude Code shows the structured result, not the text, when there is one.
                 structured.set("endMessage", json!(SUBAGENT_END));

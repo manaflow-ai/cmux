@@ -32,12 +32,8 @@ workspace only when the change touches a file its own packages read by literal p
 include_str! target): a Swift author never thinks of the Rust test that compares their file, and the post-merge
 batch found it only after the merge (#53827 changed DaemonLanePolicy.swift, which cmux-mobile-host's
 mirrors_the_swift_allowlist reads; base went red until #53860). `run` lints and tests one workspace:
-`cargo clippy --workspace --all-targets -- -D warnings`, then the tests, with --locked when it tracks a
-Cargo.lock; both run, and either failing fails it. With the pinned cargo-nextest on PATH (the workflow installs
-scripts/ci/install-nextest.sh's) the tests are `cargo nextest run --workspace`, every test binary at once, then
-`cargo test --workspace --doc` for the doctests nextest does not run; without it, `cargo test --workspace`.
-`cargo test` runs one test binary at a time: cmux-next-ios/rust spent 19.6 of its 23.9 min there, answer_latency
-(253 s) and roaming (130 s) each holding every other binary back (cmux#54206, job 141235613712, 2026-11-29).
+`cargo clippy --workspace --all-targets -- -D warnings`, then `cargo test --workspace`,
+with --locked when it tracks a Cargo.lock; both run, and either failing fails it.
 """
 
 from __future__ import annotations
@@ -48,14 +44,11 @@ from fnmatch import fnmatch
 import json
 import os
 from pathlib import Path, PurePosixPath
-import queue
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import tomllib
 
@@ -391,141 +384,17 @@ def job(tree: Tree, entry: dict, reach: set[str]) -> dict:
 STALE_LOCK_HINT = "--locked was passed"
 
 
-# A test binary that prints nothing for this long is hung, not slow: cmux-next-ios/rust's services_over_webrtc and
-# roaming.rs's blackout tests printed "has been running for over 60 seconds" and then nothing until the job's
-# 45-minute timeout cancelled it (jobs 141040688725, 141077610801, 141103478077, 141220251141; 2026-11-28/29). The
-# slowest green binary in those logs took 131 s. Only the test phase is watched: a cold compile can be quiet longer.
-TEST_STALL_S = 600
-TEST_PHASE = re.compile(r"^\s*(Running|Doc-tests) ")
-LONG_TEST = re.compile(r"^test (\S+) has been running for over \d+ seconds")
-TEST_DONE = re.compile(r"^test (\S+) \.\.\. ")
-
-
-def test_stall_s(env: dict[str, str]) -> float:
-    try:
-        return float(env.get("RUST_WORKSPACES_TEST_STALL_S", "") or TEST_STALL_S)
-    except ValueError:
-        return TEST_STALL_S
-
-
-def run_cargo(command: list[str], cwd: Path, env: dict[str, str], write=None,
-              testing: bool = False) -> tuple[int, list[str]]:
-    """Run COMMAND with its output passed on as it comes (to WRITE, else stderr). Returns its exit code and the lines
-    that name a lock cargo refused to update under --locked: the only lines a failed run's cause needs. Once cargo runs
-    test binaries (or at once, TESTING: COMMAND is one), a silence of test_stall_s() ends it red, naming the tests
-    still running, instead of waiting out the job."""
-    write = write or (lambda text: (sys.stderr.write(text), sys.stderr.flush()))
-    refusals: list[str] = []
-    stall_s = test_stall_s(env)
-    lines: queue.Queue[str | None] = queue.Queue()
-    with subprocess.Popen(command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                          errors="replace", start_new_session=True) as proc:
-        def pump() -> None:
-            assert proc.stdout is not None
-            for line in proc.stdout:
-                lines.put(line)
-            lines.put(None)
-        threading.Thread(target=pump, daemon=True).start()
-        long_running: dict[str, None] = {}
-        while True:
-            try:
-                line = lines.get(timeout=stall_s if testing else None)
-            except queue.Empty:
-                names = ", ".join(long_running) or "the test binary that was running"
-                write(f"::error title=rust-workspaces test hang::no output for {stall_s:.0f} s while testing; "
-                      f"still running: {names}. Stopped so the job ends red instead of at its timeout.\n")
-                stop_group(proc)
-                proc.wait()
-                return 124, refusals
-            if line is None:
-                break
-            write(line)
-            if STALE_LOCK_HINT in line:
-                refusals.append(line)
-            if TEST_PHASE.match(line):
-                testing = True
-            if long := LONG_TEST.match(line):
-                long_running[long.group(1)] = None
-            elif done := TEST_DONE.match(line):
-                long_running.pop(done.group(1), None)
-        return proc.wait(), refusals
-
-
-def stop_group(proc: subprocess.Popen) -> None:
-    """SIGTERM COMMAND's process group (cargo and the test binary it runs), SIGKILL whatever is left after 10 s."""
-    for sig, grace in ((signal.SIGTERM, 10), (signal.SIGKILL, 5)):
-        try:
-            os.killpg(proc.pid, sig)
-        except ProcessLookupError:
-            return
-        try:
-            proc.wait(timeout=grace)
-            return
-        except subprocess.TimeoutExpired:
-            continue
-
-
-def test_binaries(command: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, list[str], list[dict]]:
-    """Build COMMAND's test binaries without running them (`--no-run`). Returns cargo's exit code, its lock
-    refusals and one {path, cwd, package} per test executable, from cargo's JSON artifact messages."""
-    found: list[dict] = []
-    def write(line: str) -> None:
-        if not line.startswith("{"):
+def run_cargo(command: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, list[str]]:
+    """Run COMMAND with its output passed on as it comes. Returns its exit code and the stderr lines that name a
+    lock cargo refused to update under --locked: the only lines a failed run's cause needs."""
+    refusals = []
+    with subprocess.Popen(command, cwd=cwd, env=env, stderr=subprocess.PIPE, text=True, errors="replace") as proc:
+        for line in proc.stderr:
             sys.stderr.write(line)
             sys.stderr.flush()
-            return
-        try:
-            message = json.loads(line)
-        except ValueError:
-            return
-        if message.get("reason") == "compiler-artifact" and message.get("executable") \
-                and message.get("profile", {}).get("test"):
-            found.append({"path": message["executable"], "cwd": str(Path(message["manifest_path"]).parent),
-                          "package": message.get("package_id", "")})
-    rc, refusals = run_cargo([*command, "--no-run", "--message-format=json-render-diagnostics"], cwd, env, write)
-    return rc, refusals, found
-
-
-def run_binaries(binaries: list[dict], env: dict[str, str], jobs: int) -> list[str]:
-    """Run each test binary, JOBS at a time, each with run_cargo's stall check; print each one's whole output as one
-    group when it ends. Returns the binaries that failed. cmux-next-ios/rust's ~90 binaries took ~17 min one after
-    another, most of it a few binaries waiting on timers (answer_latency 262 s, idle_budget and roaming 130 s each;
-    job 141220796362), while the runner sat idle."""
-    import concurrent.futures
-
-    def one(binary: dict) -> tuple[dict, int, str, float]:
-        out: list[str] = []
-        start = time.monotonic()
-        deps = str(Path(binary["path"]).parent)
-        own = {**env, "CARGO_MANIFEST_DIR": binary["cwd"],
-               "LD_LIBRARY_PATH": os.pathsep.join(p for p in (deps, env.get("LD_LIBRARY_PATH", "")) if p)}
-        rc, _ = run_cargo([binary["path"]], Path(binary["cwd"]), own, out.append, testing=True)
-        return binary, rc, "".join(out), time.monotonic() - start
-
-    failed = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
-        for future in concurrent.futures.as_completed([pool.submit(one, b) for b in binaries]):
-            binary, rc, text, took = future.result()
-            name = Path(binary["path"]).name
-            print(f"::group::{name} ({binary['cwd']}): {'red' if rc else 'green'} in {took:.0f} s", flush=True)
-            sys.stdout.write(text)
-            print("::endgroup::", flush=True)
-            if rc:
-                failed.append(name)
-                print(f"::error title=rust-workspaces test::{name} failed (exit {rc}); its output is in its group "
-                      "above", flush=True)
-    return failed
-
-
-def parallel_test_jobs(entry: dict, env: dict[str, str]) -> int:
-    """How many test binaries run at once: the entry's `test_jobs`, unless RUST_WORKSPACES_PARALLEL_TESTS=0
-    (vars.CI_RUST_WORKSPACES_PARALLEL_TESTS) turns it off. 0 or 1: plain `cargo test`, one binary after another."""
-    if str(env.get("RUST_WORKSPACES_PARALLEL_TESTS", "")).strip() == "0":
-        return 0
-    try:
-        return int(entry.get("test_jobs", 0))
-    except (TypeError, ValueError):
-        return 0
+            if STALE_LOCK_HINT in line:
+                refusals.append(line)
+        return proc.wait(), refusals
 
 
 def warnings_soft(command: list[str], repo: Path) -> list[str]:
@@ -618,41 +487,6 @@ def cargo_jobs(cores: int, cgroup_bytes: int | None, available_bytes: int | None
     return max(1, min(cores, min(budgets) // (GIB_PER_JOB * GIB)))
 
 
-def test_commands(locked: list[str], args: list[str], *, nextest: bool, doctests: bool) -> list[tuple[str, list[str]]]:
-    """The test commands of a workspace: nextest runs its test binaries side by side (cargo test runs them one at
-    a time), and `cargo test --doc` the doctests nextest skips, when it has a library to hold any."""
-    if not nextest:
-        return [("test", ["cargo", "test", *locked, "--workspace", *args])]
-    commands = [("test", ["cargo", "nextest", "run", *locked, "--workspace", "--no-tests=pass", *args])]
-    if doctests:
-        commands.append(("doctest", ["cargo", "test", *locked, "--workspace", "--doc", *args]))
-    return commands
-
-
-def has_nextest() -> bool:
-    """True when `cargo nextest` runs here (the workflow puts the pinned one on PATH; a local run may not have it)."""
-    try:
-        return subprocess.run(["cargo", "nextest", "--version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                              timeout=60).returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-
-
-def has_lib(cwd: Path, locked: list[str]) -> bool:
-    """True unless cargo metadata says no workspace package has a library: `cargo test --doc` refuses a workspace
-    with none ("no library targets found"). An unreadable answer runs the doctests."""
-    try:
-        out = subprocess.run(["cargo", "metadata", *locked, "--no-deps", "--format-version", "1"], cwd=cwd,
-                             capture_output=True, text=True, timeout=300)
-        packages = json.loads(out.stdout)["packages"] if out.returncode == 0 else None
-    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError):
-        packages = None
-    if packages is None:
-        return True
-    lib_kinds = {"lib", "rlib", "dylib", "proc-macro"}
-    return any(lib_kinds & set(t.get("kind", [])) for pkg in packages for t in pkg.get("targets", []))
-
-
 def run(repo: Path, root: str) -> int:
     entry = next((entry for entry in load_list(repo) if entry.get("root") == root and entry.get("run") is True), None)
     if entry is None:
@@ -662,7 +496,7 @@ def run(repo: Path, root: str) -> int:
     args = list(entry.get("args", []))
     commands = [
         ("clippy", ["cargo", "clippy", *locked, "--workspace", "--all-targets", *args, "--", "-D", "warnings"]),
-        *test_commands(locked, args, nextest=has_nextest(), doctests=has_lib(repo / root, locked)),
+        ("test", ["cargo", "test", *locked, "--workspace", *args]),
     ]
     red = []
     # Tests that bind Unix sockets under TMPDIR need a path shorter than SUN_LEN.
@@ -677,26 +511,11 @@ def run(repo: Path, root: str) -> int:
                 return f"{b / GIB:.1f}" if b else "none"
             print(f"{root}: CARGO_BUILD_JOBS={jobs} ({cores} cores, memory.max {gib(cgroup_bytes)} GiB, "
                   f"MemAvailable {gib(available_bytes)} GiB, {GIB_PER_JOB} GiB per job)", flush=True)
-        test_jobs = parallel_test_jobs(entry, env)
         for name, command in commands:
             print(f"::group::{root}: {' '.join(command)}", flush=True)
             # From the workspace so rustup uses the nearest rust-toolchain.toml.
-            # cargo test runs its binaries one after another, so a test_jobs entry builds them (`--no-run`) and runs
-            # them side by side here; nextest already does, and refuses cargo's --message-format values.
-            if name == "test" and test_jobs > 1 and command[:2] == ["cargo", "test"]:
-                rc, refusals, binaries = test_binaries(command, repo / root, env)
-                print("::endgroup::", flush=True)
-                if rc == 0:
-                    print(f"{root}: {len(binaries)} test binaries, {test_jobs} at a time", flush=True)
-                    failed = run_binaries(binaries, env, test_jobs)
-                    print(f"::group::{root}: doc tests", flush=True)
-                    doc_rc, _ = run_cargo([*command, "--doc"], repo / root, env)
-                    print("::endgroup::", flush=True)
-                    rc = 1 if failed or doc_rc else 0
-            else:
-                rc, refusals = run_cargo(warnings_soft(command, repo) if name == "clippy" else command, repo / root,
-                                         env)
-                print("::endgroup::", flush=True)
+            rc, refusals = run_cargo(warnings_soft(command, repo) if name == "clippy" else command, repo / root, env)
+            print("::endgroup::", flush=True)
             if rc:
                 red.append(name)
                 if stale_lock_explained(repo, refusals):

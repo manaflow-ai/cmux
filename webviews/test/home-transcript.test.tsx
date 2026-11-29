@@ -199,7 +199,7 @@ test("Normal places all steps above the reply and Messages restores the run card
     reactions: [],
   };
   book.setSteps(run, steps, true);
-  const render = (detail: "messages" | "normal" | "thinking") =>
+  const render = (detail: "messages" | "normal") =>
     act(async () =>
       root!.render(
         <RunsContext.Provider value={{ book, strings, detail, onLoad: () => {}, onOpen: () => {} }}>
@@ -218,15 +218,11 @@ test("Normal places all steps above the reply and Messages restores the run card
   await render("normal");
   const transcript = container.querySelector(".lg-run-transcript")!;
   expect(transcript.textContent).toContain("progress");
-  // Normal draws no reasoning (https://github.com/manaflow-ai/cmux/issues/66574); Thinking does.
-  expect(transcript.textContent).not.toContain("reason");
+  expect(transcript.textContent).toContain("reason");
   expect(transcript.textContent).toContain("report");
-  expect(transcript.querySelectorAll(".lg-run-block")).toHaveLength(4);
+  expect(transcript.querySelectorAll(".lg-run-block")).toHaveLength(5);
   expect(container.querySelector(".lg-run-toggle")).toBeNull();
   expect(container.textContent!.indexOf("progress")).toBeLessThan(container.textContent!.indexOf("Final reply"));
-  await render("thinking");
-  expect(container.querySelector(".lg-run-transcript")!.textContent).toContain("reason");
-  expect(container.querySelector(".lg-run-transcript")!.querySelectorAll(".lg-run-block")).toHaveLength(5);
   await render("messages");
   expect(container.querySelector(".lg-run-transcript")).toBeNull();
   expect(container.querySelector(".lg-run-toggle")).not.toBeNull();

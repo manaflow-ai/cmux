@@ -74,7 +74,7 @@ class PersonaWalk(Bench):
 
     def run(self, ctx: Context) -> None:
         ctx.args.setdefault("worker", "cmux22")
-        res = ctx.fleet_step(HARNESS, [f"mode={ctx.arg('mode', 'p0')}"], ARTIFACT, labels=("measure", "cua-driver-granted"),
+        res = ctx.fleet_step(HARNESS, [f"mode={ctx.arg('mode', 'p0')}"], ARTIFACT, labels=("measure",),
                              timeout=1200, display=True)
         if res.artifact_path is None and res.job_id:  # a walk that hit a wall still packs its report
             got = ctx.workdir / "report.tgz"

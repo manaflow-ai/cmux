@@ -15,16 +15,14 @@ STEP = {"name": "kit", "mode": "test", "worker": None, "args": []}
 def dispatch(env: dict, code: int):
     seen = {}
 
-    def stream(cmd, tag, env=None):
+    def stream(cmd, tag):
         seen["cmd"] = cmd
-        seen["env"] = env
-        return code, "step abcdef0123 still queued\n"
+        return code, "step abc still queued\n"
     with mock.patch.dict(ios_verify.os.environ, env, clear=False), \
             mock.patch.object(ios_verify, "stream", stream), \
             mock.patch.object(ios_verify, "xcode_label", lambda: None), \
             mock.patch.object(ios_verify, "step_key", lambda *a: "k"):
         run = ios_verify.dispatch_step(dict(STEP), "a" * 40, 1, False)
-    dispatch.env = seen["env"]
     return run, seen["cmd"]
 
 
@@ -44,11 +42,6 @@ class QueueTimeout(unittest.TestCase):
     def test_other_exits_keep_their_result(self):
         self.assertEqual(dispatch({"IOS_VERIFY_QUEUE_TIMEOUT_S": "3600"}, 0)[0]["result"], "pass")
         self.assertEqual(dispatch({"IOS_VERIFY_QUEUE_TIMEOUT_S": "3600"}, 1)[0]["result"], "fail")
-
-    def test_step_names_its_pr_to_cmux_ci(self):
-        """The broker route runs a PR head only with its number; a detached checkout has no branch to read it from."""
-        dispatch({}, 0)
-        self.assertEqual(dispatch.env["CMUX_CI_PR"], "1")
 
     def test_bad_values_mean_no_bound(self):
         for raw in ("", "0", "-5", "soon"):

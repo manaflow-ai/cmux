@@ -81,8 +81,6 @@ mod lane;
 #[cfg(test)]
 use lane::prefixed_branch;
 pub(crate) use lane::{branch_prefix, lane_of, push_or_prefixed, push_refusal};
-#[path = "session_move_secret_offer.rs"]
-mod secret_offer;
 #[path = "session_move_snapshot.rs"]
 pub(crate) mod snapshot;
 #[path = "session_move_target_ask.rs"]
@@ -362,8 +360,6 @@ pub(crate) struct MoveArgs {
     pub from_snapshot: bool,
     /// `--as HARNESS`: the chats land on the target's harness HARNESS, one for the same agent.
     pub as_harness: Option<String>,
-    /// `--send-env NAME`: offered to a target lacking it (`session_move_secret_offer.rs`).
-    pub send_env: Vec<String>,
 }
 
 /// Where the chats being moved live: this machine, or (`--from`) a peer this machine reaches
@@ -430,8 +426,6 @@ struct Outcome {
     /// What the move interrupts, as the chat's daemon answered (`session_move_interrupts.rs`);
     /// None from a daemon older than the question.
     interrupts: Option<Value>,
-    /// The recorded env names a start on the target would lack (`target_ask`, RFD 0181 B7).
-    env_lacking: Vec<String>,
 }
 
 impl Outcome {
@@ -452,7 +446,6 @@ impl Outcome {
             error_code: None,
             preflight: preflight::Preflight::default(),
             interrupts: None,
-            env_lacking: Vec::new(),
         }
     }
 }
@@ -538,7 +531,12 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
         }
         // The hub's own reason goes in the message: "not listed" and "not read yet" need
         // different next steps, and `{}` of a context shows only the outer line.
-        Some(hub::resolve(&src, &args.host).await.map_err(|e| hub::unlisted(&args.host, &e))?)
+        Some(hub::resolve(&src, &args.host).await.map_err(|e| {
+            anyhow!(
+                "{} is neither an ssh peer of this daemon nor a machine the team hub lists ({e:#})",
+                args.host
+            )
+        })?)
     } else {
         None
     };
@@ -558,11 +556,6 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
     } else {
         None
     };
-    let from_holder = holders.iter().any(Option::is_some);
-    if let Some(why) = secret_offer::refusal(&args.send_env, from_holder, |k| std::env::var(k).ok())
-    {
-        bail!(why);
-    }
     let mut outcomes = Vec::new();
     let mut rows = Vec::new();
     let mut hub_outcomes = Vec::new();
@@ -585,11 +578,6 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
         }
         let outcome = row.into_outcome();
         if !json_out {
-            let host = outcome.host.as_deref().unwrap_or_default();
-            if let Some(line) = target_ask::lacking_text(&outcome.name, host, &outcome.env_lacking)
-            {
-                eprintln!("{line}");
-            }
             print_outcome(&outcome, args.dry_run);
         }
         hub_outcomes.push(outcome);
@@ -605,7 +593,7 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
                 json!({"sessionId": o.session, "name": o.name, "host": o.host, "cwd": o.cwd,
                        "moved": o.moved, "dryRun": args.dry_run, "carried": o.carried,
                        "error": o.error, "errorCode": o.error_code,
-                       "preflight": o.preflight, "interrupts": o.interrupts, "envLacking": o.env_lacking, "targetSessionId": o.there, "reachable": o.reachable})
+                       "preflight": o.preflight, "interrupts": o.interrupts, "targetSessionId": o.there, "reachable": o.reachable})
             })
             .collect();
         rows.splice(0..0, local_rows);
@@ -786,7 +774,6 @@ pub(crate) async fn move_auto(src: &Client, id: &str, resume_there: bool) -> Res
         slow_ok: false,
         from_snapshot: false,
         as_harness: None,
-        send_env: Vec::new(),
     };
     let peers = src.request("_acpmux/peers", json!({})).await?;
     let mut targets = Targets::new(&args.host, &peers)?;
@@ -990,21 +977,8 @@ async fn move_steps(
         waiting(&o.name, "opening the target's daemon", target_ask::open(&target, &remote)).await?;
     let ask = target_ask::ask(&opened.dst, &id, &info, args.as_harness.as_deref());
     let asked = waiting(&o.name, "asking the target to take it", ask).await;
-    let mut offer = crate::chat_secrets::Offered::default();
     let answer = match asked {
-        Ok(answer) => {
-            if let target_ask::Answer::Takes { lacking } = &answer {
-                if let Some(line) = target_ask::lacking_text(&o.name, &target.name, lacking) {
-                    eprintln!("{line}");
-                }
-                o.env_lacking = lacking.clone();
-                let env = |k: &str| std::env::var(k).ok();
-                let (sent, refused) = secret_offer::offered(&args.send_env, Some(lacking), env);
-                refused.iter().for_each(|r| eprintln!("{}: {r}", o.name));
-                offer = sent;
-            }
-            answer
-        }
+        Ok(answer) => answer,
         Err(e) => {
             o.error_code = target_ask::refusal_code(&e);
             opened.close().await;
@@ -1092,11 +1066,10 @@ async fn move_steps(
         }
     };
     let (record, same_folder) = record;
-    let there = record.get("cwd").and_then(Value::as_str).map(|cwd| super::transfer::There {
-        cwd: cwd.to_owned(),
-        same_folder,
-        offer,
-    });
+    let there = record
+        .get("cwd")
+        .and_then(Value::as_str)
+        .map(|cwd| super::transfer::There { cwd: cwd.to_owned(), same_folder });
     let finished = waiting(
         &name,
         "copying the chat to the target",
@@ -1665,16 +1638,6 @@ fn checkout_of(cwd: &Path) -> Result<Option<Checkout>> {
     Ok(Some(Checkout { top, branch, origin, dirty: !status.is_empty(), default_branch }))
 }
 
-/// `before` (a [`checkout_of`] answer) with its branch and its uncommitted changes read again,
-/// the two that can change while a chat runs: two git calls in place of [`checkout_of`]'s six.
-fn checkout_refreshed(before: Checkout) -> Result<Checkout> {
-    let top = &before.top;
-    let branch = git(top, &["symbolic-ref", "-q", "--short", "HEAD"]).filter(|b| !b.is_empty());
-    let status = git(top, &["status", "--porcelain", "--untracked-files=normal"])
-        .ok_or_else(|| anyhow!("git status failed in {}", top.display()))?;
-    Ok(Checkout { branch, dirty: !status.is_empty(), ..before })
-}
-
 /// Pushes HEAD of `top` to the full ref `dest` on `origin` (`refs/heads/BRANCH`, or a
 /// [`SNAPSHOT_REFS`] one), never forced: a branch that moved on there refuses the move rather
 /// than losing either side. The push names the chat's lane `lane` ([`named`]). Returns the
@@ -2012,13 +1975,13 @@ impl Targets {
         if let Some(t) = &self.here {
             return Ok(t.clone());
         }
-        // A machine a person works at is never a target: a move off one avoids it
-        // (`server/place.rs`). A named one is the caller's choice.
+        // A machine a person works at is never a target: moving there is what a move off one
+        // avoids (`server/place.rs`). A named one is the caller's choice.
         let observer = self.observer.as_deref().unwrap_or(src);
         let verdict = observer
             .request(
                 "_acpmux/place",
-                json!({"work":"agent","offInteractive":true,"outdatedOk":true,"harness":harness}),
+                json!({"work": "agent", "offInteractive": true, "outdatedOk": true}),
             )
             .await?;
         let hosts = verdict.get("hosts").and_then(Value::as_array).cloned().unwrap_or_default();

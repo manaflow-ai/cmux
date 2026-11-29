@@ -237,50 +237,6 @@ for f in acpmux-protocol.json acpmux-abi.surface.json; do
   [[ "$(cat "$ir/$spec/$f")" == new ]] || fail "$f must be blessed"
   grep -q "^fixed: blessed $spec/$f" "$tmp/out" || fail "a blessed $f must be reported"
 done
-# --phone-api regenerates the phone's API contract with cmux-mobile-host's phone_api_contract test (#54186 changed
-# the acpmux protocol at the skipped tier and left phone-api.json stale on feat-cmux-next). A stand-in cargo plays
-# the test: it writes both files, and fails like the compat check when PHONE_BREAK says a break has no rule; then
-# both files are put back and the break is left to a person.
-pa="$tmp/pa"; pdir=cmux-next-ios/rust/crates/cmux-mobile-api
-mkdir -p "$pa/$pdir" "$pa/cmux-next-ios/rust/crates/cmux-mobile-host" "$tmp/pabin"
-printf '[package]\nname = "cmux-mobile-host"\n' > "$pa/cmux-next-ios/rust/crates/cmux-mobile-host/Cargo.toml"
-echo old > "$pa/$pdir/phone-api.json"; echo old > "$pa/$pdir/phone-api.surface.json"
-cat > "$tmp/pabin/cargo" <<'SH'
-#!/bin/sh
-printf '%s\n' "$PWD $CMUX_UPDATE_PHONE_API $*" > "$CARGO_ARGS"
-echo new > crates/cmux-mobile-api/phone-api.json
-if [ -n "$PHONE_BREAK" ]; then
-  echo "thread 'committed_contract_is_generated_and_compatible' panicked at crates/cmux-mobile-host/tests/phone_api_contract.rs:84:5:"
-  exit 101
-fi
-echo new > crates/cmux-mobile-api/phone-api.surface.json
-SH
-chmod +x "$tmp/pabin/cargo"
-git -C "$pa" init -q && git -C "$pa" add -A && git -C "$pa" -c user.name=t -c user.email=t@t commit -qm fixture
-rm -f "$tmp/pa-args"
-CARGO_ARGS="$tmp/pa-args" PATH="$tmp/pabin:$PATH" bash "$FIX" --no-fmt "$pa" > "$tmp/out" 2>&1 || fail "the fixer must succeed without --phone-api"
-[[ ! -e "$tmp/pa-args" ]] || fail "the phone API must be regenerated only with --phone-api"
-PHONE_BREAK=1 CARGO_ARGS="$tmp/pa-args" PATH="$tmp/pabin:$PATH" bash "$FIX" --no-fmt --phone-api "$pa" > "$tmp/out" 2>&1 || fail "the fixer must succeed when the contract test fails"
-[[ -z "$(git -C "$pa" status --porcelain)" ]] || fail "an uncovered phone API break must leave both files as they were"
-grep -q '^left: phone_api_contract fails with CMUX_UPDATE_PHONE_API=1 .*panicked at' "$tmp/out" || fail "an uncovered phone API break must be reported"
-CARGO_ARGS="$tmp/pa-args" PATH="$tmp/pabin:$PATH" bash "$FIX" --no-fmt --phone-api "$pa" > "$tmp/out" 2>&1 || fail "the fixer must succeed regenerating the phone API"
-grep -qx "$pa/cmux-next-ios/rust 1 test --locked -p cmux-mobile-host --test phone_api_contract" "$tmp/pa-args" || fail "the regeneration must be cmux-mobile-host's contract test in cmux-next-ios/rust: $(cat "$tmp/pa-args")"
-for f in phone-api.json phone-api.surface.json; do
-  [[ "$(cat "$pa/$pdir/$f")" == new ]] || fail "$f must be regenerated"
-  grep -q "^fixed: regenerated $pdir/$f" "$tmp/out" || fail "a regenerated $f must be reported"
-done
-# The phoneapi area follows the contract's inputs, including the acpmux spec 5b regenerates in the same run.
-for path in cmux-tui/crates/acpmux/spec/acpmux-protocol.json cmux-tui/spec/sdk-schema.json cmux-next-ios/rust/crates/cmux-mobile-host/src/api.rs cmux-next-ios/rust/Cargo.lock; do
-  grep -qx 'phoneapi=true' <<<"$(bash "$ROOT_DIR/scripts/cmux-next/autofix-areas.sh" <<<"$path")" || fail "$path must turn the phoneapi repair on"
-done
-grep -qx 'phoneapi=false' <<<"$(bash "$ROOT_DIR/scripts/cmux-next/autofix-areas.sh" <<<"cmux-next-ios/rust/crates/cmux-mobile-tailnet/src/lib.rs")" || fail "an unrelated iOS crate must not turn the phoneapi repair on"
-# Both bots pass the phoneapi area on as --phone-api: the pull request's own autofix makes the change carry its
-# contract (#59376 went red at 65a872b1 and b6f7f3ed on another merge's drift), the base autofix is the backstop.
-for wf in cmux-next-pr-autofix.yml cmux-next-base-autofix.yml; do
-  grep -qF 'PHONEAPI: ${{ steps.areas.outputs.phoneapi }}' "$ROOT_DIR/.github/workflows/$wf" || fail "$wf must pass the phoneapi area on"
-done
-grep -qF 'args+=(--phone-api)' "$ROOT_DIR/.github/workflows/cmux-next-pr-autofix.yml" || fail "the PR autofix must run --phone-api"
-grep -qF 'args+=(--phone-api)' "$ROOT_DIR/scripts/cmux-next/base-autofix-repair.sh" || fail "the base repair must run --phone-api"
 # A regenerated settings schema grows schemas/settings/published-keys.txt with cmux-config's writer (step 5c):
 # run 45924857630's schema gate refused a repair for 11 new keys the record lacked. A stand-in cargo plays the
 # writer: it appends NEW_KEY, and fails when KEYS_FAIL says so; then the record is put back and left to a person.

@@ -40,6 +40,7 @@
 .github/workflows/feature-flag-review-drift.yml	report
 .github/workflows/fleet-artifact-cdn.yml	deploy
 .github/workflows/fleet-compile-check.yml	compile-check
+.github/workflows/ios-asc-subscription-records.yml	records
 .github/workflows/ios-streamed-validate.yml	validate
 .github/workflows/merge-freeze.yml	check
 .github/workflows/merge-freeze.yml	expire
@@ -51,6 +52,7 @@
 .github/workflows/nightly-next-train.yml	build
 .github/workflows/nightly-next-train.yml	drive
 .github/workflows/nightly-next-train.yml	pick-train-runner
+.github/workflows/nightly-next-update-e2e.yml	update
 .github/workflows/nightly-next-verdict.yml	write
 .github/workflows/nightly-sign.yml	admit
 .github/workflows/nightly-tag-permission-probe.yml	probe
@@ -60,6 +62,7 @@
 .github/workflows/required-checks-drift.yml	reconcile
 .github/workflows/resolve-runners.yml	resolve
 .github/workflows/resume-nightly-notarization.yml	verify-stapled
+.github/workflows/screen-stream-eval.yml	eval
 .github/workflows/seed-swiftpm-manifests.yml	seed
 .github/workflows/stable-next-rollback.yml	rollback
 .github/workflows/stale-agent-prs.yml	stale-agent-prs

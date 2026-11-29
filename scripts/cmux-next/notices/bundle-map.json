@@ -133,7 +133,7 @@
       "notices": ["first-party", "section:rust-cmux-agent-screen-detection", "section:manual-herdr-agent-detection-plugin", "rust-std", "section:manual-rust-and-zig-standard-libraries"]
     },
     {
-      "path": "Contents/Resources/bin/cmux-cloud-plugin",
+      "path": "Contents/Resources/bin/cmux-cloud",
       "what": "first-party Cloud app server (first-party-apps/cloud/server)",
       "notices": ["first-party", "section:rust-cmux-cloud", "rust-std", "section:manual-rust-and-zig-standard-libraries"]
     },

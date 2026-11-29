@@ -1237,7 +1237,6 @@ class CloudMachineRolloutStep(unittest.TestCase):
         for inventory, flags, message in (
                 ({"commit": "b" * 40, "updated": 3, "update_failed": 0}, {}, "not the channel's"),
                 ({"commit": self.BUILD, "updated": 3, "update_failed": 1}, {}, "1 update-failed"),
-                ({"commit": self.BUILD, "updated": 3, "update_failed": 0, "turns_lost": 2}, {}, "2 turns lost"),
                 ({"commit": self.BUILD, "updated": 0, "update_failed": 0}, {}, "0 of the 1 machines"),
                 ({"commit": self.BUILD, "updated": 2, "update_failed": 0}, {"min_updated": 5}, "2 of the 5"),
                 ({"commit": self.BUILD, "updated": "3", "update_failed": 0}, {}, "not counts"),
@@ -1312,7 +1311,6 @@ class CloudMachineRolloutStep(unittest.TestCase):
                 (None, "no inventory"),
                 ({"commit": "b" * 40, "updated": 3, "update_failed": 0}, "no inventory"),
                 ({"commit": self.BUILD, "updated": 3, "update_failed": 2}, "2 update-failed"),
-                ({"commit": self.BUILD, "updated": 3, "update_failed": 0, "turns_lost": 1}, "1 turns lost"),
                 ({"commit": self.BUILD, "updated": 0, "update_failed": 0}, "0 of the 1"),
                 ({"commit": self.BUILD, "updated": "3", "update_failed": 0}, "no inventory")):
             with self.subTest(inventory=inventory):
@@ -1411,20 +1409,6 @@ class CloudMachineRolloutStep(unittest.TestCase):
         self.assertEqual(self.shares(), (0, 100))
         code, _, err = self.step({"commit": self.BUILD, "updated": 3, "update_failed": 1})
         self.assertEqual(code, channel.HOLD)
-
-    def test_turns_lost_holds_every_ring_and_its_absence_or_zero_does_not(self):
-        """A graceful update cuts no turn (census rollout `turns_lost`): any holds like an update-failed; 0, a missing
-        field (a census from before it) or a value that is not a count changes nothing."""
-        self.assert_ok(self.point(self.ring_build(10, 100)))
-        code, out, err = self.step(self.ok() | {"turns_lost": 1})
-        self.assertEqual(code, channel.HOLD, err)
-        self.assertIn("1 turns lost", err)
-        self.assertFalse(out.exists())
-        for value in (0, None, "3", True):
-            with self.subTest(value=value):
-                inventory = self.ok() if value is None else self.ok() | {"turns_lost": value}
-                code, _, err = self.step(inventory)
-                self.assertEqual(code, 0, err)
 
     def test_a_one_ring_file_steps_as_before(self):
         self.assert_ok(self.point(self.build(pct=10)))

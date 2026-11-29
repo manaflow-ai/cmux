@@ -288,21 +288,7 @@ pub(super) fn resolve(
     if credential.is_empty() {
         return Err("the cmux credential is empty".into());
     }
-    // The person named this API (--cloud-api or the env), and it passed the origin check; a
-    // redirect off it is still checked.
-    let origin = secure_origin(api.trim())?;
-    cmux_egress::allow_named(&origin);
-    Ok((origin, credential))
-}
-
-/// The client a client-session mint and its exec go out on.
-fn http_client() -> Result<reqwest::Client, String> {
-    cmux_egress::client_builder("cmux_tui::cli::cloud_client_session")
-        .default_headers(cmux_build_space::headers().map_err(|e| e.to_string())?)
-        .redirect(reqwest::redirect::Policy::none())
-        .user_agent(concat!("cmux/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|e| e.to_string())
+    secure_origin(api.trim()).map(|origin| (origin, credential))
 }
 
 pub(super) fn run(
@@ -318,7 +304,12 @@ pub(super) fn run(
         .enable_all()
         .build()
         .map_err(|e| e.to_string())?;
-    let client = http_client()?;
+    let client = cmux_egress::client_builder("cmux_tui::cli::cloud_client_session")
+        .default_headers(cmux_build_space::headers().map_err(|e| e.to_string())?)
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(concat!("cmux/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| e.to_string())?;
     let io = |e: std::io::Error| Failed::from(e.to_string());
     // The machine is a handle on this backend and team from here on: no call below names the
     // backend again (lens review 2026-11-05, finding 2).

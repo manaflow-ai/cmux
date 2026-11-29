@@ -33,7 +33,7 @@ Object.assign(scope, replacements);
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { ComposerContext } = await import("../src/agent-session/acpmux/ComposerContext");
-const { createGitHubPicker, useGitHubPicker, githubFolderRepo, githubStatusFromReply, reopenAfterConnect } =
+const { createGitHubPicker, useGitHubPicker, githubFolderRepo, githubStatusFromReply } =
   await import("../src/agent-session/acpmux/githubRepos");
 const { cloudStartFolder } = await import("../src/agent-session/acpmux/cloudRun");
 const { setNativeHost } = await import("../src/agent-session/acpmux/native");
@@ -624,7 +624,7 @@ test("repository search survives an outside click, Back returns, and Escape clos
   }
 });
 
-test("Cloud lists this Mac's folders with the repositories but no typed paths; a Git URL row clones on the machine (cmux#53226, cmux#65405)", async () => {
+test("Cloud lists this Mac's folders with the repositories but no typed paths or Git URLs (cmux#53226)", async () => {
   const gh = host({ "github.status": ready, "github.repos.list": installed });
   rememberAddedRepo({ fullName: "acme/api", private: true }, 2);
   rememberAddedRepo({ fullName: "acme/web", private: false }, 1);
@@ -657,11 +657,10 @@ test("Cloud lists this Mac's folders with the repositories but no typed paths; a
     expect(labels(".acpmux-add-project-palette [data-source]")).toEqual([
       "GitHub repository",
       "Folder on a Cloud machine",
-      "Git URL",
       "Empty project",
     ]);
     expect(source("folders")?.querySelector(".acpmux-source-status")?.textContent).toBe("None yet");
-    expect(source("url")).not.toBeNull();
+    expect(source("url")).toBeNull();
     expect(source("browse")).toBeNull();
     await press(source("folders")!);
     expect(message()).toBe("No Cloud folders yet");
@@ -1892,87 +1891,6 @@ test("Connect to GitHub from Add project opens the palette again on its reposito
     expect(option("acme/web")).toBeDefined();
   } finally {
     await act(async () => root.unmount());
-    uninstall();
-  }
-});
-
-// cmux#55104: "Why is that menu just gone after I press Connect?" The app's own GitHub sheet says where it stands as it
-// goes (on GitHub, finishing), and each step re-reads the status, still not connected: those steps keep the reopen
-// armed, and the palette opens again on the repositories once the app finished the connect.
-const sheetSteps = async (gh: ReturnType<typeof host>) => {
-  const changed = async () => {
-    await act(async () => dom.window.dispatchEvent(new dom.window.Event("cmux-github-changed")));
-    await settle();
-  };
-  gh.answers["github.status"] = status("not_connected", { progress: "on_github" });
-  await changed();
-  gh.answers["github.status"] = status("not_connected", { progress: "finishing" });
-  await changed();
-  gh.answers["github.status"] = status("ready", { repos_scope: "selected", progress: "connected", account: "acme" });
-  gh.answers["github.repos.list"] = installed;
-  await changed();
-  await settle();
-};
-
-test("Connect to GitHub in the app's own sheet opens Add project again on the repositories (cmux#55104)", async () => {
-  const uninstall = installPageKey(doc());
-  const gh = host({ "github.status": status("not_connected"), "github.connect": { opened: true } });
-  const { root } = await renderTray({}, gh.store);
-  try {
-    await openFolderMenu();
-    await openSources();
-    await press(gitHubRow());
-    await press(option("Connect to GitHub")!);
-    // GitHub's sheet takes the keys: the palette closes.
-    await key("Escape");
-    await key("Escape");
-    expect(palette()).toBeNull();
-    await sheetSteps(gh);
-    expect(palette()).not.toBeNull();
-    expect(option("acme/api")).toBeDefined();
-    expect(option("acme/web")).toBeDefined();
-  } finally {
-    await act(async () => root.unmount());
-    uninstall();
-  }
-});
-
-test("reopen waits while GitHub's page is still open, even with GitHub ready (cmux#55104)", () => {
-  const from = githubStatusFromReply(status("ready", { repos_scope: "selected" }));
-  const onGitHub = githubStatusFromReply(status("ready", { repos_scope: "selected", progress: "on_github" }));
-  const connected = githubStatusFromReply(status("ready", { repos_scope: "selected", progress: "connected" }));
-  const cancelled = githubStatusFromReply(status("not_connected"));
-  expect(reopenAfterConnect(from, { status: from })).toBe("wait");
-  expect(reopenAfterConnect(from, { status: onGitHub })).toBe("wait");
-  expect(reopenAfterConnect(from, { status: connected, connecting: true })).toBe("wait");
-  expect(reopenAfterConnect(from, { status: connected })).toBe("reopen");
-  expect(reopenAfterConnect(from, { status: cancelled })).toBe("drop");
-});
-
-test("the native palette stays on its GitHub page through Connect and fills in the repositories (cmux#55104)", async () => {
-  const uninstall = installPageKey(doc());
-  const gh = host({ "github.status": status("not_connected"), "github.connect": { opened: true } });
-  const native = mockProjectPalette();
-  const { root } = await renderTray({}, gh.store);
-  try {
-    await openFolderMenu();
-    await openSources();
-    await native.event({ type: "pick", page: "add", id: "github" });
-    expect(native.model()?.page).toBe("github");
-    await native.event({ type: "pick", page: "github", id: "\0connection" });
-    await settle();
-    expect(gh.calls.at(-1)?.[0]).toBe("github.connect");
-    // GitHub's sheet took the keys: the host steps the palette aside (ProjectPaletteBridge.opensGitHub), so the page
-    // hears no close, and the repositories reach the same session as an update of its GitHub page.
-    await sheetSteps(gh);
-    const shows = native.calls.filter(({ method }) => method === "projectPalette.show");
-    expect(shows).toHaveLength(1);
-    expect(native.calls.some(({ method }) => method === "projectPalette.close")).toBe(false);
-    expect(native.calls.at(-1)).toMatchObject({ method: "projectPalette.update", model: { page: "github" } });
-    expect(native.model()?.rows.map(({ id }) => id)).toEqual(expect.arrayContaining(["acme/api", "acme/web"]));
-  } finally {
-    await act(async () => root.unmount());
-    setNativeHost(undefined);
     uninstall();
   }
 });

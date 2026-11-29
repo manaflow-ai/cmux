@@ -48,8 +48,6 @@ pub mod autocloud_enroll;
 pub mod beads;
 pub mod bg_hook;
 pub mod bg_run;
-#[cfg(unix)]
-pub mod bg_supervisor;
 #[path = "cli/bounded_child.rs"]
 pub(crate) mod bounded_child;
 pub mod build_info;
@@ -74,7 +72,6 @@ pub mod claude_token;
 pub mod cli;
 pub mod cli_caller;
 pub mod client;
-pub(crate) mod client_deadline;
 pub mod clock;
 pub(crate) mod clock_text;
 pub mod close_why;
@@ -115,7 +112,6 @@ pub mod customize_run;
 pub mod cwd_pin;
 pub mod daemon;
 pub(crate) mod daemon_parts;
-pub(crate) mod daemon_pause;
 pub mod daemon_priority;
 pub mod daemon_skew;
 mod dead_temps;
@@ -227,7 +223,6 @@ pub mod idempotency;
 mod job;
 mod joined_model_plane;
 pub mod terminal_autocompact;
-pub mod turns_file;
 #[cfg(test)]
 mod unbuffered_json_reads_tests;
 pub mod working_set;
@@ -315,7 +310,6 @@ pub mod peer;
 pub mod peer_kept_tokens;
 pub mod peer_last_good;
 pub mod peer_link;
-pub(crate) mod state_read_cache;
 // How good a peer's link is (`quality` in `_acpmux/peers`), and RTT-scaled liveness waits.
 pub mod peer_link_quality;
 pub mod perf_trace;
@@ -502,7 +496,6 @@ pub mod turn_attestation;
 pub(crate) mod turn_errors;
 pub(crate) mod uniichat_endpoint;
 pub(crate) mod unread_records;
-pub(crate) mod update_caller;
 pub mod update_inventory;
 pub mod usage_insights;
 pub mod usage_stats;

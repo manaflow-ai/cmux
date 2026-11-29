@@ -107,8 +107,6 @@ cmux-terminal-client = { path = "../cmux-terminal-client", optional = true }
 cmux-git.workspace = true
 # The three-tree sync rule and the synced-revision store (link sync pull, base.rs).
 cmux-sync.workspace = true
-# `cmux link live` (cmux-tui/src/link/sync_cli/live.rs, compiled into this lib too): AutoCloud live two-way sync.
-cmux-live-sync.workspace = true
 cmux-migrate.workspace = true
 cmux-conversation.workspace = true
 cmux-process.workspace = true
@@ -279,9 +277,8 @@ x25519-dalek.workspace = true
 tokio.workspace = true
 # Machine spend readout: one small JSON GET every few minutes from inside a
 # Cloud VM. chatmux-relay already uses reqwest for pairing bootstrap.
-# `stream`: attachment files upload from disk, never read whole. `form`: the Codex OAuth
-# token refresh (`inference_gateway.rs`).
-reqwest = { workspace = true, features = ["stream", "form"] }
+# `stream`: attachment files upload from disk, never read whole.
+reqwest = { workspace = true, features = ["stream"] }
 tempfile = "3"
 rustls.workspace = true
 url.workspace = true

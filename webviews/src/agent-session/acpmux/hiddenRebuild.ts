@@ -14,7 +14,6 @@
 // selection, an open popup, an edited field), and at most once per `MIN_GAP_MS` per tab (sessionStorage), so
 // a chat that keeps streaming rebuilds at most that often.
 
-import { pageDrawn } from "../../pages/shared/drawnAway";
 import { prepareSwap } from "../../pages/shared/swapHandoff";
 import { pageReleaseHold } from "../../pages/shared/webSwap";
 
@@ -66,9 +65,7 @@ export interface HiddenRebuildTimers {
 
 /** Why the page should not rebuild now, or null when it should. */
 export function rebuildBlock(doc: Document, grownFrames: number, minGapMs: number, now: number): string | null {
-  // A page the host keeps drawn out of sight (a parked chat tab) is shown the moment its pane takes it
-  // back: a reload there would show its new document loading (../../pages/shared/drawnAway.ts).
-  if (pageDrawn(doc)) return "shown";
+  if (doc.visibilityState !== "hidden") return "shown";
   if (frames < grownFrames) return "small";
   try {
     const last = Number(doc.defaultView?.sessionStorage.getItem(LAST_REBUILD_KEY) ?? 0);
@@ -114,7 +111,7 @@ export function installHiddenRebuild(doc: Document = document, options: HiddenRe
   };
   const changed = () => {
     clear();
-    if (!pageDrawn(doc)) timer = timers.set(look, hiddenMs);
+    if (doc.visibilityState === "hidden") timer = timers.set(look, hiddenMs);
   };
   doc.addEventListener("visibilitychange", changed);
   changed();

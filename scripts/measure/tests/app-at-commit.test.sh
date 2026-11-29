@@ -58,27 +58,6 @@ app="$(cd "$repo" && source "$lib" && measure_app_at_commit "$whole" t "$root/sc
 [[ "$app" == "$root/whole.app" ]] || { echo "app-at-commit: sparse harness printed '$app'" >&2; exit 1; }
 git -C "$repo" sparse-checkout disable
 
-# A fleet step's source leaves a folder out with "/*" and "!/DIR/" patterns, and its promisor remote (the step's
-# bundle file) is gone once the step is checked out: the build at a commit keeps those patterns instead of
-# lazy-fetching the omitted blobs from nowhere (cmux23, 2026-11-29: "could not fetch ... from promisor remote").
-mkdir -p "$repo/media"; echo design >"$repo/media/round1.md"
-git -C "$repo" add media
-git -C "$repo" commit -q -m media
-media="$(git -C "$repo" rev-parse HEAD)"
-step="$root/step"
-git -C "$repo" config uploadpack.allowFilter true
-git clone -q --no-checkout --filter=blob:none "file://$repo" "$step"
-git -C "$step" config core.sparseCheckout true
-git -C "$step" config core.sparseCheckoutCone false
-mkdir -p "$step/.git/info"; printf '/*\n!/media/\n' >"$step/.git/info/sparse-checkout"
-git -C "$step" -c advice.detachedHead=false checkout -q --detach "$media"
-[[ ! -e "$step/media/round1.md" && -f "$step/webviews/package.json" ]] || { echo "app-at-commit: the step fixture's omit is wrong" >&2; exit 1; }
-git -C "$step" config remote.origin.url "$root/gone.bundle"
-app="$(cd "$step" && source "$lib" && measure_app_at_commit "$media" t "$root/scratch/omit" 2>"$root/omit.err")" \
-  || { echo "app-at-commit: an omit step source did not build: $(tail -n 3 "$root/omit.err")" >&2; exit 1; }
-[[ "$app" == "$root/whole.app" ]] || { echo "app-at-commit: omit step source printed '$app'" >&2; exit 1; }
-[[ ! -e "$root/scratch/omit/media/round1.md" ]] || { echo "app-at-commit: the omitted folder was checked out" >&2; exit 1; }
-
 # A slow build prints progress on the step's stdout even when the caller sends stderr to a file, and the function
 # returns as soon as the build ends (its progress loop does not hold the caller's $(...) open). 2026-11-26: the
 # silent builds of a base/head pair were stopped as hung at the 45-minute limit.

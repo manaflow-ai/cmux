@@ -283,11 +283,7 @@
 :root:is([data-cmux-motion="off"], [data-cmux-motion="reduced"])
   .acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap]))
   + :is(.acpmux-worked, .acpmux-working)
-  .cv-worked.has-divider,
-:root:is([data-cmux-motion="off"], [data-cmux-motion="reduced"])
-  .acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap]))
-  + :is(.acpmux-worked, .acpmux-working)
-  .cv-worked.has-divider::after {
+  :is(.cv-worked.has-divider, .cv-worked.has-divider::after) {
   transition: none;
 }
 

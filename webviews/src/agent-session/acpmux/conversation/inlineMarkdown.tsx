@@ -6,7 +6,7 @@ import { codeSpans } from "../slashCommands";
 import { ForeignFileRef, PathChip, SiblingFileChip, UrlChip } from "../chips/LinkChips";
 import { githubRefLabel } from "../chips/linkChipsModel";
 import { isBareFileName, ReplyFoldersContext } from "../chips/replyFolders";
-import { CodeBroken } from "./softBreaks";
+import { SoftBroken } from "./softBreaks";
 import { codePath, foreignFileId, isTemplatePath, linkPath, pathName, lineOf, relativeCodePath } from "../chips/paths";
 import { StartedSessionChip } from "../started/StartedSessionCard";
 import { CmuxLinkChip } from "../chips/CmuxLinkChip";
@@ -158,7 +158,7 @@ export function renderInline(source: string, outer: InlineOptions = {}): ReactNo
       const path = codePath(inner);
       const code = (
         <code key={k++} className="cv-code">
-          <CodeBroken text={inner} />
+          <SoftBroken text={inner} />
         </code>
       );
       // An agent link or a `HOST/NAME` (sessionRefs.ts): a link to the session when it is the

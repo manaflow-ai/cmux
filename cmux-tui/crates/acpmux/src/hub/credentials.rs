@@ -344,7 +344,7 @@ impl Hub {
         legacy_refresh: bool,
     ) -> Result<Value, RpcError> {
         let session = self.credential_session(id)?;
-        self.credential_serves(&session.read_meta(|m| m.harness.clone()), &credential).await?;
+        self.credential_serves(&session.meta().harness, &credential).await?;
         let stops = session.stops.load(std::sync::atomic::Ordering::SeqCst);
         {
             let _spawn = session.spawn_lock.lock().await;
@@ -403,9 +403,7 @@ impl Hub {
         }
         // A hibernated agent carries nothing either. Start on the held credential before
         // acknowledging delivery, with the ordinary Stop fence and spawn failure handling.
-        if session.status() == SessionStatus::Closed
-            || session.read_meta(|m| m.watching.clone()).is_some()
-        {
+        if session.status() == SessionStatus::Closed || session.meta().watching.is_some() {
             return Err(pending());
         }
         self.child_for_since(&session, stops).await?;
@@ -433,9 +431,6 @@ impl Hub {
         bindings: &std::collections::BTreeSet<&str>,
     ) -> Result<Value, RpcError> {
         self.wait_startup().await;
-        // Agents warmed for these bindings (a Cloud chat's prewarm) end first: none is served to
-        // a start after the withdrawal.
-        self.pool_withdraw_bindings(bindings);
         let matching = self.session_handles().into_iter().filter_map(|session| {
             let binding = session.read_meta(|meta| {
                 meta.credential_connection
@@ -463,7 +458,7 @@ impl Hub {
         binding: Option<&str>,
     ) -> Result<Value, RpcError> {
         #[cfg(unix)]
-        let family = self.credential_family(&session.read_meta(|m| m.harness.clone())).await;
+        let family = self.credential_family(&session.meta().harness).await;
         let _spawn = session.spawn_lock.lock().await;
         let meta = session.meta();
         if binding.is_some() && meta.credential_connection.as_deref() != binding {

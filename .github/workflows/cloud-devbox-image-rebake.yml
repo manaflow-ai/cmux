@@ -137,7 +137,7 @@ jobs:
       # on the open-PR lookup's "API rate limit exceeded" before baking, and a
       # push run is not rerun by lanes, so the bake waited for the next input push.
       - name: Make gh wait out a rate limit
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/gh_budget_wait.sh" --install --job-minutes 360
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/gh_budget_wait.sh" --install
 
       # Read-only, for the open-PR lookup; the job's own token stays contents: read.
       - name: Mint the lookup token

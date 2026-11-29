@@ -49,26 +49,13 @@ jobs:
     environment:
       name: cmux-next-vm-image-dev
       deployment: false
-    # The baseline is the channel's current build on staging, the same for every push until a point moves the channel.
-    # With cancel-in-progress each feat-cmux-next push cancelled the last push's baseline about 1 min in (~1.1k
-    # runner-min/day thrown away, NOW ci_minutes top_cancelled_after_start 11-29), so almost no run kept one and its
-    # verdict could only be red, never regressed. Now a started baseline finishes (GitHub keeps one running and
-    # replaces the pending one, which costs nothing), and a push whose channel build already has a baseline from this
-    # UTC hour reuses it from the cache instead of running the journey again. Leo, 2026-11-27: "de facto, im asking
-    # for 99% fewer minutes of ci time, period."
     concurrency:
       group: cmux-tui-machine-channel-journey-baseline-${{ github.ref }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
-      cancel-in-progress: false
+      cancel-in-progress: true
     timeout-minutes: 15
     permissions:
       contents: read
     steps:
-      # The journey's deadline, from the job's own start: 13 of its 15 min. cloud-journey-ci.sh stops each run before
-      # it and retries only when another run fits, so a slow staging create ends red with its verdict for
-      # machine-channel-settle instead of a 15 min timeout kill with none (12 of these on 2026-11-28/29, e.g. run
-      # 46186513387: a staging retry started at minute 7 and was cancelled mid-journey).
-      - name: Set the journey's deadline
-        run: echo "JOURNEY_DEADLINE_EPOCH=$(( $(date +%s) + 13 * 60 ))" >> "$GITHUB_ENV"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -76,41 +63,16 @@ jobs:
             scripts/cmux-next
             scripts/ci
             Packages/macOS/CmuxNext/Sources/CmuxNextCloudCredentials
-            Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources
             tests/fixtures/model-stub
-      # The build the baseline measures: the commit the channel names now. Unread, the key is empty and the journey
-      # runs as before, with nothing cached.
-      - name: The channel's build, the baseline's key
-        id: channel
-        continue-on-error: true
-        run: |
-          set -euo pipefail
-          curl -fsS --retry 3 --max-time 60 -o "$RUNNER_TEMP/channel.json" "https://files.cmux.com/cmux-tui/channels/cloud-machine.json?journey=$GITHUB_RUN_ID"
-          commit="$(python3 scripts/cmux-next/web-ota-pointer.py verify --pointer "$RUNNER_TEMP/channel.json" \
-            --keys Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources/web-update-keys.json \
-            --purpose cmux-cloud-machine-update --channel cloud-machine --allow-expired | python3 -c 'import json, sys; print(json.load(sys.stdin)["commit"])')"
-          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || exit 0
-          echo "key=machine-channel-journey-baseline-$commit-$(date -u +%Y%m%d%H)" >> "$GITHUB_OUTPUT"
-      - name: A baseline of this build from this hour
-        id: reuse
-        if: steps.channel.outputs.key != ''
-        continue-on-error: true
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: ${{ runner.temp }}/cloud-journey/baseline-test-team/journey.json
-          key: ${{ steps.channel.outputs.key }}
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
-        if: steps.reuse.outputs.cache-hit != 'true'
         shell: bash
         continue-on-error: true
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        if: steps.reuse.outputs.cache-hit != 'true'
         with:
           bun-version: "1.4.4"
           no-cache: true
       - name: Cloud journey (staging), the channel's previous build
-        if: steps.reuse.outputs.cache-hit != 'true'
         env:
           CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
@@ -124,25 +86,6 @@ jobs:
           path: ${{ runner.temp }}/cloud-journey/baseline-test-team/journey.json
           if-no-files-found: ignore
           retention-days: 1
-      # Only a baseline with no failed step is kept: a red one (a staging capacity miss) would hide a regression,
-      # and so a rollback, from every push for the rest of the hour; the next push runs it again instead.
-      - name: Is this baseline green
-        id: green
-        if: steps.channel.outputs.key != '' && steps.reuse.outputs.cache-hit != 'true'
-        continue-on-error: true
-        run: |
-          f="$RUNNER_TEMP/cloud-journey/baseline-test-team/journey.json"
-          [[ -s "$f" ]] || exit 0
-          python3 -I -c 'import json, sys; s = json.load(open(sys.argv[1])).get("steps") or []; sys.exit(0 if s and all(x.get("status") != "fail" for x in s) else 1)' "$f" \
-            && echo "keep=true" >> "$GITHUB_OUTPUT" || true
-      - name: Keep this baseline for the hour's later pushes
-        # Only a feat-cmux-next push's baseline is read again (by that hour's later pushes); a lane ref's copy is not.
-        if: steps.green.outputs.keep == 'true' && github.ref == 'refs/heads/feat-cmux-next'
-        continue-on-error: true
-        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: ${{ runner.temp }}/cloud-journey/baseline-test-team/journey.json
-          key: ${{ steps.channel.outputs.key }}
 
   machine-channel-journey:
     name: Cloud machine channel journey (verdict)
@@ -162,12 +105,6 @@ jobs:
       verdict: ${{ steps.journey.outputs.verdict }}
       commit: ${{ steps.channel.outputs.commit }}
     steps:
-      # The journey's deadline, from the job's own start: 13 of its 15 min. cloud-journey-ci.sh stops each run before
-      # it and retries only when another run fits, so a slow staging create ends red with its verdict for
-      # machine-channel-settle instead of a 15 min timeout kill with none (12 of these on 2026-11-28/29, e.g. run
-      # 46186513387: a staging retry started at minute 7 and was cancelled mid-journey).
-      - name: Set the journey's deadline
-        run: echo "JOURNEY_DEADLINE_EPOCH=$(( $(date +%s) + 13 * 60 ))" >> "$GITHUB_ENV"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -199,7 +136,7 @@ jobs:
           no-cache: true
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: steps.channel.outputs.commit == github.sha
-        continue-on-error: true  # no baseline: a red is red, never regressed, so no rollback (cloud-journey-ci.sh)
+        continue-on-error: true  # no baseline: every red step counts (cloud-journey.ts newReds)
         with:
           name: machine-channel-journey-baseline
           path: ${{ runner.temp }}/cloud-journey/baseline-test-team

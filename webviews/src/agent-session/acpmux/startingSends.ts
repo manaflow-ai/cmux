@@ -6,7 +6,7 @@
 // the order they were sent, each once acpmux took the one before. A refused one comes back to the
 // composer with every prompt behind it, so nothing is lost and nothing goes out of order.
 import type { ComposerAttachment } from "./attachments";
-import { attachedImages, sentRowContent } from "./direct";
+import { attachedImages, sentPromptShape } from "./direct";
 import type { SendGesture } from "./heldPrompt";
 import { carryInline, inlinePlainText } from "./inlinePrompt";
 import type { AcpmuxRow, AcpmuxSnapshot, QueuedPrompt } from "./model";
@@ -180,14 +180,20 @@ export class StartingSends {
 /// The row a starting prompt draws as: the one the chat's client draws for it once it went
 /// (direct.ts `sendNow`, `local-<promptId>`), so it stays the same row, and pending, so the
 /// Thinking line draws under it in its start look (conversation/turns.ts `waiting`).
-/// Its text, pastes, inline parts and images are the ones that row draws (direct/queue.ts `sentRowContent`).
+/// Its text, pastes and inline parts are the ones that row draws (direct.ts `sentPromptShape`).
 function startingRow(send: StartingSend): AcpmuxRow {
+  const { inline, text, pasted } = sentPromptShape(send.text, send.attachments, { dropped: () => false });
   return {
     id: `local-${send.id}`,
     version: 0,
     at: send.at,
     kind: "user",
-    ...sentRowContent(send.text, send.attachments),
+    text,
+    ...(pasted.length ? { pasted } : {}),
+    ...(inline ? { inlineParts: inline.parts } : {}),
+    ...(send.attachments.length
+      ? { images: attachedImages(send.attachments), retryAttachments: send.attachments }
+      : {}),
     pending: true,
     queued: send.id,
   };

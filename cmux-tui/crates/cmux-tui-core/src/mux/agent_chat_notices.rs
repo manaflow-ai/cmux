@@ -353,8 +353,8 @@ impl Mux {
                 && row
                     .surface
                     .is_some_and(|row_surface| tabs.iter().any(|(tab, _)| *tab == row_surface))
-                && (row.title == notice.title && row.body == notice.body
-                    || notice.failure.is_some() && row.title.ends_with("stopped responding"))
+                && row.title == notice.title
+                && row.body == notice.body
         }) {
             return;
         }
@@ -1181,7 +1181,6 @@ fn closes_chat(params: &Value) -> bool {
 fn apply(mux: &Arc<Mux>, before: Option<&Chat>, mut next: Chat, chats: &mut HashMap<String, Chat>) {
     next.notified_turn = before.and_then(|chat| chat.notified_turn.clone());
     next.notified_lost = before.is_some_and(|chat| chat.notified_lost);
-    next.held_turn = before.and_then(|chat| chat.held_turn.clone());
     next.keep_asks(before);
     let waited = before.is_some_and(|chat| chat.indicator == "input");
     let read = before.is_some_and(|chat| chat.unread) && !next.unread;
@@ -1233,10 +1232,6 @@ struct Chat {
     works_below: bool,
     /// The ended turn already notified (or passed over), so it notifies once.
     notified_turn: Option<String>,
-    /// A completed turn whose "finished" waits: acpmux pushed its `lastTurn` while `status` still
-    /// read `running` (it records the turn, then flips the status). A later change that finds the
-    /// chat not running posts it; a newer turn passes it over.
-    held_turn: Option<String>,
     last_message: String,
     last_seq: u64,
     /// The asks of its current wait, by group (asks grouped on one card) or permission id.
@@ -1314,7 +1309,6 @@ impl Chat {
             last_error,
             works_below: summary["subagentsWorkingSince"].is_u64(),
             notified_turn: None,
-            held_turn: None,
             notified_lost: false,
             last_message: summary["lastMessage"]["text"].as_str().unwrap_or_default().to_owned(),
             last_seq: summary["lastSeq"].as_u64().unwrap_or(0),
@@ -1400,24 +1394,15 @@ impl Chat {
         let mut failed_turn_notice_posted = false;
         if let Some((turn, status)) = &self.last_turn
             && !self.works_below
-            && (self.unread
-                || below_ended
-                || ended_now(turn)
-                || self.held_turn.as_ref() == Some(turn))
+            && (self.unread || below_ended || ended_now(turn))
             && self.notified_turn.as_ref() != Some(turn)
         {
-            // The turn is recorded before the chat's status flips, so a change in between reads
-            // `completed` and `running` for a turn nothing follows. It waits (`held_turn`) for
-            // the chat to stop running; a newer turn ending first passes it over (cmux#66105).
-            let held = status == "completed" && self.running;
-            if held {
-                self.held_turn = Some(turn.clone());
-            } else {
-                self.held_turn = None;
-                self.notified_turn = Some(turn.clone());
-            }
+            self.notified_turn = Some(turn.clone());
             match status.as_str() {
-                "completed" if held => {}
+                // The next turn already runs (a queued message, an auto-continue): nothing is
+                // finished yet, so it posts nothing and the turn counts as passed over
+                // (cmux#66105).
+                "completed" if self.running => {}
                 "completed" => notices.push(Notice {
                     event: Some(AgentEvent::TaskComplete),
                     key: format!("done-{turn}"),
@@ -1440,7 +1425,7 @@ impl Chat {
                             subtitle: (code != FailureCode::Other).then(|| code.code().to_owned()),
                             body: short(text, MAX_BODY_CHARS),
                             level: NotificationLevel::Error,
-                            restated: before.is_none(), // a dead daemon's lost notice told it
+                            restated: false,
                             failure: Some(code),
                         });
                     }

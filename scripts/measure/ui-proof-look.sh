@@ -61,70 +61,13 @@ hdiutil detach "$work/mnt" >/dev/null
 app="$work/app/cmux NIGHTLY.app"
 commit="$(plutil -extract CMUXCommit raw -o - "$app/Contents/Info.plist")"
 echo "UPL nightly $nightly commit=$commit"
-# A nightly stamps CMUXCommit with 7 hex, and a short sha cannot be fetched by itself: hot-apply resolves it from
-# this checkout, the bundle, or a fetch of feat-cmux-next (origin, else the public repository).
-if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
-  short="$commit"
-  commit="$(python3 -I "$root/scripts/cmux-next/hot-apply.py" app-commit "$app" --repo "$root" 2>/dev/null \
-    | python3 -I -c 'import json, sys; d = json.load(sys.stdin); print(d["commit"] if d["resolved"] else "")' 2>/dev/null || true)"
-  [[ "$commit" =~ ^[0-9a-f]{40}$ && "$commit" == "$short"* ]] || { echo "UPL cannot resolve the nightly's CMUXCommit $short to a full commit"; exit 3; }
-  echo "UPL nightly commit $short is $commit"
-fi
-
-# A fleet step source has no origin, and hot-verify plan reads origin/feat-cmux-next (fetching it from origin when
-# absent): add origin as the public repository, and seed that ref from the step's own commit, which the controller
-# runs only at a commit on feat-cmux-next or main, so the plan needs no fetch for it.
-if ! git -C "$root" remote get-url origin >/dev/null 2>&1; then
-  git -C "$root" remote add origin https://github.com/manaflow-ai/cmux.git
-  echo "UPL no origin remote: added the public repository"
-fi
-git -C "$root" rev-parse --verify -q refs/remotes/origin/feat-cmux-next >/dev/null \
-  || git -C "$root" update-ref refs/remotes/origin/feat-cmux-next HEAD
-# A fleet step source is a partial clone of a bundle the step removes after checkout, with no origin: any later
-# fetch then lazy-fetches the objects the filter left out (a thin pack's bases) from that bundle and dies
-# ("could not fetch ... from promisor remote", step 0a796e7a). Point a promisor that is gone at the public repository.
-promisor="$(git -C "$root" config --get extensions.partialclone 2>/dev/null || true)"
-if [[ -n "$promisor" ]]; then
-  purl="$(git -C "$root" config --get "remote.$promisor.url" 2>/dev/null || true)"
-  if [[ -z "$purl" && ! -e "$promisor" ]] || [[ -n "$purl" && "$purl" != *://* && ! -e "$purl" ]]; then
-    gone="${purl:-$promisor}"
-    if [[ -z "$purl" ]]; then # the partial clone names the bundle path itself, not a remote
-      filter="$(git -C "$root" config --get remote.origin.partialclonefilter 2>/dev/null || echo blob:none)"
-      git -C "$root" config extensions.partialclone upl-public
-      git -C "$root" config remote.upl-public.promisor true
-      git -C "$root" config remote.upl-public.partialclonefilter "$filter"
-      promisor=upl-public
-    fi
-    git -C "$root" config "remote.$promisor.url" https://github.com/manaflow-ai/cmux.git
-    echo "UPL promisor $gone is gone: lazy fetches go to the public repository"
-  fi
-fi
 
 # The plan against NIGHTLY: what the look will do, and whether a swap carries its build.
-# The step's source is a shallow tree of the step's ref with no origin: measure_merge_base fetches both commits (origin,
-# else the public repository, at depth 1 in a shallow tree, auto-gc off) and deepens until they share a base, which the
-# onto-merge below needs. A hand-rolled origin-then-URL fetch here still died (step 0a796e7a, 2026-11-29).
-# shellcheck source=fetch-commit.sh
-source "$root/scripts/measure/fetch-commit.sh"
-# The plan's own fork (the head's merge base with origin/feat-cmux-next, which hot-verify plan takes as the change's
-# start when the nightly lags) needs the history between the nightly and that fork. In a shallow step source the
-# merge base stopped at the shallow edge and came out as the nightly's commit, so a PR that had merged a newer base
-# planned every commit since the nightly as its change and was refused for their FFI (cmux#67096, step 902ad4ca).
-# All history since a day before the nightly's commit, for the head and the tip, makes that merge base exact; it runs
-# before measure_merge_base so a deeper fork that needs older history is still fetched after it.
-if [[ "$(git -C "$root" rev-parse --is-shallow-repository)" == true ]]; then
-  tip="$(git -C "$root" rev-parse --verify -q 'refs/remotes/origin/feat-cmux-next^{commit}' || true)"
-  measure_fetch_commit "$root" "$commit" 2>>"$out/fetch.err" || true
-  since="$(python3 -I -c 'import sys, datetime; print(datetime.datetime.fromtimestamp(int(sys.argv[1]) - 86400, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))' \
-    "$(git -C "$root" show -s --format=%ct "$commit" 2>/dev/null || date +%s)")"
-  git -C "$root" -c gc.auto=0 -c maintenance.auto=false fetch -q --no-tags --no-recurse-submodules \
-    --shallow-since="$since" origin "$head" ${tip:+"$tip"} 2>>"$out/fetch.err" \
-    && echo "UPL history since $since fetched for the head's own fork" \
-    || echo "UPL could not fetch history since $since; the plan's own fork may stop at the shallow edge"
-fi
-fork="$(measure_merge_base "$root" "$commit" "$head" 2>"$out/fetch.err")" \
-  || { echo "UPL cannot fetch $commit and $head with a shared history:"; cat "$out/fetch.err"; exit 3; }
-echo "UPL merge base of the nightly commit and the head: $fork"
+for sha in "$commit" "$head"; do
+  git -C "$root" cat-file -e "$sha^{commit}" 2>/dev/null || git -C "$root" fetch -q --no-tags origin "$sha" \
+    || git -C "$root" fetch -q --no-tags https://github.com/manaflow-ai/cmux.git "$sha" || { echo "UPL cannot fetch $sha"; exit 3; }
+done
+git -C "$root" merge-base "$commit" "$head" >/dev/null 2>&1 || git -C "$root" fetch -q --no-tags --unshallow origin 2>/dev/null || true
 python3 "$hv" plan --source "sha:$head" --app "$app" --json >"$out/plan.json" 2>"$out/plan.err" || { cat "$out/plan.err"; exit 3; }
 read -r carried onto rust <<<"$(python3 -I - "$out/plan.json" "$head" <<'PY'
 import json, sys
@@ -141,6 +84,7 @@ echo "UPL-PLAN $(python3 -I -c 'import json,sys; p=json.load(open(sys.argv[1]));
 if [[ "$onto" == "$head" ]] && ! git -C "$root" merge-base --is-ancestor "$commit" "$head"; then
   # No daemon_from (no rust layer): the change's own commits onto the nightly's commit, by the look's recipe
   # (hot-verify.py onto_app), so the swapped Swift lacks nothing NIGHTLY has.
+  fork="$(git -C "$root" merge-base "$commit" "$head")" || { echo "UPL no merge base of $commit and $head"; exit 3; }
   tree="$(git -C "$root" merge-tree --write-tree --no-messages --merge-base="$fork" "$commit" "$head")" \
     || { echo "UPL the change does not apply cleanly onto the nightly's commit $commit"; exit 3; }
   stamp="$(git -C "$root" show -s --format=%ct "$head")"

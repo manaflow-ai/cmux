@@ -195,17 +195,6 @@ class PerChangedLine(RatchetCase):
         code, err = self.judge([hit("alpha", "crates/alpha/src/mod.rs", 840)], {"crates/alpha/src/mod.rs"}, None)
         self.assertEqual(code, 1, err)
 
-    def test_a_lib_hit_reached_through_dot_dot_is_charged_to_the_change_that_edited_its_line(self):
-        # cmux-tui-lib (#60340) builds ../cmux-tui/src, so clippy names its hits through `..`; git does not.
-        code, err = self.judge([hit("alpha", "crates/alpha/../alpha-src/src/mod.rs", 13)],
-                               {"crates/alpha-src/src/mod.rs"}, {"crates/alpha-src/src/mod.rs": frozenset({13})})
-        self.assertEqual(code, 1, err)
-
-    def test_a_dot_dot_hit_in_a_touched_file_counts_under_the_file_rule(self):
-        code, err = self.judge([hit("alpha", "/w/cmux-tui/crates/alpha/../alpha-src/src/mod.rs", 840)],
-                               {"crates/alpha-src/src/mod.rs"}, None)
-        self.assertEqual(code, 1, err)
-
     def test_changed_lines_reads_head_line_numbers_of_added_and_edited_lines(self):
         import subprocess
         repo = self.tmp / "repo"

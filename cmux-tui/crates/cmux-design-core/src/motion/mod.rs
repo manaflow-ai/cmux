@@ -5,10 +5,8 @@
 //! Ops: `motion.NAME` (see [`call`]).
 
 pub mod color_transition;
-pub mod path;
 pub mod policy;
 pub mod scene;
-pub mod schedules;
 pub mod spring;
 pub mod tokens;
 
@@ -183,139 +181,8 @@ struct ColorRequest {
     to: [f64; 4],
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PathRequest {
-    #[serde(default)]
-    position: path::Point,
-    #[serde(default)]
-    size: path::Point,
-    key_path: String,
-    #[serde(default)]
-    now: f64,
-    #[serde(default)]
-    animations: Vec<path::Animation>,
-    #[serde(default)]
-    times: Vec<f64>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PathTimesRequest {
-    #[serde(default)]
-    start: f64,
-    #[serde(default)]
-    end: f64,
-    #[serde(default)]
-    count: i64,
-    #[serde(default)]
-    seconds: f64,
-    frames_per_second: Option<f64>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct KeyframesRequest {
-    count: usize,
-    times: Vec<f64>,
-    #[serde(default)]
-    discrete: bool,
-    #[serde(default)]
-    steps: Vec<usize>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct FrameProgressRequest {
-    jump: Option<f64>,
-    /// `[outsideBefore, outsideFinal]` per frame.
-    frames: Vec<[f64; 2]>,
-    #[serde(default)]
-    moving: i64,
-    #[serde(default)]
-    tabs: path::TravelSummary,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct TravelRequest {
-    samples: Vec<path::TraceSample>,
-    name: String,
-    #[serde(default)]
-    after: f64,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ChangeRequest {
-    change: path::MotionChange,
-}
-
-/// `motion.path.*` (MotionPath.swift, MotionFrameProgress.swift, MotionTravelSummary.swift,
-/// MotionChanges.swift).
-fn path_call(name: &str, request: &Value) -> OpResult {
-    match name {
-        "values" | "offsets" => {
-            let r: PathRequest = parse(request)?;
-            let p = path::MotionPath::new(
-                r.position,
-                r.size,
-                &r.key_path,
-                r.now,
-                &r.animations,
-                path::ValueKind::of,
-            );
-            let values: Vec<path::Point> = if name == "values" {
-                r.times.iter().map(|t| p.value(*t)).collect()
-            } else {
-                r.times.iter().map(|t| p.offset(*t)).collect()
-            };
-            reply(&json!({
-                "model": p.model,
-                "isExact": p.is_exact,
-                "end": p.end(),
-                "movesAfterNow": p.moves(r.now),
-                "values": values,
-            }))
-        }
-        "kind" => reply(&path::ValueKind::of(request)),
-        "times" => {
-            let r: PathTimesRequest = parse(request)?;
-            reply(&path::times(r.start, r.end, r.count))
-        }
-        "sampleCount" => {
-            let r: PathTimesRequest = parse(request)?;
-            reply(&path::sample_count(r.seconds, r.frames_per_second.unwrap_or(120.)))
-        }
-        "keyframes" => {
-            let r: KeyframesRequest = parse(request)?;
-            reply(&path::keyframes(r.count, &r.times, r.discrete, &r.steps))
-        }
-        "frameProgress" => {
-            let r: FrameProgressRequest = parse(request)?;
-            let mut progress = path::FrameProgress::new(r.jump);
-            for [before, last] in r.frames {
-                progress.add(before, last);
-            }
-            reply(&json!({ "progress": progress, "fields": progress.fields(r.moving, &r.tabs) }))
-        }
-        "travelSummary" => {
-            let r: TravelRequest = parse(request)?;
-            reply(&path::TravelSummary::new(&r.samples, &r.name, r.after))
-        }
-        "changeNotification" => {
-            let r: ChangeRequest = parse(request)?;
-            reply(&path::change_notification(r.change))
-        }
-        _ => Err(OpError::Unknown),
-    }
-}
-
 /// Runs `motion.NAME`.
 pub fn call(name: &str, request: &Value) -> OpResult {
-    if let Some(name) = name.strip_prefix("path.") {
-        return path_call(name, request);
-    }
     match name {
         "tokens" => reply(&tokens::table()),
         "spring.admitted" => {
@@ -438,7 +305,7 @@ pub fn call(name: &str, request: &Value) -> OpResult {
             let r: ColorRequest = parse(request)?;
             reply(&r.transition.mix(r.from, r.to, r.t))
         }
-        _ => schedules::call(name, request),
+        _ => Err(OpError::Unknown),
     }
 }
 

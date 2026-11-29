@@ -80,7 +80,13 @@ function parkRow(
     const getPauseState = providers.getPauseState!;
     const providerVmId = row.providerVmId;
     const previous = addressReleaseFromMetadata(row.providerMetadata);
-    if (!providerVmId || !parkable(row, previous, env)) return "skipped" as Outcome;
+    if (!providerVmId) return "skipped" as Outcome;
+    if (previous && previous.state !== "parking") return "skipped" as Outcome;
+    if (!previous && addressReleaseIneligibleReason(row, isSandboxRunVm(row)) !== null) return "skipped" as Outcome;
+    // The same shape recordOwnedSnapshot writes and the restore checks.
+    if (!previous && !addressReleaseRestorable(row.billingPlanId, snapshotResourceReservation(row.providerMetadata, null), env)) {
+      return "skipped" as Outcome;
+    }
 
     const state = yield* getPauseState(row.provider, providerVmId);
     if (previous && state === "destroyed") {
@@ -126,18 +132,6 @@ function parkRow(
     yield* providers.destroy(row.provider, providerVmId, undefined, { strict: true });
     return (yield* markParked(writeRelease, row, providerVmId, release, now)) ? "parked" as Outcome : "skipped" as Outcome;
   });
-}
-
-/** Whether a row may start (or finish) a park: a `parking` row always may; a new one must be eligible and restorable. */
-function parkable(
-  row: CloudVmRow,
-  previous: VmAddressRelease | null,
-  env: Readonly<Record<string, string | undefined>>,
-): boolean {
-  if (previous) return previous.state === "parking";
-  if (addressReleaseIneligibleReason(row, isSandboxRunVm(row)) !== null) return false;
-  // The same shape recordOwnedSnapshot writes and the restore checks.
-  return addressReleaseRestorable(row.billingPlanId, snapshotResourceReservation(row.providerMetadata, null), env);
 }
 
 function markParked(

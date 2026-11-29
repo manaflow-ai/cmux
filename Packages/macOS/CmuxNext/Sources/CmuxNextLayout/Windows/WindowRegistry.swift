@@ -103,6 +103,9 @@ public struct WindowRegistry: Equatable, Sendable {
     /// Workspaces of closed incognito windows until the daemons stop
     /// reporting them: reconcile never gives them to a window.
     public private(set) var discarding: Set<String> = []
+    /// Window lists `reconcile` and `order(like:)` sorted (a list already in the daemons' order is kept as it is, one
+    /// walk, no sort): a test's count that a new workspace sorts no window again. Not part of `==`.
+    public private(set) var sortedLists = 0
 
     public init(windows: [Window] = []) {
         self.windows = windows
@@ -192,46 +195,157 @@ public struct WindowRegistry: Equatable, Sendable {
         return problems
     }
 
-    // MARK: Transitions (cmux-layout-reducer `window_registry.rs`, op `registry_apply`; schemas/window-registry/vectors.json)
+    // MARK: Lifecycle
 
-    /// Registers a new open window owning `workspaceIDs` (taken from their current owners), most recent; one opened
-    /// `behind` the others (never key) is the least recent, so the key window stays first (cx-ppw2w). A known id moves
-    /// them in. With no workspaces nothing is registered. Workspaces of incognito windows make it incognito; a mix of
-    /// both kinds, or normal workspaces for a window marked incognito, opens nothing.
+    /// Registers a new open window owning `workspaceIDs` (taken from their
+    /// current owners) and makes it the most recent; a window opened
+    /// `behind` the others (never key) is the least recent instead, so the
+    /// key window stays first (cx-ppw2w). With no workspaces
+    /// nothing is registered: a window without one does not exist.
+    /// Workspaces taken from incognito windows make the new window
+    /// incognito; a mix of both kinds, or normal workspaces for a window
+    /// marked incognito, opens nothing.
     @discardableResult
     public mutating func openWindow(id: String, workspaceIDs: [String] = [], frame: CGRect? = nil, display: String? = nil,
-                                    behind: Bool = false) -> Changes {
-        run(Action(kind: "openWindow", id: id, workspaceIds: workspaceIDs, frame: frame.map(Self.frame), display: display,
-                   behind: .flag(behind)))
+                             behind: Bool = false) -> Changes {
+        guard window(id) == nil else { return move(workspaceIDs, to: id) }
+        guard !workspaceIDs.isEmpty else { return Changes() }
+        let kinds = Set(workspaceIDs.compactMap { owner(of: $0).map(isIncognito) })
+        if kinds.count > 1 || (isIncognito(id) && kinds == [false]) { return Changes() }
+        if kinds == [true] { incognito.insert(id) }
+        var changes = Changes()
+        let taken = detach(workspaceIDs)
+        windows.append(Window(id: id, workspaceIDs: taken, frame: frame, display: display))
+        if behind { recency.append(id) } else { recency.insert(id, at: 0) }
+        changes.moved[id] = taken
+        changes.emptied = closeEmptied()
+        return changes
     }
 
-    /// The user closed `id`. A normal window closes like a browser window (cx-gzh.9.3): kept, closed, with its
-    /// workspaces, as one closed `window` group Cmd-Shift-T reopens whole; what another open window also lists stays
-    /// there, owned by the first such window. With `keepsGroup` false (no window records) a non-last window's
-    /// workspaces move to the most recent other open window. An incognito window closes for good, its workspaces
-    /// `discarded`.
+    /// The user closed `id`. A normal window closes like a browser window
+    /// (cx-gzh.9.3): kept, closed, with its workspaces (still running), as one
+    /// closed `window` group that Cmd-Shift-T reopens whole. With `keepsGroup`
+    /// false (no window records, so no group) a non-last window's workspaces
+    /// move to the most recent other open window. An incognito window closes
+    /// for good, and its workspaces are `discarded`.
     @discardableResult
     public mutating func close(_ id: String, keepsGroup: Bool = true) -> Changes {
-        run(Action(kind: "close", id: id, keepsGroup: keepsGroup))
+        guard let index = windows.firstIndex(where: { $0.id == id }) else { return Changes() }
+        if isIncognito(id) {
+            var changes = Changes()
+            changes.discarded = windows[index].workspaceIDs
+            discarding.formUnion(changes.discarded)
+            remove(id)
+            return changes
+        }
+        if !keepsGroup, let heir = mostRecentOpen(excluding: [id]) {
+            return merge(id, into: heir)
+        }
+        // A closing window is one view less: what another open window also lists stays there, now owned by the first
+        // such window, and never joins the closed group; the closed window lists no guest. Left with nothing, it is gone.
+        var changes = handOverShared(of: id)
+        guard let closing = windows.firstIndex(where: { $0.id == id }) else { return changes }
+        guard !windows[closing].workspaceIDs.isEmpty else {
+            remove(id)
+            changes.emptied.append(id)
+            return changes
+        }
+        windows[closing].isOpen = false
+        activate(id) // a Dock click or a relaunch brings back the last window closed
+        return changes
     }
 
-    /// Closed window `id`'s group was deleted: its workspaces move to the most recent open window of its kind, else it
-    /// opens again (never hidden).
+    /// Closed window `id`'s group was deleted: its workspaces move to the most
+    /// recent open window of its kind, else it opens again (never hidden).
     @discardableResult
-    public mutating func releaseClosed(_ id: String) -> Changes { run(Action(kind: "releaseClosed", id: id)) }
+    public mutating func releaseClosed(_ id: String) -> Changes {
+        guard let window = window(id), !window.isOpen else { return Changes() }
+        guard let heir = mostRecentOpen(excluding: [id], incognito: isIncognito(id)) else {
+            _ = reopen(id: id)
+            return Changes()
+        }
+        return merge(id, into: heir)
+    }
+
+    /// Window `id` stops being a view (it closes): each workspace it owns that another open window lists as a guest
+    /// is owned by the first such window from now on, and `id` lists none of its own guests any more.
+    private mutating func handOverShared(of id: String) -> Changes {
+        var changes = Changes()
+        guard let closing = window(id) else { return changes }
+        var next = windows
+        for workspace in closing.ownedIDs {
+            guard let heir = next.firstIndex(where: { $0.id != id && $0.isOpen && $0.guests.contains(workspace) }) else { continue }
+            next[heir].guests.remove(workspace)
+            changes.moved[next[heir].id, default: []].append(workspace)
+        }
+        let handed = Set(changes.moved.values.joined())
+        if let index = next.firstIndex(where: { $0.id == id }) {
+            let dropped = handed.union(next[index].guests)
+            next[index].workspaceIDs.removeAll { dropped.contains($0) }
+            next[index].guests = []
+        }
+        // A view of a handed-over workspace in a third window stays a guest of its new owner.
+        windows = next
+        return changes
+    }
 
     /// Opens window `id` as a view only: it lists `guests`, workspaces other open normal windows own, and owns none
-    /// (Open Space in New Window). Nothing moves. With no such workspace, or for a known id, nothing opens.
-    public mutating func openView(id: String, guests: [String]) { _ = run(Action(kind: "openView", id: id, guests: guests)) }
+    /// (Open Space in New Window on a space whose workspaces another window shows). Nothing moves. With no such
+    /// workspace, or for a known id, nothing opens.
+    public mutating func openView(id: String, guests: [String]) {
+        guard window(id) == nil else { return }
+        var seen = Set<String>()
+        let shared = guests.filter { workspace in
+            guard let owner = owners[workspace], !isIncognito(owner), self.window(owner)?.isOpen == true else { return false }
+            return seen.insert(workspace).inserted
+        }
+        guard !shared.isEmpty else { return }
+        var view = Window(id: id, workspaceIDs: shared)
+        view.guests = seen
+        windows.append(view)
+        recency.insert(id, at: 0)
+    }
 
-    /// Makes open window `id` list exactly `guests` as its guests (the workspaces of its current space another open
-    /// window owns), keeping the ones it owns. Only lists change, never which windows exist.
-    public mutating func setGuests(_ guests: [String], of id: String) { _ = run(Action(kind: "setGuests", id: id, guests: guests)) }
+    /// Makes window `id` list exactly `guests` as its guests (the workspaces of its current space that another open
+    /// window owns), keeping the ones it owns. Ids `id` owns, that no other window owns, or of a closed or unknown
+    /// window are skipped. Only lists change, never which windows exist: a window that owns nothing keeps the guests it
+    /// has when the new set is empty (a window lists at least one workspace; the next transition that gives it one, or
+    /// closes it, sets them again).
+    public mutating func setGuests(_ guests: [String], of id: String) {
+        guard let index = windows.firstIndex(where: { $0.id == id }), windows[index].isOpen else { return }
+        let wanted = Set(guests.filter { workspace in owners[workspace].map { $0 != id } ?? false })
+        guard wanted != windows[index].guests else { return }
+        var window = windows[index]
+        let left = window.guests.subtracting(wanted)
+        window.workspaceIDs.removeAll { left.contains($0) }
+        var listed = Set(window.workspaceIDs)
+        for workspace in guests where wanted.contains(workspace) && listed.insert(workspace).inserted { window.workspaceIDs.append(workspace) }
+        guard !window.workspaceIDs.isEmpty else { return }
+        window.guests = wanted
+        windows[index] = window
+    }
 
-    /// Opens the most recent closed window again (Dock click, Show cmux). Returns its id, or nil when none is closed.
+    /// Moves every workspace of `id` into `heir` and removes `id`.
+    private mutating func merge(_ id: String, into heir: String) -> Changes {
+        var changes = Changes()
+        let orphans = window(id)?.ownedIDs ?? []
+        _ = detach(orphans, to: heir) // `heir` may list them as guests: it owns them now
+        remove(id)
+        if !orphans.isEmpty, let heirIndex = windows.firstIndex(where: { $0.id == heir }) {
+            windows[heirIndex].workspaceIDs += orphans
+            changes.moved[heir] = orphans
+        }
+        return changes
+    }
+
+    /// Opens the most recent closed window again (Dock click, Show cmux).
+    /// Returns its id, or nil when none is closed.
     public mutating func reopen() -> String? {
-        let reply: (changes: Changes, value: String?)? = apply(Action(kind: "reopen"))
-        return reply?.value
+        guard let id = recency.first(where: { id in window(id)?.isOpen == false && !isIncognito(id) }),
+              let index = windows.firstIndex(where: { $0.id == id }) else { return nil }
+        windows[index].isOpen = true
+        activate(id)
+        return id
     }
 
     /// Marks restored window `id` open or closed (a relaunch keeps a closed
@@ -244,8 +358,10 @@ public struct WindowRegistry: Equatable, Sendable {
     /// Opens closed window `id` again (Reopen Closed of its `window` group).
     /// False when it is not a closed window of this app.
     public mutating func reopen(id: String) -> Bool {
-        let reply: (changes: Changes, value: Bool)? = apply(Action(kind: "reopenId", id: id))
-        return reply?.value ?? false
+        guard let index = windows.firstIndex(where: { $0.id == id }), !windows[index].isOpen else { return false }
+        windows[index].isOpen = true
+        activate(id)
+        return true
     }
 
     public mutating func activate(_ id: String) {
@@ -263,36 +379,120 @@ public struct WindowRegistry: Equatable, Sendable {
         if let display { windows[index].display = display }
     }
 
-    /// Moves `workspaceIDs` into window `id`, before `anchor` when it is already there (else appended). Windows left
-    /// empty close. Nothing moves across incognito and normal windows (`crossesIncognito`).
+    // MARK: Membership
+
+    /// Moves `workspaceIDs` into window `id`, before `anchor` when it is
+    /// already there (else appended). Windows left empty close.
     @discardableResult
+    /// Nothing moves across incognito and normal windows (`crossesIncognito`).
     public mutating func move(_ workspaceIDs: [String], to id: String, before anchor: String? = nil) -> Changes {
-        run(Action(kind: "move", id: id, workspaceIds: workspaceIDs, anchor: anchor))
+        guard window(id) != nil, !workspaceIDs.isEmpty, !crossesIncognito(workspaceIDs, to: id) else { return Changes() }
+        var changes = Changes()
+        let taken = detach(workspaceIDs, to: id)
+        guard let index = windows.firstIndex(where: { $0.id == id }) else { return changes }
+        let slot = anchor.flatMap { windows[index].workspaceIDs.firstIndex(of: $0) } ?? windows[index].workspaceIDs.endIndex
+        windows[index].workspaceIDs.insert(contentsOf: taken, at: slot)
+        changes.moved[id] = taken
+        changes.emptied = closeEmptied()
+        return changes
     }
 
-    /// Brings membership in line with the daemons: drops `dead` workspaces (known gone; one whose machine is still
-    /// connecting is not dead), orders each window like `live`, and gives orphans to their `placements` window (an
-    /// open one takes it, an unregistered one opens with it, behind the others when in `behind`, cx-ppw2w); other
-    /// orphans go to the most recent open window, else the most recent normal one, else `fallbackWindow`. `held`
-    /// orphans stay unowned this time. Windows left empty close.
+    /// Brings membership in line with the daemons: drops `dead` workspaces
+    /// (known gone; a workspace whose machine is still connecting is not
+    /// dead, so its window survives relaunch), orders each window like
+    /// `live`, and gives orphans (created by a drag, the CLI, another
+    /// device) to their `placements` window: an open one takes it, an
+    /// unregistered one opens with it (a new window waiting for the
+    /// workspace it was created for, so it never shows empty). Other orphans
+    /// go to the most recent open window, else the most recent (closed)
+    /// one, else `fallbackWindow`. `held` orphans stay unowned this time.
+    /// A new placement window in `behind` opens behind the others, so it is
+    /// the least recent (cx-ppw2w). Windows left empty close.
     @discardableResult
     public mutating func reconcile(live: [String], dead: Set<String>, placements: [String: String] = [:], held: Set<String> = [],
-                                   behind: Set<String> = [], fallbackWindow: String) -> Changes {
-        run(Action(kind: "reconcile", behind: .ids(behind.sorted()), live: live, dead: dead.sorted(), placements: placements,
-                   held: held.sorted(), fallbackWindow: fallbackWindow))
+                            behind: Set<String> = [], fallbackWindow: @autoclosure () -> String) -> Changes {
+        var changes = Changes()
+        let rank = Dictionary(live.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        var pruned = windows
+        for index in pruned.indices {
+            // No dead workspace (Cmd-N, a join): the list keeps its storage, so `windows`' compare is O(windows).
+            let kept = dead.isEmpty ? pruned[index].workspaceIDs : pruned[index].workspaceIDs.filter { !dead.contains($0) }
+            pruned[index].workspaceIDs = kept.merged(adding: [], rank: rank, sorts: &sortedLists)
+            if !pruned[index].guests.isEmpty { pruned[index].guests.subtract(dead) }
+        }
+        windows = pruned
+        if !discarding.isEmpty { discarding = discarding.intersection(live).subtracting(dead) }
+        // Read in place: no set of every owned id per reconcile.
+        let owners = owners, discarding = discarding
+        func owned(_ id: String) -> Bool { owners[id] != nil || discarding.contains(id) }
+        // Each heir takes its orphans in one merge (one sort per window, not
+        // one per orphan); the result is the same, every orphan is ranked.
+        var heirs: [String] = []
+        for orphan in live where !owned(orphan) && !held.contains(orphan) {
+            let claimed = placements[orphan].flatMap { placementWindow($0, behind: behind.contains($0)) }
+            let heir = claimed ?? mostRecentOpen() ?? recency.first { !isIncognito($0) } ?? register(fallbackWindow())
+            guard window(heir) != nil else { continue }
+            if changes.moved[heir] == nil { heirs.append(heir) }
+            changes.moved[heir, default: []].append(orphan)
+        }
+        if !heirs.isEmpty {
+            var grown = windows
+            for heir in heirs {
+                guard let index = grown.firstIndex(where: { $0.id == heir }), let orphans = changes.moved[heir] else { continue }
+                grown[index].workspaceIDs = grown[index].workspaceIDs.merged(adding: orphans, rank: rank, sorts: &sortedLists)
+            }
+            windows = grown
+        }
+        changes.emptied = closeEmptied()
+        return changes
     }
 
-    /// A gather (Move Space to This Window): `move`s `workspaceIDs` into window `id`, then removes those of `givers`
-    /// that own no workspace any more (a window left listing only guests does not stay open for them). A view that
-    /// never owned one (`openView`) is no giver and stays.
+    /// A gather (Move Space to This Window): `move`s `workspaceIDs` into window `id`, then removes those of `givers` (the
+    /// windows that owned them) that own no workspace any more, as `closeEmptied` does with an empty one: a window left
+    /// listing only guests (another window's workspaces it shows) does not stay open for them. A view that never owned
+    /// one (`openView`) is no giver and stays.
     @discardableResult
     public mutating func gather(_ workspaceIDs: [String], to id: String, from givers: [String]) -> Changes {
-        run(Action(kind: "gather", id: id, workspaceIds: workspaceIDs, givers: givers))
+        var changes = move(workspaceIDs, to: id)
+        let emptied = givers.filter { $0 != id && window($0)?.ownedIDs.isEmpty == true }
+        for giver in emptied { remove(giver) }
+        changes.emptied += emptied
+        return changes
     }
 
-    /// Orders each window's workspaces like `live` (the daemons' order); workspaces not in it keep their place after
-    /// the ordered ones.
-    public mutating func order(like live: [String]) { _ = run(Action(kind: "order", live: live)) }
+    /// Orders each window's workspaces like `live` (the daemons' order);
+    /// workspaces not in it keep their place after the ordered ones.
+    public mutating func order(like live: [String]) {
+        let rank = Dictionary(live.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        var ordered = windows
+        for index in ordered.indices { ordered[index].workspaceIDs = ordered[index].workspaceIDs.merged(adding: [], rank: rank, sorts: &sortedLists) }
+        if ordered != windows { windows = ordered }
+    }
+
+    // MARK: Internals
+
+    /// Takes `ids` from the windows that own them and from `destination` (which lists them as its own next); returns
+    /// them in the given order, without duplicates. Another window that lists one as a guest keeps it: only its owner
+    /// changes, so a window that is a view of a space does not close because a workspace it shows moved.
+    private mutating func detach(_ ids: [String], to destination: String? = nil) -> [String] {
+        var unique: [String] = []
+        var set = Set<String>()
+        for id in ids where set.insert(id).inserted { unique.append(id) }
+        var detached = windows
+        for index in detached.indices {
+            let kept = detached[index].id == destination ? [] : detached[index].guests
+            detached[index].workspaceIDs.removeAll { set.contains($0) && !kept.contains($0) }
+            if detached[index].id == destination { detached[index].guests.subtract(set) }
+        }
+        windows = detached
+        return unique
+    }
+
+    private mutating func remove(_ id: String) {
+        windows.removeAll { $0.id == id }
+        recency.removeAll { $0 == id }
+        incognito.remove(id)
+    }
 
     /// Workspaces of incognito windows from a run that ended without
     /// closing them (a crash): no window takes them while they close.
@@ -306,91 +506,58 @@ public struct WindowRegistry: Equatable, Sendable {
         incognito.insert(id)
     }
 
-    // MARK: The JSON channel
-
-    @discardableResult
-    private mutating func run(_ action: Action) -> Changes {
-        let reply: (changes: Changes, value: String?)? = apply(action)
-        return reply?.changes ?? Changes()
+    /// The window a claimed orphan goes to: its window when open, or a new
+    /// open window with that id when none is registered. A claim on a
+    /// closed window falls through to the usual heir.
+    private mutating func placementWindow(_ id: String, behind: Bool) -> String? {
+        guard let existing = window(id) else { return register(id, behind: behind) }
+        return existing.isOpen ? id : nil
     }
 
-    /// Rust's answer to `action` on this registry, which takes the registry it returns (unchanged when Rust does not answer).
-    private mutating func apply<Value: Decodable>(_ action: Action) -> (changes: Changes, value: Value)? {
-        let request = Wire.Request(registry: Wire(windows: windows.map { window in
-            Wire.Window(id: window.id, workspaceIds: window.workspaceIDs, guests: window.guests.sorted(), frame: window.frame.map(Self.frame),
-                        display: window.display, isOpen: window.isOpen)
-        }, recency: recency,
-                                                  incognito: incognito.sorted(), discarding: discarding.sorted()), action: action)
-        guard let reply: Wire.Reply<Value> = LayoutRules.call("registry_apply", request) else { return nil }
-        let wire = reply.registry
-        windows = wire.windows.map { window in
-            var next = Window(id: window.id, workspaceIDs: window.workspaceIds, display: window.display, isOpen: window.isOpen ?? true)
-            next.frame = window.frame.map { CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height) }
-            next.guests = Set(window.guests ?? [])
-            return next
-        }
-        recency = wire.recency
-        incognito = Set(wire.incognito ?? [])
-        discarding = Set(wire.discarding ?? [])
-        var changes = Changes()
-        changes.emptied = reply.changes.emptied
-        changes.moved = reply.changes.moved
-        changes.discarded = reply.changes.discarded
-        return (changes, reply.value)
+    /// Registers open window `id`, most recent (least recent when it opens
+    /// `behind`). Its caller gives it a workspace in the same transition;
+    /// `closeEmptied` removes it otherwise.
+    private mutating func register(_ id: String, behind: Bool = false) -> String {
+        windows.append(Window(id: id))
+        if behind { recency.append(id) } else { recency.insert(id, at: 0) }
+        return id
     }
 
-    private static func frame(_ rect: CGRect) -> Wire.Frame {
-        Wire.Frame(x: rect.origin.x, y: rect.origin.y, width: rect.size.width, height: rect.size.height)
+    /// Removes every window left with no workspace (the only one too).
+    private mutating func closeEmptied() -> [String] {
+        let closed = windows.filter(\.workspaceIDs.isEmpty).map(\.id)
+        for id in closed { remove(id) }
+        return closed
     }
+}
 
-    /// One `registry_apply` action, `{kind, ...}` in camelCase.
-    private nonisolated struct Action: Encodable {
-        enum Behind: Encodable {
-            case flag(Bool), ids([String])
-            func encode(to encoder: any Encoder) throws {
-                var container = encoder.singleValueContainer()
-                switch self {
-                case let .flag(flag): try container.encode(flag)
-                case let .ids(ids): try container.encode(ids)
-                }
+extension Array where Element == String {
+    /// `self` plus `adding`, placed by `rank` (unranked entries keep their spot). A list already in that order (ranked
+    /// entries first, by rank; the usual case: a new workspace joins at the end of `live`) is returned as it is after
+    /// one walk, with its storage when `adding` is empty; only a list out of order is sorted, counted in `sorts`.
+    func merged(adding: [String], rank: [String: Int], sorts: inout Int) -> [String] {
+        let all = adding.isEmpty ? self : self + adding
+        if all.isRankOrdered(rank) { return all }
+        sorts += 1
+        return all.enumerated().sorted { lhs, rhs in
+            switch (rank[lhs.element], rank[rhs.element]) {
+            case let (l?, r?): l < r
+            case (_?, nil): true
+            case (nil, _?): false
+            case (nil, nil): lhs.offset < rhs.offset
             }
-        }
-        var kind: String
-        var id: String?
-        var workspaceIds: [String]?
-        var frame: Wire.Frame?
-        var display: String?
-        var behind: Behind?
-        var keepsGroup: Bool?
-        var guests: [String]?
-        var anchor: String?
-        var live: [String]?
-        var dead: [String]?
-        var placements: [String: String]?
-        var held: [String]?
-        var fallbackWindow: String?
-        var givers: [String]?
+        }.map(\.element)
     }
 
-    /// The registry as Rust's `Registry` reads and writes it.
-    private nonisolated struct Wire: Codable {
-        struct Frame: Codable {
-            var x, y, width, height: Double
+    /// Whether the sort in `merged` would leave the list as it is: every ranked entry before every unranked one, the
+    /// ranked ones in rank order.
+    func isRankOrdered(_ rank: [String: Int]) -> Bool {
+        var last = Int.min, unranked = false
+        for id in self {
+            guard let r = rank[id] else { unranked = true; continue }
+            if unranked || r < last { return false }
+            last = r
         }
-        struct Window: Codable {
-            var id: String
-            var workspaceIds: [String]
-            var guests: [String]?
-            var frame: Frame?
-            var display: String?
-            var isOpen: Bool?
-        }
-        struct Changes: Decodable { var emptied: [String], moved: [String: [String]], discarded: [String] }
-        struct Request: Encodable { var registry: Wire, action: Action }
-        struct Reply<Value: Decodable>: Decodable { var registry: Wire, changes: Changes, value: Value }
-        var windows: [Window]
-        var recency: [String]
-        var incognito: [String]?
-        var discarding: [String]?
+        return true
     }
 }

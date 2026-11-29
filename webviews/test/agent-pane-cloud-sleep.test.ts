@@ -16,7 +16,7 @@ import {
   nextRetryDelay,
   RETRY_FIRST_MS,
 } from "../src/agent-session/acpmux/hostRetry";
-import { cloudSendWakes, cloudWakeStillPaused } from "../src/agent-session/acpmux/cloudWake";
+import { cloudSendWakes } from "../src/agent-session/acpmux/cloudWake";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 import { withWakingPrompts } from "../src/agent-session/acpmux/startingSends";
 import { pendingLabel } from "../src/agent-session/acpmux/conversation/promptDeliveryModel";
@@ -169,30 +169,4 @@ test("a prompt held for a waking machine draws in the transcript, not on the com
       .filter((entry) => !entry.waking)
       .map((entry) => entry.id),
   ).toEqual(["p2"]);
-});
-
-// cmux#66354: after a wake the recovery's once-a-second read could still say paused while the app's link was
-// back and the pane connected, so the prompt waited a read (up to a second plus a list round trip) longer.
-test("a link the app reads connected releases a waking send before the recovery reads the machine again", () => {
-  const connectedLink = { machine: "vm_843faedb86db82ff2333", link: "connected", words: "Connected" };
-  // The read still says paused, the link is back and the pane is connected: the send goes now.
-  expect(cloudWakeStillPaused("paused", connectedLink, true)).toBe(false);
-  expect(
-    cloudSendWakes({
-      cloud: true,
-      chat: "chat-1",
-      linkUp: true,
-      paused: cloudWakeStillPaused("paused", connectedLink, true),
-      unavailable: false,
-    }),
-  ).toBeUndefined();
-  // Anything short of that keeps the read in charge: the link still resuming, the app reading the machine
-  // paused (a frozen machine whose socket still reads up, cmux#57136), no link word, or no client yet.
-  expect(cloudWakeStillPaused("paused", resuming, true)).toBe(true);
-  expect(cloudWakeStillPaused("paused", paused, true)).toBe(true);
-  expect(cloudWakeStillPaused("paused", null, true)).toBe(true);
-  expect(cloudWakeStillPaused("paused", connectedLink, false)).toBe(true);
-  // A read that is not paused never holds.
-  expect(cloudWakeStillPaused("live", resuming, false)).toBe(false);
-  expect(cloudWakeStillPaused(undefined, null, false)).toBe(false);
 });

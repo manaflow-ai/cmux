@@ -102,7 +102,7 @@ impl Hub {
         let reason = {
             let mut m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
             let Some((reason, ..)) = m.harness_failures.stuck() else { return };
-            m.harness_failures = m.harness_failures.ran_after(m.last_seq);
+            m.harness_failures = crate::session_liveness::HarnessFailures::after(m.last_seq);
             reason
         };
         self.save_meta(session);
@@ -382,8 +382,6 @@ impl Hub {
                         if let Some(retry) = retry {
                             // A sign-in the model API refuses ends the turn at its second retry.
                             tap_hub.end_sign_in_refused(&tap_session, &retry);
-                            // A route that never answered ends it at its fifth.
-                            tap_hub.end_route_unanswered(&tap_session, &retry);
                             tap_hub.turn_retrying(&tap_session, retry);
                         }
                         return logged;

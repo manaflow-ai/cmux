@@ -458,10 +458,8 @@ def main() -> int:
                 notes.append(f"fs_event floor helper: {res.stderr.strip()[-500:]}")
         notes.append("fs_event floor: fs_event_latency.c, a write to a watched folder to its event in one process "
                      + ("(FSEvents, per-file events, latency 0, NoDefer)" if sys.platform == "darwin" else "(inotify)")
-                     + (f". The real path uses the same events (rust-live.py FileEvents), settled after {rl.EVENT_SETTLE_SECS} s "
-                        "with no further event." if sys.platform == "darwin" else
-                        f". The real path does not use file events here: rust-live.py polls every {rl.POLL_SECS} s and "
-                        f"waits {rl.SETTLE_SECS} s for the save to settle."))
+                     + f". The real path does not use file events: rust-live.py polls every {rl.POLL_SECS} s and "
+                     f"waits {rl.SETTLE_SECS} s for the save to settle.")
 
         # compile: the edited crate alone, its deps fresh: the exact rustc cargo ran for cmux-tui-core in the
         # last round (argv, cwd, environment), replayed after a new one-line edit.

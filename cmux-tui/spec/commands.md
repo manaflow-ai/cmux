@@ -970,52 +970,6 @@ line follows. A host whose intent line cannot be written is not ended; log
 failures and a sightings file gc could not save are listed in the report's
 `errors`.
 
-### live-auto
-
-| Field | Value |
-| --- | --- |
-| name | `live-auto` |
-| status | implemented |
-| since | protocol 12, capability `live-auto-v1` |
-
-Starts, stops or reads the save router (`cmux live auto`,
-`crates/cmux-tui-core/src/live_auto.rs`). The daemon watches a cmux checkout,
-classifies each save with the rules `scripts/cmux-next/live_apply.py` uses
-(one source: `docs/benches/relevance-map.toml`'s `[[live_rule]]` table,
-`scripts/cmux-next/live-apply-rules.json` and `.github/change-classes.json`), routes it to the fastest layer that takes it
-into the running app and publishes one `swap.done` event per layer on
-`subscribe` ([events](events.md#swapdone)). Saves are coalesced while they
-keep coming (8 ms quiet, 40 ms at most). The watched checkouts survive a
-daemon swap: a daemon that starts on the same socket watches them again and
-reports the rust-live receipts that came while none ran. No prompt, toast or
-focus change. Trusted local connections only (a remote or relayed connection
-gets `bad request`).
-
-Params: `{op: "start" | "stop" | "status", worktree?: string}`. `start` needs
-`worktree`; `stop` without it stops every checkout.
-
-Result:
-
-```text
-object{
-  trees: [object{
-    worktree: string,
-    started_at: float64,              // unix seconds
-    live: object{web: bool, rust: bool, swift: bool},
-    bursts: uint64, saves: uint64, no_app: uint64,
-    trigger_ms: object{p50: float64, p95: float64, samples: uint32},
-    error: string | null,
-  }],
-  pending: [object{worktree, layer, paths, saved_at, dispatched_at, trigger_ms}],
-  recent: [swap.done],                // the last 32 events
-  debounce_ms: object{quiet: uint32, max: uint32},
-  stopped?: [string],                 // stop only
-}
-```
-
-CLI mapping: `cmux live auto [start|stop|status] [--worktree <path>]`
-(`--json` prints this object).
-
 ### browser-host-provider
 
 | Field | Value |
@@ -9186,50 +9140,6 @@ The app requires the Save click for `update`. Platform `cloud_environment.*`
 refusals preserve their code; invalid fields fail before an HTTP call. Neither
 this command nor its reads change focus. CLI/MCP use requires the person's own
 API authorization, the token the caller brings; this command never grants one.
-
-### vault-env
-
-| Field | Value |
-| --- | --- |
-| name | `vault-env` |
-| status | implemented |
-| since | protocol 12 additive extension; capability `vault-env-v1` |
-
-Settings › Environment reads and edits the person's own vault (RFD 0222 (c)1), the
-store `cmux machine vault` edits from the CLI, on the same off-loop worker, admission,
-origin check and install token as `cloud-environment`: the verified app or a process of
-this machine's user on the local Unix socket; a link peer, a WebSocket or remote
-connection and an in-process app are refused (`forbidden`). Redirects are disabled.
-
-Required fields: `platform_origin`, `access_token`, `action` and `params` (object).
-Actions and their params:
-
-- `list`, `{}`: `GET /v1/vault/env`, answers `{entries: [{name, revision, updatedAt,
-  delivery, allowedHosts, keyShaped}]}`. `delivery` is `env` (a variable written to the
-  machine) or `proxy` (a secret the egress proxy adds for `allowedHosts`); a hub that
-  sends none predates the proxy and reads `env`.
-- `set`, `{name, value, delivery?, allowedHosts?}`: `PUT /v1/vault/env/{name}` with
-  `{valueBase64, fingerprint, delivery?, allowedHosts?}`; the daemon base64s the value,
-  computes its SHA-256 fingerprint and wipes every copy once sent. Answers `{name,
-  revision, warning?}`.
-- `policy`, `{name, delivery?, allowedHosts?}` (at least one): `PUT
-  /v1/vault/env/{name}/policy`, answers `{name, revision, delivery, allowedHosts, warning?}`.
-- `rm`, `{name}`: `DELETE /v1/vault/env/{name}`, answers `{name, revision}`.
-- `grants`, `{}`: `GET /v1/vault/grants`, answers `{grants: [{kind, id, entries?,
-  expiresAt, grantedAt}]}`; `kind` is `joined` or `cloud`, `expiresAt` 0 is revoked.
-
-A name is `[A-Za-z_][A-Za-z0-9_]*`, at most 128 bytes, and not one the machine owns
-(`PATH`, `HOME`, `LD_*`, `CMUX_*` and the rest of cmux-platform `RESERVED_ENV_NAMES`);
-`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `OPENAI_API_KEY` are allowed but proxy
-only. A value is 1 to 16384 bytes with no NUL. Hosts are at most 16 lowercase DNS
-names, optionally `*.` and `:port`. Refusals before any HTTP call answer
-`cloud_conversation_rejected` with `reason`: `vault.invalid_name`,
-`vault.key_shaped_variable` (`env` delivery for a name ending in `TOKEN`, `API_KEY`,
-`SECRET`, `PASSWORD` and the like, or a model key), `vault.invalid_hosts`,
-`vault.invalid_value` or `vault.invalid`. A platform `vault.*` code reaches `reason`
-unchanged; any other refusal is `http_<status>`. Upstream messages are never
-forwarded. No reply carries a value or a fingerprint; diagnostics redact params and the
-install token. Neither this command nor its reads change focus.
 
 ### cloud-conversation-thread
 

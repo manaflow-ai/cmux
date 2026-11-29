@@ -47,7 +47,7 @@ final class GroupHeaderRowView: SidebarRowView {
     /// The next layout came from a status change, not a reload: the spinner's slot animates.
     private var fadesNextActivity = false
     private let badge = UnreadBadgeView()
-    let pin = DecorativeImageView()
+    private let pin = DecorativeImageView()
     /// The group's icon inside its chip, before the name (`workspace-group-icon-v1`).
     let glyph = SidebarIconView()
     /// The row's fill: the band (`SidebarGroupHeaderStyle.band` and `.wash`); internal so tests can
@@ -71,7 +71,6 @@ final class GroupHeaderRowView: SidebarRowView {
     /// its menu and editor.
     let pinButton = SidebarIconButton.rowControl(icon: .browserToolbarUnpin, label: GroupEditorStrings.unpin)
     private var pinned = false
-    var pinToggle: SidebarPinToggle? // the bar's pin as its own Unpin (`GroupHeaderRowView+PinToggle`)
     /// A remote group's machine mark (``SidebarGroup/machine``, ``SidebarHostGroupLook``).
     let machineMark = DecorativeImageView()
     /// A remote group's status dot, in the machine header's colors (`SectionHeaderRowView.tone`).
@@ -117,7 +116,7 @@ final class GroupHeaderRowView: SidebarRowView {
     /// Unpins the group: the pin button of a pinned header (nil where the group has no pin, a machine's).
     var onUnpin: (() -> Void)?
 
-    override var interactiveSubviews: [NSView] { [addButton, moreButton, pinButton] + (pinToggle.map { [$0.button] } ?? []) }
+    override var interactiveSubviews: [NSView] { [addButton, moreButton, pinButton] }
     override var hoverPaintedControls: [NSView] { [addButton, moreButton, pinButton] }
 
     required init(key: SidebarRowKey) {
@@ -351,7 +350,6 @@ final class GroupHeaderRowView: SidebarRowView {
             glyph.symbolInk = ink
             pin.contentTintColor = ink
             chevron.contentTintColor = ink
-            pinToggle?.button.tintOverride = ink
             moreButton.tintOverride = ink
             addButton.tintOverride = ink
             pinButton.tintOverride = ink
@@ -659,7 +657,6 @@ final class GroupHeaderRowView: SidebarRowView {
             let pinX = SidebarStyle.iconColumnCenterX(leading: lead) - (pinInk?.midX ?? pinSide / 2)
             pin.frame = NSRect(x: (pinX * scale).rounded() / scale, y: (b.height - pinSide) / 2, width: pinSide, height: pinSide)
         }
-        layoutPinToggle(shows: showsPin && !renaming)
         // After a pin, the header's own icon and name move one icon column in, as a pinned row's do.
         let inner = showsPin ? SidebarStyle.columns(rowWidth: b.width, leadingOffset: railReach + columns.text - columns.lead) : columns
         glyph.frame = NSRect(x: inner.lead, y: (b.height - glyphSide) / 2, width: glyphSide, height: glyphSide)
@@ -720,6 +717,15 @@ final class GroupHeaderRowView: SidebarRowView {
 extension GroupHeaderRowView {
     /// The remote group's machine mark leads the name, in the icon's place (``SidebarHostGroupLook/leadingMark``).
     var leadsWithMachineMark: Bool { machineIsShown && hostLook == .leadingMark }
+    /// The pinned group's pin square in the header's coordinates; nil when it draws no pin (tests, #38061).
+    var pinSquareFrame: CGRect? { pin.isHidden || pin.image == nil ? nil : pin.frame }
+    /// The pin's drawn ink in the header's coordinates; nil without a pin (tests).
+    var pinInkFrame: CGRect? {
+        guard let square = pinSquareFrame, let image = pin.image,
+              let ink = SidebarGlyphInk.shared.box(of: image, glyph: SidebarItemRowView.pinGlyph) else { return nil }
+        return SidebarItemRowView.drawnInk(ink, image: image, in: square)
+    }
+
     private var machineIsShown: Bool { !machineMark.isHidden || !machineDot.isHidden || !machineWords.isHidden }
 
     /// Whether this header is a remote group's (tests, the gallery).

@@ -7,7 +7,6 @@ ActionArgument.swift
 ActionCatalog.swift
 ActionCatalogDump.swift
 ActionCatalogRequest.swift
-ActionCatalogRust.swift
 ActionCategory.swift
 ActionConfirmation.swift
 ActionContext.swift

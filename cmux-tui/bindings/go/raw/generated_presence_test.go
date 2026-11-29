@@ -25363,58 +25363,6 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "since", true, "{\"epoch\":\"value\",\"seq\":1}")
 	})
-	t.Run("LiveAutoRequest.Worktree", func(t *testing.T) {
-		var missing LiveAutoRequest
-		if err := json.Unmarshal([]byte("{\"op\":\"value\"}"), &missing); err != nil {
-			t.Fatal(err)
-		}
-		if !missing.Worktree.IsAbsent() {
-			t.Fatal("Worktree did not preserve absence")
-		}
-		assertGeneratedFieldJSON(t, missing, "worktree", false, "")
-		var nullValue LiveAutoRequest
-		if err := json.Unmarshal([]byte("{\"op\":\"value\",\"worktree\":null}"), &nullValue); err != nil {
-			t.Fatal(err)
-		}
-		if !nullValue.Worktree.IsNull() {
-			t.Fatal("Worktree did not preserve null")
-		}
-		assertGeneratedFieldJSON(t, nullValue, "worktree", true, "null")
-		var presentValue LiveAutoRequest
-		if err := json.Unmarshal([]byte("{\"op\":\"value\",\"worktree\":\"value\"}"), &presentValue); err != nil {
-			t.Fatal(err)
-		}
-		if _, ok := presentValue.Worktree.Get(); !ok {
-			t.Fatal("Worktree did not preserve a value")
-		}
-		assertGeneratedFieldJSON(t, presentValue, "worktree", true, "\"value\"")
-	})
-	t.Run("LiveAutoOptions.Worktree", func(t *testing.T) {
-		var missing LiveAutoOptions
-		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
-			t.Fatal(err)
-		}
-		if !missing.Worktree.IsAbsent() {
-			t.Fatal("Worktree did not preserve absence")
-		}
-		assertGeneratedFieldJSON(t, missing, "worktree", false, "")
-		var nullValue LiveAutoOptions
-		if err := json.Unmarshal([]byte("{\"worktree\":null}"), &nullValue); err != nil {
-			t.Fatal(err)
-		}
-		if !nullValue.Worktree.IsNull() {
-			t.Fatal("Worktree did not preserve null")
-		}
-		assertGeneratedFieldJSON(t, nullValue, "worktree", true, "null")
-		var presentValue LiveAutoOptions
-		if err := json.Unmarshal([]byte("{\"worktree\":\"value\"}"), &presentValue); err != nil {
-			t.Fatal(err)
-		}
-		if _, ok := presentValue.Worktree.Get(); !ok {
-			t.Fatal("Worktree did not preserve a value")
-		}
-		assertGeneratedFieldJSON(t, presentValue, "worktree", true, "\"value\"")
-	})
 	t.Run("MintTerminalRendererRequest.TtlMs", func(t *testing.T) {
 		var missing MintTerminalRendererRequest
 		if err := json.Unmarshal([]byte("{\"surface\":1}"), &missing); err != nil {
@@ -45897,28 +45845,6 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "name", true, "\"value\"")
 	})
-	t.Run("VaultEnvRequest.Params", func(t *testing.T) {
-		var missing VaultEnvRequest
-		if err := json.Unmarshal([]byte("{\"access_token\":\"value\",\"action\":\"value\",\"platform_origin\":\"value\"}"), &missing); err == nil {
-			t.Fatal("missing required nullable field params decoded successfully")
-		}
-		var nullValue VaultEnvRequest
-		if err := json.Unmarshal([]byte("{\"access_token\":\"value\",\"action\":\"value\",\"params\":null,\"platform_origin\":\"value\"}"), &nullValue); err != nil {
-			t.Fatal(err)
-		}
-		if !nullValue.Params.IsSet() || !nullValue.Params.IsNull() {
-			t.Fatal("Params did not preserve required null")
-		}
-		assertGeneratedFieldJSON(t, nullValue, "params", true, "null")
-		var presentValue VaultEnvRequest
-		if err := json.Unmarshal([]byte("{\"access_token\":\"value\",\"action\":\"value\",\"params\":{\"value\":true},\"platform_origin\":\"value\"}"), &presentValue); err != nil {
-			t.Fatal(err)
-		}
-		if _, ok := presentValue.Params.Get(); !ok {
-			t.Fatal("Params did not preserve a required value")
-		}
-		assertGeneratedFieldJSON(t, presentValue, "params", true, "{\"value\":true}")
-	})
 	t.Run("WSListenRequest.AllowOrigin", func(t *testing.T) {
 		var missing WSListenRequest
 		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
@@ -55922,12 +55848,6 @@ func TestGeneratedRequiredFieldsRejectOmission(t *testing.T) {
 			t.Fatal("missing required field groups decoded successfully")
 		}
 	})
-	t.Run("LiveAutoRequest.Op", func(t *testing.T) {
-		var decoded LiveAutoRequest
-		if err := json.Unmarshal([]byte("{}"), &decoded); err == nil {
-			t.Fatal("missing required field op decoded successfully")
-		}
-	})
 	t.Run("MarkWorkspacesProviderManagedRequest.Authority", func(t *testing.T) {
 		var decoded MarkWorkspacesProviderManagedRequest
 		if err := json.Unmarshal([]byte("{}"), &decoded); err == nil {
@@ -57300,30 +57220,6 @@ func TestGeneratedRequiredFieldsRejectOmission(t *testing.T) {
 		var decoded URLOpenSubscribeRequest
 		if err := json.Unmarshal([]byte("{}"), &decoded); err == nil {
 			t.Fatal("missing required field terminal_ids decoded successfully")
-		}
-	})
-	t.Run("VaultEnvRequest.AccessToken", func(t *testing.T) {
-		var decoded VaultEnvRequest
-		if err := json.Unmarshal([]byte("{\"action\":\"value\",\"params\":null,\"platform_origin\":\"value\"}"), &decoded); err == nil {
-			t.Fatal("missing required field access_token decoded successfully")
-		}
-	})
-	t.Run("VaultEnvRequest.Action", func(t *testing.T) {
-		var decoded VaultEnvRequest
-		if err := json.Unmarshal([]byte("{\"access_token\":\"value\",\"params\":null,\"platform_origin\":\"value\"}"), &decoded); err == nil {
-			t.Fatal("missing required field action decoded successfully")
-		}
-	})
-	t.Run("VaultEnvRequest.Params", func(t *testing.T) {
-		var decoded VaultEnvRequest
-		if err := json.Unmarshal([]byte("{\"access_token\":\"value\",\"action\":\"value\",\"platform_origin\":\"value\"}"), &decoded); err == nil {
-			t.Fatal("missing required field params decoded successfully")
-		}
-	})
-	t.Run("VaultEnvRequest.PlatformOrigin", func(t *testing.T) {
-		var decoded VaultEnvRequest
-		if err := json.Unmarshal([]byte("{\"access_token\":\"value\",\"action\":\"value\",\"params\":null}"), &decoded); err == nil {
-			t.Fatal("missing required field platform_origin decoded successfully")
 		}
 	})
 	t.Run("VTStateRequest.Surface", func(t *testing.T) {
@@ -65195,12 +65091,6 @@ func TestGeneratedRequiredNonnullableFieldsRejectNull(t *testing.T) {
 			t.Fatal("required non-nullable field groups accepted null")
 		}
 	})
-	t.Run("LiveAutoRequest.Op", func(t *testing.T) {
-		var decoded LiveAutoRequest
-		if err := json.Unmarshal([]byte("{\"op\":null}"), &decoded); err == nil {
-			t.Fatal("required non-nullable field op accepted null")
-		}
-	})
 	t.Run("MarkWorkspacesProviderManagedRequest.Authority", func(t *testing.T) {
 		var decoded MarkWorkspacesProviderManagedRequest
 		if err := json.Unmarshal([]byte("{\"authority\":null}"), &decoded); err == nil {
@@ -66531,24 +66421,6 @@ func TestGeneratedRequiredNonnullableFieldsRejectNull(t *testing.T) {
 		var decoded URLOpenSubscribeRequest
 		if err := json.Unmarshal([]byte("{\"terminal_ids\":null}"), &decoded); err == nil {
 			t.Fatal("required non-nullable field terminal_ids accepted null")
-		}
-	})
-	t.Run("VaultEnvRequest.AccessToken", func(t *testing.T) {
-		var decoded VaultEnvRequest
-		if err := json.Unmarshal([]byte("{\"access_token\":null,\"action\":\"value\",\"params\":null,\"platform_origin\":\"value\"}"), &decoded); err == nil {
-			t.Fatal("required non-nullable field access_token accepted null")
-		}
-	})
-	t.Run("VaultEnvRequest.Action", func(t *testing.T) {
-		var decoded VaultEnvRequest
-		if err := json.Unmarshal([]byte("{\"access_token\":\"value\",\"action\":null,\"params\":null,\"platform_origin\":\"value\"}"), &decoded); err == nil {
-			t.Fatal("required non-nullable field action accepted null")
-		}
-	})
-	t.Run("VaultEnvRequest.PlatformOrigin", func(t *testing.T) {
-		var decoded VaultEnvRequest
-		if err := json.Unmarshal([]byte("{\"access_token\":\"value\",\"action\":\"value\",\"params\":null,\"platform_origin\":null}"), &decoded); err == nil {
-			t.Fatal("required non-nullable field platform_origin accepted null")
 		}
 	})
 	t.Run("VTStateRequest.Surface", func(t *testing.T) {
@@ -70447,12 +70319,12 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 }
 
 const (
-	generatedFieldShapeCount               = 1981
-	generatedOptionalNullableFieldCount    = 1369
-	generatedRequiredNullableFieldCount    = 179
+	generatedFieldShapeCount               = 1978
+	generatedOptionalNullableFieldCount    = 1367
+	generatedRequiredNullableFieldCount    = 178
 	generatedOptionalNonnullableFieldCount = 433
-	generatedRequiredFieldCount            = 1676
-	generatedRequiredNonnullableFieldCount = 1497
+	generatedRequiredFieldCount            = 1671
+	generatedRequiredNonnullableFieldCount = 1493
 	generatedConstrainedFieldCount         = 142
 	generatedEncodedConstrainedFieldCount  = 142
 )

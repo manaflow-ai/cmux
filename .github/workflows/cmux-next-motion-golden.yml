@@ -67,60 +67,14 @@ jobs:
     permissions:
       actions: write # starts cmux-next-frame-pacing.yml on this pull request's branch
     steps:
-      - name: Mint the dispatch's cmux-bot token
-        id: cmux-bot-token
-        if: ${{ vars.CMUX_BOT_APP_ID != '' }}
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          permission-actions: write
       - name: Start the golden interactions on this branch
         env:
-          # Tried in this order: the CI pool tokens (swapped by run id), cmux-bot, then github.token, the repository's
-          # job token every workflow shares (tests/test_ci_pr_dispatch_pool.py).
-          POOL_1: ${{ secrets.CI_POOL_TOKEN_1 }}
-          POOL_2: ${{ secrets.CI_POOL_TOKEN_2 }}
-          CMUX_BOT: ${{ steps.cmux-bot-token.outputs.token }}
-          JOB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ github.head_ref }}
         run: |
-          set -uo pipefail
-          names=(); tokens=()
-          pools=("pool-1:$POOL_1" "pool-2:$POOL_2")
-          (( GITHUB_RUN_ID % 2 == 0 )) || pools=("pool-2:$POOL_2" "pool-1:$POOL_1")
-          for pair in "${pools[@]}" "cmux-bot:$CMUX_BOT" "github.token:$JOB_TOKEN"; do
-            [[ -n "${pair#*:}" ]] && { names+=("${pair%%:*}"); tokens+=("${pair#*:}"); }
-          done
-          err="$(mktemp)"
-          # Any refusal moves to the next identity at once; 2 means every one refused for the rate limit.
-          dispatch_all() {
-            local i spent=0
-            for i in "${!tokens[@]}"; do
-              if GH_TOKEN="${tokens[$i]}" "$@" 2>"$err"; then used="${names[$i]}"; return 0; fi
-              cat "$err" >&2
-              if grep -qiE 'rate limit|HTTP 429' "$err"; then spent=$((spent + 1)); fi
-              echo "::notice::${names[$i]} refused the dispatch; trying the next identity"
-            done
-            [[ "$spent" -lt "${#tokens[@]}" ]] && return 1
-            soonest=""
-            for i in "${!tokens[@]}"; do
-              r="$(GH_TOKEN="${tokens[$i]}" gh api rate_limit --jq '.resources.core.reset' 2>/dev/null || echo 0)"
-              [[ "$r" =~ ^[0-9]+$ && "$r" -gt 0 ]] && { [[ -z "$soonest" || "$r" -lt "$soonest" ]] && soonest="$r"; }
-            done
-            return 2
-          }
-          rc=0
-          dispatch_all gh workflow run cmux-next-frame-pacing.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH" \
-            -f ref="$BRANCH" -f suites=golden || rc=$?
-          # The golden run warns only: with every identity's hour spent this head goes without one, and no red.
-          if [[ "$rc" == 2 ]]; then
-            echo "::notice title=Golden interactions::every identity (${names[*]}) is rate limited; no golden run for this head"
-            exit 0
-          fi
-          [[ "$rc" == 0 ]] || { echo "::error::could not start the golden interactions: $(tail -n 1 "$err")"; exit 1; }
+          set -euo pipefail
+          gh workflow run cmux-next-frame-pacing.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH" \
+            -f ref="$BRANCH" -f suites=golden
           query="$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote("branch:" + sys.argv[1]))' "$BRANCH")"
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/cmux-next-frame-pacing.yml?query=$query"
           echo "::notice title=Golden interactions::Started on $BRANCH (warning only): $url"

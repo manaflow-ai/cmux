@@ -463,7 +463,6 @@
    step smaller (the tokens on the composer's root). + is a 16 px glyph in a 28 px button at Default,
    so the button keeps the row's inset. The provider mark is the model chip's first child. New Tab's +
    is outside a bar and drew 18 px before. */
-:is(.acpmux-composer, .nt-composer) .acpmux-composer-plus .acpmux-picker-button .acpmux-icon,
 :is(.acpmux-composer, .nt-composer) .acpmux-picker-button > :is(.acpmux-icon, .agent-mark):first-child {
   width: var(--acpmux-composer-glyph);
   height: var(--acpmux-composer-glyph);
@@ -483,13 +482,6 @@
 :is(.acpmux-composer, .nt-composer) .acpmux-location-button > .ui-ghost-icon:last-child > .acpmux-icon {
   width: var(--acpmux-composer-chevron);
   height: var(--acpmux-composer-chevron);
-}
-/* The location chips' chevron box is the chevron's size, as the picker chips' bare chevron is: in the
-   glyph-sized box the smaller chevron sat centered, 2 px further from its words than the mode chip's
-   and past the 8 px rule (Leo, 2026-11-27: "these chevrons are too close dont we have any guidelines
-   for these yet?"; test/composer-chevron-after-label.test.ts). */
-:is(.acpmux-composer, .nt-composer) .acpmux-location-button > .ui-ghost-icon:last-child:not(:first-child) {
-  width: var(--acpmux-composer-chevron);
 }
 /* A leading glyph that changed size stays on the column it stood on. The mode's shield drew 18 px:
    it keeps that box's center, under + (composer-alignment-centers.test.ts). The margins take up the
@@ -521,13 +513,23 @@
   font-size: var(--text-control);
   line-height: var(--text-control--line-height);
 }
-/* The trailing glyphs, Send (and Stop in its slot) and the mic, one size and one line weight in
-   both looks and on New Tab (newtab/screen.css restates the tokens). */
+/* The composer's action glyphs, + and the trailing Send (and Stop in its slot) and mic, one size and
+   one line weight in both looks and on New Tab (newtab/screen.css restates the tokens). #52622 drew +
+   at the shield's 18 px with the icons' 1.25 line, so it stood bigger and brighter than Stop and the mic
+   beside it (cmux#66236; the person: "it needs to be the same size and same color as the other icons").
+   test/composer-icon-parity.test.ts keeps every rule that sizes + on these tokens. */
+:is(.acpmux-composer, .nt-composer) .acpmux-composer-plus .acpmux-picker-button > .acpmux-icon,
 :is(.acpmux-composer, .nt-composer) :is(.acpmux-send, .acpmux-mic) > .acpmux-icon,
 :is(.acpmux-composer, .nt-composer) .acpmux-send > .acpmux-send-layer > .acpmux-icon {
   width: var(--acpmux-composer-trail-glyph);
   height: var(--acpmux-composer-trail-glyph);
   stroke-width: var(--acpmux-composer-trail-stroke);
+}
+/* +'s glyph is its button's only child, so the chips' chevron rule (`.acpmux-picker-button
+   .acpmux-icon:last-child`, styles.css) held it muted and it never lit under the pointer as the mic's
+   does. It draws in its button's ink. */
+:is(.acpmux-composer, .nt-composer) .acpmux-composer-plus .acpmux-picker-button > .acpmux-icon {
+  color: inherit;
 }
 /* Resume's ▶ is a plain line glyph beside the mic, never a filled disc (cmux#51039; the person,
    2026-11-22: "i dont like how jarring this button is here for resuming the session? we should make
@@ -614,7 +616,8 @@
   :is(.acpmux-composer-bar, .nt-pickers) .acpmux-plan:hover,
   :is(.acpmux-composer-bar, .nt-pickers) .acpmux-steer:hover,
   :is(.acpmux-composer-bar, .nt-pickers) .acpmux-mic:not([data-state="starting"], [data-state="listening"], [data-state="finalizing"]):hover,
-  :is(.acpmux-composer-bar, .nt-pickers) .acpmux-send.acpmux-resume:not(:disabled):hover {
+  :is(.acpmux-composer-bar, .nt-pickers) .acpmux-send.acpmux-resume:not(:disabled):hover,
+  :is(.acpmux-composer-bar, .nt-pickers) .acpmux-fast:hover {
     background: var(--acpmux-row-hover);
     color: var(--agent-text);
   }
@@ -626,7 +629,8 @@
     .acpmux-picker-button,
     .acpmux-plan,
     .acpmux-steer,
-    .acpmux-mic:not([data-state="starting"], [data-state="listening"], [data-state="finalizing"])
+    .acpmux-mic:not([data-state="starting"], [data-state="listening"], [data-state="finalizing"]),
+    .acpmux-fast
   ):focus-visible {
   background: var(--acpmux-row-hover);
   box-shadow: none;
@@ -646,12 +650,12 @@
     background: var(--acpmux-pill-hover, var(--acpmux-row-hover));
   }
 }
-:is(.acpmux-composer-bar, .nt-pickers) :is(.acpmux-picker-button, .acpmux-plan, .acpmux-steer, .acpmux-mic):focus-visible {
+:is(.acpmux-composer-bar, .nt-pickers) :is(.acpmux-picker-button, .acpmux-plan, .acpmux-steer, .acpmux-mic, .acpmux-fast):focus-visible {
   outline: 2px solid color-mix(in srgb, var(--agent-text) 72%, transparent);
   outline-offset: 0;
 }
 @media (prefers-contrast: more) {
-  :is(.acpmux-composer-bar, .nt-pickers) :is(.acpmux-picker-button, .acpmux-plan, .acpmux-steer, .acpmux-mic):focus-visible {
+  :is(.acpmux-composer-bar, .nt-pickers) :is(.acpmux-picker-button, .acpmux-plan, .acpmux-steer, .acpmux-mic, .acpmux-fast):focus-visible {
     outline-offset: 2px;
   }
 }
@@ -1413,6 +1417,34 @@
 .acpmux-location-lock { display: inline-flex; flex: none; align-items: center; margin-left: auto; color: var(--agent-muted); }
 .acpmux-location-lock + .acpmux-location-check { margin-left: 0; }
 
+/* Codex's speed bolt (FastToggle.tsx; Leo 2026-10-21: "KEEP it for Codex"), just left of the mic and
+   drawn as the mic is: a 28 px button with no bezel and no disc, a plain 16 px outline glyph in muted
+   ink, the soft pill only on hover or keyboard focus. On, the glyph takes the theme accent; nothing
+   fills. It never leaves a row (Codex has no menu row for it): the prompt gives way, as for the mic. */
+.acpmux-fast {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  place-items: center;
+  width: auto;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--agent-muted);
+}
+.acpmux-speed { display: inline-flex; flex: none; align-items: center; font-size: var(--text-detail); letter-spacing: var(--text-detail--letter-spacing); }
+.acpmux-speed-choices { min-width: 16px; width: 16px; height: 28px; border: 0; border-radius: 6px; padding: 0; background: none; color: var(--agent-muted); font: inherit; }
+.acpmux-fast .acpmux-icon { width: 16px; height: 16px; }
+.acpmux-fast:focus-visible { outline: 1.5px solid var(--agent-text); outline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) {
+  .acpmux-fast:hover { background: var(--acpmux-row-hover, var(--acpmux-composer-hover)); color: var(--agent-text); }
+}
+.acpmux-fast[aria-pressed="true"],
+.acpmux-fast[aria-pressed="true"]:hover { color: var(--agent-lit-glyph, var(--agent-accent, var(--agent-text))); }
+
 /* Claude Code's split (Leo 2026-10-19, "stick it to the bottom"; ComposerFoot.tsx): under the plain
    footer look the box keeps +, the prompt, the mic and Send or Stop, and the mode, model and effort
    sit in a quiet row under it. As Claude Code draws it (measured from its composer at 1x): the
@@ -1736,15 +1768,11 @@
   align-items: center;
   height: var(--acpmux-composer-control);
 }
-/* Claude Code's +: a bare glyph at rest, a step over the other icons (ask-bfa9b41590, Leo 2026-11-23: "our +
-   symbol is too small"), with no edge (Lucas 2026-11-23). Its hover chip's corner is the box's minus the inset
-   (--acpmux-plus-chip-radius), so the two stay concentric. The round look (codex) draws its own +. */
+/* Claude Code's +: a bare glyph at rest with no edge (Lucas 2026-11-23). Its hover chip's corner is the box's
+   minus the inset (--acpmux-plus-chip-radius), so the two stay concentric. The round look (codex) draws its own
+   +. Its glyph is the trailing glyphs' (the rule beside Send's and the mic's below, cmux#66236). */
 :is(.acpmux-composer:not([data-composer-look="codex"]), .nt-composer) .acpmux-composer-plus .acpmux-picker-button {
   border-radius: var(--acpmux-plus-chip-radius); /* radius-allow: concentric with the composer's corner */
-}
-:is(.acpmux-composer:not([data-composer-look="codex"]), .nt-composer) .acpmux-composer-plus .acpmux-picker-button .acpmux-icon {
-  width: var(--acpmux-shield-box);
-  height: var(--acpmux-shield-box);
 }
 .acpmux-composer-extension-tools,
 .acpmux-composer-extension-buttons {

@@ -79,7 +79,7 @@ fi
 cat "$tmp/head.log"
 red_count="$(grep -c . "$tmp/red.txt")"
 git worktree add --quiet --detach "$tmp/base" "$base_sha"
-# CI_GUARDS_REACHED_BASE_VERDICTS=1 (pr-pipeline.yml passes 1 unless the repository variable is 0): a red
+# CI_GUARDS_REACHED_BASE_VERDICTS=1 (pr-pipeline.yml, from the repository variable; default 0, as before): a red
 # step's base verdict is first read from feat-cmux-next's own push run of the base (or of its nearest ancestor, for
 # the steps the commits between cannot reach), as cmux-next-guards.yml's guard job does (guard_base_verdicts.py).
 # Only the steps with no recorded verdict re-run on the base. The re-run was about half of this step: 201 s of a

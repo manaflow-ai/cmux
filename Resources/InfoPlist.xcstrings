@@ -6682,17 +6682,6 @@
           }
         }
       }
-    },
-    "NSScreenCaptureUsageDescription": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "cmux records your screen when a web page in its browser shares your screen, such as a video call."
-          }
-        }
-      }
     }
   }
 }

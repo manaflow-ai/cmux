@@ -127,7 +127,6 @@ impl Tickets for MachineTickets {
             peer_services: Default::default(),
             relays: Vec::new(),
             placed: Vec::new(),
-            stun: Vec::new(),
         })
     }
 
@@ -145,7 +144,6 @@ impl Tickets for MachineTickets {
             peer_services: Default::default(),
             relays: Vec::new(),
             placed: Vec::new(),
-            stun: Vec::new(),
         })
     }
 }

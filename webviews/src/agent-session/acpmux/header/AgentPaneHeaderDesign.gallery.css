@@ -22,9 +22,7 @@
   --chrome-composer-padding: calc(12px * var(--chrome-density));
   --chrome-chevron-size: calc(6px * var(--chrome-density));
   --chrome-border: color-mix(in srgb, currentColor 14%, transparent);
-  /* The theme's muted ink, fitted to 4.5:1 on its page: a fixed 62% of the text read 4.07:1 on Catppuccin
-     Mocha's tab (control-contrast header-design). The light specimen keeps its own paper and share. */
-  --chrome-muted: var(--agent-muted, color-mix(in srgb, currentColor 62%, transparent));
+  --chrome-muted: color-mix(in srgb, currentColor 62%, transparent);
   --chrome-quiet: color-mix(in srgb, currentColor 42%, transparent);
   --chrome-hover: color-mix(in srgb, currentColor 10%, transparent);
   display: flex;
@@ -106,12 +104,6 @@
 .agent-pane-design-toolbar-button:hover,
 .agent-pane-design-toolbar-button:focus-visible,
 .agent-pane-design-browser-add:hover { background: var(--chrome-hover); }
-/* A hovered muted control lights its ink to the text, as a hovered toolbar tool does elsewhere: the muted ink on
-   the hover fill read 4.26:1 on the dark specimen's new browser tab button (control-contrast header-design). */
-.agent-pane-design-add:hover,
-.agent-pane-design-toolbar-button:hover,
-.agent-pane-design-toolbar-button:focus-visible,
-.agent-pane-design-browser-add:hover { color: inherit; }
 .agent-pane-design--hidden .agent-pane-design-title-chevron,
 .agent-pane-design--hidden .agent-pane-design-add,
 .agent-pane-design--hidden .agent-pane-design-toolbar-button { opacity: 0; }
@@ -158,3 +150,4 @@
 .agent-pane-design-shortcut { flex: none; color: var(--chrome-quiet); font-size: var(--text-caption); }
 .agent-pane-design-menu--developer { position: absolute; inset: 0 auto auto calc(100% + var(--chrome-gap)); }
 .agent-pane-design-menu-row:has(.agent-pane-design-menu--developer) { cursor: default; }
+.agent-pane-design-menu-layer + * { z-index: 0; }

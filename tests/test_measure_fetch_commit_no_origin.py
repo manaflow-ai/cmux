@@ -24,11 +24,9 @@ def logical_lines(text):
     i = 0
     while i < len(lines):
         start, line = i, lines[i]
-        # A command continues past a trailing backslash, and past a trailing `||`, `&&` or `|` (cu-pointer-stays.sh puts
-        # its public-repository fallback on the line after `... origin "$engine_ref" 2>/dev/null ||`).
-        while i + 1 < len(lines) and (line.endswith("\\") or re.search(r"(\|\||&&|\|)\s*$", line)):
+        while line.endswith("\\") and i + 1 < len(lines):
             i += 1
-            line = (line[:-1] if line.endswith("\\") else line + " ") + lines[i]
+            line = line[:-1] + lines[i]
         yield start + 1, line
         i += 1
 
@@ -56,12 +54,6 @@ class MeasureFetchCommitNoOrigin(unittest.TestCase):
         self.assertTrue(COMMIT_FROM_ORIGIN.search("git fetch --no-tags --depth=1 origin " + "a" * 40))
         self.assertFalse(COMMIT_FROM_ORIGIN.search('git fetch -q origin "${base#origin/}"'))
         self.assertFalse(COMMIT_FROM_ORIGIN.search("git fetch -q origin feat-cmux-next main"))
-
-    def test_a_fallback_after_a_trailing_or_counts(self):
-        text = 'git fetch -q origin "$sha" 2>/dev/null ||\n  git fetch -q https://github.com/manaflow-ai/cmux.git "$sha"\n'
-        joined = [line for _, line in logical_lines(text) if line.strip()]
-        self.assertEqual(len(joined), 1)
-        self.assertTrue(FALLBACK.search(joined[0]))
 
 
 if __name__ == "__main__":

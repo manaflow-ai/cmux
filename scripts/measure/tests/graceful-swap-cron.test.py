@@ -72,21 +72,5 @@ class ReportAlways(unittest.TestCase):
                                 receipt("hidden", "chat-c", 60)], 0, 20)
         self.assertNotIn("incomplete", report)
 
-    def test_the_fleets_named_cause_comes_before_the_symptom(self):
-        # perf cron step f2b405abd30d (2026-11-28) reported only "never changed in 0 runs"; the fleet had named why.
-        summary = {"latency": {"composer-cause": {"cause": "the pages are not on the dev server", "pages": {}},
-                               "hidden-cause": {"cause": "skipped: the pages are not on the dev server"},
-                               "composer-focused": {"n": 0}}}
-        report = gsw.report_of([receipt("focused", "chat-a", None, n=0)], 0, 20, summary=summary)
-        self.assertEqual(report["incomplete"][:2], ["composer: the pages are not on the dev server",
-                                                    "hidden: skipped: the pages are not on the dev server"])
-        self.assertTrue(any("never changed" in w for w in report["incomplete"]))
-
-    def test_a_valid_run_ignores_a_stale_cause(self):
-        report = gsw.report_of([receipt("focused", "chat-a", 90), receipt("unfocused", "chat-b", 210),
-                                receipt("hidden", "chat-c", 60)], 0, 20,
-                               summary={"latency": {"settings-cause": {"cause": "x"}}})
-        self.assertNotIn("incomplete", report)
-
 if __name__ == "__main__":
     unittest.main()

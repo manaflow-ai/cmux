@@ -380,9 +380,8 @@ impl Hub {
                 return Err(provider_route());
             }
             if super::spawn::launch_requires_claude_machine_login(&meta) {
-                profile.env = crate::server::claude_machine_login_env(&cfg).ok_or_else(|| {
-                    super::spawn::claude_route_unavailable("claude.auth.no_machine_login")
-                })?;
+                profile.env = crate::server::claude_machine_login_env(&cfg)
+                    .ok_or_else(super::spawn::claude_route_unavailable)?;
                 return Ok((profile, None));
             }
         }
@@ -591,7 +590,7 @@ impl Hub {
                 let source_turn_id = self
                     .resolve(id)
                     .ok()
-                    .and_then(|s| s.read_meta(|m| m.last_turn.clone()))
+                    .and_then(|s| s.meta().last_turn)
                     .and_then(|v| v.get("turnId").and_then(Value::as_str).map(str::to_owned));
                 if let Ok(changed_session) = self.resolve(id) {
                     let current = {
@@ -700,9 +699,7 @@ impl Hub {
         let dir = routes::places(&*self.config.read().await).0;
         let mut best: Option<(String, TurnEvidence)> = None;
         for s in self.sessions() {
-            if s.read_meta(|m| m.harness.clone()) != harness
-                || like.cwd != Some(s.read_meta(|m| m.cwd.clone()).as_path())
-            {
+            if s.meta().harness != harness || like.cwd != Some(s.meta().cwd.as_path()) {
                 continue;
             }
             // A chat whose log is not read yet (a deferred start) has only its summary.
