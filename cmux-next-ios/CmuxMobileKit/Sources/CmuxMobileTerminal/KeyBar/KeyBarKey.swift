@@ -204,7 +204,7 @@ public enum KeyBarLayout: String, CaseIterable, Sendable {
     private static let agentsLastRow = KeyBarLayout.agentsLast.makeScroller()
 
     private func makeScroller() -> [KeyBarKey] {
-        let agents: [KeyBarKey] = [.launcher(.claude), .launcher(.codex), .launcher(.ollama)]
+        let agents: [KeyBarKey] = [.launcher(.claude), .launcher(.codex)]
         let modifiers: [KeyBarKey] = [.control, .alternate, .command, .shift, .paste, .tab, .escape]
         let chords: [KeyBarKey] = [.returnKey, .chord("c"), .chord("d")]
         let tail: [KeyBarKey] = [
@@ -223,26 +223,27 @@ public enum KeyBarLayout: String, CaseIterable, Sendable {
 }
 
 /// The key row's agent launchers (classic cmux iOS): each types its command line.
+/// Classic's Ollama key is gone (Leo, 2026-11-21: "why do we have ollama!?"):
+/// it typed `ollama run ` and waited for a model name.
 enum KeyBarLauncher: String, Hashable, Sendable {
-    case claude, codex, ollama
+    case claude, codex
 
     var title: String {
         switch self {
         case .claude: "Claude"
         case .codex: "Codex"
-        case .ollama: "Ollama"
         }
     }
 
-    /// What the key types. Claude and Codex run at once; Ollama waits for the
-    /// model name, so it has no Return.
+    /// What the key types.
     var command: String {
         switch self {
         case .claude: "claude --dangerously-skip-permissions"
         case .codex: "codex --yolo -c model_reasoning_effort=xhigh --search"
-        case .ollama: "ollama run "
         }
     }
 
-    var pressesReturn: Bool { self != .ollama }
+    /// Whether the key presses Return after the command. Both run at once; a
+    /// launcher that waits for more text (as classic's Ollama did) says false.
+    var pressesReturn: Bool { true }
 }

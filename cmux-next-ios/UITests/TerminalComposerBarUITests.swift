@@ -35,7 +35,7 @@ final class TerminalComposerBarUITests: XCTestCase {
     /// (`KeyBarKey.identifier`), every one of the default layout.
     private static let scrollerKeys = [
         "control", "alt", "command", "shift", "paste", "tab", "escape", "return", "ctrl-c", "ctrl-d",
-        "up", "down", "left", "right", "launcher-claude", "launcher-codex", "launcher-ollama", "ctrl-l",
+        "up", "down", "left", "right", "launcher-claude", "launcher-codex", "ctrl-l",
         "ctrl-z", "home", "end", "page-up", "page-down", "wide", "zoom-out", "zoom-in", "hide-chrome",
     ]
 

@@ -141,10 +141,12 @@ import Testing
 @Suite struct TerminalKeyRowTests {
     @Test func theRowIsClassicsOrderWithTheArrowsBeforeTheAgents() {
         // Leo, 2026-11-21: arrows "left of the weird claude/codex/ollama ... buttons".
-        #expect(Array(KeyBarKey.row.prefix(17)) == [
+        #expect(Array(KeyBarKey.row.prefix(16)) == [
             .control, .alternate, .command, .shift, .paste, .tab, .escape, .returnKey, .chord("c"), .chord("d"),
-            .up, .down, .left, .right, .launcher(.claude), .launcher(.codex), .launcher(.ollama),
+            .up, .down, .left, .right, .launcher(.claude), .launcher(.codex),
         ])
+        // Leo, 2026-11-21: "why do we have ollama!?". No Ollama key.
+        #expect(!KeyBarKey.row.contains { $0.identifier == "launcher-ollama" })
         #expect(Array(KeyBarKey.row.suffix(4)) == [.zoomOut, .zoomIn, .wide, .hideChrome])
         #expect(Set(KeyBarKey.row).count == KeyBarKey.row.count)
         // The compose key is pinned, never in the scroller.
@@ -171,9 +173,7 @@ import Testing
         #expect(KeyBarLauncher.claude.command == "claude --dangerously-skip-permissions")
         #expect(KeyBarLauncher.claude.pressesReturn)
         #expect(KeyBarLauncher.codex.pressesReturn)
-        // Ollama waits for the model name.
-        #expect(KeyBarLauncher.ollama.command == "ollama run ")
-        #expect(!KeyBarLauncher.ollama.pressesReturn)
+        #expect(KeyBarLauncher.codex.command == "codex --yolo -c model_reasoning_effort=xhigh --search")
     }
 
     @Test func zoomStepsOnePointWithinTheSettingsRange() {
