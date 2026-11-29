@@ -490,6 +490,11 @@ impl Mux {
             ResourceOperation::TabCreateBrowser => {
                 let slots = self.effect_slots(&path)?;
                 let size = effect_browser_cell_size(self, fields)?;
+                anyhow::ensure!(
+                    slots.pane.is_some()
+                        || !fields.contains_key(crate::mux::browser_tab_create::PUBLIC_AFTER_FIELD),
+                    "bad request: after needs the pane it names a tab of"
+                );
                 let identity = self.effect_browser_reservation(intent)?;
                 let surface = match slots.pane {
                     Some(pane) => self.new_browser_tab_for_effect(fields, pane, size, identity)?,
