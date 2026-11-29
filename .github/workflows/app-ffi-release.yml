@@ -695,14 +695,15 @@ jobs:
           report="$RUNNER_TEMP/macos-cross-parity.txt"
           mac="$RUNNER_TEMP/macos-cross/mac/CCmuxAppFFI.xcframework/$FFI_SLICE"
           ./scripts/ci/macos-cross.sh parity-ffi "$RUNNER_TEMP/macos-cross/mac/libcmux_app_ffi-prelinked.a" > "$report" 2>&1 || status=1
-          # The headers the app imports come straight from the crates.
-          for h in cmux-tui/crates/cmux-rd-ffi/include/cmux_rd_ffi.h:CCmuxRdFFI cmux-tui/crates/cmux-layout-reducer-ffi/include/cmux_layout_reducer_ffi.h:CCmuxLayoutReducerFFI cmux-tui/crates/cmux-palette-ranker/include/cmux_palette_ranker.h:CCmuxPaletteRankerFFI; do
+          # Every header the Mac build packs (its own list: a copy here drifted).
+          while IFS= read -r h; do
+            h="${h#"$GITHUB_WORKSPACE/"}"
             if cmp -s "${h%%:*}" "$mac/Headers/${h##*:}/$(basename "${h%%:*}")"; then
               echo "PASS header ${h##*:}/$(basename "${h%%:*}")" >> "$report"
             else
               echo "FAIL header ${h##*:}/$(basename "${h%%:*}") differs from the crate" >> "$report"; status=1
             fi
-          done
+          done < <(./scripts/cmux-next/build-app-ffi.sh --list-headers)
           cat "$report"
           {
             echo "### macOS cross-compile shadow (app FFI): ${GITHUB_SHA}"
