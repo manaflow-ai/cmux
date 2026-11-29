@@ -18,10 +18,14 @@ from PIL import Image, ImageChops, ImageDraw, ImageStat
 frames_dir, out, label = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
 out.mkdir(parents=True, exist_ok=True)
 meta = json.loads((frames_dir / "frames.json").read_text())
-rows = meta["frames"] if isinstance(meta, dict) else meta
 files = sorted(frames_dir.glob("frame-*.jpg"))
-times = [float(r.get("t", r.get("time", r.get("seconds", 0)))) if isinstance(r, dict) else float(r) for r in rows]
-print(f"{label}: {len(files)} frames, keys {list(rows[0].keys()) if rows and isinstance(rows[0], dict) else '?'}")
+if isinstance(meta, dict) and isinstance(meta.get("times"), list):
+    # The launch recorder's columnar frames.json: one list per field, `times` in seconds.
+    times = [float(t) for t in meta["times"]]
+else:
+    rows = meta["frames"] if isinstance(meta, dict) else meta
+    times = [float(r.get("t", r.get("time", r.get("seconds", 0)))) if isinstance(r, dict) else float(r) for r in rows]
+print(f"{label}: {len(files)} frames, {len(times)} times")
 
 
 def small(i):
