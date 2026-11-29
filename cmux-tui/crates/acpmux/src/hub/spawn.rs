@@ -680,8 +680,8 @@ impl Hub {
         // machine must not clear the token the launch just set.
         // A machine joined to the cmux hub that is no Cloud image takes the hub's gateway route the
         // same way, only when the launch opted in (joined_model_plane.rs; a cheap check first, so
-        // no other launch resolves its references twice). Not for a remote chain: its sandbox
-        // reaches no loopback proxy to fill the machine credential. Opted in, every gate that
+        // no other launch resolves its references twice). A sandboxed remote chain takes it through
+        // the forwarder on its one loopback API port (`joined_forward.rs`). Opted in, every gate that
         // declines fails the launch with its reason (`joined_declined`); not opted in, a launch
         // with no sign-in of its own fails with the fix (`joined_model_plane::no_sign_in`). An
         // opted-in launch that keeps own on purpose (a launcher of its own, a pair it sets) logs

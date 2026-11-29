@@ -251,7 +251,7 @@ async fn forward(request: Request<Incoming>, resolve: Resolve, peer: SocketAddr)
     let frames = futures::stream::unfold(rx, |mut rx| async move {
         rx.recv().await.map(|item| (item.map(Frame::data), rx))
     });
-    match response.body(BodyExt::boxed(StreamBody::new(frames))) {
+    match response.body(StreamBody::new(frames).boxed()) {
         Ok(response) => response,
         Err(_) => answer(StatusCode::BAD_GATEWAY, "cmux: the hub's reply could not be carried"),
     }
