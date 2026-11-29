@@ -106,7 +106,19 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
         var told: Set<String> = []
         /// The latest ``noteChat(_:)``: an older note whose owner check answered later is dropped, never written over it.
         var noted = 0
+        /// Where ``noteChat(_:)`` last delivered (each host and session id it noted): the detach on close goes to the same.
+        var notedAt: [(host: String, session: String)] = []
     }
+
+    /// The token of this wire on each note (`AgentTurnStateStore.wireKey`): the store holds a Cloud chat's turn state
+    /// while some wire that noted it is attached.
+    public static let wireKey = "cmuxWire"
+    /// A note that this wire detached (`AgentTurnStateStore.detachedKey`), sent once when it closes.
+    public static let detachedKey = "cmuxDetached"
+    private let wireToken = UUID().uuidString
+
+    // A wire released without a close (its page went away) still detaches from the chats it noted.
+    deinit { _ = close() }
 
     /// A new chat's first prompt out (`prompt`), its start answered (`start`) and its agent's first text
     /// (`first token`), each told once: a Cloud send's timeline to the first token (CmuxNextCloud
@@ -709,7 +721,8 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     private func noteChat(_ summary: [String: Any]) {
         // A read-only view (a teammate's chat, observe mode) never names this Mac's tabs or workspaces.
         // Only its name fields, each capped, cross to the main actor: never its icon bytes or any other field.
-        let names = Self.chatNames(summary)
+        var names = Self.chatNames(summary)
+        names[Self.wireKey] = wireToken
         guard let host, let chatNoted, !isReadOnly, JSONSerialization.isValidJSONObject(names),
               let data = try? JSONSerialization.data(withJSONObject: names) else { return }
         // A tab whose record holds another name of the chat (its session name) reads it under that name too, and a Cloud
@@ -723,8 +736,18 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
         // The wire held weakly (its `Mutex` state cannot be captured by value): a closed wire's late note is dropped.
         let deliver: @Sendable () -> Void = { [weak self] in
             MainDelivery().run {
-                guard let self, self.state.withLock({ $0.noted }) == note,
-                      var summary = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+                guard let self, var summary = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+                // Checked and recorded under one lock: a close after it detaches what this note writes (its detach is
+                // delivered on the main actor after this), and a close before it drops this note.
+                let sessions = [summary["sessionId"] as? String, alias].compactMap(\.self)
+                let current = self.state.withLock { state in
+                    guard state.noted == note else { return false }
+                    for host in hosts { for session in sessions where !state.notedAt.contains(where: { $0.host == host && $0.session == session }) {
+                        state.notedAt.append((host, session))
+                    } }
+                    return true
+                }
+                guard current else { return }
                 for host in hosts { chatNoted(summary, host) }
                 if let alias {
                     summary["sessionId"] = alias
@@ -746,6 +769,9 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
         for key in ["sessionId", "title", "titleSource", "lastPrompt", "name", "harness", "family", "displayName"] {
             if let text = summary[key] as? String { names[key] = capped(text) }
         }
+        // The turn state (`AgentTurnStateStore.remoteIndicators`): one short word and a flag, never anything else.
+        if let indicator = summary["indicator"] as? String, indicator.utf8.count <= 16 { names["indicator"] = indicator }
+        if let unread = summary["unread"] as? Bool { names["unread"] = unread }
         if let former = summary["formerNames"] as? [Any] {
             names["formerNames"] = former.suffix(8).compactMap { ($0 as? String).map(capped) }
         }
@@ -856,13 +882,26 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
 
     // MARK: Helpers
 
-    /// Marks the wire closed; false when it already was.
+    /// Marks the wire closed; false when it already was. A wire that noted its chat tells the store it detached, so a
+    /// Cloud chat's turn state never outlives the last live wire (a dropped link leaves no spinner); a late note is dropped.
     private func close() -> Bool {
-        state.withLock { state in
-            guard !state.closed else { return false }
+        let notedAt: [(host: String, session: String)]? = state.withLock { state in
+            guard !state.closed else { return nil }
             state.closed = true
-            return true
+            state.noted &+= 1
+            defer { state.notedAt = [] }
+            return state.notedAt
         }
+        guard let notedAt else { return false }
+        if let chatNoted, !notedAt.isEmpty {
+            let token = wireToken
+            MainDelivery().run {
+                for (host, session) in notedAt {
+                    chatNoted([Self.wireKey: token, Self.detachedKey: true, "sessionId": session], host)
+                }
+            }
+        }
+        return true
     }
 
     /// True when `value` names this chat's session (the tab's, or acpmux's id for it).

@@ -307,6 +307,25 @@ def remap_link(argv, tmp, k):
 WARM_BUILD_S = 4800  # the untimed warm build from a cold slot (see Loop.reload's warm call)
 
 
+def failure_lines(text, limit=1500):
+    """A failed reload.sh's compiler `error:` lines, from its output and the xcodebuild log it names
+    (`==> log: PATH`), else its tail. Step 2e5202168283826e8d6f9ade kept only the tail, xcodebuild's list of
+    the failed target's files, and lost the error itself."""
+    logs = re.findall(r"^==> log: (\S.*?)\s*$", text, re.M)
+    build_log = ""
+    if logs and os.path.exists(logs[-1]):
+        build_log = open(logs[-1], errors="replace").read()
+    seen, errors = set(), []
+    for line in (build_log + "\n" + text).splitlines():
+        line = line.strip()
+        if re.search(r"(^|\s)(error|fatal error):\s", line) and line not in seen:
+            seen.add(line)
+            errors.append(line)
+    if not errors:
+        return text[-limit:]
+    return ("%d error line(s): " % len(errors) + " | ".join(errors[:12]))[:limit * 2]
+
+
 def timed(argv, cwd=None, timeout=600):
     t = time.monotonic()
     p = subprocess.run(argv, cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=timeout)
@@ -330,8 +349,14 @@ class Loop:
         self.started = now_ms()
         self.watch = Watcher()
         self.launches = []  # Popen of every launch-ready this run started
+        # console-session.sh runs the app as the console user, who may not be this runner's user. mkdtemp's 0700 dir and a
+        # home the app cannot write left it binding no socket: step 73f0f7a4's seed got "control socket never answered"
+        # (Errno 2, no socket file). launch-ready.sh opens both to 0777 for the same reason.
         self.sock_dir = tempfile.mkdtemp(prefix="dlc.", dir="/tmp")
+        os.chmod(self.sock_dir, 0o777)
         self.home = os.path.join(self.out, "home")
+        os.makedirs(self.home, exist_ok=True)
+        os.chmod(self.home, 0o777)
         os.makedirs(os.path.join(self.out, "logs"), exist_ok=True)
         self.app = None
 
@@ -364,7 +389,7 @@ class Loop:
         t1 = now_ms()
         text = open(logpath, errors="replace").read()
         if rc != 0:
-            raise RuntimeError("reload.sh %s exited %d: %s" % (label, rc, text[-1500:]))
+            raise RuntimeError("reload.sh %s exited %d: %s" % (label, rc, failure_lines(text)))
         m = re.findall(r"^App path:[ \t]*\n[ \t]*(\S.*\.app)[ \t]*$", text, re.M)  # reload.sh: the path on the next line
         if not m:
             raise RuntimeError("reload.sh %s printed no App path" % label)
@@ -465,9 +490,11 @@ class Loop:
         if os.path.exists(sock):
             os.unlink(sock)
         p, outp, _, pid = self.launch("prime", 40)
-        seed = subprocess.run(["/usr/bin/python3", "-I", "scripts/measure/launch-ready-seed.py", sock, "--windows", "1",
+        # In the app's session too, as launch-ready.sh runs its seed: the socket is the console user's.
+        seed = subprocess.run(["scripts/ci/frame-pacing/console-session.sh", "/usr/bin/python3", "-I",
+                               os.path.join(self.repo, "scripts/measure/launch-ready-seed.py"), sock, "--windows", "1",
                                "--workspaces", "1", "--front", "tab", "--stay"], cwd=self.repo, capture_output=True,
-                              text=True, timeout=180)
+                              text=True, timeout=180, env=dict(os.environ, GITHUB_WORKSPACE=self.repo))
         with open(os.path.join(self.out, "logs", "seed.out"), "w") as f:
             f.write(seed.stdout + seed.stderr)
         # The terminal tab the seed left in front, read while the priming app still runs: every quit leaves it in front
@@ -508,10 +535,14 @@ class Loop:
     @staticmethod
     def terminal_tabs(top, workspace):
         """The terminal tabs in snapshot.get's topology: those of the workspace whose key or id is WORKSPACE first,
-        then the rest (tab ids, in order)."""
+        then the rest (tab ids, in order). A terminal tab is `kind` "terminal" (ControlTopologyMapper.tab; its `page` is
+        null, set only for store page tabs), as graceful-swap-fleet.py and snappy-bench.py read it. 2026-11-29 steps
+        ddd764d90218285b1de77de4 and 6c9bd8912ee55f7425ec399e: matching `page == "terminal"` found none in a restored
+        session, so floor1 failed "no terminal tab restored" whenever the relaunch renamed the seeded tab."""
         def tabs(node):
             if isinstance(node, dict):
-                if str(node.get("id", "")).startswith("tab_") and node.get("page") == "terminal":
+                if (str(node.get("id", "")).startswith("tab_") and node.get("kind") == "terminal"
+                        and not node.get("page") and not node.get("dead")):
                     yield node["id"]
                 for value in node.values():
                     yield from tabs(value)
@@ -522,6 +553,13 @@ class Loop:
         for ws in top.get("workspaces") or []:
             (ours if workspace and workspace in (ws.get("key"), ws.get("id")) else rest).extend(tabs(ws))
         return ours + rest
+
+    @staticmethod
+    def tab_census(ws):
+        """A workspace's tabs as snapshot.get shows them (screens > panes > tabs): id, kind, page, dead, for a failure."""
+        return {"key": ws.get("key"), "tabs": [{k: t.get(k) for k in ("id", "kind", "page", "dead")}
+                                               for screen in ws.get("screens") or [] for pane in screen.get("panes") or []
+                                               for t in pane.get("tabs") or []]}
 
     def seeder(self):
         """launch-ready-seed.py's Seed on this app's control socket, for its front() and action()."""
@@ -552,8 +590,7 @@ class Loop:
         if self.front_tab not in tabs:
             if not tabs:
                 raise RuntimeError("launch %s: no terminal tab restored to keep in front (front %s; workspaces %s)" % (
-                    label, json.dumps(front), json.dumps([{"key": w.get("key"), "panes": w.get("panes")}
-                                                          for w in top.get("workspaces") or []])[:600]))
+                    label, json.dumps(front), json.dumps([self.tab_census(w) for w in top.get("workspaces") or []])[:900]))
             drift["retargeted"] = {"from": self.front_tab, "to": tabs[0]}
             self.front_tab = tabs[0]
             if front.get("tab") == self.front_tab and not front.get("home"):
