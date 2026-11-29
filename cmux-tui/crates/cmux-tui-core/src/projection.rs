@@ -58,6 +58,7 @@
 //!   mounted, so the agent's first reads find their bytes here. `{"files", "bytes",
 //!   "fetched_bytes", "failed", "first_error", "away"}`. A daemon older than this answers it
 //!   unknown, and the Mac lets it go.
+//! - `{"id", "cmd": "projection.sync_status", "name", "paths"?}`: see `projection_sync_status.rs`.
 //!
 //! `pins` is one `{"path", "files", "bytes", "local_bytes", "present", "complete"}` per pin, and
 //! `pinned_bytes` the bytes kept on disk for them; a mount's answer carries both too.
@@ -157,6 +158,10 @@ pub const WARM_MAX_BYTES: u64 = 32 * 1024 * 1024;
 /// What the agent changed that Bring Back would carry, and what stays on the machine, as counts
 /// (module docs).
 pub const UNSYNCED: &str = "projection.unsynced";
+/// How much of the folder this machine holds (module docs).
+pub const SYNC_STATUS: &str = "projection.sync_status";
+#[path = "projection_sync_status.rs"]
+mod sync_status;
 /// How long after the daemon starts the first reaper pass runs (acpmux starts beside it).
 const REAP_FIRST_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
 /// How often the reaper runs.
@@ -397,6 +402,7 @@ pub fn frame_command(line: &str) -> Option<&'static str> {
     let cmd = object.get("cmd")?.as_str()?;
     [SERVE, LAYER, FILES, DROP, BROUGHT_BACK, RELEASE, DETACH, PIN, UNPIN, PINS, WARM, UNSYNCED]
         .into_iter()
+        .chain([SYNC_STATUS])
         .find(|known| *known == cmd)
 }
 
@@ -782,6 +788,7 @@ fn way_back_answer(
         BROUGHT_BACK | RELEASE => Ok((free(cmd, &line, &state)?, WayBackBody::None)),
         DETACH => Ok((detach(&line, &state)?, WayBackBody::None)),
         PIN | UNPIN | PINS | WARM => Ok((pin_answer(cmd, &line)?, WayBackBody::None)),
+        SYNC_STATUS => Ok((sync_status::answer(&line)?, WayBackBody::None)),
         _ => {
             end(
                 &mut projections().lock().unwrap_or_else(PoisonError::into_inner),
