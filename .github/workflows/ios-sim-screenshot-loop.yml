@@ -9,6 +9,16 @@
 # results are uploaded as the `ios-sim-screenshots` artifact. Same harness as ios-launch-tti-hosted.yml:
 # scripts/ci/cmux-next-ios-sim.sh test ui=SUITE,SUITE video.
 #
+# Fleet route (2026-11-29; Leo: "WHY THE FUCK ARE SINGLE FUCKING LABEL SINGLE FUCKING RUNNERS TAKING OVER ENTIRE
+# FUCKING MACHINES FOR NO FUCKING REASON ... YOU'RE NOT EVEN FOLLOIWNG CI V2 THAT WE FUCKING WROTE DOWN"; cmuxterm-hq
+# RFD 0030): a same-repository run is a thin cmux-ci client on the build-fleet gateway runner (loop-fleet, as
+# cmux-next-ios-gestures.yml is). It submits scripts/ci/cmux-next-ios-sim.sh test at the commit to the controller,
+# which places it on a simulator Mac by its capacity ledger, beside other work; the client waits at ~0% CPU with no
+# host.lock (glaeda GATEWAY_FLEET_SUFFIX, cmuxterm-hq docs/handbook/fleet-waiter-job-holds-its-mini.md), then pulls
+# the step's evidence.zip and uploads the same ios-sim-screenshots artifact. Before, the loop job built and ran both
+# suites on a whole side-lane Mac: 2,708 Mac-min held in 11-28 13Z..19:42Z (103 jobs, 26.3 min each). The in-runner
+# loop job stays only for a fork, another owner, an unset CI_EVAL_STEP_GATEWAY, or CI_IOS_SIM_LOOP_FLEET=0.
+#
 # Never blocking: the job is continue-on-error and not a required check. It reports in the step summary and
 # the artifact; a red run is information, not a gate.
 name: iOS simulator screenshot loop
@@ -66,7 +76,8 @@ jobs:
     # 07Z..11:30Z it spent about 7.5k runner-min/day on every push of every iOS pull request head. Dispatch and CI_HEAVY_AT_LAND=0: as before.
     # A push: its window's run (coalesce). A dispatch: always. A pull request: only with CI_IOS_SIM_LOOP_PER_PR=1, then
     # the heavy-at-land rule as before.
-    if: ${{ !cancelled() && ((github.event_name == 'push' && needs.coalesce.result == 'success' && needs.coalesce.outputs.run != 'false') || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && vars.CI_IOS_SIM_LOOP_PER_PR == '1' && ((github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name)) || ((vars.CI_HEAVY_AT_LAND || '1') == '0' && github.event.action != 'labeled')) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')))) }}
+    # In-runner fallback: only where the fleet route below does not apply (a fork, another owner, no gateway).
+    if: ${{ !cancelled() && ((github.event_name == 'push' && needs.coalesce.result == 'success' && needs.coalesce.outputs.run != 'false') || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && vars.CI_IOS_SIM_LOOP_PER_PR == '1' && ((github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name)) || ((vars.CI_HEAVY_AT_LAND || '1') == '0' && github.event.action != 'labeled')) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')))) && !(github.repository_owner == 'manaflow-ai' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_SIM_LOOP_FLEET) != '0' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || (vars.CI_BLACKSMITH_MACOS != 'on' && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) || github.run_attempt == 1 && vars.CI_PR_POOL_OWNED == '1' && (vars.CI_LIGHT_LANE_RUNNER || (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER)) || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26) }}
     continue-on-error: true
     # The hosted simulator build and both UI suites can exceed an hour. Keep the
@@ -108,6 +119,100 @@ jobs:
             echo "### iOS simulator screenshot loop"
             echo
             echo "XCUITest exit status: ${STATUS:-none}. Not a required check; the screenshots are in the artifact."
+            echo
+            [ -f artifacts/ios-sim/SUMMARY.md ] && cat artifacts/ios-sim/SUMMARY.md
+          } >> "$GITHUB_STEP_SUMMARY"
+          find artifacts/ios-sim -name '*.png' 2>/dev/null | wc -l | xargs echo "screenshots:"
+
+      - name: Upload screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ios-sim-screenshots
+          path: |
+            artifacts/ios-sim/screens/
+            artifacts/ios-sim/*-attachments/
+            artifacts/ios-sim/*-tests.json
+            artifacts/ios-sim/*-console.txt
+            artifacts/ios-sim/ui-video-small.mp4
+            artifacts/ios-sim/ui-video.mp4
+            artifacts/ios-sim/SUMMARY.md
+            artifacts/ios-sim/ui-tests-failures.txt
+          retention-days: 7
+          if-no-files-found: warn
+
+  loop-fleet:
+    name: composer + terminal keyboard screenshots
+    needs: [coalesce]
+    # The loop job's events, on the fleet route: the same push window, dispatch and pull request rule.
+    if: ${{ !cancelled() && ((github.event_name == 'push' && needs.coalesce.result == 'success' && needs.coalesce.outputs.run != 'false') || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && vars.CI_IOS_SIM_LOOP_PER_PR == '1' && ((github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name)) || ((vars.CI_HEAVY_AT_LAND || '1') == '0' && github.event.action != 'labeled')) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')))) && (github.repository_owner == 'manaflow-ai' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_SIM_LOOP_FLEET) != '0' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (linux-pickers-gone host pins)
+    continue-on-error: true
+    # Queue (QUEUE_S) + build and both suites (RUN_S, cmux-ci leaves the compile out of it) + the artifact.
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    env:
+      QUEUE_S: ${{ vars.CI_IOS_SIM_LOOP_QUEUE_S || '2700' }}
+      RUN_S: "5400"
+    steps:
+      # Only the composite action's folder: the step builds and runs on a fleet Mac, not here.
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions/fleet-client
+          sparse-checkout-cone-mode: false
+
+      # A gateway Mac's own ~/.local/bin/cmux-ci can be older than the controller's; unreachable, it is used as is.
+      - name: Fleet client from the controller
+        if: ${{ vars.CMUX_(github.repository_owner == 'manaflow-ai' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_SIM_LOOP_FLEET) != '0' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository))_CONTROLLER != '' }}
+        continue-on-error: true
+        uses: ./.github/actions/fleet-client
+        with:
+          controller: ${{ vars.CMUX_(github.repository_owner == 'manaflow-ai' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_SIM_LOOP_FLEET) != '0' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository))_CONTROLLER }}
+
+      - name: Drive the composer and terminal keyboard on a fleet simulator (XCUITest)
+        id: run
+        env:
+          REF: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set +e
+          set -uo pipefail
+          client="${CMUX_CI_CLIENT:-$HOME/.local/bin/cmux-ci}"
+          if ! [[ -x "$client" ]]; then
+            echo "::warning title=iOS simulator screenshot loop::$client is not installed on runner $RUNNER_NAME; not run"
+            echo "status=none" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          log="${RUNNER_TEMP:?}/ios-sim-loop.log"
+          "$client" run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --ref "$REF" \
+            --queue-timeout "$QUEUE_S" --timeout "$RUN_S" --artifact artifacts/ios-sim/evidence.zip \
+            --arg test --arg ui=ComposerKeyboardPinUITests,TerminalKeyboardNoResizeUITests --arg video 2>&1 | tee "$log"
+          status=${PIPESTATUS[0]}
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          step="$(grep -o -E 'step [0-9a-f]{24}' "$log" | head -1 | cut -d' ' -f2 || true)"
+          echo "step=$step" >> "$GITHUB_OUTPUT"
+          # The script zips its whole artifacts/ios-sim on every exit, a failed one too; the same paths as the
+          # in-runner job's upload are unpacked where that job left them.
+          zip="$RUNNER_TEMP/ios-sim-evidence.zip"
+          mkdir -p artifacts/ios-sim
+          if [ -z "$step" ] || ! { "$client" artifact "$step" "$zip" || "$client" artifact --failed "$step" "$zip"; }; then
+            echo "::warning title=iOS simulator screenshot loop::the fleet step ${step:-(none)} (exit $status) returned no evidence"
+          else
+            unzip -oq "$zip" -d artifacts/ios-sim || echo "::warning title=iOS simulator screenshot loop::the evidence did not unzip"
+          fi
+          exit "$status"
+
+      - name: Summary
+        if: ${{ !cancelled() }}
+        env:
+          STATUS: ${{ steps.run.outputs.status }}
+          STEP: ${{ steps.run.outputs.step }}
+        run: |
+          {
+            echo "### iOS simulator screenshot loop"
+            echo
+            echo "XCUITest exit status: ${STATUS:-none} (fleet step ${STEP:-none}). Not a required check; the screenshots are in the artifact."
             echo
             [ -f artifacts/ios-sim/SUMMARY.md ] && cat artifacts/ios-sim/SUMMARY.md
           } >> "$GITHUB_STEP_SUMMARY"

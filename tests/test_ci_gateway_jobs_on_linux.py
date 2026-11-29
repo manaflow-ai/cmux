@@ -64,6 +64,10 @@ GATEWAY_MAC = frozenset({
     # linux-pickers-gone (gateway) froze them to the label.
     "first-run-setup-check.yml#walk-fleet",
     "nightly-pr-build.yml#swift-fleet",
+    # RFD 0030 / CI v2: the in-runner Mac loop became a thin gateway waiter (cmux-linux has no route to the controller).
+    "ios-sim-screenshot-loop.yml#loop-fleet",
+    # Already on the gateway on base (feat-cmux-next); listed so this check is green again.
+    "acpmux-harness-parity-nightly.yml#parity-fleet",
 })
 
 MOVED = {
