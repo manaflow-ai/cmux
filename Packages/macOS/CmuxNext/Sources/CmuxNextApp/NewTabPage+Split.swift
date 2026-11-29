@@ -59,6 +59,9 @@ extension NewTabPage {
         }
         let split: SplitDirection? = placed != nil || !source.daemon.supports(DaemonCapability.conversationTabSplit.rawValue) ? nil
             : edge == .right ? .right : edge == .bottom ? .down : nil
+        // Read the target before showing the split's ratio overrides. Its cached cover was rendered at this size.
+        let targetSize = insertion.flatMap { NewTabSparePool.dividerContentSize(in: source, insertion: $0) } ?? split.flatMap { NewTabSparePool.splitContentSize(in: source, zone: $0 == .right ? .right : .bottom) }
+        let spare = split != nil && source.daemon.isLocal ? services.newTabSpares.take(for: source.view.window, size: targetSize)?.view : nil
         // Even split sizing, as a terminal split (PaneHandlers.split), once the store's pane is placed.
         let sizing = split.flatMap { insertion?.sizing ?? source.workspace?.layoutModel.splitSizingChanges(splitting: source.layoutPaneID, axis: $0 == .right ? .horizontal : .vertical) } ?? []
         // Shown with the split, in this frame (one spring for the whole chain); sent once the page is placed.
@@ -69,7 +72,7 @@ extension NewTabPage {
             if let shownSizing { layoutModel?.cancelSplitSizing(shownSizing) }
             input?.endIncoming(keys, pageMade: false)
         }
-        let started = services.agentTabs.openTab(in: source, newTab: (page, handler), select: false, hidden: split == nil, split: split,
+        let started = services.agentTabs.openTab(in: source, newTab: (page, handler), spare: spare, select: false, hidden: split == nil, split: split,
                                                  around: split == nil ? nil : insertion?.around, focuses: focusesPage) { [weak source] key in
             opened.value = key
             guard let source else { return }
@@ -91,21 +94,12 @@ extension NewTabPage {
         return started
     }
 
-    /// The workspace's tabs as the Open Tabs list shows them, but New Tab pages.
+    /// The workspace's tabs as the Open Tabs list shows them (NewTabPlaces.openTabs).
     static func openTabs(_ services: AppServices, in pane: PaneModel) -> [AgentPaneOmnibar.Tab] {
         let workspace = services.daemon(for: pane).store.workspace(containing: pane.handle)
-        return (workspace?.screens ?? []).flatMap(\.panes).flatMap(\.tabs).compactMap { tab in
-            let agent = services.agentTabs.isAgentTab(tab.id)
-            if agent, services.agentTabs.isNewTabPage(tab.id) { return nil }
-            let kind: AgentPaneTabKind = agent ? .agent : tab.kind == .browser ? .browser : .terminal
-            // An untitled shell is named by its folder, a page by its address, as the bar names them.
-            let title = NewTabPlaces(home: NSHomeDirectory()).place(tab)?.title ?? tab.displayTitle
-            return AgentPaneOmnibar.Tab(
-                id: tab.id, kind: kind, title: title,
-                detail: kind == .browser ? tab.url.map(NewTabPlaces.displayURL) : tab.cwd.map(NewTabPlaces(home: NSHomeDirectory()).abbreviated),
-                icon: kind == .browser ? AppServices.dataURL(services.tabFavicon(tab)) : nil
-            )
-        }
+        return NewTabPlaces(home: NSHomeDirectory()).openTabs((workspace?.screens ?? []).flatMap(\.panes).flatMap(\.tabs),
+            isAgent: { services.agentTabs.isAgentTab($0) }, isNewTabPage: { services.agentTabs.isNewTabPage($0) },
+            icon: { AppServices.dataURL(services.tabFavicon($0)) })
     }
 
     /// The pane showing tab `key` now.

@@ -209,9 +209,11 @@ on:
       - "schemas/type-scale/type-scale.json"
       - "schemas/design-scale/scene-scale.json"
       - "schemas/sidebar-layout-engine/vectors.json"
+      - "schemas/sidebar-layout-fold/vectors.json"
       - "schemas/sidebar-hover-card-rules/vectors.json"
       - "schemas/sidebar-item-info/vectors.json"
       - "schemas/sidebar-drag-geometry/vectors.json"
+      - "schemas/sidebar-row-rules/vectors.json"
       - "Packages/Shared/CmuxScreenKit/Sources/CCmuxScreenKit/include/cmux_screen_kit.h"
       - "schemas/sidebar-region-layout/vectors.json"
       - "schemas/settings/source/notifications.json"
@@ -224,6 +226,7 @@ on:
       - "schemas/settings/source/row-facts.json"
       - "schemas/settings/source/samples.json"
       - "schemas/window-registry/vectors.json"
+      - "schemas/window-registry-store/vectors.json"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
@@ -418,9 +421,11 @@ on:
       - "schemas/type-scale/type-scale.json"
       - "schemas/design-scale/scene-scale.json"
       - "schemas/sidebar-layout-engine/vectors.json"
+      - "schemas/sidebar-layout-fold/vectors.json"
       - "schemas/sidebar-hover-card-rules/vectors.json"
       - "schemas/sidebar-item-info/vectors.json"
       - "schemas/sidebar-drag-geometry/vectors.json"
+      - "schemas/sidebar-row-rules/vectors.json"
       - "Packages/Shared/CmuxScreenKit/Sources/CCmuxScreenKit/include/cmux_screen_kit.h"
       - "schemas/sidebar-region-layout/vectors.json"
       - "schemas/settings/source/notifications.json"
@@ -433,6 +438,7 @@ on:
       - "schemas/settings/source/row-facts.json"
       - "schemas/settings/source/samples.json"
       - "schemas/window-registry/vectors.json"
+      - "schemas/window-registry-store/vectors.json"
   workflow_dispatch:
 
 concurrency:
@@ -558,7 +564,7 @@ jobs:
           fi
           python3 -m pip install \
             --disable-pip-version-check \
-            "${pip_flags[@]}" \
+            ${pip_flags[@]+"${pip_flags[@]}"} \
             "PyYAML==6.0.3"
 
       - name: Test published artifact manifest verifier
@@ -1412,9 +1418,8 @@ jobs:
           CMUX_GHOSTTY_VT_ZIG_CPU: baseline
         run: |
           test "$(zig version)" = "$GHOSTTY_ZIG_REQUIRED"
-          # One job per 6 GiB of a memory-capped pool slot (scripts/ci/cargo-mem-jobs.sh): -j at every host thread, and -j4 in 14 GiB, SIGKILLed rustc.
-          CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$(bash "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-jobs.sh" 2>/dev/null || true)}"
-          if [[ -n "$CARGO_BUILD_JOBS" ]]; then export CARGO_BUILD_JOBS; echo "CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS"; else unset CARGO_BUILD_JOBS; fi
+          # scripts/ci/cargo-mem-env.sh: one job per 6 GiB of a memory-capped slot, and the acpmux/cmux_tui rustc one at a time (-j2 alone still SIGKILLed both in 14 GiB).
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build -p cmux-tui --bin cmux-tui --locked
 
       # Pull request caches stay read-only. main publishes the build they reuse,
@@ -1451,6 +1456,17 @@ jobs:
             --require python,typescript,rust,go,java,cpp,zig \
             --cmux-tui-bin "$GITHUB_WORKSPACE/cmux-tui/target/debug/cmux-tui"
 
+      # Processes and idle CPU stay flat in sessions: one daemon, a host and a shell per terminal, and N idle
+      # terminals cost at most 1% + 0.02% each (cmux-tui/scripts/idle-scale-gate.py; fanout-budget-gate,
+      # Leo: "we need to improve cmux"). Same exact headless daemon as above.
+      - name: Idle scale gate (processes and idle CPU flat in sessions)
+        if: ${{ steps.tree.outputs.hit != 'true' }}
+        run: |
+          python3 cmux-tui/scripts/test_idle_scale_gate.py
+          python3 cmux-tui/scripts/idle-scale-gate.py \
+            --bin "$GITHUB_WORKSPACE/cmux-tui/target/debug/cmux-tui" --counts 1,50 \
+            --out "$RUNNER_TEMP/idle-scale-gate.json"
+
       # cmux::raw::ByteAttachment, the typed state calls, Home (ensure_home,
       # conversation tabs, typed conversation results), and tab groups, closed
       # history, ephemeral workspaces and typed bookmarks, and the daemon
@@ -1463,6 +1479,8 @@ jobs:
         env:
           CMUX_SDK_LIVE_TUI_BIN: ${{ github.workspace }}/cmux-tui/target/debug/cmux-tui
         run: |
+          # Same memory-capped slot as the build above: cap cargo jobs and the giant rustc the same way.
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test -p cmux-sdk --locked --test byte_attachment_live --test typed_state_ops_live --test home_conversation_live --test state_resources_live --test capabilities_per_connection_live -- --nocapture
           cargo test -p cmux-daemon-client --locked --test mirror_live --test mirror_agent_tabs_live --test spaces_live --test session_deltas_live -- --nocapture
 
