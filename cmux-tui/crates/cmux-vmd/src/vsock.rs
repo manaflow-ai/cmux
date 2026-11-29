@@ -8,7 +8,11 @@ use anyhow::{Context, Result, bail};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
+<<<<<<< ours
 use crate::proto::{FRAME_PREALLOC, GUEST_AGENT_PORT, GuestRequest, GuestResponse, frame_len};
+=======
+use crate::proto::{GUEST_AGENT_PORT, GuestRequest, GuestResponse, MAX_FRAME, body_size};
+>>>>>>> theirs
 
 /// Send `req` to the guest agent behind `vsock_uds` and wait up to `timeout` for its reply.
 pub async fn request(
@@ -16,22 +20,46 @@ pub async fn request(
     req: &GuestRequest,
     timeout: Duration,
 ) -> Result<GuestResponse> {
-    tokio::time::timeout(timeout, request_inner(vsock_uds, req))
+    Ok(exchange(vsock_uds, req, &[], timeout).await?.0)
+}
+
+/// Send `req` and the raw `body` it names ([`GuestRequest::body_len`]), and wait up to
+/// `timeout` for the reply and the raw body that reply names ([`GuestResponse::body_len`]).
+///
+/// The body is written while the reply is read: a guest that refuses the request after its
+/// frame (one from before [`GuestRequest::WriteFileRaw`]) answers and closes without reading
+/// the body, and that answer is what comes back, not the broken pipe of the unread rest.
+pub async fn exchange(
+    vsock_uds: &Path,
+    req: &GuestRequest,
+    body: &[u8],
+    timeout: Duration,
+) -> Result<(GuestResponse, Vec<u8>)> {
+    tokio::time::timeout(timeout, exchange_inner(vsock_uds, req, body))
         .await
         .context("guest agent did not answer in time")?
 }
 
-async fn request_inner(vsock_uds: &Path, req: &GuestRequest) -> Result<GuestResponse> {
+async fn exchange_inner(
+    vsock_uds: &Path,
+    req: &GuestRequest,
+    body: &[u8],
+) -> Result<(GuestResponse, Vec<u8>)> {
+    if req.body_len() != body.len() as u64 {
+        bail!("request names {} body bytes, {} given", req.body_len(), body.len());
+    }
     let stream = UnixStream::connect(vsock_uds)
         .await
         .with_context(|| format!("connect {}", vsock_uds.display()))?;
-    let mut stream = BufReader::new(stream);
-    stream.get_mut().write_all(format!("CONNECT {GUEST_AGENT_PORT}\n").as_bytes()).await?;
+    let (rd, mut wr) = stream.into_split();
+    let mut rd = BufReader::new(rd);
+    wr.write_all(format!("CONNECT {GUEST_AGENT_PORT}\n").as_bytes()).await?;
     let mut line = String::new();
-    stream.read_line(&mut line).await?;
+    rd.read_line(&mut line).await?;
     if !line.starts_with("OK ") {
         bail!("vsock bridge refused: {:?}", line.trim());
     }
+<<<<<<< ours
     let body = serde_json::to_vec(req)?;
     let len = u32::try_from(body.len()).context("request too large")?;
     stream.get_mut().write_all(&len.to_be_bytes()).await?;
@@ -45,8 +73,44 @@ async fn request_inner(vsock_uds: &Path, req: &GuestRequest) -> Result<GuestResp
     (&mut stream).take(len as u64).read_to_end(&mut body).await?;
     if body.len() != len {
         bail!("guest reply cut short: {} of {len} bytes", body.len());
+=======
+    let frame = serde_json::to_vec(req)?;
+    let len = u32::try_from(frame.len()).context("request too large")?;
+    let mut head = Vec::with_capacity(4 + frame.len());
+    head.extend_from_slice(&len.to_be_bytes());
+    head.extend_from_slice(&frame);
+    let send = async {
+        wr.write_all(&head).await?;
+        if !body.is_empty() {
+            wr.write_all(body).await?;
+        }
+        wr.flush().await
+    };
+    let recv = async {
+        let mut len = [0u8; 4];
+        rd.read_exact(&mut len).await?;
+        let len = u32::from_be_bytes(len) as usize;
+        if len > MAX_FRAME {
+            bail!("guest reply of {len} bytes is over the frame limit");
+        }
+        let mut frame = vec![0u8; len];
+        rd.read_exact(&mut frame).await?;
+        let reply: GuestResponse = serde_json::from_slice(&frame)?;
+        let mut raw = vec![0u8; body_size(reply.body_len())?];
+        rd.read_exact(&mut raw).await.context("read the reply's raw body")?;
+        Ok((reply, raw))
+    };
+    let (sent, got) = tokio::join!(send, recv);
+    match (sent, got) {
+        (_, Ok(reply)) => Ok(reply),
+        (Err(w), Err(r)) => Err(r.context(format!("send failed too: {w}"))),
+        (Ok(()), Err(r)) => Err(r),
+>>>>>>> theirs
     }
+<<<<<<< ours
     Ok(serde_json::from_slice(&body)?)
+=======
+>>>>>>> theirs
 }
 
 /// Step the guest's realtime clock to the host's ([`GuestRequest::SetClock`]); returns how far
