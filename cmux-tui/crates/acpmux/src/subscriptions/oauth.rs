@@ -514,7 +514,7 @@ fn copilot_api_url(raw: &str) -> Option<String> {
     .then(|| url.origin().ascii_serialization())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[test]
 fn copilot_api_url_accepts_only_github_copilot_origins() {
     assert_eq!(

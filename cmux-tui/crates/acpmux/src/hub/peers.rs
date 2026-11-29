@@ -1857,6 +1857,6 @@ mod peer_changes_tests;
 #[path = "restart_notice_tests.rs"]
 mod restart_notice_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "resolve_cost_bench.rs"]
 mod resolve_cost_bench;

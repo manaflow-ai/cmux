@@ -439,7 +439,7 @@ pub mod scorecard;
 pub mod scorecard_replay;
 #[cfg(all(test, acpmux_tests_rest, unix))]
 mod single_shot_list_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod source_scan_smoke;
 pub mod sr2_cost_labels;
 pub mod sr2_priority;
@@ -450,7 +450,7 @@ pub mod stash;
 pub mod stats;
 pub(crate) mod stderr;
 pub mod store;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod stress;
 pub mod subagent_call;
 pub mod subagent_notice;
@@ -471,7 +471,7 @@ pub mod tailnet_carrier;
 pub(crate) mod term_sender;
 #[cfg(test)]
 mod test_exec;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod test_hooks_tree;
 #[cfg(test)]
 mod test_stack;

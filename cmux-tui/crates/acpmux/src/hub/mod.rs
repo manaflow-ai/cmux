@@ -155,7 +155,7 @@ mod harness_view;
 mod harness_watch;
 mod health_view;
 // What appending a held tool output snapshot costs, small chat and god chat (manual, `--ignored`).
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "held_append_bench.rs"]
 mod held_append_bench;
 mod held_asks;
@@ -362,7 +362,7 @@ mod remote_rows;
 pub(crate) mod remote_sandbox;
 mod remote_start_bound;
 mod remote_table;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod remote_table_bench;
 pub(crate) mod reply_fit;
 #[cfg(all(test, acpmux_tests_hub))]
@@ -518,7 +518,7 @@ mod unattended_ask;
 pub(crate) mod unattended_presets;
 mod unread_steer;
 // What one small update costs at 100, 1,000 and 3,000 sessions (manual, `--ignored`).
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "update_cost_bench.rs"]
 mod update_cost_bench;
 mod update_repeats;

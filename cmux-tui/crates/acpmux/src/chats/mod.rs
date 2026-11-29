@@ -702,7 +702,7 @@ pub fn change_value(numbered: &SeqChange) -> Value {
 }
 
 // What one activity change costs a chat window at 100, 1,000 and 3,000 chats (manual).
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "update_cost_bench.rs"]
 mod update_cost_bench;
 

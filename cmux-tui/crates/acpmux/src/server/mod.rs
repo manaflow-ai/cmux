@@ -33,7 +33,7 @@ pub use windows_socket::{UnixListener, bind_unix, serve_unix};
 mod abi_down;
 mod account_sign_in;
 mod accounts;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "ack_latency_bench.rs"]
 mod ack_latency_bench;
 #[cfg(all(test, acpmux_tests_server))]
@@ -44,7 +44,7 @@ mod agent_login;
 mod agent_messages;
 mod app_assets;
 mod app_reply;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 mod attach_latency_bench;
 mod auto_gate;
 mod autocloud_enroll;
@@ -200,7 +200,7 @@ mod prompt_coach;
 mod pull_request_actions;
 pub(crate) mod queue_gauge;
 mod races;
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, acpmux_tests_server, target_os = "linux"))]
 #[path = "reader_bound_bench.rs"]
 mod reader_bound_bench;
 mod redact;
@@ -271,11 +271,11 @@ mod wake_move;
 // What one change costs the watchers at 100, 1,000 and 3,000 sessions (manual).
 #[cfg(unix)]
 mod unix_bind;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "update_cost_bench.rs"]
 mod update_cost_bench;
 // What a streamed reply costs at 32 attached event streams (manual).
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "chunk_fanout_bench.rs"]
 mod chunk_fanout_bench;
 pub mod upload_frames;
