@@ -57,9 +57,13 @@ await requireBrowserLane("feel-header-fold.test.ts", async () => {
   /** Moves the divider through `widths`, one width per painted frame (as a hand dragging it would). */
   const moveDivider = async (page: Page, widths: number[]) => {
     for (const width of widths) {
+      // A dev-server reload mid-run (Vite re-optimizing a dependency) drops the pane for a moment:
+      // wait for it to come back rather than fail the scenario on a missing element.
+      await page.waitForSelector(PANE);
       await page.evaluate(
         ({ pane, width }) => {
-          document.querySelector<HTMLElement>(pane)!.style.flex = `0 0 ${width}px`;
+          const el = document.querySelector<HTMLElement>(pane);
+          if (el) el.style.flex = `0 0 ${width}px`;
         },
         { pane: PANE, width },
       );
