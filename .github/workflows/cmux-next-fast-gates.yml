@@ -1128,6 +1128,34 @@ jobs:
           bash scripts/ci/machine-channel-warm-target.sh restore "$disk" clippy-x86_64-unknown-linux-gnu
           if [[ "$(readlink cmux-tui/target 2>/dev/null || true)" == "$disk/target" ]]; then echo "linked=true" >> "$GITHUB_OUTPUT"; fi
 
+      # Start from the base's clippy build (scripts/ci/clippy-base-seed.sh, written by cmux-tui-clippy-seed.yml on
+      # feat-cmux-next): dependencies plus the workspace delta with its source mtimes, so cargo rechecks only what the
+      # change touched and its dependents. The R2 entry below is dependencies only (cargo_target_strip.py), so every
+      # run rechecked the whole selected set: job 141454388160 (2026-11-29) compiled 229 crates in 848 s for an
+      # acpmux change, and this job was 45k runner-min/day of pr-router's 74k (15-18Z). The seed is read only under
+      # the CARGO_HOME it was built with (cargo fingerprints a registry crate by its source path), so this job
+      # builds under that path, as the seed writer does on the same runners. vars.CI_FAST_COMPILE_SEED=0 turns it off.
+      # Leo, 2026-11-29: "only run what the diff can affect".
+      - name: Build under the clippy seed's CARGO_HOME
+        id: seed-home
+        if: ${{ format('{0}', vars.CI_FAST_COMPILE_SEED) != '0' && github.repository == 'manaflow-ai/cmux' && steps.pool-link.outputs.linked != 'true' }}
+        timeout-minutes: 1
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          want="$(bash scripts/ci/clippy-base-seed.sh cargo-home)"
+          have="${CARGO_HOME:-$HOME/.cargo}"
+          if [[ ! -e "$want" ]]; then
+            mkdir -p "$want" 2>/dev/null || { sudo -n mkdir -p "$want" && sudo -n chown "$(id -u):$(id -g)" "$want"; } || true
+          fi
+          if [[ ! -d "$want" || ! -w "$want" ]]; then echo "clippy seed: $want is not writable here; building under $have"; exit 0; fi
+          for name in config.toml config credentials.toml; do
+            if [[ -f "$have/$name" && ! -e "$want/$name" ]]; then ln -s "$have/$name" "$want/$name"; fi
+          done
+          echo "CARGO_HOME=$want" >> "$GITHUB_ENV"
+          echo "on=true" >> "$GITHUB_OUTPUT"
+          echo "CARGO_HOME=$want (was $have)"
+
       - name: Restore the cargo build cache
         id: rust-cache
         if: ${{ steps.pool-link.outputs.linked != 'true' }}
@@ -1192,10 +1220,28 @@ jobs:
           key: ${{ steps.r2-cargo-key.outputs.registry-key }}
           restore-keys: ${{ steps.r2-cargo-key.outputs.registry-prefix }}
 
-      - name: Compile the changed cmux-tui crates and their dependents
-        timeout-minutes: 25
+      - name: Seed the clippy target from the base's clippy build
+        id: clippy-seed
+        if: ${{ steps.seed-home.outputs.on == 'true' }}
+        timeout-minutes: 6
+        continue-on-error: true
         run: |
           set -uo pipefail
+          dir="$GITHUB_WORKSPACE/.build/cmux-tui-clippy-target"
+          CARGO_INCREMENTAL=0 bash scripts/ci/clippy-base-seed.sh restore "$dir" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ -n "$(find "$dir" -maxdepth 4 -type d -name .fingerprint -print -quit 2>/dev/null)" ]]; then
+            echo "dir=$dir" >> "$GITHUB_OUTPUT"
+          else
+            echo "clippy base seed: miss; compiling in cmux-tui/target" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Compile the changed cmux-tui crates and their dependents
+        timeout-minutes: 25
+        env:
+          CLIPPY_SEED_DIR: ${{ steps.clippy-seed.outputs.dir }}
+        run: |
+          set -uo pipefail
+          if [[ -n "$CLIPPY_SEED_DIR" ]]; then export CARGO_TARGET_DIR="$CLIPPY_SEED_DIR" CARGO_INCREMENTAL=0; fi
           base="$(git rev-parse HEAD^1)"
           start=$SECONDS
           python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$base"; rc=$?
