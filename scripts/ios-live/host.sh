@@ -913,5 +913,24 @@ except Exception: s = {"state": "not up"}
 s.pop("restarts", None); print(json.dumps(s, indent=1))' "$root/state.json"
     if [[ -n "$person" ]]; then echo "drivers: $person, $person/* (no lease)"; else echo "lease: $(lease show)"; fi
     status_extra ;;
+  measure-start)  # measure-start [MAX_PHONES] [MAC_COPIES] [SAMPLE_S] [--keep]: start measure-slots.py in the background; prints ID
+    # How many warm phones this host holds by memory pressure (scripts/ios-live/measure-slots.py, at host.sh's own
+    # commit). It runs in its own simulator set, so no slot's device is touched; one reach call cannot last the run,
+    # so the client polls measure-status ID.
+    mdir="$(dirname "$self")"; mpy="$mdir/measure-slots.py"; sha="$(basename "$mdir")"
+    if [[ ! -s "$mpy" ]]; then
+      p="$sha:scripts/ios-live/measure-slots.py"
+      { git -C "$mirror" show "$p" 2>/dev/null || git -C "$base_root/src" show "$p" 2>/dev/null \
+          || git -C "$base_root/hostsh.git" fetch -q --depth 1 --filter=blob:none origin "$sha" 2>/dev/null \
+          && git -C "$base_root/hostsh.git" show "$p" 2>/dev/null; } >"$mpy.tmp" && [[ -s "$mpy.tmp" ]] && mv "$mpy.tmp" "$mpy" \
+        || { rm -f "$mpy.tmp"; die "no measure-slots.py at ${sha:0:12} (push it)"; }
+    fi
+    id="$(date -u +%Y%m%dT%H%M%SZ)"; mkdir -p "$base_root/logs"
+    nohup python3 -I "$mpy" "$base_root" "$base_root/logs/measure-$id.json" "${1:-12}" "${2:-2}" "${3:-60}" ${4:+"$4"} \
+      >"$base_root/logs/measure-$id.log" 2>&1 </dev/null &
+    echo "$id" ;;
+  measure-status)  # measure-status ID: the run's JSON so far ("state": running | done | failed), and its log's tail when failed
+    f="$base_root/logs/measure-${1:?measure-status ID}.json"
+    if [[ -s "$f" ]]; then cat "$f"; else echo '{"state": "starting"}'; tail -n 5 "${f%.json}.log" 2>/dev/null >&2 || true; fi ;;
   *) die "unknown command $cmd" ;;
 esac
