@@ -929,7 +929,7 @@ async fn sequenced_upstream(
 const OVERLOADED: &str = "HTTP/1.1 529 Site Overloaded\r\ncontent-type: application/json\r\nretry-after: 600\r\nconnection: close\r\ncontent-length: 66\r\n\r\n{\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"x\"}}";
 
 /// Two 529s from the provider, then its 200: the machine sees one call, the 200 and its body, and none of the 529s
-/// (the probe row of 2026-11-29T20:01:51Z: two 529s became a 274 s first reply through the agent's backoff).
+/// (passed through, two 529s once became a 274 s first reply through the agent's backoff).
 #[tokio::test]
 async fn the_providers_529s_are_sent_again_here_and_the_machine_sees_only_the_answer() {
     use std::sync::atomic::Ordering;

@@ -1155,9 +1155,9 @@ fn random_u64() -> u64 {
 }
 
 /// How many times one call is sent again after the provider answered it 529 (overloaded), before any of that
-/// answer reaches the machine. The probe row of 2026-11-29T20:01:51Z: the sr2 pool answered 529 twice, Claude Code
-/// handed those to its own backoff and sent again 247 s later (200 in 3.2 s), so the first reply took 274 s where the
-/// send took 12.5 s. A second try a second or two later is what the provider asks for; minutes are not.
+/// answer reaches the machine. Passed through, two 529s go to the agent's own backoff, which can wait minutes before
+/// sending again (one first reply took 274 s where the send took 12.5 s). A second try a second or two later is what
+/// the provider asks for; minutes are not.
 const UPSTREAM_RETRIES: u32 = 3;
 /// The wait before each such retry: uniform in this range (ms), so calls the provider shed do not return at once.
 const UPSTREAM_RETRY_WAIT_MS: std::ops::RangeInclusive<u64> = 500..=2500;
@@ -1254,7 +1254,7 @@ async fn answer(upstream: &Provider, id: &str, call: Pending, tx: &mpsc::Sender<
             break response;
         };
         retries += 1;
-        // The probes' `-> STATUS (TOTAL ms` shape; the provider's own Retry-After, so the log shows what it asked for.
+        // The call line's `-> STATUS (TOTAL ms` shape; the provider's own Retry-After, so the log shows what it asked for.
         let asked = response
             .headers()
             .get("retry-after")
