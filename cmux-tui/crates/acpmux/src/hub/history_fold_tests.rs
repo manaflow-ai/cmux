@@ -1,0 +1,133 @@
+//! `history_fold.rs`: a read folds only what is new, and answers as a whole-log read does.
+
+use super::*;
+use crate::config::{Config, StoreMode};
+
+struct Root(PathBuf);
+
+impl Drop for Root {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn record(seq: u64, dir: &str, kind: &str, msg: Value) -> EventRecord {
+    EventRecord { seq, at: 1_000 + seq, dir: dir.into(), kind: kind.into(), msg, host_seq: None }
+}
+
+/// Turn `turn`'s records from seq `first`: a prompt, a tool call, a padded update, its result.
+fn turn(first: u64, turn: u64) -> Vec<EventRecord> {
+    vec![
+        record(first, "mux", "user_message", json!({"text": format!("question {turn}")})),
+        record(first + 1, "in", "tool_call", json!({"params": {"update": {"title": "ls"}}})),
+        record(
+            first + 2,
+            "in",
+            "tool_call_update",
+            json!({"params": {"update": {"content": "x".repeat(4096)}}}),
+        ),
+        record(first + 3, "mux", "turn_result", json!({"stopReason": "end_turn"})),
+    ]
+}
+
+fn chat(store: &dyn crate::store::Store, id: &str, turns: u64) {
+    let meta = json!({
+        "schema": crate::store::META_SCHEMA, "id": id, "name": format!("chat {id}"),
+        "harness": "claude", "cwd": "/tmp", "status": "closed", "createdAt": 1,
+        "updatedAt": 2, "lastSeq": turns * 4, "eventCount": turns * 4,
+    });
+    store.save(&serde_json::from_value(meta).unwrap()).unwrap();
+    for t in 0..turns {
+        for r in turn(t * 4 + 1, t) {
+            store.append(id, &r).unwrap();
+        }
+    }
+}
+
+fn open(root: &Path) -> Arc<Hub> {
+    let mut cfg = Config::default();
+    cfg.store.mode = StoreMode::Local;
+    Hub::new(cfg.clone(), crate::store::open(&cfg.store, root).unwrap())
+}
+
+fn root() -> Root {
+    Root(std::env::temp_dir().join(format!("acpmux-history-fold-{}", uuid::Uuid::now_v7())))
+}
+
+/// A whole-log read: a hub that never read the chat.
+fn whole(root: &Path, limit: usize) -> Vec<Value> {
+    let hub = open(root);
+    let s = hub.resolve("c").unwrap();
+    hub.history(&s, limit)
+}
+
+/// Appends turns `from..to` to a live hub's chat, as the append path would.
+fn grow(hub: &Hub, s: &Session, from: u64, to: u64) {
+    for t in from..to {
+        for r in turn(t * 4 + 1, t) {
+            hub.store.append(&s.id, &r).unwrap();
+        }
+    }
+    s.meta.lock().unwrap().last_seq = to * 4;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_after_new_records_answers_as_a_whole_log_read() {
+    let root = root();
+    chat(&*crate::store::open(&open_cfg(), &root.0).unwrap(), "c", 30);
+    let hub = open(&root.0);
+    let s = hub.resolve("c").unwrap();
+    assert_eq!(hub.history(&s, 20), whole(&root.0, 20));
+    grow(&hub, &s, 30, 45);
+    // A turn left open: its prompt without a result.
+    hub.store.append(&s.id, &record(181, "mux", "user_message", json!({"text": "open"}))).unwrap();
+    s.meta.lock().unwrap().last_seq = 181;
+    hub.store.flush().unwrap();
+    for limit in [1, 20, 100] {
+        assert_eq!(hub.history(&s, limit), whole(&root.0, limit), "limit {limit}");
+    }
+    assert_eq!(hub.history(&s, 100).len(), 46);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_log_end_below_the_fold_starts_it_over() {
+    let root = root();
+    chat(&*crate::store::open(&open_cfg(), &root.0).unwrap(), "c", 10);
+    let hub = open(&root.0);
+    let s = hub.resolve("c").unwrap();
+    assert_eq!(hub.history(&s, 100).len(), 10);
+    // A cut to 5 turns: the store keeps through seq 20, the end says so.
+    assert!(hub.store.truncate_after(&s.id, 20).unwrap());
+    s.meta.lock().unwrap().last_seq = 20;
+    assert_eq!(hub.history(&s, 100).len(), 5);
+    grow(&hub, &s, 5, 8);
+    assert_eq!(hub.history(&s, 100), whole(&root.0, 100));
+}
+
+fn open_cfg() -> crate::config::StoreConfig {
+    let mut cfg = Config::default();
+    cfg.store.mode = StoreMode::Local;
+    cfg.store
+}
+
+/// `cargo test -p acpmux --lib history_fold_cost -- --ignored --nocapture`: ms per read of a
+/// 2,000-turn chat (8,000 records, 33 MB), the first read and the ones after a new turn.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn history_fold_cost() {
+    let root = root();
+    chat(&*crate::store::open(&open_cfg(), &root.0).unwrap(), "c", 2000);
+    let hub = open(&root.0);
+    let s = hub.resolve("c").unwrap();
+    let t = std::time::Instant::now();
+    hub.history(&s, 20);
+    let first = t.elapsed();
+    let reads = 20;
+    let t = std::time::Instant::now();
+    for i in 0..reads {
+        grow(&hub, &s, 2000 + i, 2001 + i);
+        hub.history(&s, 20);
+    }
+    let later = t.elapsed() / reads as u32;
+    println!("MEASURE history first_ms={:.2} later_ms={:.3}", first.as_secs_f64() * 1e3, later.as_secs_f64() * 1e3);
+}
