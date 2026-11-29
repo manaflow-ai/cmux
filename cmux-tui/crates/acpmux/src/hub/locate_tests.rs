@@ -239,3 +239,50 @@ fn exact_owner_reads_one_session_without_building_other_summaries() {
     assert_eq!(reply["session"]["sessionId"], "target");
     assert_eq!(after - before, 1, "exact owner lookup built unrelated summaries");
 }
+
+/// A chat moved to a hub machine and back keeps its id, and the hub lists the copy it left there
+/// until that machine's next heartbeat. Its bare id names the one chat here meanwhile, not two
+/// live chats a control command refuses as ambiguous (2026-11-29 00:52Z: every return's purge by
+/// id exited 2, `session_ambiguous`); a hub row of another id is still found.
+#[test]
+fn a_chat_back_from_a_hub_machine_is_the_one_its_id_names_before_that_machine_heartbeats() {
+    let hub = Hub::new(Config::default(), Box::new(crate::store::MemoryStore::default()));
+    let id = "0198f2a4-0000-7000-8000-0000000000aa";
+    let other = "0198f2a4-0000-7000-8000-0000000000bb";
+    let meta = serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA,
+        "id": id,
+        "name": "offload-probe",
+        "harness": "claude",
+        "family": "claude",
+        "cwd": "/tmp",
+        "status": "idle",
+        "createdAt": 1,
+        "updatedAt": 1
+    }))
+    .unwrap();
+    hub.insert_test_session(meta);
+    let row = |session_id: &str, name: &str| crate::mesh::BookSession {
+        name: name.into(),
+        session_id: session_id.into(),
+        host: "machine-b".into(),
+        daemon_id: "d-b".into(),
+        harness: "claude".into(),
+        state: "ready".into(),
+        last_seen_at: 5,
+        ..Default::default()
+    };
+    hub.set_mesh_book(
+        [("machine-b".to_owned(), 5)].into_iter().collect(),
+        vec![row(id, "offload-probe"), row(other, "elsewhere")],
+    );
+
+    let reply = hub.locate(id, false, true).expect("resolved");
+    let matches = reply["matches"].as_array().expect("matches");
+    assert_eq!(matches.len(), 1, "{reply}");
+    assert_eq!(matches[0]["sessionId"], id);
+    assert!(matches[0]["peer"].is_null(), "the chat here, not the copy it left: {reply}");
+
+    let reply = hub.locate(other, false, true).expect("a hub row of another id");
+    assert_eq!(reply["session"]["peer"], "machine-b", "{reply}");
+}

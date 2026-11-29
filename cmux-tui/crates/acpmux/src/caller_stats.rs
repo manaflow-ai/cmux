@@ -13,10 +13,17 @@
 //! in `evicted`). No timer: a bucket is reused when its slot comes round again.
 
 use std::collections::HashMap;
+use std::hash::BuildHasherDefault;
 use std::sync::Mutex;
 use std::time::Instant;
 
+use rustc_hash::FxHasher;
 use serde_json::{Map, Value, json};
+
+/// The entry map hashes on every request, so it takes the fast non-keyed hasher (perf book,
+/// "Hashing"); its keys are the daemon's own, never an attacker's flood of distinct keys, as the
+/// map is capped at [`ENTRIES`].
+type Entries = HashMap<(Caller, String), Entry, BuildHasherDefault<FxHasher>>;
 
 /// At most this many (caller, method) pairs remembered.
 pub const ENTRIES: usize = 512;
@@ -44,6 +51,25 @@ pub struct Caller {
     pub session: Option<String>,
     /// Whether that session was proven by its token.
     pub proven: bool,
+    /// The machine a peer link's `initialize` named itself ([`PEER_MACHINE_FIELD`]): without it
+    /// every peer's requests were one `acpmux-peer` row, so a hot daemon's busiest peer (46
+    /// requests a minute, 24 MB of replies in 10 min on fs-agent-lane-28, 11-29) had no name.
+    pub host: Option<String>,
+}
+
+/// `_meta.acpmux` field of a peer link's `initialize`: the machine name it declares.
+pub const PEER_MACHINE_FIELD: &str = "machine";
+
+/// The most bytes of a declared machine name kept.
+const PEER_MACHINE_MAX: usize = 64;
+
+/// The machine name an `initialize` declares, if it is a short plain name.
+pub fn peer_machine(params: &Value) -> Option<String> {
+    let name = params.pointer("/_meta/acpmux")?.get(PEER_MACHINE_FIELD)?.as_str()?;
+    let plain = !name.is_empty()
+        && name.len() <= PEER_MACHINE_MAX
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+    plain.then(|| name.to_owned())
 }
 
 #[derive(Default, Clone, Copy)]
@@ -124,7 +150,7 @@ impl Sum {
 
 #[derive(Default)]
 struct State {
-    entries: HashMap<(Caller, String), Entry>,
+    entries: Entries,
     evicted: u64,
 }
 
@@ -216,6 +242,7 @@ impl CallerStats {
                     row.insert("pid".into(), json!(caller.pid));
                     row.insert("session".into(), json!(caller.session));
                     row.insert("sessionProven".into(), json!(caller.proven));
+                    row.insert("host".into(), json!(caller.host));
                     row.insert(
                         "methods".into(),
                         by_method

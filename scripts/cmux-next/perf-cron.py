@@ -193,9 +193,9 @@ PARTS = [
     {"name": "stress", "args": [*MEASURE, "--suite=pane-perf", "--layouts=stress", "--rounds=1", "--actions=split,close,column,zoom"],
      "artifact": "artifacts/split-spring/report.json", "kind": "panes", "needs": "stress", "run_seconds": 1500},
     {"name": "motion", "args": [*MEASURE, "--suite=budgets", "--only=panes,new_surfaces"],
-     "artifact": "artifacts/split-spring/report.json", "kind": "budgets"},
+     "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "goal": "tabs-keep-speed"},
     {"name": "switch", "args": [*MEASURE, "--suite=budgets", "--only=tab_switch,palette"],
-     "artifact": "artifacts/split-spring/report.json", "kind": "budgets"},
+     "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "goal": "tabs-keep-speed"},
     {"name": "perf-gate", "args": [*MEASURE, "--suite=perf-gate", "--frames=auto"],
      "artifact": "artifacts/split-spring/perf-gate.json", "kind": "perf_gate", "needs": "perf-gate"},
     {"name": "launch", "args": [*MEASURE, "--suite=launch", "--profile", "empty", "--mode", "warm", "--runs", "5", "--timeout", "20"],
@@ -240,7 +240,8 @@ PARTS = [
     # to encode and warn sometimes if those get slow"): tab switch at 2 and 30 tabs, 20 quick Cmd-W on terminal and chat
     # tabs, Cmd-T and Ctrl-` at 10 and 30 workspaces. Not timed yet: 25 minutes, as the other multi-bench parts.
     {"name": "tabs", "args": [*MEASURE, "--suite=budgets", "--only=tab_scale,tab_close,surfaces_scale"],
-     "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "tabs", "run_seconds": 1500},
+     "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "tabs", "run_seconds": 1500,
+     "goal": "tabs-keep-speed"},
     # The app's idle memory, empty and with 10 idle agent chats open (memory-agents-cron.py, bench_memory.py on the
     # acpmux test agent): the rows behind goals ram-baseline and memory-per-chat in cmuxterm-hq's NOW (CMUX-571). Its
     # settled samples (150 s after the launch and after the last open, memory.app_agents.settled.) add about 5 minutes.
@@ -2674,26 +2675,43 @@ def read_tokens():
 
 
 def with_read_tokens(what, read):
-    """READ(token) with each read token in turn while GitHub refuses for the rate limit. The last refusal raises
-    RateLimited (its wait the soonest reset seen); any other error raises at once."""
+    """READ(token) with each read token in turn while GitHub refuses for the rate limit or refuses the token itself
+    (401). The last refusal raises RateLimited (its wait the soonest reset seen) when any token was refused for the
+    limit, else the 401; any other error raises at once."""
     tokens = read_tokens()
     if not tokens:
         # Every token was spent earlier in this process: KeyError without GH_TOKEN, as before.
         if not os.environ.get("GH_TOKEN"):
             raise KeyError("GH_TOKEN")
         raise RateLimited(f"{what}: every token spent")
-    waits = []
+    waits, limited = [], None
     for i, token in enumerate(tokens):
+        last = i == len(tokens) - 1
         try:
             return read(token)
         except urllib.error.HTTPError as error:
+            if error.code == 401:
+                # A token GitHub no longer accepts (2026-11-29: the job token's hour was spent, the first pool token
+                # answered 401 and the walk stopped there with the second pool token untried, so the report never
+                # checked the issue body, run 46213130334). It is no answer about the read:
+                # the next token goes on, and the token is not tried again in this process.
+                SPENT_TOKENS.add(token)
+                if not last:
+                    print(f"perf-cron: {what} refused token {i + 1} of {len(tokens)} itself (HTTP 401); trying the "
+                          "next", flush=True)
+                    continue
+                if limited is None:
+                    raise
+                limited.wait = min(waits) if waits else None
+                limited.args = (f"{what}: refused by each of {len(tokens)} tokens (the rate limit, HTTP 401)",)
+                raise limited from error
             if not rate_limited(error):
                 raise
             SPENT_TOKENS.add(token)
-            refused = refused_for_the_limit(what, error)
+            refused = limited = refused_for_the_limit(what, error)
             if refused.wait is not None:
                 waits.append(refused.wait)
-            if i == len(tokens) - 1:
+            if last:
                 refused.wait = min(waits) if waits else None
                 if len(tokens) > 1:
                     refused.args = (f"{what}: HTTP {error.code} with each of {len(tokens)} tokens",)
@@ -2778,6 +2796,37 @@ def frame_pacing_due(runs, now, busy):
         if created and hours_between(created, now) < FRAME_PACING_EVERY_HOURS:
             return False, f"frame pacing ran {round(hours_between(created, now), 1)} h ago (run {run.get('id')})"
     return True, f"no frame pacing run on feat-cmux-next for {FRAME_PACING_EVERY_HOURS} h"
+
+
+# The acpmux harness parity gate (cmux#65869): each harness raw and through acpmux on a quiet fleet Mac, once a day.
+# It waits in the fleet's exclusive queue itself, so no Mac check here.
+HARNESS_PARITY_WORKFLOW = "acpmux-harness-parity-nightly.yml"
+
+
+def harness_parity_due(runs, now):
+    """Whether the perf cron starts the acpmux harness parity gate now (pure): no workflow_dispatch run of it on
+    feat-cmux-next in the last 24 h and none queued or running. Returns (due, reason)."""
+    for run in runs:
+        if run.get("status") in ("queued", "in_progress", "waiting", "requested", "pending"):
+            return False, f"harness parity run {run.get('id')} is {run.get('status')}"
+        if not harness_parity_gated(run):
+            continue  # a push run (the workflow or its budgets changed), or a cancelled one, is not the day's gate
+        created = parse_iso((run.get("created_at") or "")[:19] + "Z") if run.get("created_at") else None
+        if created and hours_between(created, now) < FRAME_PACING_EVERY_HOURS:
+            return False, f"harness parity ran {round(hours_between(created, now), 1)} h ago (run {run.get('id')})"
+    return True, f"no harness parity run on feat-cmux-next for {FRAME_PACING_EVERY_HOURS} h"
+
+
+def harness_parity_gated(run):
+    """Whether `run` was a day's gate: a dispatch that finished, not one cancelled (a budgets push
+    replaces a pending dispatch in the workflow's concurrency group)."""
+    return run.get("event") == "workflow_dispatch" and run.get("status") == "completed" and run.get("conclusion") != "cancelled"
+
+
+def harness_parity_runs(repo):
+    """The newest runs of the acpmux harness parity gate on feat-cmux-next."""
+    return gh_request(f"/repos/{repo}/actions/workflows/{HARNESS_PARITY_WORKFLOW}/runs?branch=feat-cmux-next&per_page=20"
+                      ).get("workflow_runs", [])
 
 
 def frame_pacing_runs(repo):
@@ -4603,6 +4652,20 @@ def plan(o):
             fp_due, fp_reason = False, f"frame pacing: GitHub did not answer ({error!r})"
     out["frame_pacing"] = "true" if fp_due else "false"
     out["frame_pacing_reason"] = fp_reason
+    seen = parse_iso(state.get("harness_parity_seen")) if isinstance(state.get("harness_parity_seen"), str) else None
+    if seen and hours_between(seen, t) < FRAME_PACING_EVERY_HOURS:
+        hp_due, hp_reason = False, f"harness parity ran {round(hours_between(seen, t), 1)} h ago (from the state)"
+    else:
+        try:
+            hp_runs = harness_parity_runs(o.repo)
+            newest = max((r.get("created_at") or "" for r in hp_runs if harness_parity_gated(r)), default="")
+            if newest:
+                state["harness_parity_seen"] = newest[:19] + "Z"
+            hp_due, hp_reason = harness_parity_due(hp_runs, t)
+        except (urllib.error.URLError, TimeoutError, ValueError) as error:
+            hp_due, hp_reason = False, f"harness parity: GitHub did not answer ({error!r})"
+    out["harness_parity"] = "true" if hp_due else "false"
+    out["harness_parity_reason"] = hp_reason
     if json.dumps(state, sort_keys=True) != before:
         state["dirty"] = True  # the report job saves it even when no part ran
     json.dump(state, open(os.path.join(o.dir, "state.json"), "w"), indent=1)
