@@ -79,36 +79,30 @@ public final class SidebarPlaceholderGrace {
     /// that settled out of reach (unreachable, offline) says so once it lasts the wait.
     public func holdingConnectingLabels(_ sections: [SidebarSection]) -> [SidebarSection] {
         keep(Set(sections.map(\.id)))
-        return sections.map { section in
+        var request = RustSidebarRules.Request("label_plan")
+        request.statuses = sections.map { $0.machine?.status.rawValue }
+        request.quiet_resume = quietConnect
+        guard let verdicts = RustSidebarRules.call(request)?.verdicts, verdicts.count == sections.count else { return sections }
+        return zip(sections, verdicts).map { section, verdict in
             guard var machine = section.machine else { return section }
-            guard Self.healsOnItsOwn(machine.status, quietResume: quietConnect) else {
+            switch verdict {
+            case "reset":
                 reset(section.id)
                 return section
+            case "hold_unless_allowed" where allows(section.id), "keep":
+                return section
+            default:
+                machine.holdsStatusLabel = true
+                var held = section
+                held.kind = .machine(machine)
+                return held
             }
-            guard Self.isOnItsWay(machine.status) || !allows(section.id) else { return section }
-            machine.holdsStatusLabel = true
-            var held = section
-            held.kind = .machine(machine)
-            return held
         }
     }
 
-    /// A link coming up or redialing: never said, at any age.
+    /// A link coming up or redialing: never said, at any age (`sidebar_rules` `is_on_its_way`; read per machine
+    /// status by the SSH bridge, so a plain comparison here, not a call).
     public nonisolated static func isOnItsWay(_ status: SidebarMachine.Status) -> Bool {
         status == .connecting || status == .reconnecting
-    }
-
-    /// A link state that ends without anyone acting: coming up, redialing after a drop, out of
-    /// reach until the network answers again, or a paused Cloud machine resuming for an attach (its
-    /// link comes up right after, under the same wait): a resume of a second or two read "Resuming…"
-    /// with a spinner from the first frame. A resume that lasts past the wait says so then. The resume
-    /// is held only with `quietResume` (the Quiet Connections experiment); off, it says so at once.
-    nonisolated static func healsOnItsOwn(_ status: SidebarMachine.Status, quietResume: Bool) -> Bool {
-        switch status {
-        case .connecting, .reconnecting, .unreachable, .offline: true
-        case .resuming: quietResume
-        case .connected, .updateAvailable, .updateRequired, .installRequired, .installing, .authFailed, .failed,
-             .disconnected, .paused, .pausedIdle, .pausing, .deleting: false
-        }
     }
 }
