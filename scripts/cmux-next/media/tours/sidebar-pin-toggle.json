@@ -10,7 +10,7 @@
  "steps": [
   {
    "title": "Launch",
-   "wait": 3,
+   "wait": 12,
    "shot": false
   },
   {
