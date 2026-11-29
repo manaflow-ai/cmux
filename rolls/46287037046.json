@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46287037046",
+  "recorded_at": "2026-11-29T17:08:15Z",
+  "reason": "image inputs changed in 9005cc249865244a42e92dd8208fea7a3937bb40..f741bb6c6114344f925c712966ef9dc9965c4e7e; cmux-tui stays 0d98fc1abad8 (the Cloud machine channel serves it)",
+  "dry_run": false,
+  "cmux_tui": "0d98fc1abad800844a109b823f98eee48058ef50",
+  "fixes": [
+    {
+      "sha": "f741bb6c6114344f925c712966ef9dc9965c4e7e",
+      "mergedAt": "2026-11-29T16:59:15Z",
+      "subject": "cmux-rd: pin the 0.2.11 release in the image lock and acpmux, clear pendingRelease (#68007)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-11-29T17:08:15Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
