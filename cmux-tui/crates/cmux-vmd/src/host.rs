@@ -88,6 +88,13 @@ pub struct Config {
     /// Guest memory the host may hand out, summed over machines (0: total RAM less 2 GiB).
     /// Forks share their snapshot's pages until they write, so this budget is conservative.
     pub max_mem_mib: u64,
+    /// Pause a running machine after this many seconds with no guest call in flight or finished
+    /// (exec, file read or write) and no create, fork or resume; 0 is off. A machine's own
+    /// `cmux.vmd/idle-pause-seconds` label overrides it. The next guest call resumes it
+    /// ([`Host::guest`]), so an agent's machine sleeps between its tool calls and wakes on the next.
+    /// Only a caller that drives the guest through this API should opt in: work the guest starts
+    /// on its own (a background build, a model stream it holds) does not count as activity.
+    pub idle_pause_seconds: u64,
 }
 
 impl Default for Config {
@@ -103,6 +110,7 @@ impl Default for Config {
             ipv6: true,
             warm_slots: 8,
             max_mem_mib: 0,
+            idle_pause_seconds: 0,
         }
     }
 }
@@ -112,15 +120,6 @@ impl Default for Config {
 pub enum RunState {
     Running,
     Paused,
-}
-
-impl RunState {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Running => "running",
-            Self::Paused => "paused",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -198,6 +197,35 @@ struct State {
     warm: Vec<u16>,
     /// Memory held by creates and forks still on their way up.
     reserved_mib: u64,
+    /// When each machine last ran a guest call, was made or was resumed (idle pause reads it).
+    last_active: HashMap<String, Instant>,
+    /// Guest calls in flight per machine; idle pause never pauses a machine with one.
+    inflight: HashMap<String, u32>,
+}
+
+/// The label that sets one machine's idle-pause window in seconds (0 or unparseable: the host's).
+pub const IDLE_PAUSE_LABEL: &str = "cmux.vmd/idle-pause-seconds";
+
+/// How often the idle-pause sweep looks.
+const IDLE_SWEEP: Duration = Duration::from_secs(1);
+
+/// One guest call counted in flight until it drops, then the machine's activity time.
+struct InFlight<'a> {
+    host: &'a Host,
+    id: String,
+}
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        let mut st = self.host.lock_state();
+        if let Some(n) = st.inflight.get_mut(&self.id) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                st.inflight.remove(&self.id);
+            }
+        }
+        st.last_active.insert(self.id.clone(), Instant::now());
+    }
 }
 
 /// Memory a create or fork holds against the budget until it returns.
@@ -346,6 +374,16 @@ impl Host {
                 host.fill_warm().await;
                 drop(host);
                 wanted.notified().await;
+            }
+        });
+        let weak = Arc::downgrade(&host);
+        host.scope.spawn_until_cancelled("idle-pause", async move {
+            let mut tick = tokio::time::interval(IDLE_SWEEP);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tick.tick().await;
+                let Some(host) = weak.upgrade() else { return };
+                host.pause_idle(Instant::now()).await;
             }
         });
         Ok(host)
@@ -675,6 +713,11 @@ impl Host {
         if m.state == RunState::Paused {
             return Err(VmdError::InvalidState { operation: "pause", state: "paused" });
         }
+        self.pause_locked(id).await
+    }
+
+    /// Pause a running machine; the caller holds its machine lock.
+    async fn pause_locked(&self, id: &str) -> Result<serde_json::Value> {
         let t = Instant::now();
         fc::call(
             &self.machine_dir(id).join("api.sock"),
@@ -695,6 +738,11 @@ impl Host {
         if m.state == RunState::Running {
             return Err(VmdError::InvalidState { operation: "resume", state: "running" });
         }
+        self.resume_locked(id).await
+    }
+
+    /// Resume a paused machine and step its clock; the caller holds its machine lock.
+    async fn resume_locked(&self, id: &str) -> Result<serde_json::Value> {
         let t = Instant::now();
         fc::call(
             &self.machine_dir(id).join("api.sock"),
@@ -705,6 +753,7 @@ impl Host {
         .await?;
         let resume_ms = ms(t);
         self.set_state(id, RunState::Running).await?;
+        self.lock_state().last_active.insert(id.to_owned(), Instant::now());
         let clock = sync_clock(&self.machine_dir(id).join("v.sock")).await;
         Ok(json!({"resume_ms": resume_ms, "clock": clock}))
     }
@@ -876,6 +925,8 @@ impl Host {
         st.machines.remove(id);
         st.slots.remove(&m.slot);
         st.locks.remove(id);
+        st.last_active.remove(id);
+        st.inflight.remove(id);
         Ok(())
     }
 
@@ -894,14 +945,89 @@ impl Host {
         req: GuestRequest,
         timeout: Duration,
     ) -> Result<GuestResponse> {
-        let m = self.machine(id)?;
-        if m.state == RunState::Paused {
-            return Err(VmdError::InvalidState { operation, state: m.state.name() });
-        }
+        let _call = self.begin_guest_call(id, operation).await?;
         match vsock::request(&self.machine_dir(id).join("v.sock"), &req, timeout).await? {
             GuestResponse::Error { message } => Err(VmdError::Backend(anyhow!("guest: {message}"))),
             other => Ok(other),
         }
+    }
+
+    /// Count a guest call in flight and resume the machine first if it is paused (resume on
+    /// demand: a paused machine answers its next exec instead of refusing it). Taken under the
+    /// machine lock, so an idle pause cannot land between the resume and the call.
+    async fn begin_guest_call(&self, id: &str, operation: &'static str) -> Result<InFlight<'_>> {
+        let lock = self.machine_lock(id);
+        let _g = lock.lock().await;
+        let m = self.machine(id)?;
+        *self.lock_state().inflight.entry(id.to_owned()).or_default() += 1;
+        let call = InFlight { host: self, id: id.to_owned() };
+        if m.state == RunState::Paused {
+            let t = self.resume_locked(id).await.map_err(|e| match e {
+                VmdError::Backend(e) => {
+                    VmdError::Backend(e.context(format!("resume to {operation} it")))
+                }
+                e => e,
+            })?;
+            eprintln!("cmux-vmd: resumed {id} on demand to {operation} it: {t}");
+        }
+        Ok(call)
+    }
+
+    /// The idle-pause window of `m`, or None when it has none: its label, else the host's.
+    fn idle_window(&self, m: &MachineMeta) -> Option<Duration> {
+        let own = m.labels.get(IDLE_PAUSE_LABEL).and_then(|v| v.trim().parse::<u64>().ok());
+        let secs = own.filter(|s| *s > 0).unwrap_or(self.cfg.idle_pause_seconds);
+        (secs > 0).then(|| Duration::from_secs(secs))
+    }
+
+    /// Pause every running machine idle past its window at `now`: none of its guest calls in
+    /// flight and none finished, nor a create, fork or resume, within the window. A machine
+    /// first seen here starts its window now (one a previous daemon left running). Returns the
+    /// ids it paused.
+    pub async fn pause_idle(&self, now: Instant) -> Vec<String> {
+        let due: Vec<String> = {
+            let mut st = self.lock_state();
+            let running: Vec<(String, Duration)> = st
+                .machines
+                .values()
+                .filter(|m| m.state == RunState::Running)
+                .filter_map(|m| self.idle_window(m).map(|w| (m.id.clone(), w)))
+                .collect();
+            running
+                .into_iter()
+                .filter(|(id, w)| {
+                    let last = *st.last_active.entry(id.clone()).or_insert(now);
+                    !st.inflight.contains_key(id) && now.saturating_duration_since(last) >= *w
+                })
+                .map(|(id, _)| id)
+                .collect()
+        };
+        let mut paused = Vec::new();
+        for id in due {
+            let lock = self.machine_lock(&id);
+            let _g = lock.lock().await;
+            // A guest call may have started, or a person resumed or paused it, while we waited.
+            let still = {
+                let st = self.lock_state();
+                let m = st.machines.get(&id);
+                let last = st.last_active.get(&id).copied().unwrap_or(now);
+                let w = m.and_then(|m| self.idle_window(m));
+                m.is_some_and(|m| m.state == RunState::Running)
+                    && !st.inflight.contains_key(&id)
+                    && w.is_some_and(|w| now.saturating_duration_since(last) >= w)
+            };
+            if !still {
+                continue;
+            }
+            match self.pause_locked(&id).await {
+                Ok(t) => {
+                    eprintln!("cmux-vmd: paused idle {id}: {t}");
+                    paused.push(id);
+                }
+                Err(e) => eprintln!("cmux-vmd: idle pause of {id} failed: {e}"),
+            }
+        }
+        paused
     }
 
     pub async fn read_file(&self, id: &str, path: &str) -> Result<Vec<u8>> {

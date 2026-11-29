@@ -101,18 +101,25 @@ def payload(answer: dict) -> dict:
 
 
 def start_chat(cli: str, env: dict, folder: str, out: Path) -> str:
-    words = ["chat", "--on", "here", "--cwd", folder, "--name", "chat-move-readback", "--json",
-             "--mode", "bypassPermissions", "--prompt", "Reply with only the word ready."]
+    # Each try names its chat afresh: a try that timed out may still have made its chat, and a retry under the same
+    # name only reads "session name ... is taken" (run 46223607912), hiding what the first try met. Every try's
+    # answer is kept (start.N.json), the last also as start.json.
     deadline = time.monotonic() + 180
-    last = ""
+    first = last = ""
+    tries = 0
     while time.monotonic() < deadline:
+        tries += 1
+        words = ["chat", "--on", "here", "--cwd", folder, "--name", f"chat-move-readback-{os.getpid()}-{tries}",
+                 "--json", "--mode", "bypassPermissions", "--prompt", "Reply with only the word ready."]
         code, answer, text = call(cli, env, words, timeout=120)
+        (out / f"start.{tries}.json").write_text(f"exit {code}\n{text}\n")
         (out / "start.json").write_text(text + "\n")
         body = payload(answer)
         sid = body.get("session_id") or body.get("sessionId") or body.get("id")
         if code == 0 and sid:
             return str(sid)
-        last = text
+        first = first or text
+        last = text if tries == 1 else f"try 1: {first[-280:]} | try {tries}: {text[-280:]}"
         time.sleep(3)  # the copy's daemon may still be starting
     raise NoChat(last[-600:])
 

@@ -94,7 +94,7 @@ fn notice_body(end: &HarnessEnd) -> String {
     }
     let text = end.tail.as_deref().unwrap_or_default();
     let lines: Vec<&str> = text.lines().collect();
-    let tail = &lines[lines.len().saturating_sub(NOTICE_LINES)..];
+    let tail = lines.get(lines.len().saturating_sub(NOTICE_LINES)..).unwrap_or_default();
     if tail.iter().all(|l| l.trim().is_empty()) {
         body.push_str("\nIt printed nothing.");
     } else {
