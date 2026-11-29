@@ -323,7 +323,8 @@ impl Hub {
             landed |= e.kind == "transferred_in" && *field(&e.msg, "transferId") == transfer_id;
             !landed
         });
-        landed.then(|| json!({"sessionId": session.id, "cwd": session.meta().cwd}))
+        landed
+            .then(|| json!({"sessionId": session.id, "cwd": session.read_meta(|m| m.cwd.clone())}))
     }
 
     /// The guard of a hub move landing here: this daemon's `webRoots`, and the home folder too
@@ -485,6 +486,15 @@ impl Hub {
         if body.get("sameFolder") == Some(&Value::Bool(true)) {
             finish.set("sameFolder", json!(true));
         }
+        // Values the source holds for names a start here lacks (`session move --send-env`,
+        // `transfer_secrets.rs`), asked over the circuit, never the hub: in the in-process finish
+        // only, whose `envAsk` it checks again.
+        let offered = self.pull_offers(&mut pages, transfer_id, body, &env_lacking).await;
+        if let Some(values) = offered.to_finish() {
+            finish.set(crate::chat_secrets::MOVE_FIELD, values);
+            finish.set("envAsk", body.get("envAsk").cloned().unwrap_or(Value::Null));
+        }
+        drop(offered);
         let finishing = std::time::Instant::now();
         let moved = self.transfer_finish(&finish).await?;
         let finish_ms = finishing.elapsed().as_millis() as u64;
@@ -504,9 +514,13 @@ impl Hub {
         };
         let listed_ms = listing.elapsed().as_millis() as u64;
         let finish_steps = moved.get("finishSteps").cloned();
+        let secrets_set = moved.get(super::transfer_secrets::SET_FIELD).cloned();
         let mut moved =
             json!({"sessionId": moved.get("sessionId").cloned().unwrap_or(json!(session_id))});
         moved.set("cwd", json!(cwd));
+        if let Some(set) = secrets_set {
+            moved.set(super::transfer_secrets::SET_FIELD, set);
+        }
         if !env_lacking.is_empty() {
             moved.set("envLacking", json!(env_lacking));
         }
@@ -658,7 +672,8 @@ impl Hub {
 
     /// A page request of the `TransferSource` circuit from the machine whose Noise-proven hub
     /// key is `from`: served only for a move whose `to-hub` names that machine, and only
-    /// `read`, `renew` and `manifest` (a pulled manifest, [`pull_manifest`]).
+    /// `read`, `renew`, `manifest` (a pulled manifest, [`pull_manifest`]) and `secrets` (values
+    /// its person offered, `transfer_secrets.rs`).
     pub async fn transfer_source_page(
         self: &Arc<Self>,
         from: &str,
@@ -679,6 +694,8 @@ impl Hub {
                 self.transfer_request(&format!("_acpmux/transfer_{m}"), params).await
             }
             "manifest" => manifest_page(&dir, params),
+            // The values this move's person offered, for names the target says it lacks.
+            "secrets" => super::transfer_secrets::serve(transfer_id, params),
             _ => Err(RpcError::method_not_found(m)),
         }
     }
@@ -823,6 +840,21 @@ impl Hub {
         if params.get("listAfter") == Some(&Value::Bool(true)) {
             body.set("listAfter", json!(true));
         }
+        // Values the person's CLI offers for the move (`session move --send-env`): held here
+        // for the move only, named in the body and given to the target over the circuit once it
+        // names them lacking (`transfer_secrets.rs`); no value goes in the body.
+        let offer = crate::chat_secrets::Offered::from_finish(
+            crate::chat_secrets::move_offers_on(),
+            params,
+        )
+        .map_err(|refused| pull_error("secrets", refused))?;
+        if !offer.0.is_empty() {
+            body.set(
+                super::transfer_secrets::OFFERS_FIELD,
+                json!(offer.names().collect::<Vec<_>>()),
+            );
+        }
+        let _held = super::transfer_secrets::hold(transfer_id, offer);
         super::transfer_watch::note_activity(&dir, None);
         // A pre-copied move whose target parked its stage's circuit goes over that circuit, its
         // manifest inline up to a frame (`transfer_park.rs`), and its small files with it
