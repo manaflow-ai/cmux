@@ -27,8 +27,9 @@ fn frontend_tabs(mux: &Arc<Mux>) -> Vec<Value> {
         .collect()
 }
 
+/// The raw tree's `browser_machine` (what the phone's tree reads).
 fn machine_of(tab: &Value) -> Value {
-    tab.get("machine").cloned().unwrap_or_else(|| tab["extra"]["machine"].clone())
+    tab["browser_machine"].clone()
 }
 
 #[test]

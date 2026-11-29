@@ -237,11 +237,12 @@ extension PaneController {
     func newBrowserTab(url: URL? = nil, engine requested: String? = nil, inherited: String? = nil,
                        adopting child: (any BrowserTab)? = nil, background: Bool = false, profile: String? = nil,
                        notice: String? = nil, opener: SurfaceID? = nil, placementOwner: Bool = false,
-                       split: BrowserTabSplitRequest? = nil, then: (@MainActor (SurfaceID) -> Void)? = nil) -> Bool {
+                       split: BrowserTabSplitRequest? = nil, machine: String? = nil,
+                       then: (@MainActor (SurfaceID) -> Void)? = nil) -> Bool {
         drawIfOnScreen("new browser tab")
         return PaneBrowserTabOpener(controller: self).open(url: url, engine: requested, inherited: inherited, adopting: child, background: background,
                                                            profile: profile, notice: notice, opener: opener, placementOwner: placementOwner,
-                                                           split: split, then: then)
+                                                           split: split, machine: machine, then: then)
     }
 
     /// Several tabs (close others, to the left, to the right) close in one

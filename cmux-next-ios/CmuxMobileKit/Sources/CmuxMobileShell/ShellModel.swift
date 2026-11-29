@@ -564,6 +564,8 @@ final class ShellModel {
             NativeBrowserTabs.shared.macForwardsLocalhost = { [store] macID in
                 macID.flatMap { store.macCapabilities[$0] }?.contains(NativeBrowserTabs.forwardCapability) ?? false
             }
+            // A Cloud machine's tab (its Mac's tree says `browser_machine`) forwards through that machine.
+            NativeBrowserTabs.shared.machineOfTab = { [store] key in NativeBrowserTabs.machine(ofKey: key, in: store.workspaces) }
             NativeBrowserTabs.shared.macForwardsMachines = { [store] macID in
                 macID.flatMap { store.macCapabilities[$0] }?.contains(NativeBrowserTabs.machineForwardCapability) ?? false
             }

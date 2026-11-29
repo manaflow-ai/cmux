@@ -446,7 +446,10 @@ public struct DaemonTree: Sendable {
             return terminal
         case "browser":
             let url = (tab["url"] as? String).flatMap(URL.init(string:))
-            return WorkspaceTab(id: id, kind: .browser, title: title.isEmpty ? (url?.host() ?? "Browser") : title, url: url)
+            var browser = WorkspaceTab(id: id, kind: .browser, title: title.isEmpty ? (url?.host() ?? "Browser") : title, url: url)
+            // `frontend-browser-machine-v1` (RFD 0089): a Cloud machine's tab forwards there.
+            browser.machine = (tab["browser_machine"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            return browser
         case "conversation" where (tab["conversation"] as? [String: Any])?["page"] as? String == "phone":
             // A Mac phone tab (`page: phone`, route `sim:<udid>`): its simulator streams like a browser tab.
             return WorkspaceTab(id: id, kind: .simulator, title: title.isEmpty ? "Simulator" : title)
