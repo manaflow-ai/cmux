@@ -417,6 +417,12 @@ wire_op! {
 pub struct CloudMachineResizeParams {
     pub machine: MachineId,
     pub size: CloudMachineSize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin_for: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin_until: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]

@@ -381,6 +381,7 @@ export type CloudMachine = {
   readonly spend_cap_pause_at?: number
   readonly origin?: CloudMachineOrigin
   readonly expires_at?: number
+  readonly size_pinned?: CloudMachinePinState
   readonly revision: Revision
 }
 
@@ -391,6 +392,13 @@ export type CloudMachineOrigin = {
   readonly run?: string
   readonly workflow?: string
   readonly lane?: string
+}
+
+export type CloudMachinePinState = {
+  readonly at: number
+  readonly by: UserId
+  readonly for?: string
+  readonly until?: number
 }
 
 /** A machine size. The plan decides which sizes are allowed (cloud.size.locked). */
@@ -2468,6 +2476,9 @@ export interface CloudOps {
     readonly params: {
       readonly machine: MachineId
       readonly size: CloudMachineSize
+      readonly pin?: boolean
+      readonly pin_for?: string
+      readonly pin_until?: number
     }
     readonly result: {
       readonly machine: CloudMachine

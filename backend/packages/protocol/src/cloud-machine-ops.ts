@@ -64,6 +64,18 @@ export const CloudMachineOrigin = Schema.Struct({
   lane: Schema.optionalKey(OriginText(200))
 }).annotate({ identifier: "CloudMachineOrigin" })
 
+/** Bounded free text naming why a machine is pinned, shown in audit rows as given. */
+const PinReason = OriginText(500)
+
+/** A pinned size (RFD 0214 section 9, "A chosen size is pinned"): who pinned it, when, why, and until when. */
+export const CloudMachinePinState = Schema.Struct({
+  at: Millis,
+  by: UserId,
+  for: Schema.optionalKey(PinReason),
+  /** When the pin lapses (ms) and AutoSize owns the size again. Absent: until unpinned. */
+  until: Schema.optionalKey(Millis)
+}).annotate({ identifier: "CloudMachinePinState" })
+
 export const CloudMachine = Schema.Struct({
   id: MachineId,
   team: TeamId,
@@ -152,6 +164,12 @@ export const CloudMachine = Schema.Struct({
   origin: Schema.optionalKey(CloudMachineOrigin),
   /** When the platform deletes it (ms): its create's `ttl_seconds` after its create. Absent: no ttl. */
   expires_at: Schema.optionalKey(Millis),
+  /**
+   * Its size is pinned (cloud.machine.resize with pin: true): AutoSize never shrinks it and AutoCloud never moves it; a
+   * grow under pressure still happens (a pin is a floor). Absent: not pinned, AutoSize owns its size (RFD 0214 section
+   * 9, "A chosen size is pinned"; Leo, 2026-11-29: "a few break in case of glass type things if it needs").
+   */
+  size_pinned: Schema.optionalKey(CloudMachinePinState),
   revision: Revision
 }).annotate({ identifier: "CloudMachine" })
 
@@ -379,7 +397,19 @@ export const CloudMachinePause = cloudMutation("cloud.machine.pause", "mutate-sh
 export const CloudMachineResize = cloudMutation(
   "cloud.machine.resize",
   "money",
-  Schema.Struct({ machine: MachineId, size: CloudMachineSize }),
+  Schema.Struct({
+    machine: MachineId,
+    size: CloudMachineSize,
+    /**
+     * true pins the size (the new one, or the current one when `size` grows nothing): AutoSize never shrinks or moves
+     * it (`size_pinned`). false unpins it. Absent: the pin stays as it was.
+     */
+    pin: Schema.optionalKey(Schema.Boolean),
+    /** With pin: true, why (shown in the audit and billing line). */
+    pin_for: Schema.optionalKey(PinReason),
+    /** With pin: true, when the pin lapses (ms). Absent: until unpinned. */
+    pin_until: Schema.optionalKey(Millis)
+  }),
   MachineResult,
   ["cloud.machine.not_found", "cloud.machine.not_running", "cloud.machine.busy", "cloud.size.grow_only", "cloud.size.locked", "cloud.plan.required", ...LIMITED, ...PROVIDER, ...APPROVAL],
   "Grow a machine: vCPU, memory and disk only go up (cloud.size.grow_only {size}); vCPU and memory grow on a running or paused machine (on resume), the disk only on a running one (cloud.machine.not_running {machine, state}); within the plan (cloud.size.locked {plan, ...}). One change at a time (cloud.machine.busy). The answer carries the target size; a final provider failure restores the old size with the error. A money op: a signed-in person only; limited per team." + KEY + APPROVAL_DOC,
