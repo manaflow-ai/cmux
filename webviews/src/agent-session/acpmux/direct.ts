@@ -7485,7 +7485,19 @@ export class AcpmuxDirectClient {
       // Merged after the opener's read: live events that landed meanwhile are kept.
       this.events = mergeEventRecords(page, this.events);
       this.sawPrompts(page);
-      this.rebuild();
+      // A settled page that meets the rows drawn, under live records reduced past them while it was out (a
+      // switch to a chat that streams): the rows through `drawnThrough` are the page's (`settledAppend`), so
+      // only the turn the records past them go on in folds again, whatever the chat's length. Folding the
+      // whole chat again cost every switch to a working chat a refold of every record it holds (settled-page
+      // bench, chat_switch stream).
+      const meets =
+        !replaced &&
+        view !== undefined &&
+        drawnThrough > 0 &&
+        page.length > 0 &&
+        Math.min(...page.map((event) => event.seq)) <= drawnThrough + 1;
+      if (meets) this.rebuild(drawnThrough + 1, 0);
+      else this.rebuild();
     }
     // acpmux's list is the order; the replayed `queued` records give each prompt its whole text.
     const latest = watch.latestSummary;
@@ -9283,20 +9295,21 @@ export class AcpmuxDirectClient {
   /// 2026-11-09, a 1.37M-event coordinator at up to 125% CPU: "im not properly seeing your
   /// messages"; 2026-11-12: "even if a chat is long, there should be no percievable difference").
   /// A seek (`replayThrough`) still folds everything it shows.
-  private rebuild(changedFrom?: number): void {
+  /// `window`: how many of the newest records a refold may fold before it starts cutting back (`rebuildCut`).
+  private rebuild(changedFrom?: number, window = REBUILD_WINDOW): void {
     const left = this.newerLeft;
-    if (!left) return this.rebuildHeld(changedFrom);
+    if (!left) return this.rebuildHeld(changedFrom, window);
     // The held records end before the chat's (`newerLeft`): their refold's turn state is the window end's, where a
     // read forward folds on from, and the client keeps the live chat's.
     const live = this.foldFields(FOLD_TURN_KEYS);
-    this.rebuildHeld(changedFrom);
+    this.rebuildHeld(changedFrom, window);
     left.fold = this.foldFields(FOLD_TURN_KEYS);
     Object.assign(this, live);
   }
 
   /// The next rebuild follows a rail jump that replaced the held window: it keeps no message's frame (`rebuildHeld`).
   private windowReplaced = false;
-  private rebuildHeld(changedFrom?: number): void {
+  private rebuildHeld(changedFrom?: number, window = REBUILD_WINDOW): void {
     const through = this.replayThrough ?? Number.POSITIVE_INFINITY;
     // A subagent still running started in a turn the refold must read too: its fold starts over.
     let openSince = Infinity;
@@ -9304,7 +9317,7 @@ export class AcpmuxDirectClient {
       if (agent.state === "running") openSince = Math.min(openSince, agent.startedAt);
     let cut =
       this.replayThrough === undefined && changedFrom !== undefined
-        ? rebuildCut(this.events, changedFrom, openSince)
+        ? rebuildCut(this.events, changedFrom, openSince, window)
         : 0;
     // A row or a subagent drawn from records on both sides of the cut (a compaction whose end comes
     // turns later, a call whose update does, a subagent that goes on) would start over in the
