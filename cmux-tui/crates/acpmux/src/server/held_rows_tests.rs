@@ -25,7 +25,7 @@ fn hub() -> Arc<crate::hub::Hub> {
     crate::hub::Hub::new(config, store)
 }
 
-/// A peer's link attached to [`OWN`], asking for patches; `features` its `features` list.
+/// A peer's link watching and attached to [`OWN`], asking for patches; `features` its `features` list.
 async fn link(
     hub: &Arc<crate::hub::Hub>,
     features: Option<&[&str]>,
@@ -41,7 +41,8 @@ async fn link(
         "clientInfo": {"name": crate::peer::CLIENT_NAME, "version": "0"}, "_meta": {"acpmux": acpmux}});
     for (id, m, params) in [
         (1, method::INITIALIZE, hello),
-        (2, method::MUX_ATTACH, json!({"sessionId": OWN, "limit": 0})),
+        (2, method::MUX_WATCH, json!({"enabled": true})),
+        (3, method::MUX_ATTACH, json!({"sessionId": OWN, "limit": 0})),
     ] {
         input.send(Message::request(id, m, params).to_line()).await.unwrap();
         let reply = next(&mut outgoing, |line| line["id"] == id).await;
@@ -51,16 +52,18 @@ async fn link(
 }
 
 async fn next(outgoing: &mut mpsc::Receiver<String>, stop: impl Fn(&Value) -> bool) -> Value {
-    tokio::time::timeout(Duration::from_secs(5), async {
+    let mut seen = Vec::new();
+    let found = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let line: Value = serde_json::from_str(&outgoing.recv().await.unwrap()).unwrap();
             if stop(&line) {
                 return line;
             }
+            seen.push(format!("{} {}", line["method"], line["params"]["kind"]));
         }
     })
-    .await
-    .expect("the line comes")
+    .await;
+    found.unwrap_or_else(|_| panic!("the line comes; heard instead: {seen:?}"))
 }
 
 /// [`OWN`]'s row notices from `from` on, until one of kind `last`: each as its `earlier`
