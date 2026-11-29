@@ -116,8 +116,8 @@ export class RowFrameCache {
   /// The row object the content of `key`'s last element was given. A frame drawn again for its place
   /// alone (a short chat with older history to load sits at the view's foot, so each row a send adds
   /// moves every row's `top`: VirtualTranscript `footFill`) gives its content this object while the
-  /// new one draws the same (virtualTranscriptModel.ts `sameRowDraw`), as the frame's own memo does,
-  /// so the content's memo holds.
+  /// new one is its field-for-field clone (virtualTranscriptModel.ts `isRowClone`), so the content's
+  /// memo holds.
   drawnRow(key: string): AcpmuxRow | undefined {
     return this.entries.get(key)?.drawn;
   }

@@ -28,7 +28,7 @@ import { SUBAGENT_DONE, SUBAGENT_STARTED, SUBAGENT_ROW, isRunGroup } from "../su
 import { SUBAGENTS } from "../subagents/subagentFold";
 import { type NativeRegistry, type OpenDiff } from "../rows/rowProps";
 import { NoticeRow } from "../rows/NoticeRow";
-import { rowKind, sameRowDraw } from "../virtualTranscriptModel";
+import { isRowClone, rowKind } from "../virtualTranscriptModel";
 import { type QueueDrawn } from "./drawnHeight";
 import { OlderRowFade } from "./OlderRowFade";
 import { rowDomId } from "./rowDomId";
@@ -234,10 +234,10 @@ export function drawRowFrames(
       }
       const next = nextDrawnRow(rows, absoluteIndex);
       const prev = prevDrawnRow(rows, absoluteIndex);
-      // A clone of the row its content last drew keeps that object (`RowFrameCache.drawnRow`): a frame
-      // drawn again for its place alone does not draw its content again.
+      // A field-for-field clone of the row its content last drew keeps that object
+      // (`RowFrameCache.drawnRow`): a frame drawn again for its place alone does not draw its content again.
       const drawnBefore = cache.drawnRow(frameId);
-      const contentRow = drawnBefore && drawnBefore !== row && sameRowDraw(drawnBefore, row) ? drawnBefore : row;
+      const contentRow = drawnBefore && isRowClone(drawnBefore, row) ? drawnBefore : row;
       const kind = rowKind(row);
       const Component = view.registry[kind] ?? NoticeRow;
       const controls = opensDisclosure ? disclosureControls(rows, absoluteIndex + 1) : undefined;
