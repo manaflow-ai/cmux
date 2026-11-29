@@ -63,6 +63,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read  # the artifacts, runs and jobs reads of "Look for tonight's run"
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       run: ${{ steps.plan.outputs.run }}
@@ -72,25 +73,109 @@ jobs:
         id: day
         run: echo "key=cmux-next-degenerate-lab-$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
 
-      - name: Look for tonight's run
-        id: done
-        if: github.event_name == 'push'
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: ${{ runner.temp }}/degenerate-lab-marker
-          key: ${{ steps.day.outputs.key }}
-          lookup-only: true
-
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        if: steps.done.outputs.cache-hit != 'true'
         with:
           persist-credentials: false
           submodules: false
           sparse-checkout: scripts/cmux-next/degenerate-lab
 
+      # Tonight's marker is an artifact (report's "Keep tonight's marker"), not an Actions cache entry: the repo's
+      # cache sits at its 10 GB cap and evicted the marker within the hour, so the ~1.3k-minute matrix ran 3 times
+      # on 2026-11-28 (done_today.py). A failed read is "not done": the lab runs, as it did before.
+      - name: Look for tonight's run
+        id: done
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: ${{ steps.day.outputs.key }}
+        run: |
+          set -uo pipefail
+          listing="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$KEY&per_page=20" 2>/dev/null || echo '{}')"
+          hit="$(printf '%s' "$listing" | python3 -I scripts/cmux-next/degenerate-lab/done_today.py "$KEY" || echo false)"
+          run_id="$(printf '%s' "$listing" | python3 -I scripts/cmux-next/degenerate-lab/done_today.py "$KEY" --run-id || true)"
+          echo "tonight's marker $KEY: $hit${run_id:+ (run $run_id)}"
+          echo "hit=$hit" >> "$GITHUB_OUTPUT"
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+
+      # The cache marker alone missed on the fleet's runners: run 46217841615 (02:53Z) found no
+      # cmux-next-degenerate-lab-2026-11-29 29 min after run 46207768846 saved it ("Cache saved with key"), and ran
+      # the whole matrix again (590 job-min). Full nightly runs on 11-28: 4 (650, 548, 220, 584 job-min), where one
+      # is the design. So a miss asks this workflow's own runs: a push run today whose report marked the day done.
+      # A refused read is not a "no": run 46240936015 (08:05Z 11-29) got "API rate limit exceeded for
+      # installation" on the runs list, planned the lab anyway and ran the whole matrix a third time that day
+      # (~380 job-min, after 46217841615's 590 and 46228924583's 488). So a read is tried three times, and one
+      # still refused skips the lab before 18:00Z: nightly-next gets many pushes a day, and the next one asks
+      # again. From 18:00Z a refused read plans the lab, so a day the API refuses all day still gets its night.
+      # Leo, 2026-11-28: "de facto, im asking for 99% fewer minutes of ci time, period."
+      # (tests/test_ci_degenerate_lab_once_a_day.py)
+      - name: Look for tonight's run in this workflow's runs
+        id: done-api
+        if: github.event_name == 'push' && steps.done.outputs.hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FAIL_OPEN_FROM_HOUR: "18"
+        run: |
+          set -uo pipefail
+          day="$(date -u +%Y-%m-%d)"
+          # Three tries, 15 s and 45 s apart: a rate limit or a 5xx is a refusal, not an empty answer.
+          read_api() {
+            local out try
+            for try in 1 2 3; do
+              if out="$(gh api "$@")"; then printf '%s' "$out"; return 0; fi
+              [ "$try" = 3 ] || sleep $(( try == 1 ? 15 : 45 ))
+            done
+            return 1
+          }
+          refused() {
+            if [ "$(date -u +%-H)" -ge "$FAIL_OPEN_FROM_HOUR" ]; then
+              echo "$1, and it is past ${FAIL_OPEN_FROM_HOUR}:00Z: planning the lab so $day gets its night"
+              exit 0
+            fi
+            echo "$1: no lab run on this push; the next push to $GITHUB_REF_NAME asks again"
+            echo "hit=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+          runs="$(read_api "repos/$GITHUB_REPOSITORY/actions/workflows/cmux-next-degenerate-lab.yml/runs?event=push&branch=$GITHUB_REF_NAME&created=%3E%3D${day}T00:00:00Z&per_page=50" \
+            --jq ".workflow_runs[] | select(.id != $GITHUB_RUN_ID) | .id")" || refused "the runs list was refused three times"
+          unread=0
+          for id in $runs; do
+            if ! marked="$(read_api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?filter=latest&per_page=100" \
+                --jq '.jobs[] | select(.name == "report") | .steps[] | select(.name == "Mark tonight'"'"'s run done") | .conclusion')"; then
+              unread=$((unread + 1))
+              continue
+            fi
+            if grep -qx success <<<"$marked"; then
+              echo "run $id already marked $day done: no lab run"
+              echo "hit=true" >> "$GITHUB_OUTPUT"
+              echo "run_id=$id" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          [ "$unread" = 0 ] || refused "$unread of today's runs' jobs could not be read"
+          echo "no push run marked $day done: planning the lab"
+
+      # A skipped push carries tonight's result: a red night's marker used to make every later push that day a
+      # plan-only success (46214298316 after 46207768846 failed 12 of 12 legs), and NOW dropped the red row while
+      # nightly-next was still red. An unread or unfinished run carries nothing, as before.
+      - name: Carry tonight's result
+        if: (steps.done.outputs.hit == 'true' && steps.done.outputs.run_id != '') || (steps.done-api.outputs.hit == 'true' && steps.done-api.outputs.run_id != '')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ steps.done.outputs.run_id || steps.done-api.outputs.run_id }}
+        run: |
+          set -uo pipefail
+          conclusion="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq '.conclusion // ""' 2>/dev/null || true)"
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN_ID"
+          echo "tonight's lab run $url: ${conclusion:-unfinished or unread}"
+          case "$conclusion" in
+            failure|timed_out)
+              echo "::error title=degenerate lab red tonight::tonight's lab run $url ended $conclusion; this push skips the rerun (one matrix a night), so it carries that result"
+              exit 1 ;;
+          esac
+
       - name: Plan the jobs
         id: plan
-        if: steps.done.outputs.cache-hit != 'true'
+        if: steps.done.outputs.hit != 'true' && steps.done-api.outputs.hit != 'true'
         run: |
           set -euo pipefail
           matrix="$(python3 -I scripts/cmux-next/degenerate-lab/lab.py plan --preset "$PRESET")"
@@ -102,7 +187,13 @@ jobs:
     needs: plan
     if: ${{ !cancelled() && !failure() && needs.plan.result == 'success' && (needs.plan.outputs.run == 'true') }}
     name: ${{ matrix.name }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    # The daemon and chat parts compile the acpmux lib test in release, one rustc that peaks at 18.3 GB RSS even at
+    # CARGO_BUILD_JOBS=1 (cmux-tui-spec.yml's measurement), over a cmux-linux slot's 14 GiB memory.max: nightly-next
+    # run 46207768846 lost it to SIGKILL in 9 of its 12 daemon/chat cells (11-28 16:53Z on), and its `mem` hog, sized
+    # from the host's MemAvailable, starved two slots' runners. Every part is also a bench: each cell takes a one-job
+    # n2d-standard-8 VM (32 GB), as cmux-next-perf-budgets.yml's Linux parts do, so a p95 measures one machine type
+    # and no other slot's CI.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-gcp-perf-jit-x64' }} # owned-pool-unfit: the acpmux lib test rustc outgrows a pool slot; a bench needs its VM to itself
     timeout-minutes: 150
     permissions:
       contents: read
@@ -114,6 +205,11 @@ jobs:
         with:
           persist-credentials: false
           submodules: false
+
+      # A one-job JIT VM need not carry the pinned toolchain the pool image does.
+      - name: Set up pinned Rust
+        if: matrix.part == 'daemon' || matrix.part == 'chat'
+        uses: ./.github/actions/setup-cmux-tui-rust
 
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: matrix.part == 'webview'
@@ -220,21 +316,29 @@ jobs:
           if-no-files-found: warn
 
       # Marked once every job finished, a panic included: a red run is a finding for the report, and
-      # re-running the whole matrix on each later push that day would not change it.
+      # re-running the whole matrix on each later push that day would not change it. A matrix that
+      # never ran (skipped: before #61489 every push skipped it, a skipped self-edit made its
+      # implicit success() false) leaves the night unmarked, so a later push that day runs it.
       - name: Mark tonight's run done
         id: mark
-        if: github.event_name == 'push' && needs.run.result != 'cancelled'
+        if: github.event_name == 'push' && (needs.run.result == 'success' || needs.run.result == 'failure')
         run: mkdir -p "$RUNNER_TEMP/degenerate-lab-marker" && date -u > "$RUNNER_TEMP/degenerate-lab-marker/at"
 
-      - name: Save tonight's marker
+      - name: Keep tonight's marker
         if: steps.mark.outcome == 'success'
-        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
+          name: ${{ needs.plan.outputs.key }}
           path: ${{ runner.temp }}/degenerate-lab-marker
-          key: ${{ needs.plan.outputs.key }}
+          retention-days: 2
 
       - name: Fail on a failed run
         if: steps.merge.outputs.status != '0'
+        env:
+          RUN_RESULT: ${{ needs.run.result }}
         run: |
+          if [ "$RUN_RESULT" = skipped ]; then
+            echo "the lab's matrix was skipped (run=$RUN_RESULT): no job ran, so no result to merge" >&2
+          fi
           echo "a lab run failed; its LAB-FAIL lines are in 'Merge them' above and in its own job" >&2
           exit 1

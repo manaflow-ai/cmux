@@ -51,7 +51,10 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-          sparse-checkout: .github/actions/fleet-client
+          sparse-checkout: |
+            /.github/actions/fleet-client/
+            /scripts/ci/fleet_client_fetch.py
+          sparse-checkout-cone-mode: false
 
       - uses: ./.github/actions/fleet-client
         with:
@@ -78,7 +81,14 @@ jobs:
           out="$RUNNER_TEMP/acpmux-harness-parity"
           mkdir -p "$out"
           status=0
+          # One step a day (plus one per edit of this file or the budgets) gates base, so it is urgent with a
+          # deadline: the exclusive queue's p90 wait (790 min on 11-29) outlasts the 3 h queue wait, so an ordinary
+          # step never started (exit 75): push run 46211290839, whose red then stood on base. A deadline gets its own
+          # drain at half of it, outside the caps bulk measurements fill (hq docs/handbook/
+          # urgent-measurement-waits-behind-kept-drains.md); same fix as chat-move-nightly-readback.yml.
           "$client" run --class exclusive --measurement \
+            --urgent --reason "acpmux harness parity: the daily base gate (${GITHUB_EVENT_NAME:-?} by $GITHUB_ACTOR)" \
+            --deadline 150m \
             --script scripts/measure/acpmux-overhead.sh --ref "$REF_SHA" --repo manaflow-ai/cmux \
             --key "acpmux-harness-parity-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
             --arg="n=$N" --arg="harness=$HARNESS" \
@@ -111,4 +121,4 @@ jobs:
           name: acpmux-harness-parity
           path: ${{ runner.temp }}/acpmux-harness-parity
           if-no-files-found: warn
-          retention-days: 7  # retention-class: publish
+          retention-days: 3

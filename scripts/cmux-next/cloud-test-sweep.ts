@@ -115,8 +115,14 @@ export function nameFamily(name: unknown): string {
   return n.replace(/\b(?:jr|aj|ts)-[0-9a-z]+\b/g, "<tag>").replace(/\bvm_[0-9a-f]+\b/g, "<vm>").replace(/\d+/g, "N").slice(0, 80);
 }
 
-/** The FAMILIES most rows carry, most first, each with its counts by status: who holds a scope's machines. */
-export function heldByFamily(rows: any[], limit = 12): Array<{ family: string; count: number; by_status: Record<string, number> }> {
+/**
+ * The FAMILIES most rows carry, most first, each with its counts by status, its oldest row's age in minutes and how
+ * many rows were active in the last hour: who holds a scope's machines, and whether they are live runs or leftovers.
+ * Run 46213544972 (2026-11-29 01:57Z) held 104 (50 running) and picked 0, and the family table could not say whether
+ * the 44 `cloud journey auto <tag>` rows were inside their 90 min ttl or a leak the platform's reaper missed.
+ */
+export type HeldFamily = { family: string; count: number; by_status: Record<string, number>; oldest_min: number | null; active_1h: number };
+export function heldByFamily(rows: any[], limit = 12, nowMs = Date.now()): HeldFamily[] {
   const groups = new Map<string, any[]>();
   for (const r of rows) {
     const f = nameFamily(r?.name);
@@ -125,7 +131,11 @@ export function heldByFamily(rows: any[], limit = 12): Array<{ family: string; c
     else groups.set(f, [r]);
   }
   return [...groups.entries()]
-    .map(([family, g]) => ({ family, count: g.length, by_status: statusCounts(g) }))
+    .map(([family, g]) => {
+      const born = g.map((r) => r?.created_at).filter((t): t is number => typeof t === "number" && Number.isFinite(t));
+      const active = g.filter((r) => typeof r?.last_active_at === "number" && nowMs - r.last_active_at <= 3_600_000).length;
+      return { family, count: g.length, by_status: statusCounts(g), oldest_min: born.length ? Math.floor((nowMs - Math.min(...born)) / 60_000) : null, active_1h: active };
+    })
     .sort((a, b) => b.count - a.count || a.family.localeCompare(b.family))
     .slice(0, limit);
 }
@@ -145,8 +155,8 @@ export function summaryMarkdown(report: { backend: string; dry_run: boolean; min
   ];
   const fams = report.scopes.flatMap((s) => (s.families ?? []).map((f) => ({ scope: s.scope, ...f })));
   if (fams.length) {
-    lines.push("Held by name family:", "", "| scope | family | machines | by status |", "|---|---|---:|---|");
-    for (const f of fams) lines.push(`| ${f.scope} | ${f.family.replace(/\|/g, "/")} | ${f.count} | ${Object.entries(f.by_status).map(([k, v]) => `${k} ${v}`).join(", ")} |`);
+    lines.push("Held by name family:", "", "| scope | family | machines | by status | oldest | active in 1 h |", "|---|---|---:|---|---:|---:|");
+    for (const f of fams) lines.push(`| ${f.scope} | ${f.family.replace(/\|/g, "/")} | ${f.count} | ${Object.entries(f.by_status).map(([k, v]) => `${k} ${v}`).join(", ")} | ${f.oldest_min === null || f.oldest_min === undefined ? "?" : `${f.oldest_min} min`} | ${f.active_1h ?? "?"} |`);
     lines.push("");
   }
   if (total) {
@@ -276,10 +286,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     const rows = await listAllMachines((p) => read(team, "cloud.machine.list", p), 40, { partial: true });
     const picks = sweepPicks(rows, now, minAgeMs, team === null ? null : me).slice(0, budget);
     budget -= picks.length;
-    const entry = { scope, before: statusCounts(rows), families: heldByFamily(rows), picks: picks as Array<SweepPick & { ok?: boolean; error?: string | null }> };
+    const entry = { scope, before: statusCounts(rows), families: heldByFamily(rows, 12, now), picks: picks as Array<SweepPick & { ok?: boolean; error?: string | null }> };
     report.scopes.push(entry);
     say(JSON.stringify({ scope, held: rows.length, by_status: entry.before, picked: picks.length }));
-    for (const f of entry.families) say(JSON.stringify({ scope, family: f.family, held: f.count, by_status: f.by_status }));
+    for (const f of entry.families) say(JSON.stringify({ scope, family: f.family, held: f.count, by_status: f.by_status, oldest_min: f.oldest_min, active_1h: f.active_1h }));
     if (dryRun) continue;
     for (const p of entry.picks) {
       const recheck = async () => {
