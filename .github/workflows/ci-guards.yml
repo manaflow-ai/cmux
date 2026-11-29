@@ -1090,6 +1090,11 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_actionlint_covers_every_workflow.py
 
+      # The cmux-tui clippy pool warm-target guard (cmux-next.yml, machine-channel-warm-target.sh): Linux, no build.
+      - name: Check the cmux-tui clippy pool keeps its warm target
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_tui_clippy_pool_warm.py
+
       - name: Check that every workflow file is under GitHub's 500 KB limit, with room
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_workflow_file_size.py
