@@ -4431,7 +4431,7 @@ fn a_refused_effort_sends_nothing_and_names_the_chat() {
 }
 
 /// An exec the app refuses for an unknown machine right after it launched is checked against its machine list before
-/// it is believed (cosmic-gray 2026-11-29: NIGHTLY relaunched 06:09:31Z, a lane's send at 06:09:38Z answered
+/// it is believed (2026-11-29: a controller Mac's NIGHTLY relaunched 06:09:31Z, a lane's send at 06:09:38Z answered
 /// "No Cloud machine has the id vm_8608…", and that machine was listed running at 06:26Z). A list not loaded yet is
 /// waited on and the exec asked again once the list has the machine; a loaded list without it is
 /// `cloud.machine.gone`; a list that never loads keeps the refusal, marked unread.
