@@ -4001,6 +4001,28 @@ body {
   :root[data-thinking-band] .cv-row-shimmer.is-shimmer-continuous > .cv-row-shimmer__band > .cv-row-shimmer__lit {
     animation-name: cmux-continuous-shimmer-lit-wide;
   }
+  /* A look's stepped pass (agentPane.display.thinking.shimmerSteps, off by default): the band crosses at
+     an even pace in --cv-shimmer-steps jumps, as the codex reference (steps(48), 2 s) and the
+     thread-workspace reference (live-tool-shine 2.2s steps(30)) draw it, so it runs the cadenced sweep's
+     linear keyframes under a steps() clock instead of the sampled ease. */
+  :root[data-thinking-shimmer-steps] .cv-shimmer__band.is-shimmer-continuous,
+  :root[data-thinking-shimmer-steps] .cv-row-shimmer.is-shimmer-continuous > .cv-row-shimmer__band {
+    animation-name: cmux-cadenced-shimmer-band;
+    animation-timing-function: steps(var(--cv-shimmer-steps, 48), end);
+  }
+  :root[data-thinking-shimmer-steps] .cv-shimmer__band.is-shimmer-continuous > .cv-shimmer__lit,
+  :root[data-thinking-shimmer-steps] .cv-row-shimmer.is-shimmer-continuous > .cv-row-shimmer__band > .cv-row-shimmer__lit {
+    animation-name: cmux-cadenced-shimmer-lit;
+    animation-timing-function: steps(var(--cv-shimmer-steps, 48), end);
+  }
+  :root[data-thinking-shimmer-steps][data-thinking-band] .cv-shimmer__band.is-shimmer-continuous,
+  :root[data-thinking-shimmer-steps][data-thinking-band] .cv-row-shimmer.is-shimmer-continuous > .cv-row-shimmer__band {
+    animation-name: cmux-cadenced-shimmer-band-wide;
+  }
+  :root[data-thinking-shimmer-steps][data-thinking-band] .cv-shimmer__band.is-shimmer-continuous > .cv-shimmer__lit,
+  :root[data-thinking-shimmer-steps][data-thinking-band] .cv-row-shimmer.is-shimmer-continuous > .cv-row-shimmer__band > .cv-row-shimmer__lit {
+    animation-name: cmux-cadenced-shimmer-lit-wide;
+  }
 }
 /* A look's band width (agentPane.display.thinking.shimmerBand, px; 0 keeps the band half the line): the
    lit window is that wide on any line, short or long, as Claude's two or three words are. The band layer
