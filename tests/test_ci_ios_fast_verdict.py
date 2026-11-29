@@ -557,6 +557,21 @@ class LandAffectedRouteTest(unittest.TestCase):
         start, why = self.route(["web/app/page.tsx"])
         self.assertNotIn("ios fast verdict", why.get("pr-pipeline.yml", ""))
 
+    def test_a_push_onto_a_ready_to_land_pr_starts_the_verdict(self) -> None:
+        # The land-ask rule's cheap tier (a later push of a ready-to-land PR) left cmux/ios-fast pending with no run:
+        # land-judge's iOS gate refuses before its land-tier pulse, so nothing ever started it (cmux#64037 at
+        # 61cd686c, 2026-11-29: pending 50+ min). Leo: "We cannot ever afford to wait like this."
+        import head_tier
+        asked = ("cheap", head_tier.LAND_ASK_REASON + ": a later push of a ready-to-land pull request runs the cheap tier")
+        start, why = self.route([KIT + "Package.swift"], decided=asked)
+        self.assertIn("pr-pipeline.yml", start)
+        self.assertIn("ios fast verdict", why["pr-pipeline.yml"])
+        self.assertEqual(self.router.table_jobs_routed(self.callees, [KIT + "Package.swift"], full=False), [])
+        self.assertEqual(self.router.ios_status(self.event(), [KIT + "Package.swift"], start, "pending")[1][:25],
+                         "iOS fast verdict runs on ")
+        # Off iOS it still starts nothing.
+        self.assertNotIn("pr-pipeline.yml", self.route(["docs/a.md"], decided=asked)[0])
+
     def test_a_cheap_head_not_landing_still_waits(self) -> None:
         start, why = self.route([KIT + "Package.swift"], decided=("cheap", "ready head before ready-to-land"))
         self.assertNotIn("pr-pipeline.yml", start)
