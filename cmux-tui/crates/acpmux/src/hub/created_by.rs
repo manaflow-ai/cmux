@@ -24,8 +24,10 @@ use crate::store::{CreatedBy, CreatorKind};
 
 /// `_meta.acpmux` field of a `session/new` a peer daemon forwards: its own [`CreatedBy`].
 pub const FIELD: &str = "createdBy";
-/// The longest workspace or session id a peer's stamp may carry.
+/// The longest workspace or session id, host or process a peer's stamp may carry.
 const MAX_ID: usize = 256;
+/// [`CreatedBy::via`] for a script launched from an ssh login.
+pub const VIA_SSH: &str = "ssh";
 
 /// What a `session/new`'s connection proved, for [`Hub::creator_of`].
 pub struct Creator<'a> {
@@ -39,6 +41,9 @@ pub struct Creator<'a> {
     pub meta: Option<&'a Value>,
     /// The workspace the create named (`_meta.acpmux.workspaceId`).
     pub workspace: Option<String>,
+    /// The connection's local process chain (`sender_program::launcher`), for a script's
+    /// `process` and `via`; None where no pid was read.
+    pub launcher: Option<crate::sender_program::Launcher>,
 }
 
 /// An agent session `id` with meta `m` created it.
@@ -47,6 +52,7 @@ pub(crate) fn agent(id: &str, m: &SessionMeta) -> CreatedBy {
         kind: CreatorKind::Agent,
         workspace: m.workspace_id.clone(),
         session: Some(id.to_owned()),
+        ..Default::default()
     }
 }
 
@@ -55,7 +61,7 @@ pub(crate) fn owner(hub: &Hub, id: &str) -> CreatedBy {
     match hub.session_meta_by_id(id) {
         Some(m) => agent(id, &m),
         None => {
-            CreatedBy { kind: CreatorKind::Agent, workspace: None, session: Some(id.to_owned()) }
+            CreatedBy { kind: CreatorKind::Agent, workspace: None, session: Some(id.to_owned()), ..Default::default() }
         }
     }
 }
@@ -65,24 +71,39 @@ fn stamped(meta: Option<&Value>) -> Option<CreatedBy> {
     let by: CreatedBy = serde_json::from_value(meta?.get(FIELD)?.clone()).ok()?;
     let fits =
         |id: &Option<String>| id.as_ref().is_none_or(|id| !id.is_empty() && id.len() <= MAX_ID);
-    (fits(&by.workspace) && fits(&by.session)).then_some(by)
+    let via = by.via.as_deref().is_none_or(|v| v == VIA_SSH);
+    (fits(&by.workspace) && fits(&by.session) && fits(&by.host) && fits(&by.process) && via)
+        .then_some(by)
+}
+
+/// `by` with this host as its origin and, for a script, the program that launched it.
+fn located(mut by: CreatedBy, launcher: Option<&crate::sender_program::Launcher>) -> CreatedBy {
+    by.host = Some(super::start_gate::host_label().to_owned()).filter(|h| !h.is_empty());
+    if by.kind == CreatorKind::Script
+        && let Some(l) = launcher
+    {
+        by.process = l.process.clone();
+        by.via = l.ssh.then(|| VIA_SSH.to_owned());
+    }
+    by
 }
 
 impl Hub {
     /// Who creates a session from a connection that proved `c` (module docs).
     pub fn creator_of(&self, c: Creator<'_>) -> CreatedBy {
-        let named = |kind| CreatedBy { kind, workspace: c.workspace.clone(), session: None };
+        let named = |kind| CreatedBy { kind, workspace: c.workspace.clone(), ..Default::default() };
         match c.control {
             Control::Peer => return stamped(c.meta).unwrap_or_else(|| named(CreatorKind::Script)),
-            Control::Web => return named(CreatorKind::Person),
+            Control::Web => return located(named(CreatorKind::Person), None),
             Control::Local => {}
         }
         if c.person {
-            return named(CreatorKind::Person);
+            return located(named(CreatorKind::Person), None);
         }
-        match c.caller.and_then(|id| Some((id, self.session_meta_by_id(id)?))) {
+        let by = match c.caller.and_then(|id| Some((id, self.session_meta_by_id(id)?))) {
             Some((id, m)) => agent(id, &m),
             None => named(CreatorKind::Script),
-        }
+        };
+        located(by, c.launcher.as_ref())
     }
 }

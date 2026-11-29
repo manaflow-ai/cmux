@@ -152,6 +152,7 @@ pub const ACPMUX_REQUEST_META: &[&str] = &[
     "resend",
     "restricted",
     "route",
+    "routed",
     "senderHarness",
     "senderHarnessChecked",
     "senderToken",

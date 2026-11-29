@@ -94,6 +94,7 @@ pub mod composers;
 mod control_asks;
 pub(crate) mod create_key;
 pub mod created_by;
+pub mod workaround_ledger;
 mod credentials;
 mod cursor_ext;
 pub(crate) mod dead_letters;

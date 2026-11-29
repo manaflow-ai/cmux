@@ -20,7 +20,7 @@ fn fixture(
         "harness": "codex", "cwd": cwd, "status": "ready", "createdAt": 1, "updatedAt": 1
     }))
     .unwrap();
-    meta.created_by = creator.map(|kind| CreatedBy { kind, workspace: None, session: None });
+    meta.created_by = creator.map(|kind| CreatedBy { kind, workspace: None, session: None, ..Default::default() });
     hub.store.save(&meta).unwrap();
     let session = hub.make_session(meta);
     let env = [("PATH".to_owned(), "/usr/bin:/bin".to_owned())].into_iter().collect();
@@ -68,7 +68,7 @@ fn the_bound_reads_its_variable() {
 #[test]
 fn only_an_agents_or_a_scripts_chat_under_an_asking_policy_is_bounded() {
     use super::super::unattended_ask::applies;
-    let by = |kind| Some(CreatedBy { kind, workspace: None, session: None });
+    let by = |kind| Some(CreatedBy { kind, workspace: None, session: None, ..Default::default() });
     for policy in
         [PermissionPolicy::Ask, PermissionPolicy::ApproveReads, PermissionPolicy::ApproveEdits]
     {
