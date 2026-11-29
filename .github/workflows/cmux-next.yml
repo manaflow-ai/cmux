@@ -856,13 +856,12 @@ jobs:
       key: cmux-next-pure-checks
       hold_minutes: 30
       no_coalesce: ${{ format('{0}', vars.CMUX_NEXT_PURE_CHECKS_COALESCE) == '0' }}
-      # A hand push compiles on its own commit, inside a taken window too (base-coalesce.yml); lander merges coalesce.
+      # Why: 2026-11-29-hand-push-compile.md
       run_direct_pushes: true
 
   # Why: 2026-11-26-push-head-preflight.md
   push-head-preflight:
-    # Why: note-87. A pull request skips it (its step only asks on a feat-cmux-next push; dependents take a
-    # pull request as current): about 7,000 PR runs a day held a runner to print current=true.
+    # Why: 2026-11-29-push-head-preflight-pr-skip.md
     if: ${{ !cancelled() && (inputs.same_tree_sha == '') && github.event_name != 'pull_request' }}
     name: cmux-next push head preflight
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && github.run_attempt == 1 && 'cmux-linux' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt == 1 && 'cmux-linux' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
@@ -1744,8 +1743,7 @@ jobs:
           fi
           scripts/cmux-next/check-crash-safety.sh "$GITHUB_WORKSPACE/Packages/macOS/CmuxNext"
 
-      # Why: manaflow-ai/cmux#65913: a raw KVC write of a private WebKit key raised NSUnknownKeyException and
-      # crashed Nightly; the crash ratchet above only runs in full CI, so this runs on every PR.
+      # Why: 2026-11-29-webkit-kvc-check.md
       - name: Private KVC is checked
         id: raw-kvc
         continue-on-error: true
@@ -1809,8 +1807,7 @@ jobs:
         continue-on-error: true
         run: scripts/cmux-next/check-motion.sh "$GITHUB_WORKSPACE/Packages/macOS/CmuxNext"
 
-      # Why: goal a11y-baseline (every animation honors Reduce Motion, macOS, webviews and iOS); 6 came back
-      # between 2026-11-16 and 11-26 with no check to stop them.
+      # Why: 2026-11-29-reduce-motion-check.md
       - name: Reduce Motion audit
         id: reduce-motion
         continue-on-error: true
@@ -3646,7 +3643,7 @@ jobs:
           bash scripts/ci/tests/cargo-target-delta.test.sh
           # The delta with rustc's incremental state is over a single PUT's 5 GiB (seed run 45982767555).
           bash scripts/ci/tests/r2-cache-multipart.test.sh
-          # A restore killed by its step timeout left half a cargo target in place (machine channel run 46003645716).
+          # Why: 2026-11-29-cargo-restore-timeout.md
           bash scripts/ci/tests/r2-cache-restore.test.sh
           # Why: 2026-11-29-at-land-2.md
           bash scripts/ci/tests/cargo-groups-memory.test.sh
@@ -3654,7 +3651,7 @@ jobs:
           bash scripts/ci/tests/cargo-mem-jobs.test.sh
           # Why: 2026-11-29-at-land-2.md
           bash scripts/ci/tests/cargo-mem-env.test.sh
-          # acpmux and cmux-tui-core compiling at once went past cloud-journey-pr's 14 GiB runner (run 46147374990).
+          # Why: 2026-11-29-acpmux-tui-core-memory.md
           bash scripts/ci/tests/rustc-heavy-lock.test.sh
 
       # Why: 2026-11-24-fast-tier-cargo-4.md
@@ -3799,8 +3796,7 @@ jobs:
         continue-on-error: true
         run: bash scripts/ci/pool-warm-target.sh record fast-tier-cargo /home/runner/cmux-next-fast-tier-cargo-warm
 
-      # What this push built on top of the dependency entry, packed (hard links) before the strip below removes it.
-      # Why: 2026-11-26-fast-tier-cargo-delta.md
+      # Why: 2026-11-29-fast-tier-cargo-delta-pack.md
       - name: Pack the workspace delta
         id: r2-cargo-ws-pack
         if: ${{ !cancelled() && (steps.fast-tier.outcome == 'success' || steps.fast-tier.outcome == 'failure') && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.r2-cargo-ws-apply.outcome == 'success' }}
@@ -5401,7 +5397,14 @@ jobs:
           CMUX_STRINGS_BEST_EFFORT: "1"
           CMUX_NEXT_JOB_BUILT: plain
         working-directory: ${{ steps.spm-root.outputs.root || github.workspace }}
-        run: bash scripts/ci/cmux-next-steps/generated-files-linux.sh base-pack
+        run: |
+          set -euo pipefail
+          # Why: 2026-11-24-daemon-test-1.md
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] && [[ "$(python3 -I -c 'import json, os; print(str((json.load(open(os.environ["GITHUB_EVENT_PATH"])).get("inputs") or {}).get("base_tier", "")).lower())')" != true ]]; then
+            echo "not a base tier dispatch: no pack"
+            exit 0
+          fi
+          scripts/cmux-next/base-autofix-exports-pack.sh "$RUNNER_TEMP/base-exports" | tee -a "$GITHUB_OUTPUT"
 
       - name: Upload the exports for the base autofix
         if: ${{ steps.reuse.outputs.hit != 'true' && steps.base-exports.outcome == 'success' && steps.base-exports.outputs.name != '' }}
@@ -5419,7 +5422,21 @@ jobs:
           CMUX_STRINGS_BEST_EFFORT: "1"
           CMUX_NEXT_JOB_BUILT: plain
         working-directory: ${{ steps.spm-root.outputs.root || github.workspace }}
-        run: bash scripts/ci/cmux-next-steps/generated-files-linux.sh pr-pack
+        run: |
+          set -euo pipefail
+          # Why: note-544
+          base="$RUNNER_TEMP/pr-autofix-base"
+          rm -rf "$base" && mkdir -p "$base"
+          git archive HEAD^1 scripts/cmux-next | tar -x -C "$base"
+          pack="$base/scripts/cmux-next/base-autofix-exports-pack.sh"
+          if ! grep -q -- '--pr' "$pack"; then echo "the base's pack script makes no PR pack yet"; exit 0; fi
+          if git log -1 --format=%B HEAD^2 | grep -q '^Autofix-Run: '; then echo "an autofix head: the PR autofix wants no exports"; exit 0; fi
+          areas="$(git diff --no-renames --name-only HEAD^1 HEAD | "$base/scripts/cmux-next/autofix-areas.sh")"
+          if ! grep -qE '^(actions|settings)=true$' <<<"$areas"; then
+            echo "no action or settings inputs changed: the PR autofix wants no exports"
+            exit 0
+          fi
+          "$pack" "$RUNNER_TEMP/pr-exports" --pr | tee -a "$GITHUB_OUTPUT"
 
       - name: Upload the exports for the PR autofix
         if: ${{ steps.reuse.outputs.hit != 'true' && steps.pr-exports.outcome == 'success' && steps.pr-exports.outputs.name != '' }}
@@ -5804,7 +5821,7 @@ jobs:
           CMUX_BUILD_METRICS_OUTPUT: ${{ runner.temp }}/cmux-next-build-metrics/release/metrics.json
           CMUX_BUILD_METRICS_SUMMARY: ${{ runner.temp }}/cmux-next-build-metrics/release/summary.md
           CMUX_NEXT_RELEASE_FLEET_CAS: ${{ vars.CMUX_NEXT_RELEASE_FLEET_CAS == 'off' && 'off' || 'read' }}
-          # Package fetches as the job, not anonymously from the office's shared address (github_git_auth_env).
+          # Why: 2026-11-29-github-git-auth-env.md
           CMUX_GITHUB_GIT_TOKEN: ${{ github.token }}
         run: |
           derived_data="$(scripts/cmux-next/release-derived-data-path.sh release-compile Release)"
@@ -6339,7 +6356,7 @@ jobs:
           CMUX_BUILD_METRICS_DIR: ${{ runner.temp }}/cmux-next-build-metrics/scheme
           CMUX_BUILD_METRICS_OUTPUT: ${{ runner.temp }}/cmux-next-build-metrics/scheme/metrics.json
           CMUX_BUILD_METRICS_SUMMARY: ${{ runner.temp }}/cmux-next-build-metrics/scheme/summary.md
-          # Package fetches as the job, not anonymously from the office's shared address (github_git_auth_env).
+          # Why: 2026-11-29-github-git-auth-env.md
           CMUX_GITHUB_GIT_TOKEN: ${{ github.token }}
         run: bash -e scripts/ci/cmux-next-steps/cmux-scheme-compile-compile-the-cmux-scheme.sh
 
