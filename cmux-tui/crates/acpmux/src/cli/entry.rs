@@ -391,7 +391,6 @@ async fn async_main(parsed: Parsed) -> Result<()> {
         Some(Command::Gh { args }) => crate::cli::gh_shim::run(args).await,
         Some(Command::PrWait(args)) => crate::cli::pr_wait::run(args, json_out).await,
         Some(Command::GhRead(args)) => crate::cli::gh_read::run(args, json_out).await,
-        Some(Command::GhWrite(args)) => crate::cli::gh_write::run(args, json_out).await,
         Some(Command::Ci(ci)) => crate::cli::ci_wait::run(ci, json_out).await,
         Some(Command::RunAsk { file }) => crate::run_ask::run_cli(file).await,
         // Before anything that reads or writes the home: this runs as root.
@@ -724,10 +723,19 @@ async fn async_main(parsed: Parsed) -> Result<()> {
         }
         // A heavy shell call the Bash hook sent to a run VM (`placement/run_vm.rs`): no daemon.
         // A CI log through the shared cache (`ci_log_cache.rs`): no daemon.
+        // `gh-write`: gh ran in the daemon; this exits with its code (`cli/gh_write.rs`).
         Some(
-            cmd @ (Command::RunVm { .. } | Command::CiLogCache { .. } | Command::SpecServe { .. }),
+            cmd @ (Command::RunVm { .. }
+            | Command::CiLogCache { .. }
+            | Command::SpecServe { .. }
+            | Command::GhWrite(_)),
         ) => {
             let code = match cmd {
+                // gh's own exit code, as if gh ran here (`gh_write.rs`).
+                Command::GhWrite(args) => match crate::cli::gh_write::run(args, json_out).await {
+                    Ok(code) => code,
+                    Err(e) => errors::exit_with(&e, json_out),
+                },
                 Command::RunVm { shim, command } => {
                     let ran = match shim {
                         Some(program) => {
