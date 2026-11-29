@@ -6329,7 +6329,8 @@ class SideLinuxRequestTests(unittest.TestCase):
         unstored = {"web-ui-fidelity", "web-ui-orchestrator", "web-ui-settled", "web-ui-memory", "web-ui-god-curve",
                     "infinite-items"}
         self.assertEqual(set(asked[4:]), unstored)
-        self.assertEqual(asked[:4], ["web-ui-ladder", "web-ui-flat", "web-ui-flat-grown", "web-ui-god"],
+        # web-ui-ladder's 45-minute run cap (its noisy tabs rungs read up to 180 s of windows) ties web-ui-flat's 55.
+        self.assertEqual(asked[:4], ["web-ui-flat", "web-ui-ladder", "web-ui-flat-grown", "web-ui-god"],
                          "73dd2afd's goal part among the first, not behind web-ui-god's 145-minute job")
         self.assertEqual(cur["parts_todo"], self.MAC_TODO, "the Mac pass keeps its parts")
         self.assertEqual(cur["host"], "cmux20-bench", "...and its host")
@@ -6397,7 +6398,7 @@ class SideLinuxRequestTests(unittest.TestCase):
         self.assertEqual(sorted(set(asked)), sorted(goal))
         self.assertTrue(all(asked.count(p) == cron.LINUX_REQUESTS_MAX for p in goal), asked)
         self.assertNotIn("web-ui-million", asked, "not a goal part: waits for the next tip measurement")
-        self.assertEqual(cron.side_linux_pick(state, "f" * 40, t, True, True), "web-ui-ladder", "a newer tip asks again")
+        self.assertEqual(cron.side_linux_pick(state, "f" * 40, t, True, True), "web-ui-flat", "a newer tip asks again")
 
     def test_the_answer_stores_rows_at_the_tip_and_leaves_the_mac_pass_alone(self):
         state = self.state()
@@ -6454,6 +6455,8 @@ class SideLinuxRequestTests(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertTrue(cron.store_side(state, "web-ui-ladder", d, "u", self.NOW))
         self.assertEqual(state["part_stored"]["web-ui-ladder"]["sha"], self.CDF)
+        # web-ui-flat ties web-ui-ladder's run cap and goes first; once it holds this tip, the yielded ladder is next.
+        state["part_stored"]["web-ui-flat"] = dict(state["part_stored"]["web-ui-ladder"], sha=self.TIP)
         self.assertEqual(cron.side_linux_pick(state, self.TIP, self.NOW, True, True), "web-ui-ladder")
 
     def test_each_side_answer_notes_its_outcome_at_the_side_sha(self):
