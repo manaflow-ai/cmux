@@ -454,7 +454,7 @@ impl Mux {
                 // no strip to place it in.
                 anyhow::ensure!(
                     slots.pane.is_some()
-                        || !fields.contains_key(crate::mux::browser_tab_create::PUBLIC_AFTER_FIELD),
+                        || !fields.contains_key(browser_tab_create::PUBLIC_AFTER_FIELD),
                     "bad request: after names a tab of the pane the tab lands in, and this create has no pane"
                 );
                 match slots.pane {
@@ -503,7 +503,7 @@ impl Mux {
                 // workspace-wide create, which has no strip to place it in.
                 anyhow::ensure!(
                     slots.pane.is_some()
-                        || !fields.contains_key(crate::mux::browser_tab_create::PUBLIC_AFTER_FIELD),
+                        || !fields.contains_key(browser_tab_create::PUBLIC_AFTER_FIELD),
                     "bad request: after names a tab of the pane the tab lands in, and this create has no pane"
                 );
                 let identity = self.effect_browser_reservation(intent)?;
