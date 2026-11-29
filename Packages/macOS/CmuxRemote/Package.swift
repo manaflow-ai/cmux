@@ -66,7 +66,9 @@ let package = Package(
         ),
         .executableTarget(
             name: "cmux-remote",
-            dependencies: ["CmuxRemoteWire", "CmuxRemoteHost", "CmuxRemoteComputerUse", "CmuxRemoteScreenSharing"],
+            // The libwebrtc half linked into the helper itself (found by class name, ScreenEngine.swift).
+            dependencies: ["CmuxRemoteWire", "CmuxRemoteHost", "CmuxRemoteComputerUse", "CmuxRemoteScreenSharing",
+                           .product(name: "CmuxScreenEngineStatic", package: "CmuxVNCWebRTC")],
             swiftSettings: swiftSettings
         ),
         .testTarget(

@@ -176,6 +176,7 @@
     "CmuxSentryReporting": {"layer": "service", "package": "Packages/Shared/CmuxSentryTelemetry", "note": "sends crash reports to Sentry"},
     "CmuxVNC": {"layer": "service", "package": "Packages/Shared/CmuxVNC", "note": "RFB client"},
     "CmuxVNCDemoServer": {"layer": "service", "package": "Packages/Shared/CmuxVNC", "note": "demo RFB server"},
+    "CmuxScreenEngine": {"layer": "core", "package": "Packages/Shared/CmuxVNCWebRTC", "note": "libwebrtc half of screen sharing, loaded on first use (CMUX-631)"},
     "CmuxVNCWebRTC": {"layer": "service", "package": "Packages/Shared/CmuxVNCWebRTC", "note": "VNC over WebRTC stream transport"},
     "cmux-vnc-host": {"layer": "service", "package": "Packages/Shared/CmuxVNCWebRTC", "note": "headless VNC over WebRTC host program"},
     "CmuxMobileTunnel": {"layer": "service", "package": "Packages/iOS/CmuxMobileTunnel", "note": "NIO tunnel"},

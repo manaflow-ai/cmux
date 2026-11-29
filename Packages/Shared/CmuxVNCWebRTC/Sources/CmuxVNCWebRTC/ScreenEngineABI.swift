@@ -10,7 +10,7 @@ import CoreVideo
 import Foundation
 
 /// The engine's entry point: one instance per process (the class is found by name).
-@objc(CmuxScreenEngineEntry) public protocol ScreenEngineEntry: NSObjectProtocol {
+@objc(CmuxScreenEngineEntry) public protocol ScreenEngineEntry: NSObjectProtocol, Sendable {
     /// A peer connection. `iceServers` is the JSON of `[ICEServerConfig]`; `events` gets every
     /// event (``ScreenEnginePeerEvent``) on libwebrtc's threads.
     func makePeer(iceServers: Data, relayOnly: Bool,

@@ -43,6 +43,9 @@ let package = Package(
                 "CCmuxScreenKit",
                 .product(name: "CmuxVNC", package: "CmuxVNC"),
                 .product(name: "CmuxVNCDemoServer", package: "CmuxVNC"),
+                // The libwebrtc half linked in on iOS (its views and probe); the Mac app embeds it and
+                // loads it on first use instead (CMUX-631), so the Mac links no WebRTC through here.
+                .product(name: "CmuxScreenEngineStatic", package: "CmuxVNCWebRTC", condition: .when(platforms: [.iOS])),
                 .product(name: "CmuxVNCWebRTC", package: "CmuxVNCWebRTC"),
             ],
             swiftSettings: swiftSettings
