@@ -114,6 +114,8 @@ pub struct Synced {
     /// Each peer daemon's vector as of the last exchange with it: a later local edit is pushed
     /// to it from there (`Hub::synced_tell_peers`).
     peers: StdMutex<HashMap<String, Vv>>,
+    /// Bytes this replica wrote to its file, for tests that count writes.
+    saved_bytes: std::sync::atomic::AtomicU64,
 }
 
 impl Synced {
@@ -133,6 +135,7 @@ impl Synced {
             map: StdMutex::new(map),
             path,
             save: StdMutex::new(()),
+            saved_bytes: std::sync::atomic::AtomicU64::new(0),
             pending: StdMutex::new(pending),
             peers: StdMutex::new(HashMap::new()),
         }
@@ -268,8 +271,9 @@ impl Synced {
     /// Merge a delta; returns the changed keys with their winning values (None: deleted), whether
     /// a gap is left to pull, and the vector after.
     pub fn push(&self, delta: &Delta<String, Value>) -> (Vec<(String, Option<Value>)>, bool, Vv) {
-        let (changed, gap, vv) = {
+        let (changed, gap, vv, moved) = {
             let mut map = self.lock();
+            let before = map.vv().clone();
             let applied = map.apply(delta, wall_ms());
             let changed = applied
                 .changed
@@ -279,9 +283,13 @@ impl Synced {
                     (k, v)
                 })
                 .collect::<Vec<_>>();
-            (changed, applied.gap, map.vv().clone())
+            let moved = map.vv() != &before;
+            (changed, applied.gap, map.vv().clone(), moved)
         };
-        if !changed.is_empty() || !gap {
+        // Saved only when the replica moved. A push with nothing new (every peer's exchange on
+        // each reconnect) used to rewrite the whole file, synced: on one busy lane VM a 5.7 MB
+        // file at about once a second, 4.85 GB in 15 min.
+        if !changed.is_empty() || moved {
             self.persist();
         }
         (changed, gap, vv)
@@ -303,7 +311,9 @@ impl Synced {
         let Ok(bytes) = serde_json::to_vec(&snapshot) else { return };
         if let Err(e) = write_whole(path, &bytes) {
             tracing::warn!(error = %e, path = %path.display(), "synced state not saved");
+            return;
         }
+        self.saved_bytes.fetch_add(bytes.len() as u64, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
