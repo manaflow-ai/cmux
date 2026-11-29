@@ -116,6 +116,14 @@ jobs:
             | awk '$1 == "blob" { print substr($0, 6) }' \
             | git -C "$repo" pack-objects --quiet --stdout > "$RUNNER_TEMP/guest/cmux-main-blobs.pack"
           echo "main tip blob pack in $((SECONDS - started)) s: $(du -m "$RUNNER_TEMP/guest/cmux-main-blobs.pack" | cut -f1) MB"
+          # The same for feat-cmux-next, the base wt checks cmux out on: main's pack holds 22,908 of its 78,562 tip
+          # blobs, so a new mirror's first feat-cmux-next checkout still took the other 73,652 (1.34 GB) from GitHub.
+          # Published at its own key; the wt manifest names it (bundle.next_blobs) and a client takes it behind a flag.
+          started=$SECONDS
+          git -C "$repo" ls-tree -r --format='%(objecttype) %(objectname) %(path)' refs/heads/feat-cmux-next \
+            | awk '$1 == "blob" { print substr($0, 6) }' \
+            | git -C "$repo" pack-objects --quiet --stdout > "$RUNNER_TEMP/guest/cmux-next-blobs.pack"
+          echo "feat-cmux-next tip blob pack in $((SECONDS - started)) s: $(du -m "$RUNNER_TEMP/guest/cmux-next-blobs.pack" | cut -f1) MB"
 
       # The local cache-save action and the r2-cache.sh it runs.
       - name: Checkout the cache tooling
@@ -146,6 +154,7 @@ jobs:
       #   v1/any/git-bundle/cmux-full.list, cmux-blobless.list  one-entry bundle lists naming them
       #   v1/any/git-bundle/cmux-main-blobs.pack  every blob of main's tip tree, a bare pack (not a bundle): a new
       #                                           blobless wt mirror indexes it before its first checkout
+      #   v1/any/git-bundle/cmux-next-blobs.pack  the same for feat-cmux-next's tip tree (about 730 MB)
       # Never pair the full bundle with --filter=blob:none: git 2.56 then repacks the whole
       # bundle into a second promisor pack (measured 2026-11-23: 177 s, 6.2 GB .git). A filtered
       # bundle without --filter leaves a clone with no blobs. These two lists carry no
@@ -195,3 +204,4 @@ jobs:
           done
           # Last, so its failure never holds back a list. No list names it: the wt manifest's bundle.blobs does.
           put "$guest/cmux-main-blobs.pack" application/octet-stream no-cache
+          put "$guest/cmux-next-blobs.pack" application/octet-stream no-cache
