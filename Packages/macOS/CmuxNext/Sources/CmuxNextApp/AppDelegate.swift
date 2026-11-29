@@ -586,7 +586,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services?.vscodeServeWeb.terminateForAppExit()
         cloudContext?.cancel()
         services?.cloud.stop()
-        for session in services?.machines.cloud ?? [] { session.disconnect() }
+        for session in services.map({ Array($0.machines.cloud) }) ?? [] { session.disconnect() }
         services?.ssh.stop()
         services?.serverReach.stop()
         control.stop()
