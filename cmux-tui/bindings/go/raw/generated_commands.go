@@ -25562,6 +25562,116 @@ func (value *ReattachViewOptions) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// RecordNotificationDeliveryRequest is the exact record-notification-delivery wire payload.
+type RecordNotificationDeliveryRequest struct {
+	// shown or suppressed.
+	Desktop      string `json:"desktop"`
+	Notification uint64 `json:"notification"`
+	// Why: viewed, typing, muted, quiet-hours, desktop-never, app-active, poster-no-banner, permission-denied, incognito, digest.
+	Reason Presence[string] `json:"-"`
+}
+
+func (value RecordNotificationDeliveryRequest) MarshalJSON() ([]byte, error) {
+	type wire RecordNotificationDeliveryRequest
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.Reason.IsAbsent() {
+		delete(object, "reason")
+	} else if value.Reason.IsNull() {
+		object["reason"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Reason.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode RecordNotificationDeliveryRequest.Reason: %w", err)
+		}
+		object["reason"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *RecordNotificationDeliveryRequest) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode RecordNotificationDeliveryRequest: expected object")
+	}
+	var fields struct {
+		Desktop      *string          `json:"desktop"`
+		Notification *uint64          `json:"notification"`
+		Reason       Presence[string] `json:"reason"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode RecordNotificationDeliveryRequest: %w", err)
+	}
+	type wire RecordNotificationDeliveryRequest
+	var decoded wire
+	if fields.Desktop == nil {
+		return fmt.Errorf("decode RecordNotificationDeliveryRequest: required field desktop is missing or null")
+	}
+	decoded.Desktop = *fields.Desktop
+	if fields.Notification == nil {
+		return fmt.Errorf("decode RecordNotificationDeliveryRequest: required field notification is missing or null")
+	}
+	decoded.Notification = *fields.Notification
+	decoded.Reason = fields.Reason
+	*value = RecordNotificationDeliveryRequest(decoded)
+	return nil
+}
+
+type RecordNotificationDeliveryResult = JSONValue
+
+type RecordNotificationDeliveryOptions struct {
+	// Why: viewed, typing, muted, quiet-hours, desktop-never, app-active, poster-no-banner, permission-denied, incognito, digest.
+	Reason Presence[string] `json:"-"`
+}
+
+func (value RecordNotificationDeliveryOptions) MarshalJSON() ([]byte, error) {
+	type wire RecordNotificationDeliveryOptions
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.Reason.IsAbsent() {
+		delete(object, "reason")
+	} else if value.Reason.IsNull() {
+		object["reason"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Reason.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode RecordNotificationDeliveryOptions.Reason: %w", err)
+		}
+		object["reason"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *RecordNotificationDeliveryOptions) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode RecordNotificationDeliveryOptions: expected object")
+	}
+	var fields struct {
+		Reason Presence[string] `json:"reason"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode RecordNotificationDeliveryOptions: %w", err)
+	}
+	type wire RecordNotificationDeliveryOptions
+	var decoded wire
+	decoded.Reason = fields.Reason
+	*value = RecordNotificationDeliveryOptions(decoded)
+	return nil
+}
+
 // RegisterBrowserProviderRequest is the exact register-browser-provider wire payload.
 type RegisterBrowserProviderRequest struct {
 	Authentication BrowserProviderAuthentication    `json:"authentication"`
@@ -37693,6 +37803,77 @@ func (value *URLOpenSubscribeRequest) UnmarshalJSON(data []byte) error {
 
 type URLOpenSubscribeResult = GuestURLSubscribeResult
 
+// VaultEnvRequest is the exact vault-env wire payload.
+type VaultEnvRequest struct {
+	AccessToken    string                      `json:"access_token"`
+	Action         string                      `json:"action"`
+	Params         RequiredNullable[JSONValue] `json:"-"`
+	PlatformOrigin string                      `json:"platform_origin"`
+}
+
+func (value VaultEnvRequest) MarshalJSON() ([]byte, error) {
+	type wire VaultEnvRequest
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if !value.Params.IsSet() {
+		return nil, fmt.Errorf("encode VaultEnvRequest: required nullable field params is missing")
+	}
+	if value.Params.IsNull() {
+		object["params"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Params.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode VaultEnvRequest.Params: %w", err)
+		}
+		object["params"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *VaultEnvRequest) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode VaultEnvRequest: expected object")
+	}
+	var fields struct {
+		AccessToken    *string                     `json:"access_token"`
+		Action         *string                     `json:"action"`
+		Params         RequiredNullable[JSONValue] `json:"params"`
+		PlatformOrigin *string                     `json:"platform_origin"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode VaultEnvRequest: %w", err)
+	}
+	type wire VaultEnvRequest
+	var decoded wire
+	if fields.AccessToken == nil {
+		return fmt.Errorf("decode VaultEnvRequest: required field access_token is missing or null")
+	}
+	decoded.AccessToken = *fields.AccessToken
+	if fields.Action == nil {
+		return fmt.Errorf("decode VaultEnvRequest: required field action is missing or null")
+	}
+	decoded.Action = *fields.Action
+	if !fields.Params.IsSet() {
+		return fmt.Errorf("decode VaultEnvRequest: required field params is missing")
+	}
+	decoded.Params = fields.Params
+	if fields.PlatformOrigin == nil {
+		return fmt.Errorf("decode VaultEnvRequest: required field platform_origin is missing or null")
+	}
+	decoded.PlatformOrigin = *fields.PlatformOrigin
+	*value = VaultEnvRequest(decoded)
+	return nil
+}
+
+type VaultEnvResult = JSONValue
+
 // VTStateRequest is the exact vt-state wire payload.
 type VTStateRequest struct {
 	Surface ID `json:"surface"`
@@ -40087,6 +40268,18 @@ func (c *Client) ReattachView(ctx context.Context, surface ID, options ReattachV
 	return result, err
 }
 
+// RecordNotificationDelivery sends record-notification-delivery. Protocol v12; authority control.
+func (c *Client) RecordNotificationDelivery(ctx context.Context, desktop string, notification uint64, options RecordNotificationDeliveryOptions) (RecordNotificationDeliveryResult, error) {
+	var result RecordNotificationDeliveryResult
+	params, err := mergeCommandParams(map[string]any{"desktop": desktop, "notification": notification}, options)
+	if err != nil {
+		err = fmt.Errorf("%w: encode record-notification-delivery parameters: %v", ErrInvalidArgument, err)
+		return result, err
+	}
+	err = c.requestGenerated(ctx, commandMetadata["record-notification-delivery"], "record-notification-delivery", params, &result)
+	return result, err
+}
+
 // RegisterBrowserProvider sends register-browser-provider. Protocol v10; authority local-admin.
 func (c *Client) RegisterBrowserProvider(ctx context.Context, request RegisterBrowserProviderRequest) (RegisterBrowserProviderResult, error) {
 	var result RegisterBrowserProviderResult
@@ -41125,6 +41318,18 @@ func (c *Client) URLOpenClaim(ctx context.Context, requestID string) (URLOpenCla
 func (c *Client) URLOpenResult(ctx context.Context, opened bool, requestID string) (URLOpenResultResult, error) {
 	var result URLOpenResultResult
 	err := c.requestGenerated(ctx, commandMetadata["url-open-result"], "url-open-result", map[string]any{"opened": opened, "request_id": requestID}, &result)
+	return result, err
+}
+
+// VaultEnv sends vault-env. Protocol v12; authority local-admin.
+func (c *Client) VaultEnv(ctx context.Context, request VaultEnvRequest) (VaultEnvResult, error) {
+	var result VaultEnvResult
+	params, err := commandMap(request)
+	if err != nil {
+		err = fmt.Errorf("%w: encode vault-env parameters: %v", ErrInvalidArgument, err)
+		return result, err
+	}
+	err = c.requestGenerated(ctx, commandMetadata["vault-env"], "vault-env", params, &result)
 	return result, err
 }
 

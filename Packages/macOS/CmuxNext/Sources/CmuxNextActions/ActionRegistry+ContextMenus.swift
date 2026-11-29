@@ -112,6 +112,10 @@ extension ActionRegistry {
                 payload.menu = menu
                 item.representedObject = payload
                 item.image = rowIcon(descriptor.symbol)
+                // A row whose job another action's key does on the selected object shows that key (Mark as Unread: Toggle Unread).
+                if let source = ContextMenuEssentials.sharedShortcuts[id], let shortcut = effectiveShortcut(for: source) {
+                    (item.keyEquivalent, item.keyEquivalentModifierMask) = (shortcut.key, shortcut.modifiers)
+                }
                 // A menu-only short title (the palette keeps the action's title).
                 if let label = labels[id] { item.title = label }
                 // Built per click: names the target's change (Pin or Unpin, over the label), says why it is disabled.
