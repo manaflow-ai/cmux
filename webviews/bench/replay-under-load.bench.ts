@@ -39,7 +39,15 @@
 //                           or native (the real pane with Experiments `nativeTranscript` on: the Rust transcript's
 //                           Worker, nativeTranscript/, paints the viewport; frame_* are its frames, as for worker)
 //   history_rows            --history-rows N: the rows the chat already held when it opened (0: attached empty)
-//   bun bench/replay-under-load.bench.ts [--log FILE] [--rate 40] [--seconds 60] [--warm 5] [--out FILE] [--profile] [--history-rows N]
+//   hidden_page             --hidden-page ARM, a hidden chat page under the same replay (Leo: "Why should non visible
+//                           thing even affect the renderer thread anyways?"): off (the default: the shown pane), rebuild
+//                           (the page reads hidden from its first script, so hiddenRebuild.ts may reload a grown page) or
+//                           hold (hidden too, but its last-rebuild stamp is in the future, so it never rebuilds). A hidden
+//                           arm adds navigations, rebuild_lines (its `cmux.hiddenRebuild` console lines) and
+//                           renderer_process_cpu_pct (every renderer process's CPU over the window, CDP SystemInfo, which
+//                           a reload's new document or process still counts); its busy and CPU sum across reloads. Its
+//                           frame_* are not a visible-frame reading: a forced-hidden headless page still draws.
+//   bun bench/replay-under-load.bench.ts [--log FILE] [--rate 40] [--seconds 60] [--warm 5] [--out FILE] [--profile] [--history-rows N] [--hidden-page ARM]
 // Exit 0 with a reading (even a null frame p95, which says why), 1 when the page never attached or the run failed.
 /// <reference types="bun" />
 import fs from "node:fs";
@@ -70,6 +78,12 @@ const PROFILE = argv.includes("--profile");
 /// task over 8 ms to its owner. Tracing costs the page time of its own, so a traced run's busy % reads high.
 const TRACE = flag("--trace");
 const PAINTER = flag("--painter") ?? "react";
+const HIDDEN_PAGE = flag("--hidden-page") ?? "off";
+/// hiddenRebuild.ts LAST_REBUILD_KEY: the hold arm stamps it far ahead, so the page's minimum gap never passes.
+const LAST_REBUILD_KEY = "cmux.hiddenRebuild.at";
+/// How often a hidden arm reads the main thread's task time, so a reload (which starts the counters over) loses at most
+/// this much of the window.
+const HIDDEN_SAMPLE_MS = 2_000;
 /// --history-rows N: the chat is open on N rows already (longLog's finished turns, served in the attach), and the
 /// recorded log then streams live on top of them: the "100k-row chat open under load" case. 0 (default) attaches empty.
 const HISTORY_ROWS = Number(flag("--history-rows") ?? 0);
@@ -83,10 +97,11 @@ const FLUSH_WAIT_MS = 6_000;
 if (
   ![RATE, SECONDS, WARM].every((n) => Number.isFinite(n) && n > 0) ||
   !(Number.isInteger(HISTORY_ROWS) && HISTORY_ROWS >= 0) ||
-  !["react", "dom-floor", "worker", "native"].includes(PAINTER)
+  !["react", "dom-floor", "worker", "native"].includes(PAINTER) ||
+  !["off", "rebuild", "hold"].includes(HIDDEN_PAGE)
 ) {
   console.error(
-    "usage: bun bench/replay-under-load.bench.ts [--log FILE] [--rate 40] [--seconds 60] [--warm 5] [--out FILE] [--profile] [--trace FILE] [--painter react|dom-floor|worker|native] [--history-rows N]",
+    "usage: bun bench/replay-under-load.bench.ts [--log FILE] [--rate 40] [--seconds 60] [--warm 5] [--out FILE] [--profile] [--trace FILE] [--painter react|dom-floor|worker|native] [--history-rows N] [--hidden-page off|rebuild|hold]",
   );
   process.exit(2);
 }
@@ -135,6 +150,10 @@ type Reading = {
   seconds: number;
   records: number;
   painter: string;
+  hidden_page: string;
+  navigations?: number;
+  rebuild_lines?: number;
+  renderer_process_cpu_pct?: number | null;
   react_frame_p95_ms?: number | null;
   frames: number;
   frame_p50_ms: number | null;
@@ -332,6 +351,33 @@ async function run(): Promise<Reading> {
         for (const entry of list.getEntries()) w.__long.push({ at: entry.startTime, ms: entry.duration });
       }).observe({ type: "longtask", buffered: true });
     });
+    let navigations = 0;
+    let rebuildLines = 0;
+    let browserCdp: CDPSession | undefined;
+    if (HIDDEN_PAGE !== "off") {
+      await page.addInitScript(
+        ({ hold, key }) => {
+          Object.defineProperty(Document.prototype, "visibilityState", { get: () => "hidden", configurable: true });
+          Object.defineProperty(Document.prototype, "hidden", { get: () => true, configurable: true });
+          if (hold) sessionStorage.setItem(key, String(9e15));
+        },
+        { hold: HIDDEN_PAGE === "hold", key: LAST_REBUILD_KEY },
+      );
+      page.on("framenavigated", (frame) => {
+        if (frame === page.mainFrame() && measuring) navigations++;
+      });
+      page.on("console", (m) => {
+        if (measuring && m.text().includes("cmux.hiddenRebuild")) rebuildLines++;
+      });
+      browserCdp = await browser.newBrowserCDPSession();
+    }
+    const rendererCpu = async () => {
+      if (!browserCdp) return 0;
+      const { processInfo } = (await browserCdp.send("SystemInfo.getProcessInfo")) as {
+        processInfo: { type: string; cpuTime: number }[];
+      };
+      return processInfo.filter((p) => p.type === "renderer").reduce((sum, p) => sum + p.cpuTime, 0);
+    };
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Performance.enable");
     if (PROFILE || TRACE) {
@@ -423,12 +469,39 @@ async function run(): Promise<Reading> {
           "disabled-by-default-v8.gc",
         ],
       });
+    // RENDERS=1: the components React committed in the window and why each record redrew the pane (perf.ts
+    // `renders`, paneSnapshot.ts `redrawCause`); counting turns the pane's perf on, so its busy is not a clean one.
+    const RENDERS = process.env.RENDERS === "1";
+    if (RENDERS) await page.evaluate(() => (window as any).cmuxAcpmuxDebug?.renders?.());
     const pageStart = await page.evaluate(() => performance.now());
     const taskBefore = await taskSeconds(cdp);
+    const procBefore = await rendererCpu();
     const wallBefore = performance.now();
-    await page.waitForTimeout(SECONDS * 1000);
-    const taskAfter = await taskSeconds(cdp);
+    let taskAfter: { task: number; cpu: number };
+    if (HIDDEN_PAGE === "off") {
+      await page.waitForTimeout(SECONDS * 1000);
+      taskAfter = await taskSeconds(cdp);
+    } else {
+      // A rebuild's reload starts the page's counters over: sum each stretch, a drop meaning a new document.
+      const sum = { task: taskBefore.task, cpu: taskBefore.cpu };
+      let last = taskBefore;
+      while (performance.now() - wallBefore < SECONDS * 1000) {
+        await page.waitForTimeout(Math.min(HIDDEN_SAMPLE_MS, SECONDS * 1000 - (performance.now() - wallBefore)));
+        let now: { task: number; cpu: number };
+        try {
+          now = await taskSeconds(cdp);
+        } catch {
+          continue; // mid-navigation
+        }
+        const fresh = now.task < last.task;
+        sum.task += fresh ? now.task : now.task - last.task;
+        sum.cpu += fresh ? now.cpu : now.cpu - last.cpu;
+        last = now;
+      }
+      taskAfter = sum;
+    }
     const wallMs = performance.now() - wallBefore;
+    const procAfter = await rendererCpu();
     if (PROFILE || TRACE) {
       const profile = ((await cdp.send("Profiler.stop")) as { profile: CpuProfile }).profile;
       if (PROFILE) printProfile(profile, "replay", wallMs);
@@ -443,6 +516,18 @@ async function run(): Promise<Reading> {
       }
     }
     const pageEnd = await page.evaluate(() => performance.now());
+    if (RENDERS) {
+      const counts = (await page.evaluate(() => (window as any).cmuxAcpmuxDebug?.renders?.() ?? {})) as Record<
+        string,
+        number
+      >;
+      const top = Object.entries(counts)
+        .filter(([name]) => !name.startsWith("row:") && !name.startsWith("content:") && !name.startsWith("mount:"))
+        .sort((x, y) => y[1] - x[1])
+        .filter(([name], i) => i < 40 || name.startsWith("miss:"));
+      console.log(`renders in the window (${sent} records sent; top 40, then every miss:):`);
+      for (const [name, count] of top) console.log(`  ${String(count).padStart(6)}  ${name}`);
+    }
     clearInterval(timer);
     // The tally's last flush (at most FLUSH_MS after the window's last frames) still counts.
     await page.waitForTimeout(FLUSH_WAIT_MS);
@@ -452,7 +537,8 @@ async function run(): Promise<Reading> {
         (window as unknown as { __long: { at: number; ms: number }[] }).__long.filter(
           (t) => t.at >= from && t.at <= to,
         ),
-      [pageStart, pageEnd] as const,
+      // After a rebuild the page's clock and its long-task list started over: count the new document's whole list.
+      [navigations > 0 ? 0 : pageStart, pageEnd] as const,
     )) as { at: number; ms: number }[];
     const frames = [...counts.values()].reduce((sum, n) => sum + n, 0);
     const over50 = [...counts.entries()].reduce((sum, [index, n]) => sum + (index * BUCKET_MS >= 50 ? n : 0), 0);
@@ -461,7 +547,7 @@ async function run(): Promise<Reading> {
     const cpuPct = pctOfWall(taskAfter.cpu - taskBefore.cpu, wallMs);
     return {
       schema: "replay-under-load/v1",
-      scenario: `replay ${log.name} at ${RATE} records/s, ${SECONDS} s window${PAINTER === "react" ? "" : `, painter ${PAINTER}`}`,
+      scenario: `replay ${log.name} at ${RATE} records/s, ${SECONDS} s window${PAINTER === "react" ? "" : `, painter ${PAINTER}`}${HIDDEN_PAGE === "off" ? "" : `, hidden page ${HIDDEN_PAGE}`}`,
       log: log.name,
       log_records: log.events.length - history,
       history_rows: HISTORY_ROWS > 0 ? rowsIn(log.events, history) : 0,
@@ -469,6 +555,14 @@ async function run(): Promise<Reading> {
       seconds: SECONDS,
       records: sent,
       painter: PAINTER,
+      hidden_page: HIDDEN_PAGE,
+      ...(HIDDEN_PAGE === "off"
+        ? {}
+        : {
+            navigations,
+            rebuild_lines: rebuildLines,
+            renderer_process_cpu_pct: pctOfWall(procAfter - procBefore, wallMs),
+          }),
       ...(PAINTER === "worker" || PAINTER === "native" ? { react_frame_p95_ms: quantile(paneCounts, 0.95) } : {}),
       frames,
       frame_p50_ms: quantile(counts, 0.5),

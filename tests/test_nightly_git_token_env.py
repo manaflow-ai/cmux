@@ -19,7 +19,7 @@ header a checkout left in .git/config) and then the job's token as one Authoriza
 Authorization headers make GitHub answer 400, so the test counts them. A step that sets its own GIT_CONFIG_COUNT
 (a push with an app token) still sends only its own.
 
-build-nightly-app and nightly-next-one are left out until the warm checkout step's own token header (cmux#57899)
+build-nightly-app, nightly-next-one and its hedge copy nightly-next-hedge (the same warm checkout script) are left out until the warm checkout step's own token header (cmux#57899)
 reads these entries: that step appends a header, and appended to these it would be a second one.
 
 Run: python3 tests/test_nightly_git_token_env.py (a few seconds, git and a local HTTP server, no network).
@@ -49,7 +49,7 @@ WORKFLOW = ROOT / ".github/workflows/nightly.yml"
 JOBS = yaml.safe_load(WORKFLOW.read_text())["jobs"]
 STEP = "Give git this job's token (self-hosted Macs get 403 on anonymous reads)"
 # Their warm checkout step appends its own header (cmux#57899); see the docstring.
-NOT_YET = {"build-nightly-app", "nightly-next-one"}
+NOT_YET = {"build-nightly-app", "nightly-next-one", "nightly-next-hedge"}
 TOKEN = "ghs_testtokenvalue0123456789"
 OTHER = "ghs_apptokenforapush000000000"
 
