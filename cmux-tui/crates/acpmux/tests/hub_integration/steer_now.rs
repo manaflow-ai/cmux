@@ -82,9 +82,10 @@ async fn ended_and_carried(c: &mut TestClient, turn: i64, prompt_ids: Value) -> 
             p["update"]["content"]["text"].as_str().unwrap().to_owned()
         }
     };
-    // A send-now steer that stopped the step ends with acpmux's note that no one stopped it (#63480), so
-    // the model reads the interrupt as a delivery, not a person's "STOP and wait for the user". The
-    // reading is what comes before it; `sent_now_read` checks the note is there.
+    // An agent's send-now steer that stopped the step ends with acpmux's note that no one stopped
+    // it (#63480), so the model reads the interrupt as a delivery, not a person's "STOP and wait for
+    // the user". The reading is what comes before it; the person's own Send now carries no note
+    // (`persons_sent_now_read`).
     match read.split_once(STEP_STOPPED_NOTE_START) {
         Some((read, note)) => {
             assert!(note.contains("not anyone stopping you"), "{note}");
@@ -94,13 +95,15 @@ async fn ended_and_carried(c: &mut TestClient, turn: i64, prompt_ids: Value) -> 
     }
 }
 
-/// The reading a send-now steer gave, which ends with the step-stopped note; panics when it has none.
-fn sent_now_read(read: String) -> String {
-    read.strip_suffix(STEP_STOPPED_NOTE_START)
-        .unwrap_or_else(|| {
-            panic!("a send-now steer that stopped the step carries no step-stopped note: {read}")
-        })
-        .to_owned()
+/// The reading the person's own Send now gave: their words alone. The step-stopped note (#63480)
+/// says no one asked the agent to stop, which is untrue when the person did; it goes only on an
+/// agent's or acpmux's send-now (`claude_stdio::PERSON_STEER_NOW`). Panics when the note is there.
+fn persons_sent_now_read(read: String) -> String {
+    assert!(
+        !read.ends_with(STEP_STOPPED_NOTE_START),
+        "the person's Send now carries the step-stopped note: {read}"
+    );
+    read
 }
 
 /// The start of the note a steer that stopped the step ends with (`claude_stdio::steer_batch::STEP_STOPPED_NOTE`).
@@ -186,7 +189,7 @@ async fn send_now_for_a_queued_prompt_steers_it_in_at_once() {
 
     let sent = send_now(&hub, &id, "p-queued").await;
     assert_eq!(sent["sent"], "steer", "{sent}");
-    let read = sent_now_read(ended_and_carried(&mut c, turn, json!(["p-queued"])).await);
+    let read = persons_sent_now_read(ended_and_carried(&mut c, turn, json!(["p-queued"])).await);
     assert_eq!(read, "read: MANGO");
 }
 
@@ -361,7 +364,7 @@ async fn a_steer_sent_with_steer_now_stops_the_step_at_once() {
     let carried = ended_and_carried(&mut c, turn, json!(["p-now"]));
     let ended = tokio::time::timeout(std::time::Duration::from_secs(20), carried).await;
     let read = ended.expect("steerNow did not stop the step: the turn still runs");
-    assert_eq!(sent_now_read(read), "read: PINEAPPLE");
+    assert_eq!(persons_sent_now_read(read), "read: PINEAPPLE");
 }
 
 /// Ten other sessions' messages sent while the step runs go in as one (Leo, 2026-10-27: "i also
