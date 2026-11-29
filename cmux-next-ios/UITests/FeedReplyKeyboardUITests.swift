@@ -1,0 +1,309 @@
+import XCTest
+
+/// Reply on a Feed row opens its reply field (the capsule) under the row and raises the keyboard.
+/// The field must end up whole above the keyboard, about 12 pt clear of it. The list moves only
+/// when the keyboard would cover the field, and then only as far as it must; closing the reply
+/// moves nothing but a list left past its end, which comes back to its end.
+///
+/// Before the fix (Aziz's recording, 2026-11-28, four taps of four), Reply first scrolled the row
+/// to the list's bottom edge as it was without a keyboard (`scrollToRow(at:at: .bottom)`), then
+/// raised the keyboard, which covered the field (689-729 pt against a keyboard top of 585 pt), and
+/// nothing scrolled after it. Each case attaches its frames and screenshots.
+final class FeedReplyKeyboardUITests: XCTestCase {
+    /// The clear room the field keeps above the keyboard (`FeedReplyReveal.gap`).
+    private let gap: CGFloat = 12
+    /// How far a field that had to move may land above `gap` (the keyboard's frame as XCTest reads
+    /// it and as the app's notification gives it can differ by a few points).
+    private let slack: CGFloat = 8
+
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    /// The list's top, its first row: the field opens where the footer was. When the keyboard leaves
+    /// it clear, the list does not move (its header stays put); when it would cover it, the list
+    /// moves only far enough. Sending closes the reply with nothing moving.
+    @MainActor
+    func testFirstRowAtTheTop() {
+        let (app, list) = launch()
+        let chip = app.buttons["All"].firstMatch
+        settleRows(list)
+        let area = visibleArea(app)
+        guard let row = rows(list).first(where: { $0.reply.map { area.contains($0) } ?? false }), let reply = row.reply else {
+            return XCTFail("no row with Reply at the top\n\(app.debugDescription)")
+        }
+        let header = chip.frame.minY
+        attach(app, "top-before")
+
+        list.cells[row.id].buttons["Reply"].firstMatch.tap()
+        let (field, keyboard) = openField(app, list, row.id)
+        attach(app, "top-open")
+        note("top-open", ["row": row.frame, "reply": reply, "field": field, "keyboard": keyboard, "list": list.frame],
+             extra: "header before \(header) after \(chip.frame.minY)\n\(list.value as? String ?? "")")
+        assertAboveKeyboard(field, keyboard, area: area, "top")
+        // The field opens 6 pt under the footer's old top, 40 pt tall: clear of the keyboard, the list stays.
+        if reply.minY + 46 + gap <= keyboard.minY {
+            XCTAssertEqual(chip.frame.minY, header, accuracy: 1, "Reply moved the list although the field showed above the keyboard")
+        } else {
+            XCTAssertGreaterThanOrEqual(field.maxY, keyboard.minY - gap - slack, "the list moved further than the field needed")
+        }
+
+        let opened = chip.frame.minY
+        send(app, list, row.id)
+        attach(app, "top-closed")
+        XCTAssertEqual(chip.frame.minY, opened, accuracy: 1, "closing the reply moved the list")
+    }
+
+    /// Mid-list, a row whose footer sits in the upper half (another row above it on screen): the
+    /// field shows above the keyboard and the list keeps its offset, before and after the reply closes.
+    /// The case of Aziz's taps: before the fix the row went down to the list's bottom, under the keyboard.
+    @MainActor
+    func testRowInTheUpperHalfKeepsTheListStill() {
+        let (app, list) = launch()
+        for _ in 0..<3 { drag(app, list, by: 340) }
+        let area = visibleArea(app)
+        let half = app.frame.height * 0.5
+        guard let found = place(app, list, area: area, where: { $0.minY + 46 < half }) else {
+            return XCTFail("no row with its Reply in the upper half\n\(app.debugDescription)")
+        }
+        let (anchor, row) = found
+        let anchorTop = list.cells[anchor.id].frame.minY
+        let rowTop = list.cells[row.id].frame.minY
+        attach(app, "upper-before")
+
+        list.cells[row.id].buttons["Reply"].firstMatch.tap()
+        let (field, keyboard) = openField(app, list, row.id)
+        attach(app, "upper-open")
+        note("upper-open", ["anchor": anchor.frame, "row": row.frame, "field": field, "keyboard": keyboard, "list": list.frame],
+             extra: "anchor top \(anchorTop) -> \(list.cells[anchor.id].frame.minY); row top \(rowTop) -> \(list.cells[row.id].frame.minY)\n\(list.value as? String ?? "")")
+        assertAboveKeyboard(field, keyboard, area: area, "upper half")
+        XCTAssertEqual(list.cells[anchor.id].frame.minY, anchorTop, accuracy: 1, "Reply moved the list although the field showed above the keyboard")
+        XCTAssertEqual(list.cells[row.id].frame.minY, rowTop, accuracy: 1, "Reply moved the row")
+
+        send(app, list, row.id)
+        attach(app, "upper-closed")
+        XCTAssertEqual(list.cells[anchor.id].frame.minY, anchorTop, accuracy: 1, "closing the reply moved the list")
+    }
+
+    /// Mid-list, a row low on the screen, its footer where the keyboard will be: the list moves just
+    /// far enough for the field to show `gap` above the keyboard. Each new line of the draft keeps it there.
+    @MainActor
+    func testLowRowMovesOnlyAsFarAsNeeded() {
+        let (app, list) = launch()
+        for _ in 0..<2 { drag(app, list, by: 340) }
+        let area = visibleArea(app)
+        let low = app.frame.height * 0.72
+        guard let row = place(app, list, area: area, where: { $0.minY + 46 > low })?.row else {
+            return XCTFail("no row with its Reply low on the screen\n\(app.debugDescription)")
+        }
+        attach(app, "low-before")
+
+        list.cells[row.id].buttons["Reply"].firstMatch.tap()
+        var (field, keyboard) = openField(app, list, row.id)
+        attach(app, "low-open")
+        note("low-open", ["row": row.frame, "reply": row.reply ?? .zero, "field": field, "keyboard": keyboard, "list": list.frame],
+             extra: list.value as? String ?? "")
+        assertAboveKeyboard(field, keyboard, area: area, "low")
+        XCTAssertGreaterThanOrEqual(field.maxY, keyboard.minY - gap - slack, "the list moved further than the field needed")
+
+        // A draft that grows by a line at a time: the field stays above the keyboard.
+        let text = list.cells[row.id].textViews.firstMatch
+        text.typeText("one\ntwo\nthree\nfour")
+        (field, keyboard) = settledField(app, list, row.id)
+        attach(app, "low-four-lines")
+        note("low-four-lines", ["field": field, "keyboard": keyboard], extra: list.value as? String ?? "")
+        XCTAssertGreaterThan(field.height, 80, "the draft did not grow the field")
+        assertAboveKeyboard(field, keyboard, area: area, "four lines")
+        XCTAssertGreaterThanOrEqual(field.maxY, keyboard.minY - gap - slack, "the field grew away from the keyboard")
+    }
+
+    /// The last row at the list's very end: the list scrolls past its old end (it takes the
+    /// keyboard's room as its bottom inset) to show the field, and when the reply closes it comes
+    /// back to its end, with the last row where it rested before.
+    @MainActor
+    func testLastRowAtTheEnd() {
+        let (app, list) = launch()
+        guard let last = scrollToEnd(app, list) else {
+            return XCTFail("could not reach the list's end\n\(app.debugDescription)")
+        }
+        let area = visibleArea(app)
+        guard let reply = last.reply, area.contains(reply) else {
+            return XCTFail("the last row's Reply is not on screen (\(last.frame))\n\(app.debugDescription)")
+        }
+        let restBottom = list.cells[last.id].frame.maxY
+        attach(app, "end-before")
+
+        list.cells[last.id].buttons["Reply"].firstMatch.tap()
+        let (field, keyboard) = openField(app, list, last.id)
+        attach(app, "end-open")
+        note("end-open", ["row": last.frame, "reply": reply, "field": field, "keyboard": keyboard, "list": list.frame],
+             extra: "rest bottom \(restBottom)\n\(list.value as? String ?? "")")
+        assertAboveKeyboard(field, keyboard, area: area, "end")
+        XCTAssertGreaterThanOrEqual(field.maxY, keyboard.minY - gap - slack, "the list moved further than the field needed")
+
+        send(app, list, last.id)
+        attach(app, "end-closed")
+        let bottom = list.cells[last.id].frame.maxY
+        note("end-closed", ["row": list.cells[last.id].frame, "list": list.frame], extra: "rest bottom \(restBottom) now \(bottom)\n\(list.value as? String ?? "")")
+        XCTAssertEqual(bottom, restBottom, accuracy: 2, "after the reply closed the list did not come back to its end")
+    }
+
+    // MARK: Steps
+
+    @MainActor private func launch() -> (XCUIApplication, XCUIElement) {
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        // A fixed Feed with long bodies and no live traffic: only the test moves anything.
+        app.launchEnvironment["CMUX_MOBILE_FEED_STRESS"] = "24"
+        app.launchArguments += ["-cmux-mobile-tab", "feed", "-cmux-mobile-no-restore"]
+        app.launch()
+        _ = feedChipsAfterSetup(app)
+        // The Finished filter: plain events in time order (no pinned asks), each with Reply.
+        app.buttons["Finished"].firstMatch.tap()
+        let list = app.tables["feed.list"]
+        XCTAssertTrue(list.waitForExistence(timeout: 10), "the Feed's table\n\(app.debugDescription)")
+        return (app, list)
+    }
+
+    /// The keyboard is up and the field and keyboard have stopped moving: their frames.
+    @MainActor private func openField(_ app: XCUIApplication, _ list: XCUIElement, _ id: String) -> (CGRect, CGRect) {
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "Reply raised no keyboard\n\(app.debugDescription)")
+        XCTAssertTrue(list.cells[id].textViews.firstMatch.waitForExistence(timeout: 5), "Reply opened no field\n\(app.debugDescription)")
+        return settledField(app, list, id)
+    }
+
+    @MainActor private func settledField(_ app: XCUIApplication, _ list: XCUIElement, _ id: String) -> (CGRect, CGRect) {
+        let field = list.cells[id].textViews.firstMatch
+        let keyboard = app.keyboards.firstMatch
+        settle { [field.frame, keyboard.frame, list.cells[id].frame] }
+        return (field.frame, keyboard.frame)
+    }
+
+    /// Types a word and sends it (the stress events have no chat on a Mac, so the send fails and
+    /// says so under the row): the reply closes and the keyboard goes down.
+    @MainActor private func send(_ app: XCUIApplication, _ list: XCUIElement, _ id: String) {
+        list.cells[id].textViews.firstMatch.typeText("ok")
+        let send = list.cells[id].buttons["Send reply"].firstMatch
+        XCTAssertTrue(send.isHittable, "Send is not on screen\n\(app.debugDescription)")
+        send.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard stayed up after the reply closed")
+        settle { [list.cells[id].frame] }
+    }
+
+    /// The field whole between the bars and the keyboard, `gap` (give or take 2 pt) clear of the keyboard.
+    @MainActor private func assertAboveKeyboard(_ field: CGRect, _ keyboard: CGRect, area: CGRect, _ what: String) {
+        XCTAssertFalse(field.isEmpty, "\(what): no field")
+        XCTAssertFalse(keyboard.isEmpty, "\(what): no keyboard")
+        XCTAssertLessThanOrEqual(field.maxY, keyboard.minY - gap + 2,
+                                 "\(what): the reply field (\(field.minY)-\(field.maxY)) is not \(gap) pt above the keyboard (top \(keyboard.minY))")
+        XCTAssertGreaterThanOrEqual(field.minY, area.minY - 1, "\(what): the reply field's top (\(field.minY)) is under the bars (\(area.minY))")
+    }
+
+    // MARK: The list
+
+    private struct Row {
+        let id: String
+        let frame: CGRect
+        /// The footer's Reply button.
+        let reply: CGRect?
+    }
+
+    /// The event rows the table shows, top to bottom, with their Reply buttons (one snapshot).
+    @MainActor private func rows(_ list: XCUIElement) -> [Row] {
+        guard let snap = try? list.snapshot() else { return [] }
+        func reply(_ e: XCUIElementSnapshot) -> XCUIElementSnapshot? {
+            if e.elementType == .button, e.label == "Reply" { return e }
+            for child in e.children { if let hit = reply(child) { return hit } }
+            return nil
+        }
+        return snap.children.compactMap { cell in
+            guard cell.identifier.hasPrefix("feed.row.") else { return nil }
+            return Row(id: String(cell.identifier.dropFirst("feed.row.".count)), frame: cell.frame, reply: reply(cell)?.frame)
+        }.sorted { $0.frame.minY < $1.frame.minY }
+    }
+
+    /// Between the navigation bar and the tab bar.
+    @MainActor private func visibleArea(_ app: XCUIApplication) -> CGRect {
+        let top = app.navigationBars["Feed"].frame.maxY
+        let bottom = app.tabBars.firstMatch.exists ? app.tabBars.firstMatch.frame.minY : app.frame.maxY
+        return CGRect(x: 0, y: top, width: app.frame.width, height: bottom - top)
+    }
+
+    /// A row whose Reply passes `test`, with another row above it on screen (the row the list keeps
+    /// in place when the tapped one grows): moves the list a little at a time until one shows.
+    @MainActor private func place(_ app: XCUIApplication, _ list: XCUIElement, area: CGRect,
+                                  where test: (CGRect) -> Bool) -> (anchor: Row, row: Row)? {
+        for attempt in 0..<16 {
+            settleRows(list)
+            let shown = rows(list).filter { $0.frame.maxY > area.minY + 1 && $0.frame.minY < area.maxY }
+            for (index, row) in shown.enumerated() where index > 0 {
+                guard row.frame.minY > area.minY + 4, let reply = row.reply,
+                      reply.minY > area.minY + 4, reply.maxY < area.maxY - 8, test(reply) else { continue }
+                return (shown[0], row)
+            }
+            drag(app, list, by: attempt % 2 == 0 ? 130 : 90)
+        }
+        return nil
+    }
+
+    /// Flings the list up until its last row stops changing: that row at the list's end.
+    @MainActor private func scrollToEnd(_ app: XCUIApplication, _ list: XCUIElement) -> Row? {
+        var last: Row?
+        for _ in 0..<14 {
+            list.swipeUp(velocity: .fast)
+            settleRows(list)
+            let now = rows(list).last
+            if let now, let last, now.id == last.id, abs(now.frame.minY - last.frame.minY) < 0.5 { return now }
+            last = now
+        }
+        return nil
+    }
+
+    /// Moves the list by `dy` points (positive: its content goes up) with a drag held still before
+    /// it lets go, so the list does not fling on.
+    @MainActor private func drag(_ app: XCUIApplication, _ list: XCUIElement, by dy: CGFloat) {
+        let frame = list.frame
+        let y = dy > 0 ? frame.minY + frame.height * 0.7 : frame.minY + frame.height * 0.3
+        let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.minX + frame.width * 0.62, dy: y))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -dy)), withVelocity: .slow,
+                    thenHoldForDuration: 0.5)
+    }
+
+    @MainActor private func settleRows(_ list: XCUIElement) {
+        settle { self.rows(list).map(\.frame) }
+    }
+
+    /// Waits until `read` gives the same frames on two polls in a row (the animations ended).
+    @MainActor private func settle(timeout: TimeInterval = 6, _ read: @escaping () -> [CGRect]) {
+        var last = read()
+        var polls = 0
+        let still = NSPredicate { _, _ in
+            let now = read()
+            defer { last = now }
+            polls += 1
+            return polls > 1 && now == last
+        }
+        _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: still, object: nil)], timeout: timeout)
+    }
+
+    // MARK: Evidence
+
+    @MainActor private func attach(_ app: XCUIApplication, _ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    @MainActor private func note(_ name: String, _ frames: [String: CGRect], extra: String = "") {
+        let lines = frames.keys.sorted().map { key in
+            let f = frames[key] ?? .zero
+            return "\(key): y \(f.minY)-\(f.maxY) x \(f.minX)-\(f.maxX)"
+        }
+        let text = XCTAttachment(string: (lines + [extra]).joined(separator: "\n"))
+        text.name = "\(name).txt"
+        text.lifetime = .keepAlways
+        add(text)
+        print("FEEDREPLY \(name) " + lines.joined(separator: "; "))
+    }
+}
