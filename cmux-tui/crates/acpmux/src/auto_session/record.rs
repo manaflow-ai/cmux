@@ -70,6 +70,10 @@ pub struct AutoRecord {
     /// ends it (`runtime/chats.rs`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub local_wanted: bool,
+    /// The Cloud machine that holds the chat, as the store last said (`vm:<machine>`'s id); None
+    /// while a laptop holds it or nobody does. `cmux chat pause|resume` pause and resume it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
 }
 
 /// Where a chat runs, as the person chose it: the record's three states (`auto`,
@@ -114,6 +118,7 @@ impl AutoRecord {
             anchor: None,
             moving: None,
             local_wanted: false,
+            machine: None,
         }
     }
 
@@ -128,10 +133,11 @@ impl AutoRecord {
     }
 
     /// The row's `autoSession` (the design's "Daemon surface"):
-    /// `{auto, mode, state, here, keepInCloud, moving?, blocked?, leftover?: {files}}`. `mode` is
-    /// `local`, `auto` or `cloud`; `moving` is `cloud` or `local` while the chat is on its way
-    /// there. `leftover.files` is how many files the kept changes touch; `leftover show` lists
-    /// them.
+    /// `{auto, mode, state, here, keepInCloud, moving?, machine?, blocked?, leftover?: {files}}`.
+    /// `mode` is `local`, `auto` or `cloud`; `moving` is `cloud` or `local` while the chat is on
+    /// its way there. `machine` is the Cloud machine's id while one holds the chat (what `cmux vm
+    /// pause|resume` and `cmux chat pause|resume` take). `leftover.files` is how many files the
+    /// kept changes touch; `leftover show` lists them.
     ///
     /// A chat with Auto off runs here as any chat does, whatever the record last held.
     pub fn row(&self) -> Value {
@@ -146,6 +152,10 @@ impl AutoRecord {
         let moving = self.moving.filter(|_| self.auto);
         if let (Some(to), Some(object)) = (moving, row.as_object_mut()) {
             object.insert("moving".to_owned(), json!(to.as_str()));
+        }
+        let machine = self.machine.as_ref().filter(|_| self.auto);
+        if let (Some(machine), Some(object)) = (machine, row.as_object_mut()) {
+            object.insert("machine".to_owned(), json!(machine));
         }
         if let (Some(blocked), Some(object)) = (self.blocked, row.as_object_mut()) {
             object.insert("blocked".to_owned(), json!(blocked.as_str()));
