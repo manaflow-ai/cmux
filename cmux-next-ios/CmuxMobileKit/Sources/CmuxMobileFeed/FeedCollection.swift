@@ -628,7 +628,11 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // A jump to the top in flight keeps no anchor: restoring one would set the offset and cut the
         // jump's animation short wherever it was (the pill then left the person mid-list).
         // A fold line's toggle keeps no anchor either: its rows come and go below it, under the table's animation.
-        var anchor = syncAtTop() || jumpingToTop || animated ? nil : visibleAnchor()
+        // A changed row the top edge cuts is not the one kept while another row shows: it changes height
+        // across the edge, and keeping its top moved every row on screen by its change (FEED-15: 210 pt,
+        // "apply +0 re1"). The first row whose top is on screen is kept; the cut row grows or shrinks above.
+        var anchor = syncAtTop() || jumpingToTop || animated ? nil
+            : visibleAnchor(excluding: acrossTop(reconfiguring)) ?? visibleAnchor()
         #if DEBUG
         FeedShiftProbe.shared.did("apply +\(plan.inserted.count) re\(plan.reconfigure.count)\(plan.orderChanged ? " order" : "")\(anchor == nil ? " no anchor" : "")\(animated ? " animated" : "")\(mounted != nil ? " relayout" : "")")
         #endif
@@ -1302,6 +1306,19 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             return Anchor(id: id, delta: frame.minY - collectionView.contentOffset.y)
         }
         return nil
+    }
+
+    /// The rows of `ids` the top edge cuts: their top above the screen, the rest on it.
+    private func acrossTop(_ ids: Set<String>) -> Set<String> {
+        guard !ids.isEmpty, let collectionView, let dataSource else { return [] }
+        let top = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
+        var cut = Set<String>()
+        for indexPath in collectionView.indexPathsForVisibleRows ?? [] where indexPath.section == 1 {
+            let frame = collectionView.rectForRow(at: indexPath)
+            guard frame.minY < top - 0.5, frame.maxY > top, let id = dataSource.itemIdentifier(for: indexPath), ids.contains(id) else { continue }
+            cut.insert(id)
+        }
+        return cut
     }
 
     /// The anchor for a row the person toggled (its state already changed): its own top, unless it
