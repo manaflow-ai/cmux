@@ -2426,6 +2426,7 @@ dependencies = [
  "base64",
  "cmux-scope",
  "cmux-transport",
+ "cmux-unix-socket",
  "getrandom 0.3.4",
  "hmac",
  "serde_json",
