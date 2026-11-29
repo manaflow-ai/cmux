@@ -431,7 +431,7 @@ fn page_reply_at(
     mark: Option<String>,
     hop: Option<&chain::Hop>,
 ) -> Value {
-    let agent_sid = session.meta().agent_session_id.unwrap_or_default();
+    let agent_sid = session.read_meta(|m| m.agent_session_id.clone()).unwrap_or_default();
     // A record the transcript gives no time takes the one before it, else the page's first.
     let first_at = page.turns.iter().find_map(|t| t.prompt_at.or(t.answer_at));
     let mut at = first_at.unwrap_or_else(now_ms);

@@ -7,7 +7,9 @@
 //!   `computer-use-idle`): the worker's `session/idle` ends that session's
 //!   Computer Use, so its cursor hides and its preview turns done. Sent only
 //!   when the worker's activity lists such a session acting, to a worker that
-//!   already runs: a turn end never starts cmux Remote.
+//!   already runs: a turn end never starts cmux Remote. The daemon's own
+//!   worker (Release and NIGHTLY, `computer_use_host.rs`) hears every turn end
+//!   while it runs (`ComputerUseHost::turn_ended`).
 //! - While any agent acts, the daemon holds one `preview/watch` connection to
 //!   the worker and sends each preview line on as the mux's
 //!   `computer-use-preview` event, with the cmux surface the agent runs in
@@ -68,8 +70,26 @@ impl Mux {
     /// whose key starts with it) is no longer using Computer Use. Returns at
     /// once; the worker is told on a thread of its own.
     pub(crate) fn computer_use_turn_ended(&self, session: String, prefix: bool) {
+        if session.is_empty() {
+            return;
+        }
+        // A Release or NIGHTLY build's worker (the Screen Sharing helper's
+        // `__computer-use-worker`, `computer_use_host.rs`): without this its cursor
+        // stayed on screen after the turn, since only cmux Remote heard turn ends.
+        let computer_use = &self.control_clients.computer_use;
+        if computer_use.configured() {
+            let computer_use = computer_use.clone();
+            let session = session.clone();
+            let _ = std::thread::Builder::new().name("cu-turn-ended".into()).spawn(move || {
+                if let Err(error) = computer_use.turn_ended(&session, prefix) {
+                    eprintln!(
+                        "cmux-tui: cmux Computer Use: could not end {session}'s turn: {error}"
+                    );
+                }
+            });
+        }
         let host = &self.control_clients.remote_host;
-        if session.is_empty() || !host.acting(&session, prefix) {
+        if !host.acting(&session, prefix) {
             return;
         }
         let inner = Arc::clone(&host.inner);

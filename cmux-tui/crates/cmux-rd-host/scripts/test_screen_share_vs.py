@@ -50,7 +50,7 @@ class BudgetTable(unittest.TestCase):
                             {"g2g": [20.0, 30.0, 40.0]}, label="after", rev="abc")
         rows = rows_named(b)
         self.assertEqual([r["row"] for r in b["rows"]],
-                         ["Input", "Screen", "Capture", " Frame lead", " Gate wait", " Readback", "Encode", "Send", "Network", "Reassembly",
+                         ["Input", "Screen", " Draw", " Composite", "Capture", " Frame lead", " Gate wait", " Readback", "Encode", "Send", "Network", "Reassembly",
                           "Decode", "Present", "Total"])
         self.assertEqual(rows["Input"]["cmux"]["source"], "up + inject")
         self.assertEqual(sorted([rows["Input"]["cmux"]["p50"], rows["Input"]["cmux"]["p95"]]), [1.5, 3.5])
@@ -1677,6 +1677,53 @@ class PeerServeFirstContact(unittest.TestCase):
         code, out = self.serve(1, poke)
         self.assertEqual(code, 0)
         self.assertIn("peer-serve: done from 127.0.0.1", out)
+
+
+
+class HostEnv(unittest.TestCase):
+    def test_power_hint_is_allowed_as_0_or_1(self):
+        self.assertEqual(vs.checked_env(["CMUX_RD_VT_POWER_EFFICIENT=0"]), {"CMUX_RD_VT_POWER_EFFICIENT": "0"})
+        self.assertEqual(vs.checked_env(["CMUX_RD_VT_POWER_EFFICIENT=1"]), {"CMUX_RD_VT_POWER_EFFICIENT": "1"})
+        with self.assertRaises(ValueError):
+            vs.checked_env(["CMUX_RD_VT_POWER_EFFICIENT=2"])
+
+    def test_other_names_are_refused(self):
+        with self.assertRaises(ValueError):
+            vs.checked_env(["CMUX_RD_TIMING_LOG=/tmp/x"])
+
+
+class ReachAdmissionTest(unittest.TestCase):
+    """A plain reach call's bound adds the driver host's fan-out admission (REACH_ADMIT_S): on 2026-11-29
+    every clock probe of the rate leg, parked behind its own clock-serve on the driver host, timed out at 80 s."""
+
+    def test_reach_run_bound_adds_admission(self):
+        seen = {}
+
+        def fake_run(argv, **kw):
+            seen["timeout"] = kw["timeout"]
+            return argparse.Namespace(returncode=0, stdout="ok\n", stderr="")
+
+        real = vs.subprocess.run
+        vs.subprocess.run = fake_run
+        try:
+            vs.Remote("cmux17", "reach").run("true", timeout=80)
+            self.assertEqual(seen["timeout"], 80 + vs.REACH_ADMIT_S)
+            vs.Remote("cmux17", "ssh").run("true", timeout=80)
+            self.assertEqual(seen["timeout"], 80)
+            self.assertEqual(vs.SpoolRemote("cmux17").admit_s, 0)
+        finally:
+            vs.subprocess.run = real
+
+    def test_readline_admission_only_before_first_line(self):
+        import queue
+        import time
+        proc = argparse.Namespace(lines=queue.Queue(), admit_s=0.4)
+        threading.Timer(0.2, proc.lines.put, ("first\n",)).start()
+        # The deadline is already past: only the admission wait lets the first line in.
+        self.assertEqual(vs.readline(proc, time.time() - 0.01), "first\n")
+        started = time.time()
+        self.assertIsNone(vs.readline(proc, time.time() + 0.05))
+        self.assertLess(time.time() - started, 0.3)
 
 
 if __name__ == "__main__":

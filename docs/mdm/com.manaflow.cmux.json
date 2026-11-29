@@ -263,6 +263,17 @@
       "title" : "Message Layout",
       "type" : "string"
     },
+    "agentPane.display.liveLineTokens" : {
+      "default" : "off",
+      "description" : "Show how many tokens a running turn has written so far, after its time.",
+      "enum" : [
+        "off",
+        "total",
+        "split"
+      ],
+      "title" : "Tokens on the Working Line",
+      "type" : "string"
+    },
     "agentPane.display.minimap" : {
       "default" : "compact",
       "description" : "What runs down the chat's edge.",
@@ -279,6 +290,23 @@
       "description" : "Shows the provider's logo next to the model's name in the message box. Right-click the model to turn it off or on.",
       "title" : "Model Logo in Composer",
       "type" : "boolean"
+    },
+    "agentPane.display.modelMenu.accountRow" : {
+      "default" : true,
+      "description" : "The compact model menu offers the chat's account. Off, switch accounts from the sidebar's account menu or Settings.",
+      "title" : "Account Row in Model Menu",
+      "type" : "boolean"
+    },
+    "agentPane.display.modelMenu.searchField" : {
+      "default" : "always",
+      "description" : "When the compact model menu shows its search field. Typing a model's name filters the list whichever you pick.",
+      "enum" : [
+        "always",
+        "typed",
+        "long"
+      ],
+      "title" : "Model Menu Search Field",
+      "type" : "string"
     },
     "agentPane.display.modelPickerOrder" : {
       "default" : [
@@ -553,6 +581,14 @@
       "maximum" : 4000,
       "minimum" : 600,
       "title" : "Shimmer Speed",
+      "type" : "number"
+    },
+    "agentPane.display.thinking.shimmerSteps" : {
+      "default" : 0,
+      "description" : "Moves the continuous shimmer in this many even steps a pass. 0 glides it smoothly.",
+      "maximum" : 120,
+      "minimum" : 0,
+      "title" : "Shimmer Steps",
       "type" : "number"
     },
     "agentPane.display.transcriptLook" : {
@@ -3537,6 +3573,12 @@
       "title" : "Agent Pointer Motion",
       "type" : "string"
     },
+    "browser.agents.openSignedOut" : {
+      "default" : false,
+      "description" : "Agent tabs open in the Agents profile, signed in nowhere, until you lend a site. Off, they use the workspace's profile.",
+      "title" : "Open Agent Tabs Signed Out",
+      "type" : "boolean"
+    },
     "browser.builtInAdBlocker" : {
       "default" : true,
       "description" : "Blocks ads and trackers in Chromium tabs. Takes effect after cmux restarts.",
@@ -3913,7 +3955,15 @@
     },
     "browser.siteEngines" : {
       "default" : {
-
+        "amazon.com/gp/video" : "webkit",
+        "disneyplus.com" : "webkit",
+        "hulu.com" : "webkit",
+        "max.com" : "webkit",
+        "music.apple.com" : "webkit",
+        "netflix.com" : "webkit",
+        "primevideo.com" : "webkit",
+        "spotify.com" : "webkit",
+        "tv.apple.com" : "webkit"
       },
       "description" : "Sites that always open in chromium or webkit, such as spotify.com.",
       "properties" : {
@@ -4137,8 +4187,8 @@
       "type" : "boolean"
     },
     "cloud.useMyGitHubLogin" : {
-      "default" : false,
-      "description" : "Cloud machines use the cmux GitHub App by default. Turn this on to share this Mac’s personal GitHub CLI login with machines you start. To remove a shared login, run cmux github login forget on that machine.",
+      "default" : true,
+      "description" : "Cloud machines you start use this Mac’s GitHub CLI login for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine.",
       "title" : "Use My GitHub Login on Cloud Machines",
       "type" : "boolean"
     },
@@ -4892,6 +4942,12 @@
       "title" : "Browser Profile Card",
       "type" : "boolean"
     },
+    "experiments.chat_render_pipeline" : {
+      "default" : false,
+      "description" : "Skip rendering offscreen rows from completed turns while keeping their place in the chat.",
+      "title" : "Chat Render Pipeline",
+      "type" : "boolean"
+    },
     "experiments.chatInstantUnderLoad" : {
       "default" : false,
       "description" : "While you type or a reply streams, wait for a pause before saving the chat list new tabs show.",
@@ -5419,6 +5475,12 @@
       "title" : "Show App Store",
       "type" : "boolean"
     },
+    "labs.automations" : {
+      "default" : false,
+      "description" : "Show the cloud automations and webhook editor in Settings. Still being shaped.",
+      "title" : "Automations",
+      "type" : "boolean"
+    },
     "labs.bundledCodexAppServer" : {
       "default" : false,
       "description" : "New Codex chats use the app server bundled with cmux when it checks out, else your installed Codex.",
@@ -5899,6 +5961,12 @@
       "default" : false,
       "description" : "A new phone signed in to your account connects without asking you first, and so do phones already waiting. Other accounts never connect.",
       "title" : "Approve Phone Requests Automatically",
+      "type" : "boolean"
+    },
+    "mobile.siteDataHandoff" : {
+      "default" : false,
+      "description" : "When you open a browser tab on your iPhone, share this Mac's cookies and site storage for that site.",
+      "title" : "Share Cookies and Site Data on iPhone",
       "type" : "boolean"
     },
     "mobile.terminalSizing" : {
@@ -8410,6 +8478,12 @@
       ],
       "title" : "Update Channel",
       "type" : "string"
+    },
+    "updates.checkExtensions" : {
+      "default" : false,
+      "description" : "Checks your installed extensions for new versions every few hours and sends a notification when one is available.",
+      "title" : "Check for Extension Updates",
+      "type" : "boolean"
     },
     "updates.checkIntervalSeconds" : {
       "default" : 3600,

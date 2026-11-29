@@ -256,6 +256,10 @@ export function endsTurn(before: readonly AcpmuxRow[] | undefined, after: readon
         break;
       }
     }
+    // The turn's end and the next prompt in one update (a queued message sent as the turn ends, a
+    // busy page drawing both at once): the next turn's prompt and live line come under the ended
+    // turn's Worked for, so look for that turn's Worked for from the end back to its prompt.
+    if (worked === undefined) worked = workedUnderNextPrompt(before, after);
     if (worked === undefined) return false;
     // The ended header was the running one before (turns.ts `turnHeaderId`: one row, two phases).
     for (let index = before.length - 1; index >= 0 && index >= before.length - LINE_TAIL; index -= 1)
@@ -268,6 +272,25 @@ export function endsTurn(before: readonly AcpmuxRow[] | undefined, after: readon
     // line regroups under a new id as the turn ends, and its id going is no cut transcript.
     if (before[index]!.kind === "user" && !isLineRow(before[index]!)) prompt = before[index]!.id;
   return prompt === undefined || after.some((row) => row.id === prompt);
+}
+
+/// The running turn's Worked for in `after`, found from the end back to that turn's prompt (rows of
+/// the next turn may come under it). O(rows from the turn's prompt to the end).
+function workedUnderNextPrompt(before: readonly AcpmuxRow[], after: readonly AcpmuxRow[]): string | undefined {
+  let prompt: string | undefined;
+  for (let index = before.length - 1; index >= 0 && prompt === undefined; index -= 1)
+    if (before[index]!.kind === "user" && !isLineRow(before[index]!)) prompt = before[index]!.id;
+  if (prompt === undefined) return undefined;
+  // The next turn's prompt may be another agent's message, drawn as a line (`isLineRow`), so any row
+  // after the ended turn's own counts: its Worked for is found back to its prompt.
+  const worked = `${WORKED}-${prompt}`;
+  for (let index = after.length - 1; index >= 0; index -= 1) {
+    const row = after[index]!;
+    if (row.id === prompt) return undefined;
+    // An ended header only: the running one is still the running turn's (turns.ts `turnHeaderId`).
+    if (row.id === worked) return row.turnPhase === "running" ? undefined : worked;
+  }
+  return undefined;
 }
 
 /// Whether `snapshot`'s rows are a copy the page drew before acpmux's attach of the chat answered: a
@@ -362,9 +385,11 @@ const heightOf = (node: HTMLElement) => node.offsetHeight;
 
 /// What the fold's passes cost, counted for tests and benches (turn-end-fold-restyle.browser.test.ts):
 /// passes run, rows and copies each pass read, the events that asked for a pass (a row placed again,
-/// the view's scroll) and the passes that ran in a frame that had already run one.
+/// the view's scroll), the passes that ran in a frame that had already run one, and the rows asked
+/// whether they arrive (`arrivalChecks`: a few per row read, never one per row, sample and other row).
 export const turnEndFoldPerf = {
   passes: 0,
+  arrivalChecks: 0,
   rowsRead: 0,
   mostRowsRead: 0,
   mutationEvents: 0,
@@ -1518,7 +1543,9 @@ export function playTurnEnd(
     // A row drawn across the person's message arrives too, wherever it lands: carried, it ran through
     // the steer's text as the two swapped places; it holds at no ink until nothing moving crosses it.
     const arrives = (node: HTMLElement, index: number) =>
-      !was.has(node.dataset.rowId!) && (tops[index]! > lowest || crossed.has(node.dataset.rowId!));
+      ++turnEndFoldPerf.arrivalChecks > 0 &&
+      !was.has(node.dataset.rowId!) &&
+      (tops[index]! > lowest || crossed.has(node.dataset.rowId!));
     // The ended turn's own footer (direct.ts `summary-TURN`) comes in with the swap where its live line was,
     // and takes only that line's place, not its work's: a turn that ended on its calls, no answer under
     // them, lost their copy on the fold's first frame, and the view stood blank 108 ms while the rows above
@@ -1853,21 +1880,26 @@ export function playTurnEnd(
     // Heights from the pass's reads (`heights`), never the rows' offsetHeight: this runs after the
     // pass's first animation started, where each read forced a style pass (R2; cmux#48689 read
     // 46,640 of them in one turn's end, turn-end-fold-restyle.browser.test.ts).
+    // The kept rows that move, and the curve's 201 samples, are read once per pass, not per arriving row
+    // and sample: each `arrives` reads two datasets, and at 6000 rows the turn's end spent ~32 ms of
+    // its one long task here (composer-typing.bench busy-run slice; Leo, c-1105ee4cc6: "especially the
+    // f***ing typing-related speed ones"). Steps scan from the last, so the first overlap is the answer.
+    const crossers = progressAt ? nodes.flatMap((other, k) => (drift[k] === 0 || arrives(other, k) ? [] : [k])) : [];
+    const samples =
+      progressAt && crossers.length ? Array.from({ length: 201 }, (_, step) => 1 - progressAt(step / 200)) : [];
     const clearFraction = (index: number) => {
       if (!progressAt) return 1;
       const top = tops[index]!;
       const bottom = top + heights[index]!;
-      let last = -1;
-      for (let step = 0; step <= 200; step++) {
-        const progress = progressAt(step / 200);
-        const overlaps = nodes.some((other, k) => {
-          if (k === index || drift[k] === 0 || arrives(other, k)) return false;
-          const drawn = tops[k]! + drift[k]! * (1 - progress);
-          return Math.min(bottom, drawn + heights[k]!) - Math.max(top, drawn) > 0.5;
-        });
-        if (overlaps) last = step;
+      for (let step = samples.length - 1; step >= 0; step--) {
+        const left = samples[step]!;
+        for (const k of crossers) {
+          if (k === index) continue;
+          const drawn = tops[k]! + drift[k]! * left;
+          if (Math.min(bottom, drawn + heights[k]!) - Math.max(top, drawn) > 0.5) return Math.min(1, (step + 1) / 200);
+        }
       }
-      return Math.min(1, (last + 1) / 200);
+      return 0;
     };
     /// How far into the move this pass runs, and the latest hold it gives a row that arrives.
     const elapsed = Math.max(0, -toMove());
