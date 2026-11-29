@@ -1,4 +1,3 @@
-import { harnessFamily } from "./agentRuns";
 import type { SenderIconBadge } from "./senderIconLook";
 
 /// The type label is already established by a list heading or a harness mark. Keep it out of
@@ -12,13 +11,11 @@ export function isRepeatedAgentKind(kind: string | undefined): boolean {
 /// different?").
 export const SUBAGENT_FALLBACK = "task.ai";
 
-/// The harness mark a subagent's row draws: only one of another model family than its chat's (a
-/// Codex subagent under Claude). One of the chat's own family draws the subagent mark in its own
-/// tone instead, so a list of them tells apart, never the same Claude mark on every line (Leo,
-/// 2026-11-04: "didn't we see better stacked subagents or whatever earlier idk these all being
-/// claude"; 2026-10-29: "one of these is Codex, one of these is Claude"). While sender icons wear a
-/// session badge (senderIconLook.ts), every subagent shows its family's mark and the badge in its
-/// tone tells them apart (Leo, 2026-11-05: "we ought to just have it be the model family's icon").
+/// The harness mark a subagent's row draws: its own harness, else its chat's (Leo, 2026-11-05: "we
+/// ought to just have it be the model family's icon"). With a session badge (senderIconLook.ts) the
+/// badge in the session's tone tells same-family rows apart; with none, the row's label does. Until
+/// 2026-11-29 Badge None drew a chat's own subagents as toned sparkles (2026-11-04: "these all being
+/// claude"), which is the look Leo asked to drop.
 export function foreignHarness(
   harness: string | undefined,
   chatHarness: string | undefined,
@@ -30,7 +27,10 @@ export function foreignHarness(
   // so it wears the chat's mark, never the sparkle alone (Leo, 2026-11-22: "when did we decide to
   // omit the claude/codex or whatever icons and only do the diamonds?").
   const own = harness ?? chatHarness;
-  if (!own) return undefined;
-  if (badge !== "none") return own;
-  return chatHarness && harnessFamily(own) === harnessFamily(chatHarness) ? undefined : own;
+  // With no badge too (the default since 2026-11-29) the row draws its family's plain mark, never a
+  // toned sparkle: the labels name each session (Leo, 2026-11-29: "i wonder why these dont simply
+  // have the claude icon ... we can probably remove teh colouring/subscripted symbol on teh claude
+  // icons/chatgpt icons cuz it's just... probably enough at this point that we have the labels?").
+  void badge;
+  return own;
 }

@@ -599,7 +599,7 @@
               }
             }
           ],
-          "default": "diamond",
+          "default": "none",
           "keywords": [
             "agent",
             "chat",

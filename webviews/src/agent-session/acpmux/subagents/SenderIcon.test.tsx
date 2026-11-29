@@ -1,7 +1,7 @@
 // l10n-allow-file: test fixtures.
 // One sender icon (SenderIcon.tsx): the family's mark with the session's badge in its tone, the
 // look the chat's keys name (senderIconLook.ts), and the subagent rows that follow it.
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
@@ -57,6 +57,10 @@ async function render(node: ReactNode): Promise<HTMLElement> {
   return container;
 }
 
+// These cases draw the badged look a setting picks; the default draws none (2026-11-29).
+const DIAMOND = { [SENDER_ICON_BADGE_KEY]: "diamond" };
+beforeEach(() => configureSenderIconLook(DIAMOND));
+
 afterEach(async () => {
   if (root) await act(async () => root!.unmount());
   root = undefined;
@@ -68,7 +72,7 @@ afterEach(async () => {
     else scope[key] = value;
   }
   saved.clear();
-  configureSenderIconLook({});
+  configureSenderIconLook(DIAMOND);
 });
 
 test("a session of a known family draws the family's mark big and its diamond badge at the bottom right", async () => {
@@ -178,9 +182,19 @@ test("a change of the badge setting redraws a mounted subagent list at once (rev
   // Badged: the chat's own family shows its mark with the subagent's diamond.
   expect(icon().querySelector(".cv-sender-icon__main [data-agent='claude']")).not.toBeNull();
   await act(async () => configureSenderIconLook({ [SENDER_ICON_BADGE_KEY]: "none" }));
-  // None: the toned subagent glyph, as before the badge, with no parent render of its own.
-  expect(icon().querySelector("[data-agent='claude']")).toBeNull();
-  expect(icon().querySelector("[data-agent-tone] [data-icon='task.ai']")).not.toBeNull();
-  await act(async () => configureSenderIconLook({}));
+  // None: the family's plain mark, no badge and no toned sparkle (Leo, 2026-11-29: "simply have the
+  // claude icon").
+  expect(icon().querySelector("[data-agent='claude']")).not.toBeNull();
+  expect(icon().querySelector(".cv-sender-icon__badge")).toBeNull();
+  expect(icon().querySelector("[data-icon='task.ai']")).toBeNull();
+  await act(async () => configureSenderIconLook(DIAMOND));
   expect(icon().querySelector(".cv-sender-icon__main [data-agent='claude']")).not.toBeNull();
+});
+
+test("the default look draws the family's plain mark: no badge, no tone (Leo, 2026-11-29)", async () => {
+  configureSenderIconLook({});
+  const container = await render(<SenderIcon harness="claude" tone={3} size={12} />);
+  expect(container.querySelector("[data-agent='claude']")).not.toBeNull();
+  expect(container.querySelector(".cv-sender-icon__badge")).toBeNull();
+  expect(container.querySelector("[data-agent-tone]")).toBeNull();
 });

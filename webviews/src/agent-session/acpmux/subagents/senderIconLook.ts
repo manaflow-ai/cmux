@@ -27,7 +27,7 @@ export const SENDER_ICON_CORNERS: readonly SenderIconCorner[] = [
   "top-left",
 ];
 
-export const DEFAULT_SENDER_ICON_LOOK: SenderIconLook = { lead: "family", badge: "diamond", corner: "bottom-right" };
+export const DEFAULT_SENDER_ICON_LOOK: SenderIconLook = { lead: "family", badge: "none", corner: "bottom-right" };
 
 const pick = <T extends string>(choices: readonly T[], value: unknown, fallback: T): T =>
   choices.find((choice) => choice === value) ?? fallback;
