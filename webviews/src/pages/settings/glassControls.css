@@ -91,3 +91,18 @@
 :root:is([data-cmux-motion="off"], [data-cmux-motion="reduced"]) .settings[data-glass-controls] input[type="range"]::-webkit-slider-thumb {
   transition: none;
 }
+
+/* Reduce Transparency (system or cmux's own): the knob drops its lens and keeps its opaque-enough fill. */
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-settings-look="refined"] .settings[data-glass-controls] .ui-switch .ui-switch-thumb,
+  :root[data-settings-look="refined"] .settings[data-glass-controls] input[type="range"]::-webkit-slider-thumb {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+:root[data-reduce-transparency] .settings[data-glass-controls] .ui-switch .ui-switch-thumb,
+:root[data-reduce-transparency] .settings[data-glass-controls] input[type="range"]::-webkit-slider-thumb {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
