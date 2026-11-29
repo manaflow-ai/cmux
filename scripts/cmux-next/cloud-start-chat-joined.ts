@@ -23,7 +23,7 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { mkdtempSync, mkdirSync, readdirSync, chmodSync, existsSync, appendFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Api, passwordSignIn, resolveBackend, scrub, STACK } from "./cloud-journey.ts";
+import { Api, expiresAtMs, http, passwordSignIn, resolveBackend, scrub, STACK } from "./cloud-journey.ts";
 
 const env = process.env;
 const STAGING_PLATFORM = "https://cmux-platform-staging.debussy.workers.dev";
@@ -62,10 +62,40 @@ if (!email || !password) await fail("no CMUX_DOGFOOD_STACK_EMAIL/_PASSWORD (the 
 secrets.push(password!);
 const backend = resolveBackend(env.TARGET || "staging");
 const platform = (env.CMUX_PLATFORM_ORIGIN || STAGING_PLATFORM).replace(/\/$/, "");
-const { access } = await passwordSignIn(STACK[backend.stack], email!, password!);
-secrets.push(access);
+const signed = await passwordSignIn(STACK[backend.stack], email!, password!);
+secrets.push(signed.access, signed.refresh);
 const run = env.GITHUB_RUN_ID || String(Date.now());
 const name = `cmux-test-joined-${run}`;
+
+// The platform and the CLI take a cmux install token, not the Stack session: run 46257241683's first
+// `cmux machine placement status` with the Stack token answered 401 machine_join.unauthorized. Register an
+// install, mint its token (600 s), and mint again whenever it has under two minutes left.
+const stackApi = new Api(backend.api);
+stackApi.bearer = signed.access;
+const user = await stackApi.op("user.ensure", {}, `${name}-ensure`);
+const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])) as CryptoKeyPair;
+const jwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+const inst = await stackApi.op("install.register", { public_jwk: { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y }, kind: "cli", name: `joined start-chat ${run}`, device_name: "joined start-chat", platform: "linux" }, `${name}-install`);
+const userId = inst.user ?? user.id ?? user.user?.id;
+cleanups.push(["install revoked", async () => {
+  await stackApi.op("install.revoke", { install: inst.id }, `${name}-revoke-install`);
+}]);
+let access = "";
+let accessUntil = 0;
+async function mintAccess() {
+  const ch = await http("POST", `${backend.api}/v1/auth/challenge`, { user: userId, install: inst.id }, {});
+  if (ch.status !== 200) throw new Error(`install token: challenge HTTP ${ch.status}`);
+  const sig = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, pair.privateKey, new TextEncoder().encode(`${ch.body.message_prefix}${ch.body.nonce}`)));
+  const tok = await http("POST", `${backend.api}/v1/auth/token`, { user: userId, install: inst.id, nonce: ch.body.nonce, signature: Buffer.from(sig).toString("base64url") }, {});
+  if (tok.status !== 200 || typeof tok.body.access_token !== "string") throw new Error(`install token: token HTTP ${tok.status}`);
+  access = tok.body.access_token;
+  secrets.push(access);
+  accessUntil = expiresAtMs(Number(tok.body.expires_at));
+  childEnv.CMUX_CLOUD_ACCESS_TOKEN = access;
+}
+async function freshAccess() {
+  if (accessUntil - Date.now() < 120_000) await mintAccess();
+}
 
 // A private home: acpmux refuses a state dir that is not owner-only or has a writable ancestor.
 const base = mkdtempSync(join(env.RUNNER_TEMP || tmpdir(), "joined-"));
@@ -74,10 +104,10 @@ const home = join(base, "home");
 const podsDir = join(base, "pods");
 mkdirSync(home, { mode: 0o700 });
 mkdirSync(podsDir, { mode: 0o700 });
-const childEnv = {
+const childEnv: NodeJS.ProcessEnv = {
   ...env,
   CMUX_DOGFOOD_STACK_PASSWORD: "",
-  CMUX_CLOUD_ACCESS_TOKEN: access,
+  CMUX_CLOUD_ACCESS_TOKEN: "",
   CMUX_CLOUD_API_URL: backend.api,
   CMUX_PLATFORM_ORIGIN: platform,
 };
@@ -101,6 +131,7 @@ function lastJson(text: string): any {
   return undefined;
 }
 async function call(method: string, path: string, body?: unknown) {
+  await freshAccess();
   const r = await fetch(`${platform}${path}`, {
     method,
     headers: { authorization: `Bearer ${access}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
@@ -123,6 +154,7 @@ if (sh("systemctl", ["--user", "is-system-running"]).out.trim() === "" && sh("sy
 }
 
 // 2. Placement on, remembering what it was.
+await freshAccess();
 const before = sh(cmux, ["machine", "placement", "status", "--json"]);
 const wasOn = lastJson(before.out)?.enabled === true;
 say(`placement before: ${before.status === 0 ? (wasOn ? "on" : "off") : `unread (exit ${before.status}: ${before.err.slice(-300)})`}`);
@@ -208,8 +240,14 @@ if (!heartbeat) await fail("no capacity heartbeat from the joined host within 12
 
 // 6. Start a chat and wait for its reply.
 let madeVm: string | undefined;
+await freshAccess();
 const api = new Api(backend.api);
 api.bearer = access;
+api.expiresAt = accessUntil;
+api.remint = async () => {
+  await mintAccess();
+  return { token: access, expiresAt: accessUntil };
+};
 cleanups.push(["cloud machine deleted (if any)", async () => {
   if (madeVm) await api.deleteMachine(madeVm, `${name}-delete-${madeVm}`);
 }]);
