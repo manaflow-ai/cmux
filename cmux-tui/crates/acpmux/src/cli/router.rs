@@ -45,7 +45,7 @@ fn text(answer: &Value) -> String {
             .unwrap_or_default();
         out.push_str(&format!(
             "{:>5}  {}  ({kinds})\n",
-            row["count"],
+            row["count"].as_u64().unwrap_or(0),
             row["launcher"].as_str().unwrap_or_default()
         ));
     }
