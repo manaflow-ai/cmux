@@ -17,6 +17,9 @@ export type CloudStartResume = {
   progress?: Record<string, unknown>;
   /// Set when the start ended before this page was built.
   ended?: CloudStartAnswer;
+  /// When the host began the start (ms since epoch, the record's `startedAtMs`): the rebuilt page's clock goes on
+  /// from it instead of starting again at 0s (cmux#66059).
+  startedAt?: number;
 };
 
 const text = (value: unknown, max: number): string | undefined =>
@@ -51,6 +54,10 @@ export function readCloudStartResume(value: unknown): CloudStartResume | undefin
       ? (fields.progress as Record<string, unknown>)
       : undefined;
   const ended = readCloudStartEnd(fields.ended);
+  const startedAt =
+    typeof fields.startedAtMs === "number" && Number.isFinite(fields.startedAtMs) && fields.startedAtMs > 0
+      ? fields.startedAtMs
+      : undefined;
   return {
     key,
     task,
@@ -59,6 +66,7 @@ export function readCloudStartResume(value: unknown): CloudStartResume | undefin
     ...(harness ? { harness } : {}),
     ...(progress ? { progress } : {}),
     ...(ended ? { ended } : {}),
+    ...(startedAt !== undefined ? { startedAt } : {}),
   };
 }
 
@@ -77,6 +85,11 @@ export function resumedCloudStart(
       resume.cwd,
       resume.harness ? harnessLabel(resume.harness) : undefined,
       resume.home,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      resume.startedAt,
     ),
     resumed: true,
   };
