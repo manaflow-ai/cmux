@@ -63,7 +63,9 @@ GUARDED: dict[str, tuple[str, ...]] = {
         "iroh-v2.yml", "measure-swift-typecheck.yml", "relay-tls.yml", "release-rails.yml",
         "signing-keychain-macos.yml", "terminal-hang-diagnostics.yml", "test-ios.yml",
         "rust-workspaces.yml", "cmux-tui-spec.yml", "session-move-tests.yml", "migrate-journey-pr.yml",
-        "cmux-next-ios-gestures.yml", "ios-sim-screenshot-loop.yml")},
+        "cmux-next-ios-gestures.yml", "ios-sim-screenshot-loop.yml")},    # Compiles a pull request's test targets on the land tier only: adding ready-to-land runs it; another label's
+    # event took the pull request's group and cancelled the compile in flight.
+    "fleet-test-compile.yml": ("ready-to-land",),
 }
 
 # GUARDED workflows whose label events arrive as pull_request_target.
@@ -85,6 +87,8 @@ REACTS: dict[str, str] = {
     "cmux-next-batch.yml": "debounce only; hold and landing labels change batch eligibility",
     "cmux-next-media.yml": "labeled-only; its jobs already run only for media-tour / no-media-tour",
     "cmux-next-motion-golden.yml": "its job already runs only when motion-golden is the label added",
+    "ios-launch-tti-hosted.yml": "labeled only; its measure job runs on a label event only when launch-tti is the "
+    "label added, and any other label's run takes a concurrency group of its own",
     "cloud-resume-matrix.yml": "its plan job runs only for the resume-matrix labels (or the body marker on a "
     "non-label event); every other job needs plan",
 }

@@ -45,6 +45,10 @@ class PrPipelineLinuxBatch(unittest.TestCase):
                 w["env"].pop("ROUTER_ONLY", None)
                 # The pull request runs the pr tier (#55022); the batch, at the merged tip, the full tier.
                 w["env"]["TIER"] = "full"
+                # A pull request's shortcuts, never the batch's: it is the tip's only run of these steps, so it neither
+                # reuses the base's guard verdicts (#66021, guards_reached.sh) nor stops at the first red (CI_RUN_FAIL_FAST).
+                for pr_only in ("CI_GUARDS_REACHED_BASE_VERDICTS", "GH_TOKEN", "CI_RUN_FAIL_FAST"):
+                    w["env"].pop(pr_only, None)
                 w["run"] = re.sub(r"# The router's nightly gate.*?\nfi\n", "", w["run"], flags=re.S)
             self.assertEqual(w, g, w.get("name"))
 
