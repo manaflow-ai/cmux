@@ -15,6 +15,9 @@ use super::*;
 use cmux_json::JsonSet as _;
 use std::sync::atomic::Ordering;
 
+#[path = "fork_plan.rs"]
+mod fork_plan;
+
 /// Why a chat with no turn cannot fork: its agent holds no conversation to copy yet.
 const NOTHING_TO_FORK: &str =
     "the chat has no turn yet, so there is nothing to fork; send a message first";
@@ -911,7 +914,7 @@ impl Hub {
                 session_env.insert("CMUX_CLAUDE_AUTH".into(), "own".into());
             }
         }
-        // A fork opens under its parent's title, which its first prompt may refine (`titles.rs`).
+        // A fork keeps the name its chat showed, which no first prompt or harness title replaces (`titles.rs`).
         let (title, title_source) = super::titles::fork_title(&parent_meta);
         // Its parent's namespace while it works in the same folder (`session_manifest.rs`).
         let fork_manifest = crate::session_manifest::for_fork(parent_meta.manifest.as_ref(), &cwd);
@@ -1007,6 +1010,7 @@ impl Hub {
             title_asking: false,
             title_failures: 0,
             title_thin: false,
+            start_pool: None,
             last_prompt: if before.is_some() || subagent {
                 None
             } else {
@@ -1016,6 +1020,7 @@ impl Hub {
             event_count: 0,
             turn_count,
             usage: None,
+            cold_batch_due: None,
             context_breakdown: None,
             cmux_context,
             cmux_preset_prompt: parent_meta.cmux_preset_prompt.clone(),
@@ -1049,6 +1054,7 @@ impl Hub {
             placed_by: None,
             agent_behind_seq: None,
             hibernated_ms: 0,
+            idle_gaps_ms: Vec::new(),
             close: None,
             idle_launch: None,
             start_level: None,
@@ -1062,6 +1068,8 @@ impl Hub {
             // onto another harness is that device's new chat ([`Retarget::remote`]).
             remote_origin: parent_meta.remote_origin || target.as_ref().is_some_and(|t| t.remote),
             vm_boundary: parent_meta.vm_boundary,
+            // Set below, with the credential the fork carries.
+            owner_credential: false,
             session_env,
             workspace_id,
             // The fork resumes the parent from its store, and its conversation lands there.
@@ -1096,12 +1104,14 @@ impl Hub {
             pull_request_times: Default::default(),
             closed_pull_requests: vec![],
             touched_files: vec![],
+            taint: Default::default(),
             harness_cost_usd: if matches!(made, Made::ClaudeResume) {
                 parent_meta.harness_cost_usd
             } else {
                 None
             },
             task_cost_usd: None,
+            cache_rebuild: Default::default(),
             // A fork is the person's new chat, never a sub-session of the parent's parent; one
             // an agent started of its own chat is that chat's sub-session (`sub`).
             subsession,
@@ -1139,6 +1149,8 @@ impl Hub {
                     c.turns.iter().find_map(|t| t.prompt.lines().find(|l| !l.trim().is_empty()))
                 })
                 .map(|t| short_text(t.trim(), 80));
+            // The name the subagent's tab showed, kept as a chat's is (`titles.rs` `KEPT`).
+            meta.title_source = meta.title.as_ref().map(|_| super::titles::KEPT.to_owned());
             meta.last_prompt = c.turns.iter().rev().find(|t| !t.prompt.is_empty()).map(|t| {
                 short_text(&super::prompt_line::prompt_line(&t.prompt, "fork", None), 200)
             });
@@ -1176,7 +1188,18 @@ impl Hub {
             meta.cmux_preset_prompt = crate::context_inventory::preset_override(&meta, &cfg);
             meta.cmux_context = Some(crate::context_inventory::snapshot_session(&meta, &cfg));
         }
+        // A Cloud chat's launch credential lives in this daemon's memory only (`agent_credentials.rs`):
+        // a fork of it onto the same family carries it, or the fork's agent started on the machine's own
+        // route and said "Claude Code is signed out" (cmux#57418). Another family's fork goes without.
+        let carried =
+            session.credential.lock().unwrap_or_else(|e| e.into_inner()).clone().filter(|c| {
+                target.as_ref().is_none_or(|t| {
+                    crate::agent_credentials::Family::of_harness(&t.family) == Some(c.family())
+                })
+            });
+        meta.owner_credential = carried.is_some();
         let new = self.make_session(meta);
+        *new.credential.lock().unwrap_or_else(|e| e.into_inner()) = carried;
         match made {
             Made::ClaudeResume => *new.fork_from.lock().unwrap() = Some(sid.clone()),
             Made::AgentInFork => {
@@ -1545,6 +1568,8 @@ impl Hub {
             let mode = if let Some(mode) = requested_mode {
                 super::fork_subagent::check_mode(&fork.meta(), mode)?;
                 Some(mode.to_owned())
+            } else if self.parent_plans(parent.as_deref()) {
+                Some(fork_plan::PLAN.to_owned())
             } else {
                 Box::pin(self.start_mode_for(fork, parent.as_deref())).await
             };
@@ -1552,6 +1577,21 @@ impl Hub {
                 let mut meta = fork.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 meta.modes.get_or_insert_with(|| json!({}))["currentModeId"] = json!(mode);
             }
+        }
+        // The chat's effort, where the new harness has that level: Claude Code takes it at spawn,
+        // another harness once it is up (below). Dropped, a Claude chat on `low` forked onto
+        // Codex ran at Codex's default (Leo's ask c-0e429cbe77).
+        let effort = parent
+            .as_deref()
+            .and_then(|id| self.resolve(id).ok())
+            .and_then(|p| chat_effort(&p.meta()))
+            .filter(|e| e != "default");
+        if target.profile.kind == crate::config::HarnessKind::ClaudeStdio
+            && let Some(e) =
+                effort.as_deref().filter(|e| crate::claude_stdio::takes_effort_at_spawn(e))
+        {
+            fork.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner).effort_request =
+                Some(e.to_owned());
         }
         if let Err(e) = self.child_for(fork).await {
             tracing::warn!(session = %fork.id, "fork child start failed: {e}");
@@ -1590,6 +1630,18 @@ impl Hub {
                 json!({"model": model, "error": e.message}),
             );
         }
+        if target.profile.kind != crate::config::HarnessKind::ClaudeStdio
+            && let Some(e) = effort.as_deref().filter(|e| effort_listed(&fork.meta(), e))
+            && let Err(err) = Box::pin(self.set_config(fork, "effort", json!(e))).await
+        {
+            tracing::warn!(session = %fork.id, effort = %e, "fork effort skipped: {}", err.message);
+            self.append(
+                fork,
+                "mux",
+                "start_default_skipped",
+                json!({"effort": e, "error": err.message}),
+            );
+        }
         // The chat's own level, as a chat it starts inherits it (`start_mode.rs` "Inherit"): its
         // mode where the new harness has it, its full access, its asking, else the harness's own
         // mode; never the level a new chat starts at, which ran a pi chat under `ask` on as a
@@ -1599,6 +1651,7 @@ impl Hub {
         // settles.
         if inherits_mode
             && requested_mode.is_none()
+            && !(self.parent_plans(parent.as_deref()) && fork_plan::offers_plan_mode(&fork.meta()))
             && let Some(mode) = Box::pin(self.start_mode_for(fork, parent.as_deref())).await
             && let Err(e) = Box::pin(self.set_mode(fork, &mode)).await
         {
@@ -1610,6 +1663,10 @@ impl Hub {
                 json!({"modeId": mode, "error": e.message}),
             );
         }
+        // A chat in plan stays in plan on the new harness, where it has plan (`fork_plan.rs`).
+        if requested_mode.is_none() && self.parent_plans(parent.as_deref()) {
+            Box::pin(self.carry_plan(fork)).await;
+        }
         // A refused or unavailable asking mode must refuse the fork, rather than leave
         // it running at a broader level after recording a skipped setting.
         if requested_mode.is_none()
@@ -1619,6 +1676,30 @@ impl Hub {
         }
         Ok(())
     }
+}
+
+/// The thinking effort `m` runs at: Claude Code's (Ultracode too), else the value of its effort
+/// option, whatever the harness calls it (`reasoning_effort` in Codex).
+fn chat_effort(m: &SessionMeta) -> Option<String> {
+    super::model_options::current_effort(m).or_else(|| {
+        let opts = m.config_options.as_deref().and_then(Value::as_array)?;
+        opts.iter()
+            .filter(|o| {
+                o.get("id").and_then(Value::as_str).is_some_and(super::start_defaults::is_effort_id)
+            })
+            .find_map(|o| o.get("currentValue").and_then(Value::as_str).map(str::to_owned))
+    })
+}
+
+/// Whether `m`'s effort option lists `effort` as a value.
+fn effort_listed(m: &SessionMeta, effort: &str) -> bool {
+    let Some(opts) = m.config_options.as_deref().and_then(Value::as_array) else { return false };
+    opts.iter()
+        .filter(|o| {
+            o.get("id").and_then(Value::as_str).is_some_and(super::start_defaults::is_effort_id)
+        })
+        .flat_map(|o| o.get("options").and_then(Value::as_array).into_iter().flatten())
+        .any(|v| v.get("value").and_then(Value::as_str) == Some(effort))
 }
 
 /// A fork that is its parent's sub-session ([`Hub::fork_with_boundary`]).
