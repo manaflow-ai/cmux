@@ -7,11 +7,6 @@ base web reds. The script now also reads the R2 object cmux-next.yml's web-bundl
 under the commit's source key: a newer commit whose bundles are missing is passed over for an older
 one whose bundles are there.
 
-The key is the commit's tree as the workflows key it, before gen-strings.mjs writes: on 2026-11-29 the
-generator rewrote desktop.css (#66644 had hand-added a token the design-scale schema lacked), the tick
-keyed the rewritten tree (4b3f9052e749, not the published c1c4ca0d2751), and tick 46276136045 refused
-all 87 newer commits for "no web bundles".
-
 The script runs for real against a throwaway origin; its fleet reads (the compile results service and
 the web bundle store) go to a local HTTP server, and the cmux-tui tree helpers are stubs.
 """
@@ -96,16 +91,16 @@ def commit(work: Path, source: str, message: str) -> str:
     return git(work, "rev-parse", "HEAD")
 
 
-# A generator that writes into the checkout, as gen-strings.mjs does when the strings tables are
-# untracked and gen-design-scale.mjs finds desktop.css drifted.
-REWRITING_GEN = (
-    "import { appendFileSync } from 'node:fs';\n"
-    "appendFileSync(new URL('../../src/app.ts', import.meta.url), '// regenerated\\n');\n"
+# A page strings generator that, like the real one with strings.json untracked, writes into the
+# checkout it runs in, here into a file the web bundle key hashes.
+REWRITING_GENERATOR = (
+    "import { appendFileSync } from 'node:fs'\n"
+    "appendFileSync(new URL('../../src/app.ts', import.meta.url), '// regenerated\\n')\n"
 )
 
 
 def scenario(green_sources: list[str], store_status: int | None = None,
-             rewriting_gen: bool = False) -> tuple[str, dict[str, str]]:
+             rewriting_generator: bool = False) -> tuple[str, dict[str, str]]:
     """Origin: nightly-next at A; feat-cmux-next A -> B (good web) -> C (broken web). Runs the script at C."""
     tmp = Path(tempfile.mkdtemp(prefix="nightly-web-gate-"))
     try:
@@ -118,11 +113,11 @@ def scenario(green_sources: list[str], store_status: int | None = None,
             path.write_text(text)
             path.chmod(0o755)
         shutil.copy(SCRIPT, work / "scripts/cmux-next/request-nightly-next.sh")
-        if rewriting_gen:
-            gen = work / "webviews/scripts/pages/gen-strings.mjs"
-            gen.parent.mkdir(parents=True, exist_ok=True)
-            gen.write_text(REWRITING_GEN)
         (work / "webviews/src").mkdir(parents=True)
+        if rewriting_generator:
+            gen = work / "webviews/scripts/pages/gen-strings.mjs"
+            gen.parent.mkdir(parents=True)
+            gen.write_text(REWRITING_GENERATOR)
         shas = {
             "A": commit(work, "export const v = 1\n", "A"),
             "B": commit(work, "export const v = 2\n", "B"),
@@ -198,14 +193,17 @@ def test_a_store_that_does_not_answer_promotes_the_tip_with_a_warning() -> None:
     assert f"promotable {shas['C'][:12]}" in out, out
 
 
-def test_the_key_is_read_before_gen_strings_writes_into_the_checkout() -> None:
+def test_the_key_is_read_before_the_strings_generator_writes_to_the_checkout() -> None:
+    # Tick 46284641143 (2026-11-29): gen-strings.mjs rewrote a tracked file in each candidate's
+    # checkout before its key was read, so 24 commits whose bundles cmux-next.yml had published were
+    # refused under a key nothing built (756fd810: 06945ff9 read, 2c4752ad published).
     if shutil.which("node") is None:
         print("skip: no node")
         return
-    out, shas = scenario(green_sources=["export const v = 2\n",
-                                        "import { v } from './v'\nimport { v } from './v'\n"],
-                         rewriting_gen=True)
+    out, shas = scenario(green_sources=["import { v } from './v'\nimport { v } from './v'\n"],
+                         rewriting_generator=True)
     assert f"promotable {shas['C'][:12]}" in out, out
+    assert "no web bundles are published" not in out, out
 
 
 def main() -> None:

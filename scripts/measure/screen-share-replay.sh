@@ -58,11 +58,12 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/screen-share-replay.XXXXXX")"
 mkdir -p "$work/side" "$work/app"; CMUX_SIDE_ROOT="$(cd "$work/side" && pwd -P)"; export CMUX_SIDE_ROOT
 side="$root/scripts/cmux-next/side-instance.sh"
 name="ssreplay"
-mnt="" motion_pid="" vdisplay_pid=""
+mnt="" motion_pid="" vdisplay_pid="" vd=""
 # shellcheck disable=SC2317  # run by the EXIT trap
 cleanup() {
   [[ -n "$motion_pid" ]] && kill "$motion_pid" 2>/dev/null
-  if [[ -n "$vdisplay_pid" ]]; then kill "$vdisplay_pid" 2>/dev/null || true; wait "$vdisplay_pid" 2>/dev/null || true; fi  # the helper this script started
+  # the helper this script started: `open` made it, so it is found by its own app path under this run's folder
+  if [[ -n "$vdisplay_pid" ]]; then pkill -f "$vd/VDisplay.app/" 2>/dev/null || true; fi
   "$side" stop "$name" >/dev/null 2>&1 || true
   "$side" remove "$name" >/dev/null 2>&1 || true
   [[ -n "$mnt" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
@@ -81,14 +82,18 @@ if [[ -n "$vdisplay_hz" ]]; then
       scripts/ci/frame-pacing/vdisplay.m -o "$vd/VDisplay.app/Contents/MacOS/VDisplay" 2> "$vd/clang.err"; then
     cp scripts/ci/frame-pacing/VDisplay-Info.plist "$vd/VDisplay.app/Contents/Info.plist"
     codesign -s - --force "$vd/VDisplay.app" 2>/dev/null || true
-    "$vd/VDisplay.app/Contents/MacOS/VDisplay" "$vdisplay_hz" 3600 main 1920x1200 > "$vd/out" 2> "$vd/err" &
-    vdisplay_pid=$!
+    # Through LaunchServices, as burst-bench.sh does: run straight from the step's shell the helper made the display
+    # main but AppKit never listed it (visible=0x0 drawn=0.00) and no frame got a present time (cmux33, cmux-austin-mini-0,
+    # 2026-11-29).
+    : > "$vd/out"; : > "$vd/err"
+    open --stdout "$vd/out" --stderr "$vd/err" "$vd/VDisplay.app" --args "$vdisplay_hz" 3600 main 1920x1200
+    vdisplay_pid=1
     for _ in $(seq 20); do
       grep -q '^ready\|^error' "$vd/out" 2>/dev/null && break
-      kill -0 "$vdisplay_pid" 2>/dev/null || break
       sleep 1  # bounded wait for the helper's own ready line
     done
     echo "SSR vdisplay: $(grep -m1 '^ready\|^error' "$vd/out" 2>/dev/null || echo 'the virtual display never reported')"
+    echo "SSR vdisplay out: $(tr '\n' ';' < "$vd/out" | head -c 500) err: $(tr '\n' ';' < "$vd/err" | head -c 500)"
     vd_id="$(sed -n 's/^ready \([0-9]*\) [0-9.]* main=\1 .*/\1/p' "$vd/out" 2>/dev/null | head -1 || true)"
     if [[ -n "$vd_id" ]]; then
       vd_main="" vd_deadline=$((SECONDS + 15))
