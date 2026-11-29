@@ -3008,7 +3008,7 @@ body {
 :is(button, a[href]).cv-worked {
   cursor: default;
 }
-.cv-worked.is-toggle {
+.cv-worked:is(.is-toggle, [data-empty]) {
   cursor: default;
   height: var(--cv-tool-row-height);
 }
@@ -3026,7 +3026,9 @@ body {
    an empty band (Leo, 2026-11-27: "that's fine btw. but we do have a slightly awkward rendering
    situation here"). The line keeps its height, so nothing moves; opened, the rule sets off its work.
    The unread divider's lit rule (unread.css) is more specific and still draws. */
-.cv-worked.has-divider[data-alone][aria-expanded="false"]::after {
+/* A failed turn with nothing to fold (`foldEmpty`, data-empty: "Failed after 6s" over its error card)
+   is the same closed line, words alone: no rule, the closed fold's spacing (ask-3868c53401). */
+.cv-worked.has-divider[data-alone]:is([aria-expanded="false"], [data-empty])::after {
   background: transparent;
 }
 .cv-worked__chevron {
@@ -9302,7 +9304,7 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
   outline-offset: 2px;
   border-radius: 4px;
 }
-.cv-worked.has-divider.is-toggle {
+.cv-worked.has-divider:is(.is-toggle, [data-empty]) {
   height: calc(var(--cv-tool-row-height) + var(--cv-worked-rule-above));
   padding-bottom: var(--cv-worked-rule-above);
   margin-bottom: var(--cv-worked-rule-below);
