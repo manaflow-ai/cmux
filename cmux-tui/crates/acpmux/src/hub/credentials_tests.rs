@@ -869,6 +869,8 @@ async fn a_chat_its_daemon_lost_before_any_hibernation_starts_on_its_sent_login(
         })
         .await
         .unwrap();
+    // A refreshed delivery replaces what is kept: the restart below reads the newest one.
+    hub.update_credential(&session.id, credential(SECOND), false).await.unwrap();
     let meta = session.meta();
     assert_eq!(meta.hibernated_ms, 0, "never hibernated");
     assert!(meta.owner_credential);
@@ -881,16 +883,13 @@ async fn a_chat_its_daemon_lost_before_any_hibernation_starts_on_its_sent_login(
         eprintln!("no user keyring in this sandbox: nothing was kept across the restart");
         return;
     }
-    assert_eq!(*loaded.credential.lock().unwrap(), Some(credential(FIRST)));
+    assert_eq!(*loaded.credential.lock().unwrap(), Some(credential(SECOND)));
     restarted.child_for(&loaded).await.unwrap();
     assert_eq!(
         launched(&loaded).get(CLAUDE_OAUTH).map(String::as_str),
-        Some(FIRST),
+        Some(SECOND),
         "the restarted chat started signed out"
     );
-    // A refreshed delivery replaces what is kept.
-    restarted.update_credential(&loaded.id, credential(SECOND), false).await.ok();
-    assert_eq!(crate::kept_credential::read(&loaded.id), Some(credential(SECOND)));
     crate::kept_credential::forget(&loaded.id);
     restarted.shutdown_all().await;
 }
