@@ -4,6 +4,7 @@ import type { Domain, OutboxItem, Principal, ReduceResult } from "@cmux/ownershi
 import { InstallRegister, InstallRename, InstallRevoke, type CloudOpDef, type Grant, type Install, type UserProfile as UserProfileSchema } from "@cmux/protocol"
 import { admit, decodeParams, InstallRegisterServerParams, reject } from "./common.ts"
 import { ROLES } from "./team-roles.ts"
+import { KRL_GRACE_MS, MAX_CERT_MS } from "./team-ssh.ts"
 import { reducePushTarget, type PushTargetsState } from "./user-push.ts"
 import { user as homeUser } from "@cmux/home-core"
 import { confirmEnv, PREVIOUS_EMAIL_WINDOW_MS, reduceConfirm, revokePresenceKey, USER_CONFIRM_OPS } from "./user-confirm.ts"
@@ -216,6 +217,29 @@ export const pruneRevokedInstalls = (input: UserState, keep: number = MAX_REVOKE
 }
 
 /**
+ * How long a KRL notice in ssh_revoke_pending stays: past it every certificate a team could have
+ * signed for the install before the revoke has expired (MAX_CERT_MS) and left TeamDO's grace window
+ * (KRL_GRACE_MS), so the notice would revoke nothing (revokeInstallCerts selects only certificates
+ * with valid_before > now - KRL_GRACE_MS), and the revoked install's token is refused anyway.
+ */
+export const SSH_REVOKE_PENDING_TTL_MS = MAX_CERT_MS + KRL_GRACE_MS
+
+/**
+ * Drops KRL notices older than SSH_REVOKE_PENDING_TTL_MS. A notice used to leave only when every team
+ * it named confirmed, so one team that kept refusing or failing held its notices for good: a journey
+ * account's head reached 6304 of them (1.4 MB) and every install.register answered owner.state_full
+ * (11-29). Runs in each revoke and register commit, so a head already past the limit heals on its
+ * next register.
+ */
+export const expireRevokePending = (state: UserState, now: number): UserState => {
+  const pending = state.ssh_revoke_pending
+  if (!pending) return state
+  const kept = Object.entries(pending).filter(([, n]) => n.at + SSH_REVOKE_PENDING_TTL_MS > now)
+  if (kept.length === Object.keys(pending).length) return state
+  return { ...state, ssh_revoke_pending: Object.fromEntries(kept) }
+}
+
+/**
  * Drops revoked presence keys whose install is gone from the head. evictStaleInstalls used to revoke
  * a victim's key and then delete the install, leaving the revoked key (a JWK and its audit fields)
  * behind for good: the probe account's head refilled with them after cmux-platform#1843's eviction
@@ -313,7 +337,7 @@ export const evictStaleInstalls = (state: UserState, now: number, incoming = 1, 
  */
 const revokeInstall = (state: UserState, cur: typeof Install.Type, now: number): ReduceResult<UserState> => {
   const r = revokeOne(state, cur, now)
-  return r.ok && r.changed !== false ? { ...r, state: pruneRevokedInstalls(r.state) } : r
+  return r.ok && r.changed !== false ? { ...r, state: pruneRevokedInstalls(expireRevokePending(r.state, now)) } : r
 }
 
 // evictStaleInstalls applies these same effects in one batch: change both together.
@@ -449,7 +473,7 @@ export const makeUserDomain = (appIdHash: string): Domain<UserState> => withInst
       case "install.register":
       case "install.register_server": {
         // Prune first, in this commit: a head already past the size limit heals on its next register.
-        const base = pruneRevokedInstalls(state)
+        const base = pruneRevokedInstalls(expireRevokePending(state, ctx.now))
         if (!base.user) return reject("validation.invalid", "call user.ensure first")
         const d = op === "install.register_server" ? decodeParams<typeof InstallRegisterServerParams.Type>({ params: InstallRegisterServerParams } as unknown as CloudOpDef, params) : decodeParams<typeof InstallRegister.params.Type>(InstallRegister, params)
         if (!d.ok) return d
