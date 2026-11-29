@@ -105,7 +105,7 @@ struct ChatRowView: View {
             UserBubble(prompt: text, attachments: attachments, promptAt: at, isLast: isLast,
                        editAndResend: { context.editAndResend(turnID: turnID) },
                        editEarlier: context.canEditEarlier(turnID: turnID) ? { context.editEarlier(turnID: turnID) } : nil,
-                       polish: ChatPolishMenuButtons(store: store, turnID: turnID, prompt: text))
+                       polishActions: { ChatPolishMenus.promptItems(turnID: turnID, text: text, store: store) })
                 .frame(maxWidth: .infinity, alignment: .trailing)
         case .chiefContext(let text, let lines):
             ChiefContextRow(context: text, lines: lines, id: row.id)
