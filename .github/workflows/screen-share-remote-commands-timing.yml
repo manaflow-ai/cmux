@@ -116,6 +116,9 @@ jobs:
       RCT_TARGET: rct-${{ github.run_id }}
       CMUX_SKIP_ZIG_BUILD: "1"
       SWIFT_BACKTRACE: interactive=no,timeout=0s,symbolicate=off,color=no
+      # The self-hosted Macs (mac-gui, macos_26): the Node and Bun restores skip them without it, as cloud-chat-proof.yml
+      # sets (tests/check_toolchain_r2_wiring.py).
+      TOOLCHAIN_R2_ALL: "1"
     steps:
       - name: Refuse any ref but feat-cmux-next
         env:

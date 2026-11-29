@@ -56,6 +56,32 @@ fn internet_blocks_v6_ranges_that_reach_private_v4() {
 }
 
 #[test]
+fn allow_lists_never_reach_blocked_ranges() {
+    let rules = egress_rules(&Egress::Allow {
+        cidrs: vec!["169.254.169.254/32".into(), "fd00::/8".into()],
+    })
+    .unwrap();
+    let block4 = rules.find("ip daddr { 0.0.0.0/8").expect("v4 block first");
+    let block6 = rules.find("ip6 daddr { ::/96").expect("v6 block first");
+    let allow4 = rules.find("ip daddr { 169.254.169.254/32 } accept").unwrap();
+    let allow6 = rules.find("ip6 daddr { fd00::/8 } accept").unwrap();
+    assert!(block4 < allow4 && block6 < allow6, "{rules}");
+    assert!(rules.contains("169.254.0.0/16") && rules.contains("fc00::/7"), "{rules}");
+}
+
+#[test]
+fn a_slot_chain_drops_every_source_but_its_namespace() {
+    let slot = Slot { n: 5 };
+    for egress in [Egress::None, Egress::Internet, Egress::Allow { cidrs: vec!["1.2.3.4".into()] }]
+    {
+        let rules = slot_rules(&slot, &egress).unwrap();
+        let mut lines = rules.lines().map(str::trim);
+        assert_eq!(lines.next(), Some("ip saddr != 10.201.0.22 drop"), "{rules}");
+        assert_eq!(lines.next(), Some("ip6 saddr != fd01:cafe:5::2 drop"), "{rules}");
+    }
+}
+
+#[test]
 fn default_egress_is_none() {
     assert_eq!(Egress::default(), Egress::None);
     assert_eq!(egress_rules(&Egress::None).unwrap(), "drop");

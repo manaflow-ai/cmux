@@ -720,7 +720,7 @@ land_gate = true
 timeout = 900
 title = "Python tests that read a changed file, judged against the base"
 about = "runs the linux-guard Python tests that name, import or read a path this change edits (scripts/ci/python_tests_reading_changes.py); fails only on a red the base passes"
-inputs = []
+inputs = ["scripts/ci/new_red_only.sh"]
 inputs_from = "ci/test-reads.txt"
 run = "scripts/ci/new_red_only.sh python-tests-reading-changes -- python3 scripts/ci/python_tests_reading_changes.py"
 
@@ -1542,7 +1542,7 @@ inputs = [
 run = '''
 base="$(git rev-parse HEAD^1)"
 git cat-file -e "$base^{commit}"
-NEW_RED_ONLY_LINES=' words, budget |: stale row |: new row ' scripts/ci/new_red_only.sh "UI text budget" -- python3 -I scripts/cmux-next/check-ui-text-budget.py --base "$base" .
+scripts/ci/new_red_only.sh "UI text budget" -- python3 -I scripts/cmux-next/check-ui-text-budget.py --base "$base" .
 '''
 
 [step.next-base-red-classifier]
