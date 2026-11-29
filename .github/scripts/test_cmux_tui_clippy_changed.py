@@ -518,7 +518,8 @@ class ClippyChangedTests(unittest.TestCase):
         result = self.run_check("--base", base, env_extra={"CMUX_CLIPPY_BASE_VERDICT": str(verdict)})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("its red files did not, so it is red there too", result.stdout)
-        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-a", *LINT]])
+        # pkg-c is left out; its red is outside src/, so its user pkg-d is still linted.
+        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-d", *LINT]])
 
     def test_tree_oids_answers_each_path_as_asked(self) -> None:
         oids = MODULE.tree_oids(self.repo, "HEAD", ["cmux-tui/crates/c/../d/src/lib.rs", "cmux-tui/crates/d/src/lib.rs",
