@@ -9,40 +9,118 @@ fn reading(remaining: u64) -> Reading {
 #[test]
 fn a_caller_over_its_cap_is_refused_only_while_the_pool_is_low() {
     let mut b = Budget::default();
-    b.set_pool_reading(Pool::Core, reading(4000));
     // 170 a minute pace: spread the reads over the hour.
     for i in 0..CALLER_READS_PER_HOUR as u64 + 10 {
         let mut fresh = reading(4000);
         fresh.read_ms = NOW + i * 5000;
         b.set_pool_reading(Pool::Core, fresh);
         assert!(
-            b.admit_read("lane/a", Pool::Core, true, NOW + i * 5000).is_ok(),
+            b.admit_read("lane/a", Pool::Core, Class::Reader, true, NOW + i * 5000).is_ok(),
             "pool high: no cap"
         );
     }
     let t = NOW + 3_100_000;
-    // Over the reserve but under the floor (15% of the limit with the hour still ahead).
+    // Over the reserve but under the floor (15% of the limit with the hour still ahead): a
+    // merge-critical read runs on to its cap and `MERGE_CRITICAL_EXTRA_PER_HOUR` past it.
     b.set_pool_reading(
         Pool::Core,
-        Reading { limit: 5000, remaining: 600, reset_ms: t + HOUR_MS, read_ms: t },
+        Reading { limit: 5000, remaining: 700, reset_ms: t + HOUR_MS, read_ms: t },
     );
-    let e = b.admit_read("lane/a", Pool::Core, true, t).unwrap_err();
+    let room = CALLER_READS_PER_HOUR + MERGE_CRITICAL_EXTRA_PER_HOUR - (CALLER_READS_PER_HOUR + 10);
+    for _ in 0..room {
+        assert!(b.admit_read("lane/a", Pool::Core, Class::MergeCritical, true, t).is_ok());
+    }
+    let e = b.admit_read("lane/a", Pool::Core, Class::MergeCritical, true, t).unwrap_err();
     assert_eq!(e.code, -32044);
     let data = e.data.unwrap();
     assert_eq!(data["reason"], "github.budget.caller");
     assert_eq!(data["caller"], "lane/a");
     assert!(data["retryAfterMs"].as_u64().unwrap() > 0);
-    assert!(b.admit_read("lane/b", Pool::Core, true, t).is_ok(), "another caller still reads");
+    assert!(
+        b.admit_read("lane/b", Pool::Core, Class::MergeCritical, true, t).is_ok(),
+        "another caller still reads"
+    );
+}
+
+#[test]
+fn under_the_floor_only_merge_critical_reads_run() {
+    let mut b = Budget::default();
+    b.set_pool_reading(Pool::Core, reading(4000));
+    for _ in 0..30 {
+        assert!(b.admit_read("lane/loop", Pool::Core, Class::Reader, true, NOW).is_ok());
+    }
+    assert!(b.admit_read("lane/other", Pool::Core, Class::Reader, true, NOW).is_ok());
+    // 600 left: over the 500 reserve, under the 750 floor.
+    b.set_pool_reading(Pool::Core, reading(600));
+    let e = b.admit_read("lane/new", Pool::Core, Class::Reader, true, NOW).unwrap_err();
+    let data = e.data.clone().unwrap();
+    assert_eq!(data["reason"], "github.budget.floor");
+    assert_eq!(data["pool"], "core");
+    assert_eq!(data["topSpender"], json!({"caller": "lane/loop", "calls": 30, "of": 31}));
+    assert!(e.message.contains("kept for merges"), "{}", e.message);
+    assert!(e.message.contains("lane/loop, 30 of 31 calls (96%)"), "{}", e.message);
+    assert!(b.admit_read("lane/new", Pool::Core, Class::MergeCritical, true, NOW).is_ok());
+    assert_eq!(b.reading(Pool::Core).unwrap().remaining, 599);
+    // The floor is the keyring's: an App token's read is not held to it.
+    assert!(b.admit_read("lane/new", Pool::Core, Class::Reader, false, NOW).is_ok());
+    // And the hard reserve holds merge-critical reads too.
+    b.set_pool_reading(Pool::Core, reading(HARD_RESERVE));
+    let e = b.admit_read("lane/new", Pool::Core, Class::MergeCritical, true, NOW).unwrap_err();
+    assert_eq!(e.data.unwrap()["reason"], "github.budget.pool");
+    assert!(e.message.contains("biggest spender of it on this Mac"), "{}", e.message);
+}
+
+#[test]
+fn the_ledger_counts_each_pool_by_caller_for_the_hour() {
+    let mut b = Budget::default();
+    b.set_readings(Readings { core: reading(5000), graphql: Some(reading(5000)) });
+    for _ in 0..3 {
+        b.admit_read("lane/a", Pool::Graphql, Class::Reader, true, NOW).unwrap();
+    }
+    b.admit_read("lane/b", Pool::Graphql, Class::Reader, true, NOW).unwrap();
+    b.admit_read("lane/b", Pool::Core, Class::Reader, true, NOW).unwrap();
+    b.admit_read("lane/c", Pool::Graphql, Class::Reader, true, NOW).unwrap();
+    let rows = b.ledger(NOW + 1);
+    let graphql = rows.iter().find(|r| r.pool == Pool::Graphql).unwrap();
+    assert_eq!(graphql.spent, 5);
+    assert_eq!(graphql.limit, Some(5000));
+    assert_eq!(
+        graphql.consumers,
+        vec![("lane/a".into(), 3), ("lane/b".into(), 1), ("lane/c".into(), 1)]
+    );
+    let core = rows.iter().find(|r| r.pool == Pool::Core).unwrap();
+    assert_eq!(core.consumers, vec![("lane/b".into(), 1)]);
+    let actions = rows.iter().find(|r| r.pool == Pool::Actions).unwrap();
+    assert_eq!((actions.spent, actions.limit, actions.top()), (0, None, None));
+    assert_eq!(core.to_json()["consumers"][0], json!({"caller": "lane/b", "calls": 1}));
+    // An hour on, it is empty again.
+    assert!(b.ledger(NOW + HOUR_MS).iter().all(|r| r.spent == 0));
+}
+
+#[test]
+fn a_single_pr_view_is_merge_critical() {
+    let cases: &[(&[&str], Class)] = &[
+        (&["pr", "view", "12", "--json=number,title", "--repo=o/r"], Class::MergeCritical),
+        (&["pr", "view", "12"], Class::MergeCritical),
+        (&["pr", "view", "--json=number"], Class::Reader),
+        (&["pr", "view", "lane/x"], Class::Reader),
+        (&["pr", "list", "--json", "number"], Class::Reader),
+        (&["repo", "view", "o/r", "--json=url"], Class::Reader),
+        (&["api", "repos/o/r/pulls/1"], Class::Reader),
+    ];
+    for (args, class) in cases {
+        assert_eq!(class_of(args), *class, "{args:?}");
+    }
 }
 
 #[test]
 fn the_hard_reserve_refuses_every_read() {
     let mut b = Budget::default();
     b.set_pool_reading(Pool::Core, reading(HARD_RESERVE));
-    let e = b.admit_read("lane/a", Pool::Core, true, NOW).unwrap_err();
+    let e = b.admit_read("lane/a", Pool::Core, Class::Reader, true, NOW).unwrap_err();
     assert_eq!(e.data.unwrap()["reason"], "github.budget.pool");
     // An App token's read draws from another pool.
-    assert!(b.admit_read("lane/a", Pool::Core, false, NOW).is_ok());
+    assert!(b.admit_read("lane/a", Pool::Core, Class::Reader, false, NOW).is_ok());
 }
 
 #[test]
@@ -50,20 +128,20 @@ fn reads_are_paced_across_callers() {
     let mut b = Budget::default();
     b.set_pool_reading(Pool::Core, reading(5000));
     for i in 0..PACE_PER_MINUTE {
-        assert!(b.admit_read(&format!("lane/{i}"), Pool::Core, true, NOW).is_ok());
+        assert!(b.admit_read(&format!("lane/{i}"), Pool::Core, Class::Reader, true, NOW).is_ok());
     }
-    let e = b.admit_read("lane/x", Pool::Core, true, NOW + 1).unwrap_err();
+    let e = b.admit_read("lane/x", Pool::Core, Class::Reader, true, NOW + 1).unwrap_err();
     assert_eq!(e.data.unwrap()["reason"], "github.budget.pace");
-    assert!(b.admit_read("lane/x", Pool::Core, true, NOW + MINUTE_MS).is_ok());
+    assert!(b.admit_read("lane/x", Pool::Core, Class::Reader, true, NOW + MINUTE_MS).is_ok());
 }
 
 #[test]
 fn no_reading_holds_every_caller_to_its_cap() {
     let mut b = Budget::default();
     for i in 0..CALLER_READS_PER_HOUR as u64 {
-        assert!(b.admit_read("lane/a", Pool::Core, true, NOW + i * 1000).is_ok());
+        assert!(b.admit_read("lane/a", Pool::Core, Class::Reader, true, NOW + i * 1000).is_ok());
     }
-    let e = b.admit_read("lane/a", Pool::Core, true, NOW + 700_000).unwrap_err();
+    let e = b.admit_read("lane/a", Pool::Core, Class::Reader, true, NOW + 700_000).unwrap_err();
     assert_eq!(e.data.unwrap()["reason"], "github.budget.caller");
 }
 
@@ -91,12 +169,12 @@ fn each_read_is_judged_against_the_pool_it_spends() {
     let mut b = Budget::default();
     b.set_readings(Readings { core: reading(4000), graphql: Some(reading(HARD_RESERVE - 1)) });
     // GraphQL spent: a `--json` view is refused, naming the pool; a REST read still runs.
-    let e = b.admit_read("lane/a", Pool::Graphql, true, NOW).unwrap_err();
+    let e = b.admit_read("lane/a", Pool::Graphql, Class::Reader, true, NOW).unwrap_err();
     let data = e.data.unwrap();
     assert_eq!(data["reason"], "github.budget.pool");
     assert_eq!(data["pool"], "graphql");
     assert!(e.message.contains("graphql pool"), "{}", e.message);
-    assert!(b.admit_read("lane/a", Pool::Core, true, NOW).is_ok());
+    assert!(b.admit_read("lane/a", Pool::Core, Class::Reader, true, NOW).is_ok());
     // Only the pool a read spends is counted down.
     assert_eq!(b.reading(Pool::Core).unwrap().remaining, 3999);
     assert_eq!(b.reading(Pool::Graphql).unwrap().remaining, HARD_RESERVE - 1);
@@ -106,10 +184,10 @@ fn each_read_is_judged_against_the_pool_it_spends() {
 fn the_actions_counter_is_held_to_core_until_its_own_reading() {
     let mut b = Budget::default();
     b.set_readings(Readings { core: reading(HARD_RESERVE), graphql: Some(reading(5000)) });
-    let e = b.admit_read("lane/a", Pool::Actions, true, NOW).unwrap_err();
+    let e = b.admit_read("lane/a", Pool::Actions, Class::Reader, true, NOW).unwrap_err();
     assert_eq!(e.data.unwrap()["pool"], "core", "no Actions reading yet: core's");
     b.set_pool_reading(Pool::Actions, reading(3000));
-    assert!(b.admit_read("lane/a", Pool::Actions, true, NOW).is_ok());
+    assert!(b.admit_read("lane/a", Pool::Actions, Class::Reader, true, NOW).is_ok());
     assert_eq!(b.reading(Pool::Actions).unwrap().remaining, 2999);
     assert_eq!(b.reading(Pool::Core).unwrap().remaining, HARD_RESERVE);
 }
@@ -121,9 +199,9 @@ fn a_stale_graphql_reading_holds_callers_to_their_cap_not_core() {
     old.read_ms = NOW - READING_TTL_MS - 1;
     b.set_readings(Readings { core: reading(5000), graphql: Some(old) });
     for i in 0..CALLER_READS_PER_HOUR as u64 {
-        assert!(b.admit_read("lane/a", Pool::Graphql, true, NOW + i * 400).is_ok());
+        assert!(b.admit_read("lane/a", Pool::Graphql, Class::Reader, true, NOW + i * 400).is_ok());
     }
-    let e = b.admit_read("lane/a", Pool::Graphql, true, NOW + 300_000).unwrap_err();
+    let e = b.admit_read("lane/a", Pool::Graphql, Class::Reader, true, NOW + 300_000).unwrap_err();
     assert_eq!(e.data.unwrap()["reason"], "github.budget.caller");
 }
 

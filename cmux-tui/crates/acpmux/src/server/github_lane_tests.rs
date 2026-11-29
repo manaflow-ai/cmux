@@ -22,6 +22,7 @@ fn only_what_never_ran_or_is_safe_twice_moves_to_the_next_owner() {
             "client.busy",
             "github.busy",
             "github.budget.pool",
+            "github.budget.floor",
             "github.budget.pace",
         ] {
             assert_eq!(failover(&r, &err(not_run)), Next::Try, "{action:?} {not_run}");

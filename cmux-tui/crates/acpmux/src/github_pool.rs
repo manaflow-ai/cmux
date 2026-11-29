@@ -18,8 +18,15 @@
 //!   is not judged against the keyring's.
 //! - The floor is `FLOOR_SHARE` of the limit scaled by how much of the hour is left before the
 //!   reset, never under `FLOOR_MIN_SHARE` of it; under `HARD_RESERVE` remaining, no read runs.
+//! - The floor is the merge reserve ([`Class`], [`class_of`]): under it a plain read stops, while a
+//!   merge-critical one (a single `gh pr view N`, the read a landing makes before it merges) still
+//!   runs down to `HARD_RESERVE`.
 //! - A caller (the lane peer and its session) gets `CALLER_READS_PER_HOUR` reads in a rolling hour,
-//!   counted always and enforced while the pool is under its floor or has no fresh reading.
+//!   counted always and enforced while the pool has no fresh reading or (for merge-critical reads,
+//!   with `MERGE_CRITICAL_EXTRA_PER_HOUR` more) is under its floor: a loop of `gh pr view N` is
+//!   still a loop.
+//! - Every read is kept in a per-pool ledger ([`Budget::ledger`]): who spent how much of each pool
+//!   in the last hour. A `pool` or `floor` refusal names the biggest spender of that pool.
 //! - Reads from every caller together start at most `PACE_PER_MINUTE` a minute.
 //! - A refusal is `-32044` and names who is over (the caller or the pool), the reading, and when
 //!   to ask again, spread over `RETRY_SPREAD` by caller so refused lanes do not all come back in
@@ -34,6 +41,7 @@ use crate::rpc::RpcError;
 
 pub const CALLER_READS_PER_HOUR: usize = 600;
 pub const PACE_PER_MINUTE: usize = 170;
+pub const MERGE_CRITICAL_EXTRA_PER_HOUR: usize = 60;
 pub const HARD_RESERVE: u64 = 500;
 pub const FLOOR_SHARE: f64 = 0.15;
 pub const FLOOR_MIN_SHARE: f64 = 0.02;
@@ -122,6 +130,26 @@ fn api_path<'a>(words: &[&'a str]) -> &'a str {
     ""
 }
 
+/// How much of a pool a read may spend: a plain read stops at the floor (the merge reserve); a
+/// merge-critical one runs down to `HARD_RESERVE`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Class {
+    Reader,
+    MergeCritical,
+}
+
+/// The class of `gh ARGS`: a single `gh pr view N` (what a landing reads before `gh pr merge`)
+/// is merge-critical; every other read is a reader.
+pub fn class_of<S: AsRef<str>>(args: &[S]) -> Class {
+    let words: Vec<&str> = args.iter().map(AsRef::as_ref).collect();
+    match words.as_slice() {
+        ["pr", "view", n, ..] if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => {
+            Class::MergeCritical
+        }
+        _ => Class::Reader,
+    }
+}
+
 /// One pool as `gh api rate_limit` (or an Actions answer's headers) last said it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Reading {
@@ -157,10 +185,34 @@ pub struct Readings {
     pub graphql: Option<Reading>,
 }
 
-/// Every caller's reads in the last hour and every read in the last minute.
+/// One pool's last hour on this Mac: its limit (from the last reading, if any), the reads it let
+/// in, and who spent them, most first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PoolLedger {
+    pub pool: Pool,
+    pub limit: Option<u64>,
+    pub spent: usize,
+    pub consumers: Vec<(String, usize)>,
+}
+
+impl PoolLedger {
+    pub fn to_json(&self) -> Value {
+        let consumers: Vec<Value> =
+            self.consumers.iter().map(|(c, n)| json!({"caller": c, "calls": n})).collect();
+        json!({"pool": self.pool.name(), "limit": self.limit, "spent": self.spent, "consumers": consumers})
+    }
+
+    /// The biggest spender, as `(caller, calls)`.
+    pub fn top(&self) -> Option<(&str, usize)> {
+        self.consumers.first().map(|(c, n)| (c.as_str(), *n))
+    }
+}
+
+/// Every caller's reads in the last hour (when, and which pool each spent) and every read in the
+/// last minute.
 #[derive(Default)]
 pub struct Budget {
-    callers: HashMap<String, VecDeque<u64>>,
+    callers: HashMap<String, VecDeque<(u64, Pool)>>,
     minute: VecDeque<u64>,
     readings: HashMap<Pool, Reading>,
 }
@@ -195,12 +247,51 @@ impl Budget {
         }
     }
 
-    /// Whether `caller` may start a read from `pool` now (`pooled`: it runs with the login the
-    /// readings are of); a read let in is counted against that pool.
+    /// Each pool's last hour: what every caller spent of it, most first (ties by name).
+    pub fn ledger(&self, now_ms: u64) -> Vec<PoolLedger> {
+        Pool::ALL
+            .iter()
+            .map(|&pool| {
+                let mut consumers: Vec<(String, usize)> = self
+                    .callers
+                    .iter()
+                    .map(|(c, w)| {
+                        let n = w
+                            .iter()
+                            .filter(|(t, p)| *p == pool && now_ms.saturating_sub(*t) < HOUR_MS)
+                            .count();
+                        (c.clone(), n)
+                    })
+                    .filter(|(_, n)| *n > 0)
+                    .collect();
+                consumers.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+                PoolLedger {
+                    pool,
+                    limit: self.readings.get(&pool).map(|r| r.limit),
+                    spent: consumers.iter().map(|(_, n)| n).sum(),
+                    consumers,
+                }
+            })
+            .collect()
+    }
+
+    fn pool_ledger(&self, pool: Pool, now_ms: u64) -> PoolLedger {
+        // `ledger` has a row for every pool; the empty row only keeps this panic-free.
+        self.ledger(now_ms).into_iter().find(|l| l.pool == pool).unwrap_or(PoolLedger {
+            pool,
+            limit: None,
+            spent: 0,
+            consumers: Vec::new(),
+        })
+    }
+
+    /// Whether `caller` may start a read of `class` from `pool` now (`pooled`: it runs with the
+    /// login the readings are of); a read let in is counted against that pool.
     pub fn admit_read(
         &mut self,
         caller: &str,
         pool: Pool,
+        class: Class,
         pooled: bool,
         now_ms: u64,
     ) -> Result<(), RpcError> {
@@ -213,36 +304,50 @@ impl Budget {
         if let Some(r) = reading
             && r.remaining <= HARD_RESERVE
         {
-            return Err(refusal("pool", on, caller, Some(r), r.reset_ms.max(now_ms), now_ms));
+            let top = self.pool_ledger(on, now_ms);
+            return Err(
+                refusal("pool", on, caller, Some(r), r.reset_ms.max(now_ms), now_ms).with_top(&top)
+            );
         }
         if self.minute.len() >= PACE_PER_MINUTE {
             let next = self.minute.front().map_or(now_ms, |t| t + MINUTE_MS);
             return Err(refusal("pace", on, caller, reading, next, now_ms));
         }
-        let near_floor = match reading {
-            Some(r) => r.remaining < r.floor(now_ms),
-            // No fresh reading of the pool this read draws from: hold every caller to its cap.
-            None => true,
+        let under_floor = reading.is_some_and(|r| r.remaining < r.floor(now_ms));
+        // Under the floor (the merge reserve) a plain read stops; a merge-critical one runs on.
+        if under_floor
+            && class == Class::Reader
+            && let Some(r) = reading
+        {
+            let top = self.pool_ledger(on, now_ms);
+            return Err(refusal("floor", on, caller, Some(r), r.reset_ms.max(now_ms), now_ms)
+                .with_top(&top));
+        }
+        // No fresh reading of the pool this read draws from: hold every caller to its cap.
+        let capped = under_floor || reading.is_none();
+        let cap = match class {
+            Class::Reader => CALLER_READS_PER_HOUR,
+            Class::MergeCritical => CALLER_READS_PER_HOUR + MERGE_CRITICAL_EXTRA_PER_HOUR,
         };
         if !self.callers.contains_key(caller) && self.callers.len() >= CALLERS_MAX {
             let oldest = self
                 .callers
                 .iter()
-                .min_by_key(|(_, w)| w.back().copied().unwrap_or(0))
+                .min_by_key(|(_, w)| w.back().map_or(0, |(t, _)| *t))
                 .map(|(k, _)| k.clone());
             if let Some(k) = oldest {
                 self.callers.remove(&k);
             }
         }
         let window = self.callers.entry(caller.to_owned()).or_default();
-        while window.front().is_some_and(|t| now_ms.saturating_sub(*t) >= HOUR_MS) {
+        while window.front().is_some_and(|(t, _)| now_ms.saturating_sub(*t) >= HOUR_MS) {
             window.pop_front();
         }
-        if near_floor && window.len() >= CALLER_READS_PER_HOUR {
-            let next = window.front().map_or(now_ms, |t| t + HOUR_MS);
+        if capped && window.len() >= cap {
+            let next = window.front().map_or(now_ms, |(t, _)| t + HOUR_MS);
             return Err(refusal("caller", on, caller, reading, next, now_ms));
         }
-        window.push_back(now_ms);
+        window.push_back((now_ms, pool));
         self.minute.push_back(now_ms);
         // A read spends one from its pool: until the next reading, count it down.
         if let Some(r) = held.and_then(|(p, _)| self.readings.get_mut(&p)) {
@@ -260,7 +365,7 @@ fn spread(caller: &str) -> u64 {
     h % RETRY_SPREAD_MS
 }
 
-/// `-32044`: `over` is `caller`, `pace` or `pool`. Only a `caller` refusal stays on this caller:
+/// `-32044`: `over` is `caller`, `pace`, `floor` or `pool`. Only a `caller` refusal stays on this caller:
 /// another Mac's pool may still serve a `pool` or `pace` one (`server/github_lane.rs`; the lane's own per-session cap on running actions is `github_budget.rs`).
 fn refusal(
     over: &str,
@@ -280,6 +385,11 @@ fn refusal(
             "the Mac started {PACE_PER_MINUTE} GitHub reads this minute; ask again in {}s",
             retry_ms / 1000
         ),
+        "floor" => format!(
+            "the Mac's GitHub {} pool is under its floor, kept for merges (a single `gh pr view N` still runs); ask again in {}s",
+            pool.name(),
+            retry_ms / 1000
+        ),
         _ => format!(
             "the Mac's GitHub {} pool is down to its last {HARD_RESERVE} calls, kept for pushes and merges; ask again in {}s",
             pool.name(),
@@ -296,14 +406,42 @@ fn refusal(
     }))
 }
 
+trait WithTop {
+    fn with_top(self, ledger: &PoolLedger) -> Self;
+}
+
+impl WithTop for RpcError {
+    /// A `pool` or `floor` refusal names who spent the pool: "; the biggest spender of it on this
+    /// Mac in the last hour: CALLER, N of M calls (P%)".
+    fn with_top(mut self, ledger: &PoolLedger) -> Self {
+        let Some((caller, calls)) = ledger.top() else { return self };
+        let of = ledger.spent.max(1);
+        self.message.push_str(&format!(
+            "; the biggest spender of it on this Mac in the last hour: {caller}, {calls} of {of} calls ({}%)",
+            calls * 100 / of
+        ));
+        if let Some(Value::Object(data)) = self.data.as_mut() {
+            data.insert("topSpender".into(), json!({"caller": caller, "calls": calls, "of": of}));
+        }
+        self
+    }
+}
+
 static BUDGET: LazyLock<Mutex<Budget>> = LazyLock::new(Default::default);
 /// One `gh api rate_limit` at a time.
 static READER: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(Default::default);
 
-/// The Mac's gate for one read by `caller` (`peer/session`) from `pool` that runs with `login`.
+/// This Mac's per-pool ledger now ([`Budget::ledger`]).
+pub fn ledger() -> Vec<PoolLedger> {
+    BUDGET.lock().unwrap_or_else(|e| e.into_inner()).ledger(crate::store::now_ms())
+}
+
+/// The Mac's gate for one read of `class` by `caller` (`peer/session`) from `pool` that runs with
+/// `login`.
 pub async fn admit(
     caller: &str,
     pool: Pool,
+    class: Class,
     login: &crate::github_app_token::Source,
 ) -> Result<(), RpcError> {
     let pooled = login.token().is_none();
@@ -313,6 +451,7 @@ pub async fn admit(
     BUDGET.lock().unwrap_or_else(|e| e.into_inner()).admit_read(
         caller,
         pool,
+        class,
         pooled,
         crate::store::now_ms(),
     )

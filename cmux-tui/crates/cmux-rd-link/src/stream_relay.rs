@@ -190,8 +190,8 @@ impl StreamRelay {
             if let Some(e) = self.tcp.take_error().map_err(|e| e.to_string())? {
                 return Err(format!("connect: {e}"));
             }
-            match self.tcp.peer_addr() {
-                Ok(_) => {
+            match sys::stream_connected(&self.tcp) {
+                Ok(true) => {
                     self.phase = Phase::Open { deadline_us };
                     if let Some(name) = self.tls_name.clone() {
                         let mut tls = rustls::ClientConnection::new(tls_config()?, name)
@@ -200,8 +200,10 @@ impl StreamRelay {
                         self.tls = Some(Box::new(tls));
                     }
                 }
-                Err(_) if now_us >= deadline_us => return Err("connect timed out".to_owned()),
-                Err(_) => return Ok(()),
+                Ok(false) | Err(_) if now_us >= deadline_us => {
+                    return Err("connect timed out".to_owned());
+                }
+                Ok(false) | Err(_) => return Ok(()),
             }
         }
         if !self.is_ready() && self.deadline_us().is_some_and(|at| now_us >= at) {
