@@ -1218,8 +1218,8 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
         Command::DaemonFelt => crate::cli::daemon_felt::run(json_out).await,
         Command::DaemonWatchdogHold => crate::cli::watchdog_hold::run().await,
         Command::DaemonPlacement { message } => crate::cli::daemon_placement::run(&message).await,
-        Command::DaemonStats { by, since, top } => {
-            crate::cli::daemon_stats::run(by, &since, top, json_out).await
+        Command::DaemonStats { by, sort, since, top } => {
+            crate::cli::daemon_stats::run(by, sort, &since, top, json_out).await
         }
         #[cfg(unix)]
         Command::DaemonPrune { apply } => crate::daemon::prune::run_command(apply, json_out).await,

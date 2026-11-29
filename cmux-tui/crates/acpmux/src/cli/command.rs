@@ -1273,6 +1273,9 @@ pub enum Command {
     DaemonStats {
         #[arg(long, value_enum, default_value_t = crate::cli::daemon_stats::By::Caller)]
         by: crate::cli::daemon_stats::By,
+        /// Order rows by request count or by handler busy time.
+        #[arg(long, value_enum, default_value_t = crate::cli::daemon_stats::Sort::Requests)]
+        sort: crate::cli::daemon_stats::Sort,
         #[arg(long, default_value = "60s")]
         since: String,
         #[arg(long, default_value_t = 20)]
@@ -1545,6 +1548,9 @@ pub enum DaemonCmd {
         /// One row per caller (with its busiest methods) or per method.
         #[arg(long, value_enum, default_value_t = crate::cli::daemon_stats::By::Caller)]
         by: crate::cli::daemon_stats::By,
+        /// Order rows by request count or by handler busy time.
+        #[arg(long, value_enum, default_value_t = crate::cli::daemon_stats::Sort::Requests)]
+        sort: crate::cli::daemon_stats::Sort,
         /// The window, e.g. 60s, 5m or 10m (at most 10m).
         #[arg(long, default_value = "60s")]
         since: String,
@@ -1964,7 +1970,9 @@ pub fn flatten(c: Command) -> Command {
             DaemonCmd::ExpectRelaunch { within, reason } => {
                 Command::DaemonExpectRelaunch { within, reason }
             }
-            DaemonCmd::Stats { by, since, top } => Command::DaemonStats { by, since, top },
+            DaemonCmd::Stats { by, sort, since, top } => {
+                Command::DaemonStats { by, sort, since, top }
+            }
             DaemonCmd::HeapDump { start, stop, top } => {
                 Command::DaemonHeapDump { start, stop, top }
             }
