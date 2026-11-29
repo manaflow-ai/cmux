@@ -39,15 +39,17 @@ package final class ChildProcess: Sendable {
 
     /// A bounded secret is fed after launch (``PipeFeed``); inherited Native sockets use start(inheritedInput:).
     /// `stderrLog` also keeps the child's stderr in that file (never its stdin or stdout).
+    /// `unboundedStderr`: ``stderrLines`` keeps every line until it is read instead of the newest 256 (the carrier
+    /// hub's lines are many sessions' answers, and a dropped one leaves a connect waiting out its deadline).
     package init(executable: URL, arguments: [String], environment: [String: String] = ProcessInfo.processInfo.environment,
-                 input: Data? = nil, stderrLog: URL? = nil) {
+                 input: Data? = nil, stderrLog: URL? = nil, unboundedStderr: Bool = false) {
         self.executable = executable
         self.arguments = arguments
         self.environment = environment
         self.input = input
         self.stderrLog = stderrLog
         (lines, continuation) = AsyncStream.makeStream(of: String.self, bufferingPolicy: .bufferingNewest(256))
-        (stderrLines, stderrContinuation) = AsyncStream.makeStream(of: String.self, bufferingPolicy: .bufferingNewest(256))
+        (stderrLines, stderrContinuation) = AsyncStream.makeStream(of: String.self, bufferingPolicy: unboundedStderr ? .unbounded : .bufferingNewest(256))
     }
 
     /// Starts the child with a stdin this process holds open until ``closeInput()`` (or its own exit):
