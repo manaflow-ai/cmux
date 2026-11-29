@@ -76,6 +76,20 @@ export const holdReleases = (hold: string | undefined, sha: string | undefined):
 export const holdPinned = (hold: string | undefined): string | undefined => /^released:([0-9a-f]{40})$/.exec(hold ?? "")?.[1]
 /** A hold value as safe log text: no workflow commands, no newlines. */
 export const holdText = (v: string | undefined) => (v ?? "<unset>").replace(/[^A-Za-z0-9 ._()'-]/g, "?").slice(0, 120)
+/**
+ * A hold with no end is stale (hq docs/handbook/hold-waits-for-absent-person.md): a hand-set value with no
+ * `until:<ISO>`, or one whose until has passed, held production 52 h on 11-25..28 while everyone waited for the
+ * person they guessed set it. Reporting only: the hold still holds; this names it so someone clears it.
+ * Returns the reason, or undefined (off, a one-shot release, or an until still ahead).
+ */
+export const holdStale = (hold: string | undefined, now: number): string | undefined => {
+  if (holdOff(hold) || holdPinned(hold)) return undefined
+  const until = /\buntil:(\d{4}-\d{2}-\d{2}T[0-9:.]+Z)/.exec(hold ?? "")?.[1]
+  const at = until ? Date.parse(until) : NaN
+  if (!until || Number.isNaN(at)) return `hold "${holdText(hold)}" names no end (until:<ISO>); a hold with no end is stale: clear CMUX_NEXT_PRODUCTION_HOLD or give it an until`
+  if (at <= now) return `hold "${holdText(hold)}" ended at ${until}; clear CMUX_NEXT_PRODUCTION_HOLD`
+  return undefined
+}
 /** G1: a candidate's staging deploy must be this old, with no red staging deploy after it in that window. */
 export const SOAK_MINUTES = 60
 /** At most one promotion per this many hours. */
@@ -380,7 +394,8 @@ export const stagingRunsGraphql = async (limit = 30): Promise<Array<StagingRun>>
   let after: string | null = null
   let listed = 0
   for (let page = 0; page < GRAPHQL_RUN_PAGES && listed < limit; page++) {
-    const runs = (await ghGraphql(STAGING_RUNS_QUERY, { id: BACKEND_WORKFLOW_NODE, after }))?.node?.runs
+    // Annotated: `after` is read in this initializer and assigned from `runs` below (TS7022 otherwise).
+    const runs: any = (await ghGraphql(STAGING_RUNS_QUERY, { id: BACKEND_WORKFLOW_NODE, after }))?.node?.runs
     if (!runs) throw new Error("GitHub GraphQL: backend.yml's runs are missing")
     for (const run of runs.nodes as Array<any>) {
       const suite = run?.checkSuite
@@ -541,7 +556,11 @@ export const main = async (argv: ReadonlyArray<string>): Promise<number> => {
     }
     const pinned = holdPinned(holdValue)
     // G6 first: a hold a person set stops everything, even the reads. A one-shot release names its one commit.
-    if (!holdOff(holdValue) && !pinned) return hold("G6", `hold switch: ${holdText(holdValue)}`)
+    if (!holdOff(holdValue) && !pinned) {
+      const staleHold = holdStale(holdValue, Date.now())
+      if (staleHold) console.log(`prod-promote: STALE HOLD ${staleHold}`)
+      return hold("G6", `hold switch: ${holdText(holdValue)}`)
+    }
     if (pinned && asked !== undefined && asked !== pinned) return hold("G6", `the hold releases only ${pinned.slice(0, 12)}, not ${asked.slice(0, 12)}`)
     const want = asked ?? pinned
     const now = Date.now()
@@ -654,6 +673,9 @@ export const main = async (argv: ReadonlyArray<string>): Promise<number> => {
       else [state, reason] = ["unknown", "no green staging run in the window to compare with"]
     }
     const stale = state !== "current" && state !== "unknown"
+    // A stale production behind a hold with no end: name the hold, so the issue reaches someone who clears it.
+    const staleHold = stale ? holdStale(process.env.CMUX_NEXT_PRODUCTION_HOLD, now) : undefined
+    if (staleHold) [state, reason] = [`${state}:hold-stale`, `${reason}; ${staleHold}`]
     console.log(`prod-promote: ${stale ? "STALE" : state.toUpperCase()} ${reason}`)
     if (rest.includes("--issue")) {
       const marker = `<!-- prod-stale state: ${state} -->`

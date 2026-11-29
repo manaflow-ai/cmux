@@ -345,9 +345,12 @@ cmd_all() {
     if [[ -f "$tui/crates/cmux-launch-preread/Cargo.toml" ]]; then
       preread_group=("cmux-launch-preread" "cd $(q "$tui") && $build -p cmux-launch-preread --bin cmux-launch-preread")
     fi
+    # cmux-tui leads: cargo-groups.sh gives group 1 the critical path's tokens and the others one
+    # each, and with the preread first (4 s) the cmux-tui group built at one token for 80 min of a
+    # 95 min leg (job 141196300186, 2026-11-29).
     "$repo_root/scripts/ci/cargo-groups.sh" "$target_dir" "$t" \
-      ${preread_group[@]+"${preread_group[@]}"} \
       "cmux-tui cmux-tui-hook cmux-tui-host" "cd $(q "$tui") && $stamps $build -p cmux-tui --bin cmux-tui --bin cmux-tui-hook --bin cmux-tui-host" \
+      ${preread_group[@]+"${preread_group[@]}"} \
       "cmux-holder" "cd $(q "$tui") && $stamps $build -p cmux-holder --bin cmux-holder" \
       "cmux-app-host" "cd $(q "$tui") && $stamps $build -p cmux-app-host --bin cmux-app-host" \
       "cmux-browser-host" "cd $(q "$tui") && CMUX_BUILD_SHA=$(q "$sha") $build -p cmux-browser-host --bin cmux-browser-host" \
@@ -355,7 +358,8 @@ cmd_all() {
       "cmux-agent-screen-detection" "cd $(q "$tui") && $build --manifest-path bindings/examples/rust-agent-screen-detection/Cargo.toml" \
       "cmux-relay" "cd $(q "$tui") && $stamps $build -p cmux-relay --bin cmux-relay" \
       "chatmux-relay" "cd $(q "$tui") && $stamps $build -p chatmux-relay --bin chatmux-relay" \
-      "acpmux-standalone" "cd $(q "$tui") && $stamps $build -p acpmux-standalone --bin acpmux-standalone $("$repo_root/scripts/ci/acpmux-build-features.sh" "$tui/crates/acpmux/Cargo.toml" "$t" acpmux)"
+      "acpmux-standalone" "cd $(q "$tui") && $stamps $build -p acpmux-standalone --bin acpmux-standalone $("$repo_root/scripts/ci/acpmux-build-features.sh" "$tui/crates/acpmux/Cargo.toml" "$t" acpmux)" \
+      ${preread_group[@]+"${preread_group[@]}"}
     echo "all $t: $(( $(date +%s) - start )) s"
     local r="$target_dir/$t/release"
     # acpmux-standalone is acpmux with its build id stamped in this binary only, so a new commit
@@ -493,15 +497,19 @@ cmd_ffi() {
   # Same settings as scripts/cmux-next/build-app-ffi.sh.
   export CARGO_TARGET_DIR="$out/cargo" CARGO_PROFILE_RELEASE_LTO=fat
   export LIBSQLITE3_FLAGS="${LIBSQLITE3_FLAGS:+$LIBSQLITE3_FLAGS }-DSQLITE_WITHOUT_ZONEMALLOC"
-  for h in "$crates/cmux-rd-ffi/include/cmux_rd_ffi.h" "$crates/cmux-layout-reducer-ffi/include/cmux_layout_reducer_ffi.h" "$crates/cmux-palette-ranker/include/cmux_palette_ranker.h"; do
-    grep -oE '\bcmux_[a-z0-9_]+\(' "$h" | tr -d '(' | sort -u | sed 's/^/_/'
-  done | sort -u > "$out/work/exports.txt"
+  # The Mac build's own export list: a copy of its header list here drifted to 3 of its headers.
+  "$repo_root/scripts/cmux-next/build-app-ffi.sh" --list-exports > "$out/work/exports.txt"
   for t in "${TARGETS[@]}"; do
     use_target "$t" 14.0
     (cd "$crates/cmux-app-ffi" && cargo build --locked --release --target "$t")
     "$LLVM_BIN/clang" --target="$(arch_of "$t")-apple-macos14.0" -isysroot "$SYSROOT" --ld-path="$ct-ld" -r -nostdlib \
       -Wl,-force_load,"$CARGO_TARGET_DIR/$t/release/libcmux_app_ffi.a" \
-      -Wl,-exported_symbols_list,"$out/work/exports.txt" -o "$out/work/$t.o"
+      -Wl,-exported_symbols_list,"$out/work/exports.txt" -o "$out/work/$t.ld.o"
+    # cctools-port ld64 keeps the Rust objects' embedded bitcode (__LLVM) in the ld -r output; Apple's ld
+    # drops it. Left in, llvm-nm reads the bitcode instead of the Mach-O symbol table (no _cmux_ exports).
+    # Not cctools bitcode_strip: it relinks and leaves an undefined external _rust_eh_personality.
+    "$LLVM_BIN/llvm-objcopy" --remove-section=__LLVM,__bitcode --remove-section=__LLVM,__cmdline \
+      "$out/work/$t.ld.o" "$out/work/$t.o"
     "$ct-libtool" -static -o "$out/slices/$t.a" "$out/work/$t.o"
     libs+=("$out/slices/$t.a")
   done

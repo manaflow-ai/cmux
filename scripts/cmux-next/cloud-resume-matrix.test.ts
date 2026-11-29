@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, test } from "bun:test";
 import type { ProviderAdapter } from "./resume-slo-provider.ts";
 import { cliExecResult } from "./cloud-journey.ts";
@@ -115,7 +116,7 @@ describe("listedMachine (run 45174448964: `vm_... missing from 49 machines` on a
     const list = async (p: any) => { seen.push(p); return p.cursor ? { machines: rows(49, 52) } : { machines: rows(0, 49), next_cursor: "c2" }; };
     const r = await listedMachine("vm_51", list, async () => { throw new Error("not asked"); });
     expect(r.detail).toBe("52 machines");
-    expect(seen).toEqual([{ limit: 100 }, { limit: 100, cursor: "c2" }]);
+    expect(seen).toEqual([{ limit: 25 }, { limit: 25, cursor: "c2" }]);
   });
   test("a capped page with no cursor: confirmed by cloud.machine.get, the cap named", async () => {
     const r = await listedMachine("vm_51", async () => ({ machines: rows(0, 49) }), async (id: string) => ({ id, status: "running", size: { cpu: 2 } }));
@@ -353,4 +354,14 @@ describe("the resume arm's route (run 45389803263: every resume sample read HTTP
     const e = await matrix.resumeRouteCall("https://platform.example", "vm_1", auth, answering(409, { code: "machine.conflict" })).catch((x: Error) => x);
     expect(armUnavailable((e as Error).message)).toBe(false);
   });
+});
+
+test("a hold signs in again before its read: a 3600 s hold outlives the hour-long Stack token (runs 46183236460, 46183263817 read `unread` 7 of 7)", () => {
+  const src = readFileSync(new URL("./cloud-resume-matrix.ts", import.meta.url), "utf8");
+  const hold = src.indexOf("await sleep(pause_s * 1000);");
+  const refresh = src.indexOf("await deps.refreshAuth?.();", hold);
+  const read = src.indexOf("pause did not hold", hold);
+  expect(hold).toBeGreaterThan(0);
+  expect(refresh).toBeGreaterThan(hold);
+  expect(refresh).toBeLessThan(read);
 });

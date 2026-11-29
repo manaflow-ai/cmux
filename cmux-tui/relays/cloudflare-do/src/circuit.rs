@@ -32,6 +32,24 @@ const ACTIVE_CIRCUIT_STORAGE_KEY: &str = "active-circuit-v1";
 const RELEASE_RETRY_MS: u64 = 5_000;
 const CLOSE_POLICY: u16 = 1008;
 
+/// The slot lease a closing circuit socket leaves unjoined, as `(slot, circuit)`: the socket joined (its
+/// ticket verified, so its `relay` names the slot) but the circuit never reached `Ready`, and no other
+/// socket on the circuit has joined. Before this, only a `Ready` circuit's close told the slot, so an
+/// opener that joined and gave up (its daemon's join failed: a 429, a rejected operation, a WebSocket
+/// error) held one of the slot's pending places until the join ticket's deadline, and a burst of
+/// those filled the slot (`slot-circuit-capacity`) for every other opener.
+fn unjoined_lease_to_release(
+    closing: &CircuitAttachment,
+    other_joined: bool,
+) -> Option<(String, CircuitId)> {
+    if closing.phase != CircuitPhase::Joined || other_joined {
+        return None;
+    }
+    let relay = closing.relay.as_ref()?;
+    let circuit = relay.circuit.clone()?;
+    Some((relay.slot.clone(), circuit))
+}
+
 fn has_live_ready_pair(
     sockets: impl IntoIterator<Item = (u16, CircuitPhase, u64)>,
     now_ms: u64,
@@ -264,6 +282,30 @@ impl RelayCircuit {
         active.renew_at_ms = now_ms.saturating_add(ACTIVE_CIRCUIT_RENEW_MS);
         active.lease_expires_ms = now_ms.saturating_add(ACTIVE_CIRCUIT_LEASE_MS);
         self.state.storage().put(ACTIVE_CIRCUIT_STORAGE_KEY, active).await
+    }
+
+    /// Whether a socket other than `socket` on this circuit has joined (or is ready).
+    fn other_joined(&self, socket: &WebSocket) -> bool {
+        self.state
+            .get_websockets()
+            .into_iter()
+            .filter(|candidate| candidate != socket)
+            .filter(|candidate| websocket_is_open(candidate.as_ref().ready_state()))
+            .filter_map(|candidate| Self::attachment(&candidate).ok())
+            .any(|candidate| candidate.phase != CircuitPhase::Pending)
+    }
+
+    /// Frees the slot's pending place for a circuit whose joined socket closed before its peer joined
+    /// (`unjoined_lease_to_release`). A failed notice only logs: the slot's own join deadline still
+    /// frees the place.
+    async fn release_unjoined_slot_circuit(&self, socket: &WebSocket, closing: &CircuitAttachment) {
+        let Some((slot, circuit)) = unjoined_lease_to_release(closing, self.other_joined(socket))
+        else {
+            return;
+        };
+        if let Err(error) = self.notify_slot(&slot, &circuit, "release").await {
+            worker::console_error!("RelayCircuit unjoined release notification failed: {error}");
+        }
     }
 
     async fn release_slot_circuit(&self) {
@@ -579,6 +621,10 @@ impl DurableObject for RelayCircuit {
 
     async fn fetch(&self, request: Request) -> Result<Response> {
         // The slot creating this circuit near itself before either Join (`crate::placement`).
+        // The staging far-viewer probe (`crate::diag`); `None` unless it is on.
+        if let Some(response) = crate::diag::handle_internal(&request, &self.env).await? {
+            return Ok(response);
+        }
         if request.method() == Method::Post && request.path() == crate::placement::PLACE_PATH {
             return Response::empty().map(|response| response.with_status(204));
         }
@@ -682,193 +728,33 @@ impl DurableObject for RelayCircuit {
         _reason: String,
         _was_clean: bool,
     ) -> Result<()> {
-        let was_ready = Self::attachment(&socket)
-            .is_ok_and(|attachment| attachment.phase == CircuitPhase::Ready);
+        let attachment = Self::attachment(&socket).ok();
+        let was_ready =
+            attachment.as_ref().is_some_and(|attachment| attachment.phase == CircuitPhase::Ready);
         self.close_peer(&socket, "circuit peer disconnected");
         if was_ready {
             self.release_slot_circuit().await;
+        } else if let Some(attachment) = attachment.as_ref() {
+            self.release_unjoined_slot_circuit(&socket, attachment).await;
         }
         Ok(())
     }
 
     async fn websocket_error(&self, socket: WebSocket, error: worker::Error) -> Result<()> {
         worker::console_error!("RelayCircuit WebSocket error: {error}");
-        let was_ready = Self::attachment(&socket)
-            .is_ok_and(|attachment| attachment.phase == CircuitPhase::Ready);
+        let attachment = Self::attachment(&socket).ok();
+        let was_ready =
+            attachment.as_ref().is_some_and(|attachment| attachment.phase == CircuitPhase::Ready);
         self.close_peer(&socket, "circuit peer failed");
         if was_ready {
             self.release_slot_circuit().await;
+        } else if let Some(attachment) = attachment.as_ref() {
+            self.release_unjoined_slot_circuit(&socket, attachment).await;
         }
         Ok(())
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use std::cell::{Cell, RefCell};
-
-    use super::*;
-    use crate::attachment::OutboundQueue;
-    use crate::forward::{
-        CLOSE_OVERLOADED, MAX_OUTBOUND_QUEUE_BYTES, MAX_OUTBOUND_QUEUE_FRAMES, OutboundQueueError,
-    };
-
-    #[test]
-    fn active_release_record_survives_hibernation_and_retry() {
-        let active = ActiveCircuit {
-            slot: "slot".into(),
-            circuit: CircuitId("ab".repeat(32)),
-            releasing: true,
-            renew_at_ms: 500,
-            lease_expires_ms: 1_000,
-        };
-        let encoded = serde_json::to_vec(&active).unwrap();
-        let decoded: ActiveCircuit = serde_json::from_slice(&encoded).unwrap();
-        assert_eq!(decoded.slot, active.slot);
-        assert_eq!(decoded.circuit, active.circuit);
-        assert!(decoded.releasing);
-        assert_eq!(decoded.renew_at_ms, 500);
-        assert_eq!(decoded.lease_expires_ms, 1_000);
-    }
-
-    #[test]
-    fn forwarded_activity_persists_one_peer_deadline_before_payload() {
-        let mut peer = CircuitAttachment::pending(CircuitId("peer".into()), 2);
-        let operations = RefCell::new(Vec::new());
-
-        persist_peer_before_forward(
-            10_000,
-            &mut peer,
-            |_| {
-                operations.borrow_mut().push("peer");
-                Ok::<_, &'static str>(())
-            },
-            || {
-                operations.borrow_mut().push("forward");
-                Ok(())
-            },
-        )
-        .unwrap();
-
-        let expected = 10_000 + CIRCUIT_IDLE_TIMEOUT_MS;
-        assert_eq!(peer.idle_deadline_ms, expected);
-        assert_eq!(&*operations.borrow(), &["peer", "forward"]);
-    }
-
-    #[test]
-    fn peer_attachment_failure_prevents_payload() {
-        let mut peer = CircuitAttachment::pending(CircuitId("peer".into()), 2);
-        let forwarded = Cell::new(false);
-
-        let result = persist_peer_before_forward(
-            10_000,
-            &mut peer,
-            |_| Err("peer serialization failed"),
-            || {
-                forwarded.set(true);
-                Ok(())
-            },
-        );
-
-        assert_eq!(result, Err("peer serialization failed"));
-        assert!(!forwarded.get());
-    }
-
-    #[test]
-    fn outbound_queue_reconciles_runtime_drain_before_reserving() {
-        let mut queue = OutboundQueue::default();
-        reserve_outbound_frame(&mut queue, 20, 100).unwrap();
-        assert_eq!(queue.untracked_bytes, 20);
-        assert_eq!(queue.frame_bytes.iter().copied().collect::<Vec<_>>(), vec![100]);
-        assert_eq!(queue.observed_bytes, 120);
-
-        reserve_outbound_frame(&mut queue, 50, 10).unwrap();
-        assert_eq!(queue.untracked_bytes, 0);
-        assert_eq!(queue.frame_bytes.iter().copied().collect::<Vec<_>>(), vec![50, 10]);
-        assert_eq!(queue.observed_bytes, 60);
-
-        reserve_outbound_frame(&mut queue, 0, 1).unwrap();
-        assert_eq!(queue.frame_bytes.iter().copied().collect::<Vec<_>>(), vec![1]);
-        assert_eq!(queue.observed_bytes, 1);
-    }
-
-    #[test]
-    fn outbound_queue_rejects_slow_consumers_by_frame_and_byte_budget() {
-        let mut frames = OutboundQueue::default();
-        for _ in 0..MAX_OUTBOUND_QUEUE_FRAMES {
-            let buffered = frames.observed_bytes;
-            reserve_outbound_frame(&mut frames, buffered, 1).unwrap();
-        }
-        let buffered = frames.observed_bytes;
-        assert_eq!(
-            reserve_outbound_frame(&mut frames, buffered, 1),
-            Err(OutboundQueueError::FrameLimit)
-        );
-
-        let mut bytes = OutboundQueue::default();
-        reserve_outbound_frame(&mut bytes, 0, MAX_RELAY_BATCH_BYTES).unwrap();
-        reserve_outbound_frame(&mut bytes, MAX_RELAY_BATCH_BYTES as u32, MAX_RELAY_BATCH_BYTES)
-            .unwrap();
-        assert_eq!(
-            reserve_outbound_frame(&mut bytes, MAX_OUTBOUND_QUEUE_BYTES, MAX_RELAY_BATCH_BYTES,),
-            Err(OutboundQueueError::ByteLimit)
-        );
-        assert_eq!(
-            reserve_outbound_frame(&mut OutboundQueue::default(), 0, 0),
-            Err(OutboundQueueError::EmptyFrame)
-        );
-    }
-
-    #[test]
-    fn outbound_queue_close_reasons_match_the_failure() {
-        assert_eq!(
-            outbound_queue_close(OutboundQueueError::EmptyFrame),
-            (
-                CLOSE_UNSUPPORTED,
-                "circuit frames must not be empty",
-                "circuit peer sent an empty frame",
-            )
-        );
-        for error in [OutboundQueueError::FrameLimit, OutboundQueueError::ByteLimit] {
-            assert_eq!(
-                outbound_queue_close(error),
-                (
-                    CLOSE_OVERLOADED,
-                    "circuit peer is backpressured",
-                    "circuit outbound queue limit exceeded",
-                )
-            );
-        }
-    }
-
-    #[test]
-    fn maximum_outbound_queue_fits_the_hibernation_attachment_limit() {
-        let mut attachment = CircuitAttachment::pending(CircuitId("ab".repeat(32)), 1_000);
-        attachment.outbound.observed_bytes = MAX_OUTBOUND_QUEUE_BYTES;
-        attachment.outbound.frame_bytes =
-            std::iter::repeat_n(MAX_RELAY_BATCH_BYTES as u32, MAX_OUTBOUND_QUEUE_FRAMES).collect();
-
-        let encoded = serde_json::to_vec(&attachment).unwrap();
-        assert!(encoded.len() <= 2_048, "attachment used {} bytes", encoded.len());
-    }
-
-    #[test]
-    fn ready_pair_uses_the_latest_shared_activity_deadline() {
-        let ready = |state| (state, CircuitPhase::Ready, 200);
-        assert!(has_live_ready_pair([ready(1), ready(1)], 100));
-        assert!(!has_live_ready_pair([ready(1)], 100));
-        assert!(!has_live_ready_pair([ready(1), ready(2)], 100));
-        assert!(has_live_ready_pair(
-            [(1, CircuitPhase::Ready, 200), (1, CircuitPhase::Ready, 100)],
-            100,
-        ));
-        assert!(!has_live_ready_pair(
-            [(1, CircuitPhase::Ready, 100), (1, CircuitPhase::Ready, 100)],
-            100,
-        ));
-        assert!(!has_live_ready_pair(
-            [(1, CircuitPhase::Ready, 200), (1, CircuitPhase::Joined, 200)],
-            100,
-        ));
-    }
-}
+#[path = "circuit_tests.rs"]
+mod tests;

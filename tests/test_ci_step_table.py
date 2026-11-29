@@ -22,6 +22,7 @@ import json
 import os
 import platform
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -35,11 +36,289 @@ from unittest import mock
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+# pr-pipeline.yml linux job timeout: a ceiling, since ci/run bounds each step (PipelineTest).
+LINUX_JOB_CEILING_MINUTES = 2880
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 sys.path.insert(0, str(ROOT / "tests"))
 import ci_steps  # noqa: E402
 import crate_results  # noqa: E402
 from test_ci_post_merge_checks import BASE, branch_matches, load_workflows, triggers  # noqa: E402
+
+
+class WebTestsLandGateTest(unittest.TestCase):
+    """The four web test shards are tier 2 (cmuxterm-hq RFD 0200 rollback rule): a landing head whose change reaches
+    web/ runs them (land_gate); one that touches none of their inputs does not."""
+
+    def test_web_change_routes_all_four_shards_at_land(self) -> None:
+        t = ci_steps.load()
+        routed = ci_steps.nightly_gate_steps(t, ["web/app/page.tsx"], ["linux"])
+        for n in "1234":
+            self.assertTrue(t.steps[f"web-tests-{n}"].land_gate, n)
+            self.assertIn(f"web-tests-{n}", routed)
+
+    def test_unrelated_change_routes_none(self) -> None:
+        t = ci_steps.load()
+        routed = ci_steps.nightly_gate_steps(t, ["cmux-tui/crates/x/src/lib.rs"], ["linux"])
+        self.assertFalse([n for n in routed if n.startswith("web-tests-")])
+
+
+class VmImagePinsLandGateTest(unittest.TestCase):
+    """A change a web test reads runs that test on its landing head (vm-image-pins, land_gate). 11-28: #64653,
+    #64833 and #63946 landed with every web check skipped, and vm-image-manifest / vm-image-cmux-vm-lock went red in
+    the post-merge batch (fixed forward by #65143, #65271)."""
+
+    CULPRITS = {
+        "#64653": ["web/scripts/build-devbox-freestyle.ts", "web/scripts/devbox-image-common.ts",
+                   "web/tests/vm-devbox-rebake.test.ts"],
+        "#64833": ["cmux-tui/crates/cmux-host/src/linux/mod.rs", "web/services/vms/images/devbox/cmux-devbox-boot",
+                   "web/tests/vm-devbox-identity.test.ts"],
+        "#63946": ["cmux-tui/crates/cmux-rd-host/Cargo.toml"],
+    }
+
+    def test_each_culprit_routes_it_on_its_landing_head(self) -> None:
+        t = ci_steps.load()
+        for pr, paths in self.CULPRITS.items():
+            with self.subTest(pr=pr):
+                self.assertIn("vm-image-pins", ci_steps.nightly_gate_steps(t, paths, ["linux"]))
+
+
+class GuardStepsReachedTest(unittest.TestCase):
+    """A workflow or guard-script change runs the ci-guards.yml steps it reaches on its landing head
+    (guard-steps-reached, land_gate). 11-28: #63625, #63940, #64168 and #64245 merged green with every
+    cmux-next-guards.yml guard job skipped (land tier), and the push after each went red (run 46134168061)."""
+
+    CULPRITS = {
+        "#63940": [".github/workflows/bench-baselines-nightly.yml", "scripts/bench/baselines-upload.sh",
+                   "scripts/bench/benchlib/baselines.py", "scripts/bench/cmux-bench", "tests/test_bench_baselines.py"],
+        "#64168": [".github/workflows/cmux-next-hot-verify.yml", "scripts/ci/ui_proof_verdict.py",
+                   "tests/test_ci_ui_proof_verdict.py"],
+        "#64245": [".github/workflows/bench-baselines-nightly.yml", ".github/workflows/chief-evals.yml",
+                   "tests/test_ci_gateway_jobs_on_linux.py"],
+        "#63625": [".github/github-token-budget.json", ".github/workflows/cmux-next-hot-verify.yml",
+                   ".github/workflows/ui-proof-stale-sweep.yml", "scripts/ci/ui_proof_verdict.py"],
+    }
+
+    def test_each_culprit_routes_the_reached_guards_on_its_landing_head(self) -> None:
+        t = ci_steps.load()
+        for pr, paths in self.CULPRITS.items():
+            with self.subTest(pr=pr):
+                self.assertIn("guard-steps-reached", ci_steps.nightly_gate_steps(t, paths, ["linux"]))
+                self.assertIn("guard-steps-reached", ci_steps.route(t, paths, pr_scope=True, tier="pr")["linux"])
+
+    def test_a_product_change_does_not_route_it(self) -> None:
+        t = ci_steps.load()
+        self.assertNotIn("guard-steps-reached",
+                         ci_steps.nightly_gate_steps(t, ["webviews/src/app.ts", "cmux-tui/crates/x/src/lib.rs"]))
+
+    def test_a_workflow_input_of_a_blocking_linux_step_survives_pr_scope(self) -> None:
+        # `.github/workflows/**` is a whole-directory glob, so --pr-scope dropped the workflow guard steps for a
+        # change to one workflow; the folder is flat, and `.github/workflows/*` names the same files.
+        t = ci_steps.load()
+        for step in t.steps.values():
+            if step.job == "linux" and step.blocks and step.pr_scope and not step.nightly and not step.land_gate:
+                with self.subTest(step=step.name):
+                    self.assertNotIn(".github/workflows/**", step.inputs)
+
+
+class EgressScanGuardsTest(unittest.TestCase):
+    """A product change that adds an outbound host or egress site runs the privacy and egress registry tests on its
+    landing head (egress-scan-guards, land_gate). 11-21..11-28: 5 fix-forwards (#57217, #58104, #58409, #59244,
+    #57325) after Swift and Rust changes merged green with the ci-guards.yml `ci` group never run on their PR."""
+
+    CULPRITS = {
+        "#58409": ["cmux-tui/crates/cmux-no-checkout/src/github.rs"],
+        "#57325": ["cmux-tui/crates/cmux-autocloud/src/login.rs",
+                   "cmux-tui/crates/cmux-tui/src/cli/cloud_start_chat/direct.rs"],
+        "#58104": ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/EmailSignIn.swift"],
+        "#59244": ["Packages/Shared/CmuxEgress/Sources/CmuxEgress/EgressHosts.swift"],
+        "webviews": ["webviews/src/app.ts"],
+        "registry": ["docs/privacy.md"],
+    }
+
+    def test_each_culprit_routes_it_on_its_landing_head(self) -> None:
+        t = ci_steps.load()
+        for pr, paths in self.CULPRITS.items():
+            with self.subTest(pr=pr):
+                self.assertIn("egress-scan-guards", ci_steps.nightly_gate_steps(t, paths, ["linux"]))
+                self.assertIn("egress-scan-guards", ci_steps.route(t, paths, pr_scope=True, tier="pr")["linux"])
+
+    def test_the_runner_runs_every_registry_test_through_new_red_only(self) -> None:
+        text = (ROOT / "scripts" / "ci" / "egress_scan_guards.sh").read_text()
+        self.assertIn("new_red_only.sh", text)
+        for name in ("test_outbound_hosts", "test_network_allowlist", "test_egress_gate", "test_egress_seeded"):
+            with self.subTest(test=name):
+                self.assertIn(name, text)
+                self.assertTrue((ROOT / "tests" / f"{name}.py").is_file())
+
+    def test_an_unrelated_change_does_not_route_it(self) -> None:
+        t = ci_steps.load()
+        self.assertNotIn("egress-scan-guards", ci_steps.nightly_gate_steps(t, ["docs/handbook/x.md", "ci/README.md"]))
+
+
+class RegistryRowGuardsTest(unittest.TestCase):
+    """A change that adds a registry row's source without its row runs the row's guard on its landing head
+    (registry-row-missing class, land_gate). 11-21 to 11-28: four selector-table reds (culprit e06d1661da88, a
+    Sources-only change; cmux-next-crash-class's `**` Sources input drops under --pr-scope) and four settings-export
+    reds (#51725, #54442; settings-published-keys was push tier and named no Swift settings source)."""
+
+    CULPRITS = {
+        "objc-selector-table": {
+            "e06d1661da88": [
+                "Packages/macOS/CmuxNext/Sources/CmuxNextBookmarks/UI/BookmarkEditView.swift",
+                "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Dialog/CmuxDialogActionButton.swift",
+                "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Dialog/CmuxDialogButtonLook.swift",
+                "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Dialog/CmuxDialogButtonView.swift",
+            ],
+        },
+        "settings-published-keys": {
+            "#51725": ["Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Localizable.xcstrings",
+                       "Packages/macOS/CmuxNext/Sources/CmuxNextAgentIntegrations/SettingsAgentTools.swift",
+                       "schemas/settings/source/agent-defaults.json"],
+            "#54442": ["Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Localizable.xcstrings"],
+            "#52837": ["schemas/settings/published-keys.txt"],
+        },
+    }
+
+    def test_each_culprit_routes_its_row_guard_on_its_landing_head(self) -> None:
+        t = ci_steps.load()
+        for step, culprits in self.CULPRITS.items():
+            self.assertTrue(t.steps[step].land_gate, step)
+            self.assertTrue(t.steps[step].blocks, step)
+            for culprit, paths in culprits.items():
+                with self.subTest(step=step, culprit=culprit):
+                    self.assertIn(step, ci_steps.nightly_gate_steps(t, paths, ["linux"]))
+
+    def test_a_product_change_does_not_route_them(self) -> None:
+        t = ci_steps.load()
+        routed = ci_steps.nightly_gate_steps(t, ["webviews/src/app.ts", "cmux-tui/crates/x/src/lib.rs"], ["linux"])
+        for step in self.CULPRITS:
+            self.assertNotIn(step, routed)
+
+    def test_each_wraps_its_check_in_new_red_only(self) -> None:
+        t = ci_steps.load()
+        for step in self.CULPRITS:
+            with self.subTest(step=step):
+                self.assertIn("scripts/ci/new_red_only.sh", t.steps[step].run)
+                self.assertIn("scripts/ci/new_red_only.sh", t.steps[step].inputs)
+
+
+class SwiftTestCompileGateTest(unittest.TestCase):
+    """A Swift change's test targets compile on its landing head (swift-test-compile, land_gate). Since 2026-11-21 no
+    pull request into feat-cmux-next compiled a test target (fleet-test-compile.yml cut, then retired by #61890; swift
+    test after merge), and 11-21..11-28 ten CmuxNext test targets stopped compiling on the base after their change
+    merged green (cause compile-or-lint-slip). Each culprit below is the change's own Swift files."""
+
+    CULPRITS = {
+        "#54622": ["Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneView.swift",
+                   "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/DesignSettings.swift"],
+        "#55279": ["Packages/macOS/CmuxNext/Sources/CmuxNextApps/Customization/CustomizeChatPage.swift",
+                   "Packages/macOS/CmuxNext/Tests/CmuxNextAppsTests/CustomizeChatPageTests.swift"],
+        "#53109": ["Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneGitHubRequest.swift",
+                   "Packages/macOS/CmuxNext/Sources/CmuxNextCloud/API/CloudGitHubRepos.swift"],
+        "#57696": ["Packages/macOS/CmuxNext/Package.swift",
+                   "Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/CmuxRemote/CmuxRemoteService.swift"],
+    }
+
+    def test_each_culprit_routes_a_test_target_compile_on_its_landing_head(self) -> None:
+        t = ci_steps.load()
+        for pr, paths in self.CULPRITS.items():
+            with self.subTest(pr=pr):
+                self.assertIn("swift-test-compile", ci_steps.nightly_gate_steps(t, paths, ["linux"]))
+
+    def test_every_macos_swift_source_reaches_a_landing_step_that_compiles_test_targets(self) -> None:
+        # The class: a landing head that changes a macOS package's Swift (source or test) runs a step that builds the
+        # test targets, not only the app. A step that compiles them reads the fleet's test-compile phase.
+        t = ci_steps.load()
+        compilers = {name for name, step in t.steps.items() if "--phase test-compile" in step.run}
+        self.assertTrue(compilers, "no step reads the build fleet's test-target compile")
+        for name in compilers:
+            step = t.steps[name]
+            self.assertTrue(step.land_gate and step.job in ("linux",) and step.blocks, name)
+        dirs = sorted({p.parent.relative_to(ROOT).as_posix()
+                       for p in (ROOT / "Packages" / "macOS").glob("*/Package.swift")})
+        self.assertTrue(dirs)
+        for package in dirs:
+            for kind in ("Sources/X/A.swift", "Tests/XTests/A.swift"):
+                path = f"{package}/{kind}"
+                with self.subTest(path=path):
+                    self.assertTrue(compilers & set(ci_steps.nightly_gate_steps(t, [path], ["linux"])))
+
+    def test_a_non_swift_change_does_not_start_it(self) -> None:
+        t = ci_steps.load()
+        for path in ("webviews/src/app.ts", "cmux-tui/crates/acpmux/src/lib.rs", "Packages/macOS/CmuxNext/README.md"):
+            with self.subTest(path=path):
+                self.assertNotIn("swift-test-compile", ci_steps.nightly_gate_steps(t, [path], ["linux"]))
+
+    def run_step(self, verdicts: dict[str, str], plan: str = "Packages/macOS/CmuxNext CmuxNextAppTests\n",
+                 event: dict | None = None, seconds: int = 0):
+        """Run the step's script in a two-commit repository whose plan and fleet reader are fakes; VERDICTS maps
+        'head' and 'base' to the reader's word."""
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+                   "GIT_COMMITTER_EMAIL": "t@t", "CI_TOOLS": str(root / "tools"), "GITHUB_EVENT_PATH": ""}
+            (root / "tools").mkdir()
+            if event is not None:
+                (root / "tools" / "event.json").write_text(json.dumps(event))
+                env["GITHUB_EVENT_PATH"] = str(root / "tools" / "event.json")
+            git = lambda *a: subprocess.run(["git", *a], cwd=root, env=env, check=True, capture_output=True)  # noqa: E731
+            git("init", "-q")
+            (root / "scripts" / "ci").mkdir(parents=True)
+            (root / "scripts/ci/compile_test_plan.py").write_text(f"import sys\nsys.stdout.write({plan!r})\n")
+            git("add", "-A")
+            git("commit", "-qm", "base")
+            base = git("rev-parse", "HEAD").stdout.decode().strip()
+            words = {base: verdicts.get("base", "none")}
+            (root / "a.swift").write_text("x\n")
+            git("add", "-A")
+            git("commit", "-qm", "head")
+            head = git("rev-parse", "HEAD").stdout.decode().strip()
+            words[head] = verdicts.get("head", "none")
+            if event is not None:
+                words[event["pull_request"]["head"]["sha"]] = verdicts.get("head", "none")
+            (root / "scripts/ci/fleet_compile_result.py").write_text(textwrap.dedent(f"""
+                import sys
+                a = sys.argv
+                assert a[a.index("--phase") + 1] == "test-compile" and a[a.index("--packages") + 1] == "CmuxNext"
+                open({str(root / "tools" / "reads")!r}, "a").write(" ".join(a[1:]) + "\\n")
+                print({words!r}[a[a.index("--sha") + 1]])
+            """))
+            run = ci_steps.load().steps["swift-test-compile"].run
+            got = subprocess.run(["bash", "-c", f"SECONDS={seconds}\n{run}"], cwd=root, env=env, capture_output=True,
+                                 text=True)
+            reads = root / "tools" / "reads"
+            got.reads = reads.read_text().splitlines() if reads.exists() else []
+            return got
+
+    def test_red_only_for_a_test_compile_red_the_base_does_not_have(self) -> None:
+        cases = [({"head": "pass"}, 0), ({"head": "fail", "base": "pass"}, 1), ({"head": "fail", "base": "fail"}, 0),
+                 ({"head": "fail", "base": "none"}, 0), ({"head": "none"}, 0), ({"head": "superseded"}, 0)]
+        for verdicts, rc in cases:
+            with self.subTest(verdicts=verdicts):
+                got = self.run_step(verdicts)
+                self.assertEqual(got.returncode, rc, got.stdout + got.stderr)
+        self.assertEqual(self.run_step({"head": "fail", "base": "pass"}, plan="").returncode, 0)
+
+    PR_EVENT = {"pull_request": {"number": 7, "head": {"sha": "f" * 40, "repo": {"full_name": "o/r"}}},
+                "repository": {"full_name": "o/r"}}
+
+    def test_a_pull_request_with_no_merge_commit_reads_no_base(self) -> None:
+        # #48385's job 141189370856: no merge commit, so HEAD^1 was the head's own parent; its read held the job
+        # until the step's 1800 s made it red, 31 min in.
+        got = self.run_step({"head": "fail", "base": "pass"}, event=self.PR_EVENT)
+        self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
+        self.assertIn("no base verdict is read", got.stdout)
+        self.assertEqual(len(got.reads), 1, got.reads)
+
+    def test_the_base_read_gets_only_the_time_the_step_has_left(self) -> None:
+        got = self.run_step({"head": "fail", "base": "pass"}, seconds=1000)
+        self.assertEqual(got.returncode, 1, got.stdout + got.stderr)
+        base_read = got.reads[-1].split()
+        self.assertEqual(base_read[len(base_read) - 1 - base_read[::-1].index("--wait") + 1], "740")
+        late = self.run_step({"head": "fail", "base": "pass"}, seconds=1700)
+        self.assertEqual(late.returncode, 0, late.stdout + late.stderr)
+        self.assertIn("too little to read the base", late.stdout)
+        self.assertEqual(len(late.reads), 1, late.reads)
 
 
 class NightlyGateTest(unittest.TestCase):
@@ -113,10 +392,34 @@ class NightlyGateTest(unittest.TestCase):
         # web-typecheck stayed red on feat-cmux-next until #62788.
         start, why, (jobs, only) = self.landing(["web/tests/vm-image-pin-cmux-tui.test.ts"])
         self.assertIn("pr-pipeline.yml", start)
-        self.assertIn("runs only web-typecheck", why["pr-pipeline.yml"])
-        self.assertEqual((jobs, only), (["linux"], ["web-typecheck"]))
+        self.assertIn("runs only python-tests-reading-changes, web-typecheck", why["pr-pipeline.yml"])
+        # python-tests-reading-changes: a Python test reads this web test file (ci/test-reads.txt).
+        # The web test shards read web/ too (#67105).
+        self.assertEqual((jobs, only), (["linux"], ["python-tests-reading-changes", "web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4"]))
         start, why, (jobs, only) = self.landing(["docs/x.md"])
         self.assertNotIn("web-typecheck", only)
+
+    def test_a_workflow_change_runs_the_workflow_shape_guards_on_the_pr_and_the_landing_head(self) -> None:
+        # cmux#58713 (a repeated env block), #57363 and a runs-on without its JIT label each went red only on the
+        # feat-cmux-next push: ci-guards.yml's ci group, which reads every workflow, never ran on the pull request.
+        t = ci_steps.load()
+        paths = [".github/workflows/web-bundle-matrix.yml"]
+        self.assertIn("ci-workflow-shape-guards", ci_steps.route(t, paths, pr_scope=True)["linux"])
+        self.assertIn("ci-workflow-shape-guards", ci_steps.nightly_gate_steps(t, paths))
+        self.assertNotIn("ci-workflow-shape-guards", ci_steps.route(t, ["docs/x.md"], pr_scope=True).get("linux", []))
+        run = t.steps["ci-workflow-shape-guards"].run
+        for test in ("workflows_have_no_repeated_keys", "write_token_jit_label", "no_shallow_dev_fetch"):
+            self.assertIn(test, run)
+
+    def test_a_landing_head_that_changes_the_vm_openapi_runs_the_sdk_codegen_check(self) -> None:
+        # cmux#63748 and cmux#64283 changed workers/cmux-vm/openapi.json without regenerating the committed clients;
+        # cmux-vm-sdk and cmux-vm-clients-rust are push tier, so `cmux VM clients / rust` and `/ sdk` went red on
+        # feat-cmux-next (from 25d38e9da) until cmux#64493 regenerated them.
+        start, why, (jobs, only) = self.landing(["workers/cmux-vm/openapi.json"])
+        self.assertIn("pr-pipeline.yml", start)
+        self.assertIn("cmux-vm-sdk", only)
+        start, why, (jobs, only) = self.landing(["docs/x.md"])
+        self.assertNotIn("cmux-vm-sdk", only)
 
     def test_a_source_change_runs_the_next_checks_guards_on_the_pull_request(self) -> None:
         # 11-27 base tier run 46080642938: state roots, the FFI caller ratchet and the base-red classifier went red on
@@ -127,6 +430,10 @@ class NightlyGateTest(unittest.TestCase):
                 (["Packages/macOS/CmuxNext/Sources/A.swift"], ["next-ffi-caller-ratchet", "next-state-roots"]),
                 (["cmux-tui/crates/x/src/lib.rs"], ["next-state-roots"]),
                 (["webviews/src/a.tsx"], ["next-state-roots"]),
+                # 11-29: #57226's merge left duplicate rows in the Classic ids baseline (read by check-state-roots.sh)
+                # and no landing head ran the check, since the baseline was not an input.
+                (["scripts/cmux-next/classic-ids-baseline.tsv"], ["next-state-roots"]),
+                (["scripts/cmux-next/state-roots-baseline.tsv"], ["next-state-roots"]),
                 (["cmux-tui/crates/x/include/x.h"], ["next-ffi-caller-ratchet"]),
                 ([".github/workflows/x.yml"], ["next-base-red-classifier"]),
                 (["webviews/src/a.test.tsx"], []),
@@ -138,15 +445,39 @@ class NightlyGateTest(unittest.TestCase):
                 self.assertEqual(sorted(n for n in ci_steps.route(t, paths, pr_scope=True).get("linux", [])
                                         if n in names), want)
 
+    def test_a_workflow_change_runs_the_checks_job_structure_tests_on_the_pull_request(self) -> None:
+        # Retro r9360bd7c: #61222 changed runner labels in .github/runners.json and 25 workflows, merged green with the
+        # cmux-next.yml checks job skipped, and "Checks job structure" went red on the base tier (run 46069210764).
+        t = ci_steps.load()
+        for paths in ([".github/runners.json", ".github/workflows/cmux-next.yml"],
+                      [".github/workflows/nightly.yml"],
+                      ["tests/test_cmux_next_checks_workflow.py"],
+                      ["scripts/ci/cmux-next-slow-checks.txt"]):
+            with self.subTest(paths=paths):
+                self.assertIn("next-checks-structure", ci_steps.route(t, paths, pr_scope=True)["linux"])
+                self.assertIn("next-checks-structure", ci_steps.nightly_gate_steps(t, paths))
+        for paths in (["docs/x.md"], ["Packages/macOS/CmuxNext/Sources/A.swift"], ["webviews/src/a.tsx"]):
+            with self.subTest(paths=paths):
+                self.assertNotIn("next-checks-structure", ci_steps.route(t, paths, pr_scope=True).get("linux", []))
+        run = t.steps["next-checks-structure"].run
+        self.assertIn("new_red_only.sh", run)
+        self.assertIn("checks-structure", run)
+        self.assertIn("cmux-next-slow-checks.txt", run)
+
     def test_the_table_maps_the_nightly_causes(self) -> None:
         steps = ci_steps.load().steps
-        for name, paths in (("rust-notices", ["cmux-tui/Cargo.lock"]),
-                            ("rust-notices", ["scripts/cmux-next/generate-third-party-notices.sh"])):
-            with self.subTest(name):
-                self.assertTrue(steps[name].nightly)
-                # next-state-roots (a land_gate step) also scans scripts/cmux-next/*.sh for Classic ids.
+        # scripts/cmux-next/* also feeds the pre-push hook's fixtures (web-lint-hook-tests, whose nightly twin is the
+        # webview checks), so a script there names both causes.
+        for name, paths in ((["rust-notices"], ["cmux-tui/Cargo.lock"]),
+                            (["web-lint-hook-tests", "rust-notices"],
+                             ["scripts/cmux-next/generate-third-party-notices.sh"])):
+            with self.subTest(paths[0]):
+                self.assertTrue(all(steps[n].nightly for n in name))
+                # The land_gate steps a path also routes run beside the nightly's (next-state-roots scans
+                # scripts/cmux-next/*.sh for Classic ids): only
+                # the steps with a nightly twin are the nightly's causes.
                 self.assertEqual([n for n in ci_steps.nightly_gate_steps(ci_steps.load(), paths)
-                                  if n != "next-state-roots"], [name])
+                                  if steps[n].nightly], name)
 
     def test_a_storage_key_change_runs_the_persisted_formats_registry_on_the_pr_and_the_landing_head(self) -> None:
         # cmux#57474 (cmux.acpmux.modelPickerOrder), #62806 (two newTab keys) and #54956 added a webviews storage key
@@ -170,16 +501,84 @@ class NightlyGateTest(unittest.TestCase):
         # Cargo.lock reaches the iOS FFI too: the ios fast verdict starts the pipeline and the reason names both.
         self.assertIn("nightly gate", why["pr-pipeline.yml"])
         self.assertEqual(jobs, ["linux"])
-        # page.tsx routes web-typecheck, a `land_gate` step; a plain web step (web-lint, web tests) stays off.
-        self.assertEqual(only, ["web-typecheck", "rust-notices", "phone-speed-icount"])
+        # page.tsx routes web-typecheck and the web test shards (#67105), `land_gate` steps; a plain web step
+        # (web-lint) stays off.
+        # The idle daemon tests (cmux-next-idle-wakeups) read Cargo.lock but are tier B since 2026-11-28: post-merge.
+        self.assertEqual(only, ["python-tests-reading-changes", "web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4", "rust-notices",
+                                "phone-speed-icount"])
         start, why, (jobs, only) = self.landing(["scripts/cmux-next/generate-third-party-notices.sh"])
-        self.assertIn("nightly gate: runs only next-state-roots, rust-notices", why["pr-pipeline.yml"])
-        self.assertEqual((jobs, only), (["linux"], ["next-state-roots", "rust-notices"]))
+        self.assertIn("nightly gate: runs only next-state-roots, web-lint-hook-tests, rust-notices", why["pr-pipeline.yml"])
+        self.assertEqual((jobs, only), (["linux"], ["next-state-roots", "web-lint-hook-tests", "rust-notices"]))
+
+    def test_a_webviews_only_landing_head_runs_the_webviews_checks(self) -> None:
+        # cmux#57668's files (2026-11-28 00:10Z): a webviews-only landing head on the affected tier. Before, it routed
+        # only persisted-formats, next-state-roots and webviews-typecheck; ci-web's react-apps-check (the only other
+        # place check:* ran) skips a cheap head, so its new raw buttons first reddened the post-merge batch.
+        files = ["webviews/src/agent-session/acpmux/ManagedBannerDesigns.gallery.tsx",
+                 "webviews/src/agent-session/acpmux/ManagedBannerDesigns.tsx",
+                 "webviews/src/agent-session/acpmux/managedBanner.css"]
+        start, why, (jobs, only) = self.landing(files)
+        self.assertIn("pr-pipeline.yml", start)
+        self.assertEqual(jobs, ["linux"])
+        self.assertIn("webviews-checks", only)
+        self.assertIn("webviews-checks", why["pr-pipeline.yml"])
+        # A string catalog alone (check:catalog-keys) and the protocol spec route it too; a web/ page does not.
+        for other in (["Packages/macOS/CmuxNext/Sources/CmuxNext/Resources/Localizable.xcstrings"],
+                      ["cmux-tui/crates/acpmux/spec/protocol.md"]):
+            with self.subTest(other=other):
+                self.assertIn("webviews-checks", self.landing(other)[2][1])
+        self.assertNotIn("webviews-checks", self.landing(["web/app/page.tsx"])[2][1])
+        step = ci_steps.load(ci_steps.TABLE).steps["webviews-checks"]
+        self.assertIn("--base", step.run)
+        self.assertIn("--skip typecheck", step.run)
+        self.assertEqual(step.tier, "push", "a full-tier head's ci-web react-apps-check runs them; no second run")
+
+    def test_hook_tests_keep_their_gate_without_spending_the_typecheck_timeout(self) -> None:
+        table = ci_steps.load()
+        hooks = table.steps["web-lint-hook-tests"]
+        types = table.steps["webviews-typecheck"]
+        self.assertEqual(hooks.run, "python3 tests/test_web_lint_prepush.py")
+        self.assertNotIn("test_web_lint_prepush.py", types.run)
+        self.assertIn("bun run typecheck", types.run)
+        # A pull request is charged only the type errors its merge adds (the merge parent's are the base's); a push
+        # keeps the plain check so the base tier's own verdict stays red (cmux#39287, run 46210538087).
+        self.assertIn('"${GITHUB_EVENT_NAME:-}" == pull_request', types.run)
+        self.assertIn("fast_gate_webviews_checks.py --no-install --repo .. --base", types.run)
+        self.assertIn("--only typecheck", types.run)
+        self.assertIn("scripts/ci/fast_gate_webviews_checks.py", types.inputs)
+        # The real-push fixture suite exhausted 360 s alongside the routed checks (run 46167738798).
+        # Keep it out of their shared pool, as the other integration suites already are.
+        self.assertTrue(hooks.alone)
+        self.assertFalse(types.alone)
+        for step in (hooks, types):
+            self.assertTrue(step.blocks)
+            self.assertEqual((step.job, step.tier, step.timeout), ("linux", "push", 360))
+            self.assertEqual(step.needs, ("bun", "node"))
+        # The hook tests run on throwaway repositories and read only the hook's own files of the real tree, so a
+        # webviews source change routes the typecheck alone (Leo, 2026-11-23: "de facto, im asking for 99% fewer
+        # minutes of ci time, period."); the post-merge batch still runs every linux step.
+        self.assertNotIn("webviews/**", hooks.inputs)
+        self.assertEqual(hooks.nightly, types.nightly)
+        self.assertIn(types.name, ci_steps.route(table, ["webviews/src/App.tsx"])["linux"])
+        self.assertNotIn(hooks.name, ci_steps.route(table, ["webviews/src/App.tsx"]).get("linux", []))
+        for path in ("scripts/web_lint_prepush.py", "tests/test_web_lint_prepush.py",
+                     ".github/workflows/cmux-next-web-lint.yml"):
+            with self.subTest(path=path):
+                for name in (hooks.name, types.name):
+                    self.assertIn(name, ci_steps.route(table, [path])["linux"])
+                    self.assertIn(name, self.landing([path])[2][1])
+        for path in ("webviews/package.json", "scripts/web-lint.sh"):
+            with self.subTest(path=path):
+                self.assertIn(hooks.name, ci_steps.route(table, [path])["linux"])
 
     def test_a_landing_head_off_the_nightly_steps_starts_nothing(self) -> None:
-        start, _, (jobs, only) = self.landing(["web/app/page.css"])
+        start, _, (jobs, only) = self.landing(["docs/x.md"])
         self.assertNotIn("pr-pipeline.yml", start)
         self.assertEqual((jobs, only), ([], []))
+        # A web/ page reaches the four web test shards, tier 2 again since #67105 (RFD 0200 rollback rule), and only them.
+        start, _, (jobs, only) = self.landing(["web/app/page.css"])
+        self.assertIn("pr-pipeline.yml", start)
+        self.assertEqual((jobs, only), (["linux"], ["web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4"]))
 
     def test_a_full_tier_head_runs_its_whole_route(self) -> None:
         start, _, (jobs, only) = self.landing(["cmux-tui/Cargo.lock"], decided=("full", "ready-to-land"))
@@ -206,7 +605,17 @@ class NightlyGateTest(unittest.TestCase):
                 self.assertIn("pr-pipeline.yml", start)
                 self.assertIn("phone speed gate", why["pr-pipeline.yml"])
                 self.assertEqual(jobs, ["linux"])
-                expected = ["rust-notices", "phone-speed-icount"] if path.endswith("Cargo.lock") else ["phone-speed-icount"]
+                # A crate's Rust source also reaches the persisted-formats registry, next-state-roots and
+                # next-crash-safety (land_gate steps on every cmux-tui/crates/*/src .rs). The idle daemon tests read
+                # Cargo.lock but are tier B: post-merge. The .rs also reaches the privacy and egress registries
+                # (egress-scan-guards) and the spawn-owner ratchet (next-spawn-owner-ratchet, #64665), both land_gate.
+                # python-tests-reading-changes (inputs_from ci/test-reads.txt) joins when a Python test reads the file.
+                expected = {"cmux-tui/crates/cmux-terminal-projection/src/lib.rs":
+                                ["egress-scan-guards", "python-tests-reading-changes", "persisted-formats",
+                                 "next-state-roots", "next-spawn-owner-ratchet", "next-crash-safety",
+                                 "phone-speed-icount"],
+                            "cmux-tui/Cargo.lock": ["python-tests-reading-changes", "rust-notices", "phone-speed-icount"]
+                            }.get(path, ["phone-speed-icount"])
                 self.assertEqual(only, expected)
 
     def test_phone_speed_does_not_depend_on_the_nightly_mirror_switch(self) -> None:
@@ -230,7 +639,7 @@ class NightlyGateTest(unittest.TestCase):
         self.assertIn("pr-pipeline.yml", start)
         self.assertIn("linux", jobs)
         self.assertIn("phone-speed-icount", only)
-        start, _, (jobs, only) = self.landing(["web/app/page.css"])
+        start, _, (jobs, only) = self.landing(["docs/x.md"])
         self.assertNotIn("pr-pipeline.yml", start)
         self.assertEqual((jobs, only), ([], []))
 
@@ -260,6 +669,16 @@ def table(steps: str, jobs: str = 'linux = "l"\nadvisory = "a"') -> ci_steps.Tab
 PIPELINE_LAND_TIER_JOBS = ("linux", "web-browser", "ios", "mac")
 PIPELINE_LAND_TIER = "(github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && (contains(github.event.pull_request.labels.*.name, 'ready-to-land') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0')))"
 PIPELINE_LABEL_GUARD = '!(github.event_name == \'pull_request\' && github.event.pull_request.base.ref == \'feat-cmux-next\' && (github.event.action == \'labeled\' || github.event.action == \'unlabeled\') && !contains(fromJSON(\'["full-ci","ready-to-land"]\'), github.event.label.name))'
+# The linux job's heavy-at-land switch (CI_PR_LINUX_AT_LAND=1): a ready-to-land head runs it only on the event that
+# adds the label. Unset, the expression reads as PIPELINE_LAND_TIER.
+PIPELINE_LINUX_LAND_TIER = PIPELINE_LAND_TIER.replace(
+    "contains(github.event.pull_request.labels.*.name, 'ready-to-land') ||",
+    "(contains(github.event.pull_request.labels.*.name, 'ready-to-land') && ((format('{0}', vars.CI_PR_LINUX_AT_LAND) != '1' && format('{0}', vars.CI_PR_FULL_AT_LAND) != '1') || (github.event.action == 'labeled' && github.event.label.name == 'ready-to-land'))) ||", 1)
+# CI_PR_FULL_AT_LAND=1 gives the rest of the heavy set (web-browser, ios-runner, ios, mac) the same one-shot rule.
+# Unset, it reads as PIPELINE_LAND_TIER.
+PIPELINE_HEAVY_LAND_TIER = PIPELINE_LAND_TIER.replace(
+    "contains(github.event.pull_request.labels.*.name, 'ready-to-land') ||",
+    "(contains(github.event.pull_request.labels.*.name, 'ready-to-land') && (format('{0}', vars.CI_PR_FULL_AT_LAND) != '1' || (github.event.action == 'labeled' && github.event.label.name == 'ready-to-land'))) ||", 1)
 
 class TableRulesTest(unittest.TestCase):
     def test_the_repository_table_loads(self) -> None:
@@ -563,6 +982,28 @@ class NamedStepTest(unittest.TestCase):
         self.assertIn("swift-ran", out)
         code, _ = self.step("lint", system="Darwin")
         self.assertEqual(code, 2)
+
+    def test_a_timed_out_step_whose_output_a_stray_session_holds_still_ends(self) -> None:
+        # A process the step put in its own session is outside the killed group and keeps the output pipe open:
+        # the read after the kill ends at DRAIN_TIMEOUT with what was printed (batch 46231028589's linux job hung 3 h+).
+        with tempfile.TemporaryDirectory() as d:
+            pid_file = Path(d) / "pid"
+            run = f"echo before; setsid bash -c 'echo $$ > {pid_file}; exec sleep 60' & sleep 5"
+            step = table(f"[step.stray]\njob = \"linux\"\ntimeout = 1\nrun = {json.dumps(run)}").steps["stray"]
+            try:
+                with mock.patch.object(ci_steps, "DRAIN_TIMEOUT", 1):
+                    began = time.monotonic()
+                    result = ci_steps.run_step(step)
+                self.assertLess(time.monotonic() - began, 20)
+                self.assertIsNone(result.code)
+                self.assertIn("before", result.output)
+                self.assertIn("still holds it", result.output)
+            finally:
+                if pid_file.exists():
+                    try:
+                        os.kill(int(pid_file.read_text().strip()), signal.SIGKILL)
+                    except (ProcessLookupError, ValueError):
+                        pass
 
     def test_the_fleet_entry_runs_ci_run_step(self) -> None:
         script = (ROOT / "scripts" / "ci" / "run-step.sh").read_text()
@@ -897,6 +1338,81 @@ class StepResultsTest(unittest.TestCase):
             self.assertEqual(len(keys), len(names), "every step has its own key")
 
 
+
+class JobBlockKeyTest(unittest.TestCase):
+    """CI_STEP_KEY_JOB_BLOCK=1: pr-pipeline.yml enters a step's key as its own job block, so the post-merge batch
+    reuses passes across workflow edits that cannot change the step (11-28: 34 edits in 34 h, mostly the linux job's
+    timeout-minutes; five batches in a row reused 0 of 80-91 linux steps)."""
+
+    WF = textwrap.dedent("""\
+        name: pr-pipeline
+        on: [push]
+        jobs:
+          linux:  # the linux job
+            runs-on: big
+            timeout-minutes: 674
+            env:
+              A: "1"
+            steps:
+              - run: ci/run run --job linux  # routed
+          mac:
+            runs-on: mac
+            steps:
+              - run: ci/run run --job mac
+        """)
+
+    def test_only_what_the_job_runs_moves_its_hash(self) -> None:
+        h = ci_steps.job_block_hash
+        base = h(self.WF, "linux")
+        self.assertIsNotNone(base)
+        self.assertIsNone(h(self.WF, "nope"))
+        self.assertIsNone(h(self.WF, "name"), "a top-level key is not a job")
+        self.assertEqual(h(self.WF.replace("674", "1171"), "linux"), base, "the job's timeout leaves it")
+        self.assertEqual(h(self.WF.replace("# routed", "# routed by the table"), "linux"), base)
+        self.assertEqual(h(self.WF.replace("        env:", "\n        # why\n        env:"), "linux"), base)
+        self.assertEqual(h(self.WF.replace("runs-on: mac", "runs-on: mac2"), "linux"), base, "another job's edit")
+        self.assertNotEqual(h(self.WF.replace("runs-on: mac", "runs-on: mac2"), "mac"), h(self.WF, "mac"))
+        self.assertNotEqual(h(self.WF.replace('A: "1"', 'A: "2"'), "linux"), base, "its env moves it")
+        self.assertNotEqual(h(self.WF.replace("--job linux", "--job linux -v"), "linux"), base, "its run moves it")
+        self.assertNotEqual(h(self.WF.replace("runs-on: big", "runs-on: small"), "linux"), base)
+        # The workflow's top-level env reaches every job's steps: it moves the hash (a pull request keys by the
+        # block since the top-level CI_STEP_KEY_JOB_BLOCK, so an edit there must still miss), its comments do not.
+        with_env = self.WF.replace("jobs:\n", 'env:\n  # why\n  G: "1"\njobs:\n')
+        self.assertNotEqual(h(with_env, "linux"), base)
+        self.assertNotEqual(h(with_env.replace('G: "1"', 'G: "2"'), "linux"), h(with_env, "linux"))
+        self.assertEqual(h(with_env.replace("# why", "# why not"), "linux"), h(with_env, "linux"))
+
+    def test_pr_pipeline_keys_by_job_block_like_the_batches(self) -> None:
+        """A pull request's steps key by their job block, as the post-merge batches do: keyed by the whole file, any
+        job's edit (about one an hour) re-ran every step a pull request's next head had already passed."""
+        wf = (ci_steps.ROOT / ci_steps.WORKFLOW_PATH).read_text()
+        top = wf.split("\njobs:\n", 1)[0]
+        self.assertIn("CI_STEP_KEY_JOB_BLOCK: ${{ vars.CI_STEP_KEY_JOB_BLOCK || '1' }}", top)
+
+    def test_the_variable_gates_it_and_off_keeps_todays_key(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / ".github" / "workflows").mkdir(parents=True)
+            (root / ci_steps.WORKFLOW_PATH).write_text(self.WF)
+            self.assertEqual(ci_steps.job_blocks(root, {}, ["linux"]), {})
+            self.assertEqual(ci_steps.job_blocks(root, {"CI_STEP_KEY_JOB_BLOCK": "0"}, ["linux"]), {})
+            on = ci_steps.job_blocks(root, {"CI_STEP_KEY_JOB_BLOCK": "1"}, ["linux", "linux", "advisory"])
+            self.assertEqual(list(on), ["linux"], "a job with no block in the file keeps the blob id")
+            self.assertEqual(ci_steps.job_blocks(root / "missing", {"CI_STEP_KEY_JOB_BLOCK": "1"}, ["linux"]), {})
+        real = ci_steps.load()
+        step = next(s for s in real.steps.values() if ci_steps.reusable(s) and s.job == "linux")
+        files = [(ci_steps.WORKFLOW_PATH, "100644", "aaa"), ("ci/run", "100755", "bbb")]
+        today = ci_steps.step_key(step, real, files, "t", None, {})
+        self.assertEqual(ci_steps.step_key(step, real, files, "t", None, {}, {}), today)
+        self.assertEqual(ci_steps.step_key(step, real, files, "t", None, {}, {"mac": "m"}), today)
+        moved = ci_steps.step_key(step, real, files, "t", None, {}, {"linux": "x"})
+        self.assertNotEqual(moved, today)
+        edited = [(ci_steps.WORKFLOW_PATH, "100644", "ccc"), ("ci/run", "100755", "bbb")]
+        self.assertEqual(ci_steps.step_key(step, real, edited, "t", None, {}, {"linux": "x"}), moved,
+                         "with the block, the file's blob id leaves the key")
+        self.assertNotEqual(ci_steps.step_key(step, real, edited, "t", None, {}), today)
+
+
 class StepEnvTest(unittest.TestCase):
     """A GitHub Actions Linux job builds Rust into a fresh target: rustc's incremental state is never read again and
     filled a pool VM's disk (run 45531606824), so steps there run with CARGO_INCREMENTAL=0."""
@@ -1108,7 +1624,7 @@ class SetupTest(unittest.TestCase):
     def test_the_tables_tool_steps_are_push_tier_and_the_workflow_runs_the_pr_tier(self) -> None:
         # web-tests-affected (cmux#63314) is the one pull request tier step with a tool: it runs only the web tests a
         # change reaches, so it exists for the pull request tier; a push runs every web test in the push-tier shards.
-        pr_tier_tool_steps = {"web-tests-affected"}
+        pr_tier_tool_steps = {"web-tests-affected", "memory-per-item", "vm-image-pins", "api-compat-surface"}  # #62594: the per-PR memory A/B; vm-image-pins: a land_gate (cmux#65143); api-compat-surface: the snapshot check on the PR that changes the schema (cmux#66085)
         for step in ci_steps.load().steps.values():
             if step.job == "linux" and step.needs:
                 self.assertEqual(step.tier, "pr" if step.name in pr_tier_tool_steps else "push", step.name)
@@ -1149,6 +1665,28 @@ class SetupTest(unittest.TestCase):
         self.assertLess(out.index("::group::a"), out.index("::group::big"), out)
         self.assertLess(out.index("::group::big"), out.index("::group::last"), out)
 
+    def test_remote_is_true_or_false_and_not_alone(self) -> None:
+        self.assertTrue(table('[step.a]\njob = "linux"\nremote = true\nrun = "true"').steps["a"].remote)
+        with self.assertRaisesRegex(ci_steps.TableError, "`remote` is true or false"):
+            table('[step.a]\njob = "linux"\nremote = "yes"\nrun = "true"')
+        with self.assertRaisesRegex(ci_steps.TableError, "not both"):
+            table('[step.a]\njob = "linux"\nremote = true\nalone = true\nrun = "true"')
+
+    def test_a_remote_step_runs_beside_the_others_without_a_worker(self) -> None:
+        # One worker: the remote step must still start before the shared step ends (it takes no worker slot).
+        with tempfile.TemporaryDirectory() as tmp:
+            body = (f'[step.wait]\njob = "linux"\nremote = true\nrun = "touch {tmp}/wait; sleep 1; test -e {tmp}/busy"\n'
+                    f'[step.busy]\njob = "linux"\nrun = "for i in $(seq 50); do test -e {tmp}/wait && break; sleep 0.1; done; '
+                    f'test -e {tmp}/wait; touch {tmp}/busy"\n')
+            buffer = io.StringIO()
+            code = ci_steps.run_job(table(body), "linux", None, out=buffer, workers=1)
+            self.assertEqual(code, 0, buffer.getvalue())
+
+    def test_the_test_target_compile_waits_beside_the_batch(self) -> None:
+        step = ci_steps.load().steps["swift-test-compile"]
+        self.assertTrue(step.remote)
+        self.assertFalse(step.alone)
+
     def test_an_alone_step_is_skipped_once_a_blocking_step_failed(self) -> None:
         # The job is red already and its re-run runs every step: a 15 to 65 minute alone step would only
         # spend the machine (4 of 30 long red linux jobs on 11-24, 16% of their time).
@@ -1161,6 +1699,48 @@ class SetupTest(unittest.TestCase):
         self.assertIn("step big skipped: blocking step red failed", out)
         self.assertIn("::error title=red::", out)
         self.assertNotIn("step big exited", out)
+
+    def test_remote_does_not_change_a_steps_result_key(self) -> None:
+        files = [("ci/run", "100755", "bbb")]
+        keys = []
+        for extra in ("", "remote = true\n"):
+            t = table(f'[step.a]\njob = "linux"\n{extra}run = "true"')
+            keys.append(ci_steps.step_key(t.steps["a"], t, files, "t", None, {}))
+        self.assertEqual(keys[0], keys[1])
+
+    def test_a_remote_step_runs_beside_the_others_not_after_them(self) -> None:
+        # swift-test-compile waited 632 to 788 s on a fleet verdict after every other linux step (it was `alone`).
+        with tempfile.TemporaryDirectory() as tmp:
+            body = (f'[step.wait]\njob = "linux"\nremote = true\n'
+                    f'run = "echo start-wait >> {tmp}/log; sleep 0.6; echo end-wait >> {tmp}/log"\n'
+                    f'[step.a]\njob = "linux"\nrun = "sleep 0.2; echo end-a >> {tmp}/log"\n'
+                    f'[step.big]\njob = "linux"\nalone = true\nrun = "echo start-big >> {tmp}/log"\n')
+            code, out = self.run_job(table(body), "linux", workers=1)
+            self.assertEqual(code, 0, out)
+            log = Path(tmp, "log").read_text().split()
+        self.assertEqual(log[0], "start-wait", log)
+        self.assertLess(log.index("start-big"), log.index("end-wait"), log)
+        self.assertIn("::group::wait", out)
+
+    def test_a_blocking_failure_stops_a_running_remote_step(self) -> None:
+        body = ('[step.wait]\njob = "linux"\nremote = true\ntimeout = 600\nrun = "sleep 60"\n'
+                '[step.red]\njob = "linux"\nrun = "sleep 0.3; exit 3"\n')
+        start = time.monotonic()
+        code, out = self.run_job(table(body), "linux")
+        self.assertLess(time.monotonic() - start, 30, out)
+        self.assertEqual(code, 1, out)
+        self.assertIn("step wait stopped: blocking step red failed", out)
+
+    def test_alone_on_red_lets_a_remote_step_finish(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            body = (f'[step.wait]\njob = "linux"\nremote = true\nrun = "sleep 0.6; touch {tmp}/wait"\n'
+                    '[step.red]\njob = "linux"\nrun = "exit 3"\n')
+            buffer = io.StringIO()
+            code = ci_steps.run_job(table(body), "linux", None, out=buffer, alone_on_red=True)
+            out = buffer.getvalue()
+            self.assertEqual(code, 1, out)
+            self.assertTrue(Path(tmp, "wait").exists(), out)
+        self.assertNotIn("stopped: blocking step", out)
 
     def test_alone_on_red_runs_the_alone_step_after_a_blocking_failure(self) -> None:
         # The post-merge batch has no re-run: on a base that stays red, a skipped alone step would never run.
@@ -1182,6 +1762,60 @@ class SetupTest(unittest.TestCase):
                 mock.patch.object(ci_steps, "run_job", return_value=0) as run:
             ci_steps.main(["run", "--job", "linux"])
         self.assertTrue(run.call_args.kwargs["alone_on_red"])
+
+    def test_alone_on_red_skips_an_alone_step_past_the_jobs_budget(self) -> None:
+        # Base linux, 11-28: on a red base every routed alone step ran, one after another (28 of 15 to 65
+        # minutes), and the job was cancelled at its 85-minute timeout on every run after cmux#64297: no verdict.
+        with tempfile.TemporaryDirectory() as tmp:
+            body = (f'[step.big]\njob = "linux"\nalone = true\nrun = "touch {tmp}/big"\n'
+                    '[step.red]\njob = "linux"\nrun = "exit 3"\n')
+            buffer = io.StringIO()
+            code = ci_steps.run_job(table(body), "linux", None, out=buffer, alone_on_red=True,
+                                    alone_deadline=time.time() + 30)
+            out = buffer.getvalue()
+            self.assertEqual(code, 1, out)
+            self.assertFalse(Path(tmp, "big").exists(), out)
+        self.assertIn("step big skipped:", out)
+        self.assertIn("of the job's budget left (blocking step red failed", out)
+
+    def test_alone_on_red_cuts_an_alone_step_at_the_jobs_budget(self) -> None:
+        body = ('[step.big]\njob = "linux"\nalone = true\ntimeout = 600\nrun = "sleep 60"\n'
+                '[step.red]\njob = "linux"\nrun = "exit 3"\n')
+        buffer = io.StringIO()
+        start = time.monotonic()
+        with mock.patch.object(ci_steps, "ALONE_MIN_LEFT", 0):
+            code = ci_steps.run_job(table(body), "linux", None, out=buffer, alone_on_red=True,
+                                    alone_deadline=time.time() + 2)
+        out = buffer.getvalue()
+        self.assertLess(time.monotonic() - start, 30, out)
+        self.assertEqual(code, 1, out)
+        self.assertIn("step big was cut at the job's budget", out)
+        self.assertNotIn("step big ran past", out)
+
+    def test_alone_on_red_rotates_the_alone_steps_by_turn(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            body = (f'[step.first]\njob = "linux"\nalone = true\nrun = "echo first >> {tmp}/order"\n'
+                    f'[step.second]\njob = "linux"\nalone = true\nrun = "echo second >> {tmp}/order"\n'
+                    '[step.red]\njob = "linux"\nrun = "exit 3"\n')
+            buffer = io.StringIO()
+            ci_steps.run_job(table(body), "linux", None, out=buffer, alone_on_red=True,
+                             alone_deadline=time.time() + 3600, alone_turn=3)
+            self.assertEqual(Path(tmp, "order").read_text().split(), ["second", "first"], buffer.getvalue())
+
+    def test_the_base_workflow_gives_its_alone_steps_a_budget_inside_the_job_timeout(self) -> None:
+        wf = yaml.safe_load((ROOT / ".github/workflows/cmux-next-base-linux.yml").read_text())
+        job = wf["jobs"]["linux"]
+        run = next(s for s in job["steps"] if str(s.get("name", "")).startswith("Run the routed"))
+        self.assertEqual(run["env"]["CI_RUN_ALONE_ON_RED"], "1")
+        self.assertEqual(run["env"]["CI_ALONE_TURN"], "${{ github.run_number }}")
+        budgets = [int(m) for m in re.findall(r"CI_ALONE_DEADLINE=\$\(\( *start \+ (\d+) \* 60 *\)\)", run["run"])]
+        self.assertEqual(len(budgets), 2, run["run"])
+        self.assertLess(budgets[0], budgets[1])
+        # The post steps (Name the merges: 3 minutes) and the record job need the rest.
+        # The job's bound is its matrix leg's (cmux#65852 sized the linux leg at 330 minutes).
+        self.assertEqual(job["timeout-minutes"], "${{ matrix.minutes }}")
+        leg = next(leg for leg in job["strategy"]["matrix"]["include"] if leg["job"] == "linux")
+        self.assertLessEqual(budgets[1] + 5, leg["minutes"])
 
     def test_a_failed_alone_step_skips_the_alone_steps_after_it(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1358,7 +1992,8 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(router["jobs"]["route"]["outputs"]["table"], "${{ steps.route.outputs.table }}")
         self.assertEqual(router["jobs"]["pipeline"]["with"], {
             "jobs": "${{ needs.route.outputs.table || '' }}",
-            "only": "${{ needs.route.outputs.only || '' }}", "defer_web_browser": True})
+            "only": "${{ needs.route.outputs.only || '' }}", "defer_web_browser": True,
+            "ios_fast_skip": "${{ needs.route.outputs.ios_fast_skip == 'true' }}"})
 
     def test_browser_suites_run_on_a_pr_only_with_full_ci(self) -> None:
         """NOW's pr_verdict, 2026-11-26 08:57Z: `pr router / pr pipeline / web-browser` ended 3 of the newest 20 PR
@@ -1424,7 +2059,7 @@ class PipelineTest(unittest.TestCase):
                 with self.subTest(picker=name):
                     routed = f"inputs.jobs == '' || contains(fromJSON(inputs.jobs), '{pickers[name]}')"
                     # The picker runs exactly when its job does: the land tier too.
-                    self.assertEqual(job["if"], f"${{{{ ({routed}) && {PIPELINE_LAND_TIER} && {PIPELINE_LABEL_GUARD} }}}}")
+                    self.assertEqual(job["if"], f"${{{{ ({routed}) && {PIPELINE_HEAVY_LAND_TIER} && {PIPELINE_LABEL_GUARD} }}}}")
                     self.assertFalse([s for s in job["steps"] if "ci/run" in s.get("run", "")])
                     self.assertIn(name, wf["jobs"][pickers[name]]["needs"])
                 continue
@@ -1449,7 +2084,8 @@ class PipelineTest(unittest.TestCase):
                 if name in PIPELINE_LAND_TIER_JOBS:
                     # The land tier (#54886's condition and label guard): runs only at the head handed to land.
                     deferred = "!inputs.defer_web_browser && " if name == "web-browser" else ""
-                    self.assertEqual(job["if"], f"${{{{ {deferred}({routed}) && {PIPELINE_LAND_TIER} && {PIPELINE_LABEL_GUARD} }}}}")
+                    tier = PIPELINE_LINUX_LAND_TIER if name == "linux" else PIPELINE_HEAVY_LAND_TIER
+                    self.assertEqual(job["if"], f"${{{{ {deferred}({routed}) && {tier} && {PIPELINE_LABEL_GUARD} }}}}")
                 else:
                     self.assertEqual(job["if"], f"${{{{ {routed} }}}}")
                 runs = [s for s in job["steps"] if f"ci/run run --job {name} " in s.get("run", "")]
@@ -1654,7 +2290,10 @@ class PipelineTest(unittest.TestCase):
         self.assertIn('scripts/ci/base_red_skip.py decide --workflow cmux-next-guards.yml --job "tooling-tests"',
                       decide["run"])
         self.assertIs(decide["continue-on-error"], True)
-        self.assertEqual(decide["env"], {"GH_TOKEN": "${{ github.token }}"})
+        # #67012: the base-red read goes out as its own App's pushed actions-read token, github.token when it is unset
+        # and as the fallback when it is refused.
+        self.assertEqual(decide["env"], {"GH_TOKEN": "${{ secrets.BASE_RED_READ_TOKEN || github.token }}",
+                                         "GH_TOKEN_FALLBACK": "${{ secrets.BASE_RED_READ_TOKEN && github.token || '' }}"})
         for part in ("github.event_name == 'pull_request'", "format('{0}', vars.CI_SKIP_WHILE_BASE_RED) != '0'",
                      "!(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))"):
             self.assertIn(part, decide["if"])
@@ -1708,7 +2347,11 @@ class PipelineTest(unittest.TestCase):
             with self.subTest(job=job):
                 self.assertTrue(web_jobs[job]["if"].endswith(
                     "&& (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next') }}"))
-        self.assertEqual(web_jobs["web-tests"]["strategy"]["matrix"]["shard"], ["1/4", "2/4", "3/4", "4/4"])
+        # The shard list is every shard unless a post-merge probe names one (only: web-tests-N, cmux#66350).
+        shard = web_jobs["web-tests"]["strategy"]["matrix"]["shard"]
+        self.assertIn("'[\"1/4\",\"2/4\",\"3/4\",\"4/4\"]') }}", shard)
+        for n in range(1, 5):
+            self.assertIn(f"inputs.only == 'web-tests-{n}' && '[\"{n}/4\"]'", shard)
         pipeline = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
         uploads = {s.get("with", {}).get("name"): s for s in pipeline["jobs"]["linux"]["steps"] if "uses" in s}
         for shard in range(1, 5):
@@ -1829,10 +2472,10 @@ class PipelineTest(unittest.TestCase):
         table = ci_steps.load()
         self.assertEqual(sorted(table.tools), ["bun", "go", "node", "rust", "valgrind", "zig", "zlib"])
         wants_bun = {"app-platform", "mux", "automation-bench", "cloud-vm-image-lock", "cmux-vm-sdk", "web-complexity",
-                     "web-typecheck", "webviews-typecheck", "diff-sidecar-check", "web-tests-1", "web-tests-2", "web-tests-3",
-                     "web-tests-4", "web-tests-affected", "web-production-build", "cmux-vm-cloud"}
+                     "web-typecheck", "webviews-typecheck", "web-lint-hook-tests", "diff-sidecar-check", "web-tests-1", "web-tests-2", "web-tests-3",
+                     "web-tests-4", "web-tests-affected", "vm-image-pins", "web-production-build", "cmux-vm-cloud", "webviews-checks"}
         wants_node = {"ci-artifact-worker", "fleet-artifact-cdn-test", "page-strings", "web-complexity",
-                      "webviews-typecheck", "cmux-vm-cloud"}
+                      "webviews-typecheck", "web-lint-hook-tests", "cmux-vm-cloud", "webviews-checks"}
         self.assertEqual(table.steps["remote-daemon-packaging"].needs, ("go",))
         for name, step in table.steps.items():
             if step.job != "linux":
@@ -1858,7 +2501,7 @@ class PipelineTest(unittest.TestCase):
             wf["jobs"]["linux"]["runs-on"],
             "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && "
             "github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || "
-            "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
+            "'cmux-linux' }}")
 
     def test_the_shim_step_runs_every_cpp_script(self) -> None:
         run = ci_steps.load().steps["shim-cpp"].run
@@ -1871,12 +2514,17 @@ class PipelineTest(unittest.TestCase):
     def test_the_job_timeout_covers_setup_and_every_wave(self) -> None:
         # Setup, the tools a routed step needs, then the linux steps two at once (a 2 vCPU runner), each wave as long as the longest step.
         linux = [s for s in ci_steps.load().steps.values() if s.job == "linux"]
-        # An `alone` step is a wave of its own.
-        shared = [s for s in linux if not s.alone]
-        need = (ci_steps.SETUP_TIMEOUT + ci_steps.TOOL_TIMEOUT + -(-len(shared) // 2) * max((s.timeout for s in shared), default=0)
-                + sum(s.timeout for s in linux if s.alone))
+        # An `alone` step is a wave of its own; a `remote` one runs beside every wave, on a thread of its own.
+        shared = [s for s in linux if not s.alone and not s.remote]
+        waves = (-(-len(shared) // 2) * max((s.timeout for s in shared), default=0)
+                 + sum(s.timeout for s in linux if s.alone))
+        need = ci_steps.SETUP_TIMEOUT + ci_steps.TOOL_TIMEOUT + max(
+            [waves] + [s.timeout for s in linux if s.remote])
         wf = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
-        self.assertGreaterEqual(wf["jobs"]["linux"]["timeout-minutes"] * 60, need)
+        # A fixed ceiling every concurrent pull request shares (no per-step bump to conflict on); this fails only
+        # once the table outgrows it.
+        self.assertEqual(wf["jobs"]["linux"]["timeout-minutes"], LINUX_JOB_CEILING_MINUTES)
+        self.assertGreaterEqual(LINUX_JOB_CEILING_MINUTES * 60, need)
 
 
 class MacJobTest(unittest.TestCase):
@@ -1932,7 +2580,7 @@ class MacJobTest(unittest.TestCase):
         # Leo, 2026-11-25: "stop waiting on ci to get these fucking things in" (the Mac queue was 175 deep).
         canary = ci_steps.load().steps["swift-canary"]
         self.assertEqual(canary.job, "linux")
-        self.assertTrue(canary.alone)
+        self.assertTrue(canary.remote)  # its fleet wait runs beside the other linux steps
         self.assertIn("scripts/ci/fleet_compile_result.py", canary.run)
         self.assertIn("--phase app-debug", canary.run)
         self.assertNotIn("swift build", canary.run)
@@ -2037,7 +2685,8 @@ class RepositoryAdvisoryStepsTest(unittest.TestCase):
         self.assertIn("scripts/ci/ci_steps.py", sparse)
         step = next(s for s in body["steps"] if s.get("name") == "Run the advisory steps")
         self.assertIs(step.get("continue-on-error"), True)
-        self.assertIn('ci_steps.py run --job advisory --label "$LABEL" "${only[@]}"', step["run"])
+        # bash 3.2 (macOS) reads an empty "${only[@]}" under set -u as unbound: the guarded form (cmux#65969).
+        self.assertIn('ci_steps.py run --job advisory --label "$LABEL" ${only[@]+"${only[@]}"}', step["run"])
         self.assertIn('only=(--only "capture design-spec perf-section cloud-backend")', step["run"])
         names = [s.get("name", "") for s in body["steps"]]
         for gone in ("Check the description cites each changed surface's spec",
@@ -2393,16 +3042,17 @@ class WebBrowserStepsTest(unittest.TestCase):
 class RustToolCompileCacheTest(unittest.TestCase):
     """The rust tool's cargo compiles through the runner's own sccache on a persistent GHA pool runner (its
     SCCACHE_DIR outlives the job; the job-done hook wipes target/, so with no wrapper every cmux_next_ daemon test
-    run compiled 626 crates cold), keeps a wrapper already set (the fleet's kache), and changes nothing elsewhere."""
+    run compiled 626 crates cold), keeps a wrapper already set (the fleet's kache), keeps a wrapper its caller sets on
+    cargo (cargo-giant-lock.sh, with sccache inside it), and changes nothing elsewhere."""
 
-    def run_tool(self, **env: str) -> tuple[str, str]:
+    def run_tool(self, call_env: dict[str, str] | None = None, **env: str) -> tuple[str, str]:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             cargo_home, tools, stub_bin, cache = base / "cargo", base / "tools", base / "stub", base / "sccache"
             for d in (cargo_home / "bin", tools, stub_bin, cache):
                 d.mkdir(parents=True)
             (cargo_home / "bin" / "rustup").write_text("#!/bin/sh\nexit 0\n")
-            (cargo_home / "bin" / "cargo").write_text('#!/bin/sh\necho "wrapper=${RUSTC_WRAPPER:-none} args=$*"\n')
+            (cargo_home / "bin" / "cargo").write_text('#!/bin/sh\necho "wrapper=${RUSTC_WRAPPER:-none} inner=${CARGO_GROUPS_INNER_WRAPPER:-none} args=$*"\n')
             (stub_bin / "sccache").write_text("#!/bin/sh\nexit 0\n")
             for f in (cargo_home / "bin" / "rustup", cargo_home / "bin" / "cargo", stub_bin / "sccache"):
                 f.chmod(0o755)
@@ -2412,23 +3062,31 @@ class RustToolCompileCacheTest(unittest.TestCase):
             full = {k: v for k, v in full.items() if v != ""}
             subprocess.run(["bash", "-euo", "pipefail", "-c", ci_steps.load().tools["rust"]], env=full, check=True,
                            capture_output=True, text=True, cwd=ROOT)
-            said = subprocess.run([str(tools / "bin" / "cargo"), "test", "-p", "x"], env=full, check=True,
+            said = subprocess.run([str(tools / "bin" / "cargo"), "test", "-p", "x"], env={**full, **(call_env or {})},
+                                  check=True,
                                   capture_output=True, text=True).stdout.strip()
             return said, str(stub_bin / "sccache")
 
     def test_a_pool_runner_with_sccache_compiles_through_it(self) -> None:
         said, sccache = self.run_tool()
-        self.assertEqual(said, f"wrapper={sccache} args=test -p x")
+        self.assertEqual(said, f"wrapper={sccache} inner=none args=test -p x")
 
     def test_a_wrapper_already_set_is_kept(self) -> None:
         said, _ = self.run_tool(RUSTC_WRAPPER="/opt/kache/kache")
-        self.assertEqual(said, "wrapper=/opt/kache/kache args=test -p x")
+        self.assertEqual(said, "wrapper=/opt/kache/kache inner=none args=test -p x")
 
     def test_no_sccache_dir_or_not_actions_is_as_before(self) -> None:
         for env in ({"SCCACHE_DIR": ""}, {"GITHUB_ACTIONS": ""}):
             with self.subTest(env=env):
                 said, _ = self.run_tool(**env)
-                self.assertEqual(said, "wrapper=none args=test -p x")
+                self.assertEqual(said, "wrapper=none inner=none args=test -p x")
+
+    def test_a_callers_giant_lock_is_kept_with_sccache_inside(self) -> None:
+        # cmux-next-member-tests.sh and cargo-groups.sh set RUSTC_WRAPPER to the giant lock before running cargo; the
+        # shim used to overwrite it with sccache, dropping the lock.
+        lock = "/repo/scripts/ci/cargo-giant-lock.sh"
+        said, sccache = self.run_tool(call_env={"RUSTC_WRAPPER": lock})
+        self.assertEqual(said, f"wrapper={lock} inner={sccache} args=test -p x")
 
 
 class IosJobTest(unittest.TestCase):
@@ -2488,6 +3146,25 @@ class IosJobTest(unittest.TestCase):
                          .get("ios"), ["ios-kit-macos", "ios-kit"])
         self.assertEqual(ci_steps.route(t, ["cmux-next-ios/CmuxKit/Sources/CmuxKit/A.swift"]).get("ios"),
                          ["ios-kit-macos", "ios-kit"])
+
+    def test_roaming_routes_its_cargo_closure(self) -> None:
+        from unittest.mock import patch
+        import ios_link_ffi_key
+
+        # The integration target builds dev dependencies too. Reuse the build-key
+        # walker so new path dependencies or vendored patches cannot silently skip it.
+        with patch.object(ios_link_ffi_key, "FFI", "cmux-next-ios/rust/crates/cmux-mobile-link"), \
+                patch.object(ios_link_ffi_key, "BUILT_TABLES",
+                             ("dependencies", "build-dependencies", "dev-dependencies")):
+            packages, roots = ios_link_ffi_key.closure("HEAD")
+        paths = [f"{pkg}/{leaf}" for pkg in packages for leaf in ("Cargo.toml", "src/lib.rs")]
+        paths += [f"{root}/{name}" for root in roots for name in ("Cargo.toml", "Cargo.lock")]
+        paths += ["cmux-tui/.cargo/config.toml", "cmux-next-ios/rust/.cargo/config.toml"]
+        table = ci_steps.load()
+        for path in paths:
+            with self.subTest(path=path):
+                self.assertIn("ios-roaming-headless", ci_steps.route(table, [path], pr_scope=True).get("linux", []))
+        self.assertNotIn("ios-roaming-headless", ci_steps.route(table, ["webviews/README.md"], pr_scope=True).get("linux", []))
 
     def test_the_macos_swift_test_runs_beside_the_simulator_leg(self) -> None:
         # Goal ios-ci-under-5min: the kit's macOS swift test ran before the simulator leg in one step on one Mac;
@@ -2584,6 +3261,17 @@ class IosMacosLegTest(unittest.TestCase):
         import ios_macos_leg
 
         self.assertEqual(ios_macos_leg.state({k: v for k, v in self.ENV.items() if k != "GH_TOKEN"}), "unknown")
+
+    def test_a_refusal_names_why(self) -> None:
+        # A bare "HTTP 403" told a spent token bucket, a secondary limit and an allow-list refusal apart by nothing.
+        import deadline_http
+        import ios_macos_leg
+
+        headers = deadline_http.Headers({"x-ratelimit-remaining": "0", "x-ratelimit-resource": "core"})
+        got = ios_macos_leg.refusal(b'{"message": "API rate limit exceeded for installation ID 9"}', headers)
+        self.assertEqual(got, "message='API rate limit exceeded for installation ID 9'; X-RateLimit-Remaining=0; "
+                              "X-RateLimit-Resource=core")
+        self.assertEqual(ios_macos_leg.refusal(b"<html>", deadline_http.Headers()), "message='<html>'")
 
     def test_it_turns_the_pages_until_it_finds_the_leg(self) -> None:
         import ios_macos_leg
@@ -2807,6 +3495,81 @@ class CrateResults(unittest.TestCase):
         self.assertLess(run.index("crate_results.py plan"), run.index("rustup toolchain install"),
                         "a step whose crates all hit installs and compiles nothing")
         self.assertIn("scripts/ci/crate_results.py", ci_steps.load().steps[crate_results.STEP].inputs)
+
+
+class FailFastTest(unittest.TestCase):
+    """--fail-fast (CI_RUN_FAIL_FAST=1, pr-pipeline.yml's linux job): a blocking red stops further steps from
+    starting (Leo: "de facto, im asking for 99% fewer minutes of ci time, period."; 253 of 493 linux runs red,
+    3835 of 6006 runner-min, 11-28 17-20Z)."""
+
+    def run_it(self, fail_fast: bool, red_blocks: bool = True, alone_on_red: bool = False):
+        steps = {
+            "cheap-red": ci_steps.Step(name="cheap-red", job="linux", run="exit 3", timeout=10, reuse=False,
+                                       blocks=red_blocks),
+            "heavy": ci_steps.Step(name="heavy", job="linux", run="touch ran-heavy", timeout=900, reuse=False),
+        }
+        tbl = ci_steps.Table(jobs={"linux": "x"}, steps=steps, setup={})
+        with tempfile.TemporaryDirectory() as d:
+            out = io.StringIO()
+            old = os.getcwd()
+            os.chdir(d)
+            try:
+                with mock.patch.object(ci_steps, "route", return_value={"linux": ["heavy", "cheap-red"]}):
+                    code = ci_steps.run_job(tbl, "linux", None, out=out, workers=1, fail_fast=fail_fast,
+                                            alone_on_red=alone_on_red)
+                ran = os.path.exists("ran-heavy")
+            finally:
+                os.chdir(old)
+        return code, out.getvalue(), ran
+
+    def test_a_red_stops_the_steps_not_yet_started_and_cheap_ones_go_first(self) -> None:
+        code, out, ran = self.run_it(True)
+        self.assertEqual(code, 1, out)
+        self.assertFalse(ran, out)
+        self.assertIn("step heavy skipped: blocking step cheap-red failed (fail-fast)", out)
+
+    def test_off_runs_every_step(self) -> None:
+        code, out, ran = self.run_it(False)
+        self.assertEqual(code, 1, out)
+        self.assertTrue(ran, out)
+
+    def test_an_advisory_red_does_not_stop_the_rest(self) -> None:
+        code, out, ran = self.run_it(True, red_blocks=False)
+        self.assertEqual(code, 0, out)
+        self.assertTrue(ran, out)
+
+    def test_the_post_merge_batch_runs_everything(self) -> None:
+        code, out, ran = self.run_it(True, alone_on_red=True)
+        self.assertTrue(ran, out)
+
+    def test_an_alone_step_runs_when_no_blocking_step_is_red(self) -> None:
+        # 11-29 01:22Z, run 46210747087: an advisory red and an alone step under --fail-fast; the alone step's
+        # run read a `red` that had been rebound from the Event to None, and the job died on AttributeError.
+        steps = {
+            "advisory-red": ci_steps.Step(name="advisory-red", job="linux", run="exit 3", timeout=10, reuse=False,
+                                          blocks=False),
+            "big": ci_steps.Step(name="big", job="linux", run="touch ran-big", timeout=900, reuse=False,
+                                 alone=True),
+        }
+        tbl = ci_steps.Table(jobs={"linux": "x"}, steps=steps, setup={})
+        with tempfile.TemporaryDirectory() as d:
+            out = io.StringIO()
+            old = os.getcwd()
+            os.chdir(d)
+            try:
+                with mock.patch.object(ci_steps, "route", return_value={"linux": ["big", "advisory-red"]}):
+                    code = ci_steps.run_job(tbl, "linux", None, out=out, workers=1, fail_fast=True)
+                ran = os.path.exists("ran-big")
+            finally:
+                os.chdir(old)
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertTrue(ran, out.getvalue())
+
+    def test_the_linux_job_turns_it_on_with_an_off_switch(self) -> None:
+        text = (ROOT / ".github" / "workflows" / "pr-pipeline.yml").read_text(encoding="utf-8")
+        self.assertIn("CI_RUN_FAIL_FAST:", text)
+        self.assertIn("vars.CI_PR_PIPELINE_LINUX_FAIL_FAST", text)
+        self.assertIn("steps.tooling-tests-base-red.outputs.base_red != 'true'", text)
 
 
 if __name__ == "__main__":

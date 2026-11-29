@@ -30,7 +30,9 @@ import fnmatch
 import json
 import os
 import re
+import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -87,6 +89,28 @@ def problems(record: object) -> list[str]:
     return out
 
 
+# A gh call worth trying again: one that died of a signal (SIGPIPE, -13: the gh shim's hub socket closed under it,
+# before gh ran) or answered a transient error. A real refusal (no such PR, no permission) is not.
+GH_TRANSIENT = re.compile(r"HTTP 5\d\d|HTTP 429|timed? ?out|connection (reset|refused)|unexpected EOF|TLS handshake|"
+                          r"temporar|secondary rate limit|broken pipe|no such host|i/o timeout", re.I)
+
+
+def gh_transient(rc: int, stderr: str) -> bool:
+    return rc < 0 or rc in (141, 143) or bool(GH_TRANSIENT.search(stderr or ""))
+
+
+def gh_run(cmd: list[str], tries: int = 4, backoff_s: float = 5.0, **kw) -> subprocess.CompletedProcess:
+    """CMD (a gh call) run with capture, tried again while it fails transiently; the last answer is returned."""
+    for i in range(tries):
+        p = subprocess.run(cmd, capture_output=True, text=True, **kw)
+        if not p.returncode or i + 1 == tries or not gh_transient(p.returncode, p.stderr):
+            return p
+        print(f"{' '.join(cmd[:3])} failed ({p.returncode}): {p.stderr.strip()[-200:]}; trying again "
+              f"({i + 2}/{tries})", file=sys.stderr, flush=True)
+        time.sleep(backoff_s * (i + 1))
+    return p
+
+
 # The longest comment render returns: the lane-gh broker refuses a body past 32768, GitHub one past 65536.
 COMMENT_BUDGET = 32000
 
@@ -136,21 +160,58 @@ def parse(comment_body: str) -> dict | None:
 DEFAULT_BOTS = "quota-goblin-*[[]bot[]],cmux-bot[[]bot[]]"
 
 
-def trusted(comment: dict, bots: Iterable[str] = ()) -> bool:
+def trusted(comment: dict, bots: Iterable[str] = (), can_write: Callable[[str], bool] | None = None) -> bool:
     """A collaborator's comment, or one by a GitHub App this repository installed (BOTS: fnmatch patterns; a
-    fleet agent's `gh pr comment` goes through the broker and posts as its pool app, quota-goblin-N[bot])."""
+    fleet agent's `gh pr comment` goes through the broker and posts as its pool app, quota-goblin-N[bot]), or a
+    person CAN_WRITE says can push here. author_association is computed for the token that reads the comment: a
+    member whose org membership is private reads as CONTRIBUTOR to a workflow's github.token, so their record never
+    counted (cmux#62808, 2026-11-28: a passing look at the head, posted by a private member, left the gate red)."""
     user = comment.get("user") or {}
-    return (comment.get("author_association") in TRUSTED_ASSOCIATIONS
-            or (user.get("type") == "Bot" and any(fnmatch.fnmatchcase(user.get("login") or "", b) for b in bots)))
+    if comment.get("author_association") in TRUSTED_ASSOCIATIONS:
+        return True
+    login = user.get("login") or ""
+    if user.get("type") == "Bot":
+        return any(fnmatch.fnmatchcase(login, b) for b in bots)
+    return bool(can_write and login and user.get("type") == "User" and can_write(login))
 
 
-def find(comments: list[dict], suite: str, head_sha: str, bots: Iterable[str] = ()) -> dict | None:
+# The collaborator permission levels that may push (GitHub reports maintain as write and triage as read).
+WRITE_PERMISSIONS = frozenset({"admin", "write"})
+
+
+def writer_check(repo: str, tokens: list[str]) -> Callable[[str], bool]:
+    """LOGIN -> whether GitHub says LOGIN can push to REPO (GET /repos/R/collaborators/LOGIN/permission, which counts
+    org members whose membership is private and needs only the metadata read every token has). One read per login;
+    a read that fails is no, never a pass."""
+    seen: dict[str, bool] = {}
+
+    def can_write(login: str) -> bool:
+        if login not in seen:
+            def read(token: str) -> bool:
+                req = urllib.request.Request(
+                    f"https://api.github.com/repos/{repo}/collaborators/{urllib.parse.quote(login)}/permission",
+                    headers={"Accept": "application/vnd.github+json", "Authorization": f"Bearer {token}",
+                             "X-GitHub-Api-Version": "2022-11-28"})
+                _, body, _ = gh_http.request(req, 20, raise_errors=True, rate_budget_s=_rate_wait_s.get())
+                return (json.loads(body or b"{}").get("permission") or "") in WRITE_PERMISSIONS
+            try:
+                seen[login] = with_tokens(read, tokens)
+            except Exception as e:  # noqa: BLE001 - an unread permission is untrusted
+                print(f"permission of {login} not read ({read_error(e)}): not trusted", file=sys.stderr)
+                seen[login] = False
+        return seen[login]
+
+    return can_write
+
+
+def find(comments: list[dict], suite: str, head_sha: str, bots: Iterable[str] = (),
+         can_write: Callable[[str], bool] | None = None) -> dict | None:
     """The newest trusted record of SUITE at HEAD_SHA among a PR's issue comments (GitHub's REST shape)."""
     best = None
     for c in comments:
-        if not trusted(c, bots):
-            continue
         record = parse(c.get("body") or "")
+        if record and not trusted(c, bots, can_write):
+            continue
         if record and record["suite"] == suite and record["head_sha"] == head_sha:
             if best is None or (c.get("created_at") or "") >= best[0]:
                 best = (c.get("created_at") or "", {**record, "_comment": c.get("html_url", "")})
@@ -162,7 +223,18 @@ def gate(record: dict | None, suite: str) -> tuple[str, str]:
     if record is None:
         return "pending", f"Waiting for the {suite} proof at this head: run `cmux ios verify`"
     if record["verdict"] != "pass":
-        failed = [r["name"] for r in record["runs"] if r.get("result") in ("fail", "error")]
+        failed = [r["name"] for r in record["runs"] if r.get("result") == "fail"]
+        not_run = [r for r in record["runs"] if r.get("result") == "error"]
+        changed = (record.get("visual") or {}).get("unjustified") or []
+        if not_run and not failed and not changed:
+            # A step that never ran says so: an `error` the rerun clears, not a test red to chase (cmux#65607).
+            # A status description holds 140 characters and the gate job prefixes "Build passed; ": the reason
+            # gives way, the next step stays.
+            head, tail = f"{suite} proof at this head did not run (", "); rerun `cmux ios verify`"
+            why = "; ".join(f"{r['name']}: {r.get('reason') or 'not placed'}" for r in not_run)
+            room = 140 - len("Build passed; ") - len(head) - len(tail)
+            return "error", head + (why if len(why) <= room else why[:room - 3] + "...") + tail
+        failed += [r["name"] for r in not_run]
         return "failure", f"{suite} proof at this head failed: {', '.join(failed) or 'see the record'}"
     took = (record.get("timing") or {}).get("push_to_proof_s")
     flows = (record.get("selection") or {}).get("flows") or []
@@ -246,6 +318,28 @@ def read_error(error: Exception) -> str:
     return kind
 
 
+# A lane VM's gh is the lane-gh broker, which refuses to rerun a job that passed ("a rerun only repeats its answer";
+# `--force` sends it). A new proof record is exactly when the gate's rerun changes its answer: cmux#61741
+# (2026-11-28) passed its look, its record was posted, and the ui proof status job, passed at the old record, was
+# refused, so cmux/ui-proof stayed at the cancelled look's failure and glaeda land stopped red_not_excused. GitHub's
+# own gh has no --force, so it is asked only after the broker named it.
+BROKER_FORCE = "--force"
+
+
+def rerun_gate_job(repo: str, run_id: int | str, job_id: int | str, run=subprocess.run) -> str:
+    """Rerun job JOB_ID of RUN_ID in REPO so the gate reads a new record; again with --force when the broker refused a
+    passed job's rerun. Raises subprocess.CalledProcessError (its stderr kept) when neither took."""
+    cmd = ["gh", "run", "rerun", str(run_id), "--job", str(job_id), "--repo", repo]
+    done = run(cmd, capture_output=True, text=True)
+    if done.returncode and BROKER_FORCE in (done.stderr or ""):
+        done = run([*cmd, BROKER_FORCE], capture_output=True, text=True)
+        if done.returncode == 0:
+            return f"reran with {BROKER_FORCE} (the broker refuses a passed job's plain rerun)"
+    if done.returncode:
+        raise subprocess.CalledProcessError(done.returncode, cmd, done.stdout, (done.stderr or "").strip()[-400:])
+    return "reran"
+
+
 # Exit status of `gate` when the record could not be read: the caller fails its job (rerunnable) rather than post
 # the printed `error` for a build that passed, which no sanctioned path could refresh.
 UNREAD = 3
@@ -274,7 +368,7 @@ def main(argv: list[str] | None = None) -> int:
         return UNREAD
     try:
         comments = with_tokens(lambda token: pr_comments(repo, pr, token), tokens)
-        record = find(comments, a.suite, sha, [b for b in a.bots.split(",") if b])
+        record = find(comments, a.suite, sha, [b for b in a.bots.split(",") if b], writer_check(repo, tokens))
     except Exception as e:  # noqa: BLE001 - an unread record is an error state, never a pass
         print(f"error\tproof record not read ({read_error(e)}): see job log")
         return UNREAD

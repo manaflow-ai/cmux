@@ -51,11 +51,11 @@ SCRIPTS: dict[str, tuple[int, str]] = {
     "scripts/install-zig-ci.sh": (
         15, "safe: move/copy fallback and ownership calls stay inside install_zig_with_sudo, reached only after `sudo -n true`; otherwise installs job-locally"),
     "scripts/cmux-next/cloud-journey.ts": (
-        11, "safe: `sudo -n` runs on the cloud VM it drives, each with a non-root fallback"),
+        12, "safe: `sudo -n` runs on the cloud VM it drives, each with a non-root fallback (#64195's provider-key probe "
+        "added four; 41f770da folded them into the clean-room key probe, so the count went back to 11; #67170's "
+        "first-turn split reads the host log with plain tail first and `sudo -n tail` only after it fails)"),
     "scripts/cmux-next/auto-journey.ts": (1, "safe: `sudo -n journalctl` on the guest VM, falling back to log files"),
     "scripts/cmux-next/cloud-github-main-path.py": (3, "safe: names GitHub's sudo page, runs no sudo"),
-    "scripts/e2e/backend-env.sh": (
-        5, "debt: `sudo tee -a /etc/hosts` fails on an owned mini (ios-e2e.yml mac-ios-e2e); the rest end in `|| true`"),
     "tests/test_ci_signing_keychain_is_deleted_before_bundle_code.py": (2, "safe: sudo in test data, runs none"),
     "scripts/ci/frame-pacing/console-session.sh": (
         6, "safe: hops to the console user only when `sudo -n -l launchctl` passes, else warns"),

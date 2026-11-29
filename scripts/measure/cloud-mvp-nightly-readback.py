@@ -13,11 +13,14 @@ methods), as a person sees it:
   2 settings  both keys read back on in the copy (settings.get)
   3 auto      a terminal on the demo folder (action.run newTab cwd), Cmd-N there (the New Tab page inherits the
               folder), the page's Runs On control set to Hybrid, a prompt typed and sent: seconds to the first reply
+  3b toggle   that chat's Place chip (Where this chat runs) set to Local, AutoCloud off, then Auto, on: each face
+              read back (Auto · This Mac / Local) and the seconds it took
   4 move      that chat moved with Only in Cloud: the Moved to Cloud line and its Undo, as they appear
   5 cloud     a second New Tab page set to Only in Cloud: seconds to the first reply, and the control's start states
               (Starting Here, Cloud Ready, Moving to Cloud, In Cloud) with the second each first showed
 A blocked label (Start Free Trial, Sign In to Use Cloud, ...) or a missing control is a product failure: the step
-says what was on screen (outline.txt, shots) and the run stops there.
+says what was on screen (outline.txt, shots) and the run stops there. An accessibility read that saw nothing, or a New
+Tab page whose composer is not in the tree, is the rig's (exit 3): a control can be judged missing only on a page read.
 """
 from __future__ import annotations
 
@@ -39,6 +42,8 @@ lkr = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(lkr)
 
 SETTINGS = {"experiments.cloudToggle": True, "cloud.autoCloud": True}
+# The server's plan answer for this run (server_plan), for the failure line.
+PLAN: dict = {}
 
 
 def set_dotted(root: dict, key: str, value) -> None:
@@ -59,6 +64,20 @@ def prepare(app: Path, config: Path, out: Path) -> int:
     print(f"CMR settings {' '.join(f'{k}={json.dumps(v)}' for k, v in SETTINGS.items())} in the copy's own cmux-next.json")
     sys.path.insert(0, str(ROOT / "scripts" / "ci"))
     import cmux_next_pair_e2e as e2e  # noqa: E402  (the Mac token store's path and format)
+    with open(app / "Contents" / "Info.plist", "rb") as handle:
+        bundle = plistlib.load(handle)["CFBundleIdentifier"]
+    # The copy's own file keychain, before its first launch. A fleet step runs with its own empty HOME, so the
+    # copy (launched with that HOME) has no default keychain; its install key's first Keychain add, made with no
+    # UI, then answered -25308 (errSecInteractionNotAllowed) and the Cloud machine list failed credential.mint_failed
+    # (run 46226940184, NIGHTLY 4621784168701: "no Runs On control"). The pair rig met the same and keeps a
+    # keychain of its own (RigKeychain); the readback takes it. A person's own shell (the account's HOME) keeps the
+    # account's keychains, as before.
+    if os.path.realpath(os.path.expanduser("~")) != os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir):
+        try:
+            print(f"CMR keychain: {rig_keychain(e2e, app, bundle).start()}")
+        except SystemExit as stop:
+            print(f"CMR FAIL rig: keychain: {stop.code}")
+            return 3
     try:
         session = e2e.signin_session()
         if session is None:
@@ -80,6 +99,24 @@ def prepare(app: Path, config: Path, out: Path) -> int:
     return 0
 
 
+def rig_keychain(e2e, app: Path, bundle: str):
+    """The copy's own keychain (cmux_next_pair_e2e.RigKeychain), in a folder next to the copy."""
+    return e2e.RigKeychain(str(app), bundle=bundle, label="cloudmvp")
+
+
+def keychain_end(app: Path) -> int:
+    """The copy's keychain goes and the step HOME's search list and default come back (a no-op when prepare set
+    none up); before the copy's folder is removed."""
+    sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+    import cmux_next_pair_e2e as e2e  # noqa: E402
+    try:
+        with open(app / "Contents" / "Info.plist", "rb") as handle:
+            bundle = plistlib.load(handle)["CFBundleIdentifier"]
+    except (OSError, KeyError, plistlib.InvalidFileException):
+        return 0  # no copy, so prepare never made its keychain
+    return 0 if rig_keychain(e2e, app, bundle).end() else 1
+
+
 BLOCKED = ["Sign In to Use Cloud", "Start Free Trial", "Set Up Cloud", "Cloud Hours Used Up", "Trial Ended",
            "Trials Full Today", "Could Not Move", "Paused While This Mac Slept"]
 STARTS = ["Starting Here", "Cloud Ready", "Moving to Cloud", "In Cloud"]
@@ -88,15 +125,49 @@ PROMPTS = {"auto": ("Spell the word ocean backwards in capital letters. Reply wi
 
 
 UNSIGNED = False
+# The copy under test (run): its app path and pid, for app_trust.
+COPY: dict = {}
 
 
 class ProductFailure(Exception):
     pass
 
 
+class RigFailure(Exception):
+    """The rig could not read the app (an empty accessibility tree, a CuaDriver error): exit 3, never a product verdict."""
+
+
+# CuaDriver stops a get_window_state walk after timeout_ms of wall clock, 1000 ms unless told, and answers a partial
+# tree (cmuxterm-hq docs/handbook/probe-reads-one-window.md); 8 s is the walk budget every other probe asks for.
+WALK_TIMEOUT_MS = 8000
+# A tree_markdown line: "- [12] AXButton "Runs On" ..." (the index only on rows CuaDriver can click). Run 46164486946
+# (NIGHTLY 4614691423701) got an empty `elements` and every row from the markdown, the composer "- [N] AXTextArea" among
+# them; dropping its [N] left nothing clickable, so it failed "no composer field in the tree" with the field on screen.
+MARKDOWN_ROW = re.compile(r'^\s*- (?:\[(\d+)\] )?(AX\w+)((?: "[^"]*")*)')
+LAST_READ: dict = {}
+
+
+def markdown_nodes(markdown: str, window_id) -> list:
+    """The nodes of a tree_markdown answer: role and text, and the row's [N] as its element_index where CuaDriver gave
+    one (that index is what its click takes); a row without [N] (page roots, static text) is never clickable."""
+    found = []
+    for line in markdown.splitlines():
+        match = MARKDOWN_ROW.match(line)
+        if match:
+            words = [w for w in re.findall(r'"([^"]*)"', match.group(3)) if w.strip()]
+            node = {"role": match.group(2), "label": " ".join(dict.fromkeys(words)), "_window": window_id,
+                    "_markdown": True}
+            if match.group(1) is not None:
+                node["element_index"] = int(match.group(1))
+            found.append(node)
+    return found
+
+
 def nodes(pid: int) -> list:
-    """Every AX node of the copy's windows that names something (role plus any text), clickable or not, in tree order."""
+    """Every AX node of the copy's windows that names something (role plus any text), clickable or not, in tree order.
+    What the read got (windows, nodes, CuaDriver's errors, a cut walk) is kept in LAST_READ for the outline."""
     found: list = []
+    read: dict = {"windows": 0, "elements": 0, "markdown": 0, "errors": [], "truncated": []}
 
     def visit(node, window_id):
         if isinstance(node, dict):
@@ -109,12 +180,51 @@ def nodes(pid: int) -> list:
             for value in node:
                 visit(value, window_id)
 
-    for window in lkr.cua("list_windows", {"pid": pid}).get("windows") or []:
-        if isinstance(window, dict) and window.get("window_id") is not None:
-            state = lkr.cua("get_window_state", {"pid": pid, "window_id": window["window_id"],
-                                                 "include_screenshot": False, "max_depth": 120, "max_elements": 12000})
-            visit(state, window["window_id"])
+    listed = lkr.cua("list_windows", {"pid": pid})
+    if listed.get("error"):
+        read["errors"].append(f"list_windows: {str(listed['error'])[:200]}")
+    for window in listed.get("windows") or []:
+        if not (isinstance(window, dict) and window.get("window_id") is not None):
+            continue
+        read["windows"] += 1
+        state = lkr.cua("get_window_state", {"pid": pid, "window_id": window["window_id"], "include_screenshot": False,
+                                             "include_accessibility_tree": True, "timeout_ms": WALK_TIMEOUT_MS,
+                                             "max_depth": 120, "max_elements": 12000}, timeout=60)
+        if isinstance(state.get("structuredContent"), dict):
+            state = state["structuredContent"]
+        if state.get("error"):
+            read["errors"].append(f"window {window['window_id']}: {str(state['error'])[:200]}")
+            continue
+        if state.get("truncated") or state.get("elements_complete") is False:
+            read["truncated"].append(window["window_id"])
+        before = len(found)
+        visit(state.get("elements") or [], window["window_id"])
+        read["elements"] += len(found) - before
+        indexed = {(str(e.get("role")), text_of(e)) for e in found[before:]}
+        markdown = state.get("tree_markdown")
+        if isinstance(markdown, str):
+            extra = [n for n in markdown_nodes(markdown, window["window_id"])
+                     if (n["role"], n["label"]) not in indexed]
+            found.extend(extra)
+            read["markdown"] += len(extra)
+    read["nodes"] = len(found)
+    LAST_READ.clear()
+    LAST_READ.update(read)
     return found
+
+
+def read_note() -> str:
+    r = LAST_READ
+    return (f"{r.get('nodes', 0)} AX nodes in {r.get('windows', 0)} windows ({r.get('elements', 0)} indexed, "
+            f"{r.get('markdown', 0)} from tree_markdown)" + (f"; cut walks in {r['truncated']}" if r.get("truncated") else "")
+            + (f"; CuaDriver said: {' / '.join(r['errors'])[:400]}" if r.get("errors") else ""))
+
+
+def require_tree(seen: list, where: str) -> None:
+    """An empty tree is the rig's: the app's windows were not read (CEF pages build none without
+    CMUX_NEXT_ACCESSIBILITY=1, a locked screen, a CuaDriver error), so nothing on them can be judged missing."""
+    if not any(text_of(e) for e in seen):
+        raise RigFailure(f"{where}: the accessibility read saw nothing ({read_note()})")
 
 
 def texts(element: dict) -> list:
@@ -154,7 +264,8 @@ def dump(pid: int, folder: Path, name: str, seen: list | None = None) -> dict:
     rows = [f"{e.get('role')} | {text_of(e)}"[:160] for e in seen
             if text_of(e) and not str(e.get("role", "")).startswith("AXMenuBar")]
     (folder / f"outline-{name}.txt").write_text("\n".join(rows) + "\n")
-    return {"shots": lkr.shoot(pid, folder, name), "outline": f"outline-{name}.txt", "rows": len(rows)}
+    return {"shots": lkr.shoot(pid, folder, name), "outline": f"outline-{name}.txt", "rows": len(rows),
+            "read": dict(LAST_READ)}
 
 
 def blocked_label(seen: list) -> str | None:
@@ -186,12 +297,25 @@ def new_tab_page(sock: str, pid: int, folder: str) -> dict:
     """A terminal on FOLDER, then the person's Cmd-N there: the New Tab page, which inherits the terminal's folder."""
     made = lkr.rpc(sock, "action.run", {"action": "newTab", "cwd": folder, "focus": True}, timeout=30)
     time.sleep(3)
+    windows = [window_brief(w) for w in lkr.windows_of(pid)]
     wid = window_id(pid)
     key = lkr.cua("hotkey", {"pid": pid, "window_id": wid, "keys": ["cmd", "n"]})
     page = lkr.wait_for(lambda: (lambda seen: seen if composer(seen) and has_text(seen, "Runs On") else None)(nodes(pid)), 40, step=1)
     if not page:
         page = lkr.wait_for(lambda: (lambda seen: seen if composer(seen) else None)(nodes(pid)), 10, step=1)
-    return {"terminal": made, "cmd_n": key, "seen": page or nodes(pid)}
+    return {"terminal": made, "cmd_n": key, "cmd_n_window": wid, "windows": windows, "seen": page or nodes(pid)}
+
+
+def window_brief(window: dict) -> dict:
+    """What decides which window a key goes to: id, title, on screen, key, size."""
+    bounds = window.get("bounds") or {}
+    return {"id": window.get("window_id"), "title": str(window.get("title") or "")[:60],
+            "on_screen": window.get("is_on_screen"), "key": window.get("is_key"),
+            "size": [bounds.get("width"), bounds.get("height")]}
+
+
+def windows_note(step: dict) -> str:
+    return f"Cmd-N went to window {step.get('cmd_n_window')} of {step.get('windows')}"
 
 
 def send_prompt(pid: int, seen: list, text: str) -> dict:
@@ -243,18 +367,197 @@ def pick_runs_on(pid: int, seen: list, label: str) -> dict:
     return {"picked": label, "role": radio.get("role"), "reply": reply}
 
 
+# errSecInteractionNotAllowed: the keychain the copy's process reaches is locked in its session, so the call could only
+# prompt (LoginKeychain.withoutUI turns the prompt into this status). Run 46226940184 on cmux11s: the install token mint
+# answered keychain(-25308) and this script called the missing Runs On control a product failure.
+KEYCHAIN_LOCKED_MARKS = ("-25308", "User interaction is not allowed")
+
+
+def keychain_locked(gate: dict) -> str:
+    """Why the gate is the rig's when the copy's Keychain was locked in its session (else empty).
+
+    The step's own login keychain (`step_keychain` in the .sh) is made and unlocked before launch, so a -25308 here
+    means the Mac's session refused it anyway: a person's Mac, unlocked at login, does not answer it."""
+    text = json.dumps(gate.get("machines") or {}) + json.dumps(gate.get("auth") or {})
+    if any(mark in text for mark in KEYCHAIN_LOCKED_MARKS):
+        return ("the copy's Keychain is locked in its session (errSecInteractionNotAllowed, -25308), so it could not "
+                "mint its install token: the display Mac's keychain, not the app")
+    return ""
+
+
+def cloud_gate(sock: str) -> dict:
+    """What the copy's Cloud account read when AutoCloud stayed off: signed in, machine list loaded, its error.
+
+    The page asks cloud.plan.get only once the list loaded (AgentPaneCloudMachines+App.swift), so a list that
+    never loaded leaves the plan unknown and AutoCloud off even on an active plan."""
+    auth = lkr.rpc(sock, "auth.status", timeout=15)
+    machines = lkr.rpc(sock, "cloud.machines", timeout=15)
+    gate = {"auth": {k: auth.get(k) for k in ("signed_in", "restoring", "email", "team_id", "backend",
+                                               "cloud_environment", "cloud_unavailable", "error")},
+            "machines": {"loaded": machines.get("loaded"), "count": len(machines.get("machines") or []),
+                         "last_error": machines.get("last_error"), "error": machines.get("error")}}
+    if auth.get("error"):
+        cause = f"auth.status did not answer ({auth['error']})"
+    elif not auth.get("signed_in"):
+        cause = "the app is not signed in to Cloud (" + ("restoring" if auth.get("restoring") else "signed out") + ")"
+    elif auth.get("cloud_unavailable"):
+        cause = f"Cloud is unavailable to the app: {auth['cloud_unavailable']}"
+    elif machines.get("error"):
+        cause = f"cloud.machines did not answer ({machines['error']})"
+    elif not machines.get("loaded") or machines.get("last_error"):
+        cause = ("the Cloud machine list never loaded, so the page never read the plan"
+                 + (f" (last error: {machines['last_error']})" if machines.get("last_error") else ""))
+    else:
+        cause = (f"signed in as {auth.get('email')} (team {auth.get('team_id')}) with the machine list loaded, so "
+                 "cloud.plan.get answered a plan that is not active for this team")
+    if "Mac app connected" in str(machines.get("last_error") or ""):
+        gate["app_trust"] = app_trust(COPY.get("app"), COPY.get("pid"))
+        cause += f"; app trust: {trust_text(gate['app_trust'])}"
+    gate["cause"] = cause
+    print(f"CMR cloud gate: {json.dumps(gate)}", flush=True)
+    return gate
+
+
+def server_plan(sock: str, store: Path | None) -> dict:
+    """The Cloud plan the server answers this copy's account, read-only: `POST {backend}/v1/read cloud.plan.get` with the
+    access token the copy traded into its own token store (the op the page and CloudService.readPlan ask). The Runs On
+    control mounts only on `plan_state` `active` (AgentPaneCloudPlan.swift, autoCloud.ts), so a run that misses it names
+    the account's plan, not a guess. The token goes in no argv, log or artifact; only the plan fields are kept."""
+    import urllib.error
+    import urllib.request
+    plan: dict = {"source": "cloud.plan.get"}
+    try:
+        auth = lkr.rpc(sock, "auth.status", timeout=15)
+        backend = (auth.get("backend") or "").rstrip("/")
+        plan["backend"] = backend or None
+        token = json.loads(store.read_text() or "{}").get("accessToken") if store and store.is_file() else None
+        if not backend or not token:
+            plan["error"] = "no backend" if not backend else "no access token in the copy's token store"
+            return plan
+        teams = [auth.get("team_id"), None] if auth.get("team_id") else [None]
+        for team in teams:
+            headers = {"authorization": f"Bearer {token}", "content-type": "application/json"}
+            if team:
+                headers["x-cmux-team"] = team
+            request = urllib.request.Request(f"{backend}/v1/read", data=json.dumps({"op": "cloud.plan.get", "params": {}}).encode(),
+                                             headers=headers, method="POST")
+            try:
+                with urllib.request.urlopen(request, timeout=20) as response:
+                    body = json.loads(response.read() or b"{}")
+                    plan["http"] = response.status
+            except urllib.error.HTTPError as error:
+                plan["http"] = error.code
+                plan["error"] = error.read(300).decode("utf-8", "replace")
+                if team:  # the app asks with its team (x-cmux-team); a refusal there is the one the page meets
+                    plan["team_refused"] = {"team": team, "http": error.code, "error": plan["error"]}
+                continue
+            value = body.get("value") if isinstance(body, dict) and "value" in body else body
+            value = value if isinstance(value, dict) else {}
+            plan.update({"team": team, "plan_state": value.get("plan_state"), "plan_id": value.get("plan_id"),
+                         "max_size": value.get("max_size")})
+            plan.pop("error", None)
+            break
+    except Exception as error:  # the plan line is evidence for the verdict, never the verdict
+        plan["error"] = f"{type(error).__name__}: {error}"
+    return plan
+
+
+def plan_text(plan: dict) -> str:
+    if plan.get("plan_state") is not None or plan.get("plan_id") is not None:
+        text = f"{plan.get('plan_state')} (plan_id {plan.get('plan_id')}, max_size {plan.get('max_size')})"
+        refused = plan.get("team_refused")
+        if refused and plan.get("team") is None:  # active only without the team the app sends
+            text += f" without a team; with team {refused['team']} the server answered HTTP {refused['http']}: {refused['error'][:200]}"
+        return text
+    return f"unread ({plan.get('error') or 'no plan_state in the reply'})"
+
+
+def _run(argv: list, timeout: float = 30) -> str:
+    import subprocess
+    try:
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+        return (done.stdout or "") + (done.stderr or "")
+    except Exception as error:  # evidence only
+        return f"{type(error).__name__}: {error}"
+
+
+def team_of(path: Path) -> str:
+    """The Team ID `codesign -dv` names for PATH: a team, "not set" (ad hoc or unsigned) or the error."""
+    out = _run(["codesign", "-dv", str(path)])
+    found = re.search(r"^TeamIdentifier=(.+)$", out, re.M)
+    if found:
+        return found.group(1).strip()
+    if not path.exists():
+        return "missing"
+    return (out.strip().splitlines() or ["unread"])[-1][:160]
+
+
+def app_trust(app: str | None, pid: int | None) -> dict:
+    """Why the copy's daemon has no `credential` provider ("needs the cmux Mac app connected"): the app registers the
+    family only on a connection the daemon verified (cmux-tui server/app_trust.rs). A team-signed daemon takes only a
+    team code signature; an ad hoc app offers only its install key (FrontendInstallKeyStores.forApp), which only a
+    daemon with no team takes. So: the Team ID of the copy's app and of its bundled daemon, the executable the running
+    daemon of this copy was started from, and the app's own
+    cloud.relay log lines (CloudCredentialProvider.register). Read-only; run 46228594848 failed with no such facts."""
+    trust: dict = {}
+    if not app:
+        return {"error": "no copy app path"}
+    bundle = Path(app)
+    main = bundle / "Contents/MacOS"
+    exes = sorted(p for p in main.iterdir() if p.is_file()) if main.is_dir() else []
+    trust["app_team"] = team_of(exes[0]) if exes else "missing"
+    daemon = bundle / "Contents/Resources/bin/cmux"
+    trust["bundled_daemon_team"] = team_of(daemon)
+    ps = _run(["ps", "-axo", "pid=,ppid=,command="])
+    rows = [line.strip() for line in ps.splitlines() if "cmux-tui" in line or "/bin/cmux " in line or line.rstrip().endswith("/bin/cmux")]
+    ours = [row for row in rows if str(bundle) in row]
+    trust["daemons_of_copy"] = ours[:4]
+    trust["other_daemons"] = len(rows) - len(ours)
+    if not ours and rows:
+        trust["other_daemon_sample"] = rows[:3]
+    if pid:
+        trust["app_pid"] = pid
+        lines = _run(["log", "show", "--last", "10m", "--style", "compact", "--predicate",
+                      f'processID == {int(pid)} AND subsystem == "com.cmuxterm.app.next" AND category == "cloud.relay"'], timeout=90)
+        trust["relay_log"] = [line[-240:] for line in lines.splitlines() if "credential provider" in line][-6:]
+    return trust
+
+
+def trust_text(trust: dict) -> str:
+    if trust.get("error"):
+        return trust["error"]
+    log = trust.get("relay_log") or []
+    return (f"app team {trust.get('app_team')}, bundled daemon team {trust.get('bundled_daemon_team')}, "
+            f"{len(trust.get('daemons_of_copy') or [])} daemon(s) from the copy ({trust.get('other_daemons')} other), "
+            f"app relay log: {log[-1] if log else 'no credential provider line'}")
+
+
 def step_chat(sock: str, pid: int, folder: str, out: Path, name: str, runs_on: str, starts: dict | None) -> dict:
     page = new_tab_page(sock, pid, folder)
     seen = page.pop("seen")
     step: dict = {"step": name, "runs_on": runs_on, **{k: v for k, v in page.items()}, **dump(pid, out / name, "01-new-tab", seen)}
     step["folder_shown"] = has_text(seen, Path(folder).name)
     step["agent_shown"] = has_text(seen, "Claude")
+    require_tree(seen, f"{name}: the New Tab page")
+    if not composer(seen):
+        raise RigFailure(f"{name}: no composer field in the tree, so the New Tab page's controls were not read "
+                         f"({read_note()}; {windows_note(step)})")
     blocked = blocked_label(seen)
     if blocked:
         raise ProductFailure(f"{name}: the New Tab page shows {blocked}")
     if not has_text(seen, "Runs On"):
-        raise ProductFailure(f"{name}: no Runs On control on the New Tab page (cloudToggle and autoCloud on; "
-                             "the control shows only with an active Cloud plan)")
+        # The control mounts only where AutoCloud is on: cloud.autoCloud and a Cloud plan the server reads as active
+        # (webviews/src/agent-session/acpmux/autoCloud.ts autoCloudOn, App.tsx newTabHybridShown). The page reads the
+        # plan only signed in and after the machine list loads (AgentPaneCloudMachines+App.swift), so name which.
+        gate = cloud_gate(sock)
+        step["cloud_gate"] = gate
+        locked = keychain_locked(gate)
+        if locked:
+            raise RigFailure(f"{name}: no Runs On control: {locked}; {gate['cause']}")
+        plan = PLAN.get("read") or {}
+        raise ProductFailure(f"{name}: no Runs On control on the New Tab page with its composer read (cloudToggle and "
+                             f"autoCloud on); the server reads the account's Cloud plan as {plan_text(plan)}; "
+                             f"{gate['cause']}; {read_note()}")
     step["pick"] = pick_runs_on(pid, seen, runs_on)
     seen = nodes(pid)
     step.update(dump(pid, out / name, "02-picked", seen))
@@ -311,6 +614,58 @@ def step_move(pid: int, out: Path) -> dict:
     return step
 
 
+PLACE = "Where this chat runs"  # the running chat's Place chip (webviews place/PlaceControl.tsx, look "menu")
+
+
+def place_face(seen: list) -> str | None:
+    """The chip's face: Auto · This Mac / Auto · Cloud while AutoCloud is on, Local or Cloud while it is off."""
+    return has_text(seen, "Auto · ") or has_text(seen, "Local", exact=True) or has_text(seen, "Cloud", exact=True)
+
+
+def pick_place(pid: int, out: Path, name: str, label: str, on: bool) -> dict:
+    """Opens the Place chip, picks LABEL (Local turns AutoCloud off for this chat, Auto turns it back on) and waits
+    for the chip's face to say so: Auto · ... for on, no Auto · and Local for off."""
+    seen = nodes(pid)
+    chip = find(seen, lambda t: t == PLACE, "button") or find(seen, lambda t: t.startswith("Auto · "), "button") \
+        or find(seen, lambda t: t == PLACE)
+    if not chip:
+        dump(pid, out / "toggle", f"{name}-no-chip", seen)
+        raise ProductFailure(f"toggle {name}: no '{PLACE}' chip on the running chat (face {place_face(seen)})")
+    step: dict = {"face_before": place_face(seen), "chip": text_of(chip)[:80], "open": press(pid, chip)}
+    time.sleep(1)
+    seen = nodes(pid)
+    item = find(seen, lambda t: t == label, "menu") or find(seen, lambda t: t == label, "radio") \
+        or find(seen, lambda t: t == label or t.startswith(label + " "))
+    step.update(dump(pid, out / "toggle", f"{name}-menu", seen))
+    if not item:
+        lkr.cua("press_key", {"pid": pid, "key": "escape"})
+        raise ProductFailure(f"toggle {name}: no '{label}' row in the Place menu")
+    t0 = time.monotonic()
+    step["pick"] = press(pid, item)
+    done = (lambda s: has_text(s, "Auto · ")) if on else (lambda s: not has_text(s, "Auto · ") and has_text(s, "Local", exact=True))
+    after = lkr.wait_for(lambda: (lambda s: s if done(s) else None)(nodes(pid)), 60, step=0.5)
+    step["face_s"] = round(time.monotonic() - t0, 1) if after else None
+    seen = after or nodes(pid)
+    step["face_after"] = place_face(seen)
+    step["after"] = dump(pid, out / "toggle", f"{name}-after", seen)
+    blocked = blocked_label(seen)
+    if blocked:
+        raise ProductFailure(f"toggle {name}: the chat shows {blocked}")
+    return step
+
+
+def step_toggle(pid: int, out: Path) -> dict:
+    """Leo: "remember we need to be able to toggle a chat on and off of autocloud". The running auto chat's chip set to
+    Local (AutoCloud off), then back to Auto (on); each face read back."""
+    step: dict = {"step": "toggle"}
+    try:
+        step["off"] = pick_place(pid, out, "off", "Local", on=False)
+        step["on"] = pick_place(pid, out, "on", "Auto", on=True)
+    except ProductFailure as failure:
+        step["failure"] = str(failure)
+    return step
+
+
 def verdict(name: str, ok: bool, detail: str) -> None:
     print(f"CMR {'PASS' if ok else 'FAIL'} {name}: {detail}", flush=True)
 
@@ -320,6 +675,7 @@ def run(args) -> int:
     with open(app / "Contents" / "Info.plist", "rb") as handle:
         info = plistlib.load(handle)
     pid = int(lkr.wait_for(lambda: Path(args.pid_file).is_file() and Path(args.pid_file).read_text().strip(), 60) or 0)
+    COPY.update({"app": args.app, "pid": pid})
     receipt: dict = {"dmg": args.dmg, "app_version": info.get("CFBundleVersion"),
                      "app_short_version": info.get("CFBundleShortVersionString"), "app_commit": info.get("CMUXCommit"),
                      "steps": []}
@@ -331,7 +687,13 @@ def run(args) -> int:
             receipt["error"] = "no control socket"
             return 3
         time.sleep(4)  # the first window settles
-        receipt["steps"].append({"step": "launch", **dump(pid, out / "launch", "00-start")})
+        launch = {"step": "launch", **dump(pid, out / "launch", "00-start")}
+        receipt["steps"].append(launch)
+        print(f"CMR launch: {read_note()}", flush=True)
+        if not launch["rows"]:  # a window drawn a little late reads on the next try; still nothing is the rig's
+            time.sleep(6)
+            launch.update(dump(pid, out / "launch", "00-start"))
+            require_tree(nodes(pid), "launch")
 
         global UNSIGNED
         path_file = out / "token-store-path"
@@ -356,6 +718,12 @@ def run(args) -> int:
         if not ok:
             raise ProductFailure("settings: the keys did not read back on")
 
+        # The plan before the auto check: every "no Runs On" then says whether the account or the app is at fault.
+        plan = server_plan(sock, None if UNSIGNED else Path((out / "token-store-path").read_text().strip()))
+        PLAN["read"] = plan
+        receipt["cloud_plan"] = {k: v for k, v in plan.items() if k != "backend"}
+        print(f"CMR plan {plan_text(plan)} (source {plan['source']} at {plan.get('backend')}, team {plan.get('team')})", flush=True)
+
         auto = step_chat(sock, pid, args.folder, out, "auto", "Hybrid", None)
         auto.pop("_t0", None)
         receipt["steps"].append(auto)
@@ -364,6 +732,15 @@ def run(args) -> int:
                 f"; folder shown: {bool(auto.get('folder_shown'))}; agent: {auto.get('agent_shown')}")
         if not ok:
             raise ProductFailure("auto chat: no reply in 300 s")
+
+        toggle = step_toggle(pid, out)
+        receipt["steps"].append(toggle)
+        for side in ("off", "on"):
+            got = toggle.get(side) or {}
+            verdict(f"autocloud {side}", got.get("face_s") is not None,
+                    f"face {got.get('face_before')} -> {got.get('face_after')} in {got.get('face_s')} s"
+                    + (f"; {toggle['failure']}" if toggle.get("failure") and not got.get("face_s") else ""))
+        toggle_ok = all((toggle.get(side) or {}).get("face_s") is not None for side in ("off", "on"))
 
         move = step_move(pid, out)
         receipt["steps"].append(move)
@@ -394,6 +771,8 @@ def run(args) -> int:
             status = 1
         if not (move.get("undo_shown") and move.get("undo_result")):
             status = 1
+        if not toggle_ok:
+            status = 1
     except ProductFailure as failure:
         if UNSIGNED and "Sign In to Use Cloud" in str(failure):
             print(f"CMR STOP rig: signed out, as expected without a session: {failure}", flush=True)
@@ -411,6 +790,14 @@ def run(args) -> int:
         except Exception as error:  # the failure stands; the shot is a bonus
             receipt["failure_dump_error"] = str(error)
         status = 1
+    except RigFailure as failure:
+        print(f"CMR FAIL rig: {failure}", flush=True)
+        receipt["rig_error"] = str(failure)
+        try:
+            receipt["steps"].append({"step": "rig-failure", **dump(pid, out / "failure", "00-rig")})
+        except Exception as error:
+            receipt["failure_dump_error"] = str(error)
+        status = 3
     except Exception as error:
         print(f"CMR FAIL rig: {type(error).__name__}: {error}", flush=True)
         receipt["rig_error"] = f"{type(error).__name__}: {error}"
@@ -425,7 +812,7 @@ def run(args) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=["prepare", "run"])
+    parser.add_argument("mode", choices=["prepare", "run", "keychain-end"])
     parser.add_argument("--app", required=True)
     parser.add_argument("--config", required=True)
     parser.add_argument("--out", required=True)
@@ -438,6 +825,8 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     if args.mode == "prepare":
         return prepare(Path(args.app), Path(args.config), out)
+    if args.mode == "keychain-end":
+        return keychain_end(Path(args.app))
     return run(args)
 
 
