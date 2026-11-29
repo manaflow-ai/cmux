@@ -165,7 +165,8 @@ pub struct Unlinked {
 /// (kqueue `NOTE_LINK`), no polling; elsewhere it returns at once.
 pub fn await_unlinked(executable: &Path, links: u64, timeout: Duration) -> Unlinked {
     let started = Instant::now();
-    let count = || fs::metadata(executable).map(|m| std::os::unix::fs::MetadataExt::nlink(&m)).unwrap_or(0);
+    let count =
+        || fs::metadata(executable).map(|m| std::os::unix::fs::MetadataExt::nlink(&m)).unwrap_or(0);
     let done = |now: u64| Unlinked {
         links: now,
         unlinked: now <= links,
@@ -219,7 +220,8 @@ impl LinkWatch {
         change.filter = libc::EVFILT_VNODE;
         change.flags = libc::EV_ADD | libc::EV_CLEAR;
         change.fflags = libc::NOTE_LINK | libc::NOTE_DELETE | libc::NOTE_RENAME;
-        let added = unsafe { libc::kevent(queue, &change, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
+        let added =
+            unsafe { libc::kevent(queue, &change, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
         (added == 0).then_some(watch)
     }
 
