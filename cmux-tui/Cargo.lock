@@ -2471,6 +2471,7 @@ dependencies = [
 name = "cmux-hub-host"
 version = "0.1.0"
 dependencies = [
+ "cmux-device-kind",
  "cmux-file-lock",
  "cmux-process",
  "cmux-rd-proto",
@@ -3149,12 +3150,18 @@ dependencies = [
 name = "cmux-remote-web"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "bytes",
+ "cmux-remote",
  "cmux-remote-protocol",
+ "futures-util",
  "getrandom 0.2.17",
  "getrandom 0.3.4",
  "serde",
  "serde_json",
  "snow",
+ "tokio",
+ "tokio-tungstenite",
  "wasm-bindgen",
 ]
 
@@ -3598,6 +3605,14 @@ name = "cmux-theme-tokens"
 version = "0.1.0"
 dependencies = [
  "cmux-embed",
+]
+
+[[package]]
+name = "cmux-transcript-view"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde_json",
 ]
 
 [[package]]
