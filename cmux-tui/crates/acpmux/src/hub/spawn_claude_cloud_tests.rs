@@ -455,6 +455,9 @@ async fn a_remote_origin_claude_at_the_vm_boundary_takes_the_joined_route_as_a_l
             "name": "remote-claude",
             "harness": "claude",
             "cwd": home.path(),
+            "status": "idle",
+            "createdAt": 1,
+            "updatedAt": 1,
         }))
         .unwrap();
         m.remote_origin = remote;
