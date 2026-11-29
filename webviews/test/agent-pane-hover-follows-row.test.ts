@@ -146,10 +146,8 @@ await requireBrowserLane("agent-pane-hover-follows-row.test.ts", async () => {
   const ROWS = [
     "button.cv-tool",
     ".cv-agent-activity-row",
-    ".acpmux-bg__name.ui-btn",
-    ".acpmux-bg__task-open.ui-btn",
+    ".acpmux-bg__row",
     ".acpmux-bg__fold.ui-btn",
-    ".acpmux-bg__counts.ui-btn",
     ".acpmux-bg__more.ui-btn",
     ".acpmux-bg__line--fold.ui-btn",
   ].join(", ");
@@ -370,9 +368,7 @@ await requireBrowserLane("agent-pane-hover-follows-row.test.ts", async () => {
           // The Background tasks panel: its rows light the same way while the turn streams.
           await page.getByRole("button", { name: "Chat actions" }).click();
           await page.getByRole("menuitem", { name: "Background tasks", exact: true }).click();
-          const panelRows = page.locator(
-            ".acpmux-bg .ui-btn:is(.acpmux-bg__name, .acpmux-bg__task-open, .acpmux-bg__fold)",
-          );
+          const panelRows = page.locator(".acpmux-bg :is(.acpmux-bg__row, .acpmux-bg__fold.ui-btn)");
           await panelRows.first().waitFor();
           const count = await panelRows.count();
           expect(count).toBeGreaterThanOrEqual(2);

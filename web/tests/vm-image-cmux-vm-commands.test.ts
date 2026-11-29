@@ -6,7 +6,20 @@ import path from "node:path";
 import { aptUpdateCommand } from "../scripts/cmux-vm-image/apt-update";
 import * as bake from "../scripts/cmux-vm-image/bake";
 import { cmuxTuiSourceFromLock, GUEST_DIR } from "../scripts/cmux-vm-image/bake";
-import { aptDebFetchCommand, aptLocalInstallCommand, aptPins, CURRENT_BIN, PINNED_MIRROR, pinnedFetchCommand, profileCommand, programInstallCommand, readInputsLock, sq, storeEntry, UBUNTU_ARCHIVE } from "../scripts/cmux-vm-image/lock";
+import {
+  aptDebFetchCommand,
+  aptLocalInstallCommand,
+  aptPins,
+  CURRENT_BIN,
+  profileCommand,
+  programInstallCommand,
+  readInputsLock,
+  storeEntry,
+  UBUNTU_ARCHIVE,
+  PINNED_MIRROR,
+  pinnedFetchCommand,
+  sq,
+} from "../scripts/cmux-vm-image/lock";
 import { imageLeftoversCommand, programChecksCommand, programProblems, rolesOffFontsOnCommand, secretScanCommand, storeCommandPathSnippet } from "../scripts/cmux-vm-image/smoke";
 import { daemonHoldCommand, daemonUptimeProblems, forcedRebindCommand, legacyErrorFilter } from "../scripts/cmux-vm-image/daemon-uptime";
 import { GH_SHIM } from "../scripts/cmux-vm-image/github-auth";
@@ -30,13 +43,13 @@ describe("cmux VM image guest commands", () => {
       expect(command).toContain(`mv ${storeEntry(program.sha256)}.partial ${storeEntry(program.sha256)}`);
       await bashSyntax(command);
     }
-    expect(programInstallCommand(lock.programs.find((p) => p.name === "coderouter")!)).toContain("grep -qx");
+    expect(programInstallCommand(lock.programs.find((p) => p.name === "agent-desktop")!)).toContain("grep -qx");
   });
 
   test("the profile links every command into generation 1 and flips current with one rename", async () => {
     const command = profileCommand(lock);
     expect(command).toContain("mv -T /opt/cmux/.current-new /opt/cmux/current");
-    expect(command).toContain(`ln -s ${storeEntry(lock.programs.find((p) => p.name === "coderouter")!.sha256)}/coderouter /opt/cmux/profiles/1/bin/cr`);
+    expect(command).toContain(`ln -s ${storeEntry(lock.programs.find((p) => p.name === "cmux-tui")!.sha256)}/cmux-tui /opt/cmux/profiles/1/bin/acpmux`);
     await bashSyntax(command);
   });
 
@@ -605,6 +618,20 @@ describe("cmux VM image /tmp writer after clean (image roll 42888042827: /tmp/op
     expect(source()).toContain('L.step(vm, "acpmux-probes-quiet", acpmuxProbesQuietCommand(), acpmuxProbesQuietStepMs())');
   });
 
+  test("acpmux-probes-quiet reads the model lists first, so a restart's deferred probes of kept lists start before it looks", async () => {
+    const cmd = bake.acpmuxProbesQuietCommand();
+    const read = cmd.indexOf('timeout 30 "$CMUX_TUI_HOME/.local/bin/acpmux" daemon models');
+    expect(read).toBeGreaterThan(cmd.indexOf("acpmux-probes-no-service"));
+    expect(read).toBeLessThan(cmd.indexOf("t0=$(date +%s)"));
+    expect(cmd).toContain(`sleep ${bake.ACPMUX_KEPT_PROBES_SETTLE_S}`);
+    expect(cmd).toContain("|| echo"); // a read that fails does not fail the step: the 60 s bound still starts them
+    expect(bake.acpmuxProbesQuietCommand(3, "/tmp/x")).not.toContain("daemon models"); // the tests' form has no daemon
+    expect(bake.acpmuxProbesQuietStepMs()).toBeGreaterThan((120 + 300 + 30) * 1000);
+    const result = await runChild("bash", ["-n"], { input: cmd, timeout: 20_000 });
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+  });
+
   test("waits for acpmux's model probes (cwd in the unattended folder) to exit before clean", async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "acpmux-unattended-"));
     const { spawn } = await import("node:child_process");
@@ -691,5 +718,6 @@ describe("cmux VM image /tmp writer after clean (image roll 42888042827: /tmp/op
       namer.kill("SIGKILL");
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+    // The bound is writers()'s own child bound: the scan reads every process on the host.
+  }, 30_000);
 });

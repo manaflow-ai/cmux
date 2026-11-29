@@ -14,7 +14,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Agenten nutzen App-Fenster, während der Mac gesperrt ist"
+            "value" : "Agenten nutzen App-Fenster, auch wenn der Mac gesperrt ist"
           }
         },
         "en" : {
@@ -32,7 +32,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Les agents utilisent les fenêtres d’apps, Mac verrouillé"
+            "value" : "Les agents utilisent les apps quand le Mac est verrouillé"
           }
         },
         "ja" : {
@@ -62,7 +62,7 @@
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Gli agenti usano le finestre delle app con il Mac bloccato"
+            "value" : "Gli agenti usano le finestre delle app a Mac bloccato"
           }
         },
         "km" : {
@@ -92,7 +92,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Агенты используют окна приложений при заблокированном Mac"
+            "value" : "Агенты работают с окнами приложений на заблокированном Mac"
           }
         },
         "th" : {
@@ -110,7 +110,7 @@
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Агенти використовують вікна програм, коли Mac заблоковано"
+            "value" : "Агенти працюють з вікнами програм на заблокованому Mac"
           }
         },
         "vi" : {
