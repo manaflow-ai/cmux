@@ -179,8 +179,11 @@ FORCE_CANCEL_AFTER_MINUTES = 60
 # its judge never ran; a batch whose runtime passes the bound is cancelled every time and no base red is judged.
 QUEUED_STALL_MINUTES = 30
 # A batch live this long with no judge is superseded even with every job running (a job hung under a long bound:
-# linux's is 2880 min). The slowest healthy batch read was over 207 min; 480 leaves it twice that.
-RUNNING_STALL_MINUTES = 480
+# linux's is 2880 min). Sized from measured batches: 176 and 207 min (jobs 141198680755, 141246839536) and 216 min
+# (46246862008, 11-29: its alone steps ran unbudgeted on a green job, now bounded by ci_steps.py). The linux batch
+# job is now its parallel phase (about 45 min) plus CI_ALONE_BUDGET_MINUTES (120): about 165 min. 270 is 1.25x the
+# slowest measured batch; at 480 that batch's hang would have held every later batch for 8 h, not 4.5.
+RUNNING_STALL_MINUTES = 270
 SHA_RE =re.compile(r"^[0-9a-f]{40}$")
 PR_RE = re.compile(r"\(#(\d+)\)\s*$")
 PIECES_DRILL = "lane/post-merge-drill-pieces-"
@@ -302,7 +305,8 @@ def gh_api(path: str, *, method: str = "GET", fields: dict | None = None, run=su
                 out = run(argv, input=data, capture_output=True, text=True, env=env)
             if not out.returncode:
                 return json.loads(out.stdout) if out.stdout.strip() else None
-            text = (out.stderr or out.stdout).strip()
+            from github_refusal import gh_reason  # noqa: PLC0415 - only a failure needs it
+            text = gh_reason(out.stderr) if out.stderr and out.stderr.strip() else (out.stdout or "").strip()
             if not RATE_LIMITED.search(text):
                 raise RuntimeError(f"gh api {method} {path}: {text[-400:]}")
             if i + 1 < len(tokens):
