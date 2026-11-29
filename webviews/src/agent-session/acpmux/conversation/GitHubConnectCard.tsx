@@ -66,7 +66,7 @@ const SERVICE_TITLES: Record<string, string> = {
   plaid: "Plaid",
 };
 
-export function serviceTitle(name: string): string {
+function serviceTitle(name: string): string {
   return (
     SERVICE_TITLES[name] ??
     name
