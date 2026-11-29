@@ -350,6 +350,7 @@ actions, including doctor refusal and terminal MCP denial.
 | `rust-test-bench.sh` | One cmux-tui Rust test run alone on an idle Mac. | - | 2026-11-01 | active |
 | `rust-test-at-commits.sh` | One Rust test at a change's parent and at the change. | CMUX-571 | 2026-11-14 | active |
 | `swift-test-bench.sh` | One swift-test benchmark run alone. | - | 2026-10-29 | active |
+| `swift-test-ab.sh` | One Swift test's own number lines, base and head interleaved in one shared-class step: per-key p50, max, head/base ratio per pair and the pair spread (self-normalizing, no exclusive queue). | cmux#67572 | 2026-11-29 | active |
 | `bench-at-commits.sh` | One webviews bench against the pane source of other commits. | CMUX-571 | 2026-11-14 | active |
 | `structural-rebuild.sh` | Swift change that cannot be injected: time to a relaunched app. | - | 2026-11-10 | active |
 | `structural-rebuild.py` | Python driver for structural-rebuild.sh. | - | 2026-11-10 | active |

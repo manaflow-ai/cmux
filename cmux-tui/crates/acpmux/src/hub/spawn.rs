@@ -823,9 +823,13 @@ impl Hub {
                 )
             {
                 tracing::warn!(session = %meta.id, code = "joined_model_plane.remote_no_sign_in", "a remote-origin claude on this joined machine has no sign-in of its own");
+                // Tagged as the host's own chain refusing: an automatic start goes on to the next
+                // machine and the daemon puts this one last (`cli/place.rs` `try_next`), as for a
+                // peer whose health does not say `signIn` yet (`placement::claude_signin_refusal`).
                 return Err(RpcError::invalid_params(
                     crate::joined_model_plane::remote_no_sign_in(),
-                ));
+                )
+                .with_data(json!({"reason": crate::start_refusals::REASON})));
             }
             let pair = match &flag {
                 Ok(_) if requires_claude_team => crate::claude_cloud_auth::required_team_pair(

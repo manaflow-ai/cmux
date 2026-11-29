@@ -382,18 +382,6 @@ fn peer_approve_all_allowed(
         || (approved && preset_policy == Some(PermissionPolicy::ApproveAll))
 }
 
-/// `dispatch --host auto`: the placement engine's pick for the brief
-/// (`server/place.rs`), `None` for this machine, or why no host has room.
-async fn auto_host(hub: &Arc<Hub>, brief: &str) -> Result<Option<String>, String> {
-    let v = super::place::pick(hub, super::place::brief_work(brief)).await;
-    let why = v.get("why").and_then(Value::as_str).unwrap_or_default().to_owned();
-    match v.get("pick").and_then(Value::as_str) {
-        Some(_) if v.get("local").and_then(Value::as_bool) == Some(true) => Ok(None),
-        Some(name) => Ok(Some(name.to_owned())),
-        None => Err(why),
-    }
-}
-
 /// A dispatch's `host` that is this machine: `auto`, `local`, or its own name.
 fn names_this_host(host: &str) -> bool {
     use crate::placement::canonical;
@@ -510,7 +498,9 @@ async fn dispatch_brief(
     let host = if forwarded || from_peer || selected == "local" {
         None
     } else if selected == "auto" {
-        match auto_host(hub, &brief).await {
+        match super::place::auto_host(hub, &brief, params.get("harness").and_then(Value::as_str))
+            .await
+        {
             Ok(host) => host,
             Err(why) => {
                 if let Some(replayed) = replay() {
