@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Before/after on one machine: the ring move bench at base d791e3d8 (flush_session
-# receipt) and at this checkout's HEAD (journal-durable receipt). cmux#67253.
+# receipt; or $1) and at this checkout's HEAD (journal-durable receipt). cmux#67253.
 set -uo pipefail
 ROOT=$(git rev-parse --show-toplevel)
 source "$ROOT/scripts/measure/fetch-commit.sh"
-BASE=d791e3d82b912327ad85091cbe24aa861d8a03bb
+BASE=${1:-d791e3d82b912327ad85091cbe24aa861d8a03bb}  # pass the merge's parent: --arg SHA
 measure_fetch_commit "$ROOT" "$BASE" || exit 1
 BASE_TREE=$(mktemp -d)/base
 git -C "$ROOT" worktree add -q --detach "$BASE_TREE" "$BASE" || exit 1
