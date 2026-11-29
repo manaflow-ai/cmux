@@ -1120,7 +1120,8 @@ status and line counts, adds patches only with `--patch` (each cut at
 `--max-patch-bytes`, 262144 by default, and marked `patch_truncated`; each
 hunk keeps `--context-lines` unchanged lines around it, 3 by default), lists at
 most `--max-files` (500) files with the rest counted in `files_omitted`, and
-counts at most 200 untracked files, reporting the rest as `untracked_skipped`.
+counts the lines of untracked text files up to 16 MiB of them per read, in
+path order, reporting the files past it as `untracked_uncounted`.
 `--after-path` (`after_path`) lists the files after a path, so the reply's
 `next_path` reads the next page. With `--patch` and exactly one file path,
 `--patch-offset` (`patch_offset`, a decimal byte offset; start at 0) returns a
