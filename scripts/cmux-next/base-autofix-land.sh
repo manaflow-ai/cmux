@@ -280,6 +280,12 @@ none" >/dev/null; then
     # check compare them with what that crate makes. Held in a pull request they left BRANCH stale (#56006).
     paths="$(git diff --name-only "$on" HEAD -- '*.swift' | grep -Ev '(^|/)Package\.swift$|^cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/' || true)"
     [[ -n "$paths" ]] || return 0
+    # With the compile gate on, the push compiles the Swift on the build fleet before it lands (push.sh), so
+    # the rewrite stays in HEAD and no proposal branch is created. GitHub refuses a new branch from this job
+    # even when it brings no new commit: run 46256141765 pushed the base itself (d31548f0, #66308's path) to
+    # base-autofix-sources and got "Unable to determine if workflow can be created or updated due to timeout"
+    # 3 times, as every run since 11-23 did.
+    [[ -z "$compile_gate" ]] || return 0
     propose_sources "$on" "$paths"
     message="$(git log -1 --format=%B HEAD | grep -vF -f <(printf '%s\n' "$paths") || true)"
     while IFS= read -r path; do
