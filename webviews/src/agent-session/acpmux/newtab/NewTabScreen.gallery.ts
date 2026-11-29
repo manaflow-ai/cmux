@@ -451,6 +451,8 @@ export default agentPaneEntry({
       snapshot: noChat(manySessions(3)),
       native: {
         "newTab.touched": () => {
+          // gallery-capture: runs only after a first input (newTab.touched); a Command tap or hold is not one,
+          // so no capture of this scenario sees it.
           setTimeout(() =>
             window.dispatchEvent(
               new CustomEvent("acpmux-newtab-places", {

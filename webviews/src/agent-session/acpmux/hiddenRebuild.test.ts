@@ -1,15 +1,14 @@
 // HIDDEN-REBUILD: a hidden chat page that grew live hands its state over and reloads (hiddenRebuild.ts).
 import { afterEach, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { SWAP_HANDOFF_KEY } from "../../pages/shared/swapHandoff";
-import { drawnAwayScript } from "../../../test/support/drawnAwayScript";
-import {
-  type HiddenRebuildTimers,
-  installHiddenRebuild,
-  LAST_REBUILD_KEY,
-  noteWireFrame,
-  resetHiddenRebuild,
-} from "./hiddenRebuild";
+import type { HiddenRebuildTimers } from "./hiddenRebuild";
+import { importWithDom } from "../../../test/support/importWithDom";
+
+const { SWAP_HANDOFF_KEY } = await importWithDom(() => import("../../pages/shared/swapHandoff"));
+const { drawnAwayScript } = await importWithDom(() => import("../../../test/support/drawnAwayScript"));
+const { installHiddenRebuild, LAST_REBUILD_KEY, noteWireFrame, resetHiddenRebuild } = await importWithDom(
+  () => import("./hiddenRebuild"),
+);
 
 const page = (body = "") => {
   const view = new JSDOM(`<!doctype html><head></head><body>${body}</body>`, {

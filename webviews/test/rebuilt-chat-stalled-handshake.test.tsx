@@ -13,8 +13,10 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { TRANSCRIPT_ROW } from "../src/agent-session/acpmux/transcriptSelectors";
 import { settleReact } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { TRANSCRIPT_ROW } = await importWithDom(() => import("../src/agent-session/acpmux/transcriptSelectors"));
 
 const scope = globalThis as Record<string, unknown>;
 const saved = new Map<string, { had: boolean; value: unknown }>();
@@ -99,8 +101,6 @@ async function until(check: () => boolean, what: string, within = 15_000) {
   expect(check(), what).toBe(true);
 }
 
-
-
 /// The chat page the host builds again for a tab bound to `session` (its document names the chat,
 /// AgentPaneChatSnapshots `__cmuxRestoredChat`, with no copy or tail kept of it), on a host whose
 /// handshake fails as a stalled acpmux makes it fail until `answering()` is true.
@@ -109,7 +109,13 @@ async function until(check: () => boolean, what: string, within = 15_000) {
 async function mountRebuilt(answering: () => boolean, pending = false) {
   const { WORKED_SESSION } = await import("../src/agent-session/acpmux/mockFixture");
   Object.assign(dom.window, { __cmuxRestoredChat: WORKED_SESSION, __cmuxChatSnapshot: null });
-  const ready = { protocolVersion: 1, transport: "mock", sessionId: WORKED_SESSION, sessionMustExist: true, machineName: "Mac" };
+  const ready = {
+    protocolVersion: 1,
+    transport: "mock",
+    sessionId: WORKED_SESSION,
+    sessionMustExist: true,
+    machineName: "Mac",
+  };
   const stalled = {
     code: "host_unavailable",
     message: "The agent service did not answer in time.",
