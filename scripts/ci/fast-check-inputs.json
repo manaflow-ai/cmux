@@ -52,6 +52,8 @@
           "tests/guard_delta.py",
           "backend/apps/api/",
           "scripts/ci/protocol_skew_check.py",
+          "scripts/ci/db_expand_contract.py",
+          "scripts/ci/db-expand-contract-baseline.tsv",
           "scripts/ci/settings_catalog_keys.py",
         "scripts/ci/check_huge_files.py",
           "docs/ci/cmux-next-workflow-notes/",
