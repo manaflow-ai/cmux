@@ -11,8 +11,7 @@ use tokio::net::UnixStream;
 
 /// Send one request to the Firecracker API at `sock`; an error for any status of 300 or more.
 pub async fn call(sock: &Path, method: &str, path: &str, body: Option<&Value>) -> Result<Vec<u8>> {
-    let mut stream =
-        UnixStream::connect(sock).await.with_context(|| format!("connect {}", sock.display()))?;
+    let mut stream = crate::cmd::connect_owned(sock).await?;
     let body = body.map(serde_json::to_vec).transpose()?.unwrap_or_default();
     let head = format!(
         "{method} {path} HTTP/1.1\r\nHost: localhost\r\nAccept: application/json\r\n\

@@ -243,6 +243,7 @@ jobs:
         run: |
           target_dir="${CARGO_TARGET_DIR:-target}"
           binary="$target_dir/debug/cmux-tui"
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build -p cmux-tui --bin cmux-tui -p cmux-autocloud --bin cmux-autocloud --locked
           test -x "$binary"
           test -x "$target_dir/debug/cmux-autocloud"
@@ -441,7 +442,9 @@ jobs:
           CARGO_HTTP_TIMEOUT: "120"
           GHOSTTY_ZIG_SOURCE: ghostty-next
           CMUX_GHOSTTY_SRC: ""
-        run: cargo build -p cmux-tui --bin cmux-tui --locked
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo build -p cmux-tui --bin cmux-tui --locked
       # Dependencies only, as fast-tier-cargo saves them (scripts/ci/cargo_target_strip.py).
       - name: Strip the workspace's own output before the R2 save
         id: r2-cargo-strip
