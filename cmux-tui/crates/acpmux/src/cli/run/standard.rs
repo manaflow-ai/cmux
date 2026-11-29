@@ -1461,12 +1461,16 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
         }
         Command::Info { session, fields } => {
             let client = connect(true).await?;
-            let v = match crate::cli::slow_notice::noted(
-                "the session's details",
-                session_info(&client, &session, false),
-            )
-            .await
-            {
+            let read = async {
+                match fields.as_deref() {
+                    Some(text) => {
+                        let paths = crate::cli::select::parse_fields(text)?;
+                        super::session_info_fields(&client, &session, &paths).await
+                    }
+                    None => session_info(&client, &session, false).await,
+                }
+            };
+            let v = match crate::cli::slow_notice::noted("the session's details", read).await {
                 Ok(record) => record,
                 // A row only the send relay lists: its details are the relay's row, `via: relay`.
                 Err(e) => match crate::cli::send_relay::relayed_row(&e) {

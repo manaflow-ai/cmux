@@ -230,7 +230,7 @@ import { useCloudChatRecovery } from "./useCloudChatRecovery";
 import { cloudChatAsleep, cloudSleepingMachine, cloudWakeAsksAgain } from "./cloudSleep";
 import { useMachineLink } from "./machineLink";
 import { cloudChatRecoveryActive, cloudChatUnavailable, type CloudChatIdentity } from "./cloudChatRecovery";
-import { cloudSendWakes, cloudTypingWakes, type CloudWakeState } from "./cloudWake";
+import { cloudSendWakes, cloudTypingWakes, cloudWakeStillPaused, type CloudWakeState } from "./cloudWake";
 import { type PastTurn } from "./pastChatModel";
 import type { Project } from "./ProjectChooser";
 import { byRecentUse, parseProjectRepos } from "./projectRepos";
@@ -6819,7 +6819,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // `connected`, not `cloudLinkUp`: a prompt's own failure on an open socket also reads "failed",
     // and that chat's machine is live.
     linkUp: connected && Boolean(window.cmuxAcpmuxActions?.["chat.send"]),
-    paused: cloudRecoveryState === "paused",
+    // The recovery reads the machine once a second, so its last read can still say paused after the
+    // machine woke and the app's link came back up: a link the app reads connected wins over that
+    // read, and the held prompt goes now instead of a read later (cmux#66354).
+    paused: cloudWakeStillPaused(cloudRecoveryState, paneMachineLink, connected),
     unavailable: !!snapshot.unavailable,
   };
   const cloudWakeChat = cloudSendWakes(cloudWakeState);
