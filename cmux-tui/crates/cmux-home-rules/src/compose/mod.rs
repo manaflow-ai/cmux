@@ -8,6 +8,7 @@ pub mod directory;
 pub mod draft;
 pub mod field;
 pub mod group;
+pub mod layout;
 pub mod mcp_connect;
 pub mod routing;
 pub mod text;
@@ -34,10 +35,12 @@ pub const OPS: &[&str] = &[
     "field.typedRows",
     "field.browseRows",
     "field.step",
+    "field.arrange",
     "list.show",
     "list.move",
     "list.lines",
     "list.detailKind",
+    "list.preferredHeight",
     "routing.chiefConversation",
     "routing.recipients",
     "routing.resolve",
@@ -170,6 +173,10 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
             let mut list = r.list;
             list.moved(r.offset);
             reply(&list)
+        }
+        "field.arrange" => reply(&layout::arrange(&parse::<layout::ArrangeRequest>(request)?)),
+        "list.preferredHeight" => {
+            reply(&layout::preferred_height(&parse::<layout::HeightRequest>(request)?.list))
         }
         "list.lines" => reply(&field::lines(&parse::<field::LinesRequest>(request)?.rows)),
         "list.detailKind" => {
