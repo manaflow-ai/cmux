@@ -43,6 +43,7 @@ on:
       - "cmux-tui/rust-toolchain.toml"
       - "cmux-tui/crates/cmux-terminal-sizing/**"
       - "cmux-tui/crates/cmux-mobile-core/**"
+      - "cmux-tui/crates/cmux-feed-push-core/**"
       - "cmux-tui/crates/cmux-mobile-ffi/**"
       - "cmux-tui/crates/cmux-cloud-wire/**"
       # The rest of the published library's inputs (check-mobile-ffi-pin.sh --list-inputs).
@@ -569,7 +570,7 @@ jobs:
     # The branch tip only (no `ref` input): the tag names the commit this run is for.
     if: ${{ !cancelled() && needs.apple.result == 'success' && github.ref == 'refs/heads/feat-cmux-next' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && inputs.ref == '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
-    timeout-minutes: 5
+    timeout-minutes: 15
     permissions:
       actions: write
     steps:
@@ -582,6 +583,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh workflow run cmux-mobile-ffi-release.yml --ref feat-cmux-next \
-            -f run_id="$GITHUB_RUN_ID" -f source="$SOURCE" -f checksum="$CHECKSUM"
+          # A shared-installation rate limit (HTTP 403/429, run 46197324033) is
+          # transient, and a base run cannot be rerun from a lane: retry it.
+          for attempt in 1 2 3 4 5 6; do
+            if out=$(gh workflow run cmux-mobile-ffi-release.yml --ref feat-cmux-next \
+              -f run_id="$GITHUB_RUN_ID" -f source="$SOURCE" -f checksum="$CHECKSUM" 2>&1); then
+              break
+            fi
+            echo "$out" >&2
+            if [ "$attempt" = 6 ] || ! grep -qE 'HTTP (403|429|5[0-9][0-9])|rate limit' <<<"$out"; then
+              exit 1
+            fi
+            sleep $((attempt * 30))
+          done
           echo "dispatched cmux-mobile-ffi-release.yml for ${SOURCE:0:12} (checksum $CHECKSUM)" | tee -a "$GITHUB_STEP_SUMMARY"
