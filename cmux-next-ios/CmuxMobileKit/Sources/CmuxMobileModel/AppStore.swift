@@ -246,6 +246,20 @@ public final class AppStore {
     public func updateWorkspaces(macID: String, rows: [Workspace]) {
         var rows = rows
         groupEdits.apply(to: &rows, now: now())
+        // A row that names another Mac moves its place off this Mac mid-push: a later row of
+        // the same ID then finds the next one (or none) by the linear lookup, not the index's
+        // place. Rare (a Mac reporting a row as another's), so it keeps the linear path.
+        if rows.contains(where: { $0.macID != macID }) {
+            var next = workspaceStorage
+            for row in rows {
+                guard !pendingWorkspaceIDs.contains(row.id),
+                      let index = next.firstIndex(where: { $0.macID == macID && $0.id == row.id }),
+                      next[index] != row else { continue }
+                next[index] = row
+            }
+            workspaces = next
+            return
+        }
         guard let positions = currentRowPositions()[macID] else { return }
         // One write for the whole push: each `workspaces[index] = row` was a copy, a
         // whole-list compare and a notification of every reader, per row, on main.
@@ -259,21 +273,13 @@ public final class AppStore {
         writes = writes.filter { workspaceStorage[$0.key] != $0.value }
         guard !writes.isEmpty else { return }
         var attention = 0
-        var moved = false
-        for (index, row) in writes {
-            let old = workspaceStorage[index]
-            if old.needsAttention != row.needsAttention { attention += row.needsAttention ? 1 : -1 }
-            if row.macID != old.macID { moved = true }
+        for (index, row) in writes where workspaceStorage[index].needsAttention != row.needsAttention {
+            attention += row.needsAttention ? 1 : -1
         }
         withMutation(keyPath: \.workspaces) {
             for (index, row) in writes { workspaceStorage[index] = row }
         }
         workspacesRevision &+= 1
-        if moved {
-            // A row that names another Mac: the index and the count are rebuilt from the list.
-            refreshAttentionCount()
-            return
-        }
         rowPositionsRevision = workspacesRevision // the same rows at the same places
         if attention != 0, activeTeam?.macs.contains(where: { $0.id == macID }) == true {
             attentionCount += attention
