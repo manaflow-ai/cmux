@@ -34,6 +34,9 @@ const PROVIDER_KEYS: [(&str, &str); 3] = [
 ];
 const BASE_URL: &str = "ANTHROPIC_BASE_URL";
 /// The spawn-env keys remembered per agent (values of token keys are not).
+/// Claude's custom headers, where a joined launch carries the machine credential's placeholder.
+const JOINED_HEADERS: &str = "ANTHROPIC_CUSTOM_HEADERS";
+
 const REMEMBERED: [&str; 5] = [
     "CLAUDE_CONFIG_DIR",
     "HOME",
@@ -325,6 +328,12 @@ pub fn remember(
             kept.insert(k.clone(), v.clone());
         } else if TOKEN_KEYS.iter().any(|(t, _)| t == k) && !v.is_empty() {
             kept.insert(k.clone(), "set".to_owned());
+        } else if k == JOINED_HEADERS
+            && crate::joined_model_plane::routes(&BTreeMap::from([(k.clone(), v.clone())]))
+        {
+            // Only that the launch holds the machine credential's placeholder ([`joined_route`]),
+            // never the headers' values: other custom headers may carry a secret.
+            kept.insert(k.clone(), crate::joined_model_plane::header_value());
         }
     }
     let found = find(&kept);
@@ -339,6 +348,12 @@ pub fn remember(
 /// What [`remember`] kept for `session_id`'s agent.
 pub(crate) fn spawned(session_id: &str) -> Option<Spawned> {
     SPAWNED.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(session_id).cloned()
+}
+
+/// Whether `session_id`'s Claude reaches its model through the hub on this joined machine
+/// ([`crate::joined_model_plane::routes`]).
+pub(crate) fn joined_route(session_id: &str) -> bool {
+    spawned(session_id).is_some_and(|s| crate::joined_model_plane::routes(&s.env))
 }
 
 /// The session now runs another harness: its Claude spawn env no longer applies.
@@ -498,6 +513,17 @@ fn rc_file(shell: Option<&str>) -> &'static str {
         Some("fish") => "~/.config/fish/config.fish",
         _ => "~/.zshrc",
     }
+}
+
+/// A Cloud chat's sign-in failure when the owner's Mac had given it a launch credential that this
+/// machine's acpmux no longer holds (memory only, `agent_credentials.rs`): a restart while the
+/// chat's agent slept lost it (cmux#57418). The real cause, where the generic text sent the person
+/// to set up an account they already have. The Mac sends it again on its next link to the machine.
+pub fn lost_credential_text(original: &str) -> String {
+    format!(
+        "Claude is not signed in here: this Cloud machine lost the Claude sign-in your Mac sent for this chat (its acpmux restarted while the chat was idle). Keep the cmux app open on your Mac: it sends the sign-in again when it reconnects to this machine. Then send the message again. (Claude said: {})",
+        original.trim()
+    )
 }
 
 /// A Cloud machine's sign-in failure. The machine never holds a Claude login: its Claude reaches
