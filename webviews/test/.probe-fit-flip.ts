@@ -51,9 +51,26 @@ await page.goto(`http://127.0.0.1:${port}/?mock`);
 await page.waitForFunction(() => "cmuxAcpmuxDebug" in window, null, { timeout: 60_000 });
 await page.evaluate(() => (window as any).cmuxAcpmuxComposer?.({ plainFooter: true }));
 await page.waitForTimeout(1500);
+if (process.argv[3] === "sweep") {
+  for (let w = 460; w >= 360; w -= 2) {
+    await page.setViewportSize({ width: w, height: 700 });
+    await page.waitForTimeout(60);
+    const r = await page.evaluate(() => { const b = document.querySelector<HTMLElement>(".acpmux-composer-foot"); return b ? `${b.clientWidth} extra=${b.dataset.fitExtra ?? 0}` : "none"; });
+    console.log("sweep", w, r);
+  }
+  process.exit(0);
+}
 const seeded = await page.evaluate(() => (window as any).cmuxAcpmuxDebug.loadSeed(120));
 console.log("seed", JSON.stringify(seeded).slice(0, 200));
 await page.waitForTimeout(3000);
+const state = await page.evaluate(() => (window as any).cmuxAcpmuxDebug.chatState());
+console.log("state", JSON.stringify(state).slice(0, 600));
+const ids: string[] = (state?.sessions ?? []).map((s: any) => s.sessionId ?? s.id).filter(Boolean);
+for (const id of ids.slice(0, 4)) {
+  await page.evaluate((id) => (window as any).__fit.push({ t: -1, what: `select ${id}` }), id);
+  await page.evaluate((id) => (window as any).cmuxAcpmuxDebug.selectSession(id), id);
+  await page.waitForTimeout(2000);
+}
 await page.screenshot({ path: `/tmp/a018/probe-${width}.png` });
 const fit = await page.evaluate(() => (window as any).__fit);
 for (const f of fit) console.log(JSON.stringify(f));
