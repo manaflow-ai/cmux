@@ -51,7 +51,12 @@ class DecideMain(unittest.TestCase):
 
     def test_decide_skips_its_steps_when_decide_main_decided(self) -> None:
         for s in jobs()["decide"]["steps"]:
-            self.assertEqual(s.get("if"), "needs.decide-main.outputs.should_build == ''", s.get("name"))
+            # Each step leads with the guard; a step may add its own clause after it (the mirror checkout's).
+            cond = s.get("if") or ""
+            if cond == "always() && steps.mirror.outputs.served == 'true'":
+                continue  # the mirror cleanup: runs only after the guarded mirror step served
+            self.assertTrue(cond == "needs.decide-main.outputs.should_build == ''"
+                            or cond.startswith("needs.decide-main.outputs.should_build == '' && "), s.get("name"))
 
     def test_the_step_env_is_decides(self) -> None:
         main_env = dict(step(jobs()["decide-main"], "decide")["env"])

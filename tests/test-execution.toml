@@ -1365,6 +1365,10 @@ path = "tests/test_ci_workflow_path_filter_parity.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_cron_tick_rate_limit_skip.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_workflow_guards_are_wired.py"
 lane = "linux-guard"
 
@@ -1872,6 +1876,10 @@ path = "tests/test_gh_budget_wait.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_github_token_pace.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_scheduled_workflow_gh_retry.py"
 lane = "linux-guard"
 
@@ -1945,6 +1953,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_runner_set.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_linux_runs_on_no_variable.py"
 lane = "linux-guard"
 
 [[test]]
@@ -2608,4 +2620,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ios_readiness_gate_wait.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_risk_tier_freeze_status_post.py"
 lane = "linux-guard"
