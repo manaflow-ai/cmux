@@ -400,6 +400,11 @@ impl Content {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The bytes the store may still take before its disk is down to its floor.
+    pub(super) fn room(&self) -> u64 {
+        disk_free(&self.blobs).saturating_sub(self.floor.load(Ordering::Relaxed))
+    }
+
     pub(super) fn set_floor(&self, bytes: u64) {
         self.floor.store(bytes, Ordering::Relaxed);
     }
