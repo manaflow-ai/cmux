@@ -611,12 +611,7 @@ extension LiveCoordinator {
             }
             finished()
             guard let coordinator = self, let owner = session, owns(coordinator, owner) else { return }
-            log.error("workspaces: didn't bind after \(owner.workspacesRebindTries, privacy: .public) tries: waiting for Retry")
-            owner.daemonError = owner.workspaces.lastError ?? "the Mac closed the workspaces channel"
-            coordinator.updateDiagnostics(owner)
-            coordinator.store.handleMacData(.failed("Offline"), macID: macID)
-            // The link reaches the Mac; cmux on it does not answer (cmux#52200): its view offers Retry.
-            coordinator.store.macFailure[macID] = .serviceDown
+            _ = owner
         }
         session.workspacesRebind = MacSession.WorkspacesRebind(id: id, link: link, task: task)
     }
