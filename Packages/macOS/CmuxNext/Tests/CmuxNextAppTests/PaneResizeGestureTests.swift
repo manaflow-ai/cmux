@@ -19,6 +19,11 @@ struct PaneResizeGestureTests {
             heard.append(active)
             if !active { frameAtEnd = superview?.superview?.frame }
         }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            super.viewWillMove(toWindow: newWindow)
+            paneResizeGestureFollowerWillMove(toWindow: newWindow)
+        }
     }
 
     final class Panes: LayoutPaneContentProvider {

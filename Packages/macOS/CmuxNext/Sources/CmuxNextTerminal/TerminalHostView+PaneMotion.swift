@@ -17,6 +17,11 @@ extension TerminalHostView: PaneResizeGestureFollowing {
         current?.gridReports.release()
     }
 
+    public override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        paneResizeGestureFollowerWillMove(toWindow: newWindow)
+    }
+
     /// Out of its window no drag's end may reach it (its layout root can go first): a surface it shows later follows none.
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()

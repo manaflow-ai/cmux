@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextDesign
 
 /// Why a tab container's page windows wait for their frame at each new pane size (``CEFTabContentView/pageSyncReasons``).
 nonisolated enum CEFPageSyncReason: Hashable, Sendable {
@@ -91,5 +92,12 @@ extension CEFTabContentView {
         let hostings = syncedDragHostings
         syncedDragHostings = []
         for hosting in hostings { hosting.paneResizeDrag(active: false) }
+    }
+}
+
+extension CEFTabContentView {
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        paneResizeGestureFollowerWillMove(toWindow: newWindow)
     }
 }

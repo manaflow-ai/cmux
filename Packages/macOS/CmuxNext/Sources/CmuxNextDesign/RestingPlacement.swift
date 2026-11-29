@@ -125,15 +125,6 @@ public extension NSView {
         return anchor
     }
 
-    /// Every ``PaneResizeGestureFollowing`` view in this subtree (this view included), to tell a resize drag's
-    /// start and, later, its end.
-    func paneResizeGestureFollowers() -> [any PaneResizeGestureFollowing] {
-        var found: [any PaneResizeGestureFollowing] = []
-        if let follower = self as? PaneResizeGestureFollowing { found.append(follower) }
-        for subview in subviews { found += subview.paneResizeGestureFollowers() }
-        return found
-    }
-
     /// Tells every ``PaneMotionSettling`` view in this subtree (this view included) that its
     /// placement's spring landed.
     func notifyPaneMotionSettled() {

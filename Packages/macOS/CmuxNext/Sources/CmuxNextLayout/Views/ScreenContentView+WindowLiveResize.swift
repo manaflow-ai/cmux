@@ -28,12 +28,14 @@ extension ScreenContentView {
     /// The window's live resize began. Only a person's (a mouse button down on the window's edge, synthetic presses
     /// included): AppKit also starts one for a one-shot frame change (a display change), which lays out once.
     func windowLiveResizeBegan() {
-        guard windowResizeListeners == nil, window != nil, !isHiddenOrHasHiddenAncestor, !isParkedOrHasParkedAncestor
+        guard windowResizeListeners == nil, let window, !isHiddenOrHasHiddenAncestor, !isParkedOrHasParkedAncestor
         else { return }
         // A divider drag's release still landing hands its contents over to this resize: they hear its end at the end.
         if resizeGesture != .idle { finishResizeGesture() }
         paneFrameNotices.hold(displayedHosts)
-        let listeners = displayedHosts.flatMap { $0.content.paneResizeGestureFollowers() }
+        var examined = 0
+        let listeners = (PaneResizeGestureFollowers.listed(in: window)?
+            .followers(under: displayedHosts.map(\.content), examined: &examined) ?? [])
             .map { PaneResizeGestureListener(view: $0) }
         windowResizeListeners = listeners
         for listener in listeners { listener.view?.paneResizeGestureDidChange(active: true) }
