@@ -66,5 +66,41 @@ class ConnectTests(unittest.TestCase):
         self.assertEqual(run.call_args_list[1].args[0][1:], ["cloud", "connections", "--remove", "c-2"])
 
 
+class PoolTests(unittest.TestCase):
+    """The journey's login pool (claude-login-pool.ts), as the proof and the matrix pick from it: run 46236449453's
+    start-chat hit the shared login's limit ("API Error 429 rate limit") on staging and prod."""
+    SPENT = "sk-ant-oat01-" + "s" * 40
+    FRESH = "sk-ant-oat01-" + "f" * 40
+
+    def test_candidates_are_the_pool_lines_then_the_shared_login_each_once(self):
+        env = {claude_login_cache.POOL_ENV: f"{self.SPENT}\n\n# note\n {self.FRESH} \n{TOKEN}",
+               claude_login_cache.TOKEN_ENV: TOKEN}
+        self.assertEqual(claude_login_cache.candidates(env), [self.SPENT, self.FRESH, TOKEN])
+        self.assertEqual(claude_login_cache.candidates({claude_login_cache.TOKEN_ENV: TOKEN}), [TOKEN])
+        self.assertEqual(claude_login_cache.token_from(env), self.SPENT)
+
+    def test_pick_skips_a_spent_login_and_names_slots_never_tokens(self):
+        env = {claude_login_cache.POOL_ENV: self.SPENT, claude_login_cache.TOKEN_ENV: self.FRESH}
+        answers = {self.SPENT: ("spent", "HTTP 429 unified=rejected"), self.FRESH: ("ok", "HTTP 200")}
+        token, lines = claude_login_cache.pick(env, ask=answers.__getitem__)
+        self.assertEqual(token, self.FRESH)
+        self.assertEqual(lines, ["slot 0 of 2 spent (HTTP 429 unified=rejected)", "slot 1 of 2 ok (HTTP 200)"])
+        self.assertNotIn("sk-ant", " ".join(lines))
+
+    def test_pick_fails_open_on_unknown_and_empty_when_all_are_spent(self):
+        env = {claude_login_cache.POOL_ENV: self.SPENT, claude_login_cache.TOKEN_ENV: self.FRESH}
+        unknown = {self.SPENT: ("spent", "HTTP 429"), self.FRESH: ("unknown", "no answer (URLError)")}
+        self.assertEqual(claude_login_cache.pick(env, ask=unknown.__getitem__)[0], self.FRESH)
+        self.assertEqual(claude_login_cache.pick(env, ask=lambda _: ("spent", "HTTP 429"))[0], "")
+
+    def test_classify_reads_the_status_and_unified_headers(self):
+        self.assertEqual(claude_login_cache.classify(200, {}), ("ok", "HTTP 200"))
+        self.assertEqual(claude_login_cache.classify(200, {"anthropic-ratelimit-unified-status": "rejected"})[0], "spent")
+        self.assertEqual(claude_login_cache.classify(429, {"anthropic-ratelimit-unified-reset": "1764403200"}),
+                         ("spent", "HTTP 429 resets 2025-11-29T08:00Z"))
+        self.assertEqual(claude_login_cache.classify(401, {})[0], "invalid")
+        self.assertEqual(claude_login_cache.classify(529, {})[0], "unknown")
+
+
 if __name__ == "__main__":
     unittest.main()

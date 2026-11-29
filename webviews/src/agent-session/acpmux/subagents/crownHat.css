@@ -249,6 +249,11 @@
   text-align: start;
   cursor: default;
 }
+/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS
+   OVER A PICTURE): the head keeps its agent's tone, so it lays the stronger backing (2.11:1 before). */
+:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .acpmux-running-tray[data-crown] .acpmux-crown__head-btn.acpmux-running-tray__head {
+  background-image: var(--ui-picture-backing-strong);
+}
 
 .acpmux-running-tray[data-crown] .acpmux-crown__head-btn.acpmux-running-tray__head:hover {
   background: transparent;
@@ -504,7 +509,7 @@
   :is(.acpmux-crown__row, .acpmux-crown__bar)[data-stoppable]:has([data-popup-open])
   > .acpmux-crown__state-slot
   > .acpmux-crown__run-ind,
-:is(.acpmux-crown__row, .acpmux-crown__bar)[data-stoppable]:focus-within
+:is(.acpmux-crown__row, .acpmux-crown__bar)[data-stoppable]:has(:focus-visible)
   > .acpmux-crown__state-slot
   > .acpmux-crown__run-ind {
   opacity: 0;
@@ -518,7 +523,7 @@
   :is(.acpmux-crown__row, .acpmux-crown__bar)[data-stoppable]:has([data-popup-open])
   > .acpmux-crown__state-slot
   > .acpmux-crown__stop-wrap,
-:is(.acpmux-crown__row, .acpmux-crown__bar)[data-stoppable]:focus-within
+:is(.acpmux-crown__row, .acpmux-crown__bar)[data-stoppable]:has(:focus-visible)
   > .acpmux-crown__state-slot
   > .acpmux-crown__stop-wrap {
   opacity: 1;
