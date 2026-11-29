@@ -3677,6 +3677,7 @@ inputs = [
   "cmux-tui/crates/acpmux/src/subscriptions/openrouter/*",
   "cmux-tui/crates/acpmux/src/tailnet/*",
   "cmux-tui/crates/acpmux/src/test_support/*",
+  "cmux-tui/crates/acpmux/src/testdata/cmux_vm_image/*",
   "cmux-tui/crates/acpmux/src/time_breakdown/*",
   "cmux-tui/crates/acpmux/src/vault/*",
   "cmux-tui/crates/acpmux/src/vault/store/*",
