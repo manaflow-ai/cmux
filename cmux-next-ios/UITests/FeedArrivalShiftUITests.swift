@@ -21,8 +21,8 @@ import XCTest
 ///   one row, the list still): slow flings, and a row arrives as each deceleration's tail begins
 ///   (`CMUX_MOBILE_FEED_SHIFT_ARRIVE=tail`), when the list looks at rest but UIKit still moves it. It
 ///   fails on the probe's `rest=` count: rows that moved while the list looked still.
-/// - `CreepingFinger`: a finger that comes down and creeps (half a drag's speed), with a row
-///   arriving while it rests before its pan begins
+/// - `CreepingFinger`: a finger that comes down, rests 0.1 s and creeps, with a row arriving while it
+///   has moved under 20 pt (resting, or as its pan begins)
 ///   (`CMUX_MOBILE_FEED_SHIFT_ARRIVE=touch`).
 /// - `SettleFrame`: rows arriving as a deceleration ends, or just after (the settle frame): what
 ///   waited applies with its restore in one pass, never a frame with the rows shown before it.
@@ -106,6 +106,12 @@ final class FeedArrivalShiftUITests: XCTestCase {
         if which != .restJustBelowTop {
             for _ in 0..<4 { app.swipeUp(velocity: .fast) }
         }
+        // OnScreenResize needs a Show more below the first row on screen: rows are placed by their
+        // estimates first (feat-cmux-next), so four swipes land in different places (green 3e646d74
+        // found none); it scrolls on a little until one shows.
+        if which == .onScreenResize {
+            for _ in 0..<8 where Self.showMoreBelowFirstRow(app, list) == nil { app.swipeUp(velocity: .slow) }
+        }
         // Placed: the load and the measure start, and the case's motion runs under them.
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName(Self.startSignal as CFString), nil, nil, true)
         Thread.sleep(forTimeInterval: 1)
@@ -132,13 +138,14 @@ final class FeedArrivalShiftUITests: XCTestCase {
                 Thread.sleep(forTimeInterval: 3)
             }
         case .creepingFinger:
-            // Down for 0.15 s, then creeping 60 pt at 60 pt/s (its pan begins before a row's context
-            // menu would open on a still finger), and held: the probe adds a row while the finger rests
-            // before its pan begins, and the load adds more while it creeps.
+            // Down for 0.1 s, then creeping 120 pt at 120 pt/s, and held: the probe adds a row while the
+            // finger has moved under 20 pt (resting, then as its pan begins), and the load adds more while
+            // it creeps. A slower start held the finger still long enough (0.45 s, InPlaceTextSelection)
+            // to select the row's text, and its lift opened the row (green 3e646d74: "Tab closed").
             for _ in 0..<4 {
                 let from = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
-                from.press(forDuration: 0.15, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -60)),
-                           withVelocity: XCUIGestureVelocity(60), thenHoldForDuration: 0.6)
+                from.press(forDuration: 0.1, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -120)),
+                           withVelocity: XCUIGestureVelocity(120), thenHoldForDuration: 0.6)
                 Thread.sleep(forTimeInterval: 0.6)
             }
         case .settleFrame:
@@ -160,12 +167,9 @@ final class FeedArrivalShiftUITests: XCTestCase {
             }
         case .onScreenResize:
             // A Show more below the first visible row, both on screen.
-            let first = list.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'feed.row.'")).allElementsBoundByIndex
-                .filter { $0.isHittable }.min { $0.frame.minY < $1.frame.minY }
-            guard let first else { return XCTFail("\(which.rawValue): no row on screen") }
-            let more = app.buttons.matching(NSPredicate(format: "label == 'Show more'")).allElementsBoundByIndex
-                .filter { $0.isHittable && $0.frame.minY > first.frame.maxY }.min { $0.frame.minY < $1.frame.minY }
-            guard let more else { return XCTFail("\(which.rawValue): no Show more below the first row on screen") }
+            guard let more = Self.showMoreBelowFirstRow(app, list) else {
+                return XCTFail("\(which.rawValue): no Show more below the first row on screen")
+            }
             more.tap()
             Thread.sleep(forTimeInterval: 3)
             more.tap()
@@ -205,6 +209,16 @@ final class FeedArrivalShiftUITests: XCTestCase {
         }
         XCTAssertTrue(maxShift <= 0.5 && shifted == 0,
                       "FEED-15 \(which.rawValue) [\(load)]: the row being read moved \(maxShift) pt in a frame the scroll does not explain, \(Int(shifted)) shifted frames: \(reading)")
+    }
+
+    /// The first Show more on screen below the first row on screen, if any.
+    @MainActor
+    static func showMoreBelowFirstRow(_ app: XCUIApplication, _ list: XCUIElement) -> XCUIElement? {
+        let first = list.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'feed.row.'")).allElementsBoundByIndex
+            .filter { $0.isHittable }.min { $0.frame.minY < $1.frame.minY }
+        guard let first else { return nil }
+        return app.buttons.matching(NSPredicate(format: "label == 'Show more'")).allElementsBoundByIndex
+            .filter { $0.isHittable && $0.frame.minY > first.frame.maxY }.min { $0.frame.minY < $1.frame.minY }
     }
 
     /// `name=value` from the probe's reading.

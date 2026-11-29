@@ -16,6 +16,13 @@ import UIKit
 /// the shift (acceptance SB: at most 0.5 pt in every frame, `shiftedFrames` 0). Frames at the very
 /// top are not judged (new rows show there, FEED-15) nor at the bottom edge (the rubber band).
 ///
+/// At rest (no finger, no deceleration) the scroll explains no move: the row's on-screen move is the
+/// shift. The table's own offset moves are never the scroll's: with estimated row heights
+/// (feat-cmux-next, 140 pt) UIKit swaps a row's estimate for its height above the screen and moves
+/// the offset by the same amount in its layout pass, so nothing on screen moves (land-47342 green
+/// 3e646d74: about 250 of 270 shifted frames were these, the row still on screen). An offset move
+/// inside the table's layout (`tableLayout`) that comes with a content height change is the table's.
+///
 /// A drag's translation is its own: it is forgotten in every frame no finger is down, so the next
 /// drag's first move is never read against the last drag's travel (green-43: 3 frames of 290 pt
 /// in Drag, the previous drag's 300 pt less the slop, with nothing moving on screen). A drag's
@@ -52,7 +59,7 @@ import UIKit
 /// `CMUX_MOBILE_FEED_SHIFT_ARRIVE=tail,touch` has the rig add one new row on top at the moment the
 /// case is about (`onArrive`): `tail`, once per deceleration, when it slows under `stillSpeed` (the
 /// list looks at rest while UIKit still moves it); `touch`, once per touch, a moment after a finger
-/// comes down and before its pan begins (a finger resting, then creeping). The reading is the
+/// comes down, while it has moved under 20 pt (a finger resting, then creeping). The reading is the
 /// table's accessibility label:
 /// `shift samples=… shifted=… max=… arrivals=… against=… above=… rest=… arrived=… | notes`.
 @MainActor
@@ -118,6 +125,15 @@ final class FeedShiftProbe {
     private var notes: [String] = []
     private var startedAt: CFTimeInterval = 0
     private var headerTimer: Timer?
+    /// The table lays out (`FeedCollectionView.layoutSubviews`): an offset move with a content height
+    /// change in it is an estimate swap, not the scroll.
+    private var inTableLayout = false
+    private var lastContentHeight: CGFloat = 0
+    /// This frame's offset moves that no scroll made (the table's own, or at rest), and the list's actions.
+    private var unexplained: CGFloat = 0
+    private var frameOffset: CGFloat = 0
+    private var frameContentHeight: CGFloat = 0
+    private var actions: [String] = []
 
     /// The Feed's table: the measure starts when the test's signal comes.
     func attach(_ table: UITableView) {
@@ -158,6 +174,9 @@ final class FeedShiftProbe {
         startedAt = CACurrentMediaTime()
         lastRows = rows(table)
         lastOffset = table.contentOffset.y
+        lastContentHeight = table.contentSize.height
+        frameOffset = table.contentOffset.y
+        frameContentHeight = table.contentSize.height
         token = FrameClock.shared.subscribe { [weak self] tick in self?.frame(at: tick.timestamp) }
         if let every = Self.headerEvery {
             let timer = Timer(timeInterval: every, repeats: true) { [weak self] _ in
@@ -191,13 +210,37 @@ final class FeedShiftProbe {
         }
     }
 
+    /// The table's layout pass (`FeedCollectionView.layoutSubviews`).
+    func tableLayout(_ body: () -> Void) {
+        let was = inTableLayout
+        inTableLayout = true
+        body()
+        inTableLayout = was
+    }
+
+    /// What the list did (an apply, a header re-measure, a resize): a shifted frame names the ones since the last frame.
+    func did(_ action: @autoclosure () -> String) {
+        guard measuring else { return }
+        actions.append(action())
+        if actions.count > 6 { actions.removeFirst(actions.count - 6) }
+    }
+
     /// The offset moved (`scrollViewDidScroll`).
     func scrolled(_ scrollView: UIScrollView) {
         guard measuring else { return }
         let offset = scrollView.contentOffset.y
-        defer { lastOffset = offset }
+        let height = scrollView.contentSize.height
+        defer {
+            lastOffset = offset
+            lastContentHeight = height
+        }
         if isCorrecting { return }
         let move = offset - lastOffset
+        // An estimate swap: the table moved the offset with its content, in its own layout pass.
+        if inTableLayout, abs(height - lastContentHeight) > 0.25 {
+            unexplained += move
+            return
+        }
         if scrollView.isTracking {
             let translation = scrollView.panGestureRecognizer.translation(in: scrollView).y
             if let previous = lastTranslation {
@@ -211,12 +254,16 @@ final class FeedShiftProbe {
             }
             lastTranslation = translation
             if abs(move) > 0.5 { dragDirection = move > 0 ? 1 : -1 }
-        } else {
+        } else if scrollView.isDecelerating {
             lastTranslation = nil
-            // Deceleration, a jump, the rubber band: UIKit's own motion (the list's own sets are not
-            // here: `correcting` took them out of the offset already).
+            // Deceleration, the rubber band: UIKit's own motion (the list's own sets are not here:
+            // `correcting` took them out of the offset already).
             explained += move
-            if scrollView.isDecelerating { decelMove += move }
+            decelMove += move
+        } else {
+            // At rest no scroll moves the list: what moves on screen moved for another reason.
+            lastTranslation = nil
+            unexplained += move
         }
     }
 
@@ -258,8 +305,16 @@ final class FeedShiftProbe {
             lastAbove = [:]
         }
         let wasExplained = explained
+        let wasUnexplained = unexplained
+        let offsetMove = table.contentOffset.y - frameOffset
+        let heightMove = table.contentSize.height - frameContentHeight
+        let wasActions = actions
         defer {
             explained = 0
+            unexplained = 0
+            actions = []
+            frameOffset = table.contentOffset.y
+            frameContentHeight = table.contentSize.height
             last = read.map { (id: $0.0, screenY: $0.1 - table.contentOffset.y) }
         }
         guard let read, let last, last.id == read.0, !atEdge else { return }
@@ -272,8 +327,10 @@ final class FeedShiftProbe {
             shiftedFrames += 1
             if still { restFrames += 1 }
             let state = table.isTracking ? "drag" : table.isDecelerating ? "decel" : "rest"
-            note(String(format: "shift %.1f (row %.1f, decel %.1f) %@%@ scroll %+.1f", shift, rowShift, againstShift, state,
-                        still ? " still" : "", wasExplained))
+            note(String(format: "shift %.1f (row %.1f, decel %.1f) %@%@ screen %+.1f scroll %+.1f offset %+.1f (not scroll %+.1f) size %+.1f %@ [%@]",
+                        shift, rowShift, againstShift, state, still ? " still" : "", screenY - last.screenY, wasExplained,
+                        offsetMove, wasUnexplained, heightMove, String(read.0.dropFirst("feed.row.".count)),
+                        wasActions.joined(separator: ", ")))
         }
         if shift > maxShift { maxShift = shift }
         if samples % 10 == 0 || shift > 0.5 { publish() }
@@ -295,11 +352,13 @@ final class FeedShiftProbe {
     /// The last decelerating frames all moved under `stillSpeed`.
     private var calm: Bool { recentSpeeds.count >= 2 && recentSpeeds.allSatisfy { abs($0) < Self.stillSpeed } }
 
-    /// `touch`: once per touch, 0.15 s after the finger comes down while its pan has not begun.
+    /// `touch`: once per touch, while the finger is down and has moved under 20 pt (resting before its
+    /// pan begins, or creeping as it begins).
     private func askForTouchArrival(_ table: UITableView, at now: CFTimeInterval) {
-        guard Self.arriveOn.contains("touch"), table.isTracking, table.panGestureRecognizer.state == .possible else { return }
+        guard Self.arriveOn.contains("touch"), table.isTracking, !touchArrived,
+              abs(table.panGestureRecognizer.translation(in: table).y) < 20 else { return }
         if touchDown == nil { touchDown = now }
-        guard !touchArrived, let down = touchDown, now - down >= 0.15 else { return }
+        guard let down = touchDown, now - down >= 0.05 else { return }
         touchArrived = true
         arrive("touch")
     }
