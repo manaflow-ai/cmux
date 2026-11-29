@@ -5,6 +5,8 @@
 
 use crate::cli::command::{Cli, Command, aliases, flatten};
 use crate::cli::errors;
+#[cfg(test)]
+use crate::cli::one_shot::ONE_SHOT_WORKERS;
 use crate::cli::one_shot::{one_shot_kind, workers_for};
 use crate::cli::run::run_client;
 use crate::daemon::{DaemonOptions, connect};

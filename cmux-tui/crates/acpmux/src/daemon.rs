@@ -81,6 +81,8 @@ use token_rotation::{random_token, rotate_saved_token_once};
 mod detached_spawn;
 #[cfg_attr(not(unix), allow(unused_imports))]
 pub(crate) use detached_spawn::STARTER_SESSION_MARKS;
+#[cfg(all(unix, test))]
+pub(crate) use detached_spawn::log_start_choice;
 #[cfg(unix)]
 use detached_spawn::{open_daemon_log, spawn_detached};
 mod notify;

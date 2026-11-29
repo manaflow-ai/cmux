@@ -1401,6 +1401,8 @@ fn projected_message(d: &Delivery) -> Option<&Value> {
 mod cap;
 #[path = "outbox_sweep.rs"]
 mod sweep;
+#[cfg(test)]
+pub use cap::{MAX_SETTLED, MAX_SETTLED_RECEIPTS};
 
 #[cfg(test)]
 #[path = "outbox_model_tests.rs"]
