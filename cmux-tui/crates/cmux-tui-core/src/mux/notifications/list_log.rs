@@ -13,10 +13,7 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 
 use serde_json::{Value, json};
 
-use super::Mux;
-
-/// `since` on `list-notifications` and `version` on its reply.
-pub const NOTIFICATION_LEDGER_DELTA_CAPABILITY: &str = "notification-ledger-delta-v1";
+use crate::mux::Mux;
 
 /// Versions the log keeps; a `since` older than these gets the whole ledger.
 const LOGGED_VERSIONS: usize = 64;
@@ -28,7 +25,9 @@ struct Change {
     removed: Vec<String>,
 }
 
-/// The rows of the last answer and the changes of the last `LOGGED_VERSIONS` versions.
+/// The rows of the last answer and the changes of the last `LOGGED_VERSIONS` versions
+/// (`Mux::notification_list_log`). Lock order: this, then the ledger and everything a row
+/// reads; nothing else takes it.
 pub(crate) struct NotificationListLog {
     /// This daemon run's name in `version`, so a token from another run reads as too old.
     epoch: String,
@@ -165,5 +164,5 @@ impl Mux {
 }
 
 #[cfg(test)]
-#[path = "notification_list_log_tests.rs"]
+#[path = "list_log_tests.rs"]
 mod tests;

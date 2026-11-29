@@ -74,5 +74,8 @@ fn old_clients_and_limited_reads_keep_the_whole_answer() {
     let unknown = list(&mux, client, &writer, None, Some(&json!("elsewhere.3")));
     assert_eq!(titles(&unknown), ["third", "second", "first"]);
     assert!(unknown.get("delta").is_none());
-    assert!(advertised_capabilities(false).contains(&crate::NOTIFICATION_LEDGER_DELTA_CAPABILITY));
+    assert!(
+        advertised_capabilities(false)
+            .contains(&capabilities::NOTIFICATION_LEDGER_DELTA_CAPABILITY)
+    );
 }
