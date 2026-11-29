@@ -12,7 +12,9 @@ palette's panel over it too: `above`), about 30 frames at 120 Hz after the key:
 
 - `zoom`: Cmd-Shift-Enter on the right of two Chromium panes, then Cmd-Shift-Enter again;
 - `palette`: Cmd-P over a Chromium pane, then Escape;
-- `close`: Cmd-D beside a Chromium pane, then Cmd-W on the new pane (the close is recorded).
+- `close`: Cmd-D beside a Chromium pane, then Cmd-W on the new pane (the close is recorded);
+- `key_resize`, `key_resize_back`: Cmd-Ctrl-Left on the right of two terminals (resizePaneLeft, the iTerm2 keymap),
+  then Cmd-Ctrl-Right, each terminal running a full-screen program that redraws only PROGRAM_DELAY_S after a resize.
 
 The judge reads two things per recording, both from the strip's own per-frame report:
 
@@ -27,6 +29,11 @@ The judge reads two things per recording, both from the strip's own per-frame re
   is one of them. Judged for `zoom` and `palette` (the gestures whose content has arrived a
   frame late before); reported for `close`, whose neighbor's page resize is its own lane.
 
+`first_change_ms` is reported for every gesture: from the key's turn to the first frame that changed, the frames a
+gesture takes to show. The user's rule (2026-11-28), "resizing windows or panes should never be blocked by waiting
+for something for any reason": a Reduce Motion `key_resize` shows in the next display frame, and its terminals trail
+their panes (their programs' last pictures, top-left) until the programs redraw. Not judged yet: reported.
+
 Fail open: a run that could not set up a gesture, record it, or read enough frames says
 "not measured" and never fails. Only a measured frame can fail. The pages are static and
 carry text, so nothing on screen moves on its own (a flat page would read as blank).
@@ -35,6 +42,7 @@ carry text, so nothing on screen moves on its own (a flat page would read as bla
 from __future__ import annotations
 
 import json
+import shlex
 import time
 from pathlib import Path
 
@@ -61,6 +69,30 @@ PAGES = {
     "right": {"title": "Right page", "background": "#2b2130", "ink": "#e0c8a8"},
 }
 
+# A full-screen program (the alternate screen) that redraws PROGRAM_DELAY_S after each resize, as a busy one does: its
+# last picture stays until then. Each row is a band of color, so the picture's size reads off a frame.
+PROGRAM_DELAY_S = 0.2
+PROGRAM = r'''
+import shutil, signal, sys, time
+delay, due = float(sys.argv[1]), [0.0]
+def draw():
+    cols, rows = shutil.get_terminal_size()
+    lines = [f"\x1b[{41 + row % 6}m" + (f" key-snap program {cols}x{rows} row {row:02d} " * 9)[:cols] + "\x1b[0m"
+             for row in range(rows)]
+    sys.stdout.write("\x1b[H" + "\r\n".join(lines))
+    sys.stdout.flush()
+signal.signal(signal.SIGWINCH, lambda *_: due.__setitem__(0, time.monotonic() + delay))
+sys.stdout.write("\x1b[?1049h\x1b[?25l")
+draw()
+while True:
+    if due[0] and time.monotonic() >= due[0]:
+        due[0] = 0.0
+        draw()
+    time.sleep(0.002)
+'''
+# A key resize's strip runs past its programs' redraw, so the terminals' catch-up is in it.
+KEY_DURATION_MS = 450
+
 
 def _page(name: str) -> str:
     spec = PAGES[name]
@@ -69,12 +101,13 @@ def _page(name: str) -> str:
     return PAGE % {**spec, "lines": lines}
 
 
-def _strip(driver, folder: Path, key: str, modifiers: list[str]) -> dict:
+def _strip(driver, folder: Path, key: str, modifiers: list[str], duration_ms: float = DURATION_MS,
+           scale: float = SCALE) -> dict:
     """One frame_strip around `key`: its report, or an error."""
     folder.mkdir(parents=True, exist_ok=True)
     reply = driver.call("debug.new_tab", {
         "action": "frame_strip", "key": key, "modifiers": modifiers, "dir": str(folder), "above": True,
-        "duration_ms": DURATION_MS, "scale": SCALE, "tolerance": TOLERANCE, "content": "focused",
+        "duration_ms": duration_ms, "scale": scale, "tolerance": TOLERANCE, "content": "focused",
     }, timeout=60)
     if "error" in reply:
         return {"error": f"frame_strip {'+'.join(modifiers + [key])}: {reply['error']}"}
@@ -155,9 +188,72 @@ def drive(driver, out: Path) -> None:
         driver.settle(f"{mode}: the window after Cmd-D")
         runs_mode["close"] = record("close", "w", ["command"])
         runs[mode] = runs_mode
+    for mode, gestures in key_resizes(driver, folder).items():
+        runs.setdefault(mode, {}).update(gestures)
     driver.call("debug.motion", {"action": "reduce", "value": False})
     time.sleep(0.1)  # sleep-ok: one frame for the restored motion setting before the next scenario
     driver.save("motion_frames", {"setup": setup, "runs": runs})
+
+
+def key_resizes(driver, folder: Path) -> dict[str, dict]:
+    """Two terminals side by side in a workspace of their own, each running PROGRAM; the right one's Cmd-Ctrl-Left
+    (resizePaneLeft in the iTerm2 keymap, which the bench's empty config takes) and Cmd-Ctrl-Right back, at the default
+    motion and under Reduce Motion."""
+    program = folder / "program.py"
+    program.write_text(PROGRAM)
+    command = f"exec python3 {shlex.quote(str(program))} {PROGRAM_DELAY_S}\r"
+
+    def run(action: str, args: dict | None = None) -> dict:
+        params = {"action": action, "args": args or {}, "focus": True, "origin": "script"}
+        return driver.call("action.run", params, timeout=30)
+
+    def panes() -> list[dict]:
+        return [pane for window in (driver.read("debug.surfaces", {"text": True}).get("windows") or [])
+                for pane in window.get("panes") or []]
+
+    def size() -> str | None:
+        """The focused terminal's content size (`WxH`), the one whose program the strips film."""
+        return next((pane.get("content_size") for pane in panes()
+                     if pane.get("focused") and "key-snap program" in (pane.get("text") or "")), None)
+
+    run("palette.shortcutKeymap", {"keymap": "iterm2"})
+    run("workspace.newAtBottom")
+    driver.settle("the terminals' workspace")
+    run("terminal.sendText", {"text": command})
+    run("splitRight")
+    driver.settle("the window after the terminals' split")
+    run("terminal.sendText", {"text": command})
+    failed = None
+    if not driver.until(lambda: sum("key-snap program" in (pane.get("text") or "") for pane in panes()) >= 2,
+                        "both terminals' programs drawing", 30, 0.2):
+        failed = "the terminals' programs never drew"
+    else:
+        # The keymap applies through the config watcher, a moment after the action: press until one moves the pane.
+        before, moved = size(), False
+        for _ in range(10):
+            driver.key("left", ["command", "control"])
+            if before is None or driver.until(lambda: size() not in (None, before), "Cmd-Ctrl-Left resizing", 1):
+                moved = before is not None
+                break
+        if not moved:
+            failed = "Cmd-Ctrl-Left never resized the focused terminal (the iTerm2 keymap did not apply)"
+        driver.key("right", ["command", "control"])
+        driver.settle("the terminals after the keymap's probe")
+    runs: dict[str, dict] = {}
+    for mode in ("default", "reduce"):
+        if failed:
+            runs[mode] = {"key_resize": {"error": failed}}
+            continue
+        driver.call("debug.motion", {"action": "reduce", "value": mode == "reduce"})
+        driver.settle(f"{mode}: the terminals at rest")
+        gestures: dict[str, dict] = {}
+        for name, key in (("key_resize", "left"), ("key_resize_back", "right")):
+            time.sleep(PROGRAM_DELAY_S * 2)  # sleep-ok: the programs' redraw after the last resize lands before the key
+            strip = _strip(driver, folder / mode / name, key, ["command", "control"], KEY_DURATION_MS, 0.5)
+            gestures[name] = _compact(strip)
+            driver.settle(f"{mode}: the terminals after {name}")
+        runs[mode] = gestures
+    return runs
 
 
 def late_frames(frames: list[dict], tolerance: float = TOLERANCE) -> int | None:
@@ -212,7 +308,8 @@ def judge(data: dict, refresh: float) -> dict:
                 continue
             blank = sum(1 for row in after if row.get("blank"))
             late = late_frames(frames)
-            rows[label] = {"frames": len(after), "blank": blank, "late": late}
+            rows[label] = {"frames": len(after), "blank": blank, "late": late,
+                           "first_change_ms": report.get("first_change_ms")}
             if blank:
                 first = next(row for row in after if row.get("blank"))
                 problems.append(f"{label}: {blank} blank frame(s), the first {first.get('ms'):g} ms after the key "
@@ -237,7 +334,11 @@ def markdown_row(verdict: dict) -> str:
     if not verdict.get("measured"):
         return f"| motion_frames | report |  |  |  | {verdict.get('note', 'not measured')} (fails open) |"
     gestures = verdict.get("gestures") or {}
-    summary = ", ".join(f"{label} {row['blank']}b/{'-' if row['late'] is None else row['late']}l"
+    def first(row: dict) -> str:
+        ms = row.get("first_change_ms")
+        return f"/{ms:g}ms" if isinstance(ms, (int, float)) else ""
+
+    summary = ", ".join(f"{label} {row['blank']}b/{'-' if row['late'] is None else row['late']}l{first(row)}"
                         for label, row in gestures.items())
     notes = list(verdict.get("problems") or []) or ["no blank frame; Cmd-Shift-Enter and Cmd-P land in one frame under Reduce Motion"]
     if verdict.get("note"):
