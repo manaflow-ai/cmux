@@ -4378,6 +4378,7 @@ dependencies = [
  "cmux-process",
  "cmux-scope",
  "cmux-tui-machine-protocol",
+ "cmux-vault-egress",
  "futures-util",
  "http",
  "http-body-util",
@@ -4392,8 +4393,8 @@ dependencies = [
  "sha2 0.10.9",
  "tokio",
  "tokio-rustls",
- "tokio-tungstenite",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]

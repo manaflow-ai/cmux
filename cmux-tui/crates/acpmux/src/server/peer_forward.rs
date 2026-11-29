@@ -621,8 +621,8 @@ async fn forward_inner(
         // A prompt that waits for the owner, and the owner's answer to one, go only to a peer
         // that holds it (`hub/queue_approve.rs`): an older one would run it unapproved.
         // It goes on the link that listed the feature, never on one a reconnect brought since.
-        let held = m == method::SESSION_PROMPT
-            && crate::author::author(params)?.is_some_and(|a| a.awaits_owner);
+        // With `cloud.autoCloud` on, every person's prompt is held too (`author::forward_hold`).
+        let (hold, held) = crate::author::forward_hold(m == method::SESSION_PROMPT, params)?;
         let approval = held || matches!(m, method::MUX_QUEUE_APPROVE | method::MUX_QUEUE_DECLINE);
         if m == method::MUX_DETACH {
             super::view::detach_remote(hub, conn, &id);
@@ -773,7 +773,7 @@ async fn forward_inner(
             && let Some(author) =
                 p.pointer_mut("/_meta/acpmux/author").and_then(Value::as_object_mut)
         {
-            author.insert("approval".into(), json!(crate::author::APPROVAL_OWNER));
+            crate::author::mark_forward_hold(author, hold);
         }
         if m == method::SESSION_CANCEL {
             super::requests::person_stop::mark(conn, params, &peer, &mut p);
