@@ -1754,6 +1754,9 @@ export function ModelPicker(props: ModelPickerProps) {
   const chipHarness = face.mark;
   const detail = reasoningMenu === "separate" && layoutEffort ? undefined : face.detail;
   const detailShort = detail ? face.detailShort : undefined;
+  // The person's level the start model lacks: drawn as theirs, marked, its title saying why.
+  const unfit = detail ? face.detailUnfit : undefined;
+  const unfitAttrs = unfit ? { "data-effort-unfit": "", title: unfit } : {};
   const forkText = held ? t("picker.forkNext", { harness: held.name }) : undefined;
   const chipLabel = face.name;
   // The controls row's forms of the chip (composerRowFit.ts); a switch draws its target's name whole.
@@ -1809,7 +1812,12 @@ export function ModelPicker(props: ModelPickerProps) {
   const asIcon = showChipIcon ? "" : " icon";
   const effortFace = detail && (
     <>
-      <span className="acpmux-model-detail" data-fit-part="effort" data-fit-forms={detailShort ? "full" : "full short"}>
+      <span
+        className="acpmux-model-detail"
+        data-fit-part="effort"
+        data-fit-forms={detailShort ? "full" : "full short"}
+        {...unfitAttrs}
+      >
         {detail}
       </span>
       {detailShort && (
@@ -1818,6 +1826,7 @@ export function ModelPicker(props: ModelPickerProps) {
           data-fit-part="effort"
           data-fit-forms="short"
           data-label={detailShort}
+          {...unfitAttrs}
         />
       )}
     </>
