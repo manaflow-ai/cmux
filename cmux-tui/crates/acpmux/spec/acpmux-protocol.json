@@ -6586,7 +6586,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "The app's checkpoint copy when it forked a Cloud machine before an allow."
         },
         "optionId": {
           "description": "The option chosen; absent cancels the request.",
