@@ -710,6 +710,11 @@ try {
         await browserCdp.send("Tracing.end");
         await complete;
         const rendererPids = new Set(renderers(root));
+        if (process.env.MB_PROBE_DIR)
+          fs.writeFileSync(
+            path.join(process.env.MB_PROBE_DIR, `${label.replace(/\W+/g, "-")}.json`),
+            JSON.stringify(events.filter((event) => event.ph === "v" && rendererPids.has(event.pid!))),
+          );
         const total = new Map<string, number>();
         for (const event of events) {
           const allocators = event.args?.dumps?.allocators as
@@ -807,6 +812,8 @@ try {
             await probeAllocators(`${name} mid grow`);
             for (const { cdp } of pages) await cdp.send("HeapProfiler.collectGarbage");
             await probeAllocators(`${name} mid grow gc`);
+            if (HEAP_RETAINERS)
+              printRetainers(`${name} mid grow`, await takeSnapshot(pages[0]!.cdp), retainerBase.get(count));
           }
           if (batch >= GROW_BATCH) {
             batch = 0;
