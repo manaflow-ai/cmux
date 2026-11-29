@@ -178,6 +178,15 @@ export function galleryLive({ webviewsRoot, repoRoot }: { webviewsRoot: string; 
           data: { files: entryFiles, timestamp, hot },
         });
       if (cleared) broadcast();
+      // A saved module that accepts its own update (a React Fast Refresh boundary: a component file)
+      // swaps in place on Vite's path, so an open stage keeps its document and state.
+      const selfAccepting = [...(modules as Iterable<{ isSelfAccepting?: boolean }>)].some(
+        (node) => node.isSelfAccepting,
+      );
+      if (!isEntry(file) && selfAccepting && entryFiles.length > 0 && !scope.shell && !scope.other) {
+        notify(true);
+        return undefined;
+      }
       if (isEntry(file) || (entryFiles.length > 0 && !scope.shell && !scope.other)) {
         // Only entries import it: new module URLs for the chain, then the shell loads those entries again.
         const seen = new Set<never>();
