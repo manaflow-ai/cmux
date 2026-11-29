@@ -344,6 +344,9 @@ and gates nothing. The rest run in the perf cron's web UI suite or by hand.
 | `webviews/bench/page-row-store.bench.ts` | row store | no |
 | `webviews/bench/height-index.bench.ts` | row store | no |
 | `webviews/bench/notes-check-dedupe.bench.ts` | changelog notes check, defect de-duplication (#65703) | no |
+| `webviews/bench/people-picker-filter.bench.ts` | people picker row list (#61643) | no |
+| `webviews/bench/task-manager-rows.bench.ts` | Task Manager process table (#60981) | no |
+| `webviews/bench/web-connection-shift.bench.ts` | web app connection-state layout shift (#51628) | no |
 | `webviews/bench/virtual-list-item-keys.bench.ts` | lists | no |
 | `webviews/bench/visible-lists.bench.ts` | lists | no |
 | `webviews/bench/update-one.bench.ts` | lists | no |
