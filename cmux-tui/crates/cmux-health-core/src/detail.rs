@@ -145,6 +145,7 @@ pub fn cause(cause: Cause) -> String {
 /// What a repair does, in words.
 fn doing(action: RepairAction) -> &'static str {
     match action {
+        RepairAction::ProbePage => "Checking whether it still answers",
         RepairAction::ReloadPage => "Reloading it",
         RepairAction::RestartRenderer => "Restarting it",
         RepairAction::Reconnect => "Reconnecting",
@@ -163,6 +164,9 @@ fn kept(kind: Kind) -> &'static str {
 /// A part a repair is out for: "Not answering for 12 s. Reloading it
 /// (attempt 1 of 3); your draft is kept."
 pub fn repairing(kind: Kind, why: Cause, action: RepairAction, attempt: u32, max: u32) -> String {
+    if action == RepairAction::ProbePage {
+        return format!("{} {}.", cause(why), doing(action));
+    }
     format!("{} {} (attempt {attempt} of {max}){}.", cause(why), doing(action), kept(kind))
 }
 
@@ -181,7 +185,15 @@ pub fn receipt_started(kind: Kind, action: RepairAction, attempt: u32, max: u32)
     if action == RepairAction::HoldReplace {
         return "Asked the launcher to let the current session service finish starting.".into();
     }
+    if action == RepairAction::ProbePage {
+        return format!("{}; nothing is reloaded while it answers.", doing(action));
+    }
     format!("{} (attempt {attempt} of {max}){}.", doing(action), kept(kind))
+}
+
+/// The receipt of a probe the page did not answer.
+pub fn receipt_probe_unanswered() -> String {
+    "It did not answer; repairing it.".into()
 }
 
 /// The receipt of the host's result.
