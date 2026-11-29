@@ -156,6 +156,13 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_check_team_hosts.py
 
+      # A `use` re-export wider than its item (rustc E0364/E0365) stops the crate compiling. cmux#67401 merged one
+      # (`pub(super) use chat_name::ChatName` of a `pub(super)` struct) and cmux-tui was red on feat-cmux-next until
+      # #67967. Source text only, no build: seconds.
+      - name: No Rust re-export wider than the item it names
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_reexport_visibility.py
+
       - name: Validate CMUX workload profile contract
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_workload_profiles.py
@@ -175,6 +182,10 @@ jobs:
       - name: Validate scripts keep full clones full
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_no_shallow_dev_fetch.py
+
+      - name: Validate that every git fetch skips submodule pins
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_fetch_no_recurse_submodules.py
 
       # Build scripts add a Rust target only when it is missing (rustup target add
       # reaches static.rust-lang.org even for an installed target).
@@ -438,6 +449,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_ios_sim_public_user_agent.py
 
+      - name: Validate the iOS sim public client gives a requeued step its own run budget
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_ios_sim_public_requeue.py
+
       - name: Validate post-merge batch gallery states
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_post_merge_batch_gallery_states.py
@@ -513,6 +528,10 @@ jobs:
       - name: Validate the ios fast verdict reuses the fleet FFI on a cold Mac and fails fast with no simulator
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_ios_fast_cold_mac.py
+
+      - name: Validate reload-build neither builds acpmux cold nor waits past its deadline
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_reload_build_no_cold_wait.py
 
       - name: Validate the cmux machine channel lane
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -765,7 +784,7 @@ jobs:
           # where there is no base to compare against.
           if [ -n "${BASE_SHA:-}" ]; then
             if ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
-              git fetch --no-tags --depth=1 origin "$BASE_SHA"
+              git fetch --no-recurse-submodules --no-tags --depth=1 origin "$BASE_SHA"
             fi
             ./scripts/ci/lint-ios-conventions-diff.sh "$BASE_SHA"
           else
@@ -784,7 +803,7 @@ jobs:
           python3 tests/test_ci_ios_loading_placeholders.py
           if [ -n "${BASE_SHA:-}" ]; then
             if ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
-              git fetch --no-tags --depth=1 origin "$BASE_SHA"
+              git fetch --no-recurse-submodules --no-tags --depth=1 origin "$BASE_SHA"
             fi
             python3 scripts/ci/check-ios-loading-placeholders.py "$BASE_SHA"
           else
@@ -863,7 +882,7 @@ jobs:
           if [[ -n "$CMUX_TEST_REGISTRY_BASE_REF" ]]; then
             # Keep this fetch shallow. With the current base tip, merge-base may
             # be unavailable, and the two-tree diff fallback is the right answer.
-            git fetch --no-tags --depth=1 origin "$CMUX_TEST_REGISTRY_BASE_REF"
+            git fetch --no-recurse-submodules --no-tags --depth=1 origin "$CMUX_TEST_REGISTRY_BASE_REF"
             CMUX_TEST_REGISTRY_BASE_SHA="$(git rev-parse FETCH_HEAD)"
             args=(--base-sha "$CMUX_TEST_REGISTRY_BASE_SHA")
           fi
@@ -906,7 +925,7 @@ jobs:
           failed=()
           check="python3 scripts/cmux-next/media/whats-new-clips.py check"
           if [ -n "$BASE_SHA" ]; then
-            git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$BASE_SHA"
+            git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null || git fetch --no-recurse-submodules --no-tags --depth=1 origin "$BASE_SHA"
             check="$check --base $BASE_SHA"
           fi
           for command in \
@@ -1103,6 +1122,31 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_actionlint_covers_every_workflow.py
 
+      # The cmux-tui clippy pool warm-target guard (cmux-next.yml, machine-channel-warm-target.sh): Linux, no build.
+      - name: Check the cmux-tui clippy pool keeps its warm target
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_tui_clippy_pool_warm.py
+
+      # The cmux_next_ member tests' OOM rerun (scripts/ci/cmux-next-member-tests.sh, cmux#65293): stub cargo, Linux.
+      - name: Check the member tests rerun an OOM-killed rustc once
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: bash tests/test_ci_member_tests_oom_rerun.sh
+
+      # The degenerate lab runs once a day (cmux-next-degenerate-lab.yml, cmux#67416): reads the workflow, Linux.
+      - name: Check the degenerate lab runs once a day
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_degenerate_lab_once_a_day.py
+
+      # No step runs a repo script before the job's checkout (cmux#63768): reads the workflows, Linux.
+      - name: Check no step runs a repo script before checkout
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_no_repo_script_before_checkout.py
+
+      # cmux-tui build jobs stay off lane-host runners (cmux#67343): reads the workflows, Linux.
+      - name: Check cmux-tui build jobs stay off lane-host runners
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_lane_host_heavy_jobs.py
+
       - name: Check that every workflow file is under GitHub's 500 KB limit, with room
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_workflow_file_size.py
@@ -1209,6 +1253,12 @@ jobs:
       - name: Validate the Cargo.lock merge driver
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_merge_cargo_lock.py
+
+      # A path crate's version bump moves every Cargo.lock that lists it (#67155 left cmux-tui/Cargo.lock behind
+      # cmux-rd-host 0.2.11, and every `--locked` cmux-tui build on feat-cmux-next stopped).
+      - name: Check every Cargo.lock records each in-repo crate at its Cargo.toml version
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_cargo_lock_local_versions.py
 
       # cmux#55547: string catalogs change in place (the checker, the in-place editor and the pre-push gate's check).
       - name: Validate string catalogs are edited in place
@@ -1395,6 +1445,12 @@ jobs:
         # cluster (78 of 465 in 24 h, 2026-11-27): 1 B/s for 60 s, a timeout and a bounded retry, per
         # cmuxterm-hq docs/handbook/network-transfer-stalls-the-whole-job.md.
         run: python3 tests/test_ci_workflow_git_fetch_bounds.py
+
+      - name: Validate that every cargo compile a memory-capped runner can take sources cargo-mem-env.sh
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        # A 14 GiB cmux-linux slot SIGKILLed the acpmux and cmux-tui-core rustc of a step that did not source it
+        # (seven-language live conformance, run 46181076635); #65402 and #65573 each fixed a step by hand.
+        run: python3 tests/test_ci_cargo_mem_env_sourced.py
 
       - name: Validate that no cache is saved under a run- or commit-scoped key
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -1606,6 +1662,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_internal_builder.py
 
+      - name: Validate the INTERNAL iOS archive carries every package plugin input
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ios_archive_inputs.py
+
       - name: Validate the iPhone YOLO stack
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_internal_yolo.py
@@ -1630,6 +1690,10 @@ jobs:
       - name: Validate the INTERNAL iOS builder What to Test notes
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_internal_notes.py
+
+      - name: Validate the INTERNAL iOS signer's archive hand-off wait
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ios_internal_wait_handoff.py
 
       - name: Validate the trusted web complexity workflow
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -1925,6 +1989,28 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_workflow_guards_are_wired.py
 
+      # Guards that read .github/workflows/ but no workflow ran (Validate every workflow guard is wired); each passes at
+      # the feat-cmux-next tip.
+      - name: Validate the workflow guards no step ran
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: |
+          python3 tests/test_ci_hot_verify_paths_cover_visual.py
+          python3 tests/test_ci_hot_verify_record_post_token.py
+          python3 tests/test_ci_ios_verify_auto_request.py
+          python3 tests/test_ci_pool_checkout_keyed_by_sparse.py
+          python3 tests/test_ci_rust_workspaces_reads_past_post_merge.py
+          python3 tests/test_ci_tui_clippy_pool_warm.py
+          python3 tests/test_ci_tui_clippy_red_skips_ratchet.py
+          python3 tests/test_ci_tui_darwin_on_linux_fat_runner.py
+          python3 tests/test_cmux_linux_archive.py
+          python3 tests/test_cmux_machine_channel_roll_request.py
+          python3 tests/test_cmux_next_fast_tier_seed_reserved.py
+          python3 tests/test_cmux_next_fast_tier_seed_retry_window.py
+          python3 tests/test_nightly_cargo_net_retry.py
+          python3 tests/test_screen_share_budget_gate.py
+          python3 tests/test_webviews_batch_half.py
+          python3 tests/test_workflow_mac_nounset_empty_array.py
+
       - name: Validate workflow routing and iOS guard fixtures
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: |
@@ -2036,6 +2122,10 @@ jobs:
       - name: Validate only ios-e2e.yml joins through the ios-e2e tailnet identity
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_tailnet_oidc_identity_scope.py
+
+      - name: Validate tailscale actions keep a fleet runner's own tailnet node
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_tailscale_action_keeps_host_identity.py
 
       - name: Validate triage radar scoring
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2214,6 +2304,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cmux_vmd_host_artifacts.py
 
+      - name: Validate the cmux-vmd patch-reboot drain gate
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_cmux_vmd_patch_reboot.py
+
       - name: Validate the Actions artifact pruner
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_actions_artifact_prune.py
@@ -2368,6 +2462,10 @@ jobs:
       - name: Validate iOS live lease ownership
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_live_lease_owner.py
+
+      - name: Validate iOS live lease history log
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_live_lease_log.py
 
       - name: Validate opaque App Store screenshots
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
@@ -2616,6 +2714,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_gh_budget_wait.py
 
+      - name: Validate no rate-limit wait sleeps past the job's deadline (JOB_END_EPOCH)
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_ratelimit_waits_honor_deadline.py
+
       - name: Validate the nightly build stops once its run cannot publish
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_stop_if_publish_doomed.py
@@ -2629,7 +2731,7 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: |
           set -euo pipefail
-          git fetch --no-tags --depth=1 origin main
+          git fetch --no-recurse-submodules --no-tags --depth=1 origin main
           git show FETCH_HEAD:scripts/ci/delivery_workflows.py > "$RUNNER_TEMP/delivery_workflows.py"
           NIGHTLY_RULES_PY="$RUNNER_TEMP/delivery_workflows.py" python3 tests/test_nightly_next_supersede.py
 
@@ -2812,6 +2914,10 @@ jobs:
       - name: Validate feat-cmux-next runs these release guards
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_cmux_next_guards_route.py
+
+      - name: Validate a Cargo.lock names its workspace crates at their versions
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_ci_cargo_lock_members.py
 
       - name: Validate cmux-next self-hosted checkouts retry once
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
@@ -3008,6 +3114,12 @@ jobs:
       - name: Validate a signing job on an owned Mac holds the whole Mac and deletes its keychain
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_ci_signing_owned_mac.py
+
+      # PR-time twin of glaeda's runner-hook admission (Leo: "if it stops the nightly it should've stoped the merge"):
+      # a job routed to the signer Macs that glaeda main would refuse at Set up runner fails here (cmux#63757's hedge).
+      - name: Validate every signer-routed job is admitted by glaeda's runner hook
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_signer_admission_twin.py
 
       - name: Validate every nightly job runs on our own Mac minis and the publishers hold the whole Mac
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
@@ -3324,7 +3436,7 @@ jobs:
           CHECKED_OUT_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          git fetch --no-tags --filter=blob:none --unshallow origin \
+          git fetch --no-recurse-submodules --no-tags --filter=blob:none --unshallow origin \
             +refs/heads/main:refs/remotes/origin/main "$CHECKED_OUT_SHA"
           git merge-base origin/main HEAD
 

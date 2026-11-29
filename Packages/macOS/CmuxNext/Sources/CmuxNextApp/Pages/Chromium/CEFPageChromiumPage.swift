@@ -63,7 +63,7 @@ final class CEFPageChromiumPage: PageChromiumPage, BrowserTabDelegate {
                            onEnd: { [weak self] in self?.renderEnded() })
         tab.pageFilesDragged = { [weak self] urls in self?.onEvent?(.filesDragged(urls)) }
         tab.pageDragEnded = { [weak self] dropped in self?.onEvent?(.dragEnded(dropped: dropped)) }
-        tab.pageUserInput = { [weak self] uptime in self?.onEvent?(.userInput(uptime)) }
+        tab.pageUserInput = { [weak self] uptime, press in self?.onEvent?(.userInput(uptime, press: press)) }
         tab.pagePasted = { [weak self] in self?.onEvent?(.pasted) }
         guard crashWatch == nil else { return }
         let tab = tab

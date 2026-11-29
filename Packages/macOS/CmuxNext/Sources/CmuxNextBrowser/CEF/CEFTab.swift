@@ -47,6 +47,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     @ObservationIgnored var webAuthnRefused = false
     /// Passkey hand-offs whose trigger runs now (``handOverWebAuthn(during:)``): their click is the person's.
     @ObservationIgnored var webAuthnHandOvers = 0
+    /// The fork records this page's visits as an agent's now (``applyHistoryActor()``, or copied from a popup's opener).
+    @ObservationIgnored var historyActorMarked = false
     /// An agent acted in the page (``markAgentDriven()``) since the person last took it (their input or a hand-off):
     /// its WebAuthn is refused then. An agent's reads (``markAgentReading()``) leave it as it is.
     @ObservationIgnored var webAuthnAgentActs = false
@@ -219,9 +221,9 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// on the page (AppKit's `performDragOperation`, its event in dispatch), false when it left the
     /// page or was cancelled. Page script cannot make either; nil ignores it.
     @ObservationIgnored public var pageDragEnded: (@MainActor (Bool) -> Void)?
-    /// A real mouse down or key down reached the page, at this `systemUptime` (a cmux page backs its
-    /// calls with it as the person's gesture); nil ignores it.
-    @ObservationIgnored public var pageUserInput: (@MainActor (TimeInterval) -> Void)?
+    /// A real mouse or key event reached the page at this `systemUptime` (a cmux page's gesture), `press`
+    /// if a mouse down or key down the page receives (``CEFLinkClickTracker/onGesture``); nil ignores it.
+    @ObservationIgnored public var pageUserInput: (@MainActor (TimeInterval, _ press: Bool) -> Void)?
     /// The person pressed Cmd-V in the page, before Chromium pastes (``CEFRuntime/routeKey(_:browser:)``,
     /// the key event in dispatch); nil ignores it.
     @ObservationIgnored public var pagePasted: (@MainActor () -> Void)?
@@ -460,6 +462,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         // Before any load: an agent tab's page never reaches a passkey ceremony. A new browser starts allowed.
         webAuthnRefused = false
         applyWebAuthnRefusal()
+        historyActorMarked = false
+        applyHistoryActor()
         // An address committed during creation replaces the page creation was started with (and an
         // agent tab's deferred load of that page): it is the tab's one navigation.
         let committed = loadSinceCreation

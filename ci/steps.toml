@@ -24,6 +24,10 @@
 # the pull request's code, and read the event from the environment the calling workflow step sets (BODY,
 # TITLE, LABELS, PATHS_LISTED, ...).
 
+# A new step is its own file, ci/steps.d/NAME.toml, holding only `[step.NAME]` (RFD 0212: two pull requests that
+# each add a step add two files and never conflict). scripts/ci/ci_steps.py merges them into this table; a change to
+# one routes that step alone. This file takes no new step (tests/test_ci_step_table.py STEPS_TOML_MAX_STEPS).
+
 # The PR pipeline's jobs (the design's table). A step names one of these; there is no ninth.
 [jobs]
 linux = "one warm Linux VM: route, guards, lints, Rust and web unit tests, the compile check"
@@ -43,8 +47,7 @@ if python3 -c 'import sys, yaml; sys.exit(yaml.__version__ != "6.0.3")' 2>/dev/n
   echo "python3 already has PyYAML 6.0.3"
   exit 0
 fi
-python3 -m venv --system-site-packages "$CI_TOOLS"
-"$CI_TOOLS/bin/python" -m pip install --disable-pip-version-check --no-input --quiet PyYAML==6.0.3
+bash scripts/ci/venv-with-packages.sh "$CI_TOOLS" PyYAML==6.0.3
 '''
 # The iOS job's toolchain: the Xcode pr-pipeline.yml's "Select Xcode" step chose, its Swift, and
 # the iOS simulator runtimes the runner has (the steps pick an iOS 26 iPhone from them).
@@ -386,8 +389,7 @@ inputs = [
 run = '''
 if ! python3 -c 'from PIL import Image, ImageChops' 2>/dev/null; then
   detector_python="$CI_TOOLS/new-tab-split-python"
-  python3 -m venv --system-site-packages "$detector_python"
-  "$detector_python/bin/python" -m pip install --disable-pip-version-check --no-input --quiet Pillow==11.3.0
+  bash scripts/ci/venv-with-packages.sh "$detector_python" Pillow==11.3.0
   export PATH="$detector_python/bin:$PATH"
 fi
 python3 tests/test_new_tab_split_acceptance.py
@@ -720,7 +722,7 @@ land_gate = true
 timeout = 900
 title = "Python tests that read a changed file, judged against the base"
 about = "runs the linux-guard Python tests that name, import or read a path this change edits (scripts/ci/python_tests_reading_changes.py); fails only on a red the base passes"
-inputs = []
+inputs = ["scripts/ci/new_red_only.sh"]
 inputs_from = "ci/test-reads.txt"
 run = "scripts/ci/new_red_only.sh python-tests-reading-changes -- python3 scripts/ci/python_tests_reading_changes.py"
 
@@ -2164,6 +2166,7 @@ if want tt-objc-selectors-step; then python3 tests/test_check_objc_selectors_ste
 if want tt-package-lane-prebuild; then python3 tests/test_ci_package_lane_prebuild.py || status=1; fi
 if want tt-ios-sim-runtime; then python3 -I tests/test_ios_sim_runtime.py || status=1; fi
 if want tt-ios-sim-create; then python3 -I tests/test_ios_sim_create.py || status=1; fi
+if want tt-ios-sim-one-build; then python3 -I tests/test_ios_sim_one_build.py || status=1; fi
 if want tt-fast-gates-lanes; then python3 -I tests/test_fast_gates_lanes.py || status=1; fi
 if want tt-ios-ffi-cache; then python3 -I tests/test_ios_ffi_cache.py || status=1; fi
 if want tt-ios-chief-benchmark; then python3 -I tests/test_ios_chief_benchmark_route.py || status=1; fi
@@ -3168,10 +3171,14 @@ exit "$status"
 # failed every webviews pull request's 'pr pipeline / linux' (cmux#39287, run 46210538087: the same 6 errors at its
 # head and at its base 688cfab15796), and land-judge could not call it the base's while 'base linux', one run at a
 # time and up to 330 min, had no finished run at or after the merge-base.
+# timeout 900, not 360: a whole-tree pass takes ~175-230 s at 8 threads beside its sibling (typecheck 172.8 s, check:*
+# 225.7 s, jobs 141123081239 141217465638 141297814681), and a red merge runs it again on a base worktree, so two passes
+# plus installs ran past 360 s with no verdict; the rerun went green: the top false-red signature in NOW 11-29 ("step
+# webviews-typecheck ran past its N s"). The bound now fits both passes under load; a real red still fails.
 [step.webviews-typecheck]
 job = "linux"
 tier = "push"
-timeout = 360
+timeout = 900
 title = "Webviews typecheck (whole tree)"
 about = "webviews' locked dependencies install and the whole tree typechecks (vp check --no-fmt --no-lint)"
 needs = ["bun", "node"]
@@ -3237,11 +3244,15 @@ run = "python3 tests/test_web_lint_prepush.py"
 # batch's react-apps-check (1) red, red on all 60 feat-cmux-next pushes then. land_gate: its whole route on the
 # landing head. --base HEAD^1: only the findings this merge adds fail; a red the base has warns. The type check is
 # webviews-typecheck's (its nightly gate), so --skip typecheck. About 90 s on an idle runner.
+# timeout 900, not 360: a whole-tree pass takes ~175-230 s at 8 threads beside its sibling (typecheck 172.8 s, check:*
+# 225.7 s, jobs 141123081239 141217465638 141297814681), and a red merge runs it again on a base worktree, so two passes
+# plus installs ran past 360 s with no verdict; the rerun went green: the top false-red signature in NOW 11-29 ("step
+# webviews-typecheck ran past its N s"). The bound now fits both passes under load; a real red still fails.
 [step.webviews-checks]
 job = "linux"
 tier = "push"
 land_gate = true
-timeout = 360
+timeout = 900
 title = "Webviews checks (check:*, new findings only)"
 about = "webviews' check:* ratchets (surface-bypass, catalog keys, fixed waits, design tokens, layers, ...) add no finding the base lacks"
 needs = ["bun", "node"]
@@ -3633,6 +3644,7 @@ inputs = [
   "cmux-tui/crates/acpmux/src/linux_sandbox/supervisor/*",
   "cmux-tui/crates/acpmux/src/live_models/*",
   "cmux-tui/crates/acpmux/src/login_env/*",
+  "cmux-tui/crates/acpmux/src/mcp_pool/*",
   "cmux-tui/crates/acpmux/src/memory_mount/*",
   "cmux-tui/crates/acpmux/src/pairing/*",
   "cmux-tui/crates/acpmux/src/place_mode/*",
@@ -3647,6 +3659,7 @@ inputs = [
   "cmux-tui/crates/acpmux/src/server/accounts/*",
   "cmux-tui/crates/acpmux/src/server/chats/*",
   "cmux-tui/crates/acpmux/src/server/mesh_relay/*",
+  "cmux-tui/crates/acpmux/src/server/methods/*",
   "cmux-tui/crates/acpmux/src/server/outbound_queue_tests/*",
   "cmux-tui/crates/acpmux/src/server/peer_forward/*",
   "cmux-tui/crates/acpmux/src/server/pull_request_actions/*",
@@ -3761,6 +3774,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/holder_runtime/service/*",
   "cmux-tui/crates/cmux-tui-core/src/journal_ingress/*",
   "cmux-tui/crates/cmux-tui-core/src/language_packs/*",
+  "cmux-tui/crates/cmux-tui-core/src/live_auto/*",
   "cmux-tui/crates/cmux-tui-core/src/model/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/notifications/*",

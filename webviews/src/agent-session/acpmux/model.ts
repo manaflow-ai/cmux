@@ -900,6 +900,10 @@ export type AcpmuxRow = {
   /// A prompt sent into a running turn: `waiting` until the agent reads it (it reads a steer when
   /// the step it is on ends), then `landed`.
   steer?: "waiting" | "landed";
+  /// The steer came while the agent's reply streamed, and acpmux never said the agent read it there
+  /// (`steer_read`, direct.ts `landSteer`): the reply held open over it is the one the steer came
+  /// into, so an ended turn draws the bubble over the whole reply (turns.ts `lateSteersLast`).
+  steerOverReply?: true;
   /// A prompt sent now that ended the turn it went into (acpmux cancels it, or the agent ends it
   /// with `end_turn`) and runs next: accepted, drawn inside that turn (turnStart.ts
   /// ``continuesTurn``), with no mark of its own.
@@ -1257,6 +1261,8 @@ export type QueueEdit =
   | { op: "update"; text: string; images?: string[] }
   | { op: "move"; index: number }
   | { op: "send_now" }
+  /** The queue row's Steer: `send_now`, except that an agent that cannot steer stops its turn and runs it next. */
+  | { op: "steer" }
   | { op: "interrupt" }
   /** Runs a queue a failed turn paused; any of its prompts names it. */
   | { op: "resume" }
@@ -1754,6 +1760,11 @@ export type AcpmuxSnapshot = {
       effort?: string;
       modelSource?: StartSource;
       effortSource?: StartSource;
+      /** The person's own level (Settings row, else saved pick) that `model` does not offer, so the
+       * chat starts on `effort` instead: shown on the chip, never dropped quietly (Leo 2026-11-28:
+       * "Never silently change the model when reasoning effort is unsupported; show the
+       * incompatibility and keep the human's choice."). */
+      effortUnfit?: { effort: string; model: string };
       /** New Tab's own start model when it differs from `model`: the same chain without the saved
        * default a pick in a chat rewrites (Leo 2026-11-27: "it should purely just be new tab").
        * Empty when nothing below that pick names a model. */

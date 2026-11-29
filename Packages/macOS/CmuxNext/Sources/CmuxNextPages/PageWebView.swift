@@ -464,7 +464,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         webView.navigationDelegate = self
         fileChooser = Self.openPanel.map { PageOpenPanel(openPanel: $0) }
         webView.uiDelegate = fileChooser
-        webView.onUserEvent = { [weak self] in self?.noteTouch() }
+        webView.onUserEvent = { [weak self] press in self?.noteTouch(press: press) }
         webView.pageAcceptsFirstMouse = { [weak self] in
             guard let self else { return false }
             return descriptor.acceptsFirstMouse || engineOptions.acceptsFirstMouse
@@ -487,12 +487,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         router.contextMenu = { [weak self] params in await self?.contextMenu(params) ?? .object(["picked": .null]) }
         router.userGestureEvent = { [weak self] in self?.recentUserGestureEvent() }
         healthFeed = chromium?.healthFeed
-        router.heartbeat = { [weak self] handled, edits, rest in
-            guard let self else { return true }
-            reportsUnsavedEdits = edits
-            healthFeed?.pageBeat(self, handled: handled, resting: rest)
-            return healthFeed?.takesRestBeats ?? true
-        }
+        wireHealthOps()
         #if DEBUG || CMUX_BENCH_HOOKS
         // Automation launches (no activation, a GUI host whose windows macOS reports occluded):
         // WebKit stops drawing an occluded window, so captures saw an empty page. DEBUG only;
@@ -599,10 +594,10 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         onZoomChange?()
     }
 
-    /// Marks a claimed pooled host as used by real input.
-    func noteTouch() {
+    /// Marks a claimed pooled host as used by real input; health times only a `press` (#66860, ``PageChromiumEvent/userInput(_:press:)``).
+    func noteTouch(press: Bool = false) {
         if countsTouches { touched = true }
-        healthFeed?.pageInput(self)
+        if press { healthFeed?.pageInput(self) }
     }
 
     /// The window's title bar double-click action (System Settings > Desktop & Dock: zoom by
