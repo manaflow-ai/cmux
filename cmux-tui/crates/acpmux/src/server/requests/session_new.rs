@@ -141,7 +141,7 @@ pub(super) async fn create(
     if claude_team_route {
         env.insert(crate::claude_cloud_auth::REQUIRED_TEAM.into(), "1".into());
     }
-    let disallowed_tools = disallowed_tools(meta)?;
+    let disallowed_tools = disallowed_tools::disallowed_tools(meta)?;
     let additional_directories = crate::hub::additional_dirs::requested(&params).await?;
     let stop_condition = crate::hub::stop_condition::requested(meta)?;
     // Read-only work in a folder not trusted (`hub/restricted.rs`): review, or narrower.
@@ -276,9 +276,8 @@ pub(super) async fn create(
         restricted,
         person: person_asks(conn),
         wait_start: asks_to_wait_on_its_harness(conn, &params),
-        // Purged by its creator right after its work (the Chief compactor's nodes): its
-        // prompts' bodies are not kept (`hub/ephemeral.rs`). An `ephemeral` run keeps
-        // them, so a failed first send can still be resent.
+        // Purged by its creator after its work (Chief compactor nodes): its prompt
+        // bodies are not kept (`hub/ephemeral.rs`); an `ephemeral` run keeps them.
         throwaway: !adopting
             && mux_meta(&params).and_then(|m| m.get("throwaway")).and_then(Value::as_bool)
                 == Some(true),
@@ -286,6 +285,7 @@ pub(super) async fn create(
         credential,
         create_key,
         placed_by: pick("placedBy").filter(|p| p == crate::autocloud_enroll::PLACED_BY_AUTOCLOUD),
+        priority: crate::subrouter_priority::asked_tag(meta), // fleet-only-ok: Cloud
     };
     let s = match &admitted {
         Some(admitted) => heap(|| admitted.run(hub.new_session_with_id(req, fixed_id))).await?,
@@ -347,15 +347,7 @@ pub(super) async fn create(
         summary.set("admission", w);
     }
     successor::warn(hub, succ.as_ref(), &s, &mut summary).await;
-    // The stop condition it keeps (`hub/stop_condition.rs`): a caller that asked for one
-    // and does not see it here knows its agent can stop at any turn end.
-    if meta.stop_condition.is_some() {
-        summary.set(crate::hub::stop_condition::FIELD, Value::Bool(true));
-    }
-    // Read-only in a folder not trusted (`hub/restricted.rs`).
-    if meta.restricted {
-        summary.set(crate::hub::restricted::FIELD, Value::Bool(true));
-    }
+    create_marks::mark(&meta, &mut summary);
     Ok(json!({
         "sessionId": s.id,
         "modes": crate::hub::permission_modes::of_session(&meta),
