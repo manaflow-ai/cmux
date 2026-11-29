@@ -60,6 +60,10 @@ pub fn binary_path(home: &Path) -> PathBuf {
     home.join(".cmux/bin/cmux-tui")
 }
 
+/// Tells the session host it is a Cloud machine's (cmux-tui `startup_env`
+/// takes it out of its environment at start, so no terminal inherits it).
+pub const CLOUD_SESSION_BOOTSTRAP_ENV: &str = "CMUX_TUI_CLOUD_SESSION_BOOTSTRAP";
+
 /// Everything needed to spawn the session host.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DaemonSpec {
@@ -98,6 +102,13 @@ pub fn daemon_spec(
     // cmux's own on every terminal child (`cmux_pty::TERMINAL_IDENTITY`).
     set_env.push(("TERM".into(), "xterm-256color".into()));
     set_env.push(("TERM_PROGRAM".into(), "cmux".into()));
+    // A Cloud edge entry (enrolled or the old trusted carrier) owns the Cloud
+    // session shape: workspace-1 and ~/work at start. This used to ride the
+    // trusted-carrier flag, which tied a session bootstrap to network-reach
+    // authority; the enrolled entry needs the bootstrap without that authority.
+    if remote_entry.is_cloud_edge() {
+        set_env.push((CLOUD_SESSION_BOOTSTRAP_ENV.into(), "1".into()));
+    }
     let mut args: Vec<String> = IDENTITY_ARGS.iter().map(|s| (*s).to_owned()).collect();
     args.extend(remote_entry.args());
     DaemonSpec {

@@ -1171,3 +1171,14 @@ fn existing_session_reuse_preserves_machine_client_mode() {
     });
     assert_eq!(session_client_mode(&config), SessionClientMode::Machines);
 }
+
+/// The Cloud session bootstrap needs a Cloud signal, and the enrolled edge
+/// entry's signal is enough: it no longer rides the trusted-carrier flag.
+#[cfg(unix)]
+#[test]
+fn cloud_bootstrap_follows_the_cloud_signal_not_the_trusted_carrier() {
+    assert!(cloud_session_bootstraps(true, false, true), "enrolled Cloud edge entry");
+    assert!(cloud_session_bootstraps(true, true, false), "old trusted-carrier launch line");
+    assert!(!cloud_session_bootstraps(true, false, false), "a user's enrolled server");
+    assert!(!cloud_session_bootstraps(false, false, true), "a local, non-remote daemon");
+}

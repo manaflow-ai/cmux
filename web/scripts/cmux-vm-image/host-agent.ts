@@ -6,11 +6,11 @@
  * /etc/cmux/daemon-instance-id, /etc/cmux/bake-instance-id).
  *
  * The session host's remote entry comes only from /etc/cmux/host.json. Cloud machines use the
- * Freestyle edge; the file holds no secret. With the client-grant rollout on,
- * the edge decides reachability and the daemon still requires enrollment.
+ * Freestyle edge with enrolled auth (`freestyle-edge-grant`); the file holds no secret. The edge
+ * decides reachability and the daemon still requires an enrolled device or an owner-bound grant on
+ * every link (remote-exposure.ts says why the trusted-carrier mode is never baked).
  */
 import { CURRENT_BIN } from "./lock";
-import { cloudClientGrantRequired } from "../../services/vms/clientGrant";
 
 export const HOST_UNIT = "cmux-host.service";
 export const HOST_CONFIG_PATH = "/etc/cmux/host.json";
@@ -38,10 +38,14 @@ export async function signMessage(privateKey: CryptoKey, message: string): Promi
   return Buffer.from(sig).toString("base64url");
 }
 
-/** host.json: edge reachability on the dual-stack wildcard; auth rolls to enrolled grants. */
+/**
+ * host.json: edge reachability on the dual-stack wildcard, enrolled auth on every link. Never the
+ * trusted-carrier `freestyle-edge`: no cmux Cloud client dials 1337 (they ride the relay carrier
+ * with an owner-bound grant), and that mode hands the owner's full authority to any private peer
+ * that reaches the port (cmux-host remote_entry.rs, remote-exposure.ts).
+ */
 export function hostConfig(): string {
-  const carrier = cloudClientGrantRequired() ? "freestyle-edge-grant" : "freestyle-edge";
-  return `${JSON.stringify({ remoteWs: { bind: "[::]:1337", carrier } }, null, 2)}\n`;
+  return `${JSON.stringify({ remoteWs: { bind: "[::]:1337", carrier: "freestyle-edge-grant" } }, null, 2)}\n`;
 }
 
 /** The host unit. `extraEnv` (agent tools) reaches the session host and every terminal it creates. */
