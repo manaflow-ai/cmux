@@ -85,6 +85,7 @@ fn stall_threshold_sits_under_the_waiters_replace() {
 /// beat and 1/s check were 3 of them). The serve loop's tick (`hung_holder::BEAT_EVERY`) is
 /// the runtime's beat once it serves, and the check comes each 2.5 s: a stall is still seen
 /// within `STALL` plus one check, well before a waiter replaces the daemon.
+#[cfg(unix)]
 #[test]
 fn the_watch_checks_at_most_every_two_and_a_half_seconds() {
     assert!(CHECK_EVERY >= Duration::from_millis(2500), "{CHECK_EVERY:?}");
