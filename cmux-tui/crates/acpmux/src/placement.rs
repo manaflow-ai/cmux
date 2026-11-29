@@ -804,8 +804,7 @@ struct Weighed {
     /// Its AutoCloud enrollment block from the reading (`autocloud_enroll.rs`), as it said it;
     /// null from a machine on an older build: `place_mode`'s enrolled tier.
     auto_cloud: Value,
-    /// This machine's AutoCloud local-share budget (`local_share.rs`), only while AutoCloud is
-    /// on: its host row's `share`, and one more room term.
+    /// This machine's AutoCloud local share (`local_share.rs`): its row's `share`, a room term.
     share: Option<local_share::Budget>,
 }
 
@@ -909,29 +908,10 @@ fn weigh(c: &Candidate, lanes: Option<Lanes>, work: Work) -> Weighed {
         parts.push(format!("{:.0} GB disk free", free / GB));
         rooms.push(("disk", (free / GB - lanes.free_gb_floor) / lanes.disk_per_lane_gb));
     }
-    // AutoCloud's local share: on this machine only, and only when its reading carries the block
-    // (`server/place.rs` adds it while `cloud.autoCloud` is on). Off, nothing here changes.
-    if c.local
-        && let Some(usage) = local_share::Usage::of_health(h)
-    {
-        let per_lane = local_share::Lane {
-            cores: lanes.cores_per_lane,
-            ram_gb: lanes.per_lane_gb,
-            disk_gb: lanes.disk_per_lane_gb,
-        };
-        let need = match work {
-            Work::Agent => per_lane,
-            Work::Build => local_share::Lane {
-                cores: local_share::BUILD_CORES.max(lanes.cores_per_lane),
-                ram_gb: lanes.build_peak_gb,
-                disk_gb: lanes.disk_per_lane_gb,
-            },
-        };
-        let budget = local_share::budget(&usage, local_share::Axes::capacity_of(h), per_lane, need);
+    // AutoCloud's local share (`local_share.rs`): this machine only, while AutoCloud is on.
+    if let Some(budget) = local_share::of_candidate(c, &lanes, work) {
         parts.push(budget.line());
-        if let Some(r) = budget.room {
-            rooms.push(("share", r));
-        }
+        rooms.extend(budget.room.map(|r| ("share", r)));
         w.share = Some(budget);
     }
     // Headroom, as lane_admission's `headroom_short` judges it: the reading shows room for a lane
@@ -1163,8 +1143,7 @@ pub fn place_demoting(
             "cost": cost::host_cost(registry, &w.name, w.local, work),
             // Its remote chain's recent refusal: it goes after every other host (`place_demoting`).
             "demoted": w.demoted,
-            // This machine's AutoCloud local-share budget (`local_share.rs`); null with AutoCloud
-            // off or on another host. The Session Info slider shows it.
+            // This machine's AutoCloud local share; null when off or another host.
             "share": w.share.as_ref().map(local_share::Budget::to_json),
         })).collect::<Vec<_>>(),
     })

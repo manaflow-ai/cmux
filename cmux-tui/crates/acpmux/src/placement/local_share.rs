@@ -290,6 +290,33 @@ impl Budget {
     }
 }
 
+/// The share's budget for `work` on candidate `c`: only this machine, and only when its reading
+/// carries the block (`server/place.rs` adds it while `cloud.autoCloud` is on). Off, `None`.
+pub(super) fn of_candidate(
+    c: &super::Candidate,
+    lanes: &super::Lanes,
+    work: super::Work,
+) -> Option<Budget> {
+    if !c.local {
+        return None;
+    }
+    let usage = Usage::of_health(&c.health)?;
+    let per_lane = Lane {
+        cores: lanes.cores_per_lane,
+        ram_gb: lanes.per_lane_gb,
+        disk_gb: lanes.disk_per_lane_gb,
+    };
+    let need = match work {
+        super::Work::Agent => per_lane,
+        super::Work::Build => Lane {
+            cores: BUILD_CORES.max(lanes.cores_per_lane),
+            ram_gb: lanes.build_peak_gb,
+            disk_gb: lanes.disk_per_lane_gb,
+        },
+    };
+    Some(budget(&usage, Axes::capacity_of(&c.health), per_lane, need))
+}
+
 #[cfg(test)]
 #[path = "local_share_tests.rs"]
 mod tests;

@@ -45,7 +45,9 @@ mod server_ensure;
 mod settings;
 #[cfg(test)]
 pub(super) use settings::KEY_ALIASES;
-pub(super) use settings::{SettingsList, human_rows as settings_human_rows, resolve_alias};
+pub(super) use settings::{
+    SettingsList, clamp_value, human_rows as settings_human_rows, resolve_alias,
+};
 mod sidebar_doc;
 mod state;
 mod terminal;
