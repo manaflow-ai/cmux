@@ -72,6 +72,31 @@ fn a_restart_keeps_the_replica_and_its_actor() {
 }
 
 #[test]
+fn an_exchange_with_nothing_new_writes_no_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = Synced::open(Some(dir.path().join("a").join(FILE)));
+    let b = Synced::open(Some(dir.path().join("b").join(FILE)));
+    std::fs::create_dir_all(dir.path().join("a")).unwrap();
+    std::fs::create_dir_all(dir.path().join("b")).unwrap();
+    for i in 0..200 {
+        a.record(title_key(&format!("s{i}")), json!(format!("chat {i}")));
+    }
+    exchange(&a, &b);
+    let written = |s: &Synced| s.saved_bytes.load(std::sync::atomic::Ordering::Relaxed);
+    let (wa, wb) = (written(&a), written(&b));
+    assert!(wb > 0, "the first exchange saves what it brought");
+    // A peer reconnecting 50 times with nothing new: each exchange used to rewrite both files.
+    for _ in 0..50 {
+        exchange(&a, &b);
+    }
+    assert_eq!((written(&a), written(&b)), (wa, wb), "no bytes for exchanges that change nothing");
+    // A real edit still saves.
+    a.record(read_key("s1"), json!(true));
+    exchange(&a, &b);
+    assert!(written(&b) > wb);
+}
+
+#[test]
 fn keys_name_their_field() {
     assert_eq!(field(&title_key("a")), Some(Field::Title("a".into())));
     assert_eq!(field(&read_key("b")), Some(Field::Read("b".into())));
@@ -306,4 +331,60 @@ async fn a_pin_or_draft_is_told_to_watchers_with_no_list_read() {
     assert!(told(&mut events), "the draft is told with no list read");
     hub.set_pinned(&s, false).unwrap();
     assert!(told(&mut events), "the unpin is told with no list read");
+}
+
+#[test]
+fn presence_sync_summary_tracks_acknowledgements_and_disconnects() {
+    let hub = hub();
+    let synced = hub.synced();
+    assert!(hub.here_now(&json!({})).unwrap().sync.is_none());
+    assert!(hub.here_now(&json!({"includeSync": true})).unwrap().sync.unwrap().is_empty());
+    synced.note_peer("phone", synced.vv());
+    synced.record(title_key("one"), json!("first"));
+    synced.record(title_key("one"), json!("second"));
+    let status = synced.peer_status(|_| true);
+    assert!(status[0].connected);
+    assert!(!status[0].acknowledged);
+    assert_eq!(status[0].unacknowledged_edits, 2);
+    synced.note_peer("phone", synced.vv());
+    let status = hub.here_now(&json!({"includeSync": true})).unwrap().sync.unwrap();
+    assert!(status[0].acknowledged);
+    assert!(!status[0].connected, "an acknowledgement is not connectivity");
+    assert_eq!(status[0].unacknowledged_edits, 0);
+    // A peer ahead of us is not converged even though it covers all our edits.
+    let mut ahead = synced.vv();
+    ahead.set(Actor::new("remote"), 1);
+    synced.note_peer("phone", ahead);
+    assert!(!synced.peer_status(|_| true)[0].acknowledged);
+}
+
+#[test]
+fn presence_sync_summary_large_history() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    let synced = Synced::open(None);
+    for i in 0..16 {
+        synced.note_peer(&format!("peer-{i:02}"), synced.vv());
+    }
+    let mut inserted = 0;
+    for size in [100, 100_000] {
+        for i in inserted..size {
+            synced.record(title_key(&format!("chat-{i}")), json!("title"));
+        }
+        inserted = size;
+        let start = Instant::now();
+        for _ in 0..1_000 {
+            let status = black_box(synced.peer_status(|_| true));
+            assert_eq!(status.len(), 16);
+            assert!(status.windows(2).all(|pair| pair[0].peer < pair[1].peer));
+            assert!(status.iter().all(|peer| !peer.acknowledged
+                && peer.connected
+                && peer.unacknowledged_edits == size));
+        }
+        eprintln!(
+            "presence_sync_summary: keys={size} peers=16 queries=1000 elapsed_us={}",
+            start.elapsed().as_micros()
+        );
+    }
 }

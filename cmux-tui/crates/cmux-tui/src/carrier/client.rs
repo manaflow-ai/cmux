@@ -206,6 +206,9 @@ pub(super) struct Progress {
     marks: std::sync::Mutex<Marks>,
     /// Woken once the relay allocated the attempt's first link ([`Marks::first_allocated`]).
     allocated: tokio::sync::Notify,
+    /// The relay host the attempt's answer named (the phases line's `region`, RFD 0223) and
+    /// the platform's split of its ticket ([`super::answer::ticket_split`]).
+    relay_host: std::sync::Mutex<(Option<String>, Option<String>)>,
 }
 
 /// When one attempt reached each of its steps (see [`PhaseTimes`]).
@@ -259,6 +262,16 @@ impl Progress {
 
     fn mark(&self, write: impl FnOnce(&mut Marks)) {
         write(&mut self.marks.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+    }
+
+    fn set_relay_host(&self, host: Option<&str>, split: Option<&str>) {
+        *self.relay_host.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+            (host.map(str::to_owned), split.map(str::to_owned));
+    }
+
+    /// The relay host the attempt's answer named and its ticket split, once it has them.
+    pub(super) fn relay_host(&self) -> (Option<String>, Option<String>) {
+        self.relay_host.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 
     /// The marks so far.
@@ -462,6 +475,7 @@ async fn attempt(
         None => plan.source.fetch(&plan.machine, Some(&key)).await.map_err(source_failure)?,
     };
     step.mark(|marks| marks.answered = Some(Instant::now()));
+    step.set_relay_host(answer.relay.host_str(), answer.server_timing.as_deref());
     let grant = answer
         .grant
         .clone()
@@ -830,7 +844,17 @@ where
     let mut asking = std::pin::pin!(next(Duration::ZERO));
     let mut daemon = None;
     loop {
+        // Biased, the answer first: with both ready, an answer in hand is used before the link
+        // asks again. Unbiased, tokio picks at random, so one call asked once or twice.
         tokio::select! {
+            biased;
+            answer = &mut asking, if daemon.is_none() => {
+                match answer {
+                    Ok(answer) if answer.daemon_key.is_some() => daemon = answer.daemon_key,
+                    Err(failure) if !failure.retryable => return Err(failure),
+                    Ok(_) | Err(_) => asking.set(next(every)),
+                }
+            }
             opened = &mut open => {
                 let link = opened?;
                 let daemon = match daemon {
@@ -838,13 +862,6 @@ where
                     None => pinned_daemon(&ask().await?)?,
                 };
                 return Ok((link, daemon));
-            }
-            answer = &mut asking, if daemon.is_none() => {
-                match answer {
-                    Ok(answer) if answer.daemon_key.is_some() => daemon = answer.daemon_key,
-                    Err(failure) if !failure.retryable => return Err(failure),
-                    Ok(_) | Err(_) => asking.set(next(every)),
-                }
             }
         }
     }
@@ -1007,13 +1024,16 @@ fn log_attempt(
     let outcome = failure.map(|f| f.step);
     let detail = failure.map(|f| f.detail.as_str());
     (plan.log)(route_line(&plan.machine, phase, outcome, detail, elapsed));
-    (plan.phases)(phases_line(
+    let (host, split) = step.relay_host();
+    let line = phases_line(
         &plan.machine,
         PhasesOf::Attempt(phase),
         outcome,
         step.times(),
         elapsed,
-    ));
+        host.as_deref(),
+    );
+    (plan.phases)(super::contract::with_ticket_split(line, split.as_deref()));
     // Only an attempt that got its answer built routes to name.
     let marks = step.marks();
     if let Some(ssh) = marks.ssh {
