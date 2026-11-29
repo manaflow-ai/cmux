@@ -694,7 +694,7 @@ if lock.read_text() != want:
 LOCKS
     echo 'rd-host = "0.2.10"' > cmux-tui/Cargo.toml && echo stale > cmux-tui/Cargo.lock \
     && git add -A && git commit -q -m "lane: manifests" && git push -q origin feat)
-  (cd "$tmp/bot" && git fetch -q origin feat && git reset -q --hard FETCH_HEAD)
+  (cd "$tmp/bot" && git fetch --no-recurse-submodules -q origin feat && git reset -q --hard FETCH_HEAD)
   base="$(git -C "$tmp/bot" rev-parse HEAD)"
   (cd "$tmp/bot" && printf 'lock of rd-host = "0.2.10"\n' > cmux-tui/Cargo.lock \
     && git commit -q -am "chore(next): base autofix")

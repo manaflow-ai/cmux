@@ -924,7 +924,7 @@ s.pop("restarts", None); print(json.dumps(s, indent=1))' "$root/state.json"
     if [[ ! -s "$mpy" ]]; then
       p="$sha:scripts/ios-live/measure-slots.py"
       { git -C "$mirror" show "$p" 2>/dev/null || git -C "$base_root/src" show "$p" 2>/dev/null \
-          || git -C "$base_root/hostsh.git" fetch -q --depth 1 --filter=blob:none origin "$sha" 2>/dev/null \
+          || git -C "$base_root/hostsh.git" fetch --no-recurse-submodules -q --depth 1 --filter=blob:none origin "$sha" 2>/dev/null \
           && git -C "$base_root/hostsh.git" show "$p" 2>/dev/null; } >"$mpy.tmp" && [[ -s "$mpy.tmp" ]] && mv "$mpy.tmp" "$mpy" \
         || { rm -f "$mpy.tmp"; die "no measure-slots.py at ${sha:0:12} (push it)"; }
     fi
