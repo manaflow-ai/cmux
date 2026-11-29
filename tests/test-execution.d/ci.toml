@@ -1060,6 +1060,10 @@ path = "tests/test_ci_reload_build_cache_keys.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_reload_build_no_cold_wait.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_repo_scripts_after_checkout.py"
 lane = "linux-guard"
 
