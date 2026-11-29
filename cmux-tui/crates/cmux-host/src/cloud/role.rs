@@ -1430,7 +1430,23 @@ impl Worker {
     }
 
     /// Sends each request and feeds its answer back until nothing is due.
+    ///
+    /// Once nothing is due the pooled HTTPS connection closes from this side. Left open, it sits
+    /// idle until the Cloud's end times it out, and that close (a FIN, then the resend of an
+    /// unanswered one) reaches a machine the Cloud paused for idle in the meantime and wakes it:
+    /// an untold wake that no person's client sent (census `resume_inbound_soon_untold`; 6 of 50
+    /// sampled woken machines held a 443 socket in close_wait or last_ack). Closing here, right
+    /// after the answer, ends the connection well before the 2 s the Cloud waits after the newest
+    /// reply before it pauses (cmux-platform#2613). The next report dials a fresh connection.
     fn drive(&mut self, mut queue: Vec<OpRequest>) {
+        let sent = !queue.is_empty();
+        self.drive_queue(queue);
+        if sent && let Some(live) = &self.live {
+            live.client.reset_transport();
+        }
+    }
+
+    fn drive_queue(&mut self, mut queue: Vec<OpRequest>) {
         while let Some(req) = queue.pop() {
             let Some(live) = self.live.as_mut() else { return };
             let answer = live.client.op(&req, wall_ms());
