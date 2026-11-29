@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46253187727",
+  "recorded_at": "2026-11-29T11:01:38Z",
+  "reason": "image inputs changed in c19cb9bae515f08aae615e2e96a321abfb9220fd..c427c03fa9705e9122c34a965a65ece4961194cc; cmux-tui stays b27fa4d99154 (the Cloud machine channel serves it)",
+  "dry_run": false,
+  "cmux_tui": "b27fa4d99154a1272e9f1717915b3e5393774e22",
+  "fixes": [
+    {
+      "sha": "c427c03fa9705e9122c34a965a65ece4961194cc",
+      "mergedAt": "2026-11-29T10:36:44Z",
+      "subject": "image roll apt fetch: a stalled mirror costs one 15 s cap per build, not the 300 s step (#67464)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-29T11:01:38Z",
+    "snapshot_id": "sh-68c24b70e93b44229b5eccfc181e80a3",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46253187727): 34 checks passed"
+  },
+  "promotion": {
+    "result": "nothing",
+    "job": "success",
+    "commit": "",
+    "image": "cloud-native-auto-b27fa4d9-46253187727-1",
+    "revision": "ci-46253187727-1",
+    "at": null
+  },
+  "rolled_back": false
+}
