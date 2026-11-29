@@ -12,12 +12,7 @@ export type TickRef = Pick<MinimapTickRow, "key" | "id"> & Pick<Partial<MinimapT
 /// id holds where older turns arrive (a repeated key can move to an older echo, model.ts ticksOf);
 /// the key holds where acpmux's echo replaces this pane's row for a send (a new row, one promptId).
 export function tickIndex(ticks: readonly TickRef[] | RailRows<MinimapTickRow>, ref: TickRef, from = 0): number {
-  if (ticks instanceof RailRows) {
-    const pending = ticks.keyIndex(ref.key);
-    if (pending !== undefined && pending < ticks.pendingCount && pending >= from && ticks.at(pending)!.id === ref.id)
-      return pending;
-    from = Math.max(from, ticks.pendingCount);
-  }
+  if (ticks instanceof RailRows) return ticks.indexOf(ref, from);
   for (let index = from; index < ticks.length; index += 1) if (ticks.at(index)!.id === ref.id) return index;
   // A tick folded into a run of other chats' messages since (model.ts `foldIncoming`) is that run's.
   for (let index = from; index < ticks.length; index += 1) if (ticks.at(index)!.members?.includes(ref.id)) return index;

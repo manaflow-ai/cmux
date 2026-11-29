@@ -49,6 +49,43 @@ export class RailRows<T extends MinimapTick> {
     return later === undefined ? undefined : later + this.laterStart;
   }
 
+  /// Where the row `ref` names is at or after `from`, or -1: by its row id first, then a run that folded it
+  /// (`members`), then its key, as threadMinimapModel `tickIndex` reads a list. The indexed prompts are found by
+  /// their sequence, never read one by one: a switch back to a 1M-row chat whose index named 500k prompts walked
+  /// all of them, a turn object each, 490 ms in one frame (bench/chat-felt-open.bench.ts; Leo, 2026-11-29: "ya ok
+  /// i'd like us to aim for smooth 120hz tbh").
+  indexOf(ref: { id: string; key: string }, from = 0): number {
+    const start = Math.max(0, from);
+    const pending = /^pending:(\d+)$/.exec(ref.id);
+    if (pending) {
+      const at = Number(pending[1]);
+      if (at < this.pendingCount && at >= start && ref.key === `${this.sessionId}#pending:${at}`) return at;
+    }
+    const seq = ref.id.startsWith("user-") ? Number(ref.id.slice("user-".length)) : NaN;
+    if (Number.isFinite(seq)) {
+      const earlier = PromptHeads.indexOfSeq(this.earlier, seq);
+      if (earlier >= 0 && earlier + this.pendingCount >= start) return earlier + this.pendingCount;
+    }
+    const heldFrom = Math.max(0, start - this.heldStart);
+    for (let at = heldFrom; at < this.items.length; at += 1)
+      if (this.items[at]!.id === ref.id) return at + this.heldStart;
+    if (Number.isFinite(seq)) {
+      const later = PromptHeads.indexOfSeq(this.later, seq);
+      if (later >= 0 && later + this.laterStart >= start) return later + this.laterStart;
+    }
+    // A tick folded into a run of other chats' messages since (model.ts `foldIncoming`) is that run's: only held
+    // ticks fold.
+    for (let at = heldFrom; at < this.items.length; at += 1)
+      if (this.items[at]!.members?.includes(ref.id)) return at + this.heldStart;
+    const earlierKeyed = indexedKeyIndex(this.earlier, this.sessionId, ref.key);
+    if (earlierKeyed !== undefined && earlierKeyed + this.pendingCount >= start)
+      return earlierKeyed + this.pendingCount;
+    for (let at = heldFrom; at < this.items.length; at += 1)
+      if (this.items[at]!.key === ref.key) return at + this.heldStart;
+    const laterKeyed = indexedKeyIndex(this.later, this.sessionId, ref.key);
+    return laterKeyed !== undefined && laterKeyed + this.laterStart >= start ? laterKeyed + this.laterStart : -1;
+  }
+
   /// Search held prompts only; pending and indexed rows have no row of their own to find.
   findHeld(predicate: (item: T) => boolean): number {
     const at = this.items.findIndex(predicate);
