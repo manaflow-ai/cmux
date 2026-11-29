@@ -698,13 +698,14 @@ async fn exec(State(own): St, Path(id): Path<String>, Json(b): Json<ExecBody>) -
         timeout_ms: b.timeout_ms,
         ..ExecRequest::default()
     };
-    let (exit_code, stdout, stderr) = own.host.exec(&id, req).await?;
-    Ok(Json(json!({
+    let (exit_code, stdout, stderr, facts) = own.host.exec(&id, req).await?;
+    let mut out = json!({
         "exit_code": exit_code,
         "stdout_b64": B64.encode(stdout),
         "stderr_b64": B64.encode(stderr),
-    }))
-    .into_response())
+    });
+    crate::server::merge_facts(&mut out, &facts);
+    Ok(Json(out).into_response())
 }
 
 async fn capacity(State(own): St) -> ApiResult {

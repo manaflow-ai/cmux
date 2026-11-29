@@ -63,17 +63,14 @@ mod linux {
             eprintln!("cmux-vmd-guest: {RESET_EXEC_FLAG} needs a program");
             return std::process::ExitCode::from(127);
         };
-        let cstrs: Vec<std::ffi::CString> = match argv
-            .iter()
-            .map(|a| std::ffi::CString::new(a.as_bytes()))
-            .collect()
-        {
-            Ok(v) => v,
-            Err(e) => {
-                eprintln!("cmux-vmd-guest: bad argument: {e}");
-                return std::process::ExitCode::from(127);
-            }
-        };
+        let cstrs: Vec<std::ffi::CString> =
+            match argv.iter().map(|a| std::ffi::CString::new(a.as_bytes())).collect() {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!("cmux-vmd-guest: bad argument: {e}");
+                    return std::process::ExitCode::from(127);
+                }
+            };
         let mut ptrs: Vec<*const libc::c_char> = cstrs.iter().map(|c| c.as_ptr()).collect();
         ptrs.push(std::ptr::null());
         // SAFETY: execvp(3) with a NUL-terminated file name and a null-terminated argv of
@@ -149,7 +146,9 @@ mod linux {
 
     fn handle(req: GuestRequest) -> GuestResponse {
         match req {
-            GuestRequest::Ping => GuestResponse::Pong { uptime_ms: uptime_ms(), health: Some(health()) },
+            GuestRequest::Ping => {
+                GuestResponse::Pong { uptime_ms: uptime_ms(), health: Some(health()) }
+            }
             GuestRequest::ReadFile { path } => match std::fs::read(&path) {
                 Ok(data) => GuestResponse::File { data: B64.encode(data) },
                 Err(e) => err(format!("{path}: {e}")),

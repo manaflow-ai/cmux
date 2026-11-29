@@ -25,8 +25,8 @@ use base64::engine::general_purpose::STANDARD as B64;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::net::{self, Egress, Slot};
 use crate::health::{self, ExecFacts, Lost, LostReason, Symptom};
+use crate::net::{self, Egress, Slot};
 use crate::proto::{GuestHealth, GuestRequest, GuestResponse};
 use crate::{cmd, fc, vsock};
 
@@ -614,11 +614,17 @@ impl Host {
                 let dir = root.join("machines").join(&m.id);
                 let console = tail(&dir.join("console.log"), 16 * 1024);
                 let lost = Lost::new(&m.id, Symptom::ProcessGone, &console, None, now_ms());
-                eprintln!("cmux-vmd: machine {} lost ({}): {}", m.id, lost.reason.as_str(), lost.message);
+                eprintln!(
+                    "cmux-vmd: machine {} lost ({}): {}",
+                    m.id,
+                    lost.reason.as_str(),
+                    lost.message
+                );
                 m.lost = Some(lost);
                 if let Ok(b) = serde_json::to_vec_pretty(&*m) {
                     let tmp = dir.join("meta.json.tmp");
-                    let _ = std::fs::write(&tmp, b).and_then(|()| std::fs::rename(&tmp, dir.join("meta.json")));
+                    let _ = std::fs::write(&tmp, b)
+                        .and_then(|()| std::fs::rename(&tmp, dir.join("meta.json")));
                 }
             }
         }
@@ -1335,8 +1341,9 @@ impl Host {
     ) -> Result<GuestResponse> {
         let _call = self.begin_guest_call(id, operation).await?;
         let dir = self.machine_dir(id);
+        let uds = dir.join("v.sock");
         let reply = tokio::select! {
-            r = vsock::request(&dir.join("v.sock"), &req, timeout) => r?,
+            r = vsock::request(&uds, &req, timeout) => r?,
             (symptom, last) = self.watch(id, &dir) => return Err(self.mark_lost(id, symptom, last).await),
         };
         match reply {
@@ -1398,7 +1405,10 @@ impl Host {
     /// fork of the same snapshot; twice the memory (up to the host budget) when it ran out. The
     /// old machine is deleted first so its memory counts toward the new one. Returns the new
     /// machine, why the old one was lost (if it was) and the create timing.
-    pub async fn replace(&self, id: &str) -> Result<(MachineMeta, Option<Lost>, serde_json::Value)> {
+    pub async fn replace(
+        &self,
+        id: &str,
+    ) -> Result<(MachineMeta, Option<Lost>, serde_json::Value)> {
         let old = self.machine(id)?;
         let oom = old.lost.as_ref().is_some_and(|l| l.reason == LostReason::Oom);
         let cap = u32::try_from(self.cfg.max_mem_mib).unwrap_or(u32::MAX).max(old.mem_mib);
@@ -1844,7 +1854,11 @@ mod tests {
                 let mut buf = Vec::new();
                 let mut chunk = [0u8; 4096];
                 let (head, mut body) = loop {
-                    let n = s.read(&mut chunk).await.unwrap();
+                    let n = s.read(&mut chunk).await.unwrap_or(0);
+                    if n == 0 {
+                        // A liveness probe (the watchdog's connect) closes without a request.
+                        break (String::new(), Vec::new());
+                    }
                     buf.extend_from_slice(&chunk[..n]);
                     if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
                         break (
@@ -1853,6 +1867,9 @@ mod tests {
                         );
                     }
                 };
+                if head.is_empty() {
+                    continue;
+                }
                 let len: usize = head
                     .lines()
                     .find_map(|l| {
@@ -2011,6 +2028,126 @@ mod tests {
         let after = Instant::now();
         assert_eq!(m.host.pause_idle(after + Duration::from_secs(1)).await, vec![m.id.clone()]);
         std::fs::remove_dir_all(&m.root).unwrap();
+    }
+
+    fn fast_watchdog() -> Config {
+        Config {
+            watchdog_interval: Duration::from_millis(40),
+            watchdog_ping_timeout: Duration::from_millis(40),
+            watchdog_strikes: 3,
+            ..Config::default()
+        }
+    }
+
+    fn wedged(_: &GuestRequest) -> Option<GuestResponse> {
+        None
+    }
+
+    /// A wedged guest (exec and pings never answer) ends the exec in strikes x interval with
+    /// work_machine_lost "wedged", not after its timeout; the machine stays lost, later calls fail
+    /// at once with the same reason, and a restarted daemon reads it from meta.json.
+    #[tokio::test]
+    async fn a_wedged_guest_ends_the_exec_with_why_instead_of_hanging() {
+        let m =
+            fake_machine_with("wedged", RunState::Running, &[], 0, fast_watchdog(), wedged).await;
+        let t = Instant::now();
+        let mut req = exec_echo();
+        req.timeout_ms = 0; // would wait an hour before
+        let err = m.host.exec(&m.id, req).await.unwrap_err();
+        let VmdError::WorkMachineLost(lost) = &err else { panic!("{err}") };
+        assert_eq!(lost.reason, LostReason::Wedged);
+        assert!(err.to_string().contains("stopped answering"), "{err}");
+        assert!(err.to_string().contains("/replace"), "{err}");
+        assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+        let t = Instant::now();
+        let again = m.host.exec(&m.id, exec_echo()).await.unwrap_err();
+        assert!(matches!(again, VmdError::WorkMachineLost(_)), "{again}");
+        assert!(t.elapsed() < Duration::from_millis(100));
+        let meta: MachineMeta = serde_json::from_slice(
+            &std::fs::read(m.root.join("machines").join(&m.id).join("meta.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(meta.lost.map(|l| l.reason), Some(LostReason::Wedged));
+        let api = crate::server::ApiError::from(again);
+        assert_eq!((api.0.as_u16(), api.1), (502, "work_machine_lost"));
+        std::fs::remove_dir_all(&m.root).unwrap();
+    }
+
+    /// The kernel's own words decide the reason: a wedged guest whose console shows the OOM killer
+    /// is "oom", and its replacement would get twice the memory.
+    #[tokio::test]
+    async fn a_guest_wedged_by_the_oom_killer_says_out_of_memory() {
+        let m = fake_machine_with("oom", RunState::Running, &[], 0, fast_watchdog(), wedged).await;
+        std::fs::write(
+            m.root.join("machines").join(&m.id).join("console.log"),
+            "[  12.3] Out of memory: Killed process 412 (node) total-vm:9000000kB\n",
+        )
+        .unwrap();
+        let err = m.host.exec(&m.id, exec_echo()).await.unwrap_err();
+        let VmdError::WorkMachineLost(lost) = &err else { panic!("{err}") };
+        assert_eq!(lost.reason, LostReason::Oom);
+        assert!(lost.console_tail.contains("Killed process 412"));
+        assert!(err.to_string().contains("twice the memory"), "{err}");
+        std::fs::remove_dir_all(&m.root).unwrap();
+    }
+
+    /// A VM process that ends mid-call (api.sock gone) is "crashed" within one interval.
+    #[tokio::test]
+    async fn a_vm_that_dies_mid_exec_says_crashed() {
+        let m =
+            fake_machine_with("crash", RunState::Running, &[], 0, fast_watchdog(), wedged).await;
+        std::fs::remove_file(m.root.join("machines").join(&m.id).join("api.sock")).unwrap();
+        let t = Instant::now();
+        let err = m.host.exec(&m.id, exec_echo()).await.unwrap_err();
+        let VmdError::WorkMachineLost(lost) = &err else { panic!("{err}") };
+        assert_eq!(lost.reason, LostReason::Crashed);
+        assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+        std::fs::remove_dir_all(&m.root).unwrap();
+    }
+
+    /// A slow command on a healthy guest is not lost: pings keep answering while exec runs.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_slow_exec_on_a_healthy_guest_is_not_lost() {
+        fn slow(req: &GuestRequest) -> Option<GuestResponse> {
+            if matches!(req, GuestRequest::Exec { .. }) {
+                std::thread::sleep(Duration::from_millis(400));
+            }
+            answer(req)
+        }
+        let m = fake_machine_with("slow", RunState::Running, &[], 0, fast_watchdog(), slow).await;
+        let (code, out, _, facts) = m.host.exec(&m.id, exec_echo()).await.unwrap();
+        assert_eq!((code, out.as_slice()), (0, b"hi".as_slice()));
+        assert!(facts.is_empty());
+        assert!(m.host.get(&m.id).unwrap().lost.is_none());
+        std::fs::remove_dir_all(&m.root).unwrap();
+    }
+
+    /// An exec the OOM killer ended says so beside its exit code.
+    #[tokio::test]
+    async fn an_oom_killed_command_says_so() {
+        fn killed(req: &GuestRequest) -> Option<GuestResponse> {
+            Some(match req {
+                GuestRequest::Exec { .. } => GuestResponse::Exec {
+                    exit_code: -1,
+                    stdout: String::new(),
+                    stderr: String::new(),
+                    signal: Some(9),
+                    oom_killed: true,
+                    disk_full: false,
+                },
+                other => return answer(other),
+            })
+        }
+        let k = fake_machine_with("oomkill2", RunState::Running, &[], 0, Config::default(), killed)
+            .await;
+        let (_, _, _, facts) = k.host.exec(&k.id, exec_echo()).await.unwrap();
+        assert_eq!((facts.signal, facts.oom_killed), (Some(9), true));
+        assert!(facts.note.as_deref().is_some_and(|n| n.contains("memory")), "{facts:?}");
+        let mut out = json!({"exit_code": -1});
+        crate::server::merge_facts(&mut out, &facts);
+        assert_eq!(out["oom_killed"], true);
+        assert!(k.host.get(&k.id).unwrap().lost.is_none(), "the machine itself is fine");
+        std::fs::remove_dir_all(&k.root).unwrap();
     }
 
     #[test]

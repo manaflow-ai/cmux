@@ -64,7 +64,10 @@ pub async fn set_clock(vsock_uds: &Path, timeout: Duration) -> Result<i64> {
 }
 
 /// One ping: the guest's health when its agent reports it, `None` from an older agent.
-pub async fn ping(vsock_uds: &Path, timeout: Duration) -> Result<Option<crate::proto::GuestHealth>> {
+pub async fn ping(
+    vsock_uds: &Path,
+    timeout: Duration,
+) -> Result<Option<crate::proto::GuestHealth>> {
     match request(vsock_uds, &GuestRequest::Ping, timeout).await? {
         GuestResponse::Pong { health, .. } => Ok(health),
         other => bail!("unexpected ping reply: {other:?}"),

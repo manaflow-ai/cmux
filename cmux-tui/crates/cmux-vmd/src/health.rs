@@ -149,7 +149,8 @@ pub fn classify_console(console: &str) -> Option<LostReason> {
     let start = console.len().saturating_sub(16 * 1024);
     let start = (start..console.len()).find(|i| console.is_char_boundary(*i)).unwrap_or(0);
     let tail = console.get(start..).unwrap_or_default();
-    let oom = ["Out of memory", "oom-kill:", "invoked oom-killer", "System is deadlocked on memory"];
+    let oom =
+        ["Out of memory", "oom-kill:", "invoked oom-killer", "System is deadlocked on memory"];
     if oom.iter().any(|p| tail.contains(p)) {
         return Some(LostReason::Oom);
     }
@@ -162,7 +163,8 @@ pub fn classify_console(console: &str) -> Option<LostReason> {
 
 impl GuestHealth {
     pub fn low_memory(&self) -> bool {
-        self.mem_total_kib > 0 && self.mem_available_kib * 1000 < self.mem_total_kib * LOW_MEMORY_PERMILLE
+        self.mem_total_kib > 0
+            && self.mem_available_kib * 1000 < self.mem_total_kib * LOW_MEMORY_PERMILLE
     }
 
     pub fn low_disk(&self) -> bool {
@@ -191,8 +193,7 @@ pub struct ExecFacts {
 
 impl ExecFacts {
     pub fn new(signal: Option<i32>, oom_killed: bool, disk_full: bool, stderr: &[u8]) -> Self {
-        let disk_full = disk_full
-            || stderr.windows(23).any(|w| w == b"No space left on device");
+        let disk_full = disk_full || stderr.windows(23).any(|w| w == b"No space left on device");
         let note = if oom_killed {
             Some(
                 "the work machine ran out of memory and its kernel killed a process of this \
@@ -297,7 +298,12 @@ mod tests {
     fn exec_facts_explain_an_oom_kill_and_a_full_disk() {
         let f = ExecFacts::new(Some(9), true, false, b"");
         assert!(f.note.as_deref().unwrap().contains("ran out of memory"));
-        let d = ExecFacts::new(None, false, false, b"dd: error writing '/fill': No space left on device\n");
+        let d = ExecFacts::new(
+            None,
+            false,
+            false,
+            b"dd: error writing '/fill': No space left on device\n",
+        );
         assert!(d.disk_full);
         assert!(ExecFacts::new(None, false, false, b"").is_empty());
         let wire = serde_json::to_string(&ExecFacts::default()).unwrap();

@@ -187,7 +187,8 @@ mod tests {
     /// set says no more than the old one did.
     #[test]
     fn health_fields_are_optional_on_the_wire() {
-        let old: GuestResponse = serde_json::from_str(r#"{"result":"pong","uptime_ms":5}"#).unwrap();
+        let old: GuestResponse =
+            serde_json::from_str(r#"{"result":"pong","uptime_ms":5}"#).unwrap();
         assert_eq!(old, GuestResponse::Pong { uptime_ms: 5, health: None });
         let old: GuestResponse =
             serde_json::from_str(r#"{"result":"exec","exit_code":0,"stdout":"","stderr":""}"#)
