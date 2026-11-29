@@ -331,6 +331,8 @@ struct ComputerUseSetupWindowTests {
         var state: SettingsWindowState = .gone
         var holdReads = false
         var holdFinds = false
+        var running = true
+        func isRunning() -> Bool { running }
         private var waiting: [CheckedContinuation<Void, Never>] = []
 
         func find() async -> SettingsWindowMatch? {
@@ -600,6 +602,8 @@ struct ComputerUseSetupWindowTests {
         defer { window.leave() }
         await settle(window.computerUse) { true }
 
+        source.current.isOff = true
+        await settle(window.computerUse) { window.computerUse.permissions.isOff }
         source.personGestureNow = false
         window.computerUse.personAllows(.accessibility)
         window.next()
@@ -610,6 +614,7 @@ struct ComputerUseSetupWindowTests {
         source.personGestureNow = true
         window.computerUse.personAllows(.accessibility)
         #expect(source.opened == [.accessibility])
+        #expect(source.enabledCount == 1, "the person's Allow turns Computer Use on")
         #expect(window.computerUse.helping == .accessibility)
     }
 
@@ -620,7 +625,9 @@ struct ComputerUseSetupWindowTests {
         defer { model.stop() }
         await settle(model) { true }
         model.allow(.accessibility)
-        model.helperLost()
+        model.helperLost(.screenRecording)
+        #expect(model.helping == .accessibility, "another grant's panel ending leaves this one")
+        model.helperLost(.accessibility)
         #expect(model.helping == nil)
         #expect(model.comebacks == 0, "the window stays where it is")
         #expect(model.isPrimary(.accessibility), "Allow is the primary action again")

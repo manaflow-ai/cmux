@@ -131,6 +131,6 @@ final class AppOnboardingServices: OnboardingServices {
             return MockComputerUsePermissionSource(helperAppURL: remote ?? URL(fileURLWithPath: "/Applications/cmux.app/Contents/Library/cmux Remote.app"))
         }
         #endif
-        return AppComputerUsePermissionSource(setup: services.onboarding.computerUseSetup) { [weak services] in services?.personInput.backsNow ?? false }
+        return AppComputerUsePermissionSource(setup: services.onboarding.computerUseSetup) { [weak services] in (services?.personInput.backsNow ?? false) || NSWorkspace.shared.isVoiceOverEnabled || NSWorkspace.shared.isSwitchControlEnabled }
     }()
 }

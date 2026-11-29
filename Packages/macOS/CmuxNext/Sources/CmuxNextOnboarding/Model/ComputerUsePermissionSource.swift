@@ -16,7 +16,8 @@ public protocol ComputerUsePermissionSource: AnyObject {
     /// Whether the person's own input is behind the gesture being handled now: a click or key from the
     /// HID system, the app's latest input, within the last second. A click or key another process posted
     /// (a computer-use agent, a script) or a call with no input behind it is not (cmux#65901): only the
-    /// person's Allow or Return opens System Settings and docks the drag panel.
+    /// person's Allow or Return opens System Settings and docks the drag panel. With VoiceOver or Switch
+    /// Control on, their presses (no HID event) count too.
     var personGestureNow: Bool { get }
     /// Opens the pane in System Settings.
     func openSettings(_ pane: ComputerUsePermissionPane)

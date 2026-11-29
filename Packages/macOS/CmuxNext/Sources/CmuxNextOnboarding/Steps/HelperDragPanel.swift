@@ -185,10 +185,10 @@ final class HelperDragPanel: NSPanel {
         dock()
     }
 
-    /// Reads before the panel gives up on a System Settings window in front (about half a minute with
-    /// the backoff): System Settings may still be opening, or macOS's own prompt may be in front first.
-    /// Nothing shows while it looks.
-    static let dockReads = 30
+    /// Reads before the panel gives up when System Settings is not even running (about 8 s with the
+    /// backoff: it may still be launching). While it runs (macOS's own prompt may be in front of it, or
+    /// the person is elsewhere) the panel keeps looking, unseen, until System Settings comes to the front.
+    static let dockReads = 10
 
     /// Moves the panel onto the System Settings window, then follows it.
     private func dock() {
@@ -197,7 +197,8 @@ final class HelperDragPanel: NSPanel {
         // task-owner: a few window list reads while System Settings opens; orderOut cancels them.
         locating = Task { [weak self] in
             var backoff = Backoff(initial: .milliseconds(150), maximum: .seconds(1), jitter: 0)
-            for _ in 0..<Self.dockReads {
+            var misses = 0
+            while misses < Self.dockReads {
                 if let found = await reader.find() {
                     // Screenshots: where the pane's first list ends, before the first frame (nil without the grant).
                     let bottom = await list?.firstListBottom(in: found)
@@ -211,7 +212,8 @@ final class HelperDragPanel: NSPanel {
                     updateVisibility()
                     return
                 }
-                // concurrency-allow: Backoff.wait spaces a few reads after one found no window, not a poll period.
+                if !reader.isRunning() { misses += 1 }
+                // concurrency-allow: Backoff.wait spaces reads after one found no window in front (at most 1 s apart), not a poll period.
                 do { try await backoff.wait(owner: "onboarding.helper-panel.dock") } catch { return }
             }
             // No System Settings window came: the panel never waits on screen without one.

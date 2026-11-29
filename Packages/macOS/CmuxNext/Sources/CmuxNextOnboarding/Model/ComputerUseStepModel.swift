@@ -203,7 +203,8 @@ public final class ComputerUseStepModel {
     /// The drag panel ended by itself: System Settings closed, or never showed a window to dock
     /// to. The row's Allow is primary again; the window stays where it is (the person may have
     /// moved on, so nothing comes to the front).
-    public func helperLost() {
+    public func helperLost(_ pane: ComputerUsePermissionPane) {
+        guard helping == pane else { return }
         helping = nil
     }
 

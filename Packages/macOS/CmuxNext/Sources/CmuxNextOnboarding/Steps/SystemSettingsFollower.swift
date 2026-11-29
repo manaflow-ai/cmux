@@ -7,6 +7,8 @@ protocol SettingsWindowReading: AnyObject {
     func find() async -> SettingsWindowMatch?
     /// The window `id` now.
     func read(_ id: CGWindowID) async -> SettingsWindowState
+    /// Whether System Settings is running (a lookup keeps waiting for its window while it is).
+    func isRunning() -> Bool
 }
 
 /// The window list, read off the main thread. A window counts as on screen only while System Settings
@@ -19,6 +21,10 @@ final class LiveSettingsWindowReader: SettingsWindowReading {
 
     func read(_ id: CGWindowID) async -> SettingsWindowState {
         SystemSettingsWindow.seen(await SystemSettingsWindow.state(of: id), frontmost: Self.frontmost)
+    }
+
+    func isRunning() -> Bool {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: SystemSettingsWindow.bundleID).isEmpty
     }
 
     /// The bundle id of the app in front.

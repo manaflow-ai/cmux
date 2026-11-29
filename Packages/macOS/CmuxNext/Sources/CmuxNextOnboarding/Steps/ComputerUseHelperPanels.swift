@@ -35,11 +35,13 @@ final class ComputerUseHelperPanels {
         panelPane = helping
         panel?.orderOut(nil)
         panel = nil
-        guard let helping, let window, let url = model.helperAppURL, Self.showsPanel(noActivate: WindowPlacement.noActivate) else { return }
+        guard let helping, let window, let url = model.helperAppURL else { return }
+        // No panel in an agent's launch: the row's Allow is primary again at once, never stuck gray.
+        guard Self.showsPanel(noActivate: WindowPlacement.noActivate) else { return model.helperLost(helping) }
         let next = HelperDragPanel(appURL: url, pane: helping,
                                    onBack: { [weak model] in model?.dismissHelper() },
                                    onDrop: { [weak model] in model?.helperDropped() },
-                                   onLost: { [weak model] in model?.helperLost() })
+                                   onLost: { [weak model] in model?.helperLost(helping) })
         next.show(on: window.screen)
         panel = next
     }
