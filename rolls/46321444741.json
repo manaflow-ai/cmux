@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46321444741",
+  "recorded_at": "2026-11-29T23:19:32Z",
+  "reason": "cmux-tui 13228c709c6a changes the image's cmux-tui (pinned 76984d09cf30)",
+  "dry_run": false,
+  "cmux_tui": "13228c709c6ac6f83aa7b2f3b62833935c378a8b",
+  "fixes": [
+    {
+      "sha": "86d8891710b305422311c04fc3d0d1cc5bc9420c",
+      "mergedAt": "2026-11-29T14:04:35-08:00",
+      "subject": "fix(acpmux): queue row steer stops a turn its agent cannot steer (#68582)"
+    },
+    {
+      "sha": "e79d52188515a88c870e070bcc301842714dc35e",
+      "mergedAt": "2026-11-29T22:01:29Z",
+      "subject": "cmux-vmd: edge rules for own-host VMs (flag --edge, default off) (#67601)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-29T23:19:32Z",
+    "snapshot_id": "sh-d3e14ca3f67145d49bf4b72f03faace0",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46321444741): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "2b1940c4eef922a550a475daff081b5fec1422a5",
+    "image": "cloud-native-auto-13228c70-46321444741-1",
+    "revision": "ci-46321444741-1",
+    "at": "2026-11-29T23:19:32Z"
+  },
+  "rolled_back": false
+}
