@@ -56,14 +56,14 @@ final class FeedNewPillTapUITests: XCTestCase {
         }
     }
 
-    /// The whole Feed (All), as on Aziz's phone: open asks pinned on top (permission cards with long
-    /// commands, questions), tall code and table cards, and live rows arriving above a reader far down.
+    /// The whole Feed (All), as on Aziz's phone: tall rows (permission cards with long commands,
+    /// questions, code and table cards) above a reader far down, and live rows arriving on top.
     /// The jump ends with the list's first row flush at the top and the pill gone once it holds. Before
     /// the fix, 2 of 4 taps stopped 454 and about 669 pt short, the pill already gone: the jump called
     /// itself landed when the offset touched the top, and UIKit then moved the offset down as it
-    /// measured the tall rows it had only estimated. (The other tests here use Finished: no pinned asks.)
+    /// measured the tall rows it had only estimated. (The other tests here use Finished: short rows only.)
     @MainActor
-    func testNewPillOverTallPinnedRowsLandsFlushAtTop() {
+    func testNewPillOverTallRowsLandsFlushAtTop() {
         let (app, all, topFrame) = launchFeed(liveHz: 3, filter: "All")
         for round in 0..<3 {
             let pill = scrollAway(app, all, round: round, swipes: 40)
@@ -76,9 +76,8 @@ final class FeedNewPillTapUITests: XCTestCase {
 
     // MARK: Helpers
 
-    /// `filter`: the chip to show. Finished (the default) has no open asks pinned above the events
-    /// (FeedStore.pinningNeedsYou), so the rig's live responses arrive on top, above the reader, as the
-    /// pill counts them. All pins the open asks first; the live rows arrive under them.
+    /// `filter`: the chip to show. Finished (the default) is plain events only; the rig's live responses
+    /// arrive on top, above the reader, as the pill counts them. All adds the asks and their tall cards.
     @MainActor
     private func launchFeed(liveHz: Int, filter: String = "Finished") -> (XCUIApplication, XCUIElement, CGRect) {
         let app = XCUIApplication()

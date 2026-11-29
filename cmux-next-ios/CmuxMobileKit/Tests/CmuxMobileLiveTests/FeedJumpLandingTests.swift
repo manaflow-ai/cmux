@@ -10,7 +10,7 @@ import UIKit
 /// about 669 pt short with the pill gone: the jump called itself landed the moment the offset touched
 /// the top, and UIKit then moved the offset down as it measured tall rows it had only estimated.
 @MainActor @Suite(.serialized) struct FeedJumpLandingTests {
-    /// A tall event (a long body, as a phone's pinned asks and code cards are), one chat each so none stack.
+    /// A tall event (a long body, as a phone's asks and code cards are), one chat each so none stack.
     static func item(_ id: String, ago: Double) -> FeedItem {
         let body = (0..<14).map { "Paragraph \($0) of \(id): the agent ran the suite again and wrote down what changed." }
             .joined(separator: "\n\n")

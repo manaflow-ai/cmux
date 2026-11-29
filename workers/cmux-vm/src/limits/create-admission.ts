@@ -30,6 +30,12 @@
  * creates beside them waited 10-61 s for a slot with up to 28 queued, and failed creates held a slot each for their
  * whole 45 s provider budget. A start is one short provider call, so it delays the creates behind it by about that.
  * The cap is the same: a start still takes a slot.
+ *
+ * Such a start is never refused at once on the estimated wait; it waits up to its budget, then wait_expired. The
+ * estimate counts holds learned from creates, which the provider can hold for their whole 45 s budget, so it said
+ * "past 25 s" while a slot was a few seconds away. Staging 2026-11-29 07:07-07:11Z (after the change above): 10 of
+ * 14 starts failed in 68-90 ms with no provider call, while 3 slots were held by creates (one held 45 s) and the 4
+ * starts admitted waited 0.1-19.9 s.
  */
 import { Schema } from "effect";
 import type { LedgerStorage } from "./storage.ts";
@@ -258,8 +264,10 @@ export class CreateAdmissionQueue {
       this.take(slots, holder, now, now, settings, background, tenant);
       return { admitted: true, waitedMs: 0, inFlight: slots.size, queued: this.waiters.length };
     }
+    // A person's start is not refused on the estimate: it waits its whole budget, since it is near the front and the
+    // estimate is learned from creates' holds (see the header).
     const estimate = this.estimateMs(ahead + 1, slots, now, settings);
-    if (estimate > settings.queueWaitMs) {
+    if (!(resume && !background) && estimate > settings.queueWaitMs) {
       return { admitted: false, reason: "queue_full", waitedMs: 0, inFlight: slots.size, queued: this.waiters.length, retryAfterMs: estimate };
     }
     return new Promise<CreateAdmission>((answer) => {
