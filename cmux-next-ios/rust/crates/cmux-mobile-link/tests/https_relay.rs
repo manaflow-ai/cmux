@@ -1461,7 +1461,6 @@ async fn relay_first_dial_with_a_slow_gather_by(
         relay: relay(&rig.server, &rig.phone_id),
         ice_servers: vec![stun_server],
         init_after_gather: after_gather,
-        tunnel_after_gather,
         relay_join_early: early_cue,
         tunnel_after_gather,
         ..options()
