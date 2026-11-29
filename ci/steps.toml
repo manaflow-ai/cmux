@@ -4809,6 +4809,9 @@ inputs = [
   "scripts/ci/ios-sim-pool.sh",
   # ios-sim-pool.sh off the tailnet: upload and submit by OIDC to the controller's public route.
   "scripts/ci/ios_sim_public.py",
+  "scripts/ci/fleet_client_fetch.py",
+  # ios_link_ffi.sh fetches the FFI from the fleet by OIDC with it.
+  "scripts/ci/fleet_ios_build.py",
   ".github/actions/setup-cmux-tui-rust/**",
   ".github/actions/runner-cargo-home/**",
   "cmux-tui/rust-toolchain.toml",
