@@ -230,7 +230,7 @@ import { useCloudChatRecovery } from "./useCloudChatRecovery";
 import { cloudChatAsleep, cloudSleepingMachine, cloudWakeAsksAgain } from "./cloudSleep";
 import { useMachineLink } from "./machineLink";
 import { cloudChatRecoveryActive, cloudChatUnavailable, type CloudChatIdentity } from "./cloudChatRecovery";
-import { cloudSendWakes, cloudTypingWakes, type CloudWakeState } from "./cloudWake";
+import { cloudSendWakes, cloudTypingWakes, cloudWakeStillPaused, type CloudWakeState } from "./cloudWake";
 import { type PastTurn } from "./pastChatModel";
 import type { Project } from "./ProjectChooser";
 import { byRecentUse, parseProjectRepos } from "./projectRepos";
@@ -631,7 +631,7 @@ import { CloudAgentStartContext } from "./conversation/CloudAgentStartLine";
 import type { TranscriptView } from "./conversation/transcriptView";
 import { isWorkedFold, NO_FOLD_TOGGLES, viewFolds, type Folds } from "./conversation/viewFolds";
 import { type PaneFolds } from "./conversation/wakeFolds";
-import { lastTurnWorkedKeys } from "./conversation/turnEndHold";
+import { type ClosedTurn, TurnEndWatch } from "./conversation/turnEndClose";
 import { type HarnessHealth, type UpdateOffer, UpdateOfferContext } from "./harnessHealthNoticeModel";
 import { HarnessUpdatesContext, useHarnessUpdateList } from "./harnessUpdateList";
 import { Notice, NoticeSlot } from "./NoticeSlot";
@@ -1060,6 +1060,25 @@ function newTabStartFailureOf(error: unknown, harness?: string): Omit<NewTabStar
     ...(cause ? { cause } : {}),
     local: true,
   };
+}
+
+/// The turn `watch` last saw end, the shown chat as this render reads it (turnEndClose.ts).
+function closedTurnOf(
+  watch: TurnEndWatch,
+  session: string | undefined,
+  working: boolean,
+  rows: readonly AcpmuxRow[],
+): ClosedTurn | undefined {
+  return watch.see(session, working, rows);
+}
+
+/// The open folds once `closed`'s keys leave them, the first time the pane reads it (turnEndClose.ts).
+function foldsWithoutTurn(
+  watch: TurnEndWatch,
+  closed: ClosedTurn | undefined,
+  folds: ReadonlySet<string>,
+): Set<string> | undefined {
+  return watch.foldsWithout(closed, folds);
 }
 
 function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
@@ -3295,29 +3314,19 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // A turn's "Worked for" is always closed when the turn ends, whatever opened it (Lucas, 2026-11-11:
   // "the Worked for should ALWAYS collapse when the turn has ended"): on the shown chat's step from
   // working to idle, its last turn's keys leave the open folds. The reader can open it again after.
-  // Adjusted in render, as a chat switch is above: no extra frame. The lines the reader opened in it
-  // are forgotten in a layout effect, before the frame paints (`closedTurn`).
-  const [closedTurn, setClosedTurn] = useState<{ session?: string; key: string; rows: readonly AcpmuxRow[] }>();
+  // Read in render (turnEndClose.ts: a turn's start and end draw the pane once each); its open folds
+  // close in that render, as a chat switch is above: no extra frame. The lines the reader opened in it
+  // are forgotten in a layout effect, before the frame paints.
+  const [turnEnds] = useState(() => new TurnEndWatch());
+  const closedTurn = closedTurnOf(turnEnds, shownSessionId, snapshot.isWorking, snapshot.rows);
+  const foldsAfterTurn = foldsWithoutTurn(turnEnds, closedTurn, expanded);
+  if (foldsAfterTurn) setExpanded(foldsAfterTurn);
   useLayoutEffect(() => {
     if (!closedTurn) return;
     // Every key names the same turn (its prompt's and each steer's): resolved once, by its last key.
     const edits = new Set<string>();
-    forgetInsideTurn(closedTurn.session, turnInsideIds(closedTurn.rows, closedTurn.key, edits), edits);
+    forgetInsideTurn(closedTurn.session, turnInsideIds(closedTurn.rows, closedTurn.keys.at(-1)!, edits), edits);
   }, [closedTurn]);
-  const [workingSeen, setWorkingSeen] = useState<{ session?: string; working: boolean }>({ working: false });
-  if (workingSeen.session !== shownSessionId || workingSeen.working !== snapshot.isWorking) {
-    const ended = workingSeen.session === shownSessionId && workingSeen.working && !snapshot.isWorking;
-    setWorkingSeen({ session: shownSessionId, working: snapshot.isWorking });
-    const keys = ended ? lastTurnWorkedKeys(snapshot.rows) : [];
-    // What the reader opened while it ran closes with it, once this render is done (the store tells
-    // the rows, which may not update while the pane draws).
-    if (keys.length) setClosedTurn({ session: shownSessionId, key: keys.at(-1)!, rows: snapshot.rows });
-    if (keys.some((key) => expanded.has(key))) {
-      const next = new Set(expanded);
-      for (const key of keys) next.delete(key);
-      setExpanded(next);
-    }
-  }
   const [inspectorOpen, setInspectorOpen] = useState(false);
   // Jump to latest shows over the stage's foot (VirtualTranscript): the bottom toast deck stands above
   // it while it does (toastLayer.css), so a toast never covers the button or takes its clicks. Written
@@ -6819,7 +6828,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // `connected`, not `cloudLinkUp`: a prompt's own failure on an open socket also reads "failed",
     // and that chat's machine is live.
     linkUp: connected && Boolean(window.cmuxAcpmuxActions?.["chat.send"]),
-    paused: cloudRecoveryState === "paused",
+    // The recovery reads the machine once a second, so its last read can still say paused after the
+    // machine woke and the app's link came back up: a link the app reads connected wins over that
+    // read, and the held prompt goes now instead of a read later (cmux#66354).
+    paused: cloudWakeStillPaused(cloudRecoveryState, paneMachineLink, connected),
     unavailable: !!snapshot.unavailable,
   };
   const cloudWakeChat = cloudSendWakes(cloudWakeState);
