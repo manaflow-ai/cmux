@@ -317,11 +317,10 @@ button.acpmux-hybrid-tri__name {
   color: var(--agent-text);
 }
 
-/* The name as the slot holders' menu button (every slot taken): a quiet chevron after it. */
-.acpmux-hybrid-tri__chevron {
-  margin-inline-start: 4px;
+/* The name as the slot holders' menu button (every slot taken): a quiet chevron after it, one
+   --ui-disclosure-gap after the words (DisclosureFace, docs/cmux-next/ui-guidelines.md). */
+.acpmux-hybrid-tri__name .ui-disclosure-chevron {
   color: var(--agent-muted);
-  line-height: 1;
 }
 .acpmux-hybrid-holder {
   display: flex;
@@ -339,11 +338,12 @@ button.acpmux-hybrid-tri__name {
 }
 
 /* Three-state, a hybrid start (RFD 0078 "the start"): the chosen glyph alone says the step. Booting:
-   the cloud breathes, dull, while the chat already runs here. Ready and moving: the cloud takes the
+   the cloud is dull and still, while the chat already runs here. Ready and moving: the cloud takes the
    look's color; moving adds a sweep across it. Live: lit and still. Failed: dull with the warning
-   dot, and the name says the chat keeps running here. Reduced motion: no breath, no sweep. */
+   dot, and the name says the chat keeps running here. Reduced motion: no sweep. */
 :is(.acpmux-hybrid-tri__segment, .acpmux-hybrid-tri[data-form="cycle"])[data-start="booting"] .acpmux-hybrid-tri__cloud {
-  animation: acpmux-hybrid-breathe var(--cmux-breath-period, 2.4s) var(--cmux-breath-ease, ease-in-out) infinite;
+  /* Dull and still: no breathing loop (no-breathing-dots.test.ts). */
+  opacity: 0.6;
 }
 :is(.acpmux-hybrid-tri__segment, .acpmux-hybrid-tri[data-form="cycle"])[data-start="moving"] .acpmux-hybrid-tri__cloud {
   stroke-dasharray: 3 2;
@@ -354,10 +354,6 @@ button.acpmux-hybrid-tri__name {
   fill: none;
 }
 .acpmux-hybrid-tri__name[data-start] { cursor: default; }
-@keyframes acpmux-hybrid-breathe {
-  0%, 100% { opacity: 0.45; }
-  50% { opacity: 1; }
-}
 @keyframes acpmux-hybrid-sweep {
   to { stroke-dashoffset: -10; }
 }

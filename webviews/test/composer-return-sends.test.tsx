@@ -21,6 +21,9 @@ const { cmuxCommandRefusal, mergedCommands } = await importWithDom(
   () => import("../src/agent-session/acpmux/cmuxCommands"),
 );
 const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+// These tests read a pending attachment's chip at its place in the text: the inline view. The strip
+// view (the default since #55723) draws no chip in the text's hidden nodes since #65738.
+const { setComposerSettings } = await importWithDom(() => import("../src/agent-session/acpmux/composerSettings"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -92,6 +95,7 @@ beforeAll(() => {
     },
   });
   host = window.document.getElementById("root")!;
+  setComposerSettings({ attachmentView: "inline" });
 });
 
 afterEach(() => {
@@ -102,6 +106,7 @@ afterEach(() => {
 });
 
 afterAll(async () => {
+  setComposerSettings({ attachmentView: "strip" });
   await teardownDom(saved, { window: dom.window, scope });
 });
 
@@ -283,7 +288,6 @@ test("Return in the outcome field leaves multiline and IME input to the textarea
 const refuseCommand = (command: CmuxCommand, args?: string) => {
   const reason = cmuxCommandRefusal(command, args, {
     summary: true,
-    forkable: false,
     sideAvailable: false,
     canContinue: false,
     sideSessions: false,
@@ -300,7 +304,8 @@ test("a refused cmux-owned command keeps its draft and shows the inline reason",
   await dispatch(field, key({ key: "Enter", keyCode: 13 }));
   expect(sent).toEqual([]);
   expect(field.textContent).toContain("/fork");
-  expect(host.querySelector(".acpmux-attachment-note")?.textContent).toContain("Fork is unavailable");
+  // /fork is /side by another name (cmux#65863): it refuses with /side's reason.
+  expect(host.querySelector(".acpmux-attachment-note")?.textContent).toContain("Use /side in a chat on this Mac");
 });
 
 test("a cmux-owned command with an invalid target keeps its draft and explains the refusal", async () => {

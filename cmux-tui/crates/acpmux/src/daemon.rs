@@ -30,9 +30,6 @@ pub use running::connect_running;
 mod snapshot_clear;
 pub(crate) mod start_exe;
 pub(crate) use snapshot_clear::clear_peer_snapshots;
-mod router_owner;
-pub(crate) use router_owner::router_owner_path;
-use router_owner::{ensure_router, release_router};
 mod app_orphan;
 pub(crate) use app_orphan::in_dev_bundle;
 #[cfg(unix)]
@@ -113,11 +110,13 @@ pub use person_key::start_keyed;
 #[cfg(unix)]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) mod provision;
-mod runtime_stall;
+pub(crate) mod runtime_stall;
 #[cfg(unix)]
 mod socket_rebind;
 mod stop_causes;
 mod stop_watchdog;
+#[cfg(unix)]
+mod term_backstop;
 pub(crate) use stop_watchdog::shutdown_time_left;
 pub(crate) mod supervision;
 #[cfg(unix)]
@@ -470,6 +469,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         // action, and a daemon whose stream failed would then never stop on SIGTERM.
         if term.is_some() {
             term_sender::record();
+            term_backstop::arm();
         }
         (term, signal(SignalKind::interrupt()).ok())
     };
@@ -592,13 +592,6 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // Under systemd's watchdog: pings only while this socket answers hello (`daemon/watchdog.rs`).
     #[cfg(target_os = "linux")]
     watchdog::start(socket_path());
-    // The local CodeRouter relay (crate cmux-coderouter): `cmux-router` and `local-coderouter`
-    // routes read its port and mint keys from it. Opt-in (the cmux app sets ACPMUX_LOCAL_ROUTER=1).
-    // Its owner ties the router's life to this daemon (daemon/router_owner.rs: the owner FIFO,
-    // shared with the agent hosts, on Unix; a kill-on-close job on Windows).
-    if std::env::var("ACPMUX_LOCAL_ROUTER").as_deref() == Ok("1") {
-        ensure_router();
-    }
     // The dashboard and WebSocket always run. First run picks a loopback port
     // and a random token and saves both, so the URL is stable afterwards.
     // The token is mandatory (plans/cmux-next/identity.md section 4): a saved
@@ -872,6 +865,8 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     let hub = Hub::new_loading_with_wireguard(config, store, mailbox, wireguard.clone());
     #[cfg(unix)]
     hung_holder::step("hub");
+    #[cfg(unix)]
+    term_backstop::attach(&hub);
     if let Some(v2) = v2.as_ref() {
         let (tee, task) = crate::hub::list_tee::start_v2_tee(hub.clone(), v2.clone());
         hub.install_v2_tee(tee);
@@ -1148,6 +1143,8 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     let local_app_file = local_app.as_ref().map(|a| a.path().to_owned());
     let peer_file = peer.as_ref().map(|a| a.path().to_owned());
     let carrier_file = crate::server::carrier::start(&hub, &home()).await;
+    #[cfg(unix)]
+    hung_holder::step("carrier");
     // A fleet host takes a new channel build within a minute (`cli/host_update_watch.rs`), only
     // from the daemon `acpmux.service` runs: one in another home (a test's, a second daemon's) leaves it.
     if home() == crate::config::default_home() {
@@ -1205,7 +1202,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // read before the ready line.
     // A memory store without agent hosts loses every chat on a stop, so a NIGHTLY or Release
     // daemon then never stops for its app (as `AcpmuxVersionHandoff` never restarts one).
-    let app_orphan = app_orphan::watch(keeps_chats_across_stop(&hub, memory_store));
+    let app_orphan = app_orphan::watch(app_orphan::keeps_chats_across_stop(&hub, memory_store));
     // Before the ready line: a launcher may remove the home as soon as it reads it
     // (`daemon/home_watch.rs`). Its own task, so it keeps watching through a shutdown that began
     // on a signal: a home replaced while the agents drain is still marked lost before their last
@@ -1251,6 +1248,9 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // A daemon that serves for a minute resets its unit's restart delay (`daemon/restart_backoff.rs`).
     #[cfg(target_os = "linux")]
     restart_backoff::start(&hub.scope);
+    // The turn count as a file, for `host load` on a machine too busy to answer (`turns_file.rs`).
+    #[cfg(target_os = "linux")]
+    hub.start_turns_file();
     {
         let peers = hub.clone();
         hub.scope.spawn_until_cancelled("peer-start-gate", async move {
@@ -1423,6 +1423,14 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
             Hub::auto_settle_loop(weak.clone())
         });
     }
+    // The Live opt-in as the settings file says it (`presence.live`, off by default;
+    // `hub/presence_setting.rs`): a teammate sees this machine's presence only while it is on.
+    {
+        let weak = weak.clone();
+        crate::supervise::restarting("presence live", &hub.fatal, move || {
+            Hub::presence_live_loop(weak.clone())
+        });
+    }
     // Claude and Codex desktop sessions listed as chats, while `agents.desktopBridge.enabled`
     // (`hub/desktop_bridge.rs`).
     crate::supervise::restarting("desktop bridge", &hub.fatal, move || {
@@ -1499,6 +1507,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
                 // Supervisors use SIGTERM for updates and permanent stops alike. Advertise
                 // handoff: a stopped service causes one immediate retry, then normal backoff.
                 _ = next_signal(term.as_mut()) => {
+                    term_backstop::test_hold_unread();
                     let from = term_sender::settled().await.map(term_sender::describe);
                     match &from {
                         Some(from) => tracing::warn!("stopping: SIGTERM from {from} (a restart handoff)"),
@@ -1749,7 +1758,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         let hub = hub.clone();
         exit_tasks.spawn_named("shutdown-sessions", async move {
             // A signal can arrive while metadata loads. Snapshot every stored session before
-            // detaching or ending hosts. A timeout conservatively keeps their router below.
+            // detaching or ending hosts.
             let _ = metadata.await;
             tracing::debug!(target: HANDOFF_TIMING, "handoff timing: stop has the index");
             if restarting {
@@ -1761,16 +1770,12 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     };
     let mut unfinished_sessions = None;
     let sessions_started = tokio::time::Instant::now();
-    let kept = match tokio::time::timeout_at(cleanup_deadline, &mut sessions).await {
-        Ok(Ok(kept)) => kept,
-        _ => {
-            sessions.abort();
-            unfinished_sessions = Some(sessions);
-            tracing::warn!("agents did not stop within {SHUTDOWN_BUDGET:?}; exiting anyway");
-            // Persistence still runs below, even when session cleanup used its whole grace.
-            usize::MAX
-        }
-    };
+    if !matches!(tokio::time::timeout_at(cleanup_deadline, &mut sessions).await, Ok(Ok(_))) {
+        sessions.abort();
+        unfinished_sessions = Some(sessions);
+        tracing::warn!("agents did not stop within {SHUTDOWN_BUDGET:?}; exiting anyway");
+        // Persistence still runs below, even when session cleanup used its whole grace.
+    }
     let sessions_took = sessions_started.elapsed();
     // A take-over that asked for them gets the connections that hold no state
     // (`server/conn_handover.rs`): their readers stop, what each already read is answered, and
@@ -1814,17 +1819,6 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
             drop(_lock_file);
         })
     };
-    // After the agents: their model streams go through the router.
-    // A lost home's router path may be another daemon's router now: let go of ours, never ask
-    // that path to stop.
-    // Read after the agents: the home may have been lost while they drained.
-    recheck_home();
-    let home_lost = crate::config::home_lost();
-    let _ = tokio::time::timeout(
-        shutdown_left(),
-        tokio::task::spawn_blocking(move || release_router(kept == 0 && !home_lost)),
-    )
-    .await;
     // Cancelled and finished before the removal, so a late retry never puts it back.
     if let Some(retry) = pid_retry {
         retry.abort();
@@ -1908,7 +1902,7 @@ pub(crate) const START_BUDGET: Duration = Duration::from_secs(8);
 #[doc(hidden)]
 pub const HANDOVER_BUDGET: Duration = Duration::from_secs(20);
 
-/// How long a stopping daemon may take to exit: the agents' budget, the router's stop and kill
+/// How long a stopping daemon may take to exit: the agents' budget, the stop and kill
 /// waits, and a margin.
 pub const EXIT_BUDGET: Duration = SHUTDOWN_BUDGET
     .saturating_add(crate::hub::AGENT_END_BUDGET)
@@ -1920,6 +1914,15 @@ pub async fn wait_for_exit() -> bool {
     // timeout: shutdown cleanup must return even if a crashed supervisor leaves
     // a lock held forever; ordinary client handover waits on lock liveness.
     wait_for_lock_release_with_budget(home().join("daemon.lock"), Some(EXIT_BUDGET)).await
+}
+
+pub(crate) use lock::Exited;
+
+/// Wait, at most [`EXIT_BUDGET`], for the daemon `old` (the lock's holder before the stop) to
+/// exit: the lock freed, or that process gone with a successor holding the lock already
+/// (`lock::wait_for_exit_of`).
+pub(crate) async fn wait_for_exit_of(old: Option<u32>) -> Exited {
+    lock::wait_for_exit_of(home().join("daemon.lock"), old, EXIT_BUDGET).await
 }
 
 #[cfg(all(test, unix))]
@@ -1950,13 +1953,6 @@ pub(crate) fn v2_handle(config: &Config) -> Option<std::sync::Arc<acpmux_core::l
     let v2 = acpmux_core::life::V2::with_surfaces(hub, writer, surfaces);
     let v2 = if books { v2.with_registry(acpmux_core::registry::Registry::new()) } else { v2 };
     Some(std::sync::Arc::new(v2))
-}
-
-/// Whether a stop keeps this daemon's chats: agents under agent hosts (as the hub runs them,
-/// never for a memory store, whatever `ACPMUX_AGENT_HOSTS` says), or chats on disk. The
-/// app-orphan watch never stops a NIGHTLY or Release daemon without it.
-fn keeps_chats_across_stop(hub: &Hub, memory_store: bool) -> bool {
-    hub.agent_hosts_enabled() || !memory_store
 }
 
 #[cfg(test)]
