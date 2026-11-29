@@ -172,7 +172,7 @@ extension UpdaterService {
             }
         case .download:
             log.append("gate: downloading the available update")
-            acceptAvailable()
+            if let acceptAvailableByPerson { acceptAvailableByPerson() } else { acceptAvailable() }
         case .quit:
             break
         }
