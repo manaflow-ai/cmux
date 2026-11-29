@@ -77,7 +77,7 @@ struct SiteDataHandOffTests {
 
     @Test(arguments: [false, true])
     func handoffFollowsTheDestinationStoreWhenCrossingOrdinaryAndPrivateViews(privateFirst: Bool) async throws {
-        let marker = "handoff-\(UUID().uuidString)"
+        let marker = "handoff-\(UUID().uuidString.lowercased())" // URL lowercases the host
         let tabs = NativeBrowserTabs(defaults: UserDefaults(suiteName: marker)!)
         let forwarder = LocalhostForwarder(openHost: { _, _, _ in
             DevServerChannel(page: "<title>Handoff destination</title>")
@@ -126,7 +126,7 @@ struct SiteDataHandOffTests {
 
     @Test(arguments: ["navigation", "mirror", "mirror-reopen"])
     func delayedSiteDataCannotReviveAnObsoleteOpenOnIPhone(action: String) async throws {
-        let marker = "stale-handoff-\(UUID().uuidString)"
+        let marker = "stale-handoff-\(UUID().uuidString.lowercased())"
         let tabs = NativeBrowserTabs(defaults: UserDefaults(suiteName: marker)!)
         let obsolete = try #require(URL(string: "https://\(marker).example.test/obsolete"))
         // No cookie-store await obscures the ordering under test: this valid
