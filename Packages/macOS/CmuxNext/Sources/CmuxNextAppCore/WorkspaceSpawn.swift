@@ -151,6 +151,7 @@ public struct WorkspaceSpawn: Sendable {
     /// 2026-11-06). Rust decides (`workspace_creation_spawn_placement`) which slots there are and whether each keeps
     /// the current anchor; the rest of `setting` (its machine, its gaps) stays as it is. No answer: neither (the
     /// daemon's place).
+    @MainActor
     public func placement(setting: NewWorkspaceDefaultSlot) -> (row: NewWorkspaceDefaultSlot?, rule: NewWorkspaceDefaultSlot?) {
         let request = SpawnPlacementRequest(
             setting: DefaultSlotFacts(placement: setting.placement.rawValue, current: setting.current,
