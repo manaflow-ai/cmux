@@ -278,6 +278,10 @@ SHARED_GROUP_ALLOWED = {
     # replay (a dispatch with a head) is keyed by that head.
     ("cmux-next-head-compile.yml",
      "cmux-next-head-compile${{ inputs.head && format('-replay-{0}', inputs.head) || '' }}"),
+    # Dispatch-only, at the feat-cmux-next tip (main's screen-stream-eval-dispatch.yml starts it daily): every run
+    # measures the same branch, so no head is evicted. gate-fallback is its no-gate.json record, not a compile route.
+    ("screen-stream-eval.yml",
+     "screen-stream-eval-${{ inputs.targets || 'rd,webrtc' }}-${{ inputs.worker || 'default' }}"),
 }
 
 

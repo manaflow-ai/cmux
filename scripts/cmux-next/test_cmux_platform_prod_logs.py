@@ -1189,7 +1189,9 @@ class TeamOfTests(unittest.TestCase):
         self.assertNotIn(VM, public)
         self.assertNotIn(TEAM, json.dumps([header, rows]))
 
-    def test_none_or_several_teams_refuse_before_a_team_query(self):
+    def test_none_or_several_teams_publish_the_machine_read(self):
+        """Run 46216484085 (2026-11-29): a 1-minute team_of read named 0 teams, exited 1 and showed on NOW as a base
+        red of feat-cmux-next; the machine's own lines, already fetched, are the read instead."""
         cases = {
             "none": [event({"msg": LISTED, "machine": VM})],
             "several": [event({"msg": LISTED, "machine": VM, "team": TEAM}),
@@ -1201,11 +1203,14 @@ class TeamOfTests(unittest.TestCase):
             with self.subTest(case=name):
                 code, out, query, up = run_main(self.args("team_of:" + VM),
                                                 response={"result": {"events": {"events": events}}})
-                self.assertIsInstance(code, SystemExit)
-                self.assertIn("not one", str(code))
-                self.assertNotIn(VM, str(code))
+                self.assertEqual(code, 0)
+                self.assertNotIn(VM, out)
                 self.assertEqual(query.call_count, 1)
-                up.assert_not_called()
+                header = up.call_args.args[1]
+                self.assertEqual(header["id_kind"], "vm")
+                self.assertEqual(header["id"], logs.base.tag(VM))
+                self.assertEqual(header["team_of"], logs.base.tag(VM))
+                self.assertNotEqual(header["team_of_teams"], 1)
 
     def test_refuses_on_cmux_vm_and_bad_forms(self):
         for ident, service in (("team_of:" + VM, VM_STAGING), ("team_of:" + TEAM, STAGING), ("team_of:", STAGING)):
