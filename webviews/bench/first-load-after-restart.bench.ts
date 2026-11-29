@@ -1363,8 +1363,11 @@ function printProfile(): void {
       componentMs,
       Number(process.env.PROFILE_COMPONENTS ?? 70),
     );
-    console.log(`${what}: ${fiberTotal} component fibers mounted at settled (last round), by name:`);
-    console.log(`  ${fiberCounts.map(([name, n]) => `${n} ${name}`).join("; ")}`);
+    // One line with "profile" in it: the harness keeps only lines shaped like the profile's.
+    console.log(
+      `${what} profile, ${fiberTotal} components mounted at settled (last round): ` +
+        fiberCounts.map(([name, n]) => `${n} ${name}`).join("; "),
+    );
   }
 }
 
