@@ -14,15 +14,18 @@ fn existing(wait: bool) -> Request {
         cwd: None,
         from_folder: None,
         environment: None,
+        provider: None,
         account: None,
         machine: Machine::Target("vm-1".into()),
         wait,
         timeout: Duration::from_secs(60),
         make_room: false,
+        bounded: false,
         until: None,
         allow_large: false,
         timings: false,
         no_focus: false,
+        chat_name: None,
     }
 }
 
