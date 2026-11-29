@@ -1236,7 +1236,7 @@ jobs:
     if: ${{ github.repository == 'manaflow-ai/cmux' && github.event_name != 'pull_request' && inputs.platform == 'macos' && inputs.release == true && inputs.publish == true }}
     environment:
       name: artifacts
-      deployment: false
+      deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 20
     permissions:

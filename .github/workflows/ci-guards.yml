@@ -156,6 +156,13 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_check_team_hosts.py
 
+      # A `use` re-export wider than its item (rustc E0364/E0365) stops the crate compiling. cmux#67401 merged one
+      # (`pub(super) use chat_name::ChatName` of a `pub(super)` struct) and cmux-tui was red on feat-cmux-next until
+      # #67967. Source text only, no build: seconds.
+      - name: No Rust re-export wider than the item it names
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_reexport_visibility.py
+
       - name: Validate CMUX workload profile contract
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_workload_profiles.py
@@ -2116,6 +2123,10 @@ jobs:
       - name: Validate only ios-e2e.yml joins through the ios-e2e tailnet identity
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_tailnet_oidc_identity_scope.py
+
+      - name: Validate tailscale actions keep a fleet runner's own tailnet node
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_tailscale_action_keeps_host_identity.py
 
       - name: Validate triage radar scoring
         if: ${{ !cancelled() && matrix.group == 'ci' }}

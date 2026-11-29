@@ -83,6 +83,24 @@ jobs:
       ZIG_GLOBAL_CACHE_DIR: /home/runner/.cache/fast-checks/zig
       CMUX_GHOSTTY_VT_ZIG_CPU: baseline
     steps:
+      - name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
       - name: Validate request
         env:
           SOURCE_SHA: ${{ inputs.source_sha }}
@@ -139,7 +157,17 @@ jobs:
             fi
           fi
 
+      - name: Check out .fast-checks-checkout (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ inputs.source_sha }}
+          path: .fast-checks-checkout
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: steps.mirror-1.outputs.served != 'true'
         with:
           ref: ${{ inputs.source_sha }}
           path: .fast-checks-checkout
@@ -204,7 +232,19 @@ jobs:
 
       # setup-node reads node-version-file from the workspace, whose root is another commit
       # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
+      - name: Check out the Node pins (host git mirror)
+        id: mirror-node
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ github.sha }}
+          path: .build/node-pin
+          sparse: |
+            /.node-version*
       - name: Check out the Node pins
+        if: steps.mirror-node.outputs.served != 'true'
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
@@ -360,8 +400,20 @@ jobs:
       # binary target the package graph declares into a checksum-keyed store on the cache disk, checks the
       # checksum, and puts it at SwiftPM's shared cache name, so SwiftPM copies it instead of downloading.
       # The script comes from this workflow's own commit, never from the source snapshot.
+      - name: Check out the SwiftPM artifact prefetch (host git mirror)
+        id: mirror-2
+        if: steps.mirror-action.outputs.ready == 'true' && (contains(inputs.command, 'swift'))
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ github.sha }}
+          path: .fast-checks-tools
+          sparse: |
+            scripts/ci/swiftpm_prefetch_binary_artifacts.py
+            .gitmodules
       - name: Check out the SwiftPM artifact prefetch
-        if: contains(inputs.command, 'swift')
+        if: steps.mirror-2.outputs.served != 'true' && (contains(inputs.command, 'swift'))
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.sha }}
@@ -537,6 +589,13 @@ jobs:
   # never persisted, and no secret, environment or provider credential reaches the command. The mini persists
   # (unlike the Linux job's VM), so the old .git goes before each checkout. A run that no mini starts stays queued
   # until the cmux-ci client's fallback moves it to the build fleet, whose Linux pool may take it.
+      - name: Drop the mirror-borrowing git store
+        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
+        if: always() && steps.mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          d="$GITHUB_WORKSPACE/.fast-checks-checkout"
+          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
   checks-mac:
     if: github.repository == 'manaflow-ai/cmux' && inputs.setup == 'kernel-free'
     runs-on: ${{ vars.CI_OVERFLOW_MAC || 'cmux-mac' }}
