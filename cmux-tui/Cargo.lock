@@ -2471,6 +2471,7 @@ dependencies = [
 name = "cmux-hub-host"
 version = "0.1.0"
 dependencies = [
+ "cmux-device-kind",
  "cmux-file-lock",
  "cmux-process",
  "cmux-rd-proto",
@@ -3598,6 +3599,14 @@ name = "cmux-theme-tokens"
 version = "0.1.0"
 dependencies = [
  "cmux-embed",
+]
+
+[[package]]
+name = "cmux-transcript-view"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde_json",
 ]
 
 [[package]]
