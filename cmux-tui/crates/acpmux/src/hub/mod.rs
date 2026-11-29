@@ -158,7 +158,6 @@ mod harness_watch;
 mod health_view;
 // What appending a held tool output snapshot costs, small chat and god chat (manual, `--ignored`).
 #[cfg(test)]
-#[path = "held_append_bench.rs"]
 mod held_append_bench;
 mod held_asks;
 mod held_lock;
@@ -179,6 +178,7 @@ mod hybrid_hold;
 pub(super) mod idle;
 mod idle_census;
 pub(super) mod residency;
+mod wait_handoff;
 pub use residency::IdlePolicyKind;
 pub(crate) mod chat_export;
 mod idle_digest;
@@ -496,6 +496,7 @@ mod transfer_in;
 mod transfer_out;
 pub mod transfer_park;
 pub mod transfer_pull;
+mod transfer_secrets;
 mod transfer_watch;
 #[cfg(test)]
 mod translator_queue_tests;

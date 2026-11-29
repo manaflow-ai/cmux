@@ -23,7 +23,7 @@ import { canonicalKey, carrierDial, carrierTicketProblem, claimToBoundSplit, cla
 import { http as journeyHttp, socketDropped } from "./cloud-journey";
 import { sameSurgeSlots, surgeMachineIds, SURGE_PROOF_REQUEST } from "./cloud-journey";
 import { idleHeldBy, idlePauseDeadlineMs, machineIdleSeconds } from "./cloud-journey";
-import { parseClaimedMarkers, parseWarmHomeAnswer } from "./cloud-journey";
+import { parseClaimedMarkers, parseWarmHomeAnswer, poolViewLine } from "./cloud-journey";
 import { platformVerdict, waitRunning } from "./cloud-journey";
 import { preclaimPhasesText } from "./cloud-journey";
 import { OWN_LOGIN_CHECK, preclaimInstallCommand } from "./cloud-journey";
@@ -69,6 +69,20 @@ describe("cloud journey", () => {
   test("parses claimed reserved-home markers", () => {
     expect(parseClaimedMarkers(".claimed-surface-2\nnoise\n.claimed-surface-1\n.claimed-surface-2\n")).toEqual([".claimed-surface-1", ".claimed-surface-2"]);
     expect(parseClaimedMarkers("\nno marker\n")).toEqual([]);
+  });
+
+  test("the pool view line names each pooled agent's harness, roles, state and folder kind, never its path", () => {
+    const status = JSON.stringify({ pool: { entries: [
+      { harness: "claude", preset: null, cwd: "/home/cmux/chats/r0123456789abcdef0123456789abcdef", roles: ["reserved"], state: "ready" },
+      { harness: "codex", preset: "fast", cwd: "/home/cmux/chats/7", roles: ["spare"], state: "starting" },
+      { harness: "claude", cwd: "/home/cmux/work", roles: [], state: "ready" },
+    ] } }, null, 2);
+    const line = poolViewLine(`slow notice\n${status}\n`);
+    expect(line).toBe("claude reserved ready in reserved; codex/fast spare starting in chat; claude plain ready in other");
+    expect(line).not.toContain("/home/cmux");
+    expect(poolViewLine(JSON.stringify({ pool: { entries: [] } }))).toBe("no pooled agents");
+    expect(poolViewLine("{\"sessions\": []}")).toBeNull();
+    expect(poolViewLine("not json")).toBeNull();
   });
 
   test("parses warm-home answers and unsupported images", () => {
@@ -3080,6 +3094,32 @@ except probe.OutOfTime as cut:
       spawnSync("chmod", ["-R", "u+rwX", root]);
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  test("a read stuck past the budget still answers: the probe names the gap and exits, never outliving its exec", () => {
+    // A FIFO where a process's environ should be: opening it blocks until a writer comes, which none does.
+    const root = plant({ "proc/9/comm": "bash\n", "proc/9/cmdline": "bash\0", "home/cmux/notes": "x" });
+    try {
+      spawnSync("mkfifo", [join(root, "proc/9/environ")]);
+      const t0 = Date.now();
+      const r = spawnSync("python3", ["-I", KEY_PROBE_PY, "--root", root, "--as-root", "--budget-s", "1", "--stuck-grace-s", "1"], { encoding: "utf8", timeout: 30_000 });
+      expect(r.status).toBe(0);
+      expect(Date.now() - t0).toBeLessThan(15_000);
+      const p = parseKeyProbe(r.stdout);
+      expect(p.complete).toBe(false);
+      expect(p.truncated).toBe(true);
+      expect(p.gaps).toEqual(["a read was stuck past the 1 s budget, so the probe stopped there"]);
+      expect(keyProbeStatus(p, true)).toBe("fail");
+      expect(keyProbeDetail(p)).toContain("unknown");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("the probe yields CPU and I/O to the guest's own work while it reads the disk", () => {
+    const r = spawnSync("bash", ["-c", keyProbeCommand("import os, sys\nprint(os.nice(0))")], { encoding: "utf8" });
+    expect(r.status).toBe(0);
+    expect(r.stdout.trim()).toBe("19");
   });
 
   test("scrub removes provider keys from any text the journey records", () => {
