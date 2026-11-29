@@ -252,8 +252,8 @@ async fn network_change_to_redial() {
             let stun = stun_for_mac;
             tokio::spawn(async move {
                 while let Some(session) = mac.next_session().await {
-                    // struct-literal-ok: each field is a live channel of this session; none has a default.
-                    let events = SessionEvents {
+                    // Each field is a live channel of this session; none has a default.
+                    let events = /* struct-literal-ok */ SessionEvents {
                         backend: mac.events(),
                         session_id: session.first.session_id.clone(),
                         session: session.events,
