@@ -53,7 +53,7 @@ pub(crate) fn keep(session: &str, credential: &AgentCredential) -> bool {
     let kept = sys::add(&description(session), &bytes);
     bytes.fill(0);
     let names: Vec<&str> = credential.names().collect();
-    match kept {
+    match &kept {
         Ok(()) => tracing::info!(
             session,
             ?names,
