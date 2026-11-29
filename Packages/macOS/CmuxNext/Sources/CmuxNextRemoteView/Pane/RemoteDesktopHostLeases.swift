@@ -1,5 +1,6 @@
 public import Foundation
 public import OSLog
+import CmuxNextWakeups
 
 /// Who in this app may hold a Cloud machine's desktop host (cmux issue 66880).
 ///
@@ -13,8 +14,6 @@ public import OSLog
 /// other watcher lets go of the host until it is its turn again.
 @MainActor
 public final class RemoteDesktopHostLeases {
-    /// The app's leases: the host is one per machine, so the app keeps one table.
-    public static let shared = RemoteDesktopHostLeases()
     static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "chief.computer")
 
     /// One watcher of a machine: told whether it holds the host now.
@@ -42,8 +41,9 @@ public final class RemoteDesktopHostLeases {
         tabLinks > 0 || count == 0 ? nil : count - 1
     }
 
-    /// A watcher of `machine`; `hold` runs with true when it may stream and false when it must let go
-    /// (also at once, with its first answer). End it with ``remove(_:)``.
+    /// A watcher of `machine`, which starts not holding the host; `hold` runs with true when it may
+    /// stream (at once, before this returns, when it is the holder) and false when it must let go.
+    /// End it with ``remove(_:)``.
     public func add(machine: String, hold: @escaping (Bool) -> Void) -> Watcher {
         let watcher = Watcher(machine: Self.key(machine), hold: hold)
         watchers[watcher.machine, default: []].append(watcher)
@@ -57,6 +57,25 @@ public final class RemoteDesktopHostLeases {
         watchers[watcher.machine] = list.isEmpty ? nil : list
         watcher.holds = false
         settle(watcher.machine, reason: "a watcher closed")
+    }
+
+    /// A desktop tab's hold on `machine`'s host, for its carrier (``RemoteRdStreamCarrier/init(holding:reportingOpen:)``):
+    /// each session holds it from before its dial to its end.
+    public nonisolated func link(machine: String) -> TabLink { TabLink(leases: self, machine: machine) }
+
+    /// One desktop tab's sessions of a machine, as their carrier opens and ends them.
+    public struct TabLink: Sendable {
+        let leases: RemoteDesktopHostLeases
+        let machine: String
+
+        /// Before the dial: every watcher lets go first, so the host serves this session next.
+        func opened() async { await leases.tabLinkOpened(machine: machine) }
+
+        /// The session's path ended (a failed dial, the host's end, this side's close).
+        func closed() {
+            let (leases, machine) = (leases, machine)
+            MainDelivery().run { leases.tabLinkClosed(machine: machine) }
+        }
     }
 
     /// A desktop tab of `machine` starts dialing its host: every watcher lets go first.

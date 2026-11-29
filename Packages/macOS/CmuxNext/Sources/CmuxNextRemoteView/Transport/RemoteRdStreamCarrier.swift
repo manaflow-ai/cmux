@@ -23,6 +23,8 @@ public nonisolated struct RemoteRdByteStream: Sendable {
 /// never waits.
 public nonisolated final class RemoteRdStreamCarrier: RemoteRdByteCarrier {
     private let open: @Sendable (_ progress: @escaping @Sendable (String) -> Void) async throws -> RemoteRdByteStream
+    /// A desktop tab's hold on its machine's one-viewer host, from before the dial to the path's end; nil for none.
+    private let link: RemoteDesktopHostLeases.TabLink?
     private let outgoing: AsyncStream<Data>
     private let outbox: AsyncStream<Data>.Continuation
     private let state = Mutex(State())
@@ -42,8 +44,11 @@ public nonisolated final class RemoteRdStreamCarrier: RemoteRdByteCarrier {
     }
 
     /// `reportingOpen` gets a sink for its progress text while it opens (``RemoteRdCarrierEvent/progress(_:)``).
-    public init(reportingOpen open: @escaping @Sendable (_ progress: @escaping @Sendable (String) -> Void) async throws -> RemoteRdByteStream) {
+    /// `holding`: the session holds its machine's desktop host for a tab (``RemoteDesktopHostLeases``).
+    public init(holding link: RemoteDesktopHostLeases.TabLink? = nil,
+                reportingOpen open: @escaping @Sendable (_ progress: @escaping @Sendable (String) -> Void) async throws -> RemoteRdByteStream) {
         self.open = open
+        self.link = link
         // concurrency-allow: the transport's frames in send order; the transport paces them as it does for NWConnection's send queue
         (outgoing, outbox) = AsyncStream.makeStream(of: Data.self, bufferingPolicy: .unbounded)
     }
@@ -55,7 +60,9 @@ public nonisolated final class RemoteRdStreamCarrier: RemoteRdByteCarrier {
         }
         let outgoing = outgoing
         // task-owner: the carrier's one stream; ends when the stream ends or cancel() cancels it.
-        let task = Task { [open] in
+        let task = Task { [open, link] in
+            await link?.opened()
+            defer { link?.closed() }
             let stream: RemoteRdByteStream
             do {
                 stream = try await open { [weak self] text in self?.emit(.progress(text)) }

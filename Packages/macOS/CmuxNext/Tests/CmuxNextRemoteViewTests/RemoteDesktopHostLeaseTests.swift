@@ -47,8 +47,8 @@ import Testing
     @Test func aWatchingFeedDialsAgainAfterItsPathIsLost() async throws {
         let leases = RemoteDesktopHostLeases()
         let dials = Dials()
-        let feed = try #require(RemoteDesktopWatchFeed(name: "vm", machine: "vm_a", connect: { dials.transport() },
-                                                       agentActs: { false }, leases: leases))
+        let feed = try #require(RemoteDesktopWatchFeed(name: "vm", machine: "vm_a", hosts: leases, agentActs: { false },
+                                                       connect: { dials.transport() }))
         #expect(feed.holdsHost)
         try await until { dials.opened >= 3 }
         #expect(feed.drops >= 2, "every drop is counted (and logged with its reason)")
@@ -65,8 +65,8 @@ import Testing
         let leases = RemoteDesktopHostLeases()
         let dials = Dials()
         leases.tabLinkOpened(machine: "vm_a")
-        let feed = try #require(RemoteDesktopWatchFeed(name: "vm", machine: "vm_a", connect: { dials.transport() },
-                                                       agentActs: { false }, leases: leases))
+        let feed = try #require(RemoteDesktopWatchFeed(name: "vm", machine: "vm_a", hosts: leases, agentActs: { false },
+                                                       connect: { dials.transport() }))
         try await Task.sleep(for: .milliseconds(300))
         #expect(!feed.holdsHost)
         #expect(dials.opened == 0)
@@ -74,6 +74,23 @@ import Testing
         #expect(feed.holdsHost)
         try await until { dials.opened >= 1 }
         feed.stop()
+    }
+
+    /// A tab's carrier holds the host from before its dial until its path ends, even one that never opens.
+    @Test func aTabsCarrierHoldsTheHostUntilItsPathEnds() async throws {
+        let leases = RemoteDesktopHostLeases()
+        var holds: [Bool] = []
+        let watcher = leases.add(machine: "vm_a") { holds.append($0) }
+        let carrier = RemoteRdStreamCarrier(holding: leases.link(machine: "vm_a"), reportingOpen: { _ in
+            try await Task.sleep(for: .milliseconds(200))
+            throw CancellationError()
+        })
+        carrier.start(queue: DispatchQueue(label: "test.carrier")) { _ in }
+        try await until { holds == [true, false] }
+        #expect(leases.holderDescription(machine: "vm_a") == "tab")
+        try await until { holds == [true, false, true] }
+        #expect(leases.holderDescription(machine: "vm_a") == "watcher 0")
+        leases.remove(watcher)
     }
 
     /// Transports whose path never opens, counting each dial.

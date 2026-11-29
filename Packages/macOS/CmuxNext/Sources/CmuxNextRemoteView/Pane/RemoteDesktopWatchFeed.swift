@@ -41,9 +41,12 @@ public final class RemoteDesktopWatchFeed {
     /// `connect` makes one watching transport to `machine`'s desktop (nil: it serves none now); the
     /// feed asks it again for every session. `agentActs` says whether an agent drives the machine now:
     /// only then is its pointer drawn. Nil when no transport can be made.
-    public init?(name: String, machine: String, connect: @escaping @MainActor () -> RemoteRdStreamTransport?,
-                 agentActs: @escaping () -> Bool, leases: RemoteDesktopHostLeases = .shared) {
-        guard let first = connect() else { return nil }
+    public init?(name: String, machine: String, hosts leases: RemoteDesktopHostLeases, agentActs: @escaping () -> Bool,
+                 connect: @escaping @MainActor () -> RemoteRdStreamTransport?) {
+        guard let first = connect() else {
+            Self.logger.error("computer live: no transport")
+            return nil
+        }
         self.connect = connect
         self.agentActs = agentActs
         self.leases = leases
