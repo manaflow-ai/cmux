@@ -54,22 +54,18 @@ await requireBrowserLane("feel-header-fold.test.ts", async () => {
     },
   });
 
-  /** Moves the divider through `widths`, one width per painted frame. */
-  const moveDivider = (page: Page, widths: number[]) =>
-    page.evaluate(
-      ({ pane, widths }) =>
-        new Promise<void>((done) => {
-          const el = document.querySelector<HTMLElement>(pane)!;
-          let i = 0;
-          const step = () => {
-            if (i === widths.length) return done();
-            el.style.flex = `0 0 ${widths[i++]}px`;
-            requestAnimationFrame(step);
-          };
-          requestAnimationFrame(step);
-        }),
-      { pane: PANE, widths },
-    );
+  /** Moves the divider through `widths`, one width per painted frame (as a hand dragging it would). */
+  const moveDivider = async (page: Page, widths: number[]) => {
+    for (const width of widths) {
+      await page.evaluate(
+        ({ pane, width }) => {
+          document.querySelector<HTMLElement>(pane)!.style.flex = `0 0 ${width}px`;
+        },
+        { pane: PANE, width },
+      );
+      await frames(page, 1);
+    }
+  };
 
   const ramp = (from: number, to: number, perFrame: number) => {
     const out: number[] = [];
