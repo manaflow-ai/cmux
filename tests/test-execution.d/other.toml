@@ -141,6 +141,10 @@ path = "tests/test_car_guards.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cargo_groups_lead_is_critical_path.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cargo_lock_new_versions.py"
 lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). Pins scripts/cmux-next/cargo-lock-new-versions.py and the pre-push gate's Cargo.lock new-crate-versions check; run python3 tests/test_cargo_lock_new_versions.py yourself after changing either (about a second, no build)."
@@ -588,6 +592,11 @@ lane = "manual"
 reason = "Run by the lane that changes scripts/live-code/lib/two-pass.sh (kept manual under the 2026-10-23 no-new-CI rule, since lifted): python3 tests/test_live_code_two_pass.py; needs only python3 and bash."
 
 [[test]]
+path = "tests/test_live_code_why_unexported.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_live_code_why_unexported.py"
+
+[[test]]
 path = "tests/test_live_frames.py"
 lane = "manual"
 reason = "Run by the lane that changes scripts/cmux-next/live_frames.py or a live loop that calls it (rust-live.py, chromium-live.py, live-code/live-mode.py): python3 tests/test_live_frames.py; under 1 s, no build, no app."
@@ -620,6 +629,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_mac_live_delivery.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_mac_screen_replay_movie.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_mac_screen_replay_movie.py"
 
 [[test]]
 path = "tests/test_mac_tiers.py"
@@ -910,6 +924,10 @@ lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). Checks that a Python script's line right before it stops a process never skips the kill on a closed stdout (BrokenPipeError): behaviour rows on three cmux-next cleanups and an AST scan of scripts/; run python3 -I tests/test_python_guard_logs_survive_closed_pipe.py yourself after adding or changing a script that prints right before it stops a process (about 20 s; python3 and ps)."
 
 [[test]]
+path = "tests/test_python_tests_reading_changes.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_r2_cache_prune.py"
 lane = "linux-guard"
 
@@ -923,6 +941,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_r2_upload_requests.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ratelimit_waits_honor_deadline.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1064,8 +1086,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_screen_share_budget_gate.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_screen_share_budget_gate.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_screen_sharing_helper_release.py"
@@ -1367,6 +1388,10 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_warm_verdict_worker.py"
 
 [[test]]
+path = "tests/test_webviews_batch_half.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_webviews_no_duplicate_import_names.py"
 lane = "linux-guard"
 
@@ -1405,6 +1430,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_workflow_inline_python_f_strings.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_workflow_mac_nounset_empty_array.py"
 lane = "linux-guard"
 
 [[test]]
