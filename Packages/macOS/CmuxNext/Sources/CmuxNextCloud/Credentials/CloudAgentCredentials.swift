@@ -517,7 +517,7 @@ public final class CloudAgentCredentials {
            selection.harness == nil || selection.harness == harness,
            selection.claudeAuth == nil || CloudSetup.family(of: harness) == "claude" {
             guard let connection = selection.connection else { return nil }
-            return try await launchCredential(for: connection, harness: harness, model: model)
+            return try await launchCredentialOrMachineRoute(for: connection, harness: harness, model: model)
         }
         guard let choice = await setup?.choose(harness: harness, model: model, account: nil),
               let picked = choice.connectionID else { return nil }
@@ -526,8 +526,7 @@ public final class CloudAgentCredentials {
             // picked for the person (a Claude token from Settings > Models) falls back to the machine's
             // own route when the read keeps failing, as a pick with no saved instance does. Since #54956
             // a failed read here refused the whole start (cloud-chat-999, cmuxterm-hq run 46117963202).
-            guard !choice.hasNoOtherRoute else { return try await launchCredential(for: choice, harness: harness, model: model) }
-            return try? await Self.retryingUnavailable { try await self.launchCredential(for: choice, harness: harness, model: model) }
+            return try await launchCredentialOrMachineRoute(for: choice, harness: harness, model: model)
         }
         let connection = await setup?.launchConnection(picked)
         if connection?.endpointCredentials == true || connection?.kind == CloudAgentCredential.chatGPTPlan {
@@ -535,6 +534,27 @@ public final class CloudAgentCredentials {
         }
         return try? await credential(forConnection: picked, model: model, harness: harness)
     }
+
+    /// The credential for a connection Cloud first use picked (``CloudSetup/launchReadiness(harness:model:account:readyClaude:)``),
+    /// whether the start recorded it (``use(choice:chat:machine:harness:claudeAuth:)``: `cmux cloud start-session`,
+    /// a chat's first send) or not: and for the prewarm beside such a start. A pick that must match its saved instance
+    /// (a Claude token from Settings > Models) is read again within ``unavailableRetries``; when it still cannot be read
+    /// the chat starts on the machine's own route, unless its family has no other route (Gemini, Grok: read once, as
+    /// before). Since #64262 only a chat no start chose for fell back; every CLI and app start records its pick, so
+    /// its read still refused the start: "The connection is temporarily unavailable"
+    /// (production probe, 2026-11-28 06Z to 21Z). The read's failure is logged with the connection and its reason.
+    package func launchCredentialOrMachineRoute(for choice: CloudSetup.Choice, harness: String?, model: String?) async throws -> CloudAgentCredential? {
+        guard choice.requiresCredentialInstance, !choice.hasNoOtherRoute else { return try await launchCredential(for: choice, harness: harness, model: model) }
+        do {
+            return try await Self.retryingUnavailable { try await self.launchCredential(for: choice, harness: harness, model: model) }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            Self.logger.notice("cloud credential read failed, starting on the machine's route: \(String(describing: error), privacy: .public) harness=\(harness ?? "-", privacy: .public)")
+            return nil
+        }
+    }
+
 
     /// How many more reads a picked connection gets after one answered `.unavailable` (the person line did
     /// not open, the daemon was restarting): 250 then 750 ms apart, about a second in all, then the caller's fallback.
@@ -600,8 +620,9 @@ public final class CloudAgentCredentials {
         tracked[key] = refresher.track(credential, push: push)
     }
 
-    /// The chat started on `credential`: its choice is spent, and a ChatGPT plan token is kept fresh
-    /// on that machine through `push` (``CloudAgentCredentialRefresher/track(_:push:)``).
+    /// The chat started on `credential`: its choice is spent, a ChatGPT plan token is kept fresh
+    /// on that machine through `push` (``CloudAgentCredentialRefresher/track(_:push:)``), and every
+    /// kind is sent again when this Mac's link to that machine comes back (``linkReturned(machine:)``).
     @discardableResult
     public func started(chat: String, machine: String, sessionID: String? = nil, on credential: CloudAgentCredential,
                         onReauth: @escaping @MainActor () -> Void = {},
@@ -610,6 +631,7 @@ public final class CloudAgentCredentials {
         let key = ChatKey(machine: machine, chat: chat)
         chosen[key] = nil
         stopRefresh(key)
+        live[machine, default: [:]][chat] = LiveChat(connection: credential.connectionID, push: push)
         guard let binding = credentialBinding(credential) else {
             keyDeliveries[key] = nil
             // A pre-instance Mac daemon still returns valid ChatGPT refresh tokens.
@@ -624,5 +646,41 @@ public final class CloudAgentCredentials {
         keyDeliveries[key] = delivery
         credentialConnectionsChanged()
         return trackRefresh(credential, chat: key, delivery: delivery)
+    }
+
+    /// Each live chat this app started on a credential, by machine and chat tab key: the
+    /// connection it runs on (an id, never a value) and the push to its machine session.
+    private struct LiveChat {
+        let connection: String
+        let push: CloudAgentCredentialRefresher.Push
+    }
+    private var live: [String: [String: LiveChat]] = [:]
+
+    /// The trigger: each handshake of `machine`'s daemon connection (`store`, its link back: a resume, a
+    /// reconnect, its daemon restarted) runs ``linkReturned(machine:)``.
+    public func watchLink(_ store: DaemonStore, machine: String) {
+        store.onConnected = { [weak self] in
+            // task-owner: one re-send per handshake; it ends after one read per connection and one push per chat.
+            Task { await self?.linkReturned(machine: machine) }
+        }
+    }
+
+    /// How many chats on `machine` get their credential again when its link comes back.
+    public func liveCount(machine: String) -> Int { live[machine]?.count ?? 0 }
+
+    /// This Mac's link to `machine` came back (a resume, a reconnect, its daemon restarted): the
+    /// machine's acpmux may have restarted and forgotten every credential, which lives only in its
+    /// memory (cmux#40159: no login is ever written onto a Cloud machine). Every live chat there
+    /// gets its credential again, any provider and kind, read now (one read per connection). A
+    /// chat its machine no longer has is dropped; a failed read or push waits for the next return.
+    public func linkReturned(machine: String) async {
+        guard let chats = live[machine], !chats.isEmpty else { return }
+        for (connection, group) in Dictionary(grouping: chats, by: { $0.value.connection }) {
+            guard let fresh = try? await credential(forConnection: connection) else { continue }
+            for (chat, entry) in group {
+                if await entry.push(fresh.env) == .gone { live[machine]?[chat] = nil }
+            }
+        }
+        if live[machine]?.isEmpty == true { live[machine] = nil }
     }
 }
