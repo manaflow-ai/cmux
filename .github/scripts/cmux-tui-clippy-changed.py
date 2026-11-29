@@ -108,6 +108,7 @@ import fnmatch
 import importlib.util
 import json
 import os
+import posixpath
 from pathlib import Path
 import re
 import subprocess
@@ -834,13 +835,21 @@ VERDICT_VERSION = 1
 
 
 def tree_oids(repo: Path, rev: str, paths: list[str]) -> dict[str, str]:
-    """Each path's blob or tree id at REV (a path REV lacks is left out), from one `git ls-tree`."""
-    out = fmt_changed.git(repo, "ls-tree", "-z", "--full-tree", rev, "--", *paths)
+    """Each path's blob or tree id at REV (a path REV lacks is left out), from one `git ls-tree`, keyed by the path
+    as asked. git answers a path with `..` in it under its normal form: cmux-tui-lib's sources are
+    `crates/cmux-tui-lib/../cmux-tui/src/...`, so keyed by git's spelling every red file of it read as absent, its
+    verdict kept no `file_oids`, and the unchanged-red-files rule never held for it (2026-11-29: the `rings` E0063
+    and `cmux_view_rows` E0433 base reds linted in full on every step)."""
+    asked: dict[str, list[str]] = {}
+    for path in paths:
+        asked.setdefault(posixpath.normpath(path), []).append(path)
+    out = fmt_changed.git(repo, "ls-tree", "-z", "--full-tree", rev, "--", *asked)
     oids = {}
     for entry in out.split("\0"):
         if "\t" in entry:
             meta, path = entry.split("\t", 1)
-            oids[path] = meta.split()[2]
+            for name in asked.get(path, [path]):
+                oids[name] = meta.split()[2]
     return oids
 
 
