@@ -1300,7 +1300,7 @@
   padding: 0 var(--page-size-6);
   border-radius: 999px;
   background: var(--accent-soft);
-  color: var(--ds-color-accent);
+  color: var(--ds-color-accent-text);
   font-size: var(--text-caption);
   font-weight: var(--weight-emphasis);
   line-height: var(--page-size-18);
