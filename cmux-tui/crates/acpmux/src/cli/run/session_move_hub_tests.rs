@@ -41,10 +41,20 @@ fn a_hub_move_says_whether_it_carried_the_running_turn() {
         sent_ms: 30,
         answer_ms: 50,
         carried,
+        waits: if carried {
+            vec![]
+        } else {
+            vec!["tool_in_flight", "tool_in_flight", "compacting"]
+        },
         target: json!({"via": "circuit"}),
     };
     let carried = timing(true).value(80);
     assert_eq!(carried["carriedRunningTurn"], true);
+    assert_eq!(carried["beginWaits"], 0);
+    assert!(carried.get("beginWaitAnswers").is_none());
+    let waited = timing(false).value(80);
+    assert_eq!(waited["beginWaits"], 3);
+    assert_eq!(waited["beginWaitAnswers"], json!({"tool_in_flight": 2, "compacting": 1}));
     assert_eq!(carried["freezeMs"], 70);
     assert_eq!(carried["via"], "circuit");
     assert_eq!(timing(false).value(80)["carriedRunningTurn"], false);

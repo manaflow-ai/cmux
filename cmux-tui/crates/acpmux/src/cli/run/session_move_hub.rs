@@ -386,6 +386,8 @@ struct Timing {
     answer_ms: u64,
     /// The begin cut a running turn whose continuation moved with the chat (`continues`).
     carried: bool,
+    /// What each begin that was asked again answered (`Begun::waits`).
+    waits: Vec<&'static str>,
     target: Value,
 }
 
@@ -399,7 +401,16 @@ impl Timing {
             "commitMs": commit_ms,
             "freezeMs": commit_ms.saturating_sub(self.begin_ms),
             "carriedRunningTurn": self.carried,
+            "beginWaits": self.waits.len(),
         });
+        if !self.waits.is_empty() {
+            let mut answers = serde_json::Map::new();
+            for reason in &self.waits {
+                let n = answers.get(*reason).and_then(Value::as_u64).unwrap_or(0);
+                answers.insert((*reason).to_owned(), json!(n + 1));
+            }
+            value.set("beginWaitAnswers", Value::Object(answers));
+        }
         if let (Some(out), Some(target)) = (value.as_object_mut(), self.target.as_object()) {
             for key in [
                 "dialMs",
@@ -556,6 +567,7 @@ impl Moving<'_> {
                         sent_ms,
                         answer_ms,
                         carried,
+                        waits: begun.waits.clone(),
                         target: target_timings,
                     },
                 ))
