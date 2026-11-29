@@ -209,3 +209,16 @@ fn machines_reads_one_line_each_this_machine_first() {
 fn text_of(result: &Value) -> String {
     result["content"][0]["text"].as_str().unwrap_or_default().to_owned()
 }
+
+/// "`starting: true` with no sessionId is not a valid answer": a `new` whose start gave no id in
+/// time is a refusal that names why (lane-b, 2026-11-29: `{"name":
+/// "cmux-hosted-full-base-red","starting":true}` read as started, and two sends followed it).
+#[test]
+fn a_new_with_no_session_id_is_a_refusal_not_starting() {
+    let late = no_session_id("cmux-hosted-full-base-red", Duration::from_secs(50));
+    assert_eq!(late["isError"], true);
+    assert!(late["structuredContent"].get("starting").is_none(), "{late}");
+    assert_eq!(late["structuredContent"]["reason"], "new.no_session_id");
+    let text = text_of(&late);
+    assert!(text.contains("was not started") && text.contains("50 s"), "{text}");
+}

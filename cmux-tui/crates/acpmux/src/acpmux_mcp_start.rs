@@ -26,7 +26,7 @@ pub(super) const NEW: &str = "new";
 pub(super) const FORK: &str = "fork";
 pub(super) const MACHINE_START: &str = "machine_start";
 pub(super) const TOOLS: &[&str] = &[MACHINES, NEW, FORK, MACHINE_START];
-/// How long a start may take before the tool answers that it is still starting: under Codex's
+/// How long a start may take before the tool refuses it as giving no session id: under Codex's
 /// 60 s MCP tool timeout. The command goes on.
 const CLI_WAIT: Duration = Duration::from_secs(50);
 // timeout: a read-only `machines` listing for the agent's tool call; past it the tool says so and nothing is lost
@@ -138,19 +138,9 @@ async fn new(args: &Value) -> Value {
             Ok(record) => new_result(&name, &record),
             Err(_) => ok(format!("Started {name}. {}", out.trim()), json!({"name": name})),
         },
-        Err(CliError::Late) => still_starting(&name),
+        Err(CliError::Late) => super::guest::no_session_id(&name, CLI_WAIT),
         Err(CliError::Failed(why)) => error_result(why),
     }
-}
-
-fn still_starting(name: &str) -> Value {
-    ok(
-        format!(
-            "{name} is still starting (over {} s); check it with info or ls in a minute.",
-            CLI_WAIT.as_secs()
-        ),
-        json!({"name": name, "starting": true}),
-    )
 }
 
 async fn machines() -> Value {
