@@ -144,6 +144,27 @@ fn visits_search_scale() {
             );
         }
         drop(scan);
+        // The omnibox seed (`history.visit.summaries`, once per profile open) and a "forget this
+        // site" (`remove_host`, one host of 997, then its restore so each round sees the same log).
+        let (p50, p95) = time(|| {
+            std::hint::black_box(stores.summaries("main", 5_000).unwrap());
+        });
+        println!("visits {n:>7}: {:<15} p50 {p50:8.3} ms p95 {p95:8.3} ms", "summaries");
+        let (mut removes, mut restores) = (Vec::new(), Vec::new());
+        for _ in 0..10 {
+            let t = Instant::now();
+            let removal = stores.remove_host("site5.example", Some("main")).unwrap();
+            removes.push(t.elapsed());
+            let t = Instant::now();
+            stores.restore(removal.restore_id.as_deref().unwrap()).unwrap();
+            restores.push(t.elapsed());
+        }
+        let ((p50, p95), (r50, r95)) = (percentiles(removes), percentiles(restores));
+        println!(
+            "visits {n:>7}: {:<15} p50 {p50:8.3} ms p95 {p95:8.3} ms (its restore: p50 {r50:8.3} ms \
+             p95 {r95:8.3} ms)",
+            "remove host"
+        );
         // The log's size with the index, without it, and the first open of a log from before it
         // (schema 5), which builds it.
         drop(stores);
