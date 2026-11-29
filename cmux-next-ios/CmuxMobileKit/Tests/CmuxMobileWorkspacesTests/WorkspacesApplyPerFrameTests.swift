@@ -379,26 +379,157 @@ import UIKit
         #expect(abs(after - readY) <= 0.5, "the row being read moved \(after - readY) pt (kept the row peeking under the bar)")
     }
 
-    /// Rows coming or going, and a row into Needs You, apply at once even mid-scroll.
-    @Test func membershipChangesApplyAtOnceWhileScrolling() {
+    /// A row into Needs You while the list moves is a reorder: it waits for rest like any other,
+    /// so no row on screen changes place under the reader, then shows (video 2026-11-28, 4:54).
+    @Test func aRowIntoNeedsYouWaitsForRestWhileScrolling() {
         let host = host()
-        defer {
-            host.window.isHidden = true
-            ListApplyProbe.shared.codeDrivenScroll = false
-        }
+        defer { host.window.isHidden = true }
         host.list.update(model: Self.model(100), actions: host.actions, animated: false, membershipKey: 0)
         turn()
         host.view.contentOffset.y = 1500
-        ListApplyProbe.shared.codeDrivenScroll = true
-        host.view.contentOffset.y += 6
+        host.view.layoutIfNeeded()
+        var moving = true
+        host.list.fingerMoves = { _ in moving }
         var needs = Self.model(100)
         let key = WorkspacesListModel.rowID("w50")
         needs.sections[0].items.removeAll { $0 == key }
-        needs.sections.insert(ListSectionIDs(id: "needs", items: [key]), at: 0)
+        needs.sections.insert(ListSectionIDs(id: "needs", items: ["title.needs", key]), at: 0)
+        needs.items["title.needs"] = .title("Needs You")
         host.list.update(model: needs, actions: host.actions, animated: false, membershipKey: 1)
         turn()
-        #expect(host.list.shownItemIDs(inSection: "needs") == [key], "Needs You waited for the scroll")
-        #expect(host.list.deferredReorderCount == 0)
+        #expect(host.list.shownItemIDs(inSection: "needs").isEmpty, "Needs You moved a row under the moving list")
+        #expect(host.list.shownItemIDs(inSection: "recent") == Self.model(100).sections[0].items)
+        #expect(host.list.deferredReorderCount == 1)
+        moving = false
+        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        #expect(host.list.shownItemIDs(inSection: "needs") == ["title.needs", key], "Needs You never showed at rest")
+    }
+
+    /// The rows on screen (below the top bars), top first, and where each starts on screen.
+    private func onScreen(_ host: Host) throws -> [(id: String, delta: CGFloat)] {
+        host.view.layoutIfNeeded()
+        return try #require(host.list.readingAnchor()?.ids)
+    }
+
+    /// While the list coasts, the Mac moves 500 loose workspaces into two new folders, one in the
+    /// reverse order (the dogfood video, 4:54.10: the list froze 133 ms, then every row under the
+    /// top one was replaced). Every row on screen keeps its place and order; the folders and the
+    /// new order come once the list rests.
+    @Test func aRegroupWhileCoastingMovesNoRowOnScreen() throws {
+        let host = host()
+        defer { host.window.isHidden = true }
+        let base = Self.model(500, version: 1)
+        host.list.update(model: base, actions: host.actions, animated: false, membershipKey: 0)
+        turn()
+        host.view.layoutIfNeeded()
+        _ = try alignRowToTop(host, near: 7000)
+        var moving = true
+        host.list.fingerMoves = { _ in moving }
+        let before = try onScreen(host)
+        let rows = base.sections[0].items
+        var regroup = base
+        regroup.sections = [ListSectionIDs(id: "recent", items: ["folder.agents"] + Array(rows[0..<100]) + ["folder.idle"] + Array(rows[100...].reversed()))]
+        regroup.items["folder.agents"] = .folder(WorkspaceFolderHeaderModel(folder: "Pressure agents", count: 100))
+        regroup.items["folder.idle"] = .folder(WorkspaceFolderHeaderModel(folder: "Pressure idle", count: 400))
+        regroup.version = 2
+        host.list.update(model: regroup, actions: host.actions, animated: false, membershipKey: 1)
+        turn()
+        let during = try onScreen(host)
+        #expect(during.map { $0.id } == before.map { $0.id },
+                "the rows on screen changed under the moving list: \(before.prefix(3).map { $0.id }) -> \(during.prefix(3).map { $0.id })")
+        for (was, now) in zip(before, during) where was.id == now.id {
+            #expect(abs(now.delta - was.delta) <= 0.5, "\(now.id) moved \(now.delta - was.delta) pt under the moving list")
+        }
+        #expect(host.list.deferredReorderCount == 1, "the regroup did not wait for rest")
+        moving = false
+        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        #expect(host.list.restedApplyCount == 1, "the held regroup never applied at rest")
+        #expect(host.list.shownItemIDs(inSection: "recent") == regroup.sections[0].items)
+    }
+
+    /// While the list coasts, rows come and go above the reader (a Mac closed five, opened three)
+    /// in the same update as a reorder: the new and the closed rows show at once, in the order on
+    /// screen, the row being read keeps its place, and the reorder waits for rest.
+    @Test func rowsComingAndGoingWhileCoastingApplyInTheOrderShown() throws {
+        let host = host()
+        defer { host.window.isHidden = true }
+        let base = Self.model(300, version: 1)
+        host.list.update(model: base, actions: host.actions, animated: false, membershipKey: 0)
+        turn()
+        host.view.layoutIfNeeded()
+        _ = try alignRowToTop(host, near: 3000)
+        var moving = true
+        host.list.fingerMoves = { _ in moving }
+        let before = try onScreen(host)
+        var next = base
+        var order = base.sections[0].items
+        let closed = Array(order[10..<15])
+        order.removeSubrange(10..<15)
+        let opened = (0..<3).map { WorkspacesListModel.rowID("w\(1000 + $0)") }
+        order.insert(contentsOf: opened, at: 3)
+        let late = WorkspacesListModel.rowID("w250")
+        order.removeAll { $0 == late }
+        order.insert(late, at: 0)
+        next.sections[0].items = order
+        for id in closed { next.items[id] = nil }
+        for (index, id) in opened.enumerated() { next.items[id] = Self.row(1000 + index) }
+        next.version = 2
+        host.list.update(model: next, actions: host.actions, animated: false, membershipKey: 1)
+        turn()
+        var expected = base.sections[0].items.filter { !closed.contains($0) }
+        expected.insert(contentsOf: opened, at: 3)
+        #expect(host.list.shownItemIDs(inSection: "recent") == expected,
+                "not the order on screen with the rows that came and went: w250 at \(host.list.shownItemIDs(inSection: "recent").firstIndex(of: late) ?? -1)")
+        #expect(host.list.deferredReorderCount == 1, "the reorder did not wait for rest")
+        let during = try onScreen(host)
+        let read = try #require(before.first)
+        let now = try #require(during.first { $0.id == read.id })
+        #expect(abs(now.delta - read.delta) <= 0.5, "the row being read moved \(now.delta - read.delta) pt")
+        moving = false
+        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        #expect(host.list.shownItemIDs(inSection: "recent") == order)
+    }
+
+    static func group(collapsed: Bool, count: Int) -> WorkspacesListItem {
+        .group(WorkspaceGroupHeaderModel(group: MacWorkspaceGroup(id: "g", name: "Pressure idle", isCollapsed: collapsed),
+                                         macID: "mac-1", count: count, canEdit: true))
+    }
+
+    /// At the end of the list, a tap folds the last group, then the Mac refuses and the phone
+    /// unfolds it again: the header stays where the person tapped it. The fold's animated apply
+    /// kept no row in place, and the shorter content slid the list 200-460 pt (video, 5:46, 6:02).
+    @Test func aGroupFoldedAtTheEndKeepsItsHeaderInPlace() throws {
+        let host = host()
+        defer { host.window.isHidden = true }
+        let members = (0..<12).map { WorkspacesListModel.rowID("w\(100 + $0)") }
+        var open = Self.model(40, version: 1)
+        open.sections[0].items += ["group.g"] + members
+        open.items["group.g"] = Self.group(collapsed: false, count: members.count)
+        for (index, id) in members.enumerated() { open.items[id] = Self.row(100 + index) }
+        host.list.update(model: open, actions: host.actions, animated: false, membershipKey: 0)
+        turn()
+        host.view.layoutIfNeeded()
+        host.view.contentOffset.y = host.view.contentSize.height - host.view.bounds.height + host.view.adjustedContentInset.bottom
+        host.view.layoutIfNeeded()
+        let tapped = try #require(screenY(host, "group.g"))
+        var folded = open
+        folded.sections[0].items.removeLast(members.count)
+        folded.items["group.g"] = Self.group(collapsed: true, count: members.count)
+        for id in members { folded.items[id] = nil }
+        folded.version = 2
+        host.list.update(model: folded, actions: host.actions, animated: true, membershipKey: 1)
+        turn()
+        host.view.layoutIfNeeded()
+        let afterFold = try #require(screenY(host, "group.g"))
+        #expect(abs(afterFold - tapped) <= 0.5, "the header slid \(afterFold - tapped) pt as its group folded")
+        // The Mac refuses the fold: the phone rolls it back.
+        var back = open
+        back.version = 3
+        host.list.update(model: back, actions: host.actions, animated: false, membershipKey: 2)
+        turn()
+        host.view.layoutIfNeeded()
+        let afterRollback = try #require(screenY(host, "group.g"))
+        #expect(abs(afterRollback - tapped) <= 0.5, "the header slid \(afterRollback - tapped) pt as the fold rolled back")
     }
 
     /// The list model's move edit puts each moved row at its place in the inbox's new order
