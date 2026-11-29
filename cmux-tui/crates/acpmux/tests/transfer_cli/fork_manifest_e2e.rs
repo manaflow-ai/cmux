@@ -16,6 +16,12 @@
 //! `manifestTools` names the child's folder, never the parent's, the daemon records one folder
 //! more, and the parent's own record is unchanged.
 //!
+//! The ports a session's dev server showed are the last of its setup a fork carries (step 17):
+//! a same-folder fork beside its parent's still running server inherits the recorded port and
+//! its start finds it held (`manifest-ports`, counted in `manifestPorts.takenAtStart`), so a
+//! fork that would collide with the server shows at its start; a fork into another folder
+//! carries none. `manifestPorts` shows counts only, never a port number.
+//!
 //! Leo, 2026-11-25: "Ok well we can't be letting important rfds like that take breaks unless I
 //! put in fleet wide pauses, esp when this is stuff that materially improves the app"
 use super::session_move::prompt;
@@ -141,4 +147,80 @@ async fn a_fork_into_another_folder_records_anew_and_leaves_the_parent_record() 
     // The parent's record is unchanged by its child's.
     let parent_after = info(&mut rpc, &parent).await["manifestTools"].clone();
     assert_eq!(parent_after, parent_tools, "the child's record changed the parent's");
+}
+
+/// Chat `id`'s `manifestPorts` once it records `n` ports (a preview watch finds the server
+/// listening within a few seconds), waited for up to 30 s.
+async fn ports_recorded(rpc: &mut Rpc, id: &str, n: u64) -> Value {
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let ports = info(rpc, id).await["manifestPorts"].clone();
+        if ports["recorded"].as_u64() == Some(n) {
+            return ports;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "chat {id} never recorded {n} ports: {ports}"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_fork_beside_its_parents_dev_server_carries_the_port_and_finds_it_held() {
+    let own = json!({NAME: "a-plain-value"});
+    let daemon = Daemon::with_env("fmp", None, own, &[SWITCH], "approve-all").await;
+    let make = |name: &str| {
+        let dir = daemon.home.join(name);
+        std::fs::create_dir(&dir).unwrap();
+        dir.canonicalize().unwrap()
+    };
+    let folder = make("project");
+    let other = make("other-checkout");
+    // The parent's dev server: a loopback listener this test holds for the whole check.
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = server.local_addr().unwrap().port();
+    let output = daemon.home.join("dev-server.output");
+
+    let mut rpc = Rpc::connect(&daemon.socket).await;
+    let made = rpc.call("session/new", json!({"cwd": folder, "mcpServers": []})).await;
+    let parent = made["sessionId"].as_str().unwrap().to_owned();
+    rpc.call("session/prompt", prompt(&parent, "p-hi", "hi")).await;
+    manifest_with_env(&mut rpc, &parent).await;
+    let said = format!("dev-server: {} {port}", output.display());
+    rpc.call("session/prompt", prompt(&parent, "p-dev", &said)).await;
+    // The preview recorded the server's port in the parent's manifest; the read is a count.
+    let shown = ports_recorded(&mut rpc, &parent, 1).await;
+    assert!(!shown.to_string().contains(&port.to_string()), "no port number shown: {shown}");
+    let before = shown["takenAtStart"].as_u64().expect("a count");
+
+    // A fork into the same folder, beside the parent's server, which still runs.
+    let forked = rpc
+        .call("session/fork", json!({"sessionId": parent, "cwd": folder, "mcpServers": []}))
+        .await;
+    let child = forked["sessionId"].as_str().expect("the fork's id").to_owned();
+    rpc.call("session/prompt", prompt(&child, "c-hi", "hi")).await;
+    // It carried the port, and its start found it held by something not its own.
+    let carried = ports_recorded(&mut rpc, &child, 1).await;
+    assert_eq!(
+        carried["takenAtStart"].as_u64(),
+        Some(before + 1),
+        "the fork's start found the parent's server's port held (before: {before}): {carried}"
+    );
+
+    // A fork into another folder carries no port: its manifest is its own, recorded anew.
+    let forked = rpc
+        .call("session/fork", json!({"sessionId": parent, "cwd": other, "mcpServers": []}))
+        .await;
+    let away = forked["sessionId"].as_str().expect("the fork's id").to_owned();
+    rpc.call("session/prompt", prompt(&away, "a-hi", "hi")).await;
+    manifest_with_env(&mut rpc, &away).await;
+    let none = info(&mut rpc, &away).await["manifestPorts"].clone();
+    assert_eq!(none["recorded"], 0, "a fork into another folder carried a port: {none}");
+    assert_eq!(
+        none["takenAtStart"].as_u64(),
+        Some(before + 1),
+        "a start with no port recorded checked one: {none}"
+    );
+    drop(server);
 }
