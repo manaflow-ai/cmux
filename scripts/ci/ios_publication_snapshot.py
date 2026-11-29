@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import json
 import re
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -44,6 +45,29 @@ def date(value):
     return result.astimezone(timezone.utc)
 
 
+def http_failure(url, error):
+    """One line naming the failed read: status, path, GitHub/ASC message and rate-limit headers.
+
+    The 2026-11-29 base red printed only `HTTP Error 403: Forbidden`, which cannot tell a
+    rate limit from a permission refusal. Bodies here never echo the bearer token.
+    """
+    parsed = urllib.parse.urlsplit(url)
+    try:
+        body = error.read(4096).decode("utf-8", "replace")
+    except Exception:  # noqa: BLE001 - diagnostics must not mask the original failure
+        body = ""
+    try:
+        message = json.loads(body).get("message") or body
+    except (ValueError, AttributeError):
+        message = body
+    message = " ".join(str(message).split())[:300]
+    limits = [f"{name}={error.headers.get(name)}" for name in
+              ("x-ratelimit-remaining", "x-ratelimit-reset", "x-ratelimit-resource", "retry-after")
+              if error.headers is not None and error.headers.get(name) is not None]
+    return (f"publication read failed: HTTP {error.code} on {parsed.netloc}{parsed.path}: "
+            f"{message or error.reason}" + (f" ({', '.join(limits)})" if limits else ""))
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -66,8 +90,11 @@ class Reader:
         if token:
             headers["Authorization"] = f"Bearer {token}"
         request = urllib.request.Request(url, headers=headers)
-        with urllib.request.build_opener(NoRedirect).open(request, timeout=60) as response:
-            data = response.read(1_000_001)
+        try:
+            with urllib.request.build_opener(NoRedirect).open(request, timeout=60) as response:
+                data = response.read(1_000_001)
+        except urllib.error.HTTPError as error:
+            raise RuntimeError(http_failure(url, error)) from None
         if len(data) > 1_000_000:
             raise ValueError("publication response exceeds 1 MB bound")
         return json.loads(data)
