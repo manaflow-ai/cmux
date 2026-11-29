@@ -138,6 +138,8 @@ impl Daemon {
             .env("ACPMUX_REGISTRY_FETCH", "0")
             .env("ACPMUX_HEALTH_FETCH", "0")
             .env("ACPMUX_PROBE_HARNESSES", "fake")
+            // The cap is under test, not the runner's own load (`admission::holds_saturated`).
+            .env("ACPMUX_SATURATED_HOLD", "0")
             .env("FLEET_ORIGIN", MACHINE)
             .env_remove("ACPMUX_SESSION_ID")
             .stdin(Stdio::null());

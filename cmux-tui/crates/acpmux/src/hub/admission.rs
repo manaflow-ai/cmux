@@ -11,9 +11,11 @@
 //!   counted) are at the cap starts all the same, with a warning that names
 //!   the cap and the host the placement engine would pick instead
 //!   (`placement.rs`, as `new --host auto` and lane-place weigh hosts). A cap
-//!   only warns: no launch is refused for load or a cap (Leo's rulebook; at
-//!   huge-blue's 12 the stall reconciler's PONG to claude-sr2 was refused,
-//!   2026-10-26). A create whose client asks (`_meta.acpmux.placeRedirect`) starts on
+//!   alone only warns (Leo's rulebook; at huge-blue's 12 the stall reconciler's
+//!   PONG to claude-sr2 was refused, 2026-10-26). Past the cap with the host
+//!   saturated too (the host-budget verdict), a create that is no person's and
+//!   not forced, and that no peer took, is refused naming where to start it
+//!   ([`holds_saturated`], 2026-11-29: gcp-codex-lane-11 at load 148 on 8 cores). A create whose client asks (`_meta.acpmux.placeRedirect`) starts on
 //!   that peer instead (`admission_redirect.rs`), and here, warned, when it cannot.
 //!   The registry is `FLEET_REGISTRY` when set,
 //!   else the first that exists of `~/.ssh/config.d/fleet-registry.json` (the
@@ -103,6 +105,54 @@ impl OverCap {
             self.live, self.max
         )
     }
+}
+
+/// Set to `0` to start an over-cap create on a saturated host here, warned, as before.
+pub const SATURATED_HOLD_ENV: &str = "ACPMUX_SATURATED_HOLD";
+
+/// Whether a create past this host's cap is refused because the host is saturated too
+/// (2026-11-29, interim-coord-2: gcp-codex-lane-11, 8 cores and 30 GB, carried 64 sessions at
+/// load 105-148 with 1 GB available and a 3.4 GB rustc; the lane-death detector called
+/// nat-punch-direct dead because the box was too loaded to answer, while each start there read
+/// "at its cap of 4 ... started anyway, as a cap only warns"). Leo, 2026-11-25: "we can't
+/// afford to have like a single machine get overloaded because we place too many lanes on
+/// them". `busy`: the host-budget verdict reads it saturated, so a count alone on a calm host
+/// still only warns (Leo, 2026-11-19: "just look at the CPU, look at the RAM"), as lane-place's
+/// `hold_pressure` holds the same host for an automatic pick. Never held: a person's own start,
+/// a forced one (`--force-admit`), or one that went to a peer or took a filler's room (`moved`).
+/// `SATURATED_HOLD_ENV` `0` turns it off.
+pub(crate) fn holds_saturated(
+    busy: bool,
+    ask: &Ask<'_>,
+    moved: bool,
+    env: impl Fn(&str) -> Option<String>,
+) -> bool {
+    busy && !moved
+        && !ask.person
+        && !(ask.force && ask.can_force)
+        && env(SATURATED_HOLD_ENV).is_none_or(|v| v.trim() != "0")
+}
+
+/// The refusal of [`holds_saturated`], naming where to start instead.
+fn saturated_refusal(
+    over: &OverCap,
+    why: &str,
+    suggested: Option<&str>,
+    scaling: bool,
+) -> RpcError {
+    let host = super::start_gate::host_label();
+    let next = match suggested {
+        Some(peer) => format!("Next: start it on {peer} (`acpmux new --machine {peer}`), or `--machine auto`."),
+        None if scaling => "Next: a machine is being added to the fleet; start it with `--machine auto` once it joins, or in cmux Cloud.".into(),
+        None => "Next: start it with `--machine auto`, or in cmux Cloud; no connected host has room.".into(),
+    };
+    let message = format!(
+        "new session refused: {host} has {} live sessions, past its cap of {}, and is saturated ({why}); a session here would slow the ones it has. {next} Override: acpmux new --force-admit, or {SATURATED_HOLD_ENV}=0.",
+        over.live, over.max
+    );
+    let data =
+        json!({"live": over.live, "max": over.max, "saturated": why, "suggestedHost": suggested});
+    super::subsession_guard::refusal(REASON, message, data)
 }
 
 /// What the checks read, so a test can give its own.
@@ -647,6 +697,31 @@ impl Hub {
             // a peer's or a Web caller) starts here as before.
             let reason = super::admission_redirect::Reason::OverCap;
             super::admission_redirect::log("local_not_asked", reason, None, Some(ask.who));
+        }
+        // Past its cap and saturated (the host-budget verdict, not a count alone), a create
+        // nobody here asked for in person starts nowhere here: it went to a peer above, or it
+        // is refused with where to start it (`holds_saturated`).
+        if let Some(over) = verdict.over.as_ref()
+            && holds_saturated(
+                busy,
+                &ask,
+                admitted.placed.is_some() || admitted.freed.is_some(),
+                |k| std::env::var(k).ok(),
+            )
+        {
+            let suggested = peers
+                .as_ref()
+                .filter(|p| super::admission_scale_up::room_elsewhere(p).is_some())
+                .and_then(|p| p.get("pick").and_then(Value::as_str).map(str::to_owned));
+            let why = shadow.get("reason").and_then(Value::as_str).unwrap_or("saturated");
+            tracing::warn!(
+                caller = ask.who,
+                live = over.live,
+                max = over.max,
+                why,
+                "session/new refused: over its cap and saturated"
+            );
+            return Err(saturated_refusal(over, why, suggested.as_deref(), scaling_up));
         }
         admitted.warning = match (&verdict.over, &peers) {
             (Some(over), Some(peers)) => Some(self.over_cap_warning(over, peers, &ask, scaling_up)),
