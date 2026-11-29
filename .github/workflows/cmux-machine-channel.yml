@@ -501,7 +501,7 @@ jobs:
           [[ -z "$CLOUD_MACHINE_FIRST_PCT" ]] || rollout=(--rollout-pct "$(scripts/ci/cmux-machine-channel-first-pct.sh "$dir")")
           python3 scripts/ci/cmux-machine-channel.py payload --binaries-dir assets/cmux-tui --machine-path \
             --commit "$GITHUB_SHA" --committed-at "$(git show -s --format=%ct HEAD)" \
-            --download-dir "$dir/binaries" --out "$dir/payload.json" --target x86_64-unknown-linux-musl "${rollout[@]}"
+            --download-dir "$dir/binaries" --out "$dir/payload.json" --target x86_64-unknown-linux-musl ${rollout[@]+"${rollout[@]}"}
           rm -rf "$dir/binaries"
           scripts/ci/cmux-machine-channel-point.sh "$dir/payload.json" "$dir"
 
@@ -589,7 +589,7 @@ jobs:
           [[ -z "$CLOUD_MACHINE_FIRST_PCT" ]] || rollout=(--rollout-pct "$(scripts/ci/cmux-machine-channel-first-pct.sh "$dir")")
           python3 scripts/ci/cmux-machine-channel.py payload --binaries-dir assets/cmux-tui --machine-path \
             --commit "$GITHUB_SHA" --committed-at "$(git show -s --format=%ct HEAD)" \
-            --download-dir "$dir/binaries" --out "$dir/payload.json" "${rollout[@]}"
+            --download-dir "$dir/binaries" --out "$dir/payload.json" ${rollout[@]+"${rollout[@]}"}
           rm -rf "$dir/binaries"
           scripts/ci/cmux-machine-channel-point.sh "$dir/payload.json" "$dir"
 
