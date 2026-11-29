@@ -388,10 +388,15 @@ fn costs(bytes: u64) -> Costs {
         }
         // The stalled watcher holds at most its queue and the ring behind it (draining the queue
         // lets its forwarder refill it from the ring), and is told it lagged so it reads again.
+        // Read until the notice, or 2 s of nothing: the forwarder refills the queue as it drains,
+        // so an empty queue is not the end (a `try_recv` drain stopped short of the notice, chat
+        // x0.02 idle, run 46198219887). The lines after the notice are its catch-up from the store.
         let (mut stalled_held, mut stalled_told) = (0, false);
-        while let Ok(line) = stalled_rx.try_recv() {
+        while !stalled_told {
+            let next = tokio::time::timeout(Duration::from_secs(2), stalled_rx.recv()).await;
+            let Ok(Some(line)) = next else { break };
             stalled_held += 1;
-            stalled_told |= line.contains("_acpmux/lagged");
+            stalled_told = line.contains("_acpmux/lagged");
         }
         drop((stalled_tx, stalled_rx));
         drop(session);

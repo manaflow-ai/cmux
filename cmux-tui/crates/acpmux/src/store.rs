@@ -325,6 +325,21 @@ pub trait Store: Send + Sync {
     ) -> Result<()> {
         self.scan_back_indexed(id, after, before, skip, visit)
     }
+    /// [`Store::scan_back_checked`] when `checked`, else [`Store::scan_back_indexed`].
+    fn scan_back_read(
+        &self,
+        checked: bool,
+        id: &str,
+        after: u64,
+        before: u64,
+        skip: &dyn Fn(&[u8], &[u8]) -> bool,
+        visit: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> Result<()> {
+        match checked {
+            true => self.scan_back_checked(id, after, before, skip, visit),
+            false => self.scan_back_indexed(id, after, before, skip, visit),
+        }
+    }
     /// `scan_back` for a reader that wants only some records: a line `may_match(line, dir, kind)`
     /// is false for holds none of them, and a file store passes it without parsing it (a store
     /// that holds parsed records may ignore it; `visit` still decides on the rest). A subagent

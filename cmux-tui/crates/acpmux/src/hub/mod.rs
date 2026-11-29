@@ -2475,7 +2475,7 @@ impl Hub {
         self.catch_up_locked(session, false);
     }
 
-    pub(super) fn catch_up_locked(&self, session: &Session, checked: bool) {
+    fn catch_up_locked(&self, session: &Session, checked: bool) {
         // Once: every caller holds `append_lock`. Marked only once the tail is counted, since
         // `scan_events` reads the mark without that lock (review of #36022, finding 1).
         if session.caught_up.load(Ordering::SeqCst) {
@@ -2486,22 +2486,22 @@ impl Hub {
         let after =
             session.meta.lock().unwrap_or_else(|e| e.into_inner()).harness_failures.through_seq;
         let mut results = Vec::new();
-        // Under the append lock: `turn_result` is indexed, so a chat whose results are all
-        // failures reads only the index copies back, not its whole log.
-        let skip = |dir: &[u8], kind: &[u8]| dir != b"mux" || kind != b"turn_result";
-        let mut visit = |record: EventRecord| {
-            let success =
-                record.msg["status"] == "completed" && record.msg["stopReason"] != "cancelled";
-            results.push(record);
-            // A success settles everything before it; the bounded window settles the rest
-            // (a streak older than it reads as starting at the window's oldest result).
-            !success && results.len() < crate::session_liveness::RESTORE_RESULTS
-        };
-        let restored = if checked {
-            self.store.scan_back_checked(&session.id, after, u64::MAX, &skip, &mut visit)
-        } else {
-            self.store.scan_back_indexed(&session.id, after, u64::MAX, &skip, &mut visit)
-        };
+        // Under the append lock; `turn_result` is indexed: an all-failure chat reads its copies.
+        let restored = self.store.scan_back_read(
+            checked,
+            &session.id,
+            after,
+            u64::MAX,
+            &|dir, kind| dir != b"mux" || kind != b"turn_result",
+            &mut |record| {
+                let success =
+                    record.msg["status"] == "completed" && record.msg["stopReason"] != "cancelled";
+                results.push(record);
+                // A success settles everything before it; the bounded window settles the rest
+                // (a streak older than it reads as starting at the window's oldest result).
+                !success && results.len() < crate::session_liveness::RESTORE_RESULTS
+            },
+        );
         let rebuilt = restored.is_ok() && !results.is_empty();
         if rebuilt {
             let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
