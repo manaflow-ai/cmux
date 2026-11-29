@@ -3,7 +3,6 @@
 //! Chromium's `History` model, opened in WAL mode with one connection.
 //! Incognito never gets one.
 
-use std::collections::HashMap;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -884,8 +883,8 @@ fn move_aside(path: &Path) -> Result<(), HistoryError> {
 #[path = "visits_search.rs"]
 mod search;
 use search::{
-    INDEX_DRIVE_CAP, SHORT_WORD_WINDOW, URL_STATS_BUILD_SQL, URL_STATS_RESUM_SQL, URL_STATS_SQL,
-    VISITS_FTS_SQL, VISITS_TAIL_SQL, VISITS_VOCAB_SQL,
+    INDEX_DRIVE_CAP, URL_STATS_BUILD_SQL, URL_STATS_RESUM_SQL, URL_STATS_SQL, VISITS_FTS_SQL,
+    VISITS_TAIL_SQL, VISITS_VOCAB_SQL,
 };
 
 #[cfg(test)]

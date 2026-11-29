@@ -7,6 +7,7 @@
 use proptest::prelude::*;
 use rusqlite::types::Value as Sql;
 
+use super::search::SHORT_WORD_WINDOW;
 use super::*;
 
 /// The query `visits_matching_with_actor` ran before the index.
