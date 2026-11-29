@@ -8,7 +8,8 @@ skipped and deploy-production never ran: production's relay fell hours behind st
 It now restores the compiled dependencies cloud-journey-pr.yml's `seed` saves to R2. That only hits when
 both jobs compute the same key, which hashes the CARGO_PROFILE_* and CARGO_INCREMENTAL variables the
 workflow sets (scripts/cmux-next/cloud-journey-cargo-key.sh). migrate-journey-pr.yml's `migrate` built cold too
-(13m58s of a run the 50-minute timeout cancelled, run 45899973376) and restores the same cache. This pins, for
+(13m58s of a run the 50-minute timeout cancelled, run 45899973376) and restores the same cache, as does
+repro-capsule-journey.yml's `replay` (27-34 min cold, job 141232416601 cancelled at its 50-minute bound). This pins, for
 each consumer in CONSUMERS:
 - the job keys with that script and restores the target and registry before it builds;
 - its effective profile env equals the env `seed` builds with, so a change to one cannot quietly miss;
@@ -42,7 +43,11 @@ def profile_env(document: dict, job: str) -> dict[str, str]:
 
 
 # (workflow, job) pairs that restore the cargo build cloud-journey-pr.yml's `seed` saves.
-CONSUMERS = [("cloudflare-relay.yml", "build-journey-cmux"), ("migrate-journey-pr.yml", "migrate")]
+CONSUMERS = [
+    ("cloudflare-relay.yml", "build-journey-cmux"),
+    ("migrate-journey-pr.yml", "migrate"),
+    ("repro-capsule-journey.yml", "replay"),
+]
 
 
 def main() -> int:
