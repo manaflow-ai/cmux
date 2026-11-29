@@ -370,7 +370,7 @@ async fn history(
 /// no folder, or one that is no git work tree with a commit.
 fn folder(mux: &Mux, session: &str) -> Result<(Value, Option<Repo>), &'static str> {
     use crate::server::agent_session_attach::agent_session_link::AcpmuxLink;
-    let socket = mux.control_clients.agent_sessions.socket().ok_or("share.refused")?;
+    let socket = mux.control_clients().agent_sessions.socket().ok_or("share.refused")?;
     let link = AcpmuxLink::connect(&socket, |_| {}).map_err(|_| "share.refused")?;
     let params = json!({"sessionId": session, "row": true, "waitLogs": false});
     let info = link.call("_acpmux/info", params, Duration::from_secs(5));
