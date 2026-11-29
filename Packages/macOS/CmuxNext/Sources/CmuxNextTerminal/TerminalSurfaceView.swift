@@ -581,7 +581,7 @@ public final class TerminalSurfaceView: NSView {
     var followsKeyResize: Bool {
         guard !isFollowingResizeGesture, let host = superview as? TerminalHostView else { return false }
         return host.surfaceFollowsArea
-            || ((host.aheadOfKeyResize || frameOwnership.keyResize) && frameOwnership.asksSize)
+            || frameOwnership.followsKeyResize(hostMark: host.aheadOfKeyResize)
     }
 
     /// The grid Ghostty fits to the size it was given; nil when no whole cell fits.
