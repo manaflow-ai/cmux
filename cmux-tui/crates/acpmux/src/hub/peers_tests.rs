@@ -463,6 +463,7 @@ async fn a_removed_peer_cannot_be_reinserted_by_a_paused_notice() {
                     session: changed,
                     kind: "status".into(),
                     seq: 2,
+                    earlier: Vec::new(),
                 },
             );
         })
@@ -500,6 +501,7 @@ async fn a_removed_peer_cannot_be_reinserted_by_a_paused_notice() {
                     session: changed,
                     kind: "status".into(),
                     seq: 3,
+                    earlier: Vec::new(),
                 },
             );
         })

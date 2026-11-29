@@ -1400,6 +1400,7 @@ fn the_hub_keeps_a_down_peers_records_and_pages_and_purges_drop_them() {
         session: json!({"sessionId": "m1"}),
         kind: "purged".into(),
         seq: 5,
+        earlier: Vec::new(),
     };
     hub.apply_peer_notice(PEER, peer.generation, purged);
     hub.capture_peer_page(
@@ -1425,7 +1426,12 @@ fn the_hub_keeps_a_down_peers_records_and_pages_and_purges_drop_them() {
     );
     hub.peer_snapshots.flush_now();
     assert!(path("m2").exists());
-    let changed = PeerNotice::SessionChanged { session: m2(43), kind: "created".into(), seq: 6 };
+    let changed = PeerNotice::SessionChanged {
+        session: m2(43),
+        kind: "created".into(),
+        seq: 6,
+        earlier: Vec::new(),
+    };
     hub.apply_peer_notice(PEER, peer.generation, changed);
     hub.peer_snapshots.flush_now();
     assert!(!path("m2").exists());

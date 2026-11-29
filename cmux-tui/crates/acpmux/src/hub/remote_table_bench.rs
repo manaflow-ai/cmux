@@ -106,7 +106,12 @@ fn notices_round(hub: &Hub, peer: &Peer, busy: bool, round: usize) -> Round {
             hub.apply_peer_notice(
                 &peer.name,
                 peer.generation,
-                PeerNotice::SessionChanged { session, kind: "status".into(), seq: 0 },
+                PeerNotice::SessionChanged {
+                    session,
+                    kind: "status".into(),
+                    seq: 0,
+                    earlier: Vec::new(),
+                },
             );
             took.push(t.elapsed());
         }
@@ -185,7 +190,12 @@ fn a_peer_notice_lands_while_a_reader_is_parked_mid_walk() {
             hub.apply_peer_notice(
                 &peer.name,
                 peer.generation,
-                PeerNotice::SessionChanged { session, kind: "status".into(), seq: 0 },
+                PeerNotice::SessionChanged {
+                    session,
+                    kind: "status".into(),
+                    seq: 0,
+                    earlier: Vec::new(),
+                },
             );
             landed_tx.send(()).unwrap();
         });

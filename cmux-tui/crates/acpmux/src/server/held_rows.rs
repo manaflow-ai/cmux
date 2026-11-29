@@ -221,3 +221,7 @@ pub(super) fn row_notice(
     params.insert("listSeq".into(), list_seq.into());
     Value::Object(params)
 }
+
+#[cfg(test)]
+#[path = "held_rows_tests.rs"]
+mod tests;

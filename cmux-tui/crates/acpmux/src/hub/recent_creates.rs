@@ -76,7 +76,12 @@ impl Hub {
         self.apply_peer_notice_rows(
             host,
             peer.generation,
-            crate::peer::PeerNotice::SessionChanged { session, kind: "created".into(), seq: 0 },
+            crate::peer::PeerNotice::SessionChanged {
+                session,
+                kind: "created".into(),
+                seq: 0,
+                earlier: Vec::new(),
+            },
         );
     }
 

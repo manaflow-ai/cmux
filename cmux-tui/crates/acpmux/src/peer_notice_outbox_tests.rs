@@ -13,6 +13,7 @@ fn changed(session: &str, kind: &str, seq: u64) -> Item {
         session: json!({"sessionId": session}),
         kind: kind.into(),
         seq,
+        earlier: Vec::new(),
     };
     ("box".into(), 1, notice)
 }
@@ -63,6 +64,28 @@ async fn a_held_hub_never_holds_the_link_and_order_survives_the_merge() {
     }
     let want = ["c:a:1", "c:b:3", "c:a:4", "n:1", "c:a:5", "c:a:6", "c:a:7", "c:a:9", "n:2"];
     assert_eq!(got, want);
+}
+
+/// A change that supersedes a waiting one takes on the changes that one carried
+/// (`PeerNotice::SessionChanged::earlier`, a peer's held turn-opening rows): each is still
+/// announced, ahead of it.
+#[tokio::test]
+async fn a_merged_change_keeps_the_kinds_the_one_it_replaced_carried() {
+    let (hub, mut rx) = mpsc::channel(1);
+    let outbox = NoticeOutbox::new(hub, scope());
+    let mut carrying = changed("a", "status", 3);
+    if let PeerNotice::SessionChanged { earlier, .. } = &mut carrying.2 {
+        *earlier = vec![("user_message".into(), 1), ("turn_started".into(), 2)];
+    }
+    for item in [changed("z", "status", 0), carrying, changed("a", "status", 4)] {
+        outbox.send(item).now_or_never().expect("never waits").expect("the hub is up");
+    }
+    assert_eq!(outbox.backlog(), 1);
+    assert_eq!(tag(&rx.recv().await.unwrap()), "c:z:0");
+    let (_, _, last) = rx.recv().await.unwrap();
+    let PeerNotice::SessionChanged { seq, earlier, .. } = last else { panic!("{last:?}") };
+    assert_eq!(seq, 4);
+    assert_eq!(earlier, vec![("user_message".into(), 1), ("turn_started".into(), 2)]);
 }
 
 /// Thousands of changes to a few rows while the hub is held cost a backlog of a few notices.

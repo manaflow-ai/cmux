@@ -1170,7 +1170,7 @@ impl Hub {
                     // Its live asks that came before this list.
                     self.release_held_peer_asks(&peer, generation);
                 }
-                PeerNotice::SessionChanged { session, kind, seq } => {
+                PeerNotice::SessionChanged { session, kind, seq, earlier } => {
                     let Some(mux_id) =
                         session.get("sessionId").and_then(Value::as_str).map(str::to_owned)
                     else {
@@ -1233,6 +1233,8 @@ impl Hub {
                     else {
                         return;
                     };
+                    // The changes the peer sent with it, each announced with its row.
+                    change.earlier = earlier;
                     {
                         #[cfg(test)]
                         self.pause_after_peer_session_projection_for_test();

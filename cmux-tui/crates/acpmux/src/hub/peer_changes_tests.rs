@@ -54,7 +54,12 @@ fn round(peers: &[Arc<Peer>], turn: usize) -> Vec<(String, u64, PeerNotice)> {
                 (
                     p.name.clone(),
                     p.generation,
-                    PeerNotice::SessionChanged { session, kind: "status".into(), seq: 0 },
+                    PeerNotice::SessionChanged {
+                        session,
+                        kind: "status".into(),
+                        seq: 0,
+                        earlier: Vec::new(),
+                    },
                 )
             })
         })
@@ -112,6 +117,7 @@ fn a_purge_or_a_closed_row_is_not_part_of_a_run() {
         session: json!({"sessionId": "s1"}),
         kind: "purged".into(),
         seq: 0,
+        earlier: Vec::new(),
     };
     assert!(hub.batchable_change(&peer.name, &purge).is_none());
     let mut closed = row(2, 5);
@@ -119,11 +125,26 @@ fn a_purge_or_a_closed_row_is_not_part_of_a_run() {
     hub.apply_peer_notice(
         &peer.name,
         peer.generation,
-        PeerNotice::SessionChanged { session: closed, kind: "status".into(), seq: 0 },
+        PeerNotice::SessionChanged {
+            session: closed,
+            kind: "status".into(),
+            seq: 0,
+            earlier: Vec::new(),
+        },
     );
-    let again = PeerNotice::SessionChanged { session: row(2, 6), kind: "status".into(), seq: 0 };
+    let again = PeerNotice::SessionChanged {
+        session: row(2, 6),
+        kind: "status".into(),
+        seq: 0,
+        earlier: Vec::new(),
+    };
     assert!(hub.batchable_change(&peer.name, &again).is_none(), "a closed row's change");
-    let live = PeerNotice::SessionChanged { session: row(3, 6), kind: "status".into(), seq: 0 };
+    let live = PeerNotice::SessionChanged {
+        session: row(3, 6),
+        kind: "status".into(),
+        seq: 0,
+        earlier: Vec::new(),
+    };
     assert_eq!(hub.batchable_change(&peer.name, &live), Some("s3"));
 }
 
@@ -134,12 +155,22 @@ fn a_run_skips_a_peer_instance_that_is_gone() {
         (
             peers[0].name.clone(),
             peers[0].generation + 1,
-            PeerNotice::SessionChanged { session: row(1, 9), kind: "status".into(), seq: 0 },
+            PeerNotice::SessionChanged {
+                session: row(1, 9),
+                kind: "status".into(),
+                seq: 0,
+                earlier: Vec::new(),
+            },
         ),
         (
             peers[1].name.clone(),
             peers[1].generation,
-            PeerNotice::SessionChanged { session: row(1, 9), kind: "status".into(), seq: 0 },
+            PeerNotice::SessionChanged {
+                session: row(1, 9),
+                kind: "status".into(),
+                seq: 0,
+                earlier: Vec::new(),
+            },
         ),
     ];
     let applied = hub.apply_session_changes(notices);
@@ -151,7 +182,7 @@ fn a_run_skips_a_peer_instance_that_is_gone() {
 }
 
 fn changed(session: Value, kind: &str, seq: u64) -> PeerNotice {
-    PeerNotice::SessionChanged { session, kind: kind.into(), seq }
+    PeerNotice::SessionChanged { session, kind: kind.into(), seq, earlier: Vec::new() }
 }
 
 /// A turn's changes of one session as they come in a round: whole rows, the last the turn's end.
@@ -240,4 +271,60 @@ fn an_asks_change_never_folds_into_a_later_one() {
     );
     let rows = hub.remote_sessions.read();
     assert_eq!(rows.find_mux(&p.name, "s4").unwrap().1.summary.updated_ms(), 33);
+}
+
+/// A peer's notice that carries its chat's held changes (`earlier` on the wire,
+/// `server/session_patch.rs` `EARLIER_KINDS`) announces each of them, in order, with its row,
+/// alone or folded into a run: what the peer's separate notices announced.
+#[test]
+fn a_notice_that_carries_earlier_kinds_announces_each_of_them() {
+    let carried = |seq: u64, earlier: Vec<(String, u64)>| PeerNotice::SessionChanged {
+        session: row(5, seq as usize),
+        kind: if seq == 43 { "turn_end".into() } else { "status".into() },
+        seq,
+        earlier,
+    };
+    let held = |from: u64| -> Vec<(String, u64)> {
+        ["user_message", "turn_started", "status"]
+            .iter()
+            .enumerate()
+            .map(|(i, k)| ((*k).to_owned(), from + i as u64))
+            .collect()
+    };
+    let (hub, peers) = linked();
+    let p = &peers[0];
+    let mut heard = hub.events.subscribe();
+    // Alone.
+    hub.apply_peer_notice(&p.name, p.generation, carried(43, held(40)));
+    // In a run, after a change of its session it folds into.
+    let run = vec![
+        (p.name.clone(), p.generation, carried(50, Vec::new())),
+        (p.name.clone(), p.generation, carried(54, held(51))),
+    ];
+    let applied = hub.apply_session_changes(run);
+    assert_eq!(applied.len(), 1, "one row built for the run");
+    for change in applied {
+        hub.session_change_announce(change);
+    }
+    let mut told = Vec::new();
+    while let Ok(ev) = heard.try_recv() {
+        if let Some(remote) = ev.remote.as_ref() {
+            told.push((ev.record.kind.clone(), ev.record.seq, remote.summary.updated_ms()));
+        }
+    }
+    let k = |kind: &str, seq: u64, at: u64| (kind.to_owned(), seq, at);
+    assert_eq!(
+        told,
+        [
+            k("user_message", 40, 43),
+            k("turn_started", 41, 43),
+            k("status", 42, 43),
+            k("turn_end", 43, 43),
+            k("status", 50, 54),
+            k("user_message", 51, 54),
+            k("turn_started", 52, 54),
+            k("status", 53, 54),
+            k("status", 54, 54),
+        ]
+    );
 }

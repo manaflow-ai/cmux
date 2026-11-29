@@ -148,6 +148,7 @@ async fn acp_list_page_cost() {
                         session: changed,
                         kind: "status".into(),
                         seq: id as u64,
+                        earlier: Vec::new(),
                     };
                     let generation = hub.peers.lock().unwrap()["peer-0"].generation;
                     hub.peer_notices.send(("peer-0".into(), generation, notice)).await.unwrap();
@@ -247,7 +248,12 @@ async fn a_page_after_a_change_notice_shows_that_change() {
         "tools": [{"id": "tool", "description": "x".repeat(3300)}]});
     let generation = hub.peers.lock().unwrap()[&peer].generation;
     let told = format!("{peer}/renamed");
-    let notice = PeerNotice::SessionChanged { session: renamed, kind: "name".into(), seq: 1 };
+    let notice = PeerNotice::SessionChanged {
+        session: renamed,
+        kind: "name".into(),
+        seq: 1,
+        earlier: Vec::new(),
+    };
     hub.peer_notices.send((peer, generation, notice)).await.unwrap();
     // The client has the notice of the rename before it asks for the next page.
     tokio::time::timeout(Duration::from_secs(10), async {
@@ -379,8 +385,12 @@ async fn timed_read(hub: &Arc<crate::hub::Hub>, busy: bool) -> (Duration, usize)
                 "harness": "claude", "cwd": "/work", "status": "running",
                 "updatedAt": 1_000_000 + id,
                 "tools": [{"id": "tool", "description": "x".repeat(3300)}]});
-            let notice =
-                PeerNotice::SessionChanged { session: changed, kind: "status".into(), seq: id };
+            let notice = PeerNotice::SessionChanged {
+                session: changed,
+                kind: "status".into(),
+                seq: id,
+                earlier: Vec::new(),
+            };
             let generation = hub.peers.lock().unwrap()["peer-0"].generation;
             hub.peer_notices.send(("peer-0".into(), generation, notice)).await.unwrap();
         }

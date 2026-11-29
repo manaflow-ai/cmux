@@ -35,8 +35,10 @@ pub(in crate::hub) struct SessionChange {
     row: PeerRow,
     /// The row the table took, announced once the lock is released; None when it took none.
     announced: Option<PeerRow>,
-    /// The same session's changes queued ahead of this one in its run (`kind`, `seq`), in the
-    /// order they came: announced with this row, never built or put in the table themselves.
+    /// The same session's changes queued ahead of this one in its run, and the ones its peer sent
+    /// with it (`earlier` on the wire, `server/session_patch.rs` `EARLIER_KINDS`) (`kind`,
+    /// `seq`), in the order they came: announced with this row, never built or put in the table
+    /// themselves.
     earlier: Vec<(String, u64)>,
 }
 
@@ -235,7 +237,9 @@ impl Hub {
         let mut built: Vec<SessionChange> = Vec::with_capacity(notices.len());
         for (session, earlier) in fold_session_changes(notices) {
             let (peer, generation, notice) = session;
-            let crate::peer::PeerNotice::SessionChanged { session, kind, seq } = notice else {
+            let crate::peer::PeerNotice::SessionChanged { session, kind, seq, earlier: sent } =
+                notice
+            else {
                 continue;
             };
             let Some(mux_id) = session.get("sessionId").and_then(Value::as_str).map(str::to_owned)
@@ -245,6 +249,9 @@ impl Hub {
             if let Some(mut change) =
                 self.session_change_build(&peer, generation, mux_id, session, kind, seq)
             {
+                // The folded ones came first, then the ones the peer sent with this one.
+                let mut earlier = earlier;
+                earlier.extend(sent);
                 change.earlier = earlier;
                 built.push(change);
             }
@@ -293,7 +300,9 @@ fn fold_session_changes(notices: Vec<Notice>) -> Vec<(Notice, Vec<(String, u64)>
             && folds
             && let Some((before, mut kinds)) = out.get_mut(at).and_then(Option::take)
         {
-            if let crate::peer::PeerNotice::SessionChanged { kind, seq, .. } = before.2 {
+            if let crate::peer::PeerNotice::SessionChanged { kind, seq, earlier, .. } = before.2 {
+                // The ones the peer sent with it, each before it.
+                kinds.extend(earlier);
                 kinds.push((kind, seq));
             }
             earlier = kinds;
