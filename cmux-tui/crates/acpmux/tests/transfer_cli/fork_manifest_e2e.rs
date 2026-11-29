@@ -11,6 +11,11 @@
 //!   `manifestDerives` (tool listing, Codex ask, folder record) are the same after them as
 //!   before the fork, where the parent's first start derived it.
 //!
+//! A fork into another folder is the other half (step 16): the parent's manifest holds for the
+//! parent's folder only, so the child records anew for its own (`for_fork` drops it): its
+//! `manifestTools` names the child's folder, never the parent's, the daemon records one folder
+//! more, and the parent's own record is unchanged.
+//!
 //! Leo, 2026-11-25: "Ok well we can't be letting important rfds like that take breaks unless I
 //! put in fleet wide pauses, esp when this is stuff that materially improves the app"
 use super::session_move::prompt;
@@ -82,4 +87,58 @@ async fn a_same_folder_fork_inherits_the_manifest_and_re_derives_nothing() {
     // turn: no tool listing, no Codex ask, no new folder record.
     let after = info(&mut rpc, &child).await["manifestDerives"].clone();
     assert_eq!(after, before, "the fork re-derived setup (before the fork: {before})");
+}
+
+#[tokio::test]
+async fn a_fork_into_another_folder_records_anew_and_leaves_the_parent_record() {
+    let own = json!({NAME: "a-plain-value"});
+    let daemon = Daemon::with_env("fmo", None, own, &[SWITCH], "approve-all").await;
+    let make = |name: &str| {
+        let dir = daemon.home.join(name);
+        std::fs::create_dir(&dir).unwrap();
+        dir.canonicalize().unwrap()
+    };
+    let folder = make("project");
+    let other = make("other-checkout");
+
+    let mut rpc = Rpc::connect(&daemon.socket).await;
+    let made = rpc.call("session/new", json!({"cwd": folder, "mcpServers": []})).await;
+    let parent = made["sessionId"].as_str().unwrap().to_owned();
+    rpc.call("session/prompt", prompt(&parent, "p-hi", "hi")).await;
+    manifest_with_env(&mut rpc, &parent).await;
+    let parent_tools = info(&mut rpc, &parent).await["manifestTools"].clone();
+    assert_eq!(parent_tools["folder"], json!(folder), "{parent_tools}");
+    let before = info(&mut rpc, &parent).await["manifestDerives"].clone();
+    assert_eq!(before["folderRecorded"], 1, "the first start recorded the folder: {before}");
+
+    // A fork into another folder: the parent's record holds for its own folder only.
+    let forked = rpc
+        .call("session/fork", json!({"sessionId": parent, "cwd": other, "mcpServers": []}))
+        .await;
+    let child = forked["sessionId"].as_str().expect("the fork's id").to_owned();
+    assert_ne!(child, parent);
+    rpc.call("session/prompt", prompt(&child, "c-hi", "hi")).await;
+    // Its own start records its own env names...
+    manifest_with_env(&mut rpc, &child).await;
+    let child_info = info(&mut rpc, &child).await;
+    assert_eq!(child_info["cwd"], other.to_string_lossy().as_ref(), "{child_info}");
+    // ...and tool settings for its own folder, never the parent's.
+    let child_tools = child_info["manifestTools"].clone();
+    assert_eq!(
+        child_tools["folder"],
+        json!(other),
+        "the child records its own folder: {child_tools}"
+    );
+    assert_ne!(child_tools["folder"], json!(folder), "the child read the parent's record");
+
+    // The daemon recorded one folder more: the child's, anew.
+    let after = info(&mut rpc, &child).await["manifestDerives"].clone();
+    assert_eq!(
+        after["folderRecorded"].as_u64(),
+        before["folderRecorded"].as_u64().map(|n| n + 1),
+        "the fork into another folder records it once (before: {before}, after: {after})"
+    );
+    // The parent's record is unchanged by its child's.
+    let parent_after = info(&mut rpc, &parent).await["manifestTools"].clone();
+    assert_eq!(parent_after, parent_tools, "the child's record changed the parent's");
 }
