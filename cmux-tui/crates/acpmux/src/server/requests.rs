@@ -2933,7 +2933,7 @@ async fn dispatch_method(
                     "only this machine's unix socket may hold the daemon's watchdog",
                 ));
             }
-            Ok(crate::daemon::watchdog_hold_reply().await)
+            Ok(crate::daemon_pause::watchdog_hold_reply().await)
         }
         method::MUX_FELT_SNAPSHOT => {
             if !matches!(conn.origin, Origin::Local | Origin::LocalApp) {
