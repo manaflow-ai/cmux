@@ -65,18 +65,22 @@ where
 
 /// An explicit Cloud start uses the image's team plane even if the profile carries a personal key.
 /// Managed settings can outrank our settings flag, so refuse if they control provider selection.
+/// `Err` names which precondition failed (a [`hub::spawn`] refusal's `data.detail`), so a probe
+/// or a person reading the refusal can tell an image without the team plane from a host that does
+/// not resolve (cloud-start-matrix run 46175907575: every refusal read only `route.unavailable`).
 pub(crate) async fn required_team_pair<F, Fut>(
     inputs: &Inputs<'_>,
     resolves: F,
-) -> Option<[(String, String); 2]>
+) -> Result<[(String, String); 2], &'static str>
 where
     F: FnOnce(String) -> Fut,
     Fut: std::future::Future<Output = bool>,
 {
-    if !inputs.root.join("etc/cmux/agent-auth.sh").is_file()
-        || managed_provider_override(inputs.root)
-    {
-        return None;
+    if !inputs.root.join("etc/cmux/agent-auth.sh").is_file() {
+        return Err("team.agent_auth_missing");
+    }
+    if managed_provider_override(inputs.root) {
+        return Err("team.managed_provider_override");
     }
     let path = inputs.root.join("etc/cmux/model-plane.env");
     let owner = inputs.owner_cloud_image();
@@ -91,10 +95,13 @@ where
     // kept only the OpenAI pair hides the image's origin from `model_plane_var`, and every
     // explicit Cloud start refused with no route (production probe, 2026-11-28 07:45Z on).
     let origin = if owner { inputs.team_origin() } else { var("CMUX_CODEROUTER_URL") }
-        .filter(|origin| origin.starts_with("https://"))?;
+        .ok_or("team.origin_missing")?;
+    if !origin.starts_with("https://") {
+        return Err("team.origin_not_https");
+    }
     let base = var("ANTHROPIC_BASE_URL").unwrap_or_else(|| origin.clone());
     let key = var("ANTHROPIC_API_KEY").unwrap_or_else(|| PLACEHOLDER_KEY.to_owned());
-    cloud_pair(origin, base, key, resolves).await
+    cloud_pair(origin, base, key, resolves).await.ok_or("team.origin_unresolvable")
 }
 
 async fn cloud_pair<F, Fut>(
