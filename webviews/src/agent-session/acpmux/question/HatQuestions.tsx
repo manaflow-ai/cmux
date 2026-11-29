@@ -28,12 +28,14 @@
 // (App.tsx `dismissHatQuestion`, waitingAskStore.ts): it leaves the hat, while the ask itself still
 // waits where it was asked (its card, its chat, the sidebar's Needs you dot). A started chat's name
 // keeps the asker line above to itself, cut only where the pager and the × begin.
-import React, { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { type CSSProperties, useEffect, useLayoutEffect, useRef, useState, useCallback } from "react";
 import { experimentArm } from "../../../experiments/experiment";
 import { DismissButton } from "../../../ui/DismissButton";
 import { useAnswerHold } from "../answerHold";
 import { useT, type StringKey } from "../i18n";
 import { Icon } from "../icons/Icon";
+import { NeedsYouMark } from "../needsYou/NeedsYouMark";
+import { hasCutText } from "./cutText";
 import { inlineText } from "./inlineText";
 import { keepShown, type HatAnswer, type HatQuestion, type HatTag } from "./hatModel";
 import { hatQuestionsLook } from "./hatQuestions.experiment";
@@ -72,18 +74,6 @@ const REPLY = "\u0000reply";
 /// Whether the band's height transition is still running; with motion off it never starts.
 const moving = (element: HTMLElement | null) =>
   element?.getAnimations().some((animation) => animation.playState === "running") ?? false;
-
-/// The parts of a shown question that are cut to their room until More: the question (two lines),
-/// the line under it, and who asks and what about (the head's room).
-const CUT_TEXT =
-  ".acpmux-hat-questions__prompt, .acpmux-hat-questions__detail, .acpmux-hat-questions__who, .acpmux-hat-questions__about";
-
-/// Whether any of `question`'s cut parts runs past its room.
-export function hasCutText(question: HTMLElement): boolean {
-  return Array.from(question.querySelectorAll<HTMLElement>(CUT_TEXT)).some(
-    (part) => part.scrollHeight > part.clientHeight + 1 || part.scrollWidth > part.clientWidth + 1,
-  );
-}
 
 /// Where a started chat's question puts its reply field (the gallery compares them): on its own line
 /// under the choices (shipped), at the end of the choices' line, or behind a Reply button.
@@ -439,7 +429,7 @@ export function HatQuestions({
         >
           {folded ? (
             <button type="button" className="acpmux-hat-questions__chip" onClick={() => setOpen(true)}>
-              <span className="acpmux-hat-questions__mark" aria-hidden="true" />
+              <NeedsYouMark size={12} className="acpmux-hat-questions__mark" />
               <span>{t("hat.questions.position", { n: index + 1, total: drawn.length })}</span>
               <Icon name="disclosure.expanded" size={12} />
             </button>
@@ -452,7 +442,7 @@ export function HatQuestions({
               data-whole={whole || undefined}
             >
               <div className="acpmux-hat-questions__head">
-                <span className="acpmux-hat-questions__mark" aria-hidden="true" />
+                <NeedsYouMark className="acpmux-hat-questions__mark" />
                 {shown.tag && <span className="acpmux-hat-questions__tag">{t(TAG_KEY[shown.tag])}</span>}
                 {shown.who && <span className="acpmux-hat-questions__who">{shown.who}</span>}
                 {shown.about && <span className="acpmux-hat-questions__about">{inlineText(shown.about)}</span>}

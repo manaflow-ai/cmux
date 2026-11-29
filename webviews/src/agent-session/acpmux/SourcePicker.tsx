@@ -300,6 +300,7 @@ export function SourcePicker({
       flip={false}
       className="acpmux-add-project-palette ui-glass-material"
       hostGlass={false}
+      data-page-glass="the centered project palette draws its own ui-glass-material; its pages change its height, which the App's glass cannot follow"
       initialFocus={false}
       finalFocus={finalFocus}
     >
@@ -526,6 +527,8 @@ function githubRows(
 
   if (ready && !state.error && typed && !repos.length && state.truncated)
     repos.push({ id: "\0search", label: t("composer.githubSearchOnReturn"), onAction: () => github.onSearch(typed) });
+  // \0more, \0addAccount and \0connection open GitHub's page: the native palette steps aside for it and comes back
+  // on this page (ProjectPaletteBridge.opensGitHub, cmux#55104), so keep these ids in step with it.
   const chooseMore =
     ready && !state.error && !state.connecting && !state.status?.connecting
       ? { id: "\0more", label: t("composer.githubChooseMore"), onAction: connectFor }
