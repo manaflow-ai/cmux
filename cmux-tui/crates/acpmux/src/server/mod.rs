@@ -1369,10 +1369,10 @@ pub async fn listen_unix(hub: Arc<Hub>, path: PathBuf) -> Result<()> {
 pub(crate) use unix_bind::bind_daemon_unix;
 #[cfg(unix)]
 pub use unix_bind::bind_unix;
-#[cfg(unix)]
-pub(crate) use unix_bind::{peer_uid_allowed, stream_peer_uid};
 #[cfg(all(test, unix))]
 use unix_bind::tighten_socket_dir;
+#[cfg(unix)]
+pub(crate) use unix_bind::{peer_uid_allowed, stream_peer_uid};
 
 #[cfg_attr(not(any(feature = "tailnet", feature = "hub-carrier")), allow(unused_imports))]
 pub(crate) use crate::accept_errors::accept_ends_listener;
