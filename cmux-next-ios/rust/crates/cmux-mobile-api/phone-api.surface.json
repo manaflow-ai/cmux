@@ -3295,8 +3295,70 @@
         "required": true
       },
       "/entity/tabs/*/end": {
-        "ty": "json",
+        "ty": "object",
         "nullable": true
+      },
+      "/entity/tabs/*/end/cause": {
+        "ty": "object"
+      },
+      "/entity/tabs/*/end/cause/panicked": {
+        "ty": "boolean",
+        "required": true
+      },
+      "/entity/tabs/*/end/cause/sender_name": {
+        "ty": "string"
+      },
+      "/entity/tabs/*/end/cause/sender_pid": {
+        "ty": "int64",
+        "nullable": true
+      },
+      "/entity/tabs/*/end/cause/signal": {
+        "ty": "string"
+      },
+      "/entity/tabs/*/end/code": {
+        "ty": "int32"
+      },
+      "/entity/tabs/*/end/core_dumped": {
+        "ty": "boolean"
+      },
+      "/entity/tabs/*/end/detail": {
+        "ty": "string"
+      },
+      "/entity/tabs/*/end/kind": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "exited",
+          "host_lost",
+          "launch_failed",
+          "signaled"
+        ]
+      },
+      "/entity/tabs/*/end/launch_failure": {
+        "ty": "enum",
+        "values": [
+          "pty_capacity_exhausted"
+        ]
+      },
+      "/entity/tabs/*/end/reason": {
+        "ty": "enum",
+        "values": [
+          "dead_before_adoption",
+          "died_during_adoption",
+          "died_without_exit_status",
+          "incarnation_mismatch",
+          "missing_exit_receipt",
+          "missing_record",
+          "other",
+          "owner_gone",
+          "restart_exhausted",
+          "restart_failed",
+          "session_shutdown",
+          "unadoptable_host_ended"
+        ]
+      },
+      "/entity/tabs/*/end/signal": {
+        "ty": "int32"
       },
       "/entity/tabs/*/favicon_url": {
         "ty": "string",
@@ -3680,8 +3742,70 @@
         "required": true
       },
       "/entity/tabs/*/end": {
-        "ty": "json",
+        "ty": "object",
         "nullable": true
+      },
+      "/entity/tabs/*/end/cause": {
+        "ty": "object"
+      },
+      "/entity/tabs/*/end/cause/panicked": {
+        "ty": "boolean",
+        "required": true
+      },
+      "/entity/tabs/*/end/cause/sender_name": {
+        "ty": "string"
+      },
+      "/entity/tabs/*/end/cause/sender_pid": {
+        "ty": "int64",
+        "nullable": true
+      },
+      "/entity/tabs/*/end/cause/signal": {
+        "ty": "string"
+      },
+      "/entity/tabs/*/end/code": {
+        "ty": "int32"
+      },
+      "/entity/tabs/*/end/core_dumped": {
+        "ty": "boolean"
+      },
+      "/entity/tabs/*/end/detail": {
+        "ty": "string"
+      },
+      "/entity/tabs/*/end/kind": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "exited",
+          "host_lost",
+          "launch_failed",
+          "signaled"
+        ]
+      },
+      "/entity/tabs/*/end/launch_failure": {
+        "ty": "enum",
+        "values": [
+          "pty_capacity_exhausted"
+        ]
+      },
+      "/entity/tabs/*/end/reason": {
+        "ty": "enum",
+        "values": [
+          "dead_before_adoption",
+          "died_during_adoption",
+          "died_without_exit_status",
+          "incarnation_mismatch",
+          "missing_exit_receipt",
+          "missing_record",
+          "other",
+          "owner_gone",
+          "restart_exhausted",
+          "restart_failed",
+          "session_shutdown",
+          "unadoptable_host_ended"
+        ]
+      },
+      "/entity/tabs/*/end/signal": {
+        "ty": "int32"
       },
       "/entity/tabs/*/favicon_url": {
         "ty": "string",
@@ -5103,8 +5227,70 @@
         "required": true
       },
       "/entity/panes/*/tabs/*/end": {
-        "ty": "json",
+        "ty": "object",
         "nullable": true
+      },
+      "/entity/panes/*/tabs/*/end/cause": {
+        "ty": "object"
+      },
+      "/entity/panes/*/tabs/*/end/cause/panicked": {
+        "ty": "boolean",
+        "required": true
+      },
+      "/entity/panes/*/tabs/*/end/cause/sender_name": {
+        "ty": "string"
+      },
+      "/entity/panes/*/tabs/*/end/cause/sender_pid": {
+        "ty": "int64",
+        "nullable": true
+      },
+      "/entity/panes/*/tabs/*/end/cause/signal": {
+        "ty": "string"
+      },
+      "/entity/panes/*/tabs/*/end/code": {
+        "ty": "int32"
+      },
+      "/entity/panes/*/tabs/*/end/core_dumped": {
+        "ty": "boolean"
+      },
+      "/entity/panes/*/tabs/*/end/detail": {
+        "ty": "string"
+      },
+      "/entity/panes/*/tabs/*/end/kind": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "exited",
+          "host_lost",
+          "launch_failed",
+          "signaled"
+        ]
+      },
+      "/entity/panes/*/tabs/*/end/launch_failure": {
+        "ty": "enum",
+        "values": [
+          "pty_capacity_exhausted"
+        ]
+      },
+      "/entity/panes/*/tabs/*/end/reason": {
+        "ty": "enum",
+        "values": [
+          "dead_before_adoption",
+          "died_during_adoption",
+          "died_without_exit_status",
+          "incarnation_mismatch",
+          "missing_exit_receipt",
+          "missing_record",
+          "other",
+          "owner_gone",
+          "restart_exhausted",
+          "restart_failed",
+          "session_shutdown",
+          "unadoptable_host_ended"
+        ]
+      },
+      "/entity/panes/*/tabs/*/end/signal": {
+        "ty": "int32"
       },
       "/entity/panes/*/tabs/*/favicon_url": {
         "ty": "string",
@@ -5811,8 +5997,70 @@
         "required": true
       },
       "/entity/panes/*/tabs/*/end": {
-        "ty": "json",
+        "ty": "object",
         "nullable": true
+      },
+      "/entity/panes/*/tabs/*/end/cause": {
+        "ty": "object"
+      },
+      "/entity/panes/*/tabs/*/end/cause/panicked": {
+        "ty": "boolean",
+        "required": true
+      },
+      "/entity/panes/*/tabs/*/end/cause/sender_name": {
+        "ty": "string"
+      },
+      "/entity/panes/*/tabs/*/end/cause/sender_pid": {
+        "ty": "int64",
+        "nullable": true
+      },
+      "/entity/panes/*/tabs/*/end/cause/signal": {
+        "ty": "string"
+      },
+      "/entity/panes/*/tabs/*/end/code": {
+        "ty": "int32"
+      },
+      "/entity/panes/*/tabs/*/end/core_dumped": {
+        "ty": "boolean"
+      },
+      "/entity/panes/*/tabs/*/end/detail": {
+        "ty": "string"
+      },
+      "/entity/panes/*/tabs/*/end/kind": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "exited",
+          "host_lost",
+          "launch_failed",
+          "signaled"
+        ]
+      },
+      "/entity/panes/*/tabs/*/end/launch_failure": {
+        "ty": "enum",
+        "values": [
+          "pty_capacity_exhausted"
+        ]
+      },
+      "/entity/panes/*/tabs/*/end/reason": {
+        "ty": "enum",
+        "values": [
+          "dead_before_adoption",
+          "died_during_adoption",
+          "died_without_exit_status",
+          "incarnation_mismatch",
+          "missing_exit_receipt",
+          "missing_record",
+          "other",
+          "owner_gone",
+          "restart_exhausted",
+          "restart_failed",
+          "session_shutdown",
+          "unadoptable_host_ended"
+        ]
+      },
+      "/entity/panes/*/tabs/*/end/signal": {
+        "ty": "int32"
       },
       "/entity/panes/*/tabs/*/favicon_url": {
         "ty": "string",
@@ -6519,8 +6767,70 @@
         "required": true
       },
       "/entity/panes/*/tabs/*/end": {
-        "ty": "json",
+        "ty": "object",
         "nullable": true
+      },
+      "/entity/panes/*/tabs/*/end/cause": {
+        "ty": "object"
+      },
+      "/entity/panes/*/tabs/*/end/cause/panicked": {
+        "ty": "boolean",
+        "required": true
+      },
+      "/entity/panes/*/tabs/*/end/cause/sender_name": {
+        "ty": "string"
+      },
+      "/entity/panes/*/tabs/*/end/cause/sender_pid": {
+        "ty": "int64",
+        "nullable": true
+      },
+      "/entity/panes/*/tabs/*/end/cause/signal": {
+        "ty": "string"
+      },
+      "/entity/panes/*/tabs/*/end/code": {
+        "ty": "int32"
+      },
+      "/entity/panes/*/tabs/*/end/core_dumped": {
+        "ty": "boolean"
+      },
+      "/entity/panes/*/tabs/*/end/detail": {
+        "ty": "string"
+      },
+      "/entity/panes/*/tabs/*/end/kind": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "exited",
+          "host_lost",
+          "launch_failed",
+          "signaled"
+        ]
+      },
+      "/entity/panes/*/tabs/*/end/launch_failure": {
+        "ty": "enum",
+        "values": [
+          "pty_capacity_exhausted"
+        ]
+      },
+      "/entity/panes/*/tabs/*/end/reason": {
+        "ty": "enum",
+        "values": [
+          "dead_before_adoption",
+          "died_during_adoption",
+          "died_without_exit_status",
+          "incarnation_mismatch",
+          "missing_exit_receipt",
+          "missing_record",
+          "other",
+          "owner_gone",
+          "restart_exhausted",
+          "restart_failed",
+          "session_shutdown",
+          "unadoptable_host_ended"
+        ]
+      },
+      "/entity/panes/*/tabs/*/end/signal": {
+        "ty": "int32"
       },
       "/entity/panes/*/tabs/*/favicon_url": {
         "ty": "string",
@@ -7241,8 +7551,70 @@
         "required": true
       },
       "/entity/panes/*/tabs/*/end": {
-        "ty": "json",
+        "ty": "object",
         "nullable": true
+      },
+      "/entity/panes/*/tabs/*/end/cause": {
+        "ty": "object"
+      },
+      "/entity/panes/*/tabs/*/end/cause/panicked": {
+        "ty": "boolean",
+        "required": true
+      },
+      "/entity/panes/*/tabs/*/end/cause/sender_name": {
+        "ty": "string"
+      },
+      "/entity/panes/*/tabs/*/end/cause/sender_pid": {
+        "ty": "int64",
+        "nullable": true
+      },
+      "/entity/panes/*/tabs/*/end/cause/signal": {
+        "ty": "string"
+      },
+      "/entity/panes/*/tabs/*/end/code": {
+        "ty": "int32"
+      },
+      "/entity/panes/*/tabs/*/end/core_dumped": {
+        "ty": "boolean"
+      },
+      "/entity/panes/*/tabs/*/end/detail": {
+        "ty": "string"
+      },
+      "/entity/panes/*/tabs/*/end/kind": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "exited",
+          "host_lost",
+          "launch_failed",
+          "signaled"
+        ]
+      },
+      "/entity/panes/*/tabs/*/end/launch_failure": {
+        "ty": "enum",
+        "values": [
+          "pty_capacity_exhausted"
+        ]
+      },
+      "/entity/panes/*/tabs/*/end/reason": {
+        "ty": "enum",
+        "values": [
+          "dead_before_adoption",
+          "died_during_adoption",
+          "died_without_exit_status",
+          "incarnation_mismatch",
+          "missing_exit_receipt",
+          "missing_record",
+          "other",
+          "owner_gone",
+          "restart_exhausted",
+          "restart_failed",
+          "session_shutdown",
+          "unadoptable_host_ended"
+        ]
+      },
+      "/entity/panes/*/tabs/*/end/signal": {
+        "ty": "int32"
       },
       "/entity/panes/*/tabs/*/favicon_url": {
         "ty": "string",
@@ -7955,8 +8327,70 @@
         "required": true
       },
       "/entity/end": {
-        "ty": "json",
+        "ty": "object",
         "nullable": true
+      },
+      "/entity/end/cause": {
+        "ty": "object"
+      },
+      "/entity/end/cause/panicked": {
+        "ty": "boolean",
+        "required": true
+      },
+      "/entity/end/cause/sender_name": {
+        "ty": "string"
+      },
+      "/entity/end/cause/sender_pid": {
+        "ty": "int64",
+        "nullable": true
+      },
+      "/entity/end/cause/signal": {
+        "ty": "string"
+      },
+      "/entity/end/code": {
+        "ty": "int32"
+      },
+      "/entity/end/core_dumped": {
+        "ty": "boolean"
+      },
+      "/entity/end/detail": {
+        "ty": "string"
+      },
+      "/entity/end/kind": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "exited",
+          "host_lost",
+          "launch_failed",
+          "signaled"
+        ]
+      },
+      "/entity/end/launch_failure": {
+        "ty": "enum",
+        "values": [
+          "pty_capacity_exhausted"
+        ]
+      },
+      "/entity/end/reason": {
+        "ty": "enum",
+        "values": [
+          "dead_before_adoption",
+          "died_during_adoption",
+          "died_without_exit_status",
+          "incarnation_mismatch",
+          "missing_exit_receipt",
+          "missing_record",
+          "other",
+          "owner_gone",
+          "restart_exhausted",
+          "restart_failed",
+          "session_shutdown",
+          "unadoptable_host_ended"
+        ]
+      },
+      "/entity/end/signal": {
+        "ty": "int32"
       },
       "/entity/favicon_url": {
         "ty": "string",
@@ -8263,8 +8697,70 @@
         "required": true
       },
       "/entity/end": {
-        "ty": "json",
+        "ty": "object",
         "nullable": true
+      },
+      "/entity/end/cause": {
+        "ty": "object"
+      },
+      "/entity/end/cause/panicked": {
+        "ty": "boolean",
+        "required": true
+      },
+      "/entity/end/cause/sender_name": {
+        "ty": "string"
+      },
+      "/entity/end/cause/sender_pid": {
+        "ty": "int64",
+        "nullable": true
+      },
+      "/entity/end/cause/signal": {
+        "ty": "string"
+      },
+      "/entity/end/code": {
+        "ty": "int32"
+      },
+      "/entity/end/core_dumped": {
+        "ty": "boolean"
+      },
+      "/entity/end/detail": {
+        "ty": "string"
+      },
+      "/entity/end/kind": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "exited",
+          "host_lost",
+          "launch_failed",
+          "signaled"
+        ]
+      },
+      "/entity/end/launch_failure": {
+        "ty": "enum",
+        "values": [
+          "pty_capacity_exhausted"
+        ]
+      },
+      "/entity/end/reason": {
+        "ty": "enum",
+        "values": [
+          "dead_before_adoption",
+          "died_during_adoption",
+          "died_without_exit_status",
+          "incarnation_mismatch",
+          "missing_exit_receipt",
+          "missing_record",
+          "other",
+          "owner_gone",
+          "restart_exhausted",
+          "restart_failed",
+          "session_shutdown",
+          "unadoptable_host_ended"
+        ]
+      },
+      "/entity/end/signal": {
+        "ty": "int32"
       },
       "/entity/favicon_url": {
         "ty": "string",
@@ -8571,8 +9067,70 @@
         "required": true
       },
       "/entity/end": {
-        "ty": "json",
+        "ty": "object",
         "nullable": true
+      },
+      "/entity/end/cause": {
+        "ty": "object"
+      },
+      "/entity/end/cause/panicked": {
+        "ty": "boolean",
+        "required": true
+      },
+      "/entity/end/cause/sender_name": {
+        "ty": "string"
+      },
+      "/entity/end/cause/sender_pid": {
+        "ty": "int64",
+        "nullable": true
+      },
+      "/entity/end/cause/signal": {
+        "ty": "string"
+      },
+      "/entity/end/code": {
+        "ty": "int32"
+      },
+      "/entity/end/core_dumped": {
+        "ty": "boolean"
+      },
+      "/entity/end/detail": {
+        "ty": "string"
+      },
+      "/entity/end/kind": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "exited",
+          "host_lost",
+          "launch_failed",
+          "signaled"
+        ]
+      },
+      "/entity/end/launch_failure": {
+        "ty": "enum",
+        "values": [
+          "pty_capacity_exhausted"
+        ]
+      },
+      "/entity/end/reason": {
+        "ty": "enum",
+        "values": [
+          "dead_before_adoption",
+          "died_during_adoption",
+          "died_without_exit_status",
+          "incarnation_mismatch",
+          "missing_exit_receipt",
+          "missing_record",
+          "other",
+          "owner_gone",
+          "restart_exhausted",
+          "restart_failed",
+          "session_shutdown",
+          "unadoptable_host_ended"
+        ]
+      },
+      "/entity/end/signal": {
+        "ty": "int32"
       },
       "/entity/favicon_url": {
         "ty": "string",
@@ -8875,8 +9433,70 @@
         "required": true
       },
       "/entity/end": {
-        "ty": "json",
+        "ty": "object",
         "nullable": true
+      },
+      "/entity/end/cause": {
+        "ty": "object"
+      },
+      "/entity/end/cause/panicked": {
+        "ty": "boolean",
+        "required": true
+      },
+      "/entity/end/cause/sender_name": {
+        "ty": "string"
+      },
+      "/entity/end/cause/sender_pid": {
+        "ty": "int64",
+        "nullable": true
+      },
+      "/entity/end/cause/signal": {
+        "ty": "string"
+      },
+      "/entity/end/code": {
+        "ty": "int32"
+      },
+      "/entity/end/core_dumped": {
+        "ty": "boolean"
+      },
+      "/entity/end/detail": {
+        "ty": "string"
+      },
+      "/entity/end/kind": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "exited",
+          "host_lost",
+          "launch_failed",
+          "signaled"
+        ]
+      },
+      "/entity/end/launch_failure": {
+        "ty": "enum",
+        "values": [
+          "pty_capacity_exhausted"
+        ]
+      },
+      "/entity/end/reason": {
+        "ty": "enum",
+        "values": [
+          "dead_before_adoption",
+          "died_during_adoption",
+          "died_without_exit_status",
+          "incarnation_mismatch",
+          "missing_exit_receipt",
+          "missing_record",
+          "other",
+          "owner_gone",
+          "restart_exhausted",
+          "restart_failed",
+          "session_shutdown",
+          "unadoptable_host_ended"
+        ]
+      },
+      "/entity/end/signal": {
+        "ty": "int32"
       },
       "/entity/favicon_url": {
         "ty": "string",
@@ -10010,8 +10630,70 @@
         "required": true
       },
       "/entity/screens/*/panes/*/tabs/*/end": {
-        "ty": "json",
+        "ty": "object",
         "nullable": true
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/cause": {
+        "ty": "object"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/cause/panicked": {
+        "ty": "boolean",
+        "required": true
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/cause/sender_name": {
+        "ty": "string"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/cause/sender_pid": {
+        "ty": "int64",
+        "nullable": true
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/cause/signal": {
+        "ty": "string"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/code": {
+        "ty": "int32"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/core_dumped": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/detail": {
+        "ty": "string"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/kind": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "exited",
+          "host_lost",
+          "launch_failed",
+          "signaled"
+        ]
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/launch_failure": {
+        "ty": "enum",
+        "values": [
+          "pty_capacity_exhausted"
+        ]
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/reason": {
+        "ty": "enum",
+        "values": [
+          "dead_before_adoption",
+          "died_during_adoption",
+          "died_without_exit_status",
+          "incarnation_mismatch",
+          "missing_exit_receipt",
+          "missing_record",
+          "other",
+          "owner_gone",
+          "restart_exhausted",
+          "restart_failed",
+          "session_shutdown",
+          "unadoptable_host_ended"
+        ]
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/signal": {
+        "ty": "int32"
       },
       "/entity/screens/*/panes/*/tabs/*/favicon_url": {
         "ty": "string",
@@ -10860,8 +11542,70 @@
         "required": true
       },
       "/entity/screens/*/panes/*/tabs/*/end": {
-        "ty": "json",
+        "ty": "object",
         "nullable": true
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/cause": {
+        "ty": "object"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/cause/panicked": {
+        "ty": "boolean",
+        "required": true
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/cause/sender_name": {
+        "ty": "string"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/cause/sender_pid": {
+        "ty": "int64",
+        "nullable": true
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/cause/signal": {
+        "ty": "string"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/code": {
+        "ty": "int32"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/core_dumped": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/detail": {
+        "ty": "string"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/kind": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "exited",
+          "host_lost",
+          "launch_failed",
+          "signaled"
+        ]
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/launch_failure": {
+        "ty": "enum",
+        "values": [
+          "pty_capacity_exhausted"
+        ]
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/reason": {
+        "ty": "enum",
+        "values": [
+          "dead_before_adoption",
+          "died_during_adoption",
+          "died_without_exit_status",
+          "incarnation_mismatch",
+          "missing_exit_receipt",
+          "missing_record",
+          "other",
+          "owner_gone",
+          "restart_exhausted",
+          "restart_failed",
+          "session_shutdown",
+          "unadoptable_host_ended"
+        ]
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/signal": {
+        "ty": "int32"
       },
       "/entity/screens/*/panes/*/tabs/*/favicon_url": {
         "ty": "string",
@@ -11710,8 +12454,70 @@
         "required": true
       },
       "/entity/screens/*/panes/*/tabs/*/end": {
-        "ty": "json",
+        "ty": "object",
         "nullable": true
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/cause": {
+        "ty": "object"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/cause/panicked": {
+        "ty": "boolean",
+        "required": true
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/cause/sender_name": {
+        "ty": "string"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/cause/sender_pid": {
+        "ty": "int64",
+        "nullable": true
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/cause/signal": {
+        "ty": "string"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/code": {
+        "ty": "int32"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/core_dumped": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/detail": {
+        "ty": "string"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/kind": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "exited",
+          "host_lost",
+          "launch_failed",
+          "signaled"
+        ]
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/launch_failure": {
+        "ty": "enum",
+        "values": [
+          "pty_capacity_exhausted"
+        ]
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/reason": {
+        "ty": "enum",
+        "values": [
+          "dead_before_adoption",
+          "died_during_adoption",
+          "died_without_exit_status",
+          "incarnation_mismatch",
+          "missing_exit_receipt",
+          "missing_record",
+          "other",
+          "owner_gone",
+          "restart_exhausted",
+          "restart_failed",
+          "session_shutdown",
+          "unadoptable_host_ended"
+        ]
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/signal": {
+        "ty": "int32"
       },
       "/entity/screens/*/panes/*/tabs/*/favicon_url": {
         "ty": "string",
@@ -12560,8 +13366,70 @@
         "required": true
       },
       "/entity/screens/*/panes/*/tabs/*/end": {
-        "ty": "json",
+        "ty": "object",
         "nullable": true
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/cause": {
+        "ty": "object"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/cause/panicked": {
+        "ty": "boolean",
+        "required": true
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/cause/sender_name": {
+        "ty": "string"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/cause/sender_pid": {
+        "ty": "int64",
+        "nullable": true
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/cause/signal": {
+        "ty": "string"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/code": {
+        "ty": "int32"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/core_dumped": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/detail": {
+        "ty": "string"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/kind": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "exited",
+          "host_lost",
+          "launch_failed",
+          "signaled"
+        ]
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/launch_failure": {
+        "ty": "enum",
+        "values": [
+          "pty_capacity_exhausted"
+        ]
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/reason": {
+        "ty": "enum",
+        "values": [
+          "dead_before_adoption",
+          "died_during_adoption",
+          "died_without_exit_status",
+          "incarnation_mismatch",
+          "missing_exit_receipt",
+          "missing_record",
+          "other",
+          "owner_gone",
+          "restart_exhausted",
+          "restart_failed",
+          "session_shutdown",
+          "unadoptable_host_ended"
+        ]
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/signal": {
+        "ty": "int32"
       },
       "/entity/screens/*/panes/*/tabs/*/favicon_url": {
         "ty": "string",
@@ -13410,8 +14278,70 @@
         "required": true
       },
       "/entity/screens/*/panes/*/tabs/*/end": {
-        "ty": "json",
+        "ty": "object",
         "nullable": true
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/cause": {
+        "ty": "object"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/cause/panicked": {
+        "ty": "boolean",
+        "required": true
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/cause/sender_name": {
+        "ty": "string"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/cause/sender_pid": {
+        "ty": "int64",
+        "nullable": true
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/cause/signal": {
+        "ty": "string"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/code": {
+        "ty": "int32"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/core_dumped": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/detail": {
+        "ty": "string"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/kind": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "exited",
+          "host_lost",
+          "launch_failed",
+          "signaled"
+        ]
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/launch_failure": {
+        "ty": "enum",
+        "values": [
+          "pty_capacity_exhausted"
+        ]
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/reason": {
+        "ty": "enum",
+        "values": [
+          "dead_before_adoption",
+          "died_during_adoption",
+          "died_without_exit_status",
+          "incarnation_mismatch",
+          "missing_exit_receipt",
+          "missing_record",
+          "other",
+          "owner_gone",
+          "restart_exhausted",
+          "restart_failed",
+          "session_shutdown",
+          "unadoptable_host_ended"
+        ]
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/signal": {
+        "ty": "int32"
       },
       "/entity/screens/*/panes/*/tabs/*/favicon_url": {
         "ty": "string",
@@ -14238,8 +15168,70 @@
         "required": true
       },
       "/entity/screens/*/panes/*/tabs/*/end": {
-        "ty": "json",
+        "ty": "object",
         "nullable": true
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/cause": {
+        "ty": "object"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/cause/panicked": {
+        "ty": "boolean",
+        "required": true
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/cause/sender_name": {
+        "ty": "string"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/cause/sender_pid": {
+        "ty": "int64",
+        "nullable": true
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/cause/signal": {
+        "ty": "string"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/code": {
+        "ty": "int32"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/core_dumped": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/detail": {
+        "ty": "string"
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/kind": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "exited",
+          "host_lost",
+          "launch_failed",
+          "signaled"
+        ]
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/launch_failure": {
+        "ty": "enum",
+        "values": [
+          "pty_capacity_exhausted"
+        ]
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/reason": {
+        "ty": "enum",
+        "values": [
+          "dead_before_adoption",
+          "died_during_adoption",
+          "died_without_exit_status",
+          "incarnation_mismatch",
+          "missing_exit_receipt",
+          "missing_record",
+          "other",
+          "owner_gone",
+          "restart_exhausted",
+          "restart_failed",
+          "session_shutdown",
+          "unadoptable_host_ended"
+        ]
+      },
+      "/entity/screens/*/panes/*/tabs/*/end/signal": {
+        "ty": "int32"
       },
       "/entity/screens/*/panes/*/tabs/*/favicon_url": {
         "ty": "string",
@@ -30695,8 +31687,70 @@
         "required": true
       },
       "/data/changed/*/screens/*/panes/*/tabs/*/end": {
-        "ty": "json",
+        "ty": "object",
         "nullable": true
+      },
+      "/data/changed/*/screens/*/panes/*/tabs/*/end/cause": {
+        "ty": "object"
+      },
+      "/data/changed/*/screens/*/panes/*/tabs/*/end/cause/panicked": {
+        "ty": "boolean",
+        "required": true
+      },
+      "/data/changed/*/screens/*/panes/*/tabs/*/end/cause/sender_name": {
+        "ty": "string"
+      },
+      "/data/changed/*/screens/*/panes/*/tabs/*/end/cause/sender_pid": {
+        "ty": "int64",
+        "nullable": true
+      },
+      "/data/changed/*/screens/*/panes/*/tabs/*/end/cause/signal": {
+        "ty": "string"
+      },
+      "/data/changed/*/screens/*/panes/*/tabs/*/end/code": {
+        "ty": "int32"
+      },
+      "/data/changed/*/screens/*/panes/*/tabs/*/end/core_dumped": {
+        "ty": "boolean"
+      },
+      "/data/changed/*/screens/*/panes/*/tabs/*/end/detail": {
+        "ty": "string"
+      },
+      "/data/changed/*/screens/*/panes/*/tabs/*/end/kind": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "exited",
+          "host_lost",
+          "launch_failed",
+          "signaled"
+        ]
+      },
+      "/data/changed/*/screens/*/panes/*/tabs/*/end/launch_failure": {
+        "ty": "enum",
+        "values": [
+          "pty_capacity_exhausted"
+        ]
+      },
+      "/data/changed/*/screens/*/panes/*/tabs/*/end/reason": {
+        "ty": "enum",
+        "values": [
+          "dead_before_adoption",
+          "died_during_adoption",
+          "died_without_exit_status",
+          "incarnation_mismatch",
+          "missing_exit_receipt",
+          "missing_record",
+          "other",
+          "owner_gone",
+          "restart_exhausted",
+          "restart_failed",
+          "session_shutdown",
+          "unadoptable_host_ended"
+        ]
+      },
+      "/data/changed/*/screens/*/panes/*/tabs/*/end/signal": {
+        "ty": "int32"
       },
       "/data/changed/*/screens/*/panes/*/tabs/*/favicon_url": {
         "ty": "string",
@@ -31591,8 +32645,70 @@
         "required": true
       },
       "/data/workspaces/*/screens/*/panes/*/tabs/*/end": {
-        "ty": "json",
+        "ty": "object",
         "nullable": true
+      },
+      "/data/workspaces/*/screens/*/panes/*/tabs/*/end/cause": {
+        "ty": "object"
+      },
+      "/data/workspaces/*/screens/*/panes/*/tabs/*/end/cause/panicked": {
+        "ty": "boolean",
+        "required": true
+      },
+      "/data/workspaces/*/screens/*/panes/*/tabs/*/end/cause/sender_name": {
+        "ty": "string"
+      },
+      "/data/workspaces/*/screens/*/panes/*/tabs/*/end/cause/sender_pid": {
+        "ty": "int64",
+        "nullable": true
+      },
+      "/data/workspaces/*/screens/*/panes/*/tabs/*/end/cause/signal": {
+        "ty": "string"
+      },
+      "/data/workspaces/*/screens/*/panes/*/tabs/*/end/code": {
+        "ty": "int32"
+      },
+      "/data/workspaces/*/screens/*/panes/*/tabs/*/end/core_dumped": {
+        "ty": "boolean"
+      },
+      "/data/workspaces/*/screens/*/panes/*/tabs/*/end/detail": {
+        "ty": "string"
+      },
+      "/data/workspaces/*/screens/*/panes/*/tabs/*/end/kind": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "exited",
+          "host_lost",
+          "launch_failed",
+          "signaled"
+        ]
+      },
+      "/data/workspaces/*/screens/*/panes/*/tabs/*/end/launch_failure": {
+        "ty": "enum",
+        "values": [
+          "pty_capacity_exhausted"
+        ]
+      },
+      "/data/workspaces/*/screens/*/panes/*/tabs/*/end/reason": {
+        "ty": "enum",
+        "values": [
+          "dead_before_adoption",
+          "died_during_adoption",
+          "died_without_exit_status",
+          "incarnation_mismatch",
+          "missing_exit_receipt",
+          "missing_record",
+          "other",
+          "owner_gone",
+          "restart_exhausted",
+          "restart_failed",
+          "session_shutdown",
+          "unadoptable_host_ended"
+        ]
+      },
+      "/data/workspaces/*/screens/*/panes/*/tabs/*/end/signal": {
+        "ty": "int32"
       },
       "/data/workspaces/*/screens/*/panes/*/tabs/*/favicon_url": {
         "ty": "string",

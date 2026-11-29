@@ -21973,7 +21973,7 @@
         "end": {
           "anyOf": [
             {
-              "$ref": "#/types/daemon.JsonValue"
+              "$ref": "#/types/daemon.TerminalTabEnd"
             },
             {
               "type": "null"
@@ -22641,6 +22641,14 @@
       ],
       "type": "object"
     },
+    "daemon.TerminalEndKind": {
+      "enum": [
+        "exited",
+        "signaled",
+        "host_lost",
+        "launch_failed"
+      ]
+    },
     "daemon.TerminalEventsResult": {
       "additionalProperties": false,
       "properties": {
@@ -22746,6 +22754,22 @@
         }
       ],
       "x-tag": "kind"
+    },
+    "daemon.TerminalHostLostReason": {
+      "enum": [
+        "missing_record",
+        "incarnation_mismatch",
+        "dead_before_adoption",
+        "died_during_adoption",
+        "died_without_exit_status",
+        "missing_exit_receipt",
+        "unadoptable_host_ended",
+        "owner_gone",
+        "session_shutdown",
+        "restart_exhausted",
+        "restart_failed",
+        "other"
+      ]
     },
     "daemon.TerminalKey": {
       "enum": [
@@ -22943,6 +22967,11 @@
       ],
       "type": "object"
     },
+    "daemon.TerminalLaunchFailure": {
+      "enum": [
+        "pty_capacity_exhausted"
+      ]
+    },
     "daemon.TerminalLifecycle": {
       "enum": [
         "launching",
@@ -22951,6 +22980,34 @@
         "exited",
         "tombstoned"
       ]
+    },
+    "daemon.TerminalLossCause": {
+      "properties": {
+        "panicked": {
+          "type": "boolean"
+        },
+        "sender_name": {
+          "type": "string"
+        },
+        "sender_pid": {
+          "anyOf": [
+            {
+              "format": "int64",
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "signal": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "panicked"
+      ],
+      "type": "object"
     },
     "daemon.TerminalModifiers": {
       "additionalProperties": false,
@@ -23200,6 +23257,40 @@
         "terminal_id",
         "terminal_revision",
         "workspace_key"
+      ],
+      "type": "object"
+    },
+    "daemon.TerminalTabEnd": {
+      "properties": {
+        "cause": {
+          "$ref": "#/types/daemon.TerminalLossCause"
+        },
+        "code": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "core_dumped": {
+          "type": "boolean"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/types/daemon.TerminalEndKind"
+        },
+        "launch_failure": {
+          "$ref": "#/types/daemon.TerminalLaunchFailure"
+        },
+        "reason": {
+          "$ref": "#/types/daemon.TerminalHostLostReason"
+        },
+        "signal": {
+          "format": "int32",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "kind"
       ],
       "type": "object"
     },
