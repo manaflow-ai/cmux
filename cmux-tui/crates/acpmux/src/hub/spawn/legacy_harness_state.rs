@@ -1,6 +1,7 @@
 //! Part of `Hub`; see `hub/spawn.rs`. A session's harness state from before its root moved:
 //! copied once from `~/.cmux-harness` into the new root, never moved.
 
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 fn pi_session_for(root: &Path, agent_id: &str) -> std::io::Result<Option<PathBuf>> {
