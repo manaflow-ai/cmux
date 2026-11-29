@@ -105,6 +105,7 @@ dependencies = [
  "cmux-usage-share",
  "cmux-vault-egress",
  "cmux-wallpaper",
+ "cmux-web-route",
  "cmux-wg",
  "cmux-wire-lockstep",
  "cmux-worktree-care",
@@ -1429,6 +1430,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-app-closed-tabs"
+version = "0.1.0"
+dependencies = [
+ "cmux-window-rules",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cmux-app-feed"
 version = "0.1.0"
 dependencies = [
@@ -2130,9 +2140,11 @@ dependencies = [
 name = "cmux-design-core"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "cmux-config",
  "cmux-motion",
  "cmux-theme-tokens",
+ "plist",
  "serde",
  "serde_json",
 ]
@@ -4404,6 +4416,14 @@ dependencies = [
  "cmux-signed-envelope",
  "ring",
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cmux-web-route"
+version = "0.1.0"
+dependencies = [
+ "regex",
  "serde_json",
 ]
 

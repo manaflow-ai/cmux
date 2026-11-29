@@ -376,6 +376,7 @@ fn two_machines_putting_one_session_id_in_turn_journal_one_row_not_one_per_put()
 /// no `:`, and the app's `put-session` of each such machine was refused: "... was not saved for
 /// restore: cmux refused its record" (Leo's NIGHTLY, 2026-11-28, three lane machines).
 #[test]
+#[cfg(unix)] // ENDPOINT_HARNESS_CAPABILITIES lives in the unix-only agent_session_attach
 fn every_capability_a_daemon_advertises_is_recorded() {
     let mut registry = WorkspaceRegistry::in_memory("session-record-advertised").unwrap();
     let transport = json!({"kind":"ssh","host":"build-box"});
@@ -398,6 +399,7 @@ fn every_capability_a_daemon_advertises_is_recorded() {
 /// Cloud machine's whole advertised record is accepted, restored as written, and the resend
 /// changes nothing.
 #[test]
+#[cfg(unix)] // ENDPOINT_HARNESS_CAPABILITIES lives in the unix-only agent_session_attach
 fn cloud_machines_save_and_restore_across_an_update_handoff() {
     let mut names: Vec<&str> = crate::server::static_capabilities().into_iter().collect();
     names.extend(
