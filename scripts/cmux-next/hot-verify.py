@@ -1742,12 +1742,40 @@ def widen_sparse(tree: Path) -> None:
         git(tree, "sparse-checkout", "add", *missing)
 
 
-def tree_web_key(tree: Path) -> str | None:
-    """TREE's web source key as it is on disk, edits and untracked files included (web-bundle-key.py hashes
-    every file git sees under the bundle inputs), when CI published bundles for exactly that key; else None."""
-    script = tree / "scripts/cmux-next/web-bundle-key.py"
-    if not script.is_file():
+def clean_tree_identity(tree: Path) -> str | None:
+    """A name for what TREE's web source key reads when TREE is a git checkout with no edit and no untracked file:
+    its HEAD, its sparse patterns (a file outside them is not on disk, so not hashed) and the toolchain the key
+    names. Two trees with one identity have one key. None when anything is edited or git cannot say."""
+    if not (tree / ".git").exists():
         return None
+    try:
+        head = git(tree, "rev-parse", "--verify", "HEAD^{commit}")
+        dirty = git(tree, "status", "--porcelain", "-z", "--untracked-files=normal", "--ignore-submodules=all")
+    except (Usage, OSError, subprocess.SubprocessError):
+        return None
+    if not SHA.fullmatch(head) or dirty:
+        return None
+    sparse = git(tree, "sparse-checkout", "list", check=False) if git(
+        tree, "config", "--bool", "core.sparseCheckout", check=False) == "true" else ""
+    named = "\0".join([head, sparse, os.environ.get("CMUX_WEB_BUN_VERSION", ""),
+                       os.environ.get("CMUX_WEB_NODE_VERSION", "")])
+    return hashlib.sha256(named.encode()).hexdigest()
+
+
+def tree_source_key(tree: Path, script: Path) -> str | None:
+    """TREE's web source key, kept by clean_tree_identity: web-bundle-key.py reads every webviews file to find
+    its inputs and hashes them all (about 7-9 s on a loaded fleet Mac, 26 s warm on a lane VM's disk), and a
+    repeat `cmux app try dir:` of an unchanged checkout paid that again in its plan and again in its apply
+    (team-dev-build-swap 2026-11-28 22:01Z: retry plan 7.3 s, apply 9.1 s against a 5 s budget)."""
+    identity = clean_tree_identity(tree)
+    kept = cache_dir() / "web-tree-keys" / identity if identity else None
+    if kept is not None:
+        try:
+            value = kept.read_text().strip()
+            if re.fullmatch(r"[0-9a-f]{64}", value):
+                return value
+        except OSError:
+            pass
     try:
         done = subprocess.run([sys.executable, str(script), str(tree), "--source"], capture_output=True, text=True,
                               timeout=120)
@@ -1756,6 +1784,27 @@ def tree_web_key(tree: Path) -> str | None:
         return None
     key = (done.stdout or "").strip()
     if done.returncode != 0 or not re.fullmatch(r"[0-9a-f]{64}", key):
+        return None
+    if kept is not None:
+        try:
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(dir=kept.parent, prefix=".key.")
+            with os.fdopen(fd, "w") as out:
+                out.write(key + "\n")
+            os.replace(tmp, kept)
+        except OSError as error:
+            log(f"web source key of {tree} not kept: {error}")
+    return key
+
+
+def tree_web_key(tree: Path) -> str | None:
+    """TREE's web source key as it is on disk, edits and untracked files included (web-bundle-key.py hashes
+    every file git sees under the bundle inputs), when CI published bundles for exactly that key; else None."""
+    script = tree / "scripts/cmux-next/web-bundle-key.py"
+    if not script.is_file():
+        return None
+    key = tree_source_key(tree, script)
+    if key is None:
         return None
     return key if fetch_json(f"{WEB_BASE}/{key}/manifest.json") else None
 
