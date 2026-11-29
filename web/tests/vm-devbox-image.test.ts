@@ -1237,6 +1237,23 @@ test "$daemon_pid" = fixture
     expect(readScript("verify-devbox-image.ts")).toContain("  devboxClaudeTeamCloneCheckCommand(),");
   });
 
+  // Rebake 46248413354: the TUI websocket smoke started Claude in team mode for
+  // the work user, which wrote its team .claude.json with firstStartTime and
+  // install IDs. `clean` removed only ~/.claude.json and the seed keeps files
+  // that exist, so the settle check failed the bake. Both team configs must be
+  // removed after every bake shell and seeded fresh.
+  test("clean removes both Claude team configs so claude-onboarding seeds them fresh", () => {
+    const bake = readScript("build-devbox-freestyle.ts");
+    const steps = [...bake.matchAll(/await step\(\s*"([^"]+)"/g)].map((match) => match[1]);
+    expect(steps.indexOf("cmux-tui-websocket-smoke")).toBeLessThan(steps.indexOf("clean"));
+    expect(steps.indexOf("clean")).toBeLessThan(steps.indexOf("claude-onboarding"));
+    const clean = bake.split("\n").find((line) => line.includes('await step("clean"'))!;
+    for (const home of ["/root", "${WORK_HOME}"]) {
+      expect(clean).toContain(`${home}/.claude.json`);
+      expect(clean).toContain(`${home}/.config/cmux/claude-team/.claude.json`);
+    }
+  });
+
   test("the Claude team seed check passes on the seed and fails on the config a Claude start rewrote", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "cmux-claude-team-seed-"));
     try {

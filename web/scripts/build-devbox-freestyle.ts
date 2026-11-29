@@ -781,10 +781,13 @@ try {
   // The interactive bake probes above ran login shells for root and the work
   // user before the model-plane env was baked, so their ~/.claude.json seeds
   // lack the placeholder key approval. Replace those bake-owned seeds using
-  // the final public model env, including Claude's isolated team config home.
+  // the final public model env, including Claude's isolated team config home:
+  // a bake shell that starts Claude in team mode (the TUI websocket smoke)
+  // writes that config with per-install IDs and no `theme`, and the seed never
+  // overwrites a file, so both are removed here and seeded fresh below.
   // (The static codex config those shells wrote
   // is the same bytes on every machine and stays; the verifier checks it.)
-  await step("clean", `rm -rf /var/lib/apt/lists/* /root/.npm/_cacache ${WORK_HOME}/.npm/_cacache 2>/dev/null; rm -f /root/.claude.json ${WORK_HOME}/.claude.json; ${devboxJournalResetCommand}; sync; true`);
+  await step("clean", `rm -rf /var/lib/apt/lists/* /root/.npm/_cacache ${WORK_HOME}/.npm/_cacache 2>/dev/null; rm -f /root/.claude.json ${WORK_HOME}/.claude.json /root/.config/cmux/claude-team/.claude.json ${WORK_HOME}/.config/cmux/claude-team/.claude.json; ${devboxJournalResetCommand}; sync; true`);
   await step("claude-onboarding", `. ${VM_GUEST_MODEL_PLANE_ENV_PATH} && python3 -I /etc/cmux/claude-onboarding.py /root/.claude.json /root/.config/cmux/claude-team/.claude.json && sudo -n -u ${WORK_USER} env ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" python3 -I /etc/cmux/claude-onboarding.py ${WORK_HOME}/.claude.json ${WORK_HOME}/.config/cmux/claude-team/.claude.json && echo claude-onboarding-seeded`);
   await step("claude-settings-defaults", devboxClaudeSettingsDefaultsCommand());
   // After the bake's last shell: the timer is enabled but stopped and the
