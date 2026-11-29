@@ -40,7 +40,8 @@
 #                         live with only the production Stack project (never with --upload)
 #   --unsigned            no distribution identity needed: archive unsigned and run the
 #                         binary checks only (no export, no validation)
-#   --skip-validate       skip `altool --validate-app`
+#   --skip-validate       skip `altool --validate-app` (with --upload: --internal-only only;
+#                         the upload validates the same)
 #   --upload              upload the validated IPA to cmux INTERNAL (off by default)
 #   --no-asc              build host without App Store Connect access: skip every ASC
 #                         call; needs --unsigned, --marketing-version and --build-number
@@ -139,8 +140,15 @@ while [[ $# -gt 0 ]]; do
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
-if [[ $upload == 1 && ( $allow_backend_down == 1 || $unsigned == 1 || $skip_validate == 1 ) ]]; then
-  echo "error: --upload cannot be combined with --allow-backend-down, --unsigned or --skip-validate" >&2
+if [[ $upload == 1 && ( $allow_backend_down == 1 || $unsigned == 1 ) ]]; then
+  echo "error: --upload cannot be combined with --allow-backend-down or --unsigned" >&2
+  exit 2
+fi
+# `altool --upload-app` runs Apple's same validation and refuses an invalid IPA, so an internal
+# upload may skip the separate --validate-app pass (41-64 s of the signer, runs 46232340084 and
+# 46218004146, 2026-11-29). A build App Review may take still validates first.
+if [[ $upload == 1 && $skip_validate == 1 && $internal_only != true ]]; then
+  echo "error: --upload --skip-validate needs --internal-only (a submittable build validates first)" >&2
   exit 2
 fi
 # production: the production Worker (its address may be overridden with
@@ -863,6 +871,7 @@ open(sys.argv[1],"w").write(k if k.endswith("\n") else k+"\n")' "$private/AuthKe
     echo "validation: $validated"
   else
     validated="skipped (--skip-validate)"
+    [[ $upload == 0 ]] || validated="by the upload (--skip-validate, internal only)"
   fi
 
   if [[ $upload == 1 ]]; then
@@ -872,7 +881,8 @@ open(sys.argv[1],"w").write(k if k.endswith("\n") else k+"\n")' "$private/AuthKe
       --p8-file-path "$private/AuthKey_$asc_key_id.p8" --output-format json > "$out/logs/upload.json" 2>&1 \
       || { tail -30 "$out/logs/upload.json"; die "upload failed"; }
     log "wait for App Store Connect to process $build_number"
-    asc_ builds wait --app "$app_id" --build-number "$build_number" --platform IOS --fail-on-invalid --timeout 45m --output json > "$out/logs/process.json" 2>&1 \
+    # 5 s, not asc's 30 s default: processing is 2.5-3 min, and the old poll ended up to 30 s late.
+    asc_ builds wait --app "$app_id" --build-number "$build_number" --platform IOS --fail-on-invalid --timeout 45m --poll-interval 5s --output json > "$out/logs/process.json" 2>&1 \
       || { tail -20 "$out/logs/process.json"; die "build $build_number did not finish processing"; }
     if [[ -n "$what_to_test" ]]; then
       # App Store Connect makes the en-US entry on processing: update it.
