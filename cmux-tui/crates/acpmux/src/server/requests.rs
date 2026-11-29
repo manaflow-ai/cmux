@@ -383,11 +383,10 @@ fn peer_approve_all_allowed(
         || (approved && preset_policy == Some(PermissionPolicy::ApproveAll))
 }
 
-/// `dispatch --host auto`: the placement engine's pick for the brief
-/// (`server/place.rs`), `None` for this machine, or why no host has room.
+/// `dispatch --host auto`: the placement pick (`place.rs` `pick_for`), `None` for
+/// this machine, or why no host has room.
 async fn auto_host(hub: &Arc<Hub>, brief: &str, params: &Value) -> Result<Option<String>, String> {
-    let harness = super::place::placed_harness(hub, params).await;
-    let v = super::place::pick(hub, super::place::brief_work(brief), harness.as_deref()).await;
+    let v = super::place::pick_for(hub, brief, params).await;
     let why = v.get("why").and_then(Value::as_str).unwrap_or_default().to_owned();
     match v.get("pick").and_then(Value::as_str) {
         Some(_) if v.get("local").and_then(Value::as_bool) == Some(true) => Ok(None),

@@ -75,6 +75,13 @@ fn skipped(
     kept
 }
 
+/// `dispatch --host auto`'s pick for `brief` (`pick`), for the harness `params` names
+/// (`placed_harness`).
+pub(super) async fn pick_for(hub: &Hub, brief: &str, params: &Value) -> Value {
+    let harness = placed_harness(hub, params).await;
+    pick(hub, brief_work(brief), harness.as_deref()).await
+}
+
 /// The harness a placement is for: the request's `harness`, else the one its `model`
 /// (`HARNESS/MODEL`) names, else its `preset`'s, else this daemon's default harness.
 pub(super) async fn placed_harness(hub: &Hub, params: &Value) -> Option<String> {
