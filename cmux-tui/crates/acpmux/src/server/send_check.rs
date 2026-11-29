@@ -136,8 +136,8 @@ pub(crate) async fn route(
 
 /// A bare session id no session here holds, against one read of the hub's book: `HOST/ID` when
 /// exactly one live session there has it, refused when none does and nothing took it over (the
-/// hub routes only a qualified address, so the outbox would accept it, exit 0, and fail it with
-/// `mesh.unknown_recipient` after all its attempts: a lost message nobody saw), else as it was.
+/// outbox would accept it, exit 0, and fail it with `mesh.unknown_recipient` after all its
+/// attempts: a lost message nobody saw), else as it was.
 /// Only an id: a bare name may be a role or a peer's own short name this check does not see.
 pub(crate) fn bare_id(book: &AddressBook, target: &str) -> Check {
     if let Some(key) = qualified(book, target) {
@@ -164,9 +164,10 @@ fn looks_like_session_id(s: &str) -> bool {
 }
 
 /// A bare session id no session here holds, as `HOST/ID` when exactly one live session on the
-/// hub's book has that id. The hub routes only a qualified address: a send to the bare id was
-/// queued, accepted (exit 0) and then failed in the outbox with `mesh.unknown_recipient` after
-/// all its attempts, so a scripted wake to a peer's session by its id never arrived.
+/// hub's book has that id. A bare id once went to the hub as a name, which the hub matches only
+/// against names: a send to it was queued, accepted (exit 0) and then failed in the outbox with
+/// `mesh.unknown_recipient` after all its attempts. It now goes as the id
+/// (`mesh_send::recipient`), so a book that does not answer in time no longer loses it.
 pub(crate) fn qualified(book: &AddressBook, target: &str) -> Option<String> {
     let mut found = book.sessions.iter().filter(|s| s.session_id == target);
     match (found.next(), found.next()) {

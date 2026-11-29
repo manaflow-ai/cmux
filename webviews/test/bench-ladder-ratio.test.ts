@@ -2,12 +2,14 @@ import { describe, expect, test } from "bun:test";
 import {
   cycleRate,
   interpolate,
-  leastSe,
   majorGcEnds,
   marginalRatio,
   marginals,
   ratioInterval,
+  rungSeTarget,
+  BOUND,
   steadyStart,
+  leastSe,
 } from "../bench/ladderRatio";
 
 describe("sim-ladder marginal ratio", () => {
@@ -150,6 +152,21 @@ describe("sim-ladder steady cycles after the forced collection", () => {
     expect(steadyStart([5])).toBe(0);
     expect(steadyStart([])).toBe(0);
   });
+});
+
+test("rungSeTarget: the lowest rung resolves the floor; the higher ones keep a flat ladder's high end under BOUND", () => {
+  // 10/50/100, x10: the 40-item span, 0.5 ms/s per item at 2 standard errors of two rungs in quadrature.
+  expect(rungSeTarget("cpu_window_ms_per_s", [10, 50, 100], 10)).toBeCloseTo((0.5 * 40) / (2 * Math.SQRT2), 6);
+  // x50 and x100: (1.2 - 0.5) x 0.5 ms/s per item over the 50-item top span at 3 errors in quadrature: 4.1 ms/s.
+  const top = (0.7 * 0.5 * 50) / (3 * Math.SQRT2);
+  expect(rungSeTarget("cpu_window_ms_per_s", [10, 50, 100], 50)).toBeCloseTo(top, 6);
+  expect(rungSeTarget("cpu_window_ms_per_s", [10, 50, 100])).toBeCloseTo(top, 6);
+  expect(rungSeTarget("script_ms_per_s", [1, 10, 100], 1)).toBeCloseTo((0.25 * 9) / (2 * Math.SQRT2), 6);
+  // A flat ladder at half the floor read at that error: its interval's high end is under BOUND by one error.
+  const se = [rungSeTarget("cpu_window_ms_per_s", [10, 50, 100], 10), top, top];
+  const ci = ratioInterval("cpu_window_ms_per_s", [10, 50, 100], [100, 110, 122.5], se);
+  expect(ci.hi).toBeLessThan(BOUND);
+  expect(ci.hi + ci.highSe / 0.5).toBeCloseTo(BOUND, 6);
 });
 
 describe("the least window's error", () => {
