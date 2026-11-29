@@ -92,7 +92,12 @@ pub fn write_durable(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()
     sync_dir(path.parent().unwrap_or(std::path::Path::new(".")))
 }
 
-/// fsyncs a folder so a rename or unlink in it is durable.
+/// fsyncs a folder so a rename or unlink in it is durable. Windows cannot open a folder
+/// with `File::open` (Access is denied) and NTFS journals its metadata, so it is a no-op there.
 pub fn sync_dir(dir: &std::path::Path) -> std::io::Result<()> {
-    std::fs::File::open(dir)?.sync_all()
+    #[cfg(unix)]
+    std::fs::File::open(dir)?.sync_all()?;
+    #[cfg(not(unix))]
+    let _ = dir;
+    Ok(())
 }
