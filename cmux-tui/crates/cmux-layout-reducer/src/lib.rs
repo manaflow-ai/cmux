@@ -61,6 +61,7 @@ pub mod screen_layout;
 pub mod sidebar_archive_marks;
 pub mod sidebar_chat_history;
 pub mod sidebar_doc_listing;
+pub mod sidebar_group_drag;
 pub mod sidebar_item_order;
 pub mod sidebar_nav;
 pub mod sidebar_row_index;
