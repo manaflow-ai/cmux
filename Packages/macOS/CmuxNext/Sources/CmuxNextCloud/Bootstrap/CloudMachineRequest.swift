@@ -104,11 +104,12 @@ public struct CloudMachineRequest: Equatable, Sendable {
         return (max(cpu, min(chatSize.cpu, chatPlanMax?.cpu ?? cpu)), max(memoryMb, min(chatSize.memoryMb, chatPlanMax?.memoryMb ?? memoryMb)), disk)
     }
 
-    public init(name: String? = nil, size: String? = nil, memoryMb: Int? = nil, persistent: Bool = false,
+    public init(name: String? = nil, size: String? = nil, memoryMb: Int? = nil, cpu: Int? = nil, persistent: Bool = false,
                 bootstrapPath: String? = nil, bootstrapKind: CloudMachineBootstrap.Kind = .plain, repo: CloudMachineRepo? = nil) {
         self.name = name
         self.size = size
         self.memoryMb = memoryMb
+        self.cpu = cpu
         self.persistent = persistent
         self.bootstrapPath = bootstrapPath
         self.bootstrapKind = bootstrapKind

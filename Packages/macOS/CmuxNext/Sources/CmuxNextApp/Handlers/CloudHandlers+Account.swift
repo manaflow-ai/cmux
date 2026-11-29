@@ -86,10 +86,9 @@ extension CloudHandlers {
     static func newMachineRequest(_ invocation: ActionInvocation) throws -> CloudMachineRequest {
         let checked = try CloudHandlerRules().arg("newMachine", invocation, extra: ["home": NSHomeDirectory()]) as? [String: Any] ?? [:]
         var request = CloudMachineRequest(name: checked["name"] as? String, size: checked["size"] as? String, memoryMb: checked["memoryMb"] as? Int,
-                                          persistent: checked["persistent"] as? Bool ?? false, bootstrapPath: checked["bootstrapPath"] as? String,
+                                          cpu: checked["cpu"] as? Int, persistent: checked["persistent"] as? Bool ?? false, bootstrapPath: checked["bootstrapPath"] as? String,
                                           bootstrapKind: checked["bootstrapKind"] as? String == "lane" ? .lane : .plain)
         request.machineConfigPath = checked["machineConfigPath"] as? String
-        request.cpu = checked["cpu"] as? Int
         // A bare `--environment` (no value) arrives as `true`: refused, never a machine without it.
         if let environment = invocation["environment"] {
             guard let word = environment.stringValue else { throw CloudWorkspaceSetupWizard.EnvironmentOption.Unknown() }

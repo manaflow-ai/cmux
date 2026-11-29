@@ -775,13 +775,8 @@ running; a few minutes on cmux Cloud) and resumes when you open it again.
 --persistent keeps it running; `cmux vm set-idle-pause` sets the timeout.
 
   cmux vm new
-  cmux vm new --name api-dev --size medium --repo OWNER/NAME
+  cmux vm new --name api-dev --size 6x12 --repo OWNER/NAME   (any VCPUxGIB; 1 vCPU is made at the 2 floor)
   cmux vm new --name api-dev --machine-config .cmux/machine.toml --wait
-
---size takes a name (small 2 vCPU / 4 GB, medium 4/8, large 8/16, xlarge
-12/24) or any shape as VCPUxGIB: `cmux vm new --size 6x12`, `--size 32x64`.
-Whole vCPUs and GiB; 1 vCPU is made at the 2 vCPU floor (it says so); the
-plan sets the top (NEXT Max: 32 vCPU, 64 GB).
 
 --wait answers once the VM is ready: running, its machine config applied
 (--machine-config, or the --repo checkout's .cmux/machine.toml) and the
