@@ -1,0 +1,75 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46209754766",
+  "recorded_at": "2026-11-29T01:18:10Z",
+  "reason": "cmux-tui 2f93bf2790a0 changes the image's cmux-tui (pinned a41b4e66418b)",
+  "dry_run": false,
+  "cmux_tui": "2f93bf2790a04a2485e6d511da7f1504c6fba79e",
+  "fixes": [
+    {
+      "sha": "2f93bf2790a04a2485e6d511da7f1504c6fba79e",
+      "mergedAt": "2026-11-28T23:51:39Z",
+      "subject": "cmux-design-core: toast and hover rules move to Rust (PR A) (#57633)"
+    },
+    {
+      "sha": "266216882c3991a1f1938cc7d46156c94d08bd15",
+      "mergedAt": "2026-11-28T23:49:12Z",
+      "subject": "acpmux transcript: a re-run steer stays where it was sent, as the rows keep it (RFD 0215 rule 4) (#65800)"
+    },
+    {
+      "sha": "bbcff556c0ffac2152643a3ea9d1d5ee2ac7f802",
+      "mergedAt": "2026-11-28T23:47:09Z",
+      "subject": "cmux-tui: the git HEAD watch on Linux asks only for changes, not every open (#64555)"
+    },
+    {
+      "sha": "7783ebc974c6f2e4d385babef468a65b90b6d9a0",
+      "mergedAt": "2026-11-28T23:45:45Z",
+      "subject": "acpmux tests: RelayOptions literals take the rest from Default (base red since #65435) (#65684)"
+    },
+    {
+      "sha": "f111afe3a09d90ba980fb787bef53be5d49cff45",
+      "mergedAt": "2026-11-28T23:31:47Z",
+      "subject": "acpmux: FxHasher for the per-request caller stats map (#65740)"
+    },
+    {
+      "sha": "dc1acb5baf3a38d687367c3c6a081dc2896c451d",
+      "mergedAt": "2026-11-28T23:31:37Z",
+      "subject": "fix(agent-session): name the phase of a start that lost acpmux (#64754)"
+    },
+    {
+      "sha": "fc620fcc293e6f1c2b68821f03347ca172291304",
+      "mergedAt": "2026-11-28T23:31:00Z",
+      "subject": "acpmux icon: make a too-large favicon or image fit instead of refusing it (#65042)"
+    },
+    {
+      "sha": "b670bfb738df8374b2054a27c57c9f77df259e6b",
+      "mergedAt": "2026-11-28T23:27:53Z",
+      "subject": "fix: infinite-chats restart peak moves the adoption checkpoint, not copies it (#63581)"
+    },
+    {
+      "sha": "3cf35d6131237cc0309326e47fc19c47d230a4dd",
+      "mergedAt": "2026-11-28T23:27:09Z",
+      "subject": "acpmux: taint letters on session rows and exit records (RFD 0179 item 5) (#65682)"
+    },
+    {
+      "sha": "7db80e8d0c92f404dcd033c4d24b63954f3f28ed",
+      "mergedAt": "2026-11-28T15:26:47-08:00",
+      "subject": "Sign-in hosts pass the egress gate; a failed in-place sign-in ends Set up Cloud's wait (#63448)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-11-29T01:18:10Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
