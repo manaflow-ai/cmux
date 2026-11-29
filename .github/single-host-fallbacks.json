@@ -111,6 +111,10 @@
       "fallback": "unset by default, so a fork pull_request's Linux job (pinned-files-mirror.yml mirror, swift-linux-packages.yml linux-targets) takes GitHub-hosted ubuntu-24.04 in the same runs-on (`vars.CI_FORK_LINUX_RUNNER || 'ubuntu-24.04'`); it is read only on a pull_request from a fork, never on a push or a same-repository pull_request, which take cmux-linux. Clearing it puts fork runs back on ubuntu-24.04",
       "after_minutes": 5
     },
+    "CI_OVERFLOW_LINUX": {
+      "fallback": "an overflow switch, not a host: unset (the default), the Linux jobs that read it take cmux-linux, the shared Linux pool label (vars.CI_OVERFLOW_LINUX || 'cmux-linux'; scripts/ci/one_linux_label.py); an operator sets it to a Blacksmith Linux label only during a pool outage and deletes it after, which puts new runs back on cmux-linux",
+      "after_minutes": 5
+    },
     "CI_RELEASE_PIN_SLOT": {
       "fallback": "an off switch, not a host: unset sends app-ffi-release's build to glaeda-nightly-std-xcode-26.6, one nightly slot runner on every owned std mini (not one host); `off` restores the promote pool, vars.CI_SIDE_LANE_RUNNER and Blacksmith routes after it",
       "after_minutes": 5
@@ -213,6 +217,14 @@
     },
     "CI_STEP_OVERFLOW_RUNNER": {
       "fallback": "the route-defined owned-pool or Blacksmith fallback",
+      "after_minutes": 5
+    },
+    "CI_SWIFT_MAC_FALLBACK_STEP": {
+      "fallback": "a switch, not a host: unset (the default), swift-linux-packages.yml's mac-fallback job runs on cmux-linux and sends each handed row to the build-fleet controller (cmux-ci run --kinds mac); 0 puts it back on the owned macOS 15 pool label (RUNNER_POOLS.macos_15), which runs the rows itself",
+      "after_minutes": 5
+    },
+    "CMUX_FLEET_CONTROLLER": {
+      "fallback": "the build-fleet controller's URL, not a host: set, swift-linux-packages.yml's mac-fallback job takes cmux-linux; empty, it takes the owned macOS 15 pool label (RUNNER_POOLS.macos_15) and runs the rows itself",
       "after_minutes": 5
     },
     "CI_SWIFT_PACKAGE_TESTS_STEP_GATEWAY": {

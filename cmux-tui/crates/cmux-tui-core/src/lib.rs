@@ -12,6 +12,7 @@
 // file written for the cmux-tui binary crate into this one.
 extern crate self as cmux_tui_core;
 
+mod access_request_store;
 mod agent_hook_question;
 mod agent_hooks;
 pub mod agent_launch;
@@ -36,6 +37,7 @@ pub mod first_party_dir;
 #[cfg(all(test, unix))]
 mod fork_tests;
 pub mod live_auto;
+mod forum_owner;
 mod lock_rank;
 #[cfg(unix)]
 pub(crate) mod machine_state_push;
@@ -70,6 +72,8 @@ pub mod history_search;
 /// `language_packs.ensure`: the app's languages, downloaded on first use.
 pub(crate) mod language_packs;
 #[cfg(unix)]
+pub mod live_sync;
+#[cfg(unix)]
 pub mod projection;
 #[cfg(unix)]
 pub mod projection_ns;
@@ -86,6 +90,7 @@ mod journal_kernel;
 mod journal_plugin;
 mod journal_reducers;
 pub mod launch_credential;
+mod launch_snapshot_flush;
 use cmux_tui_util::machine_name;
 mod model;
 mod mux;
