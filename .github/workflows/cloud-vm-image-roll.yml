@@ -698,7 +698,7 @@ jobs:
           hold=""
           if [ -z "$roll" ]; then
             hold="$image is not an auto-rolled image"
-          elif ! git fetch -q --depth 1 origin refs/heads/cloud-image-rolls; then
+          elif ! git fetch --no-recurse-submodules -q --depth 1 origin refs/heads/cloud-image-rolls; then
             hold="the roll records (cloud-image-rolls) did not fetch"
           elif [ "$(git show "FETCH_HEAD:rolls/${roll}.json" 2>/dev/null | jq -r '.production.green // false')" != true ]; then
             hold="roll ${roll} is not green in production yet"
