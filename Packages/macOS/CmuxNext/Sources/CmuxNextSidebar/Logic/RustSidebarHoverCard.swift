@@ -28,7 +28,7 @@ nonisolated enum RustSidebarHoverCard {
     struct Request: Encodable {
         var rule: String, workspace: Workspace?, machine: Machine?, now: Double?, options: Options?, timeline: [Entry]?
         var pull_requests: [PrItem]?, home: String?, since_looked: String?, port_links: Int?, shows_git: Bool?
-        var directory: String?, status: String?
+        var directory: String?, status: String?, report: Bool?, cpu: Double?, history: [Double]?
         init(_ rule: String) { self.rule = rule }
     }
     enum Tone: String, Decodable {
@@ -56,8 +56,9 @@ nonisolated enum RustSidebarHoverCard {
         var facts: [Fact]; var host: Bool; var activity_since: Bool; var timeline: [Listing]; var stats: Stats?
         var ports: [Fact]; var ports_text: Bool
     }
-    /// Every non-card reply's fields; each rule fills its own (`preview` and `message`, `folder`, `tone` and `word`).
-    struct Reply: Decodable { var preview: String?; var message: String?; var folder: String?; var tone: Tone?; var word: Word? }
+    struct Row: Decodable { var tone: Tone; var bars: [Double]? }
+    /// Every non-card reply's fields; each rule fills its own (`preview` and `message`, `folder`, `tone` and `word`, `row`).
+    struct Reply: Decodable { var preview: String?; var message: String?; var folder: String?; var tone: Tone?; var word: Word?; var row: Row? }
 
     static func card(_ request: Request) -> Card? { RustSidebarClient.call("sidebar_hover_card_rules", request, as: Card.self) }
     static func call(_ request: Request) -> Reply? { RustSidebarClient.call("sidebar_hover_card_rules", request, as: Reply.self) }

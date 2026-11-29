@@ -610,3 +610,39 @@ fn the_app_preview_and_folder_requests_answer_as_it_reads_them() {
         serde_json::json!({"folder": null})
     );
 }
+
+/// The machine dot and words and the resource row, as WorkspaceHoverCardContent asks for them.
+#[test]
+fn the_app_connection_and_resource_row_requests_answer_as_it_reads_them() {
+    use serde_json::json;
+    let ask = |value: serde_json::Value| {
+        let request: Request = serde_json::from_value(value).expect("decodes");
+        serde_json::to_value(respond(&request)).expect("encodes")
+    };
+    assert_eq!(
+        ask(json!({"rule": "connection", "status": "connected"})),
+        json!({"tone": "success", "word": null})
+    );
+    assert_eq!(
+        ask(json!({"rule": "connection", "status": "paused_idle"})),
+        json!({"tone": "secondary", "word": "attention"})
+    );
+    assert_eq!(
+        ask(json!({"rule": "connection", "status": "offline"})),
+        json!({"tone": "danger", "word": "offline"})
+    );
+    assert_eq!(
+        ask(json!({"rule": "connection", "status": "installing"})),
+        json!({"tone": "attention", "word": "installing"})
+    );
+    assert_eq!(
+        ask(
+            json!({"rule": "resource_row", "report": true, "cpu": 2.4, "history": [0.5, 1.2, 2.4]})
+        ),
+        json!({"row": {"tone": "danger", "bars": [0.5 / 2.4, 1.2 / 2.4, 1.0]}})
+    );
+    assert_eq!(
+        ask(json!({"rule": "resource_row", "report": true, "history": []})),
+        json!({"row": {"tone": "secondary", "bars": null}})
+    );
+}
