@@ -82,6 +82,14 @@ on:
 permissions:
   contents: read
 
+# Its own registration push keys on its sha (tests/test_ci_workflow_concurrency.py). A call is held by its caller's
+# group (pr-router.yml queues same-head handoffs on purpose) and one caller run may call it twice at once (ci-web.yml's
+# head and base bundles), so a call keys on the caller's run and its artifact_prefix, which each producer in a run
+# sets apart; a dispatch names its own target. In a call github.workflow is the caller's name.
+concurrency:
+  group: cmux-next-compile-preflight-${{ github.workflow == 'cmux-next compile preflight' && github.event_name == 'push' && github.sha || format('{0}-{1}-{2}', github.run_id, github.run_attempt, inputs.artifact_prefix) }}
+  cancel-in-progress: false
+
 jobs:
   web:
     name: web bundle build
@@ -103,7 +111,6 @@ jobs:
       GH_HTTP_DEADLINE_S: "420"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
       CI_CACHE_R2_BUCKET: cmux-ci-cache-next
       CMUX_WEB_BUN_VERSION: "1.4.4"
-      CMUX_WEB_NODE_VERSION: "24.22.1"
       # publish false (pr-router.yml when no job reads the bundles): the live base is the one build, so the root
       # checkout is the source and the web-source worktree is not written (see that step).
       WEB_SOURCE_ROOT: ${{ inputs.source_ref != '' && (inputs.publish || inputs.source_ref != github.sha) && format('{0}/web-source', github.workspace) || github.workspace }}
@@ -316,18 +323,18 @@ jobs:
         if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') || steps.live-web.outputs.build == 'true')
         run: scripts/cmux-next/private-bun.sh
 
-      - name: Restore pinned Node 24.22.1 from the CI cache bucket
+      - name: Restore pinned Node from the CI cache bucket
         if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') || steps.live-web.outputs.build == 'true')
         shell: bash
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .node-version)" || true
 
       - name: Setup Node
         if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') || steps.live-web.outputs.build == 'true')
         timeout-minutes: 5
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "24.22.1"
+          node-version-file: .node-version
 
       # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-bun-cache-warm.md, the check fast gates and cmux-next.yml's
       # web-bundles job already run. A pool runner keeps its own Bun cache across jobs, and this job unpacked the

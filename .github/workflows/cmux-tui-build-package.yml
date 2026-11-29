@@ -140,6 +140,17 @@ on:
         required: false
         default: false
         type: boolean
+      # cmux-tui.yml focused runs only: the macOS-on-Linux leg builds with LTO off and 16 codegen units (the
+      # Windows test binary's and the thin legs' settings), not the release profile's one unit. A focused run's
+      # artifact is a lane's own dogfood download (scripts/verify-cmux-tui-hosted.sh), never shipped: a lane
+      # branch has no warm target, so its cold release-profile build took 60m08s of a 61 min step (job
+      # 141282724003, 2026-11-29: acpmux 961 s, acpmux-standalone 665 s plus 591 s waiting on it). Leo,
+      # 2026-11-29: "de facto, im asking for 99% fewer minutes of ci time, period."
+      dev_profile:
+        description: "macOS-on-Linux leg: LTO off and 16 codegen units (cmux-tui.yml focused dogfood only; never a shipped artifact)"
+        required: false
+        default: false
+        type: boolean
       # MACOS-CROSS-COMPILE-ON-LINUX. `mac` builds the two macOS targets on
       # macOS runners. `linux` builds them on a Linux runner without an Apple
       # SDK (scripts/ci/macos-cross.sh: Zig's darwin headers and libSystem stub,
@@ -222,7 +233,14 @@ jobs:
           # one-shot. On cmux-gcp-nightly-jit-x64 the runner pool ran them as one-shots beside a busy pool VM's slots when no
           # nj VM was spare: 32-35 min a leg against 17 on an nj VM (cmux-machine-channel, 2026-11-29 04:39-05:19Z), and the
           # Cloud machine channel fell 64 min behind (goal fix-running-cloud-channel, bound 60).
-          LINUX_FAT_RUNNER: ${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' && 'cmux-gcp-nightly-jit-x64' || inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && 'cmux-gcp-build-jit-x64') || '' }}
+          # The fat legs (both musl targets and the macOS cross legs, on the nightly path) take it too, for the same
+          # reason: as one-shots on cmux-gcp-nightly-jit-x64 cmux-tui-artifacts run 46250330728 (nightly-next 6e5f123e,
+          # 2026-11-29) built x86_64 musl's cargo group 1 in 2329 s on cmux-oneshot-w1c-0232 against 1503 s for
+          # aarch64 musl on its own nj VM, and the aarch64-apple-darwin cross leg was still building 70 min in on
+          # cmux-oneshot-c1a-0179. The NIGHTLY signer waits for that tree: nightly-next trees took 77-117 min
+          # (05:23-09:54Z, 9 runs), and NIGHTLY 46250330635 failed waiting on it. Detector:
+          # tests/test_ci_tui_fat_legs_never_one_shot.py.
+          LINUX_FAT_RUNNER: ${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' || inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-build-jit-x64' || '' }}
           LINUX_ARM64_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04-arm' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404-arm' || (inputs.linux_arm64_runner != '' && inputs.linux_arm64_runner || vars.LINUX_ARM64_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_arm64) }}
           VERIFY_LINUX_ARM64: ${{ inputs.verify_linux_arm64 }}
           LTO: ${{ inputs.lto }}
@@ -537,15 +555,23 @@ jobs:
         with:
           save-on-dispatch: ${{ contains(runner.name, '-glaeda') }}
 
-      - name: Restore pinned Node 24.22.1 from the CI cache bucket
+      # The tree's own pin (the checkout above may be an older ref), as web-bundle-key.py keys it: a
+      # second checkout of the pins would be a third actions/checkout on this tree path, outside its retry.
+      - name: Read the build tree's Node pin
+        id: node-pin
+        run: if [ -f .node-version ]; then echo "node_version=$(tr -d '[:space:]' < .node-version)"; else echo node_version=24.22.1; fi >> "$GITHUB_OUTPUT" # web-bundle-key.py PRE_NODE_VERSION_FILE_NODE
+
+      - name: Restore pinned Node from the CI cache bucket
         shell: bash
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
+        env:
+          TOOLCHAIN_R2_ALL: "1"
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "${{ steps.node-pin.outputs.node_version }}" || true
 
       - name: Set up Node for the shipped browser pane
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "24.22.1"
+          node-version: ${{ steps.node-pin.outputs.node_version }}
 
       - name: Give the pane builder its pinned Bun
         run: scripts/cmux-next/private-bun.sh
@@ -633,7 +659,9 @@ jobs:
       - name: Install cargo-zigbuild
         if: matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux
         shell: bash
-        run: cargo install --locked cargo-zigbuild@0.20.0
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo install --locked cargo-zigbuild@0.20.0
 
       # The native leg (the macOS fallback, or a feat-cmux-next push leg on a free mini) built
       # into cmux-tui/target, which actions/checkout's clean empties every job, so every one
@@ -818,8 +846,8 @@ jobs:
           {
             echo "target-prefix=$prefix"
             echo "target-key=$prefix$inputs"
-            echo "registry-prefix=cmux-tui-cargo-registry-v1-"
-            echo "registry-key=cmux-tui-cargo-registry-v1-$inputs"
+            echo "registry-prefix=cmux-tui-cargo-registry-v2-"
+            echo "registry-key=cmux-tui-cargo-registry-v2-$inputs"
             echo "registry=${CARGO_HOME:-$HOME/.cargo}/registry"
             # The workspace delta on top of that entry, one per commit (scripts/ci/cargo-target-delta.sh).
             echo "ws-base=cmux-tui-cargo-ws-v1-$LEG-$workspace-"
@@ -940,7 +968,15 @@ jobs:
         run: |
           set -euo pipefail
           scripts/ci/cargo-target-delta.sh apply cmux-tui/target "$RUNNER_TEMP/cargo-delta" \
-            "$RUNNER_TEMP/cargo-delta.stamp" "${{ matrix.target }}" | tee -a "$GITHUB_STEP_SUMMARY"
+            "$RUNNER_TEMP/cargo-delta.stamp" "${{ matrix.target }}" | tee "$RUNNER_TEMP/cargo-delta.apply" >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/cargo-delta.apply"
+          # A stale delta rebuilds every workspace crate; say so where it is seen. The key's workspace hash
+          # is $GITHUB_WORKSPACE, and one label served two runner kinds (/home/runner on its own VMs,
+          # /home/runnerjit on one-shots): feat-cmux-next pushes kept the one-shots' entry fresh, and the
+          # nightly-next leg on an own VM restored a delta 1829 commits old (b360c5d9 under d3c9e57e; darwin leg
+          # of run 46244826765, 192 crates and 51 min of cargo groups, vs a 2880-file delta
+          # on the one-shot of run 46250265603). scripts/ci/cargo-delta-age.sh prints the age and warns past 6 h.
+          scripts/ci/cargo-delta-age.sh "$RUNNER_TEMP/cargo-delta.apply" "$GITHUB_WORKSPACE" | tee -a "$GITHUB_STEP_SUMMARY" || true
 
       # Warm start for the Cloud machine channel's legs (lto=thin): the previous build's whole
       # target dir and cargo registry on a Blacksmith sticky disk, one per target, and
@@ -1144,6 +1180,7 @@ jobs:
           set -euo pipefail
           # The common target directory gives staging one predictable path.
           export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/cmux-tui/target"
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           if [[ "$CLOUD_SERVER_CROSS" == "true" && "$RUNNER_OS" == "Linux" ]]; then
             cargo zigbuild --bin cmux-cloud --release --locked --target "$CLOUD_SERVER_TARGET"
           else
@@ -1165,6 +1202,7 @@ jobs:
           # `cmux-browser-host version` reports this commit.
           CMUX_BUILD_SHA="$(git -C .. rev-parse HEAD)"
           export CMUX_BUILD_SHA
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build -p cmux-browser-host --bin cmux-browser-host --release --locked --target "$BROWSER_HOST_TARGET"
 
       - name: Build the bundled agent screen-detection plugin
@@ -1190,6 +1228,7 @@ jobs:
           export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/cmux-tui/target"
           # A cached copy from an earlier build must not be staged after a failure.
           rm -f "$CARGO_TARGET_DIR/$AGENT_PLUGIN_TARGET/release/cmux-agent-screen-detection"
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build --manifest-path bindings/examples/rust-agent-screen-detection/Cargo.toml \
             --release --locked --target "$AGENT_PLUGIN_TARGET"
 
@@ -1233,11 +1272,17 @@ jobs:
           # An exact R2 hit (its key holds the toolchain stamp) seeds a new pool tree as built.
           MACHINE_CHANNEL_WARM_SEED_EXACT: ${{ steps.r2-cargo-target.outputs.cache-hit == 'true' }}
           MACOS_STUBS_REF: ${{ inputs.macos_stubs_ref }}
+          DEV_PROFILE: ${{ inputs.dev_profile }}
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           unset CMUX_GHOSTTY_SRC
+          # dev_profile (focused dogfood only, see the input): every group compiles its crates in parallel.
+          if [[ "$DEV_PROFILE" == "true" ]]; then
+            export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+            echo "dev_profile: LTO off, 16 codegen units (a lane's dogfood artifact, never shipped)"
+          fi
           sha="$(git rev-parse HEAD)"
           ghostty="$(git -C ghostty-next rev-parse HEAD)"
           # The same npm bootstrap stamp the Mac legs set (darwin_builder mac-arm64 packages npm);
@@ -1279,6 +1324,7 @@ jobs:
           # target directory so staging has one predictable path and the
           # plugin can reuse SDK dependencies from the TUI build.
           export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/cmux-tui/target"
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           if [[ "$AGENT_PLUGIN_CROSS" == "true" && "$RUNNER_OS" == "Linux" ]]; then
             cargo zigbuild \
               --manifest-path "$plugin_manifest" \
@@ -1568,8 +1614,9 @@ jobs:
           # are named like the third-party http and digest, so that deleted them and a restore rebuilt 27 crates.
           cargo metadata --no-deps --format-version 1 --manifest-path cmux-tui/Cargo.toml > "$RUNNER_TEMP/cargo-metadata.json"
           python3 -I scripts/ci/cargo_target_strip.py cmux-tui/target --cargo-metadata "$RUNNER_TEMP/cargo-metadata.json"
-          # Extracted sources come back from the .crate files in registry/cache.
-          rm -rf "$REGISTRY/src"
+          # registry/src stays in the entry: re-extracted sources get fresh mtimes, so build scripts that
+          # watch them rerun and the restored third-party build rebuilt (job 141306839246: 77 min in cargo).
+          # v2 of the registry key: v1 entries were saved without src.
           du -sh cmux-tui/target "$REGISTRY" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Save the cargo build to R2
@@ -1761,6 +1808,7 @@ jobs:
           eval "$(bash scripts/ci/windows-gnu-cross-build.sh env)"
           cd cmux-tui
           mkdir -p ../dist-tests
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           # normalize_long_windows lives in cmux-tui-platform, the other two in cmux-tui-core.
           for crate in cmux-tui-core cmux-tui-platform; do
             lib="${crate//-/_}"
