@@ -170,6 +170,8 @@ import Testing
     @Test func aClickNeverInstallsAPulledStagedBuild() async throws {
         let (h, installs) = Self.make(newer: false, pulled: ["300"])
         await Self.readAhead(h)
+        var sheets = 0
+        h.updater.presentUpdateUI = { sheets += 1 }
         h.updater.installClicked()
         #expect(await eventually { h.sparkle.cancels == 1 }, "the click installed pulled build 300")
         #expect(h.sparkle.backgroundChecks == 1)
@@ -190,6 +192,19 @@ import Testing
         try await Task.sleep(for: .milliseconds(100))
         #expect(installs.count == 0, "the carried click installed pulled build 300")
         #expect(h.sparkle.backgroundChecks == 1, "pulled build 300 was fetched again")
+        #expect(sheets == 1, "the carried click ended in silence")
+        #expect(!h.updater.installClickWaiting)
+    }
+
+    /// The first click already reached Sparkle and nothing moved (the phase still reads Update
+    /// Ready): the card says Installing… and a repeat click installs again, never nothing.
+    @Test func aRepeatClickAfterTheInstallWasHandedOnInstallsAgain() async throws {
+        let (h, installs) = Self.make(newer: false)
+        h.updater.installClicked()
+        #expect(await eventually { installs.count == 1 })
+        #expect(h.updater.readyCard?.buttonTitle == UpdaterStrings.installing)
+        h.updater.installClicked()
+        #expect(await eventually { installs.count == 2 }, "the repeat click did nothing")
     }
 
     /// With no installer this app can cancel, a pulled staged build is still never installed: the

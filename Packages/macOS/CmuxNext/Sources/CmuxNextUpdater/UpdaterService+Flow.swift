@@ -157,6 +157,10 @@ extension UpdaterService {
     private func perform(_ effect: UpdateFlowEffect) {
         switch effect {
         case .install:
+            // A repeat click installs again: never nothing.
+            log.append(installClickWaiting ? "install click: repeat click while the last one has not relaunched; installing again"
+                                           : "install click: installing")
+            installClickWaiting = true
             stagedRefresh.installStarted()
             installClickedAt = ContinuousClock.now
             picturesAtClick?()
@@ -208,6 +212,7 @@ extension UpdaterService {
         case .note:
             installAfterSwap = false
             log.append("install click: the newer build's check failed")
+            installClickWaiting = false
             presentUpdateUI?()
         case .hidden, .installing:
             break
@@ -232,6 +237,10 @@ extension UpdaterService {
         }
         #endif
         flowMoves &+= 1
+        if installClickWaiting, !(phase.isReady) {
+            // The click's wait ended in a move: Sparkle's own phase (installing, a note, a newer download) shows now.
+            installClickWaiting = false
+        }
         let wasInstalling = flow.phase == .installing
         let wasReady = if case .ready = flow.phase { true } else { false }
         let clickedInstall = flow.installRequested

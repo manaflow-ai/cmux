@@ -99,6 +99,7 @@ final class StagedUpdateRefresh {
         guard updater.disabledReason == nil, let staged = updater.stagedBuild(), !staged.isEmpty else { return install() }
         if !isCancellable(updater), updater.isKnownPulled(staged) {
             updater.log.append("install click: staged build \(staged) was pulled and this app cannot replace it; not installing it")
+            updater.installClickWaiting = false
             updater.presentUpdateUI?()
             return
         }
@@ -160,6 +161,7 @@ final class StagedUpdateRefresh {
             guard !pulled else {
                 // A pulled build is never installed: the update sheet says what failed, so the click never ends in silence.
                 updater.log.append("install click: \(why), but no installer was held to cancel; not installing it")
+                updater.installClickWaiting = false
                 updater.presentUpdateUI?()
                 return
             }
@@ -169,7 +171,10 @@ final class StagedUpdateRefresh {
         if pulled, !updater.droppedPulled.insert(staged).inserted {
             // The newest-build check staged the pulled build again (a cached appcast): dropped, and nothing
             // fetches it again until Sparkle's next scheduled check.
-            updater.log.append("install click: \(why) and was staged again: dropped, not installed")
+            // The click never ends in silence: the update sheet says what happened.
+            updater.log.append("install click: \(why) and was staged again: dropped, not installed; showing the update")
+            updater.installClickWaiting = false
+            updater.presentUpdateUI?()
             return
         }
         updater.log.append("install click: \(why): getting the newest build instead")
