@@ -85,7 +85,8 @@ import Testing
                 return [reply(#"""
                 {"sessions":[
                   {"sessionId":"sess-a","title":"Fix the build","harness":"claude","cwd":"/Users/me/src/app","status":"running","updatedAt":1700000000000,"startedBy":null,"tags":{}},
-                  {"sessionId":"sess-b","title":null,"lastPrompt":"Why is CI red?","harness":"codex","cwd":"/Users/me/src/web","status":"idle","tags":{"archived":"1699"}}
+                  {"sessionId":"sess-b","title":null,"lastPrompt":"Why is CI red?","harness":"codex","cwd":"/Users/me/src/web","status":"idle","tags":{"archived":"1699"}},
+                  {"sessionId":"sess-p","title":"On the other Mac","harness":"claude","cwd":"/x","status":"idle","peer":"huge-blue","tags":{}}
                 ],"nextCursor":"k1.2"}
                 """#.replacingOccurrences(of: "\n", with: ""))]
             case "_acpmux/archive":
@@ -133,8 +134,8 @@ import Testing
         #expect(page.chats[1].displayTitle == "Why is CI red?")
         let request = try #require(seen.acpmuxCalls.last { $0.0 == "_acpmux/sessions" })
         #expect((request.1["limit"] as? NSNumber)?.intValue == LiveWorkspaceCreationBackend.chatPageSize)
-        // acpmux, not the phone, drops a peer's chats (`localOnly`): the page is this Mac's own.
-        #expect(request.1["localOnly"] as? Bool == true)
+        // The phone drops a peer's chats itself (`listing`).
+        #expect(request.1["localOnly"] == nil)
         // acpmux, not the phone, leaves out side chats and subagent sessions (`topLevelOnly`).
         #expect(request.1["topLevelOnly"] as? Bool == true)
         #expect(request.1["cursor"] == nil)
