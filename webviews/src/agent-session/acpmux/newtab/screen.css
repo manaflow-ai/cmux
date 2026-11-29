@@ -1525,7 +1525,10 @@
   /* The lab's inks, from the theme's text and surface. */
   --uc-ink: var(--cmux-text, var(--agent-text));
   --uc-base: var(--cmux-surface-solid, var(--acpmux-base));
-  --uc-soft: color-mix(in srgb, var(--uc-ink) 74%, var(--uc-base));
+  /* The model's name: the lab's 74 %, never under the theme's fitted secondary share (--cmux-glass-ink-secondary, the
+     least share of the text that reads 4.5:1 on its surface; 68 % on the default themes, so they keep 74 %). Rose Pine
+     Dawn's soft text read 3.84:1 at 74 %; it takes 86 %. */
+  --uc-soft: color-mix(in srgb, var(--uc-ink) max(74%, var(--cmux-glass-ink-secondary, 0%)), var(--uc-base));
   --uc-muted: color-mix(in srgb, var(--uc-ink) 52%, var(--uc-base));
   --uc-dim: color-mix(in srgb, var(--uc-ink) 40%, var(--uc-base));
   --uc-hover: color-mix(in srgb, var(--uc-ink) 6%, transparent);
