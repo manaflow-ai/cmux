@@ -1,10 +1,12 @@
 //! The `dock` area: what the Home dock holds, keeps and moves, as plans computed from state
 //! (CmuxNextHomeEngine's HomeDock, HomeChiefTabKey, HomeChiefActionPlan, HomeSidebarLaunchCache,
-//! HomePinMigration, HomeSidebarSource's pin rules, ChiefTeleport and HomeChiefDirectMessages).
+//! HomePinMigration, HomeSidebarSource's pin rules, ChiefTeleport, HomeChiefDirectMessages and
+//! CmuxNextAgentLanes' ChiefSidebar).
 //! The app keeps the I/O; each op reads the state it sends.
 
 pub mod action_plan;
 pub mod chief_move;
+pub mod chief_sidebar;
 pub mod chief_tab_key;
 pub mod direct_messages;
 pub mod home_dock;
@@ -32,6 +34,11 @@ pub const OPS: &[&str] = &[
     "placeholder_plan",
     "reveal_when_docked",
     "opens_link",
+    // ChiefSidebar.swift
+    "chief_sidebar_menu_removals",
+    "chief_sidebar_is_unread",
+    "chief_sidebar_home_dot",
+    "chief_sidebar_link_plan",
     "chief_tab_open",
     "chief_tab_key_step",
     "chief_action_plan",
@@ -326,9 +333,46 @@ struct DmMissingReq {
     listed: Vec<String>,
 }
 
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct MenuRemovalsReq {
+    is_app: bool,
+    is_chief: bool,
+    is_tile: bool,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct ChiefUnreadReq {
+    chief: Option<String>,
+    unread: Vec<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct HomeDotReq {
+    home_unread: i64,
+}
+
 /// Runs the dock op `name` on `request`.
 pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
     match name {
+        "chief_sidebar_menu_removals" => {
+            let req: MenuRemovalsReq = ops::parse(request)?;
+            ops::reply(&chief_sidebar::menu_removals(req.is_app, req.is_chief, req.is_tile))
+        }
+        "chief_sidebar_is_unread" => {
+            let req: ChiefUnreadReq = ops::parse(request)?;
+            ops::reply(&chief_sidebar::is_unread(req.chief.as_deref(), &req.unread))
+        }
+        "chief_sidebar_home_dot" => {
+            let req: HomeDotReq = ops::parse(request)?;
+            ops::reply(&chief_sidebar::home_unread_dot(req.home_unread))
+        }
+        "chief_sidebar_link_plan" => {
+            let req: chief_sidebar::LinkRequest = ops::parse(request)?;
+            ops::reply(&chief_sidebar::subagent_link_plan(&req))
+        }
         "page_tab" => {
             let req: HomeReq = ops::parse(request)?;
             let placed = req.workspace.as_ref().and_then(home_dock::page_tab);

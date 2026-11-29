@@ -132,6 +132,7 @@ fn poller_info<F: pr_poller::Fetch>(
         "counters": {
             "requests": c.requests, "charged": c.charged, "notModified": c.not_modified,
             "refreshes": c.refreshes, "cacheHits": c.cache_hits,
+            "failed": c.failed, "partial": c.partial, "shortCircuits": c.short_circuits,
         },
     });
     if let (Some(obj), Some(note)) = (info.as_object_mut(), &answer.note) {
