@@ -578,7 +578,11 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         guard let dataSource else { return }
         let anchor = animated ? nil : readingAnchor()
         if plan.orderChanged || dataSource.snapshot().numberOfSections == 0 {
+            // The rows that changed place: the row kept in place is never one of them (a row that
+            // went to the top would take the list there with it).
+            var travelled: Set<String> = []
             if let moved, !moved.isEmpty, !plan.membershipChanged {
+                travelled = moved
                 var snapshot = dataSource.snapshot()
                 var places: [(section: Int, index: Int, id: String)] = []
                 for (s, section) in sections.enumerated() {
@@ -598,6 +602,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
                 movedApplyCount += 1
             } else if !plan.membershipChanged, !shownSections.isEmpty, let moves = Self.moves(from: shownSections, to: sections) {
                 // A live reorder (a row went to the top): moved items only, in place.
+                travelled = Set(moves.map(\.id))
                 var snapshot = dataSource.snapshot()
                 for move in moves {
                     if let before = move.before {
@@ -610,6 +615,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
                 dataSource.apply(snapshot, animatingDifferences: animated)
                 movedApplyCount += 1
             } else {
+                if anchor != nil { travelled = Self.movedItems(from: shownSections, to: sections) }
                 var snapshot = NSDiffableDataSourceSnapshot<String, String>()
                 for section in sections {
                     snapshot.appendSections([section.id])
@@ -619,7 +625,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             }
             applyCount += 1
             if !resting, isScrolling(now: CACurrentMediaTime()), !plan.membershipChanged { movedWhileScrollingCount += 1 }
-            if let anchor { restore(anchor) }
+            if let anchor { restore(anchor, excluding: travelled) }
         }
         shownSections = sections
         noteReorderCounts()
@@ -770,6 +776,15 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         return moves.reversed()
     }
 
+    /// The items both lists show that changed place, across sections (a row into Needs You, the
+    /// rows of a big reorder): those outside the longest run kept in order.
+    static func movedItems(from old: [ListSectionIDs], to new: [ListSectionIDs]) -> Set<String> {
+        let before = old.flatMap(\.items), after = new.flatMap(\.items)
+        let both = Set(before).intersection(after)
+        let kept = longestKeptRun(before.filter(both.contains), after.filter(both.contains))
+        return both.subtracting(kept)
+    }
+
     /// The items of `new` that keep their relative order from `old`, found
     /// greedily: a moved item is one whose old position breaks the run.
     private static func longestKeptRun(_ old: [String], _ new: [String]) -> [String] {
@@ -839,27 +854,32 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
 
     struct ReadingAnchor { var ids: [(id: String, delta: CGFloat)] }
 
-    /// The rows on screen, top first, and where each starts relative to the scroll offset; nil at
-    /// the top of the list (there a new row shows at the top). The first one that is still listed
-    /// after an apply keeps its place (the row being read, or the next one when it left).
+    /// The rows on screen and where each starts relative to the scroll offset: the ones being
+    /// read first, top first (at least half of each below the bars), then the rows only peeking
+    /// under the bar; nil at the top of the list (there a new row shows at the top). After an
+    /// apply, the first one still listed that did not move keeps its place: nothing off screen,
+    /// and no row the reader is not looking at, moves what the reader sees.
     func readingAnchor() -> ReadingAnchor? {
         guard let collectionView, let dataSource, collectionView.window != nil else { return nil }
         let offset = collectionView.contentOffset.y
         let top = offset + collectionView.adjustedContentInset.top
         guard top > 0.5 else { return nil }
-        var ids: [(id: String, delta: CGFloat)] = []
+        var reading: [(id: String, delta: CGFloat)] = []
+        var peeking: [(id: String, delta: CGFloat)] = []
         for indexPath in collectionView.indexPathsForVisibleItems.sorted() {
             guard let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame, frame.maxY > top,
                   let id = dataSource.itemIdentifier(for: indexPath) else { continue }
-            ids.append((id, frame.minY - offset))
+            if frame.midY > top { reading.append((id, frame.minY - offset)) } else { peeking.append((id, frame.minY - offset)) }
         }
+        let ids = reading + peeking
         return ids.isEmpty ? nil : ReadingAnchor(ids: ids)
     }
 
-    private func restore(_ anchor: ReadingAnchor) {
+    /// Keeps the anchor's first row that is still listed and not in `moved` where it was on screen.
+    private func restore(_ anchor: ReadingAnchor, excluding moved: Set<String>) {
         guard let collectionView, let dataSource else { return }
         collectionView.layoutIfNeeded()
-        for (id, delta) in anchor.ids {
+        for (id, delta) in anchor.ids where !moved.contains(id) {
             guard let indexPath = dataSource.indexPath(for: id),
                   let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame else { continue }
             let minY = -collectionView.adjustedContentInset.top

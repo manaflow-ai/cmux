@@ -180,7 +180,9 @@ import UIKit
         #expect(host.list.deferredReorderCount >= 12)
         #expect(host.list.shownItemIDs(inSection: "recent") == Self.model(300).sections[0].items,
                 "the shown order changed during the scroll")
-        let anchor = try #require(host.list.readingAnchor()?.ids.first)
+        // The row kept in place: the first one being read that the ticks did not move.
+        let moved = Set((0..<12).map { WorkspacesListModel.rowID("w\(40 + $0 * 17)") })
+        let anchor = try #require(host.list.readingAnchor()?.ids.first { !moved.contains($0.id) })
         // The scroll rests: the moving window passes with no new offset.
         RunLoop.current.run(until: Date().addingTimeInterval(WorkspacesListController.movingWindow + 0.2))
         host.view.layoutIfNeeded()
