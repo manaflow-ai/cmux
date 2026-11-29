@@ -1,6 +1,7 @@
-//! `_meta.acpmux.disallowedTools` on a new chat.
+//! The tools a new chat never gets (`session/new` `_meta.acpmux.disallowedTools`).
 
-use super::*;
+use crate::rpc::RpcError;
+use serde_json::Value;
 
 /// `_meta.acpmux.disallowedTools`: Claude Code built-in tools the new chat
 /// never gets (`acpmux new --worktree` sends `["AskUserQuestion"]`). Each is
