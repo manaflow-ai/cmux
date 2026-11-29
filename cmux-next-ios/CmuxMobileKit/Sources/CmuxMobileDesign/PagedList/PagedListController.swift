@@ -280,6 +280,14 @@ final class PagedListCollectionView: UICollectionView {
         defer { layingLayer -= 1 }
         super.layoutSublayers(of: layer)
     }
+
+    #if DEBUG
+    /// A finger on the list in a unit test, which cannot touch the screen: the list reads as tracking,
+    /// so a set of the offset is handled as the person's step (and each pass holds the reader as under
+    /// a drag). Off, it is UIKit's own.
+    var tracksInTests = false
+    override var isTracking: Bool { tracksInTests || super.isTracking }
+    #endif
 }
 
 /// The UIKit side of ``PagedList`` (verify/paged-list.md): a diffable list whose rows are SwiftUI,
@@ -1084,8 +1092,16 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// last pass, where it is now, less what the scroll explains. Skipped across a rotation, and
     /// when that row left or moved (a removal or move is not a shift of what is read).
     private func sampleShift(from source: String) {
-        guard !updating, let probe, probe.frameShift != nil || probe.passFrameShift != nil, loaded,
-              collectionView.window != nil else { return }
+        guard !updating, loaded, collectionView.window != nil else { return }
+        guard let probe, probe.frameShift != nil || probe.passFrameShift != nil else {
+            // No measure (the app's lists): the ledger's interval still ends here, as it does when one
+            // samples. Its `pending` decides whether an offset move pays UIKit's correction (`pays`,
+            // which the next pass holds the reader against): a correction made inside a pass is never
+            // paid, and left pending it took the person's next steps the same way for UIKit's, which
+            // the pass then undid (review of 39dd5d0c on #45778: the list stuck under the finger).
+            ledger.reset()
+            return
+        }
         let width = collectionView.bounds.width
         querying += 1
         let current = referenceRow()
