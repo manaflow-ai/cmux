@@ -4,7 +4,6 @@
 use super::*;
 use crate::mesh::{HubError, Sender};
 use crate::mesh_control::{Command, ControlRequest, MeshControlRelay, Recipient};
-use cmux_json::JsonSet as _;
 use std::time::Duration;
 
 fn recipient(value: &Value) -> Result<Recipient, RpcError> {
