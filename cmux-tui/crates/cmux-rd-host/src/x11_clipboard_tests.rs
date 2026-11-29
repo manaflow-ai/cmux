@@ -17,7 +17,7 @@ fn atoms() -> Atoms {
 fn targets_and_every_text_target_are_answered_while_this_host_owns_a_text() {
     let a = atoms();
     assert_eq!(answer_for(&a, a.targets, true, true), Answer::Targets);
-    for target in [a.utf8, AtomEnum::STRING.into(), a.text, a.text_plain] {
+    for target in [a.utf8, Atom::from(AtomEnum::STRING), a.text, a.text_plain] {
         assert_eq!(answer_for(&a, target, true, true), Answer::Text, "target {target}");
     }
 }

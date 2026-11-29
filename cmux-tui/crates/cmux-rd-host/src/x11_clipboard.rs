@@ -74,7 +74,7 @@ impl Atoms {
 
     /// The targets this host hands out its text as, `TARGETS` first.
     fn offered(&self) -> [Atom; 5] {
-        [self.targets, self.utf8, AtomEnum::STRING.into(), self.text, self.text_plain]
+        [self.targets, self.utf8, Atom::from(AtomEnum::STRING), self.text, self.text_plain]
     }
 }
 
@@ -162,7 +162,7 @@ impl X11Clipboard {
         if self.reader.get_selection_owner(self.atoms.clipboard)?.reply()?.owner == NONE {
             return Ok(TextRead::None);
         }
-        for target in [self.atoms.utf8, AtomEnum::STRING.into()] {
+        for target in [self.atoms.utf8, Atom::from(AtomEnum::STRING)] {
             match self.convert(target, max)? {
                 Some(read) => return Ok(read),
                 None => continue,
@@ -394,8 +394,8 @@ fn answer(
             property
         }
         Answer::Text => {
-            let kind = if request.target == AtomEnum::STRING.into() {
-                AtomEnum::STRING.into()
+            let kind = if request.target == Atom::from(AtomEnum::STRING) {
+                Atom::from(AtomEnum::STRING)
             } else {
                 atoms.utf8
             };
