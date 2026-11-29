@@ -158,6 +158,23 @@ pub enum Control {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         kind: Option<String>,
     },
+    /// Viewer to host, with the `view.resize` cap: the viewer's pane changed size while the
+    /// session runs (sent once the person stops dragging, about 300 ms after the last change).
+    /// `width` and `height` are the pane's pixels and `scale` its backing scale, as the offer's
+    /// `a=cmux-rd-view-size` names them. A host that owns its desktop (a Linux host's virtual
+    /// display) resizes it to the pane and answers `resized`; any other host ignores it.
+    ViewSize {
+        width: u32,
+        height: u32,
+        scale: u32,
+    },
+    /// Host to viewer, with the `view.resize` cap: the stream is now `width` x `height` stream
+    /// pixels (it was the welcome's size, or the last `resized`); the next frame is a keyframe
+    /// at that size. The viewer maps input and draws the picture at the new size.
+    Resized {
+        width: u32,
+        height: u32,
+    },
     Stats {
         kbps: u32,
         frames: u64,

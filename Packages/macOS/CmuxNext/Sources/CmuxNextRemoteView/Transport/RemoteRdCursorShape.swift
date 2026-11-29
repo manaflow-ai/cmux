@@ -62,4 +62,8 @@ public nonisolated extension RemoteRdHello {
     /// `keys.mac` (cmux-rd-core `caps::KEYS_MAC`): this viewer's keyboard is a Mac's, so a
     /// Linux or Windows host sends Command as Control and a lone Command tap as Super.
     static let keysMacCap = "keys.mac"
+    /// `view.resize` (cmux-rd-core `caps::VIEW_RESIZE`): the viewer sends its pane's size as it
+    /// changes (`sendViewSize`), and a host that owns its desktop (a Linux host's virtual
+    /// display) resizes it to the pane and answers `resized`, which moves the stream's size.
+    static let viewResizeCap = "view.resize"
 }

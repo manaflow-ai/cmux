@@ -31,13 +31,16 @@ public nonisolated enum RemoteRdControl: Sendable, Equatable {
     case streamClose(stream: UInt16)
     /// Host to viewer with the `cursor` cap: one cursor shape.
     case cursorShape(RemoteRdCursorShape)
+    /// Viewer to host with the `view.resize` cap: the pane's size in pixels and its backing
+    /// scale, sent as the pane changes size (the host follows once it holds for 300 ms).
+    case viewSize(width: UInt32, height: UInt32, scale: UInt32)
     /// A message type this viewer does not know (a newer host); ignored.
     case unknown(String)
 }
 
 nonisolated extension RemoteRdControl: Codable {
     private enum TagKey: String, CodingKey { case t }
-    private enum Fields: String, CodingKey { case key, mode, session, reason, service, body, transfer, offset, stream }
+    private enum Fields: String, CodingKey { case key, mode, session, reason, service, body, transfer, offset, stream, width, height, scale }
 
     public init(from decoder: any Decoder) throws {
         let tag = try decoder.container(keyedBy: TagKey.self).decode(String.self, forKey: .t)
@@ -71,6 +74,12 @@ nonisolated extension RemoteRdControl: Codable {
             )
         case "stream_close": self = .streamClose(stream: try fields.decode(UInt16.self, forKey: .stream))
         case "cursor_shape": self = .cursorShape(try RemoteRdCursorShape(from: decoder))
+        case "view_size":
+            self = .viewSize(
+                width: try fields.decode(UInt32.self, forKey: .width),
+                height: try fields.decode(UInt32.self, forKey: .height),
+                scale: try fields.decode(UInt32.self, forKey: .scale)
+            )
         default: self = .unknown(tag)
         }
     }
@@ -127,6 +136,11 @@ nonisolated extension RemoteRdControl: Codable {
         case let .cursorShape(shape):
             try tag.encode("cursor_shape", forKey: .t)
             try shape.encode(to: encoder)
+        case let .viewSize(width, height, scale):
+            try tag.encode("view_size", forKey: .t)
+            try fields.encode(width, forKey: .width)
+            try fields.encode(height, forKey: .height)
+            try fields.encode(scale, forKey: .scale)
         case let .unknown(name):
             try tag.encode(name, forKey: .t)
         }

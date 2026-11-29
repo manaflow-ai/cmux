@@ -89,6 +89,14 @@ impl Handshake {
             ) => {
                 self.phase = Phase::Streaming { session: *session };
             }
+            // The host resized its desktop to the pane (cap `view.resize`): the stream's size
+            // is now this one, so the pane maps input and draws at it (`stream_width`).
+            (_, Incoming::Control { control: Control::Resized { width, height } }) => {
+                if let Some(welcome) = self.welcome.as_mut() {
+                    welcome.width = *width;
+                    welcome.height = *height;
+                }
+            }
             (_, Incoming::Control { control: Control::Refused { .. } }) => {
                 self.end(SessionEnd::ConsentDenied);
             }

@@ -289,6 +289,10 @@ struct Viewer {
     /// Whole clipboard texts from the host (cap `clipboard.text`) with their arrival (ns),
     /// read by `--input clipboard` (`run_clipboard`).
     clipboard_rx: Vec<(u64, String)>,
+    /// The host's `resized` answers (cap `view.resize`) with their arrival (ns), and each
+    /// decoded picture size when it changed with the time it was decoded (ns): `--input resize`.
+    resized_rx: Vec<(u64, (u32, u32))>,
+    decoded_sizes: Vec<(u64, (usize, usize))>,
     /// `--snapshot PATH`: the newest decoded frame as a binary PPM, written when the run ends.
     snapshot: Option<(usize, usize, Vec<u8>)>,
     /// The newest hardware-decoded picture for `--snapshot`, converted to RGB once, at the end.
@@ -418,6 +422,7 @@ impl Viewer {
                 match decoded {
                     Ok(Some(picture)) => {
                         self.decoded_frames += 1;
+                        note_decoded_size(&mut self.decoded_sizes, picture.size(), t1);
                         self.ledger.on_decoded(stream, frame.frame, t1 / 1000);
                         if let Some(log) = self.eval_decode.as_mut() {
                             log.record(frame.frame, frame.body.t_capture_us, t1 / 1000);
@@ -528,6 +533,7 @@ impl Viewer {
                             }
                         }
                         self.decoded_frames += 1;
+                        note_decoded_size(&mut self.decoded_sizes, yuv.dimensions(), t1);
                         self.ledger.on_decoded(stream, frame.frame, t1 / 1000);
                         if let Some(log) = self.eval_decode.as_mut() {
                             log.record(frame.frame, frame.body.t_capture_us, t1 / 1000);
@@ -722,6 +728,9 @@ impl Viewer {
                 }
                 Control::StreamClose { stream } if stream == UP_STREAM => {
                     self.upstream_closed_by_host = true;
+                }
+                Control::Resized { width, height } => {
+                    self.resized_rx.push((now_ns(), (width, height)));
                 }
                 // A whole text only: the bench's texts are short, so the host sends each in one part.
                 Control::Clipboard { text, offset: None, .. } => {
@@ -1168,6 +1177,8 @@ pub fn run(opts: &Opts) -> Res<()> {
         stream_answer: None,
         upstream_closed_by_host: false,
         clipboard_rx: Vec::new(),
+        resized_rx: Vec::new(),
+        decoded_sizes: Vec::new(),
         snapshot: None,
         #[cfg(target_os = "macos")]
         newest_picture: None,
@@ -1264,6 +1275,11 @@ pub fn run(opts: &Opts) -> Res<()> {
         key: format!("bench-{pid}-{}", now_ns()),
         mode: mode.into(),
     })?;
+    // `--input resize --resize WxH@S,...` (cap `view.resize`): the pane changes size while
+    // connected; no marker needed.
+    if input == "resize" {
+        return run_resize(opts, &mut v, addr, &carrier);
+    }
     // `--input none` (a passive window): no marker on screen, so wait for the first frame.
     if input == "none" {
         return run_passive(opts, &mut v, addr, &carrier);
@@ -1548,6 +1564,134 @@ fn run_clipboard(
         "lost": lost,
         "sample_times": sample_times,
         "seconds": (now_ns() - t_begin) as f64 / 1e9,
+        "welcome": v.welcome,
+        "ended": v.ended,
+    });
+    println!("{report}");
+    let _ = v.io.send_control(&Control::Stop);
+    Ok(())
+}
+
+/// Keeps the decoded picture's size when it changed (`--input resize`); a free function, since
+/// the decoder still lends the picture while it is called.
+fn note_decoded_size(sizes: &mut Vec<(u64, (usize, usize))>, size: (usize, usize), at_ns: u64) {
+    if sizes.last().is_none_or(|(_, last)| *last != size) {
+        sizes.push((at_ns, size));
+    }
+}
+
+/// `--input resize --resize WxH@S,...`: the pane changes size while the session runs (cap
+/// `view.resize`, offer it with `--caps view.resize`). For each size, a drag: `view_size` for
+/// sizes between the last one and this one, one per 16 ms frame over `--drag-ms` (default 200),
+/// then this one, as the app's pane sends while the person drags its edge. A sample times the
+/// last `view_size` (the person stops) to the host's `resized` and to the first decoded picture
+/// of the new size (`sharp_ms`, the first frame drawn at the pane's size: a keyframe, so sharp).
+/// It also counts the `resized` answers, so a drag that resized more than once shows.
+fn run_resize(opts: &Opts, v: &mut Viewer, addr: SocketAddr, carrier: &str) -> Res<()> {
+    use cmux_rd_proto::rd_doc::ViewSize;
+    let sizes = opts
+        .get("resize")
+        .ok_or("--input resize needs --resize WxH@S,...")?
+        .split(',')
+        .map(|s| ViewSize::parse(s.trim()).ok_or_else(|| format!("--resize: {s}: not WxH@S")))
+        .collect::<Result<Vec<_>, _>>()?;
+    let drag_ms: u64 = opts.num_or("drag-ms", 200u64)?;
+    let negotiated = |v: &Viewer| {
+        v.welcome.as_ref().is_some_and(|w| {
+            w["caps"].as_array().is_some_and(|c| c.iter().any(|x| x == caps::VIEW_RESIZE))
+        })
+    };
+    let wait_until = |v: &mut Viewer, done: &dyn Fn(&Viewer) -> bool, bound_ns: u64| -> Res<bool> {
+        let t0 = now_ns();
+        while !done(v) {
+            if v.ended.is_some() || now_ns() - t0 > bound_ns {
+                return Ok(false);
+            }
+            v.pump(2_000_000)?;
+        }
+        Ok(true)
+    };
+    let start = now_ns();
+    if !wait_until(v, &|v| v.decoded_frames > 0, 15_000_000_000)? {
+        return Err(format!("no first frame within 15 s (ended: {:?})", v.ended).into());
+    }
+    let first_frame_ms = (now_ns() - start) as f64 / 1e6;
+    let first_size = v.decoded_sizes.last().map(|(_, s)| *s);
+    let mut samples = Vec::new();
+    let mut from =
+        first_size.map(|(w, h)| ViewSize { width: w as u32, height: h as u32, scale: 1 });
+    for size in sizes {
+        // Let the stream settle at the old size first.
+        let still = now_ns() + 500_000_000;
+        while now_ns() < still {
+            v.pump(still.saturating_sub(now_ns()).max(1_000_000))?;
+        }
+        let answers_before = v.resized_rx.len();
+        let decoded_before = v.decoded_sizes.len();
+        // The drag: in-between sizes, one per frame, then the size the person stops at.
+        let steps = (drag_ms / 16).max(1);
+        if let Some(from) = from {
+            for i in 1..steps {
+                let lerp = |a: u32, b: u32| {
+                    (i64::from(a) + (i64::from(b) - i64::from(a)) * i as i64 / steps as i64) as u32
+                };
+                let scale = size.scale.max(1);
+                v.io.send_control(&Control::ViewSize {
+                    width: lerp(from.width * scale / from.scale.max(1), size.width),
+                    height: lerp(from.height * scale / from.scale.max(1), size.height),
+                    scale,
+                })?;
+                let next = now_ns() + 16_000_000;
+                while now_ns() < next {
+                    v.pump(next.saturating_sub(now_ns()).max(1_000_000))?;
+                }
+            }
+        }
+        let t0 = now_ns();
+        v.io.send_control(&Control::ViewSize {
+            width: size.width,
+            height: size.height,
+            scale: size.scale,
+        })?;
+        let answered = wait_until(v, &|v| v.resized_rx.len() > answers_before, 5_000_000_000)?;
+        let to = v.resized_rx.last().map(|(_, s)| *s).filter(|_| answered);
+        let sharp = match to {
+            Some((w, h)) => {
+                let want = (w as usize, h as usize);
+                wait_until(
+                    v,
+                    &|v| v.decoded_sizes[decoded_before..].iter().any(|(_, s)| *s == want),
+                    5_000_000_000,
+                )?;
+                v.decoded_sizes[decoded_before..].iter().find(|(_, s)| *s == want).map(|(t, _)| *t)
+            }
+            None => None,
+        };
+        // Anything else the drag set off arrives within the settle time.
+        let tail = now_ns() + 600_000_000;
+        while now_ns() < tail {
+            v.pump(tail.saturating_sub(now_ns()).max(1_000_000))?;
+        }
+        let answer_at = v.resized_rx.get(answers_before).map(|(t, _)| *t);
+        samples.push(json!({
+            "pane": size.to_string(),
+            "streamed": to,
+            "resized_answers": v.resized_rx.len() - answers_before,
+            "stop_to_resized_ms": answer_at.map(|t| t.saturating_sub(t0) as f64 / 1e6),
+            "sharp_ms": sharp.map(|t| t.saturating_sub(t0) as f64 / 1e6),
+        }));
+        from = Some(size);
+    }
+    let report = json!({
+        "addr": addr.to_string(),
+        "carrier": carrier,
+        "input": "resize",
+        "view_resize_negotiated": negotiated(v),
+        "first_frame_ms": first_frame_ms,
+        "first_size": first_size,
+        "drag_ms": drag_ms,
+        "samples": samples,
+        "decode_errors": v.decode_errors,
         "welcome": v.welcome,
         "ended": v.ended,
     });

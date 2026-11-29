@@ -292,6 +292,20 @@ fn side_messages_and_unknown_tags_pass_through_while_streaming() {
 }
 
 #[test]
+fn resized_moves_the_streams_size_and_keeps_streaming() {
+    let mut h = Handshake::new("desktop");
+    h.receive(&incoming(welcome(Some("desktop"), Some(&["view.resize"]))));
+    h.receive(&incoming(started()));
+    h.receive(&incoming(vector("resized")));
+    assert!(h.is_streaming());
+    let w = h.welcome.as_ref().expect("welcome");
+    assert_eq!((w.width, w.height), (1440, 900));
+    // The viewer's own message is not one a host sends.
+    h.receive(&incoming(vector("view_size")));
+    assert_eq!(h.phase, Phase::Ended { end: SessionEnd::ConnectionLost });
+}
+
+#[test]
 fn closed_without_stop_is_connection_lost() {
     let mut h = Handshake::new("desktop");
     h.connection_closed();

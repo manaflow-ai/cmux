@@ -764,6 +764,31 @@ impl MediaEngine {
         Some(state.gate.poll(now_us))
     }
 
+    /// The main stream's source is now `width` x `height` (the host resized its desktop to the
+    /// viewer's pane while the session runs, cap `view.resize`): its frames, recovery frames
+    /// and ladder are of that size from now on, and the next frame is a keyframe of the whole
+    /// new picture. Returns that frame's request when the gate releases it at once.
+    pub fn resize_main(&mut self, width: u32, height: u32, now_us: u64) -> Option<EncodeRequest> {
+        let main = self.cfg.stream;
+        self.cfg.width = width;
+        self.cfg.height = height;
+        let (ladder, max_fps) = (self.cfg.resolution_ladder, self.cfg.max_fps);
+        let state = self.streams.get_mut(&main)?;
+        state.width = width;
+        state.height = height;
+        state.ladder = ladder.map(|l| ResolutionLadder::new(l, width, height, max_fps));
+        state.gate.set_max_fps(max_fps);
+        state.force_idr = Some(IdrReason::Resize);
+        state.force_ltr_refresh = false;
+        state.refresh_sent = None;
+        state.acknowledged_ltr_tokens.clear();
+        state.refine_pending = false;
+        state.refine_due_us = None;
+        // The next damage covers the whole new picture.
+        state.started = false;
+        self.damage(main, Rect { x: 0, y: 0, width: 0, height: 0 }, now_us)
+    }
+
     /// The main stream's first frame: the whole surface, an IDR.
     pub fn start(&mut self, now_us: u64) -> Option<EncodeRequest> {
         self.start_probe(ProbeReason::Startup, now_us);

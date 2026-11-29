@@ -27,6 +27,9 @@ use std::collections::VecDeque;
 
 #[path = "stream_paced.rs"]
 mod paced;
+#[path = "stream_resize.rs"]
+mod resize;
+pub use resize::offers_view_resize;
 
 #[derive(Clone)]
 pub struct SessionCfg {
@@ -156,6 +159,9 @@ pub struct MediaSession {
     ledger: bool,
     /// After an outage, replace any frame waiting in the link with the newest encoded frame.
     send_newest_after_outage: bool,
+    /// The desktop follows the viewer's pane while the session runs (cap `view.resize`, a Linux
+    /// host's own virtual display; `stream_resize.rs`).
+    resize: Option<resize::LiveResize>,
 }
 
 /// Whether frames are paced (`CMUX_RD_PACE=0` turns it off, for A/B measurement).
@@ -612,6 +618,7 @@ impl MediaSession {
             paced: PacedFrames::default(),
             ledger: negotiated_caps.iter().any(|c| c == cmux_rd_core::service::caps::LEDGER),
             send_newest_after_outage: false,
+            resize: resize::LiveResize::for_session(cfg, negotiated_caps),
         })
     }
 
@@ -688,6 +695,7 @@ impl MediaSession {
             let deadline = [
                 self.engine.next_deadline_us(),
                 self.pacer.as_ref().and_then(Pacer::next_deadline_us),
+                self.resize.as_ref().and_then(resize::LiveResize::next_deadline_us),
             ]
             .into_iter()
             .flatten()
@@ -737,6 +745,10 @@ impl MediaSession {
                 match item {
                     Incoming::Control(control) => match *control {
                         Control::Stop => return "stopped by viewer".into(),
+                        Control::ViewSize { width, height, scale } => {
+                            let view = cmux_rd_proto::rd_doc::ViewSize { width, height, scale };
+                            self.on_view_size(view, now_us());
+                        }
                         Control::Clipboard { seq, text, offset, total, kind } => {
                             // Applied only in a control session; without the cap, ignored.
                             let may_control = table.may_inject_input(session, viewer);
@@ -774,6 +786,10 @@ impl MediaSession {
             // A frame the encode thread finished: packetize and send it.
             if let Err(e) = self.send_encoded(carrier) {
                 return format!("encode/send failed: {e}");
+            }
+            // The viewer's pane changed size: the desktop follows it once no frame encodes.
+            if let Err(e) = self.apply_view_size(carrier, now_us()) {
+                return format!("resize failed: {e}");
             }
             // Damage from the desktop.
             damage.clear();
