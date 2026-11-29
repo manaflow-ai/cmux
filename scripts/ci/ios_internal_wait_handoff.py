@@ -46,7 +46,7 @@ READ_ERRORS = (OSError, TimeoutError, ValueError, deadline_http.BrokenAnswer, fe
 def names(run_id: str) -> dict[str, str]:
     """The artifacts the archive and notes jobs upload in run RUN_ID (the workflow's names)."""
     return {"archive": f"cmux-mobile-internal-archive-{run_id}",
-            "archive_failed": f"cmux-mobile-internal-archive-failed-{run_id}",
+            "archive_failed": f"cnx-ios-internal-archive-failed-{run_id}",
             "notes": f"cnx-ios-internal-notes-{run_id}",
             "notes_failed": f"cnx-ios-internal-notes-failed-{run_id}"}
 
