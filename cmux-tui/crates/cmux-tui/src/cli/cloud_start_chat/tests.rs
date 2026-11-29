@@ -29,6 +29,8 @@ mod folder;
 mod fresh;
 #[path = "recover_tests.rs"]
 mod recover;
+#[path = "refusal_tests.rs"]
+mod refusal_tests;
 #[path = "send_wait_tests.rs"]
 mod send_wait;
 #[path = "start_fault_tests.rs"]
