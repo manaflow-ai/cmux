@@ -240,6 +240,7 @@ mod memory_inbox;
 mod mesh_book;
 mod mesh_rows;
 mod message_events;
+mod message_key;
 mod meta_save;
 mod model_alias;
 pub(crate) mod model_availability;
@@ -248,6 +249,7 @@ mod model_lists;
 mod model_options;
 mod model_probe;
 mod models_view;
+use message_key::message_key;
 pub(crate) mod move_authority;
 mod moved_forward;
 mod moved_prompt_fence;
@@ -935,16 +937,6 @@ impl SharedRow {
     /// Lets go of the row kept for later receivers.
     pub(crate) fn release(&self) {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).release();
-    }
-}
-
-/// One `_acpmux/message` copy in a journal: its message id, plus for a sender's copy the chat
-/// that received it and the peer holding that chat.
-fn message_key(id: &str, target: Option<&str>, peer: Option<&str>) -> String {
-    match (target, peer) {
-        (None, _) => id.to_owned(),
-        (Some(target), None) => format!("{target}\0{id}"),
-        (Some(target), Some(peer)) => format!("{peer}\u{1}{target}\0{id}"),
     }
 }
 
