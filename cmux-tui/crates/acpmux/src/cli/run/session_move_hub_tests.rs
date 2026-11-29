@@ -61,6 +61,26 @@ fn a_hub_move_says_whether_it_carried_the_running_turn() {
 }
 
 #[test]
+fn a_hub_move_asks_about_the_recorded_env_and_keeps_what_its_target_lacks() {
+    let info = json!({"manifestEnv": {"names": ["OPENAI_API_KEY"], "preset": "fast"}});
+    assert_eq!(env_ask(&info), Some(json!({"names": ["OPENAI_API_KEY"], "preset": "fast"})));
+    // Nothing recorded, or the manifest off on the source: nothing asked.
+    assert_eq!(env_ask(&json!({})), None);
+    assert_eq!(env_ask(&json!({"manifestEnv": {"names": []}})), None);
+    // The row a move_out answers carries the names to the asking machine; an older one
+    // without them still reads.
+    let mut row = Row::new("s1", "vm-b", false);
+    row.env_lacking = vec!["GITHUB_TOKEN".into()];
+    let sent = serde_json::to_value(&row).unwrap();
+    assert_eq!(sent["envLacking"], json!(["GITHUB_TOKEN"]));
+    let back: Row = serde_json::from_value(sent).unwrap();
+    assert_eq!(back.into_outcome().env_lacking, ["GITHUB_TOKEN"]);
+    let old = serde_json::to_value(Row::new("s1", "vm-b", false)).unwrap();
+    assert!(old.get("envLacking").is_none());
+    assert!(serde_json::from_value::<Row>(old).unwrap().env_lacking.is_empty());
+}
+
+#[test]
 fn a_hub_move_names_its_folder_as_the_target_can_make_it() {
     let home = Path::new("/home/me");
     let plain = Folder::Plain { cwd: "/home/me/notes/a".into() };
