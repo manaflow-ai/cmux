@@ -1185,10 +1185,7 @@ fn apply(mux: &Arc<Mux>, before: Option<&Chat>, mut next: Chat, chats: &mut Hash
     let waited = before.is_some_and(|chat| chat.indicator == "input");
     let read = before.is_some_and(|chat| chat.unread) && !next.unread;
     let muted = next.muted && !before.is_some_and(|chat| chat.muted);
-    // The next turn started: the chat is working again, so a "finished" it showed is over
-    // (cmux#66105: a dot that said a turn ended stayed while the chat ran on).
-    let started = next.running && before.is_some_and(|chat| !chat.running);
-    if read || muted || started || (waited && next.indicator != "input") {
+    if read || muted || (waited && next.indicator != "input") {
         mux.read_agent_chat_notices(&next.session);
     }
     // A muted chat's turns still count as notified, so unmuting posts none of them.
@@ -1225,7 +1222,8 @@ struct Chat {
     /// A turn runs now (acpmux `status: running`): a queued message or an auto-continue started
     /// the next one, so the last turn's end is no "finished" for the person (cmux#66105).
     running: bool,
-    /// Messages wait to run next (acpmux `queued`): the chat goes on, it is not done.
+    /// Messages wait to run next by themselves (acpmux `queued`, its queue not `queuePaused`):
+    /// the chat goes on, it is not done.
     queued: bool,
     /// Why the last turn failed (a quota or capacity error), when acpmux says.
     last_error: Option<String>,
@@ -1308,7 +1306,7 @@ impl Chat {
             muted: summary["tags"][MUTE_TAG] == MUTED,
             last_turn,
             running: summary["status"].as_str() == Some("running"),
-            queued: summary["queued"].as_u64().unwrap_or(0) > 0,
+            queued: summary["queued"].as_u64().unwrap_or(0) > 0 && summary["queuePaused"] != true,
             last_error,
             works_below: summary["subagentsWorkingSince"].is_u64(),
             notified_turn: None,
@@ -1389,30 +1387,26 @@ impl Chat {
         };
         // Work it started past its turn ended in this change.
         let below_ended = before.is_some_and(|chat| chat.works_below) && !self.works_below;
-        // A background command of the turn ended in this change: the chat is idle now.
-        let commands_ended = before.is_some_and(|chat| chat.indicator == "working" && !chat.running)
-            && self.indicator != "working";
         let lost_was_notified = before.is_some_and(|chat| chat.notified_lost);
         let failed_turn_was_notified = self.last_turn.as_ref().is_some_and(|(turn, status)| {
             status == "failed"
                 && before.is_some_and(|chat| chat.notified_turn.as_ref() == Some(turn))
         });
         let mut failed_turn_notice_posted = false;
-        // Finished means idle (cmux#66105): no background command of the turn still runs either
-        // (acpmux's `working` past a completed turn); its end, like work below, says finished.
-        let commands_run = self.indicator == "working" && !self.running;
+        // Finished means the chat stopped (cmux#66105): while the next turn runs or a queued
+        // message is about to, a completed turn is held, not passed over. The next turn that
+        // completes says finished in its place; a turn that leaves the last one standing (a
+        // trigger turn, a withdrawn message) lets it say so once the chat stops, while acpmux
+        // still holds it unread.
+        let goes_on = self.running || self.queued;
         if let Some((turn, status)) = &self.last_turn
             && !self.works_below
-            && !(commands_run && status == "completed")
-            && (self.unread || below_ended || commands_ended || ended_now(turn))
+            && !(goes_on && status == "completed")
+            && (self.unread || below_ended || ended_now(turn))
             && self.notified_turn.as_ref() != Some(turn)
         {
             self.notified_turn = Some(turn.clone());
             match status.as_str() {
-                // The next turn already runs or waits in the queue (a queued message, an
-                // auto-continue): nothing is finished yet, so it posts nothing and the turn counts
-                // as passed over; the turn that ends the queue says finished (cmux#66105).
-                "completed" if self.running || self.queued => {}
                 "completed" => notices.push(Notice {
                     event: Some(AgentEvent::TaskComplete),
                     key: format!("done-{turn}"),

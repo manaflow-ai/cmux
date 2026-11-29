@@ -169,8 +169,9 @@ async fn only_the_person_looking_reads_a_finished_chat() {
     cli.ok(method::MUX_ATTACH, json!({"sessionId": id, "limit": 0})).await;
     assert!(s.meta().unread, "a CLI read that does not say it shows the chat reads nothing");
 
-    // A prompt from a client that declares nothing (`cmux agents chat send`, a Chief's relay).
-    let mut sender = Client::connect_with(&hub, hello("cmux", None)).await;
+    // A prompt through the acpmux CLI (`acpmux send`, `cmux agents chat send`, a Chief's relay).
+    let mut sender =
+        Client::connect_with(&hub, hello(crate::cli_caller::CLI_NAME, Some("terminal"))).await;
     let prompt = json!({"sessionId": id, "prompt": [{"type": "text", "text": "hello"}]});
     let sent = sender.call(method::SESSION_PROMPT, prompt).await;
     assert!(sent.get("error").is_none(), "the prompt ran: {sent}");
@@ -180,6 +181,15 @@ async fn only_the_person_looking_reads_a_finished_chat() {
     let mut pane = Client::connect_with(&hub, hello("cmux-next-pane", None)).await;
     pane.ok(method::MUX_ATTACH, json!({"sessionId": id, "limit": 0, "visible": true})).await;
     assert!(!s.meta().unread, "the person looking reads it");
-    drop((agent, cli, sender, pane));
+
+    // The person's editor through `acpmux stdio` (Zed) never says what it shows: its prompt in a
+    // chat it shows is the person looking, so a turn that ends there is seen.
+    hub.mark_unread(&s);
+    let mut zed = Client::connect_with(&hub, hello("zed", Some("terminal"))).await;
+    let prompt = json!({"sessionId": id, "prompt": [{"type": "text", "text": "again"}]});
+    let sent = zed.call(method::SESSION_PROMPT, prompt).await;
+    assert!(sent.get("error").is_none(), "the prompt ran: {sent}");
+    assert!(!s.meta().unread, "the person's editor shows the chat it writes in");
+    drop((agent, cli, sender, pane, zed));
     hub.shutdown_all().await;
 }

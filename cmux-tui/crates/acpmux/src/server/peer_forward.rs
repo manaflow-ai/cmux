@@ -843,7 +843,9 @@ async fn forward_inner(
                 let filter = crate::hub::EventFilter::parse(params.get("kinds"))?;
                 let event_stream =
                     params.get("eventStream").and_then(Value::as_bool).unwrap_or(false);
-                let opts = SubOpts { event_stream, filter, ..SubOpts::default() };
+                // What it shows when the chat comes back here: the person's look only (cmux#66105).
+                let hidden = !super::view::shows_person(conn, params.get("visible"));
+                let opts = SubOpts { event_stream, filter, hidden, ..SubOpts::default() };
                 super::view::subscribe_remote(hub, conn, &id, &peer.name, Some(opts));
             } else {
                 super::view::subscribe_remote(hub, conn, &id, &peer.name, None);

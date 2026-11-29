@@ -975,58 +975,58 @@ fn a_given_handle_names_the_notice_before_the_task_title() {
     assert_eq!(chat.name, "Mango");
 }
 
-/// cmux#66105: a turn that ends with the next one already running (a queued message, an
-/// auto-continue) posts no "finished", and a "finished" posted for a turn is over once the next
-/// turn starts, so a running chat never shows a finished dot.
-#[test]
-fn a_turn_the_next_one_follows_at_once_posts_no_finished() {
-    let running = |turn: Option<&str>| {
-        Chat::of(&json!({
-            "sessionId": "chat-1", "title": "Review", "indicator": "working", "status": "running",
-            "unread": false, "lastSeq": 20,
-            "lastTurn": turn.map_or(Value::Null, |t| json!({"turnId": t, "status": "completed"})),
-        }))
-        .expect("a local chat")
-    };
-    // Back to back: the watch hears turn-1 end in the same change that shows turn-2 running.
-    let before = running(None);
-    let mut next = running(Some("turn-1"));
-    assert!(next.running);
-    assert!(next.notices(Some(&before)).is_empty(), "no finished while the next turn runs");
-    assert_eq!(next.notified_turn.as_deref(), Some("turn-1"), "passed over, never posted later");
-    // Then turn-2 ends unseen: that one is finished.
-    let mut done = ended("turn-2", true, false);
-    done.notified_turn = next.notified_turn.clone();
-    let keys: Vec<_> = done.notices(Some(&next)).into_iter().map(|n| n.key).collect();
-    assert_eq!(keys, ["done-turn-2"]);
-    // A finished chat that starts its next turn is running again: `apply` reads its notices.
-    let restarted = running(Some("turn-2"));
-    assert!(restarted.running && !done.running, "the change `apply` reads as a start");
+/// A summary of `chat-1` whose last turn `turn` completed, `status` (`ready`, `running`), with
+/// `queued` messages waiting (`paused` or not), `unread` as acpmux says.
+fn at(turn: &str, status: &str, queued: u64, paused: bool, unread: bool) -> Chat {
+    Chat::of(&json!({
+        "sessionId": "chat-1", "title": "Review",
+        "indicator": if status == "running" { "working" } else { "done" },
+        "status": status, "queued": queued, "queuePaused": paused, "unread": unread, "lastSeq": 20,
+        "lastTurn": {"turnId": turn, "status": "completed"},
+    }))
+    .expect("a local chat")
 }
 
-/// cmux#66105: "finished" only when the chat is idle. A turn that ends with a message queued to
-/// run next, or with a background command of its own still running, posts nothing then; the
-/// command's end does.
+/// The watch's chat after `next`, as `apply` keeps it: what it notified carries over.
+fn then(before: &Chat, mut next: Chat) -> (Chat, Vec<String>) {
+    next.notified_turn = before.notified_turn.clone();
+    let keys = next.notices(Some(before)).into_iter().map(|n| n.key).collect();
+    (next, keys)
+}
+
+/// cmux#66105: a turn that ends with the next one already running, or a queued message about to
+/// run, posts no "finished": the chat goes on. The turn that ends it says finished, once.
 #[test]
-fn a_turn_says_finished_only_once_the_chat_is_idle() {
-    let at = |indicator: &str, status: &str, queued: u64| {
-        Chat::of(&json!({
-            "sessionId": "chat-1", "title": "Review", "indicator": indicator, "status": status,
-            "queued": queued, "unread": true, "lastSeq": 20,
-            "lastTurn": {"turnId": "turn-1", "status": "completed"},
-        }))
-        .expect("a local chat")
-    };
+fn back_to_back_turns_say_finished_once_the_chat_stops() {
     let working = chat("working", 8);
-    // A queued message is next: not finished.
-    let mut queued = at("done", "ready", 1);
-    assert!(queued.notices(Some(&working)).is_empty(), "a queued message runs next");
-    // A background command of the turn still runs: not finished yet.
-    let mut command = at("working", "ready", 0);
-    assert!(command.notices(Some(&working)).is_empty(), "its command still runs");
-    // The command ends: now it finished.
-    let mut idle = at("done", "ready", 0);
-    idle.notified_turn = command.notified_turn.clone();
-    let keys: Vec<_> = idle.notices(Some(&command)).into_iter().map(|n| n.key).collect();
+    // turn-1 ends; a queued message is next.
+    let (queued, keys) = then(&working, at("turn-1", "ready", 1, false, true));
+    assert!(keys.is_empty(), "a queued message runs next: not finished");
+    // It runs (turn-2): still nothing.
+    let (running, keys) = then(&queued, at("turn-1", "running", 0, false, true));
+    assert!(keys.is_empty(), "the next turn runs: not finished");
+    // turn-2 ends with nothing left: finished, once, for the newest turn.
+    let (done, keys) = then(&running, at("turn-2", "ready", 0, false, true));
+    assert_eq!(keys, ["done-turn-2"]);
+    let (_, keys) = then(&done, at("turn-2", "ready", 0, false, true));
+    assert!(keys.is_empty(), "said once");
+}
+
+/// cmux#66105 review: a held finish is never lost. A turn that leaves the last one standing (a
+/// trigger turn, a queued message withdrawn) lets it say finished once the chat stops, while
+/// acpmux still holds it unread; a paused queue is no reason to hold it.
+#[test]
+fn a_held_finish_says_so_once_the_chat_stops() {
+    let working = chat("working", 8);
+    let (queued, keys) = then(&working, at("turn-1", "ready", 1, false, true));
+    assert!(keys.is_empty());
+    // The queued message is withdrawn (or a trigger turn ran and left `lastTurn` as it was).
+    let (_, keys) = then(&queued, at("turn-1", "ready", 0, false, true));
+    assert_eq!(keys, ["done-turn-1"], "the finish held for the queue is not lost");
+    // A queue that waits for the person's Resume runs nothing by itself: finished now.
+    let (_, keys) = then(&working, at("turn-1", "ready", 1, true, true));
     assert_eq!(keys, ["done-turn-1"]);
+    // Seen while held (acpmux read it): nothing to say.
+    let (_, keys) = then(&queued, at("turn-1", "ready", 0, false, false));
+    assert!(keys.is_empty(), "the person saw it");
 }

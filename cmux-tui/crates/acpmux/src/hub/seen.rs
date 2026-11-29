@@ -211,11 +211,6 @@ impl Hub {
     /// Its seq is kept, so a person found idle later, whose last input came before it, missed it.
     pub(super) fn note_turn_end(&self, session: &Session) {
         session.turn_ended_seq.store(session.seq.load(Ordering::SeqCst), Ordering::SeqCst);
-        // A queued message runs next (cmux#66105): the chat is not done, so its turn end is no
-        // unread finish; the turn that ends the queue is.
-        if session.queued() > 0 && !session.queue_paused() {
-            return;
-        }
         if !self.attended(session) {
             self.mark_unread_unless_work_below(session);
         }

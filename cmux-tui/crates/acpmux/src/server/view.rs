@@ -42,8 +42,17 @@ pub(super) fn shows_person(conn: &Conn, visible: Option<&Value>) -> bool {
         Some(Value::Bool(false)) => false,
         _ if !a_person(conn) => false,
         Some(Value::Bool(true)) => true,
-        _ => conn.declared().is_none() && *conn.name.lock_or_recover() != crate::cli_caller::CLI_NAME,
+        _ => a_viewer(conn),
     }
+}
+
+/// Whether `conn` is a person's client that shows what it opens: the app's pane, the phone, an
+/// editor through `acpmux stdio` (Zed, which sends only `session/new`, `load` and `prompt`, never
+/// `_acpmux/attach` or `_acpmux/view`). Never the acpmux CLI (`acpmux send`, `last`, `log`, and
+/// `cmux agents chat ...`, which runs it): its reads and sends are no look at the chat
+/// (cmux#66105).
+pub(super) fn a_viewer(conn: &Conn) -> bool {
+    a_person(conn) && *conn.name.lock_or_recover() != crate::cli_caller::CLI_NAME
 }
 
 /// Subscribes for `_acpmux/attach`, counting a new attachment and a changed
@@ -162,7 +171,9 @@ pub(super) fn subscribe_remote(
     if opts.is_some() {
         conn.chunk_deltas.forget(id);
     }
-    let mut next = opts.or(before).unwrap_or_default();
+    // A new subscription shows the chat only to a person's viewer (cmux#66105).
+    let mut next =
+        opts.or(before).unwrap_or_else(|| SubOpts { hidden: !a_viewer(conn), ..SubOpts::default() });
     next.remote = true;
     next.remote_peer = Some(peer.to_owned());
     next.remote_presence = Some(hub.presence.watch_remote(peer, id));
@@ -182,11 +193,13 @@ pub(super) fn subscribe_local(hub: &Hub, conn: &Conn, s: &crate::hub::Session) {
             // A lap catches this ACP subscription up from here too (`stream_cursor.rs`); a
             // later prompt keeps the cursor where its stream stands.
             conn.stream_cursors.start(&s.id, s.meta().last_seq);
-            // A prompt, load, resume or fork is no look at the chat: held hidden, so it neither
-            // reads the chat nor makes a turn that ends while it is attached a seen one
-            // (cmux#66105). The person's pane says what it shows by its own attach and views.
-            subs.insert(s.id.clone(), SubOpts { hidden: true, ..SubOpts::default() });
-            hub.attach_count_from(s, 1, false, a_person(conn));
+            // A prompt, load, resume or fork shows the chat only to a person's viewer (an editor
+            // through `acpmux stdio`, which never says what it shows): from the acpmux CLI or an
+            // agent it is no look at the chat, held hidden, so it neither reads the chat nor makes
+            // a turn that ends while it is attached a seen one (cmux#66105).
+            let shows = a_viewer(conn);
+            subs.insert(s.id.clone(), SubOpts { hidden: !shows, ..SubOpts::default() });
+            hub.attach_count_from(s, 1, shows, a_person(conn));
         }
         Some(opts) if opts.remote => {
             conn.outgoing_presence.detach(hub, &s.id);
@@ -197,6 +210,9 @@ pub(super) fn subscribe_local(hub: &Hub, conn: &Conn, s: &crate::hub::Session) {
             opts.remote = false;
             opts.remote_peer = None;
             opts.remote_presence = None;
+            // Only a person's client shows the chat that came back (cmux#66105).
+            opts.hidden = opts.hidden || !a_person(conn);
+            opts.idle = false;
             hub.attach_count_from(s, 1, !opts.hidden, a_person(conn));
             conn.message_notices
                 .lock()
@@ -283,11 +299,13 @@ pub(super) fn view(hub: &Hub, conn: &Conn, params: &Value) -> Result<Value, RpcE
     }
     if presence_open(conn, author.as_ref()) {
         let key = conn.incoming_presence.key(conn, params, &s.id)?;
+        // A view a non-person sends shows no owner in presence (cmux#66105); an authored view is
+        // that author's, carried by a link.
         hub.presence.view_with_cutover(
             &s.id,
             &key,
             &Who::of(author.as_ref()),
-            visible,
+            visible && (author.is_some() || a_person(conn)),
             attending,
             cutover,
         )?;
