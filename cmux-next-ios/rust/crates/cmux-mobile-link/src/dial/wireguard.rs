@@ -1878,6 +1878,12 @@ impl HybridUnderlay {
         if self.options.force_relay || self.relay_shared.sticky() {
             return;
         }
+        if self.options.warm_relay && !self.another_fallback() {
+            // The relay is the only way left if the direct path dies: it
+            // stays warm (RFD 0229 Next 4).
+            self.relay_elsewhere_since = None;
+            return;
+        }
         let now = Instant::now();
         let elsewhere = self.confirmed && self.direct.is_some_and(|route| route.carrier != Carrier::Relay);
         if !elsewhere {
@@ -1888,6 +1894,12 @@ impl HybridUnderlay {
         if now.duration_since(since) > self.options.relay_leave_after.unwrap_or(RELAY_LEAVE_AFTER) {
             self.drop_relay("another route carries what this side sends", true);
         }
+    }
+
+    /// A live TURN allocation or hop leg could carry the session if the
+    /// direct path died, so the relay need not stay warm for it.
+    fn another_fallback(&self) -> bool {
+        self.turn.as_ref().is_some_and(|turn| !turn.is_dead()) || self.hop.is_some()
     }
 
     /// Through the relay, when this side has joined it.
@@ -2124,6 +2136,8 @@ impl HybridUnderlay {
         if cmux_transport::classify(datagram) != cmux_transport::DatagramClass::WireGuardInitiation {
             return;
         }
+        // A rig counts these against the answers below (flap rig, ask-7a463b923d).
+        tracing::debug!("WireGuard sends a handshake initiation");
         self.handshake_repeat = Some(HandshakeRepeat {
             datagram: Bytes::copy_from_slice(datagram),
             class,
@@ -2132,6 +2146,14 @@ impl HybridUnderlay {
         });
         // The receive task polls the timer: have it register this one.
         self.wake_receiver();
+    }
+
+    /// The pending initiation was answered (anything authenticated arrived):
+    /// stop repeating it, and log it for a rig counting answers lost.
+    fn note_answered(&mut self) {
+        if let Some(repeat) = self.handshake_repeat.take() {
+            tracing::debug!(repeats = repeat.sent, "WireGuard hears its handshake initiation answered");
+        }
     }
 
     /// Send the unanswered handshake initiation again now, the peer having
@@ -2876,7 +2898,7 @@ impl Underlay for HybridUnderlay {
     fn authenticated(&mut self, origin: Origin) {
         let now = Instant::now();
         if self.assist_heard(origin, now) {
-            self.handshake_repeat = None;
+            self.note_answered();
             return;
         }
         let carrier = match origin.path {
@@ -2888,7 +2910,7 @@ impl Underlay for HybridUnderlay {
         };
         let Some(addr) = origin.addr else { return };
         // The peer answered (or sent anything authenticated): the path works.
-        self.handshake_repeat = None;
+        self.note_answered();
         self.relay_initiations_after = None;
         if !self.reached {
             self.reached = true;

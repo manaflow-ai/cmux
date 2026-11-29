@@ -291,7 +291,7 @@ import {
 import { promptCoachDismissed, rememberPromptCoachDismissed } from "./conversation/promptCoachDismissed";
 import { promptCoachEnabled } from "./chatDisplay";
 import { afterNextPaint } from "./afterNextPaint";
-import { PromptHeads, type PromptHead } from "./promptHeads";
+import { PromptHeads, REPLY_HEAD_CHARS, type PromptHead } from "./promptHeads";
 import { ADMISSION_WAITING_METHOD, PLACE_CHAT_METHOD } from "./autoWhereModel";
 import { noteDeviceKinds } from "../../ui/deviceKinds";
 import {
@@ -410,9 +410,8 @@ export {
 } from "./direct/hostConfig";
 export type { AcpmuxHostConfig, AcpmuxAdopt, OpenSocket, GitRoute } from "./direct/hostConfig";
 export { readTurnRetry, replySegment, mergeEventRecords, prependOlderEventRecords } from "./direct/records";
-/// How long after a prompt (or the end of the agent's wake) its turn stays open with no start
-/// record while acpmux's summary holds no turn (``promptAwaitsStart``): its turn_started follows the
-/// wake within milliseconds; a prompt that never starts lets the chat go idle after this.
+/// Grace before a prompt with no turn_started (`promptAwaitsStart`) lets the chat go idle;
+/// turn_started follows a wake within ms.
 const PROMPT_START_GRACE_MS = 3_000;
 export type { EventRecord } from "./direct/records";
 export {
@@ -460,25 +459,18 @@ export type { TrustRefusal, TrustRoute, HarnessBlock } from "./direct/refusals";
 export { normalizeFolderProfiles, catalogModel, normalizeCatalog } from "./direct/catalog";
 export { backgroundTask } from "./direct/sessionUpdates";
 
-/// The page's `initialize` params. The app's relay checks them against its params rule
-/// (AcpmuxPaneMethods+Params.swift `knownParams`), and `schemas/agent-pane/initialize-params.json`
-/// holds both sides to the same keys: a key the rule does not know refuses every connection.
-///
-/// `compression`: the page's own socket to an acpmux across a network (`frameCompression`) also
-/// asks for zlib frames. The bridge never does: its relay's rule refuses the key, and the app's
-/// socket to its own acpmux is loopback, where compressing costs CPU and saves no link bytes.
+/// `initialize` params; `schemas/agent-pane/initialize-params.json` ties them to the relay's
+/// `knownParams` (AcpmuxPaneMethods+Params.swift); an unknown key refuses all connections.
+/// `compression`: only the page's remote socket (`frameCompression`); the bridge's relay refuses it.
 export function initializeParams(options: { compression?: boolean } = {}) {
   return {
     protocolVersion: 1,
     clientInfo: { name: "cmux-react-agent-pane", version: "1" },
     clientCapabilities: {},
-    // A peer's list comes as one `_acpmux/peer_rows_changed`, read by the next follow
-    // (`SessionPager.peerRowsChanged`); an acpmux before it ignores the key and sends each row.
-    // `chunkDeltas`: a streamed chunk after the first as `_acpmux/chunk`; `sessionChangedDelta`: a
-    // row change after the first as `_acpmux/session_patch`. `receive` reads both back into the
-    // frames they stand for (chatDeltas.ts); an acpmux before them ignores the keys.
-    // `compression`: acpmux then sends each message of 16 KiB or more as one Binary frame of its
-    // zlib stream (acpmux frame_compress.rs); an acpmux before it ignores the key and sends Text.
+    // Older acpmux ignores each key. Peer list: `_acpmux/peer_rows_changed`
+    // (`SessionPager.peerRowsChanged`). `chunkDeltas`/`sessionChangedDelta`: later ones as
+    // `_acpmux/chunk`/`_acpmux/session_patch`, expanded by `receive` (chatDeltas.ts).
+    // `compression`: messages >= 16 KiB as a zlib Binary frame (frame_compress.rs).
     _meta: {
       acpmux: {
         peerRowBatches: true,
@@ -490,16 +482,13 @@ export function initializeParams(options: { compression?: boolean } = {}) {
   };
 }
 
-/// The one frame codec acpmux offers (frame_compress.rs `ZLIB`): RFC 1950, which the browser's
-/// own `DecompressionStream` reads as `"deflate"`.
+/// RFC 1950 (frame_compress.rs); DecompressionStream's "deflate".
 export const FRAME_CODEC = "zlib";
 
-/// The most text one compressed frame may inflate to: above acpmux's largest message (31 MiB).
+/// Cap above acpmux's largest message (31 MiB).
 const MAX_INFLATED_BYTES = 64 << 20;
 
-/// Whether this page's connection asks acpmux for compressed frames: only its own WebSocket
-/// (`acpmux-websocket`, the `/app/` browser shell) to a daemon that is not on this machine, and only
-/// where the browser has a native zlib decoder. A loopback socket gains no link bytes from it.
+/// Compress only the `/app/` shell's own WebSocket to a remote daemon, with native zlib; loopback gains nothing.
 export function frameCompression(host: Pick<AcpmuxHostConfig, "transport" | "endpoint">): boolean {
   if (host.transport !== "acpmux-websocket" || !host.endpoint) return false;
   if (typeof DecompressionStream !== "function") return false;
@@ -512,15 +501,14 @@ export function frameCompression(host: Pick<AcpmuxHostConfig, "transport" | "end
   return !(hostname === "localhost" || hostname === "[::1]" || hostname === "::1" || hostname.startsWith("127."));
 }
 
-/// The JSON text of one Binary frame acpmux compressed (`frameCompression`), through the browser's
-/// native zlib decoder.
+/// Decodes a compressed Binary frame to JSON text natively.
 export async function inflateFrame(data: ArrayBuffer | ArrayBufferView | Blob): Promise<string> {
   const blob = data instanceof Blob ? data : new Blob([data as BlobPart]);
   const reader = blob.stream().pipeThrough(new DecompressionStream("deflate")).getReader();
   const decoder = new TextDecoder();
   let text = "";
   let bytes = 0;
-  // ends: the decoder consumes one finite blob and returns at EOF or throws above MAX_INFLATED_BYTES
+  // ends: finite blob, or throws at the cap
   for (;;) {
     const { done, value } = await reader.read();
     if (done) return text + decoder.decode();
@@ -548,43 +536,35 @@ type HiddenTurnListener = (state: {
   turnsEnded: number;
   completedSeq?: number;
 }) => void;
-/// The snapshot's catalog: one empty array, so equal snapshots compare by identity.
+/// Shared; snapshots equal by identity.
 const NO_CATALOG: AcpmuxSnapshot["catalog"] = Object.freeze([]) as unknown as AcpmuxSnapshot["catalog"];
 
-/// A hint that a harness is likely next, so acpmux can warm its adapter (cmux-tui acpmux lane).
+/// Lets acpmux warm a likely-next adapter.
 export const PREWARM_METHOD = "_acpmux/prewarm";
-/// New Project (newtab/newProject.ts, acpmux server/project_new.rs).
+/// newProject.ts, project_new.rs
 export const PROJECT_NEW_METHOD = "_acpmux/project_new";
-/// Reconnects a Claude Code chat's MCP server (reconnectMcp); listed in `initialize` where served.
+/// reconnectMcp; in `initialize` where served.
 export const MCP_RECONNECT_METHOD = "_acpmux/mcp/reconnect";
 
-/// Most reads of a chat's running limit one step makes when each is overtaken in flight
-/// (`readRunningLimit`): enough for an attach and a record landing together, never a loop.
+/// Cap on `readRunningLimit` retries when overtaken: covers attach+record, never loops.
 const LIMIT_READS = 3;
-/// The waits before each new read of the events a lag dropped, after a failed one
-/// (`readMissedAfterLag`): about 15 s in all, then the pane reports the failure.
+/// `readMissedAfterLag` retry waits: ~15 s total, then the pane fails.
 const LAG_RETRY_MS = [250, 500, 1_000, 2_000, 4_000, 8_000];
-/// Finished turns' stored records to read back (`repairTurns`): after `afterSeq` through `endSeq`.
+/// `repairTurns` reads (`afterSeq`, `endSeq`].
 type TurnRepair = { sessionId: string; generation: number; afterSeq: number; endSeq: number; attempt: number };
-/// How long a lag read may be out before the stall check stops leaving the hole to it
-/// (`checkStall`): every retry's wait plus a margin. A read whose reply never comes (an acpmux
-/// replaced under the bridge drops it) no longer holds the chat's recovery off.
+/// `checkStall` waits on a lag read this long (retries + margin): a reply lost to a replaced
+/// acpmux can't stall recovery.
 const LAG_READ_HOLDS_STALL_MS = LAG_RETRY_MS.reduce((sum, ms) => sum + ms, 0) + 5_000;
-/// The longest wait between reconnects (`scheduleReconnect`): a pane that kept failing while the
-/// laptop slept or the network was down tries again within this once it is back, never minutes or
-/// hours later. A wake (`online`, the page shown again) reconnects at once (`reconnectNow`).
+/// `scheduleReconnect` cap: after sleep or offline, retry within this, not hours. A wake
+/// (`online`, page shown) calls `reconnectNow`.
 const RECONNECT_MAX_MS = 10_000;
-/// How many withdrawn queue prompts a snapshot names (`queueWithdrawn`).
+/// `queueWithdrawn` cap.
 const QUEUE_WITHDRAWN_KEPT = 16;
-/// A `usage_update` acpmux marked as one model call's own (claude_stdio/inbound.rs, Claude Code's
-/// streamed message_delta) carries the prompt-side counts plus `outputTokens`. A turn's marked
-/// calls add their output tokens, subagents' calls included. Every other usage record is the
-/// context a harness holds (Claude Code's result repeats its last call's for the context ring;
-/// other harnesses, whatever their family, report only that), which does not add up.
+/// A `usage_update` acpmux marks as a model call's (claude_stdio/inbound.rs, message_delta) adds
+/// `outputTokens` to its turn, subagents included. Other usage records are held context (not summed).
 const isCallUsage = (update: any) => update?._meta?.acpmux?.call === true;
-/// When a marked call went out and came back, as acpmux timed it where it read the call's stream
-/// (claude_stdio/model_calls.rs): unix ms on the daemon's clock, the clock of every event's `at`.
-/// None from an older daemon, or for times that do not read.
+/// A call's send/return times, daemon unix ms like `at` (claude_stdio/model_calls.rs); none if
+/// old daemon or unreadable.
 const modelCallTiming = (update: any): AcpmuxModelCall | undefined => {
   const timing = update?._meta?.acpmux?.timing;
   const first = Number(timing?.firstTokenAt);
@@ -598,42 +578,34 @@ const modelCallTiming = (update: any): AcpmuxModelCall | undefined => {
     ...(timing?.thought === true && { thought: true as const }),
   };
 };
-/// The generated side of one model call. Older daemons only sent `used`, which is a context
-/// snapshot and must never be mistaken for output; those calls therefore do not contribute.
+/// Output tokens; older daemons' `used` is context, never output, so ignored.
 const callOutputTokens = (update: any): number | undefined => {
   const value = Number(update?.outputTokens ?? update?.output_tokens);
   return Number.isFinite(value) && value >= 0 ? value : undefined;
 };
-/// acpmux's `contextBreakdown` (a Claude Code chat's /context), or unset when it sent none.
+/// Claude Code /context breakdown, if sent.
 const contextBreakdownOf = (value: any): AcpmuxContextBreakdown | undefined =>
   value && typeof value === "object" && Array.isArray(value.categories) ? value : undefined;
-/// The part of the held context the agent took before the conversation (its system prompt, tools
-/// and memory), when the harness reports it on a usage record (`_meta.acpmux.setup`). Only a
-/// count within what is used counts; without one the context ring's card draws one bar.
+/// Setup context (system prompt, tools, memory) from `_meta.acpmux.setup`, if within
+/// `used`; else the ring card draws one bar.
 const usageSetup = (update: any, used: number): number | undefined => {
   const setup = Number(update?._meta?.acpmux?.setup);
   return Number.isFinite(setup) && setup > 0 && setup <= used ? setup : undefined;
 };
 const SESSION_INFO_KIND = "session_info_update";
-/// The agent's guess at the next prompt after a turn (acpmux claude_stdio/prompt_suggestions.rs):
-/// `suggestion` a string, or null to take it back. Never a transcript row. It comes on the attach's
-/// "transcript" event stream, live only: pages leave it out (hub/paging.rs `matches_live`, #33085).
+/// Prompt guess (claude_stdio/prompt_suggestions.rs), null retracts; never a row. Live
+/// "transcript" only (hub/paging.rs `matches_live`, #33085).
 const SUGGESTION_KIND = "prompt_suggestion";
-/// A line where the chat's model or route changed (conversation/SessionStartNote.tsx): its id is
-/// this and the init line's seq.
+/// Model change row (SessionStartNote.tsx); id + init seq.
 const SESSION_START_ROW = "session-start";
-/// A Claude model id without its `[1m]` window, to compare the chat's own model with the one its
-/// init line names.
+/// Model id minus `[1m]`, to compare with the init line's.
 const baseModel = (model: string | undefined) => model?.replace(/\[1m\]$/i, "");
-/// A record that opens a turn: older pages split before one, so each holds whole turns. A steer
-/// joins the running turn, so it opens none.
-/// A read of the chat's prompt index (`DirectAcpmuxClient.readPromptIndex`): its heads once every
-/// bounded page answered; `read` while it is out; `tries` reads so far, and when a failed one may
-/// be read again.
+/// A turn opener (not a steer); older pages split before one.
+/// `readPromptIndex` state: heads once all pages answered, `read` in flight, `tries` and retry time.
 type PromptIndexRead = {
   sessionId: string;
   generation: number;
-  /// The index once read, as columns (promptHeads.ts): no object a prompt.
+  /// As columns (promptHeads.ts).
   heads?: PromptHeads;
   failed?: boolean;
   read?: Promise<boolean>;
@@ -641,24 +613,20 @@ type PromptIndexRead = {
   tries: number;
   retryAt: number;
 };
-/// How long a prompt index read may take before it counts as failed and may be read again: a peer's
-/// own read deadline is 30 s (acpmux `server/peer_forward.rs`).
-/// How long a hand-off turn asked as a send started its chat stays that send's (`handoffAhead`): the
-/// send follows its start at once, so an ask older than this is one whose send never came.
+/// Prompt index read deadline; a peer's is 30 s (`peer_forward.rs`).
+/// `handoffAhead` ask expiry: its send follows at once, so older ones never came.
 const HANDOFF_AHEAD_KEEP_MS = 10_000;
 const PROMPT_INDEX_DEADLINE_MS = 35_000;
-/// The back-off after a failed prompt index read, times the reads so far.
+/// Failed read back-off × reads.
 const PROMPT_INDEX_RETRY_MS = 2_000;
-/// Reads of the prompt index a chat's snapshots start by themselves; a hover asks past them.
+/// Auto read cap; a hover reads past it.
 const PROMPT_INDEX_TRIES = 3;
-/// The snapshot's `earlierPrompts` when there are none: one list, so the rail's memo holds.
+/// Shared empty list keeps the rail's memo.
 const NO_EARLIER_PROMPTS = PromptHeads.EMPTY;
 
-/// How soon after a question was declined the person's prompt still counts as its answer: the hat
-/// sends the typed reply right after the decline, so this only has to cover one round trip.
+/// A prompt this soon after a decline answers it; the hat sends it one round trip after.
 const ANSWERED_IN_CHAT_MS = 10_000;
-/// A question the person declined (Skip, or a cancel with no reject option): never one a Stop or
-/// acpmux ended, which the person did not answer at all.
+/// Skipped or cancelled with no reject; not a Stop or acpmux end.
 const declined = (question: AgentQuestion) =>
   question.state.kind === "cancelled" && (question.state.reason === undefined || question.state.reason === "skipped");
 const inChat = (question: AgentQuestion): AgentQuestion => ({
@@ -666,12 +634,10 @@ const inChat = (question: AgentQuestion): AgentQuestion => ({
   state: { kind: "cancelled", reason: "answeredInChat" },
 });
 
-/// Whether records sorted by seq hold one numbered `seq` (a binary search).
-/// An indexed page (`mergeIndexedPage`) that leaves a hole above the held records (from `tailStart` on), without its
-/// last turn when that turn does not end in it and an ended turn after `target` starts before it: the gap fill
-/// reads that turn whole with the records between (`fillIndexedGaps`). Folded with no end, it drew as running (a
-/// typing row, its calls open) until the gap filled. The page as read when it reaches the held records, or no turn
-/// after the target's ends in it.
+/// Binary search: has `seq`.
+/// An indexed page (`mergeIndexedPage`) holing above `tailStart` drops an open last turn when
+/// an ended post-`target` turn starts before it, for `fillIndexedGaps` to read whole (not
+/// running). Kept whole if it meets held records or no post-target turn ends.
 function wholeTurnsAboveHole(page: readonly EventRecord[], target: number, tailStart: number): EventRecord[] {
   const sorted = [...page].sort((a, b) => a.seq - b.seq);
   if (!Number.isFinite(tailStart) || sorted.at(-1)!.seq + 1 >= tailStart) return sorted;
@@ -684,7 +650,7 @@ function wholeTurnsAboveHole(page: readonly EventRecord[], target: number, tailS
 const holdsSeq = (events: readonly EventRecord[], seq: number) => {
   let low = 0;
   let high = events.length;
-  // ends: the binary search halves the remaining range until low meets high
+  // ends: range halves each step
   while (low < high) {
     const mid = (low + high) >>> 1;
     if (events[mid]!.seq < seq) low = mid + 1;
@@ -693,35 +659,24 @@ const holdsSeq = (events: readonly EventRecord[], seq: number) => {
   return events[low]?.seq === seq;
 };
 
-/// A prompt the Chief sent a subagent (its task, a tell, a steer, a restart or interrupt message):
-/// optchat-chief ids those `optchat-<kind>:…` (`subagents.rs` PROMPT_PREFIX), so the pane can say
-/// who wrote it rather than draw it as the reader's own. The Chief's own turns (`optchat:…`, the
-/// person's messages it forwards) and typed prompts are not marked.
+/// Chief-sent prompts: optchat-chief ids them `optchat-<kind>:…` (`subagents.rs`
+/// PROMPT_PREFIX) so the pane credits the Chief. `optchat:…` and typed prompts aren't marked.
 const sentByChief = (msg: { promptId?: unknown }) =>
   typeof msg.promptId === "string" && msg.promptId.startsWith("optchat-");
 
-/// No rows: what a rebuild after a window-replacing rail jump keeps frames for (`rebuildHeld`).
+/// `rebuildHeld`'s rows after a rail jump.
 const NO_ROWS: ReadonlyMap<string, AcpmuxRow> = new Map();
 
-/// Page size caps acpmux applies (maxBytes): opening a chat, then each older page as the reader scrolls up.
-/// An older page was 400 records and 256 KiB: a page of a tool-heavy chat was a few turns, so a
-/// scroll up waited on a daemon round trip every few screens (Leo, 2026-11-10: "the infinite
-/// scrolling does kind of work, but it's too slow. It needs to do more. It needs to do a lot").
+/// acpmux maxBytes caps; 400-record pages were slow (Leo, 2026-11-10: "the infinite scrolling does kind
+/// of work, but it's too slow. It needs to do more. It needs to do a lot").
 const OPEN_PAGE_BYTES = 128 * 1024;
-/// The page a chat's open paints first: about a screenful, newest kept. The open page refolded in full on
-/// every open, 400 records and 73 KiB for a 300-turn chat, and that refold was most of attach_to_latest
-/// on the small chat (2.00x calibration, goal chat-attach-p95); the god chat's 112 KiB of tool output
-/// cost the same on a slower runner. A fixed page makes the open cost the same at any chat size. What
-/// the open page held past it comes back in the older page read once the first one painted
-/// (`backfillOpen`), and the reader's scroll up reads on from there as before. A reconnect's forward
-/// page still asks OPEN_PAGE_BYTES: it must bring every record the pane missed.
+/// First paint: about a screenful, newest kept, so open cost is fixed at any chat size (refolding
+/// 400 records/73 KiB was most of attach_to_latest, goal chat-attach-p95). The rest comes back via
+/// `backfillOpen`; a reconnect's forward page still asks OPEN_PAGE_BYTES to get every missed record.
 export const FIRST_PAGE_BYTES = 16 * 1024;
 export const FIRST_PAGE_RECORDS = 64;
-/// Whether an open's page may have stopped at the first page's bounds rather than where the old open
-/// page (OPEN_PAGE_BYTES) would: it holds FIRST_PAGE_RECORDS, or a quarter of FIRST_PAGE_BYTES (the
-/// daemon stops before the record that would cross the cap, so a cut page holds most of it unless the
-/// next record is large). A smaller page is the page the old open read too: nothing to backfill, and
-/// the reader's scroll up reads on as before.
+/// Whether an open's page may have been cut by first-page bounds: FIRST_PAGE_RECORDS, or a quarter
+/// of FIRST_PAGE_BYTES (the daemon stops before the crossing record). Smaller: nothing to backfill.
 export function firstPageCut(page: readonly { msg?: unknown }[]): boolean {
   if (page.length >= FIRST_PAGE_RECORDS) return true;
   let bytes = 0;
@@ -731,40 +686,30 @@ export function firstPageCut(page: readonly { msg?: unknown }[]): boolean {
   }
   return false;
 }
-/// How long after the first page painted its backfill waits for an idle main thread, at most.
+/// Max wait for idle before backfill.
 const BACKFILL_IDLE_MS = 600;
 const OLDER_PAGE_BYTES = 1024 * 1024;
-/// An older ask the reader is not scrolling up for (`loadOlder`'s `rising` false: an open filling
-/// the view, a chat at rest within OLDER_AHEAD_VIEWPORTS of its loaded top) reads the page it read
-/// before older pages grew, and reads none ahead. The reader's next screens are a short page away,
-/// and a 1 MiB page drawn above a chat just opened was its settle's cost: a switch to a god session
-/// settled in 464 ms instead of 152 (bench/chat-switch.bench.ts, chat_switch.god.unread.settled, #42298).
+/// A non-scrolling older ask (`loadOlder` `rising` false) reads the old-size page, none ahead: a
+/// 1 MiB page over a fresh chat made a god switch settle in 464 ms vs 152
+/// (chat_switch.god.unread.settled, #42298).
 export const OLDER_REST_PAGE_BYTES = 256 * 1024;
 export const OLDER_REST_PAGE_RECORDS = 400;
-/// The prompt index's byte cap (`loadPromptIndex`), as it was before older pages grew.
+/// `loadPromptIndex` cap (old page size).
 const PROMPT_INDEX_BYTES = 256 * 1024;
-/// Pages read ahead of the reader once an older read lands (`readOlderAhead`): the next ask at the top
-/// is answered from memory while the reader reads down through what just landed.
+/// `readOlderAhead`: next top ask answers from memory.
 const OLDER_AHEAD_PAGES = 4;
-/// Pages a read through a seq (`loadThrough`: a jump to the unread line or a rail tick) asks for
-/// at once, each for its own stretch of seqs (`readWindow`), so a jump far back waits on about one
-/// round trip instead of one per page.
+/// `loadThrough` parallel pages, one stretch each (`readWindow`): a far jump costs ~one round trip.
 const WINDOW_PARALLEL_PAGES = 16;
-/// An indexed rail jump reads a bounded window around the prompt instead of walking every page
-/// between the open tail and the target. The cache key is a sequence bucket; adjacent buckets are
-/// warmed after the target page so a fast drag has a page ready before its next frame.
+/// Indexed rail jump window, keyed by seq bucket; neighbors warm after it so a fast drag finds pages.
 const INDEXED_PAGE_RADIUS = 240;
 const INDEXED_PAGE_LIMIT = 400;
 const INDEXED_PAGE_CACHE_LIMIT = 5;
-/// Gap pages (`fillIndexedGaps`) merged per redraw after the first: each redraw refolds from the gap
-/// to the tail, so drawing every page would cost pages × (gap + tail) folds on a long gap.
+/// `fillIndexedGaps` pages per redraw; each refolds gap to tail, else pages × (gap + tail) folds.
 const INDEXED_GAP_PAGES_PER_DRAW = 4;
-/// Painted frames a gap fill waits before its first read (`fillIndexedGaps`): the jump's page commits, the rail's
-/// jump to it runs on the next frame, and its landing paints, all before the fill's first redraw takes a frame.
+/// Frames `fillIndexedGaps` waits: jump page commits, rail jumps, landing paints.
 const INDEXED_GAP_FIRST_PAINTS = 3;
 
-/// Prompt rows that stand in for the turns between a directly fetched target page and the held
-/// tail. Keeping these rows in sequence order prevents the minimap from shrinking while pages warm.
+/// Prompt rows for turns between a fetched page and tail, in order, so the minimap holds size.
 export function indexedPromptPlaceholders(
   index: PromptHeads,
   heldSeqs: ReadonlySet<number>,
@@ -772,7 +717,7 @@ export function indexedPromptPlaceholders(
   tailStart: number,
 ): AcpmuxRow[] {
   const out: AcpmuxRow[] = [];
-  // Only the prompts between the page and the tail: a bounded gap, never the whole index.
+  // Bounded gap only, never the whole index.
   for (
     let at = PromptHeads.countBefore(index, pageStart + 1);
     at < index.length && PromptHeads.seq(index, at) < tailStart;
@@ -783,9 +728,8 @@ export function indexedPromptPlaceholders(
   }
   return out;
 }
-/// `rows` in their order with each of `placeholders` (indexed prompts the held records lack) before the first row
-/// ordered after its sequence (`order`, the record that made the row: `OrderedRows.orderOf`). O(rows + placeholders
-/// log placeholders); the held rows never move against each other.
+/// Merges `placeholders` before the first row ordered after each (`OrderedRows.orderOf`);
+/// O(rows + p log p), held rows keep order.
 export function withPlaceholders(
   rows: readonly AcpmuxRow[],
   placeholders: readonly AcpmuxRow[],
@@ -796,63 +740,49 @@ export function withPlaceholders(
   let next = 0;
   for (const row of rows) {
     const at = order(row);
-    // ends: each insertion advances next until the next placeholder belongs after this row or pending runs out
+    // ends: next advances until past this row or done
     while (next < pending.length && (pending[next]!.seq ?? Infinity) < at) out.push(pending[next++]!);
     out.push(row);
   }
-  // ends: each insertion consumes one of the remaining placeholders
+  // ends: consumes a placeholder
   while (next < pending.length) out.push(pending[next++]!);
   return out;
 }
-/// The most pages of one subagent's own records a subagent pane reads (`readSubagentLog`).
+/// `readSubagentLog` page cap.
 const SUBAGENT_LOG_PAGES = 8;
-/// How many times an attach is asked when its reply is of another session or machine than the row
-/// names when it answers (the row changed while it was out); past that the open fails.
+/// Attach tries when the reply's session/machine no longer matches the row; then open fails.
 const ATTACH_TRIES = 3;
-/// What an attach of a chat watches of its row (`AcpmuxDirectClient.attachWatch`): the session
-/// and machine it asked of, and each one the row named since.
+/// `attachWatch`: the asked session/machine and each the row named since.
 type AttachWatch = {
   sessionId: string;
   asked?: { createdAt: unknown; peer: unknown };
   seen: Map<string, { createdAt: unknown; peer: unknown }>;
-  /// The newest queue summary received while attach awaits its page/read side work. The attach
-  /// reply may predate this summary (a restart restores queues in the background), so its empty
-  /// detail must not overwrite the row delivered by session_changed.
+  /// Newest queue summary during attach; the reply may predate it, so its empty detail can't clobber it.
   latestSummary?: { session: SessionSummary; seq?: number };
 };
 
-/// The reads a chat draws with besides its page: its permission groups and its handoff, asked
-/// together with its attach so the chat waits on one round trip, not two (`startAttachReads`).
+/// Permissions and handoff, asked with attach for one round trip (`startAttachReads`).
 type AttachReads = { permissions: Promise<void>; handoff?: Promise<void> };
-/// An attach as it was sent: its reply, and the reads asked with it.
-/// `dropped`: the open let it go with its chat not shown (`dropEarly`); one still waiting on the
-/// switch then sends nothing (`unsent`).
+/// Sent attach and its reads; `dropped` via `dropEarly`, then `unsent` if awaiting the switch.
 type SentAttach = {
   attaching: Promise<any>;
   reads?: AttachReads;
   hold?: boolean;
   dropped?: boolean;
   unsent?: boolean;
-  /// The switch answered (`sendAttachAfterSwitch`): `hold` says what went out.
+  /// `sendAttachAfterSwitch` answered.
   switched?: boolean;
-  /// Asked with `initialize` on a guess the handshake missed (`guessHeld`): its attach, if the
-  /// switch is still out, is never sent.
+  /// Missed guess (`guessHeld`): attach unsent if switch out.
   missed?: boolean;
 };
-/// What an open sent with its `initialize`, before the handshake answered (`askEarly`'s guess): the
-/// capabilities a current acpmux names, and the origin this host's transport has. The open checks
-/// them against the handshake (`guessHeld`) and asks again when they differ.
+/// `askEarly`'s guess sent with `initialize`: capabilities and origin; `guessHeld` re-asks on mismatch.
 type HandshakeGuess = { capabilities: ReadonlySet<string>; local: boolean };
-/// The capabilities the attach asked with `initialize` assumes (acpmux capabilities.rs): the settled
-/// view, whose refusal the attach asks again without (`settledAttachFailed`), and the hold once a
-/// host on this page said the switch is on; before that the switch is not asked on a guess, so a
-/// daemon without the hold never has a chat opened on the store for it.
+/// Guessed capabilities (capabilities.rs): settled (`settledAttachFailed` on refusal); hold only
+/// once a host saw the switch on.
 const GUESSED_SETTLED: ReadonlySet<string> = new Set([SETTLED_ATTACH_CAPABILITY]);
 const GUESSED_HELD: ReadonlySet<string> = new Set([SETTLED_ATTACH_CAPABILITY, HOLD_ATTACH_CAPABILITY]);
-/// The attach of the chat a page opens, asked with the chat list instead of after it (`askEarly`),
-/// so the chat's first frame waits on one daemon reply after the handshake. `live` holds the chat's
-/// records that came before the open took the attach, applied in order once it does: as if the
-/// attach had been asked there, after any kept tail was drawn.
+/// Attach asked with the chat list (`askEarly`): first frame waits one reply after handshake.
+/// `live` buffers records until taken, then applies them after any kept tail.
 type EarlyAttach = {
   sessionId: string;
   generation: number;
@@ -861,27 +791,20 @@ type EarlyAttach = {
   live: EventRecord[];
 };
 
-/// A reconnect's attach that asks only the records after `afterSeq`, the seq its held rows are whole
-/// through (`open`), instead of the chat's newest page again: on a long chat that page is up to
-/// `OPEN_PAGE_BYTES` per reconnect for records the pane already holds (cmuxterm-hq#14027). `laid`:
-/// the reply was taken as that forward page (`attachWatched`); unset when the attach fell back to
-/// the newest page. `hasMore`: the log holds more records past the page; `lastSeq`: the log's end
-/// when the page was read.
+/// Reconnect attach for records after `afterSeq` only, not up to OPEN_PAGE_BYTES again
+/// (cmuxterm-hq#14027). `laid`: taken as forward page (`attachWatched`), unset on fallback;
+/// `hasMore`: more past it; `lastSeq`: log end at read.
 type ForwardAttach = { afterSeq: number; laid?: boolean; hasMore?: boolean; lastSeq?: number };
 
-/// A settled promise's value, unread: the race waits on the settling only.
+/// Waits on settling only.
 const ignore = () => undefined;
 
-/// The session row an attach reply carries, when it is `sessionId`'s on this machine. A reply
-/// acpmux forwarded from a peer names that peer at its top level (`server/peer_forward.rs`), and
-/// its `session` is the peer daemon's own detail, with no `peer`: either name makes it another
-/// machine's chat.
-/// Fields of a `_acpmux/resolve` card (acpmux hub/locate.rs `card`) that are not a list row's.
+/// The attach reply's row, if `sessionId`'s here; a peer-forwarded one (`server/peer_forward.rs`)
+/// names that peer at top level.
+/// `_acpmux/resolve` card-only fields (hub/locate.rs `card`).
 const CARD_ONLY = new Set(["host", "link", "beads", "matches"]);
 
-/// The list row a `_acpmux/resolve` reply's card stands for, when it is the chat `asked` names (its
-/// id, name, harness session id or qualified id), not merely one whose name it starts. Null fields
-/// are left out, as a list row leaves them out.
+/// Resolve card as a row if exactly `asked` (id, name, harness/qualified id); nulls dropped.
 export function resolvedRow(reply: unknown, asked: string): Session | undefined {
   const card = (reply as { session?: unknown } | null | undefined)?.session as Record<string, unknown> | undefined;
   if (!card || typeof card !== "object" || typeof card.sessionId !== "string" || !card.sessionId) return undefined;
@@ -900,9 +823,7 @@ export function attachedLocalRow(result: unknown, sessionId: string): Session | 
   return typeof row.peer === "string" || typeof reply?.peer === "string" ? undefined : row;
 }
 
-/// The settled view an attach answered with (`settled`, acpmux `settled-attach-v1`): where its frame
-/// ends and the turn ends a fork can go through. Undefined for a plain attach reply (`settled: null`,
-/// an older acpmux, or a reply that does not say).
+/// `settled-attach-v1` view: frame end and fork-able turn ends; undefined for plain/old replies.
 export type SettledView = { lastSeq: number; forkSeqs: readonly number[] };
 
 export function settledView(result: unknown): SettledView | undefined {
@@ -916,16 +837,10 @@ export function settledView(result: unknown): SettledView | undefined {
   return { lastSeq: view.lastSeq, forkSeqs };
 }
 
-/// The records of a settled attach page that go on from the rows drawn before the attach was asked
-/// (a kept tail, the Mac's copy, a reconnect's own records): those after `drawnThrough`, when the
-/// page meets it. `heldThrough` is the newest seq held now (0 for none). A live record applied while
-/// the attach was out (`takeEarly`, `apply` during its awaits) past `drawnThrough` was reduced before
-/// the page's records under it, so the page is not laid on top of it. Undefined, and the caller
-/// merges the page and folds it all again (`rebuild`), when the page does not meet the rows (a gap),
-/// nothing is held, a live record came past the rows, or the reply is no settled view. Empty when
-/// the page meets the rows and adds nothing past them (a chat shown again that did not move while
-/// away): the rows on screen are the page's already, and folding them all again re-rendered the
-/// whole transcript before the switched-to chat's first frame (settled page, Leo 2026-11-21).
+/// Settled page records after `drawnThrough` (rows drawn before attach: kept tail, Mac copy,
+/// reconnect); `heldThrough` = newest held seq (0 none). Undefined (caller `rebuild`s) on a gap,
+/// nothing held, a live record past the rows (`takeEarly`, `apply`), or no settled view. Empty when
+/// nothing new: refolding re-rendered the whole transcript before the first frame (settled page, Leo 2026-11-21).
 export function settledAppend(
   page: readonly EventRecord[],
   drawnThrough: number,
@@ -939,10 +854,8 @@ export function settledAppend(
   return page.filter((event) => event.seq > drawnThrough).sort((a, b) => a.seq - b.seq);
 }
 
-/// A first page that has older records past it, from its first record that opens a turn on: the
-/// partial turn before it is read with the older page (`backfillOpen`), so the first paint draws
-/// whole turns only. A page with no turn start past its first record, or one that holds what
-/// configures the chat (`COMMANDS_KIND`), is kept whole.
+/// First page from its first turn opener on when older records exist; `backfillOpen` reads the
+/// partial turn. Kept whole with no later opener or with `COMMANDS_KIND`.
 export function firstTurnOnward(page: EventRecord[], hasMore: boolean): EventRecord[] {
   if (!hasMore || page.length < 2) return page;
   const sorted = [...page].sort((a, b) => a.seq - b.seq);
@@ -952,10 +865,8 @@ export function firstTurnOnward(page: EventRecord[], hasMore: boolean): EventRec
   return sorted.slice(at);
 }
 
-/// The opener of the turn an attach page starts inside, as the reply names it (acpmux reads it
-/// with the page, `server/requests/turn_opener.rs`): `undefined` when the reply does not say (an
-/// older acpmux) or the rows start before the page (a kept tail drawn first), so the pane reads it
-/// itself (`fetchTurnOpener`); `null` when there is none to show.
+/// Reply's opener of the turn the page starts in (`server/requests/turn_opener.rs`): undefined if
+/// unsaid or rows predate the page (`fetchTurnOpener` then); null if none.
 function servedTurnOpener(
   result: { turnOpener?: unknown } | undefined,
   page: EventRecord[],
@@ -965,8 +876,7 @@ function servedTurnOpener(
   if (!result || !("turnOpener" in result)) return undefined;
   const first = page[0];
   if (!first || rows[0]?.seq !== first.seq) return undefined;
-  // A page that starts on a turn's opener (`firstTurnOnward`) has no turn it starts inside: the
-  // opener named was of the partial turn the trim left to the older page.
+  // Starts on an opener: the named one was the trimmed partial turn's.
   if (startsTurn(first)) return null;
   const opener = result.turnOpener as EventRecord | null | undefined;
   if (!opener || typeof opener !== "object" || typeof opener.seq !== "number") return null;
@@ -974,8 +884,7 @@ function servedTurnOpener(
   return { ...opener, sessionId: opener.sessionId ?? sessionId };
 }
 
-/// Whether the row named another session or machine than the attach asked of at some point since
-/// the ask (A then B, or A, B, A again), or than the reply's session (`replyOf`).
+/// Row named another session/machine since the ask (A→B→A too) or than `replyOf`.
 function strayedFrom(watch: AttachWatch, replyOf?: unknown): boolean {
   const asked = watch.asked;
   return [...watch.seen.values()].some(
@@ -986,28 +895,22 @@ function strayedFrom(watch: AttachWatch, replyOf?: unknown): boolean {
           (typeof replyOf === "number" && seen.createdAt !== replyOf))),
   );
 }
-/// One older read is one bounded page. It is published as soon as it arrives, so a long active turn
-/// never blocks the reader on a whole-turn scan (Leo 2026-10-29: "I can't fucking scroll up past the
-/// current fucking turn after restarting"). The transcript asks again while the reader remains at
-/// the loaded edge, keeping each gesture and render bounded; the pages read ahead
-/// (`readOlderAhead`) answer those asks from memory. A rail jump's window (`readWindow`) lands whole.
+/// One bounded page per older read, shown on arrival so long turns never block (Leo
+/// 2026-10-29: "I can't fucking scroll up past the current fucking turn after restarting").
+/// `readOlderAhead` serves repeats; `readWindow` lands whole.
 const OLDER_PAGES_PER_ASK = 1;
-/// A chat adopted or watched from Claude Code has older turns in its transcript, past the newest
-/// page its log was seeded with: acpmux logs a `native_history` record (its `before` cursor, a byte
-/// offset into the transcript) and serves the pages before it (acpmux hub/native_history.rs).
+/// Older Claude Code turns: acpmux pages them before `native_history`'s `before`
+/// (transcript byte offset; hub/native_history.rs).
 const NATIVE_HISTORY_KIND = "native_history";
-/// Native pages one older read takes at most when the ones it reads hold no turn the pane lacks
-/// (pages it already holds, after its kept tail drew them). Each reads at most 16 MiB of transcript.
+/// Max native pages one older read takes when they add no turn; each reads ≤16 MiB.
 const NATIVE_PAGES_PER_ASK = 4;
-/** How long a session list that failed to load waits before it is read once more. */
+/** Failed session list retry delay. */
 const SESSION_REREAD_MS = 2000;
-/// How often the pane reads the peers again while a missing chat's machine is still connecting.
+/// Peer reread while a chat's machine connects.
 const MISSING_RECHECK_MS = 2000;
 
-/// The machine a chat ran on, from its kept summary (this page's, or the app host's). A summary
-/// with no `peer` says nothing: the attach of a peer's chat gives that daemon's own detail, which
-/// names none (acpmux server/peer_forward.rs adds `peer` to the reply, not to its session).
-/// The machine a `HOST/NAME` tab id names, else undefined (an id, a bare name).
+/// Chat's machine from its kept summary; no `peer` means unknown (peer_forward.rs omits it).
+/// The machine a `HOST/NAME` tab id names, else undefined.
 function namedMachine(id: string): string | undefined {
   const slash = id.indexOf("/");
   return slash > 0 && slash < id.length - 1 && !id.includes(" ") ? id.slice(0, slash) : undefined;
@@ -1024,7 +927,7 @@ const knownCommands = new Map<string, SlashCommand[]>();
 function rememberCommands(sessionId: string, commands: SlashCommand[]) {
   knownCommands.delete(sessionId);
   knownCommands.set(sessionId, commands);
-  // ends: each pass deletes the oldest key, so the map shrinks to 32
+  // Cap at 32, oldest out.
   while (knownCommands.size > 32) knownCommands.delete(knownCommands.keys().next().value!);
 }
 /// What a chat's last read left, so opening it again draws it on the frame the open lands instead
@@ -1035,24 +938,19 @@ function rememberCommands(sessionId: string, commands: SlashCommand[]) {
 /// The longest a chat switch keeps the chat before on screen while the new one attaches. Match the
 /// cold-open hold: a busy daemon must not expose a blank transcript between the old and new chats.
 const SWITCH_HOLD_MS = 1_500;
-/// How many chats this page keeps the rows of once left (`leftRows`): one map of row references each,
-/// the rows themselves already held by the chat's kept tail (tailCache.ts `KEPT_TAILS`).
+/// Left chats' row maps kept (`leftRows`); rows are held by tailCache.ts `KEPT_TAILS`.
 const LEFT_ROWS_KEPT = 8;
-/// How many chats never shown this page keeps folded ahead (`warmedRows`): the most recent ones a
-/// switch most likely goes to, one map of row references each.
+/// Unshown recent chats kept folded ahead (`warmedRows`).
 const WARMED_ROWS_KEPT = 4;
 
-/// A chat folded ahead while the page was idle (`AcpmuxDirectClient.warmRows`): its rows as its first
-/// open draws them, and the family its turns fold by.
+/// Chat folded while idle (`warmRows`): first-open rows, fold family.
 export interface WarmedChat {
   sessionId: string;
   rows: readonly AcpmuxRow[];
   family: string | undefined;
 }
-/// The longest a chat drawn from its own rows (a copy kept while its machine was down) keeps that
-/// frame while its machine's page and the records between them are read (`reattachPeerCopy`): the
-/// copy, marked offline, is a whole transcript, where the page alone has a hole in it. The hold
-/// ends as soon as both are in or either fails; this limit is only for a read that never answers.
+/// Max hold of a chat's offline copy (whole) while its machine's page and gap are read
+/// (`reattachPeerCopy`; the page alone has a hole). Ends when both land or either fails.
 const GAP_HOLD_MS = 30_000;
 /// The widest hole between the records the pane holds and an attach's page that the open waits on
 /// (one `_acpmux/events` read). A wider one (a long chat that ran on for hours while the pane was
@@ -1063,34 +961,25 @@ const GAP_HOLD_MS = 30_000;
 /// them, and the turn's Thinking clock and the subsession chip read the stretch being drawn (Leo,
 /// 2026-11-17: "THIS KIND OF RERENDER RESHIFT RE-MOVING EVERYTHING IS UNACCEPTABLE").
 export const BRIDGE_MAX_SEQS = 5_000;
-/// Reading ahead (``AcpmuxDirectClient.readAhead``): the user, 2026-10-21, "switching between
-/// different chiefs and messages/conversations needs instant loading of messages". A chat the page
-/// never read waited on its attach behind the hold above; the recent ones are read while the pane is
-/// idle instead, so the first switch to one draws from memory (test/chat-switch-prefetch.test.ts).
-/// How many of the list's most recent chats are read ahead, how many reads run at once (each is
-/// one `_acpmux/events` page, read-only, no attach), how long after the pane's chat is in the first
-/// pass starts, and how stale a read-ahead may get before a change in the list reads it again.
+/// ``AcpmuxDirectClient.readAhead``: the user, 2026-10-21, "switching between
+/// different chiefs and messages/conversations needs instant loading of messages". Prefetch
+/// recent chats when idle (test/chat-switch-prefetch.test.ts): count, parallel reads (one
+/// read-only `_acpmux/events` page), start delay, staleness.
 const READ_AHEAD_RECENT = 12;
 const READ_AHEAD_LANES = 2;
 const READ_AHEAD_DELAY_MS = 600;
 const READ_AHEAD_REFRESH_MS = 5_000;
-/// The longest a switch waits on a read-ahead already out for its chat (a hover just before the
-/// press): about one local round trip, far less than the attach it stands in for.
+/// Max switch wait on an in-flight read-ahead (hover): about one local round trip.
 const READ_AHEAD_WAIT_MS = 150;
-/// The longest a connect keeps the pane's last snapshot on screen while it reads the chat.
+/// Max last-snapshot hold on connect.
 const OPEN_HOLD_MS = 1500;
-/// How old the draft the open asked with its attach may be when the composer's first read takes it
-/// (`earlyDraft`). That read follows the open within its first frames; one later asks acpmux again.
+/// Max age of the attach draft the composer's first read takes (`earlyDraft`); later re-ask.
 const EARLY_DRAFT_FRESH_MS = 5_000;
-/// What a chat switch or open waits on: the chat list's watch, the attach and the detach before it,
-/// the visibility change and the transcript reads. Each answers in one daemon round trip, so one
-/// asked without a deadline of its own still counts as waiting after CHAT_OPEN_PROGRESS_MS, and the
-/// daemon liveness probe runs: after acpmux restarted under an open socket, a click in the sidebar
-/// gives the dead socket up and the pane reconnects to the new daemon by itself. Before, these
-/// waited forever and every click did nothing until the app restarted (Leo, ask-fdfc5d8abb: "I
-/// can't access any directly clicking from my workspace ... it fixes itself"). Not session/prompt
-/// or the other requests that stay open while the agent works. Only a progress threshold
-/// (`expectReply`): a slow daemon that answers the probe keeps every request.
+/// Chat open/switch requests (watch, attach, detach, visibility, reads), one round trip each:
+/// past CHAT_OPEN_PROGRESS_MS they count as waiting and the liveness probe runs, so a click
+/// after an acpmux restart reconnects (Leo, ask-fdfc5d8abb: "I can't access any directly
+/// clicking from my workspace ... it fixes itself"). Not session/prompt. Only a threshold
+/// (`expectReply`): a daemon answering the probe keeps its requests.
 const CHAT_OPEN_METHODS = new Set([
   "_acpmux/watch",
   "_acpmux/attach",
@@ -1099,53 +988,41 @@ const CHAT_OPEN_METHODS = new Set([
   "_acpmux/events",
 ]);
 const CHAT_OPEN_PROGRESS_MS = 10_000;
-/// The chat whose last open drew its kept tail while connecting and then failed to connect: the
-/// page's retries draw it only once acpmux answers, so a daemon that is down does not make the
-/// rows come and go with every retry (`drawTailWhileConnecting`). Cleared by a connect that works.
+/// Chat whose kept tail drew then connect failed: retries redraw only once acpmux answers
+/// (`drawTailWhileConnecting`). Cleared on connect.
 let connectFailedAfterEarlyTail: string | undefined;
-/// The promptId acpmux gives a task result's prompt: `offer-result-<offerId>` (hub/offers.rs).
+/// Task-result promptId prefix (hub/offers.rs).
 const OFFER_RESULT_PROMPT = "offer-result-";
-/// acpmux's bracket around a turn the agent ran on its own (conversation/backgroundTurns.ts).
+/// Self-started turn (backgroundTurns.ts).
 const BACKGROUND_TURN_KIND = "background_turn";
-/// acpmux's refusals of an answer to a card it no longer has (hub/secrets.rs): a restart lost it,
-/// or the agent stopped waiting.
-/// The capability id an acpmux that lists a chat's subagents from its tree names (`_acpmux/subagents`).
+/// acpmux's lost-card refusals (hub/secrets.rs).
+/// Capability: tree-listed subagents (`_acpmux/subagents`).
 const SUBAGENT_LIST_CAPABILITY = "subagent-list-v1";
-/// The capability id an acpmux with `_acpmux/agent_login/*` names (and its versioned spelling).
+/// `_acpmux/agent_login/*` capability ids.
 const AGENT_LOGIN_CAPABILITIES = ["agent_login", "agent-login-v1"];
-/// The feature a new chat's wire names when its machine signs its agent in before the chat has a
-/// session (RemoteAcpmuxWire `agent_login_machine`, cmux-tui `agent-session-login-machine-v1`):
-/// a login step that names no chat runs there. Only a remote wire names it; a local acpmux never
-/// does, so a step with no chat never signs this Mac's agent in from a Cloud chat's card.
+/// Remote wire only (RemoteAcpmuxWire): chatless login steps run on the chat's machine (cmux-tui
+/// `agent-session-login-machine-v1`), never signing this Mac in from a Cloud card.
 const AGENT_LOGIN_MACHINE_FEATURE = "agent_login_machine";
-/// The capability id an acpmux that serves the memory inbox names (`memory_offer` records and
-/// `_acpmux/memory_resolve`): without it no memory card draws.
+/// Memory inbox (`memory_offer`, `_acpmux/memory_resolve`); without it no card.
 const MEMORY_INBOX_CAPABILITY = "memory-inbox-v1";
-/// The capability id an acpmux that serves the prompt coach names (`coach_offer` and `coach` records,
-/// `_acpmux/prompt_coach`): without it the page never asks for a rewrite.
+/// Prompt coach (`coach_offer`/`coach`, `_acpmux/prompt_coach`); else no rewrites.
 const PROMPT_COACH_CAPABILITY = "prompt-coach-v1";
-/// The feature a chat on another machine names (Cloud, SSH: the app's RemoteAcpmuxWire) where that
-/// machine opens the chat's side chats there, with `_acpmux/side_chat`.
+/// Remote (Cloud, SSH) machine opens side chats itself (`_acpmux/side_chat`).
 const SIDE_CHAT_FEATURE = "side_chat";
-/// acpmux takes a `requestId` on every fork and answers a retry with the fork the first request
-/// made (cmux-tui acpmux hub/fork_request.rs, #50084); an older one refuses it without a boundary.
+/// `requestId` retries get the first fork (hub/fork_request.rs, #50084); old ones refuse.
 const FORK_REQUEST_FEATURE = "forkRequestId";
 const SECRET_GONE = ["no secret request with that id", "the agent stopped waiting"];
-/// The capability id an acpmux that forks a subagent's own context into a chat of its own names
-/// (`acp.session.fork` with `subagentId`, hub/fork.rs): without it a subagent's chips offer no fork.
+/// Forks a subagent's context (`subagentId`, hub/fork.rs); else no fork on its chips.
 export const SUBAGENT_FORK_CAPABILITY = "acp.session.fork.subagent.v1";
-/// The capability id an acpmux that keeps a turn's before and after picture of the chat's page names
-/// (`_acpmux/turn_shots`, hub/turn_shots.rs): without it no turn reads its pictures.
+/// Turn before/after page shots (`_acpmux/turn_shots`, hub/turn_shots.rs).
 const TURN_SHOTS_CAPABILITY = "turn-shots-v1";
-/// The capability id an acpmux that holds a prompt for a chat on a machine that is down until its link
-/// is back names (`_meta.acpmux.waitForLink`, `_acpmux/prompt_held`): only to it does a send ask to
-/// wait, since the app build that bundles it is the one whose host lets the key through.
+/// Holds prompts for a down machine (`_meta.acpmux.waitForLink`, `_acpmux/prompt_held`);
+/// only its host passes the key.
 const PROMPT_LINK_WAIT_CAPABILITY = "prompt-link-wait-v1";
-/// The capability ids of a daemon that keeps a turn's frames (`_acpmux/turn_frames`) and one that
-/// runs a wrap-up card's Try it on, Keep and Revert (`_acpmux/customize_run`).
+/// Capability: wrap-up Try it on/Keep/Revert (`_acpmux/customize_run`).
 const CUSTOMIZE_RUN_CAPABILITY = "customize-run-v1";
 
-/// The subagent a `forked` record says the fork was made of (`subagentName`, or acpmux's `forkOf.name`).
+/// Forked subagent: `subagentName` or `forkOf.name`.
 export function forkedSubagentName(msg: Record<string, unknown> | undefined): string | undefined {
   if (!msg) return undefined;
   const named = typeof msg.subagentName === "string" ? msg.subagentName.trim() : "";
@@ -1155,8 +1032,7 @@ export function forkedSubagentName(msg: Record<string, unknown> | undefined): st
   return name || undefined;
 }
 
-/// Whether listed chat `session` is the one `name` names: its name, its short name, or, for a chat
-/// on another machine (listed as `<peer>/<name>`), its bare name, which its messages sign with.
+/// Whether `name` names `session`: name, short name, or a remote `<peer>/<name>`'s bare name.
 function namesChat(session: Session, name: string): boolean {
   const listed = session.name?.trim();
   return (
@@ -1164,12 +1040,9 @@ function namesChat(session: Session, name: string): boolean {
   );
 }
 
-/// The listed chat a tab's id names when it is no chat's session id: an agent opened the tab with
-/// the chat's name ("cloud-demo"), its short name, or its harness's own session id (acpmux's
-/// `agentSessionId`, which `acpmux ls --json` prints first) in place of acpmux's id, and the tab
-/// recorded that. `session`: the one chat it names, which the tab opens and rebinds to. `ambiguous`:
-/// it names more than one, so the pane cannot tell which (chatUnavailable.ts `gone`). Neither: it
-/// names nothing listed (the chat may be on a machine not connected yet).
+/// The listed chat a non-session tab id names: its name, short name, or `agentSessionId`
+/// (`acpmux ls --json`'s first column). `session`: the one match, opened and rebound.
+/// `ambiguous`: several (chatUnavailable.ts `gone`). Neither: none (machine may be offline).
 export function chatNamedBy(id: string, sessions: readonly Session[]): { session?: string; ambiguous: boolean } {
   if (!id || sessions.some((session) => session.sessionId === id)) return { ambiguous: false };
   const named = sessions.filter(
@@ -1180,20 +1053,17 @@ export function chatNamedBy(id: string, sessions: readonly Session[]): { session
   return { ambiguous: named.length > 1 };
 }
 
-/// How soon a hidden page draws a change other than its text stream (`emitInFrame`), as the frame
-/// fallback did before.
+/// Hidden page's non-stream draw delay (`emitInFrame`).
 const HIDDEN_DRAW_MS = 50;
 
-/// How often other chats' changes may draw a shown chat (`drawOtherChats`): each snapshot walks the
-/// whole session list in App.tsx, a cost that grows with history (12,000 chats on Leo's Mac).
+/// Other chats' draw throttle: each walks App.tsx's whole list (12,000 chats on Leo's Mac).
 const OTHER_CHATS_DRAW_MS = 500;
-/// How long after the person's last wheel tick or scroll other chats' changes still wait.
+/// Other chats wait this long after a scroll.
 const SCROLL_QUIET_MS = 150;
-/// The longest a scroll holds them: a page that keeps scrolling itself never rests.
+/// Cap: self-scrolling pages never rest.
 const SCROLL_HOLD_MAX_MS = 2_000;
 
-/// When the person last scrolled anything in this page (a wheel tick or a scroll), on the monotonic
-/// clock, from one passive capture listener per window, added the first time a client asks.
+/// Last wheel/scroll time (monotonic), via one lazy passive capture listener per window.
 const scrolledAt = new WeakMap<Window, number>();
 function lastScrollAt(): number {
   if (typeof window === "undefined") return Number.NEGATIVE_INFINITY;
@@ -1206,8 +1076,7 @@ function lastScrollAt(): number {
   return Number.NEGATIVE_INFINITY;
 }
 
-/// What hidden pages left for their first frame once shown: a client's snapshot and deferred
-/// prompt index each wait once and cancel on close. All waits share one visibility listener.
+/// Hidden pages' first-frame work (snapshot, prompt index); one visibility listener.
 const waitingForShow = new Set<() => void>();
 function waitForShow(wait: () => void): void {
   if (waitingForShow.size === 0) document.addEventListener("visibilitychange", drawShown);
@@ -1225,14 +1094,10 @@ function drawShown(): void {
   for (const wait of due) wait();
 }
 
-/// Runs `run` once before the next display frame, or after 50 ms when a shown page draws no frames
-/// (an occluded window). A hidden page draws nothing: `run` waits until it shows, also when the page
-/// hides before the frame comes, and its first frame then draws everything that landed meanwhile
-/// (`emitInFrame` holds one waiting snapshot). Every page's waits share one listener, which goes
-/// with that show. The returned cancel stops it in any state, so a closed client leaves nothing
-/// waiting. A hidden page used to draw the shown chat's stream every 50 ms that nobody could see.
-/// Whichever of the frame and the 50 ms fallback comes first cancels the other: the fallback left
-/// waiting woke the page 50 ms after every drawn frame to do nothing (CMUX-571 idle wakeups).
+/// Runs `run` before the next frame, or after 50 ms if a shown page draws none (occluded).
+/// Hidden pages wait until shown, then draw all that landed (`emitInFrame` holds one
+/// snapshot). Waits share one listener; cancel works in any state. Frame and fallback
+/// cancel each other, else idle wakeups after every frame (CMUX-571).
 export const nextFrame = (run: () => void): (() => void) => {
   let done = false;
   let stopPending: (() => void) | undefined;
@@ -1258,7 +1123,7 @@ export const nextFrame = (run: () => void): (() => void) => {
     stopPending = stop;
     drawn = requestAnimationFrame(once);
     fallback = setTimeout(once, 50);
-    // A frame that came at once (a test's clock) leaves no fallback behind.
+    // Instant frame: no fallback.
     if (ran) stop();
   };
   frame();
@@ -1269,9 +1134,8 @@ export const nextFrame = (run: () => void): (() => void) => {
   };
 };
 
-/** Run non-visible work after a visible frame, never while its page is hidden.
- * The task after rAF lets the browser paint before work (including a fast RPC reply) starts.
- * The existing visible-frame queue also holds hidden pages; selection/close cancels all work.
+/** Non-visible work after a visible frame, never while hidden.
+ * A task after rAF lets paint go first; close cancels.
  */
 function afterPaint(run: () => void): () => void {
   let frame: number | undefined;
@@ -1307,11 +1171,11 @@ function afterPaint(run: () => void): () => void {
   return stop;
 }
 
-/// Notices made in one millisecond each keep their row: the id carries a counter, not the time.
+/// A counter keeps same-ms notices distinct.
 let notices = 0;
 const noticeId = (kind: string) => `${kind}-${(notices += 1)}`;
 
-/// Rows a snapshot drew, of which chat, and the machine and session they were proven of.
+/// Drawn rows with their chat and proof.
 type ShownRows = {
   sessionId: string | undefined;
   rows: readonly AcpmuxRow[];
@@ -1319,27 +1183,21 @@ type ShownRows = {
   generation: number | undefined;
 };
 
-/// Rows a page of a chat's process list asks for: acpmux's most (hub/processes.rs).
+/// acpmux's max (hub/processes.rs).
 const PROCESS_LIST_PAGE = 1_000;
-/// Pages one read of a chat's process list takes at most (100,000 processes): past it the daemon
-/// is naming new cursors without end.
+/// Page cap (100,000 processes) against endless cursors.
 const PROCESS_LIST_MAX_PAGES = 100;
 
-/// Whether records held whole through `heldThrough` are too far behind an attach's page that starts
-/// at `pageOldest` for the open to wait on the read between them (`BRIDGE_MAX_SEQS`).
+/// Whether the gap from `heldThrough` to `pageOldest` exceeds `BRIDGE_MAX_SEQS`.
 export function bridgeTooWide(heldThrough: number, pageOldest: number): boolean {
   return heldThrough > 0 && pageOldest > heldThrough + 1 + BRIDGE_MAX_SEQS;
 }
 
-/// The chat a client held when its connection was lost, handed to the client the page connects
-/// next (`carriedChat`, `connect`). Leo, 2026-11-11: "it keeps showing and then hiding, and then
-/// showing and then hiding your responses, or my responses". In the app every lost connection
-/// (`onLost`) made a new client, which read the chat again from nothing: a kept tail (the page's
-/// oldest read of it) or the newest attach page alone, so the rows read since went and came back,
-/// and every reply the page cut came back under another id, remounted and faded in again. The new
-/// client starts from this instead: the same records, the same row ids and the rows on screen, and
-/// the attach of the reconnect merges into them as a reconnect of one client does (`open`'s
-/// `resumeAfter`), so a row once shown stays shown and keeps its node.
+/// A lost connection's chat, for the next client (`carriedChat`, `connect`). Leo,
+/// 2026-11-11: "it keeps showing and then hiding, and then showing and then hiding your
+/// responses, or my responses". New `onLost` clients reread from nothing: rows flickered
+/// and replies remounted under new ids. Now records, row ids and rows carry; the attach
+/// merges (`open`'s `resumeAfter`), keeping shown rows' nodes.
 export type CarriedChat = {
   sessionId: string;
   events: EventRecord[];
@@ -1356,14 +1214,12 @@ export type CarriedChat = {
   optimisticPromptRows: ReadonlyMap<string, string>;
   optimisticPromptTexts: ReadonlyMap<string, string>;
   queueAuthors: ReadonlyMap<string, Participant | null>;
-  /// How far the records run, and from where: the next open resumes after `lastSeq`, and older
-  /// pages load from `firstSeq`.
+  /// Resume after `lastSeq`; older pages from `firstSeq`.
   lastSeq: number;
   firstSeq: number | undefined;
-  /// The holes a gap read had not filled when the connection went (`gapReads`): the next open
-  /// resumes from the lowest of them, so no record in one is skipped.
+  /// Unfilled gap-read holes (`gapReads`); the next open resumes from the lowest.
   gapSeqs: number[];
-  /// Where the next older page of the agent's own transcript ends (`nativeNext`), when one was read.
+  /// Next older native page's end (`nativeNext`).
   nativeNext: { before: number; mark?: string } | undefined;
 };
 
@@ -1381,81 +1237,64 @@ function seedRoots(
   return fold.setRoot(text(summary?.agentSessionId)) || named;
 }
 
-/// A paged read whose page said more but held nothing past its cursor: the machine answered and
-/// filled nothing. It fails as a read that did not come back does, so the hole is kept and read again
-/// later (a chat shown from the Mac's copy stays its offline copy, as when the machine is down).
+/// A paged read that said more yet held nothing new fails like a lost read: the hole is kept
+/// for a retry (an offline copy stays).
 class StalledReadError extends Error {
   readonly reason = "read_stalled";
 }
 
-/// A task can describe a call before its input arrives. If the input reveals that the task
-/// repeated the command, only an authored description can keep those same words as prose.
+/// If input shows the task repeated the command, only an authored description stays prose.
 function backgroundCallLabel(tool: AcpmuxActivity["tool"], command?: string, fallback?: string): string | undefined {
   if (!tool || tool.command || !command || tool.description !== command.trim()) return tool?.description || fallback;
   return (tool.inputSummary && callDescription(parseJsonObjectFrame(tool.inputSummary))) || fallback;
 }
 
 export class AcpmuxDirectClient {
-  // A busy daemon may legitimately emit no frame for many seconds, so quiet alone never ends a
-  // socket. Once a request has waited this long, and the daemon proved itself no sooner, the pane
-  // asks the daemon one cheap question on it (`probeDaemon`): the daemon's own answer, even an
-  // error, says it is alive and only slow, and its socket and requests are kept. Timed from the
-  // request, never from the last frame: the app's bridge answers some requests itself
-  // (`_acpmux/status`, refusals), also with no daemon, and such frames prove nothing.
+  // Quiet alone never ends a socket. A request waiting this long triggers one cheap
+  // `probeDaemon`; any daemon answer, even an error, keeps the socket. Timed from the request:
+  // the bridge answers some frames itself (`_acpmux/status`, refusals).
   private static readonly DAEMON_PROBE_AFTER_MS = 5_000;
-  // No frame at all this long after that question: nothing behind the open socket answers (acpmux
-  // restarted under the app's bridge). The pane gives the socket up and asks its host for a fresh
-  // handshake, which finds the new daemon; before, it waited two minutes of silence and showed
-  // the wait meanwhile (ask-34b8c4ef25). Under the 25 s failure deadline, so a dead socket is
-  // replaced before a failure line shows.
+  // No frame this long after the probe: acpmux restarted under the bridge; re-handshake
+  // (ask-34b8c4ef25). Below the 25 s failure deadline.
   private static readonly DAEMON_PROBE_ANSWER_MS = 15_000;
-  // A wire that cannot carry the probe (a chat on another machine: `RemoteAcpmuxWire` serves no
-  // daemon-backed method that cheap and refuses `_acpmux/peers` as `remote.unsupported`) keeps the
-  // older bound: its socket is given up only after this long with no frame while a request waits.
+  // Probe-less wires (`RemoteAcpmuxWire`: `_acpmux/peers` is `remote.unsupported`) drop the
+  // socket only after this much silence.
   private static readonly DAEMON_LIVENESS_GRACE_MS = 120_000;
-  // A live daemon may still have lost one request (a frame dropped between the page and it, a
-  // reply that never left): the socket proves the daemon, never the request, so such a request
-  // waited for good (session/new, set_model, a fork, a chat open with frames trickling). Every
-  // this long while a sent request waits, the page asks the daemon which of its requests it still
-  // runs (`checkRequests`, acpmux `server/in_flight.rs`). Running is alive however slow; one the
-  // daemon read but neither runs nor answered, on two answers in a row, is lost, and the page
-  // gives the socket up so the reconnect and the prompt journal recover it.
+  // A live daemon can still lose a request (dropped frame or reply). This often, the page asks
+  // what it still runs (`checkRequests`, `server/in_flight.rs`); one read but neither run nor
+  // answered twice is lost, so the socket drops and the prompt journal recovers it.
   private static readonly REQUEST_CHECK_MS = 10_000;
   private static readonly REQUEST_LOST_CHECKS = 2;
-  // Answered by the daemon but its reply not here yet (a turn's reply goes after its last events).
+  // Answered; reply trails the turn's events.
   private static readonly REQUEST_ANSWERED_CHECKS = 3;
-  /// Coalesces the snapshots of acpmux events that land within one display frame: a fast stream
-  /// sends several deltas per frame, and each snapshot re-renders the transcript. The page that
-  /// draws the transcript sets it (main.tsx: ``nextFrame``); unset, each event snapshots at once.
+  /// Coalesces each frame's event snapshots; set by main.tsx (``nextFrame``), unset snapshots
+  /// per event.
   static scheduleFrame: ((run: () => void) => (() => void) | void) | undefined;
-  /// The connection state of the snapshot waiting for the next frame.
+  /// Queued snapshot's state.
   private frameSnapshot?: string;
-  /// Another chat changed while the page was hidden: the list draws again when it shows.
+  /// Another chat changed while hidden.
   private listChangedWhileHidden = false;
-  /// This hidden page turned its list watch off (`pauseListWhileHidden`): acpmux sends it no other
-  /// chat's change until it shows, and showing it catches up from the cursor the pause froze.
+  /// Hidden page paused its list watch; showing catches up from the frozen cursor.
   private listPausedWhileHidden = false;
-  /// The newest snapshot reason that arrived while this page was hidden. Hidden pages keep
-  /// reducing only the state they need for an eventual wake, and publish one snapshot on return.
+  /// Newest snapshot reason while hidden; one snapshot publishes on show.
   private hiddenEmit?: string;
-  /// Latest observed `isWorking`, also while hidden: completion accounting must not require a draw.
+  /// Last `isWorking`, tracked hidden too.
   private drawnWorking = false;
   private drawnWorkingSession?: string;
-  /// The event just reduced only grew the streaming reply's or thought's text (`emitInFrame`).
+  /// Last event only grew streaming text.
   private streamGrew = false;
-  /// Turns of the shown chat this client saw end (`turnsEnded` in the snapshot).
+  /// Shown chat's ended turns.
   private turnsEnded = 0;
   private hiddenDraw?: ReturnType<typeof setTimeout>;
-  /// Other chats' changes waiting for their turn to draw (`drawOtherChats`), and when they last drew.
+  /// Pending other-chat draw, last draw time.
   private otherChatsDraw?: ReturnType<typeof setTimeout>;
   private otherChatsDrawnAt = Number.NEGATIVE_INFINITY;
-  /// When the first of the waiting changes came (`drawOtherChats`).
+  /// When pending began.
   private otherChatsSince?: number;
-  /// The session list the last snapshot carried, and who reads other chats' newest list between
-  /// snapshots (`onOtherChatsLive`, otherChatsLive.ts).
+  /// Last snapshot's list; live reader between (otherChatsLive.ts).
   private drawnSessions?: readonly AcpmuxSessionEntry[];
   private otherChatsLive?: (sessions: readonly AcpmuxSessionEntry[]) => boolean;
-  /// The frame this client waits for, if any: one at a time, cancelled on close (`emitInFrame`).
+  /// Pending frame; one, cancelled on close.
   private frameRequest?: { cancel?: () => void };
   private socket?: WebSocket;
   private browserIdentity?: BrowserDeviceIdentity;
@@ -1469,82 +1308,67 @@ export class AcpmuxDirectClient {
       timer?: ReturnType<typeof setTimeout>;
       waiting?: boolean;
       retryable: boolean;
-      /// Puts the request on the wire again (a busy refusal's retry).
+      /// Resends (busy retry).
       send: () => void;
       /// Busy refusals it has had.
       busy: number;
-      /// When it was first sent: the liveness probe is timed from the oldest waiting one.
+      /// First sent; probe timed from oldest.
       since: number;
-      /// What it asked: a reply to `_acpmux/status`, which the bridge answers, proves no daemon.
+      /// `_acpmux/status` replies prove no daemon.
       method: string;
-      /// When it last went on the wire (`checkRequests`); unset while it waits for a slot.
+      /// Last sent; unset awaiting a slot.
       sentAt?: number;
     }
   >();
-  /// Since when the daemon on an open socket has owed a sign of life: a liveness probe out and
-  /// unanswered, or (a wire the probe cannot reach) a request past its progress threshold. The
-  /// pane says "Waiting for the agent service" from it, so it is set only while the service may be
-  /// down, never for a daemon that answered and is only slow to read a long chat or a big list
-  /// (Leo, 2026-11-19: the GUI too coupled to load, size and history). A UI state, never a
-  /// failure: a busy daemon may answer later, while a close still rejects promptly.
+  /// Since when the daemon owes life (unanswered probe, or probe-less wire past threshold):
+  /// shows "Waiting for the agent service", never for a merely slow daemon (Leo, 2026-11-19:
+  /// the GUI too coupled to load, size and history). UI state, not failure.
   private daemonWaitingSince?: number;
-  /// How many `pending` requests are `waiting` (`markWaiting`, `noteRequestSettled`): a reply asks
-  /// whether any still waits without walking every pending request (draining N cost N²).
+  /// Waiting pending requests (`markWaiting`, `noteRequestSettled`): no per-reply walk (N²).
   private waitingRequests = 0;
   private daemonLastFrameAt = Date.now();
-  /// The liveness probe out on the current socket, by request id and when it went; none while no
-  /// request waits or once the daemon answered it.
+  /// In-flight liveness probe; unset if nothing waits or it was answered.
   private daemonProbe?: { at: number; id: number };
-  /// When the current socket's daemon last proved itself (its open, or its answer to the probe).
+  /// Last daemon proof: open or probe answer.
   private daemonProvedAt = Date.now();
-  /// The last frame on this socket only the daemon makes: a notification (a chat's events), or a
-  /// result to a request the bridge does not answer itself. A daemon that sends these is alive, if
-  /// slow, whatever its probe is waiting on; host-made error frames and `_acpmux/status` never count.
+  /// Last daemon-only frame (notification, non-bridge result): alive if slow. Host error frames
+  /// and `_acpmux/status` don't count.
   private daemonFrameAt = 0;
-  /// The host refused the probe on the current socket (a remote wire): `DAEMON_LIVENESS_GRACE_MS`.
+  /// Probe refused: `DAEMON_LIVENESS_GRACE_MS`.
   private daemonProbeRefused = false;
   private daemonLivenessTimer?: ReturnType<typeof setTimeout>;
-  /// The `_acpmux/request_state` question out on the current socket (`checkRequests`): its id,
-  /// when it went, and the requests it asks about (sent at least `REQUEST_CHECK_MS` before it).
+  /// Out `_acpmux/request_state` (`checkRequests`); asks requests ≥`REQUEST_CHECK_MS` old.
   private requestCheck?: { id: number; at: number; asked: Set<number | string> };
-  /// When the daemon last answered that question on this socket.
+  /// Daemon's last answer to it.
   private requestCheckedAt = 0;
-  /// The socket's host or daemon cannot answer the question (an older build, a remote wire).
+  /// Host/daemon can't answer (old/remote).
   private requestCheckOff = false;
   private requestCheckTimer?: ReturnType<typeof setTimeout>;
-  /// Checks in a row in which the daemon did not run a request the page still waits on.
+  /// Checks in a row daemon didn't run it.
   private requestStrikes = new Map<number | string, number>();
-  /// The daemon's count of this connection's work requests: a page never sends past it
-  /// (requestBudget.ts). Reset with the connection.
+  /// Daemon's request budget (requestBudget.ts), per connection.
   private budget = new RequestBudget();
   private events: EventRecord[] = [];
   private rows = new OrderedRows();
-  /// Each chat this page left, its rows as drawn then (`rememberCurrentTail`), newest last, at most
-  /// ``LEFT_ROWS_KEPT``. A chat opened again is refolded from its kept tail into new objects; the rows
-  /// that came out unchanged get these objects back (`OrderedRows.keepSame`), so what is keyed on a
-  /// row object (shaped turns, drawn heights, memoized rows) is not built again on every chat switch
-  /// (settled-page bench, chat_switch).
+  /// Left chats' drawn rows (`rememberCurrentTail`), newest last, ≤ ``LEFT_ROWS_KEPT``. Reopened,
+  /// unchanged rows reuse these (`OrderedRows.keepSame`): no row-keyed rebuild (settled-page bench, chat_switch).
   private readonly leftRows = new Map<string, ReadonlyMap<string, AcpmuxRow>>();
-  /// The left rows of the chat a kept tail is being drawn for, for that rebuild alone (`drawKeptTail`).
+  /// Left rows for `drawKeptTail`'s rebuild only.
   private revisitRows: ReadonlyMap<string, AcpmuxRow> | undefined;
-  /// Chats this page has a kept tail of but never showed, folded into rows while the page was idle
-  /// (`warmRows`), at most ``WARMED_ROWS_KEPT``, newest last. Their first open gets these objects
-  /// back as a revisit gets `leftRows`, so the pane's turns shaped ahead from them are reused
-  /// (settled-page bench, chat_switch: the first switch to a chat did all a revisit skips).
+  /// Never-shown kept-tail chats folded while idle (`warmRows`), ≤ ``WARMED_ROWS_KEPT``, newest
+  /// last; first open reuses them like `leftRows`, with pre-shaped turns (chat_switch bench).
   private readonly warmedRows = new Map<string, ReadonlyMap<string, AcpmuxRow>>();
-  /// The kept tail each chat was last folded ahead from (`warmRows`), kept or not, so `nextToWarm`
-  /// folds a tail once: 12 recent chats over 4 kept had it fold the evicted ones again in every idle
-  /// slot, forever (composer-typing bench, 2000-char draft: warmRows 2.4 ms of each key's 6.5).
+  /// Tail each chat last folded from, so `nextToWarm` folds once (evicted ones refolded each idle
+  /// slot: 2.4 of 6.5 ms/key).
   private readonly warmedTails = new Map<string, KeptTail>();
-  /// Each `warmRows` result, for the pane to shape ahead (`onWarmed`).
+  /// For `onWarmed` to shape ahead.
   private readonly warmListeners = new Set<(warmed: WarmedChat) => void>();
   private warmIdle?: () => void;
-  /// Each drawn offer's row (a suggested tasks card), by offer id (offer/SuggestedTasks.tsx).
+  /// Offer id → row (SuggestedTasks.tsx).
   private offerRows = new Map<string, string>();
-  /// Offers whose result prompt reached this chat (its user_message): a replayed `queued` record
-  /// of it draws no second line.
+  /// Offers already prompted: replayed `queued` draws no 2nd line.
   private receivedOffers = new Set<string>();
-  /// The chats started from this chat's offers, watched while they run for their rows' subtitles.
+  /// Offer-spawned chats, watched for subtitles.
   private readonly offerChildren = new OfferChildren(
     (method, params) => this.request(method, params, 15000),
     () => this.selectedSessionId,
@@ -1553,46 +1377,39 @@ export class AcpmuxDirectClient {
   private sessions: Session[] = [];
   private browserWorkspaces?: BrowserWorkspaces;
   private workspaceRead = 0;
-  /// Senders of addressed prompts no listed chat named (`incomingContext`).
+  /// Unlisted addressed-prompt senders.
   private unknownSenders = new Set<string>();
-  /// Each waiting prompt's author as its newest `queued` or `queue_updated` record named it (null:
-  /// none), kept while it waits, so acpmux's list (which names none) keeps it (mergeQueue).
+  /// Waiting prompts' authors from `queued`/`queue_updated`; acpmux omits them (mergeQueue).
   private queueAuthors = new Map<string, Participant | null>();
-  /// The waiting prompts edited since they were queued (`queue_updated`): the person's words now,
-  /// never acpmux's resume, whatever their text or client says (mergeQueue).
+  /// Edited queued prompts (`queue_updated`): person's words, not acpmux's (mergeQueue).
   private queueEdited = new Set<string>();
-  /// The session list: the newest page opens the chat and the pane follows its changes from there
-  /// (cx-2lv1k); the later pages are read only when something asks for every chat
-  /// (`readAllSessions`). Its cursor and rows are kept for the page's next client of the same
-  /// connection (`SessionPager.share`), so a reconnect reads the rows changed since (`follows`).
+  /// Newest page opens the chat and is followed (cx-2lv1k); later pages only for `readAllSessions`.
+  /// Shared with the next client (`SessionPager.share`): a reconnect reads changes.
   private readonly sessionPages = new SessionPager<Session>(
     (method, params) => this.request(method, params),
     () => this.sessions,
     () => this.readPeerRows(),
   );
-  /// The later pages being read (`readAllSessions`), and whether a list read anew meanwhile asks
-  /// for them again once that read ends (it ends early when a newer list starts).
+  /// `readAllSessions` read (ends early on a newer list); `laterAgain`: rerun it then.
   private laterRead?: Promise<void>;
   private laterAgain = false;
   /// Stops listening for `wantAllSessions`.
   private stopWantAll?: () => void;
   private sessionReread: ReturnType<typeof setTimeout> | undefined;
-  /// The list read asked for peer batch rows (`readPeerRows`), not yet started.
+  /// Pending `readPeerRows` timer.
   private peerRowsRead: ReturnType<typeof setTimeout> | undefined;
-  /// The pending reread follows a watch lag: once it sets the list, Needs you's asks resync too.
+  /// After watch lag: also resync Needs you asks.
   private sessionRereadResyncsAsks = false;
-  /// Sidebar entries by acpmux session object. A changed session arrives as a new object, so unchanged rows keep their entry and skip rendering.
+  /// By session object: unchanged sessions keep entries, skip render.
   private sessionEntries = new WeakMap<Session, AcpmuxSessionEntry>();
-  /// The snapshot's session entries for the list they were mapped from: a snapshot whose list did
-  /// not change (a streamed token, a row's change) hands the pane the same array, so what the pane
-  /// derives from `snapshot.sessions` keeps its identity and no row redraws for it.
+  /// Entries for their source list: an unchanged list (token, row change) gives the pane the same
+  /// array, so nothing redraws.
   private sessionEntriesOf?: { sessions: Session[]; entries: AcpmuxSessionEntry[] };
-  /// How `this.sessions` (`to`) was made from `from` by in-place changes (`sessionChanged`): the
-  /// positions replaced, each by a session of the same id. `sessionEntryList` patches only those.
+  /// Same-id swaps (`sessionChanged`) `from`→`to`; `sessionEntryList` patches only `at`.
   private sessionsReplaced?: { from: Session[]; to: Session[]; at: number[] };
-  /// The snapshot summary's `usageStats`, kept while acpmux's numbers are the same (sameUsageStats).
+  /// Kept while numbers match (sameUsageStats).
   private summaryUsage?: SessionUsageStats;
-  /// The snapshot summary's `autoSession`, kept while acpmux's row says the same (autoSessionOf).
+  /// Kept while the row matches (autoSessionOf).
   private publishedAuto?: AutoSession;
   private publishedSummaryOf?: {
     summary: unknown;
@@ -1600,78 +1417,62 @@ export class AcpmuxDirectClient {
     start: AcpmuxSessionStart | undefined;
     value: AcpmuxSnapshot["summary"];
   };
-  /// The scale-up warning of an Auto start: while its `session/new` waits for a machine being added
-  /// (`_acpmux/admission_waiting`, no `sessionId`), then from the completed `session/new` until the
-  /// attach starts the chat.
+  /// Auto start's scale-up warning: from `_acpmux/admission_waiting` (no `sessionId`) until attach.
   private startupAdmission?: AcpmuxSnapshot["startupAdmission"];
-  /// The Auto start whose `session/new` is out (startSession): only it hears `_acpmux/admission_waiting`.
+  /// Sole hearer of `_acpmux/admission_waiting`.
   private admissionWait?: { generation: number };
   /// The usage read in flight (refreshUsage).
   private usageRead?: Promise<void>;
   private selectedSessionId?: string;
-  /** The session a link named that the daemon does not have (`sessionMustExist`). */
+  /** Linked session daemon lacks. */
   private missingSession?: string;
   private openRefusal?: ChatOpenRefusal;
-  /// When the pane found `missingSession` unlisted, and the machine its kept summary named: why it
-  /// is missing (chatUnavailable.ts) reads both.
+  /// Unlisted-since and summary's machine, for chatUnavailable.ts.
   private missingSince = 0;
   private missingPeer?: string;
-  /// Reads the peers again while the missing chat's machine is still connecting.
+  /// Peer reread while machine connects.
   private missingRecheck?: ReturnType<typeof setTimeout>;
-  /** Why `missingSession` is set: the daemon's list lacked it when the pane opened, or it left the list while shown. */
+  /** Daemon lacked it at open, or it left while shown. */
   private missingReason?: MissingSessionReason;
-  /// More than one listed chat goes by `missingSession` (`chatNamedBy`): the pane says the session
-  /// no longer exists instead of waiting for a machine.
+  /// Several chats go by `missingSession` (`chatNamedBy`): say gone, don't wait.
   private missingAmbiguous = false;
-  /// What acpmux's resolver (`_acpmux/resolve`) said `asked`, a missing tab id no listed chat goes
-  /// by, names: `session` when it named one, none when it named nothing (`resolveMissing`).
+  /// `_acpmux/resolve` answer for unmatched tab id `asked` (`resolveMissing`).
   private missingResolved?: { asked: string; session?: string; done: boolean };
-  /// `missingPeer` was read from the tab's id (`HOST/NAME`), not from a chat this Mac saw.
+  /// `missingPeer` from tab id `HOST/NAME`.
   private missingPeerNamed = false;
-  /** The adopt acpmux refused because its chat is live elsewhere, until the user picks a way on. */
+  /** Adopt refused as live elsewhere. */
   private liveAdopt?: { adopt: AcpmuxAdopt; canFork: boolean; command?: string };
-  /** Take Over refused because the watched chat's app still runs it, until the user picks a way on. */
+  /** Take Over refused: app still runs it. */
   private liveTakeOver?: { canFork: boolean; command?: string };
-  /// The chat `liveTakeOver` asks about: the choice is shown only on that chat.
+  /// Only this chat shows the choice.
   private liveTakeOverFor?: string;
   private summary: Record<string, any> | undefined;
-  /// The event seq the summary's config options are current as of: attach's `lastSeq` (its session
-  /// names the options it runs now), then each newer config update. A replayed update before it is
-  /// history and never takes the current options back (a chat moved from Low to High).
+  /// Seq the config options are current at (attach `lastSeq`, then newer updates); older replays
+  /// never revert them (Low→High).
   private configSeq = 0;
-  /// The seq the selected chat's `subsessionLimits` were read at (the attach's `lastSeq`, then each
-  /// newer `limits` record): an older record replayed with the page never takes them back.
+  /// `subsessionLimits` seq (attach `lastSeq`, newer `limits`); older replays don't revert.
   private limitsSeq = 0;
-  /// The seq the selected chat's `usageLimits` were read at (the attach's `lastSeq`, then each
-  /// newer `usage_limits` record): an older record replayed with the page never takes them back.
+  /// `usageLimits` seq (attach `lastSeq`, newer `usage_limits`); older replays don't revert.
   private usageLimitsSeq = 0;
-  /// Bumped each time the summary's limits come from anything but a `_acpmux/subsession/limits`
-  /// reply: a chat selected, an attach, a newer `limits` record. A reply is current only as of its
-  /// request, so one that finds this moved is older than what the summary holds. A seq alone can't
-  /// tell: a re-attach can install a newer inherited limit at the same `lastSeq`.
+  /// Bumped when limits change other than via a `_acpmux/subsession/limits` reply; a reply that
+  /// finds it moved is stale. Seq alone fails: re-attach can reuse `lastSeq`.
   private limitsVersion = 0;
-  /// The running-limit changes in flight, one after another: each steps from the answer before it.
+  /// Serialized limit changes, each from the last.
   private limitsChain: Promise<unknown> = Promise.resolve();
-  /// The session detail's goal is current through attach's lastSeq; older session-info history
-  /// must not replace it while newer live goal events still apply.
+  /// Goal current through attach lastSeq; older session-info can't replace it.
   private goalSeq = 0;
   private queue: QueuedPrompt[] = [];
-  /// Prompts that left the queue without running (snapshot `queueWithdrawn`), the last QUEUE_WITHDRAWN_KEPT.
+  /// Withdrawn prompts, last QUEUE_WITHDRAWN_KEPT.
   private queueWithdrawn: readonly string[] = [];
   private pendingPermission?: AcpmuxPermission;
-  /// Asks that came while `pendingPermission` waits, oldest first, by permission id: acpmux keeps
-  /// every pending ask (a question beside a command, two subagents asking), and the card answers
-  /// them one at a time.
+  /// Asks queued behind `pendingPermission` by id, oldest first; the card answers one at a time.
   private waitingPermissions = new Map<string, AcpmuxPermission>();
   private pendingSecret?: AcpmuxSecretAsk;
   private groupedPermissions = new Map<string, AcpmuxPermission>();
-  /// Every chat's open permission requests, for the Needs you list (needsYou/asks.ts).
-  /// The pane's relay cuts an `_acpmux/info` reply to its `liveTree`, so the app's host reads the
-  /// asks (asks.ts `pendingReader`).
+  /// Needs you asks (needsYou/asks.ts); relay trims `_acpmux/info` to `liveTree`, so host reads them.
   private readonly asks = new AskTracker(
     pendingReader(
-      // Read when called: the field is set before the constructor's `gitRoute`. A fed client asks
-      // nothing (`fed`): `read` gives undefined, and what the tracker holds stays.
+      // Lazy: set before `gitRoute`. `fed`: read→undefined, tracker keeps state.
       () => this.gitRoute === "native",
       () => this.fedMode,
       (op, params) => postNative(op, params),
@@ -1680,133 +1481,101 @@ export class AcpmuxDirectClient {
     permissionFromMessage,
     () => this.emitInFrame("asks"),
   );
-  /// The session list the tracker last compared counts against.
+  /// Last session list compared.
   private askedSessions?: readonly Session[];
-  /// The turn's open permission questions, and the edits that wait on one (cx-p5fgx): an edit
-  /// is "pending" from its question, or from arriving while one is open, until it completes.
+  /// Open permission questions and edits held on one (cx-p5fgx) from ask/arrival till done.
   private openQuestions = new Set<string>();
   private heldEdits = new Set<string>();
-  /// The questions asked and not yet decided, by permission id: a decision draws a record of what
-  /// was chosen where the card was (`questionRecord`, question/record.ts).
+  /// Undecided questions; a decision draws `questionRecord` (question/record.ts).
   private askedQuestions = new Map<string, AgentQuestion>();
-  /// Questions the person wrote a prompt of their own while they waited (`answeredInChat`).
+  /// Prompted while asked (`answeredInChat`).
   private repliedWhileAsked = new Set<string>();
-  /// The last question that ended declined or cancelled, until the person's next prompt.
+  /// Last declined/cancelled, to next prompt.
   private lastUnanswered?: { rowId: string; at: number };
-  /// The single permission cards asked and not yet answered, by permission id: an answer draws a
-  /// receipt (`permissionRecord`, permissions/record.ts).
+  /// Open permission cards; answers draw permissions/record.ts receipts.
   private askedPermissions = new Map<string, AcpmuxPermission>();
   private commands: SlashCommand[] = [];
-  /// The newest prompt suggestion (`SUGGESTION_KIND`) still valid: unset by a newer clear, prompt
-  /// or turn start. `suggestionSeq` is the newest suggestion record seen (a set or a clear), and
-  /// `suggestionFence` the newest prompt or turn start: a record older than either is history (an
-  /// older page folded in) and changes nothing.
+  /// Newest valid suggestion (`SUGGESTION_KIND`). Records older than `suggestionSeq` (newest set/
+  /// clear) or `suggestionFence` (newest prompt/turn start) are history.
   private promptSuggestion: { text: string; seq: number } | undefined;
-  /// The person took the shown suggestion into the composer (`takeSuggestion`); the next send says so.
+  /// `takeSuggestion` ran; the next send says so.
   private suggestionTaken = false;
   private suggestionSeq = 0;
   private suggestionFence = 0;
   private usage: { used: number; size: number; setup?: number; cacheExpiresAt?: number } | undefined;
-  /// The running turn's output tokens: its model calls' generated usage added up from
-  /// `turn_started`, the running line's count (conversation/WorkingFor.tsx). Unset outside a
-  /// turn, and for a turn whose start this client did not see (it missed calls before it attached).
+  /// Running turn's output tokens since `turn_started` (WorkingFor.tsx); unset outside a turn or
+  /// if its start was missed.
   private turnTokens: number | undefined;
-  /// The turn's output (`turnTokens`) beside what its calls read, while every call so far named both
-  /// (claude_stdio/inbound.rs); unset from the first that did not (an older acpmux), so the line
-  /// never shows a split that leaves calls out.
+  /// Output vs read split while every call named both (claude_stdio/inbound.rs); unset once one didn't.
   private turnTokenSplit: TurnTokenSplit | undefined;
-  /// The first seq whose usage this client holds: the attach page's first record when acpmux has
-  /// older ones (older pages carry no usage), else 0. A turn that started before it has calls this
-  /// client never saw, so every rebuild leaves its tokens unset. Infinity until an attach answers:
-  /// live events can land before its reply, and those alone are not a whole turn.
+  /// First seq with usage (attach page's first record if older exist, else 0); turns before it
+  /// stay unset. Infinity until attach replies: early live events aren't whole turns.
   private usageFromSeq = Infinity;
-  /// Set once an update for this session is applied, so an older fetched list cannot replace it.
+  /// Applied update beats older fetched lists.
   private commandsApplied = false;
   private optimisticPromptRows = new Map<string, string>();
-  /// A prompt's transcript row id survives replay after acpmux accepts it, so an echo never
-  /// becomes a different `user-${seq}` row when a live rebuild happens.
+  /// Accepted prompts keep their row id across replay, never a new `user-${seq}`.
   private promptRowKeys = new Map<string, string>();
-  /// The held events' prompt rows while an older page folds (`foldOlder` swaps `promptRowKeys`
-  /// for the page's own), so a `sender_claim` on that page still reaches a row already drawn.
+  /// Held prompt rows during `foldOlder`, so its page's `sender_claim` reaches drawn rows.
   private heldPromptRowKeys: Map<string, string> | undefined;
   private optimisticPromptTexts = new Map<string, string>();
-  /// Prompts of this pane that wait in acpmux's queue: their bubble went when they were queued,
-  /// and comes back (failed, with Retry) if acpmux refuses them when their turn comes.
+  /// Our prompts in acpmux's queue: bubble hidden, back (failed, Retry) if refused later.
   private queuedSends = new Set<string>();
-  /// This pane's steers acpmux queued only until the turn they are for shows (its `queued` record's
-  /// `steerOnStart`), each with that record: their bubble stays in the transcript, never a queued
-  /// row over the composer it leaves a moment later (Leo, 2026-11-24: "my message passes through
-  /// the composer hat/composer area and it looks like it goes through the queue and THEN goes
-  /// properly"). One a failed turn holds (`queue_paused`) waits for the person: a queued row then.
+  /// `steerOnStart` steers: bubble stays, no queued row (Leo, 2026-11-24: "my message
+  /// passes through the composer hat/composer area and it looks like it goes through the queue and
+  /// THEN goes properly"). `queue_paused`: queued row.
   private steersOnStart = new Map<string, EventRecord>();
-  /// The steers the agent has not read yet, by row (the reply that was streaming when one went
-  /// still streams above it; a later message means the agent read them).
+  /// Unread steers by row (streaming reply stays above; next message = read).
   private waitingSteers: readonly { rowId: string; promptId?: string }[] = [];
-  /// The rows of `waitingSteers` as the snapshot names them, made again only when that list changes.
+  /// Snapshot rows of `waitingSteers`, memoized.
   private waitingSteerRows: { from: readonly { rowId: string }[]; rows: readonly string[] } | undefined;
-  /// A prompt sent now to an agent that cannot steer while a turn ran (acpmux `queue_order`
-  /// `next`): acpmux ends that turn (a cancel, or the agent's `end_turn`, acpmux #22808) and runs
-  /// the prompt next. That end is not a Stop: its summary is `continued`, and the prompt then
-  /// draws inside the turn it went into.
+  /// Sent-now prompt, agent can't steer (`queue_order` `next`): turn ends (acpmux #22808) as
+  /// `continued`, not Stop; prompt draws inside it.
   private interrupting?: string;
-  /// The prompts sent now that ended the turn they went into, each with that turn's summary row:
-  /// each `continues` the turn.
+  /// Sent-now prompts that ended their turn → its summary row.
   private continuations = new Map<string, string>();
-  /// The prompt sent now whose turn ended (`continued`) and that has not run yet. It may never run:
-  /// removed, withdrawn or refused, the turn it ended reads as ended again (``dropContinuation``).
+  /// Unrun sent-now prompt; if dropped the turn reads ended again (``dropContinuation``).
   private awaiting?: string;
-  /// The turns this page saw end (`turn_result`): a summary that still names one as running was
-  /// read before it ended (``staleRun``).
+  /// Ended turns; a summary still running one is ``staleRun``.
   private endedTurns = new Set<string>();
-  /// Named turns a newer turn opened over: an end naming one is late, whatever the running turn names.
+  /// Turns opened over: their ends are late.
   private supersededTurns = new Set<string>();
-  /// A forced Stop retires its compaction. The next explicit prompt fences the old compaction's
-  /// delayed boundary; a new running update after that prompt starts a fresh row but cannot
-  /// attribute a later unscoped boundary. Only the turn's terminal result can settle that row.
+  /// Forced Stop retires compaction; next prompt fences its boundary. Unscoped later boundaries
+  /// settle only on the turn's result.
   private retiredCompactionTurnId?: string;
   private compactionFenceSeq?: number;
-  /// Each steer's row by its promptId. A steer that reaches the agent as its turn ends runs as the
-  /// next prompt with the same promptId, recorded again: that prompt's row replaces the steer's.
+  /// Steer rows by promptId; a steer rerun as the next prompt (same id) is replaced by its row.
   private steerRows = new Map<string, string>();
-  /// The running turn acpmux logged as stopping (its `stopping` record, hub/cancel.rs), until it ends.
+  /// `stopping` turn (hub/cancel.rs) until it ends.
   private stoppingTurn?: { turnId?: string };
-  /// Steers logged after their turn's `stopping` record. The agent never reads one: if the turn ends
-  /// stopped, each goes below the stop (`deferLateSteers`), where it belongs in time, and acpmux sends
-  /// it again as the next prompt with the same promptId, whose row replaces it (`steerRows`).
+  /// Steers after `stopping`: never read. If stopped, they go below the stop (`deferLateSteers`);
+  /// acpmux resends each (`steerRows`).
   private lateSteers: string[] = [];
-  /// The promptIds drawn as prompts. An older page folds in after the rows below it, so the steer
-  /// a held prompt re-ran comes after that prompt: it draws nothing. Kept across that fold.
+  /// Drawn promptIds (kept across folds): an older page's re-run steer draws nothing.
   private promptsShown = new Set<string>();
-  /// Where each prompt was sent from, by prompt id (`sender_claim`, conversation/sentFromHarness.ts): a
-  /// row drawn after its claim reads it here, and a claim after its row (the daemon writes it once
-  /// the prompt is kept, an older page folds in later) updates that row.
+  /// `sender_claim` by prompt id (sentFromHarness.ts): later rows read it; a late claim (kept
+  /// prompts, older pages) updates the row.
   private sentFromPrompts = new Map<string, SentFrom>();
-  /// The inbox notice row that names each prompt id (agentInbox's route of another agent's send): a
-  /// claim that comes after its notice reaches that row's thread.
+  /// Inbox notice row per prompt id (agentInbox), for late claims.
   private inboxClaimRows = new Map<string, string>();
-  /// Attachments sent with a prompt until its user-message event gives it a durable row id.
+  /// Until user-message gives a row id.
   private optimisticPromptAttachments = new Map<string, ComposerAttachment[]>();
-  /// Attachments for completed prompts, used when their turn is retried later.
+  /// For retrying completed turns.
   private retryAttachments = new Map<string, ComposerAttachment[]>();
   private optimisticPromptParts = new Map<string, PromptContentPart[]>();
   private optimisticPromptInputs = new Map<string, string>();
   private retryInputs = new Map<string, string>();
-  /// What a prompt's sender is told once acpmux took the prompt (its `user_message` echo, or the
-  /// reply), by prompt id. A refusal comes before either, so the composer keeps the prompt.
+  /// Resolved once acpmux takes it (echo or reply); refusal precedes, composer keeps it.
   private promptAccepts = new Map<string, (accepted?: { steer?: unknown; state?: unknown }) => void>();
-  /// What a prompt's send hears when acpmux holds it for its chat's link (`_acpmux/prompt_held`: the
-  /// machine the chat lives on is down or resuming), by prompt id: it waits on as "sending when
-  /// ready" instead of failing, and goes once the link is back (prompt-link-wait-v1).
+  /// `_acpmux/prompt_held` (machine down/resuming): send waits "sending when ready", goes on
+  /// link back (prompt-link-wait-v1).
   private promptHolds = new Map<string, () => void>();
-  /// What the host's prompt outbox says of a prompt it sends again (`_cmux/prompt_resend`, Swift
-  /// `AgentPanePromptRelay`), by prompt id: the `awaitResent` waits listen.
+  /// `_cmux/prompt_resend` notices (`AgentPanePromptRelay`) for `awaitResent`.
   private promptResends = new Map<string, (notice: PromptResendNotice) => void>();
-  /// The prompt ids this client sent: acpmux's refusal of one answers its request (a failed bubble
-  /// with Retry), so its `prompt_refused` record adds no notice (``noticeRefusal``).
+  /// Ours: refusal answers the request (Retry bubble), no notice (``noticeRefusal``).
   private readonly sentPrompts = new Set<string>();
-  /// Told each prompt id acpmux took in the shown chat (`_acpmux/prompt_accepted`, or a live or
-  /// read `user_message` or `queued` record): the pane retires a lost prompt's id the host sent
-  /// again after its sender gave up waiting (lostPrompt.ts).
+  /// Each prompt id acpmux took in the shown chat: the pane retires resent lost prompts
+  /// (lostPrompt.ts).
   promptShown?: (promptId: string) => void;
   private sawPrompt(event: EventRecord): void {
     if (!this.promptShown || (event.kind !== "user_message" && event.kind !== "queued")) return;
@@ -1816,59 +1585,45 @@ export class AcpmuxDirectClient {
   private sawPrompts(events: readonly EventRecord[]): void {
     if (this.promptShown) for (const event of events) this.sawPrompt(event);
   }
-  /// A prompt that was not sent, by its row: what Retry sends again.
+  /// Retry's input, by row.
   private failedPrompts = new Map<string, { input: string; attachments: ComposerAttachment[]; promptId?: string }>();
-  /// Asked at dispatch, after a send's files uploaded: a reason it may not go now (`@computer-use` while
-  /// Computer Use is not ready, CMUX-682), else undefined. The composer asked at the key press; the
-  /// state can change while files upload, so it is asked again here. Held, the prompt goes back to its
-  /// sender, as a refusal before acpmux took it does.
+  /// Re-asked at dispatch after uploads (state may change): why not now (`@computer-use` not ready,
+  /// CMUX-682). Held, it returns like a refusal.
   sendHold?: (text: string) => string | undefined;
-  /// The host's store of prompts no agent has taken yet (unsentPrompts.ts), and what this page put
-  /// there, by promptId. Never cleared by a chat switch: only an agent taking the prompt, Remove or
-  /// Edit takes one out, so a relaunch draws every one again as its Not sent row.
+  /// Host's unsent store (unsentPrompts.ts), our entries by promptId. Only take, Remove or Edit
+  /// clear one; relaunch redraws Not sent.
   private unsentStore?: UnsentPromptStore;
   private unsentKept = new Map<string, { sessionId: string; record: UnsentPromptRecord }>();
-  /// Prompt ids whose Not sent row came from the host's store (`drawUnsentRow`): a lost prompt's
-  /// sender may draw the same prompt on its way over one (`drawLostPrompt`).
+  /// Not sent rows from the store; `drawLostPrompt` may draw the same one.
   private restoredUnsent = new Set<string>();
-  /// Whether this connection's first read of the host's store is done (`restoreUnsentPrompts`):
-  /// only that read's unanswered prompts wait for the host's resend (`awaitHostResend`).
+  /// First store read done; only its prompts wait on `awaitHostResend`.
   private unsentRestoredOnce = false;
-  /// Failed prompt rows a chat switch cleared (``select``), never ones the person removed or took
-  /// back: a Trust replay kept for one (failedRowTrustRetry.ts) still sends it once its chat shows
-  /// again (``restoreFailedPrompts``). Row ids only, the oldest dropped past a bound.
+  /// Failed rows cleared by switch: Trust replay (failedRowTrustRetry.ts) resends
+  /// on return (``restoreFailedPrompts``). Bounded ids.
   private clearedBySwitch = new Set<string>();
-  /// Prompts sent from this page that acpmux has not taken yet: they live only here until then.
+  /// Sends acpmux hasn't taken; only here.
   private untakenSends = 0;
-  /// The promptIds a Retry is sending: a refusal of one says "Still not sent".
+  /// Retry refusals: "Still not sent".
   private retriedPrompts = new Set<string>();
-  /// The failed prompts that go again by themselves (``resendItself``), by row id: the next wait,
-  /// and its timer while one is set.
+  /// ``resendItself`` prompts by row: next delay and timer.
   private selfResends = new Map<string, { delay: number; timer?: ReturnType<typeof setTimeout> }>();
-  /// Where each prompt this pane sent is on its way, by prompt id, and the row that shows it.
+  /// Each sent prompt's progress and row.
   private deliveries = new Map<
     string,
     { delivery: PromptDelivery; rowId: string; timers: ReturnType<typeof setTimeout>[] }
   >();
   private firstSeq?: number;
-  /// Pages fetched by an indexed rail jump. They are scoped by session generation in the key, so a
-  /// reconnect or chat switch can never reuse rows from another journal. Values are promises to
-  /// coalesce a click and a nearby scrub into one daemon read.
+  /// Indexed rail-jump pages, keyed by generation (no cross-journal reuse); promises coalesce
+  /// click and scrub.
   private indexedPages = new Map<string, Promise<EventRecord[]>>();
-  /// Prompt rows named by the index but not present in a sparse target page. They keep the full
-  /// rail geometry stable while the adjacent transcript pages warm; a real event row supersedes
-  /// the placeholder on the next snapshot.
+  /// Index-named prompts missing from a sparse page: hold rail geometry until real rows land.
   private indexedPlaceholders = new Map<string, AcpmuxRow>();
-  /// Stretches between an indexed page and the history held below it (`mergeIndexedPage`), newest
-  /// jump first, read forward one bounded page at a time (`fillIndexedGaps`) so the turns between a
-  /// rail target and the tail draw whole instead of as prompt-only placeholders.
+  /// Gaps below an indexed page (`mergeIndexedPage`), newest first, filled a page at a time
+  /// (`fillIndexedGaps`) so turns draw whole.
   private indexedGaps: { after: number; before: number }[] = [];
   private indexedGapFill?: Promise<void>;
-  /// The prompt that opened the turn the held history starts in, when that prompt is older than
-  /// every held event: a Chief subagent's first prompt carries the Chief's whole view (100+ KB),
-  /// so once its turn's output passes the open page's cap the page starts mid-turn and the prompt
-  /// would never draw (Lawrence 2026-10-19). It draws first but is not history: older pages still
-  /// load from `firstSeq`, and it gives way once a page brings it.
+  /// Turn opener older than all held events: a Chief subagent's 100+ KB first prompt starts the
+  /// page mid-turn (Lawrence 2026-10-19). Drawn first, not history; yields once a page brings it.
   private turnOpener?: EventRecord;
   /// The prompt the open turn runs, by its root: acpmux's automatic continuation of a cut turn runs
   /// `P~resume-n`, which is `P`'s (hub/auto_resume.rs). A Stop kept through a reconnect stops only
@@ -2236,137 +1991,113 @@ export class AcpmuxDirectClient {
   /// another chat, so the deletion's own completion (closing the tab) is not undone. Cleared by any
   /// other selection.
   private purgedSessionId?: string;
-  /// The client's own most recent leaving of a chat that left the list (`selectFallbackSession`),
-  /// at the selection generation it made: a page completion for that chat (Archive's close) can tell
-  /// it apart from a navigation the person made meanwhile.
+  /// Last `selectFallbackSession` leave and its generation: Archive's close tells it from later navigation.
   private fallback?: { from: string; generation: number };
   private peers: string[] = [];
-  /// Each peer's transport, for the environment picker's SSH and Cloud sections (environments.ts).
+  /// SSH/Cloud picker sections, environments.ts.
   private peerKinds: Record<string, "ssh" | "cloud"> = {};
   private peerCloudRegistries: Record<string, string> = {};
   private peerConnected: Record<string, boolean> = {};
-  /// Each peer's `agentLogin` (environments.ts peerAgentLoginFromStatus): a chat there gets the
-  /// sign-in card only when that peer runs the login (cloudAgentLogin.ts agentLoginSupported).
+  /// `agentLogin` (peerAgentLoginFromStatus): gates sign-in card (agentLoginSupported).
   peerAgentLogin: Readonly<Record<string, boolean>> = {};
   private peerStates: Record<string, string> = {};
-  /// Each peer's whole link state as acpmux said it (linkState.ts), from a daemon that sends it.
+  /// acpmux peer link state (linkState.ts).
   private peerLinks: Record<string, PeerLinkDetail> = {};
   private peerResources: NonNullable<AcpmuxSnapshot["peerResources"]> = {};
   private peerGroups: NonNullable<AcpmuxSnapshot["peerGroups"]> = {};
-  /// Each peer's link state, last-seen time and failed attempts, for why a chat is not listed.
+  /// Per-peer status: why a chat isn't listed.
   private peerStatus: Record<string, PeerStatus> = {};
   private reconnectTimer?: number;
   private reconnectDelay = 250;
-  /// When the socket last connected: its loss starts the backoff over only if it stayed up
-  /// (hostRetry.ts `lostRetryDelay`).
+  /// Backoff resets only if it stayed up (`lostRetryDelay`).
   private connectedAt = 0;
-  /// A reconnect the page skipped while hidden: it runs when the page is shown.
+  /// Reconnect skipped while hidden.
   private reconnectOwed = false;
-  /// When the shown chat's last record reached this page (or the connection opened), for the quiet
-  /// watch (`quietCheck`), how many checks found nothing since, and its timer.
+  /// Quiet watch (`quietCheck`): last record time, empty checks, timer.
   private chatEventAt = 0;
   private quietChecks = 0;
   private quietTimer?: ReturnType<typeof setTimeout>;
-  /// When a wake (`wake`) last asked acpmux, so focus and visibility together ask once.
+  /// Last `wake`: focus+visibility ask once.
   private wokeAt = 0;
-  /// Called once when an established connection drops. The host then asks Swift
-  /// for a fresh handshake, because a restarted daemon has a new port and token.
+  /// On drop: Swift re-handshakes; a restarted daemon has new port/token.
   private readonly onLost?: () => void;
   private opening = false;
   private hasConnected = false;
   private closed = false;
-  /// Replay clients are intentionally detached from a socket but still publish seek snapshots.
+  /// Replay: no socket, still publishes seeks.
   private replayMode = false;
-  /// A `fed` client (the guest page's) has no socket either, but draws what it is fed until `dispose`.
+  /// Guest page: no socket; draws until `dispose`.
   private fedMode = false;
   private selectionGeneration = 0;
-  /// A finished turns' repair read is out, and the range turns ending meanwhile widen (`repairTurns`).
+  /// Repair read out; new ends widen `repairTurns`.
   private turnRepairOut = false;
   private turnRepairNext?: TurnRepair;
-  /// The last attach sent, and what acpmux last accepted about whether the page shows its chat.
+  /// Last attach, and acpmux's accepted view.
   private attaching: Promise<unknown> = Promise.resolve();
   private shownToAcpmux?: { sessionId: string; visible: boolean; attending: boolean; cutoverSeq?: number };
-  /// The person's persisted seen cursor for the selected chat (`readThrough`, hub/seen.rs).
+  /// Persisted seen cursor (hub/seen.rs).
   private cursor?: { sessionId: string; seq: number | null };
-  /// The newest row the transcript had on screen. It is held while away and sent on return.
+  /// Newest row shown; held away, sent back.
   private onScreen?: { sessionId: string; seq: number };
-  /// The seen write in flight or last sent, deduplicated because the daemon cursor only moves forward.
+  /// Last seen write; deduped, cursor only grows.
   private sentSeen?: { sessionId: string; seq: number };
   private viewSync: Promise<void> = Promise.resolve();
-  /// The selection generation whose attach reply has landed; lag resync waits for it.
+  /// Generation whose attach landed (resync)
   private attachedGeneration = -1;
-  /// The kept tail drawn (`drawKeptTail`) ends inside a turn no listed entry said runs (`keptMidTurn`):
-  /// published as the snapshot's `tailMidTurn` until acpmux's list or attach of that chat says whether it runs.
+  /// Kept tail ends mid-turn (`keptMidTurn`): published as `tailMidTurn` until acpmux says if it runs.
   private tailMidTurn?: { sessionId: string; generation: number };
-  /// What the shown chat's running turn held when it was first drawn and when its attach landed
-  /// (`noteReadWork`), while that turn runs.
+  /// Running turn's items at first draw and attach (`noteReadWork`).
   private readWork: { session: string; generation: number; attached: boolean; items: Map<string, number> } | undefined;
   private historyExhausted = false;
-  /// Whether the transcript follows its latest row (the pane says, `setFollowing`): only then are the oldest held
-  /// records let go (`shedOlderHeld`), so nothing the reader has in view or scrolled to ever leaves.
+  /// Following latest (`setFollowing`): only then `shedOlderHeld` drops, never what's in view.
   private following = true;
-  /// The rows in the reader's view (VirtualTranscript `inViewNow`: null while it follows the latest row), which a
-  /// reader scrolled far up keeps whole and HELD_KEPT records below when the newest records go (`shedNewerHeld`).
-  /// Unset (a client no transcript reads), no newest record ever goes.
+  /// Rows in view (`inViewNow`, null when following): kept whole, plus HELD_KEPT below, by `shedNewerHeld`.
+  /// Unset: no newest shed.
   readerView?: () => readonly string[] | null | undefined;
-  /// The newest records a reader scrolled far up let go of (`shedNewerHeld`), until a read forward brings them back
-  /// (`loadNewer`) or the reader goes to the latest message (`returnToLatest`). The held records end at `after`;
-  /// the chat goes on to `live`, the newest seq heard since. `fold` is what the fold of the held records left at
-  /// their end (`FOLD_TURN_KEYS`; undefined: between two turns, as a cut leaves it), which a read forward folds on
-  /// from, while the client's own fields keep the live chat's. `prompts`: the prompts that left or came meanwhile,
-  /// for the thread rail (`shownLaterPrompts`).
+  /// Newest records shed (`shedNewerHeld`) until `loadNewer` or `returnToLatest`. Held ends at `after`;
+  /// `live` is newest seq heard. `fold`: fold state at held end (`FOLD_TURN_KEYS`; undefined between turns),
+  /// for reads forward. `prompts`: changed prompts for the rail (`shownLaterPrompts`).
   private newerLeft?: { after: number; live: number; fold?: Record<string, unknown>; prompts: PromptHead[] };
-  /// A read forward (`loadNewer`) or back to the latest (`returnToLatest`) is on its way.
+  /// `loadNewer`/`returnToLatest` in flight.
   private loadingNewer?: Promise<void>;
-  /// Prompts the held records no longer draw that a window shed let go of, by seq (the rail keeps their ticks).
+  /// Shed prompts by seq; the rail keeps ticks.
   private shedPrompts = new Map<number, PromptHead>();
   private shedPromptsVersion = 0;
-  /// The oldest row the following view draws (`setKeepFrom`): no shed cuts above it.
+  /// Shed never cuts above (`setKeepFrom`).
   private keepFromRow?: string;
-  /// When that row begins (its `at`): a drawn row the client holds under no id of its own (a closed turn's fold, a
-  /// date line, a turn header, turns.ts) is kept from its first held record at or after it.
+  /// Its `at`: id-less rows (folds, date lines, headers; turns.ts) keep held records from it on.
   private keepFromAt?: number;
-  /// The selection a shed let go of older records in while the view follows (`shedOlderHeld`): until the reader
-  /// scrolls away, that selection reads no older page back (`loadOlder`).
+  /// Generation shed while following (`shedOlderHeld`): no `loadOlder` until scrolled away.
   private shedFollowingGeneration?: number;
-  /// How many records the chat holds when it next tries to shed inside a turn (`apply`, `HELD_RETRY`).
+  /// Count of next mid-turn shed (`HELD_RETRY`)
   private shedRetryAt = 0;
-  /// The seq of the record that opened the running turn (its prompt, or its `turn_started` with none open): a turn
-  /// shorter than `HELD_KEPT` records sheds at its `turn_result`, not on the count (`apply`). Undefined when it
-  /// opened outside what is held (an attach to a running turn).
+  /// Running turn's opening seq: under `HELD_KEPT` sheds at `turn_result`. Undefined: opened unheld.
   private turnOpenedSeq?: number;
-  /// The oldest `native_history` record held (reduced): where the transcript's older turns end.
+  /// Oldest held `native_history`: older end.
   private nativeSeed?: { seq: number; before: number; mark?: string };
-  /// Where the next older native page ends, once one was read, for the held transcript
-  /// (`historyEpoch`): 0 when nothing older holds a turn or the daemon serves no pages.
+  /// Next older native page end (`historyEpoch`); 0: none or no pages.
   private nativeNext?: { epoch: number; before: number; mark?: string };
-  /// Bumped when the held transcript's older end moves on its own: a kept tail dropped because the
-  /// attach page did not continue it. An older page in flight from before belongs to a transcript
-  /// the chat no longer holds, so it is dropped instead of merged above the new one.
+  /// Bumped when the older end moves (kept tail dropped by attach); stale older pages are dropped.
   private historyEpoch = 0;
-  /// An older page is on its way: the reader's scroll asks again on every frame near the top.
+  /// Older page in flight (scroll re-asks).
   private loadingOlder?: Promise<void>;
-  /// While an older page folds, the first sequence number the pane held before it.
+  /// During older fold: prior first seq.
   private foldingBelow: number | undefined;
-  /// While an older page folds: each row its chunks of a held reply drew (by the segment acpmux stamped on them), and
-  /// that held row, which the fold joins them into (`joinStampedReplies`).
+  /// During older fold: stamped chunk rows → held reply row (`joinStampedReplies`).
   private stampedJoins = new Map<string, string>();
-  /// After a failed older page the next waits until then, so a reader near the top does not retry every frame.
+  /// After a failed older page: no per-frame retry.
   private olderRetryAt = 0;
   private readonly olderDelay = new OlderPageDelay();
-  /// Invalidates an older-page request when its socket goes away. A late reply from that socket must
-  /// not restart the backoff after the reconnect has installed a new client connection.
+  /// Socket loss voids older pages: late replies mustn't restart backoff.
   private olderPagingEpoch = 0;
-  /// The daemon's harness list or a harness's models changed (`_acpmux/harnesses_changed`: a
-  /// profile written, live model lists refreshed); the catalog re-reads (catalog.ts
-  /// followHarnessChanges).
+  /// `_acpmux/harnesses_changed` (profile, models); catalog re-reads (followHarnessChanges).
   onHarnessesChanged?: () => void;
-  /// The daemon's runtime model catalog changed (`catalog.changed`); the page re-reads it.
+  /// `catalog.changed`: the page re-reads.
   onCatalogChanged?: () => void;
-  /// `_acpmux/process_update` listeners (session-info/processes.ts).
+  /// For session-info/processes.ts
   private readonly processListeners = new Set<(process: unknown) => void>();
   private readonly raceListeners = new Set<(race: RaceRecord) => void>();
-  /// A prompt carrying the workspace context is on its way (send).
+  /// Context prompt in flight.
   private contextInFlight = false;
 
   private constructor(
@@ -2375,7 +2106,7 @@ export class AcpmuxDirectClient {
     onLost?: () => void,
     private readonly openSocket: OpenSocket = (url, protocols) => new WebSocket(url, protocols),
     private readonly gitRoute: GitRoute = "native",
-    /// Every message on the socket and its lifecycle, for the ACP inspector (wire.ts).
+    /// ACP inspector log (wire.ts).
     private readonly wire: AcpWireLog = acpWire,
   ) {
     this.host = host.sessionId ? { ...host, sessionMustExist: true } : host;
@@ -2384,18 +2115,14 @@ export class AcpmuxDirectClient {
     this.selectedSessionId = host.sessionId;
     this.stopWantAll = onWantAllSessions(() => this.readAllSessions());
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.showChanged);
-    // Listens from the start: another page's scroll is heard only by a page already listening.
+    // Early: only listening pages hear scrolls.
     pageScrollQuiet();
     this.stopAttention = pageAttention()?.subscribe(this.attentionChanged);
-    // The chat on screen is handed over when this page goes away as well as when it is left, so a
-    // tab closed or reloaded on a chat leaves that chat warm for the next tab (keptAttachments.ts
-    // hands the composer's chips over the same way). Without this the only chat the host ever
-    // learns is one the reader switched off, which is not the chat they open in a new tab.
+    // Hand over on pagehide too, so a closed/reloaded tab leaves its chat warm for the next
+    // (as keptAttachments.ts does chips); else only chats switched off reach the host.
     if (typeof window !== "undefined") {
       window.addEventListener("pagehide", this.pageWentAway);
-      // Back online: a waiting reconnect runs now (`reconnectNow`), and a shown, connected chat asks
-      // once whether it missed records (`wake`). Not the window's `focus`: a switch back must not
-      // re-read (shared-projections.md), and a page switched back to is shown again anyway.
+      // Online: `reconnectNow`, one `wake`. Not `focus`: switching back mustn't re-read (shared-projections.md).
       window.addEventListener("online", this.cameOnline);
     }
   }
@@ -2404,20 +2131,14 @@ export class AcpmuxDirectClient {
     this.rememberCurrentTail(false);
   };
 
-  /// This prewarmed New Tab page now stands for a tab bound to chat `sessionId` (the host's
-  /// `acpmux-session-adopt`, AgentPaneView+SessionAdopt.swift): from here it is that tab's page as if
-  /// its handshake had named the session, so a session the daemon lacks, or one that goes away, says
-  /// so instead of falling back to another chat, and a reconnect reopens it. The switch itself is
-  /// `chat.select`'s.
+  /// Prewarmed tab adopts `sessionId` (`acpmux-session-adopt`, AgentPaneView+SessionAdopt.swift)
+  /// as if handshaken: missing says so, no fallback; reconnect reopens. Switch: `chat.select`.
   bindToSession(sessionId: string): void {
     this.host = { ...this.host, sessionId, newSession: false, sessionMustExist: true };
   }
 
-  /// A tail drawn for `sessionId` whose attach failed leaves the screen, and the pane says the chat
-  /// could not be read. `forget`: the saved tail goes too, here and on the host, since this page no
-  /// longer stands behind it. A chat the list lacks keeps it: it is not here (its machine is still
-  /// connecting, or down), which says nothing against what was saved of it, and every later open
-  /// draws it under why (`drawMissingTail`) instead of an empty pane (Leo, 2026-11-05: "how we're
+  /// Failed attach: tail leaves, pane says unreadable; `forget` also drops it here and on host.
+  /// Unlisted chats keep it, drawn under why (`drawMissingTail`) (Leo, 2026-11-05: "how we're
   /// losing track of these things").
   private dropDrawnTail(sessionId: string, forget: boolean): void {
     if (forget) forgetTail(sessionId);
@@ -2432,29 +2153,22 @@ export class AcpmuxDirectClient {
     this.emit(this.socket?.readyState === WebSocket.OPEN ? "failed" : "disconnected");
   }
 
-  /// The adopted page's switch to its chat: bound to it (`bindToSession`), then opened as
-  /// `chat.select` opens a chat. A chat the daemon does not list is the tab's missing chat, said why
-  /// in the pane (chatUnavailable.ts) as a tab whose handshake named it says it, never an empty
-  /// chat; an open that fails with nothing drawn says it failed. Its answer is `select`'s.
+  /// Adopt: `bindToSession`, then open as `chat.select`. Unlisted: missing (chatUnavailable.ts);
+  /// failed empty open says so. Returns `select`'s answer.
   async adoptSession(asked: string): Promise<string | undefined> {
-    // A tab opened by a chat's name (a sender chip opens before acpmux names the chat) adopts the
-    // one listed chat that goes by it, as a tab whose handshake named it does (`chatNamedBy`).
+    // Opened by name (sender chip): adopt the one listed chat by it (`chatNamedBy`).
     const sessionId = chatNamedBy(asked, this.sessions).session ?? asked;
     this.bindToSession(sessionId);
     const listed = () => this.sessions.some((session) => session.sessionId === sessionId);
-    // A chat this page's list lacks (it started after the page connected, or its row is on a page
-    // still being read) opens without the list: its attach proves it is there, as a cold open's
-    // does (`attachedBeforeList`). The list is read again only when the attach fails, to tell a
-    // missing chat from a failed open: read beside the open, its pages (a busy acpmux paces the
-    // whole list for seconds) went out on the same socket as the attach and slowed it (HQ#5914).
+    // Unlisted chat opens without the list: its attach proves it (`attachedBeforeList`). Relist only
+    // on failure, to tell missing from failed: list pages on the same socket slowed the attach (HQ#5914).
     const generation = this.selectionGeneration + 1;
     try {
       return await this.select(sessionId, true);
     } catch (error) {
-      // An attach by a name acpmux answers with another chat's detail: select() left it itself.
+      // Another chat's detail: select() left it.
       const leftBySelect = this.selectionGeneration === generation + 1 && this.selectedSessionId === undefined;
-      // Only a list that was read and lacks the chat says it is missing; a failed read says nothing.
-      // A chat older than the rows held is asked by itself (`listOne`).
+      // Only a read list lacking it means missing; older: `listOne`.
       const relisted = listed()
         ? false
         : await this.refreshSessions()
@@ -2464,10 +2178,9 @@ export class AcpmuxDirectClient {
             })
             .catch(() => false);
       if (this.closed) return undefined;
-      // The read itself takes a chat it lacks off the screen (`selectFallbackSession`, as for a chat
-      // that left the list while shown); at open it is the tab's missing chat, said as such.
+      // The read drops a lacking chat (`selectFallbackSession`); at open: missing.
       const stillOpen = generation === this.selectionGeneration && this.selectedSessionId === sessionId;
-      // A selection made after the read owns the page; an older fallback must not clear it.
+      // Newer selection wins over old fallback.
       const leftByRead =
         this.fallback?.from === sessionId &&
         this.fallback.generation === generation + 1 &&
@@ -2476,9 +2189,7 @@ export class AcpmuxDirectClient {
       const stillLeft =
         leftBySelect && this.selectionGeneration === generation + 1 && this.selectedSessionId === undefined;
       if (relisted && !listed() && (stillOpen || leftByRead || stillLeft)) return this.adoptedMissing(sessionId);
-      // Not missing after all (listed now, or the list could not be read): a tail select() kept on
-      // screen goes as for any failed open; with nothing drawn the pane says the open failed here,
-      // for the chat this adoption still shows.
+      // Not missing (listed, or unread list): drop the kept tail; nothing drawn: pane says failed.
       if (generation === this.selectionGeneration && this.selectedSessionId === sessionId) {
         if (this.drewKeptTail) this.dropDrawnTail(sessionId, listed());
         else this.emit(this.socket?.readyState === WebSocket.OPEN ? "failed" : "disconnected");
@@ -2487,8 +2198,7 @@ export class AcpmuxDirectClient {
     }
   }
 
-  /// The adopted tab's chat is one the daemon neither attaches nor lists: the pane says it is
-  /// missing (chatUnavailable.ts) as a tab whose handshake named it says it, never an empty chat.
+  /// Neither attached nor listed: pane says missing (chatUnavailable.ts), never empty.
   private async adoptedMissing(sessionId: string): Promise<undefined> {
     this.rememberCurrentTail();
     this.selectedSessionId = undefined;
@@ -2496,15 +2206,13 @@ export class AcpmuxDirectClient {
     this.resetSessionState("adopted chat missing");
     this.noteMissing(sessionId);
     this.missingReason = "notListedAtOpen";
-    // A name no listed chat goes by (`HOST/NAME` of this Mac's own chat): acpmux's resolver names it.
+    // Unlisted name (`HOST/NAME`): acpmux resolves.
     this.missingAmbiguous = chatNamedBy(sessionId, this.sessions).ambiguous;
     if (!this.missingAmbiguous) this.resolveMissing(sessionId);
-    // Its rows as last read, under why it is not here, as a tab whose handshake named it draws
-    // them (`drawMissingTail`): the tail select() drew stays on screen through this redraw.
+    // Last-read rows under why (`drawMissingTail`); select()'s tail stays during redraw.
     const drew = this.drawMissingTail(sessionId);
     if (drew) this.emit();
-    // The machine the chat was on, and its tail when no tab of this page read it, from what the app
-    // host kept of it (another tab read it).
+    // Its machine, and tail from the app host (another tab read it).
     if (this.missingPeer === undefined || !drew) {
       await readHostTail(sessionId).catch(() => undefined);
       if (this.missingSession === sessionId && this.missingPeer === undefined) this.missingPeer = keptPeer(sessionId);
@@ -2520,28 +2228,23 @@ export class AcpmuxDirectClient {
     return undefined;
   }
 
-  /// Hands the chat on screen to the host now, for a tab about to open it (`chat.openTab`). The
-  /// page keeps it selected, so nothing else would hand it over and the new tab would open cold —
-  /// the flow this cache exists for.
+  /// Hand the shown chat to the host for `chat.openTab`; still selected, else it opens cold.
   handOverCurrentTail(): void {
     this.rememberCurrentTail();
   }
 
-  /// The chat on screen for a pane about to open on it (`chat.subagentPane`): kept on this page as
-  /// `handOverCurrentTail` keeps it, and returned for the request to carry (`handOver`) instead of
-  /// a `chat.tail` of its own, which could reach the host after the pane's open had read it (#36650).
+  /// Shown chat for `chat.subagentPane`, carried in `handOver`, not a separate `chat.tail` that could
+  /// land after the pane read (#36650).
   tailHandOver(): TailHandOver | undefined {
     const kept = this.rememberCurrentTail(true, false);
     const tail = kept && hostTailOf(kept.tail);
     if (kept && tail) return { sessionId: kept.sessionId, tail };
-    // Nothing to carry, or nothing fits the host's bound: the host hears it as before (a tail cut
-    // to nothing forgets what it held).
+    // Nothing fits: host hears it (empty tail forgets).
     if (kept) this.rememberCurrentTail();
     return undefined;
   }
 
-  /// A client with no connection that shows one recorded session as it stood at a point in it
-  /// (session replay, replay/ReplayScreen.tsx). `seekReplay` moves the point; nothing is ever sent.
+  /// Offline replay client (replay/ReplayScreen.tsx); `seekReplay` seeks; never sends.
   static replay(sessionId: string, events: EventRecord[], listener: Listener): AcpmuxDirectClient {
     const client = new AcpmuxDirectClient({ protocolVersion: 1, transport: "acpmux-bridge", sessionId }, listener);
     client.closed = true;
@@ -2554,15 +2257,14 @@ export class AcpmuxDirectClient {
     return client;
   }
 
-  /// Shows the replayed session through `throughSeq`. Moving forward folds only the events since;
-  /// moving back folds again from the start.
+  /// Forward folds new events; back refolds from start.
   seekReplay(throughSeq: number): void {
     const from = this.replayThrough ?? 0;
     if (throughSeq === from) return;
     this.replayThrough = throughSeq;
     if (throughSeq < from) this.rebuild();
     else if (this.events === this.replaySorted) {
-      // Sorted: from the first event after `from` up to `throughSeq`, so a step costs only its events.
+      // Sorted: a step costs only its events.
       const events = this.events;
       let at = 0;
       let high = events.length;
@@ -2588,19 +2290,17 @@ export class AcpmuxDirectClient {
     this.emit("replay");
   }
 
-  /// A client with no connection fed one chat's records from another source (the guest page's
-  /// room, guest/shareSocket.ts). `feed` folds them; nothing is ever sent.
+  /// Offline client fed one chat (guest/shareSocket.ts) via `feed`; never sends.
   static fed(sessionId: string, listener: Listener): AcpmuxDirectClient {
     const client = new AcpmuxDirectClient({ protocolVersion: 1, transport: "acpmux-bridge", sessionId }, listener);
     client.closed = true;
     client.fedMode = true;
-    // Not this page's chat to hand over or to read again when shown: no page listeners.
+    // Not ours to hand over: no listeners.
     client.stopPageListeners();
     return client;
   }
 
-  /// The restored tab's retained history before its host handshake answers. Reuse the normal
-  /// tail fold without a connection; no live status, queue or permission can come from a cache.
+  /// Restored tab's history pre-handshake: tail fold, no live status/queue/permission.
   static retainedSnapshot(sessionId: string, tail: KeptTail): AcpmuxSnapshot | undefined {
     if (
       (tail.summary?.sessionId !== undefined && tail.summary.sessionId !== sessionId) ||
@@ -2623,10 +2323,8 @@ export class AcpmuxDirectClient {
     }
   }
 
-  /// The chat a switch most likely goes to next that has no rows on this page yet: a listed one, newest
-  /// first, with a kept tail, not shown, not in the cold archive, not on the store (`chatRows`), not
-  /// left or warmed already. A running one too: its tail is behind its turn, but every turn before
-  /// that comes out the same and is kept (`keepSame`); a new read of its tail warms it again.
+  /// Next likely switch with no rows yet: listed, newest first, kept tail, not shown/cold/stored
+  /// (`chatRows`)/warmed. Running ones too: earlier turns fold the same (`keepSame`).
   private nextToWarm(): string | undefined {
     if (this.closed || this.fedMode || !pageShown()) return undefined;
     // ends: one pass over the listed chats
@@ -2634,7 +2332,7 @@ export class AcpmuxDirectClient {
       .filter((session) => session.sessionId && session.sessionId !== this.selectedSessionId)
       .sort((a, b) => Number(b.updatedAt ?? 0) - Number(a.updatedAt ?? 0))
       .slice(0, READ_AHEAD_RECENT);
-    // Only the WARMED_ROWS_KEPT newest it could fold: a fold past them evicts a newer chat's rows.
+    // WARMED_ROWS_KEPT newest only: more evicts.
     let folds = 0;
     for (const session of recent) {
       const sessionId = session.sessionId;
@@ -2647,21 +2345,19 @@ export class AcpmuxDirectClient {
     return undefined;
   }
 
-  /// Folds one chat's kept tail into rows ahead of its first open, as `retainedSnapshot` folds a
-  /// restored tab's (a `fed` client, no connection), and keeps them in `warmedRows`. Correct by
-  /// construction: the open folds its tail again and keeps only the rows that came out equal
-  /// (`OrderedRows.keepSame`). Undefined when the chat has nothing to fold.
+  /// Prefolds a kept tail into `warmedRows` (as `retainedSnapshot`). Safe: open keeps only equal
+  /// rows (`OrderedRows.keepSame`). Undefined if nothing to fold.
   warmRows(sessionId: string): WarmedChat | undefined {
     if (this.closed || this.fedMode || sessionId === this.selectedSessionId) return undefined;
     const tail = keptTail(sessionId);
     if (!tail || olderThanShown(sessionId, tail) || this.chatRows.holds(sessionId)) return undefined;
-    // Folded from this tail, with rows or none: the next fold of it waits for a new tail.
+    // Refold waits for a new tail.
     this.warmedTails.delete(sessionId);
     this.warmedTails.set(sessionId, tail);
-    // ends: each pass deletes the oldest key, so the map shrinks to READ_AHEAD_RECENT
+    // ends: shrinks to READ_AHEAD_RECENT
     while (this.warmedTails.size > READ_AHEAD_RECENT) this.warmedTails.delete(this.warmedTails.keys().next().value!);
     const client = AcpmuxDirectClient.fed(sessionId, () => undefined);
-    // The open reads the listed entry with the tail (`drawKeptTail`): so does this fold.
+    // As `drawKeptTail`, reads listed entry.
     client.sessions = this.sessions;
     try {
       const { status: _status, retry: _retry, queue: _queue, ...past } = tail.summary ?? {};
@@ -2669,7 +2365,7 @@ export class AcpmuxDirectClient {
       const rows = client.rows.sorted();
       this.warmedRows.delete(sessionId);
       this.warmedRows.set(sessionId, new Map(client.rows));
-      // ends: each pass deletes the oldest key, so the map shrinks to WARMED_ROWS_KEPT
+      // ends: shrinks to WARMED_ROWS_KEPT
       while (this.warmedRows.size > WARMED_ROWS_KEPT) this.warmedRows.delete(this.warmedRows.keys().next().value!);
       const family = client.summary?.family;
       return { sessionId, rows, family: typeof family === "string" ? family : undefined };
@@ -2678,8 +2374,7 @@ export class AcpmuxDirectClient {
     }
   }
 
-  /// Folds the next likely chat (`nextToWarm`) once the page is idle, one chat per idle slot, until
-  /// none is left; each result goes to `onWarmed`. Asked again after each read ahead and switch.
+  /// Folds `nextToWarm` one per idle slot to `onWarmed`; re-asked after read-ahead/switch.
   private scheduleWarm(): void {
     if (this.warmIdle || this.warmListeners.size === 0 || this.nextToWarm() === undefined) return;
     this.warmIdle = whenIdle(() => {
@@ -2691,7 +2386,7 @@ export class AcpmuxDirectClient {
     });
   }
 
-  /// The pane shapes each chat folded ahead into turns (pane/useTurnActions.ts `shapeAhead`).
+  /// Shaped by useTurnActions.ts `shapeAhead`
   onWarmed(listener: (warmed: WarmedChat) => void): () => void {
     this.warmListeners.add(listener);
     this.scheduleWarm();
@@ -2704,17 +2399,15 @@ export class AcpmuxDirectClient {
     };
   }
 
-  /// Ends a `fed` client: nothing it was fed draws after this, a frame already asked for included.
+  /// Ends `fed`: no draws, even queued frames.
   dispose(): void {
     this.disposed = true;
     this.frameSnapshot = undefined;
     this.stopPageListeners();
   }
 
-  /// Folds one chat's records into a `fed` client (the source carries no other chat, so each is
-  /// taken as this client's). `snapshot` replaces what is held; `older` adds a page before it and
-  /// folds again from the start; `live` folds only records past the newest held, in seq order,
-  /// and draws once per display frame.
+  /// Folds `fed` records. `snapshot` replaces; `older` prepends, refolds; `live` folds newer, one
+  /// draw per frame.
   feed(events: EventRecord[], mode: "snapshot" | "older" | "live"): void {
     const sessionId = this.selectedSessionId;
     const own = events
@@ -2745,12 +2438,11 @@ export class AcpmuxDirectClient {
     });
   }
 
-  /// Every recorded transcript event of a session, oldest first, for session replay.
+  /// All transcript events, for replay.
   async recordedEvents(sessionId: string): Promise<EventRecord[]> {
-    // Keep journal reads aligned with the Rust replay adapter's bounded page. The daemon's
-    // cursor may repeat a boundary record while a page cache catches up, so merge by seq before
-    // handing the replay reducer its source of truth.
+    // Rust replay adapter's page size; dedup by seq (cursor may repeat a boundary record).
     const events = new Map<number, EventRecord>();
+    // ends: `after` advances or throws; last page returns.
     for (let after = 0; ;) {
       const page = await this.typed("_acpmux/events", {
         sessionId,
@@ -2770,7 +2462,7 @@ export class AcpmuxDirectClient {
     }
   }
 
-  /// An export stays on this connection and selection, including while a history page is in flight.
+  /// Bound to connection+selection, mid-page too.
   async conversationEvents(isCurrent: () => boolean): Promise<EventRecord[]> {
     const sessionId = this.selectedSessionId;
     const generation = this.selectionGeneration;
@@ -2786,8 +2478,7 @@ export class AcpmuxDirectClient {
       sessionId,
       {
         detail: async () => {
-          // Events is already allowed on the pane bridge; its sequence watermark avoids exposing
-          // the daemon's broader, native-only session detail surface to page code.
+          // Events is pane-bridge allowed; avoids native-only session detail.
           const page = await this.typed("_acpmux/events", {
             sessionId,
             afterSeq: 0,
@@ -2827,8 +2518,7 @@ export class AcpmuxDirectClient {
     }
   }
 
-  /// The chat this client held when its connection was lost (`CarriedChat`), once: the page hands
-  /// it to the client it connects next. Undefined when it held no attached chat.
+  /// Lost connection's chat (`CarriedChat`), taken once for the next client.
   takeCarried(): CarriedChat | undefined {
     const carried = this.carried;
     this.carried = undefined;
@@ -2865,10 +2555,8 @@ export class AcpmuxDirectClient {
     };
   }
 
-  /// Starts this new client from the chat the lost one held (`CarriedChat`), before it opens: its
-  /// records and row ids, with the rows on screen kept as they are (`shownBefore`), so the open's
-  /// attach merges its page into them and reads only the records missed (`resumeAfter`), as a
-  /// reconnect of one client does. Only for the chat this client opens.
+  /// Seeds from the lost client's chat (`CarriedChat`): rows kept (`shownBefore`); attach merges
+  /// and reads only missed (`resumeAfter`). Own chat only.
   private resumeCarried(carried: CarriedChat): void {
     if (carried.sessionId !== this.selectedSessionId || this.events.length > 0) return;
     this.events = [...carried.events];
@@ -2892,21 +2580,19 @@ export class AcpmuxDirectClient {
     };
     this.shownBefore = shown;
     this.rebuild();
-    // Where the records run and where the next reads start, as the lost client had them: the open
-    // resumes after the lowest unfilled hole (`wholeSeq`), and older pages go on where they were.
+    // As the lost client had: resume after first hole (`wholeSeq`); older pages continue.
     this.lastSeq = Math.max(this.lastSeq, carried.lastSeq);
     if (carried.firstSeq !== undefined) this.firstSeq = Math.min(this.firstSeq ?? carried.firstSeq, carried.firstSeq);
     for (const seq of carried.gapSeqs) this.gapReads.set(++this.gapReadKeys, { sessionId: carried.sessionId, seq });
     if (carried.nativeNext) this.nativeNext = { epoch: this.historyEpoch, ...carried.nativeNext };
-    // The session these rows are of: the attach checks it against the session acpmux holds now, so
-    // a session it recreated under the same id drops them instead of merging into its transcript.
+    // Attach checks the session: a recreated same-id session drops these rows.
     this.drawnGeneration = carried.generation;
     this.carriedThrough = this.lastSeq;
-    // The rows on screen are the chat's, read: no load state, no fade over them.
+    // Rows are read: no load state/fade.
     this.attachedGeneration = this.selectionGeneration;
     this.drewKeptTail = true;
     this.drawn = shown;
-    // Kept through the reconnect's own rebuilds, until its attach draws (`noteReplace`).
+    // Kept until attach (`noteReplace`).
     this.shownBefore = shown;
   }
 
@@ -2921,17 +2607,13 @@ export class AcpmuxDirectClient {
     }
     this.features.clear();
     this.opening = true;
-    // A new socket must advertise its own feature and proven origin before its notes are accepted.
+    // New socket re-proves feature and origin.
     this.peerEvents.configure(undefined);
-    // A reconnect owns the attach of the copy on screen from its start: a row that says its machine
-    // is back meanwhile waits for it (`copyBack`), never a second attach over the same copy.
+    // Reconnect owns the copy's attach; a back-row waits (`copyBack`), no double.
     if (this.peerCopy && this.peerCopy.sessionId === this.selectedSessionId) this.peerCopy.attaching = true;
-    // Any attach of the copy already out (a select's, a recovery's) leaves it to this one when it
-    // fails, copy drawn yet or not.
+    // Earlier copy attaches defer to this on failure.
     let mine = ++this.copyAttaches;
-    // A chat another tab read already is held by the app host: ask for its tail now, while the
-    // socket connects and acpmux lists the chats, so drawing it below costs this open no round
-    // trip of its own (tailCache.ts). A page that read the chat itself has the newer tail.
+    // Another tab's chat: ask the host's tail now, during connect, no extra trip (tailCache.ts). Own read is newer.
     const cold = this.selectedSessionId;
     if (
       !this.host.browserDevice &&
@@ -2941,7 +2623,7 @@ export class AcpmuxDirectClient {
       this.peerCopy?.sessionId !== cold
     )
       void this.drawTailWhileConnecting(cold, this.selectionGeneration);
-    // Over the bridge the URL names nothing: the host knows its daemon.
+    // Bridge: host knows daemon.
     const url = new URL(this.host.endpoint ?? BRIDGE_URL);
     const protocols = this.host.token ? tokenProtocols(this.host.token) : undefined;
     this.wire.lifecycle("connecting", {
@@ -2953,11 +2635,11 @@ export class AcpmuxDirectClient {
       this.socket = socket;
       // A new connection starts the daemon's count anew.
       this.budget.reset();
-      // A new host socket starts its own hidden episode, if any (`hiddenHole`); its attach reads the chat anew.
+      // New socket: new hidden episode (`hiddenHole`).
       this.hostHidden = false;
       this.hiddenHole = undefined;
       let opened = false;
-      // The Binary frames still inflating, in arrival order (`onmessage` below).
+      // Binary frames inflating, ordered.
       let inflating: Promise<void> | undefined;
       socket.onopen = () => {
         opened = true;
@@ -2971,8 +2653,7 @@ export class AcpmuxDirectClient {
         resolve(socket);
       };
       socket.onerror = () => {
-        // The bridge's open that got no answer in time names its wait (bridgeSocket.ts `openError`,
-        // `native.timed_out`), so the handshake loop retries it as a recovery.
+        // Timed-out open (`openError`, `native.timed_out`) retries as recovery.
         const openError = opened ? undefined : (socket as { openError?: Error }).openError;
         if (openError) this.wire.lifecycle("error", { message: openError.message });
         else this.wire.lifecycle("error", { message: opened ? "WebSocket error" : "Unable to connect" });
@@ -2980,9 +2661,7 @@ export class AcpmuxDirectClient {
         reject(openError ?? new Error(translate("error.connectFailed")));
       };
       socket.onclose = (event?: CloseEvent) => {
-        // A frame that fully arrived before the close is the daemon's answer: it is read before the
-        // close rejects what is still pending, so a reply inflating when the link drops is applied,
-        // not shown as interrupted.
+        // Frames arrived before close are read first: an inflating reply is applied, not interrupted.
         if (inflating) {
           const onclose = socket.onclose;
           const closeAfter = () => onclose?.call(socket, event as CloseEvent);
@@ -2990,7 +2669,7 @@ export class AcpmuxDirectClient {
           inflating = undefined;
           return;
         }
-        // A socket the pane gave up on itself (`recoverStall`) already took the lost path.
+        // `recoverStall` already took lost path.
         if (this.socket !== socket || this.closed || this.endedSocket === socket) return;
         this.wire.lifecycle("close", {
           code: event?.code,
@@ -3005,12 +2684,9 @@ export class AcpmuxDirectClient {
         }
         this.connectionEnded(socket, `close ${event?.code ?? "?"}${event?.reason ? ` ${event.reason}` : ""}`);
       };
-      // A socket this client replaced still answers what was asked on it (an export that watches for
-      // the swap rejects on that answer); only its peer notes, about a connection that is gone, drop.
-      // Chunk refs and row numbers are this connection's own (chatDeltas.ts).
+      // A replaced socket still answers its requests; only peer notes drop. Refs/rows are per-connection (chatDeltas.ts).
       const deltas = new ChatDeltas();
-      // A Binary frame is a compressed message (`frameCompression`): it inflates off this callback,
-      // and every frame after it waits its turn, so the page reads them in the order they came.
+      // Binary frames (`frameCompression`) inflate async; later frames wait, keeping order.
       socket.binaryType = "arraybuffer";
       const read = (raw: string) =>
         acpmuxPerf.timed("client.receive", () => this.receive(raw, this.socket !== socket, deltas));
@@ -3036,8 +2712,7 @@ export class AcpmuxDirectClient {
       this.dropTailDrawnWhileConnecting(error);
       throw error;
     });
-    // The pane keeps what it shows (the page's cached chat, or the chat before a reconnect) until
-    // the open has read the chat: no half-read frame (an empty transcript, no composer) in between.
+    // Pane keeps what it shows until the open reads: no half-read frame.
     const hold = this.holdSnapshots(OPEN_HOLD_MS);
     this.openHold = hold;
     let early: EarlyAttach | undefined;
@@ -3050,20 +2725,16 @@ export class AcpmuxDirectClient {
           throw browserDeviceError();
         this.browserDeviceReady = true;
       }
-      // With a progress threshold, as the reads have: a socket that opened but whose daemon never
-      // answers is checked for life (`armDaemonLiveness`) instead of holding the handshake for good.
+      // Progress threshold: a mute daemon gets `armDaemonLiveness`, not a stuck handshake.
       const initializing = this.request(
         "initialize",
         initializeParams({ compression: frameCompression(this.host) }),
         AcpmuxDirectClient.DAEMON_PROBE_AFTER_MS,
       );
       acpmuxPerf.markLaunch("initialized");
-      // 0-RTT open, as TLS 1.3's early data: the chat's attach and draft read go out in the same
-      // flight as the handshake instead of a round trip after it. acpmux reads a connection's
-      // requests in order and binds its handshake before the next is spawned (server/mod.rs), so the
-      // attach runs as one asked after the answer would. What it was asked with is a guess
-      // (`HandshakeGuess`), checked once the handshake answers (`guessHeld`); the chat's other reads
-      // wait for that answer. A browser device proves itself first, so it asks after.
+      // 0-RTT open (like TLS 1.3 early data): attach and draft read ride with the handshake. acpmux
+      // runs a connection's requests in order, binding the handshake first (server/mod.rs). The guess
+      // (`HandshakeGuess`) is checked on answer (`guessHeld`); other reads wait. Browser devices ask after.
       const guess: HandshakeGuess | undefined = this.browserIdentity
         ? undefined
         : { capabilities: this.chatRows.hostSaidOn() ? GUESSED_HELD : GUESSED_SETTLED, local: this.guessLocalOrigin() };
@@ -3943,13 +3614,11 @@ export class AcpmuxDirectClient {
   /// any (`copyAttaches`): a reconnect's that starts meanwhile decides. Down, the Mac's copy of the
   /// new session is drawn if it has one (`keepPeerCopy`); else the pane says it could not read it.
   private async reattachMovedRow(sessionId: string): Promise<void> {
-    // A selection of its own, as a switch takes: every read still out for the session before (an
-    // older page, its commands, the reads after its attach) checks the generation it was asked
-    // under, so it lands on nothing.
+    // As a switch: reads still out for the old session check their generation and land on nothing.
     const generation = ++this.selectionGeneration;
     const hold = this.holdSnapshots(SWITCH_HOLD_MS);
     this.resetSessionState("row moved on");
-    // An older page in flight was read of the session before: it lands on nothing (`fetchOlder`).
+    // Voids in-flight older page (`fetchOlder`).
     this.historyEpoch += 1;
     const mine = ++this.copyAttaches;
     try {
@@ -3964,20 +3633,15 @@ export class AcpmuxDirectClient {
     }
   }
 
-  /// After a copy was marked offline: its row said the machine was back while the copy's attach
-  /// or read was out (`copyBack`), so it is read from the machine again now. Once per such row
-  /// change, never a loop: an attach that fails again waits for the next one.
+  /// Its row said the machine was back mid-attach (`copyBack`): read again, once per row change.
   private reattachIfBack(sessionId: string): void {
     if (this.copyBack !== sessionId) return;
     this.copyBack = undefined;
     void this.reattachPeerCopy(sessionId);
   }
 
-  /// The machine of the chat shown from the Mac's copy answers again: the chat attaches as on open,
-  /// with the rows drawn as its kept tail (a page that joins them continues them, each seq once; one
-  /// that does not, or a recreated session, replaces them). Down again, the copy stays offline; any
-  /// other failure takes the copy off screen, as a failed open does. One attach of the copy at a
-  /// time (`attaching`, set by the open's attach too).
+  /// The copy's machine is back: attach as on open over the rows (a joining page continues them,
+  /// else replaces). Down again: stays offline; other failures drop it. One attach (`attaching`).
   private async reattachPeerCopy(sessionId: string): Promise<void> {
     const copy = this.peerCopy;
     if (!copy?.offline || copy.attaching || copy.sessionId !== sessionId) return;
@@ -3986,23 +3650,20 @@ export class AcpmuxDirectClient {
     copy.attaching = true;
     const generation = this.selectionGeneration;
     const mine = ++this.copyAttaches;
-    // Rows the machine drew itself continue as after a reconnect: its page joins them, and the
-    // records between them and the page are read (`fetchMissedEvents`), never dropped. The frame
-    // drawn stays until both are in, or, when either fails, until the copy is offline again: no
-    // transcript with a hole in it between them.
+    // Own rows continue as after reconnect, gap read (`fetchMissedEvents`); frame holds till both
+    // land or the copy is offline: no holed transcript.
     const hold = copy.own ? this.holdSnapshots(GAP_HOLD_MS) : undefined;
     try {
       const page = await this.attach(sessionId, generation, copy.own ? 0 : copy.lastSeq);
       const oldest = page.length > 0 ? Math.min(...page.map((event) => event.seq)) : 0;
       if (copy.own && oldest > copy.lastSeq + 1 && generation === this.selectionGeneration) {
         const bridge = this.fetchMissedEvents(sessionId, generation, copy.lastSeq, false);
-        // A hole wider than one read draws once, when it is in, without holding the copy's frame
-        // that long (`BRIDGE_MAX_SEQS`); one that fails stays open (`gapReads`).
+        // Too wide (`BRIDGE_MAX_SEQS`): no hold; a failure stays open (`gapReads`).
         if (bridgeTooWide(copy.lastSeq, oldest)) void bridge.catch(ignore);
         else await bridge;
       }
     } catch (error) {
-      // A reconnect's attach took the copy over meanwhile: its outcome decides.
+      // A reconnect's attach took over.
       if (mine !== this.copyAttaches) return;
       if (await this.keepPeerCopy(sessionId, generation, error)) return;
       if (generation !== this.selectionGeneration || this.selectedSessionId !== sessionId) return;
@@ -4012,15 +3673,13 @@ export class AcpmuxDirectClient {
     }
   }
 
-  /// The session of a chat shown offline from the Mac's copy was recreated while its machine stays
-  /// down: the old copy goes, and the Mac's copy of the new session is drawn, offline, when it has
-  /// one; else the chat is off screen as after a failed open, and opens again once the machine is.
+  /// Recreated while its machine is down: draw the Mac's copy of the new session offline, else
+  /// off screen until the machine is back.
   private async redrawPeerCopy(sessionId: string): Promise<void> {
     const generation = this.selectionGeneration;
-    // The frame drawn stays until the new copy is drawn as what it is (offline) or is dropped, as
-    // for a switch: no empty pane between, and no frame of the copy as if read from its machine.
+    // Frame holds till the new copy draws offline or drops: no empty pane, no fake-live frame.
     const hold = this.holdSnapshots(SWITCH_HOLD_MS);
-    // Everything of the old session goes, its queue and prompts not yet sent too, as for a switch.
+    // Queue and unsent prompts too, as a switch.
     this.resetSessionState("peer copy redrawn");
     let offline = false;
     try {
@@ -4033,8 +3692,7 @@ export class AcpmuxDirectClient {
         const row = this.sessions.find((session) => session.sessionId === sessionId);
         if (this.copyBack === sessionId && peerBack(row)) {
           this.copyBack = undefined;
-          // Owned like any attach of the copy: a reconnect's takes it over; down again, the
-          // Mac's copy is drawn if it has one.
+          // A reconnect takes it over; down, the Mac's copy draws.
           const mine = ++this.copyAttaches;
           void this.attach(sessionId, generation, 0).catch(async (error: unknown) => {
             if (mine === this.copyAttaches) await this.keepPeerCopy(sessionId, generation, error);
@@ -4049,13 +3707,12 @@ export class AcpmuxDirectClient {
     } finally {
       this.releaseSnapshots(hold);
     }
-    // After the offline frame is drawn: a read of the machine holds frames of its own.
+    // After drawing: its read holds frames.
     if (offline) this.reattachIfBack(sessionId);
   }
 
-  /// An open that failed before its attach of the copy answered (the socket, the handshake or the
-  /// list) leaves the copy offline with no attach out, so a row that says its machine is back
-  /// reads it again (`sessionChanged`). Only while no later attach of the copy took it over.
+  /// Open failed before the copy's attach answered: a back row reads it again (`sessionChanged`),
+  /// unless a later attach took over.
   private releaseCopyAttach(mine: number): void {
     const copy = this.peerCopy;
     if (mine !== this.copyAttaches || !copy?.attaching || copy.sessionId !== this.selectedSessionId) return;
@@ -4064,29 +3721,21 @@ export class AcpmuxDirectClient {
     this.emit("peer offline");
   }
 
-  /// The rows drawn from the Mac's copy are not the chat (its machine failed another way, or the
-  /// session was recreated while it is offline): as after a failed open or select, they go, and no
-  /// tail of the chat is drawn again as if it had been read.
+  /// The copy isn't the chat (other failure, recreated offline): drop it like a failed open.
   private dropPeerCopy(sessionId: string): void {
     forgetTail(sessionId);
-    // Everything of it goes, its cursors too: a recreated session's attach later starts its seqs
-    // over, and none of them may read as already held.
+    // Cursors too: a recreated session restarts its seqs.
     this.resetSessionState("peer copy dropped");
     this.rebuild();
     this.emit("failed");
   }
 
-  /// A cold open's kept tail, drawn as soon as the app host answers, while the socket still
-  /// connects (#32735). Before this the tail waited for the socket, `initialize` and the chat list:
-  /// each of those crosses the app's bridge, so on a loaded Mac a chat the app had read showed the
-  /// pane's loading mark for seconds while its rows sat in the host's memory. The open's attach
-  /// then lays acpmux's page over these rows (`attachWatched`), and a failed attach drops them,
-  /// as it does a tail drawn after the socket opened.
-  ///
-  /// Only the chat's past is drawn: the kept tail's status, retry and queue are what the chat was
-  /// doing when it was kept, so they wait for acpmux's list or attach (a chat that was running
-  /// then must not draw as working now). A connect that fails before the attach drops the rows
-  /// (`dropTailDrawnWhileConnecting`), and the page's retries of that connect draw nothing early.
+  /// Cold open: kept tail draws once the app host answers, socket still connecting (#32735);
+  /// waiting for socket, `initialize` and list (each crossing the app's bridge) meant seconds of
+  /// loading mark on a loaded Mac. The attach lays acpmux's page over (`attachWatched`); a
+  /// failed attach or connect drops them (`dropTailDrawnWhileConnecting`); retries draw nothing early.
+  /// Only the past draws: kept status, retry and queue wait for acpmux (a then-running chat must
+  /// not look working).
   private async drawTailWhileConnecting(sessionId: string, generation: number): Promise<void> {
     if (connectFailedAfterEarlyTail === sessionId) return;
     this.earlyTailWindow = generation;
@@ -4105,27 +3754,20 @@ export class AcpmuxDirectClient {
     const { status: _status, retry: _retry, queue: _queue, ...past } = held.summary ?? {};
     const through = this.drawKeptTail(sessionId, { ...held, summary: held.summary && past, queue: [] });
     if (through === 0) return;
-    // The queue is not drawn, but a teammate's queued prompt keeps the author its row had when the
-    // tail was kept, for when acpmux's list or attach draws the queue (as `drawKeptTail` seeds it).
+    // Queue not drawn, but teammates' prompts keep their kept authors for later (as `drawKeptTail`).
     this.keepQueueAuthors(held.queue);
     this.earlyTail = { sessionId, generation, through };
     this.drewKeptTail = true;
     acpmuxPerf.markLaunch("tailWhileConnecting");
-    // Drawn now, the socket still connecting or open: the open's hold ends with these rows, as its
-    // own draw point would end it, rather than keeping the chat off screen until acpmux answers
-    // `initialize` and the list (hq#7289: about 900 ms for the chat in front at relaunch). A chat
-    // the list then lacks falls back or rebinds from them, as one drawn while connecting does.
+    // Ends the open's hold rather than after `initialize` and the list (hq#7289: ~900 ms at
+    // relaunch). A chat the list lacks falls back or rebinds from these rows.
     this.emit("selected");
     if (this.openHold !== undefined) this.releaseSnapshots(this.openHold);
   }
 
-  /// The open failed before its attach read the chat: rows drawn while it connected are not this
-  /// page's reading of the chat, so they go, as after a failed attach (the host keeps its tail:
-  /// the chat itself was not refused). Not while acpmux is only coming back (hostRetry.ts
-  /// `hostIsReconnecting`: an update's handoff, a daemon starting or restarting): the rows stay,
-  /// and the page's next connect draws the same ones while it connects, so the pane never goes
-  /// blank between them (Leo, 2026-11-09, after a restart to update: "the chat loading kinda
-  /// flickered in and out"). Nothing of them is live until the attach lays its page over them.
+  /// Open failed before attach: rows drawn while connecting go (the host keeps its tail). Not while
+  /// acpmux is coming back (hostRetry.ts `hostIsReconnecting`): the next connect redraws them, no
+  /// blank between (Leo, 2026-11-09: "the chat loading kinda flickered in and out").
   private dropTailDrawnWhileConnecting(error: unknown): void {
     if (hostIsReconnecting(error)) return;
     const early = this.earlyTail;
@@ -4144,26 +3786,22 @@ export class AcpmuxDirectClient {
     this.emit("disconnected");
   }
 
-  /// The tab's chat is not listed at open (its machine is still connecting, or down): its rows as
-  /// this page or the app host last read them are drawn at once, with why it is not here over them,
-  /// so a restored or reconnecting tab shows its transcript on the frame it opens on instead of an
-  /// empty pane for the whole connecting grace (Leo, 2026-11-05: "It should take a lot faster of a
-  /// time to be loading, like within a few seconds, really"). Nothing of it is live: no turn runs
-  /// and nothing waits, and the open once the chat is listed (`reopenMissing`) draws the same tail
-  /// and attaches from it. True when rows were drawn.
+  /// Unlisted tab chat (machine connecting or down): draw its last-read rows at once, why-absent
+  /// over them, not an empty pane (Leo, 2026-11-05: "It should take a lot faster of a time to be
+  /// loading, like within a few seconds, really"). Not live; `reopenMissing` attaches from it.
+  /// True when drawn.
   private drawMissingTail(sessionId: string): boolean {
     if (this.openRefusal) return false;
     const kept = keptTail(sessionId);
     if (!kept || kept.events.length === 0) return false;
-    // The tail alone, not the Mac's copy's provenance: no attach of it is out while it is unlisted.
-    // Nor what its summary said the chat was doing: a chat kept while running would read as working
-    // (`workingNow`), with a Stop for a chat this pane has not opened.
+    // Rows only: no copy provenance (no attach while unlisted), no summary status (`workingNow`
+    // would show a Stop).
     const { peerCopy: _copy, ...rows } = kept;
     if (
       this.drawKeptTail(sessionId, { ...rows, summary: rows.summary && { ...rows.summary, status: undefined } }) === 0
     )
       return false;
-    // Its machine is not here: nothing will say soon whether its turn runs, so it draws as kept, ended.
+    // Machine absent: draws as kept, ended.
     this.tailMidTurn = undefined;
     this.copyLive = undefined;
     this.turnOpen = false;
@@ -4175,9 +3813,8 @@ export class AcpmuxDirectClient {
   }
 
   private drawKeptTail(sessionId: string, kept = keptTail(sessionId)): number {
-    // One source wins: a copy older than what this page already showed of the chat (another tab's
-    // tail, the Mac's copy, a map entry from before a reconnect) is never drawn over it; the open
-    // waits for its attach instead (tailCache.ts `olderThanShown`).
+    // A copy older than what this page showed is never drawn over it; wait for attach
+    // (tailCache.ts `olderThanShown`).
     if (!kept || olderThanShown(sessionId, kept)) return 0;
     if (kept.peerCopy) this.peerCopy = { ...kept.peerCopy, attaching: true };
     this.drawnGeneration = typeof kept.summary?.createdAt === "number" ? kept.summary.createdAt : undefined;
@@ -4191,8 +3828,7 @@ export class AcpmuxDirectClient {
     this.historyExhausted = kept.historyExhausted;
     this.configSeq = kept.configSeq;
     this.usageFromSeq = kept.usageFromSeq;
-    // Seed replay from the kept session identity before rebuilding: SubagentFold must know the
-    // native root while it consumes the historical events, not after the malformed tree is drawn.
+    // Seed before rebuild: SubagentFold needs the native root while replaying history.
     const keptSummary = { ...kept.summary, ...listed };
     this.summary = keptSummary;
     this.revisitRows = this.leftRows.get(sessionId) ?? this.warmedRows.get(sessionId);
@@ -4202,58 +3838,46 @@ export class AcpmuxDirectClient {
     } finally {
       this.revisitRows = undefined;
     }
-    // A session_changed can carry newer live state than the kept tail. Restore it after replay;
-    // only the root identity needs to be visible during the fold rebuild itself.
+    // Newer session_changed state wins after replay; replay needs only the root.
     this.summary = keptSummary;
     this.learnChatThread();
-    // The kept records end inside a turn: the tail was kept while that turn ran.
+    // Kept while a turn ran.
     const keptMidTurn = this.turnOpen && !this.turnEndSeen;
-    // A paused queue's failed turn no longer runs, whatever status acpmux last listed (`staleRun`).
+    // Paused-queue failed turn ended (`staleRun`).
     this.turnEndSeen = false;
     this.turnOpen = this.summaryRuns(listed);
-    // No list says yet whether that turn still runs: the transcript draws it as running (`tailMidTurn`)
-    // until acpmux's list or attach says, as the last launch's copy drew it.
+    // Unlisted yet: draws running (`tailMidTurn`) until acpmux's list or attach says.
     this.tailMidTurn =
       keptMidTurn && listed === undefined ? { sessionId, generation: this.selectionGeneration } : undefined;
-    // Not a paused queue's failed turn, whose end acpmux draws as a failure, nor a turn the tail
-    // cannot name: its result's summary row would have another id.
+    // Not a paused queue's failure, nor a turn the tail can't name.
     if (keptMidTurn && listed && !this.turnOpen && listed.queuePaused !== true && this.runningTurnId)
       this.endKeptTurn(this.runningTurnId);
     this.turnOpenedSeq = undefined;
-    // Only acpmux says what is pending (attach's `session.pending`): a replayed ask is history
-    // here. The marks it left on its own rows (an edit "awaiting permission") stand until the
-    // attach replays the page, as they do on a page whose decision it does not hold either.
+    // Only attach's `session.pending` is pending; replayed asks are history, their row marks
+    // stand till attach.
     this.pendingPermission = undefined;
     this.waitingPermissions = new Map();
     this.pendingSecret = undefined;
-    // A teammate's prompt whose authored record fell out of the kept tail keeps the author its row
-    // had when the tail was kept (this page's or another tab's): acpmux's list names none.
+    // Authors of queued prompts whose records fell out of the tail: acpmux's list names none.
     this.keepQueueAuthors(kept.queue);
-    // The replayed `queued` records carry each prompt's whole text; acpmux's list gives the order.
+    // `queued` records: text; acpmux list: order.
     this.queue = mergeQueue(this.queue, listed?.queue ?? kept.queue, this.queueAuthors, this.queueEdited);
-    // From the frame the rows are drawn, not from the attach: a live record of the chat that comes
-    // before it is asked (while the chat left detaches) is held too (`copyLive`).
+    // Live records from the draw on are held (`copyLive`), even before the attach.
     if (this.lastSeq > 0) this.copyLive = new Map();
-    // A byte-bounded tail can hold only restart metadata and the separate turn opener. Showing
-    // that prompt now makes it jump up when the attach brings its reply and work back.
+    // Metadata+opener only: shown now, the prompt would jump when the attach lands.
     if (!this.hasTranscriptTail()) {
       this.resetSessionState("incomplete kept tail");
-      // The rows go, but not who wrote each queued prompt: the attach's page may hold none of
-      // their authored records either.
+      // Keep queued authors: the attach page may lack them too.
       this.keepQueueAuthors(kept.queue);
       return 0;
     }
-    // A copy's rows continue from how far it covers, which may be past its newest record
-    // (`drawPeerCopy`): an attach page that starts right after that is no gap.
+    // A copy may cover past its newest record (`drawPeerCopy`): no false gap.
     return kept.peerCopy ? Math.max(this.lastSeq, kept.peerCopy.lastSeq) : this.lastSeq;
   }
 
-  /// The kept tail stops inside a turn that acpmux's list says has ended since (the reader left
-  /// while it ran). Drawn as it came, that turn would show every call open until the attach brings
-  /// its `turn_result` and it folds a second later (#50987: "it starts off with the expanded tool
-  /// calls for 1 second and then ... collapses"). It ends here under the summary row its result
-  /// will have (`summary-<turnId>`), so it draws folded from the first frame and the attach's
-  /// rebuild only fills in the rest (the reply, its time, its status) under the same keys.
+  /// Kept tail stops in a turn acpmux's list says ended: drawn as is, calls show open until
+  /// `turn_result` folds them (#50987). End it under `summary-<turnId>` so it draws folded; the
+  /// attach fills in the rest under the same keys.
   private endKeptTurn(turnId: string): void {
     let at = this.turnStartedAtMs ?? 0;
     for (const row of this.rows.values()) at = Math.max(at, row.at);
@@ -4272,13 +3896,12 @@ export class AcpmuxDirectClient {
     this.keptTurnEnd = { id, turnId, startedAt: turnStartedAtMs, promptAt: this.turnPromptAtMs };
   }
 
-  /// A record of the chat lands on a kept tail whose turn `endKeptTurn` ended (a settled attach page
-  /// laid on it, a live record): the provisional end goes and the turn is open again as the tail
-  /// left it, so the record's own turn_result ends it after all its rows, with its own start.
+  /// A record lands on a tail `endKeptTurn` ended: drop the provisional end and reopen, so the
+  /// record's turn_result ends it.
   private reopenKeptTurn(): void {
     const kept = this.keptTurnEnd;
     this.keptTurnEnd = undefined;
-    // Rows dropped since (a reset, another chat drawn) take the provisional end with them.
+    // A reset since took the end with it.
     if (!kept || !this.rows.has(kept.id)) return;
     this.rows.delete(kept.id);
     this.turnOpen = true;
@@ -4288,8 +3911,7 @@ export class AcpmuxDirectClient {
     this.turnPromptAtMs = kept.promptAt;
   }
 
-  /// A teammate's queued prompt keeps the author its row had when the tail was kept, for when
-  /// acpmux's list or attach draws the queue: acpmux's list names none.
+  /// Keeps kept authors of teammates' queued prompts: acpmux's list names none.
   private keepQueueAuthors(queue: KeptTail["queue"]): void {
     for (const entry of queue) {
       const author = queuedAuthor(entry?.author);
@@ -4302,19 +3924,14 @@ export class AcpmuxDirectClient {
     return this.rows.size > openerRows;
   }
 
-  /// The established socket `socket` is gone (it closed, or the pane gave up on it in
-  /// `recoverStall`): what it carried ends, and the pane connects again (a fresh handshake from its
-  /// host, or a reconnect of its own). Once per socket: a close that comes after the pane gave up on
-  /// it changes nothing more. `cause` names why (the close's code and reason, `stalled`, `liveness`):
-  /// the wire log counts each lost connection by it, so how often a chat reconnects, and why, is read
-  /// from the Inspector and the page log instead of guessed.
+  /// `socket` is gone (closed, or `recoverStall` gave up): its traffic ends and the pane
+  /// reconnects. Once per socket. `cause` (close code/reason, `stalled`, `liveness`) is counted in
+  /// the wire log, so reconnect rates show in the Inspector and page log.
   private connectionEnded(socket: WebSocket, cause: string): void {
     this.endedSocket = socket;
-    // Taken before anything of the connection is torn down: the next client starts from it. The
-    // page's own tail of the chat moves up to what this client read too: it held the tail from the
-    // chat's last open (close() hands only the host its tail), and any open that draws a kept tail
-    // drew that one, minutes old, before the newest page (Leo's NIGHTLY, 2026-11-11: the chat snapped
-    // back to rows from 15 minutes before on every reconnect).
+    // Before teardown: the next client starts from it. The page's tail moves up too (close()
+    // hands only the host its tail), else reconnects drew a stale tail (Leo's NIGHTLY, 2026-11-11:
+    // snapped back 15 minutes).
     if (this.onLost) {
       this.carried = this.carryOver();
       this.rememberCurrentTail();
@@ -4322,12 +3939,12 @@ export class AcpmuxDirectClient {
     this.stopQuietWatch();
     this.cancelOlderPaging();
     this.handoff.disconnect();
-    // acpmux drops a connection's attaches with it; the next attach watches them again.
+    // acpmux drops attaches with the socket.
     this.offerChildren.reset(false);
     this.groupedPermissions.clear();
     this.permissions.disconnected();
     this.rejectPending();
-    // Delivery is no longer observable on this connection. A reconnect must not inherit Stop.
+    // Delivery unobservable: no inherited Stop.
     this.stopAfterSeq = undefined;
     this.stopSuperseded = false;
     this.stopOpenerSeen = false;
@@ -4335,8 +3952,7 @@ export class AcpmuxDirectClient {
     this.stoppingEnded();
     this.emit("disconnected");
     if (!this.hasConnected || this.closed) return;
-    // A connection that dropped soon after it connected keeps the backoff growing, never 250 ms
-    // again (agent-pane-reconnect-loop.test.ts).
+    // Quick drop: no reset (agent-pane-reconnect-loop.test.ts)
     this.reconnectDelay = lostRetryDelay(this.reconnectDelay, Date.now() - this.connectedAt).wait;
     if (this.onLost) {
       this.wire.lifecycle("lost", { cause, message: "asking for a fresh handshake" });
@@ -4348,19 +3964,15 @@ export class AcpmuxDirectClient {
 
   private scheduleReconnect(): void {
     if (this.reconnectTimer !== undefined || this.closed) return;
-    // A hidden page asks nothing: it connects again when it is shown (`showChanged`).
+    // Hidden: waits for `showChanged`.
     if (!pageShown()) {
       this.reconnectOwed = true;
       return;
     }
-    // Jittered to 50-100% of the backoff step (home-channels DaemonGate.tsx): every tab restored
-    // over one daemon loses it at the same moment, and in lockstep they would all ask it again at
-    // the same moments too.
+    // 50-100% jitter (home-channels DaemonGate.tsx): tabs on one daemon lose it in lockstep.
     const delay = jitteredDelay(this.reconnectDelay);
-    // Keep retrying forever while the daemon is unavailable, the pane's waiting snapshot visible
-    // instead of a terminal failure. The wait doubles up to `RECONNECT_MAX_MS`: doubling without a
-    // bound reached hours after a night of failed tries (a laptop asleep), so a chat came back long
-    // after the machine had.
+    // Retry forever, waiting snapshot shown. Capped at `RECONNECT_MAX_MS`: unbounded doubling
+    // reached hours after a night asleep.
     this.reconnectDelay = Math.min(this.reconnectDelay * 2, RECONNECT_MAX_MS);
     this.wire.lifecycle("reconnect scheduled", { delayMs: delay });
     this.reconnectTimer = window.setTimeout(() => {
@@ -4369,8 +3981,7 @@ export class AcpmuxDirectClient {
     }, delay);
   }
 
-  /// The network came back (`online`) or the page shows again: a reconnect that is waiting runs
-  /// now instead of after its backoff, so a chat reopened after sleep catches up at once.
+  /// `online` or page shown: a waiting reconnect runs now, so chats catch up after sleep.
   private reconnectNow = (): void => {
     if (this.closed || this.reconnectTimer === undefined) return;
     window.clearTimeout(this.reconnectTimer);
@@ -4382,10 +3993,9 @@ export class AcpmuxDirectClient {
 
   private receive(raw: string, stale = false, deltas?: ChatDeltas): void {
     if (!stale) this.daemonLastFrameAt = Date.now();
-    // HIDDEN-REBUILD: how much this document grew (hiddenRebuild.ts).
+    // hiddenRebuild.ts growth
     noteWireFrame();
-    // A frame that is not a JSON object is dropped like one that is not JSON (`null` would throw at `in`).
-    // Parsed once: the wire log takes the parsed frame.
+    // Non-object frames drop like non-JSON (`null` throws at `in`); parsed once.
     const parsed = parseJsonObjectFrame(raw);
     this.wire.received(raw, parsed);
     const message = parsed as Reply | Notification | null;
@@ -4403,12 +4013,11 @@ export class AcpmuxDirectClient {
       const request = this.pending.get(message.id);
       const busy = (message.error?.data as { reason?: unknown } | undefined)?.reason === "connection.busy";
       if (request && busy && request.retryable) {
-        // The daemon's count and this page's drifted: the request goes again later, never at once.
+        // Count drifted: retry later, not at once.
         request.busy += 1;
         request.sentAt = undefined;
         this.markWaiting(request);
-        // The daemon's own refusal proves it alive, even if an earlier probe is still held.
-        // Clear that probe's deadline and waiting state just as its own answer would.
+        // A daemon refusal proves it alive: clear any held probe as its answer would.
         this.probeAnswered(message);
         this.armDaemonLiveness();
         this.emit("waiting: daemon");
@@ -4421,8 +4030,7 @@ export class AcpmuxDirectClient {
       this.noteRequestSettled(message.id);
       this.pending.delete(message.id);
       if (request.timer) clearTimeout(request.timer);
-      // The failure's code (`validation.invalid`, ...) and details ride along for callers that
-      // tell failures apart.
+      // Code (`validation.invalid`) and details ride along.
       if (message.error) {
         const reason = (message.error.data as { reason?: unknown } | undefined)?.reason;
         if (!stale && this.host.browserDevice && (reason === "device.revoked" || reason === "device.unauthorized")) {
@@ -4451,19 +4059,18 @@ export class AcpmuxDirectClient {
           Object.assign(new AcpmuxRpcError(message.error), {
             code: data?.code ?? message.error.code,
             ...(data?.details === undefined ? {} : { details: data.details }),
-            // acpmux's own refusals name their reason (`trust.pending`, `remote.mode_not_asking`).
+            // acpmux reasons (`trust.pending`).
             ...(typeof data?.reason === "string" ? { reason: data.reason } : {}),
-            // A host refusal can carry acpmux's own words (a refused Enable harness prompt).
+            // acpmux's words (Enable harness).
             ...(typeof data?.detail === "string" ? { detail: data.detail } : {}),
-            // The method a host refusal refused (AcpmuxPaneMethods `refusal`), so the line can say
-            // what was blocked (opening, starting, sending) instead of "Something went wrong" (#42460).
+            // Refused method (AcpmuxPaneMethods `refusal`): says what was blocked (#42460).
             ...(typeof (data as { method?: unknown } | undefined)?.method === "string"
               ? { method: (data as { method: string }).method }
               : {}),
-            // acpmux's typed failures (`spawn.failed`) name their kind and the way out in words.
+            // `spawn.failed` etc.: kind, recovery.
             ...(typeof data?.errorKind === "string" ? { errorKind: data.errorKind } : {}),
             ...(typeof data?.recovery === "string" ? { recovery: data.recovery } : {}),
-            // A trust refusal names the folder it asks about (the folder acpmux resolved).
+            // Trust refusal's folder.
             ...(typeof (data as { cwd?: unknown } | undefined)?.cwd === "string"
               ? { cwd: (data as { cwd: string }).cwd }
               : {}),
@@ -4472,8 +4079,7 @@ export class AcpmuxDirectClient {
       } else request.resolve(message.result);
       return;
     }
-    // A compact chunk or row patch, as the whole frame it stands for; one that cannot be rebuilt is
-    // read again (`deltaGap`). Before the device check, so a template that check drops is still held.
+    // Decode deltas (failure: `deltaGap`) before the device check, so templates stay held.
     const decoded = deltas ? deltas.decode(message as Notification) : (message as Notification);
     if (decoded === undefined) return;
     if (isDeltaGap(decoded)) {
@@ -4489,8 +4095,7 @@ export class AcpmuxDirectClient {
       }
       return;
     }
-    // The host captured Return before the card's handler. Adopt its id before the native send,
-    // retaining the normal RPC refusal, timeout and disconnect behavior for the waiting card.
+    // Host caught Return first: adopt its id, keeping normal RPC refusal/timeout/disconnect.
     if (notification.method === "_cmux/question_key_request") {
       const request = notification.params;
       if (isQuestionKeyRequest(request) && !this.pending.has(request.id)) {
@@ -4498,18 +4103,18 @@ export class AcpmuxDirectClient {
       }
       return;
     }
-    // Who else is in the chat, ephemeral (multiplayer/presenceClient.ts): never a record.
+    // Ephemeral presence (presenceClient.ts).
     if (notification.method === "_acpmux/presence") {
       this.presence.notification(notification.params);
       return;
     }
     if (notification.method === "_acpmux/event") {
-      // A chat started from an offer here, watched for its row (offer/offerChildren.ts).
+      // Offer children (offerChildren.ts).
       const params = notification.params ?? {};
       if (params.sessionId !== this.selectedSessionId && this.offerChildren.event(params)) return;
       this.observeClock(notification.params?.sessionId, notification.params?.at);
       if (params.sessionId === this.selectedSessionId) acpmuxPerf.markEvent(notification.params?.at);
-      // `cmux app chat perf` (chatPerfCapture.ts): one boolean when no capture runs.
+      // `cmux app chat perf`: one bool idle.
       const arrived = chatPerfCapture.active && params.sessionId === this.selectedSessionId ? performance.now() : -1;
       this.apply(notification.params as EventRecord);
       if (arrived >= 0) chatPerfCapture.arrived(params.kind, arrived);
@@ -4574,9 +4179,7 @@ export class AcpmuxDirectClient {
     else if (notification.method === ADMISSION_WAITING_METHOD) this.admissionWaiting(notification.params);
   }
 
-  /// `_acpmux/admission_waiting`: the Auto start still out, on the selection it began on, shows
-  /// "Auto is adding a machine" until `session/new` answers (startSession). The daemon decides that
-  /// it waits and says so (`scalingUp`); the page only draws it.
+  /// Shows "Auto is adding a machine" until `session/new` answers; the daemon decides (`scalingUp`).
   private admissionWaiting(params: unknown): void {
     const wait = this.admissionWait;
     if (!wait || wait.generation !== this.selectionGeneration || this.closed) return;
@@ -4585,8 +4188,7 @@ export class AcpmuxDirectClient {
     this.emit();
   }
 
-  /// The Auto start's `session/new` answered or failed: it no longer waits. A failed one drops the
-  /// waiting line; an answer replaces it with its own (startSession).
+  /// Answered: line replaced; failed: dropped (startSession).
   private admissionWaitEnded(wait: { generation: number }, failed: boolean): void {
     if (this.admissionWait === wait) this.admissionWait = undefined;
     if (failed && this.startupAdmission && this.startupAdmission.sessionId === undefined) {
@@ -4595,11 +4197,8 @@ export class AcpmuxDirectClient {
     }
   }
 
-  /// A Stop acpmux refused (`_acpmux/cancel_refused`: a chat on another machine that only its owner
-  /// can stop, a mode a paired device cannot stop): the turn runs on, so it no longer reads as
-  /// stopping, and the chat says why instead of looking as if Stop did nothing. Only the answer to the
-  /// Stop still waiting counts: none waits, or the refusal names another turn than the one stopped
-  /// (`turnId`), and it is a late answer to an earlier Stop.
+  /// acpmux refused Stop (`_acpmux/cancel_refused`: owner-only or paired-device mode): the turn
+  /// runs on, so un-stop and say why. Only for the waiting Stop's `turnId`; else a late answer.
   private stopRefused(params: any): void {
     if (typeof params?.sessionId !== "string" || params.sessionId !== this.actingSessionId) return;
     if (this.stoppingAfterSeq === undefined) return;
@@ -4607,17 +4206,14 @@ export class AcpmuxDirectClient {
       return;
     this.stopAfterSeq = undefined;
     this.stoppingEnded();
-    // acpmux's message is English for its CLI ("only the owner can stop this session"): the log
-    // keeps it, and the toast says a reason only when the pane words that reason itself.
+    // acpmux's English goes to the log; the toast only uses reasons the pane words.
     const reason = knownRefusalText({ reason: params.reason, code: params.code });
     console.warn("agent pane: acpmux refused Stop", params.message ?? params.reason);
     this.transient(reason ? translate("queue.stopRefused", { reason }) : translate("queue.stopRefusedPlain"), "error");
   }
 
-  /// A compact frame `receive` could not rebuild (chatDeltas.ts): what it stood for is read again.
-  /// A chunk: the chat's records after its cursor, as after a lag (acpmux sends the chat's next chunk
-  /// whole once it has read them, server/chunk_deltas.rs). A row: the list from its cursor (acpmux
-  /// sends each chat's next row whole after a watch, server/session_patch.rs), one read at a time.
+  /// Unrebuildable compact frame (chatDeltas.ts): a chunk rereads records past its cursor
+  /// (server/chunk_deltas.rs), a row the list, one read at a time (server/session_patch.rs).
   private deltaGap(gap: DeltaGap): void {
     this.wire.lifecycle("delta gap", { ...gap });
     if (gap.gap === "chunk") {
@@ -4637,30 +4233,24 @@ export class AcpmuxDirectClient {
       });
   }
 
-  /// A list read for a row patch that did not apply is out (`deltaGap`).
+  /// Row-gap list read out.
   private rowGapRead = false;
 
-  /// The daemon dropped events for this client. Fetch what came after the last
-  /// one seen and merge it in, keeping the transcript on screen meanwhile.
-  /// agent-gui daemons send {sessionIds, watch, dropped}; older ones send only
-  /// {dropped}, so a notice without sessionIds resyncs the selected session.
+  /// Daemon dropped events: fetch and merge, transcript kept. No sessionIds (older daemons)
+  /// resyncs the selection.
   private resyncAfterLag(params: any): void {
     if (params?.reason === "host_hidden") return this.resyncAfterHidden(params);
-    // A list reply that went out after a `session_changed` notice (acpmux `send_serialized`,
-    // `list_changed`) dropped nothing: the notice reached this page before the reply, and the
-    // pager lays every notice since the list started over its pages (`SessionPager.settle`). So
-    // this list is already current; reading it again only sends another whole list, which a busy
-    // daemon makes stale again, so the pane re-listed without end while idle ("im at 100% cpu rn").
+    // A list reply after a `session_changed` (acpmux `send_serialized`, `list_changed`) dropped
+    // nothing: the pager lays notices over pages (`SessionPager.settle`). Rereading looped ("im at
+    // 100% cpu rn").
     if (params?.reason === "list_changed" && !(Number(params?.dropped) > 0)) return;
-    // Peer state notices may be among the dropped ones: read the snapshot again, so a machine that
-    // went down while this client lagged never shows as connected (no session needs to be open).
+    // Peer notices may be lost: reread so a downed machine never shows connected.
     if (this.peerEvents.supported) void this.refreshPeerStatesAndEmit();
-    // Needs you's asks: notices of new or answered requests may be lost, so every chat with open
-    // requests is read again (after the session list, which drops the chats acpmux no longer lists).
+    // Lost ask notices: reread chats with open asks, after the session list.
     if (params?.watch === true)
       void this.refreshSessions()
         .then((settled) => {
-          // Not settled: a newer read sets the list; the reread after it resyncs the asks.
+          // Unsettled: the later reread resyncs.
           if (settled) this.asks.resync(this.sessions);
           else this.rereadSessionsLater(true);
         })
@@ -4669,10 +4259,8 @@ export class AcpmuxDirectClient {
     const sessionId = this.selectedSessionId;
     if (!sessionId) return;
     if (Array.isArray(params?.sessionIds) && !params.sessionIds.map(String).includes(sessionId)) return;
-    // Before the attach reply lands there is no cursor, but the reply's page does not cover the
-    // drop either: acpmux sends the marker and the reply in either order (server/outbound.rs), and
-    // events it dropped after it read the page are in neither. The read is owed, and runs from the
-    // page's end once the attach lands (`attach`).
+    // No cursor before attach, and its page misses the drop (marker/reply order varies,
+    // server/outbound.rs): owed, read from the page's end (`attach`).
     if (this.attachedGeneration !== this.selectionGeneration) {
       this.lagOwed = { sessionId, generation: this.selectionGeneration };
       return;
@@ -4682,9 +4270,8 @@ export class AcpmuxDirectClient {
     this.readMissedAfterLag(sessionId, this.selectionGeneration, lagCursor(params, this.lastSeq), 0);
   }
 
-  /// The host's hidden episode (`hiddenHole`): its start notes where the chat stops being whole; its end, once the
-  /// pane shows, reads the chat from there. Only the chat's stream was left out (list, peer and ask notices still
-  /// came), so nothing else is read again.
+  /// Hidden episode (`hiddenHole`): start marks the hole; end, once shown, reads from it. Only
+  /// the stream.
   private resyncAfterHidden(params: any): void {
     const sessionId = this.selectedSessionId;
     if (params?.phase === "start") {
@@ -4696,7 +4283,7 @@ export class AcpmuxDirectClient {
     this.hostHidden = false;
     const hole = this.hiddenHole;
     this.hiddenHole = undefined;
-    // The stream flows again: the quiet watch (which a hidden episode stops) starts over from here.
+    // Quiet watch restarts here.
     this.chatEventAt = Date.now();
     this.quietChecks = 0;
     this.armQuietWatch();
@@ -4711,20 +4298,15 @@ export class AcpmuxDirectClient {
     this.readMissedAfterLag(sessionId, this.selectionGeneration, Math.min(whole, this.lastSeq), 0);
   }
 
-  /// Reads the events a lag dropped, again after a failed read: a daemon too busy to answer
-  /// (acpmux at several cores) left the dropped chunks out of the reply for good, so a table
-  /// showed its separator row with no header and a bold its close with no opening (Leo,
-  /// 2026-11-06: "iam seeing messages and formating get cut off"). Every try reads from the
-  /// lag's cursor, since live events after the hole move `lastSeq` past it; it stops when a
-  /// read lands, the chat or connection changes, or after `LAG_RETRY_MS`'s tries, and only
-  /// then reports the failure.
+  /// Rereads a lag's dropped events, retrying: a busy acpmux dropped chunks for good, cutting
+  /// tables and bold (Leo, 2026-11-06: "iam seeing messages and formating get cut off").
+  /// Tries read from the lag's cursor (`lastSeq` moves past it); stop on a landed read, a
+  /// chat/connection change or `LAG_RETRY_MS`, then report.
   ///
-  /// One read is out at a time per chat: a lag heard while one is out (or waits to try again) is
-  /// read once it lands, from the oldest cursor those lags left. A busy acpmux lags a slow page
-  /// over and over, and a read per lag, each paging and drawing the chat again, kept the page
-  /// busy, which made it slower still (Leo, 2026-11-09: a coordinator's pane at up to 125% CPU).
+  /// One read per chat; later lags read after, from the oldest cursor. One per lag kept the
+  /// page busy (Leo, 2026-11-09: 125% CPU).
   private readMissedAfterLag(sessionId: string, generation: number, afterSeq: number, attempt: number): void {
-    // What is past a window whose newest records are left comes back with the reads forward (`loadNewer`).
+    // Past `newerLeft`: `loadNewer` brings it.
     if (this.newerLeft && afterSeq >= this.newerLeft.after) return;
     const out = this.lagRead;
     if (attempt === 0 && out && out.sessionId === sessionId && out.generation === generation) {
@@ -4750,9 +4332,8 @@ export class AcpmuxDirectClient {
         if (delay === undefined || this.socket?.readyState !== WebSocket.OPEN) {
           // Lags heard while this read was out are owed with it.
           afterSeq = Math.min(afterSeq, settle() ?? Infinity);
-          // A read given up on an open socket (its machine away, acpmux too busy) is read again when
-          // the chat's machine or row comes back (`retryOwedLagRead`); a reconnect reads it with its
-          // attach (`wholeSeq`). Without this the hole stayed until the socket next dropped.
+          // Given up on an open socket: reread on machine/row return (`retryOwedLagRead`) or with a
+          // reconnect's attach (`wholeSeq`).
           if (this.socket?.readyState === WebSocket.OPEN) {
             const owed = this.lagReadOwed;
             const same = owed?.sessionId === sessionId && owed.generation === generation;
@@ -5959,6 +5540,12 @@ export class AcpmuxDirectClient {
     return this.request("_acpmux/run_elsewhere/plan", { sessionId, command }, 45_000);
   }
 
+  /// Whether to offer running `command` elsewhere at once (`{offerNow}`): the plan's `offerOnly` call, which
+  /// reads no tree, asked as a command starts.
+  peekRunElsewhere(sessionId: string, command: string): Promise<unknown> {
+    return this.request("_acpmux/run_elsewhere/plan", { sessionId, command, offerOnly: true }, 10_000);
+  }
+
   /// Runs `command` on connected machine `peer` as a background task of chat `sessionId`, if the
   /// tree still has `digest`; returns `{task: {id, ...}}`.
   startRunElsewhere(
@@ -7148,11 +6735,11 @@ export class AcpmuxDirectClient {
   /// lacks is answered as a plain page or asked again (`sendAttach`), so it is no miss. A hold
   /// whose switch has not answered yet is a miss too: what goes out next is unknown.
   private guessHeld(early: EarlyAttach, guess: HandshakeGuess): boolean {
-    if (this.localOrigin !== guess.local) return false;
-    if (this.chatRows.asks(guess.capabilities) === this.chatRows.asks(this.capabilities)) return true;
-    const held = early.sent.switched === true && !early.sent.hold;
-    // A hold sent to a daemon without one: the chat leaves the store, so the next attach is plain.
-    if (!held) this.chatRows.close();
+    const sameSwitch = this.chatRows.asks(guess.capabilities) === this.chatRows.asks(this.capabilities);
+    const held = this.localOrigin === guess.local && (sameSwitch || (early.sent.switched === true && !early.sent.hold));
+    // A switch guessed for a daemon without the hold: the chat leaves the store, so the next attach is
+    // plain. On an origin miss too, or the attach asked again would be the hold to that daemon.
+    if (!held && !sameSwitch) this.chatRows.close();
     return held;
   }
 
@@ -8242,14 +7829,11 @@ export class AcpmuxDirectClient {
     if (!following) this.shedFollowingGeneration = undefined;
   }
 
-  /// Where the reader scrolled up from while the chat kept going: the log seq the view last followed.
+  /// Seq last followed before scrolling up.
   private scrolledFrom?: { sessionId: string; seq: number };
-  /// The reader scrolled up and a message came after what they had followed (Leo, 2026-11-15, of the
-  /// terminal's "157 new messages" rule): "New" goes after that record, unless the chat already draws
-  /// a line. That line stays where it is until another chat is selected, read or not, with its recap
-  /// (design/transcript-overlays.md): moving it would take a row out above the reader. Placed once per
-  /// scroll away and never moves the view (`lands` unset). O(1) while nothing new came; else O(the rows
-  /// after it) until one message has.
+  /// After scrolling up, "New" marks the last followed record once a message follows (Leo, 2026-11-15,
+  /// "157 new messages" rule), unless a line is drawn; it stays until another chat is selected
+  /// (design/transcript-overlays.md). Once per scroll; never moves the view (`lands` unset).
   private placeScrolledSince(): void {
     const from = this.scrolledFrom;
     if (!from || from.sessionId !== this.selectedSessionId || this.lastSeq <= from.seq) return;
@@ -8257,9 +7841,8 @@ export class AcpmuxDirectClient {
       this.scrolledFrom = undefined;
       return;
     }
-    // While the agent's turn runs, what it writes in front of the reader is not new (Leo,
-    // 2026-11-25: "dont mark it as new if it's still going"): only another person's or agent's
-    // message places the line then. The turn's end places it over what the reader scrolled past.
+    // Leo, 2026-11-25: "dont mark it as new if it's still going": mid-turn only others'
+    // messages place the line; the turn's end places it.
     const news = this.turnRunning() ? isOthersNews : isNews;
     const rows = this.rows.sorted();
     let message = false;
@@ -8274,43 +7857,35 @@ export class AcpmuxDirectClient {
     this.syncView();
   }
 
-  /// The oldest row the pane's view draws while it follows the latest row (VirtualTranscript), or null: the oldest
-  /// held records are let go only below it (`shedOlderHeld`). A row no longer held names nothing.
+  /// Oldest row drawn while following (VirtualTranscript), or null; `shedOlderHeld` sheds only below it.
   setKeepFrom(rowId: string | null, at?: number): void {
     this.keepFromRow = rowId ?? undefined;
     this.keepFromAt = rowId === null ? undefined : at;
   }
 
-  /// A chat left open lets go of its oldest records once it holds more than `HELD_RECORDS`, as a chat opened on
-  /// its newest page holds only those: what it holds, and the work of each streamed update over the rows drawn
-  /// from it, stay the same however long the chat runs (Leo, 2026-11-12: "even if a chat is long, there should
-  /// be no percievable difference"; bench/transcript-replay.bench.ts god log: 4.4x the heap of a small chat and
-  /// 2.1-2.4x the work per token). Only at a turn's end, while the view follows the latest row and no paging,
-  /// replay or held snapshot is under way, and at a turn start (`rebuildCut`, which also keeps a subagent still
-  /// running whole), so the rows kept are drawn as a fresh open of the same page draws them. The rows above the
-  /// cut leave the transcript; scrolling up reads them again as any older page (`loadOlder`). Nothing is folded
-  /// again: the records and rows that leave go in place (`dropHeldRun`), O(what leaves), once per `HELD_KEPT`
-  /// records at most, so a key typed while the chat streams never waits behind a refold of the held window
-  /// (19-39 ms at 1,500 rows under load, composer-typing bench).
+  /// Past `HELD_RECORDS`, an open chat sheds its oldest records so memory and per-update work stay flat
+  /// (Leo, 2026-11-12: "even if a chat is long, there should be no percievable difference";
+  /// bench/transcript-replay.bench.ts god log: 4.4x heap, 2.1-2.4x work per token). Runs at turn end while
+  /// following with no paging, replay or held snapshot under way, and at turn start (`rebuildCut`, keeping a
+  /// running subagent whole). Shed rows reload as older pages (`loadOlder`). Drops in place (`dropHeldRun`),
+  /// O(what leaves), at most once per `HELD_KEPT` records, so typing never waits on a refold (19-39 ms at
+  /// 1,500 rows, composer-typing bench).
   private shedOlderHeld(): void {
     if (this.events.length <= HELD_RECORDS || !this.following || this.newerLeft) return;
     if (this.replayThrough !== undefined || this.loadingOlder || this.snapshotHold) return;
     if (this.indexedPlaceholders?.size || this.indexedGaps.length > 0) return;
-    // Native history (seq < 1) pages in by its own cursor (`fetchNativeOlder`): a chat holding it keeps it.
+    // Native history (seq<1) uses `fetchNativeOlder`.
     if ((this.events[0]?.seq ?? 1) < 1) return;
-    // A subagent still running keeps the turn it started in whole, unless it started before the newest
-    // `HELD_RECORDS` records: one that never said it ended (its last record lost, a harness that restarted) pinned
-    // the cut at its start forever. Past the cut it is drawn as a page that starts after its start draws it.
+    // A running subagent keeps its turn whole unless older than the newest `HELD_RECORDS`; one
+    // never ended (lost record, restarted harness) pinned the cut forever.
     const oldestKept = this.events[this.events.length - HELD_RECORDS]?.at ?? -Infinity;
     let openSince = Infinity;
     for (const agent of this.subagents.all())
       if (agent.state === "running" && agent.startedAt >= oldestKept) openSince = Math.min(openSince, agent.startedAt);
     let pick = this.pickShedCut(openSince);
-    // A turn that is one long call (a build, a test run, a watcher) changes that call's row with every record, and
-    // the reply streaming beside it changes its own, so each spans every cut and the cut went back to the turn's
-    // start: the chat shed once in 20,000 records and held every one after (29,216 under the typing bench's heavy
-    // load). Such a row is kept across the cut instead (`planSplits`): a call's oldest output lines go with their
-    // records, a reply keeps its text, and either is drawn again from the records left and the few held aside.
+    // A long call (build, test, watcher) and its streaming reply span every cut, pinning it at turn start
+    // (shed once in 20,000 records, then held 29,216, typing bench). `planSplits` keeps such rows across
+    // the cut: old output lines leave, a reply keeps its text.
     let plans: Map<string, HeldSplit> | undefined;
     if (this.events.length - pick.cut > HELD_RECORDS) {
       const known = new Map<string, boolean>();
@@ -8329,15 +7904,14 @@ export class AcpmuxDirectClient {
     if (cut <= 0) return;
     this.shedRetryAt = 0;
     const kept = plans ?? new Map<string, HeldSplit>();
-    // A kept call's output is still tracked as it streams on (`holdLive`), though its first record left.
+    // `holdLive` still tracks a kept call's output.
     const keys = new Set<string | undefined>();
     for (const split of kept.values()) if (split.kind === "tool") keys.add(streamedCallKey(split.aside[0]!));
     const outputs = [...this.streamedOutputs].filter(([key]) => keys.has(key));
-    // The opener's own rows stay: a page that starts inside its turn draws them first.
+    // Mid-turn pages draw the opener first.
     const openerSeq = opener?.seq;
-    // The prompts that leave stay on the rail as indexed ones (`shownEarlierPrompts`), as a window's top keeps
-    // them (`shedWindowTop`): count-only, each tick lost its label and its key (`pending:N`), and the turn-end
-    // commit remounted every one of them (56-104 rail entries at 6,000 rows, composer-typing bench --probe).
+    // Leaving prompts stay on the rail (`shownEarlierPrompts`, cf. `shedWindowTop`); count-only
+    // remounted 56-104 entries at 6,000 rows (composer-typing --probe).
     for (const head of this.promptsHeldIn(-Infinity, this.events[cut]!.seq))
       if (head.seq !== openerSeq) this.shedPrompts.set(head.seq, head);
     this.shedPromptsVersion += 1;
@@ -8350,17 +7924,15 @@ export class AcpmuxDirectClient {
     this.keepSplits(kept);
     this.historyExhausted = false;
     this.turnOpener = opener;
-    // An older page in flight, or read ahead, was read for the held history that just went.
+    // In-flight older pages read shed history.
     this.historyEpoch += 1;
     this.cancelOlderPaging();
     this.shedFollowingGeneration = this.selectionGeneration;
   }
 
-  /// Where a shed cuts (`shedOlderHeld`) and the prompt the rows kept open under: at a turn start within the budget
-  /// (`rebuildCut`), else inside the newest turn (`midTurnCut`), moved back until no row and no subagent is drawn
-  /// from records on both sides of it (a call that runs on, a compaction whose end comes later, a subagent that goes
-  /// on), so the rows kept are what a fold of the records kept draws, and none is folded again. `split`: the rows
-  /// kept across the cut instead (`planSplits`), which move it back no further.
+  /// Shed cut and the prompt kept rows open under: a turn start within budget (`rebuildCut`), else inside
+  /// the newest turn (`midTurnCut`), moved back until no row or subagent spans it, so nothing refolds.
+  /// `split`: rows kept across the cut (`planSplits`), which don't move it.
   private pickShedCut(openSince: number, split?: (id: string) => boolean): { cut: number; opener?: EventRecord } {
     const spanningFrom = (seq: number) => {
       if (!split) return this.rows.spanningFrom(seq);
@@ -8369,9 +7941,8 @@ export class AcpmuxDirectClient {
       return from;
     };
     let cut = rebuildCut(this.events, Infinity, openSince, HELD_KEPT);
-    // No turn start to cut at within the budget (a turn that never ends): cut inside the newest turn, under its
-    // prompt, as a page that starts inside a turn is drawn (`turnOpener`).
-    // A turn start cut stays when no cut inside the turn is found (a row or a subagent spans the whole budget).
+    // No turn start in budget: cut inside the newest turn under its prompt (`turnOpener`);
+    // failing that, the turn-start cut stays.
     let opener: EventRecord | undefined;
     if (this.events.length - cut > HELD_RECORDS) {
       const inside = midTurnCut(this.events, HELD_KEPT, openSince, spanningFrom);
@@ -8389,40 +7960,35 @@ export class AcpmuxDirectClient {
         return from;
       });
     cut = unspanned(cut);
-    // Never above the oldest row the view draws (`setKeepFrom`): a cut past it left less than a screen of rows, the
-    // view read the shed records back as an older page at once, and the next streamed record shed them again (about
-    // 7 times a second at 60 chunks and 2,000 lines a second, each page refolding the held window). Held only while
-    // it keeps at most `HELD_KEPT` records more than the count would: a view whose top row is older than that (one
-    // row drawn from a long run of records) is cut by the count, as with nothing named, never kept whole.
-    // The held index of the oldest record of the row in view; undefined when none is named. A display row the client
-    // holds under no id (a fold, a date line, a header, turns.ts) is found by when it begins; one found by neither
-    // keeps every held record, within the same `HELD_KEPT` allowance, so no row on screen is cut by an id unknown here.
+    // Never above the view's oldest row (`setKeepFrom`): cutting past it left under a screen, the view reread
+    // it and the next record shed it again (~7/s at 60 chunks, 2,000 lines/s). Held only within `HELD_KEPT`
+    // extra records; else the count cuts. keepAt: held index of the view row's oldest record; rows with no id
+    // (fold, date line, header, turns.ts) match by start time; unmatched keeps all within `HELD_KEPT`.
     const keepAt = this.keepFromRow === undefined ? undefined : this.keepFromIndex(this.keepFromRow, this.keepFromAt);
     if (keepAt !== undefined && cut > 0 && keepAt < cut) {
       const kept = unspanned(keepAt);
       if (cut - kept <= HELD_KEPT) cut = kept;
     }
-    // Moved, the cut starts a turn the one before it ended, or the kept rows open under their turn's prompt.
+    // Moved: clean turn start, else its prompt opens.
     if (cut > 0 && cut !== chosen)
       opener = startsTurn(this.events[cut]!) && endsTurnBefore(this.events, cut) ? undefined : this.openerBefore(cut);
     return { cut, opener };
   }
 
-  /// The prompt the held records before `cut` open under: the newest turn start before it, else the held opener.
+  /// Newest turn start before `cut`, else held opener.
   private openerBefore(cut: number): EventRecord | undefined {
     for (let index = cut - 1; index >= 0; index -= 1) if (startsTurn(this.events[index]!)) return this.events[index];
     return this.turnOpener;
   }
 
-  /// The record at `seq` that made row `id`: a held one, or one a shed held aside for it (`splits`).
+  /// Row `id`'s record `seq`: held or in `splits`.
   private madeBy(id: string, seq: number): EventRecord | undefined {
     const held = this.events[firstHeldFrom(this.events, seq)];
     if (held?.seq === seq) return held;
     return this.splits.get(id)?.aside.find((event) => event.seq === seq);
   }
 
-  /// Whether a shed can keep row `id` across its cut (`planSplits`): a tool call's own row, made by the call's opening
-  /// record, or the reply streaming now. Either is drawn again from that one record and the records after the cut.
+  /// Row `id` can span a shed cut (`planSplits`): a tool call's row, or the streaming reply.
   private splittable(id: string): boolean {
     const row = this.rows.get(id);
     if (!row) return false;
@@ -8438,11 +8004,9 @@ export class AcpmuxDirectClient {
     );
   }
 
-  /// How a shed at `cut` keeps each row it spans (`splittable`), or undefined when one cannot be kept. A call keeps its
-  /// opening record aside, and its newest whole output when that is older than the cut (acpmux sends a call's whole
-  /// output with each update); its output lines streamed one record each (`_meta.terminal_output`) go with their
-  /// records (`earlier`). A reply keeps its first chunk aside, carrying all its text before the cut. O(held), once a
-  /// shed.
+  /// How a shed at `cut` keeps each row, or undefined. A call sets aside its opener and newest output
+  /// (acpmux resends it whole); streamed `_meta.terminal_output` lines leave. A reply's first chunk
+  /// keeps its pre-cut text.
   private planSplits(cut: number, splittable: (id: string) => boolean): Map<string, HeldSplit> | undefined {
     const cutSeq = this.events[cut]!.seq;
     const plans = new Map<string, HeldSplit>();
@@ -8452,7 +8016,7 @@ export class AcpmuxDirectClient {
       const made = this.madeBy(id, this.rows.orderOf(id))!;
       const prior = this.splits.get(id);
       if (row.kind === "assistant") {
-        // The text the records after the cut wrote; the rest is what the first chunk aside carries.
+        // Post-cut text; first chunk holds the rest.
         const messageId = this.streamingAssistantMessageId;
         let after = 0;
         for (let index = cut; index < this.events.length; index += 1) {
@@ -8490,7 +8054,7 @@ export class AcpmuxDirectClient {
         )
           earlier = true;
       }
-      // The call's newest whole output, when no record after the cut carries it.
+      // Newest output if none after cut.
       let whole: EventRecord | undefined;
       for (let index = this.events.length - 1; index >= 0 && !whole; index -= 1) {
         const event = this.events[index]!;
@@ -8504,9 +8068,8 @@ export class AcpmuxDirectClient {
     return plans;
   }
 
-  /// The rows a shed kept across its cut (`planSplits`) become the held splits, and a call whose oldest output lines
-  /// went draws what a fold of the records left draws: its records aside, then its held ones, marked as cut
-  /// (`earlierOutput`, the Shell block's "…").
+  /// Kept rows become held splits; a call that lost old lines draws as a fold would, marked cut
+  /// (`earlierOutput`, Shell's "…").
   private keepSplits(kept: Map<string, HeldSplit>): void {
     this.splits = kept;
     const current = this.rows.current;
@@ -8539,8 +8102,7 @@ export class AcpmuxDirectClient {
     }
   }
 
-  /// The held index the shed keeps from for the drawn row `rowId` (`setKeepFrom`): its own oldest record, else the
-  /// first held record at or after `at`, else 0 (all of them).
+  /// Held index to keep from for `rowId`: its oldest record, else first at/after `at`, else 0.
   private keepFromIndex(rowId: string, at: number | undefined): number {
     const seq = this.rows.orderOf(rowId);
     if (seq !== Infinity) return firstHeldFrom(this.events, seq);
@@ -8549,22 +8111,18 @@ export class AcpmuxDirectClient {
     return index < 0 ? 0 : index;
   }
 
-  /// Lets go of the held records `events[start, end)`, a run at one end of the held window (`start` 0 for the oldest,
-  /// `end` the held count for the newest), and of the rows only they drew, in place: no record is folded again, and
-  /// the rows left keep their objects, their order and what finds them (`OrderedRows.dropMade`). The caller picks a
-  /// run no row or subagent spans (`spanningFrom`, `subagentFirstSeen`/`subagentLastSeen`), so the rows left are the
-  /// ones a full rebuild of the records left draws; `keepRow` keeps rows of the run's records a rebuild draws too (a
-  /// page that starts inside a turn draws its prompt, `turnOpener`). What found a row that left (a call's row, a
-  /// message's rows, a steer's, an offer's, a reaction's) and the subagents only the run named go with it, so a later
-  /// record finds none of them, as after a rebuild. O(the records and rows that leave), an index for each row after
-  /// them and one look at each entry of the maps that find a row (a few a turn), and no fold: `shedOlderHeld` sheds on
-  /// it at the old end, and a shed of the newest records can on it at the new one.
+  /// Drops held `events[start, end)` (a run at either end) and rows only they drew, in place: no refold;
+  /// remaining rows keep objects, order and lookups (`OrderedRows.dropMade`). Caller picks a run no row or
+  /// subagent spans (`spanningFrom`, `subagentFirstSeen`/`subagentLastSeen`), so the result equals a
+  /// rebuild; `keepRow` keeps run rows a rebuild draws too (a mid-turn page's prompt, `turnOpener`). Lookups
+  /// of dropped rows (call, message, steer, offer, reaction) and run-only subagents go too. O(what leaves)
+  /// plus re-indexing later rows; used by `shedOlderHeld` and newest-end sheds.
   private dropHeldRun(start: number, end: number, keepRow: (row: AcpmuxRow) => boolean = () => false): void {
     const held = this.events.length;
     if (start < 0 || end > held || start >= end || (start !== 0 && end !== held)) return;
     const older = start === 0;
     const from = older ? -Infinity : this.events[start]!.seq;
-    // Up to the first record kept: a row placed between two records goes with the older one.
+    // Rows between records go with the older.
     const before = end === held ? Infinity : this.events[end]!.seq;
     const gone = this.rows.dropMade(from, before, keepRow);
     if (older) this.events = this.events.slice(end);
@@ -8604,7 +8162,7 @@ export class AcpmuxDirectClient {
     this.runChanges = this.runChanges.filter((change) => !inRun(change.seq));
     for (const [callId, output] of this.streamedOutputs)
       if (inRun(output.first) && inRun(output.last ?? output.first)) this.streamedOutputs.delete(callId);
-    // The subagents only the run named: a fold of the records left never meets them.
+    // Subagents only the run named.
     const forgotten = new Set<string>();
     for (const [id, first] of this.subagentFirstSeen) {
       const last = this.subagentLastSeen.get(id) ?? first;
@@ -8623,8 +8181,7 @@ export class AcpmuxDirectClient {
     }
   }
 
-  /// What the fold's own fields hold (`FOLD_TURN_KEYS` or `FOLD_LIVE_KEYS`), with each map, set and list copied: a
-  /// rebuild clears some in place, and the fold the copy is put back over must not have written into it.
+  /// Deep-copies `keys` (`FOLD_TURN_KEYS`/`FOLD_LIVE_KEYS`): a rebuild clears some in place.
   private foldFields(keys: readonly string[]): Record<string, unknown> {
     const self = this as unknown as Record<string, unknown>;
     const held: Record<string, unknown> = {};
@@ -8642,7 +8199,7 @@ export class AcpmuxDirectClient {
     return held;
   }
 
-  /// The fold's turn fields between two turns, as a cut at a turn's start whose turn before it ended leaves them.
+  /// Turn fields as a clean turn-start cut leaves them.
   private betweenTurns(): Record<string, unknown> {
     const subagents = new SubagentFold(this.subagentStops);
     seedRoots(subagents, this.summary);
@@ -8681,7 +8238,7 @@ export class AcpmuxDirectClient {
     };
   }
 
-  /// What `spanCut` reads at a cut: where the oldest row or subagent still drawn at `seq` began.
+  /// `spanCut`: where spans at `seq` begin.
   private spanningAt(seq: number): number {
     let from = this.rows.spanningFrom(seq);
     for (const [id, first] of this.subagentFirstSeen)
@@ -8689,8 +8246,7 @@ export class AcpmuxDirectClient {
     return from;
   }
 
-  /// The held index of the record that made each row in the reader's view, oldest and newest; undefined when the
-  /// view is unknown (no transcript, or one following its latest row) or names no row this client made.
+  /// Held indices of the view's oldest and newest rows' records; undefined if unknown, following, or no own row.
   private readerHeldRange(): { first: number; last: number } | undefined {
     const view = this.readerView?.();
     if (!view || view.length === 0) return undefined;
@@ -8707,31 +8263,35 @@ export class AcpmuxDirectClient {
     return last < 0 ? undefined : { first, last };
   }
 
-  /// The prompts drawn from held records with seq in [from, before), as the thread rail keeps a tick for each once
-  /// its records leave (promptHeads.ts): its seq, time, the start of its text and its promptId.
+  /// Prompts from held records in [from, before) for rail ticks once shed (promptHeads.ts).
   private promptsHeldIn(from: number, before: number): PromptHead[] {
     const prompts: PromptHead[] = [];
+    // Last prompt, until its reply head (minimapTurns).
+    let open: PromptHead | undefined;
     for (const row of this.rows.rowsFrom(from)) {
       if (this.rows.orderOf(row.id) >= before) continue;
+      if (open && row.kind === "assistant" && row.text) {
+        open.reply = String(row.text).slice(0, REPLY_HEAD_CHARS);
+        open = undefined;
+        continue;
+      }
       if (row.kind !== "user" || !/^user-\d+$/.test(row.id)) continue;
-      prompts.push({
+      open = {
         seq: Number(row.id.slice("user-".length)),
         at: row.at,
         text: String(row.text ?? "").slice(0, 240),
         ...(row.promptId ? { promptId: row.promptId } : {}),
         ...(sentByPerson(row) ? {} : { others: true as const }),
-      });
+      };
+      prompts.push(open);
     }
     return prompts;
   }
 
-  /// A reader scrolled far up holds a window of the chat, not every page they passed: once the held records pass
-  /// `HELD_RECORDS + HELD_KEPT`, the newest go, from the first turn start at least `HELD_KEPT` records below the
-  /// reader's view (and `HELD_RECORDS` from the top), so the rows in view and the screens under them stay. They come
-  /// back page by page as the reader scrolls down (`loadNewer`, afterSeq), or with the newest page when the reader
-  /// goes to the latest message (`returnToLatest`). Live records meanwhile move only the live state (`heardAway`).
-  /// Before, a reader who scrolled up through a 4 GB chat held every page they passed (records, rows, heights).
-  /// O(the records and rows that leave), once per `HELD_KEPT` records read at most.
+  /// A reader scrolled far up holds a window: past `HELD_RECORDS + HELD_KEPT`, the newest go from the first
+  /// turn start `HELD_KEPT` below the view (and `HELD_RECORDS` from the top). They return via `loadNewer`
+  /// (afterSeq) or `returnToLatest`; live records only move live state (`heardAway`). Before, a 4 GB chat held
+  /// every page passed. O(what leaves), once per `HELD_KEPT` records.
   private shedNewerHeld(): void {
     if (this.following || this.events.length <= HELD_RECORDS + HELD_KEPT) return;
     if (this.replayThrough !== undefined || this.snapshotHold || this.loadingNewer) return;
@@ -8756,14 +8316,12 @@ export class AcpmuxDirectClient {
     this.emit("history");
   }
 
-  /// The newest seq this client heard of the chat: the held records', or past them while newer ones are left.
+  /// Newest seq heard, including left newer records.
   private get lastSeqHeard(): number {
     return Math.max(this.lastSeq, this.newerLeft?.live ?? 0);
   }
 
-  /// A live record of a chat whose newest records are left (`newerLeft`): it moves the live state the pane shows
-  /// (the summary, queue and asks, whether a turn runs) and the rail's prompts, and draws no row; the read forward
-  /// brings it with its page.
+  /// Live record while newer are left: updates live state and rail prompts, draws no row; `loadNewer` brings it.
   private heardAway(event: EventRecord): void {
     const left = this.newerLeft!;
     if (event.seq <= left.live) return;
@@ -8794,11 +8352,8 @@ export class AcpmuxDirectClient {
     this.emitInFrame(event.kind, false);
   }
 
-  /// Reads the records after the held ones forward (afterSeq), one page, while the reader scrolled up has newer
-  /// records left (`newerLeft`): the transcript asks as its view nears the held rows' end, as it asks for older ones
-  /// at their top. The page folds on from where the held records end, the live state kept; the held records' oldest
-  /// go once the window passes its bound (`shedWindowTop`). The page that reaches the chat's end brings the chat
-  /// back whole: the fold then is the live chat's.
+  /// Reads one page after the held records (afterSeq) when the transcript nears their end with `newerLeft`;
+  /// folds on keeping live state, sheds the top (`shedWindowTop`). The last page makes the chat live again.
   loadNewer(): Promise<void> {
     if (this.loadingNewer) return this.loadingNewer;
     const left = this.newerLeft;
@@ -8835,9 +8390,8 @@ export class AcpmuxDirectClient {
     return loading;
   }
 
-  /// Folds a page read forward (`loadNewer`) onto the held records' end. The fold goes on from the turn state the
-  /// held records left (`newerLeft.fold`), never the live chat's; the live chat's fields come back after it. `whole`:
-  /// the page reaches the chat's end, so the fold's turn state is the live chat's and no newer record is left.
+  /// Folds a `loadNewer` page from `newerLeft.fold`, then restores live fields. `whole`: page reaches the end,
+  /// so its turn state is live and nothing is left.
   private landNewer(page: readonly EventRecord[], whole: boolean): void {
     const left = this.newerLeft!;
     const live = this.foldFields(FOLD_TURN_KEYS);
@@ -8863,8 +8417,7 @@ export class AcpmuxDirectClient {
       this.shedPrompts.clear();
       this.shedPromptsVersion += 1;
       const sessionId = this.selectedSessionId;
-      // Records heard while the read was out that its page did not bring (other kinds than the transcript's, or
-      // one written between the read and its answer): read as any gap is.
+      // Records the page missed (other kinds, or written mid-read): read as a gap.
       if (sessionId && heard > this.lastSeq)
         this.readMissedAfterLag(sessionId, this.selectionGeneration, this.lastSeq, 0);
     } else {
@@ -8877,9 +8430,8 @@ export class AcpmuxDirectClient {
     this.emit("history");
   }
 
-  /// A reader scrolling down a window (`newerLeft`) lets go of its oldest held records past the window's bound, at
-  /// a turn start at least `HELD_KEPT` records above the reader's view, as a chat followed at its latest row does
-  /// (`shedOlderHeld`); scrolling up reads them again as any older page.
+  /// Scrolling down a window sheds its oldest past the bound, at a turn start `HELD_KEPT` above the view
+  /// (as `shedOlderHeld`).
   private shedWindowTop(): void {
     if (!this.newerLeft || this.events.length <= HELD_RECORDS + HELD_KEPT) return;
     if (this.replayThrough !== undefined || this.loadingOlder || this.snapshotHold) return;
@@ -8900,14 +8452,13 @@ export class AcpmuxDirectClient {
     this.cancelOlderPaging();
   }
 
-  /// Whether newer records than the held ones are left (`newerLeft`): the transcript's end is not the chat's.
+  /// Transcript's end is not the chat's.
   hasNewerLeft(): boolean {
     return this.newerLeft !== undefined;
   }
 
-  /// The reader goes to the latest message (Jump to latest, a send, the End key) while newer records are left: the
-  /// chat holds its newest page again, as an open does, and the window goes. One read, however far the reader
-  /// was; a page that meets the held records is folded onto them instead.
+  /// To latest (Jump, send, End) with `newerLeft`: one read of the newest page, as an open; one
+  /// meeting the held records folds onto them.
   returnToLatest(): Promise<void> {
     const left = this.newerLeft;
     const sessionId = this.selectedSessionId;
@@ -8936,7 +8487,7 @@ export class AcpmuxDirectClient {
         );
         return;
       }
-      // The newest page from its first turn start, as an open's; one long turn keeps its opener above it.
+      // From first turn start, else keep opener.
       const start = startsTurn(page[0]!) ? 0 : newerCut(page, 0, () => Infinity);
       const held = page.slice(Math.max(0, start));
       const opener = start < 0 ? await this.fetchTurnOpener(sessionId, held, true) : undefined;
@@ -8961,12 +8512,9 @@ export class AcpmuxDirectClient {
     return loading;
   }
 
-  /// A rail jump to a prompt newer than the window (`laterPrompts`): the page that starts at the prompt, by its
-  /// seq, becomes the window, with the whole turns of the rest page just before it read in the same round trip;
-  /// nothing further between is read. True once the prompt is held.
-  /// The page before: a window that started at the prompt put the view at its top edge, so the transcript's older
-  /// check read that page right after, and its fold was a second heavy commit before the prompt painted (a rail
-  /// click on a later prompt took 254-338 ms, bench/chat-fast-scroll.bench.ts, rail_click_paint p95).
+  /// Rail jump past the window (`laterPrompts`): the prompt's page plus the prior page's whole turns, one
+  /// round trip, become the window; true once held. Without the prior page an older read refolded first
+  /// (254-338 ms, bench/chat-fast-scroll.bench.ts rail_click_paint p95).
   private async jumpNewer(seq: number): Promise<boolean> {
     const left = this.newerLeft;
     const sessionId = this.selectedSessionId;
@@ -8975,7 +8523,7 @@ export class AcpmuxDirectClient {
     if (this.newerLeft !== left || seq <= left.after) return this.loadThrough(seq);
     const generation = this.selectionGeneration;
     const kinds = ["transcript", ...(this.localOrigin ? PRESET_APPROVAL_KINDS : [])];
-    // A failed read of the page before costs only the room above: the jump lands as it did without it.
+    // A failed prior page only costs room above.
     const before = this.typed("_acpmux/events", {
       sessionId,
       beforeSeq: seq,
@@ -9001,7 +8549,7 @@ export class AcpmuxDirectClient {
       .filter((event) => event.seq >= seq)
       .sort((a, b) => a.seq - b.seq);
     if (page[0]?.seq !== seq) return false;
-    // The page before, from its first whole turn on, so the window still folds from a turn's start.
+    // Prior page from its first whole turn.
     const older = records(prior?.events)
       .filter((event) => event.seq > 0 && event.seq < seq)
       .sort((a, b) => a.seq - b.seq);
@@ -9031,10 +8579,8 @@ export class AcpmuxDirectClient {
     return true;
   }
 
-  /// A rail jump to a prompt more than a window above the held records (`loadThrough`): its indexed page, from the
-  /// prompt on, becomes the held window, and everything newer is left (`newerLeft`) to page back as the reader
-  /// scrolls down. One read however far the jump; false when the jump is near, or the chat cannot hold a window
-  /// (a replay, native history, a chat on the store), and the page is merged as before.
+  /// Rail jump over a window above (`loadThrough`): the prompt's page becomes the window, newer left
+  /// (`newerLeft`). False if near, or unwindowable (replay, native history, store): merge instead.
   private jumpWindow(page: readonly EventRecord[], seq: number): boolean {
     const first = this.firstSeq;
     const sessionId = this.selectedSessionId;
@@ -9043,11 +8589,8 @@ export class AcpmuxDirectClient {
       return false;
     const held = page.filter((event) => event.seq >= seq).sort((a, b) => a.seq - b.seq);
     if (held[0]?.seq !== seq || !startsTurn(held[0]!)) return false;
-    // The page ends at its last turn start, so a read forward folds on from between two turns. The window
-    // keeps every whole turn the page brought: cut at the first turn start after the target, it held the
-    // target's turn alone, so a short turn left the view at the held rows' end, that read as following
-    // the latest row, and the pane read the chat's newest page in place of the window (`returnToLatest`):
-    // the jump drew its prompt, then went to the chat's end (bench/thread-rail-jump.bench.ts, unloaded).
+    // End at the last turn start so reads forward fold between turns. Keep all whole turns: the target's
+    // alone looked like following, so `returnToLatest` jumped away (bench/thread-rail-jump.bench.ts).
     let end = -1;
     for (let at = newerCut(held, 1, () => Infinity); at > 0; at = newerCut(held, at + 1, () => Infinity)) end = at;
     const window = end > 0 ? held.slice(0, end) : held;
@@ -9073,9 +8616,8 @@ export class AcpmuxDirectClient {
     return true;
   }
 
-  /// The chat's prompts newer than the held records while they are left (`newerLeft`), oldest first: those the
-  /// window let go of or that came meanwhile, and the index's (`promptIndex`). The rail keeps their ticks after the
-  /// held ones, as it keeps `earlierPrompts` before them.
+  /// Prompts newer than the held records while `newerLeft` (shed, new, or `promptIndex`), oldest first;
+  /// rail ticks after held ones.
   private laterShown?: {
     left: object;
     after: number;
@@ -9103,23 +8645,15 @@ export class AcpmuxDirectClient {
     return list;
   }
 
-  /// A turn that just ended live is drawn from its stored records, not only from the ones that
-  /// reached this pane: under load acpmux drops a slow client's streamed chunks, and a marker can
-  /// be lost behind a full queue or its read fail, so a finished reply kept a hole in its middle
-  /// ("without a focus-ring-stuck-2") or lost its first lines (Leo, 2026-11-06: "your sends are
-  /// getting busted intermittently as things load"). One read of the turn's transcript, from its
-  /// opening record to its end, O(turn) and never O(chat); the records the pane lacks are merged
-  /// and the chat drawn again, and a turn it already holds whole changes nothing. A failed read is
-  /// tried again on `LAG_RETRY_MS`; the chat changing or the pane closing stops it.
+  /// A turn that ended live is redrawn from stored records: under load acpmux drops slow clients' chunks
+  /// and markers get lost, leaving holes ("without a focus-ring-stuck-2") (Leo, 2026-11-06: "your sends
+  /// are getting busted intermittently as things load"). One O(turn) read; missing records are merged.
+  /// Retries on `LAG_RETRY_MS` until chat change or pane close.
   private checkFinishedTurn(sessionId: string, endSeq: number, attempt = 0): void {
     const generation = this.selectionGeneration;
-    // Back from the end to the turn before's `turn_result`: the turn's own `turn_end` and
-    // `turn_error` come just before its result, so only a result ends the turn before. The read
-    // starts right after that result, not at the turn's first prompt held: a prompt that never
-    // reached the pane (lost, or overtaken by its `turn_started` and dropped as stale) was the
-    // turn's first record, so a read from the first one held never brought it back and the turn
-    // drew without its prompt (test/transcript-delivery-property.test.ts). A turn older than the
-    // records held is read from the oldest one held: the part shown is repaired.
+    // Scan back to the prior turn's `turn_result` (this turn's `turn_end`/`turn_error` precede its own result)
+    // and read after it, not from the first held prompt: a lost or stale-dropped prompt was never re-read
+    // (test/transcript-delivery-property.test.ts). Older turns read from the oldest held.
     let afterSeq: number | undefined;
     for (let index = this.events.length - 1; index >= 0; index--) {
       const event = this.events[index]!;
@@ -9138,12 +8672,9 @@ export class AcpmuxDirectClient {
     this.repairTurns({ sessionId, generation, afterSeq, endSeq, attempt });
   }
 
-  /// One repair read of finished turns at a time per page: turns that end while it is out, and
-  /// retries, widen the one range read next (lowest start, highest end), so a burst of turn ends
-  /// costs two reads, not one per turn. A chat grown live to 100k rows (chat-100k-flat bench,
-  /// 2026-11-15) ended about 41,000 turns in seconds and queued 41,664 of these reads, drained
-  /// through its idle window at 16x an empty chat's CPU. The merged read is paged and
-  /// O(records since the last read), as the separate reads were together.
+  /// One repair read per page at a time; turn ends and retries meanwhile widen the next range, so a burst
+  /// costs two reads. A 100k-row chat (chat-100k-flat bench, 2026-11-15) queued 41,664 reads at 16x idle
+  /// CPU. Paged, O(records since last read).
   private repairTurns(range: TurnRepair): void {
     if (this.turnRepairOut) {
       const next = this.turnRepairNext;
@@ -9166,7 +8697,7 @@ export class AcpmuxDirectClient {
       .then(
         (stored) => {
           if (!current()) return;
-          // Only the range's own held records are compared: O(range), however much the pane holds.
+          // Compare only the range: O(range).
           const held = new Set<number>();
           for (let at = firstHeldFrom(this.events, afterSeq + 1); at < this.events.length; at += 1) {
             const seq = this.events[at]!.seq;
@@ -9204,7 +8735,7 @@ export class AcpmuxDirectClient {
       });
   }
 
-  /// The chat's stored transcript records after `afterSeq` through `endSeq`, paged.
+  /// Records (afterSeq, endSeq], paged.
   private async readTurnRecords(
     sessionId: string,
     generation: number,
@@ -9224,12 +8755,10 @@ export class AcpmuxDirectClient {
       stored.push(...page.filter((event) => event.seq <= endSeq));
       if (result?.hasMore !== true) break;
       const next = page.length === 0 ? cursor : Math.max(...page.map((event) => event.seq));
-      // A page that says hasMore but holds nothing past the cursor (or nothing at all) would read the
-      // same page again. It fails, as a read that did not come back does, so `repairTurns` retries it on
-      // its bounded delays.
+      // hasMore with nothing past the cursor would loop: fail, so `repairTurns` retries on bounded delays.
       if (next <= cursor) {
         this.wire.lifecycle("turn repair read stalled", { sessionId, afterSeq: cursor, newestSeq: next });
-        // l10n-allow: a daemon's bug for the repair read, which retries; never shown.
+        // l10n-allow: internal, never shown.
         throw new StalledReadError(`turn repair read: a page after ${cursor} said more but held nothing past it`);
       }
       cursor = next;
@@ -9237,10 +8766,8 @@ export class AcpmuxDirectClient {
     return stored;
   }
 
-  /// A queued prompt acpmux refused when its turn came, heard live, that this client did not send
-  /// (it waited in a chat moved here, or across a restart: hub/queue.rs `resume_queues`): it left
-  /// the queue, and the chat says why in acpmux's words. Only a live record: one in the history
-  /// a page loads was said when it happened, so opening the chat again does not repeat it.
+  /// A live acpmux refusal of a queued prompt this client didn't send (moved chat, restart:
+  /// hub/queue.rs `resume_queues`) is shown in acpmux's words; history ones are not repeated.
   private noticeRefusal(event: EventRecord): void {
     if (event.kind !== "prompt_refused") return;
     const msg = (event.msg ?? {}) as { promptId?: unknown; error?: unknown };
@@ -9257,14 +8784,13 @@ export class AcpmuxDirectClient {
     });
   }
 
-  /// Snapshots before the next display frame, once for every event that lands before it.
+  /// Snapshots once per display frame.
   private emitInFrame(connection: string, streamGrew = false): void {
     const schedule = AcpmuxDirectClient.scheduleFrame;
     if (!schedule) return this.emit(connection);
     const scheduled = this.frameSnapshot !== undefined;
     this.frameSnapshot = connection;
-    // A hidden page has no frame to draw. Hold the reason and let visibility's first frame publish
-    // the latest state; no 50 ms timer or frame callback should wake the renderer in the meantime.
+    // Hidden pages publish on visibility's first frame; no 50 ms timer or frame wakes the renderer.
     if (!pageShown()) {
       this.observeWorking();
       this.hiddenEmit = connection;
@@ -9275,8 +8801,7 @@ export class AcpmuxDirectClient {
       }
       return;
     }
-    // A visible page's frames wait for the next display frame. Hidden pages took the old 50 ms
-    // fallback here; they now return above and publish only once on visibility's first frame.
+    // Visible pages wait for the next frame (hidden ones returned above).
     if (!pageShown() && this.workingNow() !== this.drawnWorking) return this.emit(connection);
     if (!pageShown() && !streamGrew) {
       this.hiddenDraw ??= setTimeout(() => {
@@ -9286,8 +8811,7 @@ export class AcpmuxDirectClient {
       }, HIDDEN_DRAW_MS);
       return;
     }
-    // A snapshot drawn since (a turn's start or end on a hidden page) left this frame nothing to
-    // draw, but it is still asked for: no second one, however many events land before it.
+    // A frame already asked for, even if emptied by a hidden snapshot: no second.
     if (scheduled || this.frameRequest) return;
     const request: { cancel?: () => void } = {};
     this.frameRequest = request;
@@ -9299,9 +8823,7 @@ export class AcpmuxDirectClient {
       }) ?? undefined;
   }
 
-  /// Whether the drawn kept tail's open turn still waits for acpmux to say if it runs (`tailMidTurn`):
-  /// the chat is selected in the generation that drew it, its attach has not answered, and no listed
-  /// entry of it says it is not running.
+  /// Drawn tail's open turn awaits acpmux run status: same selection generation, no attach answer, no idle listing.
   private tailMidTurnShown(): boolean {
     const mid = this.tailMidTurn;
     if (!mid || mid.sessionId !== this.selectedSessionId || mid.generation !== this.selectionGeneration) return false;
@@ -11022,6 +10544,8 @@ export class AcpmuxDirectClient {
         // turn's end paused (that end came for this prompt) is held the same way: the rest of its
         // message goes on in its row above the prompt (Leo, 2026-11-22 08:25Z: "ok, well. this
         // happened again. you need to help decide what goes on in this case and perfect it.").
+        // A steer that came while the agent's reply streamed: that reply is held open over it.
+        const overReply = msg.steer === true && this.streamingAssistant !== undefined;
         if (msg.steer === true || this.streamingAssistantMessageId || this.pausedReply) this.holdAssistantSegment();
         else this.endAssistantSegment();
         // A call id names a call within its prompt: an adapter that numbers calls per process
@@ -11176,6 +10700,7 @@ export class AcpmuxDirectClient {
             ...(steer ? { steer } : {}),
             ...(continues ? { continues } : {}),
             ...(steer === "waiting" && promptId ? { steerPromptId: promptId } : {}),
+            ...(steer === "waiting" && overReply ? { steerOverReply: true as const } : {}),
             ...(promptId ? { promptId } : {}),
             ...(typeof msg.turnId === "string" ? { turnId: msg.turnId } : {}),
             // Each image keeps the bytes and size the pane's own row drew it with, so the echo lands
@@ -11298,7 +10823,7 @@ export class AcpmuxDirectClient {
         // acpmux would refuse. Its next words, which said so before, can come a minute later or
         // never (a reply that is only a tool call); meanwhile an X said "Read after this step" of
         // a message already read (Leo, 2026-11-06: "I can't ... cancel and edit these messages").
-        if (typeof msg.promptId === "string") this.landSteer(msg.promptId);
+        if (typeof msg.promptId === "string") this.landSteer(msg.promptId, true);
         // What the agent writes once it read the steer answers it, below the steer: a reply held
         // open past it (`holdAssistantSegment`) ends here, even when its chunks carry no message id
         // or the same one, which would run the answer on in the row above the steer (Leo,
@@ -12174,13 +11699,22 @@ export class AcpmuxDirectClient {
   }
 
   /// The waiting steers (or the one `promptId` names) were read: their rows say so.
-  private landSteer(promptId?: string): void {
+  /// `readHere`: acpmux's `steer_read` said the agent read it now, not a guess from what came next.
+  private landSteer(promptId?: string, readHere = false): void {
     const read = this.waitingSteers.filter((waiting) => promptId === undefined || waiting.promptId === promptId);
     if (!read.length) return;
     this.waitingSteers = this.waitingSteers.filter((waiting) => !read.includes(waiting));
     for (const waiting of read) {
       const row = this.rows.get(waiting.rowId);
-      if (row?.steer === "waiting") this.rows.set(row.id, { ...row, version: row.version + 1, steer: "landed" });
+      if (row?.steer !== "waiting") continue;
+      // Read where acpmux said: the words over it were written before the read, so they stay there.
+      const { steerOverReply, ...rest } = row;
+      this.rows.set(row.id, {
+        ...rest,
+        version: row.version + 1,
+        steer: "landed",
+        ...(steerOverReply && !readHere ? { steerOverReply } : {}),
+      });
     }
   }
 
@@ -17547,11 +17081,6 @@ export class AcpmuxDirectClient {
     if (transport !== "acpmux-websocket" || !endpoint || browserDevice) return undefined;
     return { endpoint, protocols: token ? tokenProtocols(token) : undefined };
   }
-  /// This machine's load and swap verdict (`_acpmux/host_overload`, host_overload.rs): acpmux reads
-  /// the host and applies the thresholds; the pane only draws it (OverloadNotice.tsx).
-  hostOverload(): Promise<unknown> {
-    return this.request("_acpmux/host_overload", {});
-  }
   /// Another machine's agents: acpmux forwards `_acpmux/harnesses` to the peer `_meta.acpmux.peer`
   /// names (requests.rs, 5 s limit) and answers with that machine's reply plus `peer`. The composer
   /// checks the agent a new chat there will start with (machineHarnesses.ts); a refusal or a timeout
@@ -17800,6 +17329,10 @@ export class AcpmuxDirectClient {
                 ...(promptId ? { promptId } : {}),
                 // acpmux marks a prompt the person did not type (hub/paging.rs `prompt_index_msg`).
                 ...(event.msg?.others === true ? { others: true as const } : {}),
+                // The turn's reply head, from a daemon that sends it (hub/paging.rs `prompt_index`, RFD 0199 §1).
+                ...(typeof event.msg?.reply === "string" && event.msg.reply
+                  ? { reply: event.msg.reply.slice(0, REPLY_HEAD_CHARS) }
+                  : {}),
               });
             }
             if (page.length > 0) pages.push(page);
@@ -18918,14 +18451,24 @@ export class AcpmuxDirectClient {
     }
     // Index retained tools once. Paging must reconcile O(page tools) rows, never scan all retained
     // rows for every item (a 20k-row chat otherwise makes one page quadratic).
-    const heldTools = new Map<string, { rowId: string; tool: NonNullable<AcpmuxActivity["tool"]>; scope?: string }[]>();
+    type HeldTool = { rowId: string; tool: NonNullable<AcpmuxActivity["tool"]>; scope?: string };
+    const heldTools = new Map<string, HeldTool[]>();
+    // The same entries by call id alone, for a page tool with no scope: it matches the call in every scope, and
+    // finding those by a prefix scan of `heldTools` cost every held tool per page tool, so each older page a
+    // fling brought in cost the held history again (degenerate-chat-frames, god fling).
+    const heldToolsByCall = new Map<string, HeldTool[]>();
     for (const row of held.values())
       for (const entry of row.items ?? [])
         if (entry.tool) {
-          const key = `${entry.tool.id}\u0000${this.toolRowScopes.get(row.id) ?? ""}`;
+          const scope = this.toolRowScopes.get(row.id);
+          const key = `${entry.tool.id}\u0000${scope ?? ""}`;
+          const held_ = { rowId: row.id, tool: entry.tool, scope };
           const list = heldTools.get(key) ?? [];
-          list.push({ rowId: row.id, tool: entry.tool, scope: this.toolRowScopes.get(row.id) });
+          list.push(held_);
           heldTools.set(key, list);
+          const byCall = heldToolsByCall.get(entry.tool.id) ?? [];
+          byCall.push(held_);
+          heldToolsByCall.set(entry.tool.id, byCall);
         }
     for (const { callId, rowId, item, scope } of pageToolRows) {
       const liveRowId = live.toolRows.get(callId);
@@ -18950,11 +18493,7 @@ export class AcpmuxDirectClient {
             ]
           : []),
         ...(heldTools.get(`${callId}\u0000${scope ?? ""}`) ?? []),
-        ...(scope === undefined
-          ? [...heldTools.entries()]
-              .filter(([key]) => key.startsWith(`${callId}\u0000`))
-              .flatMap(([, entries]) => entries)
-          : []),
+        ...(scope === undefined ? (heldToolsByCall.get(callId) ?? []) : []),
       ];
       const seenCandidates = new Set<string>();
       const match = candidates

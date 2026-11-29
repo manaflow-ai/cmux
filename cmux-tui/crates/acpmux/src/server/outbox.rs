@@ -130,9 +130,9 @@ pub(super) async fn queue(
         .filter(|t| !t.is_empty())
         .ok_or_else(|| RpcError::invalid_params("request.sessionId is required"))?
         .to_owned();
-    // A name nothing live here answers to goes to the session that took it over or claimed it,
-    // and a session on a peer that is down is looked up on the mesh hub first (`send_check.rs`).
-    let asked = target.clone();
+    // A shown sender goes to the address it decorates (`inbox::readdress`), a name nothing live
+    // here answers to to who took it over, a peer that is down via the hub (`send_check.rs`).
+    let (asked, target) = crate::hub::inbox::readdress(hub, &mut request, target);
     let (target, unchecked) = super::send_check::route(hub, &mut request, target).await?;
     // Team-scoped addresses are always hub-routed and are never resolved as
     // local session names. The mesh sender applies the team-messaging gate and address
@@ -1641,6 +1641,7 @@ async fn attempt(
         "protocolVersion": 1,
         "clientCapabilities": {},
         "clientInfo": {"name": "acpmux-outbox", "version": crate::hub::VERSION},
+        "_meta": crate::abi_hello::meta(),
     });
     if let Some(caller) = caller {
         // An unproven one goes with no token, which proves nothing: the fresh connection binds it
@@ -1653,6 +1654,7 @@ async fn attempt(
         // Never a terminal's declaration: a send that names a session or declared none is no
         // owner's terminal send (`cli_caller.rs`).
         let mut mux = crate::cli_caller::agent_declaration();
+        crate::abi_hello::stamp(&mut mux);
         if let Some(id) = id {
             mux.insert(
                 crate::hub::person::CALLER_FIELD.to_owned(),
@@ -1777,7 +1779,8 @@ async fn hand_to_socket(delivery: &Delivery, socket: &str, session: &str) -> Res
     let client = crate::client::Client::connect_without_caller(path)
         .await
         .map_err(|e| format!("the daemon at {socket} does not answer: {e}"))?;
-    let init = json!({"protocolVersion": 1, "clientInfo": {"name": "acpmux-outbox"}});
+    let init = json!({"protocolVersion": 1, "clientInfo": {"name": "acpmux-outbox", "version": crate::hub::VERSION},
+        "_meta": crate::abi_hello::meta()});
     client.request(method::INITIALIZE, init).await.map_err(|e| e.to_string())?;
     let mut request = delivery.request.clone();
     request.set("sessionId", json!(session));

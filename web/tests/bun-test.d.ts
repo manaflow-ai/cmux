@@ -63,12 +63,9 @@ declare module "bun:test" {
 
 /**
  * The Bun globals the tests use. Every Bun API a test calls is declared here: a test that calls one this leaves out
- * fails `bun run typecheck` for every web PR (cmux#65993 merged `Bun.spawnSync` without it).
+ * fails `bun run typecheck` for every web PR. Child processes go through tests/helpers/run-child.ts, never Bun's
+ * synchronous spawn (tests/no-sync-child-process.test.ts).
  */
 declare const Bun: {
   TOML: { parse(input: string): unknown };
-  spawnSync(
-    cmd: string[],
-    options?: { cwd?: string; env?: Record<string, string | undefined>; stdin?: unknown; stdout?: unknown; stderr?: unknown },
-  ): { exitCode: number | null; success: boolean; stdout: { toString(): string }; stderr: { toString(): string } };
 };
