@@ -413,16 +413,6 @@ pub(crate) fn check_annotations(
     Ok(Some(Value::Object(out)))
 }
 
-#[cfg(test)]
-#[path = "questions_tests.rs"]
-mod tests;
-
-/// True when a permission request is an agent's question (`questions.rs`): what tells the
-/// person about it says the agent asks, never that it needs a permission.
-pub(crate) fn is_question(request: &Value) -> bool {
-    needs_person(request)
-}
-
 /// The first prompt of an agent's question: the normalized copy, else Claude Code's own input.
 pub(crate) fn question_prompt(request: &Value) -> Option<&str> {
     question(request)
@@ -431,3 +421,7 @@ pub(crate) fn question_prompt(request: &Value) -> Option<&str> {
         .and_then(Value::as_str)
         .filter(|p| !p.is_empty())
 }
+
+#[cfg(test)]
+#[path = "questions_tests.rs"]
+mod tests;
