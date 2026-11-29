@@ -1005,6 +1005,16 @@ class NeverBoundTests(unittest.TestCase):
                  # Production messages carry their module's prefix (vmapi/CloudProvider.ts unavailable).
                  ("VM API: restore snapshot is missing", "VM API: restore snapshot is missing"),
                  ("VM API: HTTP 503 (busy) secret-tenant-words", "VM API: HTTP 503"),
+                 # vmapi/CloudProvider.ts transientCause: the fixed tag and its budget or dependency name stay.
+                 ("VM API: HTTP 429: QuotaExceeded (rate)", "VM API: HTTP 429: QuotaExceeded (rate)"),
+                 ("VM API: HTTP 429: QuotaExceeded (capacity)", "VM API: HTTP 429: QuotaExceeded (capacity)"),
+                 ("VM API: HTTP 429: QuotaExceeded", "VM API: HTTP 429: QuotaExceeded"),
+                 ("VM API: HTTP 503: ServiceUnavailable (vm-provider.createVm (no response))",
+                  "VM API: HTTP 503: ServiceUnavailable (vm-provider.createVm (no response))"),
+                 ("VM API: HTTP 503: ServiceUnavailable (database.ownership.record)",
+                  "VM API: HTTP 503: ServiceUnavailable (database.ownership.record)"),
+                 ("VM API: HTTP 503: ServiceUnavailable (secret tenant words)", "VM API: HTTP 503"),
+                 ("VM API: HTTP 429: QuotaExceeded (rate) " + VM, "VM API: HTTP 429"),
                  ("VM API: boot image img_secret-tenant-words is not listed yet",
                   "VM API: boot image is not listed yet"),
                  ("VM API network: unconfirmed mesh ACL apply", "VM API network: unconfirmed mesh ACL apply"),
