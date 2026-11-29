@@ -1368,10 +1368,10 @@ pub async fn listen_unix(hub: Arc<Hub>, path: PathBuf) -> Result<()> {
 pub(crate) use unix_bind::bind_daemon_unix;
 #[cfg(unix)]
 pub use unix_bind::bind_unix;
-#[cfg(unix)]
-pub(crate) use unix_bind::peer_uid_allowed;
 #[cfg(all(test, unix))]
 use unix_bind::tighten_socket_dir;
+#[cfg(unix)]
+pub(crate) use unix_bind::{peer_uid, peer_uid_allowed};
 
 #[cfg_attr(not(any(feature = "tailnet", feature = "hub-carrier")), allow(unused_imports))]
 pub(crate) use crate::accept_errors::accept_ends_listener;
@@ -1428,13 +1428,15 @@ pub(crate) fn serve_accepted(
     stream: tokio::net::UnixStream,
     v2: Option<Arc<acpmux_core::life::V2>>,
 ) {
-    // The socket's mode admits this user only; the peer's uid says so again (one
-    // getsockopt, its pid read from the same answer below).
+    // The socket's mode admits this user only; the peer's uid says so again, read from the
+    // connect's credentials ([`peer_uid`]). Its pid, below, is best effort: a peer that has
+    // closed already has none.
     let cred = stream.peer_cred().ok();
     // SAFETY: geteuid has no preconditions and cannot fail.
     let own = unsafe { libc::geteuid() };
-    if !peer_uid_allowed(cred.map(|c| c.uid()), own) {
-        tracing::warn!(uid = ?cred.map(|c| c.uid()), "refused a socket peer that is not this user");
+    let uid = peer_uid(&stream);
+    if !peer_uid_allowed(uid, own) {
+        tracing::warn!(?uid, "refused a socket peer that is not this user");
         return;
     }
     tokio::spawn(async move {

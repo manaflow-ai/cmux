@@ -131,6 +131,28 @@ pub(super) fn tighten_socket_dir(dir: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
+/// The uid of a unix socket's peer: the credentials the kernel keeps from its connect, so a peer
+/// that already wrote its request and closed its end still reads as itself. tokio's `peer_cred`
+/// on macOS asks `LOCAL_PEEREPID` first, which fails `ENOTCONN` once the peer has closed, and
+/// fails the whole answer: such a peer read as uid None and was refused with its request unread
+/// (customize-composer-nightly, walks 46180743613 and 46193898742: "refused a socket peer that
+/// is not this user uid=None" while the Customize chat never started).
+#[cfg(unix)]
+pub(crate) fn peer_uid(stream: &tokio::net::UnixStream) -> Option<u32> {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        // SO_PEERCRED is the connect's credentials too, read after a close as well.
+        stream.peer_cred().ok().map(|c| c.uid())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    {
+        use std::os::fd::AsRawFd;
+        let (mut uid, mut gid) = (0 as libc::uid_t, 0 as libc::gid_t);
+        // SAFETY: both out-pointers are valid for writes; the fd is the stream's, open here.
+        (unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) } == 0).then_some(uid)
+    }
+}
+
 /// Whether a unix socket peer with `uid` may talk to the daemon running as `own`: this user, or
 /// root (the Cloud machine's provisioner, `daemon/provision.rs`; root opens a 0600 socket anyway).
 /// A peer whose uid cannot be read is refused.
