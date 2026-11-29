@@ -106,6 +106,7 @@ fn a_parked_runtimes_rest_is_neither_late_nor_a_stall() {
     let mut steps = Vec::new();
     drive(
         Some(6),
+        None,
         || {
             rounds.set(rounds.get() + 1);
             if rounds.get() % 2 == 0 {
@@ -385,6 +386,7 @@ fn the_watch_loop_exits_a_held_stall_at_its_bound() {
     drive(
         Some(100),
         Some(STALL_EXIT),
+        || false,
         |d| clock.set(clock.get() + d),
         || clock.get(),
         || Duration::ZERO,
