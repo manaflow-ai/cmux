@@ -106,6 +106,12 @@
 .agent-pane-design-toolbar-button:hover,
 .agent-pane-design-toolbar-button:focus-visible,
 .agent-pane-design-browser-add:hover { background: var(--chrome-hover); }
+/* A hovered muted control lights its ink to the text, as a hovered toolbar tool does elsewhere: the muted ink on
+   the hover fill read 4.26:1 on the dark specimen's new browser tab button (control-contrast header-design). */
+.agent-pane-design-add:hover,
+.agent-pane-design-toolbar-button:hover,
+.agent-pane-design-toolbar-button:focus-visible,
+.agent-pane-design-browser-add:hover { color: inherit; }
 .agent-pane-design--hidden .agent-pane-design-title-chevron,
 .agent-pane-design--hidden .agent-pane-design-add,
 .agent-pane-design--hidden .agent-pane-design-toolbar-button { opacity: 0; }
