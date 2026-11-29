@@ -451,16 +451,16 @@ held_pr() {
     echo "#$number's head ${previous:0:12} conflicts with feat-cmux-next: moving it" >&2
     return 1
   fi
-  # A head far behind the tip is rebuilt at the tip on the newest release, not held. 2026-11-28: cmux#65686 sat at
-  # c55f0e5b, 53 commits behind feat-cmux-next, its fleet compile red on the drift, and the hold kept it while the
-  # app FFI pin fell 251 min behind (goal cloud-merge-to-live-5min, bound 120). A few commits behind still holds:
-  # moving a head on every base commit is the cancel loop the hold exists to stop. An unreadable count holds.
-  local behind
+  # A head far behind the tip with a failure of its own is rebuilt at the tip on the newest release, not held (the
+  # drift check below the check reads). 2026-11-28: cmux#65686 sat at c55f0e5b, 53 commits behind feat-cmux-next,
+  # its fleet compile red on the drift, and the hold kept it ("failed check(s) with N still running") while the app
+  # FFI pin fell 251 min behind (goal cloud-merge-to-live-5min, bound 120). Distance alone does not move a head:
+  # feat-cmux-next takes 50+ commits in 30 min, so a count-only bound moved every head before its CI finished
+  # (2026-11-29: cmux#66334's 724f9109 moved at 54 behind with no check failed, its glaeda land stopped head_moved,
+  # and the pin sat 235 min behind). An unreadable count holds.
+  local behind far_behind=0
   behind="$(git rev-list --count "$previous..$tip" 2>/dev/null)" || behind=""
-  if [[ "$behind" =~ ^[0-9]+$ ]] && (( behind >= ${REPIN_BEHIND_MAX:-20} )); then
-    echo "#$number's head ${previous:0:12} is $behind commits behind feat-cmux-next (max ${REPIN_BEHIND_MAX:-20}): moving it" >&2
-    return 1
-  fi
+  if [[ "$behind" =~ ^[0-9]+$ ]] && (( behind >= ${REPIN_BEHIND_MAX:-20} )); then far_behind=1; fi
   age="$(read_api "repos/$GITHUB_REPOSITORY/commits/$previous" --jq '(now - (.commit.committer.date | fromdateiso8601)) / 60 | floor')" || return 2
   [[ "$age" =~ ^[0-9]+$ ]] || return 2
   if (( age >= hold_min )); then
@@ -528,6 +528,10 @@ held_pr() {
   running="$(jq '[.[] | select(.status != "completed" and .conclusion == null)
     | select(.name | test("\\(advisory\\)$") | not)] | length' <<<"$head_runs")" || return 2
   [[ "$running" =~ ^[0-9]+$ ]] || return 2
+  if (( failed > 0 && far_behind )); then
+    echo "#$number's head ${previous:0:12} is $behind commits behind feat-cmux-next (max ${REPIN_BEHIND_MAX:-20}) with $failed failed check(s) of its own: moving it" >&2
+    return 1
+  fi
   if (( failed > 0 && running > 0 )); then
     echo "kept #$number at ${previous:0:12}: pushed $age min ago (hold $hold_min min), $failed failed check(s) with $running still running; it moves once they finish or the hold ends"
     ask_compile "$number"

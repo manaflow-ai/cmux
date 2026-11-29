@@ -889,6 +889,17 @@ class RePinPublication(unittest.TestCase):
                 # A kept PR gets the stack-blocker and ready-to-land labels too (cmux#60965 sat unlabelled).
                 self.assertEqual(state.get("label_names"), [["stack-blocker", "ready-to-land"]])
 
+    def test_a_head_far_behind_the_tip_with_no_failed_check_is_kept(self):
+        # 2026-11-29: cmux#66334's head 724f9109 was moved 30 min after its push for being 54 commits behind
+        # feat-cmux-next, with no check failed and its CI still running; its land stopped head_moved and the app FFI
+        # pin sat 235 min behind. Distance alone does not throw away a head's CI.
+        for checks in (("success", None), ("success",)):
+            with self.subTest(checks=checks):
+                result, state = self.run_repin(head_age_min=30, checks=checks, behind=54)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("kept #1 at cccccccccccc", result.stdout)
+                self.assertEqual(state["refs"], {"app-ffi-repin": "c" * 40})
+
     def test_a_failed_read_leaves_the_re_pin_branch_alone(self):
         # 2026-11-16: the open-PR read hit the App's rate limit and moved #44074 from 8f7f9e7d to 1b93c4a6 (run
         # 43937628010), restarting its CI; a failed read now leaves the branch for the next re-pin run.
@@ -1102,7 +1113,8 @@ class RePinPublication(unittest.TestCase):
             # it for the 90 min hold while the app FFI pin sat 182 min behind.
             "a head that conflicts with the base": {"head_age_min": 20, "checks": ("success",), "mergeable": False},
             # 2026-11-28: #65686 sat 53 commits behind feat-cmux-next with its fleet compile red on the drift.
-            "a head 53 commits behind the tip": {"head_age_min": 20, "checks": ("success",), "behind": 53},
+            "a head 53 commits behind the tip with a failed check, others still running": {
+                "head_age_min": 20, "checks": ("failure", None), "behind": 53},
         }
         for name, options in cases.items():
             with self.subTest(name):
