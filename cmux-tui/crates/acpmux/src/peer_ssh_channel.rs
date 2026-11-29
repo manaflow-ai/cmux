@@ -104,28 +104,16 @@ fn channel(stream: tokio::net::UnixStream) -> Option<Opened> {
     let std = stream.into_std().ok()?;
     let handle = std.try_clone().ok()?;
     let stream = tokio::net::UnixStream::from_std(std).ok()?;
-    let (seen, mut first) = tokio::sync::watch::channel(Seen::Nothing);
-    let errors = ssh_errors::Capture::from_task(tokio::spawn(async move {
-        match first.wait_for(|s| *s != Seen::Nothing).await.map(|s| *s) {
-            Ok(Seen::Closed) => Some(ssh_errors::FORWARD_REFUSED),
-            _ => None,
-        }
-    }));
+    let (seen, set) = tokio::sync::watch::channel(None);
+    let errors = ssh_errors::Capture::Set(set);
     let stream = Watched { inner: stream, seen: Some(seen) };
     Some(Opened::Stream(Tunnel::Channel(handle), Box::new(stream), errors))
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Seen {
-    Nothing,
-    Bytes,
-    Closed,
 }
 
 /// The stream, telling its failure class whether it closed before its first byte.
 struct Watched {
     inner: tokio::net::UnixStream,
-    seen: Option<tokio::sync::watch::Sender<Seen>>,
+    seen: Option<tokio::sync::watch::Sender<Option<Option<&'static str>>>>,
 }
 
 impl tokio::io::AsyncRead for Watched {
@@ -140,7 +128,7 @@ impl tokio::io::AsyncRead for Watched {
             && let Some(seen) = self.seen.take()
         {
             let got = matches!(read, Ok(())) && buf.filled().len() > before;
-            seen.send_replace(if got { Seen::Bytes } else { Seen::Closed });
+            seen.send_replace(Some((!got).then_some(ssh_errors::FORWARD_REFUSED)));
         }
         polled
     }
@@ -171,15 +159,33 @@ impl tokio::io::AsyncWrite for Watched {
 }
 
 /// What the channel path gave: a stream, or a failed login whose stderr says why.
-pub(in crate::peer) enum Opened {
+enum Opened {
     Stream(Tunnel, crate::peer::carriers::BoxDuplex, ssh_errors::Capture),
     LoginFailed(ssh_errors::Capture),
 }
 
 impl Peer {
+    /// `spawn_tunnel`'s stream to `to` over the master, when that applies: a loopback IPv4 port.
+    /// A failed login gives no carrier and a stream that ends at once, with the login's stderr as
+    /// its failure class, so the caller reports it as it reports a failed `-W`.
+    pub(in crate::peer) async fn channel_tunnel(
+        &self,
+        to: std::net::SocketAddr,
+    ) -> Option<(Option<Tunnel>, crate::peer::carriers::BoxDuplex, ssh_errors::Capture)> {
+        if to.ip() != std::net::IpAddr::from([127, 0, 0, 1]) {
+            return None;
+        }
+        Some(match self.open_channel(to.port()).await? {
+            Opened::Stream(carrier, stream, errors) => (Some(carrier), stream, errors),
+            Opened::LoginFailed(errors) => {
+                (None, Box::new(tokio::io::join(tokio::io::empty(), tokio::io::sink())), errors)
+            }
+        })
+    }
+
     /// A stream to `port` on the machine over its master, logging the master in first when there
     /// is none. None: this path does not apply or failed short of the login (use `-W`).
-    pub(in crate::peer) async fn open_channel(&self, port: u16) -> Option<Opened> {
+    async fn open_channel(&self, port: u16) -> Option<Opened> {
         if !self.ssh_mux().channels {
             return None;
         }
@@ -213,7 +219,7 @@ impl Peer {
         let (host, _) = self.ssh_parts()?;
         let mut command = self.ssh_command();
         command
-            .args(crate::peer::login_argv(&host, self.ssh_connect_secs()))
+            .args(login_argv(&host, self.ssh_connect_secs()))
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())
@@ -246,7 +252,7 @@ impl Peer {
         }
         let mut command = self.ssh_command();
         command
-            .args(crate::peer::forward_argv(&host, local.to_str()?, port))
+            .args(forward_argv(&host, local.to_str()?, port))
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -254,6 +260,34 @@ impl Peer {
         let status = tokio::time::timeout(FORWARD_WITHIN, command.status()).await.ok()?.ok()?;
         status.success().then_some(())
     }
+}
+
+/// `ssh ... -f -N -- DESTINATION`: log the host's master in and leave it in the background;
+/// with the master options, it persists past its last channel.
+fn login_argv(destination: &str, connect_secs: u64) -> [String; 8] {
+    [
+        "-o".into(),
+        "BatchMode=yes".into(),
+        "-o".into(),
+        format!("ConnectTimeout={connect_secs}"),
+        "-f".into(),
+        "-N".into(),
+        "--".into(),
+        destination.to_owned(),
+    ]
+}
+
+/// `ssh -O forward -L LOCAL:127.0.0.1:PORT -- DESTINATION`: ask the host's master to listen at
+/// the unix socket `local` and forward each connection to `port` on the machine.
+fn forward_argv(destination: &str, local: &str, port: u16) -> [String; 6] {
+    [
+        "-O".into(),
+        "forward".into(),
+        "-L".into(),
+        format!("{local}:127.0.0.1:{port}"),
+        "--".into(),
+        destination.to_owned(),
+    ]
 }
 
 #[cfg(test)]

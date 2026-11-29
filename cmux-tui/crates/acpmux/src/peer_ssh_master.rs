@@ -97,7 +97,6 @@ pub(crate) fn options(path: &Path) -> Option<[String; 10]> {
 
 #[path = "peer_ssh_channel.rs"]
 mod channel;
-pub(in crate::peer) use channel::Opened as ChannelOpened;
 pub(crate) use channel::Tunnel;
 
 impl Peer {

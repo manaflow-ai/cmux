@@ -188,3 +188,23 @@ async fn a_forward_the_master_refuses_falls_back_to_w() {
     echoes(&mut stream).await;
     assert_eq!(fake.lines("tunnel"), 1);
 }
+
+#[tokio::test]
+async fn a_channel_closed_before_its_first_byte_reads_as_a_refused_forward() {
+    // The master accepted, could not reach the machine's port, and closed: as `-W`'s
+    // "connect failed", so `open_ssh` reads the listener record again.
+    for (sends, class) in [(false, Some(crate::peer::ssh_errors::FORWARD_REFUSED)), (true, None)] {
+        let (ours, master) = tokio::net::UnixStream::pair().unwrap();
+        let Some(super::Opened::Stream(_carrier, mut stream, errors)) = super::channel(ours) else {
+            panic!("a channel");
+        };
+        let mut master = master;
+        if sends {
+            master.write_all(b"x").await.unwrap();
+        }
+        drop(master);
+        let mut buf = [0u8; 8];
+        let _ = stream.read(&mut buf).await;
+        assert_eq!(errors.finish().await, class, "sends {sends}");
+    }
+}
