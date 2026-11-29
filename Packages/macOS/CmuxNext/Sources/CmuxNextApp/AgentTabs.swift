@@ -593,8 +593,8 @@ final class AgentTabStore {
             pageSettings.apply(to: kept)
             customization.start()
             let turn = pendingTurns.removeValue(forKey: tabKey)
-            // The kept page was another tab's: it is this tab's subagent's pane only if this open asks for one.
-            kept.model.shownSubagent = AgentPaneShownSubagent(reveal: turn, session: session)
+            // An open on a subagent moves the kept page to it; with none, the page and its record stay as they were.
+            if let opened = AgentPaneShownSubagent(reveal: turn, session: session) { kept.model.shownSubagent = opened }
             if let turn { kept.revealTurn(turn) }
             wire(kept.model, key: key, machine: tabKey.machine)
             track(key, in: store, machine: tabKey.machine)

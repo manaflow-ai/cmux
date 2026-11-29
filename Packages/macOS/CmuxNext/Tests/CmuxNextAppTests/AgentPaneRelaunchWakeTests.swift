@@ -162,6 +162,8 @@ struct AgentPaneRelaunchWakeTests {
         let handshake = try await Self.ready(page)
         let wake = try #require(handshake["wake"] as? [String: Any], "the subagent's pane came back with no wake state")
         #expect(wake["subagentPane"] as? String == "agent-1", "the subagent's pane came back as its chat's")
+        // The wake is the restored page's only: a page built again after it (a crash, a reload) gets the subagent from the host.
+        #expect(try await Self.ready(page)["subagentPane"] as? String == "agent-1", "a reload after a wake came back as the chat's")
     }
 
     /// A subagent's pane whose page is built again while it shows (a crash, a reload, a live web swap:

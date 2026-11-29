@@ -126,6 +126,11 @@ enum AgentPaneHandshakeReply {
                 model.wakeSource = nil
                 step("wake")
                 handshake.wake = model.pendingWake
+                // The page opens on the wake's subagent (when no reveal opens another): the next page built does too.
+                if AgentPaneShownSubagent(reveal: handshake.revealTurn, session: chat) == nil,
+                   let woken = AgentPaneShownSubagent(subagent: model.pendingWake?.subagentPane, session: chat) {
+                    model.shownSubagent = woken
+                }
                 (model.handedWake, model.pendingWake) = (model.pendingWake, nil)
                 model.openWaits.ran(.handshake)
             }
