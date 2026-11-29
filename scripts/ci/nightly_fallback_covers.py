@@ -28,6 +28,8 @@ static check, and the step waited the whole 1800 s budget for the tip's own tree
 commit (check-daemon-capabilities.sh runs it first, on the build checkout). When it fails no tree
 can pass the bundle's check, the build commit's own tree included: exit 3, so a caller fails or
 skips at once instead of waiting for another tree (run 46250330635's refusal was this one).
+It runs after the manifest comparison, so a tree that lacks a capability still exits 1 with what it
+lacks; the app's own tree lacks none, so asking with the build commit as the client gives 3.
 A DIR without the app's Swift or the daemon's Rust sources skips it, as check-daemon-capabilities.sh does.
 
 Usage: nightly_fallback_covers.py --app-commit SHA --client-commit SHA [--repo DIR] [--app-references DIR]
