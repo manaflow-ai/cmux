@@ -671,7 +671,9 @@ pub(crate) fn is_installation_token(token: &str) -> bool {
     token.len() <= 2048
         && token.strip_prefix("ghs_").is_some_and(|tail| {
             !tail.is_empty()
-                && tail.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+                && tail
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
         })
 }
 

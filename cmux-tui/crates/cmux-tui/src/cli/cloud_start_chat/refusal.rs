@@ -30,6 +30,13 @@ const UNKNOWN_AGAIN_TRIES: u32 = 3;
 /// (`loaded_list`, the start's own wait for a list not loaded) and the exec asked again while the machine is listed
 /// (nothing ran on it: the refusal came before any command); a loaded list without the machine makes the answer
 /// `cloud.machine.gone`, which a caller may believe. A list that never loads keeps the app's refusal, saying so.
+///
+/// Only the machine's own Cloud API record makes it gone: the app reads it (`cloud.machine.get`) before it refuses,
+/// and a record that says not found or destroyed comes back as `data.confirmed_by: "cloud_api"` with
+/// `data.record_status`. A list miss alone proves nothing (a list read during a backend blip leaves running machines
+/// out), so a loaded list without the machine and no record answer is `cloud.machine.unconfirmed`, retryable, never
+/// gone. A machine the list holds whose exec is still refused after the tries is `cloud.machine.not_answering`, with
+/// the status the list gives it.
 pub(super) fn unknown_machine_again(
     runner: &mut dyn Runner,
     machine: &str,
@@ -39,7 +46,11 @@ pub(super) fn unknown_machine_again(
     let list = words(&["cloud", "list-machines", "--json"]);
     let deadline = Deadline(runner.until());
     let mut error = first;
+    let mut listed_status = None;
     for _ in 0..UNKNOWN_AGAIN_TRIES {
+        if let Some(gone) = record_gone(machine, &error) {
+            return Err(gone);
+        }
         let Ok(listed) = step_result(&runner.cmux(&list)) else { return Err(error) };
         let listed = loaded_list(runner, listed, deadline);
         if at(&listed, "loaded").as_bool() == Some(false) {
@@ -53,18 +64,23 @@ pub(super) fn unknown_machine_again(
             error.set("list_unread", json!(true));
             return Err(error);
         }
-        let rows = listed.get("machines").and_then(Value::as_array).into_iter().flatten();
-        if !rows.into_iter().any(|row| at(row, "machine_id").as_str() == Some(machine)) {
+        let mut rows = listed.get("machines").and_then(Value::as_array).into_iter().flatten();
+        let Some(row) = rows.find(|row| at(row, "machine_id").as_str() == Some(machine)) else {
+            let status = app_detail(&error, "record_status").unwrap_or("unknown").to_owned();
             return Err(json!({
-                "code": "cloud.machine.gone",
-                "message": format!("no Cloud machine {machine}: the app's loaded machine list does not have it"),
+                "code": "cloud.machine.unconfirmed",
+                "message": format!(
+                    "the app could not find machine {machine}; its Cloud record says {status}"
+                ),
                 "machine_id": machine,
-                "confirmed_by": "list",
+                "record_status": status,
+                "retryable": true,
                 "app": error,
             }));
-        }
+        };
+        listed_status = Some(at(row, "status").as_str().unwrap_or("unknown").to_owned());
         if runner.until().is_some_and(|until| runner.now() + RESUME_PAUSE >= until) {
-            return Err(error);
+            break;
         }
         runner.pause(RESUME_PAUSE);
         match step_result(&runner.cmux(args)) {
@@ -72,7 +88,40 @@ pub(super) fn unknown_machine_again(
             other => return other,
         }
     }
-    Err(error)
+    if let Some(gone) = record_gone(machine, &error) {
+        return Err(gone);
+    }
+    let Some(status) = listed_status else { return Err(error) };
+    Err(json!({
+        "code": "cloud.machine.not_answering",
+        "message": format!("machine {machine} is listed {status} but it does not answer exec"),
+        "machine_id": machine,
+        "record_status": status,
+        "retryable": true,
+        "app": error,
+    }))
+}
+
+/// A field of the app's refusal: its `data` (where `ControlError` puts an action's details) or the top level.
+fn app_detail<'a>(error: &'a Value, key: &str) -> Option<&'a str> {
+    at(at(error, "data"), key).as_str().or_else(|| at(error, key).as_str())
+}
+
+/// `cloud.machine.gone` when the app's refusal was confirmed by the machine's Cloud API record
+/// (`confirmed_by: "cloud_api"`), with the record's status in the words; `None` for any other refusal.
+fn record_gone(machine: &str, error: &Value) -> Option<Value> {
+    if app_detail(error, "confirmed_by") != Some("cloud_api") {
+        return None;
+    }
+    let status = app_detail(error, "record_status").unwrap_or("not_found");
+    Some(json!({
+        "code": "cloud.machine.gone",
+        "message": format!("no Cloud machine {machine}: its Cloud record says {status}"),
+        "machine_id": machine,
+        "confirmed_by": "cloud_api",
+        "record_status": status,
+        "app": error,
+    }))
 }
 
 /// Whether a `cloud exec` was refused because its machine is paused or stopped: the Cloud API's codes, or the app's
