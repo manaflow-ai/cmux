@@ -149,6 +149,7 @@ pub(crate) mod github_owner;
 mod goal_tools;
 mod goal_watch;
 mod handoff;
+mod harness_end_wake;
 mod harness_key;
 pub(crate) mod harness_magic;
 mod harness_sandbox;
