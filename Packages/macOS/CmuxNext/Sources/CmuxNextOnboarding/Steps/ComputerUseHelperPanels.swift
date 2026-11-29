@@ -35,13 +35,19 @@ final class ComputerUseHelperPanels {
         panelPane = helping
         panel?.orderOut(nil)
         panel = nil
-        guard let helping, let window, let url = model.helperAppURL else { return }
+        guard let helping, let window, let url = model.helperAppURL, Self.showsPanel(noActivate: WindowPlacement.noActivate) else { return }
         let next = HelperDragPanel(appURL: url, pane: helping,
                                    onBack: { [weak model] in model?.dismissHelper() },
-                                   onDrop: { [weak model] in model?.helperDropped() })
+                                   onDrop: { [weak model] in model?.helperDropped() },
+                                   onLost: { [weak model] in model?.helperLost() })
         next.show(on: window.screen)
         panel = next
     }
+
+    /// Whether a drag panel may show in this launch: never in a no-activate launch (an agent's
+    /// screenshot or test run of a dev build, `CMUX_NEXT_NO_ACTIVATE=1`). The panel floats over every
+    /// app on every Space, so an agent's run would put it over the person's own work (cmux#65901).
+    nonisolated static func showsPanel(noActivate: Bool) -> Bool { !noActivate }
 
     /// A grant landed while System Settings was in front: the window comes back.
     private func bringForward() {

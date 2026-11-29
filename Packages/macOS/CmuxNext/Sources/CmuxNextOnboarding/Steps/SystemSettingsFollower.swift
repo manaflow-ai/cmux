@@ -9,10 +9,20 @@ protocol SettingsWindowReading: AnyObject {
     func read(_ id: CGWindowID) async -> SettingsWindowState
 }
 
-/// The window list, read off the main thread.
+/// The window list, read off the main thread. A window counts as on screen only while System Settings
+/// is the app in front (``SystemSettingsWindow/seen(_:frontmost:)``): the panel floats over every app.
 final class LiveSettingsWindowReader: SettingsWindowReading {
-    func find() async -> SettingsWindowMatch? { await SystemSettingsWindow.frontWindow() }
-    func read(_ id: CGWindowID) async -> SettingsWindowState { await SystemSettingsWindow.state(of: id) }
+    func find() async -> SettingsWindowMatch? {
+        guard SystemSettingsWindow.inFront(Self.frontmost) else { return nil }
+        return await SystemSettingsWindow.frontWindow()
+    }
+
+    func read(_ id: CGWindowID) async -> SettingsWindowState {
+        SystemSettingsWindow.seen(await SystemSettingsWindow.state(of: id), frontmost: Self.frontmost)
+    }
+
+    /// The bundle id of the app in front.
+    private static var frontmost: String? { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
 }
 
 /// How often the follower reads the window.
