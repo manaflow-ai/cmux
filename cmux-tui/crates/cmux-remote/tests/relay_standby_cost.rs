@@ -82,10 +82,10 @@ async fn settle(counts: &Counts) -> usize {
         tokio::time::sleep(Duration::from_millis(100)).await;
         let now = counts.active.load(Ordering::Acquire);
         if now == last {
-            steady += 1
+            steady += 1;
         } else {
             steady = 0;
-            last = now
+            last = now;
         }
     }
     last

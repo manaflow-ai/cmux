@@ -57,7 +57,7 @@ fn only_a_single_tab_on_the_host_closes() {
     let off = vec![web("https", "example.com")];
     assert_eq!(to_close(std::slice::from_ref(&on), Some("github.com"), &[]), Some(0));
     assert_eq!(to_close(&[off.clone(), on.clone()], Some("github.com"), &[]), Some(1));
-    assert_eq!(to_close(&[on.clone(), on.clone()], Some("github.com"), &[]), None);
+    assert_eq!(to_close(&[on.clone(), on], Some("github.com"), &[]), None);
     assert_eq!(to_close(&[off], Some("github.com"), &[]), None);
     assert_eq!(to_close(&[], Some("github.com"), &[]), None);
 }

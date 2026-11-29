@@ -46,7 +46,7 @@ fn a_chat_goes_out_sealed_and_the_credential_only_in_authorization() {
     // The capture server answers `{}`, so the post-put check fails after the put went out.
     let _ = offload::upload(&file, &cloud);
     let blob = cmux_session_cloud::sha256_hex(b"seeded");
-    let _ = cloud.store.set_root(&cloud.root_pair(), &[blob.clone()]);
+    let _ = cloud.store.set_root(&cloud.root_pair(), std::slice::from_ref(&blob));
     let _ = cloud.store.get(&blob);
 
     let sent = capture::requests_to(HOST);
