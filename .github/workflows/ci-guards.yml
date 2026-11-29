@@ -2693,6 +2693,9 @@ jobs:
       - name: Validate a tree request re-runs a failed run's failed jobs only and stops at 3 attempts
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_cmux_tui_tree_request_rerun.py
+      - name: Validate a tree request for a commit with no run of its own takes a same-key neighbour's run
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_cmux_tui_tree_request_same_key_neighbour.py
 
       - name: Validate the Team-signed tree signs only on nightly-next and holds no merge
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}

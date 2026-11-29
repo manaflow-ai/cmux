@@ -595,6 +595,10 @@ path = "tests/test_cmux_tui_tree_request_rerun.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_tui_tree_request_same_key_neighbour.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_tui_tree_request_waits_out_limit.py"
 lane = "linux-guard"
 
