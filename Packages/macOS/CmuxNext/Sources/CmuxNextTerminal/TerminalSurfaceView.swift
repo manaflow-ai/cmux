@@ -611,6 +611,28 @@ public final class TerminalSurfaceView: NSView {
         return TerminalGridSize(columns: Int(columns), rows: Int(rows))
     }
 
+    /// Hidden in the parked workspace its window shows next most likely, which the window laid out at a new size after
+    /// a resize ended (`WindowController.presettleLikelyNext()`): Ghostty takes the size the view has now and the PTY
+    /// its grid, once, so the program redraws while it is away and the terminal shows at the new size, drawn, when it
+    /// is shown again (Leo 2026-11-29: "i go back and then it re-renders instead of simply already being at hte new
+    /// position"). Every other hidden terminal still only records its size (PL-script A3). True when it sized the
+    /// surface; nothing for a shown view, one with no surface, or one in a pane's motion or a drag.
+    @discardableResult
+    public func settleHiddenSize() -> Bool {
+        guard !isShown, window != nil, let surface, !isInPaneMotion, !isFollowingResizeGesture else { return false }
+        let pixels = toBacking(bounds.size)
+        guard pixels.width >= 1, pixels.height >= 1 else { return false }
+        setSurfacePixels(pixels, on: surface)
+        let size = ghostty_surface_size(surface)
+        guard let grid = Self.grid(fitting: size) else { return true }
+        publish(size: size, grid: grid)
+        if let report = geometry.viewSized(grid, force: pendingForcedReport, holding: false) {
+            pendingForcedReport = false
+            gridReports.now(report)
+        }
+        return true
+    }
+
     /// The model's grid: the owner's announced grid, else `shown` (the grid the committed bounds fit).
     private func publish(size: ghostty_surface_size_s, grid shown: TerminalGridSize?) {
         guard let model = session?.model else { return }

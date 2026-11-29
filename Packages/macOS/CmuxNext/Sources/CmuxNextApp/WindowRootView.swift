@@ -409,6 +409,7 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
             window.endEditing(for: nil)
             FocusRoute(.system, "a withdrawn view gives up the keys").moveKeyboard(in: window, to: nil)
         }
+        if !view.isHidden { (view as? WorkspaceContentView)?.hiddenAtSize = view.frame.size }
         view.isHidden = true
         // Parked once hidden: the hidden subtree hears nothing more.
         (view as? WorkspaceContentView)?.setParked(true)
