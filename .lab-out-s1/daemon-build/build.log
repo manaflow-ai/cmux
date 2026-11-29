@@ -712,3 +712,5 @@ help: use `let _ = ...` to ignore the resulting value
      |                     +++++++
 
 warning: `acpmux` (lib) generated 34 warnings (run `cargo fix --lib -p acpmux` to apply 4 suggestions)
+    Finished `release` profile [optimized + debuginfo] target(s) in 7m 20s
+  Executable tests/god_daemon.rs (/home/cmux/.cache/cargo-target/cmux.slot3/release/deps/god_daemon-a8e12d16f9323232)

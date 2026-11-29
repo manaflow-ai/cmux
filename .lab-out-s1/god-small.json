@@ -2,28 +2,28 @@
  "rows": [
   {
    "name": "daemon.first_list_ms.idle.x0.02",
-   "small_p95": 6270,
-   "god_p95": 709
+   "small_p95": 269,
+   "god_p95": 186
   },
   {
    "name": "daemon.peers_listed_ms.idle.x0.02",
-   "small_p95": 7213,
-   "god_p95": 2519
+   "small_p95": 385,
+   "god_p95": 2309
   },
   {
    "name": "daemon.attach_us.idle.x0.02",
-   "small_p95": 3165,
-   "god_p95": 13342
+   "small_p95": 2833,
+   "god_p95": 6288
   },
   {
    "name": "daemon.send_first_token_us.idle.x0.02",
-   "small_p95": 116991,
-   "god_p95": 112952
+   "small_p95": 230922,
+   "god_p95": 56121
   },
   {
    "name": "daemon.rss_bytes.idle.x0.02",
-   "small_p95": 139915264,
-   "god_p95": 394297344
+   "small_p95": 151252992,
+   "god_p95": 358465536
   }
  ]
 }
