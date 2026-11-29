@@ -96,6 +96,8 @@ test("umbrella: two steers into silence draw one Working for over the whole turn
   const rows = live(silent(false));
   const ids = rows.map((row) => row.id);
   expect(headers(rows).map((row) => [row.id, row.turnPhase])).toEqual([["worked-p1", "running"]]);
+  // Its clock runs from the prompt, not from the last steer.
+  expect(headers(rows)[0]!.at).toBe(T);
   expect(ids).toContain("s1");
   expect(ids).toContain("s2");
   expect(ids.indexOf("s1")).toBeLessThan(ids.indexOf("s2"));
