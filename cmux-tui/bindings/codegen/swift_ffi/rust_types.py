@@ -324,3 +324,67 @@ def read_crate(src: Path) -> dict[str, Item]:
             key = f"{item.module}::{item.name}" if item.module else item.name
             items.setdefault(key, item)
     return items
+
+
+@dataclass(slots=True)
+class Op:
+    """One arm of the app FFI's JSON dispatch (`b"window_x" => ...`): what Rust reads and answers for it."""
+
+    name: str
+    arm: str  # the arm's source, comments dropped
+    path: Path
+    request: str | None = None  # the request struct the arm reads (`Fit`, `tabs::NewTabFacts`)
+    function: tuple[str, str] | None = None  # (module, fn) of a `value(module::fn(read(request)?))` arm
+
+
+_ARM = re.compile(r'\bb"(window_\w+)"\s*=>')
+_ARM_REQUEST = re.compile(r"let\s+\w+\s*:\s*([\w:]+)\s*=\s*read\(request\)|read::<([\w:]+)>\(request\)")
+_ARM_FACTS = re.compile(r"^\s*value\(&?([\w:]+)::(\w+)\(&?read\(request\)\?\)\)\?\s*,?\s*$", re.S)
+
+
+def read_ops(paths: list[Path]) -> dict[str, Op]:
+    """Every `window_*` op the dispatch files match, by op name."""
+    ops: dict[str, Op] = {}
+    for path in paths:
+        text = _strip_comments(path.read_text(encoding="utf-8"))
+        matches = list(_ARM.finditer(text))
+        for index, match in enumerate(matches):
+            end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+            arm = text[match.end() : end]
+            if arm.lstrip().startswith("{"):
+                start = match.end() + len(arm) - len(arm.lstrip())
+                arm = text[start : _match_close(text, start, "{", "}") + 1]
+            else:
+                arm = arm.split("\n        b\"", 1)[0]
+            op = Op(match.group(1), arm, path)
+            request = _ARM_REQUEST.search(arm)
+            if request:
+                op.request = request.group(1) or request.group(2)
+            facts = _ARM_FACTS.match(arm.rstrip().rstrip(","))
+            if facts:
+                op.function = (facts.group(1), facts.group(2))
+            ops.setdefault(op.name, op)
+    return ops
+
+
+_FN = r"pub\s+fn\s+{name}\s*(?:<[^>]*>)?\(\s*(?:\w+\s*:\s*([^,)]+?)\s*,?\s*)?\)\s*->\s*([^{{]+?)\s*(?:where\b|\{{)"
+
+
+def read_function(src: Path, module: str, name: str) -> tuple[str | None, str, str]:
+    """(the one argument's Rust type or None, the return type, the file's module) of `pub fn NAME` in the crate."""
+    found: list[tuple[str | None, str, str]] = []
+    pattern = re.compile(_FN.format(name=re.escape(name)), re.S)
+    for path in sorted(src.rglob("*.rs")):
+        if path.name.endswith("_tests.rs"):
+            continue
+        text = _strip_comments(path.read_text(encoding="utf-8"))
+        for match in pattern.finditer(text):
+            argument = _normalize_type(match.group(1)) if match.group(1) else None
+            found.append((argument, _normalize_type(match.group(2)), module_of(path, src)))
+    wanted = module.replace("::", "_")
+    own = [entry for entry in found if entry[2] == wanted]
+    if len(own) == 1:
+        return own[0]
+    if len(found) == 1:
+        return found[0]
+    raise RustReadError(f"{module}::{name}: {len(found)} one-argument `pub fn {name}` in the crate")
