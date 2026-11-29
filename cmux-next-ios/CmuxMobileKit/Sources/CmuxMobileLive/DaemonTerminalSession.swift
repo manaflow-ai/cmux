@@ -2140,7 +2140,7 @@ public final class DaemonTerminalSession: TerminalSession {
     /// notice and quiet line), never the transport's error text.
     nonisolated static func unreachableMessage(_ mac: String?) -> String {
         let name = mac.flatMap { $0.isEmpty ? nil : $0 } ?? "your Mac"
-        return "Can't reach this terminal on \(name). It reconnects on its own."
+        return "Can't reach this terminal on \(name). Retry, or type to try again."
     }
 
     /// Writes a line into the terminal itself: only for facts about the

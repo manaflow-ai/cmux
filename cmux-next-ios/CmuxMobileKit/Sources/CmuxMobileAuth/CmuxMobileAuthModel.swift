@@ -768,7 +768,6 @@ public final class CmuxMobileAuthModel {
             authModelLog.info("account deleted (\(result == .completed ? "complete" : "cleanup pending", privacy: .public))")
         } catch let error as AccountDeletionRequestError {
             authModelLog.error("account deletion failed: \(String(describing: error), privacy: .public)")
-            // retry-prompt-ok: account deletion is permanent; asking again is the person's choice
             switch error {
             case .localTransportFailure:
                 throw AccountDeletionError.account("You're offline. Connect to the internet and try again.")
@@ -779,7 +778,6 @@ public final class CmuxMobileAuthModel {
             }
         } catch {
             authModelLog.error("account deletion failed: \(String(describing: error), privacy: .public)")
-            // retry-prompt-ok: account deletion is permanent; asking again is the person's choice
             throw AccountDeletionError.account("Your account couldn't be deleted. Try again.")
         }
         let hook = willSignOut
@@ -817,7 +815,6 @@ public final class CmuxMobileAuthModel {
         case .cancelled: return nil
         case .offline: return "You're offline. Check your connection and try again."
         case .networkError: return "Couldn't reach the sign-in service. Check your connection and try again." // retry-prompt-ok: sign-in needs the person
-        // retry-prompt-ok: signing in needs the person (the provider's sheet, their account)
         case .timedOut: return "Sign-in timed out. Check your connection and try again."
         default: return "Couldn't sign in with \(provider.displayName). Try again."
         }

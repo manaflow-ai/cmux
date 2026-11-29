@@ -23,8 +23,6 @@ public struct ScreenSharingPage: View {
     @State private var connectedOnce = false
     /// Check Again's list read; the page going away cancels it.
     @State private var checking: Task<Void, Never>?
-    /// A list that can't be reached is read again on its own (no Try Again).
-    @State private var autoRetry = AutoRetry()
 
     public init(service: ScreenSharingService, connectTo: String? = nil) {
         self.service = service
@@ -43,7 +41,6 @@ public struct ScreenSharingPage: View {
         // Mode, user 2026-11-05). Pickers follow `label`, switches stay green.
         .cmuxMobileNeutralControlTint()
         .refreshable { await service.refresh() }
-        .autoRetry(autoRetry, failing: service.listFailureRetries) { await service.refreshUntilAnswered() }
         .onAppear {
             service.start()
             // An already read list is kept for the next showing too, not only one that changes.
@@ -150,13 +147,12 @@ public struct ScreenSharingPage: View {
     }
 
     /// One "Your Macs" section holds the one state of the list: finding (a spinner),
-    /// can't reach (read again on its own; why, once past the quiet bound), no Macs (only
-    /// once the list was read), or the Macs.
+    /// can't reach (why, and Try Again), no Macs (only once the list was read), or the Macs.
     @ViewBuilder private var macsSection: some View {
         let macs = service.macs
         Section {
             switch service.discovery {
-            case .finding, .failed where service.listFailureRetries && !autoRetry.isQuietLineShown:
+            case .finding:
                 if macs.isEmpty {
                     HStack(spacing: 12) {
                         CmuxSpinner()
@@ -172,13 +168,9 @@ public struct ScreenSharingPage: View {
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("screenSharing.failed")
-                if service.listFailureRetries {
-                    AutoRetryQuietLine(autoRetry)
-                } else {
                     // retry-prompt-ok: starting again takes the connection back from the iPhone's other
                     // connection, or registers a removed or signed-out iPhone again.
-                    Button("Try Again") { Task { await service.refresh() } }
-                }
+                Button("Try Again") { Task { await service.refresh() } }
             case .listed:
                 if macs.isEmpty {
                     Text("No Macs. Sign in to cmux on your Mac with this account, then turn on Share This Mac in its Settings › Devices.")

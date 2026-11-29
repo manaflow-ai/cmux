@@ -326,8 +326,6 @@ public final class CloudMachinesModel {
     }
 
     public var canAct: Bool { busyID == nil && account() != nil }
-    /// An account is signed in: a failed load is a read to try again (on its own), not a sign-in.
-    public var isSignedIn: Bool { account() != nil }
 
     public func machine(_ id: String) -> CloudMachine? { machines.first { $0.id == id } }
     public func snapshots(of machine: String) -> [CloudMachineSnapshot] { snapshots.filter { $0.machine == machine && $0.archiveOf == nil } }
@@ -349,8 +347,7 @@ public final class CloudMachinesModel {
             return
         }
         let before = phase
-        // A failed page stays as it is while it loads again (its screen retries on its own and
-        // shows a spinner until the quiet bound), so it never flickers to "Loading" on each try.
+        if machines.isEmpty, phase != .loaded { phase = .loading }
         do {
             async let planned = account.read("cloud.plan.get")
             async let saved = account.read("cloud.snapshot.list")

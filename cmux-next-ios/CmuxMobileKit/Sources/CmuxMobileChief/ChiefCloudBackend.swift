@@ -391,7 +391,6 @@ public final class ChiefCloudBackend: ConversationBackend, ConversationFileBacke
             // A photo the message names that this connection did not upload: never sent without it.
             var parts: [[String: Any]] = try draft.attachmentIDs.map { id in
                 guard let part = uploadedParts[id] else {
-                    // retry-prompt-ok: a send the person made; the composer keeps it for them to send again
                     throw ConversationBackendError(code: -4, message: String(localized: "The photo didn't finish uploading. Try again."))
                 }
                 return part
