@@ -5,8 +5,16 @@ import { MAIN_DOCK } from "../../src/agent-session/acpmux/composerSelectors";
 /// The composer's box, judged by where it paints.
 export const COMPOSER = `${MAIN_DOCK} .acpmux-composer-box`;
 
-export type FlowName = "send" | "thinking" | "compaction" | "compaction-steer" | "background" | "reload";
-export const FLOWS: FlowName[] = ["send", "thinking", "compaction", "compaction-steer", "background", "reload"];
+export type FlowName = "send" | "thinking" | "compaction" | "compaction-steer" | "background" | "typing" | "reload";
+export const FLOWS: FlowName[] = [
+  "send",
+  "thinking",
+  "compaction",
+  "compaction-steer",
+  "background",
+  "typing",
+  "reload",
+];
 /// Per flow: the worst stray move (px), the composer's move over a step (px) and Chromium's
 /// layout-shift score. A budget only comes down: a fix that lowers a flow's number lowers its row.
 export const BUDGET: Record<FlowName, { stray: number; composer: number; cls: number }> = {
@@ -15,6 +23,10 @@ export const BUDGET: Record<FlowName, { stray: number; composer: number; cls: nu
   compaction: { stray: 1, composer: 1, cls: 0.01 },
   "compaction-steer": { stray: 1, composer: 1, cls: 0.01 },
   background: { stray: 1, composer: 1, cls: 0.01 },
+  // Typing while a reply streams (Leo, 2026-11-28: "especially the fucking correctness of the fucking
+  // layout shifts"): the draft wraps, takes Shift-Return lines and is cleared, and the composer grows up
+  // from a bottom that stays put while the rows above follow as one.
+  typing: { stray: 1, composer: 1, cls: 0.01 },
   reload: { stray: 1, composer: 1, cls: 0.01 },
 };
 /// Where base already shifts, the measured worst stands until a fix lowers it (a ratchet, per engine).
