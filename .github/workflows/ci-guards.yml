@@ -497,6 +497,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_rust_workspaces_test_stall.py
 
+      - name: Validate the layout reducer test reuses a warm target dir
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_layout_reducer_warm_target.py
+
       - name: Validate the cmux machine channel lane
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cmux_machine_channel_lane.py
