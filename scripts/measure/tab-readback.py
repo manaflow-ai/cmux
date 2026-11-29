@@ -504,7 +504,18 @@ def pin_part(sock: str, daemon: str, pid: int, out: Path, scale: float) -> dict:
     steps.append({"step": "before", "placement": before, "group_members": before_members,
                   "shots": lkr.shoot(pid, folder, "00-before")})
     mark("pin: before unpin")
-    row = mango_row(pid)
+    # cmuxs-Mac-mini, step 9fe04598, 11-29: the window stayed on Home with only Chief in its sidebar, so no AX row
+    # named Mango existed. Focus Mango's workspace first, then read the tree until its row shows (10 s).
+    # The app has no action "workspace.select" ("Unknown action": cmuxs-Mac-mini, step 78e44764, 11-29): focus it
+    # through the daemon, the same socket that placed it.
+    focused = v2(daemon, "workspace.focus", {"workspace": names["Mango"]}, mutate=True)
+    steps.append({"step": "select Mango", "reply": focused})
+    row = None
+    for _ in range(10):
+        row = mango_row(pid)
+        if row:
+            break
+        time.sleep(1)
     via, reply = None, None
     if row and not frame_of(row):
         # A markdown-only tree has no frames, so the pointer cannot rest on the row: its menu's Unpin Workspace,
