@@ -367,6 +367,8 @@ struct Fake {
     estimated: Vec<(usize, String)>,
     /// The progress lines the run said ([`Runner::say`]).
     said: Vec<String>,
+    /// The steps the run said it began ([`Runner::step_begins`]), with when.
+    began: Vec<(String, u128)>,
     /// The answer to a stuck machine's look (`fresh::LOOK`), which takes no time and no scripted answer; None:
     /// the exec route refuses it.
     look: Option<Ran>,
@@ -403,6 +405,7 @@ impl Fake {
             until: None,
             estimated: Vec::new(),
             said: Vec::new(),
+            began: Vec::new(),
             look: None,
             looked: Vec::new(),
         }
@@ -488,6 +491,9 @@ impl Runner for Fake {
     }
     fn say(&mut self, line: &str) {
         self.said.push(line.to_owned());
+    }
+    fn step_begins(&mut self, step: &str, at_ms: u128) {
+        self.began.push((step.to_owned(), at_ms));
     }
     fn pause(&mut self, duration: Duration) {
         self.paused += duration;
@@ -4428,4 +4434,25 @@ fn a_refused_effort_sends_nothing_and_names_the_chat() {
     assert!(message.contains("unknown value turbo") && message.contains("sess-1"), "{message}");
     assert_eq!(error["details"]["answer"]["session_id"], "sess-1");
     assert_eq!(fake.ran.len(), 3, "no send after the refusal: {:?}", fake.ran);
+}
+
+/// A start that stalls in one step says each step as it begins (the last one said is where it stalled, for a caller
+/// that kills it), and its deadline names that step (`details.stopped_at`, the message), never only that time ran
+/// out (Leo: "WE CANNOT AFFORD TO BE UNRELIABLE WHEN STARTING FUCKING WORK").
+#[test]
+fn a_start_that_stalls_names_the_step_it_stalled_in() {
+    let mut fake = Fake::new(vec![signed_in(), started()]);
+    fake.costs.push(("start-session", Duration::from_secs(900)));
+    let asked = request(&["--prompt", "x", "--name", "py-new", "--timeout", "40"]);
+    let Outcome::Failed { error, exit } = run(&mut fake, &asked) else { panic!("{:?}", fake.ran) };
+    assert_eq!((error["code"].as_str(), exit), (Some("cloud.start_pending"), 75), "{error}");
+    let stopped = &error["details"]["stopped_at"];
+    assert_eq!(stopped["step"], "cloud start-session", "{error}");
+    assert_eq!(stopped["at_ms"], 5000, "{error}");
+    assert_eq!(stopped["running_ms"], 35000, "{error}");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.ends_with("(stopped in `cloud start-session`, 35s into it)"), "{message}");
+    let began: Vec<&str> = fake.began.iter().map(|(step, _)| step.as_str()).collect();
+    assert_eq!(began, ["cloud list-machines", "cloud start-session"]);
+    assert_eq!(fake.began[1].1, 5000);
 }
