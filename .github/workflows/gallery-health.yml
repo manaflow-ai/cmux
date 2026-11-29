@@ -134,6 +134,7 @@ jobs:
             /Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Tunables/MetricTunables.swift
             /Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift
             /web/data/model-catalog/
+            /web/services/upstreamError.ts
             /release-notes/next/highlights/
             /first-party-apps/*/preview/scenes.json
             scripts/ci/toolchain-r2.sh
@@ -249,6 +250,7 @@ jobs:
             /Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Tunables/MetricTunables.swift
             /Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift
             /web/data/model-catalog/
+            /web/services/upstreamError.ts
             /release-notes/next/highlights/
             /first-party-apps/*/preview/scenes.json
             scripts/ci/toolchain-r2.sh
@@ -491,6 +493,7 @@ jobs:
             /Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Tunables/MetricTunables.swift
             /Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift
             /web/data/model-catalog/
+            /web/services/upstreamError.ts
             /release-notes/next/highlights/
             /first-party-apps/*/preview/scenes.json
             scripts/ci/toolchain-r2.sh
@@ -777,11 +780,11 @@ jobs:
             bases+=(--base "$RUNNER_TEMP/health/base/$pass/health.json")
           done
           rc=0
-          python3 "$classify" gallery --head "$head" "${bases[@]}" \
+          python3 "$classify" gallery --head "$head" ${bases[@]+"${bases[@]}"} \
             --base-name "base ${BASE_SHA:0:12}" --annotate | tee "$RUNNER_TEMP/verdict.txt" || rc=$?
           grep -v '^::' "$RUNNER_TEMP/verdict.txt" >> "$GITHUB_STEP_SUMMARY" || true
           # Every standing red (red on the base too) by name, so a red this run excuses is never hidden.
-          standing=$(python3 "$classify" gallery --head "$head" "${bases[@]}" --json | jq -r '.shared[]' 2>/dev/null) || true
+          standing=$(python3 "$classify" gallery --head "$head" ${bases[@]+"${bases[@]}"} --json | jq -r '.shared[]' 2>/dev/null) || true
           if [ -n "$standing" ]; then
             { echo; echo "Standing reds (red on base ${BASE_SHA:0:12} too, not failed here): $(grep -c . <<<"$standing")"
               sed 's/^/- /' <<<"$standing"; } >> "$GITHUB_STEP_SUMMARY"
@@ -820,7 +823,7 @@ jobs:
           name: gallery-reds-${{ matrix.shard }}
           path: ${{ runner.temp }}/reds
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 3
 
       - name: Fail past the case budget
         if: ${{ !cancelled() && steps.cap.outcome == 'failure' }}

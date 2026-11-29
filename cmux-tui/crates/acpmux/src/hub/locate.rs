@@ -285,8 +285,18 @@ impl Hub {
             self.indexed_live_sessions().iter().map(|s| self.session_summary(s)).collect()
         };
         if !own_only {
+            // A hub move keeps the chat's id, so a peer's or the hub's row with the id of a chat
+            // live here is the copy it left there (or one still arriving): that machine's next
+            // heartbeat drops it, and until then the chat here is the one a key names. Without
+            // this, a bare id right after a move back named two live chats and every control
+            // command refused it as ambiguous (2026-11-29 00:52Z: each return's purge exited 2).
+            let here: std::collections::HashSet<String> =
+                self.live_session_handles().iter().map(|s| s.id.clone()).collect();
             let open = |r: &RemoteSession| !r.summary.closed();
-            self.visit_remote_sessions(|r| (closed || open(r)) && keep(r), |row| v.push(row));
+            self.visit_remote_sessions(
+                |r| (closed || open(r)) && keep(r) && !here.contains(&r.receipt.mux_session_id),
+                |row| v.push(row),
+            );
         }
         super::session_pages::sort_session_summaries(&mut v);
         v

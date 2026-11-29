@@ -84,7 +84,7 @@ fn a_cloud_card_says_edits_sync_back_and_the_machine_grows_and_ends_with_its_num
     assert!(text.contains("browser pane"), "{text}");
     assert!(text.contains("GitHub repository"), "{text}");
     assert!(text.contains("details: `cmux capabilities`"), "{text}");
-    let numbers = "This machine now: 4 vCPU, 8.2 GB RAM, 41 GB disk free of 64 GB, no GPU. Tools on PATH: git, node, cargo.";
+    let numbers = "This machine now: 4 vCPU, 8.2 GB RAM, 64 GB disk, no GPU. Tools on PATH: git, node, cargo.";
     assert!(text.contains(numbers), "{text}");
     // The numbers come last, so a prompt cache keeps everything before them.
     let last = text.lines().rev().nth(1).unwrap();
@@ -92,6 +92,23 @@ fn a_cloud_card_says_edits_sync_back_and_the_machine_grows_and_ends_with_its_num
     let auto = render(&facts(Place::AutoCloud), &enabled(Place::AutoCloud, &all), &no_forks());
     assert!(auto.starts_with("<where-you-are>\nYou're on cmux AutoCloud"), "{auto}");
     assert!(auto.contains("edits sync back to the Mac"), "{auto}");
+}
+
+/// Two chats on one machine get byte-identical cards when only disk free moved, so a warm
+/// account's prompt cache holds the whole system prompt for a new chat's first turn (it read 0
+/// tokens when the card carried "107 GB disk free" in one chat and "105 GB" in the next).
+/// `cmux machine info` still prints disk free.
+#[test]
+fn the_card_is_the_same_when_only_disk_free_changes() {
+    let all = servers(&[agent_tools::CMUX_SERVER, crate::acpmux_mcp_names::SERVER_NAME]);
+    let caps = enabled(Place::Cloud, &all);
+    let one = render(&facts(Place::Cloud), &caps, &no_forks());
+    let fuller = MachineFacts { disk_free_bytes: Some(39_000_000_000), ..facts(Place::Cloud) };
+    assert_eq!(one, render(&fuller, &caps, &no_forks()));
+    assert!(!one.contains("disk free of"), "{one}");
+    assert!(fuller.line().contains("39 GB disk free of 64 GB"), "{}", fuller.line());
+    let bigger = MachineFacts { disk_total_bytes: Some(128_000_000_000), ..facts(Place::Cloud) };
+    assert_ne!(one, render(&bigger, &caps, &no_forks()), "a resized disk still shows");
 }
 
 /// Only what is enabled for the chat: no computer use without its server, no Cloud-only lines

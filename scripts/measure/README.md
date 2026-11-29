@@ -1,5 +1,25 @@
 # Measurement harnesses
 
+## Cold inbox deadline receipt
+
+`cold-batch-runtime-receipt.py` checks a sanitized private-daemon capture after
+compaction warms a chat and the daemon restarts before its original batch deadline:
+
+```sh
+python3 scripts/measure/cold-batch-runtime-receipt.py evidence.json \
+  --run-start-ms RUN_START_MS --session MUX_UUID --acp-session ACP_UUID \
+  --marker fyi-A --marker fyi-B
+```
+
+It requires binary identity and ancestry, a real 60–300 second batch-open event,
+completed compaction, warm usage, a restart before that deadline and one timer-only
+delivery of both gathered FYIs at the original deadline. An ordinary FYI flush,
+an unrelated wake, or a reopened window cannot pass. Exit 0 is PASS, 1 is FAIL,
+2 is INCOMPLETE; truncated captures cannot prove a missed deadline.
+This measures daemon scheduling with a controlled ACP agent, not model quality,
+token savings or the person's installed app. Never publish raw listener/MCP config.
+Fixtures: `python3 scripts/measure/tests/cold-batch-runtime-receipt.test.py`.
+
 Measurements now go through `scripts/bench/cmux-bench`: one entry point, one row schema (`cmux-bench/v1`), one ledger (the `bench-ledger` branch of cmuxterm-hq).
 
 - `cmux-bench list` shows the registered benches.
@@ -77,10 +97,12 @@ actions, including doctor refusal and terminal MCP denial.
 | workspace-factory | `workspace-factory.sh` (`workspace-factory/`, the `wsfactory` Rust factory) on a fleet Mac | A per-job throwaway workspace (APFS clone of a read-only seed) against today's cold and warm-slot step workspaces: start, build, cache hit, disk left behind. |
 | stress | `split-spring.sh --suite=stress` (`scripts/cmux-next/stress-bench.py`, `stress_load.py`; the cli angle runs `scripts/stress-cli-socket-api.py`) on the exclusive bench worker | The app under extreme stress, one angle per launch (cpu/thread starvation, many streaming mock chats with long transcripts, many workspaces with output floods, CLI/socket flood, memory past RAM into swap): frame p50/p95, dropped frames, input latency, daemon RTT, app CPU, footprint, hangs, baseline and stress window each. |
 | dev-loop | `dev-loop-ceiling.sh` (`dev-loop/<loop>.sh`, `dev-loop/bound.py`) on a fleet Mac | Edit to running for web swap, daemon restart, Swift inject and the startup loop, each over its simulated stage-floor bound; worst ratio (goal dev-loop-ceiling). |
+| app-try-plan | `app-try-plan.py` (hot-verify.py's snapshot(), the dir: source half of plan, in process, three arms alternated) on a fleet Mac or any checkout | The plan phase of a repeat `cmux app try dir:` of an unchanged tree: a throwaway index copy, the kept one with a bare `add -A`, and the kept one with status naming the paths (goal team-dev-build-is-swap). |
 | agent-class-duress | `agent-class-duress.sh` (`agent-class-duress/work.c`, `spin.c`, `probe.c`) on a fleet Mac | An agent's tool loop (parallel CPU work plus uncached reads) idle, at 80% and at full load from default-priority threads, in background class (the old static default) and at the dynamic class's normal tier; and the dynamic controller's own reading per load (busy, interactive-thread lateness, share of seconds it would demote). |
 | coord-sim | `coord-sim-linux.sh` (crate `cmux-tui/crates/coord-sim`) on Linux CI; also the perf cron's coord-sim part | Several synthetic coordinator chats at once into a release acpmux: event delivery p50/p95/p99, lost and duplicated events, attach and first paint under load, history paging, prompt ack and echo, daemon RSS and its slope, memory and CPU per chat. |
 | projection-way-back | `a_bench_of_bring_back` (`cmux-tui/crates/cmux-tui/tests/link_project_back.rs`) on Linux CI | Bring Back of a projected folder against today's pull (`seed pull --or-copy`) at N files and 50 edits, over a 50 ms RTT link; the plan step and the pure plan's cost. |
 | app-stream-bytes | `app-stream-bytes.sh` (`cmux-tui/crates/acpmux/tests/app_stream_bytes.rs`) | Bytes a second acpmux sends the app's chat panes while chats stream, by kind, shown and hidden panes apart, and its CPU. |
+| overload-duress | `overload-duress-bench.py` (the stand-in agent's capacity storm, `tests/fake_agent.py` FAKE_CAPACITY_FILE) anywhere acpmux runs, in throwaway homes | RFD 0205 duress: N chats cut by a capacity storm, then a pool outage, a daemon SIGKILL mid-wait, or a VM hibernate (every process of the home SIGSTOPped); share of chats whose cut turn completes by itself, stranded count, time to resume. |
 | pane-compile | `pane-compile-ab.mjs` (a pane built by `build-agent-pane-web.sh --out`) in headless Chrome on any Linux host | The agent pane's JS compile before first paint, cold and with a warm V8 code cache: FCP, main-thread compile ms and count, streaming parse, code cache deserializations. |
 | projection-scale | `projection-scale/measure.py` (Linux, any host; `--import rows.jsonl`) | RFD 0065's matrix on one harness: a projection's serve, link and mount, then cold and warm `find`, `rg` and `git status` (seconds, bytes down, asks), and git clone options against a local `git daemon` (depth 1, blob:none, sparse, `.git`-only zstd archive, overlay), with projected seconds per RFD 0067 link profile. |
 | chief-latency | `chief-latency.sh` (`Native/OptChat/optchat-chief/measure/chief_driver.py --scenario latency`, `chief_latency.py`) on a fleet Mac, real model through SR2 | A scratch Chief built at two refs, alternating rounds of 15 typical asks (trivial, memory, tool, long reply, one and two subagents, a view rebuild): input tokens of each turn's first request and of every request, first token (warm, cold), turn p50/p90, cold share, refused sends, and a before/after markdown table for a PR body. |
@@ -96,6 +118,8 @@ actions, including doctor refusal and terminal MCP denial.
 |---|---|---|---|---|
 | `dev-loop-ceiling.sh` | Runs each `dev-loop/<loop>.sh` on one Mac, then `dev-loop/bound.py` (dev-loop bench). | goal dev-loop-ceiling | 2026-11-21 | active |
 | `dev-loop/bound.py` | Each loop's p50 over the Monte Carlo critical path of its stage floors; writes report.json. | goal dev-loop-ceiling | 2026-11-21 | active |
+| `app-try-plan.py` | Times hot-verify.py's snapshot() of the checkout itself, throwaway vs kept index copy vs status-led add (app-try-plan bench). | goal team-dev-build-is-swap | 2026-11-28 | active |
+| `app-try-apply.py` | Times a repeat `app try dir:`'s web apply of an unchanged tree: key hash plus bundle copy vs the kept tree id. | goal team-dev-build-is-swap | 2026-11-29 | active |
 
 ## Launch and update
 
@@ -152,6 +176,7 @@ actions, including doctor refusal and terminal MCP denial.
 | `omnibar-click.sh` | Omnibar mouse-down to the frame that shows focus. | - | 2026-10-27 | active |
 | `hover-preload.sh` | Pointer sweep over sidebar rows: hover preload wakes and cost. | - | 2026-11-07 | active |
 | `chat-open.sh` | Sidebar click to first content for a chat. | - | 2026-11-03 | active |
+| `chat-open-nightly.sh` | Read-only readback of an installed NIGHTLY on a fleet Mac: its commit, 24 h of `chat-open` lines (painted ms, not loaded in 10 s with `last_step`), the loading view's give-up lines, "cannot reach acpmux" by hour, and acpmux's read of each chat's last turn (10 s cap). Writes `artifacts/chat-open-nightly.{json,md}`. | Leo 2026-11-28, "it mostly just doesnt load" | 2026-11-29 | active |
 | `action-trace.sh` | Each user action's spans (launch, send to first token paint, chat switch, new chat) against its speed-of-light floor, from the daemon's Chrome trace (`CMUX_TRACE_FILE`): the trace JSON and one `ACTION-GAP name dur_us floor_us gap_us` line per span; `--burn=N` for duress. | Leo 2026-11-25, speed of light | 2026-11-25 | active |
 | `pane-compile-cef.sh` | Whether the agent pane's ES-module code cache is consumed on a reload in cmux NEXT's CEF, its compiles and FCP (`--build-at=SHA` per arm). | - | 2026-11-23 | active |
 | `pane-compile-cef-ab.sh` | Both arms of the pane-compile A/B (`--before=SHA --after=SHA`) built and measured in one step on one Mac, interleaved; `ab.json` holds each arm's medians. | - | 2026-11-26 | active |
@@ -167,6 +192,7 @@ actions, including doctor refusal and terminal MCP denial.
 | `perf-10x-daemon.sh` | Request latency of a headless cmux-tui (raw, 10 clients, CLI). | perf-10x | 2026-10-18 | active |
 | `app-stream-bytes.sh` | Bytes a second acpmux sends the app's chat panes by kind, and its CPU (bench app-stream-bytes). | CMUX-571 | 2026-11-16 | active |
 | `perf-10x-settings.sh` | Settings page render cost over the mock provider in bun and jsdom. | perf-10x | 2026-11-11 | active |
+| `clickthrough.sh` | The click-through check (`scripts/cmux-next/clickthrough-live.py`) on a tagged build: picks that stick, and chat switches that are fast, never blank and never shift (live check). | ask-184fd85d1e | 2026-11-28 | active |
 | `terminal-cmd-click.sh` | Cmd-click in a terminal: no main-thread stall over 50 ms (live check). | cx-7xss | 2026-10-24 | active |
 | `terminal-throughput.sh` | 200 MB burst through a NEXT terminal and through a standalone terminal. | CMUX-571 | 2026-11-13 | active |
 | `terminal-throughput-quick.sh` | The same burst on any Mac in about a minute: an installed NEXT (a side copy of the NIGHTLY) and an installed Ghostty, no build or slot. | CMUX-571 | 2026-11-23 | active |
@@ -324,6 +350,7 @@ actions, including doctor refusal and terminal MCP denial.
 | `rust-test-bench.sh` | One cmux-tui Rust test run alone on an idle Mac. | - | 2026-11-01 | active |
 | `rust-test-at-commits.sh` | One Rust test at a change's parent and at the change. | CMUX-571 | 2026-11-14 | active |
 | `swift-test-bench.sh` | One swift-test benchmark run alone. | - | 2026-10-29 | active |
+| `swift-test-ab.sh` | One Swift test's own number lines, base and head interleaved in one shared-class step: per-key p50, max, head/base ratio per pair and the pair spread (self-normalizing, no exclusive queue). | cmux#67572 | 2026-11-29 | active |
 | `bench-at-commits.sh` | One webviews bench against the pane source of other commits. | CMUX-571 | 2026-11-14 | active |
 | `structural-rebuild.sh` | Swift change that cannot be injected: time to a relaunched app. | - | 2026-11-10 | active |
 | `structural-rebuild.py` | Python driver for structural-rebuild.sh. | - | 2026-11-10 | active |
@@ -375,6 +402,7 @@ actions, including doctor refusal and terminal MCP denial.
 
 | name | what it measures | ticket / owner | last touched | status |
 |---|---|---|---|---|
+| `ci-identical-reruns.py` | Runner-minutes in a window spent on a job whose (workflow, job, input key) had already passed earlier: the ceiling for skip-on-passed-key. Key: job_input_fingerprint, else tree SHA, else run id; reads the controller's timing feed, fleet jobs and run feed, no GitHub calls. | goal ci-runner-min-per-day-50k | 2026-11-25 | active |
 | `workspace-factory.sh` | Throwaway per-job workspace from a read-only seed vs today's step workspaces, one real SwiftPM prebuild (bench workspace-factory). | hq RFD 0005 | 2026-11-17 | active |
 | `workspace-factory` | `wsfactory`, the std-only Rust factory the script builds: seed publish/verify, create, destroy, reconcile. | hq RFD 0005 | 2026-11-17 | active |
 | `ci140-unmapped` | `unmapped.py`: PR job minutes the ci140 reuse measurement could not map to a head SHA, by reason, workflow, job and event, plus a minutes-weighted API sample of their real head SHAs: new head vs the same input as an earlier green. | goal ci-min-per-pr-140 | 2026-11-27 | active |
@@ -433,7 +461,7 @@ Retired in the cmux-bench PR: `fresh-home-launch-ab.sh` (same measurement as `ni
 - `nightly-cas-identity.sh`: a one-time byte proof for the warm nightly worker.
 - `hotkey-history.sh`: runs an action-catalog regression test, not a measurement; belongs with the tests.
 - `export-action-catalog-dump.sh`, `export-action-surfaces.sh`, `export-settings-artifacts.sh`: generators, not measurements; they fit better in a generators directory.
-- `update-e2e.sh`, `crash-gate.sh`, `stable-next-smoke.sh`, `terminal-cmd-click.sh`: correctness checks that run on the fleet, not measurements.
+- `update-e2e.sh`, `crash-gate.sh`, `stable-next-smoke.sh`, `terminal-cmd-click.sh`, `clickthrough.sh`: correctness checks that run on the fleet, not measurements.
 - `ci140-input-hash-repeats`: CI minutes spent on job runs whose declared inputs (router/step-table/workflow `paths`, else whole tree) hash the same as an earlier green run of the same job; read-only, needs the hq meter's `--save` records (goal ci-min-per-pr-140).
 
 Phone terminal deterministic work: `cmux-bench phone-speed` wraps the `phone-speed-icount` Linux PR gate; `--import LOG` records its six Callgrind instruction counts. Calibration and scope: [phone-speed](../bench/phone-speed/README.md).
