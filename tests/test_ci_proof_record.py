@@ -367,11 +367,14 @@ class Plan(unittest.TestCase):
         _, pins, _ = run([(0, "ok")], leased={"w1"})
         self.assertEqual(pins, ["w2"])
         # Any other failure is the PR's result, not a reason to move.
-        out, pins, _ = run([(1, "test failed: K1")])
+        out, pins, _ = run([(1, "step 0123456789abcdef running\ntest failed: K1")])
         self.assertEqual((pins, out["result"]), (["w1"], "fail"))
+        # A step the controller never took (no step id) did not run: `error`, still no move (cmux#65607).
+        out, pins, _ = run([(1, "controller HTTP 503")])
+        self.assertEqual((pins, out["result"]), (["w1"], "error"))
         # --pin-strict never falls back off its worker.
         out, pins, _ = run([(1, refusal)], strict=True, leased={"w1"})
-        self.assertEqual((pins, out["result"]), (["w1"], "fail"))
+        self.assertEqual((pins, out["result"]), (["w1"], "error"))
 
     def test_leased_hosts_reads_the_active_leases(self):
         done = mock.Mock(returncode=0, stdout=json.dumps(

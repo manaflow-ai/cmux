@@ -3,7 +3,9 @@
 //! ```text
 //! cmux-vmd --listen 127.0.0.1:7070 --token-file /etc/cmux-vmd/token \
 //!          [--root /var/lib/cmux-vmd] [--firecracker /usr/local/bin/firecracker] \
-//!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused]
+//!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--raw-guest-io]
+//!          [--forward-bind 127.0.0.1]   # where port forwards listen; loopback unless set
+//! cmux-vmd fleet fill|place VxG [--host NAME=ORIGIN]... [--registry PATH] ...   (see cmux_vmd::fleet)
 //! ```
 
 use std::path::PathBuf;
@@ -13,9 +15,13 @@ use cmux_vmd::host::{Config, Host};
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("fleet") {
+        return cmux_vmd::fleet::run(std::env::args().skip(2)).await;
+    }
     let mut cfg = Config::default();
     let mut listen = "127.0.0.1:7070".to_owned();
     let mut token_file: Option<PathBuf> = None;
+    let mut forward_bind: std::net::IpAddr = std::net::Ipv4Addr::LOCALHOST.into();
     let mut credproxy_rules: Option<PathBuf> = None;
     let mut credproxy_port: u16 = 7071;
     let mut args = std::env::args().skip(1);
@@ -34,9 +40,14 @@ async fn main() -> Result<()> {
             cfg.evict_paused = false;
             continue;
         }
+        // Files and exec output cross the vsock as raw bytes, not base64 in JSON (Config::raw_guest_io).
+        if flag == "--raw-guest-io" {
+            cfg.raw_guest_io = true;
+            continue;
+        }
         if flag == "-h" || flag == "--help" {
             println!(
-                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--credproxy-rules PATH] [--credproxy-port N]"
+                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--credproxy-rules PATH] [--credproxy-port N] [--forward-bind IP] [--raw-guest-io]\n       cmux-vmd fleet fill|place VxG ... (cmux-vmd fleet --help)"
             );
             return Ok(());
         }
@@ -54,6 +65,7 @@ async fn main() -> Result<()> {
             "--warm-slots" => cfg.warm_slots = value.parse()?,
             "--max-mem-mib" => cfg.max_mem_mib = value.parse()?,
             "--idle-pause-seconds" => cfg.idle_pause_seconds = value.parse()?,
+            "--forward-bind" => forward_bind = value.parse()?,
             "--dns" => cfg.dns = value.parse::<std::net::IpAddr>()?.to_string(),
             other => bail!("unknown flag {other}"),
         }
@@ -88,6 +100,10 @@ async fn main() -> Result<()> {
         });
     }
     let own = cmux_vmd::ownhost::OwnHost::open(std::sync::Arc::clone(&host)).await?;
-    axum::serve(listener, cmux_vmd::server::router(host, own, token)).await?;
+    axum::serve(
+        listener,
+        cmux_vmd::server::router_with_forward_bind(host, own, token, forward_bind),
+    )
+    .await?;
     Ok(())
 }
