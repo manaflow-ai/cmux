@@ -3,11 +3,13 @@
 //! ```text
 //! cmux-vmd --listen 127.0.0.1:7070 --token-file /etc/cmux-vmd/token \
 //!          [--root /var/lib/cmux-vmd] [--firecracker /usr/local/bin/firecracker] \
-//!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N] [--disk-reserve-mib N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--raw-guest-io]
+//!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N] [--disk-reserve-mib N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--edge] [--raw-guest-io]
 //!          [--block-smtp] [--conn-rate N] [--egress-mbit N] [--egress-pool IP,IP] [--quarantine-smtp N] [--quarantine-rate N]
 //!          [--forward-bind 127.0.0.1]   # where port forwards listen; loopback unless set
 //! cmux-vmd fleet fill|place VxG [--host NAME=ORIGIN]... [--registry PATH] ...   (see cmux_vmd::fleet)
 //! ```
+//!
+//! `--edge` serves edge rules (`crate::edge`): off by default.
 //!
 //! The abuse flags are all off by default; see `net::Limits` and the hq runbook
 //! `docs/cloud/autocloud-abuse-runbook.md`.
@@ -25,6 +27,7 @@ async fn main() -> Result<()> {
     let mut cfg = Config::default();
     let mut listen = "127.0.0.1:7070".to_owned();
     let mut token_file: Option<PathBuf> = None;
+    let mut edge = false;
     let mut forward_bind: std::net::IpAddr = std::net::Ipv4Addr::LOCALHOST.into();
     let mut credproxy_rules: Option<PathBuf> = None;
     let mut credproxy_port: u16 = 7071;
@@ -40,6 +43,11 @@ async fn main() -> Result<()> {
             continue;
         }
         // A full host refuses creates instead of writing its longest-paused machines to disk.
+        // Serve edge rules: a proxy that adds a rule's headers to a VM's calls to its domains.
+        if flag == "--edge" {
+            edge = true;
+            continue;
+        }
         if flag == "--no-evict-paused" {
             cfg.evict_paused = false;
             continue;
@@ -56,7 +64,7 @@ async fn main() -> Result<()> {
         }
         if flag == "-h" || flag == "--help" {
             println!(
-                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--disk-reserve-mib N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--credproxy-rules PATH] [--credproxy-port N] [--block-smtp] [--conn-rate N] [--egress-mbit N] [--egress-pool IP,IP] [--quarantine-smtp N] [--quarantine-rate N] [--forward-bind IP] [--raw-guest-io]\n       cmux-vmd fleet fill|place VxG ... (cmux-vmd fleet --help)"
+                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--disk-reserve-mib N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--edge] [--credproxy-rules PATH] [--credproxy-port N] [--block-smtp] [--conn-rate N] [--egress-mbit N] [--egress-pool IP,IP] [--quarantine-smtp N] [--quarantine-rate N] [--forward-bind IP] [--raw-guest-io]\n       cmux-vmd fleet fill|place VxG ... (cmux-vmd fleet --help)"
             );
             return Ok(());
         }
@@ -120,7 +128,9 @@ async fn main() -> Result<()> {
             }
         });
     }
-    let own = cmux_vmd::ownhost::OwnHost::open(std::sync::Arc::clone(&host)).await?;
+    let edge = if edge { Some(cmux_vmd::edge::Edge::open(&host.config().root)?) } else { None };
+    let own =
+        cmux_vmd::ownhost::OwnHost::open_with_edge(std::sync::Arc::clone(&host), edge).await?;
     axum::serve(
         listener,
         cmux_vmd::server::router_with_forward_bind(host, own, token, forward_bind),
