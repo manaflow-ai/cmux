@@ -50,6 +50,7 @@ import { experimentArm } from "../../../experiments/experiment";
 import { useExperimentSwitch } from "../../../experiments/switches";
 import { tickRanges } from "./tickWindow";
 import { drawTicksAfterPaint } from "./ticksFrame";
+import { showsChatSnapshot } from "../chatSnapshot/live";
 import { RailRows, tickRows, turnRows } from "./railRows";
 import { PromptHeads } from "../promptHeads";
 import { useThreadMinimapArm, setRailShow, useRailControl, useRailShow } from "../chatDisplay";
@@ -101,6 +102,7 @@ import { type Anchor, type TickRef, tickIndex, prependedBy } from "./threadMinim
 import { railEdge } from "./railSide";
 import { focusCameFromKey } from "../../../ui/focusModality";
 import { focusRoute } from "../../../ui/focusRoute";
+import { watchPress, type PressEnd } from "../../../ui/pressRelease";
 
 /// How long a step's scroll counts as under way for the next step, so repeats keep stepping.
 const STEP_PENDING_MS = STEP_MS + 150;
@@ -596,6 +598,9 @@ function ThreadMinimapView({
   /// scrolls under a still pointer, the hovered row is the one now under it.
   const pointerY = useRef<number | undefined>(undefined);
   const swallowClick = useRef(false);
+  /// Stops following the press (watchPress); the rail gone mid-press leaves no listener behind.
+  const stopPress = useRef<() => void>(undefined);
+  useEffect(() => () => stopPress.current?.(), []);
   /// The scroller's offset as of its last scroll event. The transcript hands `scrollTop` down a
   /// frame or two late (React schedules a scroll's render), so the band of lit rows read it here
   /// instead and follows the reader on the scroll's own frame.
@@ -1479,8 +1484,11 @@ function ThreadMinimapView({
     // arrive, and each commit paid that layout here (bench/chat-fast-scroll.bench.ts rail_click_paint).
     // In the frame the page is laid out once by then and the write only moves the list; a commit that
     // moves the band again before that frame replaces the pending place, so the list moves once a frame.
-    // With no frames to wait for (a DOM test's environment), the commit places it.
-    if (typeof requestAnimationFrame !== "function") {
+    // With no frames to wait for (a DOM test's environment), the commit places it. Under a relaunch's
+    // chat copy (chatSnapshot/live.ts) the commit places it too: no frame of the live page shows, and
+    // the swap waits for the live rail to sit where the copy's does, so the frame's wait held the swap
+    // a frame on every relaunch (bench/first-load-after-restart.bench.ts).
+    if (typeof requestAnimationFrame !== "function" || showsChatSnapshot()) {
       place();
       return;
     }
@@ -1617,10 +1625,20 @@ function ThreadMinimapView({
   /// ticks with the transcript's newest message and the next about 200 more (bench/chat-open.bench.ts
   /// PROFILE=1), so the open waited on the rail. Until the frame after a chat's first commit, the list
   /// is one spacer as tall as every row, so the rail keeps its size and nothing moves when they come.
-  const [ticksFor, setTicksFor] = useState<{ sessionId?: string } | undefined>(undefined);
+  /// Under a relaunch's chat copy (chatSnapshot/live.ts) the live pane is not on screen, and the swap
+  /// waits for the live rail's ticks to match the copy's (swapDiff.ts `tick-first`): waiting a paint
+  /// for them there held the swap about 100 ms (bench/first-load-after-restart.bench.ts), so they draw
+  /// in that commit.
+  const [ticksFor, setTicksFor] = useState<{ sessionId?: string } | undefined>(() =>
+    showsChatSnapshot() ? { sessionId } : undefined,
+  );
   const ticksDrawn = ticksFor !== undefined && ticksFor.sessionId === sessionId;
   useEffect(() => {
     if (ticksDrawn) return;
+    if (showsChatSnapshot()) {
+      setTicksFor({ sessionId });
+      return;
+    }
     return drawTicksAfterPaint(() => setTicksFor({ sessionId }));
   }, [ticksDrawn, sessionId]);
   const drawnKey = ticksDrawn ? `drawn ${drawn.join(" ")}` : "none";
@@ -1697,17 +1715,18 @@ function ThreadMinimapView({
     const index = Math.floor((clientY - node.getBoundingClientRect().top + node.scrollTop) / rowPitch);
     return Math.max(0, Math.min(turns.length - 1, index));
   };
-  const endScrub = (event: React.PointerEvent<HTMLElement>) => {
+  /// Ends the press `state` on `node` (watchPress: its pointerup, also a release the page never heard).
+  const endScrub = (state: NonNullable<typeof scrub.current>, node: HTMLElement, how: PressEnd) => {
+    stopPress.current = undefined;
+    if (scrub.current !== state) return;
     pressing.current = false;
-    const state = scrub.current;
     scrub.current = undefined;
-    if (!state?.moved) return;
+    if (!state.moved) return;
     // The click a drag ends with never jumps. The next press clears it, not a timer: a slow frame
     // can run a timer between the pointerup and its click.
-    swallowClick.current = true;
+    if (how === "up" || how === "cancel") swallowClick.current = true;
     setScrubbing(false);
-    if (event.currentTarget.hasPointerCapture?.(state.pointer))
-      event.currentTarget.releasePointerCapture(state.pointer);
+    if (node.hasPointerCapture?.(state.pointer)) node.releasePointerCapture(state.pointer);
   };
   const browsing = railBrowsing.current && railBrowsing.current.sessionId === sessionId;
   const fades = railFades(browsing ? undefined : onScreen, turns.length, height, listTop, rowPitch);
@@ -1903,20 +1922,15 @@ function ThreadMinimapView({
               swallowClick.current = false;
               const state = { pointer: event.pointerId, y: event.clientY, moved: false };
               scrub.current = state;
-              // A press released off the rail (before it moved far enough to capture the pointer) sends
-              // its pointerup elsewhere: the window sees it bubble (after the list's own, which ends a drag)
-              // and ends the press, so a later hover cannot scrub.
-              const page = event.currentTarget.ownerDocument.defaultView ?? window;
-              const released = () => {
-                page.removeEventListener("pointerup", released);
-                page.removeEventListener("pointercancel", released);
-                if (scrub.current !== state) return;
-                scrub.current = undefined;
-                pressing.current = false;
-                if (state.moved) setScrubbing(false);
-              };
-              page.addEventListener("pointerup", released);
-              page.addEventListener("pointercancel", released);
+              // The press ends wherever it is released: on the rail, off it (before it moved far enough
+              // to capture the pointer), or where the page never hears it (over another window, or
+              // after the window lost focus), so a later hover cannot scrub.
+              const node = event.currentTarget;
+              stopPress.current?.();
+              stopPress.current = watchPress(node.ownerDocument, {
+                pointerId: event.pointerId,
+                end: (how) => endScrub(state, node, how),
+              });
             }}
             onPointerMove={(event) => {
               pointerY.current = event.clientY;
@@ -1952,8 +1966,6 @@ function ThreadMinimapView({
               setCardRow(index);
               jump(index, "scrub");
             }}
-            onPointerUp={endScrub}
-            onPointerCancel={endScrub}
           >
             <TickList
               ticks={ticks}

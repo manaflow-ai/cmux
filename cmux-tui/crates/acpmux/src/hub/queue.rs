@@ -1662,6 +1662,23 @@ impl Hub {
         }
     }
 
+    /// [`Self::resume_queues`] for one chat that came or woke here (a move's finish, an auto
+    /// move's activate): its queue goes on, and the agent pairs' drains. Constant in the
+    /// daemon's chats once the queues were resumed: the whole pass inside a move's freeze took
+    /// 174 ms at p95 on the super-highway ring (2026-11-29 08:10Z window), on lane VMs holding
+    /// hundreds of chats. Before that it is the whole pass, as it always was.
+    pub(super) fn resume_queue_of(self: &Arc<Self>, session: &Arc<Session>) {
+        if !self.queues_resumed.load(Ordering::SeqCst) {
+            self.resume_queues();
+            return;
+        }
+        self.resume_agent_pair_drains();
+        let loaded = session.log_load.lock().unwrap_or_else(|e| e.into_inner());
+        if *loaded {
+            self.resume_restored(std::slice::from_ref(session));
+        }
+    }
+
     /// Runs `sessions`' restored prompts not started yet (each once: its `resume` mark). A chat
     /// in a privacy-protected folder that no client shows waits for the person instead
     /// (`protected_hold.rs`).
@@ -1697,6 +1714,8 @@ impl Hub {
             }
             // Agent messages a failed turn held before the restart go in again by themselves.
             self.retry_held_agent_messages(session);
+            // Subagents a restart cut off from their retry wait get their next attempt planned.
+            self.rearm_subagent_retries(session);
             self.start_restored(session);
         }
     }

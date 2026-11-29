@@ -1,9 +1,11 @@
 usage: cmux chat [--on TARGET] [--environment ENV] [--harness HARNESS] [--model MODEL]
                  [--effort EFFORT] [--mode MODE] [--brief FILE] [--done-merged TEXT]
                  [--done-in-nightly TEXT] [--done-readback TEXT]
-                 [--account ACCOUNT] [--make-room] [--no-focus]
+                 [--account ACCOUNT] [--make-room] [--no-focus] [--topic TOPIC]
+                 [--fallback TARGET[,TARGET...]] [--place-timeout DURATION]
                  [--cwd DIR | --from-folder DIR | --no-folder] [--repo URL] [--name NAME]
-                 [--attach FILE]... [-w] [--timeout DURATION] [--json] [[--prompt] TEXT]
+                 [--attach FILE]... [-w] [--timeout DURATION] [--dry-run] [--json]
+                 [[--prompt] TEXT]
 
 Starts an agent chat, right here (or in Cloud when this machine is busy) unless --on
 names another target:
@@ -30,6 +32,17 @@ names another target:
                      The answer's session_id is HOST/NAME: `cmux chat send HOST/NAME TEXT`,
                      `cmux chat wait HOST/NAME`
   CMUX_ON=TARGET names the target when --on is absent.
+  --fallback TARGET[,TARGET...]
+                     Where the chat goes, in order, when its own target cannot take
+                     it: anything --on takes (a MACHINE, vm:new, vm:NAME, here); repeat
+                     for more. A start that answers cloud.start_pending (asked again on
+                     its own machine) or chat.settings_refused (asked again where it
+                     was) is retried up to 3 times first. The answer's placement and
+                     attempts name where it landed and every try; exit 1
+                     (chat.unplaced) when no target took it
+  --place-timeout DURATION
+                     The bound on all of those attempts together (default 120s);
+                     past it, exit 3 (chat.place_timeout)
   On a Pro, Max or Team plan a Cloud chat (--on cloud, vm, vm:new or vm:ID, with a
   prompt and none of --cwd, --from-folder, --no-folder, --environment, --wait,
   --timeout or --timings) starts here at once while its machine starts, then
@@ -67,7 +80,11 @@ names another target:
                      git URL (GitLab's too), @REF for a branch, tag or commit. Cloned
                      with your git into ~/cmux/repos/HOST/OWNER/NAME, or --cwd DIR;
                      a clone of it already there is used as it is
-  --name NAME        The chat's name (a chat here)
+  --name NAME        The chat's name, here or on a Cloud VM (the VM's own name is
+                     --on vm:NAME or vm:new:NAME); a name another chat on that VM
+                     holds is refused
+  --force            With --name on a Cloud VM: take the first free NAME-2 to NAME-9
+                     when another chat there holds NAME
   --prompt TEXT      A first prompt (`-` reads it from stdin); a Cloud chat needs one
   --brief FILE       The first prompt, read from FILE (instead of --prompt); a missing
                      or empty file starts nothing. The prompt ends with a typed
@@ -75,6 +92,8 @@ names another target:
   --account ACCOUNT  A Cloud chat starts only in this account (user:ID or team:ID)
   --make-room        A Cloud chat at your machine limit pauses an idle VM first
   --no-focus         A Cloud chat's tab opens without taking focus
+  --topic TOPIC      The chat claims the address topic:TOPIC as it starts, here, on a
+                     peer or in Cloud: send to topic:TOPIC to reach it
   --done-merged TEXT, --done-in-nightly TEXT, --done-readback TEXT
                      The done-when's clauses (what merged ends the work, whether it
                      must reach the nightly app, who gets the readback); a clause
@@ -85,6 +104,10 @@ names another target:
                      (--json always has it as stages)
   --timeout DURATION How long --wait waits: 30s, 5m, 1h (a bare number is seconds;
                      default 15m, at most 4h)
+  --dry-run          Start nothing: print the target, the machine, the folder, the
+                     harness and the command the start would run (--json: one object
+                     with dry_run: true). The route is read as the start reads it and
+                     every argument is checked; nothing is cloned, copied or sent
 
 EXAMPLES
   cmux chat 'Summarize README.md'
@@ -102,6 +125,7 @@ EXAMPLES
                                             (the same start, by agents chat new's name)
   cmux chat --on vm:dev --cwd /home/cmux/work --prompt 'Run the tests' --json
   cmux chat --on auto --brief brief.md --done-merged 'cmux#123 merged' --done-readback me
+  cmux chat --on cloud --dry-run 'Run the tests'   (where it would run; nothing starts)
 
 With --wait the answer has session_id, workspace_id, tab_id and reply, here
 and in Cloud; on another machine (--on MACHINE), session_id and reply. The chat goes on with cmux chat send TEXT --wait, cmux chat wait

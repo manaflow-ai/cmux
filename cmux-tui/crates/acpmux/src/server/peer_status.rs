@@ -115,6 +115,13 @@ pub(crate) async fn host_health_with(
     // What `_acpmux/autocloud_enroll` saved wins over the settings key (`Enrollment::resolve`).
     let saved = hub.config.read().await.auto_cloud_enroll.clone();
     v.set("autoCloud", json!(crate::autocloud_enroll::report_now(saved.as_ref())));
+    // A Claude session started here from another machine would fail at create with no sign-in
+    // (`claude_cloud_auth::remote_sign_in_missing`): said only when so, so an older reader and a
+    // host that can run one read the same. The automatic pick leaves the host out of a Claude
+    // start (`placement::claude_signin_refusal`).
+    if crate::claude_cloud_auth::remote_sign_in_missing_here() {
+        v.set("signIn", json!({"claude": {"remote": false}}));
+    }
     // What the machine health loop found wrong and could not fix
     // (`machine_health.rs`); none on a machine without the loop.
     if let Some(problems) = super::machine_health::problems().await {
@@ -250,6 +257,15 @@ async fn peer_row(hub: &Hub, listed: &Value) -> Value {
         // Listed as connected through the hub: it is up, only this machine has no link of its own to ask.
         if listed["state"] == "connected" && listed["via"] == "hub" {
             row.set("via", json!("hub"));
+            return row;
+        }
+        // Its link closed because nothing used it (`peer_demand.rs`): no outage, no failed
+        // attempt. It reads idle, not unreachable, and reconnects on use.
+        if listed["state"] == "idle" {
+            row.set("idle", json!(true));
+            row.set("error", json!(format!(
+                "idle: no link open because nothing used it; it reconnects on use (`{NEXT} {name}` checks it now)"
+            )));
             return row;
         }
         let why = listed["error"].as_str().unwrap_or("not connected");
