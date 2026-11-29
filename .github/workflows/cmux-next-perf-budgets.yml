@@ -359,6 +359,7 @@ jobs:
       step_minutes: ${{ steps.plan.outputs.step_minutes }}
       job_minutes: ${{ steps.plan.outputs.job_minutes }}
       frame_pacing: ${{ steps.plan.outputs.frame_pacing }}
+      harness_parity: ${{ steps.plan.outputs.harness_parity }}
       # The one place the Linux parts' runner label is computed: every linux leg runs on it, and its rows carry it as
       # their host (rows are compared only within one runner class). A part measures the machine it runs on, so it
       # takes a one-job VM of one machine type (cmuxterm-hq runner_pool.py PERF_JIT_LABEL: n2d-standard-8, on-demand,
@@ -795,6 +796,17 @@ jobs:
           set -euo pipefail
           gh workflow run cmux-next-frame-pacing.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next -f ref=feat-cmux-next
           echo "Started the frame-pacing bench on feat-cmux-next." >> "$GITHUB_STEP_SUMMARY"
+
+      # The acpmux harness parity gate (cmux#65869), once a day: it waits in the fleet's exclusive queue on its own.
+      - name: Start the acpmux harness parity gate on feat-cmux-next
+        if: ${{ !cancelled() && needs.plan.outputs.harness_parity == 'true' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh workflow run acpmux-harness-parity-nightly.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next
+          echo "Started the acpmux harness parity gate on feat-cmux-next." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Save the state for the next tick
         if: ${{ steps.report.outputs.changed == 'true' }}
