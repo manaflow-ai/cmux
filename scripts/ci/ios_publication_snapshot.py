@@ -19,7 +19,7 @@ ASC = "https://api.appstoreconnect.apple.com/v1/"
 GITHUB = f"https://api.github.com/repos/{REPO}/"
 GRAPHQL = "https://api.github.com/graphql"
 OBJECT_QUERY = ("query($expression: String!) { repository(owner: \"manaflow-ai\", name: \"cmux\") "
-                "{ object(expression: $expression) { oid } } }")
+                "{ object(expression: $expression) { ... on Commit { oid } } } }")
 SOURCE = re.compile(r"\bfeat-cmux-next ([0-9a-f]{10,40})\b")
 YOLO_SOURCE = re.compile(r"^cmux-next iPhone[^\r\n]* YOLO, feat-cmux-next [0-9a-f]{10,40}"
                          r" \+ (?:#[0-9]+ )+\(([0-9a-f]{10,40})\)\. Internal testers only\.$")

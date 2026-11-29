@@ -203,6 +203,13 @@ class OperationTests(unittest.TestCase):
         builds.assert_not_called()
 
 
+def headers(name, value):
+    import email.message
+    message = email.message.Message()
+    message[name] = value
+    return message
+
+
 class ReaderTests(unittest.TestCase):
     def test_one_bounded_availability_query(self):
         reader = publication.Reader("asc-secret", "github-secret")
@@ -234,13 +241,13 @@ class ReaderTests(unittest.TestCase):
         import urllib.error
         reader = publication.Reader("asc", "github")
         limited = urllib.error.HTTPError(publication.GITHUB + "commits/" + "a" * 12, 403, "Forbidden",
-                                         {"x-ratelimit-remaining": "0"}, io.BytesIO(b"{}"))
+                                         headers("X-RateLimit-Remaining", "0"), io.BytesIO(b"{}"))
         with patch.object(reader, "read", side_effect=limited), \
              patch.object(reader, "graphql", return_value={"data": {"repository": {"object": {"oid": "a" * 40}}}}) as graphql:
             self.assertEqual(reader.source("a" * 12), "a" * 40)
         self.assertEqual(graphql.call_args.args[1], {"expression": "a" * 12})
         forbidden = urllib.error.HTTPError(publication.GITHUB + "commits/x", 403, "Forbidden",
-                                           {"x-ratelimit-remaining": "17"}, io.BytesIO(b"{}"))
+                                           headers("X-RateLimit-Remaining", "17"), io.BytesIO(b"{}"))
         with patch.object(reader, "read", side_effect=forbidden), patch.object(reader, "graphql") as graphql:
             with self.assertRaises(urllib.error.HTTPError):
                 reader.source("a" * 12)
