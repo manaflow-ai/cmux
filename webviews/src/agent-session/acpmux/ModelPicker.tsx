@@ -880,7 +880,13 @@ export function ModelPicker(props: ModelPickerProps) {
   // next prompt), else the running one. The menu opens on that same harness, lists its models and
   // checks no row of the harness being left: chip, rail and list never disagree (cmux#66540: a
   // switch from OpenCode drew "Claude Code" on the chip over OpenCode's tab with Beam Free checked).
-  const switchingTo = switching && !current?.ids.includes(switching.harness) ? switching : undefined;
+  // A switch the summary already runs (harnessSwitch.ts names the target as the chat's harness, with
+  // its picked model) draws that model: a launch profile folded into its family's tab
+  // ("Claude Code SR2 internal") is in no tab's ids, and drew its harness name until the session
+  // answered (#65875). Only a switch the summary does not name yet (a harness set up first) draws
+  // its target harness.
+  const switchingTo =
+    switching && switching.harness !== harness && !current?.ids.includes(switching.harness) ? switching : undefined;
   const switchEntry = switchingTo ? harnesses.find((entry) => entry.ids.includes(switchingTo.harness)) : undefined;
   const chipEntry = switchingTo ? switchEntry : current;
   const currentCloudUnavailable =
