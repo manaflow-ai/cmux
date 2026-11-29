@@ -457,47 +457,47 @@ pub(super) async fn prepare(
         None => NO_CONTROLLER.to_owned(),
         Some(ctl) => match ctl.marker(channel, paths.target).await {
             Err(why) => why,
-            Ok(marker)
-                if let Some(why) = feed
-                    .as_ref()
-                    .ok()
-                    .and_then(|f| f.revokes(&marker.sha256, Some(marker.commit.as_str()))) =>
-            {
-                format!("the marker names a revoked build ({why})")
-            }
-            Ok(marker)
-                if let Some(why) = feed
-                    .as_ref()
-                    .ok()
-                    .and_then(|f| newer_than_marker(f, &marker, paths.target)) =>
-            {
-                why
-            }
+            // The feed's word on the marker first: a revoked build, or one older than the feed's
+            // (plain `if let`: `if let` match guards are past the 1.91 MSRV).
             Ok(marker) => {
-                let picked = Picked {
-                    source: Source::Controller,
-                    marker_skipped: None,
-                    kept_installed: None,
-                };
-                let sha = marker.sha256.clone();
-                let from = Origin::Controller(ctl);
-                match choose(paths, fetch, &downloads, installed.as_deref(), &sha, from).await? {
-                    Ok(Some(step)) => {
-                        return Ok(Prepared::Ready(Plan {
-                            commit: marker.commit,
-                            sha256: sha,
-                            step,
-                            rd,
-                            picked,
-                            allow_downgrade,
-                            revoked_installed,
-                            tui_source,
-                            dir: downloads.join(&marker.sha256),
-                            lease,
-                        }));
+                let feed_ok = feed.as_ref().ok();
+                if let Some(why) =
+                    feed_ok.and_then(|f| f.revokes(&marker.sha256, Some(marker.commit.as_str())))
+                {
+                    format!("the marker names a revoked build ({why})")
+                } else if let Some(why) =
+                    feed_ok.and_then(|f| newer_than_marker(f, &marker, paths.target))
+                {
+                    why
+                } else {
+                    let picked = Picked {
+                        source: Source::Controller,
+                        marker_skipped: None,
+                        kept_installed: None,
+                    };
+                    let sha = marker.sha256.clone();
+                    let from = Origin::Controller(ctl);
+                    match choose(paths, fetch, &downloads, installed.as_deref(), &sha, from).await?
+                    {
+                        Ok(Some(step)) => {
+                            return Ok(Prepared::Ready(Plan {
+                                commit: marker.commit,
+                                sha256: sha,
+                                step,
+                                rd,
+                                picked,
+                                allow_downgrade,
+                                revoked_installed,
+                                tui_source,
+                                dir: downloads.join(&marker.sha256),
+                                lease,
+                            }));
+                        }
+                        Ok(None) => {
+                            return Ok(Prepared::RolledBackBefore(marker.commit, rd, picked));
+                        }
+                        Err(why) => why,
                     }
-                    Ok(None) => return Ok(Prepared::RolledBackBefore(marker.commit, rd, picked)),
-                    Err(why) => why,
                 }
             }
         },
