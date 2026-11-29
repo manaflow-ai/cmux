@@ -27,6 +27,15 @@ export function marginalRatio(metric: Metric, rungs: number[], values: number[])
 /// How many standard errors either side of a marginal its interval spans (about 95 %).
 export const SIGMAS = 2;
 
+/// The rung standard error (ms/s) under which a marginal over the narrowest span resolves its floor: two rungs' errors
+/// in quadrature over the span, times SIGMAS, at most FLOOR per item. A rung read noisier than this cannot tell a flat
+/// ladder from one whose top marginal is double its low one, so the bench reads it longer (sim-ladder.bench.ts
+/// CPU_WINDOWS_MAX).
+export function rungSeTarget(metric: keyof typeof FLOOR, rungs: number[]): number {
+  const spans = rungs.slice(1).map((r, i) => r - rungs[i]!);
+  return (FLOOR[metric] * Math.min(...spans)) / (SIGMAS * Math.SQRT2);
+}
+
 /// The two marginals (cost per item over the low span, then over the high span) and their standard errors, from each
 /// rung's standard error (the CPU metrics: the spread of a rung's 5 s windows over sqrt(n)).
 export function marginals(rungs: number[], values: number[], se: number[]) {

@@ -6,6 +6,7 @@ import {
   marginalRatio,
   marginals,
   ratioInterval,
+  rungSeTarget,
   steadyStart,
 } from "../bench/ladderRatio";
 
@@ -149,4 +150,10 @@ describe("sim-ladder steady cycles after the forced collection", () => {
     expect(steadyStart([5])).toBe(0);
     expect(steadyStart([])).toBe(0);
   });
+});
+
+test("rungSeTarget: the rung error at which the narrowest span's marginal resolves its floor", () => {
+  // 10/50/100: the 40-item span, 0.5 ms/s per item at 2 standard errors of two rungs in quadrature.
+  expect(rungSeTarget("cpu_window_ms_per_s", [10, 50, 100])).toBeCloseTo((0.5 * 40) / (2 * Math.SQRT2), 6);
+  expect(rungSeTarget("script_ms_per_s", [1, 10, 100])).toBeCloseTo((0.25 * 9) / (2 * Math.SQRT2), 6);
 });
