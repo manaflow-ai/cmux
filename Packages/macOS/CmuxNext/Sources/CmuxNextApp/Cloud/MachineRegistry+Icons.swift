@@ -16,7 +16,24 @@ extension MachineRegistry {
     /// unreachable server), the home record whose `transport` names it.
     func sessionID(machine machineID: String) -> String? {
         if let id = anyDaemon(machine: machineID)?.store.registryID { return id }
-        return local.store.personal.sessionIcons.first { Self.machineID(transport: $0.transport) == machineID }?.id
+        return recordedSessionIDs()[machineID]
+    }
+
+    /// Each machine a home session record's `transport` names, to that record's id (the first record wins, as a scan
+    /// would). Observes `sessionIcons` as the scan did; rebuilt only when the list was set again.
+    private func recordedSessionIDs() -> [String: String] {
+        let personal = local.store.personal
+        let icons = personal.sessionIcons
+        let key = (ObjectIdentifier(personal), personal.sessionIconsGeneration)
+        if let cached = sessionIDsByMachine, cached.store == key.0, cached.generation == key.1 { return cached.ids }
+        var ids: [String: String] = [:]
+        for record in icons {
+            guard let machine = Self.machineID(transport: record.transport), ids[machine] == nil else { continue }
+            ids[machine] = record.id
+        }
+        sessionIDsByMachine = (key.0, key.1, ids)
+        sessionIDsByMachineBuilds += 1
+        return ids
     }
 
     /// The machine a registry `transport` (`SessionRegistrar.transport`)

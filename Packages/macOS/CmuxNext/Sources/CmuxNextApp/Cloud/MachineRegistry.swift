@@ -51,6 +51,13 @@ final class MachineRegistry {
     /// the forwarding connection and the browser runtimes on it).
     @ObservationIgnored var onDaemonRemoved: (@MainActor (DaemonService) -> Void)?
 
+    /// The home registry's session ids by the machine each record's `transport` names (`MachineRegistry+Icons`),
+    /// built once per `PersonalStore.sessionIconsGeneration`: hang-watch 371c4a73e0 (cmuxterm-hq#26883) was every
+    /// sidebar pass scanning every session record, a dictionary built per record, for each machine not loaded.
+    @ObservationIgnored var sessionIDsByMachine: (store: ObjectIdentifier, generation: UInt64, ids: [String: String])?
+    /// How many times `sessionIDsByMachine` was built (tests read it).
+    @ObservationIgnored var sessionIDsByMachineBuilds = 0
+
     /// Every machine's daemon update state (the app's ``DaemonUpdates/board``; a test's registry has its own).
     let updates: DaemonUpdateBoard
 

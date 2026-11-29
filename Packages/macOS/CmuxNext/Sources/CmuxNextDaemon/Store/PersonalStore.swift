@@ -21,8 +21,14 @@ public final class PersonalStore {
     /// other fields moving (`last_seen_ms`, names, capabilities) no longer wake the sidebar's pass, which walked and
     /// sorted every workspace on main for each `list-personal` that touched any session record.
     public private(set) var sessionIcons: [SessionIcon] = [] {
-        didSet { sessionIconIndex = Dictionary(sessionIcons.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }) }
+        didSet {
+            sessionIconIndex = Dictionary(sessionIcons.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            sessionIconsGeneration &+= 1
+        }
     }
+    /// Bumped each time `sessionIcons` is set: a reader that derives an index from the list (the app's machine to
+    /// session id, `MachineRegistry.sessionID(machine:)`) rebuilds it only when this moves, never per lookup.
+    @ObservationIgnored public private(set) var sessionIconsGeneration: UInt64 = 0
     /// Sessions each room follows.
     public internal(set) var follows: [ProfileID: Set<String>] = [:]
     public internal(set) var pins: [WorkspacePin] = [] {
