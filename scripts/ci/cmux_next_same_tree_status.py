@@ -83,8 +83,14 @@ SECONDARY_BACKOFF_S = (30, 60, 120, 180)
 LOST_RUNNER = re.compile(r"lost communication|runner .*(?:shut ?down|was deprovisioned|stopped)|"
                          r"operation was canceled", re.I)
 # The tested jobs of each tier, by job id, and the check names GitHub lists them under.
-TESTED = {"daemon": ("daemon-test",), "scheme": ("cmux-scheme-compile", "crash-ends-app")}
+TESTED = {"daemon": ("daemon-test-fleet", "daemon-test"), "scheme": ("cmux-scheme-compile", "crash-ends-app")}
+# A fleet job and the job it stands in for (docs/ci/cmux-next-workflow-notes/2026-11-29-daemon-test-fleet.md): its
+# `verdict` output `pass` or `fail` decides, and the fallback skips; any other verdict (`unavailable`, or the fleet
+# job skipped) leaves the fallback's result to decide. Read only the result and a fleet pass posted `no verdict:
+# cmux-next daemon tests skipped` on every same-tree run the fleet took (#67655 put the job in the needs only).
+FLEET_FALLBACK = {"daemon-test-fleet": "daemon-test"}
 DISPLAY = {
+    "daemon-test-fleet": "cmux-next daemon tests (build fleet)",
     "daemon-test": "cmux-next daemon tests",
     "cmux-scheme-compile": "cmux app scheme compile (Debug)",
     "crash-ends-app": "cmux-next crash ends the app",
@@ -97,6 +103,21 @@ REPORTERS = re.compile(r"^same-tree status ")
 def tested_jobs(tier: str, dev_daily: bool) -> tuple[str, ...]:
     """The jobs whose results decide TIER's status. A DEV daily has no crash gate (crash-ends-app skips it)."""
     return tuple(job for job in TESTED[tier] if not (dev_daily and job == "crash-ends-app"))
+
+
+def tier_results(names: tuple[str, ...], needs: dict) -> dict[str, str]:
+    """NAMES' results, judged: a fleet job's `pass`/`fail` verdict stands for its fallback (FLEET_FALLBACK), and
+    without one the fleet job is not judged at all."""
+    results = {job: str((needs.get(job) or {}).get("result") or "") for job in names}
+    for fleet, fallback in FLEET_FALLBACK.items():
+        if fleet not in results:
+            continue
+        del results[fleet]
+        said = str(((needs.get(fleet) or {}).get("outputs") or {}).get("verdict") or "")
+        if said in ("pass", "fail"):
+            results.pop(fallback, None)
+            results[fleet] = "success" if said == "pass" else "failure"
+    return results
 
 
 def display(job: str, dev_daily: bool) -> str:
@@ -162,7 +183,7 @@ def verdict(args: argparse.Namespace, needs: dict, jobs: Jobs | None,
             return None
         return "failure", short(f"same-tree cmux-tui unavailable: {args.reason or 'no reason given'}")
     names = tested_jobs(args.tier, args.dev_daily)
-    state, reds, unjudged = nv.judge({job: result(job) for job in names})
+    state, reds, unjudged = nv.judge(tier_results(names, needs))
     if state == nv.PASS:
         return "success", "same-tree cmux-tui run: success"
 
