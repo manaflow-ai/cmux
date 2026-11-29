@@ -2129,9 +2129,11 @@ dependencies = [
 name = "cmux-design-core"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "cmux-config",
  "cmux-motion",
  "cmux-theme-tokens",
+ "plist",
  "serde",
  "serde_json",
 ]
