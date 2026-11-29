@@ -2651,8 +2651,33 @@ pre.cv-math-source {
    frame's React time (82 cloned rows, 1,203 elements, WebKit: 36-42 ms to insert, style and lay
    out with it, 18-26 ms without; bench/transcript-scroll-frame.bench.ts). */
 .acpmux-row {
-  left: calc(var(--cv-inset) + var(--cv-lead) - var(--cv-lead-outset));
-  right: var(--cv-inset-end, var(--cv-inset));
+  /* --acpmux-row-*-px: the same insets resolved once as px on the spacer (transcript/RowInsetPx.tsx,
+     `cmux.acpmux.rowInsetPx`, off by default); unset, the calc as before. */
+  left: var(--acpmux-row-left-px, calc(var(--cv-inset) + var(--cv-lead) - var(--cv-lead-outset)));
+  right: var(--acpmux-row-right-px, var(--cv-inset-end, var(--cv-inset)));
+}
+/* RowInsetPx.tsx's probes: each one's width is an inset of the rows', in the rows' containing block's width. */
+.acpmux-row-inset-probes {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.acpmux-row-inset-probes > i {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 0;
+}
+.acpmux-row-inset-probe--left {
+  width: calc(var(--cv-inset) + var(--cv-lead) - var(--cv-lead-outset));
+}
+.acpmux-row-inset-probe--right {
+  width: var(--cv-inset-end, var(--cv-inset));
+}
+.acpmux-row-inset-probe--inset {
+  width: var(--cv-inset);
 }
 /* A live drag (a pane divider or window edge) flows the mounted rows (VirtualTranscript FLOW_CLASS):
    they leave their placed tops and sit in normal flow, each with the gap under it as a margin, so

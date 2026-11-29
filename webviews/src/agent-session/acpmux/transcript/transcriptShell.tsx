@@ -19,6 +19,7 @@ import { SHOWN_SCROLLER_ATTRIBUTE } from "../../../scrollers";
 import { WEB_SWAP_KEPT_SCROLL } from "../../../pages/shared/webSwap";
 import { FOLLOW_BOTTOM_DEADBAND_PX } from "../virtualTranscriptModel";
 import { standInElements } from "./rowFrames";
+import { RowInsetProbes } from "./RowInsetPx";
 import { JumpUp } from "./JumpButtons";
 import { LIVE_STEP_VARS } from "./liveStepVars";
 import {
@@ -312,6 +313,8 @@ export function drawTranscriptShell({
                     style={{ top: lift + topInset + THREAD_TOP + (layout.origin ?? 0) - OLDER_SPINNER_BOX }}
                   />
                 )}
+                {/* The rows' insets as px for every row to read (`cmux.acpmux.rowInsetPx`; nothing when off). */}
+                <RowInsetProbes />
                 {/* Under the rows, at the thread's place: one empty element per stand-in. */}
                 <div className="acpmux-stand-ins" aria-hidden style={{ top: lift + topInset }}>
                   {standInElements(rows, standIns, layout.geometry, frameKey)}

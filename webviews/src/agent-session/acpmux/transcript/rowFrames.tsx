@@ -159,8 +159,9 @@ export function standInElements(
           key={`${frameKey}:${rows[index]!.id}`}
           style={{
             position: "absolute",
-            left: "var(--cv-inset)",
-            right: "var(--cv-inset-end, var(--cv-inset))",
+            // The px insets when RowInsetPx.tsx wrote them (off by default); else the calc as before.
+            left: "var(--acpmux-inset-px, var(--cv-inset))",
+            right: "var(--acpmux-row-right-px, var(--cv-inset-end, var(--cv-inset)))",
             top: geometry.topAt(index),
             height: geometry.heightAt(index),
           }}

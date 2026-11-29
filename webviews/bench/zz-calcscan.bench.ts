@@ -453,7 +453,10 @@ try {
       process.env.MB_PROBE === "1"
         ? setInterval(() => {
             try {
-              peakMb = Math.max(peakMb, renderers(root).reduce((sum, pid) => sum + pssMB(pid), 0));
+              peakMb = Math.max(
+                peakMb,
+                renderers(root).reduce((sum, pid) => sum + pssMB(pid), 0),
+              );
             } catch {}
           }, 2000)
         : undefined;
@@ -706,7 +709,10 @@ try {
           traceConfig: { includedCategories: ["disabled-by-default-memory-infra"], memoryDumpConfig: { triggers: [] } },
           transferMode: "ReportEvents",
         } as never);
-        await browserCdp.send("Tracing.requestMemoryDump", { deterministic: false, levelOfDetail: "detailed" } as never);
+        await browserCdp.send("Tracing.requestMemoryDump", {
+          deterministic: false,
+          levelOfDetail: "detailed",
+        } as never);
         await browserCdp.send("Tracing.end");
         await complete;
         const rendererPids = new Set(renderers(root));
@@ -830,17 +836,32 @@ try {
                       const n = r.style[i]!;
                       if (n.startsWith("--")) continue;
                       const v = r.style.getPropertyValue(n);
-                      if (/calc\(|clamp\(|min\(|max\(|var\(--cv-inset|var\(--cv-lead|var\(--cv-column/.test(v)) decls.push(n + ":" + v);
+                      if (/calc\(|clamp\(|min\(|max\(|var\(--cv-inset|var\(--cv-lead|var\(--cv-column/.test(v))
+                        decls.push(n + ":" + v);
                     }
                     if (!decls.length) continue;
                     let c = 0;
-                    try { c = document.querySelectorAll(r.selectorText).length; } catch {}
+                    try {
+                      c = document.querySelectorAll(r.selectorText).length;
+                    } catch {}
                     if (c > 20) rules.push([c, r.selectorText.slice(0, 120) + " { " + decls.join("; ").slice(0, 300)]);
                   }
                 };
-                for (const sh of Array.from(document.styleSheets)) try { walk(sh.cssRules); } catch {}
+                for (const sh of Array.from(document.styleSheets))
+                  try {
+                    walk(sh.cssRules);
+                  } catch {}
                 rules.sort((a, b) => b[0] - a[0]);
-                return { n: all.length, inlineCalc, hidden: document.hidden, top: [...cls].sort((a, b) => b[1] - a[1]).slice(0, 25), rules: rules.slice(0, 40) };
+                const rects = Array.from(document.querySelectorAll(".acpmux-row")).slice(0, 4).map((r) => { const b = r.getBoundingClientRect(); return [b.left, b.right, getComputedStyle(r).left, getComputedStyle(r).right]; });
+                const sp = document.querySelector(".acpmux-spacer") as HTMLElement | null;
+                const si = Array.from(document.querySelectorAll(".acpmux-stand-ins > div")).slice(0, 2).map((r) => { const b = r.getBoundingClientRect(); return [b.left, b.right]; });
+                return { rects, si, vars: sp?.getAttribute("style"),
+                  n: all.length,
+                  inlineCalc,
+                  hidden: document.hidden,
+                  top: [...cls].sort((a, b) => b[1] - a[1]).slice(0, 25),
+                  rules: rules.slice(0, 40),
+                };
               });
               console.log("CALC_SCAN page" + pi + " " + JSON.stringify(out, null, 1));
             }

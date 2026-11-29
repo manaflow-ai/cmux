@@ -453,7 +453,10 @@ try {
       process.env.MB_PROBE === "1"
         ? setInterval(() => {
             try {
-              peakMb = Math.max(peakMb, renderers(root).reduce((sum, pid) => sum + pssMB(pid), 0));
+              peakMb = Math.max(
+                peakMb,
+                renderers(root).reduce((sum, pid) => sum + pssMB(pid), 0),
+              );
             } catch {}
           }, 2000)
         : undefined;
@@ -706,7 +709,10 @@ try {
           traceConfig: { includedCategories: ["disabled-by-default-memory-infra"], memoryDumpConfig: { triggers: [] } },
           transferMode: "ReportEvents",
         } as never);
-        await browserCdp.send("Tracing.requestMemoryDump", { deterministic: false, levelOfDetail: "detailed" } as never);
+        await browserCdp.send("Tracing.requestMemoryDump", {
+          deterministic: false,
+          levelOfDetail: "detailed",
+        } as never);
         await browserCdp.send("Tracing.end");
         await complete;
         const rendererPids = new Set(renderers(root));
