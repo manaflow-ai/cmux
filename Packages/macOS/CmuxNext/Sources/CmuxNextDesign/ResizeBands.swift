@@ -31,11 +31,53 @@ public final class ResizeBands {
     }
 
     /// A shown, registered band of `window` covers `windowPoint` (half-open, as `CGRect.contains`).
+    /// The rule is cmux-design-core's (`window.resizeBandsClaim`); this reads the bands.
     public static func claims(_ windowPoint: CGPoint, in window: NSWindow) -> Bool {
         guard let set = objc_getAssociatedObject(window, key) as? ResizeBands else { return false }
-        return set.bands.allObjects.contains { band in
-            band.window === window && !band.isHiddenOrHasHiddenAncestor
-                && band.convert(band.bounds, to: nil).contains(windowPoint)
+        // A non-finite point or frame (JSON has neither) contains nothing, as `CGRect.contains` answers.
+        guard windowPoint.x.isFinite, windowPoint.y.isFinite else { return false }
+        let bands = set.bands.allObjects.compactMap { band -> Band? in
+            let frame = band.convert(band.bounds, to: nil)
+            guard [frame.origin.x, frame.origin.y, frame.width, frame.height].allSatisfy(\.isFinite) else { return nil }
+            return Band(window: band.window.map(WindowPressRouter.id), hidden: band.isHiddenOrHasHiddenAncestor,
+                        frame: Rect(x: frame.origin.x, y: frame.origin.y, width: frame.width, height: frame.height))
         }
+        return DesignCore().value("window.resizeBandsClaim", ClaimRequest(
+            bands: bands, window: WindowPressRouter.id(window), point: Point(x: windowPoint.x, y: windowPoint.y)), else: false)
+    }
+}
+
+// MARK: The op's shapes (cmux-design-core `window::press`)
+
+extension ResizeBands {
+    struct Rect: Encodable {
+        var x: Double
+        var y: Double
+        var width: Double
+        var height: Double
+    }
+
+    struct Point: Encodable {
+        var x: Double
+        var y: Double
+    }
+
+    struct Band: Encodable {
+        /// The band's window (0 for none: no window has that id, so the band claims nothing, as before).
+        var window: UInt64
+        var hidden: Bool
+        var frame: Rect
+
+        init(window: UInt64?, hidden: Bool, frame: Rect) {
+            self.window = window ?? 0
+            self.hidden = hidden
+            self.frame = frame
+        }
+    }
+
+    struct ClaimRequest: Encodable {
+        var bands: [Band]
+        var window: UInt64
+        var point: Point
     }
 }

@@ -16,13 +16,19 @@ public final class KeyWindowRepaint {
     }
 
     /// Whether a view with keyboard focus shows it: its window is key (or it
-    /// has no window yet, which draws nothing).
+    /// has no window yet, which draws nothing). The rule is cmux-design-core's (`window.showsFocus`).
     /// - Parameters:
     ///   - view: The focused view.
     ///   - focused: Whether it has keyboard focus.
     /// - Returns: Whether to draw its focus.
     public static func showsFocus(_ view: NSView, focused: Bool) -> Bool {
-        focused && (view.window?.isKeyWindow ?? true)
+        DesignCore().value("window.showsFocus", ShowsFocusRequest(focused: focused, windowIsKey: view.window?.isKeyWindow),
+                           else: focused)
+    }
+
+    struct ShowsFocusRequest: Encodable {
+        var focused: Bool
+        var windowIsKey: Bool?
     }
 
     /// Call from the view's `viewDidMoveToWindow()`.

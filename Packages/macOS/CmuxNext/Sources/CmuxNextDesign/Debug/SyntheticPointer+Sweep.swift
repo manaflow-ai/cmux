@@ -4,7 +4,7 @@ import CmuxNextWakeups
 
 extension SyntheticPointer {
     /// One sweep's result (`debug.pointer_sweep`).
-    public struct Sweep: Sendable {
+    public struct Sweep: Sendable, Encodable {
         /// Main-thread ms of each move: the events' delivery and every handler they ran.
         public var moveMs: [Double] = []
         /// Moves that started more than one period after their due time.
@@ -17,10 +17,11 @@ extension SyntheticPointer {
         /// Hover areas in the window (walked once, before the first move).
         public var areas = 0
 
-        /// The result as a JSON-ready dictionary.
+        /// The result as a JSON-ready dictionary (cmux-design-core's `window.sweepFoundation`: times to a thousandth).
         public var foundation: [String: Any] {
-            ["move_ms": moveMs.map { ($0 * 1_000).rounded() / 1_000 }, "late": late, "missing": missing, "landed": landed,
-             "seconds": (seconds * 1_000).rounded() / 1_000, "moves": moveMs.count, "areas": areas]
+            guard let body = try? JSONEncoder().encode(self), let reply = DesignCore().raw("window.sweepFoundation", body),
+                  let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any] else { return [:] }
+            return object
         }
     }
 
