@@ -106,6 +106,7 @@ impl Gauges {
             "workerLag": worker_lag().status(),
             "carrier": carrier::global().status(),
             "hookAnswers": hook_answers().status(),
+            "promptLegs": prompt_legs().status(),
         })
     }
 }
@@ -505,6 +506,81 @@ impl HookAnswers {
 pub fn attach_latency() -> &'static Latencies {
     static RING: OnceLock<Latencies> = OnceLock::new();
     RING.get_or_init(Latencies::default)
+}
+
+/// `gauges.promptLegs`: where one `session/prompt` spends its time on this daemon, by leg
+/// (sessions-2000-attached: a fan-out round's latency grows with its send order, and the
+/// controller's notice stages are under 1 ms, so the queue is on the prompt's way out).
+/// From the request's read on its connection: `serveWait` to its handler's start; from there
+/// `toForward` to a peer forward's start, `toAdmitted` to the host's admitted run, `toTurnStarted`
+/// to its `turn_started` record, `toAgent` to the hand-off to the agent. On a forward:
+/// `linkIn`, its wait to enter the link's queue; `linkWrite`, queued to written on the socket;
+/// `linkNoticeBlock`, the link task's wait to hand an inbound notice on (it writes nothing then).
+#[derive(Default)]
+pub struct PromptLegs {
+    pub serve_wait: Latencies,
+    pub to_forward: Latencies,
+    pub to_admitted: Latencies,
+    pub to_turn_started: Latencies,
+    pub to_agent: Latencies,
+    pub link_in: Latencies,
+    pub link_write: Latencies,
+    /// Prompt frames queued on a link and not yet written, by (peer, request key).
+    queued: Mutex<std::collections::HashMap<(String, String), Instant>>,
+    queued_n: AtomicUsize,
+}
+
+impl PromptLegs {
+    /// A prompt's frame `key` entered `peer`'s link queue.
+    pub fn queued(&self, peer: &str, key: &str) {
+        let mut q = self.queued.lock().unwrap_or_else(PoisonError::into_inner);
+        // Bounded: a link that never writes them keeps at most this many.
+        if q.len() < 65_536 {
+            q.insert((peer.to_owned(), key.to_owned()), Instant::now());
+            self.queued_n.store(q.len(), Ordering::Relaxed);
+        }
+    }
+
+    /// The frame `key` was written on `peer`'s link.
+    pub fn written(&self, peer: &str, key: &str) {
+        if self.queued_n.load(Ordering::Relaxed) == 0 {
+            return;
+        }
+        let mut q = self.queued.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(at) = q.remove(&(peer.to_owned(), key.to_owned())) {
+            self.link_write.record(at.elapsed());
+        }
+        self.queued_n.store(q.len(), Ordering::Relaxed);
+    }
+
+    fn status(&self) -> Value {
+        json!({
+            "serveWait": self.serve_wait.status(),
+            "toForward": self.to_forward.status(),
+            "toAdmitted": self.to_admitted.status(),
+            "toTurnStarted": self.to_turn_started.status(),
+            "toAgent": self.to_agent.status(),
+            "linkIn": self.link_in.status(),
+            "linkWrite": self.link_write.status(),
+        })
+    }
+}
+
+pub fn prompt_legs() -> &'static PromptLegs {
+    static LEGS: OnceLock<PromptLegs> = OnceLock::new();
+    LEGS.get_or_init(PromptLegs::default)
+}
+
+tokio::task_local! {
+    /// When this task's `session/prompt` was read on its connection ([`PromptLegs`]).
+    pub static PROMPT_READ: Option<Instant>;
+}
+
+/// Records `ring` as the time since this task's prompt was read, when it serves one.
+pub fn prompt_leg(ring: fn(&PromptLegs) -> &Latencies) {
+    if let Ok(Some(read)) = PROMPT_READ.try_with(|read| *read) {
+        ring(prompt_legs()).record(read.elapsed());
+    }
 }
 
 /// A request that opens a chat's view, timed in [`attach_latency`].
