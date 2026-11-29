@@ -223,7 +223,8 @@ impl Hub {
             Some(RELEASED) => false,
             _ => {
                 let fleet = self.fleet_hold();
-                fleet.active(now_ms()) && !fleet.allows(&session.meta().name, &session.id)
+                fleet.active(now_ms())
+                    && !fleet.allows(&session.read_meta(|m| m.name.clone()), &session.id)
             }
         }
     }
@@ -319,7 +320,9 @@ impl Hub {
         }
         self.session_handles()
             .into_iter()
-            .filter(|s| tag_of(s).is_none() && !fleet.allows(&s.meta().name, &s.id))
+            .filter(|s| {
+                tag_of(s).is_none() && !fleet.allows(&s.read_meta(|m| m.name.clone()), &s.id)
+            })
             .map(|s| s.id.clone())
             .collect()
     }
@@ -342,7 +345,7 @@ impl Hub {
             .into_iter()
             .filter(|s| was.contains(&s.id) && tag_of(s).is_none() && !self.session_held(s))
             .map(|s| {
-                let name = s.meta().name;
+                let name = s.read_meta(|m| m.name.clone());
                 (order.thaw_rank(&name, &s.id), name, s)
             })
             .collect();
