@@ -619,6 +619,11 @@ pub enum WorkspaceResponse {
         host: String,
         present: bool,
     },
+    /// A newer peer's response this build does not know: the caller treats it as an unexpected
+    /// reply, never a decode error that drops the link (compat rules: readers ignore what they
+    /// do not know).
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -656,6 +661,8 @@ pub enum FileKind {
     File,
     Directory,
     Symlink,
+    /// Any other kind, including one a newer peer names that this build does not know.
+    #[serde(other)]
     Other,
 }
 
@@ -732,6 +739,9 @@ pub enum StructuredDiffLineKind {
     #[serde(rename = "delete")]
     Deleted,
     Metadata,
+    /// A newer peer's line kind: shown as plain text.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -769,6 +779,9 @@ pub enum ProcessIo {
 pub enum ProcessIoKind {
     Pipes,
     Pty,
+    /// A newer peer's I/O kind this build does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -984,6 +997,10 @@ pub enum ProcessEvent {
         code: Option<i32>,
         signal: Option<i32>,
     },
+    /// A newer peer's event this build does not know: skipped by the reader, never an error
+    /// (compat rules: readers ignore what they do not know).
+    #[serde(other)]
+    Unknown,
 }
 
 impl ProcessEvent {
