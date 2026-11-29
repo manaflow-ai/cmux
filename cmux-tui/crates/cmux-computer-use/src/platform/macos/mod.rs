@@ -703,6 +703,23 @@ impl Desktop for MacDesktop {
         Some(Point { x: at.x, y: at.y })
     }
 
+    /// The window server's on-screen windows front to back at the pointer:
+    /// the first of the target's app says over, the first normal window of
+    /// another app says covered. Windows above normal ones (the menu bar,
+    /// the Dock, this process's agent cursor, click-through overlays) are
+    /// passed over: most let the pointer through or sit outside the frame.
+    fn pointer_over(&self, window: &Window) -> bool {
+        let Some(p) = self.pointer() else { return false };
+        if !window.frame.contains(p) {
+            return false;
+        }
+        cgwindows::on_screen()
+            .into_iter()
+            .filter(|w| w.alpha > 0.0 && w.frame.contains(p))
+            .find(|w| w.pid == window.pid as i32 || w.is_app_window())
+            .is_none_or(|w| w.pid == window.pid as i32)
+    }
+
     fn app_name(&self, window: &Window) -> Option<String> {
         workspace::app_for_pid(window.pid as i32).map(|a| a.name)
     }
