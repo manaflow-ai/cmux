@@ -36,6 +36,25 @@ Needs GH_TOKEN with statuses: write, actions: read and checks: read.
 """
 
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
+try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
+    import job_deadline  # noqa: E402
+except ImportError:  # a sparse or one-file checkout without the sibling: the same check, inline
+    class job_deadline:  # noqa: N801
+        _real = __import__("time").sleep
+
+        @staticmethod
+        def sleep(want, what="a GitHub API call", *, reset_at=None, sleep=None, **_kw):
+            import time as t
+            fn = sleep or t.sleep
+            end = int(float(_jd_os.environ.get("JOB_END_EPOCH") or 0))
+            if fn is job_deadline._real and end and t.time() + want > end - 90:
+                until = t.strftime("%H:%MZ", t.gmtime(reset_at or t.time() + want))
+                print(f"::error title=GitHub rate limit::{what}: rate-limited until {until}; not waiting {int(want)}s: "
+                      f"the job ends first (JOB_END_EPOCH). Rerun after {until}.", flush=True)
+                raise SystemExit(1)
+            fn(want)
 
 import argparse
 import json
@@ -214,7 +233,6 @@ def post(api: notify.Api, args: argparse.Namespace, state: str, description: str
     if target_url:
         body["target_url"] = target_url
     started, backoffs, others = now(), 0, 0
-    sleep(POST_WAITS[0])
     while True:
         try:
             code = api.post(f"repos/{args.repo}/statuses/{args.status_sha}", body)
@@ -238,7 +256,7 @@ def post(api: notify.Api, args: argparse.Namespace, state: str, description: str
                 return False
             log(f"::warning::the {context} status post was refused on a rate limit ({error_text}); {why}; "
                 f"trying again in {int(wait)} s")
-            sleep(wait)
+            job_deadline.sleep(wait, "status post (rate limit)", sleep=sleep)
             backoffs += 1
             continue
         if code == 403:
@@ -283,8 +301,11 @@ def main(argv: list[str], api: notify.Api | None = None, sleep: Callable[[float]
         # SAME_TREE_STATUS_SPARE_TOKEN (hq#11150): github.token shares one hourly budget with every run in the
         # repository; a spent one refused run 43660624788's post with HTTP 403. A rate-limited call moves to the
         # cmux-bot App token (its own budget) at once, through the tree notify client's SPARE_TOKEN_SWITCH.
+        # POOL_TOKEN_CHAIN: then CI_POOL_TOKEN_1/_2 (GH_TOKEN_POOL), each its own hourly budget, so a post waits on
+        # the runner only once every token is spent.
+        spares = " ".join(os.environ.get(name, "") for name in ("GH_TOKEN_SPARE", "GH_TOKEN_POOL"))
         api = notify.GitHub(os.environ.get("GH_TOKEN", ""), os.environ.get("GITHUB_API_URL", "https://api.github.com"),
-                            os.environ.get("GH_TOKEN_SPARE", ""))
+                            spares.strip())
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
     target_url = f"{server}/{args.repo}/actions/runs/{args.run_id}" if args.run_id else ""
     jobs = Jobs(api, args.repo, args.run_id, args.attempt) if args.run_id else None

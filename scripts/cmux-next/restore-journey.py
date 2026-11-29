@@ -113,6 +113,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_names  # noqa: E402  (next to this script; restore-journey-slot.sh copies both)
 import rj_rows  # noqa: E402  (next to this script, copied the same way)
 import rj_update  # noqa: E402  (next to this script, copied the same way)
+import rj_seed  # noqa: E402  (next to this script, copied the same way)
 import launch_shift  # noqa: E402  (next to this script, copied the same way)
 try:
     from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
@@ -278,6 +279,17 @@ class App:
             problems.append("not a capture slot's app (pass --allow-non-slot for another tagged DEV build)")
         if problems:
             sys.exit("restore-journey refuses this app: " + "; ".join(problems))
+
+    def reaps_helpers(self):
+        """Whether this app ends its terminals when it exits: a tagged DEV build (`com.cmuxterm.app.debug.<tag>`, not
+        the `next` daily) starts `cmux-tui __dev-reaper` at launch unless CMUX_DEV_KEEP_HELPERS=1
+        (DevBuildReaper.swift). The reaper ends the terminal owner, its holders and every shell once the app's process
+        is gone, and the journey's relaunch comes after that: every terminal row then measures the reaper, not the
+        restore (ask-f9684bc5a1, relaunch-shift d9bc572f: counter.alive true -> false, every terminal tab missing)."""
+        prefix = "com.cmuxterm.app.debug."
+        bundle_id = self.bundle_id or ""
+        return (bundle_id.startswith(prefix) and bundle_id[len(prefix):] not in ("", "next")
+                and self.env.get("CMUX_DEV_KEEP_HELPERS") != "1")
 
     def refresh(self):
         info = rpc("system.identify")
@@ -944,7 +956,7 @@ def seed_term():
     write(ws["terminal_id"], f"cd {shlex.quote(opts.out)}; for i in $(seq 1 {SCROLLBACK_LINES}); do echo rj-line-$i-{RUN}; done; echo rj-scrollback-done\n")
     right = split(ws["pane_id"], "right")
     if right.get("terminal_id"):
-        write(right["terminal_id"], f"sh -c 'echo $$ > {shlex.quote(PIDFILE)}; i=0; while :; do i=$((i+1)); echo rj-tick-$i; sleep 1; done'\n")
+        write(right["terminal_id"], rj_seed.counter_command(PIDFILE))
         down = split(right["pane_id"], "down")
         if down.get("terminal_id"):
             write(down["terminal_id"], "top -s 1\n")
@@ -958,6 +970,13 @@ def seed_term():
         for _ in range(FONT_STEPS * bool(right.get("tab_id"))):
             # The font size actions take the terminal's tab, not its pane.
             action("terminal.increaseFontSize", target=f"tab:{right['tab_id']}")
+        if right.get("tab_id"):
+            # The zoom is read later from the drawn view (`debug.surfaces` font_scale): confirm it took here, so a
+            # zoom that did not take names itself in the seed log instead of only failing the check.
+            scale = wait(lambda: (lambda v: v if (v or 0) > 1.05 else None)(
+                ((view_panes()[1].get(right["pane_id"]) or {}).get("font_scale"))), 10, 0.5)
+            say(f"  term: counter pane font_scale after {FONT_STEPS} steps: "
+                f"{scale if scale else (view_panes()[1].get(right['pane_id']) or {}).get('font_scale')}")
 
 
 def seed_split():
@@ -1060,7 +1079,6 @@ def seed_agent():
     if not ws.get("workspace_id"):
         return
     cli("workspace", ws["workspace_id"], "focus")
-    action("palette.newAgentChat", focus=True)
     client = acpmux_client()
     if not client:
         say("  no acpmux home for this tag; the agent chat is not seeded")
@@ -1075,9 +1093,12 @@ def seed_agent():
         client.request("session/prompt", {"sessionId": sid, "prompt": [{"type": "text", "text": f"{text} {RUN}"}],
                                           "_meta": {"acpmux": {"promptId": f"rj-{RUN}-{i}"}}}, timeout=60)
     client.request("_acpmux/draft_set", {"sessionId": sid, "text": f"rj unsent draft {RUN}"})
+    bound = open_session_tab("rj-agent", sid, "rj-agent") is not None
     pane = next((p.get("id") for s_ in (workspace_named("rj-agent") or {}).get("screens", []) for p in s_.get("panes", [])
                  if any(t.get("kind") == "conversation" for t in p.get("tabs", []))), None)
     for attempt in range(4):
+        if bound:
+            break
         # The pane, then the focused agent pane (the new chat tab may not be the shown one yet).
         target = pane if attempt % 2 == 0 else None
         params = {"action": "select_session", "session": sid, **({"pane": target} if target else {})}
@@ -1129,6 +1150,7 @@ CLI_AGENTS = {
     "codex": {"account": "CODEX_HOME", "flags": "-m gpt-5.5 --search"},
 }
 CHATS = []  # {"label", "harness", "session", "tab"}
+CHAT_AT_QUIT = {}  # --record-launch: the shown chat page's size and copy writes just before each quit, by variant
 LONG_CHAT = {}  # --record-launch: the chat shown at each quit, with a long transcript (show_long_chat)
 TAGENTS = []  # {"label", "provider", "terminal", "tab", "session", "flags", "account"}
 ACPMUX = {}  # {"home", "client"}: the tag's acpmux, configured once for the run
@@ -1211,32 +1233,34 @@ def seed_long_chat():
                                                   else "make_chat failed (see the seed log)"), "seed"))
 
 
+def open_session_tab(ws_name, sid, label):
+    """Opens acpmux session `sid`'s chat as a tab of workspace `ws_name`'s first pane
+    (`agent.openSessionTab`, `cmux agent open-tab`) and shows it: the tab is bound to the session
+    from the start. The palette's New Agent Chat opens no conversation tab in a scripted run any
+    more (2026-11-14: every seeded chat said "no new chat tab", so the relaunch measured no chat).
+    Returns the tab, or None."""
+    ws = workspace_named(ws_name) or {}
+    pane = next((p.get("id") for s_ in ws.get("screens", []) for p in s_.get("panes", [])), None)
+    answer = action("agent.openSessionTab", args={"session": sid}, **({"target": f"pane:{pane}"} if pane else {}),
+                    focus=True)
+    tab = wait(lambda: next((t for t in tabs_of(workspace_named(ws_name)) if t.get("agent_session") == sid), None), 30, 0.5)
+    if not tab:
+        say(f"  {label}: agent.openSessionTab made no tab bound to {sid}: {json.dumps(answer)[:200]}")
+    return tab
+
+
 def make_chat(client, label, harness):
     """A new agent chat tab in rj-chats bound to a new acpmux session, with the harness's picks:
     {"label", "harness", "session", "tab"}, or None when a step failed."""
-    known = {t.get("id") for t in tabs_of(workspace_named("rj-chats"))}
-    action("palette.newAgentChat", focus=True)
-    fresh = wait(lambda: next((t for t in tabs_of(workspace_named("rj-chats"))
-                               if t.get("kind") == "conversation" and t.get("id") not in known), None), 30, 0.5)
-    if not fresh:
-        say(f"  {label}: no new chat tab")
-        return None
     created = client.request("session/new", {"cwd": opts.out, "mcpServers": [], "_meta": {"acpmux": {"harness": harness}}})
     sid = (created.get("result") or {}).get("sessionId")
     if not sid:
         say(f"  {label}: session/new -> {json.dumps(created)[:200]}")
         return None
+    fresh = open_session_tab("rj-chats", sid, label)
+    if not fresh:
+        return None
     _, pane = place_of(fresh["id"])
-    # The page learns of a new acpmux session a moment after it is made: select it until the
-    # tab's record names it.
-    for attempt in range(4):
-        # The new tab may not be the pane's shown tab yet; then the focused agent pane.
-        target = pane if attempt % 2 == 0 else None
-        say(f"  {label}: select_session -> {json.dumps(page(target, 'select_session', session=sid))[:160]}")
-        if wait(lambda: any(t.get("agent_session") == sid for t in tabs_of(workspace_named("rj-chats"))), 15, 1):
-            break
-    else:
-        say(f"  {label}: the tab never recorded session {sid}")
     pick = CHAT_PICKS[harness]
     if pick:
         # The pick a person makes in the composer's menus; through acpmux when the page refuses.
@@ -1366,8 +1390,13 @@ def chat_items(label, items, raw):
                 if pane and pane not in shown_tabs:
                     shown_tabs[pane] = pane_active_tab(pane)
                 cli("tab", tab["id"], "focus", quiet=True)
+                prompts = items.get(f"{c}.prompts") or []
                 state = wait(lambda: (lambda r: r if isinstance(r, dict) and "error" not in r and r.get("connection") != "connecting"
                                       and r.get("sessionId") == chat["session"] else None)(page(pane, "chat_state")), 45, 1) or page(pane, "chat_state")
+                # The page reports its session when it attaches, before its rows load: wait for the seeded turns too.
+                if isinstance(state, dict) and "error" not in state and not rj_seed.transcript_loaded(state, prompts):
+                    state = wait(lambda: (lambda r: r if isinstance(r, dict) and rj_seed.transcript_loaded(r, prompts) else None)(
+                        page(pane, "chat_state")), 20, 0.5) or page(pane, "chat_state")
                 raw[f"{c}.chat_state"] = state
                 if not isinstance(state, dict) or "error" in state:
                     items[f"{c}.page"] = f"chat_state: {json.dumps(state)[:120]}"
@@ -1384,8 +1413,7 @@ def chat_items(label, items, raw):
                 ok = not pick.get("model") or current == pick["model"]
                 items[f"{c}.page.picked"] = True if ok else f"chips {json.dumps(chips)[:100]}, model {current!r}; picked {json.dumps(pick)}"
                 # The seeded turns, by first line (the long chat of --record-launch is its own chat, so these stay in the page's rows).
-                lines = [str(r.get("text")).split("\n")[0] for r in state.get("transcript") or []]
-                items[f"{c}.page.transcript"] = [t for t in lines if "rj chat turn" in t or t.startswith("echo: rj chat turn")]
+                items[f"{c}.page.transcript"] = rj_seed.seeded_transcript(state)
                 # Live: a new turn is answered by the agent and shows on the page. Sent through acpmux, so
                 # the composer's draft stays as seeded.
                 text = f"rj live {chat['label']} {label} {RUN}"
@@ -1488,6 +1516,11 @@ def seed_w3():
     Window, which opens a window on the space with a new workspace there (rj-w3). (Its sidebar stays:
     `toggleSidebar` acts on the key window, and a no-activate slot has none; MultiWindowRestoreTests
     covers a hidden sidebar.)"""
+    # Spaces are off by default (cmux#48355), and Open Space in New Window is refused while they are: turn them on
+    # first, as a person who uses spaces has them (2026-11-28 relaunch-shift runs: "Spaces is off", no third window).
+    spaces = rpc("settings.set", {"path": "sidebar.showSpaces", "value": True})
+    if not rj_seed.spaces_on_reply_ok(spaces):
+        say(f"  w3: Show Spaces not set: {json.dumps(spaces)[:160]}")
     answer = cli("room", "create", "--name", f"rj-room-{RUN}")
     room = answer.get("value", answer) if isinstance(answer, dict) else {}
     room_id = room.get("id") or room.get("room_id") or (room.get("room") or {}).get("id")
@@ -1931,10 +1964,14 @@ def snapshot(label):
     # `top` (a full-screen program) keeps running and drawing: its screen changes in the daemon
     # and the view shows it.
     if TOP.get("terminal"):
+        def screen_text(read):
+            return read.get("text", "") if isinstance(read, dict) else ""
         first = cli("terminal", TOP["terminal"], "screen", "read", quiet=True)
-        time.sleep(2.5)
-        second = cli("terminal", TOP["terminal"], "screen", "read", quiet=True)
-        texts = [x.get("text", "") if isinstance(x, dict) else "" for x in (first, second)]
+        # Wait for top's next redraw: a later read whose text differs (the check below fails if none came).
+        second = wait(lambda: (lambda r: r if screen_text(r) != screen_text(first) else None)(
+            cli("terminal", TOP["terminal"], "screen", "read", quiet=True)), 10, 0.25) \
+            or cli("terminal", TOP["terminal"], "screen", "read", quiet=True)
+        texts = [screen_text(x) for x in (first, second)]
         items["top.running"] = all("Load Avg" in t for t in texts) and texts[0] != texts[1]
         top_pane = next((pid_ for ws in rj_workspaces(topo) for s_ in ws.get("screens", []) for pid_ in
                          [p_.get("id") for p_ in s_.get("panes", []) if any(t.get("terminal") == TOP["terminal"] for t in p_.get("tabs", []))]), None)
@@ -2621,6 +2658,13 @@ def journey(base):
         if opts.record_launch:
             at_quit = long_chat_shown()
             RESULTS.append((f"{variant}: the long chat is the tab shown at the quit", at_quit is True, str(at_quit), "launch frames"))
+            # The shown chat page's size and its copy writes so far, just before the quit: a copy refused on size at
+            # the relaunch ("size A, drawn at B") is told apart as written by the quit itself (its write on hide, at a
+            # size the page had only then) or left by an earlier write (`snapshot.served_cause` names that one).
+            watched = page(None, "layout_watch", ms=100) or {}
+            CHAT_AT_QUIT[variant] = {"view": (watched.get("snapshot") or {}).get("view"),
+                                     "writes": (watched.get("snapshot") or {}).get("writes")}
+            say(f"  {variant}: chat at the quit {json.dumps(CHAT_AT_QUIT[variant])}")
         started = SINCE = time.time()
         if sampler:
             sampler.start(started)
@@ -2717,6 +2761,18 @@ def show_long_chat(turns=24):
     return shown
 
 
+def long_chat_tab(topo=None):
+    """The long chat's tab id now, found by its session: a chat tab opened by session starts as a provisional tab that
+    the daemon's own tab replaces (TabContent `confirm`), so the id make_chat saw may be gone by the quit."""
+    if not LONG_CHAT:
+        return None
+    for ws in (topo or topology() or {}).get("workspaces", []):
+        for tab in tabs_of(ws):
+            if tab.get("agent_session") == LONG_CHAT.get("session"):
+                return tab.get("id")
+    return LONG_CHAT.get("tab")
+
+
 def focus_long_chat():
     """The long chat's tab selected in the front window, its page drawn (chat_items puts back each pane's shown tab, so
     it stays selected through every round's snapshots)."""
@@ -2726,7 +2782,7 @@ def focus_long_chat():
     ws = workspace_named("rj-chats")
     if ws:
         cli("workspace", ws["id"], "focus")
-    cli("tab", chat["tab"], "focus")
+    cli("tab", long_chat_tab(), "focus")
     return bool(wait(lambda: "first_content_ms" in (page(None, "layout_watch", ms=300) or {}), 20, 0.5))
 
 
@@ -2735,14 +2791,15 @@ def long_chat_shown():
     if not LONG_CHAT:
         return "no long chat"
     topo = topology() or {}
+    tab_id = long_chat_tab(topo)
     for window in topo.get("windows", []):
         for ws in topo.get("workspaces", []):
             if ws.get("id") not in window.get("workspaces", []):
                 continue
             for screen in ws.get("screens", []):
                 for pane in screen.get("panes", []):
-                    if any(t.get("id") == LONG_CHAT["tab"] for t in pane.get("tabs", [])):
-                        if pane.get("selected_tab") != LONG_CHAT["tab"]:
+                    if any(t.get("id") == tab_id for t in pane.get("tabs", [])):
+                        if pane.get("selected_tab") != tab_id:
                             return f"its pane shows tab {pane.get('selected_tab')}"
                         if window.get("workspace") != ws.get("id"):
                             return f"its window shows workspace {ws_name(topo, window.get('workspace'))}"
@@ -2784,7 +2841,9 @@ def launch_shift_rows(variant, record, launched, chat_watch):
     if chat_watch:
         chat_watch.pop("thread").join(20)
         summary["chat"] = {k: chat_watch.get(k) for k in ("first_content_ms", "first_rows", "elements", "shifts", "appeared",
-                                                          "scroll_jumps", "asked_s", "error") if k in chat_watch}
+                                                          "scroll_jumps", "asked_s", "error", "snapshot", "first_from_copy", "swap_ms", "first_parts", "swap_parts",
+                                                          "grew") if k in chat_watch}
+        summary["chat"]["at_quit"] = CHAT_AT_QUIT.get(variant.split("-", 1)[-1])
     dump(f"launch-shift-{variant}.json", summary)
     say(f"  LAUNCH-SHIFT {variant} {json.dumps(total)}")
     say(launch_shift.table(summary))
@@ -2857,6 +2916,12 @@ atexit.register(restore_engine_config)
 def main():
     global APP
     APP = App()
+    # A run whose app reaps its helpers at the quit loses every terminal at each relaunch: say so as a harness row.
+    reaps = APP.reaps_helpers()
+    if reaps:
+        say("  this tagged DEV build ends its terminals when it exits (DEV reaper); launch it with CMUX_DEV_KEEP_HELPERS=1")
+    RESULTS.append(("the app keeps its terminals across its own exit (no DEV reaper)", not reaps,
+                    "the DEV reaper ends them: launch with CMUX_DEV_KEEP_HELPERS=1" if reaps else "kept", "harness"))
     if opts.engine:
         use_engine(opts.engine)
     server, base = start_server()

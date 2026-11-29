@@ -38,7 +38,9 @@ check("gh workflow run cmux-next-dev-daily.yml" in source_workflow,
       "the source handoff must dispatch the publisher workflow")
 check("name: cmux-next-dev-handoff-${{ inputs.dev_daily_sha }}" in source_workflow,
       "the source handoff must retain an exact-SHA receipt artifact")
-check('"queue_ms"' in source_workflow and '"runner_labels"' in source_workflow,
+receipt_script = (ROOT / "scripts/ci/cmux-next-dev-handoff-receipt.py").read_text()
+check("scripts/ci/cmux-next-dev-handoff-receipt.py" in source_workflow
+      and '"queue_ms"' in receipt_script and '"runner_labels"' in receipt_script,
       "the handoff receipt must include queue and runner evidence")
 handoff_job = re.search(r"^  request-cmux-next-dev-publish:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n)",
                         source_workflow, re.MULTILINE | re.DOTALL)
@@ -87,8 +89,8 @@ verify = re.search(r"^  verify:\n(.*?)(?=^  publish:\n)", publish_text, re.MULTI
 verify_text = verify.group(1) if verify else ""
 check("needs: [sign, runner, sign-blacksmith]" in verify_text,
       "DEV verify must wait for the owned-Mac placement job")
-check("needs.runner.outputs.label" in verify_text and "blacksmith-6vcpu-macos-26" in verify_text,
-      "DEV verify must prefer the picked owned Mac and retain a Blacksmith fallback")
+check("needs.runner.outputs.label" in verify_text and "vars.CI_OVERFLOW_MAC || 'cmux-mac'" in verify_text,
+      "DEV verify must prefer the picked owned Mac and fall back to cmux-mac behind vars.CI_OVERFLOW_MAC")
 check("workflow_run:" not in publish_text,
       "the publisher must be dispatch-only; unrelated cmux-next completions are not DEV artifacts")
 check("SOURCE_RUN_ID: ${{ inputs.source_run_id }}" in publish_text,

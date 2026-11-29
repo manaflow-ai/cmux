@@ -3,10 +3,11 @@
 // (NewTabSparePool) and dispatches the real one at the key (AgentPaneView.adoptNewTab). WebKit runs
 // that script before any key the user types after Cmd-T, so the screen (kept, or remounted for
 // another context) gets every key.
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { newTabHost, type NewTabHost } from "../newTabModel";
 import { EMPTY_OMNIBAR, omnibarActions, omnibarContext } from "../omnibar";
+import { lacksSharedPart, wholeNewTab } from "./sharedPart";
 import { revealedSubagent } from "../subagents/subagentPanes";
 import { keepHandedTail } from "../tailCache";
 
@@ -113,34 +114,29 @@ export function injectedNewTabContext(): NewTabHost | undefined {
 /// field, empty list) at first render and the rows fill in after. Calls `onContext` once with the
 /// context; `applied` turns true so the handshake keeps what the page did since (a left page stays
 /// left). A page that rendered first with the injected context (`injectedNewTabContext`) does
-/// not ask. `onSettled` runs once the host answered either way (or refused): the page then knows
-/// whether it is a New Tab page.
+/// not ask. The read never says the page is a chat: the chat view is opt-in (App `optsIntoChat`), so a
+/// reply with no New Tab and a refused read are the same no-op (ask-acaf57cddd).
 export function useEarlyNewTabContext(
   callNative: (method: string) => Promise<unknown>,
   onContext: (host: NewTabHost) => void,
-  onSettled?: () => void,
 ): { readonly current: boolean } {
   const [applied] = useState(() => ({ current: injectedNewTabContext() !== undefined }));
   useEffect(() => {
     if (applied.current) return;
     let cancelled = false;
-    void callNative("newTab.context").then(
-      (reply) => {
+    void callNative("newTab.context")
+      .then((reply) => {
         const host = cancelled ? undefined : newTabHost({ newTab: (reply as { newTab?: unknown } | null)?.newTab });
         if (host && !applied.current) {
           applied.current = true;
           onContext(host);
         }
-        if (!cancelled) onSettled?.();
-      },
-      () => {
-        if (!cancelled) onSettled?.();
-      },
-    );
+      })
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [callNative, onContext, onSettled, applied]);
+  }, [callNative, onContext, applied]);
   return applied;
 }
 
@@ -156,7 +152,8 @@ export function withHandshakeNewTab(
 ): NewTabHost | undefined {
   if (!current) return current;
   const cwd = !current.cwd && typeof handshake.cwd === "string" && handshake.cwd ? handshake.cwd : undefined;
-  const newTab = handshake.newTab;
+  // The handshake's own part joined with the shared part: the actions are in the shared part (sharedPart.ts).
+  const newTab = wholeNewTab(handshake.newTab);
   const omnibar = typeof newTab === "object" && newTab !== null ? (newTab as { omnibar?: unknown }).omnibar : undefined;
   const actions =
     !current.omnibar?.actions?.length && typeof omnibar === "object" && omnibar !== null
@@ -170,14 +167,62 @@ export function withHandshakeNewTab(
   };
 }
 
+/// `current` with the shared part of `whole` (the kinds' chords, the project folders, the design and the
+/// bar's lists but its open tabs): what a context that came as the page's own part alone lacked. The page's
+/// own part stays as it is.
+export function withSharedPart(current: NewTabHost | undefined, whole: NewTabHost): NewTabHost | undefined {
+  if (!current) return current;
+  const { projects, omnibar } = whole;
+  return {
+    ...current,
+    hotkeys: whole.hotkeys,
+    layout: whole.layout,
+    ...(projects ? { projects } : {}),
+    ...(omnibar ? { omnibar: { ...omnibar, tabs: current.omnibar?.tabs ?? omnibar.tabs } } : {}),
+  };
+}
+
+/// A context that came as the page's own part, while the document has no shared part for it (`lacksSharedPart`:
+/// the host's mark and the document differ, a lost state): the page asks for its context again, and
+/// `newTab.context`'s answer always carries the shared part. `update` takes it into the shown page in place
+/// (`withSharedPart`). Each adopt event is checked here; the returned check is for a context that a reply
+/// carried (the handshake).
+export function useLostSharedPart(
+  callNative: (method: string) => Promise<unknown>,
+  update: (apply: (host: NewTabHost | undefined) => NewTabHost | undefined) => void,
+): (newTab: unknown) => void {
+  const check = useCallback(
+    (newTab: unknown) => {
+      if (!lacksSharedPart(newTab)) return;
+      void callNative("newTab.context").then(
+        (reply) => {
+          const whole = newTabHost({ newTab: (reply as { newTab?: unknown } | null)?.newTab });
+          if (whole) update((host) => withSharedPart(host, whole));
+        },
+        () => {},
+      );
+    },
+    [callNative, update],
+  );
+  useEffect(() => {
+    const handle = (event: Event) => check((event as CustomEvent).detail);
+    window.addEventListener(NEW_TAB_ADOPT_EVENT, handle);
+    return () => window.removeEventListener(NEW_TAB_ADOPT_EVENT, handle);
+  }, [check]);
+  return check;
+}
+
 /// The screen two contexts draw is the same: they differ at most in the input token (each Cmd-T has
 /// its own), the chat's start folder and the bar's places (the open tabs, workspaces and actions, which a places event
 /// updates in place). A spare prepared with the tab's context (NewTabSparePool) gets such an adopt.
 export function sameNewTabScreen(a: NewTabHost | undefined, b: NewTabHost): boolean {
   if (!a) return false;
-  // The start folder is the chat's, not the screen's: an adopt applies it in place (App adoptNewTab).
-  const { inputToken: _a1, omnibar: _a2, start: _a3, ...left } = a;
-  const { inputToken: _b1, omnibar: _b2, start: _b3, ...right } = b;
+  // The start folder is the chat's, not the screen's: an adopt applies it in place (App adoptNewTab). So is a
+  // split's Open Tabs list (NewTabPage.split): a prop of the mounted screen (PaneBody `openTabs`), so the spare a
+  // split adopts, prepared with the Cmd-T context and no list, keeps its screen and draws the list in the adopt's
+  // render. A remount there drew the spare's old screen until the new one painted, frames after the split.
+  const { inputToken: _a1, omnibar: _a2, start: _a3, openTabs: _a4, ...left } = a;
+  const { inputToken: _b1, omnibar: _b2, start: _b3, openTabs: _b4, ...right } = b;
   return sameValue(left, right);
 }
 

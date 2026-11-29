@@ -7,8 +7,9 @@
 /// message (CloudStartView, cloudStartProgress.ts); the prompt stays in the composer until the chat
 /// opens on the machine.
 
+import { keepCloudLanding, takeCloudLanding, type AutoLanding } from "./autoWhereModel";
 import { shownChatFolder } from "./folderlessCloud";
-import { githubFolderRepo } from "./githubRepos";
+import { isCloneFolder } from "./githubRepos";
 import { isAgentHome } from "./sessionList";
 import { pickFolder } from "./startFolderModel";
 import type { ComposerAttachment } from "./attachments";
@@ -19,11 +20,14 @@ import type { CloudSize } from "./cloudPlans";
 /// copied and the chat starts in the machine's own home folder (cloudStartFolder).
 export type CloudStart = {
   task: string;
+  autoLanding?: AutoLanding;
   attachments?: ComposerAttachment[];
   cwd?: string;
   home?: boolean;
   harness?: string;
   model?: string;
+  /** The Cloud picker made this selection independently of this Mac's selection. */
+  cloudOnly?: true;
   /** The permission mode picked before the first send (cloudModePick.ts); none: the machine's own start mode. */
   mode?: string;
   /** The picker's effort for `model`: the machine's agent starts on it (AgentPaneCloudStart `effort`). */
@@ -32,6 +36,7 @@ export type CloudStart = {
    *  agent names it to the edge as `x-cmux-connection` (cmux-tui/docs/model-connections.md). */
   account?: string;
   environment?: string;
+  machine?: string;
   reservationKey?: string;
   /** A native gesture ticket reserved before waiting for a Cloud machine lease. */
   gestureTicket?: string;
@@ -52,8 +57,8 @@ export type CloudStart = {
 /// whose folder is home or above it, which is never copied). Leo, 2026-10-31: "whenever i start a
 /// chat it should be able to send me to cloud autommatically".
 export function cloudStartFolder(project: string | undefined): { cwd: string } | { home: true } {
-  // A GitHub repository picked in the folder menu (githubRepos.ts): the machine clones it, nothing is copied.
-  if (githubFolderRepo(project)) return { cwd: project! };
+  // A GitHub repository or a Git URL picked in the folder menu (githubRepos.ts): the machine clones it, nothing is copied.
+  if (isCloneFolder(project)) return { cwd: project! };
   const folder = project?.replace(/\/+$/, "");
   // `/`, `/Users`, a home folder: never copied (NewTabScreen's homeOrAbove, CloudMoveFolder isTooBroad).
   if (!folder?.startsWith("/") || /^(?:\/(?:Users|home)(?:\/[^/]+)?)?$/.test(folder)) return { home: true };
@@ -78,6 +83,17 @@ export function composerCloudStartFolder(
   return cloudStartFolder(shownChatFolder(summary, "local", false));
 }
 
+/// The folder chip a New Tab page's Cloud send puts back on the chat composer when it ends without
+/// opening its chat (a refusal, a failure): the folder that send named, so the chip says what the
+/// start card said and a send from the composer names it again; `""` (No folder) for a start in the
+/// machine's home; undefined (the chip unchanged) for a start that named neither. Before, the
+/// composer took the prompt back but kept its own chip: the card read "cmuxterm-hq" over a chip
+/// reading "No folder" (cmux#63348).
+export function cloudPageFolderBack(start: { cwd?: string; home?: boolean }): string | undefined {
+  if (start.cwd) return start.cwd;
+  return start.home ? "" : undefined;
+}
+
 type Native = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 
 /// The New Tab page's project pick goes to the host on its click (workspace.useFolder), so a Cloud
@@ -98,7 +114,7 @@ export function newTabProjectPick(
   return {
     onProjectPicked: (cwd) => {
       // A GitHub repository is no folder on this Mac: nothing to grant.
-      if (!("cwd" in cloudStartFolder(cwd)) || githubFolderRepo(cwd)) return;
+      if (!("cwd" in cloudStartFolder(cwd)) || isCloneFolder(cwd)) return;
       const grant = pickFolder(callNative, cwd, () => undefined);
       granted?.(cwd, grant);
     },
@@ -120,7 +136,7 @@ export function cloudFolderGrants(waitMs: number = CLOUD_FOLDER_GRANT_WAIT_MS) {
     /// A grant of `cwd` is out. A folder Cloud never copies is never sent, so nothing waits for it.
     granting(cwd: string, grant: Promise<unknown>): void {
       const folder = cloudStartFolder(cwd);
-      if (!("cwd" in folder) || githubFolderRepo(folder.cwd)) return;
+      if (!("cwd" in folder) || isCloneFolder(folder.cwd)) return;
       grants.set(folder.cwd, grant);
       const leave = () => {
         if (grants.get(folder.cwd) === grant) grants.delete(folder.cwd);
@@ -154,6 +170,42 @@ export function grantedCloudStart(
 ): (start: CloudStart, key?: string) => Promise<CloudStartAnswer> | undefined {
   return oneCloudStart((method, params) =>
     grants.settled(typeof params.cwd === "string" ? params.cwd : undefined).then(() => callNative(method, params)),
+  );
+}
+
+/// How long a Cloud start waits for the local start a pick on its page began (``pickedChatCloudCall``).
+/// Bounded well under the Send gesture's 30 s life: past it the start goes as it is.
+export const PICK_SESSION_WAIT_MS = 8000;
+
+/// A Cloud start from a new chat that holds an agent or model pick (GPT-6.1 Sol picked on a Claude
+/// page): that pick started a local session the page never showed, and the host counts it as a chat
+/// opened in this tab. The start waits for that session (`pickSession`, bounded) and names it as the
+/// chat it replaces, so the host lets the Cloud start go instead of refusing it as "A chat is already
+/// starting in this tab" (cmux#45946). A start that already names one, or a page with no pick, goes as is.
+export function pickedChatCloudCall(
+  call: (method: string, params?: Record<string, unknown>) => Promise<unknown>,
+  pickSession: (timeoutMs: number) => Promise<string | undefined>,
+): (method: string, params?: Record<string, unknown>) => Promise<unknown> {
+  return async (method, params = {}) => {
+    if (method !== "cloud.startChat" || typeof params.replacesChat === "string") return call(method, params);
+    const picked = await pickSession(PICK_SESSION_WAIT_MS);
+    return call(method, picked ? { ...params, replacesChat: picked } : params);
+  };
+}
+
+/// A new chat whose only start is the person's agent or model pick (a harness switch on a page with no
+/// chat yet): Cloud is still where it runs. The pick goes with the Cloud start (`heldPick`) and the
+/// local session it began is the one the start replaces (``pickedChatCloudCall``).
+export function pickOnlyNewChat(page: {
+  fresh: boolean;
+  sessionId?: string;
+  summarySessionId?: string;
+  switching: boolean;
+  selectionPending: boolean;
+  quick: boolean;
+}): boolean {
+  return (
+    page.fresh && !page.sessionId && !page.summarySessionId && page.switching && !page.selectionPending && !page.quick
   );
 }
 
@@ -198,6 +250,25 @@ export function makeCloudSignInRetry(resume: () => Promise<CloudStartAnswer> | u
     resumed = false;
   };
   return retry;
+}
+
+/// Whether this page's chat runs on another machine: a Cloud machine's (a new tab or split in a Cloud chat's
+/// workspace, whose handshake names the machine), an SSH machine's, or a chat whose summary names one. Its
+/// new chat already starts on that machine, and the host refuses `cloud.startChat` from it (AgentPaneHandOff
+/// `chatIsElsewhere`, CloudStartChat's runner). Offering Cloud there made Enter end in "Cloud isn't available
+/// for this chat" instead of starting the chat in this pane (cmux#47679): Cloud is never offered or picked there.
+export function pageOnOtherMachine(page: {
+  cloudMachineID?: string | undefined;
+  origin?: string | undefined;
+  summary?: { peer?: string | undefined; hostKind?: string | undefined } | undefined;
+}): boolean {
+  return (
+    page.cloudMachineID !== undefined ||
+    page.origin === "remote" ||
+    page.origin === "peer" ||
+    Boolean(page.summary?.peer) ||
+    page.summary?.hostKind === "cloud"
+  );
 }
 
 /// Why Cloud can't start from this tab yet, before anything goes to the host:
@@ -286,12 +357,14 @@ export async function startCloudChat(
   else if (start.home) params.home = true;
   if (start.harness) params.harness = start.harness;
   if (start.model) params.model = start.model;
+  if (start.cloudOnly) params.cloudOnly = true;
   // The mode picked for this start (cloudModePick.ts); the host starts the chat in it on the
   // person's own machine (AgentPaneCloudStart `mode`).
   if (start.mode) params.mode = start.mode;
   if (start.effort) params.effort = start.effort;
   if (start.account) params.account = start.account;
   if (start.environment) params.environment = start.environment;
+  if (start.machine) params.machine = start.machine;
   if (start.reservationKey) params.reservationKey = start.reservationKey;
   if (start.gestureTicket) params.gestureTicket = start.gestureTicket;
   if (start.signedIn) params.signedIn = true;
@@ -300,10 +373,15 @@ export async function startCloudChat(
   const plan = currentCloudPlan();
   const planMax = start.planMax ?? (plan.state === "active" ? plan.maxSize : null);
   if (planMax) params.planMax = planMax;
+  if (start.autoLanding) {
+    keepCloudLanding(start.autoLanding, key);
+    params.autoPlaced = true;
+  }
   try {
     await call("cloud.startChat", params);
     return { ok: true };
   } catch (error) {
+    if (start.autoLanding) takeCloudLanding(key);
     const { code, message, userMessage, retryable, details } = (error ?? {}) as {
       code?: unknown;
       message?: unknown;
@@ -362,6 +440,7 @@ export function cloudStartFingerprint(start: CloudStart): string {
     start.harness ?? null,
     start.model ?? null,
     start.environment ?? null,
+    ...(start.machine ? [`machine:${start.machine}`] : []),
     // Only a send that switches team names it, so every other start keeps the key it had.
     ...(start.team ? [start.team] : []),
     // A start in another mode is another start; one with no pick keeps the key it had.
@@ -499,12 +578,17 @@ export function cloudRunsHere(answer: CloudStartAnswer): boolean {
 /// The picker's effort and account for a Cloud start (cmux-tui/docs/model-connections.md, "The picker's
 /// model and account in Cloud"): the effort the composer shows, and the chat's route when the Account
 /// menu bound one. A route that is not a connection id (acpmux `cloud_model_plane::is_connection_id`) is left out.
-export function cloudPickExtras(summary: { effort?: string; route?: string } | undefined): {
+/// `machine`: the agent picked for the machine (cloudAgentPick.ts). Its level goes first; this Mac's chat's
+/// level goes only for that same agent, never another agent's (cmux#59716).
+export function cloudPickExtras(
+  summary: { effort?: string; route?: string; harness?: string } | undefined,
+  machine?: { harness: string; effort?: string },
+): {
   effort?: string;
   account?: string;
 } {
-  const effort =
-    summary?.effort && summary.effort !== "default" && summary.effort.length <= 128 ? summary.effort : undefined;
+  const picked = machine?.effort ?? (machine && machine.harness !== summary?.harness ? undefined : summary?.effort);
+  const effort = picked && picked !== "default" && picked.length <= 128 ? picked : undefined;
   const account = summary?.route && /^[A-Za-z0-9._:@-]{1,128}$/.test(summary.route) ? summary.route : undefined;
   return { ...(effort ? { effort } : {}), ...(account ? { account } : {}) };
 }
