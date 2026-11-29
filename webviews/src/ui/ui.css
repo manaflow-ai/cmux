@@ -1,6 +1,7 @@
 @import "./popupSurface.css";
 @import "./ghost.css";
 @import "./controls.css";
+@import "./srOnly.css";
 
 /* The wrapper's look (R139 desktop feel): system font, chrome that is not selectable, focus rings
    only for keyboard focus (`:focus-visible`), colors only from the shared web theme (`--cmux-*`)
@@ -376,16 +377,6 @@
 .ui-virtual-space {
   position: relative;
   width: 100%;
-}
-
-.ui-sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
 }
 
 /* Sheets only fade, so they fade under Reduce Motion too. Tooltips fade (and rise) with the

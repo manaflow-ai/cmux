@@ -14,6 +14,7 @@ import { Close, PlayTriangle } from "../conversation/icons";
 import { loadPlayableMedia } from "./replyMediaModel";
 import { PLAYBACK_RATES, clockTime, followerSeek, pairCaptions, type PlaybackKey } from "./videoPlaybackModel";
 import { applyPlaybackKey, onPlaybackKeyDown } from "./videoPlaybackKeys";
+import { rangeDrag } from "../../../ui/rangeRelease";
 
 /// What the bar shows of the lead clip, read when it changes. A snapshot in state, never read off the
 /// element while rendering: React Compiler memoizes such reads on the element, which does not change.
@@ -81,6 +82,8 @@ export function PlaybackBar({ videos, transport = false }: { videos: () => HTMLV
           </button>
           <input
             type="range"
+            // Ends a drag whose release the page never hears (rangeRelease.ts).
+            {...rangeDrag()}
             className="cv-playback__scrub"
             aria-label={t("media.position")}
             min={0}

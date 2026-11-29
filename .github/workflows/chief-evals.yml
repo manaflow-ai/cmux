@@ -80,6 +80,7 @@ jobs:
       - name: Build the eval runner and cases
         working-directory: Native/OptChat/optchat-chief
         run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build --locked --example chief_eval
           eval_tests=()
           for file in tests/eval_*.rs; do
@@ -92,7 +93,9 @@ jobs:
         # The runner's own tests (case_counts, infra runs, baseline_diff,
         # `chief_eval diff`): no other job runs an example's tests, and they
         # went uncompiled once already.
-        run: cargo test --locked --example chief_eval
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo test --locked --example chief_eval
       - name: Deterministic cases (no model call)
         working-directory: Native/OptChat/optchat-chief
         run: evals/run.sh --no-model
@@ -190,7 +193,10 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          sparse-checkout: .github/actions/fleet-client
+          sparse-checkout: |
+            /.github/actions/fleet-client/
+            /scripts/ci/fleet_client_fetch.py
+          sparse-checkout-cone-mode: false
       - uses: ./.github/actions/fleet-client
         with:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}

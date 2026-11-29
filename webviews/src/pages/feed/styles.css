@@ -1037,6 +1037,10 @@
   color: var(--ds-color-faint);
 }
 
+.feed-report-slot {
+  padding-bottom: 4px;
+}
+
 .feed-report-row {
   display: flex;
   align-items: flex-start;

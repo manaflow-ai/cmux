@@ -69,6 +69,13 @@ approval keys are unchanged, so a Mac keeps its approvals: it stores keys, not s
 - Devices: `deviceId` is a client-generated UUID persisted in Keychain;
   `kind` is `mac` or `phone`. A phone keeps one pair of ids (link, presence)
   per account and keeps them across sign-out (`verify/persistence.md`).
+- Model kind: optional `modelKind` on registration and device records says which
+  glyph to draw (`macbook`, `mac-mini`, `imac`, `mac-studio`, `mac-pro`, `iphone`,
+  `ipad`, or a future lowercase `word(-word)*` name, at most 32 characters).
+  It is separate from admission's `kind: mac|phone`. Omitted, null, or malformed strings
+  preserve the stored model; another non-string value is `400 bad_request`. Older rows
+  have a null model. Mac-only REST lists and signaling `hello`/`presence` expose
+  the model as optional `kind`; unknown or absent models keep the app's fallback.
 - Machine id (added 2026-10-21): each cmux build on a Mac is its own device
   (its own id in its own Application Support folder, its own identity key and
   paired phones), so a Mac running Stable and NIGHTLY, or a dev build, is on the
@@ -802,6 +809,16 @@ split wins.
   `netcheck=<region>:<ms>,...` to its signal socket's URL (and may add it to
   a relay join). Entries that fail to parse are dropped. The hub keeps the
   value with the socket and never stores it.
+- **The Rust client (added 2026-11-25, off by default, no version change):**
+  `cmux-mobile-link` (`src/netcheck.rs`) measures every region in the
+  background after its signal socket connects (3 pings each, 3 s per region,
+  cached 30 min per service, build space and network, measured again on a
+  roam), and reports the cached value on its next signal socket and on every
+  relay join. It never waits on a measurement, so a join is no slower. It is
+  off unless `CMUX_MOBILE_NETCHECK=1`. On the wire this is only the optional
+  query parameter above: a Worker before netcheck reads only `deviceId` and
+  ignores it, and a client without it gets the geolocation estimate, so old
+  and new clients and Workers mix in both directions.
 - **Prewarm (added 2026-11-24, server-only, no version change):** when the
   hub forwards a session's first `wg-init`, it creates the session's relay
   object (the same name the relay route uses) without waiting for it, placed
@@ -1805,6 +1822,7 @@ cmux-tui daemon's names hostd itself declares or checks. Printed from
 | `removal-v1` | hostd `version` | After its owner removes it (signaling 4002 `removed`) the Mac stays off until iPhone connections are allowed again on the Mac; without it the Mac may add itself back. |
 | `file-preview-v1` | hostd `version` | `file-preview` sends a size metadata frame before the file bytes, so the phone can check free storage first. |
 | `localhost-forward-v1` | hostd `version` | (2026-10-30) The host serves `localhost`: a phone browser tab reaches a port on the Mac's loopback. |
+| `localhost-hosts-v1` | hostd `version` | (2026-11-24) The host also forwards a phone browser tab to a private, tailnet or loopback host named by the phone; public and link-local addresses are refused. |
 | `cloud-directory-v1` | hostd `version` | (2026-11-01) The host lists the owner's authenticated Cloud machines through the Mac carrier (`cloud-directory`). |
 | `cloud-acpmux-v1` | hostd `version` | (2026-11-01) The host drives an owned Cloud machine's agents through the Mac carrier (`cloud-acpmux`). |
 | `needs-you-v1` | hostd `version` | The host serves `needs-you`: the Mac app's own open Feed requests. |
@@ -1822,7 +1840,7 @@ cmux-tui daemon's names hostd itself declares or checks. Printed from
 | `surface-stream-v1` | hostd `version` | (2026-10-22) The host streams the Mac's phone tabs' simulators (`surface`); listed only when the Mac app streams simulators. |
 | `cloud-desktop-v1` | hostd `version` | (2026-11-02) `surface` also streams an owned Cloud machine's desktop, view only, on the key `c~<machine_id>~<team_id>`. |
 | `mac-display-v1` | hostd `version` | (2026-11-23) `surface` also streams this Mac's own display as rd/1 on the link, view only, on the key `d~<display>` (CGDirectDisplayID, 0 the main display); served while Share This Mac is on. |
-| `try-pr-v1` | hostd `version` | (2026-11-23) The host serves `try-pr`: cmux Dev's Try a pull request picker lists the open iPhone PRs and installs one on the phones attached to this Mac (`try.sh`); listed only when the Mac has `try.sh`. |
+| `try-pr-v1` | hostd `version` | (2026-11-23) The host serves `try-pr`: cmux Dev's Try a pull request picker lists the open iPhone PRs and installs one on the phones attached to this Mac (`cmux-next-ios/scripts/try.sh`); listed only when the Mac has that script. |
 | `site-data-handoff-v1` | hostd `version` | (2026-11-24) The host serves `site-data`: on Open on iPhone, the tab's cookies and local storage for its own site only (RFD 0089); listed only while the person turned it on on the Mac. |
 | `cloud-mobile-chat-v1` | cmux-tui daemon | On a `cloud-acpmux` carrier hostd requires the Cloud daemon's `identify` to list it before declaring it (phone prompt restrictions). |
 | `conversation-tabs-v1` | cmux-tui daemon | Declared in `set-client-info`: conversation tabs read as `conversation` with their record, not `browser`. |

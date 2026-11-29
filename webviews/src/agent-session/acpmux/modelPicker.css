@@ -646,6 +646,14 @@
   white-space: nowrap;
 }
 
+/* The person's own effort level that the start model does not offer (effortUnfit): still named,
+   marked with the warning tint and a dotted underline; its title says the level the chat starts on. */
+.acpmux-model .acpmux-model-detail[data-effort-unfit] {
+  color: var(--agent-warning, #c98a1b);
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+}
+
 /* The agent CLI's update (QuickModelMenu `update`): a quiet footer under the model choices, never
    one of the numbered rows. It stays put while the list above it scrolls. */
 .acpmux-quick-update {
