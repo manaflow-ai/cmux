@@ -1724,12 +1724,14 @@ def test_cmux_next_daemon_tests_take_linux_and_the_mac_shadow_never_the_promote_
     document = yaml.load(workflow("cmux-tui-artifacts.yml"), Loader=yaml.BaseLoader)
     jobs = document["jobs"]
     daemon_cells = workflow_jobs.runs_on_cells(jobs["cmux-next-daemon-tests"])
-    # #64136: a nightly-ref rerun leaves the cmux-linux box that failed it for the reserved GCP Linux
-    # pool (tests/test_cmux_tui_daemon_tests_gate.py routes every context); still never the promote pool.
+    # #65532: the nightly refs run on a whole one-job GCP VM (cmux-gcp-nightly-jit-x64), not a 14 GiB pool
+    # slot; the rest follow the Linux overflow switch (tests/test_cmux_tui_daemon_tests_gate.py routes every
+    # context); still never the promote pool.
     assert daemon_cells == [
-        "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt > 1 && "
+        "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
         "(github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || "
-        "github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-x64' || 'cmux-linux' }}"
+        "github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-jit-x64' || "
+        "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
     ], daemon_cells
     assert "PROMOTE" not in daemon_cells[0], daemon_cells
     assert "cmux-next-daemon-macos-shadow" not in jobs
