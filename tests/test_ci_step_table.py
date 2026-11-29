@@ -1585,6 +1585,48 @@ class SetupTest(unittest.TestCase):
         self.assertIn("::error title=red::", out)
         self.assertNotIn("step big exited", out)
 
+    def test_remote_does_not_change_a_steps_result_key(self) -> None:
+        files = [("ci/run", "100755", "bbb")]
+        keys = []
+        for extra in ("", "remote = true\n"):
+            t = table(f'[step.a]\njob = "linux"\n{extra}run = "true"')
+            keys.append(ci_steps.step_key(t.steps["a"], t, files, "t", None, {}))
+        self.assertEqual(keys[0], keys[1])
+
+    def test_a_remote_step_runs_beside_the_others_not_after_them(self) -> None:
+        # swift-test-compile waited 632 to 788 s on a fleet verdict after every other linux step (it was `alone`).
+        with tempfile.TemporaryDirectory() as tmp:
+            body = (f'[step.wait]\njob = "linux"\nremote = true\n'
+                    f'run = "echo start-wait >> {tmp}/log; sleep 0.6; echo end-wait >> {tmp}/log"\n'
+                    f'[step.a]\njob = "linux"\nrun = "sleep 0.2; echo end-a >> {tmp}/log"\n'
+                    f'[step.big]\njob = "linux"\nalone = true\nrun = "echo start-big >> {tmp}/log"\n')
+            code, out = self.run_job(table(body), "linux", workers=1)
+            self.assertEqual(code, 0, out)
+            log = Path(tmp, "log").read_text().split()
+        self.assertEqual(log[0], "start-wait", log)
+        self.assertLess(log.index("start-big"), log.index("end-wait"), log)
+        self.assertIn("::group::wait", out)
+
+    def test_a_blocking_failure_stops_a_running_remote_step(self) -> None:
+        body = ('[step.wait]\njob = "linux"\nremote = true\ntimeout = 600\nrun = "sleep 60"\n'
+                '[step.red]\njob = "linux"\nrun = "sleep 0.3; exit 3"\n')
+        start = time.monotonic()
+        code, out = self.run_job(table(body), "linux")
+        self.assertLess(time.monotonic() - start, 30, out)
+        self.assertEqual(code, 1, out)
+        self.assertIn("step wait stopped: blocking step red failed", out)
+
+    def test_alone_on_red_lets_a_remote_step_finish(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            body = (f'[step.wait]\njob = "linux"\nremote = true\nrun = "sleep 0.6; touch {tmp}/wait"\n'
+                    '[step.red]\njob = "linux"\nrun = "exit 3"\n')
+            buffer = io.StringIO()
+            code = ci_steps.run_job(table(body), "linux", None, out=buffer, alone_on_red=True)
+            out = buffer.getvalue()
+            self.assertEqual(code, 1, out)
+            self.assertTrue(Path(tmp, "wait").exists(), out)
+        self.assertNotIn("stopped: blocking step", out)
+
     def test_alone_on_red_runs_the_alone_step_after_a_blocking_failure(self) -> None:
         # The post-merge batch has no re-run: on a base that stays red, a skipped alone step would never run.
         with tempfile.TemporaryDirectory() as tmp:
@@ -2187,7 +2229,11 @@ class PipelineTest(unittest.TestCase):
             with self.subTest(job=job):
                 self.assertTrue(web_jobs[job]["if"].endswith(
                     "&& (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next') }}"))
-        self.assertEqual(web_jobs["web-tests"]["strategy"]["matrix"]["shard"], ["1/4", "2/4", "3/4", "4/4"])
+        # The shard list is every shard unless a post-merge probe names one (only: web-tests-N, cmux#66350).
+        shard = web_jobs["web-tests"]["strategy"]["matrix"]["shard"]
+        self.assertIn("'[\"1/4\",\"2/4\",\"3/4\",\"4/4\"]') }}", shard)
+        for n in range(1, 5):
+            self.assertIn(f"inputs.only == 'web-tests-{n}' && '[\"{n}/4\"]'", shard)
         pipeline = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
         uploads = {s.get("with", {}).get("name"): s for s in pipeline["jobs"]["linux"]["steps"] if "uses" in s}
         for shard in range(1, 5):
@@ -2416,7 +2462,7 @@ class MacJobTest(unittest.TestCase):
         # Leo, 2026-11-25: "stop waiting on ci to get these fucking things in" (the Mac queue was 175 deep).
         canary = ci_steps.load().steps["swift-canary"]
         self.assertEqual(canary.job, "linux")
-        self.assertTrue(canary.alone)
+        self.assertTrue(canary.remote)  # its fleet wait runs beside the other linux steps
         self.assertIn("scripts/ci/fleet_compile_result.py", canary.run)
         self.assertIn("--phase app-debug", canary.run)
         self.assertNotIn("swift build", canary.run)

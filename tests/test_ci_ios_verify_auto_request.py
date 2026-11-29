@@ -97,6 +97,23 @@ class IosVerifyAutoRequestTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual((len(slept), count), (1, 3))
 
+    def test_github_token_and_app_spent_fall_through_to_the_ci_pool_at_once(self):
+        proc, summary, slept, count = self.run_step(["ratelimit", "ratelimit", "ok"],
+                                                    tokens="ghs_github_token ghs_app ghs_pool_1 ghs_pool_2")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("requested for #65473", summary)
+        self.assertEqual((slept, count), ([], 3))
+
+    def test_a_pool_token_that_cannot_dispatch_is_skipped(self):
+        proc, summary, slept, count = self.run_step(["ratelimit", "ratelimit", "other", "ok"],
+                                                    tokens="ghs_github_token ghs_app ghs_pool_1 ghs_pool_2")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual((slept, count), ([], 4))
+
+    def test_the_step_holds_the_ci_pool(self):
+        self.assertIn("secrets.CI_POOL_TOKEN_1", STEP["env"]["TOKENS"])
+        self.assertTrue(STEP["env"]["TOKENS"].startswith("${{ github.token }}"))
+
     def test_a_missing_app_token_uses_the_github_token_alone(self):
         proc, summary, slept, count = self.run_step(["ok"], tokens="ghs_github_token ")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
