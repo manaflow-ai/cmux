@@ -1,6 +1,7 @@
 public import AppKit
 import CmuxNextDesign
 public import CmuxNextDevices
+import CmuxNextWakeups
 import Observation
 
 /// What the home page asks of its owner.
@@ -11,6 +12,8 @@ public struct MacScreenHomeActions {
     public var openDeviceInNewTab: (String, SessionScope?) -> Void = { _, _ in }
     /// Sign In under Your Devices while this Mac is signed out of cmux.
     public var signIn: () -> Void = {}
+    /// What that Sign In signs in to ("Signs in to cmux.com"), the line under it.
+    public var signInBackend: String?
     /// Start the same guided Share This Mac action used by the sidebar and Devices.
     public var shareThisMac: () -> Void = {}
 
@@ -50,8 +53,12 @@ final class MacScreenHomeView: MacScreenThemedView {
     private var sections: [String: (value: any Equatable, view: NSView)] = [:]
     /// Your Devices' windowed rows, while the devices are a list.
     var deviceRows: MacScreenDeviceRows?
+    /// Where Your Devices' classic rows put Set Up and Start (a change makes the rows again).
+    var devicePlacement: MacScreenSetupPlacement = .standard
     /// Sections made (count tests: a device change makes none).
     private(set) var sectionsMade = 0
+    /// Holds This Mac's joining note until the join has lasted the quiet bound (`hubNoteShows`).
+    private lazy var hubJoining = MacScreenHomeSnapshot.hubJoiningHold()
     /// `.frame(maxWidth: 620).padding(.horizontal, 32)`: the column's width for the page's.
     private lazy var columnWidth = column.widthAnchor.constraint(equalToConstant: 620)
 
@@ -62,6 +69,12 @@ final class MacScreenHomeView: MacScreenThemedView {
         self.systemShortcuts = systemShortcuts
         self.devices = devices
         super.init(frame: .zero)
+        // A plain NSView is not an accessibility element, so its identifier never reached the AX tree (the
+        // feature-flows probe's `macScreen.home` read found nothing, 2026-11-22 09:50Z). A labelled group keeps its
+        // children reachable and names the page for VoiceOver.
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel(L.t("macScreen.home.title", "Screen Sharing"))
         setAccessibilityIdentifier("macScreen.home")
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
@@ -155,6 +168,15 @@ final class MacScreenHomeView: MacScreenThemedView {
         readPermissions(snapshot.deviceIDs)
     }
 
+    /// Whether This Mac's hub note shows: never once registered; a failure at once; joining only once it has
+    /// lasted the quiet bound, when the hold draws the page again.
+    func hubNoteShows(registered: Bool, status: DeviceHub.Status) -> Bool {
+        var failed = false
+        if case .failed = status { failed = true }
+        hubJoining.update(!registered && !failed) { [weak self] in self?.render() }
+        return !registered && (failed || !hubJoining.held)
+    }
+
     /// A switch shows its model's value, not the click: after a press, on the next turn (never
     /// inside the switch's own event), it shows what the model says until the model's write lands.
     func syncSwitchesSoon() {
@@ -183,7 +205,8 @@ final class MacScreenHomeView: MacScreenThemedView {
         built = snapshot
         // Hairlines, the type scale and the looks reach every section: those make the page again.
         if previous?.typeSizes != snapshot.typeSizes || previous?.sharingLook != snapshot.sharingLook
-            || previous?.devicesLook != snapshot.devicesLook || builtWithBorders != colors.borders {
+            || previous?.devicesLook != snapshot.devicesLook
+            || previous?.setupPlacement != snapshot.setupPlacement || builtWithBorders != colors.borders {
             sections = [:]
             deviceRows = nil
         }
@@ -192,10 +215,11 @@ final class MacScreenHomeView: MacScreenThemedView {
         if snapshot.sharing?.showFirstUse == true { wanted.append(section("firstUse", 0) { firstUseGuide() }) }
         switch snapshot.devices {
         case let .list(list)?:
+            devicePlacement = snapshot.setupPlacement
             wanted.append(section("devicesList", 0) { yourDevicesList() })
             deviceRows?.update(deviceRowValues(list, look: snapshot.devicesLook), separators: colors.borders)
         case let devices?:
-            wanted.append(section("devices", devices) { yourDevices(devices, look: snapshot.devicesLook) })
+            wanted.append(section("devices", devices) { yourDevices(devices, look: snapshot.devicesLook, placement: snapshot.setupPlacement) })
         case nil:
             break
         }

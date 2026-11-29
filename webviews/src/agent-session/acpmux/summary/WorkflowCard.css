@@ -43,6 +43,12 @@
   background: none;
   color: var(--agent-muted);
 }
+/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS
+   OVER A PICTURE): the side-tab glyph read 1.9:1. */
+:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .acpmux-workflow-card__side-tab {
+  color: var(--ui-picture-ink);
+  background-image: var(--ui-picture-backing);
+}
 .acpmux-workflow-card__side-tab:hover,
 .acpmux-workflow-card__side-tab:focus-visible {
   background: var(--acpmux-pill-hover);

@@ -1,10 +1,12 @@
 //! The smaller window handlers' ops (`window_notifications_*`,
 //! `window_history_*`, `window_remote_*`, `window_browser_*`,
-//! `window_files_*`, `window_appearance_*`, `window_launch_*`, `window_restore_*`): their tables
-//! and refusals.
+//! `window_files_*`, `window_appearance_*`, `window_launch_*`, `window_restore_*`,
+//! `window_update_*`, `window_editors_*`, `window_keybind_*`, `window_server_*`, `window_crash_*`, `window_sidebar_group_drag_*`, `window_tab_strip_drag_*`, `window_run_banner_*`): their tables and refusals.
 
 use cmux_window_rules::{
-    appearance, browser, files, history, launch, notifications, remote, restore, screen_share,
+    appearance, browser, cloud_pairing, crash_report, editors, files, history, keybind_route,
+    launch, launch_recovery, notification_policy, notifications, remote, restore, run_banner,
+    screen_share, server, sidebar_group_drag, tab_strip_drag, update_idle,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -25,6 +27,45 @@ struct Unread {
     verb: notifications::Verb,
     #[serde(default)]
     unread: Vec<notifications::UnreadTab>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Arriving {
+    #[serde(default)]
+    prefs: notification_policy::Prefs,
+    arrival: notification_policy::Arrival,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SoundAdmit {
+    last: Option<notification_policy::LastSound>,
+    event: notification_policy::SoundEvent,
+    now_ms: i64,
+    #[serde(default)]
+    cooldown_ms: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SoundChoosing {
+    #[serde(default)]
+    sounds: notification_policy::SoundPrefs,
+    event: notification_policy::SoundEvent,
+    #[serde(default)]
+    scope: notification_policy::SoundScope,
+    #[serde(default)]
+    fallback: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SoundOf {
+    #[serde(default)]
+    source: notification_policy::Source,
+    #[serde(default)]
+    level: notification_policy::Level,
 }
 
 #[derive(Deserialize)]
@@ -139,6 +180,14 @@ struct Keymap {
     changed: Vec<String>,
 }
 
+/// `window_launch_current_registry`: the home's `Library/Application Support` and the daemon session name.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CurrentRegistry {
+    app_support: String,
+    session: String,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RestoreOrder {
@@ -148,7 +197,7 @@ struct RestoreOrder {
 }
 
 /// The domains whose ops this module answers.
-const DOMAINS: [&[u8]; 8] = [
+const DOMAINS: [&[u8]; 16] = [
     b"window_restore_",
     b"window_notifications_",
     b"window_history_",
@@ -157,6 +206,14 @@ const DOMAINS: [&[u8]; 8] = [
     b"window_files_",
     b"window_appearance_",
     b"window_launch_",
+    b"window_editors_",
+    b"window_update_",
+    b"window_keybind_",
+    b"window_server_",
+    b"window_crash_",
+    b"window_sidebar_group_drag_",
+    b"window_tab_strip_drag_",
+    b"window_run_banner_",
 ];
 
 /// Whether `operation` is one of this module's.
@@ -183,6 +240,36 @@ pub(crate) fn respond_misc(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, 
                 Ok(index) => json!({ "index": index }),
                 Err(refusal) => json!({ "refusal": refusal }),
             }
+        }
+        // What an arriving notification does: read on sight, ring, banner, bounce, timeout, sound.
+        b"window_notifications_decide" => {
+            let request: Arriving = read(request)?;
+            value(notification_policy::decide(&request.prefs, &request.arrival))?
+        }
+        // Each dismissal mode's clearing triggers; the app asks once and keeps the table.
+        b"window_notifications_clears_table" => value(notification_policy::clears_table())?,
+        // The burst cooldown: whether a sound plays, and the new last sound when it does.
+        b"window_notifications_sound_admit" => {
+            let request: SoundAdmit = read(request)?;
+            match notification_policy::admit(
+                request.last,
+                request.event,
+                request.now_ms,
+                request.cooldown_ms,
+            ) {
+                Some(last) => json!({ "admitted": true, "last": last }),
+                None => json!({ "admitted": false }),
+            }
+        }
+        // The sound an event plays in a scope, and the level that chose it (none: silent).
+        b"window_notifications_sound_choice" => {
+            let request: SoundChoosing = read(request)?;
+            json!({ "choice": request.sounds.choice(request.event, &request.scope, &request.fallback) })
+        }
+        // What a notification from a source at a level is about, for its sound.
+        b"window_notifications_sound_event" => {
+            let request: SoundOf = read(request)?;
+            json!({ "event": notification_policy::SoundEvent::of(request.source, request.level) })
         }
         b"window_notifications_toggle_mute" => {
             let request: Mute = read(request)?;
@@ -273,14 +360,497 @@ pub(crate) fn respond_misc(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, 
             value(appearance::keymap_toast(&request.preset, &request.changed))?
         }
         // Whether the launch snapshot drawn before the daemon answered is stale (cmuxterm-hq#12660).
+        // How this launch follows the previous run (`launch_recovery::plan`); no `previous`: none.
+        b"window_launch_recovery" => {
+            #[derive(Deserialize)]
+            struct Request {
+                #[serde(default)]
+                previous: Option<launch_recovery::PreviousRun>,
+            }
+            let request: Request = read(request)?;
+            value(launch_recovery::plan(request.previous.as_ref()))?
+        }
+        // The registry action a Ghostty keybind runs (`keybind_route::route`); `route` null: unbound.
+        b"window_keybind_route" => {
+            let action: keybind_route::Action = read(request)?;
+            json!({ "route": keybind_route::route(&action) })
+        }
+        // One step of Add Server…'s headless approval (`server::approval_step`).
+        b"window_server_approval_step" => {
+            #[derive(Deserialize)]
+            struct Request {
+                #[serde(default)]
+                state: Option<server::Approval>,
+                event: server::ApprovalEvent,
+            }
+            let request: Request = read(request)?;
+            let (state, effect) =
+                server::approval_step(request.state.unwrap_or_default(), request.event);
+            json!({ "state": state, "effect": effect })
+        }
+        // A health check's allowlisted fixes and the app's own Fix button for it.
+        b"window_server_fixes" => {
+            #[derive(Deserialize)]
+            struct Request {
+                check: String,
+            }
+            let request: Request = read(request)?;
+            json!({
+                "fixes": server::fixes_for(&request.check),
+                "localFix": server::local_fix(&request.check),
+            })
+        }
+        // What the fix ledger file holds (`text` null: missing) and what Stop Serving reverts.
+        b"window_server_ledger" => {
+            #[derive(Deserialize)]
+            struct Request {
+                #[serde(default)]
+                text: Option<String>,
+            }
+            let contents = server::ledger(read::<Request>(request)?.text.as_deref());
+            json!({ "toRevert": contents.to_revert(), "contents": contents })
+        }
+        // The ledger text to write after a record, clear or reset (`text` null: nothing to write).
+        b"window_server_ledger_edit" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Request {
+                #[serde(default)]
+                text: Option<String>,
+                edit: server::LedgerEdit,
+                #[serde(default)]
+                fix: String,
+                #[serde(default)]
+                now_ms: i64,
+            }
+            let request: Request = read(request)?;
+            json!({ "text": server::ledger_edit(request.text.as_deref(), request.edit, &request.fix, request.now_ms) })
+        }
+        // A cloud pairing call's Worker path and body (`cloud_pairing::call`).
+        b"window_server_pairing_call" => {
+            let request: cloud_pairing::Request = read(request)?;
+            value(cloud_pairing::call(&request))?
+        }
+        // How a Worker reply reads: its value, or the owner's error; `teamEnsures`: a forbidden team read
+        // runs `user.ensure` once and reads again.
+        b"window_server_pairing_reply" => {
+            let reply = cloud_pairing::reply(&read::<Value>(request)?);
+            let ensures = matches!(&reply, cloud_pairing::Reply::Owner { code, .. } if cloud_pairing::team_read_ensures(code));
+            let mut answer = value(reply)?;
+            answer["teamEnsures"] = json!(ensures);
+            answer
+        }
+        // The team a team read names (`team` null: a bad reply).
+        b"window_server_pairing_team" => {
+            #[derive(Deserialize)]
+            struct Request {
+                #[serde(default)]
+                value: Value,
+                #[serde(default)]
+                account: String,
+            }
+            let request: Request = read(request)?;
+            json!({ "team": cloud_pairing::team(&request.value, &request.account) })
+        }
+        // An approve's enrolled host (`approved` null: a bad reply).
+        b"window_server_pairing_approved" => {
+            json!({ "approved": cloud_pairing::approved(&read::<Value>(request)?) })
+        }
+        // After `team.hosts.list` page `index`: read `next`, done, or too many pages.
+        b"window_server_pairing_hosts_next" => {
+            #[derive(Deserialize)]
+            struct Request {
+                index: u32,
+                #[serde(default)]
+                next: Option<String>,
+            }
+            let request: Request = read(request)?;
+            value(cloud_pairing::hosts_next(request.index, request.next.as_deref()))?
+        }
+        // The refusal a failed pairing call shows.
+        b"window_server_pairing_refusal" => {
+            #[derive(Deserialize)]
+            struct Request {
+                stage: cloud_pairing::Stage,
+                failure: cloud_pairing::Failure,
+            }
+            let request: Request = read(request)?;
+            value(cloud_pairing::refusal(request.stage, &request.failure))?
+        }
+        // A crash report's file name (`<bundle>-<name>-<stamp>.json`).
+        b"window_crash_file_name" => {
+            #[derive(Deserialize)]
+            struct Request {
+                bundle: String,
+                name: String,
+                date: crash_report::Stamp,
+            }
+            let request: Request = read(request)?;
+            json!({ "name": crash_report::file_name(&request.bundle, &request.name, &request.date) })
+        }
+        // The reports to delete so the folder keeps `retain` (default 100).
+        b"window_crash_prune" => {
+            #[derive(Deserialize)]
+            struct Request {
+                #[serde(default)]
+                files: Vec<crash_report::Listed>,
+                #[serde(default)]
+                retain: Option<usize>,
+            }
+            let request: Request = read(request)?;
+            json!({ "delete": crash_report::prune(&request.files, request.retain.unwrap_or(crash_report::RETAIN)) })
+        }
+        // The newest macOS report of `executable` written since `afterMs` (`name` null: none).
+        b"window_crash_system_log" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Request {
+                #[serde(default)]
+                files: Vec<crash_report::Listed>,
+                executable: String,
+                after_ms: i64,
+            }
+            let request: Request = read(request)?;
+            json!({ "name": crash_report::system_log(&request.files, &request.executable, request.after_ms) })
+        }
+        // What Show Crash Logs opens.
+        b"window_crash_log_target" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Request {
+                #[serde(default)]
+                previous_system_log: bool,
+                #[serde(default)]
+                previous_report: bool,
+                #[serde(default)]
+                system_logs: Vec<crash_report::Listed>,
+                #[serde(default)]
+                reports: Vec<crash_report::Listed>,
+                executable: String,
+            }
+            let r: Request = read(request)?;
+            value(crash_report::log_target(
+                r.previous_system_log,
+                r.previous_report,
+                &r.system_logs,
+                &r.reports,
+                &r.executable,
+            ))?
+        }
+        // A Chromium failure's report object and file name part; `version` joins the bundle's two versions.
+        b"window_crash_chromium_report" => {
+            #[derive(Deserialize)]
+            struct Request {
+                record: crash_report::Chromium,
+                writer: crash_report::Writer,
+            }
+            let request: Request = read(request)?;
+            let (report, name) = crash_report::chromium_report(&request.record, &request.writer);
+            json!({ "report": report, "name": name })
+        }
+        // An app crash's report object.
+        b"window_crash_app_report" => {
+            #[derive(Deserialize)]
+            struct Request {
+                crash: crash_report::AppCrash,
+                writer: crash_report::Writer,
+            }
+            let request: Request = read(request)?;
+            json!({ "report": crash_report::app_report(&request.crash, &request.writer) })
+        }
+        // The writer's version (`unknown` when the bundle names none).
+        b"window_crash_version" => {
+            #[derive(Deserialize)]
+            struct Request {
+                #[serde(default)]
+                short: Option<String>,
+                #[serde(default)]
+                build: Option<String>,
+            }
+            let request: Request = read(request)?;
+            json!({ "version": crash_report::version(request.short.as_deref(), request.build.as_deref()) })
+        }
+        // A crash's cause line (`cause` null: none) and the restart notice's cut of it.
+        b"window_crash_cause" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Request {
+                #[serde(default)]
+                exception_summary: Option<String>,
+                #[serde(default)]
+                signal: Option<i32>,
+                #[serde(default)]
+                signal_name: Option<String>,
+                #[serde(default)]
+                home: String,
+            }
+            let r: Request = read(request)?;
+            let cause = crash_report::cause(
+                r.exception_summary.as_deref(),
+                r.signal,
+                r.signal_name.as_deref(),
+                &r.home,
+            );
+            let notice = cause.as_deref().map(crash_report::notice_cause);
+            json!({ "cause": cause, "notice": notice })
+        }
+        // The crashed build the Report button names.
+        b"window_crash_build" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Request {
+                #[serde(default)]
+                marker_version: Option<String>,
+                #[serde(default)]
+                marker_commit: Option<String>,
+                #[serde(default)]
+                system_version: Option<String>,
+                running_version: String,
+                #[serde(default)]
+                running_commit: Option<String>,
+            }
+            let r: Request = read(request)?;
+            value(crash_report::crashed_build(
+                r.marker_version.as_deref(),
+                r.marker_commit.as_deref(),
+                r.system_version.as_deref(),
+                &r.running_version,
+                r.running_commit.as_deref(),
+            ))?
+        }
         b"window_launch_snapshot_verdict" => {
             let facts: launch::SnapshotFacts = read(request)?;
             json!({ "verdict": launch::verdict(&facts) })
+        }
+        // The registry id this home last saw live (`launch::current_registry_id`): one file read of at most
+        // 257 bytes, so the app asks off the main thread (the launch read's files lane).
+        b"window_launch_current_registry" => {
+            let request: CurrentRegistry = read(request)?;
+            let id = launch::current_registry_id(
+                std::path::Path::new(&request.app_support),
+                &request.session,
+            );
+            json!({ "registryId": id })
         }
         // Where the launch's front window lands: the last workspace and tab, or Home (Leo ask-b7aac8d3f9).
         b"window_launch_landing" => {
             let facts: launch::LandingFacts = read(request)?;
             value(launch::landing(&facts))?
+        }
+        // A Home landing that waits for Home's workspace: wait, land in the saved front window, or stop.
+        // Where the relaunch's front saved window lands, read off its record; null: its own top page.
+        b"window_launch_front_landing" => {
+            let facts: launch::FrontFacts = read(request)?;
+            json!({ "landing": launch::front_landing(&facts) })
+        }
+        b"window_launch_pending_home" => {
+            let facts: launch::PendingHome = read(request)?;
+            value(launch::pending_home(&facts))?
+        }
+        // The editors Open in Editor knows, and which installed one opens a folder.
+        b"window_editors_table" => json!({ "editors": editors::EDITORS }),
+        b"window_editors_pick" => value(editors::pick(&read(request)?))?,
+        // What a launch opens fresh: Home, a New Tab workspace, nothing until Home is ensured, or the saved windows.
+        b"window_launch_fresh_landing" => {
+            let facts: launch::FreshFacts = read(request)?;
+            value(launch::fresh_landing(&facts))?
+        }
+        // Update when idle (`updates.installWhenIdle`): whether a staged app update installs now, or why it waits.
+        b"window_update_idle_install" => {
+            let facts: update_idle::IdleFacts = read(request)?;
+            value(update_idle::decide(&facts))?
+        }
+        // Settings > Updates' Next Check: seconds from now until the updater's next scheduled check.
+        b"window_update_next_check" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Facts {
+                seconds_since_last_check: Option<f64>,
+                interval_seconds: f64,
+            }
+            let facts: Facts = read(request)?;
+            json!({ "inSeconds": update_idle::next_check_in(facts.seconds_since_last_check, facts.interval_seconds) })
+        }
+        // A dragged sidebar group's drop rules (the app's `SidebarGroupDragPlan`): the list's top-level blocks.
+        b"window_sidebar_group_drag_blocks" => {
+            #[derive(Deserialize)]
+            struct Facts {
+                rows: Vec<sidebar_group_drag::Row>,
+            }
+            let facts: Facts = read(request)?;
+            json!({ "blocks": sidebar_group_drag::blocks_of(&facts.rows) })
+        }
+        // Where a whole group entering the list from another window lands (null for an empty list).
+        b"window_sidebar_group_drag_external_drop" => {
+            #[derive(Deserialize)]
+            struct Facts {
+                blocks: Vec<sidebar_group_drag::Block>,
+                y: f64,
+            }
+            let facts: Facts = read(request)?;
+            json!({ "drop": sidebar_group_drag::external_drop(facts.y, &facts.blocks) })
+        }
+        // The lifted card's height: the group cut to its header and `maxRows` rows (default 3).
+        b"window_sidebar_group_drag_card_height" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Facts {
+                rows: Vec<sidebar_group_drag::Range>,
+                top: f64,
+                full: f64,
+                max_rows: Option<usize>,
+            }
+            let facts: Facts = read(request)?;
+            let max_rows = facts.max_rows.unwrap_or(sidebar_group_drag::MAX_CARD_ROWS);
+            json!({ "height": sidebar_group_drag::card_height(&facts.rows, facts.top, facts.full, max_rows) })
+        }
+        // A drag's plan: the origin slot, the accepted slots, the gap, every slot's landing top, and the slot a card centre takes.
+        b"window_sidebar_group_drag_plan" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Facts {
+                blocks: Vec<sidebar_group_drag::Block>,
+                group_top: f64,
+                card: f64,
+                lead: f64,
+                trail: f64,
+                allowed: Option<Vec<bool>>,
+                card_centre: Option<f64>,
+            }
+            let facts: Facts = read(request)?;
+            let plan = sidebar_group_drag::Plan::new(
+                facts.blocks,
+                facts.group_top,
+                facts.card,
+                facts.lead,
+                facts.trail,
+                facts.allowed,
+            );
+            json!({
+                "origin": plan.origin,
+                "allowed": plan.allowed,
+                "gap": plan.gap(),
+                "tops": (0..=plan.blocks.len()).map(|slot| plan.top_of(slot)).collect::<Vec<_>>(),
+                "slot": facts.card_centre.map(|centre| plan.slot(centre)),
+            })
+        }
+        // The strip's in-strip drag rules (the app's `TabStripView+Drag`): tear-off distance, trailing limit, held reorder, autoscroll, settled order.
+        b"window_tab_strip_drag_past_tear_off" => {
+            #[derive(Deserialize)]
+            struct Facts {
+                x: f64,
+                y: f64,
+                width: f64,
+                height: f64,
+                distance: f64,
+            }
+            let facts: Facts = read(request)?;
+            json!({ "past": tab_strip_drag::past_tear_off(facts.x, facts.y, facts.width, facts.height, facts.distance) })
+        }
+        b"window_tab_strip_drag_trailing_limit" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Facts {
+                is_pinned: bool,
+                region_end: f64,
+                viewport_end: f64,
+            }
+            let facts: Facts = read(request)?;
+            json!({ "limit": tab_strip_drag::trailing_limit(facts.is_pinned, facts.region_end, facts.viewport_end) })
+        }
+        b"window_tab_strip_drag_held_index" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Facts {
+                index: usize,
+                current_index: usize,
+                group_changed: bool,
+                other_widths: Vec<f64>,
+                dragged_width: f64,
+                content_x: f64,
+                last_move_x: f64,
+                /// The density's reorder threshold at its max tab width, and that max (0 = no threshold).
+                reorder_threshold: f64,
+                max_width: f64,
+            }
+            let facts: Facts = read(request)?;
+            let threshold = |width: f64| {
+                if facts.max_width > 0.0 {
+                    facts.reorder_threshold * width / facts.max_width
+                } else {
+                    0.0
+                }
+            };
+            json!({ "index": tab_strip_drag::held_index(
+                facts.index,
+                facts.current_index,
+                facts.group_changed,
+                &facts.other_widths,
+                facts.dragged_width,
+                facts.content_x,
+                facts.last_move_x,
+                threshold,
+            ) })
+        }
+        b"window_tab_strip_drag_autoscroll_speed" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Facts {
+                local: f64,
+                band: f64,
+                edge: f64,
+                viewport_width: f64,
+                gain: f64,
+            }
+            let facts: Facts = read(request)?;
+            json!({ "speed": tab_strip_drag::autoscroll_speed(facts.local, facts.band, facts.edge, facts.viewport_width, facts.gain) })
+        }
+        b"window_tab_strip_drag_reordered_ids" => {
+            #[derive(Deserialize)]
+            struct Facts {
+                ids: Vec<String>,
+                id: String,
+                index: i64,
+            }
+            let facts: Facts = read(request)?;
+            json!({ "ids": tab_strip_drag::reordered_ids(&facts.ids, &facts.id, facts.index) })
+        }
+        // The words of a finished Run's and hand-off's banner (the app's `SandboxRunNotices.text`, `HandoffNotices.text`); the caller sends its localized labels.
+        b"window_run_banner_run_text" => {
+            #[derive(Deserialize)]
+            struct Facts {
+                task: String,
+                outcome: run_banner::Outcome,
+                labels: run_banner::RunLabels,
+            }
+            let facts: Facts = read(request)?;
+            value(run_banner::run_text(&facts.task, facts.outcome, &facts.labels))?
+        }
+        b"window_run_banner_handoff_summary" => {
+            #[derive(Deserialize)]
+            struct Facts {
+                snapshot: String,
+            }
+            let facts: Facts = read(request)?;
+            json!({ "summary": run_banner::handoff_summary(&facts.snapshot) })
+        }
+        b"window_run_banner_handoff_text" => {
+            #[derive(Deserialize)]
+            struct Facts {
+                summary: Option<String>,
+                task: String,
+                outcome: run_banner::Outcome,
+                chat: Option<String>,
+                labels: run_banner::HandoffLabels,
+            }
+            let facts: Facts = read(request)?;
+            value(run_banner::handoff_text(
+                facts.summary.as_deref(),
+                &facts.task,
+                facts.outcome,
+                facts.chat.as_deref(),
+                &facts.labels,
+            ))?
         }
         _ => return Err(ERR_INVALID),
     };

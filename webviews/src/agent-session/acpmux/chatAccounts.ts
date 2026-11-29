@@ -1,8 +1,7 @@
 import { createContext, useContext } from "react";
-import { isModelRouterKind } from "./routerKinds";
 
 /// One account a chat can run on: an acpmux route (`_acpmux/route/list`, routes.rs) that serves
-/// the chat's harness family, such as a direct subscription, an API key, a subrouter or CodeRouter.
+/// the chat's harness family, such as a direct subscription, an API key, or a subrouter.
 export type ChatAccount = { id: string; name: string; kind?: string };
 
 /// A new local account, sent only through the native host.
@@ -46,26 +45,24 @@ export const ChatAccountsContext = createContext<ChatAccounts | undefined>(undef
 
 export const useChatAccounts = () => useContext(ChatAccountsContext);
 
-/// What a failed turn can offer of CodeRouter (TurnRows.tsx TurnFailure): `"on"` when the chat runs on
-/// a CodeRouter route already, the CodeRouter route that serves it when it has one, else undefined.
-export function codeRouterOffer(list: ChatAccountList): ChatAccount | "on" | undefined {
-  const isCodeRouter = (account: ChatAccount) => isModelRouterKind(account.kind);
-  const active = list.accounts.find((account) => account.id === list.active);
-  if (active && isCodeRouter(active)) return "on";
-  return list.accounts.find(isCodeRouter);
-}
+/// A sign-in a launcher harness brings with it (`launcher` in `session_status.rs`: `sr2 claude`, the
+/// `claude-sr2` wrappers, `sr claude proxy`). The harness is the account there: it has no login of
+/// its own to name, and its pool is the same for every chat on it, whoever started the chat.
+const LAUNCHER_SIGN_IN = /\((?:sr2 claude|sr claude proxy)\)\s*$/;
 
-/// A failed turn's CodeRouter action for `sessionId` (turnActions.ts `ownRoute`): what its routes
-/// offer, and the move onto one, as the composer's Account menu moves it.
-export const ownRouteOf = (accounts: ChatAccounts, sessionId: string) => ({
-  // Routes this pane could not read offer nothing, rather than CodeRouter's setup.
-  find: () =>
-    accounts.list(sessionId).then((list) => {
-      if (list.unread) throw new Error("acpmux.routesUnread");
-      return codeRouterOffer(list);
-    }),
-  use: (routeId: string) => accounts.set(sessionId, routeId),
-});
+/// A chat's reported sign-in (`authSource`, `session_status.rs`) as an account's name: its kind,
+/// without where it came from ("Claude subscription (keychain)" → "Claude subscription"). Undefined
+/// for none, and for a launcher's: a chat on `claude-sr2` named "SR2 token" while a new chat on the
+/// same harness, in the composer before its agent reported, named the harness ("Claude Code (sr2
+/// internal)"), so a chat an agent or the CLI started read as another, Cloud-only account
+/// (cmux#66547). The default account of a launcher harness is named as the composer names it.
+export function signInName(source: string | undefined): string | undefined {
+  const text = source?.trim();
+  // acpmux found none it could read (a keychain on Linux, a launcher it does not know): no name, not
+  // "No sign-in found" on a chat that works.
+  if (!text || /^no sign-in/i.test(text) || LAUNCHER_SIGN_IN.test(text)) return undefined;
+  return text.replace(/\s*\(.*\)\s*$/, "") || text;
+}
 
 /// A `_acpmux/route/list` reply as the chat's accounts. A route that says it does not serve the
 /// chat's family is left out; an older acpmux names no `serves`, and then every route is listed.

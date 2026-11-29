@@ -92,7 +92,7 @@ elif [[ "$SPARKLE_VERSION" == "2.8.1" ]]; then
   tools_dir="$work_dir/Sparkle/bin"
 else
   echo "Cloning Sparkle ${SPARKLE_VERSION}..."
-  git clone --depth 1 --branch "$SPARKLE_VERSION" https://github.com/sparkle-project/Sparkle "$work_dir/Sparkle"
+  GIT_HTTP_LOW_SPEED_LIMIT=1 GIT_HTTP_LOW_SPEED_TIME=120 git clone --depth 1 --branch "$SPARKLE_VERSION" https://github.com/sparkle-project/Sparkle "$work_dir/Sparkle"
   for scheme in generate_appcast sign_update BinaryDelta; do
     echo "Building Sparkle $scheme tool..."
     xcodebuild \
@@ -326,6 +326,30 @@ done
 delta_prefix="${SPARKLE_DELTA_NAME_PREFIX:-$(basename "$DMG_PATH" .dmg | sed -E 's/-[0-9]+$//')-}"
 "$(dirname "$0")/ci/finalize-sparkle-deltas.sh" \
   "$generated_appcast_path" "$archives_dir" "$(cd "$(dirname "$OUT_PATH")" && pwd)" "$delta_prefix"
+
+# SPARKLE_KEEP_ONLY_ARCHIVE_ITEM=1 (the stable release's deltas): generate_appcast writes an item for
+# every archive in the folder, and the earlier releases' items would point at this tag's URL prefix,
+# where their DMGs do not live. Keep only the new archive's item (with its deltas), before the floor
+# and the legacy item are applied to it.
+if [[ "${SPARKLE_KEEP_ONLY_ARCHIVE_ITEM:-}" == 1 ]]; then
+  python3 - "$generated_appcast_path" "$(basename "$DMG_PATH")" <<'PY'
+import re, sys, urllib.parse
+path, dmg_name = sys.argv[1:3]
+xml = open(path, encoding="utf-8").read()
+items = list(re.finditer(r"\s*<item>.*?</item>", xml, re.S))
+names = {dmg_name, urllib.parse.quote(dmg_name)}
+def ours(item):
+    return any(re.search(r'<enclosure[^>]*url="[^"]*/' + re.escape(n) + '"', item.group(0)) for n in names)
+kept = [m for m in items if ours(m)]
+if len(kept) != 1:
+    sys.exit(f"ERROR: expected one item for {dmg_name}, found {len(kept)}")
+for match in reversed(items):
+    if match is not kept[0]:
+        xml = xml[:match.start()] + xml[match.end():]
+open(path, "w", encoding="utf-8").write(xml)
+print(f"  Kept the {dmg_name} item; dropped {len(items) - 1} earlier archive item(s)")
+PY
+fi
 
 floor_tool="$(dirname "$0")/ci/appcast_minimum_system_version.py"
 python3 "$floor_tool" enforce "$generated_appcast_path" \

@@ -26,6 +26,13 @@ struct HomeTurnFailure: Equatable, Sendable {
         title = Self.title(error)
     }
 
+    /// The agent a failure line names (`turn failed on codex: …` → "codex"), else "claude", the
+    /// Chief's default agent: what Sign in signs in.
+    static func agent(_ detail: String) -> String {
+        guard let match = detail.firstMatch(of: #/\Aturn failed on ([A-Za-z0-9_-]+)/#) else { return "claude" }
+        return String(match.output.1).lowercased()
+    }
+
     /// The sentence for a harness error: a usage limit, a sign-in, the network, the model service,
     /// else the general one. The raw error says the rest under Details.
     private static func title(_ error: String) -> String {
@@ -35,7 +42,9 @@ struct HomeTurnFailure: Equatable, Sendable {
             || (text.contains("limit") && has("hit your", "reached your", "weekly", "monthly", "resets")) {
             return CmuxStrings.turnFailureLimit
         }
-        if has("not logged in", "log in", "/login", "unauthorized", "invalid api key", "authentication") {
+        // "not signed in": acpmux's own words ("Claude is not signed in here. This agent found no
+        // sign-in …", claude_auth.rs), which replace Claude's "Not logged in" and arrive cut before it.
+        if has("not logged in", "not signed in", "log in", "/login", "unauthorized", "invalid api key", "authentication") {
             return CmuxStrings.turnFailureSignedOut
         }
         if has("fetch failed", "econn", "enotfound", "etimedout", "network", "timed out", "socket hang up", "connection") {
