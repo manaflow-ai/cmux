@@ -1,8 +1,8 @@
 name: Storage maintenance
 
-# One entry point for storage hygiene. Every job keeps its own credentials,
-# permissions and main-only guard. A dispatch selects one task; the weekly
-# schedule runs both the read-only census and the PR media cleanup.
+# One entry point for storage hygiene. Each job keeps its own credentials,
+# permissions, runner and main-only guard. The weekly schedule runs both the
+# read-only census and PR media cleanup; each other schedule runs one task.
 on:
   schedule:
     - cron: "37 * * * *"
@@ -47,7 +47,7 @@ jobs:
     concurrency:
       group: actions-artifact-prune
       cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 50
     permissions:
       contents: read
@@ -76,7 +76,7 @@ jobs:
     concurrency:
       group: r2-cache-prune
       cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 20
     # Only main may use the R2 write credentials (see #14147).
     environment: ${{ github.ref == 'refs/heads/main' && 'ci-cache-writer' || '' }}
@@ -108,71 +108,31 @@ jobs:
     concurrency:
       group: r2-binaries-prune
       cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
-    # The pins step may wait up to an hour for a rate-limit reset; the prune keeps its own time after it.
-    timeout-minutes: 120
-    environment: artifacts
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 60
+    environment:
+      name: artifacts
+      deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
     permissions:
       contents: read
       actions: read
-    env:
-      # A scheduled job's GitHub API waits stop here and fail loud (scripts/ci/gh_budget_wait.sh).
-      GH_BUDGET_WAIT_MAX_SECONDS: "900"
     steps:
-      # This commit's GitHub API wait (scripts/ci/gh_budget_wait.sh): every later gh call, and
-      # each github-script step that installs gh_budget_wait.cjs, waits through a rate limit or a
-      # GitHub 5xx under the job's GH_BUDGET_WAIT_MAX_SECONDS, then fails loud.
-      - name: Checkout the GitHub API wait
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-          ref: ${{ github.sha }}
-          path: .gh-budget-tooling
-          sparse-checkout: |
-            scripts/ci/gh_budget_wait.sh
-            scripts/ci/gh_budget_wait.cjs
-          sparse-checkout-cone-mode: false
-      - name: Wait through GitHub API rate limits and 5xx in this job
-        working-directory: ${{ github.workspace }}
-        run: bash .gh-budget-tooling/scripts/ci/gh_budget_wait.sh --install
-
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
           filter: blob:none
+          sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
+          sparse-checkout: |
+            /*
+            !/cmux-next-ios/verify/
           persist-credentials: false
 
       - name: Trunk commits, pins and windows
         env:
           GH_TOKEN: ${{ github.token }}
-          # Run 46240257631 (2026-11-29 07:59Z): the repository's GITHUB_TOKEN hour read 5000 used, 0 left, reset
-          # 08:55:30Z; the job's 900 s cap ran out at 08:14 and `gh release view` failed, so the day's prune did
-          # not run. This job runs once a day and a reset is at most an hour away: wait it out.
-          GH_BUDGET_WAIT_MAX_SECONDS: "3600"
           REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
-          # The GitHub API reads come first, while the job's share of the hour is freshest: on a
-          # runner without the local git mirror the `git log -p` below took 14 minutes, and by then
-          # the shared GITHUB_TOKEN hour was spent (run 46240257631: core 0 left at 08:14Z, reset 08:55Z).
-          gh release view cmux-next-dev --repo "$REPOSITORY" --json targetCommitish --jq .targetCommitish \
-            > "$RUNNER_TEMP/release-target.txt"
-          # One "depth head" line per nightly or nightly-next build still on its release: the build
-          # number is the run id and attempt, and the resolver searched 50 commits.
-          # Classic nightlies download their bundled build's Linux SSH payloads at runtime too.
-          # Their resolver bundles the newest published cmux-tui commit in the head's history,
-          # which can lie far behind it, so they get the release tags' depth.
-          : > "$RUNNER_TEMP/nightly-heads.txt"
-          for release in nightly-next nightly; do
-            depth=64
-            if [ "$release" = nightly ]; then depth=500; fi
-            gh release view "$release" --repo "$REPOSITORY" --json assets --jq '.assets[].name' |
-              sed -nE 's/^cmux-nightly(-next)?-macos-[a-z0-9_]+-([0-9]{3,})\.dmg$/\2/p' | sort -u |
-              while read -r build; do
-                head_sha="$(gh api "repos/$REPOSITORY/actions/runs/$((build / 100))" --jq .head_sha)"
-                echo "$depth $head_sha"
-              done >> "$RUNNER_TEMP/nightly-heads.txt"
-          done
           # The repository is public: the blobless fetch and lazy blob reads need no token.
           git fetch --quiet --filter=blob:none origin \
             "+refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next" \
@@ -186,9 +146,10 @@ jobs:
             git log -p --format= origin/main origin/feat-cmux-next -- \
               scripts/cmux-next/cmux-tui.pin images/cmux-vm/inputs.lock.json web/services/vms/images/manifest.json
             git for-each-ref refs/tags --format='%(objectname) %(*objectname)'
-            cat "$RUNNER_TEMP/release-target.txt"
+            gh release view cmux-next-dev --repo "$REPOSITORY" --json targetCommitish --jq .targetCommitish
           } > "$RUNNER_TEMP/pins.txt"
-          # One window per tip (what the app resolvers pick) and per nightly or nightly-next build.
+          # One window per tip (what the app resolvers pick) and per nightly or nightly-next build
+          # still on its release: the build number is the run id and attempt, and the resolver searched 50 commits.
           {
             for tip in origin/main origin/feat-cmux-next origin/nightly-next; do
               git rev-list --max-count=5000 "$tip" | paste -sd' '
@@ -197,9 +158,19 @@ jobs:
             git for-each-ref 'refs/tags/v*' --format='%(objectname)' | while read -r tag; do
               git rev-list --max-count=500 "$tag" | paste -sd' '
             done
-            while read -r depth head_sha; do
-              git rev-list --max-count="$depth" "$head_sha" | paste -sd' '
-            done < "$RUNNER_TEMP/nightly-heads.txt"
+            # Classic nightlies download their bundled build's Linux SSH payloads at runtime too.
+            # Their resolver bundles the newest published cmux-tui commit in the head's history,
+            # which can lie far behind it, so they get the release tags' depth.
+            for release in nightly-next nightly; do
+              depth=64
+              if [ "$release" = nightly ]; then depth=500; fi
+              gh release view "$release" --repo "$REPOSITORY" --json assets --jq '.assets[].name' |
+                sed -nE 's/^cmux-nightly(-next)?-macos-[a-z0-9_]+-([0-9]{3,})\.dmg$/\2/p' | sort -u |
+                while read -r build; do
+                  head_sha="$(gh api "repos/$REPOSITORY/actions/runs/$((build / 100))" --jq .head_sha)"
+                  git rev-list --max-count="$depth" "$head_sha" | paste -sd' '
+                done
+            done
           } > "$RUNNER_TEMP/windows.txt"
           wc -l < "$RUNNER_TEMP/windows.txt"
 
@@ -255,9 +226,11 @@ jobs:
     concurrency:
       group: r2-storage-census-binaries
       cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 30
-    environment: artifacts
+    environment:
+      name: artifacts
+      deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
     permissions:
       contents: read
     steps:
@@ -284,15 +257,16 @@ jobs:
           name: r2-census-binaries
           path: ${{ runner.temp }}/r2-census-binaries.json
           if-no-files-found: ignore
-          retention-days: 30
+          retention-days: 7
 
   r2-census-cef:
+    environment: ci-cache-writer
     name: Census (cef)
     if: ${{ (github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && github.event.schedule == '41 6 * * 1') || (github.event_name == 'workflow_dispatch' && inputs.task == 'r2-census')) }}
     concurrency:
       group: r2-storage-census-cef
       cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -320,7 +294,7 @@ jobs:
           name: r2-census-cef
           path: ${{ runner.temp }}/r2-census-cef.json
           if-no-files-found: ignore
-          retention-days: 30
+          retention-days: 7
 
   r2-census-ci-cache:
     name: Census (ci-cache)
@@ -328,7 +302,7 @@ jobs:
     concurrency:
       group: r2-storage-census-ci-cache
       cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 30
     environment: ${{ github.ref == 'refs/heads/main' && 'ci-cache-writer' || '' }}
     permissions:
@@ -357,7 +331,7 @@ jobs:
           name: r2-census-ci-cache
           path: ${{ runner.temp }}/r2-census-ci-cache.json
           if-no-files-found: ignore
-          retention-days: 30
+          retention-days: 7
 
   pr-media:
     name: Prune obsolete pull request media
@@ -365,7 +339,7 @@ jobs:
     concurrency:
       group: pr-media-prune
       cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 15
     permissions:
       contents: write
