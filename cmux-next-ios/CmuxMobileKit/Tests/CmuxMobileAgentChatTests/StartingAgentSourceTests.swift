@@ -86,7 +86,10 @@ import Testing
         let store = AgentChatStore(source: source)
         #expect(store.loadingText == "Starting Claude…")
         source.inFlight = false
-        #expect(store.loadingText == "Loading chat…", "never \"Connecting to Mac…\" (Leo 2026-11-22)")
+        // Inside the quiet bound it loads like any chat (#63648: never "Starting <agent>…" for good).
+        #expect(store.loadingText == "Loading chat…", "nothing about the link inside the quiet bound")
+        let shown = AgentChatStore(source: source, quietStatus: QuietStatusGate(delay: .zero))
+        #expect(shown.loadingText == "Connecting to Mac…", "past the bound it says what it waits for")
     }
 
     @Test func theChatStaysStartingUntilItsFirstSendEnds() {
@@ -118,10 +121,7 @@ import Testing
         let store = AgentChatStore(source: Slow(), quietStatus: QuietStatusGate(delay: .seconds(3600)))
         #expect(store.loadingText == "Loading chat…")
         #expect(!store.loadingTextShows)
-        // A slow history on a live link never says so, even past the threshold: only the link
-        // being down feeds the gate (#54838 took history loading out of it), and a waiting word
-        // is the limbo Leo asked to drop (2026-11-24).
-        #expect(!AgentChatStore(source: Slow(), quietStatus: QuietStatusGate(delay: .zero)).loadingTextShows)
+        #expect(AgentChatStore(source: Slow(), quietStatus: QuietStatusGate(delay: .zero)).loadingTextShows)
     }
 
     @Test func aStartSaysSoAtOnce() {
