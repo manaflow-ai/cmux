@@ -13,6 +13,9 @@
 //! GET    /v1/machines/{id}/ports         open forwards: {ports: [{port, protocol, host_addr, url, ...}]}
 //! POST   /v1/machines/{id}/ports         {port, protocol?: "tcp"}: forward a guest port to the host
 //! DELETE /v1/machines/{id}/ports/{port}  close that forward
+//! POST   /v1/machines/{id}/quarantine   {reason}: drop all its traffic (it keeps running)
+//! POST   /v1/machines/{id}/release      undo a quarantine
+//! GET    /v1/abuse                    per machine: limits' drop counters, egress IP, quarantine
 //! GET    /v1/snapshots
 //! DELETE /v1/snapshots/{id}
 //! POST   /v1/snapshots/{id}/fork      same body as create (image ignored)
@@ -81,6 +84,9 @@ pub fn router_with_forward_bind(
         .route("/v1/machines/{id}/ports", get(ports).post(open_port))
         .route("/v1/machines/{id}/ports/{port}", delete(close_port))
         .route("/v1/machines/{id}/replace", post(replace))
+        .route("/v1/machines/{id}/quarantine", post(quarantine))
+        .route("/v1/machines/{id}/release", post(release))
+        .route("/v1/abuse", get(abuse))
         .route("/v1/placement", get(placement))
         .route("/v1/snapshots", get(snapshots))
         .route("/v1/snapshots/{id}", delete(remove_snapshot))
@@ -362,6 +368,29 @@ async fn close_port(
             format!("no forward of port {port}"),
         ))
     }
+}
+
+#[derive(Deserialize)]
+struct QuarantineBody {
+    reason: String,
+}
+
+async fn quarantine(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<QuarantineBody>,
+) -> ApiResult {
+    let m = st.host.quarantine(&id, &body.reason).await?;
+    Ok(Json(m).into_response())
+}
+
+async fn release(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    let m = st.host.release(&id).await?;
+    Ok(Json(m).into_response())
+}
+
+async fn abuse(State(st): State<AppState>) -> ApiResult {
+    Ok(Json(st.host.abuse().await?).into_response())
 }
 
 #[cfg(test)]
