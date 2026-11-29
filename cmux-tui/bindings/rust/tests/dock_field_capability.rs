@@ -64,8 +64,11 @@ fn docked_move() -> MoveTabToColumnRequest {
     MoveTabToColumnRequest {
         after_column: Optional::Missing,
         dock: Optional::Value(ColumnPin {
+            allow_tabs: None,
             edge: "right".to_string(),
             mode: "docked".to_string(),
+            permanent: None,
+            pinned: None,
             role: Optional::Missing,
         }),
         keep_focus: None,
