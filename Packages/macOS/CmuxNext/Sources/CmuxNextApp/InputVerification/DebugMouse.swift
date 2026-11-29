@@ -44,10 +44,8 @@ enum DebugMouse {
         let windowID = params["window"]?.stringValue
         guard let controller = services.windows.controllers.first(where: { windowID == nil || $0.state.id == windowID }),
               let window = params["target"]?.stringValue == "chief-launcher" ? controller.chiefPanelView?.launcher : controller.window else { return .object(["error": .string("no window")]) }
-        if params["action"]?.stringValue == "leave" {
-            // The synthesized pointer leaves the window (divider hover clears). It takes no point: asking for one
-            // failed the "End" step of What's New tour tab-close-button-concentric (media run 46228923047).
-            movePointer(nil, controller: controller, window: window)
+        if params["action"]?.stringValue == "leave" { // Takes no point (asking for one failed media run 46228923047).
+            movePointer(nil, controller: controller, window: window) // The pointer leaves the window; divider hover clears.
             return .object(["window": .string(controller.state.id)])
         }
         guard let point = point(params, controller: controller, window: window) else {
