@@ -77,10 +77,12 @@ python3 -I - "$config/cmux-next.json" <<'PY' || exit 3
 import json, sys
 path = sys.argv[1]
 data = json.load(open(path))
-data["experiments.cloudToggle"] = False
-data["cloud.autoCloud"] = True
+data.pop("experiments.cloudToggle", None)
+data.setdefault("experiments", {})["cloudToggle"] = False  # prepare writes dotted keys nested (set_dotted)
+data.setdefault("cloud", {})["autoCloud"] = True
 json.dump(data, open(path, "w"), indent=2)
-print("ATL settings file", {k: data[k] for k in ("cloud.autoCloud", "experiments.cloudToggle")})
+print("ATL settings file", {"cloud.autoCloud": data["cloud"]["autoCloud"],
+                            "experiments.cloudToggle": data["experiments"]["cloudToggle"]})
 PY
 
 eval "$("$side" env "$name")"
