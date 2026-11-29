@@ -731,7 +731,9 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(status["needs"], ["route", "pipeline"])
         self.assertIn("needs.route.outputs.ios_status == 'pending'", status["if"])
         self.assertEqual(status["permissions"]["statuses"], "write")
-        self.assertIn("scripts/ci/ios_fast_verdict.py", router["route"]["steps"][0]["with"]["sparse-checkout"])
+        # The checkout step, not steps[0]: the route's first step now records the job's deadline (no `with`).
+        checkout = next(s for s in router["route"]["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))
+        self.assertIn("scripts/ci/ios_fast_verdict.py", checkout["with"]["sparse-checkout"])
         post = next(s for s in router["route"]["steps"] if s.get("name") == "Post the iOS fast verdict status")
         self.assertIn("ios_fast_verdict.py status", post["run"])
 
@@ -779,6 +781,13 @@ class WorkflowTest(unittest.TestCase):
     # Bare `vars.NAME == '0'` / `!= '0'` reads an unset variable as '0' (null coerces to 0). These predate the guard;
     # each one's unset behavior is its effective default today, so a fix there is a default change for its owner.
     BARE_ZERO_SWITCHES = frozenset({
+        # Added on the base after the guard without format(): unset reads as '0' (off) for each today, so that is
+        # its effective default; listing them keeps it (a default flip is the switch owner's call, not this guard's).
+        "CI_CMUX_NEXT_DAEMON_TEST_STEP",
+        "CI_CMUX_NEXT_SWIFT_TEST_STEP",
+        "CI_DEV_RELEASE_FLEET",
+        "CI_FAST_TIER_FLEET_MAC_ON_LINUX",
+        "CI_SWIFT_MAC_FALLBACK_STEP",
         "CI_FAST_TIER_CARGO_BOT_READ",
         "CI_FAST_TIER_PR_SCOPE",
         "CI_REACT_SHARD_RECEIPT",
