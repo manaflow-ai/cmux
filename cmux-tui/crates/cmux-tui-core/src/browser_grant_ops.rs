@@ -79,12 +79,10 @@ fn list(
         (Some(site), profile) => {
             let site = cmux_browser_grants::grant_site(site)
                 .map_err(|error| ResourceError::validation_invalid(Some("site"), error))?;
-            let mut grants = mux
-                .personal_read(|registry| registry.list_browser_grants_by_site(&site))
+            let mut grants = read(mux, |registry| registry.list_browser_grants_by_site(&site))
                 .map_err(failed)?;
             if let Some(profile) = profile {
-                let id = mux
-                    .personal_read(|registry| registry.resolve_browser_profile_id(profile))
+                let id = read(mux, |registry| registry.resolve_browser_profile_id(profile))
                     .map_err(|error| {
                         ResourceError::validation_invalid(Some("profile"), error.to_string())
                     })?;
@@ -93,10 +91,9 @@ fn list(
             (grants, Some(site))
         }
         (None, Some(profile)) => (
-            mux.personal_read(|registry| registry.list_browser_grants_by_profile(profile))
-                .map_err(|error| {
-                    ResourceError::validation_invalid(Some("profile"), error.to_string())
-                })?,
+            read(mux, |registry| registry.list_browser_grants_by_profile(profile)).map_err(
+                |error| ResourceError::validation_invalid(Some("profile"), error.to_string()),
+            )?,
             None,
         ),
         (None, None) => {
@@ -152,6 +149,15 @@ fn revoke(
     Ok(
         json!({"id": grant.id, "site": grant.site, "revoked_at": grant.revoked_at, "changed": changed}),
     )
+}
+
+/// A read through the one registry entry point; it changes nothing, so it
+/// wakes no reader.
+fn read<T>(
+    mux: &Arc<Mux>,
+    read: impl FnOnce(&mut crate::workspace_registry::WorkspaceRegistry) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    mux.personal_mutation(|registry| Ok((read(registry)?, false))).map(|(value, _)| value)
 }
 
 fn now_ms() -> u64 {

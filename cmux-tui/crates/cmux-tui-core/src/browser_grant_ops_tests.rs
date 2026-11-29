@@ -12,9 +12,8 @@ fn grant(id: &str, site: &str, expires_at: u64, revoked_at: Option<u64>) -> Brow
         site: site.into(),
         tier: "read",
         expires_at,
-        granted_via: "chip".into(),
-        created_at: NOW - 1,
         revoked_at,
+        ..Default::default()
     }
 }
 
