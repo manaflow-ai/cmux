@@ -225,6 +225,15 @@ class EgressGate(unittest.TestCase):
                          "hosts.txt, then run python3 scripts/privacy_hosts_from_gate.py")
         self.assertEqual(gate_doc.main(["--check"]), 0)
 
+    def test_rendering_drops_an_opens_row_for_a_connects_host(self):
+        hosts = [gate_doc.Host("auth.cmux.dev", "sign-in", "a code", "on sign-in", "sign out")]
+        doc = (f"{gate_doc.BEGIN}\n{gate_doc.END}\n\n| `auth.cmux.dev` | opens | sign-in page |\n"
+               "| `docs.cmux.dev` | opens | docs |\n")
+        out = gate_doc.render(doc, hosts)
+        self.assertEqual(out.count("`auth.cmux.dev`"), 1)
+        self.assertIn("| `docs.cmux.dev` | opens | docs |", out)
+        self.assertEqual(gate_doc.render(out, hosts), out)
+
     def test_the_swift_gate_lets_through_exactly_the_allowlist(self):
         self.assertEqual(swift_gate_hosts(), sorted(gate_hosts()),
                          "CmuxEgress/EgressHosts.swift differs from cmux-egress/hosts.txt: edit it to match "
