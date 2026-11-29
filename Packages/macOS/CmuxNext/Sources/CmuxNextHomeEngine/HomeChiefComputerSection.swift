@@ -426,40 +426,6 @@ public final class HomeChiefComputerSection: NSStackView {
     }
 
     @objc private func expand() { onExpand?() }
-
-    /// The note on the screen and its sleeping face for `state`. Rust's `chief_settings.computerNote`.
-    private static func note(for state: HomeChiefComputer.State, hasImage: Bool, feedLive: Bool) -> NoteReply {
-        let wire: String = switch state {
-        case .live: "live"
-        case .unavailable: "unavailable"
-        case .asleep: "asleep"
-        case .waking: "waking"
-        }
-        let request = NoteRequest(state: wire, hasImage: hasImage, feedLive: feedLive, strings: .init(
-            connecting: HomeEngineStrings.computerConnecting, unavailable: HomeEngineStrings.computerUnavailable,
-            asleep: HomeEngineStrings.computerAsleep, waking: HomeEngineStrings.computerWaking))
-        return (try? HomeRules.call("chief_settings.computerNote", request))
-            ?? NoteReply(note: nil, sleepFace: state == .asleep || state == .waking, awake: state == .waking)
-    }
-
-    private nonisolated struct NoteRequest: Encodable {
-        struct Strings: Encodable {
-            var connecting: String
-            var unavailable: String
-            var asleep: String
-            var waking: String
-        }
-        var state: String
-        var hasImage: Bool
-        var feedLive: Bool
-        var strings: Strings
-    }
-
-    private nonisolated struct NoteReply: Decodable {
-        var note: String?
-        var sleepFace: Bool
-        var awake: Bool
-    }
 }
 
 /// The layer the agent's cursor is drawn in, y-down like the screen; clicks go through it.
