@@ -1,4 +1,4 @@
-@testable import CmuxVNCWebRTC
+@testable import CmuxScreenEngine
 import CoreVideo
 import Foundation
 import Testing

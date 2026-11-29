@@ -10,6 +10,7 @@
 		CE7A00000000000000000015 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A5001101 /* Assets.xcassets */; };
 		CE7A00000000000000000047 /* CmuxNextApp in Embed Frameworks */ = {isa = PBXBuildFile; productRef = CE7A00000000000000000014 /* CmuxNextApp */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		CE7A00000000000000000012 /* CmuxNextApp in Frameworks */ = {isa = PBXBuildFile; productRef = CE7A00000000000000000014 /* CmuxNextApp */; };
+		CE7A00000000000000000051 /* CmuxScreenEngine in Embed Frameworks */ = {isa = PBXBuildFile; productRef = CE7A00000000000000000050 /* CmuxScreenEngine */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		CE7A00000000000000000019 /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = DA7A10CA710E000000000002 /* InfoPlist.xcstrings */; };
 		CE7A0000000000000000001D /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = A11CE0050000000000000001 /* LICENSE */; };
 		CE7A00000000000000000002 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE7A00000000000000000001 /* main.swift */; };
@@ -33,6 +34,7 @@
 			dstSubfolderSpec = 10;
 			files = (
 				CE7A00000000000000000047 /* CmuxNextApp in Embed Frameworks */,
+				CE7A00000000000000000051 /* CmuxScreenEngine in Embed Frameworks */,
 			);
 			name = "Embed Frameworks";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -196,6 +198,7 @@
 			name = "cmux-next";
 			packageProductDependencies = (
 				CE7A00000000000000000014 /* CmuxNextApp */,
+				CE7A00000000000000000050 /* CmuxScreenEngine */,
 			);
 			productName = "cmux-next";
 			productReference = CE7A00000000000000000004 /* cmux-next.app */;
@@ -242,6 +245,7 @@
 			mainGroup = A5001040;
 			packageReferences = (
 				CE7A00000000000000000013 /* XCLocalSwiftPackageReference "Packages/macOS/CmuxNext" */,
+				CE7A00000000000000000052 /* XCLocalSwiftPackageReference "Packages/Shared/CmuxVNCWebRTC" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = A5001042 /* Products */;
@@ -1184,6 +1188,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Packages/macOS/CmuxNext;
 		};
+		CE7A00000000000000000052 /* XCLocalSwiftPackageReference "Packages/Shared/CmuxVNCWebRTC" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/Shared/CmuxVNCWebRTC;
+		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCRemoteSwiftPackageReference section */
@@ -1194,6 +1202,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = CE7A00000000000000000013 /* XCLocalSwiftPackageReference "Packages/macOS/CmuxNext" */;
 			productName = CmuxNextApp;
+		};
+		CE7A00000000000000000050 /* CmuxScreenEngine */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = CE7A00000000000000000052 /* XCLocalSwiftPackageReference "Packages/Shared/CmuxVNCWebRTC" */;
+			productName = CmuxScreenEngine;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

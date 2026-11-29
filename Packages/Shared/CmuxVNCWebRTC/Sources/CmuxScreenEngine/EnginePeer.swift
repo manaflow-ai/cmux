@@ -5,9 +5,9 @@ import WebRTC
 /// carries the RFB byte stream. The viewer offers and opens the channel; the
 /// host answers. Every callback lands on libwebrtc's threads; state is behind
 /// a lock and surfaced through `events`.
-// crash-allow: mutable state (channel, pending candidates, waiters, sinks) is read and written only under `lock`; libwebrtc objects are thread-safe.
 // The engine side of CmuxVNCWebRTC's VNCPeerLink (ScreenEngineABI.swift): events go out through
 // one block, errors as NSError in ScreenEngineErrorCode.domain, structured values as JSON.
+// crash-allow: mutable state (channel, pending candidates, waiters, sinks) is read and written only under `lock`; libwebrtc objects are thread-safe.
 final class VNCPeerLink: NSObject, @unchecked Sendable, RTCPeerConnectionDelegate, RTCDataChannelDelegate, ScreenEnginePeer {
     typealias Sink = @Sendable (Int, String?, String?, Int32, Data?, AnyObject?) -> Void
 
