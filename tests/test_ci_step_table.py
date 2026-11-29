@@ -1606,7 +1606,10 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(len(budgets), 2, run["run"])
         self.assertLess(budgets[0], budgets[1])
         # The post steps (Name the merges: 3 minutes) and the record job need the rest.
-        self.assertLessEqual(budgets[1] + 5, job["timeout-minutes"])
+        # The job's bound is its matrix leg's (cmux#65852 sized the linux leg at 330 minutes).
+        self.assertEqual(job["timeout-minutes"], "${{ matrix.minutes }}")
+        leg = next(leg for leg in job["strategy"]["matrix"]["include"] if leg["job"] == "linux")
+        self.assertLessEqual(budgets[1] + 5, leg["minutes"])
 
     def test_a_failed_alone_step_skips_the_alone_steps_after_it(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2467,7 +2470,8 @@ class RepositoryAdvisoryStepsTest(unittest.TestCase):
         self.assertIn("scripts/ci/ci_steps.py", sparse)
         step = next(s for s in body["steps"] if s.get("name") == "Run the advisory steps")
         self.assertIs(step.get("continue-on-error"), True)
-        self.assertIn('ci_steps.py run --job advisory --label "$LABEL" "${only[@]}"', step["run"])
+        # bash 3.2 (macOS) reads an empty "${only[@]}" under set -u as unbound: the guarded form (cmux#65969).
+        self.assertIn('ci_steps.py run --job advisory --label "$LABEL" ${only[@]+"${only[@]}"}', step["run"])
         self.assertIn('only=(--only "capture design-spec perf-section cloud-backend")', step["run"])
         names = [s.get("name", "") for s in body["steps"]]
         for gone in ("Check the description cites each changed surface's spec",
