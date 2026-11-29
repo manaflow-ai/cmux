@@ -389,6 +389,39 @@ impl Tracker {
         Some(self.stats(source, now, window))
     }
 
+    /// The stats a tracker loaded from its save ([`Self::load`]) gives as of `now` without
+    /// reading a transcript: only while every file it read is still the length it read it to,
+    /// so nothing was written since and its counts are the truth (a compressed copy found at the
+    /// save counts the same, nothing having been written since). None when a file grew, shrank
+    /// or went, or none was found: the pass reads those. A daemon's first read on a host too
+    /// loaded for its first pass to finish in time answered every row with no `usageStats`, so
+    /// every chat on it read as unmetered (2026-11-29, 43 chats of one host).
+    pub fn settled(&mut self, source: &Source, now: u64, models: &Models) -> Option<UsageStats> {
+        let read_to_end = |path: &Path, offset: u64| {
+            std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() == offset)
+        };
+        match &self.main {
+            Some(tail) => {
+                if !read_to_end(&tail.path, tail.offset)
+                    || !self.subagents.iter().all(|(path, a)| read_to_end(path, a.tail.offset))
+                {
+                    return None;
+                }
+            }
+            None => {
+                self.archived_since?;
+            }
+        }
+        let cutoff = now.saturating_sub(DAY_MS);
+        self.minutes = self.minutes.split_off(&cutoff.saturating_sub(cutoff % MINUTE_MS));
+        if self.main.is_none() {
+            self.covered_since = self.archived_since;
+        }
+        let window =
+            self.context_window.or_else(|| self.model.as_deref().and_then(|m| models.window(m)));
+        Some(self.stats(source, now, window))
+    }
+
     /// What the chat spent in each UTC hour its minute buckets keep (the last day): the hour's
     /// start (unix ms) -> (tokens by model, cache reads by model). A purge keeps it after the
     /// chat and its tracker go (`hub/purged_spend.rs`).
