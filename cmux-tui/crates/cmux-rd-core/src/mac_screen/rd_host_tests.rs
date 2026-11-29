@@ -72,9 +72,10 @@ fn a_cmux_rd_offer_starts_serve_with_its_setup_and_candidates() {
         host.apply(late),
         [HostEffect::ProcessSend { line: serde_json::json!({"candidate": "c2"}) }]
     );
-    assert!(host
-        .apply(HostInput::Candidate { candidate: "x".into(), sdp_mid: Some("0".into()) })
-        .is_empty());
+    assert!(
+        host.apply(HostInput::Candidate { candidate: "x".into(), sdp_mid: Some("0".into()) })
+            .is_empty()
+    );
 }
 
 #[test]
@@ -107,12 +108,13 @@ fn a_webrtc_offer_forwards_every_later_signal() {
 #[test]
 fn the_answer_waits_for_candidates_done_and_later_candidates_trickle() {
     let mut host = started();
-    assert!(host
-        .apply(line(|l| {
+    assert!(
+        host.apply(line(|l| {
             l.displays = Some(vec![(100, 50)]);
             l.current = Some(0);
         }))
-        .is_empty());
+        .is_empty()
+    );
     assert!(host.apply(line(|l| l.key = Some("cd".repeat(32)))).is_empty());
     assert!(host.apply(line(|l| l.candidate = Some("h1".into()))).is_empty());
     let fx = host.apply(line(|l| l.candidates_done = true));
@@ -150,9 +152,10 @@ fn connected_path_and_ended_read_like_the_mac() {
     let fx = host.apply(line(|l| l.ended = Some("the viewer left".into())));
     assert_eq!(fx, [HostEffect::Emit { event: HostEvent::ViewerEnded("the viewer left".into()) }]);
     assert!(host.apply(line(|l| l.connected = true)).is_empty(), "no lines after ended");
-    assert!(host
-        .apply(HostInput::ProcessExited { stderr_tail: String::new(), cancelled: false })
-        .is_empty());
+    assert!(
+        host.apply(HostInput::ProcessExited { stderr_tail: String::new(), cancelled: false })
+            .is_empty()
+    );
 
     let mut host = started();
     let fx = host.apply(line(|l| l.ended = Some("capture: denied".into())));
@@ -172,9 +175,10 @@ fn a_host_that_dies_or_never_answers_fails_with_its_words() {
         }]
     );
     let mut host = started();
-    assert!(host
-        .apply(HostInput::ProcessExited { stderr_tail: String::new(), cancelled: true })
-        .is_empty());
+    assert!(
+        host.apply(HostInput::ProcessExited { stderr_tail: String::new(), cancelled: true })
+            .is_empty()
+    );
     let mut host = started();
     assert_eq!(
         host.apply(HostInput::AnswerTimedOut),
