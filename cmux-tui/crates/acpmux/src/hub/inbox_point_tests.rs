@@ -271,7 +271,8 @@ fn a_daemons_first_inbox_read_restores_it_and_returns() {
     let Ok(held) = read.recv_timeout(std::time::Duration::from_secs(30)) else {
         // The wedge leaves blocking tasks waiting on the lock; dropping the runtime would wait for
         // them, so the test would hang instead of failing.
-        std::mem::forget((hub, s, _inside, runtime));
+        std::mem::forget((hub, s, _inside));
+        std::mem::forget(runtime);
         panic!("the first read of a chat's inbox returns (its restore re-read it under its lock)");
     };
     assert_eq!(held, KEEP, "the read sees the restored inbox");
