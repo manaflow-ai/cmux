@@ -20,9 +20,9 @@
 // mounted now (the view's window), never the whole chat.
 import { declareMove } from "../../../layout/motionContract";
 import {
-  MOTION_MS,
   MOTION_SETTLE,
   MOTION_SETTLE_MS,
+  MOTION_MS,
   MOTION_SPRING,
   MOTION_SPRING_STEP,
   MOTION_EASE_OUT,
@@ -32,8 +32,17 @@ import { currentChatMetrics } from "../chatDisplay";
 import { EXIT_EASING, exitLeadMs } from "./exitLead";
 import { cssTimeMs, foldMs } from "./fold";
 import { ARRIVAL_FRAME_LINES } from "./followChase";
-import { boxOf, clippedBottom, clippedBottomOf, coverClip, ghostOf, type CoverPath, isLiveClockNode } from "./turnFold";
-import { LIVE_THINKING, WORKED, NEXT_STEP, WORKING } from "./turns";
+import {
+  boxOf,
+  clippedBottom,
+  clippedBottomOf,
+  coverClip,
+  ghostOf,
+  type CoverPath,
+  isLiveClockNode,
+  placeCopy,
+} from "./turnFold";
+import { LIVE_THINKING, WORKED, WORKING, NEXT_STEP } from "./turns";
 import { isLineRow, type AcpmuxRow, type AcpmuxSnapshot } from "../model";
 import { experimentArm } from "../../../experiments/experiment";
 import { turnEndFoldLook, turnEndRecapLook, turnEndSubagentLook, turnEndCrossLook } from "./turnEndFoldLook.experiment";
@@ -246,6 +255,10 @@ export function endsTurn(before: readonly AcpmuxRow[] | undefined, after: readon
         break;
       }
     }
+    // The turn's end and the next prompt in one update (a queued message sent as the turn ends, a
+    // busy page drawing both at once): the next turn's prompt and live line come under the ended
+    // turn's Worked for, so look for that turn's Worked for from the end back to its prompt.
+    if (worked === undefined) worked = workedUnderNextPrompt(before, after);
     if (worked === undefined) return false;
     // The ended header was the running one before (turns.ts `turnHeaderId`: one row, two phases).
     for (let index = before.length - 1; index >= 0 && index >= before.length - LINE_TAIL; index -= 1)
@@ -258,6 +271,25 @@ export function endsTurn(before: readonly AcpmuxRow[] | undefined, after: readon
     // line regroups under a new id as the turn ends, and its id going is no cut transcript.
     if (before[index]!.kind === "user" && !isLineRow(before[index]!)) prompt = before[index]!.id;
   return prompt === undefined || after.some((row) => row.id === prompt);
+}
+
+/// The running turn's Worked for in `after`, found from the end back to that turn's prompt (rows of
+/// the next turn may come under it). O(rows from the turn's prompt to the end).
+function workedUnderNextPrompt(before: readonly AcpmuxRow[], after: readonly AcpmuxRow[]): string | undefined {
+  let prompt: string | undefined;
+  for (let index = before.length - 1; index >= 0 && prompt === undefined; index -= 1)
+    if (before[index]!.kind === "user" && !isLineRow(before[index]!)) prompt = before[index]!.id;
+  if (prompt === undefined) return undefined;
+  // The next turn's prompt may be another agent's message, drawn as a line (`isLineRow`), so any row
+  // after the ended turn's own counts: its Worked for is found back to its prompt.
+  const worked = `${WORKED}-${prompt}`;
+  for (let index = after.length - 1; index >= 0; index -= 1) {
+    const row = after[index]!;
+    if (row.id === prompt) return undefined;
+    // An ended header only: the running one is still the running turn's (turns.ts `turnHeaderId`).
+    if (row.id === worked) return row.turnPhase === "running" ? undefined : worked;
+  }
+  return undefined;
 }
 
 /// Whether `snapshot`'s rows are a copy the page drew before acpmux's attach of the chat answered: a
@@ -320,6 +352,8 @@ export type TurnEndFold = {
   /// Runs once when the fold is settled (its timer, a later fold, an unmount): the transcript reads
   /// and places its mounted rows again then (VirtualTranscript.tsx `settleMotion`).
   ended?: () => void;
+  /// Settled (`settleTurnEnd`): its copies are gone, and no pass of it draws one again.
+  done?: boolean;
 };
 
 const mounted = (thread: HTMLElement) => thread.querySelectorAll<HTMLElement>(":scope > .acpmux-row[data-row-id]");
@@ -713,6 +747,7 @@ const GROW_WINDOW_MS = 3 * FRAME_MS;
 /// Ends `fold` at once, drawn where it lands: its animations finish and its copies go.
 export function settleTurnEnd(thread: HTMLElement | null, fold: TurnEndFold | undefined): void {
   if (!fold) return;
+  fold.done = true;
   clearTimeout(fold.timer);
   fold.stop?.();
   fold.stop = undefined;
@@ -984,12 +1019,15 @@ function playReplace(
   };
   let inserted = false;
   const pass = () => {
+    // A settled fold draws nothing: its copies went with it, and a pass after that (one already
+    // queued when it settled) put them back in the thread with nothing left to take them out.
+    if (fold.done) return;
     const nodes = [...mounted(thread)];
     if (!inserted) {
       inserted = true;
       const below = nodes[0] ?? null;
       for (const element of old.keys()) {
-        thread.insertBefore(element, below);
+        placeCopy(thread, element, below);
         fold.copies.add(element);
       }
     }
@@ -1429,6 +1467,9 @@ export function playTurnEnd(
   /// says why there.
   const startSeen = (from: number, height: number) => bandSeen(from, height);
   const pass = () => {
+    // A settled fold draws nothing: its copies went with it, and a pass after that (one already
+    // queued when it settled) put them back in the thread with nothing left to take them out.
+    if (fold.done) return;
     let nodes = [...mounted(thread)];
     // Scrolled before any place is read, so the pass plays every row from where it was to where it is
     // with the anchor's move already taken out (a scroll it causes runs this pass again, finding none).
@@ -1444,7 +1485,7 @@ export function playTurnEnd(
       // The rows that went: each copy goes in before the rows that stay, so they draw over it.
       const below = nodes[0] ?? null;
       for (const row of gone) {
-        thread.insertBefore(row.copy!, below);
+        placeCopy(thread, row.copy!, below);
         fold.copies.add(row.copy!);
       }
     }
@@ -1453,7 +1494,7 @@ export function playTurnEnd(
       const below = nodes[0] ?? null;
       for (const row of was.values())
         if (row.snapshot) {
-          thread.insertBefore(row.snapshot, below);
+          placeCopy(thread, row.snapshot, below);
           fold.copies.add(row.snapshot);
           snapshots.set(row.id, row.snapshot);
         }
@@ -2088,7 +2129,7 @@ export function playTurnEnd(
         element.setAttribute("aria-hidden", "true");
         const fill = thread.ownerDocument.createElement("div");
         element.append(fill);
-        thread.insertBefore(element, thread.firstElementChild);
+        placeCopy(thread, element, thread.firstElementChild);
         fold.copies.add(element);
         card = { element, key, animations: [] };
         const comesIn = fill.animate([{ opacity: 0 }, { opacity: 1 }], {
