@@ -127,7 +127,7 @@ jobs:
           fi
 
       - name: Grant the operator plan only
-        if: !inputs.id_only && inputs.probe_teams == 0 && inputs.grant_email != '' && inputs.target != 'production' && inputs.target != 'production-team' && inputs.target != 'production-control' && inputs.target != 'production-provider' && inputs.target != 'journey-production' && inputs.target != 'platform-production'
+        if: inputs.probe_teams == 0 && inputs.grant_email != '' && inputs.target != 'production' && inputs.target != 'production-team' && inputs.target != 'production-control' && inputs.target != 'production-provider' && inputs.target != 'journey-production' && inputs.target != 'platform-production' && !inputs.id_only
         env:
           NEXT_PUBLIC_STACK_PROJECT_ID: ${{ vars.NEXT_PUBLIC_STACK_PROJECT_ID }}
           NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY: ${{ vars.NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY }}
@@ -145,7 +145,7 @@ jobs:
         run: python3 scripts/ci/cloud_capture_provision.py --target "$TARGET" --id-only
 
       - name: Join the company team only
-        if: !inputs.id_only && inputs.probe_teams == 0 && inputs.grant_email == '' && inputs.team_only
+        if: inputs.probe_teams == 0 && inputs.grant_email == '' && inputs.team_only && !inputs.id_only
         env:
           NEXT_PUBLIC_STACK_PROJECT_ID: ${{ vars.NEXT_PUBLIC_STACK_PROJECT_ID }}
           NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY: ${{ vars.NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY }}
@@ -154,7 +154,7 @@ jobs:
         run: python3 scripts/ci/cloud_capture_provision.py --target "$TARGET" --team-only
 
       - name: Set the journey account's plan only
-        if: !inputs.id_only && inputs.plan_only != '' && inputs.target == 'journey-production' && inputs.grant_email == '' && !inputs.team_only && inputs.probe_teams == 0
+        if: inputs.plan_only != '' && inputs.target == 'journey-production' && inputs.grant_email == '' && !inputs.team_only && inputs.probe_teams == 0 && !inputs.id_only
         env:
           NEXT_PUBLIC_STACK_PROJECT_ID: ${{ vars.NEXT_PUBLIC_STACK_PROJECT_ID }}
           NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY: ${{ vars.NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY }}
@@ -163,7 +163,7 @@ jobs:
         run: python3 scripts/ci/cloud_capture_provision.py --target journey-production --plan-only "$PLAN"
 
       - name: Make the probe teams only
-        if: !inputs.id_only && inputs.probe_teams > 0 && inputs.grant_email == '' && !inputs.team_only
+        if: inputs.probe_teams > 0 && inputs.grant_email == '' && !inputs.team_only && !inputs.id_only
         env:
           NEXT_PUBLIC_STACK_PROJECT_ID: ${{ vars.NEXT_PUBLIC_STACK_PROJECT_ID }}
           NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY: ${{ vars.NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY }}
