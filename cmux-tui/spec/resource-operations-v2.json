@@ -41472,6 +41472,14 @@
             },
             "description": "The engine the app renders the tab with when the tab becomes an app-rendered (frontend) tab. Absent is the person's browser.defaultEngine setting: webkit for webkit, else cef (Chromium, the setting's default). A cmux-browser provider renders its own tabs and ignores it."
           },
+          "after": {
+            "required": false,
+            "type": {
+              "kind": "selector",
+              "resource": "tab"
+            },
+            "description": "A tab of the target pane the new tab goes right after, instead of the end of the pane's strip (tab-create-browser-after-v1). With no pane selector it names a tab of the pane the tab lands in; a tab of another pane is refused. An agent's cmux browser open with no place names its own latest tab in that pane, else the pane's selected tab."
+          },
           "width_px": {
             "required": false,
             "type": {
