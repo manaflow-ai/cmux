@@ -279,14 +279,22 @@ fn a_target_keeps_the_home_its_profile_pins() {
 /// error; a family or global one that does not serve it is none.
 #[test]
 fn a_route_is_taken_as_a_spawn_takes_it() {
+    // A claude-only route file (the built-in `cmux` route this used is gone, #57348).
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("work.toml"),
+        "kind = \"direct-api-key\"\nfamilies = [\"claude\"]\nsecret = \"env:WORK_KEY\"\n",
+    )
+    .unwrap();
+    let dir = Some(dir.path());
     let chosen = |id: &str, scope: &'static str| Some((id.to_owned(), scope));
-    assert!(spawn_route_for(None, chosen("gone", "family"), "claude").is_err());
-    assert!(spawn_route_for(None, chosen("cmux", "chat"), "codex").is_err());
-    assert!(spawn_route_for(None, chosen("cmux", "profile"), "codex").is_err());
-    assert!(matches!(spawn_route_for(None, chosen("cmux", "global"), "codex"), Ok(None)));
-    let served = spawn_route_for(None, chosen("cmux", "global"), "claude").unwrap();
-    assert_eq!(served.map(|(r, scope)| (r.id, scope)), Some(("cmux".into(), "global")));
-    assert!(matches!(spawn_route_for(None, None, "claude"), Ok(None)));
+    assert!(spawn_route_for(dir, chosen("gone", "family"), "claude").is_err());
+    assert!(spawn_route_for(dir, chosen("work", "chat"), "codex").is_err());
+    assert!(spawn_route_for(dir, chosen("work", "profile"), "codex").is_err());
+    assert!(matches!(spawn_route_for(dir, chosen("work", "global"), "codex"), Ok(None)));
+    let served = spawn_route_for(dir, chosen("work", "global"), "claude").unwrap();
+    assert_eq!(served.map(|(r, scope)| (r.id, scope)), Some(("work".into(), "global")));
+    assert!(matches!(spawn_route_for(dir, None, "claude"), Ok(None)));
 }
 
 #[test]

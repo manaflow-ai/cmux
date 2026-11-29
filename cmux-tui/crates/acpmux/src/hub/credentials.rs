@@ -112,7 +112,13 @@ impl Hub {
         let launch = session.launch_env.lock().unwrap_or_else(|e| e.into_inner());
         let Some(env) = launch.as_ref() else { return false };
         let pairs: Vec<_> = env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-        crate::agent_credentials::recovered_from_launch(&pairs).as_ref() == Some(credential)
+        // The launch env carries the variables, never the owner's connection id: compare with it
+        // kept, or a named connection's delivery never counts as carried (`credentials.pending`).
+        let Some(mut carried) = crate::agent_credentials::recovered_from_launch(&pairs) else {
+            return false;
+        };
+        carried.keep_connection(credential.connection());
+        carried == *credential
     }
 
     /// A hibernated agent, or an old live agent waiting for quiet, does not carry the newest
