@@ -1902,3 +1902,35 @@ fn a_joined_machine_refuses_effort_and_mode() {
     let error = joined::start_words(&start(&["--effort", "low", "go"]), &machine, "n").unwrap_err();
     assert!(error.0.contains("--effort and --mode"), "{}", error.0);
 }
+
+/// What `lane start` passes `cloud start-chat` (product_cloud_lanes.py), by `cmux chat`'s names:
+/// a VM made or reused by name, no focus taken, the account and making room.
+#[test]
+fn a_lane_start_is_one_cmux_chat() {
+    assert_eq!(at("vm:new:lane-x", true).unwrap(), Route::Cloud(Machine::Named("lane-x".into())));
+    assert_eq!(code(at("vm:new: ", true)), "chat_target.unknown_vm");
+    let lane = start(&[
+        "--on",
+        "vm:new:lane-x",
+        "--no-focus",
+        "--make-room",
+        "--account",
+        "team:t1",
+        "-p",
+        "go",
+    ]);
+    assert_eq!(
+        cloud_words(&lane, &Machine::Named("lane-x".into())).unwrap(),
+        words(&[
+            "--prompt",
+            "go",
+            "--name",
+            "lane-x",
+            "--account",
+            "team:t1",
+            "--no-focus",
+            "--make-room"
+        ])
+    );
+    assert!(parse(&words(&["--account", " ", "go"]), None).is_err());
+}

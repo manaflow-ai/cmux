@@ -3,6 +3,15 @@
 
 use super::*;
 
+/// `tab.create_browser` takes `after`: a tab of the target pane the new tab goes right after
+/// (mux/browser_tab_create.rs). The CLI sends it only to a daemon that says so.
+pub const TAB_CREATE_BROWSER_AFTER_CAPABILITY: &str = "tab-create-browser-after-v1";
+
+/// `tab.create_terminal` takes `after`, as `tab.create_browser` does: a tab of the target pane
+/// the new terminal goes right after (mux/resource_topology/terminal_tab_attach.rs). The CLI
+/// and MCP send it only to a daemon that says so.
+pub const TAB_CREATE_TERMINAL_AFTER_CAPABILITY: &str = "tab-create-terminal-after-v1";
+
 /// Verified app registrations may include the `agent_cli` family.
 #[cfg(unix)]
 const AGENT_CLI_APP_PROVIDER_CAPABILITY: &str = "agent-cli-app-provider-v1";
@@ -561,6 +570,7 @@ pub(super) fn advertised_capabilities(
         crate::mux::FRONTEND_BROWSER_ACTIVATE_CAPABILITY,
         crate::mux::FRONTEND_BROWSER_INSERT_AFTER_CAPABILITY,
         crate::server::TAB_CREATE_BROWSER_AFTER_CAPABILITY,
+        crate::server::TAB_CREATE_TERMINAL_AFTER_CAPABILITY,
         crate::mux::tab_strip::tab_place::CAPABILITY,
         clipboard_read::CAPABILITY,
         chief_inspect::CAPABILITY,
