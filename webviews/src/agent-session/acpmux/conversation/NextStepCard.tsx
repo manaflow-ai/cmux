@@ -1,5 +1,6 @@
 import React, { memo, useEffect, useRef, useState, useSyncExternalStore, useLayoutEffect, useReducer } from "react";
 import { Icon } from "../icons/Icon";
+import { NeedsYouLabel } from "../needsYou/NeedsYouMark";
 import { useT, type StringKey } from "../i18n";
 import { askTagText } from "../question/askTag";
 import { ArrowRight } from "./icons";
@@ -266,8 +267,7 @@ export const NextStepCard = memo(function NextStepCard({
     <fieldset ref={card} className={`acpmux-next-step${className ? ` ${className}` : ""}`} aria-label={question}>
       <div className="acpmux-question-bar acpmux-next-step__bar">
         <span>
-          <Icon name="status.question" size={14} />
-          {t("question.needsInput")}
+          <NeedsYouLabel />
         </span>
         {onDismiss && <CardDismiss label={t("message.dismiss")} onDismiss={onDismiss} />}
       </div>
