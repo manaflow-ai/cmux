@@ -672,10 +672,17 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             if !reconfiguring.contains(item.id), let was = previousRead[item.id], was != item.isRead { redraw.append(item.id) }
             previousRead[item.id] = item.isRead
         }
+        // The row kept in place by a change applied at once (below), kept again after the cells are read.
+        var keptAtOnce: Anchor?
         defer {
             for id in redraw { if let item = items[id] { cell(id)?.redraw(item) } }
             // A row that now leads a stack (or no longer does) hides or shows its divider in place.
             for cell in visibleCells { if let id = cell.layout?.key.item.id { cell.leadsStack = stackHeads.contains(id) } }
+            // Reading the cells ends what the update left pending, and UIKit then sets the offset that
+            // keeps the first row by its index: an arrival just below the top put the list at the top
+            // and every row moved down (FEED-15 RestJustBelowTop, aee7db2c: "offset -455.3 to -104",
+            // from this read). The row the list kept is kept again, in the same turn, before any frame.
+            if let keptAtOnce { restore(keptAtOnce) }
         }
         let animated = animatesNextCommit && !UIAccessibility.isReduceMotionEnabled && mounted == nil
         animatesNextCommit = false
@@ -768,15 +775,20 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             dataSource.apply(snapshot, animatingDifferences: true)
         } else {
             UIView.performWithoutAnimation {
-                dataSource.apply(snapshot, animatingDifferences: false)
+                // The update ends a main-queue turn later by setting back the offset it began with
+                // (#66322): the row kept in place is kept again then.
+                let kept = anchor
+                dataSource.apply(snapshot, animatingDifferences: false) { [weak self] in
+                    if let kept { self?.restoreAfterUpdate(kept) }
+                }
                 // A shown row has a new height: the table reads the heights again.
                 if heightChanged {
-                    let kept = anchor
                     collectionView.performBatchUpdates(nil) { [weak self] _ in
                         if let kept { self?.restoreAfterUpdate(kept) }
                     }
                 }
                 if let anchor { restore(anchor) }
+                keptAtOnce = anchor
                 continueJumpToTop()
             }
         }
