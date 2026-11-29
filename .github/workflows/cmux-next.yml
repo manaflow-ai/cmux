@@ -906,7 +906,7 @@ jobs:
         run: |
           set -euo pipefail
           current=true
-          if [[ "$EVENT_NAME" == push && "$REF" == refs/heads/feat-cmux-next && "$POSTMERGE_BATCH_RUN" == false ]]; then
+          if [[ "$EVENT_NAME" == push && "$REF" == refs/heads/feat-cmux-next && "${POSTMERGE_BATCH_RUN:-}" == false ]]; then
             current=false
             echo "CI_POSTMERGE_BATCH: $SHA is inside a taken batch window; its window's run covers it."
           elif [[ "$EVENT_NAME" == push && "$REF" == refs/heads/feat-cmux-next ]]; then

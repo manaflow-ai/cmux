@@ -62,7 +62,7 @@ class Gate(unittest.TestCase):
 class PreflightStep(unittest.TestCase):
     """Runs push-head-preflight's script with the remote head equal to this push (no supersede)."""
 
-    def run_step(self, batch_run: str) -> str:
+    def run_step(self, batch_run: str | None) -> str:
         script = jobs("cmux-next.yml")["push-head-preflight"]["steps"][0]["run"]
         with tempfile.TemporaryDirectory() as d:
             fake = Path(d) / "git"
@@ -73,11 +73,17 @@ class PreflightStep(unittest.TestCase):
                    "REF": "refs/heads/feat-cmux-next", "SHA": "aaaa", "REPOSITORY": "o/r",
                    "SERVER_URL": "https://example.invalid", "GH_TOKEN": "t", "GITHUB_OUTPUT": str(out),
                    "POSTMERGE_BATCH_RUN": batch_run}
+            if batch_run is None:
+                del env["POSTMERGE_BATCH_RUN"]
             subprocess.run(["bash", "-c", script], env=env, check=True, capture_output=True, timeout=30)
             return out.read_text()
 
     def test_flag_off_answers_as_before(self) -> None:
         self.assertEqual(self.run_step(""), "current=true\n")
+
+    def test_flag_off_without_the_env_answers_as_before(self) -> None:
+        # set -u: a caller (or a test) that passes no POSTMERGE_BATCH_RUN must not fail the step.
+        self.assertEqual(self.run_step(None), "current=true\n")
 
     def test_window_run_is_current(self) -> None:
         self.assertEqual(self.run_step("true"), "current=true\n")
