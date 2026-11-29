@@ -18,7 +18,7 @@ git_fixture_init "$repo"
 git -C "$repo" config user.email test@example.com
 git -C "$repo" config user.name test
 cp "$measure/relaunch-restore.sh" "$measure/instant-new-surfaces.sh" "$measure/app-at-commit.sh" \
-  "$measure/require-chromium.sh" "$repo/scripts/measure/"
+  "$measure/require-chromium.sh" "$measure/remove-scratch.sh" "$repo/scripts/measure/"
 # The host probes relaunch-restore.sh prints first (macOS tools).
 for tool in sysctl sw_vers launchctl; do
   printf '#!/usr/bin/env bash\necho stub\n' >"$root/bin/$tool"
