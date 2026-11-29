@@ -482,6 +482,8 @@ def test_a_partial_in_flight_read_skips_the_tick() -> None:
         runs=[],
         comparison=APP_CHANGE,
         fail_after_first_page_status="in_progress",
+        # A later tick of the hour: the hour's first tick builds uncounted.
+        now_ms=AT_0917,
     )
     assert not should_build(result)
     assert "finish enumerating main nightly runs" in result["warnings"][0]
@@ -494,6 +496,8 @@ def test_a_first_page_in_flight_read_skips_the_tick() -> None:
         runs=[],
         comparison=APP_CHANGE,
         fail_status="in_progress",
+        # A later tick of the hour: the hour's first tick builds uncounted.
+        now_ms=AT_0917,
     )
     assert not should_build(result)
     assert "finish enumerating main nightly runs" in result["warnings"][0]
@@ -708,7 +712,55 @@ def test_a_failed_in_flight_read_skips_the_tick() -> None:
                         fail_status="queued")
     assert not should_build(result)
     assert "complete main-run list" in summary_values(result)["reason"]
+    assert "hour's first tick builds" in summary_values(result)["reason"]
     assert result["warnings"]
+
+
+def test_a_failed_in_flight_read_still_builds_on_the_hours_first_tick() -> None:
+    """11-29 03:11Z-05:19Z: every tick's run list hit "API rate limit exceeded for installation",
+    each skipped, and NIGHTLY sat at 90570a1 for 3 h. A spent REST budget must not stop it: the
+    hour's first tick builds without the count, at most one uncounted build an hour."""
+    at_0902 = AT_0917 - 15 * 60_000
+    first = run_decide(event="schedule", schedule=TICK, now_ms=at_0902,
+                       runs=in_flight((1, "c" * 40))["runs"],
+                       jobs={"1": in_flight((1, "c" * 40))["jobs"]["1"]},
+                       fail_status="queued")
+    assert should_build(first)
+    assert "without the timer cap's count" in summary_values(first)["reason"]
+    later = [run_decide(event="schedule", schedule=TICK, now_ms=at_0902 + m * 60_000,
+                        fail_status="queued") for m in (15, 30, 45)]
+    assert [should_build(r) for r in later] == [False, False, False]
+    # An already published commit still builds nothing, counted or not.
+    published = run_decide(event="schedule", schedule=TICK, now_ms=at_0902, tag_sha=HEAD_SHA,
+                           fail_status="queued")
+    assert not should_build(published)
+    assert "already published" in summary_values(published)["reason"]
+
+
+def test_a_failed_in_flight_read_builds_once_in_the_backstop_hour() -> None:
+    """Hour 08 has two ticks under minute 15: 08:02 and the 5 8 * * * backstop. With the run list
+    unread neither sees the other, so only the backstop builds uncounted, on time or late."""
+    at_0802 = AT_0817 - 15 * 60_000
+    tick = run_decide(event="schedule", schedule=TICK, now_ms=at_0802, fail_status="queued")
+    assert not should_build(tick)
+    assert "complete main-run list" in summary_values(tick)["reason"]
+    for now in (at_0802 + 3 * 60_000, AT_0837):
+        backstop = run_decide(event="schedule", schedule=BACKSTOP, now_ms=now, fail_status="queued")
+        assert should_build(backstop)
+        assert "without the timer cap's count" in summary_values(backstop)["reason"]
+
+
+def test_a_failed_in_flight_read_on_the_first_tick_reports_a_neutral_change() -> None:
+    """The input check still runs after the uncounted gate: a neutral change skips, and says so."""
+    at_0902 = AT_0917 - 15 * 60_000
+    result = run_decide(event="schedule", schedule=TICK, interval="0", now_ms=at_0902,
+                        comparison=NEUTRAL_CHANGE, fail_status="queued")
+    assert not should_build(result)
+    reason = summary_values(result)["reason"]
+    assert "nothing that reaches the app changed" in reason
+    assert "without the timer cap's count" not in reason
+    assert result["warnings"]
+    assert "skipping this tick" not in " ".join(result["warnings"])
 
 
 def test_an_unavailable_in_flight_read_does_not_change_non_tick_liveness() -> None:

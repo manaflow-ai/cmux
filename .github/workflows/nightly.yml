@@ -611,8 +611,12 @@ jobs:
             // The same read counts main app builds in flight. Leo, 2026-11-25: "shouldnt we have
             // like a 10 or 15 or 20 or 30 minute timer per?". A tick starts at most one build every
             // 15 minutes, and while MAX_IN_FLIGHT main runs are already building, the tick builds
-            // nothing: the next tick takes the newest commit. Any incomplete
-            // read skips this tick so it cannot undercount the cap.
+            // nothing: the next tick takes the newest commit. An incomplete read cannot count the cap,
+            // so it never builds on the hour's later three ticks; the hour's first tick (UTC minute
+            // under 15; in hour 08 the daily backstop instead) builds anyway, at most one uncounted
+            // build an hour. Before, every incomplete
+            // read skipped: 11-29 03:11Z-05:19Z every tick skipped on "API rate limit exceeded for
+            // installation" and NIGHTLY sat at 90570a1 (02:04Z) while main moved on.
             const mainTickSchedule = context.eventName === 'schedule' &&
               ['2,17,32,47 * * * *', '5 8 * * *'].includes(context.payload?.schedule);
             const dailyBackstopSchedule = context.payload?.schedule === '5 8 * * *';
@@ -661,7 +665,7 @@ jobs:
                 }
               } catch (error) {
                 inFlightUnknown = true;
-                core.warning(`Could not finish enumerating main nightly runs for the timer cap; skipping this tick: ${error.message}`);
+                core.warning(`Could not finish enumerating main nightly runs for the timer cap; only the hour's uncounted build may run (see the decision reason): ${error.message}`);
               }
             }
             let shouldBuild = !seedOnly && !alreadyPublished && (buildOnly || !isMainRef || forceBuild || nightlySha !== headSha);
@@ -669,7 +673,14 @@ jobs:
             const overInFlightCap = shouldBuild && Number.isFinite(maxInFlight) && maxInFlight > 0 &&
               inFlight.length >= maxInFlight;
             if (overInFlightCap) shouldBuild = false;
-            if (inFlightUnknown && shouldBuild) shouldBuild = false;
+            // One uncounted build an hour, by wall clock. In hour 08 it is the 5 8 * * * backstop's,
+            // late or not, and the 08:02 tick skips: both are under minute 15, and with the list
+            // unread neither can see the other building the same head.
+            const now = new Date(Date.now());
+            const ownsUncountedBuild = dailyBackstopSchedule ||
+              (now.getUTCMinutes() < 15 && now.getUTCHours() !== 8);
+            const inFlightGateSkipped = inFlightUnknown && shouldBuild && !ownsUncountedBuild;
+            if (inFlightGateSkipped) shouldBuild = false;
             // The six-hour schedule only warms caches downstream, and keeps
             // its eligibility outputs as they are so that routing still works.
             // It is named here because the build-input check below leaves it
@@ -787,12 +798,14 @@ jobs:
               decisionReason = 'Manual cache-only run: refresh compilation caches without building or publishing an app.';
             } else if (scheduledCacheOnly) {
               decisionReason = 'Scheduled cache warmup: refresh compilation caches only. The 15-minute schedule is the app run.';
-            } else if (inFlightUnknown) {
-              decisionReason = 'Skipping this tick: the Actions API did not return a complete main-run list for the timer cap. The next 15-minute tick retries the newest main commit.';
+            } else if (inFlightGateSkipped) {
+              decisionReason = 'Skipping this tick: the Actions API did not return a complete main-run list for the timer cap. The hour\'s first tick builds the newest main commit without the count (at most one such build an hour).';
             } else if (unchangedBuildInputs) {
               decisionReason =
                 `Skipping this build: nothing that reaches the app changed since ${nightlySha.slice(0, 7)} ` +
                 `(${buildInputReason}). Use force=true in Run workflow to build this commit anyway.`;
+            } else if (inFlightUnknown && shouldBuild) {
+              decisionReason = 'Building without the timer cap\'s count: the Actions API did not return a complete main-run list, and this is the hour\'s first tick (at most one uncounted build an hour).';
             } else if (duplicateOfRun) {
               decisionReason =
                 `Skipping this build: run ${duplicateOfRun.id} (${duplicateOfRun.event}, ${duplicateOfRun.status}) is already building ${headSha}.`;
@@ -1667,7 +1680,31 @@ jobs:
       trusted: ${{ steps.pick.outputs.trusted }}
       cloud: ${{ steps.pick.outputs.cloud }}
     steps:
+      # Leo's checkout-429 order: a nightly makes 0 github.com git fetches. The host's cmux mirror holds this
+      # commit, so the step below reads it with no network; no ready mirror, a missing commit or any failure
+      # leaves served unset and the actions/checkout after it runs as before.
+      - name: Read the picker from the host's git mirror
+        id: mirror
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          SHA: ${{ github.sha }}
+          PATHS: scripts/ci .github/actions/app-token-spread
+        run: |
+          set -euo pipefail
+          m=""
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            if { [ -e "$c/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$c/glaeda-verified" ] && [ ! -e "$c/glaeda-repair-pending" ]; }; then m="$c"; break; fi
+          done
+          if [ -z "$m" ]; then echo "no ready cmux mirror on this host"; exit 0; fi
+          if ! git -c safe.directory="$m" --git-dir="$m" cat-file -e "$SHA^{commit}" 2>/dev/null; then echo "the host mirror lacks $SHA"; exit 0; fi
+          find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          mkdir -p "$GITHUB_WORKSPACE"
+          git -c safe.directory="$m" --git-dir="$m" archive "$SHA" -- $PATHS | tar -x -C "$GITHUB_WORKSPACE"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served $SHA:$PATHS from the host mirror (github.com git fetches this job: 0)"
       - name: Checkout the picker at the workflow commit
+        if: steps.mirror.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         continue-on-error: true
         timeout-minutes: 2
@@ -1881,17 +1918,24 @@ jobs:
           ref: ${{ needs.decide.outputs.head_sha }}
           submodules: recursive
 
-      # A hosted build that fetched its submodules keeps their stores for the next one. The stores hold only
-      # public submodule history: any http.* or includeIf entry (a checkout credential) is removed, and a store
-      # still naming an authorization header is never saved.
+      # A hosted build that fetched its submodules keeps their stores for the next one, whether or not the pack
+      # served the build ref: the key is read here from the checked-out tree, so a build that fell back to the
+      # checkout still warms the cache. The stores hold only public submodule history: any http.* or includeIf
+      # entry (a checkout credential) is removed, and a store whose config still names an authorization header
+      # is never saved. Only config files are read for that: pack data could match by chance.
       - name: Copy the submodule stores for the cache store
         id: submodule-stores-save
-        if: startsWith(runner.name, 'blacksmith-') && github.ref == 'refs/heads/main' && steps.submodules.outputs.served != 'true' && steps.submodule-stores-key.outputs.key != ''
+        if: startsWith(runner.name, 'blacksmith-') && github.ref == 'refs/heads/main' && steps.submodules.outputs.served != 'true'
         continue-on-error: true
         timeout-minutes: 2
         shell: bash
         run: |
           set -euo pipefail
+          # Mode 160000 is a gitlink: path and pinned commit, for every submodule (the same key the restore reads).
+          pins="$(git ls-tree -r HEAD | awk '$2 == "commit" { print $4, $3 }')"
+          [ -n "$pins" ]
+          [ -d .git/modules ]
+          key="nightly-submodule-stores-v1-$(printf '%s\n' "$pins" | shasum -a 256 | cut -c1-32)"
           s="$RUNNER_TEMP/nightly-submodule-stores-save"
           rm -rf -- "$s"
           mkdir -p "$s"
@@ -1902,7 +1946,8 @@ jobs:
             done
           done
           find "$s" -name '*.lock' -type f -delete
-          if grep -rIliE 'authorization|x-access-token' "$s" >/dev/null; then echo "a submodule store names a credential: not saved"; exit 0; fi
+          if find "$s" -name config -type f -exec grep -IliE 'authorization|x-access-token' {} + | grep -q .; then echo "a submodule store's config names a credential: not saved"; exit 0; fi
+          echo "key=$key" >> "$GITHUB_OUTPUT"
           echo "save=true" >> "$GITHUB_OUTPUT"
 
       - name: Save the submodule stores
@@ -1919,7 +1964,7 @@ jobs:
         with:
           backend: ${{ inputs.cache_backend != 'default' && inputs.cache_backend || vars.CI_CACHE_BACKEND || 'r2' }}
           path: ${{ runner.temp }}/nightly-submodule-stores-save
-          key: ${{ steps.submodule-stores-key.outputs.key }}
+          key: ${{ steps.submodule-stores-save.outputs.key }}
 
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
@@ -2271,7 +2316,34 @@ jobs:
     outputs:
       commit: ${{ steps.resolve.outputs.commit }}
     steps:
+      # Leo's checkout-429 order: a nightly makes 0 github.com git fetches. The host's cmux mirror holds this
+      # commit, so the step below reads it with no network; no ready mirror, a missing commit or any failure
+      # leaves served unset and the actions/checkout after it runs as before.
+      - name: Check out the build ref from the host's git mirror
+        id: mirror
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          SHA: ${{ needs.decide.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          m=""
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            if { [ -e "$c/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$c/glaeda-verified" ] && [ ! -e "$c/glaeda-repair-pending" ]; }; then m="$c"; break; fi
+          done
+          if [ -z "$m" ]; then echo "no ready cmux mirror on this host"; exit 0; fi
+          if ! git -c safe.directory="$m" --git-dir="$m" cat-file -e "$SHA^{commit}" 2>/dev/null; then echo "the host mirror lacks $SHA"; exit 0; fi
+          ws="$GITHUB_WORKSPACE"
+          trap 'rm -rf -- "$ws/.git"' ERR
+          find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          git init -q "$ws"
+          echo "$m/objects" > "$ws/.git/objects/info/alternates"
+          git -C "$ws" remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          git -C "$ws" -c advice.detachedHead=false checkout -q --detach "$SHA"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served $SHA from the host mirror (github.com git fetches this job: 0)"
       - name: Checkout build ref
+        if: steps.mirror.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -2334,6 +2406,10 @@ jobs:
           [[ "$cmux_tui_commit" =~ ^[0-9a-f]{40}$ ]]
           echo "commit=$cmux_tui_commit" >> "$GITHUB_OUTPUT"
 
+      - name: Drop the mirror-borrowing git store
+        if: always() && steps.mirror.outputs.served == 'true'
+        run: rm -rf "$GITHUB_WORKSPACE/.git"
+
   # The Blacksmith macOS 26 label the jobs after the build take (prepare, sign and notarize, verify,
   # deltas): 6 vCPU while its queue moves, else 12 vCPU, by the queue janitor's snapshot and the one
   # stall rule (scripts/ci/classic_nightly_build_runner.py, ENABLED 0: no trusted pick). Picked once
@@ -2345,7 +2421,7 @@ jobs:
     if: needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '2,17,32,47 * * * *' || github.event.schedule == '5 8 * * *') && needs.decide.outputs.build_only != 'true'
     # Mini mode runs this keyless job on the Linux lane VM, every attempt: it needs no Mac (Leo: free the Macs).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_CLASSIC_NIGHTLY_MINI != '' && github.ref == 'refs/heads/main' && 'cmux-gcp-nightly-x64' || github.run_attempt == 1 && 'cmux-gcp-nightly-x64' || contains(fromJSON('["blacksmith-2vcpu-ubuntu-2404","blacksmith-4vcpu-ubuntu-2404"]'), fromJSON(vars.RUNNER_POOLS || '{}').linux_2) && fromJSON(vars.RUNNER_POOLS || '{}').linux_2 || 'blacksmith-2vcpu-ubuntu-2404' }}
-    timeout-minutes: ${{ vars.CI_CLASSIC_NIGHTLY_MINI != '' && 126 || 6 }}
+    timeout-minutes: ${{ vars.CI_CLASSIC_NIGHTLY_MINI != '' && 128 || 8 }}
     permissions:
       # The queue janitor's pool snapshot (an artifact).
       actions: read
@@ -2356,7 +2432,31 @@ jobs:
       # The attempt that made the pick: a later attempt (a re-run of failed jobs) takes `alternate`.
       attempt: ${{ steps.pick.outputs.attempt }}
     steps:
+      # Leo's checkout-429 order: a nightly makes 0 github.com git fetches. The host's cmux mirror holds this
+      # commit, so the step below reads it with no network; no ready mirror, a missing commit or any failure
+      # leaves served unset and the actions/checkout after it runs as before.
+      - name: Read the picker from the host's git mirror
+        id: mirror
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          SHA: ${{ github.sha }}
+          PATHS: scripts/ci
+        run: |
+          set -euo pipefail
+          m=""
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            if { [ -e "$c/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$c/glaeda-verified" ] && [ ! -e "$c/glaeda-repair-pending" ]; }; then m="$c"; break; fi
+          done
+          if [ -z "$m" ]; then echo "no ready cmux mirror on this host"; exit 0; fi
+          if ! git -c safe.directory="$m" --git-dir="$m" cat-file -e "$SHA^{commit}" 2>/dev/null; then echo "the host mirror lacks $SHA"; exit 0; fi
+          find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          mkdir -p "$GITHUB_WORKSPACE"
+          git -c safe.directory="$m" --git-dir="$m" archive "$SHA" -- $PATHS | tar -x -C "$GITHUB_WORKSPACE"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served $SHA:$PATHS from the host mirror (github.com git fetches this job: 0)"
       - name: Checkout the picker at the workflow commit
+        if: steps.mirror.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         continue-on-error: true
         timeout-minutes: 2
@@ -2388,13 +2488,37 @@ jobs:
     needs: [decide, build-nightly-app]
     if: needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '2,17,32,47 * * * *' || github.event.schedule == '5 8 * * *') && needs.decide.outputs.build_only != 'true'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'blacksmith-2vcpu-ubuntu-2404' }}
-    timeout-minutes: 6
+    timeout-minutes: 8
     permissions:
       contents: read
     outputs:
       trusted: ${{ steps.pick.outputs.trusted }}
     steps:
+      # Leo's checkout-429 order: a nightly makes 0 github.com git fetches. The host's cmux mirror holds this
+      # commit, so the step below reads it with no network; no ready mirror, a missing commit or any failure
+      # leaves served unset and the actions/checkout after it runs as before.
+      - name: Read the picker from the host's git mirror
+        id: mirror
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          SHA: ${{ github.sha }}
+          PATHS: scripts/ci .github/actions/app-token-spread
+        run: |
+          set -euo pipefail
+          m=""
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            if { [ -e "$c/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$c/glaeda-verified" ] && [ ! -e "$c/glaeda-repair-pending" ]; }; then m="$c"; break; fi
+          done
+          if [ -z "$m" ]; then echo "no ready cmux mirror on this host"; exit 0; fi
+          if ! git -c safe.directory="$m" --git-dir="$m" cat-file -e "$SHA^{commit}" 2>/dev/null; then echo "the host mirror lacks $SHA"; exit 0; fi
+          find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          mkdir -p "$GITHUB_WORKSPACE"
+          git -c safe.directory="$m" --git-dir="$m" archive "$SHA" -- $PATHS | tar -x -C "$GITHUB_WORKSPACE"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served $SHA:$PATHS from the host mirror (github.com git fetches this job: 0)"
       - name: Checkout the picker at the workflow commit
+        if: steps.mirror.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         continue-on-error: true
         timeout-minutes: 2
@@ -3665,14 +3789,64 @@ jobs:
       CHANNEL_RELEASE_TAG: ${{ needs.decide.outputs.release_tag }}
       CHANNEL_FEED_BASE: ${{ needs.decide.outputs.feed_base }}
     steps:
+      # Leo's checkout-429 order: a nightly makes 0 github.com git fetches. The host's cmux mirror holds this
+      # commit, so the step below reads it with no network; no ready mirror, a missing commit or any failure
+      # leaves served unset and the actions/checkout after it runs as before.
+      - name: Check out the publish ref from the host's git mirror
+        id: mirror
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          SHA: ${{ needs.decide.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          m=""
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            if { [ -e "$c/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$c/glaeda-verified" ] && [ ! -e "$c/glaeda-repair-pending" ]; }; then m="$c"; break; fi
+          done
+          if [ -z "$m" ]; then echo "no ready cmux mirror on this host"; exit 0; fi
+          if ! git -c safe.directory="$m" --git-dir="$m" cat-file -e "$SHA^{commit}" 2>/dev/null; then echo "the host mirror lacks $SHA"; exit 0; fi
+          ws="$GITHUB_WORKSPACE"
+          trap 'rm -rf -- "$ws/.git"' ERR
+          find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          git init -q "$ws"
+          echo "$m/objects" > "$ws/.git/objects/info/alternates"
+          git -C "$ws" remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          git -C "$ws" -c advice.detachedHead=false checkout -q --detach "$SHA"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served $SHA from the host mirror (github.com git fetches this job: 0)"
       - name: Checkout publish ref
+        if: steps.mirror.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           ref: ${{ needs.decide.outputs.head_sha }}
 
       # The wrapper comes from the workflow commit: the build checkout may predate it.
+      # Leo's checkout-429 order: a nightly makes 0 github.com git fetches. The host's cmux mirror holds this
+      # commit, so the step below reads it with no network; no ready mirror, a missing commit or any failure
+      # leaves served unset and the actions/checkout after it runs as before.
+      - name: Read the gh token wrapper from the host's git mirror
+        id: mirror_tools
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          SHA: ${{ github.sha }}
+          PATHS: scripts/ci/gh_app_token.sh scripts/ci/publish-release-assets.py scripts/ci/finalize-release.py scripts/prune_nightly_release_assets.py
+        run: |
+          set -euo pipefail
+          m=""
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            if { [ -e "$c/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$c/glaeda-verified" ] && [ ! -e "$c/glaeda-repair-pending" ]; }; then m="$c"; break; fi
+          done
+          if [ -z "$m" ]; then echo "no ready cmux mirror on this host"; exit 0; fi
+          if ! git -c safe.directory="$m" --git-dir="$m" cat-file -e "$SHA^{commit}" 2>/dev/null; then echo "the host mirror lacks $SHA"; exit 0; fi
+          mkdir -p "$GITHUB_WORKSPACE/.gh-tooling"
+          git -c safe.directory="$m" --git-dir="$m" archive "$SHA" -- $PATHS | tar -x -C "$GITHUB_WORKSPACE/.gh-tooling"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served $SHA:$PATHS from the host mirror (github.com git fetches this job: 0)"
       - name: Checkout the gh token wrapper at the workflow commit
+        if: steps.mirror_tools.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.sha }}
@@ -3986,6 +4160,10 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      - name: Drop the mirror-borrowing git store
+        if: always() && steps.mirror.outputs.served == 'true'
+        run: rm -rf "$GITHUB_WORKSPACE/.git"
+
   # Keep one open issue per channel. A stale channel tag leaves the assets,
   # release metadata, and feeds available, so the incident must say that
   # explicitly instead of claiming installs stopped updating. Push runs build in
@@ -4010,7 +4188,30 @@ jobs:
       # This commit's GitHub API wait (scripts/ci/gh_budget_wait.sh): every later gh call, and
       # each github-script step that installs gh_budget_wait.cjs, waits through a rate limit or a
       # GitHub 5xx under the job's GH_BUDGET_WAIT_MAX_SECONDS, then fails loud.
+      # Leo's checkout-429 order: a nightly makes 0 github.com git fetches. The host's cmux mirror holds this
+      # commit, so the step below reads it with no network; no ready mirror, a missing commit or any failure
+      # leaves served unset and the actions/checkout after it runs as before.
+      - name: Read the GitHub API wait from the host's git mirror
+        id: mirror_wait
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          SHA: ${{ github.sha }}
+          PATHS: scripts/ci/gh_budget_wait.sh scripts/ci/gh_budget_wait.cjs
+        run: |
+          set -euo pipefail
+          m=""
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            if { [ -e "$c/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$c/glaeda-verified" ] && [ ! -e "$c/glaeda-repair-pending" ]; }; then m="$c"; break; fi
+          done
+          if [ -z "$m" ]; then echo "no ready cmux mirror on this host"; exit 0; fi
+          if ! git -c safe.directory="$m" --git-dir="$m" cat-file -e "$SHA^{commit}" 2>/dev/null; then echo "the host mirror lacks $SHA"; exit 0; fi
+          mkdir -p "$GITHUB_WORKSPACE/.gh-budget-tooling"
+          git -c safe.directory="$m" --git-dir="$m" archive "$SHA" -- $PATHS | tar -x -C "$GITHUB_WORKSPACE/.gh-budget-tooling"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served $SHA:$PATHS from the host mirror (github.com git fetches this job: 0)"
       - name: Checkout the GitHub API wait
+        if: steps.mirror_wait.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -4024,7 +4225,30 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: bash .gh-budget-tooling/scripts/ci/gh_budget_wait.sh --install
 
+      # Leo's checkout-429 order: a nightly makes 0 github.com git fetches. The host's cmux mirror holds this
+      # commit, so the step below reads it with no network; no ready mirror, a missing commit or any failure
+      # leaves served unset and the actions/checkout after it runs as before.
+      - name: Read the failure incident script from the host's git mirror
+        id: mirror_issue
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          SHA: ${{ github.sha }}
+          PATHS: scripts/ci/nightly_failure_issue.mjs
+        run: |
+          set -euo pipefail
+          m=""
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            if { [ -e "$c/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$c/glaeda-verified" ] && [ ! -e "$c/glaeda-repair-pending" ]; }; then m="$c"; break; fi
+          done
+          if [ -z "$m" ]; then echo "no ready cmux mirror on this host"; exit 0; fi
+          if ! git -c safe.directory="$m" --git-dir="$m" cat-file -e "$SHA^{commit}" 2>/dev/null; then echo "the host mirror lacks $SHA"; exit 0; fi
+          mkdir -p "$GITHUB_WORKSPACE"
+          git -c safe.directory="$m" --git-dir="$m" archive "$SHA" -- $PATHS | tar -x -C "$GITHUB_WORKSPACE"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served $SHA:$PATHS from the host mirror (github.com git fetches this job: 0)"
       - name: Checkout the failure incident script
+        if: steps.mirror_issue.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.sha }}

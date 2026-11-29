@@ -2555,6 +2555,10 @@ path = "tests/test_cloud_journey_prod_schedule_rows.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cloud_journey_prod_build_commit.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_required_gate_never_skips_into_main.py"
 lane = "linux-guard"
 
@@ -2623,5 +2627,13 @@ path = "tests/test_ios_readiness_gate_wait.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_next_canary_latency.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_risk_tier_freeze_status_post.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ratelimit_waits_honor_deadline.py"
 lane = "linux-guard"

@@ -179,8 +179,43 @@ class WrapperTests(unittest.TestCase):
         result = h.gh("api", "repos/o/r/releases/tags/v9")
         self.assertEqual(result.returncode, 4)
         self.assertIn("HTTP 404", result.stderr)
-        self.assertEqual(h.calls(), ["call api repos/o/r/releases/tags/v9"])
+        # One free /rate_limit read checks the budget is not exhausted; the call is not tried again.
+        self.assertEqual(h.calls(), ["call api repos/o/r/releases/tags/v9", "rate_limit"])
         self.assertEqual(h.waited(), 0)
+
+    def test_a_refusal_reported_as_another_error_waits_for_the_reset(self) -> None:
+        # gh release view runs a REST and a GraphQL lookup and, when both fail, says "release not
+        # found": a rate-limited REST lookup failed Storage maintenance at once (run 46240257631).
+        h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="900", RESET_IN="100",
+                         FAKE_ERROR="release not found")
+        fake_sleep = Path(h.env["PATH"].split(":")[0]) / "sleep"
+        fake_sleep.write_text('#!/bin/bash\necho "$1" >> "$FAKE_STATE/slept"\n')
+        fake_sleep.chmod(0o755)
+        result = h.gh("release", "view", "nightly")
+        self.assertEqual(result.returncode, 0, result)
+        self.assertEqual(result.stdout, "ok release view nightly\n")
+        self.assertEqual(h.calls().count("call release view nightly"), 2)
+        slept = int((h.state / "slept").read_text())
+        self.assertTrue(100 <= slept <= 106, slept)
+
+    def test_a_masked_refusal_past_the_cap_fails_naming_the_budget(self) -> None:
+        h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="900", RESET_IN="3000",
+                         FAKE_ERROR="release not found")
+        result = h.gh("release", "view", "nightly")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(h.calls().count("call release view nightly"), 1)
+        self.assertIn("release not found", result.stderr)
+        self.assertIn("failed while the API budget was exhausted", result.stderr)
+        self.assertIn("past this job's 900s left to wait", result.stderr)
+        self.assertIn("::error title=GitHub API::", result.stderr)
+
+    def test_a_missing_release_with_budget_left_fails_at_once(self) -> None:
+        h = self.harness(FAKE_FAIL="release not found")
+        result = h.gh("release", "view", "nightly")
+        self.assertEqual(result.returncode, 4)
+        self.assertEqual(h.calls().count("call release view nightly"), 1)
+        self.assertEqual(h.waited(), 0)
+        self.assertNotIn("::error", result.stderr)
 
     def test_the_job_total_bounds_every_wait(self) -> None:
         h = self.harness(refusals=5, GH_BUDGET_WAIT_MAX_SECONDS="1")
@@ -288,6 +323,33 @@ class WrapperTests(unittest.TestCase):
         self.assertEqual(h.waited(), 0)
         self.assertIn("past this job's 900s left to wait", result.stderr)
         self.assertIn("::error title=GitHub API::", result.stderr)
+
+    def test_a_reset_past_the_jobs_end_fails_at_once_naming_the_reset(self) -> None:
+        # JOB_END_EPOCH (the job's timeout-minutes): a reset the runner would cancel the job before is
+        # not slept toward (cmux#66762, #67021, #67174 ended cancelled with no verdict that way).
+        import time as _time
+        h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="3600", RESET_IN="1200",
+                         JOB_END_EPOCH=str(int(_time.time()) + 600))
+        fake_sleep = Path(h.env["PATH"].split(":")[0]) / "sleep"
+        fake_sleep.write_text('#!/bin/bash\necho "$1" >> "$FAKE_STATE/slept"\n')
+        fake_sleep.chmod(0o755)
+        result = h.gh("api", "repos/o/r/contents/x")
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse((h.state / "slept").exists())
+        self.assertEqual(h.waited(), 0)
+        self.assertIn("rate-limited until", result.stderr)
+        self.assertIn("JOB_END_EPOCH=", result.stderr)
+        self.assertIn("::error title=GitHub API::", result.stderr)
+
+    def test_a_reset_before_the_jobs_end_is_waited_for(self) -> None:
+        import time as _time
+        h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="3600", RESET_IN="100",
+                         JOB_END_EPOCH=str(int(_time.time()) + 600))
+        fake_sleep = Path(h.env["PATH"].split(":")[0]) / "sleep"
+        fake_sleep.write_text('#!/bin/bash\necho "$1" >> "$FAKE_STATE/slept"\n')
+        fake_sleep.chmod(0o755)
+        self.assertEqual(h.gh("api", "x").returncode, 0)
+        self.assertTrue((h.state / "slept").exists())
 
     def test_a_reset_within_the_cap_is_waited_for(self) -> None:
         h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="900", RESET_IN="100")

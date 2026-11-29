@@ -228,5 +228,25 @@ class ReaderTests(unittest.TestCase):
                 reader.source("a" * 12)
 
 
+    def test_http_failure_names_status_path_message_and_rate_limit(self):
+        import email.message
+        import urllib.error
+        headers = email.message.Message()
+        headers["x-ratelimit-remaining"] = "0"
+        headers["x-ratelimit-reset"] = "1764421200"
+        body = io.BytesIO(b'{"message": "API rate limit exceeded for installation ID 1."}')
+        url = publication.GITHUB + "commits/" + "a" * 12
+        error = urllib.error.HTTPError(url, 403, "Forbidden", headers, body)
+        reader = publication.Reader("asc-secret", "gh-secret")
+        with patch.object(publication.urllib.request.OpenerDirector, "open", side_effect=error):
+            with self.assertRaises(RuntimeError) as raised:
+                reader.source("a" * 12)
+        text = str(raised.exception)
+        self.assertIn("HTTP 403 on api.github.com/repos/manaflow-ai/cmux/commits/aaaaaaaaaaaa", text)
+        self.assertIn("API rate limit exceeded", text)
+        self.assertIn("x-ratelimit-remaining=0", text)
+        self.assertNotIn("secret", text)
+
+
 if __name__ == "__main__":
     unittest.main()

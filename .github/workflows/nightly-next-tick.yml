@@ -406,7 +406,10 @@ jobs:
           #     TICK_STALL_MINUTES: an ::error here, in the first minute of every tick. This is the
           #     detector, not a bound on the train; the cause is fixed in cmux-tui-artifacts
           #     (a capabilities change builds its tree now, cmux#66889).
-          if [[ -n "$promoted" ]] && waiting="$(git log --first-parent --reverse --format=%ct "$promoted..HEAD" 2>/dev/null | head -1)" && [[ -n "$waiting" ]]; then
+          #     The oldest commit is the last line of the plain log, read whole with tail: under pipefail,
+          #     `git log --reverse | head -1` failed with SIGPIPE whenever head exited before git's last
+          #     write, and the alarm was silently skipped (more often the more commits waited).
+          if [[ -n "$promoted" ]] && waiting="$(git log --first-parent --format=%ct "$promoted..HEAD" 2>/dev/null | tail -n 1)" && [[ -n "$waiting" ]]; then
             waited_min=$(( ($(date +%s) - waiting) / 60 ))
             if (( waited_min >= ${TICK_STALL_MINUTES:-45} )); then
               echo "::error title=nightly-next stalled::the oldest commit above nightly-next (${promoted:0:12}) landed ${waited_min} min ago and nothing was promoted: ${walk_n} commits wait (bound ${TICK_STALL_MINUTES:-45} min)"
@@ -436,10 +439,13 @@ jobs:
           asked_keys=" "
           walk_started=$SECONDS
           for sha in $(git rev-list --first-parent -n "$walk_n" HEAD); do
-            if (( SECONDS - walk_started >= ${TICK_WALK_BUDGET_SECONDS:-900} )); then
+            # The first commit is always read: SECONDS counts whole seconds, so a walk that began at x.99 s
+            # read a 1 s budget as spent before its first commit, and the walk asked nothing.
+            if [[ -n "${walk_began:-}" ]] && (( SECONDS - walk_started >= ${TICK_WALK_BUDGET_SECONDS:-900} )); then
               echo "::notice title=nightly-next tick::walk budget of ${TICK_WALK_BUDGET_SECONDS:-900}s spent before ${sha:0:12}; the next tick walks again"
               break
             fi
+            walk_began=1
             verdict="$(awk -v s="$sha" '$1 == s {print $2; exit}' "$plan")"
             if [[ "$verdict" == skip ]]; then
               echo "not promoting ${sha:0:12}: $(awk -v s="$sha" '$1 == s {$1 = ""; $2 = ""; sub(/^  /, ""); print; exit}' "$plan") (read before the walk; its request was not run)" | tee -a "$refusals"
@@ -484,7 +490,7 @@ jobs:
           # annotation (title "nightly-next tick") when the feed falls behind,
           # so its alarm names why every newer commit was refused.
           if [[ -s "$refusals" ]]; then
-            tally="$(sed -E 's/^not promoting( [0-9a-f]{12})?: //; s/[0-9a-f]{12,40}/<sha>/g' "$refusals" | sort | uniq -c | sort -rn | head -3 \
+            tally="$(sed -E 's/^not promoting( [0-9a-f]{12})?: //; s/[0-9a-f]{12,40}/<sha>/g' "$refusals" | sort | uniq -c | sort -rn | awk 'NR <= 3' \
               | awk '{n=$1; $1=""; printf "%s%dx%s", (NR>1 ? "; " : ""), n, $0}')"
             echo "::warning title=nightly-next tick::no newer feat-cmux-next commit is promotable ($(wc -l < "$refusals" | tr -d ' ') refused): $tally"
           fi

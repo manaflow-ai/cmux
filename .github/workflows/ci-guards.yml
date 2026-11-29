@@ -255,6 +255,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_cloud_journey_prod_schedule_rows.py
 
+      - name: Validate every production Cloud journey cmux-tui build pins its build commit
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_cloud_journey_prod_build_commit.py
+
       - name: Validate fast checks name the commit they test
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_fast_checks_receipt.py
@@ -946,6 +950,10 @@ jobs:
       - name: Validate the nightly-next tick waits through GitHub API rate limits
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_gh_budget_wait.py
+
+      - name: Validate no rate-limit wait sleeps past the job's deadline (JOB_END_EPOCH)
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ratelimit_waits_honor_deadline.py
 
       - name: Validate one pace for every GITHUB_TOKEN spender
         if: ${{ matrix.group == 'ci' }}
@@ -1680,6 +1688,7 @@ jobs:
           python3 tests/test_nightly_next_canary_runs_installed_app.py
           python3 tests/test_nightly_next_canary_cadence.py
           python3 tests/test_nightly_next_canary_feed_origin.py
+          python3 tests/test_nightly_next_canary_latency.py
           python3 tests/test_nightly_next_canary_harness_worktree.py
           python3 tests/test_nightly_next_canary_unregisters_its_copies.py
 

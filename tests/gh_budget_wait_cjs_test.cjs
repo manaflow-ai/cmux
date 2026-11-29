@@ -106,6 +106,15 @@ test('waiters released at one reset wake spread over GH_BUDGET_WAIT_SPREAD_SECON
   narrow.cleanup();
 });
 
+test('a retry-after (secondary limit) waits as sent, with no reset spread', async () => {
+  // Run 46244380985: cmux-bot answered a secondary-limit 403 with 11,191 core calls left.
+  const h = harness([httpError(403, 'You have exceeded a secondary rate limit',
+    { 'retry-after': '60', 'x-ratelimit-remaining': '11191' })], {}, undefined, () => 0.999999);
+  await h.github.request(req);
+  assert.deepStrictEqual(h.slept, [61]);
+  h.cleanup();
+});
+
 test('retry-after wins over the reset', async () => {
   const h = harness([httpError(403, 'You have exceeded a secondary rate limit', { 'retry-after': '30' })]);
   await h.github.request(req);

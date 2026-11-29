@@ -10,7 +10,8 @@ sees the count before NOW does:
 - the overflow switch tail `|| vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}` is the one sanctioned
   variable (docs/design/ci-v2.md "Blacksmith is a switch, not a route");
 - `fromJSON(inputs.X)` reads a workflow input, not a variable;
-- a value naming only macOS labels is not Linux.
+- a value naming only macOS labels is not Linux;
+- `runs-on: ${{ matrix.KEY }}` is read once per value KEY takes in the job's `strategy:`.
 
 REMAINING lists the files that still have such lines on main and how many. It only shrinks: a new
 line fails, and a count that drops must drop here too. On 2026-11-29 a squash from a stale base
@@ -29,10 +30,13 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 
 MAC = re.compile(r"macos|mini|xcode|ios|glaeda-nightly|windows|cmux-mac", re.I)
 LINUX = re.compile(r"linux|ubuntu|cmux-gcp|blacksmith-\d+vcpu-ubuntu", re.I)
-VAR = re.compile(r"vars\.|fromjson\((?!\s*inputs\.)", re.I)
+# fromJSON(github.X ...) reads the event (ci-cloud-overflow-probe.yml), not a variable either.
+VAR = re.compile(r"vars\.|fromjson\((?!\s*(?:inputs|github)\.)", re.I)
 OVERFLOW_SWITCH = re.compile(r"\|\|\s*vars\.CI_OVERFLOW_LINUX\s*\|\|\s*'cmux-linux'\s*}}\s*$")
 FORK_GUARD = re.compile(r"github\.repository_owner\s*!=\s*'manaflow-ai'\s*&&\s*'([^']*)'\s*\|\|")
 RUNS_ON = re.compile(r"^(\s*)runs-on:\s*(.*)$")
+MATRIX_REF = re.compile(r"\bmatrix\.([A-Za-z_][\w-]*)")
+WRAPPED = re.compile(r"^\$\{\{\s*(.*?)\s*}}$", re.S)
 
 # file -> Linux runs-on values that still read a variable on main. Only shrinks.
 REMAINING: dict[str, int] = {
@@ -48,19 +52,96 @@ REMAINING: dict[str, int] = {
 }
 
 
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
+def _scalar(lines: list[str], i: int, value: str, indent: int) -> str:
+    """VALUE at line I joined with its deeper-indented continuation lines."""
+    more = []
+    for nxt in lines[i + 1:]:
+        if nxt.strip() and _indent(nxt) <= indent:
+            break
+        more.append(nxt.split(" #", 1)[0].strip())
+    return " ".join([value, *(x for x in more if x and not x.startswith("#"))]).strip()
+
+
+def matrix_values(lines: list[str], i: int, key: str) -> list[str]:
+    """The values KEY takes in the `strategy:` of the job whose `runs-on:` is line I: each `KEY: v` or `- KEY: v`
+    (an include entry) and each item of a `KEY:` list (`[a, b]` or a block of `- v`)."""
+    job = i
+    while job > 0 and _indent(lines[job]) >= _indent(lines[i]):
+        job -= 1
+    body = _indent(lines[i])
+    end = i + 1
+    while end < len(lines) and (not lines[end].strip() or _indent(lines[end]) >= body):
+        end += 1
+    start = next((k for k in range(job + 1, end) if _indent(lines[k]) == body
+                  and lines[k].strip().startswith("strategy:")), None)
+    if start is None:
+        return []
+    stop = next((k for k in range(start + 1, end) if lines[k].strip() and _indent(lines[k]) <= body), end)
+    entry = re.compile(r"^(\s*)(?:-\s+)?" + re.escape(key) + r":\s*(.*)$")
+    out = []
+    for k in range(start + 1, stop):
+        m = entry.match(lines[k])
+        if not m or lines[k].lstrip().startswith("#"):
+            continue
+        indent = _indent(lines[k]) + (2 if lines[k].lstrip().startswith("- ") else 0)
+        value = _scalar(lines, k, m.group(2).split(" #", 1)[0].strip(), indent)
+        if value.startswith("[") and value.endswith("]") and "${{" not in value:
+            out += [v.strip().strip("'\"") for v in value[1:-1].split(",") if v.strip()]
+        elif value:
+            out.append(value.strip("'\""))
+        else:
+            for nxt in lines[k + 1:stop]:
+                if not nxt.strip():
+                    continue
+                if _indent(nxt) <= _indent(lines[k]) or not nxt.lstrip().startswith("- "):
+                    break
+                out.append(nxt.lstrip()[2:].split(" #", 1)[0].strip().strip("'\""))
+    return out
+
+
+def expand_matrix(value: str, lines: list[str], i: int) -> list[str]:
+    """VALUE once per matrix value its `matrix.KEY` takes; VALUE alone when it reads no matrix or KEY has none."""
+    m = MATRIX_REF.search(value)
+    if not m:
+        return [value]
+    picks = matrix_values(lines, i, m.group(1))
+    if not picks:
+        return [value]
+    whole = WRAPPED.match(value)
+    if whole and whole.group(1) == m.group(0):
+        return picks
+    out = []
+    for pick in picks:
+        inner = WRAPPED.match(pick)
+        out.append(value.replace(m.group(0), f"({inner.group(1)})" if inner else repr(pick), 1))
+    return out
+
+
 def runs_on_values(text: str):
-    """Each `runs-on:` value, a value continued on deeper-indented lines joined into one."""
+    """Each `runs-on:` value in a workflow's TEXT, joined into one line: a block value (`>-`, a list, a `group:` map)
+    and a plain scalar continued on deeper-indented lines (`runs-on: ${{` then `vars.LINUX_RUNNER }}`) alike. A value
+    reading `matrix.KEY` is yielded once per value KEY takes in its job's strategy (expand_matrix)."""
     lines = text.splitlines()
     for i, line in enumerate(lines):
-        match = RUNS_ON.match(line)
-        if not match or line.lstrip().startswith("#"):
+        m = RUNS_ON.match(line)
+        if not m or line.lstrip().startswith("#"):
             continue
-        indent, value = len(match.group(1)), match.group(2)
+        indent, value = len(m.group(1)), m.group(2).split(" #", 1)[0].strip()
+        block = value in ("", ">", ">-", "|", "|-")
+        more = []
         for nxt in lines[i + 1:]:
-            if not nxt.strip() or len(nxt) - len(nxt.lstrip()) <= indent:
+            deeper = len(nxt) - len(nxt.lstrip()) > indent
+            # A block list may put its dashes at the key's own indent (`runs-on:` then `- ${{ vars.X }}`).
+            if nxt.strip() and not deeper and not (block and nxt.lstrip().startswith("- ")
+                                                   and len(nxt) - len(nxt.lstrip()) == indent):
                 break
-            value += " " + nxt.strip()
-        yield value.split(" #")[0].strip()
+            more.append(nxt.split(" #", 1)[0].strip())
+        more = [x for x in more if x and not x.startswith("#")]
+        yield from expand_matrix(" ".join(more) if block else " ".join([value, *more]), lines, i)
 
 
 def is_linux(value: str) -> bool:
@@ -100,6 +181,23 @@ class LinuxRunsOnReadsNoVariable(unittest.TestCase):
         self.assertFalse(is_linux(fork + "vars.MACOS_RUNNER_26 || 'cmux-mac' }}"))
         self.assertTrue(is_linux(fork + "vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}"))
         self.assertGreater(sum(linux_variable_lines().values()), 0)
+
+    def test_a_matrix_runner_is_read_once_per_value(self) -> None:
+        text = """jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - runner: ${{ vars.LINUX_RUNNER || 'cmux-linux' }}
+          - runner: macos-15
+          - runner: cmux-linux
+    runs-on: ${{ matrix.runner }}
+"""
+        values = list(runs_on_values(text))
+        self.assertEqual(values, ["${{ vars.LINUX_RUNNER || 'cmux-linux' }}", "macos-15", "cmux-linux"])
+        self.assertEqual([bool(VAR.search(OVERFLOW_SWITCH.sub("", v))) and is_linux(v) for v in values],
+                         [True, False, False])
+        self.assertFalse(VAR.search("${{ fromJSON(github.event.inputs.labels) }}"))
 
 
 if __name__ == "__main__":

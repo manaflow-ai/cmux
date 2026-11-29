@@ -199,6 +199,13 @@ jobs:
             # The session records' words when the login is refused before any text (run 46109302040, 04:47Z: ten
             # "claude.system.api_retry: attempt N/14 rate_limit" and a usage_limits record, then no reply in 300 s;
             # the gate read "reply no" and kept the login, so the next hour spent another 300 s on it).
+            # A login run whose every slot was spent goes on to the team's model route by itself (claude-login-pool.ts's
+            # team-mode fallback; run 46235291578 replied that way at 06:47Z). When that fallback found no team upstream
+            # (team gateway offline: run 46239718110, 07:49Z, "team-mode fallback: infra: team upstream missing") its
+            # error still carries "usage limit", which read as spent and moved every later tick to the machine route's
+            # skip. No login run could follow, so the gate never read a newer one: from 08:49Z every tick was a skip with
+            # no sample. That run says the team route was down; the login route is the one that tries it again.
+            elif printf '%s' "$full" | grep -q "team-mode fallback: infra: team upstream missing"; then replied=team-down
             elif printf '%s' "$full" | grep -Eqi "usage limit|hit your (session |weekly |opus )?limit|(5-hour|weekly|session) limit|limit reached|api_retry: attempt [0-9]+/[0-9]+ rate_limit|usage_limits=[1-9]"; then replied=spent
             fi
             verdict="$c, reply $replied (run $id)"; break
@@ -223,6 +230,7 @@ jobs:
           esac
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        id: journey-checkout
         if: env.SELECTED == 'true'
         with:
           persist-credentials: false
@@ -246,7 +254,7 @@ jobs:
             local deepen=()
             if [ "$(git rev-parse --is-shallow-repository)" = true ]; then deepen=(--unshallow); fi
             timeout 150 git -c "http.https://github.com/.extraheader=$auth" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 \
-              fetch --quiet --no-tags --filter=tree:0 ${deepen[@]+"${deepen[@]}"} \
+              fetch --quiet --no-tags --no-recurse-submodules --filter=tree:0 ${deepen[@]+"${deepen[@]}"} \
               origin +refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next
           }
           if fetch_tip || { echo "::warning::fetching feat-cmux-next failed or stalled; retrying once"; fetch_tip; }; then
@@ -287,7 +295,8 @@ jobs:
           # zig-global-cache keys it by job, Zig version and week, and saves once per key.
           use-cache: false
       - name: Restore the Zig global cache
-        if: env.SELECTED == 'true'
+        # A skipped tick has no setup-zig, so `zig env` exits 127 and turns the skip red (run 46249286032, 09:47Z).
+        if: env.SELECTED == 'true' && steps.gate.outputs.skip != 'true'
         uses: ./.github/actions/zig-global-cache
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         if: env.SELECTED == 'true' && steps.gate.outputs.skip != 'true'
@@ -301,6 +310,10 @@ jobs:
         if: env.SELECTED == 'true' && steps.gate.outputs.skip != 'true'
         working-directory: cmux-tui
         env:
+          # The build identity comes from the checkout, not from git state a later fetch can disturb (run 46208847580:
+          # a failed submodule fetch in the gate dropped the mirror's objects and build.rs could not resolve HEAD;
+          # run 46234700257: a stale squash dropped this pin and the panic came back).
+          CMUX_TUI_BUILD_COMMIT: ${{ steps.journey-checkout.outputs.commit }}
           CARGO_NET_RETRY: "10"
           CARGO_HTTP_TIMEOUT: "120"
           GHOSTTY_ZIG_SOURCE: ghostty-next
@@ -501,6 +514,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        id: preclaim-checkout
         with:
           persist-credentials: false
           ref: refs/heads/feat-cmux-next
@@ -524,6 +538,7 @@ jobs:
         id: build-cmux-tui
         working-directory: cmux-tui
         env:
+          CMUX_TUI_BUILD_COMMIT: ${{ steps.preclaim-checkout.outputs.commit }}
           CARGO_NET_RETRY: "10"
           CARGO_HTTP_TIMEOUT: "120"
           GHOSTTY_ZIG_SOURCE: ghostty-next
