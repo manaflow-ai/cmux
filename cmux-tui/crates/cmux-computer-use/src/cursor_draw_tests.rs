@@ -122,7 +122,7 @@ fn show_cursor_off_from_the_start_draws_nothing() {
 // #65900: a cursor whose turn end never reached the worker stayed on screen for good.
 #[test]
 fn a_cursor_with_no_event_for_the_linger_hides_and_the_next_event_shows_it() {
-    assert_eq!(LINGER, std::time::Duration::from_secs(20));
+    assert_eq!(LINGER, Duration::from_secs(20));
     let mut track = Track::default();
     assert_eq!(track.expire(), Draw::Nothing, "nothing drawn, nothing to hide");
     track.apply(&mv("a", 1.0, 2.0));
