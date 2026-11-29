@@ -1899,6 +1899,25 @@ const SENT: &str = "@@history\n{\"turns\":[]}\n@@send\nqueued for delivery d-1\n
 const REPLIED: &str = "@@wait 0\n@@history\n{\"turns\":[{\"seq\":3,\"status\":\"completed\",\"endedAt\":9}]}\n\
                        @@last\n{\"sessionId\":\"sess-1\",\"replies\":[\"4\"]}\n@@lastexit 0\n";
 
+/// `cloud chat status` on a failed turn answers why (the turn's own error and recovery), not only `state: failed`.
+#[test]
+fn status_of_a_failed_turn_says_why() {
+    let failed = "@@wait 0\n@@history\n{\"turns\":[{\"seq\":3,\"status\":\"failed\",\"endedAt\":9,\
+                  \"errorText\":\"Not logged in\",\"recovery\":\"start a new machine\"}]}\n\
+                  @@last\n{\"sessionId\":\"sess-1\",\"replies\":[]}\n@@lastexit 0\n";
+    let mut fake = Fake::new(vec![exec_out(failed)]);
+    let Outcome::Done(answer) = status(&mut fake, "vm-1", "sess-1", None, 0) else {
+        panic!("{:?}", fake.ran)
+    };
+    assert_eq!(answer["state"], "failed");
+    assert_eq!(answer["message"], "Not logged in. start a new machine");
+    let mut fake = Fake::new(vec![exec_out(REPLIED)]);
+    let Outcome::Done(answer) = status(&mut fake, "vm-1", "sess-1", None, 0) else {
+        panic!("{:?}", fake.ran)
+    };
+    assert!(answer.get("message").is_none(), "{answer}");
+}
+
 /// A read of the running turn only reads, so one the Cloud API did not answer is asked again, and the reply that
 /// comes is the answer; the answer counts the reads that went unanswered.
 #[test]
