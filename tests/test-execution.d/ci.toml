@@ -215,6 +215,15 @@ path = "tests/test_ci_daemon_pr_member_steps.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_db_expand_contract.py"
+lane = "manual"
+reason = "Fast gates run db_expand_contract.py on every PR; this is its own unit test. Run it yourself: python3 -m unittest tests/test_ci_db_expand_contract.py (seconds)"
+
+[[test]]
+path = "tests/test_ci_degenerate_lab_once_a_day.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_delta_since_green.py"
 lane = "linux-guard"
 
@@ -303,8 +312,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_fleet_client_fetch.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_fleet_client_fetch.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_fleet_compilation_cache.py"
@@ -328,6 +336,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_fleet_vs_base.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_fleet_waits_fit_the_job.py"
 lane = "linux-guard"
 
 [[test]]
@@ -477,6 +489,10 @@ path = "tests/test_ci_ios_conventions_diff.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_ios_fast_cold_mac.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_ios_fast_dispatch.py"
 lane = "linux-guard"
 
@@ -501,6 +517,10 @@ path = "tests/test_ci_ios_presence_claims.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_ios_sim_public_user_agent.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_ios_verify_auto_at_land.py"
 lane = "linux-guard"
 
@@ -509,8 +529,17 @@ path = "tests/test_ci_ios_verify_auto_request.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_ios_verify_detach.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_ios_verify_queue_park.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_verify_slim_refused.py"
+lane = "manual"
+reason = "No new CI tests (Lawrence 2026-10-23, AGENTS.md:214). Run python3 tests/test_ci_ios_verify_slim_refused.py after changing run_step or the slim words in scripts/ci/ios_verify.py (seconds, no build)."
 
 [[test]]
 path = "tests/test_ci_job_inputs.py"
@@ -537,6 +566,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_label_events_skip_full_ci.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_staging_journey_builds_bounded.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_staging_journey_builds_bounded.py"
 
 [[test]]
 path = "tests/test_ci_label_has_provider.py"
@@ -1045,6 +1079,10 @@ path = "tests/test_ci_reload_build_cache_keys.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_reload_build_no_cold_wait.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_repo_scripts_after_checkout.py"
 lane = "linux-guard"
 
@@ -1395,6 +1433,14 @@ path = "tests/test_ci_tui_build_first_attempt_cap.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_tui_fat_legs_never_one_shot.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_tui_lib_changed_tests.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_tui_rerun_leg_rereads_pool.py"
 lane = "linux-guard"
 
@@ -1436,6 +1482,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_warm_sources.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_web_bundles_compiler_cache.py"
 lane = "linux-guard"
 
 [[test]]
