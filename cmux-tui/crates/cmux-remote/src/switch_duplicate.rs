@@ -66,7 +66,10 @@ pub fn set_window_for_tests(window: Option<Duration>) {
 }
 
 fn frame_lane(frame: &[u8]) -> Option<u8> {
-    (frame.len() >= HEADER_BYTES).then(|| frame[LANE_OFFSET])
+    if frame.len() < HEADER_BYTES {
+        return None;
+    }
+    frame.get(LANE_OFFSET).copied()
 }
 
 fn frame_generation(frame: &[u8]) -> Option<u64> {
