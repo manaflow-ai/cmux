@@ -887,6 +887,68 @@ def plan(repo: Path, app: Path, sha: str, branch: bool = False, base: str | None
 LIVE_FROM_MAX = 400  # a NIGHTLY is at most a day of merges behind feat-cmux-next
 
 
+WORKSPACE_LOCK = "cmux-tui/Cargo.lock"
+
+
+def lock_closure(repo: Path, rev: str, roots: set[str]) -> set | None:
+    """The resolved packages of cmux-tui/Cargo.lock at REV that ROOTS reach, with their edges; None when unreadable."""
+    import tomllib
+    try:
+        lock = tomllib.loads(git(repo, "show", f"{rev}:{WORKSPACE_LOCK}"))
+    except (RuntimeError, tomllib.TOMLDecodeError):
+        return None
+    packages = lock.get("package", [])
+    by_name: dict[str, list[dict]] = {}
+    for package in packages:
+        by_name.setdefault(package.get("name", ""), []).append(package)
+
+    def resolve(entry: str) -> list[dict]:
+        name, *rest = entry.split(" ")
+        found = by_name.get(name, [])
+        return [p for p in found if p.get("version") == rest[0]] if rest and len(found) > 1 else found
+
+    seen: dict[tuple, dict] = {}
+    queue = [p for name in roots for p in by_name.get(name, []) if "source" not in p]
+    while queue:
+        package = queue.pop()
+        key = (package.get("name"), package.get("version"), package.get("source"))
+        if key in seen:
+            continue
+        seen[key] = package
+        for entry in package.get("dependencies", []):
+            queue.extend(resolve(entry))
+    return {(*key, package.get("checksum"), tuple(sorted(package.get("dependencies", []))))
+            for key, package in seen.items()}
+
+
+def helper_lock_roots(repo: Path, rev: str) -> set[str] | None:
+    """The workspace package names of the helper crates the app builds from cmux-tui (helper_rust's crate dirs)."""
+    import cmux_next_route as route
+    names = set()
+    for path in route.scheme_phase_rust_inputs(repo):
+        parts = path.rstrip("/").split("/")
+        if parts[:2] != ["cmux-tui", "crates"] or len(parts) < 3:
+            continue
+        crate = "/".join(parts[:3])
+        manifest = git(repo, "show", f"{rev}:{crate}/Cargo.toml", check=False)
+        if not manifest:
+            continue
+        match = re.search(r'^\[package\][^\[]*?^name\s*=\s*"([^"]+)"', manifest, re.M | re.S)
+        if not match:
+            return None
+        names.add(match.group(1))
+    return names
+
+
+def helper_lock_moved(repo: Path, parent: str, commit: str) -> bool:
+    """Whether COMMIT's lockfile change moves any package the bundled helpers resolve; unreadable counts as moved."""
+    roots = helper_lock_roots(repo, commit)
+    if roots is None or roots != helper_lock_roots(repo, parent):
+        return True
+    before, after = lock_closure(repo, parent, roots), lock_closure(repo, commit, roots)
+    return before is None or after is None or before != after
+
+
 def pins_daemon(repo: Path, commit: str, *, whole_app: bool = False) -> list[str]:
     """The paths of COMMIT's own change that alter what the app links.
 
@@ -914,6 +976,10 @@ def pins_daemon(repo: Path, commit: str, *, whole_app: bool = False) -> list[str
         uncarried.extend(helper_rust(repo, daemon + files.get("no-app", [])))
         # The separately bundled helpers share the workspace dependency graph.
         uncarried.extend(path for path in daemon if path in ("cmux-tui/Cargo.toml", "cmux-tui/Cargo.lock"))
+        # A lockfile edit only reaches a helper when it moves a package those helpers build from; one that
+        # moves another package's edges (a Linux-only allocator, a crate only the daemon links) is carried by bin/.
+        if WORKSPACE_LOCK in uncarried and not helper_lock_moved(repo, parent, commit):
+            uncarried = [path for path in uncarried if path != WORKSPACE_LOCK]
         # What the bundle copies or builds beside bin/ (the code-mode runner and other bundled scripts, the diff
         # sidecar's sources, cmux-mobile-host and the crates it links) classifies as no-app, ios-only or daemon,
         # yet an older app keeps its own copy of it.
