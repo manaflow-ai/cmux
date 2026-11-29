@@ -22,7 +22,7 @@
 //! the caret; 27.0.1 dropped it). There is nothing to raise in the front
 //! app, so it is addressed (`super::press_aiming`, read right before the post). On a
 //! locked screen every press is addressed: nothing of the person's is on
-//! screen for a raised window to cover (`roles::press_aiming_now`). Clicks on controls and list
+//! screen for a raised window to cover (`locked_keys::press_aiming_now`). Clicks on controls and list
 //! rows go through accessibility instead (`actions::ax_click_at`), which
 //! raises nothing. Foreground delivery raises the window, then posts
 //! pointer events to its (now front) process too, addressed: no

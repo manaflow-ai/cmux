@@ -377,9 +377,9 @@ pub(super) fn active_pid() -> Option<i32> {
     workspace::frontmost_pid()
 }
 
-/// How a press posted to `pid` right now is aimed ([`roles::press_aiming_now`]).
+/// How a press posted to `pid` right now is aimed ([`locked_keys::press_aiming_now`]).
 pub(super) fn press_aiming(pid: i32) -> roles::Aiming {
-    roles::press_aiming_now(locked_keys::locked(), active_pid(), frontmost_pid(), pid)
+    locked_keys::press_aiming_now(locked_keys::locked(), active_pid(), frontmost_pid(), pid)
 }
 
 /// The press aiming as the posting function takes it: addressed or not,

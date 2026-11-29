@@ -867,23 +867,6 @@ pub fn press_aiming(active: Option<i32>, keyboard: Option<i32>, target: i32) -> 
     }
 }
 
-/// [`Aiming`] right before a post, with the screen's lock read too. On a
-/// locked screen the front-app readings name the lock screen (or nothing),
-/// and an unaddressed press reached no window (cmux-ci step bbc84147,
-/// macOS 26: a locked click at TextEdit's first line moved no caret, and
-/// the text typed after it went where the caret already was). The reason a background press is unaddressed
-/// (it orders the target's window over the person's) does not hold while
-/// the screen is locked: nothing of theirs is on screen to cover. So a
-/// locked press names its window.
-pub fn press_aiming_now(
-    locked: bool,
-    active: Option<i32>,
-    keyboard: Option<i32>,
-    target: i32,
-) -> Aiming {
-    if locked { Aiming::Addressed } else { press_aiming(active, keyboard, target) }
-}
-
 /// The two readings agreed on, for "the person's front app" where one pid
 /// is needed (`None`: they disagree or one cannot be read; callers fail
 /// closed on it).
