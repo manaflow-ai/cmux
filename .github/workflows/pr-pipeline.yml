@@ -1038,9 +1038,12 @@ jobs:
       # A hosted Mac starts empty, and fetching the whole tree took 47 of the step's 54 s (run 46185444100,
       # 2026-11-28; 54-59 s on every hosted run that day). cmux-next-ios/verify/ is a third of the tree's bytes
       # (about 490 of 1,451 MB, PNG and MP4 proof media) and no build input reads it: ios_fast_verdict.py plans
-      # nothing for a verify/ change. So a hosted Mac fetches blobless and leaves it out; ios-fast-verdict-seed.yml
-      # checks out the same way, so the seed's recorded directory listings match. An owned Mac reuses one
-      # workspace across every job, so it keeps the full checkout. CI_IOS_FAST_SPARSE_CHECKOUT=0 turns this off.
+      # nothing for a verify/ change. So a hosted Mac leaves it out of the worktree; ios-fast-verdict-seed.yml
+      # checks out the same way, so the seed's recorded directory listings match. It fetches whole, not blobless:
+      # with `filter: blob:none` the checkout fetched the 76,000 blobs it writes lazily, 83-89 s against the full
+      # depth-1 fetch's 56 s plus 8 s of writing (runs 46202123221 and 46203614708 against 46196460406,
+      # 2026-11-28). An owned Mac reuses one workspace across every job, so it keeps the full checkout.
+      # CI_IOS_FAST_SPARSE_CHECKOUT=0 turns the sparse path off.
       - name: Checkout the merge commit (hosted Mac, without verify/ media)
         if: ${{ format('{0}', vars.CI_IOS_FAST_SPARSE_CHECKOUT) != '0' && (startsWith(runner.name, 'blacksmith') || runner.environment == 'github-hosted') }}
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -1049,7 +1052,6 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
           submodules: false
-          filter: blob:none
           sparse-checkout: |
             /*
             !/cmux-next-ios/verify/
