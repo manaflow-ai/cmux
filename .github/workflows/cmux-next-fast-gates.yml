@@ -987,7 +987,7 @@ jobs:
           case "$word" in
             pass) echo "the build fleet compiled every test target of $PACKAGES at $HEAD_SHA" ;;
             fail)
-              echo "::error title=Swift test compile::a test target of $PACKAGES does not compile at $HEAD_SHA: ${why:-the fleet's log is above}. Reproduce: \`cmux-ci compile-check --ref $HEAD_SHA --package ${PACKAGES%%,*}\`"
+              echo "::error title=Swift test compile::a test target of $PACKAGES does not compile at $HEAD_SHA: ${why:-the fleet log is above}. Reproduce: \`cmux-ci compile-check --ref $HEAD_SHA --package ${PACKAGES%%,*}\`"
               echo "- a test target of \`$PACKAGES\` does not compile at \`$HEAD_SHA\` (build fleet)" >> "$GITHUB_STEP_SUMMARY"
               exit 1 ;;
             superseded) echo "a newer head of this pull request replaced $HEAD_SHA; its own run reads its compile" ;;

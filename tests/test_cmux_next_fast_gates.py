@@ -133,6 +133,18 @@ class WorkflowShape(unittest.TestCase):
                     })
         self.assertTrue(callers)
 
+    def test_every_run_step_parses_as_bash(self):
+        # A run step that does not parse fails only when the runner reaches it: compile-swift-tests' first run
+        # (#68175, 2026-11-29) died on an apostrophe inside ${why:-...}, which bash reads as a quote even in "...".
+        for key, each in workflow()["jobs"].items():
+            for step in each.get("steps", []):
+                run = step.get("run")
+                if not isinstance(run, str) or "${{" in run:
+                    continue
+                with self.subTest(job=key, step=step.get("name")):
+                    result = subprocess.run(["bash", "-n"], input=run, text=True, capture_output=True)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_name_job_and_runner(self):
         doc = workflow()
         self.assertEqual(doc["name"], "cmux-next fast gates")
