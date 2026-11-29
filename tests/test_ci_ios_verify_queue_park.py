@@ -39,7 +39,7 @@ class DispatchStepTest(unittest.TestCase):
     def dispatch(self, step: dict, code: int, queue_timeout: int, signed: str | None = None):
         seen = {}
 
-        def stream(cmd, name):
+        def stream(cmd, name, env=None):
             seen["cmd"] = cmd
             return code, "step 0123456789abcdef01234567 queued"
 
@@ -80,6 +80,8 @@ class RequeueDecideTest(unittest.TestCase):
     def test_parse(self) -> None:
         self.assertEqual(rq.parse(self.entry()["key"]), (65000, SHA, ["abc123def", "0123abcd"]))
         self.assertIsNone(rq.parse("ios-verify-parked-x"))
+        # A request parked behind a spent rate limit holds no fleet step yet.
+        self.assertEqual(rq.parse(f"ios-verify-parked-65000-{SHA}-none"), (65000, SHA, []))
 
     def test_live_step_waits(self) -> None:
         self.assertEqual(rq.decide(self.entry(), "o/r", self.now, self.gh(), self.ci("queued"))[0], "wait")
@@ -108,6 +110,9 @@ class RequeueDecideTest(unittest.TestCase):
         self.assertEqual(rq.parse(e["key"]), (65000, SHA, ["abc123def", "0123abcd"]))
         self.assertEqual(rq.park_marks(e["key"])[1], 3)
         self.assertEqual(rq.park_marks(self.entry()["key"]), (None, 1))
+        # A request job's `none` park (no fleet step yet) takes the marks on its re-park too.
+        self.assertEqual(rq.parse(f"ios-verify-parked-65000-{SHA}-none-t17-n2"), (65000, SHA, []))
+        self.assertEqual(rq.park_marks(f"ios-verify-parked-65000-{SHA}-none-t17-n2"), (17, 2))
 
     def test_age_counts_from_first_park_not_the_repark(self) -> None:
         # Re-parked 30 min ago, first parked 13 h ago: the 12 h bound holds (it reset on every re-park before).
