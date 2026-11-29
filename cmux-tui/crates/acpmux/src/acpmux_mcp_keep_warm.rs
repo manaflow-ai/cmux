@@ -20,7 +20,7 @@ pub(super) const NAME: &str = "machine_keep_warm";
 pub(super) fn tool() -> Value {
     json!({
         "name": NAME,
-        "description": "Keep THIS cmux Cloud machine awake N hours (max 24; 0 ends it): no idle pause, billed at its size (the answer says $/h). A person's pause still pauses it.",
+        "description": "Keep THIS cmux Cloud machine awake N hours (max 24; 0 ends it): no idle pause, billed at its size ($/h in the answer).",
         "inputSchema": {
             "type": "object",
             "properties": {

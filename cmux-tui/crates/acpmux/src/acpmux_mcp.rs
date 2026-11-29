@@ -247,7 +247,7 @@ fn base_tools() -> Value {
         },
         {
             "name": "team_send",
-            "description": "Send an information message to a teammate's agent or a team role. Addresses are team-scoped (e.g. @lawrence/coordinator or @team/reviewer). The receipt says how the hub resolved it; a normal message never starts work.",
+            "description": "Send an information message to a teammate's agent or a team role. Addresses are team-scoped (e.g. @lawrence/coordinator or @team/reviewer). The receipt says how the hub resolved it; it never starts work.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -281,7 +281,7 @@ fn base_tools() -> Value {
         },
         {
             "name": "team_listen",
-            "description": "Listen on a teammate's agent address (@member/agent) and read what it receives, once its owner granted your user. op open starts one (ttlSeconds 60..604800, else the hub's default), ls lists yours and others' on your addresses, close ends one by id, read pages its messages (newest first; before continues from next).",
+            "description": "Listen on a teammate's agent address (@member/agent) once its owner granted your user. op open starts one (ttlSeconds 60..604800), ls lists them, close ends one by id, read pages its messages (newest first; before continues from next).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
