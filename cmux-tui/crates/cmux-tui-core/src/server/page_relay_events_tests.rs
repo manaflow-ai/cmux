@@ -41,10 +41,10 @@ fn a_page_relay_mailbox_takes_only_its_page_events() {
     // The old registry path: a relay's thread reads the registry under its
     // lock once per event it renders (the incognito filter's remote check),
     // so the test can hold that thread while events go by.
-    mux.control_clients.input_lane.set_for_test(false);
+    mux.input_lane.set_for_test(false);
     let mut history = relay(&mux, "history");
     {
-        let _held = mux.control_clients.state.lock().recover_poison();
+        let _held = mux.control_clients().state.lock().recover_poison();
         // More than a mailbox holds (event_bus.rs MAX_PENDING_EVENTS, 4,096),
         // none of them the History page's.
         for index in 0..5_000 {

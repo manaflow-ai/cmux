@@ -207,7 +207,7 @@ impl Drop for KeptHostHold {
         if self.seat.end()
             && let Some(mux) = self.mux.upgrade()
         {
-            mux.control_clients.kept_seat_ended(mux.connection_stats());
+            mux.clients.kept_seat_ended(mux.connection_stats());
         }
     }
 }
@@ -269,7 +269,7 @@ impl Mux {
             crate::diagnostics::HostSeating::of(self.connection_stats().clone(), terminal);
         let seat = seating.seat_kept(host);
         if seat.ended_a_class() {
-            self.control_clients.kept_seat_ended(self.connection_stats());
+            self.clients.kept_seat_ended(self.connection_stats());
         }
         (liveness, KeptHostHold { seat, mux: Arc::downgrade(self) })
     }

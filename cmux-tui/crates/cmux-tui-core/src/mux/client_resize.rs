@@ -14,7 +14,7 @@ impl Mux {
             sizing.record_explicit_size(size);
             return size;
         }
-        let attached_clients = self.control_clients.attached_client_ids_by_surface();
+        let attached_clients = self.clients.attached_client_ids_by_surface();
         sizing
             .creation_size(&attached_clients)
             .unwrap_or_else(|| clamp_terminal_size(default.0, default.1))
@@ -55,7 +55,7 @@ impl Mux {
         // Serialize the report and its application. Otherwise an older
         // effective size can reach the PTY after a newer shared minimum.
         let mut sizing = self.client_sizing.lock().unwrap();
-        let attached_clients = self.control_clients.attached_client_ids_for_surface(id);
+        let attached_clients = self.clients.attached_client_ids_for_surface(id);
         let result = self.resize_surface_for_client_locked(
             &mut sizing,
             Some(&attached_clients),
@@ -99,7 +99,7 @@ impl Mux {
     ) -> anyhow::Result<ControlClientResize> {
         let _lifecycle = self.lock_client_sizing_lifecycle();
         anyhow::ensure!(
-            !self.control_clients.surface_attachment_is_retired_without_current(client, id),
+            !self.clients.surface_attachment_is_retired_without_current(client, id),
             "surface {id} attachment was superseded"
         );
         let requested = clamp_terminal_size(cols, rows);
@@ -108,7 +108,7 @@ impl Mux {
         // critical section. Disconnect and final stream detach remove their
         // leases through this same sizing lock after dropping the registry lock.
         let mut sizing = self.client_sizing.lock().unwrap();
-        let attached = self.control_clients.record_size(client, id, requested.0, requested.1)?;
+        let attached = self.clients.record_size(client, id, requested.0, requested.1)?;
         let result = self.resize_surface_for_prepared_control_client_locked(
             &mut sizing,
             PreparedControlClientResize {
@@ -125,7 +125,7 @@ impl Mux {
         if result.is_err()
             && let Some((_, _, _, previous)) = attached.as_ref()
         {
-            self.control_clients.restore_size(client, id, *previous);
+            self.clients.restore_size(client, id, *previous);
         }
         drop(sizing);
         self.publish_size_states();
@@ -169,11 +169,11 @@ impl Mux {
         let PreparedControlClientResize { request, attached } = prepared;
         let id = request.surface;
         let client = request.client;
-        let attached_clients = self.control_clients.attached_client_ids_for_surface(id);
+        let attached_clients = self.clients.attached_client_ids_for_surface(id);
         let result =
             self.resize_surface_for_client_locked(sizing, Some(&attached_clients), request);
         let result = result?;
-        self.control_clients.set_report_order(client, id, result.2.applied_report_order);
+        self.clients.set_report_order(client, id, result.2.applied_report_order);
         sizing.note_applied_report(
             id,
             client,
@@ -368,7 +368,7 @@ impl Mux {
     ) {
         let terminal_runtime = self.surface(id).and_then(|surface| surface.terminal_runtime_id());
         let lifecycle = self.lock_client_sizing_lifecycle();
-        if !self.control_clients.contains(client) {
+        if !self.clients.contains(client) {
             return;
         }
         let mut sizing = self.client_sizing.lock().unwrap();
@@ -378,7 +378,7 @@ impl Mux {
         if current_report_order != Some(rollback.applied_report_order) {
             return;
         }
-        self.control_clients.restore_size_and_report_order(
+        self.clients.restore_size_and_report_order(
             client,
             id,
             rollback.previous_size,
@@ -434,7 +434,7 @@ impl Mux {
             self.publish_size_states();
             return;
         }
-        let attached_clients = self.control_clients.attached_client_ids_for_surface(id);
+        let attached_clients = self.clients.attached_client_ids_for_surface(id);
         let use_excluded = sizing.uses_excluded_fallback(id, Some(&attached_clients));
         let desired_geometry =
             sizing.effective_size(id, use_excluded).or(rollback.previous_geometry);
@@ -502,23 +502,18 @@ impl Mux {
         rollback_token: ClientSizingRollbackToken,
     ) {
         let _lifecycle = self.lock_client_sizing_lifecycle();
-        if !self.control_clients.contains(client) {
+        if !self.clients.contains(client) {
             return;
         }
         let mut sizing = self.client_sizing.lock().unwrap();
-        let attached_clients = self.control_clients.attached_client_ids_for_surface(id);
+        let attached_clients = self.clients.attached_client_ids_for_surface(id);
         if sizing.rollback_token(id, Some(&attached_clients)) != rollback_token {
             return;
         }
         // The failed attach already changed the real surface geometry. If
         // restoration fails, retain the pre-rollback report only when no
         // newer sizing mutation superseded this rollback while it was pending.
-        self.control_clients.restore_size_and_report_order(
-            client,
-            id,
-            current_size,
-            current_report_order,
-        );
+        self.clients.restore_size_and_report_order(client, id, current_size, current_report_order);
         match current_size {
             Some(size) => {
                 sizing.surfaces.entry(id).or_default().insert(client, size);
@@ -580,7 +575,7 @@ impl Mux {
         // Removal participates in the same ordering as size reports.
         let terminal_runtime = self.surface(id).and_then(|surface| surface.terminal_runtime_id());
         let mut sizing = self.client_sizing.lock().unwrap();
-        let attached_clients = self.control_clients.attached_client_ids_for_surface(id);
+        let attached_clients = self.clients.attached_client_ids_for_surface(id);
         // Final-stream cleanup runs after the registry removes this
         // attachment. Reconstruct the preceding attachment set so an
         // unreported client only triggers geometry when its removal actually
@@ -643,7 +638,7 @@ impl Mux {
     ) {
         let mut sizing = self.client_sizing.lock().unwrap();
         sizing.detached_views.retain(|(viewer, _)| *viewer != client);
-        let attached_clients = self.control_clients.attached_client_ids_by_surface();
+        let attached_clients = self.clients.attached_client_ids_by_surface();
         // The registry snapshot no longer contains this client. Reconstruct
         // whether each old attachment suppressed excluded-report fallback so
         // an unsized disconnect only reapplies geometry when that changed.

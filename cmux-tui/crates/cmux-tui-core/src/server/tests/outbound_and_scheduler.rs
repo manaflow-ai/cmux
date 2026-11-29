@@ -479,8 +479,9 @@ fn hung_up_pool_is_bounded_by_the_connection_limit() {
 #[test]
 fn server_stats_report_lock_writer_and_connection_metrics() {
     let mux = test_mux();
-    let unix_client = mux.control_clients.register(ClientTransport::Unix, test_writer());
-    let websocket_client = mux.control_clients.register(ClientTransport::WebSocket, test_writer());
+    let unix_client = mux.control_clients().register(ClientTransport::Unix, test_writer());
+    let websocket_client =
+        mux.control_clients().register(ClientTransport::WebSocket, test_writer());
     let identity = handle_command(
         &mux,
         mux.local_test_client(0),
@@ -597,7 +598,7 @@ fn clear_history_rejection_reports_known_not_delivered_delivery() {
     let mux = test_mux();
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
 
     assert!(handle_message(
         &mux,
@@ -955,7 +956,7 @@ fn wait_for_off_dispatch_admits_past_the_old_cap_without_queueing() {
     let mux = test_mux();
     let surface = mux.new_workspace(None, Some((80, 24))).unwrap();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let wait = |id: usize| {
@@ -1001,13 +1002,13 @@ fn wait_for_off_dispatch_admits_past_the_old_cap_without_queueing() {
         "a one-shot wait-for must check the screen, not take a wait worker: {checked}"
     );
     assert_eq!(
-        mux.control_clients.resource_wait_admission.active(),
+        mux.control_clients().resource_wait_admission.active(),
         waits,
         "each pending wait-for must hold one terminal-wait worker permit"
     );
 
     let drained = scheduler.close_and_wait(Duration::from_secs(2));
-    let leaked = mux.control_clients.resource_wait_admission.active();
+    let leaked = mux.control_clients().resource_wait_admission.active();
     disconnect_client(&mux, client, false);
     mux.close_surface(surface.id).unwrap();
 
@@ -1395,9 +1396,9 @@ fn client_detach_purges_attach_backlog_before_terminal_event() {
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
     let stream = writer.start_stream(&attach_overflow_json(41)).unwrap();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
-    mux.control_clients.attach_surface(client, 41, stream.clone()).unwrap();
-    mux.control_clients.commit_surface(client, 41, stream.id, None).unwrap();
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    mux.control_clients().attach_surface(client, 41, stream.clone()).unwrap();
+    mux.control_clients().commit_surface(client, 41, stream.id, None).unwrap();
     writer.send_initial(&json!({"event": "vt-state", "surface": 41}), &stream).unwrap();
     writer.send_stream(&json!({"event": "output", "surface": 41}), &stream).unwrap();
 

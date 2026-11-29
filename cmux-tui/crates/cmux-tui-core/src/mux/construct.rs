@@ -216,8 +216,10 @@ impl Mux {
         // One stage S1 switch for the mux (R-DAEMON-STATE): on, the values a person's key reads are published (the
         // state's routes, the client registry's facts, the link peers, the host proxy authors) and the surface
         // admission budget reserves with atomics.
-        let input_lane = crate::rds_switch::InputLaneSwitch::from_env();
+        let input_lane = Arc::new(crate::rds_switch::InputLaneSwitch::from_env());
         let lane_on = input_lane.on();
+        let apps = Arc::<crate::apps::AppsSlot>::default();
+        let scripts = Arc::<crate::scripts::ScriptsSlot>::default();
         // Opened before the struct build so that the open has its own entry.
         let opening = Instant::now();
         let committed_snapshots = crate::resource_api::CommittedSnapshots::open(
@@ -466,7 +468,19 @@ impl Mux {
             exit_settles: Arc::default(),
             terminal_respawns: terminal_respawn::TerminalRespawns::from_env(),
             daemon_shutdown_waker: Mutex::new(None),
-            control_clients: crate::server::ClientRegistry::new(input_lane),
+            clients: (crate::server_hooks::server_hooks().new_clients)(
+                Arc::clone(&input_lane),
+                Arc::clone(&apps),
+                Arc::clone(&scripts),
+            ),
+            apps,
+            tasks: Default::default(),
+            scripts,
+            browser_host: Default::default(),
+            remote_host: Default::default(),
+            remote_agents: Default::default(),
+            computer_use: Default::default(),
+            input_lane,
             tree_reply_flight: Default::default(),
             workspace_delta: Default::default(),
             #[cfg(unix)]

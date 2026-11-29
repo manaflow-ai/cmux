@@ -89,7 +89,8 @@ fn admit(unix: bool, origin: RequestOrigin, verified_app: bool) -> Result<bool, 
 }
 
 pub(super) fn caller(mux: &Mux, client: u64) -> Result<Caller, RemoteRefused> {
-    let state = mux.control_clients.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let state =
+        mux.control_clients().state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let record = state
         .clients
         .get(&client)
@@ -120,9 +121,9 @@ fn unavailable(message: String) -> anyhow::Error {
 
 pub(super) fn status(mux: &Mux, client: u64) -> anyhow::Result<Value> {
     let caller = caller(mux, client)?;
-    let mut status = mux.control_clients.remote_host.status();
+    let mut status = mux.remote_host.status();
     // Settings reads the on-demand supervisor without starting its worker or requesting its secret.
-    let computer_use = &mux.control_clients.computer_use;
+    let computer_use = &mux.computer_use;
     if caller.verified_app
         && computer_use.configured()
         && let Some(fields) = status.as_object_mut()
@@ -135,7 +136,7 @@ pub(super) fn status(mux: &Mux, client: u64) -> anyhow::Result<Value> {
         strip_private(screen);
     }
     // Whether an agent's share is armed to turn itself off; who and the notices are the app's.
-    let mut agents = mux.control_clients.remote_agents.status();
+    let mut agents = mux.remote_agents.status();
     if !caller.verified_app {
         let field = |name: &str| agents.get(name).cloned().unwrap_or(Value::Null);
         agents = json!({"active": field("active"), "off_in_s": field("off_in_s")});
@@ -160,7 +161,7 @@ fn rank(scope: &str) -> Option<u8> {
 }
 
 pub(super) fn call(mux: &Mux, client: u64, method: &str, params: Value) -> anyhow::Result<Value> {
-    let agents = &mux.control_clients.remote_agents;
+    let agents = &mux.remote_agents;
     let caller = match caller(mux, client) {
         Ok(caller) => caller,
         Err(refusal) => {
@@ -170,7 +171,7 @@ pub(super) fn call(mux: &Mux, client: u64, method: &str, params: Value) -> anyho
             return Err(refusal.into());
         }
     };
-    let host = &mux.control_clients.remote_host;
+    let host = &mux.remote_host;
     // The account's standing permission for the owner's agents (remote_host/agent_share.rs):
     // never forwarded to the host, and never a way to turn the permission itself on.
     let agent_answer = match method {
@@ -197,16 +198,13 @@ pub(super) fn call(mux: &Mux, client: u64, method: &str, params: Value) -> anyho
         }
         "restart"
             if params.get("worker").and_then(Value::as_str) == Some("computer-use")
-                && mux.control_clients.computer_use.configured() =>
+                && mux.computer_use.configured() =>
         {
             // This daemon runs the Computer Use worker itself (a Mac build with no cmux Remote:
             // the Screen Sharing helper's `__computer-use-worker`; Linux; Windows). cmux Remote
             // has no such worker, so the restart is the daemon's own: a new worker process that
             // reads the grants given since the old one started.
-            return Ok(mux
-                .control_clients
-                .computer_use
-                .restart(crate::computer_use_host::ENDPOINT_WAIT));
+            return Ok(mux.computer_use.restart(crate::computer_use_host::ENDPOINT_WAIT));
         }
         "status" | "refresh" | "request" | "open_settings" | "restart" | "screen.stop_session" => {}
         "computer_use.session" => computer_use_session(&caller, &params)?,
@@ -324,7 +322,7 @@ pub(super) fn config(
     if !caller(mux, client)?.verified_app {
         return Err(forbidden("switches come from the cmux app").into());
     }
-    let host = &mux.control_clients.remote_host;
+    let host = &mux.remote_host;
     let reported = app_permissions.map(|permissions| host.set_app_permissions(permissions));
     // A call that carries only the app's grants never saves, starts or stops anything.
     match reported {
@@ -347,7 +345,7 @@ pub(super) fn app(mux: &Mux, client: u64) -> anyhow::Result<Value> {
     }
     let pid = caller.peer_pid.ok_or_else(|| forbidden("needs a known peer process"))?;
     let stamp = app_stamp(pid).ok_or_else(|| forbidden("the app process is gone"))?;
-    mux.control_clients.remote_host.call("app_grant", json!({ "app": stamp })).map_err(unavailable)
+    mux.remote_host.call("app_grant", json!({ "app": stamp })).map_err(unavailable)
 }
 
 #[cfg(target_os = "macos")]

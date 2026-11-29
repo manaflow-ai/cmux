@@ -69,7 +69,7 @@ pub(in crate::server) fn try_handle(
             return Err(Failure::BadRequest);
         }
         admission_receipt = receipt;
-        let watches = &mux.control_clients.agent_sessions.inventory_watches;
+        let watches = &mux.control_clients().agent_sessions.inventory_watches;
         if !enabled {
             watches.disconnect_matching(client, expected_watch.as_deref());
             return Ok(Dispatch::Value(json!({})));
@@ -78,7 +78,7 @@ pub(in crate::server) fn try_handle(
             return existing.respond(id.clone()).map(Dispatch::Sent);
         }
         let (socket, generation) =
-            mux.control_clients.agent_sessions.inventory_socket().ok_or(Failure::Unavailable)?;
+            mux.control_clients().agent_sessions.inventory_socket().ok_or(Failure::Unavailable)?;
         let slot = agent_inventory::reserve(mux)?;
         let watch = state::Watch::new(mux, client, socket, generation, writer.clone())?;
         watches.insert(watch.clone())?;
@@ -134,7 +134,7 @@ fn refuse(
         && matches!(error, Failure::Unavailable | Failure::Unsupported | Failure::Busy)
         && let Some(mux) = mux
     {
-        return mux.control_clients.agent_sessions.inventory_watches.refuse(
+        return mux.control_clients().agent_sessions.inventory_watches.refuse(
             client,
             &mux.machine_public_id,
             writer,
