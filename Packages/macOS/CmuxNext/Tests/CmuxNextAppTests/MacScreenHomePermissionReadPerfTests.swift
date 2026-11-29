@@ -41,7 +41,7 @@ import Testing
 }
 
 /// A hub behind URLProtocol for the read above: the account exchange, then an empty permission list per host.
-final class PermissionStub: URLProtocol, @unchecked Sendable {
+nonisolated final class PermissionStub: URLProtocol, @unchecked Sendable {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var hosts: Set<String> = []
 
@@ -57,7 +57,7 @@ final class PermissionStub: URLProtocol, @unchecked Sendable {
         return URLSession(configuration: configuration)
     }()
 
-    struct Keys: DeviceKeyMaterial {
+    nonisolated struct Keys: DeviceKeyMaterial {
         let signing = P256.Signing.PrivateKey()
         let agreement = P256.KeyAgreement.PrivateKey()
         var signingPublicKey: P256.Signing.PublicKey { signing.publicKey }
