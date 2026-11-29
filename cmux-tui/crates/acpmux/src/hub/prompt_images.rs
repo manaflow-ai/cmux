@@ -713,7 +713,7 @@ impl Hub {
         // note follows from the words, and a rebuild adds it again (`tool_mentions.rs`).
         let mut saved_context = Vec::new();
         crate::context_inventory::append_snapshot(
-            session.meta().cmux_context.as_deref(),
+            session.read_meta(|m| m.cmux_context.clone()).as_deref(),
             &mut saved_context,
         );
         if blocks.iter().any(|block| {
