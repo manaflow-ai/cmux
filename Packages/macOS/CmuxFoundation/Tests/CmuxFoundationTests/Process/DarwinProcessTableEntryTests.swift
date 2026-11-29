@@ -24,7 +24,9 @@ struct DarwinProcessTableEntryTests {
     }
 
     @Test func processOwnedByAnotherUserFallsBackToTheKernelRow() throws {
+        try #require(geteuid() != 0)
         let launchd: pid_t = 1
+        #expect(DarwinProcessTableEntry.libprocEntry(pid: launchd) == nil)
         let kernel = try #require(DarwinProcessTableEntry.kernelEntry(pid: launchd))
         #expect(DarwinProcessTableEntry.read(pid: launchd) == kernel)
     }
@@ -44,14 +46,18 @@ struct DarwinProcessTableEntryTests {
     }
 
     @Test func everyListedProcessMatchesTheKernelRow() {
+        var compared = 0
         var mismatches: [pid_t] = []
         for pid in listedPIDs() {
-            guard let fast = DarwinProcessTableEntry.libprocEntry(pid: pid),
-                  let kernel = DarwinProcessTableEntry.kernelEntry(pid: pid),
-                  fast.startSeconds == kernel.startSeconds,
-                  fast.startMicroseconds == kernel.startMicroseconds else { continue }
-            if fast != kernel { mismatches.append(pid) }
+            guard let fast = DarwinProcessTableEntry.libprocEntry(pid: pid) else { continue }
+            compared += 1
+            guard fast != DarwinProcessTableEntry.kernelEntry(pid: pid) else { continue }
+            // A PID that exited or was reused between the two reads differs for
+            // a moment; a real divergence is still there when both are read again.
+            let again = DarwinProcessTableEntry.libprocEntry(pid: pid)
+            if again != nil, again != DarwinProcessTableEntry.kernelEntry(pid: pid) { mismatches.append(pid) }
         }
+        #expect(compared > 0)
         #expect(mismatches.isEmpty)
     }
 
@@ -65,7 +71,7 @@ struct DarwinProcessTableEntryTests {
     }
 
     private func waitUntilZombie(_ pid: pid_t) throws -> DarwinProcessTableEntry {
-        for _ in 0..<500 {
+        for _ in 0..<2_500 {
             if let entry = DarwinProcessTableEntry.kernelEntry(pid: pid), entry.isZombie { return entry }
             usleep(2_000)
         }

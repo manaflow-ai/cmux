@@ -9,10 +9,13 @@ public struct DarwinProcessTableEntry: Equatable, Sendable {
     public let parentPID: pid_t
     public let isZombie: Bool
 
-    /// Reads the row with `proc_pidinfo` and falls back to `sysctl` where
+    /// Reads the row with `proc_pidinfo` and falls back to `sysctl` wherever
     /// libproc refuses: processes owned by another user (the root `login` at the
-    /// head of every terminal) and zombies. Both sources report the same birth
-    /// timestamp; `proc_pidinfo` costs about a thirtieth as much per process.
+    /// head of every terminal), zombies, a process in the middle of spawn or
+    /// exec, and every process a sandboxed caller did not start. Both sources
+    /// report the same birth timestamp; `proc_pidinfo` costs about a fortieth as
+    /// much per process. The fallback is load-bearing: zombie detection and
+    /// other users' identities come only from `sysctl`.
     public static func read(pid: pid_t) -> DarwinProcessTableEntry? {
         guard pid > 0 else { return nil }
         return libprocEntry(pid: pid) ?? kernelEntry(pid: pid)
