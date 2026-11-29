@@ -68,10 +68,23 @@ test("the waiting line is its words alone: no dot or pill while waiting, none on
   await act(async () => root.unmount());
 });
 
-test("under a turn's rows the live line says nothing while waiting: the fold line above says it once", async () => {
+test("under a running turn's header the live line says nothing while waiting: the header says it once", async () => {
   const host = dom.window.document.getElementById("root")!;
   const root = createRoot(host);
   for (const wait of ["permission", "trust", "secret", "question"] as WaitingOn[]) {
+    await act(async () =>
+      root.render(
+        <WaitingOnContext value={wait}>
+          <Thinking since={1_000} now={() => 5_000} below headed />
+        </WaitingOnContext>,
+      ),
+    );
+    expect(host.querySelector(".cv-waiting")).toBeNull();
+    expect(host.textContent).toBe("");
+  }
+  // At the turn's foot with no header over it (another clock arm, a background turn), the line is
+  // the only place that says it, so it keeps the words.
+  for (const wait of ["permission", "trust", "secret"] as WaitingOn[]) {
     await act(async () =>
       root.render(
         <WaitingOnContext value={wait}>
@@ -79,8 +92,7 @@ test("under a turn's rows the live line says nothing while waiting: the fold lin
         </WaitingOnContext>,
       ),
     );
-    expect(host.querySelector(".cv-waiting")).toBeNull();
-    expect(host.textContent).toBe("");
+    expect(host.querySelector(".cv-waiting")?.textContent).toMatch(/^Waiting for you/);
   }
   // Not waiting, the line under the rows reads Thinking as before.
   await act(async () =>

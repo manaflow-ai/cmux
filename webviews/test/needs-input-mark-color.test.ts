@@ -102,7 +102,7 @@ await requireBrowserLane("needs-input-mark-color.test.ts", async () => {
   });
 
   for (const theme of themes) {
-    test(`every needs-input mark is the muted ink, but the Chief dock's and a started task's: ${theme.name}`, async () => {
+    test(`every needs-input mark is the muted ink, except on surfaces not moved yet: ${theme.name}`, async () => {
       const p = await browser!.newPage();
       const style = `--agent-accent:${theme.accent};--cmux-accent:${theme.accent};--agent-warning:${theme.warning};--agent-muted:rgb(120, 120, 120);--agent-danger:rgb(255, 59, 48)`;
       const body = marks.map(([name, html]) => `<div data-mark="${name}">${html}</div>`).join("");
@@ -117,9 +117,15 @@ await requireBrowserLane("needs-input-mark-color.test.ts", async () => {
         marks as unknown as [string, string, string, string][],
       );
       await p.close();
-      // The Chief dock and a started task keep the attention colour for now (styles.css
-      // --acpmux-attention-mark); every other mark is the muted ink.
-      const attention = new Set(["Chief dock status", "suggested task dot"]);
+      // Surfaces not moved yet keep the attention colour (styles.css --acpmux-attention-mark); the
+      // pill, the badge and the status lines are the muted ink.
+      const attention = new Set([
+        "Chief dock status",
+        "suggested task dot",
+        "sidebar session mark",
+        "floating chat status",
+        "home list dot",
+      ]);
       expect(Object.fromEntries(looks)).toEqual(
         Object.fromEntries(marks.map(([name]) => [name, attention.has(name) ? theme.warning : "rgb(120, 120, 120)"])),
       );

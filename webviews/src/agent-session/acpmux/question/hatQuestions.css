@@ -82,6 +82,8 @@
 }
 .acpmux-hat-questions__mark {
   flex: none;
+}
+.acpmux-hat-questions__head > .acpmux-hat-questions__mark {
   width: var(--acpmux-hat-questions-mark);
   height: var(--acpmux-hat-questions-mark);
 }

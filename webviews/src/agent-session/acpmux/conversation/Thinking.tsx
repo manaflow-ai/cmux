@@ -575,6 +575,7 @@ function ThinkingLine({
   waitAt,
   turnTotal = false,
   untimed = false,
+  headed = false,
   verbKey,
   quietKey,
   quietAt,
@@ -633,6 +634,8 @@ function ThinkingLine({
   /// finished step's own time when it has one, so no wait reads as that long a think or call.
   turnTotal?: boolean;
   untimed?: boolean;
+  /// Under a running turn's "Working for" header (turns.ts): the header says what the chat waits on.
+  headed?: boolean;
   /// The turn's prompt id, used to keep one playful verb for the whole turn when Rotate is on.
   verbKey?: string;
   quietKey?: string;
@@ -883,11 +886,12 @@ function ThinkingLine({
   ]);
   useRollOutWidth(lineRef, roll.turns, moved);
   useCountGlide(lineRef, roll.turns, moved);
-  // The question card already asks for an answer above the composer. Under a turn's rows (`below`),
-  // the fold line over them already says what the chat waits on ("Waiting for you: allow this?",
-  // WorkingFor.tsx), so the live line does not say it a second time (Lucas, 2026-11-28). A prompt
-  // with no turn yet has nothing above it, so its line keeps the words.
-  if (waiting === "question" || (waiting && below)) return null;
+  // The question card already asks for an answer above the composer. Under a running turn's "Working
+  // for" header (`headed`, turns.ts), that header already says what the chat waits on ("Waiting for
+  // you: allow this?", WorkingFor.tsx), so the live line does not say it a second time (Lucas,
+  // 2026-11-28). With no header over it (another clock arm, a background turn, a prompt with no turn
+  // yet) the line keeps the words: nothing else says them.
+  if (waiting === "question" || (waiting && headed)) return null;
   // A model the harness cannot reach: said calmly in the line's own box, so nothing moves when it
   // starts or ends (Leo, 2026-11-03). What the chat waits on the person for still comes first.
   if (retry && !waiting && retrying) {

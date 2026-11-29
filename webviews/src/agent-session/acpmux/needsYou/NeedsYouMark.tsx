@@ -1,7 +1,6 @@
-// The one mark that says "this needs you" (the Needs you pill and list, the composer hat's
-// questions and tucked tab, the Chief dock, a started task, a started chat's status, a reply's
-// needs-you link): the question card's own icon (`status.question`) in the muted ink, never a
-// coloured dot. Sized to the icons beside it; styled in needsYou.css. `NeedsYouLabel` is the mark
+// The one mark that says "this needs you" (the Needs you pill and badge, the composer hat's
+// questions and tucked tab, a started chat's status, a reply's needs-you link): the question card's
+// own icon (`status.question`) in the muted ink, never a coloured dot. Sized to the icons beside it; styled in needsYou.css. `NeedsYouLabel` is the mark
 // with its words, "Needs your input", as every card's header draws it.
 import { Icon } from "../icons/Icon";
 import { useT } from "../i18n";
