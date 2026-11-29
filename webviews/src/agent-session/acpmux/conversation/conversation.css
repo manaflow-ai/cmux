@@ -2632,6 +2632,32 @@ pre.cv-math-source {
 .acpmux-older-loading {
   height: 32px;
 }
+/* Older reads that failed in a row (OlderLoadingMark `failed`, cmux#66773): a line and its Retry in the
+   spinner's place, the one part of the mark that takes a click. */
+.acpmux-older-loading--failed {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--ds-space-2);
+  font-size: var(--text-caption);
+}
+.acpmux-older-retry {
+  padding: var(--ds-space-1) var(--ds-space-2);
+  border: 0;
+  border-radius: var(--ds-radius-control);
+  background: color-mix(in srgb, var(--agent-text) 10%, transparent);
+  color: var(--agent-text);
+  font: inherit;
+  cursor: default;
+  pointer-events: auto;
+}
+.acpmux-older-retry:hover {
+  background: color-mix(in srgb, var(--agent-text) 18%, transparent);
+}
+.acpmux-older-retry:focus-visible {
+  outline: var(--cmux-focus-ring-width) solid var(--agent-text);
+  outline-offset: 1px;
+}
 /* A page still connecting, shown once the host's loading state gave up on it (PaneLoadingMark.tsx,
    whose timer holds the spinner back for the host's beat). */
 .acpmux-pane-loading {

@@ -7,7 +7,17 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Spinner } from "../conversation/icons";
 
-export function OlderLoadingMark({ label, style }: { label: string; style: CSSProperties }) {
+// Reads that failed in a row (`failed`, direct.ts `olderFailed`) draw a line and a Retry in the spinner's place, so a
+// read that does not come back never leaves a spinner turning over empty room (cmux#66773).
+export function OlderLoadingMark({
+  label,
+  style,
+  failed,
+}: {
+  label: string;
+  style: CSSProperties;
+  failed?: { label: string; retry: string; onRetry: () => void };
+}) {
   const box = useRef<HTMLOutputElement>(null);
   // Where there is no IntersectionObserver the mark draws, as before.
   const [seen, setSeen] = useState(() => typeof IntersectionObserver === "undefined");
@@ -22,6 +32,15 @@ export function OlderLoadingMark({ label, style }: { label: string; style: CSSPr
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
+  if (failed)
+    return (
+      <div className="acpmux-older-loading acpmux-older-loading--failed" role="status" style={style}>
+        <span>{failed.label}</span>
+        <button type="button" className="acpmux-older-retry" onClick={failed.onRetry}>
+          {failed.retry}
+        </button>
+      </div>
+    );
   return (
     <output ref={box} className="acpmux-older-loading" aria-label={label} style={style}>
       {seen && <Spinner size={16} loading />}

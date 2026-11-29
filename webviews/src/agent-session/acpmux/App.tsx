@@ -10639,6 +10639,19 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                       ? workflowTranscript.canLoadOlder
                                                                       : !childRows && snapshot.canLoadOlder
                                                                   }
+                                                                  olderFailed={
+                                                                    !workflowTranscript.rows &&
+                                                                    !childRows &&
+                                                                    snapshot.olderFailed === true
+                                                                  }
+                                                                  onRetryOlder={
+                                                                    !workflowTranscript.rows && !childRows
+                                                                      ? () =>
+                                                                          void directClient.current
+                                                                            ?.retryOlder()
+                                                                            .catch(() => {})
+                                                                      : undefined
+                                                                  }
                                                                   historyFrom={
                                                                     workflowTranscript.rows
                                                                       ? workflowTranscript.historyFrom

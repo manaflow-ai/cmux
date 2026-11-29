@@ -806,6 +806,8 @@ function TranscriptView({
   registry: givenRegistry,
   readOnly = false,
   canLoadOlder = false,
+  olderFailed = false,
+  onRetryOlder,
   historyFrom,
   canLoadNewer = false,
   historyThrough,
@@ -936,6 +938,10 @@ function TranscriptView({
   expanded: Folds;
   registry?: NativeRegistry;
   canLoadOlder?: boolean;
+  /// Older reads failed several times in a row (AcpmuxSnapshot.olderFailed): an error with a Retry stands in for
+  /// the spinner above the loaded rows, which then calls `onRetryOlder`.
+  olderFailed?: boolean;
+  onRetryOlder?: () => void;
   /// The oldest event seq held (AcpmuxSnapshot.historyFrom): a read that drew no row still moves it.
   historyFrom?: number;
   /// Pages older history in (canLoadOlder): asked once per loaded page while the view is near the top.
@@ -8242,6 +8248,8 @@ function TranscriptView({
     earlier,
     canLoadNewer,
     canLoadOlder,
+    olderFailed,
+    onRetryOlder,
     footRoom: footRoom.current,
     loading,
     later,

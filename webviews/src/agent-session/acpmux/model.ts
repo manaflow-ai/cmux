@@ -1779,6 +1779,9 @@ export type AcpmuxSnapshot = {
     };
   }[];
   canLoadOlder: boolean;
+  /** Older history is left (canLoadOlder) and its reads failed several times in a row: the transcript says so with a
+   * Retry in place of its spinner, while the client goes on retrying (direct.ts `olderFailed`, cmux#66773). */
+  olderFailed?: true;
   /**
    * The chat's prompts older than the rows it holds, from acpmux's prompt index (one read at open):
    * the thread rail lays out every turn from the first frame, and pages loaded later fill them in

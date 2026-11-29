@@ -746,6 +746,9 @@ const PROMPT_INDEX_BYTES = 256 * 1024;
 /// Pages read ahead of the reader once an older read lands (`readOlderAhead`): the next ask at the top
 /// is answered from memory while the reader reads down through what just landed.
 const OLDER_AHEAD_PAGES = 4;
+/// Older reads that fail in a row before the transcript shows an error with a Retry over its spinner (`olderFailing`):
+/// with the 2 s back-off between them, about 4 s of a spinner that loads nothing (cmux#66773).
+const OLDER_FAILED_AFTER = 3;
 /// Pages a read through a seq (`loadThrough`: a jump to the unread line or a rail tick) asks for
 /// at once, each for its own stretch of seqs (`readWindow`), so a jump far back waits on about one
 /// round trip instead of one per page.
@@ -2331,6 +2334,10 @@ export class AcpmuxDirectClient {
   private shedFollowingGeneration?: number;
   /// How many records the chat holds when it next tries to shed inside a turn (`apply`, `HELD_RETRY`).
   private shedRetryAt = 0;
+  /// A fill page read while the view follows after a shed (`loadOlder`) holds the next shed off until the chat holds
+  /// `until` records, in that selection: a view whose kept rows were shorter than it read the page and the next
+  /// streamed record shed it again (cmux#66773, the #44776 cost the decline was there to stop).
+  private shedHeldOff?: { generation: number; until: number };
   /// The seq of the record that opened the running turn (its prompt, or its `turn_started` with none open): a turn
   /// shorter than `HELD_KEPT` records sheds at its `turn_result`, not on the count (`apply`). Undefined when it
   /// opened outside what is held (an attach to a running turn).
@@ -2354,6 +2361,9 @@ export class AcpmuxDirectClient {
   /// After a failed older page the next waits until then, so a reader near the top does not retry every frame.
   private olderRetryAt = 0;
   private readonly olderDelay = new OlderPageDelay();
+  /// Older reads that failed one after another in this selection (`loadOlder`). From `OLDER_FAILED_AFTER` on, the
+  /// transcript says so with a Retry in place of its spinner (`olderFailed`); the back-off goes on retrying under it.
+  private olderFailing?: { generation: number; count: number };
   /// Invalidates an older-page request when its socket goes away. A late reply from that socket must
   /// not restart the backoff after the reconnect has installed a new client connection.
   private olderPagingEpoch = 0;
@@ -8301,6 +8311,8 @@ export class AcpmuxDirectClient {
   /// (19-39 ms at 1,500 rows under load, composer-typing bench).
   private shedOlderHeld(): void {
     if (this.events.length <= HELD_RECORDS || !this.following || this.newerLeft) return;
+    const heldOff = this.shedHeldOff;
+    if (heldOff && heldOff.generation === this.selectionGeneration && this.events.length < heldOff.until) return;
     if (this.replayThrough !== undefined || this.loadingOlder || this.snapshotHold) return;
     if (this.indexedPlaceholders?.size || this.indexedGaps.length > 0) return;
     // Native history (seq < 1) pages in by its own cursor (`fetchNativeOlder`): a chat holding it keeps it.
@@ -12823,6 +12835,7 @@ export class AcpmuxDirectClient {
       catalog: NO_CATALOG,
       commands: this.commands,
       canLoadOlder: fromStore ? fromStore.canLoadOlder : this.seqHistoryLeft() || this.nativeBefore() !== undefined,
+      ...(!fromStore && this.olderFailed() ? { olderFailed: true as const } : {}),
       ...(this.shownEarlierPrompts().length ? { earlierPrompts: this.shownEarlierPrompts() } : {}),
       ...(this.promptCountAwaited() !== undefined ? { promptCount: this.promptCountAwaited() } : {}),
       historyFrom: this.firstSeq,
@@ -18162,8 +18175,13 @@ export class AcpmuxDirectClient {
     // the shed records back, the next streamed record shed them again, and each page refolded the held window (about
     // 7 a second at 60 chunks and 2,000 lines a second, a third of the main thread). The shed keeps the rows in view
     // (`setKeepFrom`); a scroll up stops following and reads them again. Only the transcript's read-ahead is declined:
-    // a rail jump or find (`through`) and an explicit ask (`chat.history`) still read.
-    if (ahead && this.following && this.shedFollowingGeneration === this.selectionGeneration) return Promise.resolve();
+    // a rail jump or find (`through`) and an explicit ask (`chat.history`) still read. So is the page a view whose
+    // rows no longer reach its top asks for (`fill`): the shed keeps the rows in view only within `HELD_KEPT` records
+    // of its count, and none when the view named no row (a pane drawn away while the chat ran). Declined, that ask
+    // came back empty every 500 ms for the rest of the turn: a spinner over an empty band above "Working for 16m"
+    // that never loaded (cmux#66773). The page it reads holds the next shed off (`shedHeldOff`).
+    const afterShed = ahead && this.following && this.shedFollowingGeneration === this.selectionGeneration;
+    if (afterShed && !fill) return Promise.resolve();
     if (this.loadingOlder) return this.loadingOlder;
     // An ask inside the back-off after a failed page waits it out, then reads. One that returned
     // at once read nothing, and the transcript that asked at the very top had no scroll left to
@@ -18182,9 +18200,20 @@ export class AcpmuxDirectClient {
             )
         : this.fetchOlder(pagingEpoch, through, fill, rising);
     const loading = read
+      .then(() => {
+        if (generation !== this.selectionGeneration) return;
+        if (afterShed) this.shedHeldOff = { generation, until: this.events.length + HELD_KEPT };
+        const failed = this.olderFailed();
+        this.olderFailing = undefined;
+        if (failed) this.emit();
+      })
       .catch((error: unknown) => {
-        if (this.canPageOlder(pagingEpoch) && generation === this.selectionGeneration)
+        if (this.canPageOlder(pagingEpoch) && generation === this.selectionGeneration) {
           this.olderRetryAt = Date.now() + 2_000;
+          const count = (this.olderFailing?.generation === generation ? this.olderFailing.count : 0) + 1;
+          this.olderFailing = { generation, count };
+          if (count === OLDER_FAILED_AFTER) this.emit();
+        }
         throw error;
       })
       .finally(() => {
@@ -18192,6 +18221,26 @@ export class AcpmuxDirectClient {
       });
     this.loadingOlder = loading;
     return loading;
+  }
+
+  /// The older reads of this selection failed `OLDER_FAILED_AFTER` times in a row (AcpmuxSnapshot.olderFailed).
+  private olderFailed(): boolean {
+    const failing = this.olderFailing;
+    return !!failing && failing.generation === this.selectionGeneration && failing.count >= OLDER_FAILED_AFTER;
+  }
+
+  /// The transcript's Retry under a failed older read: reads now, past the back-off.
+  retryOlder(): Promise<void> {
+    this.olderRetryAt = 0;
+    // A read waiting out the back-off lets go of its wait (it settles reading nothing), and this one reads at once.
+    this.olderDelay.cancel();
+    const pending = this.loadingOlder ?? Promise.resolve();
+    return pending
+      .catch(() => {})
+      .then(() => {
+        this.olderRetryAt = 0;
+        return this.loadOlder(undefined, true);
+      });
   }
 
   /// Reads the completed children of one row-store fold after its disclosure opens.
