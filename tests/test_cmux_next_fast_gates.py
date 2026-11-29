@@ -1197,7 +1197,9 @@ FAKE = textwrap.dedent("""\
         marker = Path(barrier) / ("started-" + name.replace(" ", "-"))
         marker.touch()
         expected = int(os.environ.get("FAKE_BARRIER_COUNT", "1"))
-        deadline = time.monotonic() + float(os.environ.get("FAKE_BARRIER_TIMEOUT", "2"))
+        # 30 s, not 2: a sequential runner never reaches the barrier however long it waits, and on a loaded host (load
+        # 275-565 on 96 cores, 2026-11-29) twelve interpreters took more than 2 s to start, failing a parallel run.
+        deadline = time.monotonic() + float(os.environ.get("FAKE_BARRIER_TIMEOUT", "30"))
         while len(list(Path(barrier).glob("started-*"))) < expected and time.monotonic() < deadline:
             time.sleep(0.01)
         if len(list(Path(barrier).glob("started-*"))) < expected:
