@@ -82,11 +82,12 @@ on:
 permissions:
   contents: read
 
-# The push only registers this file (a run per change of it, keyed on its sha, never cancelled). A call runs inside its
-# caller's run, once per artifact_prefix (ci-web.yml calls it twice in one run, head and base), so a call's group is that
-# run and prefix: two producers of one run never wait on each other (tests/test_ci_workflow_concurrency.py).
+# Its own registration push keys on its sha (tests/test_ci_workflow_concurrency.py). A call is held by its caller's
+# group (pr-router.yml queues same-head handoffs on purpose) and one caller run may call it twice at once (ci-web.yml's
+# head and base bundles), so a call keys on the caller's run and its artifact_prefix, which each producer in a run
+# sets apart; a dispatch names its own target. In a call github.workflow is the caller's name.
 concurrency:
-  group: cmux-next-compile-preflight-${{ inputs.artifact_prefix == '' && github.sha || format('{0}-{1}-{2}', github.run_id, github.run_attempt, inputs.artifact_prefix) }}
+  group: cmux-next-compile-preflight-${{ github.workflow == 'cmux-next compile preflight' && github.event_name == 'push' && github.sha || format('{0}-{1}-{2}', github.run_id, github.run_attempt, inputs.artifact_prefix) }}
   cancel-in-progress: false
 
 jobs:

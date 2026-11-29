@@ -148,6 +148,14 @@ class SkewTests(unittest.TestCase):
         code, out = self.run_gate(base)
         self.assertEqual(code, 0, out)
 
+    def test_a_test_file_naming_a_strict_decoder_passes(self) -> None:
+        base = self.base(strips=True)
+        self.repo.commit({"cmux-tui/crates/x/tests/readers.rs":
+                          'const S: &str = "#[serde(deny_unknown_fields)]";\n',
+                          "cmux-tui/crates/x/src/wire_tests.rs": "#[serde(deny_unknown_fields)]\nstruct A;\n"})
+        code, out = self.run_gate(base)
+        self.assertEqual(code, 0, out)
+
     def test_a_comment_naming_a_strict_decoder_passes(self) -> None:
         base = self.base(strips=True)
         self.repo.commit({"cmux-tui/crates/x/src/hello.rs":

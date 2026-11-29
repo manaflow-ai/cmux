@@ -1757,8 +1757,10 @@ body {
   width: calc(100% - var(--md-dash-inset));
   margin-left: var(--md-dash-inset);
   border-radius: 999px;
+  /* The faint mark at full strength: it is already the 3:1 icon ink, so any opacity drops the
+     rail under the icon floor (2.86:1 at 0.7 on dark paper). The active dash stays apart by
+     colour, thickness and reach. */
   background: var(--cmux-md-faint-color);
-  opacity: 0.7;
 }
 
 .md-outline-dash[data-depth="1"] {
@@ -1777,7 +1779,6 @@ body {
   width: calc(100% - var(--md-dash-inset) + 4px);
   margin-left: calc(var(--md-dash-inset) - 4px);
   background: var(--cmux-md-link-color);
-  opacity: 1;
 }
 
 .md-outline-panel {
