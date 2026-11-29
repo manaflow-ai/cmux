@@ -173,6 +173,7 @@ PUBLIC_MSGS = frozenset({
     "outbox delivery failed",
     "outbox row dead-lettered",
     "outbox row skipped: no projection",
+    "owner unreachable",
     "owner wake failed",
     "pair.machine_join.mint_failed",
     "pair.machine_join.refused",
