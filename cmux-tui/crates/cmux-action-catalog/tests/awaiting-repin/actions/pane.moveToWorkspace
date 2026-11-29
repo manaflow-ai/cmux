@@ -1,0 +1,1 @@
+# Move Pane to Workspace… (Lawrence 2026-11-28, "move pane to workspace cmd shift p"); the app binds it (WorkspaceStructureHandlers+PaneToWorkspace) once the re-pin carries the row
