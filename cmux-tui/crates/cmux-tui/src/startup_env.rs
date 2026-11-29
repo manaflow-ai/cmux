@@ -81,7 +81,7 @@ pub(crate) fn take_cloud_template_env() {
         std::env::args_os().skip(1).map(|a| a.into_string()).collect::<Result<Vec<_>, _>>()
     {
         // SAFETY: as above: run_main's first statements, before this process starts any thread.
-        unsafe { super::cli::take_chat_cloud_token(&args) };
+        unsafe { super::cli::chat_start::cloud_token::take_from_args(&args) };
     }
 }
 
