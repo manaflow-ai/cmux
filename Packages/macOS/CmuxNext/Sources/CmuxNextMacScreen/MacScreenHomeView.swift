@@ -51,6 +51,12 @@ final class MacScreenHomeView: MacScreenThemedView {
     private(set) var built: MacScreenHomeSnapshot?
     /// Holds This Mac's joining note until the join has lasted the quiet bound (`hubNoteShows`).
     private lazy var hubJoining = MacScreenHomeSnapshot.hubJoiningHold()
+    /// Device rows of the last build by device and state, reused while their ``RowKey`` is unchanged.
+    var rowCache: [String: (key: RowKey, view: NSView)] = [:]
+    /// The rows the build under way used (it becomes ``rowCache`` when the build ends).
+    var rowsUsed: [String: (key: RowKey, view: NSView)] = [:]
+    /// The wrapping labels of the last build, which `layoutPage` fits to their width (no walk of every row's views).
+    private var wrappingLabels: [MacScreenText] = []
     /// `.frame(maxWidth: 620).padding(.horizontal, 32)`: the column's width for the page's.
     private lazy var columnWidth = column.widthAnchor.constraint(equalToConstant: 620)
 
@@ -112,7 +118,7 @@ final class MacScreenHomeView: MacScreenThemedView {
         for _ in 0..<4 {
             column.layoutSubtreeIfNeeded()
             var changed = false
-            for case let label as MacScreenText in views(under: column) where label.fitLines() { changed = true }
+            for label in wrappingLabels where label.fitLines() { changed = true }
             if !changed { break }
         }
         let height = max(scroll.contentSize.height, ceil(column.fittingSize.height) + 72)
@@ -204,6 +210,9 @@ final class MacScreenHomeView: MacScreenThemedView {
         }
         if let sharing = snapshot.sharing { MacScreenStack.addFullWidth(sharingSection(sharing, look: snapshot.sharingLook), to: column) }
         if let keyboard = snapshot.keyboard { MacScreenStack.addFullWidth(keyboardSection(keyboard), to: column) }
+        rowCache = rowsUsed
+        rowsUsed = [:]
+        wrappingLabels = views(under: column).compactMap { ($0 as? MacScreenText).flatMap { $0.wraps ? $0 : nil } }
         paint(column)
     }
 
@@ -234,12 +243,8 @@ final class MacScreenHomeView: MacScreenThemedView {
         permissionsRead = nil
         guard !ids.isEmpty, let hub = devices?.box.hub else { return }
         // task-owner: one read of the listed hosts' permissions; cancelled when the list changes or the page goes
-        permissionsRead = Task {
-            for id in ids {
-                guard !Task.isCancelled else { return }
-                await hub.refreshPermissions(host: id)
-            }
-        }
+        // One batched read (a few hosts at a time, one write): a write per host redrew the whole page once per host.
+        permissionsRead = Task { await hub.refreshPermissions(hosts: ids) }
     }
 
     // MARK: Keyboard
