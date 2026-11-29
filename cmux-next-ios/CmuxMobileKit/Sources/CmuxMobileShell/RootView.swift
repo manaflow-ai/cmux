@@ -75,8 +75,6 @@ public struct RootView: View {
     @State private var keyboard = MobileKeyboardFrameTracker()
     @Environment(\.scenePhase) private var scenePhase
     @State private var launchFinished = false
-    /// The startup spring: the shell's arrival from the launch mark.
-    private static let startupSpring = Animation.spring(response: 0.55, dampingFraction: 0.86)
     @State private var previewSweepStarted = false
     /// Live data from sign-in on (setup included); nil in mock mode.
     @State private var live: LiveCoordinator?
@@ -171,17 +169,7 @@ public struct RootView: View {
                 // after sign-in included.
                 .transition(welcomeCut && destination == .welcome
                     ? .asymmetric(insertion: .identity, removal: .opacity.animation(theme.motion.gentle.animation.unlessReduceMotion))
-                    : destination == .shell
-                        // Startup (Leo, 2026-11-22: "claude code has such a nice animation on
-                        // startup"): as the launch chevron shrinks away, the shell settles in from
-                        // just past full size on a soft spring, so the app arrives rather than
-                        // swaps. Render only: the shell is laid out and takes touches from its
-                        // first frame. A new chat it opens on then plays its own entrance. The
-                        // same arrival follows sign-in and setup.
-                        ? .asymmetric(insertion: .opacity.combined(with: .scale(scale: 1.04))
-                                        .animation(Self.startupSpring.unlessReduceMotion),
-                                      removal: .opacity.animation(theme.motion.gentle.animation.unlessReduceMotion))
-                        : .opacity.animation(theme.motion.gentle.animation.unlessReduceMotion))
+                    : .opacity.animation(theme.motion.gentle.animation.unlessReduceMotion))
             } else {
                 // Welcome redraws this mark on its first frame and animates it
                 // from there, so on that path the swap is a true cut: an
@@ -204,18 +192,7 @@ public struct RootView: View {
             if phase == .active {
                 keyboard.dropKeyboardWithoutOwner()
                 HomeNewMessage.appActiveChanged()
-            } else if phase == .background {
-                // Where the person was is on disk before the app may be killed.
-                LastPlaceMemory.shared.flush()
             }
-        }
-        // The vault (Settings → Cloud → Vault): at launch and back in the app, seal the person's
-        // Cloud machines what they should hold, off the main thread and bounded; nothing is sent
-        // when the vault is off on this phone.
-        .onChange(of: scenePhase, initial: true) { _, phase in
-            guard phase == .active else { return }
-            VaultSync.shared.install()
-            VaultTriggers.foreground()
         }
         // A fold or unfold resizes the window with no rotation: the app's orientations follow it.
         .onGeometryChange(for: Bool.self) { proxy in
@@ -452,9 +429,6 @@ public struct RootView: View {
             setupComplete = false
         } else {
             AccountSignOut().signedOut(userID: accountUserID, session: ending)
-            // Its tab cards' pictures show its chats and pages: they leave the disk too.
-            if let accountUserID { TabCardSnapshots.shared.signedOut(accountID: accountUserID) }
-            MacTabCards.shared.signedOut()
             accountUserID = nil
         }
         store.resetForSignOut()
@@ -646,6 +620,7 @@ struct ShellView: View {
     /// App Store plans from the root (nil hides Settings → Plan).
     @Environment(BillingModel.self) private var billing: BillingModel?
     @State private var shell: ShellModel
+    @State private var inviteEmail = ""
     private let options: ShellLaunchOptions
     /// RootView's coordinator; it can arrive after the shell is built.
     private let live: LiveCoordinator?
@@ -739,16 +714,14 @@ struct ShellView: View {
             get: { shell.invitingTeam != nil },
             set: { if !$0 { shell.invitingTeam = nil } }
         )) {
-            // The address stays until it is sent (ShellModel.inviteEmailDraft); Send waits for one.
-            TextField("Email", text: $shell.inviteEmailDraft)
+            TextField("Email", text: $inviteEmail)
                 .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
                 .keyboardType(.emailAddress)
-            Button("Cancel", role: .cancel) { shell.inviteEmailDraft = "" }
+            Button("Cancel", role: .cancel) { inviteEmail = "" }
             Button("Send") {
-                if let team = shell.invitingTeam { shell.sendInvite(email: shell.inviteEmailDraft, to: team) }
+                if let team = shell.invitingTeam { shell.sendInvite(email: inviteEmail, to: team) }
+                inviteEmail = ""
             }
-                .disabled(!InviteEmail.isPlausible(shell.inviteEmailDraft))
                 .keyboardShortcut(.defaultAction)
         } message: {
             Text("They'll get an email invitation to join.")
@@ -786,8 +759,6 @@ struct ShellView: View {
         // the shared store from each one: an endless update loop at launch.
         // A tapped notification decides where the app opens instead.
         .onAppear {
-            // The last place's one small file, read now, before the restored chat's first frame.
-            _ = LastPlaceMemory.shared
             if options.restoresLastLocation, NotificationRouter.shared.pending == nil { shell.beginRestore() }
         }
         .onChange(of: shell.lastOpenLocation) { _, location in
@@ -1022,16 +993,10 @@ struct ShellTabs: View {
 
     var body: some View {
         @Bindable var shell = shell
-        // SwiftUI writes the selection on every tap of a tab, the selected one too: a write of the
-        // value it already has is that re-tap (pop to the root, then scroll to the top).
-        let selection = Binding<RootTab>(get: { shell.tab }, set: { tab in
-            if tab == shell.tab { shell.retapped(tab) } else { shell.tab = tab }
-        })
-        TabView(selection: selection) {
+        TabView(selection: $shell.tab) {
             Tab("Home", systemImage: "house", value: RootTab.home) {
                 HomeScreen(shell: shell)
                     .modifier(TabBarVisibility(shell: shell, tab: .home))
-                    .modifier(TabRetapScroll(shell: shell, tab: .home))
                     .modifier(TabBarProbeHost())
             }
             Tab("Workspaces", systemImage: "square.stack.3d.up", value: RootTab.workspaces) {
@@ -1039,7 +1004,6 @@ struct ShellTabs: View {
                     .newTaskButton(creator: shell.creator, store: shell.store, atRoot: shell.atRoot(.workspaces),
                                    started: { shell.startedTask($0) })
                     .modifier(TabBarVisibility(shell: shell, tab: .workspaces))
-                    .modifier(TabRetapScroll(shell: shell, tab: .workspaces))
                     .modifier(TabBarProbeHost())
             }
             .badge(shell.store.attentionCount)
@@ -1067,13 +1031,7 @@ struct ShellTabs: View {
                         machines: { AnyView(CloudMachinesScreen(openChats: { shell.cloudChats = ShellModel.CloudChatsPresentation(attention: nil) })
                             .id(ChiefSources.shared.personalListIdentity)) },
                         automations: { AnyView(CloudAutomationsScreen().id(ChiefSources.shared.personalListIdentity)) },
-                        connectGitHub: { AnyView(GitHubConnectRow()) },
-                        vault: {
-                            AnyView(Group {
-                                if let model = VaultModel.live() { VaultScreen(model: model) }
-                            }
-                            .id(ChiefSources.shared.vaultKeyAccount))
-                        }
+                        connectGitHub: { AnyView(GitHubConnectRow()) }
                     ),
                     inviteToTeam: { shell.invite(to: $0) },
                     saveAppearance: { shell.saveAppearance($0, for: $1) }
@@ -1082,16 +1040,12 @@ struct ShellTabs: View {
                 }
                 .id(shell.auth.user?.id)
                 .modifier(TabBarVisibility(shell: shell, tab: .settings))
-                .modifier(TabRetapScroll(shell: shell, tab: .settings))
                 .modifier(TabBarProbeHost())
             }
         }
         .tabBarMinimizeBehavior(.never)
-        // One pane on a phone, a list beside its detail unfolded (Rust's `window_layout`).
-        .modifier(ShellWindowLayoutReader())
         .tint(theme.colors.label.color)
         .cmuxMobileSensoryFeedback(.selection, trigger: shell.tab)
-        .cmuxMobileSensoryFeedback(.selection, trigger: shell.tabRetaps)
         // A closed ask's notification leaves Notification Center; only when an ask opens or
         // closes, or the Feed finishes reading its Macs.
         .task(id: NeedsYouNotices.key(FeedStore.shared)) { await NeedsYouNotices.sync(FeedStore.shared) }
@@ -1118,7 +1072,7 @@ private struct FeedTabContent: View {
 
     var body: some View {
         @Bindable var shell = shell
-        CmuxMobileFeed.FeedScreen(path: $shell.feedPath, scrollToTop: shell.topRequests[.feed, default: 0], reconnect: {
+        CmuxMobileFeed.FeedScreen(path: $shell.feedPath, reconnect: {
             await shell.live?.reconnectFeeds()
         }) { SidebarToolbarItem(sidebar: shell.sidebar) }
     }

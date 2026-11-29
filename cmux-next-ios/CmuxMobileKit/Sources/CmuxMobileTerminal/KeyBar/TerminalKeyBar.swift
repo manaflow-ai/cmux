@@ -5,33 +5,25 @@ import SwiftUI
 
 /// The key row (classic cmux iOS's accessory toolbar): pinned at the leading
 /// edge the keyboard key, the joystick and the compose key; then a scroller
-/// of keys that hug their labels, in `KeyBarLayout`'s order (classic's, with
-/// the arrows before the agent launchers), ending in Hide Toolbar.
+/// of keys that hug their labels, in classic's order, ending in Hide Toolbar.
 /// It shows whether or not the keyboard is up. Each key is its own Liquid
 /// Glass cap (classic: `.glass()` / `.prominentGlass()`), in cmux NEXT's
 /// small-radius shape; there is no bar behind them.
 struct TerminalKeyBar: View {
     let model: TerminalModel
-    var layout: KeyBarLayout = .current
     /// Scroller keys clipped at its edges (`KeyBarClipping`): hidden from
     /// accessibility, offered as row actions.
     @State private var clipped = KeyBarClippedKeys()
 
     var body: some View {
         ScrollView(.horizontal) {
-            // Its own view, fed only reference types and a plain enum, so
-            // SwiftUI skips the ~30 glass keys' bodies when the bar's body
-            // runs again with the same inputs.
-            KeyBarScrollerKeys(model: model, layout: layout, clipped: clipped)
+            // Its own view, fed only reference types: the per-frame
+            // `scrolled` updates below re-evaluate this bar's body, but
+            // SwiftUI skips the ~30 glass keys' bodies when their inputs are
+            // unchanged (they were rebuilt every scroll frame: the lag).
+            KeyBarScrollerKeys(model: model, clipped: clipped)
         }
         .scrollIndicators(.hidden)
-        // At rest a key an edge cuts is not drawn (`KeyBarClipping.isWhole`):
-        // the row ended in a sliver of a key at the trailing edge (iOS release
-        // bar read-back: "no clipped keys"). While the finger scrolls, every
-        // key is drawn.
-        .onScrollPhaseChange { _, phase in
-            if clipped.resting != (phase == .idle) { clipped.resting = phase == .idle }
-        }
         // Apple's scroll edge effect, not a hand-made mask: keys soften as
         // they slide under the pinned keys (the scroller's leading bar, so
         // the system draws the effect behind them) and off the trailing
@@ -64,7 +56,7 @@ struct TerminalKeyBar: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("More keys")
         .accessibilityActions {
-            ForEach(layout.scroller.filter { clipped.keys.contains($0) }, id: \.self) { key in
+            ForEach(KeyBarKey.row.filter { clipped.keys.contains($0) }, id: \.self) { key in
                 Button(key.accessibilityLabel) { model.keyBar(key) }
             }
         }
@@ -76,50 +68,29 @@ struct TerminalKeyBar: View {
 @Observable @MainActor
 final class KeyBarClippedKeys {
     private(set) var keys: Set<KeyBarKey> = []
-    /// Keys an edge cuts (not wholly inside the visible bounds).
-    private(set) var cut: Set<KeyBarKey> = []
-    /// The row isn't being scrolled: cut keys are not drawn.
-    var resting = true
 
     func set(_ key: KeyBarKey, clipped: Bool) {
         // Write only on a real change: every write invalidates readers.
         if clipped, !keys.contains(key) { keys.insert(key) }
         if !clipped, keys.contains(key) { keys.remove(key) }
     }
-
-    func set(_ key: KeyBarKey, cut isCut: Bool) {
-        if isCut, !cut.contains(key) { cut.insert(key) }
-        if !isCut, cut.contains(key) { cut.remove(key) }
-    }
-
-    /// Whether `key` is drawn: always while scrolling, at rest only whole.
-    func draws(_ key: KeyBarKey) -> Bool {
-        !(resting && cut.contains(key))
-    }
 }
 
-/// The scroller's keys (`KeyBarLayout`), ending in Hide Toolbar.
+/// The scroller's keys, in classic's order, ending in Hide Toolbar.
 struct KeyBarScrollerKeys: View {
     let model: TerminalModel
-    let layout: KeyBarLayout
     let clipped: KeyBarClippedKeys
 
     var body: some View {
         GlassEffectContainer(spacing: 0) {
             HStack(spacing: TerminalDockMetrics.keySpacing) {
-                ForEach(layout.scroller, id: \.self) { key in
+                ForEach(KeyBarKey.row, id: \.self) { key in
                     KeyBarScrollerKey(key: key, model: model, clipped: clipped)
                 }
             }
             .padding(.trailing, TerminalDockMetrics.horizontalInset)
         }
     }
-}
-
-/// Where a scroller key sits against the row's visible bounds.
-struct KeyBarKeyVisibility: Equatable {
-    var activatable: Bool
-    var whole: Bool
 }
 
 /// One scroller key; it reads only its own clipped flag.
@@ -130,38 +101,28 @@ struct KeyBarScrollerKey: View {
 
     var body: some View {
         let isClipped = clipped.keys.contains(key)
-        let drawn = clipped.draws(key)
         Group {
             if key == .paste {
                 // The system paste control: no "Allow Paste" prompt (Codex QA F14).
                 // It draws its own cap: no glass over it (`PasteKeyCap`).
                 PasteKeyCap(model: model)
-                    // A paste control's colours are fixed when it is made (writing them later throws),
-                    // so a new Mac theme makes a new control.
-                    .id(PasteKeyCap.ThemeKey(palette: CmuxMobileMacTheme.shared.palette))
                     .frame(width: TerminalDockMetrics.minKeyWidth, height: TerminalDockMetrics.keyRowHeight)
                     .clipShape(RoundedRectangle(cornerRadius: KeyRowGlass.cornerRadius, style: .continuous))
             } else {
                 KeyCap(key: key, model: model)
             }
         }
-        .onGeometryChange(for: KeyBarKeyVisibility.self) { proxy in
+        .onGeometryChange(for: Bool.self) { proxy in
             // Measured on iOS 26.5: the scroll view's visible bounds already
             // start after its leading bar (the pinned keys), so a key under
             // them reads as clipped with no offset here.
-            let frame = CGRect(origin: .zero, size: proxy.size)
-            let visible = proxy.bounds(of: .scrollView)
-            return KeyBarKeyVisibility(activatable: KeyBarClipping().isActivatable(frame, in: visible),
-                                       whole: KeyBarClipping().isWhole(frame, in: visible))
-        } action: { visibility in
-            clipped.set(key, clipped: !visibility.activatable)
-            clipped.set(key, cut: !visibility.whole)
+            KeyBarClipping().isActivatable(CGRect(origin: .zero, size: proxy.size), in: proxy.bounds(of: .scrollView))
+        } action: { visible in
+            clipped.set(key, clipped: !visible)
         }
-        .opacity(drawn ? 1 : 0)
-        .animation(.easeOut(duration: 0.15), value: drawn)
         // A key under the pinned keys is neither seen, read nor tapped.
         .accessibilityHidden(isClipped)
-        .allowsHitTesting(!isClipped && drawn)
+        .allowsHitTesting(!isClipped)
     }
 }
 
@@ -204,8 +165,7 @@ struct KeyCap: View {
 
     var body: some View {
         let state = stickyState
-        // Wide shows as a locked key while it is on.
-        let locked = state == .locked || (key == .wide && model.wideOutput)
+        let locked = state == .locked
         let armed = if case .armed = state { true } else { false }
         Button {
             taps += 1
@@ -230,7 +190,7 @@ struct KeyCap: View {
         .buttonRepeatBehavior(key.repeats ? .enabled : .disabled)
         .sensoryFeedback(.impact(weight: .light, intensity: 0.6), trigger: taps)
         .accessibilityLabel(key.accessibilityLabel)
-        .accessibilityValue(key == .wide ? (model.wideOutput ? "on" : "off") : locked ? "locked" : armed ? "armed" : "")
+        .accessibilityValue(locked ? "locked" : armed ? "armed" : "")
         .accessibilityIdentifier("terminal.key.\(key.identifier)")
     }
 }
@@ -279,11 +239,9 @@ enum KeyRowGlass {
     static let cornerRadius: CGFloat = 8
     /// Space the scroller leaves above and below its keys for the glass's lift on touch.
     static let liftRoom: CGFloat = 8
-    /// Paste's own cap (`PasteKeyCap`): opaque, the theme's raised surface (the
-    /// tone of a glass key over the terminal's ground), so it follows the Mac's theme.
-    static var pasteBackground: UIColor { CmuxMobileTheme.standard.colors.surfaceRaised.uiColor }
-    /// Paste's glyph: the theme's text color.
-    static var pasteForeground: UIColor { CmuxMobileTheme.standard.colors.label.uiColor }
+    /// Paste's own cap (`PasteKeyCap`): opaque, the tone of a glass key over
+    /// the terminal's black.
+    static let pasteBackground = UIColor(white: 0.2, alpha: 1)
 }
 
 extension View {
@@ -312,7 +270,7 @@ struct PasteKeyCap: UIViewRepresentable {
         configuration.cornerStyle = .medium
         // Opaque, near the dark glass keys over the terminal's black.
         configuration.baseBackgroundColor = KeyRowGlass.pasteBackground
-        configuration.baseForegroundColor = KeyRowGlass.pasteForeground
+        configuration.baseForegroundColor = .white
         let control = UIPasteControl(configuration: configuration)
         control.target = model.controller?.surface
         control.accessibilityIdentifier = "terminal.key.paste"
@@ -321,12 +279,6 @@ struct PasteKeyCap: UIViewRepresentable {
 
     func updateUIView(_ control: UIPasteControl, context: Context) {
         if control.target == nil { control.target = model.controller?.surface }
-    }
-
-    /// The Mac theme the control was made in: its `.id`, so a theme change makes a new control.
-    struct ThemeKey: Hashable {
-        let palette: CmuxMobileMacPalette?
-        func hash(into hasher: inout Hasher) {}
     }
 }
 #endif

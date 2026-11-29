@@ -139,32 +139,16 @@ import Testing
 
 /// The key row: classic cmux iOS's keys in its default order.
 @Suite struct TerminalKeyRowTests {
-    @Test func theRowIsClassicsOrderWithTheArrowsBeforeTheAgents() {
-        // Leo, 2026-11-21: arrows "left of the weird claude/codex/ollama ... buttons".
-        #expect(Array(KeyBarKey.row.prefix(17)) == [
+    @Test func theRowIsClassicsOrder() {
+        #expect(Array(KeyBarKey.row.prefix(10)) == [
             .control, .alternate, .command, .shift, .paste, .tab, .escape, .returnKey, .chord("c"), .chord("d"),
-            .up, .down, .left, .right, .launcher(.claude), .launcher(.codex), .launcher(.ollama),
         ])
-        #expect(Array(KeyBarKey.row.suffix(4)) == [.zoomOut, .zoomIn, .wide, .hideChrome])
+        #expect(Array(KeyBarKey.row.suffix(3)) == [.zoomOut, .zoomIn, .hideChrome])
         #expect(Set(KeyBarKey.row).count == KeyBarKey.row.count)
         // The compose key is pinned, never in the scroller.
         #expect(!KeyBarKey.row.contains(.composer))
         #expect(KeyBarKey.chord("l").label == "Clear")
         #expect(KeyBarKey.control.label == "⌃")
-    }
-
-    @Test func everyLayoutHasEveryKeyOnceAndTheArrowsBeforeTheAgents() {
-        let reference = Set(KeyBarLayout.standard.scroller)
-        for layout in KeyBarLayout.allCases {
-            let row = layout.scroller
-            #expect(Set(row) == reference, "\(layout)")
-            #expect(row.count == reference.count, "\(layout)")
-            #expect(row.last == .hideChrome)
-            let lastArrow = row.lastIndex { KeyBarKey.arrows.contains($0) }
-            let firstAgent = row.firstIndex { if case .launcher = $0 { true } else { false } }
-            #expect(lastArrow! < firstAgent!, "\(layout)")
-        }
-        #expect(KeyBarLayout.standard == .arrowsBeforeAgents)
     }
 
     @Test func launchersTypeClassicsCommands() {
@@ -222,19 +206,6 @@ import Testing
         #expect(dock.softKeyboard == .none)
     }
 
-    @Test func theKeyRowTucksWhileTheComposerIsInUseKeyboardUpOrDown() {
-        var dock = TerminalDockVisibility(composerInUse: true)
-        #expect(!dock.showsKeyRow && dock.showsComposer)
-        dock.keyboardWillShow(visibleHeight: 336)
-        #expect(!dock.showsKeyRow)
-        // A question from the harness brings the row back.
-        dock.harnessPrompt = true
-        #expect(dock.showsKeyRow)
-        // Only the harness's rows tuck in `chrome`: the row stays.
-        #expect(TerminalDockVisibility(composerInUse: true, tuck: .chrome).showsKeyRow)
-        #expect(TerminalDockVisibility(composerInUse: false).showsKeyRow)
-    }
-
     @Test func hideToolbarFoldsBothAndKeepsTheComposerOpen() {
         var dock = TerminalDockVisibility()
         dock.chromeHidden = true
@@ -253,8 +224,6 @@ import Testing
         #expect(metrics.restingStackHeight(lineHeight: line, visibility: TerminalDockVisibility()) == CGFloat(28 + 8 + 40))
         #expect(metrics.restingStackHeight(lineHeight: line, visibility: TerminalDockVisibility(softKeyboard: .shown)) == CGFloat(28 + 8 + 40))
         #expect(metrics.restingStackHeight(lineHeight: line, visibility: TerminalDockVisibility(composerPresented: false)) == 28)
-        // The row's tuck while composing (`ComposerTuck`) is not part of the rest: the PTY keeps its rows.
-        #expect(metrics.restingStackHeight(lineHeight: line, visibility: TerminalDockVisibility(composerInUse: true)) == CGFloat(28 + 8 + 40))
         #expect(metrics.restingStackHeight(lineHeight: line, visibility: TerminalDockVisibility(chromeHidden: true)) == 0)
         // Larger text: taller, but still fixed for that size.
         #expect(metrics.restingComposerHeight(lineHeight: 40) == 58)

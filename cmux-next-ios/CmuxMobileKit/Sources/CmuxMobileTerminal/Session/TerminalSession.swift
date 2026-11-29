@@ -17,9 +17,8 @@ public enum TerminalSessionEvent: Sendable, Equatable {
     /// late (a command must never run long after it was typed).
     case inputNotSent(bytes: Int)
     /// Keys the person typed while the terminal was not attached wait for the attach: `bytes`
-    /// of them, 0 once none do (they went, were dropped, or were discarded). The screen says
-    /// keys are pending and offers to discard them (``TerminalSession/discardHeldInput()``):
-    /// they are typed into whatever the terminal shows after the attach.
+    /// of them, 0 once none do (they went, were dropped, or were discarded with
+    /// ``TerminalSession/discardHeldInput()``).
     case inputHeld(bytes: Int)
     /// The Mac's terminal has this grid from here on in the byte stream
     /// (`vt-state`, `resized`): the bytes after it are drawn for it, so the
@@ -29,10 +28,6 @@ public enum TerminalSessionEvent: Sendable, Equatable {
     /// The device that sets the Mac's grid changed (its name, or nil when it
     /// is this phone or unknown), for the letterbox note.
     case hostGridOwner(String?)
-    /// A program in the terminal asked a browser for this public page while this phone drove
-    /// the terminal (`gh auth login`, `open URL`): the Mac's daemon sent it here instead of
-    /// opening it on the Mac (`phone-open-link`), so it opens on this phone.
-    case openLink(URL)
     /// The Mac stamped the redraw whose bytes the session just gave (`pseq`), and its line
     /// arrived at `receivedMs` (epoch ms): the screen reports when it painted it
     /// (``TerminalPaintTally``, `phone-frames` `paint`).
@@ -86,6 +81,15 @@ public enum TerminalConnectionState: Sendable, Equatable {
         case .attached:
             return nil
         }
+    }
+
+    /// Whether a tab's grid card shows the connecting placeholder (spinner
+    /// and label): only once its session was started (its page was laid
+    /// out). A tab not opened in this launch has no session yet, so a spinner
+    /// there never ends (D5, T-TABS-02): it shows its saved frame, or the
+    /// static placeholder.
+    public func cardShowsConnecting(sessionStarted: Bool) -> Bool {
+        !isAttached && sessionStarted
     }
 
     /// The quiet line by the composer once an outage has lasted
@@ -153,11 +157,9 @@ public enum TerminalConnectionState: Sendable, Equatable {
         }
     }
 
-    /// Said while keys typed before the attach wait for it (``TerminalSessionEvent/inputHeld(bytes:)``),
-    /// beside Discard.
-    public static let inputHeldNotice = "Keys you typed go when the terminal reconnects."
-    /// Said only when voice mode's prompt did not reach the Mac's terminal: its words are not in the
-    /// composer to come back. A composer send that did not go says nothing (its draft comes back).
+    /// Said once keys typed during an outage were dropped (``TerminalSessionEvent/inputNotSent(bytes:)``).
+    public static let inputNotSentNotice = "Keys typed while your Mac was unreachable were not sent."
+    /// Said when the composer's message did not reach the Mac's terminal (its text is back in the composer).
     public static let composerSendNotSentNotice = "Your message was not sent."
     /// Said when the composer's message may have reached the Mac's terminal but its answer never
     /// came (the link failed after it went out): its text stays out of the composer, so a second

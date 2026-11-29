@@ -24,7 +24,7 @@ public final class AgentChatsModel {
     public private(set) var nextCursor: String?
     public private(set) var loadingMore = false
     /// The first page is being read again over the rows shown (the ones this run kept): the
-    /// list says nothing while it does. A pull to refresh shows its own progress instead.
+    /// list shows that it is updating. A pull to refresh shows its own progress instead.
     public private(set) var refreshing = false
     public var scope: AgentChatScope = .chats
     public var query = ""
@@ -247,8 +247,6 @@ struct AgentChatsScreen: View {
         @Bindable var model = model
         content
             .navigationTitle(model.scope == .archived ? "Archived Chats" : "Agent Chats")
-            // Like the Workspaces list: a reopen's refresh of the kept rows says nothing; they
-            // update in place (Leo, 2026-11-24: "they dont need to know that it's updating before they KNOW it's updating").
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.visible, for: .navigationBar)
             .searchable(text: $model.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search chats")
@@ -321,11 +319,10 @@ struct AgentChatsScreen: View {
     private var list: some View {
         let rows = model.visible
         return List {
-            // The kept rows show while the Mac's newest page loads, with no word that they do. A
-            // dropped or quiet link still says so here, in its own row.
-            if model.reconnecting {
-                ListStatusRow(model.stale ? .stale : .reconnecting)
-                    .accessibilityIdentifier("agentChats.reconnecting")
+            // The kept rows show while the Mac's newest page loads (a pull to refresh has its own).
+            if model.refreshing || model.reconnecting {
+                ListStatusRow(model.stale ? .stale : model.reconnecting ? .reconnecting : .updating)
+                    .accessibilityIdentifier(model.reconnecting ? "agentChats.reconnecting" : "agentChats.updating")
             }
             ForEach(rows) { chat in
                 row(chat)

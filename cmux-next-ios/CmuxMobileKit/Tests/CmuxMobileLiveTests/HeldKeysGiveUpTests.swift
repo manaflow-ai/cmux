@@ -64,7 +64,7 @@ import Testing
         for _ in 0..<attempts where !condition() { try await Task.sleep(for: .milliseconds(10)) }
     }
 
-    /// While keys wait, the screen hears how many (the composer's pending line); the attach clears it.
+    /// While keys wait, the screen hears how many (`.inputHeld`); the attach clears it.
     @Test func heldKeysAreReportedUntilTheAttachSendsThem() async throws {
         let rig = Rig()
         defer { rig.session.stop() }

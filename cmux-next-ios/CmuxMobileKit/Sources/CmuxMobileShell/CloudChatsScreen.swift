@@ -267,47 +267,6 @@ private struct ListRead: Equatable {
     let retry: Int
 }
 
-/// New Chat on a Cloud machine is tappable while its relay connects: a tap before the hub is
-/// ready waits for it and starts the chat then, instead of a grayed, dead button (Leo, 2026-11-24,
-/// back from another app: "the entire thing is somehow grayed out and I can't interact with
-/// anything at all"). A connect that fails drops the waiting tap, and the person is told why.
-struct CloudChatStartQueue: Equatable {
-    /// A New Chat tap waits for the hub.
-    private(set) var queued = false
-
-    enum Step: Equatable {
-        /// Start the chat now.
-        case start
-        /// Nothing to do (waiting, or a start already runs).
-        case none
-        /// The waiting tap was dropped: the connect failed.
-        case dropped
-    }
-
-    /// New Chat tapped: start now when the hub is ready, else wait for it. A second tap while one
-    /// starts or waits is the same request.
-    mutating func tap(ready: Bool, starting: Bool) -> Step {
-        if starting || queued { return .none }
-        if ready { return .start }
-        queued = true
-        return .none
-    }
-
-    /// The link changed: a waiting tap starts once the hub is ready, and is dropped if the connect failed.
-    mutating func link(ready: Bool, failed: Bool) -> Step {
-        guard queued else { return .none }
-        if ready {
-            queued = false
-            return .start
-        }
-        if failed {
-            queued = false
-            return .dropped
-        }
-        return .none
-    }
-}
-
 private struct CloudMachineChatsScreen: View {
     let live: LiveCoordinator?
     let macID: String
@@ -327,8 +286,6 @@ private struct CloudMachineChatsScreen: View {
     @State private var starting = false
     @State private var startFailed = false
     @State private var startError = ""
-    /// A New Chat tap made before the relay was ready.
-    @State private var startQueue = CloudChatStartQueue()
     /// How many of the machine's chats the list draws, newest first (Show Older Chats adds a page).
     @State private var shown = CloudChatList.pageSize
     /// The last list read failed: keep the last page and offer Retry.
@@ -406,8 +363,8 @@ private struct CloudMachineChatsScreen: View {
                 Button("Reconnect", systemImage: "arrow.clockwise") { refresh += 1 }
             }
             ToolbarItem(placement: .primaryAction) {
-                Button("New Chat", systemImage: "square.and.pencil") { newChatTapped() }
-                    .disabled(starting)
+                Button("New Chat", systemImage: "square.and.pencil") { startChat() }
+                    .disabled(starting || relay?.hub.isReady != true)
                     .accessibilityIdentifier("cloudChats.new")
             }
         }
@@ -440,7 +397,7 @@ private struct CloudMachineChatsScreen: View {
                 self.error = "Couldn't connect. Try again."
             }
         }
-        // acpmux orders and picks the page; a change of the hub's list reads it again (the last
+        // acpmux picks the page and the phone sorts it; a change of the hub's list reads it again (the last
         // page stays drawn meanwhile, and after a failed read until the next change).
         .task(id: ListRead(ready: relay?.hub.isReady == true, revision: relay?.hub.listRevision ?? 0,
                            shown: shown, retry: listRetry)) {
@@ -448,17 +405,7 @@ private struct CloudMachineChatsScreen: View {
             await readList(hub, settle: page != nil)
         }
         // placeholder-ok: a New Chat the user tapped is starting; there is no chat to show yet.
-        .overlay { if starting || startQueue.queued { CmuxSpinner(label: Text("Starting chat…")) } }
-        // A New Chat tap made while the relay connected starts once it is ready.
-        .onChange(of: [relay?.hub.isReady == true, failure != nil || relay?.isRetired == true]) { _, link in
-            switch startQueue.link(ready: link[0], failed: link[1]) {
-            case .start: startChat()
-            case .dropped:
-                startError = failure ?? "This Cloud machine's chats are unavailable."
-                startFailed = true
-            case .none: break
-            }
-        }
+        .overlay { if starting { CmuxSpinner(label: Text("Starting chat…")) } }
         // Wake on intent: the app became active (the phone unlocked) with this machine's chats in
         // front, so a paused machine starts waking before the first key (`CloudWakeOnIntent`).
         .onChange(of: scenePhase) { _, phase in
@@ -503,13 +450,9 @@ private struct CloudMachineChatsScreen: View {
         return nil
     }
 
-    private func newChatTapped() {
-        if startQueue.tap(ready: relay?.hub.isReady == true, starting: starting) == .start { startChat() }
-    }
-
     /// The new chat opens as soon as the machine started it; the Mac shows the same tab.
     private func startChat() {
-        guard let relay, relay.hub.isReady, !starting else { return }
+        guard let relay, !starting else { return }
         starting = true
         Task {
             defer { starting = false }

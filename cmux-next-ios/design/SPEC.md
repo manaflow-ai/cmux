@@ -766,11 +766,6 @@ pill (Chief model is configured on the Mac). Everything below applies to both un
   bottom content inset = composer height + 16.
 - Empty (new session): centered glyph (agent avatar 48) + `title3` "What should <agent> do?"
   + `rowSubtitle` "<workspace> on <Mac>". Composer focused only if the user tapped "new".
-  The first time a new chat shows, the mark, title, subtitle and composer rise in
-  (`NewChatEntrance.rise`: 10-14 pt + fade, mark from 90%, 50 ms apart, spring response 0.5 /
-  damping 0.84, settled by ~450 ms). Render only: the composer takes typing from frame 0; the
-  start pose holds through the first drawn frame; Reduce Motion draws it at rest. At launch the
-  shell arrives from 104% on a 0.55 / 0.86 spring as the launch mark leaves.
   (`claude-05-composer-focused`, Grok "Ask Anything" home `grok-01`.)
 - History loads newest-first in pages of 50 turns; older pages prepend while keeping the scroll
   offset (anchor on the first visible turn id). Top-of-history: `meta` "Session started
@@ -1164,9 +1159,9 @@ full spec: `verify/workspaces-design-loop.md`. Code: `CmuxMobileWorkspaces/Works
 (view) and `WorkspaceInbox.swift` (sections, status, search, folding; unit tested).
 
 - Toolbar: leading drawer, inline title "Workspaces" with a `navigationSubtitle`: the
-  filtered Mac and its presence; else "N need you"; else with 2+ Macs "2 of 3 Macs online".
-  Never that a refresh runs. Trailing glass capsule: the Mac filter (only with 2+ Macs) and
-  New Workspace.
+  filtered Mac and its presence; else "Updating…" when a refresh takes over 1.5 s; else
+  "N need you"; else with 2+ Macs "2 of 3 Macs online". Trailing glass capsule: the Mac
+  filter (only with 2+ Macs) and New Workspace.
 - Mac filter: a toolbar `Menu` of `Toggle`s (a checkmark on the chosen one): All Macs, then
   each Mac (online first, `desktopcomputer`; the model has no Mac kind) titled with its name
   and subtitled with its presence ("Online" / "Last seen 2h ago", plus the link line in live
@@ -1238,10 +1233,7 @@ full spec: `verify/workspaces-design-loop.md`. Code: `CmuxMobileWorkspaces/Works
 - States (live mode reads each Mac's `MacDataMachine` phase): team loading with no cache, or
   the linked Mac dialing with nothing known → `SkeletonList`. Last-known (snapshot) rows show
   at 55 % opacity with no agent state (never "is waiting" from a cache) until the Mac
-  answers; while the link connects nothing says it updates (Leo, 2026-11-24: "they dont need
-  to know that it's updating before they KNOW it's updating"): no subtitle, chip or hairline
-  over rows the phone has, on Workspaces, Agent Chats, Home or an agent chat; only a fact the
-  person can act on speaks (the Offline or Mac offline chip, `ConnectionChip.Kind.paints`). An online Mac
+  answers; while the link connects the subtitle reads "Updating…" after 1.5 s. An online Mac
   whose dial failed with nothing known is a "<Mac> · Can't connect" line (Retry); filtered to
   it, "Can't connect to <Mac>" + Retry. Team failed → "Couldn't load workspaces" + Retry. Filtered online Mac with none → "No workspaces on <Mac>" + New Workspace; filtered
   offline Mac → "<Mac> is offline"; live, filtered to an online Mac the phone is not linked to

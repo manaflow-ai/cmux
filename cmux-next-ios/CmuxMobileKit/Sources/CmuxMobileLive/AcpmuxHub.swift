@@ -46,7 +46,7 @@ public final class AcpmuxHub {
     /// Every chat the watch reported, newest page first (`AcpmuxHub+SessionPages.swift`): ready
     /// with the first page, the rest read after it.
     public internal(set) var sessions: [String: AcpmuxSession] = [:] { didSet { listRevision &+= 1 } }
-    /// Moves on every change of `sessions`: a list acpmux orders (`CloudChatList`) reads its page again.
+    /// Moves on every change of `sessions`: a list acpmux pages (`CloudChatList`) reads its page again.
     public private(set) var listRevision = 0
     public private(set) var isReady = false
     /// A failure binding the channel (shown in diagnostics).
@@ -1145,28 +1145,11 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             sendTasks[promptID] = task
             return
         }
-        // Every message on its way has an exit, at every stage: before the outbox has it, its
-        // upload is cancelled; once it has it, Rust says how to take it back (`stopPrompt`).
-        switch intent {
-        case .cancelSend(let promptID):
-            sendTasks[promptID]?.cancel()
-            stopPrompt(promptID, delete: false)
-            return
-        case .deleteSend(let promptID):
-            sendTasks[promptID]?.cancel()
-            stopPrompt(promptID, delete: true)
-            return
-        case .retrySend(let promptID):
-            retryPromptNow(promptID)
-            return
-        default:
-            break
-        }
         Task {
             do {
                 switch intent {
-                case .prompt, .cancelSend, .deleteSend, .retrySend:
-                    break // handled above
+                case .prompt:
+                    break // sent above
                 case .retryFailedTurn:
                     _ = try await hub.request("_acpmux/retry", .object(["sessionId": session]))
                 case .cancel:
@@ -1269,7 +1252,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     private var chainedSendsPreparing = 0
     /// Each prompt the outbox holds, by its `promptId`: what to write when it goes.
     private var promptPayloads: [String: HeldPrompt] = [:]
-    /// Each message's send until it is written or held, by prompt id: Stop cancels its upload.
+    /// Each message's send until it is written or held, by prompt id: a prompt the outbox gives
+    /// back past the hold cancels its upload (``promptsGaveUp(_:)``).
     private var sendTasks: [String: Task<Void, Never>] = [:]
     /// The composer's files, uploading to the Mac since they were picked (``prestageAttachments(_:)``).
     private let prestager = AttachmentPrestager()
@@ -1322,7 +1306,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// acpmux docs/prompt-uploads.md) and goes as a reference, so the photo's bytes never sit in
     /// front of a later message on the link: the outbox writes a later prompt while this one's
     /// uploads are on their way (Rust `cmux_composer_send::chat`), and this one once they are
-    /// done. Stop cancels the upload; a failed one gives the draft back with why.
+    /// done. A prompt given back cancels the upload; a failed one gives the draft back with why.
     private func sendAtTap(text: String, attachments: [AgentAttachment], steer: Bool, promptID: String,
                            resend: Bool, hub: AcpmuxHub) {
         let sentAt = now()
@@ -1371,7 +1355,6 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                                    key: String, promptID: String, hub: AcpmuxHub) async throws -> JSONValue {
         let report: AttachmentPrestager.Report = { [weak self] step in
             guard let self, self.promptPayloads[promptID] != nil else { return }
-            self.emit(.promptUploading(promptID: promptID, step))
             self.promptOutbox.uploadProgressed(uploadId: key, nowMs: ChatPromptClock.milliseconds(self.now()))
         }
         try Task.checkCancellation()
@@ -1418,73 +1401,6 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             }
         }
         schedulePromptWake(nowMs)
-        publishPendingSends(nowMs)
-    }
-
-    /// The pending rows last told to the chat.
-    private var shownPendingSends: [AgentPendingSend] = []
-
-    /// Tells the chat the rows of the prompts on their way, as the outbox draws them (shown ones
-    /// only, with the actions each has), when they changed.
-    private func publishPendingSends(_ nowMs: UInt64) {
-        let rows = promptOutbox.pendingSends(nowMs: nowMs).filter(\.shown).map {
-            AgentPendingSend(promptID: $0.promptId, text: $0.text, waiting: $0.look == .retrying,
-                             canSendNow: $0.canSendNow, stopping: $0.stopping)
-        }
-        guard rows != shownPendingSends else { return }
-        shownPendingSends = rows
-        emit(.pendingSends(rows))
-    }
-
-    /// Stop (`delete` false: its text comes back to the composer, to edit and send again) or
-    /// Delete a prompt the outbox holds, at any stage. Rust says which: one that never left is
-    /// back at once; one that may be on the Mac is never sent again and is taken off the Mac's
-    /// queue first (too late when its turn already started: it shows as it runs).
-    private func stopPrompt(_ promptID: String, delete: Bool) {
-        let held = promptPayloads[promptID]
-        let step = delete ? promptOutbox.delete(promptId: promptID) : promptOutbox.cancel(promptId: promptID)
-        switch step {
-        case .returned(let done)?:
-            promptPayloads[promptID] = nil
-            promptStopped(promptID, text: held?.text ?? done.text, attachments: held?.attachments ?? [], delete: delete)
-        case .removeOnMac(let id)?:
-            Task { [weak self] in
-                guard let self, let hub = self.hub else { return }
-                var removed = false
-                do {
-                    let reply = try await hub.request("_acpmux/queue_remove", .object([
-                        "sessionId": .string(self.sessionID), "promptId": .string(id),
-                    ]))
-                    removed = reply["removed"] == .bool(true)
-                } catch {
-                    self.emitLocal(.clientError(AcpmuxSessionSource.message(error)))
-                }
-                let done = self.promptOutbox.removeAnswered(promptId: id, removed: removed)
-                self.promptPayloads[id] = nil
-                if removed, done == nil || done?.outcome == .cancelled {
-                    self.promptStopped(id, text: held?.text ?? done?.text ?? "", attachments: held?.attachments ?? [], delete: delete)
-                } else if !delete {
-                    self.emitLocal(.clientError("Too late to stop: \(self.summary.macName) already started it."))
-                }
-                self.pumpPrompts()
-            }
-        case nil:
-            break
-        }
-        pumpPrompts()
-    }
-
-    /// A stopped prompt comes back to the composer; a deleted one is gone (the chat dropped its row).
-    private func promptStopped(_ promptID: String, text: String, attachments: [AgentAttachment], delete: Bool) {
-        emit(.promptNotSent(text: delete ? "" : text, attachments: delete ? [] : attachments, promptID: promptID,
-                            reason: "Not sent: you stopped it."))
-    }
-
-    /// Send now: a prompt waiting on a retry goes at once (Rust decides whether it may).
-    private func retryPromptNow(_ promptID: String) {
-        if promptOutbox.retryNow(promptId: promptID, nowMs: ChatPromptClock.milliseconds(now())) {
-            pumpPrompts()
-        }
     }
 
     private func writePrompt(_ prompt: HeldPrompt, hub: AcpmuxHub) async {
@@ -1512,9 +1428,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
 
     private func schedulePromptWake(_ nowMs: UInt64) {
         promptWake?.cancel()
-        // A row's look changing (a prompt starting to wait) wakes it too, to redraw its row.
-        let waits = [promptOutbox.nextWakeMs(nowMs: nowMs), promptOutbox.nextLookChangeMs(nowMs: nowMs)].compactMap { $0 }
-        guard let wait = waits.min() else { promptWake = nil; return }
+        guard let wait = promptOutbox.nextWakeMs(nowMs: nowMs) else { promptWake = nil; return }
         promptWake = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(Int64(clamping: wait)))
             guard !Task.isCancelled else { return }
@@ -1615,8 +1529,6 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     func flushHeldPrompts() {}
     func receive(promptResend params: JSONValue) {}
     private func promptLinkDown() {}
-    private func stopPrompt(_ promptID: String, delete: Bool) {}
-    private func retryPromptNow(_ promptID: String) {}
     #endif
 
     /// Writes the prompt as the `send` action of its trace (``PhoneTrace``): the span ends when the
@@ -1699,25 +1611,20 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     ///   `resource` block with its text when it is UTF-8 text up to 256 KiB, or
     ///   a `resource_link` to the uploaded path (the agent reads it there).
     /// A failed upload throws, so nothing is sent without its attachments.
-    /// Each upload shows on the message as it starts (``AgentSessionEvent/promptUploading(promptID:_:)``).
     /// Its bounds, resume and byte progress are the upload engine's (`AttachmentUploadClient`,
     /// lane/ios-attachment-send).
     func promptBlocks(text: String, attachments: [AgentAttachment], promptID: String, hub: AcpmuxHub, directory: String?,
                       prestaged: [String: AttachmentPrestager.Entry] = [:]) async throws -> [JSONValue] {
-        let progress: @Sendable (AgentUploadProgress) -> Void = { [weak self] step in
-            Task { @MainActor in self?.emit(.promptUploading(promptID: promptID, step)) }
-        }
-
         var promptUpload: (@Sendable (LinkUpload.Payload, String) async throws -> AttachmentPrestager.Result)?
         if hub.supportsPromptUploads, let connection = hub.connection {
             let session = sessionID
             promptUpload = { payload, name in
                 try await Self.uploadPrompt(payload, name: name, sessionID: session, over: connection,
-                                            report: { progress($0) })
+                                            report: { _ in })
             }
         }
         return try await Self.promptBlocks(text: text, attachments: attachments, link: hub.macLink, cwd: directory,
-                                           macName: summary.macName, progress: progress, prestaged: prestaged,
+                                           macName: summary.macName, prestaged: prestaged,
                                            promptUpload: promptUpload)
     }
 
@@ -3545,7 +3452,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
 
     private func emit(_ event: AgentSessionEvent) {
         switch event {
-        case .clientError, .promptNotSent, .pendingSends, .historyLoading:
+        case .clientError, .promptNotSent, .historyLoading:
             // Not history: a later reader learns the load state from `events()` itself.
             break
         default:

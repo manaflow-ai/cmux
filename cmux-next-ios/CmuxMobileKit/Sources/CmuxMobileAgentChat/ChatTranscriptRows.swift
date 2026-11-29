@@ -51,9 +51,6 @@ struct ChatRow: Equatable, Identifiable, Sendable {
         /// An acpmux "who else is working on these files" call (`toolCallID`) as its card
         /// (`WhoElseCard`), in place of the tool row.
         case whoElse(String, WhoElseCall)
-        /// A finished turn's work under one "Worked for" line (`WorkedFold`), its rows drawn under
-        /// the line when it is open.
-        indirect case worked(WorkedFold)
     }
 
     /// The session line's text: "Session started …", or "Showing messages since …" when
@@ -86,8 +83,6 @@ struct ChatTurnContext: Equatable, Sendable {
     var nextPrompt: String?
     /// The tones the chat gave this turn's senders' sessions (`AgentTones`), by session id.
     var senderTones: [String: Int] = [:]
-    /// A finished turn folds its work under "Worked for" (`WorkedFold`).
-    var foldsWork = true
 }
 
 /// A turn's rows, built once per change to the turn.
@@ -145,7 +140,7 @@ final class ChatTranscriptBuilder {
     func lastParsedLines(_ messageID: String) -> Int? { parses[messageID]?.lastParsedLines }
 
     func build(turns: [AgentTurn], pendingPermission: PermissionRecord?, askOpen: Bool, permissionBarHidden: Bool,
-               earlierHistory: Bool = false, foldsWork: Bool = true) -> [ChatTurnRows] {
+               earlierHistory: Bool = false) -> [ChatTurnRows] {
         var out: [ChatTurnRows] = []
         out.reserveCapacity(turns.count)
         var followsActions = false
@@ -157,7 +152,7 @@ final class ChatTranscriptBuilder {
                                           followsActions: followsActions, askOpen: isLast && askOpen,
                                           choicesFor: isLast ? choicesFor : nil,
                                           nextPrompt: isLast ? nil : Self.reply(turns[index + 1].prompt),
-                                          senderTones: turnTones(turn), foldsWork: foldsWork)
+                                          senderTones: turnTones(turn))
             let rows: ChatTurnRows
             if let memo = memos[turn.id], memo.context == context, memo.turn == turn,
                !memo.waitsForDiff || memo.diffVersion == diffs.version {
@@ -239,9 +234,6 @@ final class ChatTranscriptBuilder {
         // Answer rows taken as they were from the last build (`blockRows`).
         var reused = 0
         let turnID = turn.id
-        // The turn's own rows keep the key they were first drawn under (a prompt shown as it was
-        // sent keeps its bubble when the Mac's id for the turn comes back).
-        let rowKey = turn.rowKey
         var nextGap = 16.0
         func add(_ id: String, _ kind: ChatRow.Kind, gap: Double? = nil) {
             rows.append(ChatRow(id: id, turnID: turnID, kind: kind, gap: gap ?? nextGap))
@@ -256,7 +248,7 @@ final class ChatTranscriptBuilder {
             var prompt = turn.prompt
             // A Chief subagent's first prompt: the Chief's view collapses to one line over the task.
             if turn.incoming == nil, let envelope = ChiefEnvelope(turn.prompt) {
-                rows.append(ChatRow(id: "cx-\(rowKey)", turnID: turnID, kind: .chiefContext(envelope.context, lines: envelope.lines), gap: gap))
+                rows.append(ChatRow(id: "cx-\(turnID)", turnID: turnID, kind: .chiefContext(envelope.context, lines: envelope.lines), gap: gap))
                 prompt = envelope.task
                 gap = 6
             }
@@ -268,7 +260,7 @@ final class ChatTranscriptBuilder {
                prompt.allSatisfy({ $0.isWhitespace || $0.isNewline }) {
                 nextGap = gap
             } else {
-                rows.append(ChatRow(id: "u-\(rowKey)", turnID: turnID,
+                rows.append(ChatRow(id: "u-\(turnID)", turnID: turnID,
                                     kind: turn.incoming.map { .incoming(Self.toned($0, context.senderTones), attachments: turn.attachments, at: turn.promptAt) }
                                         ?? .prompt(text: prompt, attachments: turn.attachments, at: turn.promptAt, isLast: context.isLast),
                                     gap: gap))
@@ -294,11 +286,6 @@ final class ChatTranscriptBuilder {
            case .message(_, let markdown) = turnRows[index], let ask = NextStepAsk.parse(markdown) {
             nextStep = (turnRows[index].id, ask)
         }
-        // A finished turn's work folds under "Worked for" (WorkedFold): the rows from here to the
-        // closing cards, but for the final reply (`replyRows`).
-        let workStart = rows.count
-        let finalReply = running ? nil : turnRows.lastIndex(where: { if case .message = $0 { true } else { false } })
-        var replyRows: Set<String> = []
         for (index, row) in turnRows.enumerated() {
             let isLastRow = index == turnRows.count - 1
             switch row {
@@ -327,7 +314,6 @@ final class ChatTranscriptBuilder {
                     nextGap = 10
                 }
                 blockRows[key] = BlockRows(messageID: messageID, turnID: turnID, firstGap: firstGap, rows: answerRows)
-                if index == finalReply { replyRows.formUnion(answerRows.map(\.id)) }
                 if let ask {
                     let answer = context.nextPrompt.map { ask.chosenAnswer($0) }
                     add("n-\(row.id)", .nextStep(ask, answer: answer, canAnswer: answer == nil && context.isLast))
@@ -363,53 +349,18 @@ final class ChatTranscriptBuilder {
                 add(row.id, .steer(message))
             }
         }
-        if !running, context.foldsWork {
-            // In order around a message that came in mid-turn (the Mac's default arm of
-            // turn-fold-steered, `in-order`): the turn's Worked for ends at a steer the agent went on
-            // working after, and the work after it folds under its own line below it, so the fold
-            // never pulls that work up above the steer (Leo, 2026-11-11: "it sort of, like, steals
-            // commands that came in ... and it just shunts them to the top"). A late steer
-            // (`TurnRow.lateSteersLast`) has no work after it and keeps the one fold.
-            var stretches: [(start: Int, steer: SteeredMessage?)] = [(workStart, nil)]
-            for index in workStart..<rows.count {
-                guard case .steer(let message) = rows[index].kind else { continue }
-                let after = rows[(index + 1)...]
-                if after.contains(where: { !replyRows.contains($0.id) && WorkedFold.folds($0.kind) }) {
-                    stretches.append((index + 1, message))
-                }
-            }
-            var end = rows.count
-            var stretchEnd: Date? = turn.endedAt
-            for stretch in stretches.reversed() {
-                // Each Worked for times its own stretch: from the turn's start or the steer that
-                // opened it, to the next steer or the turn's end.
-                let from = stretch.steer?.at ?? turn.startedAt
-                var seconds: TimeInterval?
-                if stretches.count == 1 {
-                    seconds = turn.duration
-                } else if let from, let stretchEnd {
-                    seconds = max(0, stretchEnd.timeIntervalSince(from))
-                }
-                stretchEnd = stretch.steer?.at
-                WorkedFold.fold(&rows, work: stretch.start..<end, keeping: replyRows, turnID: turnID,
-                                status: turn.status, seconds: seconds,
-                                rowID: stretch.steer.map { "\(WorkedFold.rowID(turnID: turnID))-\($0.promptID)" })
-                // The steer row that opened this stretch ends the one before it.
-                end = stretch.start - (stretch.steer == nil ? 0 : 1)
-            }
-        }
         if let wrapUp {
             let answer = wrapUp.question.isEmpty ? nil : context.nextPrompt.map { wrapUp.chosenAnswer($0) }
-            add("n-\(rowKey)", .nextStep(wrapUp, answer: answer, canAnswer: answer == nil && context.isLast))
+            add("n-\(turnID)", .nextStep(wrapUp, answer: answer, canAnswer: answer == nil && context.isLast))
         }
         if running, turnRows.needsWorkingIndicator, !context.askOpen {
-            add("w-\(rowKey)", .working(label: turn.retry?.label ?? "Working", since: turn.startedAt))
+            add("w-\(turnID)", .working(label: turn.retry?.label ?? "Working", since: turn.startedAt))
         }
         if !running {
             switch diffs.changeSet(for: turn) {
             case .some(.some(let changes)):
                 // The card's 4 pt top padding.
-                add("f-\(rowKey)", .editedFiles(changes), gap: nextGap + 4)
+                add("f-\(turnID)", .editedFiles(changes), gap: nextGap + 4)
             case .some(.none):
                 break
             case .none:
@@ -418,12 +369,12 @@ final class ChatTranscriptBuilder {
         }
         switch turn.status {
         case .cancelled:
-            add("x-\(rowKey)", .stopped)
+            add("x-\(turnID)", .stopped)
         case .failed:
-            add("x-\(rowKey)", .failed(prompt: turn.prompt, errorText: turn.errorText))
+            add("x-\(turnID)", .failed(prompt: turn.prompt, errorText: turn.errorText))
         case .completed:
             // The row's 44 pt targets reach 6 pt into the gap above, less its 2 pt top padding.
-            add("a-\(rowKey)", .actions(turn, isLast: context.isLast), gap: nextGap - 4)
+            add("a-\(turnID)", .actions(turn, isLast: context.isLast), gap: nextGap - 4)
         case .running:
             break
         }
@@ -437,7 +388,7 @@ enum ChatNativeEligibility {
     /// A kind with a native layout (math blocks need the web renderer).
     static func isCandidate(_ kind: ChatRow.Kind) -> Bool {
         switch kind {
-        case .sessionStart, .prompt, .thought, .tool, .toolGroup, .edit, .editedFiles, .actions, .worked: true
+        case .sessionStart, .prompt, .thought, .tool, .toolGroup, .edit, .editedFiles, .actions: true
         case .block(_, let block): if case .math = block.kind { false } else { true }
         default: false
         }
@@ -455,7 +406,6 @@ enum ChatNativeEligibility {
         case .tool(let call) where isSettling("tool-\(call.id)"): return false
         case .toolGroup(let calls, _) where isSettling("group-\(calls.first?.id ?? "")"): return false
         case .thought where isSettling("thought-\(row.id)"): return false
-        case .worked where isSettling(WorkedFold.key(turnID: row.turnID)): return false
         default: break
         }
         switch row.kind {
@@ -466,8 +416,6 @@ enum ChatNativeEligibility {
         case .tool(let call): return !call.hasImages && isOpen("tool-\(call.id)") != true
         case .toolGroup(let calls, _): return isOpen("group-\(calls.first?.id ?? "")") != true
         case .thought: return isOpen("thought-\(row.id)") == nil
-        // Open, it draws its rows in SwiftUI under the line (`WorkedForRow`).
-        case .worked: return isOpen(WorkedFold.key(turnID: row.turnID)) != true
         default: return true
         }
     }
