@@ -476,6 +476,37 @@ def preflight_web(event: dict, callees: dict, files: list[str] | None, start: li
     return (True, f"{why}: runs") if web else (False, f"{why}: skips")
 
 
+# The same-head rerun rule (same_head_carry) keeps a callee off by leaving it out of `start`, but pr-router.yml calls
+# the compile preflight on every head with no `start` gate: only `preflight_web` keeps its web job off. So a head the
+# land hands over again (ready-to-land re-added, marked ready, reopened) rebuilt the web bundles it had just built
+# green: 2-4 runner-min per event, three or four events per head (pr-router runs 2026-11-29 03:30Z..04:30Z,
+# ~/lane-scratch/ci100k/label-dedupe-1129.md). The rule already counts the preflight among the callees it keeps off
+# (SameHeadRerunTests); this makes that answer reach the web job. A tier-none head (route never reaches the rule for
+# it, though the preflight still runs) is asked on its own, with the same proof: every preflight job green, a minute
+# or more, its workflow file and pr-router.yml unchanged on the base since. Leo, 2026-11-21: "whatever we need to
+# cut, we cut. whatever we can reuse, we reuse."
+def preflight_same_head(event: dict, decided: tuple[str, str], callees: dict, same_head: set[str],
+                        candidates: set[str] | None, web: tuple[bool, str], carry=None) -> tuple[bool, str]:
+    """WEB (preflight_web's answer), turned off when the compile preflight passed at this exact head in an earlier
+    router run. SAME_HEAD/CANDIDATES: what main's same_head_carry answered and was asked; the preflight is read again
+    only when it was not asked there (a tier-none head). CARRY: same_head_carry (tests pass a fake)."""
+    if not web[0] or PREFLIGHT_CALLEE not in callees:
+        return web
+    why = (f"{SAME_HEAD_RERUN_REASON}: an earlier router run at this exact head built the web bundles green with "
+           f"this workflow file: skips ({FULL_CI} or ${SAME_HEAD_RERUN_VAR}=0 runs it)")
+    if PREFLIGHT_CALLEE in same_head:
+        return False, why
+    if candidates is not None and PREFLIGHT_CALLEE in candidates:
+        return web  # asked above and not proved: an earlier run was red, short, unread or a workflow moved
+    carry = carry or same_head_carry
+    asked = decided if decided[0] != "none" else ("pr", "the compile preflight runs at every tier")
+    try:
+        kept = carry(event, asked, callees, candidates={PREFLIGHT_CALLEE})
+    except Exception:  # noqa: BLE001 - the router routes more, never less, and never fails on it
+        return web
+    return (False, why) if PREFLIGHT_CALLEE in kept else web
+
+
 # The callee whose ios fast verdict (pr-pipeline.yml ios-fast-runner, ios-fast) a landing head on the affected tier
 # (head_tier.land_affected) still starts when it touches iOS: its table jobs are full-tier-only, so the hourly full
 # tier rule started nothing there and `cmux/ios-fast` posted a carried success with no iOS build behind it. 11-23 to
@@ -1097,8 +1128,8 @@ def main(argv: list[str]) -> int:
         # The same-head rerun rule: callees that passed in an earlier router run at this exact head stay off. Its
         # passes are this head's own, so it holds no land status (as the base merge rule's previous-head ones do).
         land_update = land_update_head(event, callees)
-        same_head = same_head_carry(event, decided, callees, candidates=same_head_candidates(
-            event, callees, files, decided, land_update, carried)) - carried
+        candidates = same_head_candidates(event, callees, files, decided, land_update, carried)
+        same_head = same_head_carry(event, decided, callees, candidates=candidates) - carried
         start, why = route(event, callees, files, decided=decided, land_update=land_update,
                            carried=carried, same_head=same_head)
         labels = head_tier.labels_of(event)
@@ -1116,7 +1147,9 @@ def main(argv: list[str]) -> int:
         held = (carried or rows) and not head_tier.full_rerun(decided)
         status = "pending" if status and held else status
         write_outputs(start, why, files, table, status, ios_status(event, files, start, status),
-                      ui_status(event, files), only, preflight_web(event, callees, files, start),
+                      ui_status(event, files), only,
+                      preflight_same_head(event, decided, callees, same_head, candidates,
+                                          preflight_web(event, callees, files, start)),
                       ios_fast_skip(files))
         return 0
     if mode == "check":
