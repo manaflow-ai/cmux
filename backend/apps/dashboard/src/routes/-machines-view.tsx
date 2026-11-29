@@ -71,7 +71,7 @@ export function MachinesView(p: MachinesViewProps) {
   const confirmText = (a: MachineAction): string => {
     if (a.kind === "resize") return t("confirm.resize", { name: a.machine.name ?? a.machine.id, size: formatMb(a.size.memory_mb ?? 0) })
     if (a.kind === "snapshot_delete") return t("confirm.snapshot_delete", { name: a.snapshot.name ?? a.snapshot.id })
-    if (a.kind === "restore") return ""
+    if (a.kind === "restore" || !("machine" in a)) return ""
     return t(a.kind === "archive_delete" ? "confirm.archive_delete" : "confirm.delete", { name: a.machine.name ?? a.machine.id })
   }
 
