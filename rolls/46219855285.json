@@ -1,0 +1,72 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46219855285",
+  "recorded_at": "2026-11-29T03:49:28Z",
+  "reason": "cmux-tui d79ce1e5b248 changes the image's cmux-tui (pinned 16a11ea44036)",
+  "dry_run": false,
+  "cmux_tui": "d79ce1e5b24861d967e7bdc47ef18355f5d8c356",
+  "fixes": [
+    {
+      "sha": "d0b2b87c48dda7c242726814cda3bb0f271136ce",
+      "mergedAt": "2026-11-29T02:46:57Z",
+      "subject": "cmux-rd bench: a lost key press counts at the wait bound (g2g_with_lost_ms: p99, p99.9, lost) (#66013)"
+    },
+    {
+      "sha": "06890fba5828f34858a37153683ca0593537f80c",
+      "mergedAt": "2026-11-29T02:46:41Z",
+      "subject": "acpmux: a turn-end reply arrives whole, from the turn that answers it (#65814)"
+    },
+    {
+      "sha": "56b9bcb9e019e522a5e3828ab52bab3634712609",
+      "mergedAt": "2026-11-28T18:45:23-08:00",
+      "subject": "acpmux: a chat's own task end wakes it once nothing can join it, not 5 min on (#65869) (#66239)"
+    },
+    {
+      "sha": "3b518470cdbb28fe29d9cae60e8fa801e5043fe8",
+      "mergedAt": "2026-11-28T18:41:16-08:00",
+      "subject": "fix(next): only the person looking at a chat clears its unread dot; the row dot is the tab's ring (#66264)"
+    },
+    {
+      "sha": "8b7267e9f060d601f90ed9d41fd95e17caddea41",
+      "mergedAt": "2026-11-29T02:34:28Z",
+      "subject": "acpmux auto pick: fix picking a host whose remote chain refuses every start: rank it after its peers, tell a start's own refusal from the host's, cap with no count after headroom, headroom needs RAM and load (#46365)"
+    },
+    {
+      "sha": "49aed61491cc68e80d8772947956d4f4fa08366b",
+      "mergedAt": "2026-11-29T02:34:25Z",
+      "subject": "base red fix: a sign-in's realm survives an extraInfo that comes after loadingFailed (#66092)"
+    },
+    {
+      "sha": "c7374503966ea0c235dddaff3c85a28540649be9",
+      "mergedAt": "2026-11-28T18:20:39-08:00",
+      "subject": "NEXT Cloud: a Claude setup-token chat keeps its sign-in through acpmux restarts, hibernation and forks (#57479)"
+    },
+    {
+      "sha": "653d2e6fdc64d9bb8afb4204cf67a0b21355c013",
+      "mergedAt": "2026-11-29T02:14:36Z",
+      "subject": "acpmux host update: a pushed build must still answer 30 s after its first answer (#64285)"
+    },
+    {
+      "sha": "debdf6e14366f42c14b24b5e3ada45d8f9e5e4cd",
+      "mergedAt": "2026-11-29T02:11:09Z",
+      "subject": "cmux-config watch: one inotify instance per process, shared by every watcher (#65980)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-29T03:49:28Z",
+    "snapshot_id": "sh-de41fe61803744e5968105f0c778ade8",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46219855285): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "3ca696f568bcac83a0fd4489214301e5a0539b1f",
+    "image": "cloud-native-auto-d79ce1e5-46219855285-1",
+    "revision": "ci-46219855285-1",
+    "at": "2026-11-29T03:49:28Z"
+  },
+  "rolled_back": false
+}
