@@ -72,6 +72,8 @@ async fn main() -> Result<()> {
     eprintln!("cmux-vmd: listening on {listen}, {} machines reattached", host.list().len());
     // The credential proxy (credproxy.rs): guests reach it on their gateway's host side, port
     // `--credproxy-port`; off unless a rules file is named.
+    // Owns the proxy's task; it lives as long as `main`.
+    let scope = cmux_scope::Scope::new("cmux-vmd credproxy");
     if let Some(path) = credproxy_rules {
         let proxy = cmux_vmd::credproxy::Proxy::new(cmux_vmd::credproxy::Rules::load(&path)?)?;
         let addr = std::net::SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 0], credproxy_port));
@@ -79,7 +81,7 @@ async fn main() -> Result<()> {
             tokio::net::TcpListener::bind(addr).await.with_context(|| format!("bind {addr}"))?;
         cmux_vmd::net::allow_guest_port(credproxy_port).await?;
         eprintln!("cmux-vmd: credential proxy on guest port {credproxy_port} ({})", path.display());
-        tokio::spawn(async move {
+        scope.spawn_named("credproxy", async move {
             if let Err(e) = cmux_vmd::credproxy::serve(l, proxy).await {
                 eprintln!("cmux-vmd: credential proxy stopped: {e:#}");
             }
