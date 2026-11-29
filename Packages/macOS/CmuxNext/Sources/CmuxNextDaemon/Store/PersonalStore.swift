@@ -63,6 +63,7 @@ public final class PersonalStore {
                     ? (offsets[Self.orderKey($0)] ?? .max) < (offsets[Self.orderKey($1)] ?? .max)
                     : $0.index < $1.index
             }
+            workspaceOrderBySession = Dictionary(grouping: workspaceOrder, by: \.sessionID)
         }
     }
     /// Per-terminal themes, keyed `session_id` then terminal key.
@@ -83,6 +84,9 @@ public final class PersonalStore {
     /// `workspaces` by personal position, sorted once when the list is set: the sidebar's pass reads it on every run
     /// instead of sorting every personal row of every session each time.
     @ObservationIgnored private var workspaceOrder: [PersonalWorkspace] = []
+    /// `workspaceOrder` split by session (each keeps its personal order), built with it: a machine's sidebar order walks its own
+    /// rows, not every row of every machine (580 machines x every row was Leo's NIGHTLY main thread, 2026-11-29).
+    @ObservationIgnored private var workspaceOrderBySession: [String: [PersonalWorkspace]] = [:]
     /// `sessions` by id, rebuilt when the list is set.
     @ObservationIgnored private var sessionIndex: [String: SessionRecord] = [:]
     /// `sessionIcons` by id, rebuilt when the list is set.
@@ -194,6 +198,12 @@ public final class PersonalStore {
     public var workspacesInOrder: [PersonalWorkspace] {
         _ = workspaces
         return workspaceOrder
+    }
+
+    /// `session`'s rows by personal position: `workspacesInOrder` filtered to that session, without walking the other sessions' rows.
+    public func workspacesInOrder(session: String) -> [PersonalWorkspace] {
+        _ = workspaces
+        return workspaceOrderBySession[session] ?? []
     }
 
     /// The final personal index (`workspace.place`) that puts the row of `key` on `session` right after the last row of
