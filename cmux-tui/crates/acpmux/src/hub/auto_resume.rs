@@ -299,7 +299,10 @@ fn split_attempt(prompt_id: &str) -> (&str, usize) {
 /// [`super::turn_errors::resume_cause`]. It says when it was cut (its `lastTurn.endedAt`)
 /// and that the chat was paused until now: "You were paused because X at T; continue".
 pub(super) fn continue_text_for(session: &Session, error: &str, reason: &str) -> String {
-    let cut_at = session.meta().last_turn.as_ref().and_then(|t| t.get("endedAt")?.as_u64());
+    let cut_at = session
+        .read_meta(|m| m.last_turn.clone())
+        .as_ref()
+        .and_then(|t| t.get("endedAt")?.as_u64());
     continue_text_at(error, reason, cut_at, super::now_ms())
 }
 
@@ -574,7 +577,11 @@ pub(super) fn still_cut(session: &Session, cut_turn: &str) -> bool {
 pub(super) fn still_cut_by(session: &Session, cut_turn: &str, rate_held: bool) -> bool {
     session.turn().is_none()
         && (rate_held || session.queue().iter().all(|q| q.aside()))
-        && session.meta().last_turn.as_ref().and_then(|t| t.get("turnId")).and_then(Value::as_str)
+        && session
+            .read_meta(|m| m.last_turn.clone())
+            .as_ref()
+            .and_then(|t| t.get("turnId"))
+            .and_then(Value::as_str)
             == Some(cut_turn)
 }
 
@@ -998,7 +1005,7 @@ impl Hub {
             };
             let attempt = done + 1;
             let now = super::now_ms();
-            let limits = session.meta().usage_limits;
+            let limits = session.read_meta(|m| m.usage_limits.clone());
             let reset = reset_hint::reset_at(&error, limits.as_ref(), now);
             let reset = jittered_reset(reason, reset, now, &format!("{}#{index}", session.id))
                 .max(not_before);
@@ -1105,7 +1112,7 @@ impl Hub {
     /// keep its row, hear the decision (Codex review: a peer's row kept saying deciding).
     /// `why`: `stopped`, `off` (`autoResumeDelaysMs` is `[]`) or `not_retried`.
     fn settled_unretried(&self, session: &Session, turn_id: &str, why: &str) {
-        let last = session.meta().last_turn;
+        let last = session.read_meta(|m| m.last_turn.clone());
         let deciding = last.as_ref().is_some_and(|t| {
             let field = |key: &str| t.get(key).and_then(Value::as_str);
             let error = field("errorText").unwrap_or_default();
