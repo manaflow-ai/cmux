@@ -48,7 +48,10 @@ case "$kind" in
     echo "forward $fwd" >> "$log"
     i=0; while [ ! -S "$fwd" ] && [ $i -lt 250 ]; do sleep 0.02; i=$((i+1)); done
     exit 0 ;;
-  tunnel) echo tunnel >> "$log"; exec cat ;;
+  tunnel)
+    # The first `-W` to a host logs in and becomes its master, as real ssh's does.
+    if [ -n "$cp" ] && [ ! -e "$cp" ]; then sleep 0.3; echo login >> "$log"; : > "$cp"; fi
+    echo tunnel >> "$log"; exec cat ;;
 esac
 echo read >> "$log"
 "#,
@@ -111,7 +114,7 @@ echo read >> "$log"
 }
 
 /// `STREAMS` streams to the one host at once, each held open, as the link and its path probes
-/// hold theirs; returns how many hold an ssh process of their own.
+/// hold theirs, with what carries each.
 async fn open_all(peer: &Arc<Peer>) -> (Vec<super::Tunnel>, Vec<crate::peer::carriers::BoxDuplex>) {
     let opens = (0..STREAMS).map(|_| {
         let peer = peer.clone();
@@ -179,7 +182,9 @@ async fn a_forward_the_master_refuses_falls_back_to_w() {
     let fake = Fake::new();
     let peer = fake.peer("sc-refused", fake.mux(true));
     let (carrier, mut stream, _, _) = peer.spawn_tunnel().await.unwrap();
-    assert!(carrier.expect("a carrier").is_process());
+    // Held: dropping it ends its `-W` process.
+    let carrier = carrier.expect("a carrier");
+    assert!(carrier.is_process());
     echoes(&mut stream).await;
     assert_eq!(fake.lines("tunnel"), 1);
 }
