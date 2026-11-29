@@ -86,3 +86,23 @@ describe("each fault's resume facts", () => {
     expect(resumeText({ drop_at: "step 34 of 100 (seq 40)", acked_seq: 40, replays: [] })).toContain("replayed no re-attach")
   })
 })
+
+describe("ChatClient phase line", () => {
+  it("prints the guest's own start split from the answer's timings_ms", async () => {
+    const d = fakeDaemon({ ok: true, data: { session: "sess", timings_ms: { keyed_gate: 3, acpmux_connect: 40, checks: 12, session_new: 1100, settle: 5, bind: 2, total: 1170, acpmux_started: false } } })
+    const chat = new ChatClient(ctx, d.make)
+    await chat.openTab("claude")
+    await chat.startAttached("claude")
+    expect(chat.phaseLine()).toMatch(/^phases: dial \d+, identify \d+, workspace \d+, tab \d+, start \d+, attach \d+ ms; guest start: keyed_gate 3, acpmux_connect 40, checks 12, session_new 1100, settle 5, bind 2, total 1170 ms$/)
+    chat.stop()
+  })
+
+  it("an answer with no timings_ms leaves the line as before", async () => {
+    const d = fakeDaemon()
+    const chat = new ChatClient(ctx, d.make)
+    await chat.openTab("claude")
+    await chat.startAttached("claude")
+    expect(chat.phaseLine()).not.toContain("guest start")
+    chat.stop()
+  })
+})
