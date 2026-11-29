@@ -159,6 +159,8 @@ mod wire;
 mod workload;
 #[cfg(target_os = "linux")]
 mod x11;
+#[cfg(all(feature = "link", target_os = "linux"))]
+mod x11_fit;
 #[cfg(target_os = "linux")]
 mod x11_clipboard;
 #[cfg(target_os = "linux")]

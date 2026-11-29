@@ -83,6 +83,9 @@ pub struct OfferInputs {
     pub customize: Customize,
     /// `ultra`, or None for Balanced (no line).
     pub encode_profile: Option<String>,
+    /// The pane in pixels and its backing scale (`a=cmux-rd-view-size`): a Linux host sizes its
+    /// own virtual display to it.
+    pub view_size: Option<cmux_rd_proto::rd_doc::ViewSize>,
 }
 
 impl Default for OfferInputs {
@@ -94,6 +97,7 @@ impl Default for OfferInputs {
             max_fps: None,
             customize: Customize::default(),
             encode_profile: None,
+            view_size: None,
         }
     }
 }
@@ -116,6 +120,7 @@ pub fn make_offer(
     };
     customize(&mut doc, inputs.customize);
     doc.encode_profile.clone_from(&inputs.encode_profile);
+    doc.view_size = inputs.view_size;
     doc.display_id = if wanted_display.is_none() { linked_display } else { None };
     (doc, wish)
 }

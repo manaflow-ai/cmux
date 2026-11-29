@@ -49,6 +49,7 @@ mod machine;
 mod serving;
 mod setup;
 pub(crate) use setup::agent_display_xauthority;
+pub(crate) use setup::VIRTUAL_DISPLAY_ENV;
 pub(crate) mod stack_login;
 mod status_json;
 
