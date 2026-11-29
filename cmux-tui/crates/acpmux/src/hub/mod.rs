@@ -82,6 +82,7 @@ pub(crate) mod clone_boot;
 mod closed_rows;
 #[cfg(unix)]
 mod closed_tmp;
+mod mcp_swap;
 pub(crate) mod cloud_offload;
 pub mod cmux_tools_answer;
 mod cold_archive;
@@ -1567,6 +1568,8 @@ pub struct Hub {
     pub(super) stopping: AtomicBool,
     /// Held by one idle reaper pass; shutdown waits for it after `stopping`.
     pub(super) idle_pass: Mutex<()>,
+    /// What each live chat's last MCP swap look found (`mcp_swap.rs`).
+    pub(super) mcp_swap_seen: StdMutex<HashMap<String, mcp_swap::SwapSeen>>,
     /// Hidden pre-created sessions for instant harness switches (`pool/`).
     pub(super) pool: Arc<pool::PoolState>,
     /// The merged asking-mode table for Web connections (`web_control.rs`).
@@ -2107,6 +2110,7 @@ impl Hub {
             paused_fs,
             stopping: AtomicBool::new(false),
             idle_pass: Mutex::new(()),
+            mcp_swap_seen: StdMutex::new(HashMap::new()),
             pool: Arc::new(pool::PoolState::new()),
             web_modes: StdMutex::new(Default::default()),
             trust_gate: StdMutex::new(None),
