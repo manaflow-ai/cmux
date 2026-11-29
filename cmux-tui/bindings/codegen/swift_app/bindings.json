@@ -193,6 +193,24 @@
             }
           },
           "response": "hand-written"
+        },
+        "record-notification-delivery": {
+          "name": "RecordNotificationDeliveryRequest",
+          "doc": [
+            "`record-notification-delivery {notification, desktop, reason?}`: what the app did with a notice's banner",
+            "(`shown` or `suppressed`, and why), which `list-notifications` returns as the row's `delivery`."
+          ],
+          "order": [
+            "notification",
+            "desktop",
+            "reason"
+          ],
+          "fields": {
+            "notification": {
+              "type": "NotificationID"
+            }
+          },
+          "response": "JSONValue"
         }
       },
       "objects": {
@@ -3493,6 +3511,27 @@
           },
           "response": "ConversationCreated"
         },
+        "conversation-history": {
+          "name": "ConversationHistoryRequest",
+          "doc": [
+            "`conversation-history`: up to `limit` (1...500) messages before `beforeSeq`, ascending."
+          ],
+          "order": [
+            "conversation",
+            "before_seq",
+            "limit"
+          ],
+          "fields": {
+            "limit": {
+              "type": "Int",
+              "clamp": {
+                "minimum": 1,
+                "maximum": 500
+              }
+            }
+          },
+          "response": "ConversationHistory"
+        },
         "conversation-link-resolve": {
           "name": "ConversationLinkResolveRequest",
           "doc": [
@@ -3533,6 +3572,26 @@
               "type": "Int"
             }
           }
+        },
+        "conversation-snapshot": {
+          "name": "ConversationSnapshotRequest",
+          "doc": [
+            "`conversation-snapshot`: the head and the newest `tail` messages (1...500)."
+          ],
+          "order": [
+            "conversation",
+            "tail"
+          ],
+          "fields": {
+            "tail": {
+              "type": "Int",
+              "clamp": {
+                "minimum": 1,
+                "maximum": 500
+              }
+            }
+          },
+          "response": "ConversationSnapshot"
         },
         "conversation-thread": {
           "name": "ConversationThreadRequest",

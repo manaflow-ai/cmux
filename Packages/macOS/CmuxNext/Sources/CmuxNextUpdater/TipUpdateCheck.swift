@@ -115,9 +115,10 @@ final class TipUpdateCheck {
         switch updater.flow.phase {
         case .hidden, .note: return true
         // A found update waiting on its ask reads on, unless it is the person's own check's card
-        // on screen right now (hidden by its Hide, it reads on like any other).
+        // on screen right now (hidden by its Hide, it reads on like any other). A background check's
+        // Notify Only card reads on too, so a newer build replaces it (cmux#66319).
         case .available:
-            if case .available? = updater.card { return false }
+            if updater.flow.userAsked, case .available? = updater.card { return false }
             return true
         case .checking, .downloading, .ready, .installing: return false
         }
