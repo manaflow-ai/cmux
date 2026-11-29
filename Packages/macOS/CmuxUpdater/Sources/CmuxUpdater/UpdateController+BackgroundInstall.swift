@@ -173,26 +173,24 @@ extension UpdateController {
         set { driver.downloadsInBackground = newValue }
     }
 
-    /// Whether installing an update needs an administrator's password (``UpdateInstallAuthorization``, for the
-    /// host bundle): such an update never downloads with no one asking.
-    public var installNeedsPassword: Bool { driver.installNeedsPassword() }
-
     /// Downloads the update that waits for the user; it then stages like a background download.
     /// `byPerson`: the person asked for it (a click, a command). Without one (downloads came on, a
     /// pulled build's replacement) an update whose install needs an administrator's password keeps
     /// waiting for a click: Sparkle's password dialog holds the main thread with nobody to answer it
-    /// (``UpdateInstallAuthorization``).
-    public func acceptAvailableUpdate(byPerson: Bool) {
-        guard case .updateAvailable(let available) = model.state, !available.reply.isConsumed else { return }
+    /// (``UpdateInstallAuthorization``). Returns true only then: the update waits for a click.
+    @discardableResult
+    public func acceptAvailableUpdate(byPerson: Bool) -> Bool {
+        guard case .updateAvailable(let available) = model.state, !available.reply.isConsumed else { return false }
         if driver.refusesBuild?(available.appcastItem.versionString) == true {
             log.append("not downloading \(available.appcastItem.versionString): the host refuses it")
-            return
+            return false
         }
         if !byPerson, driver.installNeedsPassword() {
             log.append("not downloading \(available.appcastItem.versionString) by itself: installing it needs an administrator's password; it waits for a click")
-            return
+            return true
         }
         driver.acceptInBackground(available)
+        return false
     }
 
     /// Sparkle's automatic-check schedule (the `SU*` keys; Sparkle persists them and restarts

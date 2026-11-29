@@ -176,7 +176,7 @@ extension UpdaterService {
             stagedRefresh.beforeInstall(updater: self) { [weak self] in self?.installStagedNow() }
         case .download:
             log.append("gate: downloading the available update")
-            if let acceptAvailableByPerson { acceptAvailableByPerson() } else { acceptAvailable() }
+            _ = acceptAvailable(true)
         case .quit:
             break
         }
@@ -397,7 +397,7 @@ extension UpdaterService {
         // were off downloads now instead of waiting for a click (the driver's own state decides; a
         // no-op when none waits). On the build the person picked it keeps waiting for their click (#36419),
         // unless the organization requires it.
-        if resumed && (required || !runsPickedBuild) { acceptAvailable() }
+        if resumed && (required || !runsPickedBuild) { _ = acceptAvailable(false) }
     }
 
     /// Follows the link's Low Data Mode and cost (path events, no polling). Until the first path

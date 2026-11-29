@@ -110,7 +110,7 @@ import Testing
         }
         #expect(available.reply.isConsumed == false)
         // Downloads coming on later (the settings loaded, a pulled build) do not download it either.
-        harness.controller.acceptAvailableUpdate(byPerson: false)
+        #expect(harness.controller.acceptAvailableUpdate(byPerson: false), "an automatic accept did not say the update waits for a click")
         #expect(found.choice == nil, "an automatic accept downloaded an update that needs a password to install")
         harness.controller.acceptAvailableUpdate(byPerson: true)
         #expect(found.choice == .install, "a click must still install it (the person answers the password dialog)")
