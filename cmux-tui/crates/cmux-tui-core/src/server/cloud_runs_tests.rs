@@ -396,3 +396,30 @@ fn a_child_names_the_app_socket_never_the_daemons() {
     assert_eq!(args, ["--json", "--app-socket", "/tmp/app.sock"].map(std::ffi::OsString::from));
     assert_eq!(leading_args(None), [std::ffi::OsString::from("--json")]);
 }
+
+/// A chat's work machine (cmux-platform `CloudDO.startWorkMachine`) has its agent machine's
+/// title and is made after it; only the agent machine's delete takes the other with it. Listed
+/// first, the work machine alone was deleted (or waited on) while the agent machine stayed. The
+/// cleanup deletes the one made first, then the next pass the one left.
+#[test]
+fn a_run_machine_and_its_same_titled_work_machine_are_both_deleted_agent_first() {
+    let mut work = listed("m-work", NAME, "running");
+    work["created_at"] = json!("2026-11-09T00:05:00Z");
+    let agent = listed("m-agent", NAME, "running");
+    let both = list(true, Some("u1"), Some("t1"), json!([work.clone(), agent]), json!([]));
+    assert_eq!(judge(&both, NAME, None, U1_T1), Judgement::Kill("m-agent".into()));
+    // The Run's own id goes first, whatever was made first.
+    assert_eq!(judge(&both, NAME, Some("m-work"), U1_T1), Judgement::Kill("m-work".into()));
+    // One being deleted never holds the other.
+    let mut deleting = listed("m-agent", NAME, "deleting");
+    deleting["created_at"] = json!("2026-11-08T00:00:00Z");
+    let held =
+        list(true, Some("u1"), Some("t1"), json!([deleting.clone(), work.clone()]), json!([]));
+    assert_eq!(judge(&held, NAME, None, U1_T1), Judgement::Kill("m-work".into()));
+    // The work machine left after the agent machine's delete is the next pass's.
+    let left = list(true, Some("u1"), Some("t1"), json!([work]), json!([]));
+    assert_eq!(judge(&left, NAME, None, U1_T1), Judgement::Kill("m-work".into()));
+    // Only machines being deleted: wait on them.
+    let only = list(true, Some("u1"), Some("t1"), json!([deleting]), json!([]));
+    assert!(matches!(judge(&only, NAME, None, U1_T1), Judgement::Wait(_)));
+}
