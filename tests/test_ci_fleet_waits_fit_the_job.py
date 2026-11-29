@@ -106,7 +106,8 @@ class FleetWaitsFitTheJob(unittest.TestCase):
             fleet = next(i for i, s in enumerate(steps) if CALL.search(s.get("run") or ""))
             self.assertLess(clock, fleet, job)
             self.assertIn("JOB_STARTED_AT=$(date +%s)", steps[clock]["run"])
-            self.assertIn("timeout -s TERM", steps[fleet]["run"], job)
+            # The wait is bounded, TERM first: GNU timeout on Linux, scripts/ci/timeout.sh where runs-on can be a Mac (#68328).
+            self.assertRegex(steps[fleet]["run"], r"timeout -s TERM|scripts/ci/timeout\.sh --kill-after=", job)
 
 
 class FfiSeedMacBuildsWarm(unittest.TestCase):
