@@ -87,6 +87,121 @@ proptest! {
     }
 }
 
+#[derive(Clone, Debug)]
+enum Op {
+    Record { page: u8, title: Option<u8>, agent: bool },
+    Title { page: u8, title: u8 },
+    Remove { pick: usize },
+    Restore { pick: usize },
+    RemoveHost { host: u8 },
+    Prune { keep: usize, retention_s: u16 },
+    Summaries,
+}
+
+fn op() -> impl Strategy<Value = Op> {
+    prop_oneof![
+        8 => (0..9_u8, prop::option::of(0..4_u8), prop::bool::weighted(0.25))
+            .prop_map(|(page, title, agent)| Op::Record { page, title, agent }),
+        2 => (0..9_u8, 0..4_u8).prop_map(|(page, title)| Op::Title { page, title }),
+        3 => any::<usize>().prop_map(|pick| Op::Remove { pick }),
+        2 => any::<usize>().prop_map(|pick| Op::Restore { pick }),
+        1 => (0..3_u8).prop_map(|host| Op::RemoveHost { host }),
+        1 => (0..40_usize, any::<u16>()).prop_map(|(keep, retention_s)| Op::Prune { keep, retention_s }),
+        2 => Just(Op::Summaries),
+    ]
+}
+
+const BASE_MS: i64 = 1_700_000_000_000;
+
+fn url(page: u8) -> String {
+    format!("https://h{}.example/{page}", page % 3)
+}
+
+/// Applies `ops`, each visit at a distinct time out of id order (`offset_ms` under a second keeps
+/// a second pass's times distinct from the first's), checking the sums against the
+/// oracle after every one.
+fn apply_checked(store: &VisitStore, ops: &[Op], offset_ms: i64) -> Result<(), TestCaseError> {
+    let mut backups = Vec::new();
+    for (n, op) in ops.iter().enumerate() {
+        let backup = format!("b{n}");
+        match op {
+            Op::Record { page, title, agent } => {
+                store
+                    .record(&NewVisit {
+                        url: url(*page),
+                        title: title.map(|t| if t == 0 { String::new() } else { format!("T{t}") }),
+                        tab: None,
+                        actor: agent.then_some(VisitActor::Agent { session_id: None }),
+                        at_ms: BASE_MS + offset_ms + ((n as i64 * 7_919) % 10_007) * 1_000,
+                    })
+                    .unwrap();
+            }
+            Op::Title { page, title } => {
+                store.update_title(&url(*page), &format!("U{title}")).unwrap();
+            }
+            Op::Remove { pick } => {
+                let ids: Vec<i64> =
+                    store.visits("", None, usize::MAX).unwrap().iter().map(|v| v.id).collect();
+                if !ids.is_empty() {
+                    store.remove_visit(ids[pick % ids.len()], &backup).unwrap();
+                    backups.push(backup);
+                }
+            }
+            Op::Restore { pick } => {
+                if !backups.is_empty() {
+                    let backup = backups.remove(pick % backups.len());
+                    store.restore(&backup).unwrap();
+                }
+            }
+            Op::RemoveHost { host } => {
+                store.remove_host(&format!("h{host}.example"), &backup).unwrap();
+                backups.push(backup);
+            }
+            Op::Prune { keep, retention_s } => {
+                store
+                    .prune_to(BASE_MS + 10_007_000, i64::from(*retention_s) * 1_000, *keep)
+                    .unwrap();
+            }
+            Op::Summaries => {}
+        }
+        for limit in [0, 1, 3, usize::MAX] {
+            prop_assert_eq!(
+                store.summaries(limit).unwrap(),
+                summaries_oracle(store, limit),
+                "after {:?}",
+                op
+            );
+        }
+    }
+    Ok(())
+}
+
+proptest! {
+    /// `url_stats` (trigger-kept, stale rows summed again on read) answers what the `GROUP BY`
+    /// over the log answers, after every record, retitle, remove, restore, host removal and
+    /// prune; and a log from before it (schema 6) builds the same on its first open.
+    #[test]
+    fn url_stats_match_the_group_by_through_every_write(
+        ops in prop::collection::vec(op(), 0..60),
+    ) {
+        let store = VisitStore::open_in_memory().unwrap();
+        apply_checked(&store, &ops, 0)?;
+        store
+            .connection
+            .execute_batch(
+                "DROP TRIGGER url_stats_insert; DROP TRIGGER url_stats_delete;
+                 DROP TRIGGER url_stats_update; DROP TABLE url_stats;
+                 PRAGMA user_version = 6;",
+            )
+            .unwrap();
+        let store = VisitStore::prepare(store.connection).unwrap();
+        for limit in [0, 1, 3, usize::MAX] {
+            prop_assert_eq!(store.summaries(limit).unwrap(), summaries_oracle(&store, limit));
+        }
+        apply_checked(&store, &ops, 3)?;
+    }
+}
+
 /// Before -> after in one harness: the omnibox seed (`history.visit.summaries`, limit 5000) of a
 /// file-backed profile at 10k and 100k visits (the per-profile cap), one URL per ten visits.
 /// Measured (fastest of 15 on a busy 32-core VM): 10k 9.2 ms -> 3.0 ms; 100k 303 ms -> 34 ms;

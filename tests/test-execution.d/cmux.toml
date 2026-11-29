@@ -23,6 +23,11 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_code_mode_packed.py"
 
 [[test]]
+path = "tests/test_cmux_config_ring.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_config_ring.py"
+
+[[test]]
 path = "tests/test_cmux_duress_workflow.py"
 lane = "linux-guard"
 
@@ -154,6 +159,10 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 
 [[test]]
 path = "tests/test_cmux_next_fast_gates.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cmux_next_fast_tier_seed_coalesce.py"
 lane = "linux-guard"
 
 [[test]]
@@ -572,6 +581,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_tui_tree_request_rerun.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cmux_tui_tree_request_waits_out_limit.py"
 lane = "linux-guard"
 
 [[test]]
