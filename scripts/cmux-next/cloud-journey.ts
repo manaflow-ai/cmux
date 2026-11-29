@@ -7471,11 +7471,12 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       const warmAt = Date.now();
       try {
         const r = await exec(
-          `cmux machine keep-warm --hours 1 --for "cloud journey" --json 2>&1; echo; cmux machine keep-warm --hours 0 --for "cloud journey" --json 2>&1`,
+          // The guest's own cmux-tui (GUEST): the image has no `cmux` on PATH (run 46290987152).
+          `${GUEST}"$c" machine keep-warm --hours 1 --for "cloud journey" --json 2>&1; echo; "$c" machine keep-warm --hours 0 --for "cloud journey" --json 2>&1`,
         );
         const out = r.stdout.trim();
         const outcomes = [...out.matchAll(/"outcome"\s*:\s*"([a-z_]+)"/g)].map((m) => m[1]);
-        if (/usage: cmux machine keep-warm|unknown (command|subcommand)/i.test(out) && outcomes.length === 0)
+        if (/usage: cmux(-tui)? machine keep-warm|unknown (command|subcommand)/i.test(out) && outcomes.length === 0)
           J.record({ step: KEEP_WARM_STEP, status: "skip", ms: Date.now() - warmAt, detail: `not on this image: ${out.slice(0, 200)}` });
         else if (outcomes[0] === "kept" && outcomes[1] === "ended")
           J.record({ step: KEEP_WARM_STEP, status: "pass", ms: Date.now() - warmAt, detail: `kept 1 h, then ended: ${out.replace(/\s+/g, " ").slice(0, 300)}` });
