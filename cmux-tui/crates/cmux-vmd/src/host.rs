@@ -29,7 +29,7 @@ use serde_json::json;
 use crate::net::{self, Egress, Slot};
 mod capacity;
 use crate::proto::{GuestRequest, GuestResponse};
-use crate::{cmd, fc, jail, vsock};
+use crate::{cmd, console, fc, jail, vsock};
 use capacity::contract_capacity;
 
 #[derive(Debug)]
@@ -278,6 +278,9 @@ pub const IDLE_PAUSE_LABEL: &str = "cmux.vmd/idle-pause-seconds";
 
 /// How often the idle-pause sweep looks.
 const IDLE_SWEEP: Duration = Duration::from_secs(1);
+/// How often each console.log is cut back under [`console::MAX`]; a serial console writes far
+/// less than that cap in this time.
+const CONSOLE_SWEEP: Duration = Duration::from_millis(500);
 
 /// One guest call counted in flight until it drops, then the machine's activity time.
 struct InFlight<'a> {
@@ -484,6 +487,28 @@ impl Host {
                 tick.tick().await;
                 let Some(host) = weak.upgrade() else { return };
                 host.pause_idle(Instant::now()).await;
+            }
+        });
+        let weak = Arc::downgrade(&host);
+        host.scope.spawn_until_cancelled("console-cap", async move {
+            let mut tick = tokio::time::interval(CONSOLE_SWEEP);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tick.tick().await;
+                let Some(host) = weak.upgrade() else { return };
+                let logs: Vec<PathBuf> = {
+                    let ids: Vec<String> = host.lock_state().machines.keys().cloned().collect();
+                    ids.iter().map(|id| host.machine_dir(id).join("console.log")).collect()
+                };
+                drop(host);
+                let _ = tokio::task::spawn_blocking(move || {
+                    for log in logs {
+                        if let Err(e) = console::trim(&log, console::MAX, console::KEEP) {
+                            eprintln!("cmux-vmd: capping {} failed: {e}", log.display());
+                        }
+                    }
+                })
+                .await;
             }
         });
         Ok(host)
@@ -754,7 +779,7 @@ impl Host {
         vcpus: u8,
         mem_mib: u32,
     ) -> Result<u32> {
-        let log = std::fs::File::create(dir.join("console.log"))?;
+        let log = console::open(&dir.join("console.log"))?;
         let api_arg = match self.cfg.jail {
             Some(_) => "run/api.sock",
             None => "api.sock",
@@ -1616,8 +1641,7 @@ impl Host {
 }
 
 fn tail(path: &Path, max: usize) -> String {
-    let b = std::fs::read(path).unwrap_or_default();
-    String::from_utf8_lossy(b.get(b.len().saturating_sub(max)..).unwrap_or_default()).into_owned()
+    console::tail(path, max)
 }
 
 #[cfg(test)]

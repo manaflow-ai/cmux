@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
-use crate::proto::{GUEST_AGENT_PORT, GuestRequest, GuestResponse, MAX_FRAME};
+use crate::proto::{FRAME_PREALLOC, GUEST_AGENT_PORT, GuestRequest, GuestResponse, frame_len};
 
 /// Send `req` to the guest agent behind `vsock_uds` and wait up to `timeout` for its reply.
 pub async fn request(
@@ -33,14 +33,16 @@ async fn request_inner(vsock_uds: &Path, req: &GuestRequest) -> Result<GuestResp
     let len = u32::try_from(body.len()).context("request too large")?;
     stream.get_mut().write_all(&len.to_be_bytes()).await?;
     stream.get_mut().write_all(&body).await?;
+    // The guest is not trusted: its reply is capped per operation, and the buffer grows only as
+    // bytes arrive, so a length prefix alone allocates nothing.
     let mut len = [0u8; 4];
     stream.read_exact(&mut len).await?;
-    let len = u32::from_be_bytes(len) as usize;
-    if len > MAX_FRAME {
-        bail!("guest reply of {len} bytes is over the frame limit");
+    let len = frame_len(len, req.reply_limit()).context("guest reply")?;
+    let mut body = Vec::with_capacity(len.min(FRAME_PREALLOC));
+    (&mut stream).take(len as u64).read_to_end(&mut body).await?;
+    if body.len() != len {
+        bail!("guest reply cut short: {} of {len} bytes", body.len());
     }
-    let mut body = vec![0u8; len];
-    stream.read_exact(&mut body).await?;
     Ok(serde_json::from_slice(&body)?)
 }
 
