@@ -97,6 +97,51 @@ describe("roomUnder", () => {
     expect(opened.trayHold).toBe(80);
   });
 
+  test("trayHold: a hat line that comes and goes on its own moves no row after it first came (issue 66758)", () => {
+    // The hat (one 30 px line) is in the stack and the room took it: the stack is 230, its room 250.
+    const withHat = { dockTray: 30, dockSpace: 230, dockRoom: 250 };
+    const shown = roomUnder(
+      pass({ ...withHat, lineLast: true, bases: { tray: 30, trayToggled: false, card: 100, cardRest: 0, notice: 0 } }),
+    );
+    expect(shown.room).toBe(250);
+    // The command ends and the hat goes: its room stays under the last row (nothing drops 30 px).
+    const went = roomUnder(
+      pass({
+        dockTray: 0,
+        dockSpace: 200,
+        dockRoom: 220,
+        lineLast: true,
+        bases: { ...shown.next.bases, trayToggled: false, cardRest: 0 },
+      }),
+    );
+    expect(went.trayHold).toBe(-30);
+    expect(went.total).toBe(shown.total);
+    expect(went.next.heldRoom).toBe(250);
+    // The next command runs and the hat comes back into that room: nothing rises either.
+    const back = roomUnder(
+      pass({ ...withHat, lineLast: true, bases: { ...went.next.bases, trayToggled: false, cardRest: 0 } }),
+    );
+    expect(back.trayHold).toBe(0);
+    expect(back.total).toBe(shown.total);
+    // Rows that grow fill the room the hat left, so the content's end stays where it was drawn.
+    const filled = roomUnder(
+      pass({
+        dockTray: 0,
+        dockSpace: 200,
+        dockRoom: 220,
+        rowsGrew: 12,
+        rowsHeight: 1012,
+        bases: { ...went.next.bases, trayToggled: false, cardRest: 0 },
+      }),
+    );
+    expect(filled.trayHold).toBe(-18);
+    expect(filled.total).toBe(shown.total);
+    // Scrolled up or on another chat, nothing is held for it.
+    const leftBases = { ...shown.next.bases, trayToggled: false, cardRest: 0 };
+    expect(roomUnder(pass({ dockTray: 0, following: false, bases: leftBases })).trayHold).toBe(0);
+    expect(roomUnder(pass({ dockTray: 0, sessionSwitched: true, bases: leftBases })).trayHold).toBe(0);
+  });
+
   test("trayHold: never over the running turn's live line past half its rest gap", () => {
     const under = roomUnder(
       pass({
