@@ -167,8 +167,7 @@ final class SidebarBridge {
         // change (new space and its rows together).
         // The band's layout comes with the rows it projects too (cx-odqn): a pinned workspace leaves the list in the turn it joins the band.
         sameTurn.observe(listsRows: true, showsFirstRunAtOnce: seededProfiles == nil, {
-            // Each listed Chief's face once per pass (its picture is a rules call), so a row's avatar is a lookup.
-            let listedFaces = services.home.chiefFaces
+            let listedFaces = services.home.chiefFaces // each listed Chief's face once per pass (a rules call), so a row's avatar is a lookup
             let (listed, launching, failed) = Self.passSections(services, window: windowState, feed: feed, faces: faces, rows: feed.laneRowSource(chiefAvatar: { SidebarChiefAvatar(home: listedFaces[$0]) }))
             // Not the creates' rows (PendingWorkspaceRows): they draw from the press (its redraws below), and a walk reads them as it shows.
             return ((PendingWorkspaceRows.shared.listing(listed, in: windowState.id, machines: machines, doc: services.sidebarDoc), services.sidebarCustomization.rowDecorations,
