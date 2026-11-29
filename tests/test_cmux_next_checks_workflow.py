@@ -1667,6 +1667,8 @@ printf '%064d  cmux-tui-aarch64-apple-darwin\\n' 3
                    "REMOTE_SHA": remote, "PUBLISHED": str(published).lower(),
                    "REMOTE_TREE_KEY": remote_tree_key, "REMOTE_FETCH_MARKER": str(root / "remote-fetched"),
                    "MISSING": missing, "MALFORMED": str(malformed).lower(),
+                   # needs.postmerge-batch.outputs.run (#67588): "true" unless a taken batch window covers the push.
+                   "POSTMERGE_BATCH_RUN": "true",
                    "HEAD_REPOSITORY": "outside/fork" if fork else "manaflow-ai/cmux",
                    "REPOSITORY": "manaflow-ai/cmux", "SERVER_URL": "https://github.com",
                    "GH_TOKEN": "fixture", "RUN_ID": "123", "API_URL": "https://api.github.com"}
