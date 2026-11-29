@@ -1,12 +1,14 @@
 //! What a desktop overlay does with the engine's cursor events, platform-free
 //! so it is tested on every host: which point the cursor glides to, when it
-//! hides ([`Track`]), the glide's easing ([`glide`]), and the person's
-//! `computerUse.showCursor` setting in front of any overlay ([`ShowCursor`]).
+//! hides ([`Track`]: a session's end, or [`LINGER`] with no event), the
+//! glide's easing ([`glide`]), and the person's `computerUse.showCursor`
+//! setting in front of any overlay ([`ShowCursor`]).
 //! The macOS worker's overlay (`platform/macos/overlay.rs`) draws from it.
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use crate::cursor::{CursorEvent, CursorSink};
 use crate::desktop::Point;
@@ -40,6 +42,13 @@ pub fn target(event: &CursorEvent) -> Option<Point> {
     }
 }
 
+/// How long the cursor stays up with no event from any session, classic
+/// cmux's cursor feed freshness (`ComputerUseCursorFeed`): long enough to
+/// glide one cursor across the model's thinking between actions, short
+/// enough that a cursor whose turn end never arrived (a lost `session/idle`,
+/// an agent killed mid-turn whose connection lingers) does not stay on screen.
+pub const LINGER: Duration = Duration::from_secs(20);
+
 /// The sessions whose cursor is up; one cursor is drawn while any is.
 #[derive(Default)]
 pub struct Track {
@@ -48,6 +57,18 @@ pub struct Track {
 }
 
 impl Track {
+    /// Whether the cursor is on screen.
+    pub fn shown(&self) -> bool {
+        self.shown
+    }
+
+    /// No event came for [`LINGER`]: every session's cursor is stale, so it
+    /// hides (the next event shows it again, at its point).
+    pub fn expire(&mut self) -> Draw {
+        self.active.clear();
+        if std::mem::take(&mut self.shown) { Draw::Hide } else { Draw::Nothing }
+    }
+
     pub fn apply(&mut self, event: &CursorEvent) -> Draw {
         let ends =
             matches!(event, CursorEvent::Hide { .. } | CursorEvent::Refused { ends: true, .. });
