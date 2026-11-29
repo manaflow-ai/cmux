@@ -60,7 +60,7 @@ on:
         type: choice
         options:
           - auto
-          - blacksmith-6vcpu-macos-26
+          - cmux-mac
           - owned
 # Capture-only needs nothing beyond reading the repository: checkout runs with
 # persist-credentials disabled, and artifact uploads use the runner's artifact

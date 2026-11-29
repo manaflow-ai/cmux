@@ -85,8 +85,8 @@ jobs:
       # ("Mirror the checkout to the pool's workspace"). vars.CI_FAST_TIER_SECOND_SEED_ROOT "0"
       # drops it, as it drops the root on the minis.
       SEED_POOLS: >-
-        [{"pool": "blacksmith", "runner": "blacksmith-6vcpu-macos-26", "workspace": "/Users/runner/_work/cmux/cmux", "timeout": 30},
-        {"pool": "blacksmith-root2", "runner": "blacksmith-6vcpu-macos-26", "workspace": "/Users/runner/_work/cmux-2/cmux", "timeout": 30}]
+        [{"pool": "blacksmith", "runner": "cmux-mac", "workspace": "/Users/runner/_work/cmux/cmux", "timeout": 30},
+        {"pool": "blacksmith-root2", "runner": "cmux-mac", "workspace": "/Users/runner/_work/cmux-2/cmux", "timeout": 30}]
       SECOND_SEED_ROOT: ${{ vars.CI_FAST_TIER_SECOND_SEED_ROOT }}
       RETRY_MINUTES: ${{ vars.NEXT_FAST_TIER_SEED_RETRY_MINUTES }}
     outputs:

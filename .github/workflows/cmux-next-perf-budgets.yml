@@ -84,7 +84,7 @@ on:
       runner_class:
         description: "Blacksmith macOS runner class; rows are compared only within this class"
         required: false
-        default: blacksmith-6vcpu-macos-26
+        default: cmux-mac
       yield_mode:
         description: "queued: yield while a nightly or dev build waits for a runner (default); running: also while one runs"
         required: false
@@ -112,7 +112,7 @@ jobs:
   blacksmith-mac:
     name: manual GUI perf (${{ inputs.tip_sha && inputs.tip_sha || 'none' }})
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.tip_sha != '' && inputs.parts != '' && github.repository == 'manaflow-ai/cmux' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || inputs.runner_class == 'blacksmith-6vcpu-macos-26' && fromJSON(vars.RUNNER_POOLS).macos_26 || inputs.runner_class == 'blacksmith-12vcpu-macos-26' && fromJSON(vars.RUNNER_POOLS).macos_26_large || fromJSON(vars.RUNNER_POOLS).macos_26 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || inputs.runner_class == 'cmux-mac' && fromJSON(vars.RUNNER_POOLS).macos_26 || inputs.runner_class == 'cmux-mac' && fromJSON(vars.RUNNER_POOLS).macos_26_large || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     permissions:
       contents: read
     timeout-minutes: 180
@@ -192,7 +192,7 @@ jobs:
           TIP_SHA: ${{ inputs.tip_sha }}
           PARTS: ${{ inputs.parts }}
           PRODUCT_SHA: ${{ inputs.product_sha }}
-          RUNNER_CLASS: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || inputs.runner_class == 'blacksmith-6vcpu-macos-26' && fromJSON(vars.RUNNER_POOLS).macos_26 || inputs.runner_class == 'blacksmith-12vcpu-macos-26' && fromJSON(vars.RUNNER_POOLS).macos_26_large || fromJSON(vars.RUNNER_POOLS).macos_26 }}
+          RUNNER_CLASS: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || inputs.runner_class == 'cmux-mac' && fromJSON(vars.RUNNER_POOLS).macos_26 || inputs.runner_class == 'cmux-mac' && fromJSON(vars.RUNNER_POOLS).macos_26_large || fromJSON(vars.RUNNER_POOLS).macos_26 }}
           CI_SHARED_CACHE_DIR: ${{ runner.temp }}/tipguard-cache
           # The Rust helpers' caches live in the kept directory too. optchat-chief stays keyed by commit:
           # its input key includes the rustc identity, which changes once rustup installs the toolchain
