@@ -212,9 +212,11 @@ import Testing
     // SUB-8's guard (SB ≤ 0.5 pt) on the real host and list:
     // ListWorkCountersTests.aReaderAwayFromTheEndStaysPutWhileLayoutsLand.
 
+    #if os(iOS)
     /// Following a running subagent's end anchors size changes at the end; the reader's own
     /// scroll away anchors them at the top, and growth then never scrolls (the layout's
     /// `followsBottom` and the list's surface read this state through the host).
+    /// iOS only, as `SubagentFollow` is (ParityViews.swift is `#if os(iOS)`).
     @Test func aRunningTranscriptAtTheEndAnchorsItsEndUntilTheReaderLeaves() {
         var follow = SubagentFollow()
         _ = follow.changed(atEnd: true, grew: false, scrolling: false, running: true)
@@ -226,6 +228,7 @@ import Testing
         let scrolls = follow.changed(atEnd: false, grew: true, scrolling: false, running: true)
         #expect(!scrolls)
     }
+    #endif
 
     @Test func aStateChangeRebuildsTheRows() throws {
         let store = store(["b"])

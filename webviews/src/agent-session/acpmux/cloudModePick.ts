@@ -14,6 +14,13 @@ type Pick = { harness: string | undefined; mode: string };
 
 let held: Pick | undefined;
 const listeners = new Set<() => void>();
+/// One subscribe for every render: a new one each render made React resubscribe on every commit.
+function subscribeListeners(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
 
 function emit() {
   for (const listener of listeners) listener();
@@ -49,13 +56,7 @@ export function clearCloudModePick(): void {
 /** The mode a Cloud start on `harness` from this page goes in (`cloudModePickFor`), drawn again when
  * this page holds a pick or any page remembers one. */
 export function useCloudModePick(harness: string | undefined): string | undefined {
-  const pick = useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    () => held,
-  );
+  const pick = useSyncExternalStore(subscribeListeners, () => held);
   const remembered = useNewChatMode("cloud", harness);
   return pick && pick.harness === harness ? pick.mode : remembered;
 }

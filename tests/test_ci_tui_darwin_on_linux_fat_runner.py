@@ -27,7 +27,7 @@ def matrix_script() -> str:
     return "\n".join(l[indent:] for l in lines)
 
 
-def run(fat: str, darwin_builder: str = "linux") -> list[dict]:
+def run(fat: str, darwin_builder: str = "linux", packages: str = "false") -> list[dict]:
     env = dict(
         os.environ,
         MACOS_RUNNER="mac-pool",
@@ -35,9 +35,9 @@ def run(fat: str, darwin_builder: str = "linux") -> list[dict]:
         LINUX_FAT_RUNNER=fat,
         LINUX_ARM64_RUNNER="arm",
         DARWIN_BUILDER=darwin_builder,
-        PACKAGE_NPM="false",
-        PACKAGE_PYPI="false",
-        BUILD_AGENT_PLUGIN="false",
+        PACKAGE_NPM=packages,
+        PACKAGE_PYPI=packages,
+        BUILD_AGENT_PLUGIN=packages,
         TARGET_SET="all",
         LTO="fat",
         ARTIFACT_PREFIX="cmux-tui",
@@ -61,6 +61,27 @@ class DarwinOnLinuxFatRunner(unittest.TestCase):
     def test_native_mac_builder_keeps_the_mac_runner(self) -> None:
         legs = {t["target"]: t["runner"] for t in run("cmux-gcp-nightly-jit-x64", darwin_builder="mac")}
         self.assertEqual(legs["aarch64-apple-darwin"], "mac-pool")
+
+    def test_mac_arm64_builder_moves_only_the_intel_leg_to_linux(self) -> None:
+        # The full hosted gate: aarch64 keeps its real-SDK Mac build, x86_64 cross-compiles on
+        # Linux, and npm, PyPI and the agent plugin still build (cmux-tui.yml darwin_builder).
+        legs = {t["target"]: t for t in run("", darwin_builder="mac-arm64", packages="true")}
+        self.assertEqual(legs["aarch64-apple-darwin"]["runner"], "mac-pool")
+        self.assertFalse(legs["aarch64-apple-darwin"]["darwin_on_linux"])
+        self.assertEqual(legs["x86_64-apple-darwin"]["runner"], "cmux-linux")
+        self.assertTrue(legs["x86_64-apple-darwin"]["darwin_on_linux"])
+        self.assertFalse(legs["x86_64-unknown-linux-musl"]["darwin_on_linux"])
+
+    def test_linux_builder_still_refuses_packages(self) -> None:
+        with self.assertRaises(subprocess.CalledProcessError):
+            run("", darwin_builder="linux", packages="true")
+
+    def test_linux_built_macos_legs_skip_the_zigbuild_plugin_step(self) -> None:
+        text = WORKFLOW.read_text()
+        step = text.split("- name: Build agent screen-detection plugin", 1)[1].split("- name:", 1)[0]
+        self.assertIn("!matrix.darwin_on_linux", step)
+        build = text.split("- name: Build the macOS binaries on Linux (no Apple SDK)", 1)[1].split("- name:", 1)[0]
+        self.assertIn('export CMUX_TUI_NPM_BOOTSTRAP_VERSION="$CMUX_TUI_DISTRIBUTION_VERSION"', build)
 
 
 if __name__ == "__main__":

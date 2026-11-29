@@ -82,7 +82,7 @@
 #   none (tree mode records `none` in cmux-app-host.sha256; a pin without the
 #   app_host fields stays valid), and the daemon then does not serve apps-v1.
 #   The first-party Cloud app server rides the same way: cmux-tui-cloud-server-<target>
-#   goes beside it as cmux-cloud (cmux-cloud.sha256; cloud_server_url= and
+#   goes beside it as cmux-cloud-plugin (cmux-cloud-plugin.sha256; cloud_server_url= and
 #   cloud_server_sha256= in the pin); without it the supervisor answers
 #   apps.server_missing for cmux/cloud.
 #   The browser host rides the same way too: cmux-tui-browser-host-<target> goes
@@ -110,7 +110,7 @@
 #
 # Usage: pin-cmux-tui.sh fetch [--tree|--pin] | fetch-acpmux | path [--tree|--pin] | key [--version v1|v2|v2-legacy] [--rev <rev>]
 #        | app-host-path [--tree|--pin] (where fetch puts the app host)
-#        | cloud-server-path [--tree|--pin] (where fetch puts cmux-cloud)
+#        | cloud-server-path [--tree|--pin] (where fetch puts cmux-cloud-plugin)
 #        | browser-host-path [--tree|--pin] (where fetch puts cmux-browser-host)
 #        | agent-screen-detection-path [--tree|--pin] (where fetch puts cmux-agent-screen-detection)
 #        | launch-preread-path [--tree|--pin] (where fetch puts cmux-launch-preread)
@@ -362,6 +362,10 @@ refuse_dirty_source() {
   exit 1
 }
 
+# The job's deadline (JOB_END_EPOCH): no rate-limit wait sleeps into the runner's kill.
+[ -f "$(dirname "${BASH_SOURCE[0]}")/../ci/job_deadline.sh" ] && . "$(dirname "${BASH_SOURCE[0]}")/../ci/job_deadline.sh"
+type job_deadline_fits >/dev/null 2>&1 || job_deadline_fits() { return 0; }
+
 # GitHub API rate limits wait instead of failing. The installation's REST
 # budget is shared by every workflow; when it hit 0 (2026-10-30, 06:48Z to
 # 07:25Z), every feat-cmux-next push's path routing read the artifacts runs as
@@ -444,7 +448,7 @@ github_get() {
       spare_at=$(( spare_at + 1 ))
       continue
     fi
-    if (( $(date +%s) + wait > rate_limit_deadline )); then
+    if (( $(date +%s) + wait > rate_limit_deadline )) || ! job_deadline_fits "$wait" "GitHub read ${url%%\?*}"; then
       echo "note: GitHub API rate limit (HTTP $status) on ${url%%\?*}: it resets in ${wait}s, past this check's rate-limit wait (CMUX_TUI_TREE_RATE_LIMIT_WAIT_SECONDS=$rate_limit_budget)" >&2
       rm -f "$headers"; return 4
     fi
@@ -1171,7 +1175,7 @@ local_build_matches() {
 }
 
 # Fetches a companion binary of tree <key> into <dir>: cmux-tui-<artifact>-<target>
-# (app-host -> cmux-app-host, cloud-server -> cmux-cloud, browser-host ->
+# (app-host -> cmux-app-host, cloud-server -> cmux-cloud-plugin, browser-host ->
 # cmux-browser-host, host -> cmux-tui-host, holder -> cmux-holder, agent-screen-detection ->
 # cmux-agent-screen-detection, launch-preread -> cmux-launch-preread) that
 # the commit named by
@@ -1265,7 +1269,7 @@ fetch_tree_companions() {
     return 0
   fi
   fetch_tree_companion "$1" "$2" app-host cmux-app-host
-  fetch_tree_companion "$1" "$2" cloud-server cmux-cloud
+  fetch_tree_companion "$1" "$2" cloud-server cmux-cloud-plugin
   fetch_tree_companion "$1" "$2" browser-host cmux-browser-host
   fetch_tree_companion "$1" "$2" host cmux-tui-host
   fetch_tree_companion "$1" "$2" holder cmux-holder
@@ -2101,10 +2105,12 @@ fetch_pin() {
     rm -f "$dir/cmux-app-host"
   fi
   if [[ -n "$pin_cloud_server_url" ]]; then
-    fetch_pinned "$pin_cloud_server_url" "$pin_cloud_server_sha256" "$dir/cmux-cloud" cmux-cloud
+    fetch_pinned "$pin_cloud_server_url" "$pin_cloud_server_sha256" "$dir/cmux-cloud-plugin" cmux-cloud-plugin
   else
-    rm -f "$dir/cmux-cloud"
+    rm -f "$dir/cmux-cloud-plugin"
   fi
+  # Its name before CMUX-938: cmux-cloud is the cmux Cloud CLI that people type.
+  rm -f "$dir/cmux-cloud"
   if [[ -n "$pin_browser_host_url" ]]; then
     fetch_pinned "$pin_browser_host_url" "$pin_browser_host_sha256" "$dir/cmux-browser-host" cmux-browser-host
   else
@@ -2176,11 +2182,11 @@ PY
     cloud_server_url=""
     if [[ "$cloud_server_sha256" =~ ^[0-9a-f]{64}$ ]]; then
       cloud_server_url="$BASE/$commit/cmux-tui-cloud-server-$TARGET"
-      download "$cloud_server_url" "$temp_dir/cmux-cloud"
-      [[ "$(sha256_of "$temp_dir/cmux-cloud")" == "$cloud_server_sha256" ]] || {
+      download "$cloud_server_url" "$temp_dir/cmux-cloud-plugin"
+      [[ "$(sha256_of "$temp_dir/cmux-cloud-plugin")" == "$cloud_server_sha256" ]] || {
         echo "error: $cloud_server_url does not match its manifest" >&2; exit 1; }
     else
-      echo "note: $commit published no cmux-cloud; the pin bundles none"
+      echo "note: $commit published no Cloud app server; the pin bundles none"
     fi
     browser_host_url=""
     if [[ "$browser_host_sha256" =~ ^[0-9a-f]{64}$ ]]; then
@@ -2273,10 +2279,10 @@ PY
     mode_from_args "$@"
     [[ "$mode" == tree ]] && TARGET="$(host_tree_target)"
     if [[ "$mode" == tree ]]; then
-      echo "$(tree_dir "$(checkout_tree_key)")/cmux-cloud"
+      echo "$(tree_dir "$(checkout_tree_key)")/cmux-cloud-plugin"
     else
       read_pin
-      echo "$repo_root/cmux-tui/target/hosted/$pin_commit/cmux-cloud"
+      echo "$repo_root/cmux-tui/target/hosted/$pin_commit/cmux-cloud-plugin"
     fi
     ;;
   acpmux-path)

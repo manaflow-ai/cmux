@@ -307,6 +307,25 @@ def remap_link(argv, tmp, k):
 WARM_BUILD_S = 4800  # the untimed warm build from a cold slot (see Loop.reload's warm call)
 
 
+def failure_lines(text, limit=1500):
+    """A failed reload.sh's compiler `error:` lines, from its output and the xcodebuild log it names
+    (`==> log: PATH`), else its tail. Step 2e5202168283826e8d6f9ade kept only the tail, xcodebuild's list of
+    the failed target's files, and lost the error itself."""
+    logs = re.findall(r"^==> log: (\S.*?)\s*$", text, re.M)
+    build_log = ""
+    if logs and os.path.exists(logs[-1]):
+        build_log = open(logs[-1], errors="replace").read()
+    seen, errors = set(), []
+    for line in (build_log + "\n" + text).splitlines():
+        line = line.strip()
+        if re.search(r"(^|\s)(error|fatal error):\s", line) and line not in seen:
+            seen.add(line)
+            errors.append(line)
+    if not errors:
+        return text[-limit:]
+    return ("%d error line(s): " % len(errors) + " | ".join(errors[:12]))[:limit * 2]
+
+
 def timed(argv, cwd=None, timeout=600):
     t = time.monotonic()
     p = subprocess.run(argv, cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=timeout)
@@ -370,7 +389,7 @@ class Loop:
         t1 = now_ms()
         text = open(logpath, errors="replace").read()
         if rc != 0:
-            raise RuntimeError("reload.sh %s exited %d: %s" % (label, rc, text[-1500:]))
+            raise RuntimeError("reload.sh %s exited %d: %s" % (label, rc, failure_lines(text)))
         m = re.findall(r"^App path:[ \t]*\n[ \t]*(\S.*\.app)[ \t]*$", text, re.M)  # reload.sh: the path on the next line
         if not m:
             raise RuntimeError("reload.sh %s printed no App path" % label)
