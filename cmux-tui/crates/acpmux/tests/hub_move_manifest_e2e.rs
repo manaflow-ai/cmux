@@ -107,8 +107,8 @@ fn config() -> Config {
         policy: None,
     };
     let mut cfg = Config {
-        // The plain stand-in, as #67477 runs it: a `cmux-harness` chat carries its journal, which
-        // a stand-in never writes (`hub_carrier/move_out.rs` seeds one).
+        // The plain stand-in, as #67477 runs it. The chat still runs as `cmux-harness`, so the
+        // test seeds the journal its bundle carries (`hub_carrier/move_out.rs` does too).
         harnesses: BTreeMap::from([("fake".to_owned(), profile)]),
         default_harness: Some("fake".into()),
         ..Default::default()
@@ -512,6 +512,14 @@ async fn a_manifest_chat_moves_over_the_hub_with_its_checkout_env_ask_and_offere
     let made = ca.call(method::SESSION_NEW, json!({"cwd": top, "mcpServers": []})).await;
     let id = made["sessionId"].as_str().unwrap().to_owned();
     ca.call(method::SESSION_PROMPT, prompt(&id, "p-hi", "hi")).await;
+    // A `cmux-harness` chat's bundle carries its durable journal, which the ACP stand-in never
+    // writes: seed it on A, as `hub_carrier/move_out.rs` does.
+    let agent = "fake-session-1";
+    let sessions = state.join(a.name).join("store").join("sessions");
+    std::fs::create_dir_all(sessions.join(agent)).unwrap();
+    std::fs::write(sessions.join(agent).join("journal.ndjson"), b"{\"turn\":1}\n").unwrap();
+    let header = json!({"type": "session", "id": agent, "cwd": top});
+    std::fs::write(sessions.join("e2e.jsonl"), format!("{header}\n")).unwrap();
     let recorded = manifest_with_env(&mut ca, &id).await;
 
     // The person's own shell: no session env, the value in it, this process's HOME, a git config
