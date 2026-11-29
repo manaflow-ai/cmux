@@ -314,6 +314,8 @@ impl Hub {
                         if slot.as_ref().is_some_and(|c| c.pid != pid) {
                             continue;
                         }
+                        #[cfg(unix)]
+                        crate::agent::copilot_auth::remove_legacy_session(&session.id);
                         *slot = None;
                     }
                     self.cancel_pending_permissions(&session);
@@ -464,6 +466,7 @@ impl Hub {
                     }
                 }
                 super::touched::absorb(session, update, &mut m, replayed);
+                super::taint::absorb(update, &mut m, at);
                 super::lineage::note_tool_call(session, update);
             }
             "usage_update" => m.usage = Some(update.clone()),

@@ -64,8 +64,10 @@ pub(super) fn run<C: ControlPlane>(
         "cloud.allotment.set" => {
             let map = args::object(raw, &["person_hold_seconds"])?;
             person_hold_arg(map)?;
-            let answer: <CloudAllotmentSetOp as Op>::Result =
-                decode_answer(name, ctx.wire(name, args::params(map, &["person_hold_seconds"]))?.value)?;
+            let answer: <CloudAllotmentSetOp as Op>::Result = decode_answer(
+                name,
+                ctx.wire(name, args::params(map, &["person_hold_seconds"]))?.value,
+            )?;
             Ok(json!(answer))
         }
         // The team's usage this month and its price, from the billing owner
@@ -112,7 +114,9 @@ fn person_hold_arg(map: &serde_json::Map<String, Value>) -> Result<(), CloudErro
     match map.get("person_hold_seconds") {
         Some(Value::Null) => Ok(()),
         Some(value) if value.as_u64().is_some_and(|n| PERSON_HOLD_CHOICES.contains(&n)) => Ok(()),
-        _ => Err(CloudError::invalid("person_hold_seconds is 300, 900 or 1800, or null to clear it")),
+        _ => {
+            Err(CloudError::invalid("person_hold_seconds is 300, 900 or 1800, or null to clear it"))
+        }
     }
 }
 
