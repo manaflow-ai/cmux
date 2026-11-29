@@ -682,6 +682,19 @@ fn two_starts_at_once_share_one_daemon() {
 }
 
 /// How many ping.exe processes have `marker` in their command line.
+/// The processes a failed job test left, for its message: each ping with `marker`, its parent,
+/// and every acpmux, by pid, parent pid and command line.
+fn process_tree(marker: &str) -> String {
+    let script = format!(
+        "Get-CimInstance Win32_Process | Where-Object {{ $_.CommandLine -like '*{marker}*' -or $_.Name -eq 'acpmux.exe' -or $_.Name -eq 'cmd.exe' }} | ForEach-Object {{ \"$($_.ProcessId) <- $($_.ParentProcessId) $($_.Name): $($_.CommandLine)\" }}"
+    );
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output()
+        .expect("run powershell");
+    text(&out)
+}
+
 fn pings_with(marker: &str) -> usize {
     let script = format!(
         "@(Get-CimInstance Win32_Process -Filter \"Name='PING.EXE'\" | Where-Object {{ $_.CommandLine -like '*{marker}*' }}).Count"
@@ -777,13 +790,21 @@ fn a_killed_daemon_takes_its_agents_with_it() {
         .expect("spawn acpmux new");
     // The session's agent and the harness's model probe each run both.
     let running = wait_pings_by(&marker, |n| n >= 2, Duration::from_secs(30));
+    let before = process_tree(&marker);
+    let daemon_pid = daemon.child.id();
     daemon.child.kill().unwrap();
     let _ = daemon.child.wait();
     let left = wait_pings(&marker, 0, Duration::from_secs(20));
+    let after = if left == 0 { String::new() } else { process_tree(&marker) };
     let _ = new.kill();
     let _ = new.wait();
     assert!(running >= 2, "the agent and its background ping did not start:\n{}", daemon.log());
-    assert_eq!(left, 0, "processes of a killed daemon's agent survived:\n{}", daemon.log());
+    assert_eq!(
+        left,
+        0,
+        "processes of a killed daemon's agent survived:\n{}\ndaemon pid {daemon_pid}\nbefore the kill:\n{before}\nafter:\n{after}",
+        daemon.log()
+    );
     let _ = std::fs::remove_dir_all(&home);
 }
 
@@ -824,7 +845,13 @@ fn a_stopped_agent_gets_ctrl_break_before_its_job_ends() {
     let _ = new.kill();
     let _ = new.wait();
     let _ = daemon.child.wait();
-    assert!(out.status.success(), "acpmux shutdown failed: {}", text(&out));
+    assert!(
+        out.status.success(),
+        "acpmux shutdown failed: {}\nctrl-break seen: {}\ndaemon log:\n{}",
+        text(&out),
+        home.join("agent-ctrl-break").exists(),
+        daemon.log()
+    );
     assert!(
         home.join("agent-ctrl-break").exists(),
         "the agent got no Ctrl+Break before its job ended:\n{}",
