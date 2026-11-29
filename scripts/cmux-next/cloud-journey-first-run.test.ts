@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { AGENT_PATH, authDetail, authReading, MACHINE_AUTH, flowCommand, flowDetail, flowProblem, flowReceipts, forkProblem, forkRetryable, sections, showsDeviceCode, urlHosts } from "./cloud-journey-first-run.ts";
+import { AGENT_PATH, authDetail, authReading, MACHINE_AUTH, flowCommand, flowDetail, flowProblem, flowReceipts, forkProblem, forkRetryable, PLACEHOLDER, PLANT_LOGINS, UNPLANT_LOGINS, sections, showsDeviceCode, urlHosts } from "./cloud-journey-first-run.ts";
 
 const out = [
   "@@first-run flow claude",
@@ -95,4 +95,10 @@ test("a fork still being made is asked again; a refusal is not", () => {
   expect(forkRetryable(503, { _tag: "MachineUnavailable", code: "mutation.indeterminate" })).toBe(true);
   expect(forkRetryable(403, { code: "forbidden" })).toBe(false);
   expect(forkRetryable(200, { id: "vm_x" })).toBe(false);
+});
+
+test("planted logins hold no token and never overwrite or remove a real one", () => {
+  expect(PLANT_LOGINS).toContain(PLACEHOLDER);
+  expect(PLANT_LOGINS).toContain('[ ! -e "$HOME/.claude/.credentials.json" ]');
+  expect(UNPLANT_LOGINS).toContain(`grep -q "${PLACEHOLDER}"`);
 });

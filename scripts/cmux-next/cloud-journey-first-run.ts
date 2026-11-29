@@ -175,3 +175,13 @@ export function forkRetryable(status: number, body: unknown): boolean {
   const b = body as { code?: unknown; _tag?: unknown } | null;
   return status === 503 && (b?.code === "mutation.indeterminate" || b?._tag === "MachineUnavailable");
 }
+
+/** G3 against a parent that holds logins: placeholder login files (no token: a fixed marker string) planted on the
+ *  agent VM before its fork, so a fork that copies the disk unscrubbed reads them back. Removed from the parent after. */
+export const PLACEHOLDER = "cmux-journey-placeholder-not-a-token";
+export const PLANT_LOGINS = `mkdir -p "$HOME/.claude" "$HOME/.codex" && umask 077 && ` +
+  `[ ! -e "$HOME/.claude/.credentials.json" ] && [ ! -e "$HOME/.codex/auth.json" ] && ` +
+  `printf '{"claudeAiOauth":{"accessToken":"${PLACEHOLDER}"}}' > "$HOME/.claude/.credentials.json" && ` +
+  `printf '{"tokens":{"access_token":"${PLACEHOLDER}"}}' > "$HOME/.codex/auth.json" && echo planted`;
+/** Only files whose content is the placeholder are removed: a real login the person made is never touched. */
+export const UNPLANT_LOGINS = `for f in "$HOME/.claude/.credentials.json" "$HOME/.codex/auth.json"; do grep -q "${PLACEHOLDER}" "$f" 2>/dev/null && rm -f "$f"; done; echo unplanted`;

@@ -135,7 +135,7 @@ import { gzipSync } from "node:zlib";
 import { appStartDetail } from "./cloud-chat-matrix.ts";
 import { codeword, deviceHome as memoryDeviceHome, follow as memoryFollow, PROMPT as MEMORY_PROMPT, push as memoryPush, PUSH_STEP as MEMORY_PUSH_STEP, REPLY_STEP as MEMORY_REPLY_STEP, replyNamesCodeword } from "./cloud-memory-codeword.ts";
 import { collectGuestDiagnostics, type GuestDiagnostics } from "./cloud-journey-guest-diagnostics.ts";
-import { authDetail, authReading, FIRST_RUN_AUTH_STEP, FIRST_RUN_FLOW_STEP, FIRST_RUN_FORK_STEP, flowCommand, flowDetail, flowProblem, forkProblem, forkRetryable, MACHINE_AUTH } from "./cloud-journey-first-run.ts";
+import { authDetail, authReading, FIRST_RUN_AUTH_STEP, FIRST_RUN_FLOW_STEP, FIRST_RUN_FORK_STEP, flowCommand, flowDetail, flowProblem, forkProblem, forkRetryable, MACHINE_AUTH, PLANT_LOGINS, UNPLANT_LOGINS } from "./cloud-journey-first-run.ts";
 import { parseRepoSeed, REPO_SEED_STEP, repoSeedDetail, repoSeedRuns, repoSeedScripts } from "./cloud-journey-repo-seed.ts";
 import { EXEC_CONFORMANCE_CARGO_CASE, EXEC_CONFORMANCE_STEP, execConformanceCargoStart, execConformanceCargoWait, execConformanceCase, execConformanceOn, execConformanceProbe, JOURNEY_ACPMUX_DIR, JOURNEY_ACPMUX_MAX_BYTES, journeyAcpmuxAssemble, journeyAcpmuxPieces, journeyAcpmuxWrite, parseCaseNames, parseRows, rowText, verdict } from "./cloud-journey-exec-conformance.ts";
 import { ChatClient, chaosProbeRow, countingTurnScript, feltTurnScript, runChaos } from "./cloud-chaos.ts";
@@ -7240,6 +7240,15 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           const forkTeam = api.team ?? install.team;
           const platform = clientPlatformOrigin((await api.raw("GET", "/v1/client-config", undefined, 30_000)).body);
           const token = await teamAccessToken(backend.api, install, install.user ?? user.id ?? user.user?.id, forkTeam, J.secrets);
+          // The parent must hold logins for the fork's reading to mean anything: today's agent VM has none of its own
+          // (G1), so placeholder login files go on it first and its own machine-auth must name them.
+          const parentExec = directExec(api, created.id, J);
+          const planted = (await parentExec(`${GUEST}${PLANT_LOGINS}`, 30_000)).stdout.includes("planted");
+          if (!planted) throw new Error(`could not plant placeholder logins on ${created.id} (a login file is already there, or no exec)`);
+          const parentReading = authReading((await parentExec(`${GUEST}${MACHINE_AUTH}`, 60_000)).stdout);
+          if (parentReading.login_files.length < 2) throw new Error(`the parent's machine-auth does not name the planted logins: ${authDetail(parentReading)}`);
+          const parentNote = `parent ${created.id} with planted placeholder logins: ${parentReading.login_files.join(",")}`;
+          try {
           // A machine the platform has not seen yet answers the fork 404 for a while (cloud-fork-placement.ts retries
           // the same way), and a fork still being made answers 503 mutation.indeterminate "retry with the same client
           // key" (staging run 3, 2026-11-29): ask again for up to 240 s under the same client key.
@@ -7274,7 +7283,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
                 await api.deleteMachine(m.id, `${tag}-first-run-fork-delete-${m.id}`).catch((e) => console.log(`first-run fork ${m.id} NOT deleted: ${String((e as Error)?.message ?? e).slice(0, 200)}`));
               }
             }
-            const detail = `the fork POST answered ${forked.status} mutation.indeterminate for 240 s; the team listed ${named}; ${readings.join("; ")} (each deleted)`;
+            const detail = `${parentNote}; the fork POST answered ${forked.status} mutation.indeterminate for 240 s; the team listed ${named}; ${readings.join("; ")} (each deleted)`;
             if (problem) throw new Error(problem);
             if (!readings.some((r) => r.includes("holds a credential"))) throw new Error(detail);
             return { value: null, detail };
@@ -7292,9 +7301,12 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
             const reading = authReading((await forkExec(`${GUEST}${MACHINE_AUTH}`, 60_000)).stdout);
             const problem = forkProblem(reading);
             if (problem) throw new Error(`${fork}: ${problem}`);
-            return { value: null, detail: `fork ${fork} of ${created.id}: ${authDetail(reading)}` };
+            return { value: null, detail: `${parentNote}; fork ${fork}: ${authDetail(reading)}` };
           } finally {
             await api.deleteMachine(fork, `${tag}-first-run-fork-delete`).catch((e) => console.log(`first-run fork ${fork} NOT deleted: ${String((e as Error)?.message ?? e).slice(0, 200)}`));
+          }
+          } finally {
+            await parentExec(`${GUEST}${UNPLANT_LOGINS}`, 30_000).catch((e) => console.log(`first-run placeholder logins NOT removed from ${created.id}: ${String((e as Error)?.message ?? e).slice(0, 200)}`));
           }
         }).catch(() => undefined);
       }
