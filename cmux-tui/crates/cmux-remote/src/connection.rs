@@ -617,34 +617,12 @@ impl ClientConnection {
         self.quiet.send_if_modified(|quiet| std::mem::replace(quiet, false));
     }
 
-    fn last_action_at(&self) -> Instant {
-        *self.last_action.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
     /// The gate's look time while the link has had no application send for
     /// that long; `None` without a gate or while the link is in use.
     fn idle_look(&self) -> Option<Duration> {
         let look = self.sleep_gate()?.look();
         let since = self.last_action.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         (since.elapsed() >= look).then_some(look)
-    }
-
-    /// Whether the link must send nothing now: it is idle and its gate says
-    /// the machine is asleep. Reads the gate (only when idle, unless the gate
-    /// reads while busy) and records the
-    /// answer as the quiet hold.
-    async fn hold_quiet(&self) -> bool {
-        let Some(gate) = self.sleep_gate() else { return false };
-        if self.idle_look().is_none() && !gate.read_while_busy() {
-            self.quiet.send_if_modified(|quiet| std::mem::replace(quiet, false));
-            return false;
-        }
-        let before = self.last_action_at();
-        let asleep = gate.asleep().await;
-        // An action while the read ran wins: its byte is the wake.
-        let asleep = asleep && self.last_action_at() == before;
-        self.quiet.send_if_modified(|quiet| std::mem::replace(quiet, asleep) != asleep);
-        asleep
     }
 
     /// Returns once the link may send: at once unless it holds quiet, else
