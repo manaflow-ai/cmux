@@ -54,6 +54,7 @@ const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
 const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
 const { assistant, summary, user } = await import("../src/gallery/fixtures/acpmux");
+const { TRANSCRIPT_ROW } = await import("../src/agent-session/acpmux/transcriptSelectors");
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
@@ -82,7 +83,7 @@ async function mount(turns: number) {
     await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
     return {
       rows: rows.length,
-      mounted: host.querySelectorAll(".acpmux-row[data-row-id]").length,
+      mounted: host.querySelectorAll(TRANSCRIPT_ROW).length,
       nodes: host.querySelectorAll("*").length,
     };
   } finally {

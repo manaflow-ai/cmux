@@ -45,6 +45,7 @@ export function ReportsView({ store, snap, strings }: FeedProps) {
               measureRows
               itemKey={(index) => snap.reports[index]!.id}
               scrollParent=".feed-reports-list"
+              // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- VirtualList's role prop, its scroller is a div
               role="list"
               label={t("reports.title")}
               activeIndex={selectedIndex >= 0 ? selectedIndex : undefined}
