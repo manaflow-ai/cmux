@@ -278,7 +278,7 @@ struct CloudStartSession {
                                     permissionMode: tabs.startPermissionMode(), credentials: {
                 guard account == services.cloud.account else { throw CancellationError() }
                 let credential = try await (choice.connectionID != nil
-                    ? credentials.launchCredential(for: choice, harness: agent, model: model)
+                    ? credentials.launchCredentialOrMachineRoute(for: choice, harness: agent, model: model)
                     : credentials.launchCredential(chat: opened.key, machine: id, harness: agent, model: model))
                 guard account == services.cloud.account else { throw CancellationError() }
                 return credential.map { .init(env: $0.env, endpoint: $0.endpoint, harness: $0.harness, model: $0.model ?? model) }
@@ -401,7 +401,7 @@ struct CloudStartSession {
         switch (CloudStartCore().launchFailure(code: refusal?.code, message: message, folderNeeded: AgentRemoteStartRefusal.folderNeededCode, named: CloudStartSessionStrings.namedRefusals), refusal) {
         case (.needsFolder, _): return CloudStartSessionStrings.needsFolder(name, id: id, agent: agent)
         case (.named(let code), let refusal?): // never "its agent didn't (agent_session.refused)" (hq#11225)
-            return CloudStartSessionStrings.namedRefusal(code, name, id: id, agent: agent, agentName: refusal.agentName ?? agent.chiefHarnessName, expired: refusal.signInExpired, harness: refusal.harness ?? agent)
+            return refusal.namingGate(CloudStartSessionStrings.namedRefusal(code, name, id: id, agent: agent, agentName: refusal.agentName ?? agent.chiefHarnessName, expired: refusal.signInExpired, harness: refusal.harness ?? agent))
         case (.failed(let reason), _): return CloudStartSessionStrings.agentFailed(name, id: id, agent: agent, reason: reason)
         case (.named, nil): return CloudStartSessionStrings.agentFailed(name, id: id, agent: agent, reason: CloudStartCore.reason(message))
         }

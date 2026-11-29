@@ -9,10 +9,10 @@ import XCTest
 /// - FEED-14 (landscape): turning the iPhone keeps the event being read where it was; a phone's
 ///   screen stays portrait.
 final class FeedEdgeUITests: XCTestCase {
-    /// An answer mid-list (its swipe actions: Done and Read), below the open asks the Feed pins
-    /// first (`pinningNeedsYou`: about 22 of the 60 stress events, many screens). A person reaches
-    /// it by scrolling past them; the test's slow drags never did in 30 tries, so the rig's
-    /// `reveal` scrolls the list by its own offset to it, and a short drag then settles it.
+    /// An answer mid-list (its swipe actions: Done and Read), screens below the top in the stress
+    /// events' time order. A person reaches it by scrolling; the test's slow drags never did in 30
+    /// tries, so the rig's `reveal` scrolls the list by its own offset to it, and a short drag then
+    /// settles it.
     static let removed = "stress-20"
     /// The events' own cells. Not "feed.row.": a row's Show More button is "feed.row.showMore",
     /// and it was measured as the next row (edgeui-5: a 367 pt "pitch" that was the button inside

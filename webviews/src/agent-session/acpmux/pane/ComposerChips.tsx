@@ -3,6 +3,7 @@ import { type AcpmuxSnapshot } from "../model";
 import { newTabChipSnapshot } from "../newtab/chipDefaults";
 import { useHarnessesPage } from "../harnesses/harnessesPage";
 import { holdCloudModePick } from "../cloudModePick";
+import { type NewChatModeBucket, rememberNewChatMode } from "../newChatMode";
 import {
   cloudPickShown,
   holdCloudAgentEffort,
@@ -180,6 +181,10 @@ function PickerChips({
       holdCloudModePick(shown.summary?.harness ?? faceHarness, modeId);
       return Promise.resolve();
     }
+    // The pick is also its bucket's last one (newChatMode.ts, cmux#57157), the mode the next new chat
+    // there starts in: Auto's and a Cloud chat's go to Cloud's bucket, a chat on This Mac's to This Mac's.
+    const bucket = modeBucket(snapshot);
+    if (bucket) rememberNewChatMode(bucket, shown.summary?.harness ?? faceHarness, modeId);
     if (!startsChat || window.cmuxAcpmuxActions?.["chat.mode"] !== undefined) return pickMode(modeId, faceHarness);
     return holdModePick(modeId, (held) => pickMode(held, faceHarness));
   };
@@ -294,4 +299,13 @@ function PickerChips({
 function withoutSession(snapshot: AcpmuxSnapshot): AcpmuxSnapshot {
   const { sessionId: _sessionId, ...rest } = snapshot;
   return rest as AcpmuxSnapshot;
+}
+
+/// The bucket a mode pick on this chat is remembered in (newChatMode.ts): Cloud's for Auto and a chat on a
+/// Cloud machine, This Mac's for a chat this Mac runs, none for another machine's (its own daemon keeps it).
+export function modeBucket(snapshot: AcpmuxSnapshot): NewChatModeBucket | undefined {
+  const summary = snapshot.summary;
+  if (snapshot.startsOnCloud === true || snapshot.cloudPicker === true || summary?.hostKind === "cloud") return "cloud";
+  if (snapshot.origin === "remote" || snapshot.origin === "peer" || summary?.peer || summary?.host) return undefined;
+  return "local";
 }

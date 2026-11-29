@@ -1,3 +1,5 @@
+import CmuxMobileFeed
+import CmuxMobileModel
 import CmuxMobileTransport
 import Foundation
 import Testing
@@ -117,53 +119,6 @@ import Testing
         await sync.bind(nil, macID: "mac")
     }
 
-    @Test func coarseEventBurstsCoalesceWithoutStarvingAgentUpdates() async throws {
-        let (held, heldContinuation) = AsyncStream<Bool>.makeStream()
-        let channel = ReplayDaemonChannel(holdSnapshotRequest: 3, onSnapshotHeld: { heldContinuation.yield(true) })
-        defer { heldContinuation.finish(); channel.finish() }
-        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
-        let (ready, readyContinuation) = AsyncStream<DaemonTree>.makeStream()
-        let (agents, agentsContinuation) = AsyncStream<DaemonTree>.makeStream()
-        let (settled, settledContinuation) = AsyncStream<DaemonTree>.makeStream()
-        defer { readyContinuation.finish(); agentsContinuation.finish(); settledContinuation.finish() }
-        var fullPublications = 0
-        var agentFirstSeenAtPublication: Int?
-        sync.onTree = { tree in
-            fullPublications += 1
-            if fullPublications == 2 { readyContinuation.yield(tree) }
-            if fullPublications == 4 {
-                channel.emit(#"{"event":"title-changed","surface":1,"title":"bursts-settled"}"#)
-            }
-        }
-        sync.onRows = { tree, _, agentChanged in
-            if agentChanged, tree.workspaces.first?.tabs.first?.agentStatus == .working {
-                if agentFirstSeenAtPublication == nil { agentFirstSeenAtPublication = fullPublications }
-                agentsContinuation.yield(tree)
-            }
-            if tree.workspaces.first?.tabs.first?.title == "bursts-settled" { settledContinuation.yield(tree) }
-        }
-        await sync.bind(channel, macID: "mac")
-        _ = try await replayTree(ready) { _ in true }
-        let personalBefore = channel.listPersonalRequests
-        let layoutBefore = channel.sidebarLayoutRequests
-        let coarse = #"{"event":"tab-changed","workspace":1,"screen":1,"pane":1,"surface":1}"#
-        let agent = #"{"event":"agent-changed","surface":1,"state":"working","agent":"codex"}"#
-        channel.emitBatch(Array(repeating: coarse, count: 64) + [agent])
-        _ = try await replayValue(held) { $0 }
-        // A second burst lands after the first recovery request has begun;
-        // its changes legitimately require one further recovery snapshot.
-        channel.emitBatch(Array(repeating: coarse, count: 64))
-        channel.releaseHeldSnapshot()
-        _ = try await replayTree(agents) { _ in true }
-        _ = try await replayTree(settled) { _ in true }
-        #expect((agentFirstSeenAtPublication ?? Int.max) <= 3)
-        #expect(fullPublications == 4)
-        #expect(channel.listWorkspaceRequests == 4)
-        #expect(channel.listPersonalRequests - personalBefore <= 2)
-        #expect(channel.sidebarLayoutRequests - layoutBefore <= 2)
-        await sync.bind(nil, macID: "mac")
-    }
-
     @Test func notificationRefreshesOnceWithoutReloadingArrangement() async throws {
         let initial = #"{"ok":true,"data":{"workspace_revision":1,"registry_id":"r","workspaces":[{"id":1,"key":"one","name":"One","screens":[{"id":1,"panes":[{"id":1,"tabs":[{"surface":1,"kind":"pty","title":"Shell","notification":{"notification":9,"unread":false}}]}]}]}]}}"#
         let channel = ReplayDaemonChannel(snapshotBody: initial)
@@ -269,7 +224,7 @@ import Testing
     func cancellingSetupClosesItsReader() async throws {
         let (held, continuation) = AsyncStream<Void>.makeStream()
         defer { continuation.finish() }
-        let channel = ReplayDaemonChannel(holdSnapshotRequest: 1, onSnapshotHeld: { continuation.yield(()) })
+        let channel = ReplayDaemonChannel(holdSnapshotRequests: [1], onSnapshotHeld: { continuation.yield(()) })
         defer { channel.finish() }
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
         let prepared = await WorkspaceSync.prepare(channel, deviceID: "test", deviceName: "iPhone")
@@ -294,7 +249,7 @@ import Testing
     func replacingPendingSetupClosesOnlyTheOldReader() async throws {
         let (held, continuation) = AsyncStream<Void>.makeStream()
         defer { continuation.finish() }
-        let old = ReplayDaemonChannel(holdSnapshotRequest: 1, onSnapshotHeld: { continuation.yield(()) })
+        let old = ReplayDaemonChannel(holdSnapshotRequests: [1], onSnapshotHeld: { continuation.yield(()) })
         defer { old.finish() }
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
         let prepared = await WorkspaceSync.prepare(old, deviceID: "test", deviceName: "iPhone")
@@ -383,10 +338,11 @@ private final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
     let id: UInt32 = 1
     private let replayOnRequest: Int?
     private let captureRaceOnRequest: Int?
-    private let holdSnapshotRequest: Int?
+    private let holdSnapshotRequests: Set<Int>
     private let onSnapshotHeld: (@Sendable () -> Void)?
     private var heldSnapshot: Data?
     private let failIdentify: Bool
+    private let capabilities: [String]
     private let dropCommand: String?
     private var snapshotBody: String?
     private let lock = NSLock()
@@ -404,12 +360,14 @@ private final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
     func replaceSnapshot(_ body: String) { lock.withLock { snapshotBody = body } }
 
     init(replayOnRequest: Int? = nil, failIdentify: Bool = false, snapshotBody: String? = nil, captureRaceOnRequest: Int? = nil,
-         holdSnapshotRequest: Int? = nil, onSnapshotHeld: (@Sendable () -> Void)? = nil, dropCommand: String? = nil) {
+         holdSnapshotRequests: Set<Int> = [], onSnapshotHeld: (@Sendable () -> Void)? = nil, dropCommand: String? = nil,
+         capabilities: [String] = []) {
         self.replayOnRequest = replayOnRequest
         self.captureRaceOnRequest = captureRaceOnRequest
-        self.holdSnapshotRequest = holdSnapshotRequest
+        self.holdSnapshotRequests = holdSnapshotRequests
         self.onSnapshotHeld = onSnapshotHeld
         self.failIdentify = failIdentify
+        self.capabilities = capabilities
         self.dropCommand = dropCommand
         self.snapshotBody = snapshotBody
     }
@@ -435,7 +393,7 @@ private final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
                     title = replayOnRequest.map { number > $0 ? "after-snapshot" : "snapshot-title" } ?? "snapshot-title"
                 }
                 let snapshot = lock.withLock { snapshotBody } ?? Self.snapshot(title: title)
-                if number == holdSnapshotRequest {
+                if holdSnapshotRequests.contains(number) {
                     lock.withLock { heldSnapshot = Self.withID(id, body: snapshot) }
                     onSnapshotHeld?()
                 } else if number == captureRaceOnRequest {
@@ -453,6 +411,9 @@ private final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
                 }
             } else if command == "identify" && failIdentify {
                 push(Self.withID(id, body: #"{"ok":false,"error":"setup failed"}"#))
+            } else if command == "identify", !capabilities.isEmpty {
+                let listed = capabilities.map { "\"\($0)\"" }.joined(separator: ",")
+                push(Self.withID(id, body: #"{"ok":true,"data":{"capabilities":["# + listed + "]}}"))
             } else if command == "list-agents" {
                 push(Self.withID(id, body: #"{"ok":true,"data":{"agents":[]}}"#))
             } else {
@@ -502,7 +463,7 @@ private final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
         }
     }
 
-    private static func snapshot(title: String) -> String {
+    fileprivate static func snapshot(title: String) -> String {
         #"{"ok":true,"data":{"workspace_revision":1,"registry_id":"r","workspaces":[{"id":1,"key":"one","name":"One","screens":[{"id":1,"panes":[{"id":1,"tabs":[{"surface":1,"kind":"pty","title":"\#(title)"},{"surface":2,"kind":"pty","title":"snapshot-tab"}]}]}]}]}}"#
     }
 
@@ -510,3 +471,232 @@ private final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
         Data(("{\"id\":\"\(id)\"," + String(body.dropFirst()) + "\n").utf8)
     }
 }
+
+#if os(iOS)  // LiveCoordinator and MacSession are iOS only: the kit's macOS swift test builds this file too.
+
+// MARK: What the store shows
+
+extension WorkspaceSyncReplayTests {
+    /// These read what the person sees: the store the Workspaces rows and the agent card read,
+    /// written by the coordinator's own `onTree` and `onRows` consumers, after each publication. A
+    /// tree that reached `onTree` but never the store fails them too.
+    @MainActor
+    @Suite(.serialized, .timeLimit(.minutes(1))) struct Store {
+        /// 64 coarse invalidations with an agent's change among them, then 64 more once the first
+        /// recovery's list is on its way. The agent's state reaches the store while the second
+        /// recovery's list is still in flight: an invalidation burst never holds an agent's change
+        /// behind a network trip (it waits at most a display frame, `WorkspaceSync.publish`). Each
+        /// burst costs one recovery list.
+        @Test func coarseEventBurstsCoalesceWithoutStarvingAgentUpdates() async throws {
+            let team = Self.team()
+            defer { UserDefaults.standard.removeObject(forKey: "cmuxMobile.live.mac.\(team)") }
+            let (held, heldContinuation) = AsyncStream<Void>.makeStream()
+            let channel = ReplayDaemonChannel(holdSnapshotRequests: [3, 4], onSnapshotHeld: { heldContinuation.yield(()) })
+            let store = AppStore(teams: [], activeTeamID: "", workspaces: [], feed: [], tabMemory: .inMemory())
+            let live = Self.coordinator(store: store, channel: channel, team: team)
+            defer { live.stop() }
+            let (ready, readyContinuation) = AsyncStream<Void>.makeStream()
+            let (agentShown, agentContinuation) = AsyncStream<Void>.makeStream()
+            let (settled, settledContinuation) = AsyncStream<Void>.makeStream()
+            defer {
+                for continuation in [heldContinuation, readyContinuation, agentContinuation, settledContinuation] { continuation.finish() }
+                channel.finish()
+            }
+            var fullPublications = 0
+            var agentInStoreAtPublication: Int?
+            var agentInStoreVia = ""
+            var afterLastRecovery: WorkspaceTab.AgentStatus??
+            _ = try Self.observe(live) { whole in
+                if whole { fullPublications += 1 }
+                let tab = Self.storeTab(store)
+                if tab?.agentStatus == .working, agentInStoreAtPublication == nil {
+                    agentInStoreAtPublication = fullPublications
+                    agentInStoreVia = "\(whole ? "a whole tree" : "rows") with \(channel.listWorkspaceRequests) lists asked"
+                    agentContinuation.yield(())
+                }
+                if tab?.title == "bursts-settled" { settledContinuation.yield(()) }
+                guard whole else { return }
+                if fullPublications == 2 { readyContinuation.yield(()) }
+                if fullPublications == 4 {
+                    // The store as the second recovery's whole tree left it, before any later row repaints it.
+                    afterLastRecovery = .some(tab?.agentStatus)
+                    channel.emit(#"{"event":"title-changed","surface":1,"title":"bursts-settled"}"#)
+                }
+            }
+            _ = try await replayValue(ready) { _ in true }
+            #expect(Self.storeTab(store) != nil, "the store never got the Mac's tree")
+            let personalBefore = channel.listPersonalRequests
+            let layoutBefore = channel.sidebarLayoutRequests
+            let coarse = #"{"event":"tab-changed","workspace":1,"screen":1,"pane":1,"surface":1}"#
+            let agent = #"{"event":"agent-changed","surface":1,"state":"working","agent":"codex"}"#
+            channel.emitBatch(Array(repeating: coarse, count: 64) + [agent])
+            _ = try await replayValue(held) { _ in true }
+            #expect(channel.listWorkspaceRequests == 3)
+            // A second burst lands after the first recovery request has begun;
+            // its changes legitimately require one further recovery snapshot.
+            channel.emitBatch(Array(repeating: coarse, count: 64))
+            channel.releaseHeldSnapshot()
+            // The second recovery's list stays on its way until the store shows the agent: a change
+            // held behind that list never shows, and the wait fails.
+            _ = try await replayValue(held) { _ in true }
+            #expect(channel.listWorkspaceRequests == 4)
+            _ = try await replayValue(agentShown) { _ in true }
+            channel.releaseHeldSnapshot()
+            _ = try await replayValue(settled) { _ in true }
+            print("COARSEBURST agent in the store after publication \(agentInStoreAtPublication.map(String.init) ?? "never"), from \(agentInStoreVia)")
+            #expect((agentInStoreAtPublication ?? Int.max) <= 3, "the agent reached the store only with the second recovery's tree")
+            // The second recovery's whole tree replaced the store's rows: it still shows the agent.
+            #expect(afterLastRecovery == .some(.working), "the last recovery's tree lost the agent's state: \(String(describing: afterLastRecovery))")
+            #expect(Self.storeTab(store)?.agentStatus == .working)
+            #expect(fullPublications == 4)
+            #expect(channel.listWorkspaceRequests == 4)
+            #expect(channel.listPersonalRequests - personalBefore <= 2)
+            #expect(channel.sidebarLayoutRequests - layoutBefore <= 2)
+        }
+
+        /// Finding 3's guard (#47342 review), in the store: an agent's change waits for its frame, and
+        /// a tree lands before that frame fires: a foreground catch-up's whole tree, its `unchanged`
+        /// answer, or a recovery list. A whole tree replaces the frame (which never publishes its
+        /// older tree over it), so it must be built from the roster that already holds the change:
+        /// the store shows the agent working at once and keeps it. A tree built from an older roster
+        /// leaves the agent idle for good, as nothing publishes the dropped frame's change again.
+        @Test(arguments: ["catch-up", "catch-up unchanged", "list"])
+        func aTreeBeforeTheFrameKeepsTheFramesAgentChange(_ replacement: String) async throws {
+            let team = Self.team()
+            defer { UserDefaults.standard.removeObject(forKey: "cmuxMobile.live.mac.\(team)") }
+            let channel = ReplayDaemonChannel(capabilities: [WorkspaceSync.knownCapability])
+            let store = AppStore(teams: [], activeTeamID: "", workspaces: [], feed: [], tabMemory: .inMemory())
+            let live = Self.coordinator(store: store, channel: channel, team: team)
+            defer { live.stop() }
+            let (ready, readyContinuation) = AsyncStream<Void>.makeStream()
+            let (scheduled, scheduledContinuation) = AsyncStream<Void>.makeStream()
+            defer {
+                readyContinuation.finish()
+                scheduledContinuation.finish()
+                channel.finish()
+            }
+            var fullPublications = 0
+            let session = try Self.observe(live) { whole in
+                if whole { fullPublications += 1 }
+                if whole, fullPublications == 2 { readyContinuation.yield(()) }
+            }
+            let sync = session.workspaces
+            _ = try await replayValue(ready) { _ in true }
+            await sync.waitForUpdates()
+            #expect(Self.storeTab(store)?.agentStatus != .working)
+            var frames: [@MainActor () -> Void] = []
+            sync.nextFrame = { frame in
+                frames.append(frame)
+                scheduledContinuation.yield(())
+            }
+            channel.emit(#"{"event":"agent-changed","surface":1,"state":"working","agent":"codex"}"#)
+            _ = try await replayValue(scheduled) { _ in true }
+            #expect(Self.storeTab(store)?.agentStatus != .working, "the change waits for its frame")
+            switch replacement {
+            case "list":
+                await sync.refresh()
+            default:
+                let start = try #require(await sync.catchUpStart())
+                let applied = await sync.applyCatchUp(Data(ReplayDaemonChannel.snapshot(title: "caught-up").utf8),
+                                                      unchanged: replacement == "catch-up unchanged",
+                                                      coveredThrough: start.coveredThrough)
+                #expect(applied)
+            }
+            #expect(Self.storeTab(store)?.agentStatus == .working, "the \(replacement) left the store without the frame's agent change")
+            let published = sync.publications
+            for frame in frames { frame() }
+            #expect(sync.publications == published, "the frame published after the \(replacement)")
+            #expect(Self.storeTab(store)?.agentStatus == .working)
+            #expect(session.tree?.workspaces.first?.tabs.first?.agentStatus == .working, "the coordinator's applied tree")
+        }
+
+        // MARK: Harness
+
+        static func team() -> String { "t-replay-\(UUID().uuidString.prefix(8).lowercased())" }
+
+        /// The tab of surface 1 as the store holds it (`s1` on the Mac `m1`).
+        static func storeTab(_ store: AppStore) -> WorkspaceTab? {
+            store.workspaces.first { $0.macID == "m1" }?.tabs.first { $0.id == "s1" }
+        }
+
+        /// A coordinator signed in to `team`, whose one Mac, `m1`, answers on `channel`.
+        fileprivate static func coordinator(store: AppStore, channel: ReplayDaemonChannel, team: String) -> LiveCoordinator {
+            let host = "svc-\(UUID().uuidString.prefix(8).lowercased()).cmuxMobile.test"
+            let userID = "user-\(UUID().uuidString)"
+            let snapshots = LiveSnapshotStore(directory: FileManager.default.temporaryDirectory
+                .appending(path: "cmux-mobile-replay-\(UUID().uuidString)"))
+            snapshots.save(LiveSnapshot(
+                teamID: team, teamName: "One",
+                macs: [MacDevice(id: "m1", name: "Studio", isOnline: true)],
+                linkedMacID: "m1",
+                workspaces: ["m1": .init(workspaces: [], savedAt: Date(timeIntervalSince1970: 1_000))]
+            ), accountID: userID)
+            snapshots.flush()
+            return LiveCoordinator(
+                store: store,
+                api: LiveAPI(baseURL: URL(string: "https://\(host)")!, session: ServiceStub.session()) { _ in "token" },
+                identity: DeviceIdentity(link: UUID().uuidString, presence: UUID().uuidString),
+                userID: userID, deviceName: "iPhone", transport: .wireGuard, dialer: ReplayLinkDialer(channel: channel),
+                feedStore: FeedStore(items: []), snapshots: snapshots
+            )
+        }
+
+        /// The coordinator's session for `m1`, its `WorkspaceSync` consumers wrapped so `after` runs
+        /// once each publication went through them (`whole`: an `onTree`). The coordinator makes the
+        /// session as it starts, before its link dials, so no publication goes by unseen.
+        static func observe(_ live: LiveCoordinator, after: @escaping @MainActor (_ whole: Bool) -> Void) throws -> MacSession {
+            let session = try #require(live.sessions["m1"], "the coordinator made no session for its linked Mac")
+            let sync = session.workspaces
+            let consumeTree = sync.onTree
+            let consumeRows = sync.onRows
+            sync.onTree = { tree in
+                consumeTree?(tree)
+                after(true)
+            }
+            sync.onRows = { tree, ids, agentChanged in
+                consumeRows?(tree, ids, agentChanged)
+                after(false)
+            }
+            return session
+        }
+    }
+}
+
+/// Dials one Mac whose `daemon` channel is `channel`; its other channels never answer.
+private struct ReplayLinkDialer: MacLinkDialer {
+    let channel: ReplayDaemonChannel
+
+    func dial(_ endpoint: LinkEndpoint, transport: CmuxMobileTransport.TransportKind, accessToken: String) async throws -> any MacLink {
+        ReplayLink(channel: channel, transport: transport)
+    }
+}
+
+private final class ReplayLink: MacLink, @unchecked Sendable {
+    let transport: CmuxMobileTransport.TransportKind
+    let states: AsyncStream<LinkState>
+    private let continuation: AsyncStream<LinkState>.Continuation
+    private let channel: ReplayDaemonChannel
+    private let silent: MockMacLink
+
+    init(channel: ReplayDaemonChannel, transport: CmuxMobileTransport.TransportKind) {
+        self.channel = channel
+        self.transport = transport
+        silent = MockMacLink(transport: transport) { _, _ in [] }
+        (states, continuation) = AsyncStream.makeStream()
+        continuation.yield(.connected(transport, .direct, rttMillis: 5))
+    }
+
+    var connectedPath: LinkPathKind? { .direct }
+
+    func openChannel(service: String, args: [String: String]) async throws -> any LinkChannel {
+        service == "daemon" ? channel : try await silent.openChannel(service: service, args: args)
+    }
+
+    func ping() async throws -> UInt32 { 5 }
+
+    func close() async {
+        continuation.yield(.disconnected(reason: "closed"))
+        continuation.finish()
+    }
+}
+#endif
