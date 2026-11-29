@@ -102,6 +102,7 @@ mod digest;
 pub(crate) mod dispatch;
 pub(crate) mod draft_attachments;
 mod drafts;
+pub mod workaround_ledger;
 // RFD 0002 steps 1 and 2: nothing consumes the rung until step 3's row field.
 mod acp_version;
 #[cfg_attr(not(test), allow(dead_code))]

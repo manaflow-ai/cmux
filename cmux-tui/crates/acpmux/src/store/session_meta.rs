@@ -688,7 +688,7 @@ pub struct StartLevel {
 
 /// Who created a session (`hub/created_by.rs`), the shape cmux-tui's
 /// `workspace.create {created_by}` takes.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 pub struct CreatedBy {
     pub kind: CreatorKind,
     /// The cmux workspace it was created from (lowercase UUID): the agent session's
@@ -698,9 +698,23 @@ pub struct CreatedBy {
     /// The acpmux session whose agent created it; only for `agent`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
+    /// The host the create was launched from (`start_gate::host_label` there): this host, or
+    /// the peer that forwarded it (RFD 0220's workaround ledger).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    /// For a `script`: the program that launched it (`sender_program::find`), e.g.
+    /// `next_autoland`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process: Option<String>,
+    /// `ssh`: a `script` launched from an ssh login (`ssh HOST acpmux new`), not routed by a
+    /// daemon (`hub/workaround_ledger.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum CreatorKind {
     /// This host's app, or a connection that proved it is the person.
@@ -709,6 +723,7 @@ pub enum CreatorKind {
     /// `start_session` tool.
     Agent,
     /// Any other client: a script or the CLI outside a chat.
+    #[default]
     Script,
 }
 

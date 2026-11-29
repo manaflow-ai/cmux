@@ -117,6 +117,45 @@ pub fn find(lookup: impl Fn(u32) -> Option<ProcArgs>, pid: u32) -> Option<Value>
     None
 }
 
+/// Who launched a create from `pid` (`hub/created_by.rs`): the nearest program
+/// ([`find`]'s name) and whether an ssh login (`sshd`, `sshd-session`, `mosh-server`) is among
+/// its parents before an agent, tmux or the init process.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Launcher {
+    pub process: Option<String>,
+    pub ssh: bool,
+}
+
+/// The logins whose child is an `ssh HOST acpmux new`.
+const SSH_LOGINS: &[&str] = &["sshd", "sshd-session", "mosh-server"];
+
+/// [`Launcher`] of `pid`, `lookup` reading one pid.
+pub fn launcher_in(lookup: impl Fn(u32) -> Option<ProcArgs> + Copy, pid: u32) -> Launcher {
+    let process = find(lookup, pid).and_then(|v| v.get("name")?.as_str().map(str::to_owned));
+    let mut ssh = false;
+    let mut at = pid;
+    for _ in 0..MAX_HOPS {
+        let Some(p) = lookup(at) else { break };
+        let first = p.argv.first().map(String::as_str).unwrap_or_default();
+        let first = first.split_once(": ").map_or(first, |(head, _)| head);
+        let name = base(first).trim_start_matches('-');
+        if SSH_LOGINS.contains(&name) {
+            ssh = true;
+            break;
+        }
+        if BOUNDARIES.contains(&name) || p.ppid <= 1 || p.ppid == p.pid {
+            break;
+        }
+        at = p.ppid;
+    }
+    Launcher { process, ssh }
+}
+
+/// [`Launcher`] of this host's process `pid`, read off the runtime.
+pub async fn launcher(pid: u32) -> Launcher {
+    tokio::task::spawn_blocking(move || launcher_in(lookup, pid)).await.unwrap_or_default()
+}
+
 enum Step {
     Found(String, Option<String>),
     Up,

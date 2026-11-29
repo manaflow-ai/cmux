@@ -567,7 +567,7 @@ async fn dispatch_brief(
         }));
         super::remote_guard::mark_forwarded(conn.origin, conn.auth, &original, &mut params);
         // Its session there is this caller's (a workflow's remote activity: its owning agent).
-        crate::hub::merge_mux_meta(&mut params, created_by_stamp(hub, conn, &original));
+        crate::hub::merge_mux_meta(&mut params, created_by_stamp(hub, conn, &original).await);
         // Its chat there follows this Mac's answer to cmux's tools (`cmux_tools_answer.rs`).
         let answer = crate::hub::cmux_tools_answer::here_for(
             crate::user_settings::text().as_deref(),
@@ -964,7 +964,7 @@ async fn new_on_peer(
     // `vmBoundary`, or a dedicated agent VM of this caller's own fleet registry
     // (`hub/agent_vm.rs`).
     super::lane_parent::mark_forwarded_boundary(hub, conn, params, &peer, &mut p);
-    crate::hub::merge_mux_meta(&mut p, created_by_stamp(hub, conn, params));
+    crate::hub::merge_mux_meta(&mut p, created_by_stamp(hub, conn, params).await);
     if let Some((name, digest)) = &unattended {
         hub.unattended_preset_holds(name, digest).await?;
     }
@@ -1017,9 +1017,21 @@ pub(super) fn person_start(conn: &Conn, params: &Value) -> bool {
             == crate::hub::Control::Local
 }
 
+/// The local CLI's process chain (`sender_program::launcher`): which program launched a create
+/// and whether from an ssh login; None for a connection with no unix peer pid.
+async fn launcher_of(conn: &Conn) -> Option<crate::sender_program::Launcher> {
+    match conn.socket_peer {
+        crate::sender_harness::SocketPeer::Pid(pid) if conn.origin == super::Origin::Local => {
+            Some(crate::sender_program::launcher(pid).await)
+        }
+        _ => None,
+    }
+}
+
 /// `_meta.acpmux` for a start this daemon forwards to a peer: who creates it, as this daemon
 /// decides it (`hub/created_by.rs`); the peer takes it from this link only.
-fn created_by_stamp(hub: &Hub, conn: &Conn, params: &Value) -> Value {
+async fn created_by_stamp(hub: &Hub, conn: &Conn, params: &Value) -> Value {
+    let launcher = launcher_of(conn).await;
     let by = hub.creator_of(crate::hub::created_by::Creator {
         person: person_asks(conn),
         caller: conn.caller(),
@@ -1028,6 +1040,7 @@ fn created_by_stamp(hub: &Hub, conn: &Conn, params: &Value) -> Value {
         workspace: crate::session_env::workspace_id(mux_meta(params), &Default::default())
             .ok()
             .flatten(),
+        launcher,
     });
     json!({crate::hub::created_by::FIELD: serde_json::to_value(by).unwrap_or_default()})
 }
@@ -2059,6 +2072,7 @@ async fn dispatch_method(
             let worktree = super::new_worktree::ensure(conn.origin, meta, &mut cwd).await?;
             let workspace_id = crate::session_env::workspace_id(meta, &env)?;
             // Who creates it (`hub/created_by.rs`), from what this connection proved.
+            let launcher = if adopting { None } else { launcher_of(conn).await };
             let created_by = (!adopting).then(|| {
                 hub.creator_of(crate::hub::created_by::Creator {
                     person: person_asks(conn),
@@ -2066,8 +2080,19 @@ async fn dispatch_method(
                     control: super::remote_guard::proven_control(conn.origin, conn.auth),
                     meta,
                     workspace: workspace_id.clone(),
+                    launcher,
                 })
             });
+            // A create that bypassed placement is the workaround ledger's (RFD 0220 B6).
+            let bypass = created_by.as_ref().and_then(|by| {
+                crate::hub::workaround_ledger::bypass(
+                    by,
+                    conn.origin == super::Origin::Local,
+                    admitted.as_ref().and_then(|a| a.over),
+                    &params,
+                )
+            });
+            let cap = admitted.as_ref().map(|a| (a.live, a.max));
             // The owner's own daemon starts this machine's own chat, not a remote chain
             // (`remote_guard::owner_control`, cmux#50026): no remote start rule, no asking-mode
             // settle, the mode it asks as this machine's own start. A VM-boundary start stays one.
@@ -2129,6 +2154,12 @@ async fn dispatch_method(
                 }
                 None => heap(|| hub.new_session_with_id(req, fixed_id)).await?,
             };
+            if let (Some(reason), Some(by)) = (bypass, s.meta().created_by.as_ref()) {
+                let (live, max) = cap.unwrap_or_default();
+                crate::hub::workaround_ledger::record(&crate::hub::workaround_ledger::event(
+                    reason, by, &s.id, live, max, &params,
+                ));
+            }
             // This connection's own new session: what its `_acpmux/side` may tag (the tour's task).
             conn.note_created(&s.id);
             if let Some(tags) = meta.and_then(|m| m.get("tags")).and_then(Value::as_object)

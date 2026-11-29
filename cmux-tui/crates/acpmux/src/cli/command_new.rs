@@ -122,6 +122,10 @@ pub struct NewArgs {
     /// floor; the fleet registry's max_lanes only warns). The daemon logs it.
     #[arg(long)]
     pub force_admit: bool,
+    /// Why this start skips the router (a pinned full host, or an `ssh HOST acpmux new`): the
+    /// text its workaround ledger event keeps (`acpmux router ledger`, RFD 0220).
+    #[arg(long, value_name = "TEXT")]
+    pub bypass_why: Option<String>,
     /// With --json, print the whole record, with the command, tool and option catalogs that
     /// `--json` leaves out (about 23 of a Claude session's 27 KB). `acpmux --json session info
     /// NAME` prints them too.

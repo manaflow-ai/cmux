@@ -662,6 +662,7 @@ impl Hub {
             kind: crate::store::CreatorKind::Person,
             workspace: shape.workspace_id.clone(),
             session: None,
+            ..Default::default()
         });
         self.pool_spec_for(&draft, &r.profile, &r.defaults.env, shape.credential.as_ref()).await
     }

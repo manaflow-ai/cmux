@@ -240,11 +240,16 @@ pub(crate) fn forwarded(params: &Value, placed: &Placed) -> Value {
     if let Some(m) = p.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut) {
         m.remove(FIELD);
         m.insert("peer".into(), json!(placed.host));
+        // The placement engine chose it: no bypass there (`hub/workaround_ledger.rs`).
+        m.insert(super::workaround_ledger::ROUTED_FIELD.into(), json!(true));
         if m.contains_key("name") {
             m.insert("ifNameTaken".into(), json!(super::SUFFIX_TAKEN_NAME));
         }
     } else if let Some(o) = p.as_object_mut() {
-        o.insert("_meta".into(), json!({"acpmux": {"peer": placed.host}}));
+        o.insert(
+            "_meta".into(),
+            json!({"acpmux": {"peer": placed.host, super::workaround_ledger::ROUTED_FIELD: true}}),
+        );
     }
     p
 }
