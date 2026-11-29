@@ -808,7 +808,7 @@ mod tests {
         let ns = edge_ns_table(&s);
         assert!(ns.contains("iifname \"tap0\" ip saddr 172.16.0.2 ip daddr 172.16.0.1 tcp dport 443 dnat ip to 10.201.1.1:15443"), "{ns}");
         // The host table admits slot traffic to the host only through the edge map, then drops.
-        let host = host_table();
+        let host = host_table(&Limits::default());
         let edge = host.find("vmap @edge_in").unwrap();
         let drop = host[edge..].find("iifname \"vmdh*\" drop").unwrap();
         assert!(drop > 0);
