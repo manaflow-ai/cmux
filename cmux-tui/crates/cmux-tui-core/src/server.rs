@@ -94,7 +94,7 @@ use crate::{
     PairingDecision, PaneId, ScreenId, SplitDir, SplitId, SurfaceId, SurfaceKind,
     ViewportWidthError, WorkspaceId, WorkspaceMutation, ZoomMode,
 };
-// `Node`: only the tests below `server` build layout nodes; `node_json` is in `tree_wire`.
+// `Node`: only tests below `server` build layout nodes; `node_json` is in `tree_wire`.
 #[cfg(test)]
 use crate::Node;
 #[cfg(test)]
