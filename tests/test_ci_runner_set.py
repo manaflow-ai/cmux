@@ -186,6 +186,7 @@ WRITTEN_OUT: dict[str, set[str]] = {
     'cloud-claude-matrix.yml': {'matrix'},
     'cloud-composer-journey.yml': {'dispatch'},
     'cloud-journey-prod.yml': {'journey', 'preclaim'},
+    'cloud-machine-rollout-step.yml': {'step'},
     'cloud-vm-env-audit.yml': {'audit'},
     'cloud-vm-image-contract.yml': {'promote'},
     'cloud-vm-image-full-bake.yml': {'dispatch'},
