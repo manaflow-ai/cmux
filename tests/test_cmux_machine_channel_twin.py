@@ -186,6 +186,12 @@ class Workflow(unittest.TestCase):
         jobs = yaml.safe_load((ROOT / ".github/workflows/cmux-machine-channel.yml").read_text())["jobs"]
         w, p = jobs["self-x86_64"], jobs["point-x86_64"]
         self.assertIn("needs.plan.outputs.build == 'true'", w["if"])
+        # WAITER_PER_LANE: a push whose build is pending in its lane holds no waiter runner either.
+        b = jobs["build-x86_64"]["concurrency"]
+        self.assertIn("lane${{ needs.plan.outputs.lane }}", w["concurrency"]["group"])
+        self.assertIn("lane{1}", b["group"])  # the build's group is per lane too
+        self.assertIs(b["cancel-in-progress"], False)
+        self.assertIs(w["concurrency"]["cancel-in-progress"], False)
         self.assertIn("wait \"$GITHUB_RUN_ID\"", str(w["steps"]))
         self.assertNotIn("aarch64", str(w["steps"]))
         # The build job's delta pack and save after the upload are off the point's path.
