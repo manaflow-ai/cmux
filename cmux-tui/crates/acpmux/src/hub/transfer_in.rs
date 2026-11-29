@@ -846,29 +846,26 @@ impl Hub {
         // reads as no record, so it records anew (`session_manifest.rs`).
         let same_folder = params.get("sameFolder") == Some(&Value::Bool(true))
             && guard.as_ref().is_none_or(|g| g.owner);
-        if guard.is_none() || same_folder {
-            let path = bundle.join("session.json");
-            let edited = std::fs::read(&path).map_err(anyhow::Error::from).and_then(|raw| {
-                let mut meta: Value = serde_json::from_slice(&raw)?;
-                // A guarded receive set its folder already (`guard_session`).
-                if guard.is_none()
-                    && let Some(cwd) = text("cwd")
-                {
-                    meta.set("cwd", json!(cwd));
-                }
-                if same_folder && let Some(cwd) = meta["cwd"].as_str().map(str::to_owned) {
-                    crate::session_manifest::rebind(&mut meta, &cwd);
-                }
-                Ok(crate::home_fs::write(&path, serde_json::to_vec_pretty(&meta)?)?)
-            });
-            edited.map_err(|e| RpcError::internal(format!("transfer: {e}")))?;
-        }
-        // Its agent memory follows it (`memory_follow.rs`): after the guard, which clears the
-        // env a bundle brings, the move's own answer says whether the chat had memory.
+        // One read and one write of session.json for every edit here: each write is a
+        // durable replace (a sync), and two of them sat in the freeze.
         {
             let path = bundle.join("session.json");
             let edited = std::fs::read(&path).map_err(anyhow::Error::from).and_then(|raw| {
                 let mut meta: Value = serde_json::from_slice(&raw)?;
+                if guard.is_none() || same_folder {
+                    // A guarded receive set its folder already (`guard_session`).
+                    if guard.is_none()
+                        && let Some(cwd) = text("cwd")
+                    {
+                        meta.set("cwd", json!(cwd));
+                    }
+                    if same_folder && let Some(cwd) = meta["cwd"].as_str().map(str::to_owned) {
+                        crate::session_manifest::rebind(&mut meta, &cwd);
+                    }
+                }
+                // Its agent memory follows it (`memory_follow.rs`): after the guard, which
+                // clears the env a bundle brings, the move's own answer says whether the chat
+                // had memory.
                 crate::memory_follow::apply_to_meta(&mut meta, &manifest);
                 Ok(crate::home_fs::write(&path, serde_json::to_vec_pretty(&meta)?)?)
             });
@@ -1023,7 +1020,7 @@ impl Hub {
             self.append(&session, "mux", "transfer_guarded", g.to_value());
         }
         // Its queue (back since the import) runs here now; the source withdraws it on commit.
-        self.resume_queues();
+        self.resume_queue_of(&session);
         steps.step("queues");
         let _ = crate::home_fs::remove_dir_all(&dir);
         steps.step("cleanup");
