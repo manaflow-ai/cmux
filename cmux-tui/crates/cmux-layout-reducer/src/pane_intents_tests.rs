@@ -189,20 +189,40 @@ fn a_local_daemon_never_takes_the_agent_terminal_folder() {
 #[test]
 fn close_routes_go_in_the_swift_order() {
     let id = |id: &str| CloseIdFacts { id: id.into(), ..Default::default() };
-    assert_eq!(close_route(&CloseIdFacts { is_mirror: true, has_tab: true, ..id("local-browser:1") }), CloseRoute::Mirror);
-    assert_eq!(close_route(&CloseIdFacts { local_tab_closed: true, ..id("local-browser:1") }), CloseRoute::LocalBrowser);
-    assert_eq!(close_route(&CloseIdFacts { local_tab_closed: true, creation_cancelled: true, ..id("t") }), CloseRoute::LocalTab);
-    assert_eq!(close_route(&CloseIdFacts { creation_cancelled: true, has_tab: true, ..id("t") }), CloseRoute::Creation);
+    assert_eq!(
+        close_route(&CloseIdFacts { is_mirror: true, has_tab: true, ..id("local-browser:1") }),
+        CloseRoute::Mirror
+    );
+    assert_eq!(
+        close_route(&CloseIdFacts { local_tab_closed: true, ..id("local-browser:1") }),
+        CloseRoute::LocalBrowser
+    );
+    assert_eq!(
+        close_route(&CloseIdFacts { local_tab_closed: true, creation_cancelled: true, ..id("t") }),
+        CloseRoute::LocalTab
+    );
+    assert_eq!(
+        close_route(&CloseIdFacts { creation_cancelled: true, has_tab: true, ..id("t") }),
+        CloseRoute::Creation
+    );
     assert_eq!(close_route(&CloseIdFacts { has_tab: true, ..id("t") }), CloseRoute::Daemon);
     assert_eq!(close_route(&id("t")), CloseRoute::Skip);
     // The prefix is the whole `local-browser:` marker.
-    assert_eq!(close_route(&CloseIdFacts { has_tab: true, ..id("local-browser") }), CloseRoute::Daemon);
+    assert_eq!(
+        close_route(&CloseIdFacts { has_tab: true, ..id("local-browser") }),
+        CloseRoute::Daemon
+    );
 }
 
 #[test]
 fn close_settle_matches_the_swift_branches_for_every_fact() {
     for b in bools(4) {
-        let facts = CloseSettleFacts { has_transaction: b[0], failed: b[1], unknown: b[2], has_sequence: b[3] };
+        let facts = CloseSettleFacts {
+            has_transaction: b[0],
+            failed: b[1],
+            unknown: b[2],
+            has_sequence: b[3],
+        };
         let plan = close_settle(&facts);
         let settle = match (b[0], b[1], b[2], b[3]) {
             (false, ..) => SettleStep::None,
@@ -241,11 +261,16 @@ fn a_terminal_menu_drops_the_page_rows_and_its_own_hidden_rows() {
 
 #[test]
 fn a_browser_menu_offers_the_other_engine_only() {
-    let webkit = tab_menu_removals(&TabMenuFacts { kind: TabMenuKind::Browser, ..Default::default() });
+    let webkit =
+        tab_menu_removals(&TabMenuFacts { kind: TabMenuKind::Browser, ..Default::default() });
     assert!(webkit.removing.contains(&"browser.openInWebKit".to_string()));
     assert!(!webkit.removing.contains(&"browser.openInChromium".to_string()));
     assert!(webkit.browser_focused);
-    let cef = tab_menu_removals(&TabMenuFacts { kind: TabMenuKind::Browser, cef: true, ..Default::default() });
+    let cef = tab_menu_removals(&TabMenuFacts {
+        kind: TabMenuKind::Browser,
+        cef: true,
+        ..Default::default()
+    });
     assert!(cef.removing.contains(&"browser.openInChromium".to_string()));
     assert!(!cef.removing.contains(&"browser.openInWebKit".to_string()));
     for row in TERMINAL_ROWS {
@@ -292,7 +317,10 @@ fn group_commands_carry_the_swift_labels_and_paths() {
             let plan = group_command(command, state);
             assert_eq!((plan.label, plan.route), (label, route), "{command:?}");
             assert_eq!(plan.new_tab_in_group, command == NewTab);
-            assert_eq!(plan.action, (command == MoveToNewWindow).then_some("tabGroup.moveToNewWindow"));
+            assert_eq!(
+                plan.action,
+                (command == MoveToNewWindow).then_some("tabGroup.moveToNewWindow")
+            );
         }
     }
 }
@@ -310,22 +338,47 @@ fn membership_writes_only_a_change_on_a_tab_groups_daemon() {
 #[test]
 fn respond_answers_every_op_it_handles_and_refuses_the_rest() {
     let cases: [(&str, &str, serde_json::Value); 10] = [
-        ("pane_intents_strip_chrome", r#"{"pinnedDock":true,"firstShownTab":"a","firstRecordTab":"a"}"#,
-         json!({"homeChief":false,"hidesStrip":false,"verticalTabsRefused":true,"keepsFirstTab":true,"takesNewTabs":false})),
-        ("pane_intents_after_apply", r#"{"selected":"b","current":"a"}"#, json!({"show":"present"})),
-        ("pane_intents_select", r#"{"source":"cli","hasWorkspace":true}"#,
-         json!({"timesSwitch":true,"endsOpeners":true,"personSelects":false,"route":"focus"})),
-        ("pane_intents_new_terminal", r#"{"cwd":"/a","hasThen":true}"#,
-         json!({"ownsPlacement":false,"selectHere":true,"homePlaces":false,"asksAgent":false,"cwd":"/a","triesRemote":false,"holdsWindowKeys":false,"mayBeOptimistic":true})),
-        ("pane_intents_close", r#"{"ids":[{"id":"local-browser:x"},{"id":"t","hasTab":true}]}"#,
-         json!({"routes":["localBrowser","daemon"]})),
-        ("pane_intents_close_settle", r#"{"hasTransaction":true,"unknown":true}"#,
-         json!({"settle":"nextSnapshotAndRefresh","resync":true})),
+        (
+            "pane_intents_strip_chrome",
+            r#"{"pinnedDock":true,"firstShownTab":"a","firstRecordTab":"a"}"#,
+            json!({"homeChief":false,"hidesStrip":false,"verticalTabsRefused":true,"keepsFirstTab":true,"takesNewTabs":false}),
+        ),
+        (
+            "pane_intents_after_apply",
+            r#"{"selected":"b","current":"a"}"#,
+            json!({"show":"present"}),
+        ),
+        (
+            "pane_intents_select",
+            r#"{"source":"cli","hasWorkspace":true}"#,
+            json!({"timesSwitch":true,"endsOpeners":true,"personSelects":false,"route":"focus"}),
+        ),
+        (
+            "pane_intents_new_terminal",
+            r#"{"cwd":"/a","hasThen":true}"#,
+            json!({"ownsPlacement":false,"selectHere":true,"homePlaces":false,"asksAgent":false,"cwd":"/a","triesRemote":false,"holdsWindowKeys":false,"mayBeOptimistic":true}),
+        ),
+        (
+            "pane_intents_close",
+            r#"{"ids":[{"id":"local-browser:x"},{"id":"t","hasTab":true}]}"#,
+            json!({"routes":["localBrowser","daemon"]}),
+        ),
+        (
+            "pane_intents_close_settle",
+            r#"{"hasTransaction":true,"unknown":true}"#,
+            json!({"settle":"nextSnapshotAndRefresh","resync":true}),
+        ),
         ("pane_intents_pin", r#"{"tabMetadata":true}"#, json!({"route":"raw"})),
-        ("pane_intents_tab_menu", r#"{"kind":"browser","cef":true}"#,
-         json!({"removing":["browser.openInChromium","cloudBringBack","cloudMove","tab.restart","terminal.clearTheme","terminal.keep","terminal.setTheme"],"browserFocused":true})),
-        ("pane_intents_group_command", r#"{"command":"rename","stateGroups":true}"#,
-         json!({"label":"update-tab-group","route":"state","action":null,"newTabInGroup":false})),
+        (
+            "pane_intents_tab_menu",
+            r#"{"kind":"browser","cef":true}"#,
+            json!({"removing":["browser.openInChromium","cloudBringBack","cloudMove","tab.restart","terminal.clearTheme","terminal.keep","terminal.setTheme"],"browserFocused":true}),
+        ),
+        (
+            "pane_intents_group_command",
+            r#"{"command":"rename","stateGroups":true}"#,
+            json!({"label":"update-tab-group","route":"state","action":null,"newTabInGroup":false}),
+        ),
         ("pane_intents_group_membership", r#"{"current":"g"}"#, json!({"membership":"keep"})),
     ];
     for (op, request, answer) in cases {
