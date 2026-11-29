@@ -1,23 +1,22 @@
 // cmux-web-test-timeout: 600
 // l10n-allow-file: test fixture prompts, replies and commands, not shipped UI.
-// While an agent works, the transcript holds still as its background commands come and go
-// (https://github.com/manaflow-ai/cmux/issues/66758: "a running cmux NEXT agent chat keeps shifting up
-// and down"). The chat: a long first prompt drawn collapsed, a few finished turns, then a running turn
-// that thinks, starts two background shells and thinks on. The composer hat (the running tray over the
-// composer, subagents/SubagentTray.tsx) shows each running command; it came with the first and went
-// with the last, and the room under the last row followed it both ways, so every row in view dropped a
-// hat line when a command ended and rose again when the next one ran.
+// While an agent works, nothing above the newest content moves down
+// (https://github.com/manaflow-ai/cmux/issues/66758: "a running cmux NEXT agent chat keeps shifting up and
+// down"; the transcript sat at the bottom with a loading spinner above it, Working for, Thinking, and a
+// background command over the composer). The chat as it was: its first page is short and its older history
+// is still loading (the spinner), so the page sits at the view's foot; the running turn opened on a long
+// prompt drawn collapsed, thinks, starts background shells (the composer hat lists them), thinks on, runs
+// commands and answers.
 //
-// Each step is tracked frame by frame. The hat steps (a command ends, the next one runs, it ends) change
-// no row, so no row in view may move at all: the count of row moves is 0. Every step, the ones whose
-// rows grow too, is judged by the gallery's box tracker (src/gallery/shift.ts with followJudge.ts): no
-// stray move. The control plants a 24 px move in a hat step and the same count must see it.
+// Each step is tracked frame by frame. New content may grow at the bottom, and the view may follow it up;
+// no row in view may ever move down while the turn runs (an up-and-down is a move down then up). The count
+// of rows moving down must be 0. Every step is also judged by the gallery's box tracker (src/gallery/shift.ts
+// with followJudge.ts): no stray move. The control plants a 24 px drop in a step and the same count sees it.
 //
 //   CMUX_BROWSER_TESTS=1 bun test test/agent-chat-hat-no-jump-browser.test.ts
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
 import type { BoxShift } from "../src/gallery/shift";
-import { COMPOSER_EDITOR } from "../src/agent-session/acpmux/composerSelectors";
 import { TRANSCRIPT_ROW } from "../src/agent-session/acpmux/transcriptSelectors";
 import { installBoxTracker } from "./support/boxTrackerPage";
 import { papercutPane } from "./support/papercutChat";
@@ -47,25 +46,27 @@ await requireBrowserLane("agent-chat-hat-no-jump-browser.test.ts", async () => {
     params: { sessionId: "agent-1", update: body },
   });
   const thought = (text: string) => update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text } });
+  const chunk = (text: string) => update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
   const words = (text: string) => text.split(/(?<= )/);
-  /// The first prompt, long enough that the transcript draws it collapsed.
+  /// The turn's prompt, long enough that the transcript draws it collapsed.
   const LONG_PROMPT = Array.from(
     { length: 40 },
-    (_, line) => `Line ${line + 1}: the retry loops in the fetch client, the socket and the upload queue.`,
+    (_, line) => `Line ${line + 1}: drop the New Tab chip and keep the retry loops in the fetch client as they are.`,
   ).join("\n");
 
   type Pane = Awaited<ReturnType<typeof papercutPane>>;
   type Play = (pane: Pane, page: Page) => Promise<void>;
   // fixed-wait: the stream's own cadence (deltas some tens of ms apart, as an agent sends them) is the input under test.
   const pause = (ms: number) => Bun.sleep(ms);
-  const think =
-    (text: string): Play =>
+  const stream =
+    (make: (text: string) => Record<string, unknown>, kind: string, text: string): Play =>
     async (pane) => {
       for (const part of words(text)) {
-        pane.record("agent_thought_chunk", thought(part), "in");
+        pane.record(kind, make(part), "in");
         await pause(35);
       }
     };
+  const think = (text: string) => stream(thought, "agent_thought_chunk", text);
   const task = (id: string, command: string) => ({
     taskId: `bg-${id}`,
     toolCallId: `call-${id}`,
@@ -100,6 +101,33 @@ await requireBrowserLane("agent-chat-hat-no-jump-browser.test.ts", async () => {
       "in",
     );
   };
+  /// A command that runs and ends in the turn.
+  const runCall = async (pane: Pane, id: string, command: string) => {
+    pane.record(
+      "tool_call",
+      update({
+        sessionUpdate: "tool_call",
+        toolCallId: `call-${id}`,
+        title: command,
+        kind: "execute",
+        status: "in_progress",
+        rawInput: { command },
+      }),
+      "in",
+    );
+    await pause(300);
+    pane.record(
+      "tool_call_update",
+      update({
+        sessionUpdate: "tool_call_update",
+        toolCallId: `call-${id}`,
+        status: "completed",
+        content: [{ type: "content", content: { type: "text", text: "ok" } }],
+        rawOutput: { exit_code: 0 },
+      }),
+      "in",
+    );
+  };
   const taskState = (pane: Pane, id: string, command: string, state: string) =>
     pane.record(
       "background_task_update",
@@ -107,56 +135,34 @@ await requireBrowserLane("agent-chat-hat-no-jump-browser.test.ts", async () => {
       "in",
     );
 
-  /// The steps; `hat`: the step only changes the hat, so no row may move.
-  const steps = (turn: string): { step: string; hat: boolean; play: Play }[] => [
-    {
-      step: "send",
-      hat: false,
-      play: async (pane, page) => {
-        const text = `Build the tagged dev build and run the checks (${turn})`;
-        await page.locator(COMPOSER_EDITOR).first().click();
-        await page.keyboard.type(text);
-        const before = pane.prompts.length;
-        const asked = pane.sent("session/prompt", pane.methods.filter((method) => method === "session/prompt").length);
-        await page.keyboard.press("Enter");
-        await asked;
-        const promptId = pane.prompts[before]?._meta?.acpmux?.promptId as string;
-        pane.record("user_message", { text, promptId, turnId: `t-${turn}` });
+  /// The running turn, step by step.
+  const steps = (turn: string): [string, Play][] => [
+    [
+      "long prompt",
+      async (pane) => {
+        pane.record("user_message", { text: LONG_PROMPT, turnId: `t-${turn}` });
         pane.record("turn_started", {});
       },
-    },
-    {
-      step: "thinking",
-      hat: false,
-      play: think("The build and the checks are independent, so both can run in the background. "),
-    },
-    {
-      step: "commands start",
-      hat: false,
-      play: async (pane) => {
-        startCall(pane, `${turn}-build`, "./scripts/reload.sh --tag dev");
-        startCall(pane, `${turn}-checks`, "bun run check");
+    ],
+    ["thinking", think("The chip is drawn in two places, so both need to go, and the gallery stage too. ")],
+    ["command", async (pane) => runCall(pane, `${turn}-grep`, "rg -n NewTabChip webviews/src")],
+    ["thinking again", think("Two call sites and one gallery stage. I will edit them and build a tagged dev build. ")],
+    [
+      "background starts",
+      async (pane) => {
+        startCall(pane, `${turn}-build`, "./scripts/reload.sh --tag 66268-drop-chip");
         await pause(150);
-        taskState(pane, `${turn}-build`, "./scripts/reload.sh --tag dev", "running");
+        taskState(pane, `${turn}-build`, "./scripts/reload.sh --tag 66268-drop-chip", "running");
       },
-    },
-    { step: "thinking on", hat: false, play: think("While the build runs I will read the retry loops once more. ") },
-    {
-      step: "build ends",
-      hat: true,
-      play: async (pane) => taskState(pane, `${turn}-build`, "./scripts/reload.sh --tag dev", "completed"),
-    },
-    {
-      step: "checks run",
-      hat: true,
-      play: async (pane) => taskState(pane, `${turn}-checks`, "bun run check", "running"),
-    },
-    {
-      step: "checks end",
-      hat: true,
-      play: async (pane) => taskState(pane, `${turn}-checks`, "bun run check", "completed"),
-    },
-    { step: "thinking after", hat: false, play: think("Both finished; the build is tagged and the checks pass. ") },
+    ],
+    ["thinking while it builds", think("While the build runs I will read the omnibar once more. ")],
+    ["second command", async (pane) => runCall(pane, `${turn}-read`, "sed -n 1,80p DebugOmnibar.swift")],
+    [
+      "build ends",
+      async (pane) => taskState(pane, `${turn}-build`, "./scripts/reload.sh --tag 66268-drop-chip", "completed"),
+    ],
+    ["thinking after", think("The build is tagged; the chip is gone from both places. ")],
+    ["answer", stream(chunk, "agent_message_chunk", "The New Tab chip is gone from the omnibar and the gallery.")],
   ];
 
   /// Every finite animation over, then the transcript's offset and height the same over 12 painted frames.
@@ -179,17 +185,17 @@ await requireBrowserLane("agent-chat-hat-no-jump-browser.test.ts", async () => {
       }
     });
 
-  /// After each painted frame, every transcript row in view by its id and drawn top; a move is a row in two
-  /// frames in a row whose top changed by more than half a pixel.
-  const startRowMoves = (page: Page) =>
+  /// After each painted frame, every transcript row in view by its id and drawn top; a drop is a row in two
+  /// frames in a row whose top went down by more than half a pixel.
+  const startDrops = (page: Page) =>
     page.evaluate((rowSelector) => {
-      const w = window as unknown as { cmuxRowMoves?: { stop: () => string[] } };
+      const w = window as unknown as { cmuxRowDrops?: { stop: () => { drops: string[]; moves: number } } };
       let tops = new Map<string, number>();
-      const moves: string[] = [];
+      const drops: string[] = [];
+      let moves = 0;
       let on = true;
       let frame = 0;
       const read = () => {
-        if (!on) return;
         frame += 1;
         const view = document.querySelector<HTMLElement>(".acpmux-scroll")?.getBoundingClientRect();
         const next = new Map<string, number>();
@@ -200,8 +206,9 @@ await requireBrowserLane("agent-chat-hat-no-jump-browser.test.ts", async () => {
         }
         for (const [id, top] of next) {
           const was = tops.get(id);
-          if (was !== undefined && Math.abs(top - was) > 0.5)
-            moves.push(`frame ${frame}: ${id} ${Math.round((top - was) * 10) / 10}px`);
+          if (was === undefined || Math.abs(top - was) <= 0.5) continue;
+          moves += 1;
+          if (top > was) drops.push(`frame ${frame}: ${id} +${Math.round((top - was) * 10) / 10}px`);
         }
         tops = next;
       };
@@ -211,20 +218,21 @@ await requireBrowserLane("agent-chat-hat-no-jump-browser.test.ts", async () => {
           read();
         }
       })();
-      w.cmuxRowMoves = {
+      w.cmuxRowDrops = {
         stop: () => {
           on = false;
-          return moves;
+          return { drops, moves };
         },
       };
     }, TRANSCRIPT_ROW);
-  const stopRowMoves = (page: Page) =>
-    page.evaluate(() => (window as unknown as { cmuxRowMoves: { stop: () => string[] } }).cmuxRowMoves.stop());
-  /// The planted move: a rested row in view moves 24 px after a few frames, nothing else moving.
+  const stopDrops = (page: Page) =>
+    page.evaluate(() =>
+      (window as unknown as { cmuxRowDrops: { stop: () => { drops: string[]; moves: number } } }).cmuxRowDrops.stop(),
+    );
+  /// The planted drop: a rested row in view moves 24 px down after a few frames, nothing else moving.
   const plant = (rowSelector: string) => {
     void (async () => {
-      const paint = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
-      for (let frame = 0; frame < 4; frame += 1) await paint();
+      for (let frame = 0; frame < 4; frame += 1) await window.cmuxPaintFrame();
       const rows = [...document.querySelectorAll<HTMLElement>(rowSelector)].filter(
         (row) => row.getBoundingClientRect().height > 0,
       );
@@ -240,19 +248,13 @@ await requireBrowserLane("agent-chat-hat-no-jump-browser.test.ts", async () => {
   beforeAll(async () => {
     for (const [name, engine] of engines) browsers.set(name, await engine.launch({ headless: true }));
     const first = browsers.values().next().value!;
+    // Thirty finished turns, of which attach sends only the newest records: a short first page with
+    // older history to load. The older page is answered ten minutes late, so its spinner stays for the turn.
     pane = await papercutPane(() => current ?? first, {
-      turns: 3,
+      turns: 30,
       running: false,
-      lead: [
-        ["mux", "user_message", { text: LONG_PROMPT }],
-        ["mux", "turn_started", {}],
-        [
-          "in",
-          "agent_message_chunk",
-          update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Answer 0: read them all." } }),
-        ],
-        ["mux", "turn_result", { status: "completed" }],
-      ],
+      attachPage: 4,
+      eventsLatencyMs: 600_000,
     });
   });
   afterAll(async () => {
@@ -260,7 +262,7 @@ await requireBrowserLane("agent-chat-hat-no-jump-browser.test.ts", async () => {
     for (const browser of browsers.values()) await browser.close();
   });
 
-  type Report = { step: string; hat: boolean; moves: string[]; stray: number; strays: string[] };
+  type Report = { step: string; drops: string[]; moves: number; stray: number; strays: string[] };
   const run = async (engine: string, seeded: boolean): Promise<Report[]> => {
     current = browsers.get(engine)!;
     const turn = `${engine}-${++serial}`;
@@ -268,42 +270,41 @@ await requireBrowserLane("agent-chat-hat-no-jump-browser.test.ts", async () => {
     try {
       await installBoxTracker(page);
       await settle(page);
+      // The state the issue shows: the page sits at the view's foot while its older history loads.
+      const foot = await page.evaluate(() => {
+        const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
+        return { scrollable: scroller.scrollHeight - scroller.clientHeight, height: scroller.clientHeight };
+      });
       const reports: Report[] = [];
-      let planted = false;
-      for (const { step, hat, play } of steps(turn)) {
+      for (const [index, [step, play]] of steps(turn).entries()) {
         await page.evaluate(() => window.cmuxBoxTracker!.start());
-        await startRowMoves(page);
-        if (seeded && hat && !planted) {
-          planted = true;
-          await page.evaluate(plant, TRANSCRIPT_ROW);
-        }
+        await startDrops(page);
+        if (seeded && index === 3) await page.evaluate(plant, TRANSCRIPT_ROW);
         await play(pane!, page);
         await settle(page);
-        const moves = await stopRowMoves(page);
+        const { drops, moves } = await stopDrops(page);
         const shift: BoxShift = await page.evaluate(() => window.cmuxBoxTracker!.stop());
         const follow = shift.follow!;
         reports.push({
           step,
-          hat,
+          drops,
           moves,
           stray: follow.worst,
           strays: follow.stray.slice(0, 3).map(({ label, dy }) => `${label} ${dy}px`),
         });
-        // The hat is drawn while a command runs: a fixture whose commands never reach it would pass.
-        if (step === "commands start" || step === "checks run")
-          expect(await page.locator(".acpmux-running-tray").count()).toBeGreaterThan(0);
+        if (step === "background starts") expect(await page.locator(".acpmux-running-tray").count()).toBeGreaterThan(0);
       }
+      console.log(
+        `hat-no-jump ${engine}${seeded ? " (seeded)" : ""}: view ${foot.height}px, scrollable ${foot.scrollable}px`,
+      );
       for (const report of reports)
         console.log(
-          `hat-no-jump ${engine}${seeded ? " (seeded)" : ""} ${report.step}: ${report.moves.length} row moves, stray ${report.stray}px ${report.moves.slice(0, 2).join("; ")} ${report.strays.join("; ")}`.slice(
+          `hat-no-jump ${engine}${seeded ? " (seeded)" : ""} ${report.step}: ${report.drops.length} drops of ${report.moves} row moves, stray ${report.stray}px ${report.drops.slice(0, 2).join("; ")} ${report.strays.join("; ")}`.slice(
             0,
             400,
           ),
         );
-      // The turn drew what it plays: the two commands' rows and its live Thinking line.
-      const text = await page.locator(".acpmux-scroll").innerText();
-      expect(text).toContain("bun run check");
-      expect(text).toMatch(/Thinking/);
+      expect(await page.locator(".acpmux-scroll").innerText()).toContain("The New Tab chip is gone");
       return reports;
     } finally {
       await page.close();
@@ -312,21 +313,19 @@ await requireBrowserLane("agent-chat-hat-no-jump-browser.test.ts", async () => {
 
   for (const [engine] of engines)
     describe(engine, () => {
-      test("a background command coming and going moves no row while the turn runs", async () => {
+      test("nothing in view moves down while the turn runs over a page still loading its history", async () => {
         const reports = await run(engine, false);
-        const hatMoves = reports
-          .filter((report) => report.hat)
-          .flatMap((report) => report.moves.map((move) => `${report.step}: ${move}`));
-        expect(hatMoves).toEqual([]);
+        const drops = reports.flatMap((report) => report.drops.map((drop) => `${report.step}: ${drop}`));
+        expect(drops).toEqual([]);
         const strays = reports
           .filter((report) => report.stray > 1)
           .map((report) => `${report.step}: ${report.strays.join("; ")}`);
         expect(strays).toEqual([]);
       });
       if (engine === engines[0]![0])
-        test("control: a planted 24px move in a hat step is counted", async () => {
+        test("control: a planted 24px drop is counted", async () => {
           const reports = await run(engine, true);
-          expect(reports.filter((report) => report.hat).flatMap((report) => report.moves).length).toBeGreaterThan(0);
+          expect(reports.flatMap((report) => report.drops).length).toBeGreaterThan(0);
         });
     });
 });
