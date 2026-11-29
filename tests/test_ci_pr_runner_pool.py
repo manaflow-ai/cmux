@@ -5107,6 +5107,9 @@ class SharedRunnerStateTests(unittest.TestCase):
                     run = step.get("run")
                     if not isinstance(run, str):
                         continue
+                    # A `files=(...)` list only copies a picker's source (nightly.yml's "Read the preflight
+                    # without a git fetch" archives it from the host's mirror); it runs nothing.
+                    run = re.sub(r"(?m)^\s*files=\(.*\)\s*$", "", run)
                     # The compile report's `gap` subcommand only reads git;
                     # the default invocation is the runner picker.
                     hits = [script for script in scripts if f"scripts/ci/{script}" in with_moved_step_scripts(run) and not (

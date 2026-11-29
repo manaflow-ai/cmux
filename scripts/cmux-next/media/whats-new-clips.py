@@ -1189,6 +1189,37 @@ def check(specs: Path = SPECS, highlights: Path = HIGHLIGHTS) -> list[str]:
     return problems
 
 
+def pictureless(base: str, head: str = "HEAD", root: Path = ROOT) -> list[str]:
+    """The New or Improved highlights base..head adds that nothing can picture: no spec here (clips/ID.json, which
+    the nightly tour records, with its before for an Improved one), no `clip:` or `gallery:` line, and no webviews/
+    source or gallery file changed, the files whats-new-gallery.py plan infers a state from. Nothing records those
+    (workspace-row-mark-read-unread, #66177, 2026-11-28: a context menu change with none of the four reached the
+    nightly with no picture and no before/after). On 2026-11-29, 98 of origin/feat-cmux-next's 337 New or Improved
+    highlights were like it, all from before this check."""
+    git = lambda *a: run(["git", "-C", str(root), *a], text=True).stdout
+    folder = "release-notes/next/highlights"
+    added = git("diff", "--no-renames", "--diff-filter=A", "--name-only", base, head, "--", folder).split()
+    changed = git("diff", "--no-renames", "--diff-filter=AM", "--name-only", base, head, "--", "webviews").split()
+    gallery = any(n.startswith("webviews/") and (re.search(r"\.gallery\.tsx?$", n) or (
+        n.startswith("webviews/src/") and not re.search(r"\.test\.tsx?$", n))) for n in changed)
+    present = set(git("ls-tree", "-r", "--name-only", head, "--", "release-notes/next/clips").split())
+    problems = []
+    for path in sorted(added):
+        clip_id = Path(path).stem
+        if not path.endswith(".md"):
+            continue
+        meta = front_matter(git("show", f"{head}:{path}"))
+        category = meta.get("category", "new").lower() or "new"
+        if category not in {"new", "improved"} or "clip" in meta or "gallery" in meta or gallery:
+            continue
+        if f"release-notes/next/clips/{clip_id}.json" in present:
+            continue
+        problems.append(f"{clip_id}.md: {'an' if category == 'improved' else 'a'} {category.title()} highlight needs a picture: add "
+                        f"release-notes/next/clips/{clip_id}.json (the nightly tour records it"
+                        + (", and its before" if category == "improved" else "") + "), or a `gallery:` line")
+    return problems
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="command", required=True)
@@ -1204,7 +1235,8 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("publish")
     p.add_argument("id")
     p.add_argument("file", type=Path)
-    sub.add_parser("check")
+    k = sub.add_parser("check")
+    k.add_argument("--base", help="also: each New or Improved highlight base..HEAD adds has a picture source")
     n = sub.add_parser("plan")
     n.add_argument("--base", required=True)
     n.add_argument("--head", required=True)
@@ -1282,7 +1314,7 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"::warning title=What's New clip::{problem}")
             return 0
         if a.command == "check":
-            problems = check()
+            problems = check() + (pictureless(a.base) if a.base else [])
             for problem in problems:
                 print(problem, file=sys.stderr)
             return 1 if problems else 0
