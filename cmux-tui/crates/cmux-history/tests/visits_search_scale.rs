@@ -210,8 +210,8 @@ fn visits_search_scale() {
         let mut flip = 0u32;
         let (p50, p95) = time(|| {
             flip += 1;
-            let url = format!("https://site{}.example/r/{}", 7 % 997, 7);
-            stores.update_title("repeat", &url, &format!("Retitled {}", flip % 2)).unwrap();
+            let url = "https://site7.example/r/7";
+            stores.update_title("repeat", url, &format!("Retitled {}", flip % 2)).unwrap();
             std::hint::black_box(stores.summaries("repeat", 50).unwrap());
         });
         println!(
