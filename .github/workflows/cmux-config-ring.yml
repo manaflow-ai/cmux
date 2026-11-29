@@ -31,7 +31,7 @@ jobs:
     # R2 credentials and the web update signing key.
     environment:
       name: artifacts
-      deployment: false
+      deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
     # One writer per ref; a newer push waits, then publishes its own later seq.
     concurrency:
       group: cmux-config-ring-${{ github.ref }}
