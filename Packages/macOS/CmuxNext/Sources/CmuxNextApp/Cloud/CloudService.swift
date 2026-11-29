@@ -474,6 +474,9 @@ final class CloudService {
     @ObservationIgnored private var omissionChecks: [String: Task<Void, Never>] = [:]
     /// Reads one machine's record; nil reads it with ``machineRecord(_:)`` (a test answers here).
     @ObservationIgnored var recordReader: (@MainActor (String) async throws -> CloudMachine)?
+    /// The id ``CloudHandlers/machine(_:_:)`` last missed: a bound Cloud run clears it before its body and
+    /// takes it right after the body throws (``CloudHandlers/bind(_:_:_:reason:_:)``), so it never outlives a run.
+    @ObservationIgnored var machineMiss: String?
 
     /// Lists the app server's machines and reconciles sessions: new live machines connect,
     /// gone machines disconnect, records update in place. A stale list (see
@@ -636,6 +639,8 @@ final class CloudService {
             // it, a live record keeps it, an unread record keeps it until the next list asks again.
             guard omissionChecks[machineID] == nil, machines.session(machineID) != nil else { continue }
             // task-owner: one record read per omitted machine, cancelled with the account (dropAllMachines).
+            // main-hop-allow: one network record read per omitted machine (not per frame); its only main work is
+            // the one model apply ``confirmRecord(_:)`` makes, the same as a refresh's reconcile.
             omissionChecks[machineID] = Task { @MainActor [weak self] in
                 guard let self else { return }
                 let check = await confirmRecord(machineID)

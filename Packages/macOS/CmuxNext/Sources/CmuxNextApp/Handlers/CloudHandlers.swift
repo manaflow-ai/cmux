@@ -46,14 +46,53 @@ enum CloudHandlers {
     static func bind(_ id: ActionID, _ registry: ActionRegistry, reason: @escaping @MainActor () -> String?,
                      _ body: @escaping @MainActor (ActionInvocation) throws -> Void) {
         registry.bind(id, unavailable: reason, invoke: { [weak registry] invocation in
-            CloudMachineMiss.clear()
+            do { try body(invocation) } catch { registry?.refuse(thrown: error) }
+        })
+    }
+
+    /// ``bind(_:_:reason:_:)`` for a Cloud action: a run naming a machine the app does not hold yet is
+    /// confirmed by the machine's own record before it is refused, then runs again (``confirmingRun``).
+    static func bind(_ id: ActionID, _ registry: ActionRegistry, _ context: AppActionContext, reason: @escaping @MainActor () -> String?,
+                     _ body: @escaping @MainActor (ActionInvocation) throws -> Void) {
+        // action-wait-allow: a run naming a machine the app holds is the plain bind's; only a miss waits, on the network
+        // (the first list, then the machine's record): nothing local can say whether that machine exists.
+        registry.bind(id, unavailable: reason, invoke: { [weak registry, weak cloud = context.services.cloud] invocation in
+            cloud?.machineMiss = nil
             do { try body(invocation) } catch {
+                let missed = cloud?.machineMiss
+                cloud?.machineMiss = nil
                 guard let registry else { return }
-                // A machine the app does not hold yet (a list not loaded since launch, or one that left it
-                // out) is confirmed before the run is refused; then the body runs again.
-                guard let miss = CloudMachineMiss.take(error, invocation) else { return registry.refuse(thrown: error) }
-                registry.settle(miss.confirmingRun(registry, body: body, invocation), of: id, invocation)
+                guard let missed, (error as? ActionFailure)?.isNotFound == true, invocation.target?.kind == .machine,
+                      invocation.target?.id == missed else { return registry.refuse(thrown: error) }
+                registry.settle(confirmingRun(missed, registry, context, body: body, invocation), of: id, invocation)
             }
+        })
+    }
+
+    /// The app's machines are whatever its last list showed: just after launch that list may not have loaded,
+    /// and a list can leave out a machine that runs (2026-11-29: the app relaunched at 06:09:31Z, refused a send
+    /// to a running machine as "No Cloud machine has the id" at 06:09:38Z, and the machine was still running at
+    /// 06:26Z). So before refusing `id` this waits for the first list, then reads the machine's own record
+    /// (``CloudService/confirmRecord(_:)``): only a platform not_found or a destroyed record answers
+    /// unknownMachine, and a machine it finds runs `body` again (a refusal of that second run is the run's).
+    static func confirmingRun(_ id: String, _ registry: ActionRegistry, _ context: AppActionContext,
+                              body: @escaping @MainActor (ActionInvocation) throws -> Void, _ invocation: ActionInvocation) -> ActionEffect {
+        let unknown = ActionWorkFailure(refusal: .notFound, reason: CloudStrings.unknownMachine(id))
+        let services = context.services, cloud = services.cloud
+        let holds = { services.machines.session(id) != nil || services.machines.cloud.contains { $0.daemon.identity?.machineResourceID?.rawValue == id } }
+        return registry.trackedWorkEffect(cancellationFailure: unknown, authorize: {
+            await CloudWait.firstList(loaded: { [weak cloud] in cloud?.hasLoadedCurrentMachines ?? true },
+                                      signedIn: { cloud.isSignedIn }, read: { _ = await cloud.refresh() })
+            if holds() { return nil }
+            switch await cloud.confirmRecord(id) {
+            case .live: return holds() ? nil : unknown
+            case .gone: return unknown
+            case .unread(let reason): return ActionWorkFailure(refusal: .unavailable, reason: reason)
+            }
+        }, start: { [weak registry] in
+            cloud.machineMiss = nil
+            do { try body(invocation) } catch { registry?.refuse(thrown: error) }
+            return nil
         })
     }
 
@@ -127,7 +166,7 @@ enum CloudHandlers {
         // The Cloud machine id (`cloud diagnostics`, `new-machine`), or the `machine_…`
         // resource id `cmux machine list` prints for a connected one.
         let found = named.flatMap { id in machines.session(id) ?? machines.cloud.first(where: { $0.daemon.identity?.machineResourceID?.rawValue == id }) }
-        if let named, found == nil { CloudMachineMiss.note(named, context.services) }
+        if let named, found == nil { context.services.cloud.machineMiss = named }
         let active = context.services.windows.active.flatMap { machines.session($0.state.machineID) }
         let lookup: [String: Any] = ["named": named as Any, "namedFound": found != nil, "byUser": origin(of: invocation) == .user,
                                      "activeFound": active != nil, "cloudCount": machines.cloud.count]
