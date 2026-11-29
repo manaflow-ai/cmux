@@ -141,7 +141,7 @@ PY
     local line="" try
     for try in 1 2 3 4; do
       line="$(python3 "$client" log --full "$step" 2>/dev/null \
-        | grep -o -E 'suite kit: exit [0-9]+, .*passed [0-9]+, failed [0-9]+' | tail -n 1)"
+        | grep -o -E 'suite kit: exit [0-9]+, .*passed [0-9]+, failed [0-9]+' | tail -n 1 || true)"
       [[ -n "$line" || $try == 4 ]] && break
       sleep "${KIT_SIM_LOG_PAUSE:-15}"
     done
