@@ -4437,3 +4437,20 @@ describe("first turn split", () => {
     expect(journey.parseFirstTurnSplit("nothing")).toBeNull();
   });
 });
+
+describe("stubRouteVerdict", () => {
+  test("a Claude without the launch credential names the dropped credential, not an expired login", () => {
+    const facts = "model-plane.env present; vm-kind owner, claude choice own; settings.json base URL host: 127.0.0.1:35959; pid 812: claude --acp :: ANTHROPIC_API_KEY ANTHROPIC_BASE_URL base host coderouter.cmux.internal";
+    const v = journey.stubRouteVerdict(facts, true);
+    expect(v).toContain("holds no CLAUDE_CODE_OAUTH_TOKEN");
+    expect(v).not.toContain("settings.json's base URL");
+  });
+  test("a settings.json that lost the stub names the machine's model route", () => {
+    const facts = "settings.json base URL host: ; pid 9: claude :: CLAUDE_CODE_OAUTH_TOKEN base host ";
+    expect(journey.stubRouteVerdict(facts, true)).toBe("cause: settings.json's base URL is unset, not the stub: Claude took the machine's model route");
+  });
+  test("no Claude process, and a clean route", () => {
+    expect(journey.stubRouteVerdict("settings.json base URL host: 127.0.0.1:1", true)).toBe("cause: no Claude process was running to read");
+    expect(journey.stubRouteVerdict("settings.json base URL host: 127.0.0.1:1; pid 9: claude :: CLAUDE_CODE_OAUTH_TOKEN base host ", true)).toStartWith("cause: unknown");
+  });
+});

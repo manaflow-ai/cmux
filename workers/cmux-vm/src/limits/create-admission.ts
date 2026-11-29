@@ -130,6 +130,24 @@ export const CreateRefused = Schema.Struct({
 export const CreateAdmission = Schema.Union(CreateAdmitted, CreateRefused);
 export type CreateAdmission = typeof CreateAdmission.Type;
 
+/** The queue's counts right now (CreateAdmissionQueue.snapshot); decoded where it crosses the RPC boundary. */
+export const CreateQueueSnapshot = Schema.Struct({
+  inFlight: Schema.Number,
+  inFlightInteractive: Schema.Number,
+  inFlightBackground: Schema.Number,
+  queued: Schema.Number,
+  queuedInteractive: Schema.Number,
+  queuedBackground: Schema.Number,
+  /** Distinct tenants holding a slot (a slot with no tenant counts as one). */
+  tenantsHolding: Schema.Number,
+  meanHoldMs: Schema.Number,
+  /** How long the longest-held live slot has been held; 0 with none. */
+  oldestHoldMs: Schema.Number,
+  /** How long the longest waiter has waited; 0 with none. */
+  oldestWaitMs: Schema.Number,
+});
+export type CreateQueueSnapshot = typeof CreateQueueSnapshot.Type;
+
 const Slot = Schema.Struct({ startedMs: Schema.Number, untilMs: Schema.Number, background: Schema.optional(Schema.Boolean), tenant: Schema.optional(Schema.String) });
 const isSlot = Schema.is(Slot);
 type Slot = typeof Slot.Type;
@@ -177,6 +195,31 @@ export class CreateAdmissionQueue {
   /** Held slots and waiters right now (tests and logs). */
   get state(): { readonly inFlight: number; readonly queued: number; readonly meanHoldMs: number } {
     return { inFlight: this.slots?.size ?? 0, queued: this.waiters.length, meanHoldMs: this.meanHoldMs };
+  }
+
+  /**
+   * The operator read (GET /v1/internal/create-queue): counts only, never a holder or tenant id. Slots past their
+   * lease are left out (they free on the next admit), and the counts split people's creates from background ones.
+   */
+  async snapshot(): Promise<CreateQueueSnapshot> {
+    const slots = await this.load();
+    const now = this.clock.now();
+    const live = [...slots.values()].filter((slot) => slot.untilMs > now);
+    const background = live.filter((slot) => slot.background === true).length;
+    const queuedInteractive = this.foregroundWaiting();
+    const oldest = (ages: Array<number>) => (ages.length === 0 ? 0 : Math.max(0, ...ages));
+    return {
+      inFlight: live.length,
+      inFlightInteractive: live.length - background,
+      inFlightBackground: background,
+      queued: this.waiters.length,
+      queuedInteractive,
+      queuedBackground: this.waiters.length - queuedInteractive,
+      tenantsHolding: new Set(live.map((slot) => slot.tenant ?? "")).size,
+      meanHoldMs: Math.round(this.meanHoldMs),
+      oldestHoldMs: oldest(live.map((slot) => now - slot.startedMs)),
+      oldestWaitMs: oldest(this.waiters.map((waiter) => now - waiter.arrivedMs)),
+    };
   }
 
   /**

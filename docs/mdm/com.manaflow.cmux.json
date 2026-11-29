@@ -263,6 +263,17 @@
       "title" : "Message Layout",
       "type" : "string"
     },
+    "agentPane.display.liveLineTokens" : {
+      "default" : "off",
+      "description" : "Show how many tokens a running turn has written so far, after its time.",
+      "enum" : [
+        "off",
+        "total",
+        "split"
+      ],
+      "title" : "Tokens on the Working Line",
+      "type" : "string"
+    },
     "agentPane.display.minimap" : {
       "default" : "compact",
       "description" : "What runs down the chat's edge.",

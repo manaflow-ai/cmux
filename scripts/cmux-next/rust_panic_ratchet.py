@@ -59,6 +59,7 @@ import collections
 import functools
 import json
 import os
+import posixpath
 import re
 import sys
 from pathlib import Path
@@ -337,10 +338,18 @@ def changed_lines(root):
     return {name: frozenset(numbers) for name, numbers in lines.items()}
 
 
+def _diff_path(name):
+    """A hit's file as git diff names it, cmux-tui-relative. The cmux-tui-lib package (#60340) builds sources it
+    reaches through `../cmux-tui/src`, so clippy prints `crates/cmux-tui-lib/../cmux-tui/src/x.rs`; git says
+    `crates/cmux-tui/src/x.rs`. Unnormalized, a lib hit never matched a changed file or line and every new lib
+    hit read as the base's."""
+    return posixpath.normpath(name.replace("\\", "/")).split("cmux-tui/", 1)[-1]
+
+
 def _on_changed_line(loc, lines):
     name, _, rest = loc.partition(":")
     line = rest.split(":", 1)[0]
-    return line.isdigit() and int(line) in lines.get(name.split("cmux-tui/", 1)[-1], ())
+    return line.isdigit() and int(line) in lines.get(_diff_path(name), ())
 
 
 def untouched_by_change(root, locations):
@@ -355,7 +364,7 @@ def untouched_by_change(root, locations):
         return False
     lines = changed_lines(root)
     if lines is None:
-        return not any(loc.split(":", 1)[0].split("cmux-tui/", 1)[-1] in changed for loc in locations)
+        return not any(_diff_path(loc.split(":", 1)[0]) in changed for loc in locations)
     return not any(_on_changed_line(loc, lines) for loc in locations)
 
 

@@ -314,6 +314,17 @@ export type QuickFamilies = {
   stars?: { has(model: QuickModel): boolean; toggle(model: QuickModel): void };
 };
 
+/// Every model name the models column can show (each tab's models and its Legacy ones), a tag ("New")
+/// with its name, once each and sorted: the menu's default width fits the widest. Sorted, so a star on
+/// or off (a name in or out of Starred, the rail's first tab) never measures the menu again (Lucas
+/// 2026-11-28: an unstar changed the menu's size).
+export function menuSizeNames(list: readonly QuickFamily[]): string[] {
+  const names = list.flatMap((family) =>
+    [...family.models, ...family.more].map((model) => (model.tag ? `${model.name}  ${model.tag}` : model.name)),
+  );
+  return [...new Set(names)].sort();
+}
+
 /// The tab a held pick of another harness opens the menu on, when the rail lists it.
 export function heldTab(families: QuickFamilies | undefined): string | undefined {
   const held = families?.held;

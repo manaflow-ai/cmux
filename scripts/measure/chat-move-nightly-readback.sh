@@ -83,9 +83,11 @@ python3 scripts/measure/cloud-mvp-nightly-readback.py prepare --app "$app" --con
 [[ -s "$out/token-store-path" ]] || { echo "CMV FAIL rig: the copy was not signed in"; exit 3; }
 
 eval "$("$side" env "$name")"
+# The runner's acpmux names are not the copy's (run 46212427562: the CLI asked a daemon no one started).
+unset ACPMUX_HOME ACPMUX_SOCKET ACPMUX_SESSION_ID
 "$side" launch "$name" -- --skip-onboarding >&2 || exit 3
 python3 scripts/measure/chat-move-nightly-readback.py --app "$app" --folder "$folder" --dmg "$dmg" --out "$out" \
-  2>&1 | tee "$out/run.log"
+  --control-socket "$("$side" socket "$name")" 2>&1 | tee "$out/run.log"
 status=${PIPESTATUS[0]}
 tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz --exclude token-store-path . 2>/dev/null || true
 echo "CMV exit=$status"

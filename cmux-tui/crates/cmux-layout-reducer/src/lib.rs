@@ -980,6 +980,7 @@ pub mod new_placement;
 pub mod optimistic;
 pub mod pane_drop_zones;
 pub mod pane_focus;
+pub mod pane_intents;
 #[cfg(kani)]
 mod proofs;
 pub mod scroll;

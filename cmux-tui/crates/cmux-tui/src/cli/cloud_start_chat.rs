@@ -2161,9 +2161,8 @@ fn apply_settings(
             1,
         )
     };
-    let ran = exec(runner, machine_id, &script).map_err(|error| {
-        refused(at(&error, "message").as_str().unwrap_or("cloud exec failed").to_owned())
-    })?;
+    let ran =
+        settings_exec::exec_settings(runner, machine_id, &script, deadline).map_err(refused)?;
     let reported = sections(&ran);
     if reported.get("exit").map(|code| code.trim()) == Some("0") {
         return Ok(());
@@ -3748,6 +3747,7 @@ mod internal;
 mod link_send;
 use link_send::{link_send_landed, send_over_link};
 mod recover;
+mod settings_exec;
 mod start_fault;
 use folder::local_folder;
 use internal::link_wait;
