@@ -276,7 +276,7 @@ impl Hub {
         // retries are the restart's gap (a lane VM, 2026-11-29: 11 turns ended this way 1-7 s
         // after the two restarts whose stop took 92 s, none after any other).
         if session.last_model_at.load(Ordering::SeqCst) != 0
-            || session.floor.adopted_host.load(Ordering::SeqCst)
+            || session.adopted_host.load(Ordering::SeqCst)
             || session.heard.load(Ordering::SeqCst) != session.prompt_heard.load(Ordering::SeqCst)
         {
             return;
