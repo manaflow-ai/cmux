@@ -2445,6 +2445,59 @@ async fn a_named_fyi_that_waited_does_not_wake_an_idle_chat() {
     assert!(!notice_waited(PromptClass::Fyi, false, None));
 }
 
+/// A program's FYI the lane-gh broker relayed with no class rides along even when a peer's
+/// outbox resent it (`ride_along::program_fyi_waits_quiet`): before, `notice_waited` took the
+/// resend for a possible question and woke the idle chat at once, 120 of 224 program FYIs in a
+/// day on one lane VM. An agent's unclassed message that waited still wakes (#55196), and so does
+/// a program's question.
+#[tokio::test]
+async fn a_programs_unclassed_fyi_that_waited_rides_along() {
+    let (hub, session) = hub_with_chat("program-waited");
+    for (id, from_name, class, wakes_expected) in [
+        ("program-fyi", "coord-host/coord-successor", PromptClass::Fyi, false),
+        ("agent-fyi", "vm-5/desk-b", PromptClass::Fyi, true),
+        ("program-question", "coord-host/coord-successor", PromptClass::Question, true),
+    ] {
+        let blocks = [json!({"type": "text", "text": id})];
+        let mut provenance = crate::prompt_provenance::named_sender(from_name, &session.id);
+        provenance
+            .set("fromRelay", json!({"by": "lane-gh", "machine": "vm-5", "session": "desk-b"}));
+        provenance.set(crate::prompt_provenance::WAITED, json!(true));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut accept = |notice| tx.send(notice).unwrap();
+        let given = class != PromptClass::Fyi;
+        let prompt = hub.inbox_accept(
+            &session,
+            &blocks,
+            "test",
+            id,
+            from_name,
+            class,
+            given,
+            None,
+            Some(&provenance),
+            false,
+            false,
+            None,
+            &mut accept,
+        );
+        tokio::pin!(prompt);
+        tokio::select! {
+            result = &mut prompt => { result.expect("delivered"); }
+            ack = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv()) => {
+                assert_eq!(ack.expect("bounded acceptance").expect("accepted")["promptId"], id);
+            }
+        }
+        let meta = session.meta();
+        let inbox = session.inbox();
+        let item = inbox.items.iter().find(|i| i.prompt_id == id).expect("in the inbox");
+        assert_eq!(wakes(&meta, item), wakes_expected, "{id}: wakes");
+        if id == "program-fyi" {
+            assert!(item.rides_along(), "a program's waited FYI rides along");
+        }
+    }
+}
+
 #[path = "inbox_cold_restart_tests.rs"]
 mod cold_restart;
 
