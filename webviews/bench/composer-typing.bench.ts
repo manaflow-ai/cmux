@@ -534,15 +534,6 @@ async function measure(
     await page.evaluate(() => (window as any).__frameWork.start());
     const typedAt = performance.now();
     let frameEvents: Awaited<ReturnType<typeof traceFrames>> | undefined;
-    if (process.env.TEL37_LATE) {
-      const typing = typeKeys();
-      await page.waitForTimeout(Number(process.env.TEL37_LATE));
-      await browser.startTracing(page, { categories: ["devtools.timeline", "disabled-by-default-devtools.timeline", "disabled-by-default-devtools.timeline.invalidationTracking", "blink.user_timing"] });
-      await typing;
-      await page.waitForTimeout(1500);
-      await Bun.write(process.env.TEL37_DUMP!, (await browser.stopTracing()).toString());
-      process.exit(0);
-    }
     const typedEvents = TRACE
       ? await traceWindow(browser, page, typeKeys)
       : FRAMES
@@ -589,7 +580,6 @@ async function measure(
         `STYLE-TRACE ${mode}-typing ${rows}rows WINDOW ${JSON.stringify({ keys: KEYS, window_ms: Math.round(typedMs) })}`,
       );
     }
-    if (frameEvents && process.env.TEL37_DUMP) await Bun.write(process.env.TEL37_DUMP, JSON.stringify(frameEvents));
     if (frameEvents) {
       const { longTasks } = reportFrames(`${mode}-typing ${rows}rows`, frameEvents, mapUrl);
       // --profile --frames: each long task's own samples, the functions it spent its time in (inclusive and self).
