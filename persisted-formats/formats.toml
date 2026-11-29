@@ -16,6 +16,10 @@
 #               wrote (v<N>.json, v<N>-2.json ...), never edited or deleted (only below a raised `floor`); the current
 #               version has a fixture; `test` names the test (in the Swift package's Tests, or a webviews *.test.ts)
 #               that loads every fixture through the real reader.
+#               `downgrade` says what an older build does with the newer data after a rollback: reads (opens it,
+#               keeps what it cannot decode), refuses (declines to open it, leaves it as it is) or one-way (changed
+#               in place; `backup` names the copy a rollback restores), with a `downgrade_note`. Required once the
+#               entry is new or its version changes (cmuxterm-hq RFD draft persisted-format-migrations).
 #   rebuild     Recomputed, or not stored at all; losing it costs time, not work. `why` says so.
 #   unreviewed  Listed when this file was made (2026-11-25). A change to its version must give it a policy first.
 #               This list only shrinks.
@@ -60,6 +64,8 @@ policy = "migrate"
 fixtures = "mobile-paired-mac-store"
 test = "pairedMacStoreFixturesLoad"
 floor = 1
+downgrade = "reads"
+downgrade_note = "an older build keeps user_version as it is, reads columns by name (an added column is ignored), skips a route row it cannot decode, and on a replace deletes only the rows it decodes (deleteReadableRoutes); README-ios-formats.md"
 
 [[format]]
 file = "Packages/macOS/CmuxNext/Sources/CmuxNextApp/IconPicker/IconPickerPrefsStore.swift"

@@ -151,6 +151,7 @@ async fn a_continuation_overtaken_during_admission_never_joins_the_queue() {
             // needs a config read. Keep that read blocked until the continuation refuses.
             Some(hub.config.write().await)
         } else {
+            // timeout: a test's hang bound; it fails the case instead of hanging the suite.
             tokio::time::timeout(std::time::Duration::from_secs(10), async {
                 loop {
                     assert!(futures::poll!(&mut continuation).is_pending());
@@ -170,6 +171,7 @@ async fn a_continuation_overtaken_during_admission_never_joins_the_queue() {
         drop(child_lock);
         drop(turn_lock);
 
+        // timeout: a test's hang bound; it fails the case instead of hanging the suite.
         let error = tokio::time::timeout(std::time::Duration::from_secs(10), async {
             tokio::select! {
                 biased;
@@ -228,6 +230,7 @@ async fn automatic_restart_retry_waits_for_background_work_before_hibernating_th
     );
     *session.work_below_since.lock().unwrap() = 0;
     assert!(
+        // timeout: a test's hang bound; it fails the case instead of hanging the suite.
         tokio::time::timeout(Duration::from_secs(10), waiting).await.unwrap().unwrap(),
         "handoff did not complete after background work ended"
     );
@@ -281,6 +284,7 @@ async fn automatic_restart_retry_stop_retains_the_old_child() {
             tokio::time::sleep(Duration::from_millis(150)).await;
             hub.stop_auto_resume(&session);
         }
+        // timeout: a test's hang bound; it fails the case instead of hanging the suite.
         assert!(!tokio::time::timeout(Duration::from_secs(2), waiting).await.unwrap().unwrap());
         *session.work_below_since.lock().unwrap() = 0;
         assert!(
@@ -337,6 +341,7 @@ async fn automatic_restart_retry_shutdown_preserves_the_durable_schedule() {
             )
             .await;
     });
+    // timeout: a test's hang bound; it fails the case instead of hanging the suite.
     tokio::time::timeout(Duration::from_secs(2), async {
         loop {
             if matches!(session.auto_resume.lock().as_ref(), Some(Mark::Firing(..))) {
@@ -349,6 +354,7 @@ async fn automatic_restart_retry_shutdown_preserves_the_durable_schedule() {
     .unwrap();
     hub.restart_requested.store(true, std::sync::atomic::Ordering::SeqCst);
     hub.begin_shutdown();
+    // timeout: a test's hang bound; it fails the case instead of hanging the suite.
     tokio::time::timeout(Duration::from_secs(6), waiting).await.unwrap().unwrap();
     assert!(Arc::ptr_eq(&old, session.child.lock().await.as_ref().unwrap()));
     assert!(matches!(session.auto_resume.lock().as_ref(), Some(Mark::Firing(..))));
@@ -570,6 +576,10 @@ fn capacity_rate_limits_and_refused_connections_are_waited_out() {
         &delays
     ));
     assert!(!super::waits_it_out(RetryReason::Transport, dropped, &delays));
+    // A joined machine's route refusing its credential is waited out until it answers
+    // (`turn_errors::is_route_refused`, lane VMs 2026-11-29 02:08Z).
+    let route = crate::turn_errors::route_refused_text();
+    assert!(super::waits_it_out(RetryReason::Transport, &route, &delays));
     assert!(!super::waits_it_out(RetryReason::Transport, "API Error: Connection error.", &delays));
     assert!(!super::waits_it_out(RetryReason::AgentExited, refused, &delays));
     assert!(!super::waits_it_out(RetryReason::RateLimit, "", &[]));
@@ -721,4 +731,77 @@ fn a_stopped_continuation_whose_task_never_returns_frees_retry_at_its_bound() {
     hub.start_turn(&session, Some("cut"), Some(new), false, false, turn()).unwrap();
     assert!(session.auto_resume.lock().is_none());
     STOPPING_BOUND_FOR_TEST.with(|b| b.set(None));
+}
+
+#[test]
+fn refused_restart_is_bounded_to_attempt_two_then_every_third() {
+    let refused = "API Error: Unable to connect to API (ECONNREFUSED)";
+    let due: Vec<usize> = (1..=12)
+        .filter(|&a| super::super::stale_host_respawn::refused_restart_due(refused, a))
+        .collect();
+    assert_eq!(due, vec![2, 5, 8, 11]);
+    assert!(!super::super::stale_host_respawn::refused_restart_due("HTTP 503", 2));
+}
+
+#[tokio::test]
+async fn a_refused_retry_ends_the_agent_before_resending_and_logs_it() {
+    let (hub, session) = live_retry_chat().await;
+    let refused = "API Error: Unable to connect to API (ECONNREFUSED)";
+    session.meta.lock().unwrap().last_turn = Some(json!({
+        "turnId": "retry-turn", "promptId": "retry-root", "status": "failed",
+        "errorText": refused,
+    }));
+    let generation = session.auto_resume.next_generation();
+    session.auto_resume.lock().replace(Mark::Firing("retry-turn".into(), generation));
+    // Attempt 3 is off the schedule: the live agent stays.
+    assert!(!hub.end_refused_before_retry(&session, "retry-turn", refused, 3, generation).await);
+    assert!(session.child.lock().await.is_some());
+    // Attempt 2: the agent ends, so the retry's prompt starts a fresh one.
+    assert!(hub.end_refused_before_retry(&session, "retry-turn", refused, 2, generation).await);
+    assert!(session.child.lock().await.is_none(), "refused retry kept the old agent");
+    assert!(hub.prepare_retry_handoff(&session, "retry-turn", false, generation).await);
+    let logged: Vec<_> = hub
+        .events(&session.id, 0, 100_000)
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.kind == "auto_resume_refused_restart")
+        .map(|r| r.msg)
+        .collect();
+    assert_eq!(logged.len(), 1, "{logged:?}");
+    assert_eq!(logged[0]["attempt"], 2);
+    assert_eq!(logged[0]["ended"], true);
+    hub.shutdown_all().await;
+}
+
+#[tokio::test]
+async fn the_persons_retry_of_a_refused_turn_ends_the_agent_every_time() {
+    let (hub, session) = live_retry_chat().await;
+    let refused = "API Error: Unable to connect to API (ECONNREFUSED)";
+    session.meta.lock().unwrap().last_turn = Some(json!({
+        "turnId": "retry-turn", "promptId": "retry-root", "status": "failed",
+        "errorText": refused,
+    }));
+    let generation = session.auto_resume.next_generation();
+    session.auto_resume.lock().replace(Mark::Firing("retry-turn".into(), generation));
+    // Another error keeps the agent: only a refused connection points at a dead process.
+    assert!(
+        !hub.end_refused_before_manual_retry(&session, "retry-turn", "HTTP 503", generation).await
+    );
+    assert!(session.child.lock().await.is_some());
+    // A refused one ends it whatever the attempt, so the resend starts a fresh agent.
+    assert!(hub.end_refused_before_manual_retry(&session, "retry-turn", refused, generation).await);
+    assert!(session.child.lock().await.is_none(), "manual refused retry kept the old agent");
+    assert!(hub.prepare_retry_handoff(&session, "retry-turn", false, generation).await);
+    let logged: Vec<_> = hub
+        .events(&session.id, 0, 100_000)
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.kind == "auto_resume_refused_restart")
+        .map(|r| r.msg)
+        .collect();
+    assert_eq!(logged.len(), 1, "{logged:?}");
+    assert_eq!(logged[0]["manual"], true);
+    assert_eq!(logged[0]["ended"], true);
+    assert!(logged[0].get("attempt").is_none(), "{logged:?}");
+    hub.shutdown_all().await;
 }

@@ -48,8 +48,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_app_build_manifest.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_app_build_manifest.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_app_input_digest.py"
@@ -216,6 +215,10 @@ path = "tests/test_ci_daemon_pr_member_steps.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_degenerate_lab_once_a_day.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_delta_since_green.py"
 lane = "linux-guard"
 
@@ -303,6 +306,11 @@ path = "tests/test_ci_fixit_lint.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_fleet_client_fetch.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_fleet_client_fetch.py"
+
+[[test]]
 path = "tests/test_ci_fleet_compilation_cache.py"
 lane = "linux-guard"
 
@@ -320,6 +328,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_fleet_test_products.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_fleet_vs_base.py"
 lane = "linux-guard"
 
 [[test]]
@@ -357,6 +369,10 @@ reason = "No new CI tests (Lawrence 2026-10-23, lifted 2026-11-18). A workflow g
 
 [[test]]
 path = "tests/test_ci_gh_http.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_gh_wait_within_job_timeout.py"
 lane = "linux-guard"
 
 [[test]]
@@ -465,6 +481,10 @@ path = "tests/test_ci_ios_conventions_diff.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_ios_fast_dispatch.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_ios_fast_verdict.py"
 lane = "linux-guard"
 
@@ -478,6 +498,22 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_ios_loading_placeholders.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_presence_claims.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_verify_auto_at_land.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_verify_auto_request.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_verify_queue_park.py"
 lane = "linux-guard"
 
 [[test]]
@@ -523,6 +559,11 @@ lane = "linux-guard"
 path = "tests/test_ci_launch_budget_gate.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_launch_budget_gate.py"
+
+[[test]]
+
+path = "tests/test_ci_layout_reducer_warm_target.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_light_jobs_pool_mirror_checkout.py"
@@ -594,6 +635,10 @@ path = "tests/test_ci_mobile_old_phones.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_motion_frames_dispatch.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_needs_skip_propagation.py"
 lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23, lifted 2026-11-18). A workflow guard no workflow runs (tests/test_ci_workflow_guards_are_wired.py UNWIRED gives what it checks); run python3 tests/test_ci_needs_skip_propagation.py yourself after changing the workflow or script it reads."
@@ -648,6 +693,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_no_github_hosted_macos.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_no_github_token_own_run_reads.py"
 lane = "linux-guard"
 
 [[test]]
@@ -820,6 +869,10 @@ path = "tests/test_ci_pr_diff_first_parent.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_pr_dispatch_pool.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_pr_guards_list_files_from_git.py"
 lane = "linux-guard"
 
@@ -840,7 +893,15 @@ path = "tests/test_ci_pr_ran_line.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_pr_reads_pool.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_pr_receipt.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_pr_router_areas.py"
 lane = "linux-guard"
 
 [[test]]
@@ -937,6 +998,10 @@ path = "tests/test_ci_r2_canary.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_r2_ephemeral_token.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_r2_storage_census.py"
 lane = "linux-guard"
 
@@ -981,6 +1046,10 @@ reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). Fails when a
 
 [[test]]
 path = "tests/test_ci_reload_build_cache_keys.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_repo_scripts_after_checkout.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1046,6 +1115,10 @@ path = "tests/test_ci_router_checkout_mirror.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_router_ios_fast_skip.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_router_web_exact.py"
 lane = "linux-guard"
 
@@ -1108,9 +1181,16 @@ path = "tests/test_ci_rust_workspaces_land_head.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_rust_workspaces_reads_past_post_merge.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_rust_workspaces_test_stall.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_same_head_job.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_same_head_job.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_same_repo_linux_owned_first.py"
@@ -1247,6 +1327,10 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_swiftpm_prefetch_shared_cache.py"
 
 [[test]]
+path = "tests/test_ci_tailnet_oidc_identity_scope.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_target_graph.py"
 lane = "linux-guard"
 
@@ -1308,6 +1392,10 @@ reason = "Unit tests of scripts/ci/transcript_replay_report.py, the per-kind sum
 
 [[test]]
 path = "tests/test_ci_tree_result.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_tui_build_first_attempt_cap.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1433,10 +1521,6 @@ reason = "Unit tests of scripts/ci/workflow_start_lint.py, the lint cmux-next-gu
 
 [[test]]
 path = "tests/test_ci_workflow_step_id_grep_guarded.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_tailnet_oidc_identity_scope.py"
 lane = "linux-guard"
 
 [[test]]

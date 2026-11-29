@@ -52,12 +52,25 @@ export function harnessEnsureScript(o: { cmux: string; cwd: string; outDir: stri
     if (!/^[a-z0-9][a-z0-9-]*$/.test(h)) throw new Error(`harness gate: not a harness id: ${JSON.stringify(h)}`);
     const s = sessionName(h);
     lines.push(
-      `{ timeout ${ENSURE_SECONDS} ${sq(o.cmux)} acp ensure ${sq(s)} -m ${sq(h)} --cwd ${sq(o.cwd)} --json; echo "@@exit $?"; } > ${sq(ensureOutputFile(o.outDir, h))} 2>&1`,
+      `{ timeout ${ENSURE_SECONDS} ${sq(o.cmux)} acp ensure ${sq(s)} -m ${sq(h)} --cwd ${sq(o.cwd)} --json; e=$?; if [ "$e" = 124 ]; then ${ensureStallCommand(h)}; fi; echo "@@exit $e"; } > ${sq(ensureOutputFile(o.outDir, h))} 2>&1`,
       `timeout 30 ${sq(o.cmux)} acp session stop ${sq(s)} > /dev/null 2>&1 || true`,
     );
   }
   lines.push("true", "");
   return lines.join("\n");
+}
+
+/**
+ * What a timed-out ensure was waiting on, read once on the guest right after `timeout` cut it off. Roll 46234670709
+ * failed `gemini: acp ensure did not finish within 120 s:` with nothing after the colon: ensure printed nothing, so
+ * no roll could say whether the harness's process was starting, blocked or gone. This prints the harness's processes
+ * (age, state, wait channel, CPU, memory), the load and free memory; bounded, and it never changes the verdict.
+ */
+export function ensureStallCommand(harness: string): string {
+  return [
+    `echo "@@stall ${harness}: load $(cut -d' ' -f1-3 /proc/loadavg) mem-available-mb $(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)"`,
+    `{ timeout 5 ps -eo pid,ppid,etimes,stat,wchan:24,pcpu,rss,args --sort=start_time | grep -i -- ${sq(harness)} | grep -v -e 'grep -i' -e ' ps -eo ' | cut -c1-240 | head -12 || true; }`,
+  ].join("; ");
 }
 
 const MISSING = /unknown harness|not installed here|not set up here|harness profile this host does not have/i;
