@@ -172,11 +172,16 @@ final class FeedReplyKeyboardUITests: XCTestCase {
         return settledField(app, list, id)
     }
 
+    /// The field's frame and the keyboard's, both settled. XCUITest's keyboard element is only its keys
+    /// (583 pt on an iPhone 17 Pro); the keyboard UIKit reports, and the person sees, starts at its
+    /// suggestion bar (539 pt), which is where the host ends the list above it. The keyboard's frame
+    /// here starts at the higher of the two.
     @MainActor private func settledField(_ app: XCUIApplication, _ list: XCUIElement, _ id: String) -> (CGRect, CGRect) {
         let field = list.cells[id].textViews.firstMatch
-        let keyboard = app.keyboards.firstMatch
-        settle { [field.frame, keyboard.frame, list.cells[id].frame] }
-        return (field.frame, keyboard.frame)
+        let keys = app.keyboards.firstMatch
+        settle { [field.frame, keys.frame, list.cells[id].frame, list.frame] }
+        let top = min(keys.frame.minY, list.frame.maxY)
+        return (field.frame, CGRect(x: keys.frame.minX, y: top, width: keys.frame.width, height: keys.frame.maxY - top))
     }
 
     /// Types a word and sends it (the stress events have no chat on a Mac, so the send fails and

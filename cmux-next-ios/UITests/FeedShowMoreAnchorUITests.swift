@@ -53,11 +53,12 @@ final class FeedShowMoreAnchorUITests: XCTestCase {
         }
         guard let found else { return XCTFail("no row with Show more on screen\n\(app.debugDescription)") }
         let row = list.cells[found.id]
-        // A held drag has no fling: the list stops where the finger does.
+        // A held drag has no fling: the list stops where the finger does. It starts mid-width: at the
+        // trailing edge it pressed the New Task button over the list's corner and nothing moved.
         for _ in 0..<3 {
             let drag = row.frame.minY - (barBottom - under)
             if abs(drag) < 3 { break }
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0)).withOffset(CGVector(dx: 0, dy: tabBarTop - 60))
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: tabBarTop - 60))
             start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -drag)), withVelocity: .slow,
                         thenHoldForDuration: 0.6)
             settle(row)
