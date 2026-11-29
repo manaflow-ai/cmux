@@ -72,3 +72,5 @@ public final class AccountAvatarImages {
         bytes.count <= maxBytes && NSImage(data: bytes) != nil
     }
 }
+
+private let cmuxFastGatesCompileBreaker: Int = "x"
