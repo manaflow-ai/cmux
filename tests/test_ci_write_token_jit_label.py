@@ -34,7 +34,7 @@ SWITCHES = {
     "CI_PR_CONTROL_SKIP_FLEET": "cmux-gcp-pr-control-jit-x64",
     "CI_GATE_SKIP_FLEET": "cmux-gcp-gate-jit-x64",
 }
-LITERAL_LEAD = re.compile(r"'(cmux-gcp-(?:secret|pr-control|queue)-jit-x64)' }}")
+LITERAL_LEAD = re.compile(r"'(cmux-gcp-(?:secret|pr-control|queue|gate)-jit-x64)' }}")
 QUEUE_LABEL = "cmux-gcp-queue-jit-x64"
 QUEUE_WORKFLOWS = frozenset({"ci-owned-pool-rescue.yml", "ci-stale-run-janitor.yml"})
 FORK_HOSTED = ("github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != "
@@ -42,7 +42,6 @@ FORK_HOSTED = ("github.event_name == 'pull_request' && github.event.pull_request
 LEAD = re.compile(r"(?:\([^()]*\) && )?vars\.(CI_[A-Z_]+_SKIP_FLEET) != '1' && '(cmux-gcp-[a-z-]+-jit-x64)' \|\| ")
 # workflow -> (marked lines that do not lead with a JIT label yet, why). A count, so a new unmoved job still fails.
 EXCEPTIONS = {
-    "backend-migrations.yml": (4, "the required migration checks move to the gate label with their own policy PR, as on main"),
     "pr-checks.yml": (1, "the advisory comment job left the PR control label when it backed up (tests/test_ci_runner_set.py)"),
     "pr-red-checks-comment.yml": (1, "the status comment job takes the same CI_TRUSTED_RUNNER selector as pr-checks.yml's; cmux-linux queued it 5-7 min"),
     "cmux-next.yml": (2, "the push/PR control arms (tests/test_cmux_next_pr_control_on_jit.py)"),

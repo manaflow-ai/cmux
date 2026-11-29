@@ -202,7 +202,11 @@ REPAIR_FIRST_OPERAND = "vars.CI_REPAIR_SKIP_FLEET != '1' && 'cmux-gcp-repair-jit
 # variable can move.
 TRUSTED_RUNNER_FROZEN = tuple(
     f"${{{{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || '{label}' }}}}" for label in TRUSTED_RUNNER_LABELS)
-TRUSTED_RUNNER_EXPRESSIONS = (TRUSTED_RUNNER_EXPRESSION, *TRUSTED_RUNNER_FROZEN, *(
+# The required merge gates' reserved one-job label (cmuxterm-hq gha_runners.py GATE_JIT_LABEL: JIT VMs deleted after the
+# one job), written out as a literal, as main's backend-migrations.yml does (cmux#47967, #53905).
+GATE_JIT_LABEL = "cmux-gcp-gate-jit-x64"
+GATE_JIT_FROZEN = f"${{{{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || '{GATE_JIT_LABEL}' }}}}"
+TRUSTED_RUNNER_EXPRESSIONS = (TRUSTED_RUNNER_EXPRESSION, *TRUSTED_RUNNER_FROZEN, GATE_JIT_FROZEN, *(
     TRUSTED_RUNNER_EXPRESSION.replace("'ubuntu-24.04' || ", "'ubuntu-24.04' || " + operand, 1)
     for operand in (PR_CONTROL_FIRST_OPERAND, REPAIR_FIRST_OPERAND)))
 TRUSTED_RUNNER_LINE = re.compile(
