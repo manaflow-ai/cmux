@@ -32,6 +32,10 @@ import Testing
                 #expect(plan.session == "parent-session")
                 #expect(plan.throughSeq == 6)
                 return "child-tab"
+            },
+            rerun: { _, childMachine, session, _ in
+                #expect(childMachine == "vm_child")
+                #expect(session == "child-session")
             }).run(chat: "parent-chat", throughSeq: 6)
 
         #expect(result.childMachine == "vm_child")
@@ -41,5 +45,51 @@ import Testing
         #expect(result.throughSeq == parent.throughSeq)
         #expect(parent.session == "parent-session")
         #expect(parent.throughSeq == 6)
+    }
+
+    /// cmux#66587: Try another approach reruns the request in the child once it is open. Before, the child was only a
+    /// copy of the chat and nothing ran in it, so the person saw no other approach.
+    @Test func rerunsTheRequestInTheOpenChild() async throws {
+        let plan = CloudTryAnotherApproach.Plan(
+            workspace: "workspace-1", sourceMachine: "vm_parent", session: "parent-session",
+            harness: "claude-sr2", throughSeq: 4, clientKey: "try-parent-session-4",
+            parentLabel: "Try another approach · workspace-1")
+        var steps: [String] = []
+        _ = try await CloudTryAnotherApproach(
+            prepare: { _, _ in plan },
+            forkMachine: { plan in
+                steps.append("copy")
+                return .init(id: "snap_1", harness: plan.harness, state: "ready", machineId: "vm_child", error: nil)
+            },
+            forkTranscript: { _, _ in
+                steps.append("fork")
+                return "child-session"
+            },
+            openChild: { _, _, session in
+                steps.append("open \(session)")
+                return "child-tab"
+            },
+            rerun: { _, childMachine, session, prompt in
+                steps.append("rerun \(childMachine) \(session)")
+                #expect(prompt == CloudTryAnotherApproach.rerunPrompt)
+            }).run(chat: "parent-chat", throughSeq: 4)
+        // The rerun goes to the child only once it is open, never to the parent chat.
+        #expect(steps == ["copy", "fork", "open child-session", "rerun vm_child child-session"])
+    }
+
+    /// A rerun that does not go says so: the button shows the fork failed instead of a quiet copy.
+    @Test func aRerunThatFailsFailsTheTry() async throws {
+        let plan = CloudTryAnotherApproach.Plan(
+            workspace: "w", sourceMachine: "vm_parent", session: "s", harness: "codex", throughSeq: 2,
+            clientKey: "k", parentLabel: "Try another approach · w")
+        do {
+            _ = try await CloudTryAnotherApproach(
+                prepare: { _, _ in plan },
+                forkMachine: { plan in .init(id: "snap", harness: plan.harness, state: "ready", machineId: "vm_child", error: nil) },
+                forkTranscript: { _, _ in "child" },
+                openChild: { _, _, _ in "tab" },
+                rerun: { _, _, _, _ in throw CancellationError() }).run(chat: "c", throughSeq: 2)
+            Issue.record("a failed rerun reported success")
+        } catch {}
     }
 }

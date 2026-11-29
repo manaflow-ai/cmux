@@ -97,7 +97,9 @@ public nonisolated struct CloudMoveFailure: Error {
 }
 
 /// The latest-turn Cloud fork sequence. The app supplies the small host adapters for locating
-/// tabs and opening the child; this value owns the ordering and result contract.
+/// tabs and opening the child; this value owns the ordering and result contract: copy the machine,
+/// fork the transcript through the reply, open the child, then rerun the request there another way
+/// (cmux#66587).
 public struct CloudTryAnotherApproach: Sendable {
     public struct Plan: Sendable {
         public let workspace: String
@@ -132,18 +134,31 @@ public struct CloudTryAnotherApproach: Sendable {
     public typealias ForkMachine = @MainActor @Sendable (_ plan: Plan) async throws -> CloudOwnerAPIClient.ForkRunChild
     public typealias ForkTranscript = @MainActor @Sendable (_ plan: Plan, _ childMachine: String) async throws -> String
     public typealias OpenChild = @MainActor @Sendable (_ plan: Plan, _ childMachine: String, _ session: String) async throws -> String
+    /// Sends `prompt` to the open child chat `session` as its own next prompt.
+    public typealias Rerun = @MainActor @Sendable (_ plan: Plan, _ childMachine: String, _ session: String, _ prompt: String) async throws -> Void
+
+    /// What the child chat is sent once it is open, so its agent runs the request again another way. The fork holds
+    /// the conversation through the reply and the copied machine holds what that reply did, so the agent knows the
+    /// route it took and goes another way from there. Every harness takes it: a fork through the chat's latest turn
+    /// is one acpmux makes for every agent (its own fork, or a new session that reads the chat's transcript).
+    /// RED before (cmux#66587): the child only copied the chat and nothing ran in it, so Try another approach
+    /// tried nothing.
+    public static let rerunPrompt =
+        "Try another approach to my last request: take a different route from the one you took above, and say briefly how it differs."
 
     private let prepare: Prepare
     private let forkMachine: ForkMachine
     private let forkTranscript: ForkTranscript
     private let openChild: OpenChild
+    private let rerun: Rerun
 
     public init(prepare: @escaping Prepare, forkMachine: @escaping ForkMachine,
-                forkTranscript: @escaping ForkTranscript, openChild: @escaping OpenChild) {
+                forkTranscript: @escaping ForkTranscript, openChild: @escaping OpenChild, rerun: @escaping Rerun) {
         self.prepare = prepare
         self.forkMachine = forkMachine
         self.forkTranscript = forkTranscript
         self.openChild = openChild
+        self.rerun = rerun
     }
 
     /// One Cloud op (`op` with the single argument `arg` = `value`) answering the id of its record `answers`, sent with
@@ -182,6 +197,7 @@ public struct CloudTryAnotherApproach: Sendable {
         }
         let childSession = try await forkTranscript(plan, childMachine)
         let childTab = try await openChild(plan, childMachine, childSession)
+        try await rerun(plan, childMachine, childSession, Self.rerunPrompt)
         return Result(childMachine: childMachine, childSession: childSession, childTab: childTab,
                       parentLabel: plan.parentLabel, throughSeq: throughSeq)
     }

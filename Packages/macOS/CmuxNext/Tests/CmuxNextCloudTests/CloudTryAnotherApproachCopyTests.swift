@@ -33,7 +33,8 @@ struct CloudTryAnotherApproachCopyTests {
                 try await CloudTryAnotherApproach.copyMachine(plan) { op, _, _, _, _ in op == "cloud.snapshot.create" ? "snap_1" : nil }
             },
             forkTranscript: { _, _ in Issue.record("no transcript fork without a child machine"); return "" },
-            openChild: { _, _, _ in Issue.record("no child chat without a child machine"); return "" })
+            openChild: { _, _, _ in Issue.record("no child chat without a child machine"); return "" },
+            rerun: { _, _, _, _ in Issue.record("no rerun without a child machine") })
         do {
             _ = try await fork.run(chat: "parent-chat", throughSeq: 4)
             Issue.record("the fork succeeded with no child machine")

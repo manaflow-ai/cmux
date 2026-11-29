@@ -114,6 +114,7 @@ import { type ChatMarks, type CloudTurnCheckpoints, handshakeMarks } from "../co
 import type { ChatFind } from "../conversation/chatFind";
 import {
   forkRefusal,
+  forksOnMachine,
   forkToTarget,
   latestForkSeq,
   messageMenuSessionMatches,
@@ -123,6 +124,7 @@ import {
   withSendPromptAgain,
 } from "../conversation/messageMenu";
 import { actOnReportedImage } from "../conversation/imageMenuActions";
+import { forkOnMachine, type ForkOnMachineDeps } from "./forkOnMachine";
 import { callChipHost } from "../chips/host";
 import { forkAnchor } from "../conversation/branches";
 import { readShortcuts } from "../shortcuts";
@@ -1933,6 +1935,12 @@ export function paneSnapshotEffect({
         return turn;
       };
       let sendAgainPending = false;
+      // Fork on a Cloud or SSH chat's own machine (`forksOnMachine`): the fork opens beside the chat.
+      const forkOnMachineDeps = (): ForkOnMachineDeps => ({
+        fork: (boundary) => client.sideChatOnMachine(boundary),
+        open: (sessionId) => postNative("chat.sideChat", { sessionId }),
+        failed: () => notices.failed(translate("notice.forkFailed")),
+      });
       const runInterruptedResume = interruptedResumeRunner({
         read: () => {
           const state = readInterruptedResume();
@@ -2530,6 +2538,9 @@ export function paneSnapshotEffect({
         // floating chat) gets the new chat in this tab, as before.
         "chat.fork": async ({ throughSeq, placement }) => {
           harnessSwitch.cancel();
+          // A Cloud or SSH chat forks on its machine and opens beside the chat (cmux#66587).
+          if (snapshotRef.current && forksOnMachine(snapshotRef.current))
+            return forkOnMachine(Number(throughSeq), forkOnMachineDeps());
           const chat = client.selectedSession;
           const forked = await client.fork(Number(throughSeq), undefined, true);
           return openFork(forked, chat, placement, {
@@ -2554,6 +2565,8 @@ export function paneSnapshotEffect({
             return undefined;
           }
           harnessSwitch.cancel();
+          if (shown && forksOnMachine(shown))
+            return forkOnMachine("live" in target ? "live" : target.throughSeq, forkOnMachineDeps());
           const chat = client.selectedSession;
           // A working chat forks now, as it is; its own turn goes on (acpmux `hub/fork.rs`).
           const forked = await client.fork("live" in target ? "live" : target.throughSeq, undefined, true);
