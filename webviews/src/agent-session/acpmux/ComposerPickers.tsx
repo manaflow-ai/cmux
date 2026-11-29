@@ -1854,6 +1854,15 @@ function AccessMenu({
     ? { id: value, name: t(PICKER_LABELS.approvesAll), icon: "shield-alert" }
     : reportedMode;
   const fullAccess = answeredForYou || unrestricted(value);
+  // The label holds the room of the longest name a pick can show (composerLocation.css draws it
+  // unseen under the shown one), so picking another mode never resizes the chip: the model chip
+  // beside it stays where it is (Leo, cmux#53226: "the model picker doesn't move around and stuff
+  // when i select cloud, change modes and stuff"). A wider mode at 400 px took the row's room, and
+  // the row's fit shortened the model's level to "Med" to make it.
+  const widest = [...modes.map((choice) => choice.name), offMenu?.name, currentMode?.name].reduce<string>(
+    (longest, name) => (name && name.length > longest.length ? name : longest),
+    "",
+  );
   const pick = (next: string) => {
     if (blocked(next)) return;
     const pick = { sessionId, modeId: next, from: current };
@@ -1947,7 +1956,7 @@ function AccessMenu({
           aria-haspopup="menu"
         >
           <ModeIcon modeId={value} icon={currentMode?.icon} />
-          <span className="acpmux-mode-text" data-fit-part="access" data-fit-forms="full">
+          <span className="acpmux-mode-text" data-fit-part="access" data-fit-forms="full" data-widest={widest}>
             {currentMode?.name ?? label}
           </span>
           <ChevronIcon />
