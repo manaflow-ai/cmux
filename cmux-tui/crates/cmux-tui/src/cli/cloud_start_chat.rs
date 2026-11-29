@@ -135,8 +135,6 @@ pub(super) struct Request {
     /// nothing starts unless the app is signed in to that account, and the prompt goes only to a
     /// machine that account's list shows. The daemon's sandboxed Runs pass the Run's own.
     pub account: Option<String>,
-    /// `--connection ID`: the local Cloud model connection used by the agent launch, independent
-    /// of the Cloud account scope in `--account`.
     pub connection: Option<String>,
     pub machine: Machine,
     pub wait: bool,
@@ -629,7 +627,7 @@ pub(super) fn parse(
             "--environment" => environment = Some(value()?),
             "--provider" => provider = Some(provider_word(&value()?)?),
             "--account" => account = Some(value()?),
-            "--connection" => connection = Some(value()?),
+            "--connection" => connection = Some(connection_word(value()?)?),
             "--name" => name = Some(value()?),
             "--chat-name" => chat_name = Some(value()?),
             "--force" => force = true,
@@ -707,9 +705,6 @@ pub(super) fn parse(
     if account.as_deref().is_some_and(|scope| !scope.starts_with("user:")) {
         return Err(UsageError::new("--account user:ID|team:ID or user:ID|personal"));
     }
-    if connection.as_deref().is_some_and(|id| !valid_connection_id(id)) {
-        return Err(UsageError::new("--connection CONNECTION: a valid Cloud connection id"));
-    }
     if environment.is_some() && target.is_some() {
         return Err(UsageError::new(
             "--environment makes a new machine; not with --target, whose environment is set",
@@ -775,15 +770,9 @@ pub(super) fn parse(
 }
 
 /// Refused: `--no-folder` with a folder.
-pub(super) const NO_FOLDER_WITH_FOLDER: &str = "--no-folder starts the chat in a fresh folder of its own on the machine; not with --cwd or \
-     --from-folder";
-
-fn valid_connection_id(value: &str) -> bool {
-    (1..=128).contains(&value.len())
-        && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b".-_:@".contains(&byte))
-}
-
-pub(super) use setting_words::{model_word, setting_word};
+pub(super) use setting_words::{
+    NO_FOLDER_WITH_FOLDER, connection_word, model_word, setting_word, shell_quote,
+};
 
 /// One run of this binary: its exit code and what it printed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1146,18 +1135,6 @@ pub(super) fn again_command(request: &Request, machine: &Machine) -> String {
     }
     words.push("--json".to_owned());
     words.join(" ")
-}
-
-/// One word for a POSIX shell. A word that starts with `=` is quoted too:
-/// zsh expands a bare `=name` to the path of `name`.
-pub(super) fn shell_quote(text: &str) -> String {
-    if !text.is_empty()
-        && !text.starts_with('=')
-        && text.chars().all(|ch| ch.is_ascii_alphanumeric() || "-_./:@=+,".contains(ch))
-    {
-        return text.to_owned();
-    }
-    format!("'{}'", text.replace('\'', "'\\''"))
 }
 
 /// Whether an app error is the cmux account being signed out. A harness's own sign-in (acpmux's `auth.*`
