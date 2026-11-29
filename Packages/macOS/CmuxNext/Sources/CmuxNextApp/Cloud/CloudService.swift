@@ -288,14 +288,14 @@ final class CloudService {
         agentCredentials.withdrawGuestBindings = { [weak self] bindings in
             guard let self, !policyDisabled, let owner = auth.platformUserID else { return true }
             return await CloudAgentCredentials.withdrawModelConnections(bindings, on: machines.cloud.compactMap { machine in
-                machine.daemon.liveIdentity == nil ? nil : CloudAgentCredentials.withdrawalOwnerLink(for: machine.machine, user: owner, appLink: machine.appLink).map { ($0, AgentTabRemoteHost.endpoint(on: machine.daemon)) }
+                !machine.daemon.isLive ? nil : CloudAgentCredentials.withdrawalOwnerLink(for: machine.machine, user: owner, appLink: machine.appLink).map { ($0, AgentTabRemoteHost.endpoint(on: machine.daemon)) }
             })
         }
         // task-owner: observers; reconcile on reconnect and when a live link confirms ownership.
         observers.append(Task { [weak self] in
             for await _ in ObservationStream({ [weak self] in
                 let daemons = self.map { [$0.machines.local] + $0.machines.cloud.filter(\.appLink.ownership.callerOwnsVM).map(\.daemon) } ?? []
-                return daemons.reduce(into: [String: Int]()) { $0[$1.machineID] = $1.liveIdentity == nil ? nil : $1.store.connectionEpoch }
+                return daemons.reduce(into: [String: Int]()) { $0[$1.machineID] = !$1.isLive ? nil : $1.store.connectionEpoch }
             }) { self?.agentCredentials.credentialConnectionsChanged() }
         })
         if linkEvents == nil {
@@ -676,7 +676,7 @@ final class CloudService {
                                           localIdentity: { [weak local] in local?.identity }, mainWork: mainWork)
         session.daemon.workTracker = machines.local.workTracker
         session.daemon.onPaneNotReady = machines.local.onPaneNotReady
-        session.daemon.paneNotReadyText = machines.local.paneNotReadyText
+        session.daemon.paneNotReadyText = machines.local.paneNotReadyText; agentCredentials.watchLink(session.daemon.store, machine: machine.id) // its chats' credentials again on each reconnect
         // An attach to a paused machine resumes it through Resume Machine's own path.
         session.resumer = { [weak self] id, origin in try await self?.resumeMachine(id, origin: origin == .user ? .user : .script) }
         // An attach reads a record that may be stale (paused behind the app) again first.

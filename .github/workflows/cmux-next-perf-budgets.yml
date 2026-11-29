@@ -208,7 +208,7 @@ jobs:
           [ "$actual" = "$TIP_SHA" ] || { echo "checkout SHA $actual differs from requested $TIP_SHA" >&2; exit 2; }
           # Deep enough that a tip measured again an hour or two later (the warm-cache case) is still found:
           # feat-cmux-next lands about 50 commits an hour.
-          git fetch --no-tags --depth=500 origin feat-cmux-next
+          git fetch --no-recurse-submodules --no-tags --depth=500 origin feat-cmux-next
           branch_tip="$(git rev-parse FETCH_HEAD)"
           git merge-base --is-ancestor "$actual" "$branch_tip" || { echo "requested SHA is not an ancestor of feat-cmux-next" >&2; exit 2; }
           started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -655,7 +655,7 @@ jobs:
 
       # The measured commit's own benches; the perf cron script from the branch tip judges them.
       - name: Fetch the perf cron script of the branch tip
-        run: git fetch --no-tags --depth=1 origin feat-cmux-next && git show FETCH_HEAD:scripts/cmux-next/perf-cron.py > "$RUNNER_TEMP/perf-cron.py"
+        run: git fetch --no-recurse-submodules --no-tags --depth=1 origin feat-cmux-next && git show FETCH_HEAD:scripts/cmux-next/perf-cron.py > "$RUNNER_TEMP/perf-cron.py"
 
       - name: The part's benches
         continue-on-error: true
@@ -742,7 +742,9 @@ jobs:
         run: python3 -I scripts/cmux-next/perf-cron.py fetch-result --each --result "$PERF_RESULT" --out "$RUNNER_TEMP/perf-cron-result"
 
       # Each part's artifact into its own directory, perf-cron-linux/perf-cron-linux-<run id>-<part>; a part whose
-      # runner uploaded nothing has none, and the report fails it with why.
+      # runner uploaded nothing has none, and the report fails it with why. A tick with one Linux part gets its
+      # files straight in perf-cron-linux/ (the action does not make a directory for a lone match), and the report
+      # reads them there (perf-cron.py linux_result_dir).
       - name: Download the Linux parts' results
         id: linux-download
         if: ${{ needs.linux.result != 'skipped' }}
