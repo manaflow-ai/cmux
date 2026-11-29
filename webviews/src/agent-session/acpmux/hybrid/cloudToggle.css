@@ -386,3 +386,20 @@ button.acpmux-hybrid-tri__name {
 .acpmux-hybrid-pin-menu .ui-menu-check-glyph {
   display: block;
 }
+
+/* The subscription gate's one line under Runs On (SessionInfoCloud `gateLook`). `row`: the reason muted, the action
+   at the row's end in the accent. `note`: one muted detail-size line, indented to the row names, the whole line a link. */
+.acpmux-hybrid-gate .acpmux-hybrid-gate__line {
+  color: var(--agent-muted);
+}
+.acpmux-hybrid-gate .acpmux-hybrid-gate__action {
+  color: var(--agent-accent);
+}
+.acpmux-hybrid-gate--note .acpmux-hybrid-gate__line {
+  font-size: var(--text-detail);
+  letter-spacing: var(--text-detail--letter-spacing);
+  padding-inline-start: calc(12px + var(--acpmux-session-info-row-gap, 8px));
+}
+@media (hover: hover) {
+  .acpmux-hybrid-gate:hover .acpmux-hybrid-gate__line { color: var(--agent-text); }
+}

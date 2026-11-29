@@ -376,6 +376,13 @@ pub struct Control {
     /// the slots used and the plan's total, and whether it waits for one (`view`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub keep: Option<View>,
+    /// The account-wide subscription gate (Leo, 2026-11-29: "these features can only be enabled
+    /// if you have a subscription with us"): AutoCloud, Cloud and the AutoCloud share slider are
+    /// off for every chat, wherever it runs, while this is set. Signed out, or a known plan that
+    /// keeps no chat in Cloud. Unlike `blocked`, a chat already in Cloud gets it too: only its
+    /// Local choice stays open, so it can still come back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gate: Option<Blocked>,
 }
 
 /// The control's state for `facts.session`: signed out blocks every pick (a click signs in); a
@@ -386,10 +393,8 @@ pub fn control(facts: &ControlFacts) -> Control {
         if facts.restoring {
             return Control::default();
         }
-        return Control {
-            blocked: Some(Blocked { why: BlockedWhy::SignedOut }),
-            ..Control::default()
-        };
+        let signed_out = Some(Blocked { why: BlockedWhy::SignedOut });
+        return Control { blocked: signed_out, gate: signed_out, ..Control::default() };
     }
     if !facts.plan_known {
         return Control::default();
@@ -416,6 +421,9 @@ pub fn control(facts: &ControlFacts) -> Control {
         _ => Control::default(),
     };
     control.keep = keep;
+    if slots(plan) == 0 {
+        control.gate = Some(Blocked { why: BlockedWhy::NoPlan });
+    }
     control
 }
 
@@ -429,7 +437,7 @@ mod tests {
             ControlFacts { session: "s".into(), chats: vec![chat("s")], ..ControlFacts::default() };
         assert_eq!(
             serde_json::to_value(control(&facts)).unwrap(),
-            serde_json::json!({ "blocked": { "why": "signed-out" } })
+            serde_json::json!({ "blocked": { "why": "signed-out" }, "gate": { "why": "signed-out" } })
         );
         let restoring = ControlFacts { restoring: true, ..facts.clone() };
         assert_eq!(serde_json::to_value(control(&restoring)).unwrap(), serde_json::json!({}));
@@ -545,7 +553,46 @@ mod tests {
 
     /// The control without its Keep Running view: what blocks or names holders.
     fn extra(control: Control) -> Control {
-        Control { keep: None, ..control }
+        Control { keep: None, gate: None, ..control }
+    }
+
+    #[test]
+    fn the_gate_closes_for_signed_out_and_no_plan_wherever_the_chat_runs() {
+        let signed_out =
+            ControlFacts { session: "s".into(), chats: vec![chat("s")], ..ControlFacts::default() };
+        assert_eq!(
+            serde_json::to_value(control(&signed_out)).unwrap(),
+            serde_json::json!({ "blocked": { "why": "signed-out" }, "gate": { "why": "signed-out" } })
+        );
+        let no_plan = ControlFacts {
+            signed_in: true,
+            plan_known: true,
+            chats: vec![Chat { at: At::Cloud, ..chat("s") }],
+            ..signed_out.clone()
+        };
+        // In Cloud already: not blocked (Local must bring it back), but the gate still closes.
+        let in_cloud = control(&no_plan);
+        assert_eq!(in_cloud.blocked, None);
+        assert_eq!(in_cloud.gate, Some(Blocked { why: BlockedWhy::NoPlan }));
+    }
+
+    #[test]
+    fn the_gate_stays_open_for_a_plan_restoring_or_an_unread_plan() {
+        let base = ControlFacts {
+            session: "s".into(),
+            signed_in: true,
+            plan_known: true,
+            chats: vec![chat("s")],
+            ..ControlFacts::default()
+        };
+        for plan in [Plan::Trial, Plan::Plus, Plan::Max] {
+            assert_eq!(control(&ControlFacts { plan: Some(plan), ..base.clone() }).gate, None);
+        }
+        assert_eq!(control(&ControlFacts { plan_known: false, ..base.clone() }).gate, None);
+        let unknown_id = ControlFacts { plan_id: Some("enterprise_x".into()), ..base.clone() };
+        assert_eq!(control(&unknown_id).gate, None);
+        let restoring = ControlFacts { signed_in: false, restoring: true, ..base };
+        assert_eq!(control(&restoring).gate, None);
     }
 
     fn chat(session: &str) -> Chat {
