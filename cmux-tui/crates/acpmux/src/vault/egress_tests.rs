@@ -338,3 +338,44 @@ fn an_agent_on_a_moved_port_is_stale_under_the_same_ca() {
     assert!(!moved_proxy_env(&ours("http://corp:3128"), ca, Some(32881)));
     assert!(!moved_proxy_env(&env("http://127.0.0.1:41591", "/etc/other.pem"), ca, Some(32881)));
 }
+
+#[test]
+fn the_machine_credential_flag_outlives_the_daemon() {
+    // A daemon that never served the machine credential leaves nothing for the next one.
+    let dir = tempfile::tempdir().unwrap();
+    assert!(!kept_machine_credential(dir.path()));
+    // A joined launch asked for it: the next daemon (after the listener handover) knows at once.
+    keep_machine_credential(dir.path());
+    assert!(kept_machine_credential(dir.path()));
+    let kept = std::fs::read_to_string(dir.path().join(MACHINE_FILE)).unwrap();
+    assert!(!kept.contains("cmm_"), "the flag file holds no credential");
+    // Kept again (every launch of a later daemon): still one flag, no growth.
+    keep_machine_credential(dir.path());
+    assert_eq!(std::fs::read_to_string(dir.path().join(MACHINE_FILE)).unwrap(), kept);
+}
+
+#[test]
+fn the_kept_machine_credential_is_served_toward_the_hub_only() {
+    // What the restarted daemon's policy holds once the flag is back: the built-in entry, toward
+    // the hub origin's host alone, as before the restart. No other host is intercepted or filled.
+    let join = crate::joined_model_plane::Join::of("https://hub.example.com").unwrap();
+    let machine =
+        crate::joined_model_plane::secret(&join, Zeroizing::new("cmm_live".to_owned())).unwrap();
+    let policy = policy_with(Some(machine), Vec::new());
+    let header = crate::joined_model_plane::header_value();
+    assert!(policy.intercepts("hub.example.com", 443));
+    let (filled, names) = policy.substitute_header(&header, "hub.example.com", 443).unwrap();
+    assert_eq!(filled.as_str(), "Bearer cmm_live");
+    assert_eq!(names, vec![crate::joined_model_plane::CREDENTIAL_NAME.to_owned()]);
+    for (host, port) in
+        [("api.anthropic.com", 443), ("evil.example.com", 443), ("hub.example.com.evil", 443)]
+    {
+        assert!(!policy.intercepts(host, port), "{host} must stay a blind tunnel");
+        assert!(
+            policy.substitute_header(&header, host, port).is_none(),
+            "{host} must not be filled"
+        );
+    }
+    // Before any flag (a machine whose launches never asked), the hub is not intercepted either.
+    assert!(!policy_with(None, Vec::new()).intercepts("hub.example.com", 443));
+}
