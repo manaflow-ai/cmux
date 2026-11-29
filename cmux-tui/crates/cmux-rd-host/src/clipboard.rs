@@ -8,13 +8,13 @@
 //! count after the write is taken as seen, and `ClipboardSync` skips a text both sides
 //! already have.
 //!
-//! macOS: NSPasteboard (mac/pasteboard.rs). X11 has no change count: a clipboard there is
-//! a selection the owner serves on request (ICCCM), so it needs an owner window and an
-//! XFixes selection watch; not done yet, and an X11 host does not offer the cap. Windows
-//! has no `serve` session yet (windows_host.rs), so it offers nothing either.
+//! macOS: NSPasteboard (mac/pasteboard.rs). Linux: the session's X display (x11_clipboard.rs:
+//! an owner window serves CLIPBOARD and PRIMARY, an XFixes watch counts other apps' copies).
+//! A Wayland session without XWayland has no X display, so it offers nothing. Windows has no
+//! `serve` session yet (windows_host.rs), so it offers nothing either.
 
-// Off macOS no real pasteboard constructs a channel; the tests' fake one does.
-#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+// Off macOS and Linux no real pasteboard constructs a channel; the tests' fake one does.
+#![cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 
 use cmux_rd_proto::clipboard::{ClipboardPart, ClipboardSync, Offer, MAX_CLIPBOARD_TEXT};
 use cmux_rd_proto::control::Control;
@@ -42,41 +42,59 @@ pub trait Pasteboard {
     fn write_text(&mut self, text: &str) -> Result<(), String>;
 }
 
-/// Whether this host offers `clipboard.text`: only when the person sharing turned clipboard
-/// sync on for this session (`serve`'s setup `"clipboard": true`; `host` never offers it), and
-/// only where the host has a clipboard it can watch (macOS). Off by default: a new way for
-/// the shared machine's clipboard to leave it is opt-in until a person decides otherwise.
-/// With `link` only, as its one caller (`serve`).
+/// Whether this host offers `clipboard.text`: only when the app that approved the session
+/// asked for it (`serve`'s setup `"clipboard": true`, which the app and `linux-host` send for
+/// every session that holds control: Leo, 2026-11-29, "the clipboard was not shared to the
+/// screen sharing thing"; `host` never offers it), and only where the host has a clipboard it
+/// can watch (macOS, an X display). With `link` only, as its one caller (`serve`).
 #[cfg(feature = "link")]
-pub fn offered(opted_in: bool) -> bool {
-    opted_in && available()
+pub fn offered(asked: bool, display: &str) -> bool {
+    asked && available(display)
 }
 
 #[cfg(feature = "link")]
-fn available() -> bool {
+fn available(display: &str) -> bool {
     #[cfg(target_os = "macos")]
     {
+        let _ = display;
         crate::mac::pasteboard::available()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     {
+        crate::x11_clipboard::available(display)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = display;
         false
     }
 }
 
-/// The session's clipboard channel when the viewer and this host both listed the cap.
-pub fn open(negotiated_caps: &[String], now_us: u64) -> Option<ClipboardChannel> {
+/// The session's clipboard channel when the viewer and this host both listed the cap;
+/// `display` is the session's (Linux: its X display).
+pub fn open(negotiated_caps: &[String], display: &str, now_us: u64) -> Option<ClipboardChannel> {
     if !negotiated_caps.iter().any(|c| c == cmux_rd_core::service::caps::CLIPBOARD_TEXT) {
         return None;
     }
     #[cfg(target_os = "macos")]
     {
+        let _ = display;
         let board = crate::mac::pasteboard::MacPasteboard::open()?;
         Some(ClipboardChannel::new(Box::new(board), now_us))
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     {
-        let _ = now_us;
+        match crate::x11_clipboard::X11Clipboard::open(display) {
+            Ok(board) => Some(ClipboardChannel::new(Box::new(board), now_us)),
+            Err(e) => {
+                eprintln!("cmux-rd host: no clipboard on {display}: {e}");
+                None
+            }
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = (display, now_us);
         None
     }
 }

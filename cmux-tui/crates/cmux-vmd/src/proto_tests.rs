@@ -9,6 +9,7 @@ fn frame_round_trip() {
         cwd: None,
         stdin: String::new(),
         timeout_ms: 0,
+        raw_output: false,
     };
     let mut buf = Vec::new();
     write_frame(&mut buf, &req).unwrap();
@@ -40,6 +41,66 @@ fn clock_step_is_host_minus_guest_and_clamps() {
     assert_eq!(clock_step_ns(u64::MAX, 0), i64::MIN);
 }
 
+/// With the raw fields off the wire is what it was, so a host without the flag sends
+/// exactly the bytes an older guest expects.
+#[test]
+fn raw_fields_off_leave_the_old_wire() {
+    let read = GuestRequest::ReadFile { path: "/x".into(), raw: false };
+    assert_eq!(serde_json::to_string(&read).unwrap(), r#"{"op":"read_file","path":"/x"}"#);
+    let raw = GuestRequest::ReadFile { path: "/x".into(), raw: true };
+    assert_eq!(
+        serde_json::to_string(&raw).unwrap(),
+        r#"{"op":"read_file","path":"/x","raw":true}"#
+    );
+}
+
+/// An older guest's request type has no `raw`: it must still read the new request (and
+/// answer in base64), which is what lets the host ask without knowing the guest's version.
+#[test]
+fn an_older_guest_reads_a_raw_request_as_a_plain_one() {
+    #[derive(Deserialize, Debug, PartialEq)]
+    #[serde(tag = "op", rename_all = "snake_case")]
+    enum OldRequest {
+        ReadFile { path: String },
+        Exec { program: String },
+    }
+    let new = serde_json::to_vec(&GuestRequest::ReadFile { path: "/x".into(), raw: true }).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<OldRequest>(&new).unwrap(),
+        OldRequest::ReadFile { path: "/x".into() }
+    );
+    let exec = GuestRequest::Exec {
+        program: "true".into(),
+        args: vec![],
+        env: vec![],
+        cwd: None,
+        stdin: String::new(),
+        timeout_ms: 0,
+        raw_output: true,
+    };
+    let new = serde_json::to_vec(&exec).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<OldRequest>(&new).unwrap(),
+        OldRequest::Exec { program: "true".into() }
+    );
+    // A raw write is a new op: the older guest refuses it by name, which the host keys on.
+    let write = GuestRequest::WriteFileRaw { path: "/x".into(), len: 3, mode: None };
+    let e = serde_json::from_slice::<OldRequest>(&serde_json::to_vec(&write).unwrap()).unwrap_err();
+    assert!(e.to_string().contains("unknown variant"), "{e}");
+}
+
+#[test]
+fn body_lengths_come_from_the_frame() {
+    assert_eq!(GuestRequest::WriteFileRaw { path: "/x".into(), len: 9, mode: None }.body_len(), 9);
+    assert_eq!(GuestRequest::Ping.body_len(), 0);
+    assert_eq!(GuestResponse::FileRaw { len: 5 }.body_len(), 5);
+    let exec = GuestResponse::ExecRaw { exit_code: 0, stdout_len: 3, stderr_len: 4 };
+    assert_eq!(exec.body_len(), 7);
+    assert_eq!(GuestResponse::Ok.body_len(), 0);
+    assert!(body_size(MAX_FRAME as u64 + 1).is_err());
+    assert_eq!(read_body(&mut b"abcdef".as_slice(), 4).unwrap(), b"abcd");
+}
+
 #[test]
 fn replies_are_capped_per_operation() {
     let exec = GuestRequest::Exec {
@@ -49,9 +110,14 @@ fn replies_are_capped_per_operation() {
         cwd: None,
         stdin: String::new(),
         timeout_ms: 0,
+        raw_output: true,
     };
     assert_eq!(exec.reply_limit(), MAX_DATA_REPLY);
-    assert_eq!(GuestRequest::ReadFile { path: "/x".into() }.reply_limit(), MAX_DATA_REPLY);
+    let read = GuestRequest::ReadFile { path: "/x".into(), raw: true };
+    assert_eq!(read.reply_limit(), MAX_DATA_REPLY);
+    // A raw write's body goes to the guest; its reply carries no data back.
+    let write = GuestRequest::WriteFileRaw { path: "/x".into(), len: 1 << 30, mode: None };
+    assert_eq!(write.reply_limit(), MAX_CONTROL_REPLY);
     assert_eq!(GuestRequest::Ping.reply_limit(), MAX_CONTROL_REPLY);
     assert_eq!(GuestRequest::SetClock { unix_ns: 1 }.reply_limit(), MAX_CONTROL_REPLY);
     const { assert!(MAX_DATA_REPLY < MAX_FRAME) };

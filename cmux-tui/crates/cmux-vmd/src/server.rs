@@ -13,11 +13,16 @@
 //! GET    /v1/machines/{id}/ports         open forwards: {ports: [{port, protocol, host_addr, url, ...}]}
 //! POST   /v1/machines/{id}/ports         {port, protocol?: "tcp"}: forward a guest port to the host
 //! DELETE /v1/machines/{id}/ports/{port}  close that forward
+//! POST   /v1/machines/{id}/quarantine   {reason}: drop all its traffic (it keeps running)
+//! POST   /v1/machines/{id}/release      undo a quarantine
+//! GET    /v1/abuse                    per machine: limits' drop counters, egress IP, quarantine
 //! GET    /v1/snapshots
 //! DELETE /v1/snapshots/{id}
 //! POST   /v1/snapshots/{id}/fork      same body as create (image ignored)
 //! GET    /v1/placement                counted capacity for cross-host placement (place.rs, vmd-capacity/v1)
-//! GET    /v1/host                     capacity for placement: memory budget, machines by state, slots, disk
+//! GET    /v1/host                     capacity for placement: memory budget, machines by state, slots, disk, draining
+//! POST   /v1/host/drain               {deadline_ms?}: refuse new work, write every machine to disk (reboot prep)
+//! POST   /v1/host/undrain             take work again (the drain outlives a reboot)
 //! GET    /healthz                     (no token)
 //! /v1/vms..., /v1/templates...        cmux-platform's own-host contract (ownhost.rs)
 //! ```
@@ -69,6 +74,8 @@ pub fn router_with_forward_bind(
         .route("/v1/machines", post(create).get(list))
         .route("/v1/machines/{id}", get(get_one).delete(remove))
         .route("/v1/host", get(host_capacity))
+        .route("/v1/host/drain", post(drain))
+        .route("/v1/host/undrain", post(undrain))
         .route("/v1/machines/{id}/pause", post(pause))
         .route("/v1/machines/{id}/resume", post(resume))
         .route("/v1/machines/{id}/snapshot", post(snapshot))
@@ -76,6 +83,9 @@ pub fn router_with_forward_bind(
         .route("/v1/machines/{id}/exec", post(exec))
         .route("/v1/machines/{id}/ports", get(ports).post(open_port))
         .route("/v1/machines/{id}/ports/{port}", delete(close_port))
+        .route("/v1/machines/{id}/quarantine", post(quarantine))
+        .route("/v1/machines/{id}/release", post(release))
+        .route("/v1/abuse", get(abuse))
         .route("/v1/placement", get(placement))
         .route("/v1/snapshots", get(snapshots))
         .route("/v1/snapshots/{id}", delete(remove_snapshot))
@@ -161,6 +171,27 @@ async fn remove(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult
 
 async fn host_capacity(State(st): State<AppState>) -> ApiResult {
     Ok(Json(json!({"host": st.host.capacity()})).into_response())
+}
+
+#[derive(serde::Deserialize, Default)]
+struct DrainBody {
+    #[serde(default)]
+    deadline_ms: Option<u64>,
+}
+
+async fn drain(State(st): State<AppState>, body: Bytes) -> ApiResult {
+    let body = if body.is_empty() {
+        DrainBody::default()
+    } else {
+        serde_json::from_slice::<DrainBody>(&body)
+            .map_err(|e| VmdError::InvalidInput(format!("drain body: {e}")))?
+    };
+    let deadline = std::time::Duration::from_millis(body.deadline_ms.unwrap_or(300_000));
+    Ok(Json(json!({"host": st.host.drain(deadline).await?})).into_response())
+}
+
+async fn undrain(State(st): State<AppState>) -> ApiResult {
+    Ok(Json(json!({"host": st.host.undrain().await?})).into_response())
 }
 
 #[derive(Deserialize)]
@@ -314,6 +345,29 @@ async fn close_port(
             format!("no forward of port {port}"),
         ))
     }
+}
+
+#[derive(Deserialize)]
+struct QuarantineBody {
+    reason: String,
+}
+
+async fn quarantine(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<QuarantineBody>,
+) -> ApiResult {
+    let m = st.host.quarantine(&id, &body.reason).await?;
+    Ok(Json(m).into_response())
+}
+
+async fn release(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    let m = st.host.release(&id).await?;
+    Ok(Json(m).into_response())
+}
+
+async fn abuse(State(st): State<AppState>) -> ApiResult {
+    Ok(Json(st.host.abuse().await?).into_response())
 }
 
 #[cfg(test)]
