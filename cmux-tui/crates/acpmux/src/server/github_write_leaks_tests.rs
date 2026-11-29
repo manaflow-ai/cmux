@@ -108,3 +108,31 @@ fn guard_of_reads_private_and_words() {
     assert!(guard_of(&json!({"private": "yes"})).is_err());
     assert!(guard_of(&json!({"leakWords": [1]})).is_err());
 }
+
+#[test]
+fn the_daemons_private_list_decides_when_it_has_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("private-repos.json");
+    std::fs::write(&f, r#"{"about":"x","private":["Owner/Secret"],"ids":{}}"#).unwrap();
+    let list = read_list(&f);
+    assert_eq!(list, ["owner/secret"]);
+    assert!(is_private(false, Some("owner/secret"), Some(&list)));
+    // A caller's private: true for a repo not in the list is ignored.
+    assert!(!is_private(true, Some("manaflow-ai/cmux"), Some(&list)));
+    assert!(!is_private(true, None, Some(&list)));
+    // No list: the caller's word.
+    assert!(is_private(true, Some("x/y"), None));
+    // An unreadable or unparsable list makes every repo public.
+    assert!(read_list(&dir.path().join("gone.json")).is_empty());
+    std::fs::write(&f, "not json").unwrap();
+    assert!(read_list(&f).is_empty());
+}
+
+#[test]
+fn named_repo_reads_the_flag_and_the_api_path() {
+    assert_eq!(named_repo(&argv(&["pr", "comment", "1", "-R", "github.com/o/r"])).as_deref(), Some("o/r"));
+    assert_eq!(named_repo(&argv(&["pr", "comment", "1", "--repo=o/r"])).as_deref(), Some("o/r"));
+    assert_eq!(named_repo(&argv(&["api", "/repos/o/r/issues/1/comments"])).as_deref(), Some("o/r"));
+    assert_eq!(named_repo(&argv(&["api", "repos/{owner}/{repo}/pulls"])), None);
+    assert_eq!(named_repo(&argv(&["pr", "comment", "1"])), None);
+}
