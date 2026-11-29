@@ -314,10 +314,15 @@ jobs:
           # commits-only fetch (no trees, no blobs) of 60 days of the branches nightlies build from names every
           # candidate; --shallow-since reaches past the shallow checkout this job starts from.
           sha="$(git rev-parse --verify -q "$SHORT^{commit}" 2>/dev/null || true)"
+          # Into a fresh, empty bare repository, not this checkout: a filtered fetch into a repository that holds objects
+          # repacks its local links, which git 2.56.1 aborted ("BUG: builtin/pack-objects.c:5098", run 46272230052).
           if [ -z "$sha" ]; then
-            git fetch --no-recurse-submodules --no-tags --filter=tree:0 --shallow-since=60.days.ago origin \
+            hist="$RUNNER_TEMP/nightly-commit-history.git"
+            rm -rf "$hist"
+            git init -q --bare "$hist"
+            git -C "$hist" fetch --no-recurse-submodules --no-tags --filter=tree:0 --shallow-since=60.days.ago "$(git remote get-url origin)" \
               +refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next +refs/heads/main:refs/remotes/origin/main
-            sha="$(git rev-parse --verify -q "$SHORT^{commit}" 2>/dev/null || true)"
+            sha="$(git -C "$hist" rev-parse --verify -q "$SHORT^{commit}" 2>/dev/null || true)"
           fi
           # A commit on neither branch (an off-branch release): the API is the last resort.
           [ -n "$sha" ] || sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHORT" --jq .sha)"

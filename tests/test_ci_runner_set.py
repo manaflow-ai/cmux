@@ -43,6 +43,10 @@ POOL_READ = re.compile(r"fromJSON\(\s*vars\.RUNNER_POOLS\s*\)\.([A-Za-z0-9_]+)")
 
 # workflow file -> (why it is not on a pool yet, its jobs that still name only literals)
 PINNED: dict[str, tuple[str, set[str]]] = {
+    'classic-pr-build.yml': ('the build-fleet gateway written out as its unified label, mac-gateway (frozen-label, cmux#54437; linux-pickers-gone)',
+     {'app-compile-fleet'}),
+    'fleet-compile-check.yml': ('the build-fleet gateway written out as its unified label, mac-gateway (frozen-label, cmux#54437; linux-pickers-gone)',
+     {'compile-check'}),
     'cdn-bills-read.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'read'}),
     'cloud-probe-team-grant.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
@@ -257,7 +261,8 @@ WRITTEN_OUT: dict[str, set[str]] = {
     'nightly-next-tick.yml': {'request', 'unstick'},
     'nightly-next-train.yml': {'pick-train-runner'},
     'nightly-tag-permission-probe.yml': {'probe'},
-    'nightly.yml': {'await-release-surface-ack', 'pick-classic-prepare-runner', 'pick-nightly-app-runner'},
+    'nightly.yml': {'await-release-surface-ack', 'decide', 'pick-classic-prepare-runner', 'pick-classic-sign-runner',
+                    'pick-nightly-app-runner', 'report-nightly-failure', 'resolve-nightly-cmux-tui-client'},
     'pr-media.yml': {'plan', 'publish', 'tour'},
     'pr-status.yml': {'line'},
     'presence.yml': {'deploy'},

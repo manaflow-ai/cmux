@@ -1876,6 +1876,11 @@ main_slot = ("github.ref == 'refs/heads/main' && "
              "vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'glaeda-nightly-std-xcode-26.6') || ")
 accepted += [s.replace(main_slot, "github.ref == 'refs/heads/main' && 'cmux-gcp-nightly-jit-x64' || ", 1)
              for s in accepted if main_slot in s]
+# linux-pickers-gone (2026-11-29): the nightly-next bootstrap names the slot label it resolved to, so no variable
+# moves it; the bounded variable read is no longer accepted here.
+bounded = ("(startsWith(vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, 'glaeda-nightly-') && "
+           "vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'glaeda-nightly-std-xcode-26.6')")
+accepted = [s.replace(bounded, "'glaeda-nightly-std-xcode-26.6'") for s in accepted]
 if job.get("runs-on") not in accepted or "environment" in job:
     sys.exit(0)
 if re.search(r"\bsecrets\b|create-github-app-token|\bprivate-key\b",
