@@ -40,7 +40,7 @@ class CmuxNextAtLandTest(unittest.TestCase):
     def test_every_heavy_job_carries_the_clause(self) -> None:
         for name in HEAVY:
             cond = str(self.jobs[name].get("if", ""))
-            self.assertIn(f") && {CLAUSE} }}}}", cond, name)
+            self.assertIn(f" && {CLAUSE} && ", cond, name)
 
     def test_unset_variable_changes_nothing(self) -> None:
         for action in ("opened", "synchronize", "reopened", "ready_for_review", "labeled"):
