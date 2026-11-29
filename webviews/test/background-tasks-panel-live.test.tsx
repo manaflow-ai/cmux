@@ -211,6 +211,58 @@ test("a finished command with no known end shows no time that keeps counting", a
   expect(times.every((text) => text === "")).toBe(true);
 });
 
+// https://github.com/manaflow-ai/cmux/issues/66754: two running `acpmux pr-wait 66622` rows each opened a
+// Shell box with the whole line, `$(git rev-parse HEAD)` included, as their title and body. A
+// running command is one line until opened; a substitution line no description names reads as its
+// rule; a plain line and a described one keep their own words.
+test("running commands are one folded line each, titled without the shell's substitution", async () => {
+  const container = installDom();
+  const wait = 'acpmux pr-wait 66622 --repo manaflow-ai/cmux --sha "$(git rev-parse HEAD)" --timeout 3600';
+  const groups = backgroundGroups({
+    rows: [],
+    commands: [
+      { id: "w", toolCallId: "w", command: wait, state: "running", startedAt: 1_000, processId: "p1" },
+      { id: "b", toolCallId: "b", command: "bun test", state: "running", startedAt: 2_000, processId: "p2" },
+      {
+        id: "d",
+        toolCallId: "d",
+        command: `cd ~/x && ${wait}`,
+        description: "Wait for the rebased head's CI",
+        state: "running",
+        startedAt: 3_000,
+        processId: "p3",
+      },
+    ],
+    sessions: [],
+    chatName: "This chat",
+  });
+  root = createRoot(container);
+  await act(async () =>
+    root!.render(
+      <BackgroundTasksPanel
+        groups={groups}
+        readsOutput={false}
+        onClearFinished={() => {}}
+        onExpand={() => {}}
+        onClose={() => {}}
+      />,
+    ),
+  );
+  const cards = [...container.querySelectorAll<HTMLElement>(".acpmux-bg__command")];
+  expect(cards.map((card) => card.querySelector(".acpmux-bg__label")?.textContent)).toEqual([
+    "Waiting on cmux#66622 checks",
+    "bun test",
+    "Wait for the rebased head's CI",
+  ]);
+  // Folded: no card draws its command until it is opened.
+  expect(cards.every((card) => !card.hasAttribute("data-open"))).toBe(true);
+  expect(container.querySelector(".acpmux-bg__command-body")).toBeNull();
+  await act(async () => cards[0]!.querySelector<HTMLElement>(".acpmux-bg__row-open")!.click());
+  expect(cards[0]!.getAttribute("data-open")).toBe("true");
+  // Opened, the command reads as typed.
+  expect(cards[0]!.querySelector(".acpmux-bg__command-line")?.textContent).toContain("$(git rev-parse HEAD)");
+});
+
 test("a workflow agent opened from the panel draws its transcript, loading first, never a blank pane", async () => {
   const container = installDom();
   const workflow = {

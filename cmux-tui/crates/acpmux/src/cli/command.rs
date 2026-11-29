@@ -247,8 +247,8 @@ pub enum Command {
         args: Vec<String>,
     },
     /// Block until a pull request's checks finish (or it merges), sharing one GitHub poller with
-    /// every other waiter on this machine. Exit 0 green or merged, 1 failing or closed, 3
-    /// timeout, 4 head moved off --sha (`cli/pr_wait.rs`).
+    /// every other waiter on this machine. Exit 0 green or merged, 1 failing or closed, 2 bad
+    /// --sha, 3 timeout, 4 head moved off --sha, 5 replaced by a newer wait (`cli/pr_wait.rs`).
     #[command(name = "pr-wait")]
     PrWait(crate::cli::pr_wait::PrWaitArgs),
     /// One GitHub read of a repos/OWNER/REPO/... path through this machine's one poller: a kept

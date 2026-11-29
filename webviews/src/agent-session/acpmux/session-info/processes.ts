@@ -18,6 +18,7 @@ import { useEffect, useRef, useState } from "react";
 import type { SummaryBackgroundTask } from "../summary/sessionSummary";
 import { replayProcessUpdates } from "./processUpdateReplay";
 import { commandWorkLabel } from "./commandWorkLabel";
+import { programOf, programWords } from "./commandRules";
 
 export type SessionInfoProcess = {
   /// acpmux's id, `<sessionId>/<task id>`: what `_acpmux/process/kill` takes.
@@ -40,6 +41,8 @@ export type SessionInfoProcess = {
   endedAt?: number;
   /// `running`, `exited`, `failed`, `killed` or `lost`.
   state: string;
+  /// How it exited, once it ended, when its harness said (acpmux's `exitCode`).
+  exitCode?: number;
   /// The page it serves, as acpmux found it: a loopback address its own output printed that
   /// accepted a connect (hub/processes.rs). Only while it runs.
   preview?: ProcessPreview;
@@ -82,6 +85,7 @@ function processOf(value: unknown, sessionId: string): SessionInfoProcess | unde
     startedAt: raw.startedAt,
     ...(typeof raw.endedAt === "number" ? { endedAt: raw.endedAt } : {}),
     state: raw.state,
+    ...(typeof raw.exitCode === "number" && Number.isInteger(raw.exitCode) ? { exitCode: raw.exitCode } : {}),
     ...(preview ? { preview } : {}),
   };
 }
@@ -507,6 +511,23 @@ const PROCESS_STATE: Record<string, BackgroundCommand["state"]> = {
   lost: "lost",
 };
 
+/// `acpmux pr-wait`'s exit when a newer wait of the same session on the same pull request replaced it
+/// (cmux-tui/crates/acpmux/src/cli/pr_wait.rs `EXIT_SUPERSEDED`).
+const PR_WAIT_SUPERSEDED = 5;
+
+/// A registry process's state as a command's. A pr-wait a newer one replaced did not fail: it stopped
+/// for the newer wait, which reports in its place (https://github.com/manaflow-ai/cmux/issues/66754).
+function processState(process: SessionInfoProcess): BackgroundCommand["state"] {
+  if (process.exitCode === PR_WAIT_SUPERSEDED && isPrWait(process.command)) return "stopped";
+  return PROCESS_STATE[process.state] ?? "stopped";
+}
+
+/// Whether `command`'s working program is `acpmux pr-wait` (after any `cd X &&`, env or wrapper).
+const isPrWait = (command: string) => {
+  const words = programWords(command);
+  return programOf(words) === "acpmux" && words[1] === "pr-wait";
+};
+
 /// The chat's background commands: the registry's processes, then the transcript's tasks no process
 /// stands for. Once the registry has listed the chat (`listed`), it knows every command still
 /// running, so a transcript task it does not know that still says running (a record from before the
@@ -527,7 +548,7 @@ export function backgroundCommands(
         : {}),
     ...(process.subagent ? { subagent: process.subagent } : {}),
     ...(process.workflowAgent ? { workflowAgent: process.workflowAgent } : {}),
-    state: PROCESS_STATE[process.state] ?? "stopped",
+    state: processState(process),
     processId: process.id,
     startedAt: process.startedAt,
     ...(process.toolCallId ? { toolCallId: process.toolCallId } : {}),

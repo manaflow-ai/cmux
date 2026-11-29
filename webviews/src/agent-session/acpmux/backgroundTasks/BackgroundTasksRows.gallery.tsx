@@ -15,7 +15,7 @@ import { SUBAGENTS, type Subagent } from "../subagents/subagentFold";
 import { backgroundGroups } from "./backgroundTasks";
 import { BackgroundTasksPanel } from "./BackgroundTasksPanel";
 
-type Shape = "list" | "drill" | "idle";
+type Shape = "list" | "drill" | "idle" | "waits";
 type Props = { shape: Shape };
 
 const SESSION = "gallery-bg-rows";
@@ -89,6 +89,15 @@ const COMMANDS: BackgroundCommand[] = [
   finished("d", "scripts/web-lint.sh", "Lint the web changes", 2, 38),
 ];
 
+// https://github.com/manaflow-ai/cmux/issues/66754: an agent's pr-wait from before its rebase (the head
+// it waited on spliced in by `$(git rev-parse HEAD)`), its wait on the rebased head, no descriptions.
+const WAIT = 'acpmux pr-wait 66622 --repo manaflow-ai/cmux --sha "$(git rev-parse HEAD)" --timeout 3600';
+const WAITS: BackgroundCommand[] = [
+  { ...running("w2", `cd ~/manaflow/cmux-66503 && ${WAIT}`, "", 0.5), description: undefined },
+  { ...finished("w1", WAIT, "", 33, 1950), state: "stopped", description: undefined },
+  finished("c", "git fetch origin feat-cmux-next", "Fetch the base", 6, 4),
+];
+
 const encode = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
 const reader: BackgroundTaskOutputReader = {
   sessionId: SESSION,
@@ -113,7 +122,7 @@ function RowsPanel({ shape }: Props) {
   const groups = backgroundGroups({
     rows,
     views: VIEWS,
-    commands: shape === "idle" ? [] : COMMANDS,
+    commands: shape === "idle" ? [] : shape === "waits" ? WAITS : COMMANDS,
     sessions: [],
     chatName: "This chat",
     sessionId: SESSION,
@@ -153,8 +162,21 @@ export default componentEntry<Props>({
   load: async () => RowsPanel,
   variants: {
     list: {
-      note: "The tab's list: no title, agents (bot glyph) and commands (terminal glyph) told apart, a command's output in the chat's Shell block.",
+      note: "The tab's list: no title, agents (bot glyph) and commands (terminal glyph) told apart, each command one line until opened.",
       props: { shape: "list" },
+    },
+    "command-open": {
+      note: "A running command opened: its command, its output in the chat's Shell block.",
+      props: { shape: "list" },
+      play: async (ctx) => {
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-bg__command .acpmux-bg__row-open"));
+        await ctx.click({ selector: ".acpmux-bg__command .acpmux-bg__row-open" });
+      },
+    },
+    waits: {
+      note: "A pr-wait with no description reads as its rule (Waiting on cmux#66622 checks), never its `$(git rev-parse HEAD)` line; the wait a newer one replaced (exit 5) is under Finished as stopped, not failed.",
+      props: { shape: "waits" },
+      play: openFinished,
     },
     "hover-actions": {
       note: "Clear finished shows only on the Finished heading's hover.",

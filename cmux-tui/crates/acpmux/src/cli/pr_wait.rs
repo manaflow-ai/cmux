@@ -21,7 +21,16 @@
 //!
 //! Exit: 0 green (or merged); 1 a failing check, a check cancelled with no newer run, closed
 //! unmerged, or gh failing poll after poll (the message and `--json`'s detail say which:
-//! `failed`, `cancelled`, `closed`); 3 timeout; 4 the head moved off `--sha`.
+//! `failed`, `cancelled`, `closed`); 2 a `--sha` that is no commit sha; 3 timeout; 4 the head
+//! moved off `--sha`; 5 a newer wait on the same pull request in the same session replaced it.
+//!
+//! One wait per pull request per session (`Claim`): an agent that pushes again and starts a new
+//! wait no longer leaves the old one polling beside it for the rest of its hour (manaflow-ai/cmux
+//! issue 66754: two `pr-wait 66622` rows, one 32 minutes old on the head before a rebase). The
+//! session is `ACPMUX_SESSION_ID`, which acpmux gives every command its agent runs; a wait with
+//! none (a plain terminal) claims nothing and is never replaced. And a `--sha` that is not a sha
+//! (an empty `$(git rev-parse HEAD)` run outside the checkout matched every head, so the wait
+//! never saw the head move) is refused up front.
 //!
 //! A pull request this machine's land queue (`cmux-gh land`) already holds, waited on with no
 //! `--until`, is waited on through that queue's row instead (`land_row`, `follow_land_row`): the
@@ -60,6 +69,10 @@ const LIMIT_FALLBACK_S: u64 = 300;
 const ERROR_BACKOFF_CAP_S: u64 = 600;
 /// Consecutive failed polls (not rate limits) before the wait gives up with exit 2.
 const MAX_ERRORS: u32 = 6;
+/// How often a wait looks whether a newer one replaced it while it sleeps.
+const CLAIM_STEP: Duration = Duration::from_secs(2);
+/// The exit of a wait a newer one replaced.
+const EXIT_SUPERSEDED: i32 = 5;
 
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Until {
@@ -76,7 +89,8 @@ pub struct PrWaitArgs {
     /// OWNER/REPO (default: the URL's, or this folder's origin).
     #[arg(long, short = 'R')]
     pub repo: Option<String>,
-    /// The head you pushed (`git rev-parse HEAD`): exit 4 when the PR's head moved off it.
+    /// The head you pushed (`git rev-parse HEAD`): exit 4 when the PR's head moved off it. Not a
+    /// sha (4 to 40 hex digits): exit 2.
     #[arg(long)]
     pub sha: Option<String>,
     /// What to wait for (default: checks; the merge or the land's stop when this machine's land
@@ -237,6 +251,67 @@ pub(crate) struct Ctx {
     pub gh: std::ffi::OsString,
     /// The land queue's client (`glaeda-gh`), or None to never look for a land row.
     pub land: Option<std::ffi::OsString>,
+    /// The session the wait runs for (`ACPMUX_SESSION_ID`): a newer wait of the same session on
+    /// the same pull request replaces this one. None claims nothing.
+    pub session: Option<String>,
+}
+
+/// Whether `sha` can be a commit: 4 to 40 hex digits, as `git rev-parse` (or its `--short`)
+/// prints it. An empty one (a `$(git rev-parse HEAD)` that failed) would match every head.
+pub(crate) fn is_sha(sha: &str) -> bool {
+    (4..=40).contains(&sha.len()) && sha.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// A session's claim on waiting for one pull request: a file naming the newest wait. Taking it
+/// replaces the previous wait's claim, which that wait sees (`lost`) and ends with exit 5. The file
+/// stays when its wait ends (a few bytes per pull request and session, beside the poll's state):
+/// removing it could let a wait the newer one replaced read the claim as free again.
+pub(crate) struct Claim {
+    path: PathBuf,
+    token: String,
+}
+
+impl Claim {
+    pub(crate) fn take(dir: &Path, key: &str, session: &str) -> Result<Claim> {
+        let clean: String = session
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || "-_.".contains(c) { c } else { '_' })
+            .take(80)
+            .collect();
+        let path = dir.join(format!("{key}.wait-{clean}"));
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let token = format!("{}:{nanos}", std::process::id());
+        // Its own name plus the token: never the poll state's temporary file, nor another claim's.
+        let mut tmp = path.clone().into_os_string();
+        tmp.push(format!(".tmp{}", token.replace(':', "-")));
+        let tmp = PathBuf::from(tmp);
+        std::fs::write(&tmp, &token)?;
+        std::fs::rename(&tmp, &path)?;
+        Ok(Claim { path, token })
+    }
+
+    /// Whether a newer wait took the claim. A claim file that is gone (a cleared cache) is no
+    /// newer wait.
+    pub(crate) fn lost(&self) -> bool {
+        std::fs::read_to_string(&self.path).is_ok_and(|held| held.trim() != self.token)
+    }
+}
+
+fn superseded(repo: &str, number: &str) -> anyhow::Error {
+    let mut e = AppError::new(
+        Code::Runtime,
+        "superseded",
+        format!(
+            "a newer pr-wait on {repo}#{number} in this session replaced this one, and reports \
+             in its place"
+        ),
+    );
+    e.exit = Some(EXIT_SUPERSEDED);
+    e.into()
+}
+
+fn lost(claim: Option<&Claim>) -> bool {
+    claim.is_some_and(Claim::lost)
 }
 
 /// One bound for the land queue's local status read and for starting its wait.
@@ -290,6 +365,7 @@ fn follow_land_row(
     number: &str,
     state: &str,
     json_out: bool,
+    claim: Option<&Claim>,
 ) -> Option<Result<()>> {
     let land = ctx.land.as_ref()?;
     let target = format!("{repo}#{number}");
@@ -310,7 +386,20 @@ fn follow_land_row(
     let mut child = cmd.stdin(cmux_process::Stdio::null()).spawn().ok()?;
     // The land wait keeps its own deadline (--timeout); this bound only stops a hung client.
     let bound = Duration::from_secs(args.timeout.saturating_mul(4).max(60)) + LAND_STATUS_TIMEOUT;
-    let status = child.wait_timeout(bound).ok()?;
+    let until = Instant::now() + bound;
+    let status = loop {
+        let left = until.saturating_duration_since(Instant::now());
+        if let Some(status) = child.wait_timeout(left.min(CLAIM_STEP)).ok()? {
+            break Some(status);
+        }
+        // Replaced: dropping the child ends the land wait with this one.
+        if lost(claim) {
+            return Some(Err(superseded(repo, number)));
+        }
+        if left <= CLAIM_STEP {
+            break None;
+        }
+    };
     let Some(code) = status.and_then(|s| s.code()) else {
         return Some(Err(AppError::timeout(format!(
             "the land wait on {target} did not end in {}s",
@@ -441,10 +530,17 @@ fn limit_reset(ctx: &Ctx, deadline: Instant) -> Option<u64> {
     String::from_utf8_lossy(&out).trim().parse().ok()
 }
 
-fn sleep_until(at_s: u64, deadline: Instant) {
+/// Sleep to `at_s` (or the deadline), waking early when a newer wait took the claim.
+fn sleep_until(at_s: u64, deadline: Instant, claim: Option<&Claim>) {
     let wait = Duration::from_secs(at_s.saturating_sub(now_s()).max(1));
-    let left = deadline.saturating_duration_since(Instant::now());
-    std::thread::sleep(wait.min(left));
+    let end = Instant::now() + wait.min(deadline.saturating_duration_since(Instant::now()));
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() || lost(claim) {
+            return;
+        }
+        std::thread::sleep(left.min(CLAIM_STEP));
+    }
 }
 
 fn resolve_repo(target: &Target) -> Result<String> {
@@ -463,18 +559,33 @@ fn resolve_repo(target: &Target) -> Result<String> {
 /// The wait itself, on a blocking thread: for `run` and the tests.
 fn wait_blocking(ctx: &Ctx, args: &PrWaitArgs, json_out: bool) -> Result<()> {
     let target = pr::target(&json!({"pr": args.pr, "repo": args.repo})).map_err(|e| anyhow!(e))?;
+    // Checked before the claim, so a mistyped wait never ends the good one it would replace.
+    if let Some(sha) = args.sha.as_deref()
+        && !is_sha(sha)
+    {
+        return Err(AppError::usage(format!(
+            "--sha {sha:?} is not a commit sha (4 to 40 hex digits): pass what `git rev-parse \
+             HEAD` prints in the pull request's checkout"
+        ))
+        .into());
+    }
     let repo = resolve_repo(&target)?;
     let dir = &ctx.dir;
     std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
     let key = key(&repo, &target.selector);
     let state_path = dir.join(format!("{key}.json"));
     let lock_path = dir.join(format!("{key}.lock"));
+    let claim = match ctx.session.as_deref().filter(|s| !s.is_empty()) {
+        Some(session) => Some(Claim::take(dir, &key, session)?),
+        None => None,
+    };
+    let claim = claim.as_ref();
     let until = match args.until {
         Some(until) => until,
         None => {
             if let Some(state) = land_row(ctx, &repo, &target.selector, args.sha.as_deref())
                 && let Some(result) =
-                    follow_land_row(ctx, args, &repo, &target.selector, &state, json_out)
+                    follow_land_row(ctx, args, &repo, &target.selector, &state, json_out, claim)
             {
                 return result;
             }
@@ -486,6 +597,9 @@ fn wait_blocking(ctx: &Ctx, args: &PrWaitArgs, json_out: bool) -> Result<()> {
     let mut last_summary = String::new();
     let mut last_error: Option<String> = None;
     loop {
+        if lost(claim) {
+            return Err(superseded(&repo, &target.selector));
+        }
         let now = now_s();
         let elapsed = now.saturating_sub(started);
         let shared = read_shared(&state_path);
@@ -561,7 +675,7 @@ fn wait_blocking(ctx: &Ctx, args: &PrWaitArgs, json_out: bool) -> Result<()> {
         }
         let next = shared.retry_at.max(shared.at + interval(elapsed));
         if now < next {
-            sleep_until(next, deadline);
+            sleep_until(next, deadline, claim);
             continue;
         }
         let file = std::fs::OpenOptions::new()
@@ -588,7 +702,8 @@ pub async fn run(args: PrWaitArgs, json_out: bool) -> Result<()> {
     tokio::task::spawn_blocking(move || {
         let land = std::env::var_os("ACPMUX_PR_WAIT_LAND").unwrap_or_else(|| "glaeda-gh".into());
         let land = (!land.is_empty()).then_some(land);
-        wait_blocking(&Ctx { dir: state_dir()?, gh: "gh".into(), land }, &args, json_out)
+        let session = std::env::var(crate::acpmux_mcp_names::SESSION_ENV).ok();
+        wait_blocking(&Ctx { dir: state_dir()?, gh: "gh".into(), land, session }, &args, json_out)
     })
     .await?
 }

@@ -76,6 +76,8 @@ import { NestedAgents } from "./subagentTranscriptModel";
 import "./backgroundTasks.css";
 import { FINISHED_PAGE, type PanelSection, panelSections } from "./backgroundTasksPanelModel";
 import { Clock } from "../../../ui/Typography";
+import { commandRead } from "../session-info/commandRules";
+import { currentCommandRules } from "../session-info/commandLabelSettings";
 
 /// Whether this chat's subagents stop on their own (Claude Code's do; App.tsx `stopsSubagents`): a
 /// subagent's row shows no stop button where it would do nothing (never a dead click).
@@ -750,8 +752,11 @@ function TaskRow({
 /// block, set on the row's grid: the $ under the row's glyph, the command on the title's column, the
 /// output ending where the time ends, in an eight-line box past eight lines) and how it exited. Open
 /// in terminal (a read-only terminal tab with the whole log, processTerminal.ts) and Copy output sit at
-/// the end of the command's line. Open by default while it runs. The output is read only while it
-/// is open and the page shows (conversation/backgroundTaskOutput.ts).
+/// the end of the command's line. Folded until it is opened (a click, or a request to show it): one
+/// line per task, running or not, the command and its output only on expand
+/// (https://github.com/manaflow-ai/cmux/issues/66754, where each running wait opened its whole shell
+/// line in a box). The output is read only while it is open and the page shows
+/// (conversation/backgroundTaskOutput.ts).
 function CommandItem({
   task,
   openAt,
@@ -768,7 +773,7 @@ function CommandItem({
   const t = useT();
   const readsOutput = useContext(ReadsOutput);
   const running = task.state === "running";
-  const [open, setOpen] = useState(openAt !== undefined || running);
+  const [open, setOpen] = useState(openAt !== undefined);
   const [openedAt, setOpenedAt] = useState(openAt);
   if (openAt !== undefined && openAt !== openedAt) {
     setOpenedAt(openAt);
@@ -796,12 +801,12 @@ function CommandItem({
     >
       <ListRow
         kind="command"
-        title={task.title}
+        title={commandTitle(t, task)}
         state={task.state}
         expanded={open}
         onOpen={() => setOpen(!open)}
         time={<Clock className="acpmux-bg__time" text={took ?? ""} />}
-        stop={<StopSlot target={task.stop} name={task.title} onStop={onStop} />}
+        stop={<StopSlot target={task.stop} name={commandTitle(t, task)} onStop={onStop} />}
       />
       {fold.present && (
         <div ref={fold.ref} className="cv-fold acpmux-bg__command-body">
@@ -844,6 +849,16 @@ function CommandItem({
       )}
     </div>
   );
+}
+
+/// A command's row title: its call's description, else the command as typed, except a line with a
+/// shell substitution (`$(...)`, backticks), whose text is not what ran: a command rule names it
+/// instead when one knows it ("Waiting on cmux#66622 checks" for `acpmux pr-wait 66622 --sha
+/// "$(git rev-parse HEAD)"`). The typed line stays in the row's open body either way.
+function commandTitle(t: Translate, task: BackgroundTask): string {
+  if (task.description || task.command === undefined || !/\$\(|`/.test(task.command)) return task.title;
+  const read = commandRead(t, { command: task.command }, "terminal", currentCommandRules());
+  return read.rule ? read.label : task.title;
 }
 
 /// Copy output, in words beside its glyph; "Copied" with a check for a moment once the clipboard took it.
