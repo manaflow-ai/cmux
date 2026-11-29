@@ -1,6 +1,6 @@
 //! Part of `Hub`: its sessions as the restart count reads them (`update_turns.rs`).
 
-use super::*;
+use super::super::*;
 
 impl Hub {
     /// Every session in memory, mid-turn or not, as [`crate::update_turns::Row`]s.
