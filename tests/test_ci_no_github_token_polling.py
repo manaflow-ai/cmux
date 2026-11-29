@@ -33,8 +33,6 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 ALLOWED: dict[str, str] = {
     'ci-macos.yml: Select package tests':
         'the scan reads every loop of a script the step runs; fleet-test-products.py loops on the fleet controller, not GitHub, and sleeps only through its 429',
-    'cmux-mobile-ffi.yml: Dispatch cmux-mobile-ffi-release.yml':
-        'retry only: one workflow dispatch, retried up to 5 times 30/60/90/120/150 s apart only after an HTTP 403/429/5xx or rate-limit refusal',
     'cmux-rd-release.yml: Tag the crate version when it has none':
         'retry only: one tag create, retried 60/120/240 s apart only after a rate-limit or 5xx refusal; GET /rate_limit costs no budget',
     'cmux-next.yml: Compile-check CmuxNext on the build fleet':
