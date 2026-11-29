@@ -846,10 +846,15 @@ jobs:
           # First, so the publish job runs on what was recorded even when an extra before app times out.
           echo "count=$(python3 -c 'import json, sys; print(len(json.load(open(sys.argv[1]))))' "$out/plan.json")" >> "$GITHUB_OUTPUT"
           # The clips stop 12 min before this job's own timeout-minutes, read from this file, so the
-          # deadline follows the cap whatever it is set to.
-          cap=$(python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["jobs"]["tour"]["timeout-minutes"])' \
-            .github/workflows/cmux-next-media.yml 2>/dev/null) || cap=120
-          case "$cap" in ''|*[!0-9]*) cap=120 ;; esac
+          # deadline follows the cap whatever it is set to. Read with awk, not PyYAML: the minis'
+          # python3 has no yaml, so the read failed silently, the cap fell back to 120 of 180 min and
+          # the clips stopped an hour early (run 46220164293, job 141213039221: "Job cap 120 min",
+          # stopped at 05:14Z in the before app's reload, so every before was lost).
+          cap=$(awk '/^  tour:$/ { t = 1; next } t && /^  [^ #]/ { exit }
+                     t && /^    timeout-minutes:/ { print $2; exit }' .github/workflows/cmux-next-media.yml)
+          case "$cap" in
+            ''|*[!0-9]*) echo "::warning title=What's New clip::no tour timeout-minutes read; the clips use 120 min"; cap=120 ;;
+          esac
           TOUR_DEADLINE=$(( ${TOUR_JOB_START:-$(date +%s)} + (cap - 12) * 60 ))
           echo "Job cap ${cap} min; clips stop in $(( TOUR_DEADLINE - $(date +%s) )) s."
           # A command, stopped with SIGTERM (tour.py unwinds and stops its app) at the job's clock.
