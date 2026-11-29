@@ -34,9 +34,9 @@ sys.path.insert(0, str(ROOT / "tests"))
 from test_seed_derived_data import evaluate, github_context  # noqa: E402
 import workflow_jobs  # noqa: E402
 
-PR_XCODE = "/Applications/Xcode_27.2.app"
-GUI = "glaeda-gui-std-xcode-27.2"
-SESSION = "glaeda-session-std-xcode-27.2"
+PR_XCODE = "/Applications/Xcode_26.6.app"
+GUI = "glaeda-gui-std-xcode-26.6"
+SESSION = "glaeda-session-std-xcode-26.6"
 RUNNER_POOLS = json.loads((ROOT / ".github" / "runners.json").read_text(encoding="utf-8"))["pools"]
 FALLBACK = RUNNER_POOLS["macos_26"]["members"][0]
 
@@ -88,13 +88,13 @@ class MediaTourRunner(unittest.TestCase):
 
 class MediaTourRunnerReadsTheCensus(unittest.TestCase):
     """cmux-next-media.yml run 46210841329 (2026-11-29 01:22Z), and every nightly tour from 2026-11-28: the lane's
-    Xcode pin was 27.2, CI_OWNED_POOL_SLOTS named only xcode-27.2 labels, and the tour was skipped ("no owned
+    Xcode pin was 27.2, CI_OWNED_POOL_SLOTS named only xcode-26.6 labels, and the tour was skipped ("no owned
     pool has session or gui runners in CI_OWNED_POOL_SLOTS") while the census held 27.2 session and gui runners
     online. The census decides; the variable is only its fallback."""
 
     PIN = "/Applications/Xcode_27.2.app"
-    SLOTS = ('{"glaeda-std-xcode-27.2": 60, "glaeda-light-xcode-27.2": 23, "glaeda-root-std-xcode-27.2": 23, '
-             '"glaeda-root-light-xcode-27.2": 7, "glaeda-ios-sim": 36, "glaeda-gui-std-xcode-27.2": 10}')
+    SLOTS = ('{"glaeda-std-xcode-26.6": 60, "glaeda-light-xcode-26.6": 23, "glaeda-root-std-xcode-26.6": 23, '
+             '"glaeda-root-light-xcode-26.6": 7, "glaeda-ios-sim": 36, "glaeda-gui-std-xcode-26.6": 10}')
 
     @staticmethod
     def runner(labels, status="online", busy=True):
@@ -120,7 +120,7 @@ class MediaTourRunnerReadsTheCensus(unittest.TestCase):
 
     def test_offline_or_other_pin_runners_never_count(self):
         runners = [self.runner(["glaeda-session-std-xcode-27.2"], status="offline"),
-                   self.runner(["glaeda-session-std-xcode-27.2", "glaeda-gui-std-xcode-27.2"])]
+                   self.runner(["glaeda-session-std-xcode-26.6", "glaeda-gui-std-xcode-26.6"])]
         label, reason = self.pick(runners)
         self.assertEqual(label, "")
         self.assertIn("online now", reason)
@@ -232,7 +232,7 @@ class IdleGuiOnly(unittest.TestCase):
         return media.pick_idle(**options)
 
     def test_an_idle_gui_runner_never_the_session_label(self):
-        both = [runner("a", "glaeda-std-xcode-27.2", SESSION), runner("b", "glaeda-std-xcode-27.2", GUI, SESSION)]
+        both = [runner("a", "glaeda-std-xcode-26.6", SESSION), runner("b", "glaeda-std-xcode-26.6", GUI, SESSION)]
         self.assertEqual(self.pick(both)[0], GUI)
         # Without --gui-only the same runners give the session label (the visual gate's rule).
         self.assertEqual(self.pick(both, gui_only=False)[0], SESSION)
