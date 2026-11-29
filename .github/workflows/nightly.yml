@@ -4609,7 +4609,7 @@ jobs:
           name: acpmux-soak-final-${{ matrix.variant }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/launch-smoke/acpmux-soak
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 3
 
       - name: Bundle size budget
         if: needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && env.TRACK == 'nightly-next' && matrix.variant == 'arm64'
@@ -4876,7 +4876,7 @@ jobs:
           name: acpmux-soak-recovered-${{ github.run_attempt }}
           path: ${{ runner.temp }}/launch-smoke/acpmux-soak
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 3
 
       - name: Upload tested DMG digests
         id: upload-tested-dmg-digests
@@ -7129,7 +7129,7 @@ jobs:
           name: acpmux-soak-one-job-${{ github.run_attempt }}
           path: ${{ runner.temp }}/launch-smoke/acpmux-soak
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 3
       - name: Wait for the nearest deltas and the notes fetch
         if: ${{ !env.LEFT_SLOT }}
         env:
