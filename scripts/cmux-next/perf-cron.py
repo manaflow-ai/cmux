@@ -463,6 +463,12 @@ PARTS = [
      "goal": "sim-fidelity-flat-ladder"},
     {"name": "web-ui-fidelity", "where": "linux", "kind": "webui", "needs": "web-ui-ladder",
      "goal": "sim-fidelity-flat-ladder"},
+    # The ladder at 500 browser tabs (web-ui-suite.ts sim-ladder-500, goal sim-fidelity-flat-ladder-500-tabs): tabs at
+    # 50, 200 and 500, frozen once hidden as the NIGHTLY's are, the cost per tab from 200 to 500 over 50 to 200
+    # (webui.sim_ladder_500.ratio_max). Its own part: 500 renderers want the runner to themselves, and the 45-minute cap
+    # of web-ui-ladder (the suite's 2,400 s).
+    {"name": "web-ui-ladder-500", "where": "linux", "kind": "webui", "needs": "web-ui-ladder", "run_seconds": 2700,
+     "goal": "sim-fidelity-flat-ladder-500-tabs"},
     # Composer typing under load (webviews/bench/composer-typing.bench.ts, CMUX-571): 500 keys in Chromium and WebKit
     # under idle, a focused stream, ten streaming documents and a focused 100k-row stream; keydown to paint p95/p99
     # (webui.composer_typing.*) against report-only 16/33 ms targets. Its own part, under the 30-minute run cap.
@@ -552,6 +558,7 @@ ROW_PARTS = [
     (r"^webui\.chat_100k_flat\.grown_many\.", "web-ui-flat-grown"),
     (r"^webui\.chat_100k_flat\.", "web-ui-flat"),
     (r"^webui\.sim_ladder\.", "web-ui-ladder"),
+    (r"^webui\.sim_ladder_500\.", "web-ui-ladder-500"),
     (r"^webui\.sim_fidelity\.", "web-ui-fidelity"),
     (r"^webui\.transcript_scroll_up_scale\.", "web-ui-scroll-up"),
     (r"^webui\.god_length_curve\.", "web-ui-god-curve"),
@@ -1434,6 +1441,8 @@ def linux_bench_runs(root, part="diff-viewer"):
                           os.path.join(root, "webviews"), {})}
     if part == "web-ui-ladder":
         return {"suite": (["bun", "bench/web-ui-suite.ts", "--only", "sim-ladder"], os.path.join(root, "webviews"), {})}
+    if part == "web-ui-ladder-500":
+        return {"suite": (["bun", "bench/web-ui-suite.ts", "--only", "sim-ladder-500"], os.path.join(root, "webviews"), {})}
     if part == "web-ui-fidelity":
         return {"suite": (["bun", "bench/web-ui-suite.ts", "--only", "sim-fidelity"], os.path.join(root, "webviews"), {})}
     if part == "web-ui-scroll":
