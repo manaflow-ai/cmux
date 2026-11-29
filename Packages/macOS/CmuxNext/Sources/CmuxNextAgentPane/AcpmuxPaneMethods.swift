@@ -116,7 +116,10 @@ nonisolated enum AcpmuxPaneMethods {
         if let detail, !detail.isEmpty { data["detail"] = String(detail.prefix(1000)) }
         if let reason { data["reason"] = reason }
         if rootRequested { data["rootRequested"] = true }
-        let body: [String: Any] = ["code": -32601, "message": "Refused by the cmux host", "data": data]
+        // A folderless start refused for its agent-home says which in the message too: the page shows only the
+        // message (startRefusalText), and walk 46238585289 read a bare "Refused by the cmux host" for it.
+        let message = reason.map { $0.hasPrefix("agent_home.") } == true ? "Refused by the cmux host (\(reason!))" : "Refused by the cmux host"
+        let body: [String: Any] = ["code": -32601, "message": message, "data": data]
         let encoded = (try? JSONSerialization.data(withJSONObject: body)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
         return #"{"jsonrpc":"2.0","id":"# + requestID + #","error":"# + encoded + "}"
     }

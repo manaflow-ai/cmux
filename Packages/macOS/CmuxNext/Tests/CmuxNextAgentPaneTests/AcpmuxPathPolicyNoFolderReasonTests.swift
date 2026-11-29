@@ -44,4 +44,13 @@ struct AcpmuxPathPolicyNoFolderReasonTests {
         }
         #expect(checked.text.contains(canonicalBase + "/home"))
     }
+
+    /// The page shows only the error's message, so an agent-home refusal names its reason there; other refusals keep
+    /// the message the Rust frame (cmux-agent-pane-policy frame.rs) gives.
+    @Test func anAgentHomeRefusalNamesItsReasonInTheMessage() {
+        let named = AcpmuxPaneMethods.refusal(requestID: "1", error: .pathInvalid, method: "session/new", reason: AcpmuxPathPolicy.noAgentHomeReason)
+        #expect(named.contains("Refused by the cmux host (agent_home.none)"))
+        let plain = AcpmuxPaneMethods.refusal(requestID: "1", error: .pathInvalid, method: "session/new", reason: AcpmuxPathPolicy.missingReason)
+        #expect(plain.contains("\"Refused by the cmux host\""))
+    }
 }

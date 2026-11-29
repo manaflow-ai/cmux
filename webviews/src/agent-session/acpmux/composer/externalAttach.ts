@@ -68,18 +68,14 @@ export type ComposerReadback = {
 
 let lastStartRefusal: { error: string; at: number } | null = null;
 
-/// The words of a refused start: the error's message, with its code when it has one, and the host's
-/// reason code (`data.reason`, AcpmuxPathPolicy's `agent_home.none`) when it names one: walk 46238585289
-/// read "transport.path_invalid: Refused by the cmux host" for a refusal three different rules give.
+/// The words of a refused start: the error's message, with its code when it has one.
 export function startRefusalText(error: unknown): string {
   const code = (error as { code?: unknown } | null)?.code;
-  const reason = (error as { reason?: unknown } | null)?.reason;
   const message = error instanceof Error ? error.message : typeof error === "string" ? error : JSON.stringify(error);
-  let text =
+  const text =
     (typeof code === "string" || typeof code === "number") && !String(message).includes(String(code))
       ? `${code}: ${message}`
       : String(message);
-  if (typeof reason === "string" && reason && !text.includes(reason)) text += ` (${reason})`;
   return text.slice(0, 300);
 }
 
