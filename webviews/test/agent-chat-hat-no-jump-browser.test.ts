@@ -46,8 +46,7 @@ await requireBrowserLane("agent-chat-hat-no-jump-browser.test.ts", async () => {
     method: "session/update",
     params: { sessionId: "agent-1", update: body },
   });
-  const thought = (text: string) =>
-    update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text } });
+  const thought = (text: string) => update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text } });
   const words = (text: string) => text.split(/(?<= )/);
   /// The first prompt, long enough that the transcript draws it collapsed.
   const LONG_PROMPT = Array.from(
@@ -94,7 +93,9 @@ await requireBrowserLane("agent-chat-hat-no-jump-browser.test.ts", async () => {
         sessionUpdate: "tool_call_update",
         toolCallId: `call-${id}`,
         status: "completed",
-        content: [{ type: "content", content: { type: "text", text: `Command running in background with ID: bg-${id}` } }],
+        content: [
+          { type: "content", content: { type: "text", text: `Command running in background with ID: bg-${id}` } },
+        ],
       }),
       "in",
     );
@@ -124,7 +125,11 @@ await requireBrowserLane("agent-chat-hat-no-jump-browser.test.ts", async () => {
         pane.record("turn_started", {});
       },
     },
-    { step: "thinking", hat: false, play: think("The build and the checks are independent, so both can run in the background. ") },
+    {
+      step: "thinking",
+      hat: false,
+      play: think("The build and the checks are independent, so both can run in the background. "),
+    },
     {
       step: "commands start",
       hat: false,
@@ -174,7 +179,7 @@ await requireBrowserLane("agent-chat-hat-no-jump-browser.test.ts", async () => {
       }
     });
 
-  /// Each painted frame, every transcript row in view by its id and drawn top; a move is a row in two
+  /// After each painted frame, every transcript row in view by its id and drawn top; a move is a row in two
   /// frames in a row whose top changed by more than half a pixel.
   const startRowMoves = (page: Page) =>
     page.evaluate((rowSelector) => {
@@ -199,9 +204,13 @@ await requireBrowserLane("agent-chat-hat-no-jump-browser.test.ts", async () => {
             moves.push(`frame ${frame}: ${id} ${Math.round((top - was) * 10) / 10}px`);
         }
         tops = next;
-        requestAnimationFrame(read);
       };
-      requestAnimationFrame(read);
+      void (async () => {
+        while (on) {
+          await window.cmuxPaintFrame();
+          read();
+        }
+      })();
       w.cmuxRowMoves = {
         stop: () => {
           on = false;
@@ -303,9 +312,13 @@ await requireBrowserLane("agent-chat-hat-no-jump-browser.test.ts", async () => {
     describe(engine, () => {
       test("a background command coming and going moves no row while the turn runs", async () => {
         const reports = await run(engine, false);
-        const hatMoves = reports.filter((report) => report.hat).flatMap((report) => report.moves.map((move) => `${report.step}: ${move}`));
+        const hatMoves = reports
+          .filter((report) => report.hat)
+          .flatMap((report) => report.moves.map((move) => `${report.step}: ${move}`));
         expect(hatMoves).toEqual([]);
-        const strays = reports.filter((report) => report.stray > 1).map((report) => `${report.step}: ${report.strays.join("; ")}`);
+        const strays = reports
+          .filter((report) => report.stray > 1)
+          .map((report) => `${report.step}: ${report.strays.join("; ")}`);
         expect(strays).toEqual([]);
       });
       if (engine === engines[0]![0])
