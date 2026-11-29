@@ -670,7 +670,9 @@ case "$cmd" in
     # The supervisor (and its warm keeper) on every slot host, not only where a person slot was made. It is replaced
     # only by a copy with a higher supervisor_version, so an older checkout's host.sh never takes it back.
     # IOS_LIVE_SUPERVISE=0 (tests, a host someone watches by hand) leaves it alone.
-    running_v="$(sed -n 's/^supervisor_version=\([0-9]*\).*/\1/p' "$base_root/bin/supervise-host.sh" 2>/dev/null | head -n 1)"
+    # No keeper yet (a fresh host) is version 0: sed on the missing file fails, and under pipefail that ended slot-take
+    # with exit 2 before any slot was taken (tests/test_ios_live_lease_owner.py, cmux#66380).
+    running_v="$( { sed -n 's/^supervisor_version=\([0-9]*\).*/\1/p' "$base_root/bin/supervise-host.sh" 2>/dev/null || true; } | head -n 1)"
     if [[ "${IOS_LIVE_SUPERVISE:-1}" != 0 && "$(uname -s)" == Darwin ]] && (( ${running_v:-0} < supervisor_version )); then
       (supervise_install) >&2 || true
     fi
