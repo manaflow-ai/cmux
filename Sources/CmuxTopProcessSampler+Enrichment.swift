@@ -14,7 +14,8 @@ extension CmuxTopProcessSampler {
         var records: [CmuxTopProcessInfo] = []
         records.reserveCapacity(capture.snapshot.processesByPID.count)
         var missingCount = capture.snapshot.enumerationMissingProcessCount
-        let readsIdentitySensitiveData = missing.contains(.details) || missing.contains(.scope)
+        let readsDetails = missing.contains(.details)
+        let readsScope = missing.contains(.scope)
         for bsd in capture.listing.processes {
             try Task.checkCancellation()
             let pid = Int(bsd.pbi_pid)
@@ -28,15 +29,21 @@ extension CmuxTopProcessSampler {
                 continue
             }
             let key = CmuxTopProcessSnapshot.scopeCacheKey(from: bsd)
-            guard !readsIdentitySensitiveData || reader.matches(pid: pid, key: key) else {
-                if !reader.processHasExited(pid: pid) { missingCount += 1 }
-                continue
+            let name = readsDetails ? reader.processName(pid: pid, fallback: process.name) : process.name
+            let path = readsDetails ? reader.processPath(pid: pid) : process.path
+            let probe: CmuxTopProcessScopeProbeResult = readsScope ? reader.scope(for: pid, key: key) : .unavailable
+            let scope: CmuxTopProcessScope?
+            let identityConfirmed: Bool
+            if case .resolved(let resolved) = probe {
+                scope = resolved
+                identityConfirmed = true
+            } else {
+                scope = nil
+                identityConfirmed = !(readsDetails || readsScope)
             }
-            let name = missing.contains(.details)
-                ? reader.processName(pid: pid, fallback: process.name) : process.name
-            let path = missing.contains(.details) ? reader.processPath(pid: pid) : process.path
-            let scope = missing.contains(.scope) ? reader.scope(for: pid, key: key) : nil
-            guard !readsIdentitySensitiveData || reader.matches(pid: pid, key: key) else {
+            // A reused PID never carries the listed start time, so one identity
+            // read after the last read covers every read before it.
+            guard identityConfirmed || reader.matches(pid: pid, key: key) else {
                 if !reader.processHasExited(pid: pid) { missingCount += 1 }
                 continue
             }

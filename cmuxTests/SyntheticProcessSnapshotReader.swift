@@ -120,13 +120,14 @@ final class SyntheticProcessSnapshotReader: CmuxTopProcessReading, Sendable {
 
     /// Stands in for `cmuxScopeProbe`, including the identity check it makes
     /// after reading argv, which is counted in `identity` like the real one.
-    func scope(for pid: Int, key: CmuxTopProcessScopeCacheKey) -> CmuxTopProcessScope? {
+    func scope(for pid: Int, key: CmuxTopProcessScopeCacheKey) -> CmuxTopProcessScopeProbeResult {
         let hasScope = state.withLock { $0.counts.scope += 1; return $0.hasScope }
-        guard matches(pid: pid, key: key), hasScope else { return nil }
-        return CmuxTopProcessSnapshot.cmuxScope(arguments: ["agent", "--session", "fixture-\(pid)"], environment: [
+        guard matches(pid: pid, key: key) else { return .unavailable }
+        guard hasScope else { return .resolved(nil) }
+        return .resolved(CmuxTopProcessSnapshot.cmuxScope(arguments: ["agent", "--session", "fixture-\(pid)"], environment: [
             "CMUX_WORKSPACE_ID": workspaces[pid % 125].uuidString,
             "CMUX_SURFACE_ID": surfaces[pid % 427].uuidString
-        ])
+        ]))
     }
 
     func matches(pid: Int, key: CmuxTopProcessScopeCacheKey) -> Bool {

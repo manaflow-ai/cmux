@@ -11,14 +11,11 @@ struct CmuxTopProcessReader: CmuxTopProcessReading {
         CmuxTopProcessSnapshot.processName(pid: pid, fallback: fallback)
     }
     func processPath(pid: Int) -> String? { CmuxTopProcessSnapshot.processPath(pid: pid) }
-    func scope(for pid: Int, key: CmuxTopProcessScopeCacheKey) -> CmuxTopProcessScope? {
+    func scope(for pid: Int, key: CmuxTopProcessScopeCacheKey) -> CmuxTopProcessScopeProbeResult {
         // No cross-census scope cache: exec can change argv/environment without
         // changing the PID's birth timestamp. In particular, absence cannot be
         // cached across authoritative restore scans.
-        guard case .resolved(let value) = CmuxTopProcessSnapshot.cmuxScopeProbe(
-            for: pid, expectedCacheKey: key
-        ) else { return nil }
-        return value
+        CmuxTopProcessSnapshot.cmuxScopeProbe(for: pid, expectedCacheKey: key)
     }
     func matches(pid: Int, key: CmuxTopProcessScopeCacheKey) -> Bool {
         CmuxTopProcessSnapshot.processMatchesKey(pid, key)

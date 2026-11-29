@@ -44,9 +44,10 @@ struct ExitingProcessCensusReader: CmuxTopProcessReading {
     func processName(pid: Int, fallback: String) -> String { fallback }
     func processPath(pid: Int) -> String? { nil }
 
-    func scope(for pid: Int, key: CmuxTopProcessScopeCacheKey) -> CmuxTopProcessScope? {
-        guard matches(pid: pid, key: key), processes.first(where: { $0.pid == pid })?.scoped == true else { return nil }
-        return CmuxTopProcessScope(workspaceID: workspaceId, surfaceID: panelId, attributionReason: "cmux-test")
+    func scope(for pid: Int, key: CmuxTopProcessScopeCacheKey) -> CmuxTopProcessScopeProbeResult {
+        guard matches(pid: pid, key: key) else { return .unavailable }
+        guard processes.first(where: { $0.pid == pid })?.scoped == true else { return .resolved(nil) }
+        return .resolved(CmuxTopProcessScope(workspaceID: workspaceId, surfaceID: panelId, attributionReason: "cmux-test"))
     }
 
     func matches(pid: Int, key: CmuxTopProcessScopeCacheKey) -> Bool { pid != exitedPID }
