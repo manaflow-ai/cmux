@@ -93,6 +93,33 @@ final class FeedReplyKeyboardUITests: XCTestCase {
         XCTAssertEqual(list.cells[anchor.id].frame.minY, anchorTop, accuracy: 1, "closing the reply moved the list")
     }
 
+    /// The first row on screen with its top under the bar (its first lines scrolled away) and its Reply
+    /// in the upper half: the field opens under the row's text and the row keeps its top, so the text
+    /// being read stays where it is. Before, the list kept the row below in place, and the row grew
+    /// upward: its text jumped up by the field's height.
+    @MainActor
+    func testRowUnderTheBarKeepsItsText() {
+        let (app, list) = launch()
+        for _ in 0..<2 { drag(app, list, by: 340) }
+        let area = visibleArea(app)
+        let half = app.frame.height * 0.5
+        guard let row = placeUnderBar(app, list, area: area, where: { $0.minY + 46 < half }) else {
+            return XCTFail("no row with its top under the bar and its Reply in the upper half\n\(app.debugDescription)")
+        }
+        let rowTop = list.cells[row.id].frame.minY
+        attach(app, "under-before")
+
+        list.cells[row.id].buttons["Reply"].firstMatch.tap()
+        let (field, keyboard) = openField(app, list, row.id)
+        attach(app, "under-open")
+        note("under-open", ["row": row.frame, "reply": row.reply ?? .zero, "field": field, "keyboard": keyboard, "list": list.frame],
+             extra: "row top \(rowTop) -> \(list.cells[row.id].frame.minY)\n\(list.value as? String ?? "")")
+        assertAboveKeyboard(field, keyboard, area: area, "under the bar")
+        XCTAssertEqual(list.cells[row.id].frame.minY, rowTop, accuracy: 1,
+                       "Reply moved the text of a row whose top is under the bar by \(list.cells[row.id].frame.minY - rowTop) pt")
+        assertHoldsStill(app, list, row.id, field: field, "under the bar")
+    }
+
     /// Mid-list, a row low on the screen, its footer where the keyboard will be: the list moves just
     /// far enough for the field to show `gap` above the keyboard. Each new line of the draft keeps it there.
     @MainActor
@@ -176,11 +203,19 @@ final class FeedReplyKeyboardUITests: XCTestCase {
         return (app, list)
     }
 
-    /// The keyboard is up and the field and keyboard have stopped moving: their frames.
+    /// The keyboard is up and the field and keyboard have stopped moving: their frames. The keyboard is
+    /// the on-screen one, keys and all: a simulator with a hardware keyboard shows none, and proves nothing.
     @MainActor private func openField(_ app: XCUIApplication, _ list: XCUIElement, _ id: String) -> (CGRect, CGRect) {
+        // A fresh simulator's first keyboard shows its "slide to type" tip over the keys.
+        let tip = app.buttons["Continue"].firstMatch
+        if tip.waitForExistence(timeout: 2) { tip.tap() }
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "Reply raised no keyboard\n\(app.debugDescription)")
         XCTAssertTrue(list.cells[id].textViews.firstMatch.waitForExistence(timeout: 5), "Reply opened no field\n\(app.debugDescription)")
-        return settledField(app, list, id)
+        let settled = settledField(app, list, id)
+        let keys = app.keyboards.firstMatch.frame
+        XCTAssertTrue(keys.height > 150 && keys.minY < app.frame.maxY - 150,
+                      "no on-screen keyboard (keys \(keys)): a hardware keyboard is connected\n\(app.debugDescription)")
+        return settled
     }
 
     /// The field's frame and the keyboard's, both settled. XCUITest's keyboard element is only its keys
@@ -274,6 +309,21 @@ final class FeedReplyKeyboardUITests: XCTestCase {
                 return (shown[0], row)
             }
             drag(app, list, by: attempt % 2 == 0 ? 130 : 90)
+        }
+        return nil
+    }
+
+    /// The first row on screen, its top under the bar by 16 pt or more and its Reply on screen passing
+    /// `test`: moves the list a little at a time until one shows.
+    @MainActor private func placeUnderBar(_ app: XCUIApplication, _ list: XCUIElement, area: CGRect,
+                                          where test: (CGRect) -> Bool) -> Row? {
+        for attempt in 0..<24 {
+            settleRows(list)
+            if let row = rows(list).first(where: { $0.frame.maxY > area.minY + 1 }), row.frame.minY < area.minY - 16,
+               let reply = row.reply, reply.minY > area.minY + 4, reply.maxY < area.maxY - 8, test(reply) {
+                return row
+            }
+            drag(app, list, by: attempt % 2 == 0 ? 60 : 45)
         }
         return nil
     }
