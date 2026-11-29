@@ -1614,6 +1614,10 @@ class PushPreflightBehavior(unittest.TestCase):
             git.write_text('''#!/bin/bash
 case "$*" in
   *ls-remote*) [[ -z "$REMOTE_SHA" ]] && exit 1; printf '%s\\trefs/heads/feat-cmux-next\\n' "$REMOTE_SHA" ;;
+  # cmux_tui_tree_key.py keys a revision by its own inputs list (`git show REV:...tree-inputs.txt`, #57274).
+  # Answered with exit 1, the key fell through to ls-tree, the fake fetch and an empty cat-file: an empty
+  # list, so every case failed "empty cmux-tui tree input directory ()" (feat-cmux-next base linux, 11-29).
+  *show*cmux-tui-tree-inputs.txt*) cat "$TREE_INPUTS" ;;
   *fetch*) touch "$REMOTE_FETCH_MARKER" ;;
   *diff*) exit 0 ;;
   *cat-file*) exit 0 ;;
@@ -1663,6 +1667,9 @@ printf '%064d  cmux-tui-aarch64-apple-darwin\\n' 3
                    "REMOTE_SHA": remote, "PUBLISHED": str(published).lower(),
                    "REMOTE_TREE_KEY": remote_tree_key, "REMOTE_FETCH_MARKER": str(root / "remote-fetched"),
                    "MISSING": missing, "MALFORMED": str(malformed).lower(),
+                   "TREE_INPUTS": str(ROOT / "scripts/cmux-next/cmux-tui-tree-inputs.txt"),
+                   # needs.postmerge-batch.outputs.run (#67588): "true" unless a taken batch window covers the push.
+                   "POSTMERGE_BATCH_RUN": "true",
                    "HEAD_REPOSITORY": "outside/fork" if fork else "manaflow-ai/cmux",
                    "REPOSITORY": "manaflow-ai/cmux", "SERVER_URL": "https://github.com",
                    "GH_TOKEN": "fixture", "RUN_ID": "123", "API_URL": "https://api.github.com"}
