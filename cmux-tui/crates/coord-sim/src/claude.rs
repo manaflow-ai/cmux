@@ -62,13 +62,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 }
             }
         });
-        // A failed write (stdout gone) can leave the reader blocked on a stdin still open: end the
-        // process then, as returning from `run` did, rather than wait on that join.
-        if let Err(e) = serve(rx, &session, &cwd, every, turn) {
-            eprintln!("coord-sim claude: {e}");
-            std::process::exit(1);
-        }
-        Ok(())
+        // A failed write means the daemon is gone, which closes stdin too, so the reader ends and
+        // the join returns.
+        serve(rx, &session, &cwd, every, turn)
     })
 }
 
