@@ -55,17 +55,6 @@ impl HarnessSandbox {
     }
 
     /// A mux record of `kind` appended at `at`; every other kind changes nothing.
-    /// No failures through `seq`, as when its agent shows work: it ran, whatever its turns'
-    /// results said ([`Self::agent_never_ran`] is false from here on).
-    pub fn ran_after(&self, seq: u64) -> Self {
-        Self {
-            through_seq: seq,
-            no_agent_turns: self.no_agent_turns,
-            agent_ran: true,
-            ..Self::default()
-        }
-    }
-
     pub fn observe(&mut self, kind: &str, msg: &Value, at: u64) {
         let first = msg.get("firstAt").and_then(Value::as_u64);
         match kind {
@@ -214,6 +203,17 @@ impl HarnessFailures {
             // A different failure or cancellation breaks a not-yet-stuck streak.
             // Once stuck, only a successful turn proves recovery.
             *self = reset(seq);
+        }
+    }
+
+    /// No failures through `seq`, as when its agent shows work: it ran, whatever its turns'
+    /// results said ([`Self::agent_never_ran`] is false from here on).
+    pub fn ran_after(&self, seq: u64) -> Self {
+        Self {
+            through_seq: seq,
+            no_agent_turns: self.no_agent_turns,
+            agent_ran: true,
+            ..Self::default()
         }
     }
 
