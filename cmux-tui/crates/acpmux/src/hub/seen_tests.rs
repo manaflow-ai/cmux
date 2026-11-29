@@ -422,3 +422,16 @@ async fn only_a_person_showing_the_chat_restarts_its_idle_period() {
     hub.append(&s, "mux", "status", json!({"status": "ready"}));
     assert!(held() > 1, "a record of its own restarts it");
 }
+
+/// cmux#66105: a turn that ends with a message queued to run next is no finish: the chat goes
+/// on, so it is not marked unread; the turn that ends the queue is.
+#[tokio::test]
+async fn a_turn_a_queued_message_follows_is_no_unread_finish() {
+    let (hub, s) = chat().await;
+    s.queued.store(1, Ordering::SeqCst);
+    hub.note_turn_end(&s);
+    assert!(!s.meta().unread, "a queued message runs next: not done");
+    s.queued.store(0, Ordering::SeqCst);
+    hub.note_turn_end(&s);
+    assert!(s.meta().unread, "the queue's last turn ended unseen");
+}

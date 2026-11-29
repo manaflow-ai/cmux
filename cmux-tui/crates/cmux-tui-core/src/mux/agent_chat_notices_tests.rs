@@ -1003,3 +1003,30 @@ fn a_turn_the_next_one_follows_at_once_posts_no_finished() {
     let restarted = running(Some("turn-2"));
     assert!(restarted.running && !done.running, "the change `apply` reads as a start");
 }
+
+/// cmux#66105: "finished" only when the chat is idle. A turn that ends with a message queued to
+/// run next, or with a background command of its own still running, posts nothing then; the
+/// command's end does.
+#[test]
+fn a_turn_says_finished_only_once_the_chat_is_idle() {
+    let at = |indicator: &str, status: &str, queued: u64| {
+        Chat::of(&json!({
+            "sessionId": "chat-1", "title": "Review", "indicator": indicator, "status": status,
+            "queued": queued, "unread": true, "lastSeq": 20,
+            "lastTurn": {"turnId": "turn-1", "status": "completed"},
+        }))
+        .expect("a local chat")
+    };
+    let working = chat("working", 8);
+    // A queued message is next: not finished.
+    let mut queued = at("done", "ready", 1);
+    assert!(queued.notices(Some(&working)).is_empty(), "a queued message runs next");
+    // A background command of the turn still runs: not finished yet.
+    let mut command = at("working", "ready", 0);
+    assert!(command.notices(Some(&working)).is_empty(), "its command still runs");
+    // The command ends: now it finished.
+    let mut idle = at("done", "ready", 0);
+    idle.notified_turn = command.notified_turn.clone();
+    let keys: Vec<_> = idle.notices(Some(&command)).into_iter().map(|n| n.key).collect();
+    assert_eq!(keys, ["done-turn-1"]);
+}
