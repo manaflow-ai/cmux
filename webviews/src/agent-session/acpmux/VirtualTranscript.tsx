@@ -618,9 +618,9 @@ const HISTORY_VIEWPORTS = 4;
 /// (pinnedLiveLine.ts, off by default): every chase frame's layout, paint, layerize and ResizeObserver
 /// pass walked the HISTORY_VIEWPORTS rows mounted above (about 66 rows, with 3 shown, in a long chat;
 /// 657 vs 174 us a layout at the same dirty rows), so a long chat streamed at about 1.3x an empty
-/// one's CPU. One viewport keeps a scroll up drawn; the rest mount between frames once the reader
+/// one's CPU. Only the overscan and half a warm step stay above; the rest mount between frames once the reader
 /// leaves the latest row (the warm rows), and the turn ending brings them back.
-const STREAM_HISTORY_VIEWPORTS = 1;
+const STREAM_HISTORY_VIEWPORTS = 0;
 
 /// How far the reader scrolls, in viewports, before the warm rows move with them.
 const WARM_STEP_VIEWPORTS = 0.5;
