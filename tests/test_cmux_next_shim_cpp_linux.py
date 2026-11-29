@@ -47,6 +47,15 @@ class ShimCppLinuxTests(unittest.TestCase):
             with self.subTest(script=script.name):
                 self.assertIn(f"./scripts/cmux-next/{script.name}", runs)
 
+    def test_job_builds_zlib_before_the_cmux_page_test(self) -> None:
+        # 2026-11-29: the cmux-linux runner has no zlib.h; every push run failed at cmux_page_packed.h while the
+        # PR pipeline's shim-cpp step (needs = ["zlib"]) passed.
+        runs = [step.get("run", "") for step in job()["steps"]]
+        zlib = next(i for i, r in enumerate(runs) if '["tools"]["zlib"]' in r)
+        page = next(i for i, r in enumerate(runs) if "test-cmux-page-path-cpp.sh" in r)
+        self.assertLess(zlib, page)
+        self.assertIn('"$GITHUB_ENV"', runs[zlib])
+
     def test_job_runs_on_linux_and_keeps_its_name(self) -> None:
         shim = job()
         self.assertEqual(shim["name"], JOB_NAME)
