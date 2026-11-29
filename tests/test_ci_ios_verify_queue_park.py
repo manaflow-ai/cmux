@@ -80,6 +80,8 @@ class RequeueDecideTest(unittest.TestCase):
     def test_parse(self) -> None:
         self.assertEqual(rq.parse(self.entry()["key"]), (65000, SHA, ["abc123def", "0123abcd"]))
         self.assertIsNone(rq.parse("ios-verify-parked-x"))
+        # A request parked behind a spent rate limit holds no fleet step yet.
+        self.assertEqual(rq.parse(f"ios-verify-parked-65000-{SHA}-none"), (65000, SHA, []))
 
     def test_live_step_waits(self) -> None:
         self.assertEqual(rq.decide(self.entry(), "o/r", self.now, self.gh(), self.ci("queued"))[0], "wait")
