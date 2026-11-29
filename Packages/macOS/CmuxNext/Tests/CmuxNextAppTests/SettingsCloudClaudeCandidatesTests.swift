@@ -1,6 +1,7 @@
 @testable import CmuxNextAccounts
 import CmuxNextCloud
 import Observation
+import Synchronization
 import Testing
 
 /// Leo, 2026-11-29: "damn weren't we migrating more shit off the main thread we'd better keep hill climbing that as
@@ -9,6 +10,8 @@ import Testing
 /// while nothing changed, one when one machine changes, and still wake the pass that shows the pick.
 @MainActor
 struct SettingsCloudClaudeCandidatesTests {
+    private nonisolated final class Woke: Sendable { let flag = Mutex(false) }
+
     @Observable @MainActor
     final class Fleet {
         var ids: Set<String>
@@ -52,12 +55,12 @@ struct SettingsCloudClaudeCandidatesTests {
         #expect(candidates.builds == 650, "unchanged passes built \(candidates.builds - 650) entries")
 
         // One machine starts: the pass that shows the pick wakes, and only that machine is rebuilt.
-        var woke = false
-        withObservationTracking { _ = Self.pick(candidates) } onChange: { woke = true }
+        let woke = Woke()
+        withObservationTracking { _ = Self.pick(candidates) } onChange: { woke.flag.withLock { $0 = true } }
         let before = candidates.revision
         fleet.status["vm-0420"] = .running
         await Self.settle(candidates, past: before)
-        #expect(woke, "the Settings pass was not woken by a machine's change")
+        #expect(woke.flag.withLock { $0 }, "the Settings pass was not woken by a machine's change")
         #expect(candidates.builds == 651, "one change rebuilt \(candidates.builds - 650) entries")
         #expect(Self.pick(candidates) == .ready("vm-0420"))
     }
