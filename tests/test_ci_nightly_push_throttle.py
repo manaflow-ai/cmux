@@ -68,6 +68,7 @@ const context = {
   repo: { owner: 'manaflow-ai', repo: 'cmux' },
 };
 const notFound = () => Object.assign(new Error('Not Found'), { status: 404 });
+const rateLimited = () => Object.assign(new Error('API rate limit exceeded for installation'), { status: 403 });
 // scenario.runs (main nightly runs, each with a status) and scenario.jobs (by run id)
 // answer the in-flight read; an omitted list means the API answered with no runs.
 const actions = {
@@ -89,6 +90,7 @@ const github = { paginate: async (fn, params, mapFn) => {
   actions,
   git: {
     getRef: async () => {
+      if (scenario.restRateLimited) throw rateLimited();
       if (!scenario.tagSha) throw notFound();
       return { data: { object: { type: 'commit', sha: scenario.tagSha } } };
     },
@@ -113,6 +115,17 @@ const github = { paginate: async (fn, params, mapFn) => {
 // contract cannot disagree about what reaches the app.
 const exec = { getExecOutput: async (command, args, options) => {
   const child = require('node:child_process');
+  // The tag read over the git protocol: answered from the scenario, never the network.
+  if (command === 'git' && args[0] === 'ls-remote') {
+    scenario.lsRemoteCalls = (scenario.lsRemoteCalls || 0) + 1;
+    if (scenario.lsRemote === 'fail') throw new Error('The process git failed with exit code 128');
+    if (!scenario.tagSha) return { exitCode: 0, stdout: '', stderr: '' };
+    const ref = args[2];
+    const stdout = scenario.lsRemote === 'annotated'
+      ? `${'c'.repeat(40)}\t${ref}\n${scenario.tagSha}\t${ref}^{}\n`
+      : `${scenario.tagSha}\t${ref}\n`;
+    return { exitCode: 0, stdout, stderr: '' };
+  }
   const result = scenario.classifier
     ? child.spawnSync('bash', ['-c', scenario.classifier],
         { cwd: scenario.root, input: options?.input, encoding: 'utf8' })
@@ -127,7 +140,7 @@ const exec = { getExecOutput: async (command, args, options) => {
 const run = new Function('github', 'context', 'core', 'process', 'exec',
   `return (async () => {\n${scenario.script}\n})();`);
 run(github, context, core, process, exec).then(() => {
-  console.log(JSON.stringify({ outputs, notices, warnings, tables }));
+  console.log(JSON.stringify({ outputs, notices, warnings, tables, lsRemoteCalls: scenario.lsRemoteCalls || 0 }));
 }).catch((e) => { console.error(e); process.exit(1); });
 """
 
@@ -164,6 +177,8 @@ def run_decide(
     extra_env=None,
     comparison=None,
     classifier=None,
+    ls_remote="ok",
+    rest_rate_limited=False,
     now_ms: int = 1700000000000,
     main_push_builds: str = "1",
     runs=None,
@@ -195,6 +210,8 @@ def run_decide(
                 "schedule": schedule,
                 "compare": APP_CHANGE if comparison is None else comparison,
                 "classifier": classifier,
+                "lsRemote": ls_remote,
+                "restRateLimited": rest_rate_limited,
                 "root": str(ROOT),
                 "runs": runs,
                 "jobs": jobs or {},
@@ -240,6 +257,35 @@ def ci_scripts():
     finally:
         sys.path[:] = original_path
     return detect, nightly
+
+
+def test_tag_read_over_git_spends_no_rest_budget() -> None:
+    # Runs 46206315182, 46209833240, 46210723317: the installation's REST budget
+    # was dry for 30+ minutes and the tag read threw, so every scheduled tick
+    # failed. git ls-remote answers without that budget.
+    result = run_decide(event="schedule", schedule="*/15 * * * *",
+                        rest_rate_limited=True, tag_sha=HEAD_SHA)
+    assert result["lsRemoteCalls"] == 1
+    assert summary_values(result)["nightly tag"] == HEAD_SHA
+    assert not should_build(result)
+
+
+def test_tag_read_over_git_peels_an_annotated_tag() -> None:
+    result = run_decide(event="workflow_dispatch", tag_sha=HEAD_SHA, ls_remote="annotated")
+    assert summary_values(result)["nightly tag"] == HEAD_SHA
+    assert not should_build(result)
+
+
+def test_missing_tag_over_git_builds() -> None:
+    result = run_decide(event="workflow_dispatch", tag_sha=None)
+    assert result["lsRemoteCalls"] == 1
+    assert should_build(result)
+
+
+def test_git_failure_falls_back_to_the_rest_tag_read() -> None:
+    result = run_decide(event="workflow_dispatch", tag_sha=HEAD_SHA, ls_remote="fail")
+    assert any("git ls-remote" in w for w in result["warnings"]), result["warnings"]
+    assert summary_values(result)["nightly tag"] == HEAD_SHA
 
 
 def test_decision_summary_distinguishes_push_throttle_from_manual_build() -> None:
