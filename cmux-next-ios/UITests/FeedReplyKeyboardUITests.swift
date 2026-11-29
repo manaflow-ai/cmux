@@ -202,6 +202,7 @@ final class FeedReplyKeyboardUITests: XCTestCase {
     // MARK: The list
 
     private struct Row {
+        /// The cell's identifier, `feed.row.<event id>`.
         let id: String
         let frame: CGRect
         /// The footer's Reply button.
@@ -218,7 +219,7 @@ final class FeedReplyKeyboardUITests: XCTestCase {
         }
         return snap.children.compactMap { cell in
             guard cell.identifier.hasPrefix("feed.row.") else { return nil }
-            return Row(id: String(cell.identifier.dropFirst("feed.row.".count)), frame: cell.frame, reply: reply(cell)?.frame)
+            return Row(id: cell.identifier, frame: cell.frame, reply: reply(cell)?.frame)
         }.sorted { $0.frame.minY < $1.frame.minY }
     }
 
