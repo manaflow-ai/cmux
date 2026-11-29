@@ -27,14 +27,30 @@ extension AppServices {
     /// Open Desktop's `cmux-rd` viewer: the machine's desktop host over the carrier, a new
     /// `cmux carrier dial --service desktop` per session with the platform origin and the person's
     /// access token (``CloudCarrierDial/Connector``, ended with the account); each session's transport in the mode it asks for.
-    func cloudDesktopRdTransport(machine: String) -> (@MainActor (_ control: Bool) -> RemoteRdStreamTransport?)? {
+    /// The machine's host serves one viewer at a time: a desktop tab's link (`watching` false) holds it from its dial
+    /// to its close, and the Chief's computer's watching feeds (`watching` true) let go of it meanwhile
+    /// (``RemoteDesktopHostLeases``, cmux issue 66880).
+    func cloudDesktopRdTransport(machine: String, watching: Bool = false) -> (@MainActor (_ control: Bool) -> RemoteRdStreamTransport?)? {
         guard cloud.auth.isSignedIn, !cloud.policyDisabled, let session = machines.cloud.first(where: { $0.machineID.lowercased() == machine.lowercased() }),
               let dial = CloudCarrierDial.Connector(machine: session.machineID, service: .desktop, cli: cloud.binary, auth: cloud.auth, platform: cloud.configuration.relayAPIBaseURL(),
                                                     team: session.machine.team, stateDirectory: cloud.tuiState, streams: cloud.desktopStreams) else { return nil }
+        let id = session.machineID
         return { [weak self] control in
             let carrier = RemoteRdStreamCarrier(reportingOpen: { progress in
-                let stream = try await dial.open(progress: progress)
-                return RemoteRdByteStream(read: { await stream.read() }, write: { try await stream.send($0) }, close: { stream.close() })
+                let link = watching ? nil : await RemoteDesktopTabLink(machine: id)
+                let stream: CloudCarrierStream
+                do { stream = try await dial.open(progress: progress) } catch {
+                    link?.close()
+                    throw error
+                }
+                return RemoteRdByteStream(read: {
+                    let bytes = await stream.read()
+                    if bytes == nil { link?.close() }
+                    return bytes
+                }, write: { try await stream.send($0) }, close: {
+                    link?.close()
+                    stream.close()
+                })
             })
             return RemoteRdStreamTransport(carrier: carrier, hello: RemoteRdHello.cloudDesktop(sharpText: self?.settings?.snapshot.remoteDesktop.sharpLinuxText ?? false), startKey: UUID().uuidString, control: control)
         }
@@ -207,11 +223,14 @@ extension AppServices {
             RemoteDesktopWatchFeed.logger.error("computer live: machine serves no carrier desktop")
             return nil
         }
-        guard let transport = cloudDesktopRdTransport(machine: machine)?(false) else {
+        // A new transport for each session: the feed reconnects by itself after a drop.
+        guard let feed = RemoteDesktopWatchFeed(name: name, machine: machine, connect: { [weak self] in
+            self?.cloudDesktopRdTransport(machine: machine, watching: true)?(false)
+        }, agentActs: agentActs) else {
             RemoteDesktopWatchFeed.logger.error("computer live: no transport")
             return nil
         }
-        return RemoteDesktopWatchFeed(name: name, transport: transport, agentActs: agentActs)
+        return feed
     }
 
     /// Draws the branded agent cursor over a Chief's screen: a Linux screen capture does not include it.
@@ -230,6 +249,26 @@ extension AppServices {
 }
 
 extension RemoteDesktopWatchFeed: HomeChiefComputerLiveFeed {}
+
+/// One desktop tab's link to its machine's host, held in ``RemoteDesktopHostLeases`` from its dial until it
+/// closes (once, whichever of a failed dial, the host's end or this side's close comes first).
+private nonisolated final class RemoteDesktopTabLink: Sendable {
+    private let machine: String
+    private let open = Mutex(true)
+
+    @MainActor
+    init(machine: String) {
+        self.machine = machine
+        RemoteDesktopHostLeases.shared.tabLinkOpened(machine: machine)
+    }
+
+    func close() {
+        guard open.withLock({ open in defer { open = false }; return open }) else { return }
+        let machine = machine
+        // task-owner: one hop to the main actor to give the host back; nothing waits on it.
+        Task { @MainActor in RemoteDesktopHostLeases.shared.tabLinkClosed(machine: machine) }
+    }
+}
 
 extension AppServices {
     typealias ModelSignInOpened = @MainActor (String, @escaping @MainActor () -> Void) -> Void
