@@ -21,7 +21,7 @@
 # libraries rustc names for it, and -dead_strip. dsymutil keeps the symbol
 # names in the xcframework's dSYM before the library is stripped of them.
 #
-# Usage: build-app-ffi.sh [--list-exports]
+# Usage: build-app-ffi.sh [--list-exports | --list-headers]
 # Environment:
 #   CMUX_APP_FFI_ARCHS  macOS architectures, arm64 and/or x86_64 (default: host)
 #   CMUX_APP_FFI_OUT    output directory (default: cmux-tui/target/cmux-app-ffi)
@@ -68,9 +68,11 @@ headers_in=("$crates/acpmux-client/include/acpmux_client.h:CAcpmuxClientFFI"
             "$crates/cmux-keymap/include/cmux_keymap.h:CCmuxKeymapFFI"
             "$crates/cmux-launch-image/include/cmux_launch_image.h:CCmuxLaunchImageFFI"
             "$crates/cmux-pane-pictures/include/cmux_pane_pictures.h:CCmuxPanePicturesFFI"
+            "$crates/cmux-design-core/include/cmux_design.h:CCmuxDesignFFI"
             "$crates/cmux-chat-markdown/include/cmux_chat_markdown.h:CCmuxChatMarkdownFFI"
             "$crates/cmux-acpmux-remote-wire/include/cmux_acpmux_remote_wire.h:CCmuxAcpmuxRemoteWireFFI"
             "$crates/cmux-screenshots/include/cmux_screenshots.h:CCmuxScreenshotsFFI"
+            "$crates/cmux-screen-stream/include/cmux_screen_stream.h:CCmuxScreenStreamFFI"
             "$crates/cmux-sdk-ffi/include/cmux_sdk_ffi.h:CCmuxSdkFFI"
             "$crates/cmux-terminal-prediction/include/cmux_terminal_prediction.h:CCmuxTerminalPredictionFFI"
             "$crates/cmux-update-prewarm-core/include/cmux_update_prewarm.h:CCmuxUpdatePrewarmFFI"
@@ -84,6 +86,11 @@ list_exports() {
 }
 if [[ "${1:-}" == --list-exports ]]; then
   list_exports
+  exit
+fi
+# HEADER:MODULE per line, for the Linux parity check's header comparison.
+if [[ "${1:-}" == --list-headers ]]; then
+  printf '%s\n' "${headers_in[@]}"
   exit
 fi
 
