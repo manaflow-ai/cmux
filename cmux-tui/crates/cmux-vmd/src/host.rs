@@ -332,7 +332,12 @@ struct State {
     snap_readers: HashMap<String, usize>,
     /// What the last collection did, for `GET /v1/host`.
     gc_last: serde_json::Value,
+    /// Killed Firecrackers still tearing down, by slot: each holds its slot's tap until it exits.
+    exiting: HashMap<u16, cmd::Exiting>,
 }
+
+/// How long a start waits for the slot's previous Firecracker to exit.
+const SLOT_SETTLE: Duration = Duration::from_secs(60);
 
 /// The label that sets one machine's idle-pause window in seconds (0 or unparseable: the host's).
 pub const IDLE_PAUSE_LABEL: &str = "cmux.vmd/idle-pause-seconds";
@@ -724,6 +729,33 @@ impl Host {
         self.lock_state().slots.remove(&n);
     }
 
+    /// Kill the Firecracker behind `dir`; one still exiting is held against `slot`.
+    async fn kill_in_slot(&self, dir: &Path, pid: u32, slot: u16) {
+        if let Some(e) = cmd::kill_firecracker(dir, pid).await {
+            eprintln!(
+                "cmux-vmd: firecracker {pid} in slot {slot} still exiting; the next start there waits"
+            );
+            self.lock_state().exiting.insert(slot, e);
+        }
+        self.lock_state().children.remove(&pid);
+    }
+
+    /// Wait for the slot's previous Firecracker to exit: until it has, its tap device is busy and
+    /// a new Firecracker there fails with EBUSY.
+    async fn settle_slot(&self, slot: u16) -> Result<()> {
+        let Some(e) = self.lock_state().exiting.remove(&slot) else { return Ok(()) };
+        if e.wait(SLOT_SETTLE).await {
+            return Ok(());
+        }
+        let pid = e.pid();
+        self.lock_state().exiting.insert(slot, e);
+        Err(anyhow!(
+            "the previous firecracker in slot {slot} (pid {pid}) has not exited after {} s; try again",
+            SLOT_SETTLE.as_secs()
+        )
+        .into())
+    }
+
     pub fn list(&self) -> Vec<MachineMeta> {
         let mut v: Vec<_> = self.lock_state().machines.values().cloned().collect();
         v.sort_by_key(|m| m.created_unix_ms);
@@ -926,6 +958,7 @@ impl Host {
     /// Start Firecracker for machine `id` inside `slot`'s namespace; returns its pid once the API
     /// socket is up.
     async fn spawn_firecracker(&self, dir: &Path, slot: &Slot) -> Result<u32> {
+        self.settle_slot(slot.n).await?;
         let log = std::fs::File::create(dir.join("console.log"))?;
         let mut c = cmux_process::Command::new("ip");
         c.args(["netns", "exec", &slot.netns()])
@@ -993,8 +1026,7 @@ impl Host {
 
     async fn abandon(&self, dir: &Path, slot: &Slot, pid: Option<u32>) {
         if let Some(pid) = pid {
-            cmd::kill_firecracker(dir, pid).await;
-            self.lock_state().children.remove(&pid);
+            self.kill_in_slot(dir, pid, slot.n).await;
         }
         let _ = net::teardown(slot).await;
         self.free_slot(slot.n);
@@ -1200,7 +1232,7 @@ impl Host {
             return Err(e);
         }
         let write_ms = ms(t);
-        cmd::kill_firecracker(&dir, m.pid).await;
+        self.kill_in_slot(&dir, m.pid, m.slot).await;
         if cmd::firecracker_pid(&dir).await.is_some() {
             let _ = tokio::fs::remove_dir_all(&next).await;
             if was_running {
@@ -1208,7 +1240,6 @@ impl Host {
             }
             return Err(anyhow!("firecracker for {id} would not stop; left it in memory").into());
         }
-        self.lock_state().children.remove(&m.pid);
         let t = Instant::now();
         let (n2, p2) = (next.clone(), pause.clone());
         tokio::task::spawn_blocking(move || diskstate::finish_write_out(&n2, &p2))
@@ -1317,8 +1348,7 @@ impl Host {
             Ok(r) => r,
             Err(e) => {
                 let console = tail(&dir.join("console.log"), 2000);
-                cmd::kill_firecracker(&dir, pid).await;
-                self.lock_state().children.remove(&pid);
+                self.kill_in_slot(&dir, pid, m.slot).await;
                 return Err(e
                     .context(format!("resume from disk failed; console tail:\n{console}"))
                     .into());
@@ -1528,8 +1558,7 @@ impl Host {
         let lock = self.machine_lock(id);
         let _g = lock.lock().await;
         let m = self.machine(id)?;
-        cmd::kill_firecracker(&self.machine_dir(id), m.pid).await;
-        self.lock_state().children.remove(&m.pid);
+        self.kill_in_slot(&self.machine_dir(id), m.pid, m.slot).await;
         let slot = Slot { n: m.slot };
         let _ = net::teardown(&slot).await;
         tokio::fs::remove_dir_all(self.machine_dir(id))
