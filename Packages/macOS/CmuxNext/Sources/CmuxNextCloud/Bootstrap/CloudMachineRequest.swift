@@ -29,6 +29,9 @@ public struct CloudMachineRequest: Equatable, Sendable {
     /// server's size ladder picks the vCPUs from it.
     public var size: String?
     public var memoryMb: Int?
+    /// The vCPUs the size names (`6` for `--size 6x12`, `4` for `medium`), sent with ``memoryMb`` so the server
+    /// makes that exact shape (cmux-platform#2729). Nil: the default machine's.
+    public var cpu: Int?
     /// The machine's idle auto-pause is Off from its create (`idlePauseMinutes` 0).
     public var persistent = false
     /// `--bootstrap-script FILE` (absolute: the CLI resolved it against its working directory).

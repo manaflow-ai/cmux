@@ -89,6 +89,7 @@ extension CloudHandlers {
                                           persistent: checked["persistent"] as? Bool ?? false, bootstrapPath: checked["bootstrapPath"] as? String,
                                           bootstrapKind: checked["bootstrapKind"] as? String == "lane" ? .lane : .plain)
         request.machineConfigPath = checked["machineConfigPath"] as? String
+        request.cpu = checked["cpu"] as? Int
         // A bare `--environment` (no value) arrives as `true`: refused, never a machine without it.
         if let environment = invocation["environment"] {
             guard let word = environment.stringValue else { throw CloudWorkspaceSetupWizard.EnvironmentOption.Unknown() }
@@ -104,7 +105,7 @@ extension CloudHandlers {
 
     /// The request's facts for the rules (``CloudHandlerRules``).
     static func requestFacts(_ request: CloudMachineRequest) -> [String: Any] {
-        ["name": request.name as Any, "size": request.size as Any, "memoryMb": request.memoryMb as Any, "persistent": request.persistent,
+        ["name": request.name as Any, "size": request.size as Any, "memoryMb": request.memoryMb as Any, "cpu": request.cpu as Any, "persistent": request.persistent,
          "bootstrapPath": request.bootstrapPath as Any, "bootstrapKind": request.bootstrapKind == .lane ? "lane" : "plain",
          "machineConfigPath": request.machineConfigPath as Any,
          "repo": request.repo.map { ["owner": $0.owner, "name": $0.name, "ref": $0.ref as Any, "host": $0.host,
