@@ -259,6 +259,16 @@ def git(repo: Path, *args: str, check: bool = True, env: dict | None = None, tim
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
+PUBLIC_URL = os.environ.get("CMUX_MEASURE_FETCH_URL") or "https://github.com/manaflow-ai/cmux.git"
+
+
+def upstream(repo: Path) -> str:
+    """The remote a fetch of the upstream repository goes to: origin, else the public repository. A fleet step's
+    source is a shallow clone of a bundle with no origin, so `git fetch origin` there dies ("'origin' does not
+    appear to be a git repository", step 1ffb1b8f, 2026-11-29); measure/fetch-commit.sh falls back the same way."""
+    return "origin" if git(repo, "remote", "get-url", "origin", check=False) else PUBLIC_URL
+
+
 def has_commit(repo: Path, sha: str) -> bool:
     return subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{sha}^{{commit}}"], capture_output=True,
                           env={**os.environ, "GIT_NO_LAZY_FETCH": "1"}).returncode == 0
@@ -295,7 +305,7 @@ def base_tip(repo: Path) -> str:
     ref = f"refs/remotes/origin/{BASE_BRANCH}"
     tip = git(repo, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}", check=False)
     if not SHA.fullmatch(tip):
-        git(repo, "fetch", "-q", "--no-tags", "origin", f"+refs/heads/{BASE_BRANCH}:{ref}")
+        git(repo, "fetch", "-q", "--no-tags", upstream(repo), f"+refs/heads/{BASE_BRANCH}:{ref}")
         tip = git(repo, "rev-parse", "--verify", f"{ref}^{{commit}}")
     return tip
 
@@ -479,7 +489,7 @@ def resolve_source(repo: Path, spec: str) -> dict:
         if not value.isdigit() or int(value) <= 0:
             raise Usage(f"--source pr:N takes a pull request number, not {value!r}")
         ref = f"refs/hot-verify/pr-{int(value)}"
-        git(repo, "fetch", "-q", "--no-tags", "origin", f"+refs/pull/{int(value)}/head:{ref}")
+        git(repo, "fetch", "-q", "--no-tags", upstream(repo), f"+refs/pull/{int(value)}/head:{ref}")
         return {"kind": "pr", "pr": int(value), "head": git(repo, "rev-parse", f"{ref}^{{commit}}"),
                 "marker_source": "pr", "tree": None, "notes": notes}
     if kind == "sha":
@@ -488,7 +498,7 @@ def resolve_source(repo: Path, spec: str) -> dict:
         if not has_commit(repo, value):
             if not SHA.fullmatch(value):
                 raise Usage(f"{value} is not in {repo}: give the full 40-hex commit so it can be fetched")
-            git(repo, "fetch", "-q", "--no-tags", "origin", value)
+            git(repo, "fetch", "-q", "--no-tags", upstream(repo), value)
         return {"kind": "sha", "head": git(repo, "rev-parse", f"{value}^{{commit}}"), "marker_source": "pr",
                 "tree": None, "notes": notes}
     if kind == "dir":
@@ -2647,7 +2657,7 @@ def golden_candidates(repo: Path, anchor: str, installed: str | None, notes: lis
     if any(not has_commit(repo, build["commit"]) for build in found):
         # A build of a commit this clone has not fetched yet: feat-cmux-next once, then whatever is still missing
         # is not a candidate.
-        git(repo, "fetch", "-q", "--no-tags", "origin", f"+refs/heads/{BASE_BRANCH}:refs/remotes/origin/{BASE_BRANCH}",
+        git(repo, "fetch", "-q", "--no-tags", upstream(repo), f"+refs/heads/{BASE_BRANCH}:refs/remotes/origin/{BASE_BRANCH}",
             check=False)
     ranked, seen = [], {installed} if installed else set()
     for build in found:
