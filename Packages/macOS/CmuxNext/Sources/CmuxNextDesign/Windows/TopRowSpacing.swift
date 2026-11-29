@@ -1,5 +1,4 @@
 public import AppKit
-import CmuxNextDesignTokens
 
 /// The top row's horizontal rhythm: the traffic lights, the toolbar band (sidebar toggle, Back,
 /// Forward) and the sidebar's +, with one rule set at every density (Lucas 2026-11-10: "make sure
@@ -62,18 +61,15 @@ public struct TopRowSpacing {
 
     /// The band's buttons at full width: each button's x and width (the first starts at 0), the
     /// band's full width, and the first glyph's leading ink inset from the band's origin.
-    public struct Slots: Equatable, Sendable {
+    public nonisolated struct Slots: Equatable, Sendable, Decodable {
+        /// One button's leading x and width.
+        public nonisolated struct Frame: Equatable, Sendable, Decodable { public var x, width: CGFloat }
         /// Each button's leading x and width, in band order.
-        public var frames: [(x: CGFloat, width: CGFloat)]
+        public var frames: [Frame]
         /// The band's full width: its last button's trailing edge.
         public var width: CGFloat
         /// How far the first glyph's ink sits right of the band's origin.
         public var leadingInk: CGFloat
-
-        public static func == (lhs: Slots, rhs: Slots) -> Bool {
-            lhs.width == rhs.width && lhs.leadingInk == rhs.leadingInk
-                && lhs.frames.map(\.x) == rhs.frames.map(\.x) && lhs.frames.map(\.width) == rhs.frames.map(\.width)
-        }
     }
 
     /// Lays the band's buttons out so consecutive glyphs sit `gap` apart, ink to ink, each button
@@ -84,17 +80,9 @@ public struct TopRowSpacing {
     /// - Parameter glyphs: Each button's glyph, in band order.
     /// - Returns: The buttons' frames, the band's width and its first glyph's ink inset.
     public static func slots(side: CGFloat, gap: CGFloat, glyphs: [Glyph]) -> Slots {
-        let reply = core.value("window.topRowSlots", SlotsRequest(side: side, gap: gap, glyphs: glyphs),
-                               else: SlotsReply(frames: [], width: 0, leadingInk: 0))
-        return Slots(frames: reply.frames.map { ($0.x, $0.width) }, width: reply.width, leadingInk: reply.leadingInk)
+        core.value("window.topRowSlots", SlotsRequest(side: side, gap: gap, glyphs: glyphs), else: Slots(frames: [], width: 0, leadingInk: 0))
     }
-
     private nonisolated struct SlotsRequest: Encodable { let side, gap: CGFloat; let glyphs: [Glyph] }
-    private nonisolated struct SlotsReply: Decodable, Sendable {
-        nonisolated struct Frame: Decodable, Sendable { let x, width: CGFloat }
-        let frames: [Frame]
-        let width, leadingInk: CGFloat
-    }
 
     /// The gap from the lights' trailing edge to the band: `gap` less the toggle glyph's ink inset in
     /// the band, so the glyph sits `gap` right of the lights. Never under `space1`, so the button

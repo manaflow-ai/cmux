@@ -48,14 +48,11 @@ public struct TrafficLightsLine {
     /// native container. Pure, so `TrafficLightsLineTests` holds it with fixed numbers.
     public nonisolated static func placement(centerY: CGFloat?, buttonHeight: CGFloat, nativeHeight: CGFloat,
                                              scale: CGFloat) -> Placement {
-        placements.value("window.trafficLightsPlacement",
-                         ["centerY": centerY, "buttonHeight": buttonHeight, "nativeHeight": nativeHeight, "scale": scale],
-                         else: Placement(containerHeight: nativeHeight, centerY: centerY ?? nativeHeight / 2, leadingX: 0))
+        core.value("window.trafficLightsPlacement", ["centerY": centerY, "buttonHeight": buttonHeight, "nativeHeight": nativeHeight,
+                                                     "scale": scale], else: Placement(containerHeight: nativeHeight, centerY: nativeHeight / 2, leadingX: 0))
     }
-
-    /// `window.trafficLightsPlacement`'s replies: a motion frame asks with the same few inputs (perf-hot).
-    private nonisolated static let placements = DesignCore.Cache(limit: 256)
-    }
+    /// `window.trafficLightsPlacement`'s and `trafficLightsTilingMask`'s replies (a motion frame asks the same few, perf-hot).
+    nonisolated static let core = DesignCore.Cache(limit: 256)
 
     /// The line the lights take in `window`: the top row's (``WindowTitlebar/topRowLine(in:look:)``) for the
     /// variants whose line does not come from the lights, nil (macOS's place) otherwise.
@@ -251,8 +248,7 @@ public final class TrafficLightsOwner {
 
     /// The bits of `styleMask` that decide macOS's tiling of the buttons, with every button there.
     static func tilingMask(_ styleMask: NSWindow.StyleMask) -> NSWindow.StyleMask {
-        NSWindow.StyleMask(rawValue: DesignCore.value("window.trafficLightsTilingMask", ["mask": styleMask.rawValue],
-                                                      else: styleMask.rawValue))
+        NSWindow.StyleMask(rawValue: TrafficLightsLine.core.value("window.trafficLightsTilingMask", ["mask": styleMask.rawValue], else: styleMask.rawValue))
     }
 
     /// How far each button's left edge sits from the close button's in macOS's own tiling for `styleMask`: read from a
@@ -271,10 +267,8 @@ public final class TrafficLightsOwner {
         }
         // AppKit always tiles close, miniaturize, zoom left to right, each past the last; anything else is no tiling, and
         // the placement keeps each button's own distance from the close button then.
-        let valid = DesignCore.value("window.trafficLightsOffsetsValid",
-                                     ["close": out[.closeButton], "miniaturize": out[.miniaturizeButton], "zoom": out[.zoomButton]],
-                                     else: false)
-        return valid ? out : [:]
+        let request = ["close": out[.closeButton], "miniaturize": out[.miniaturizeButton], "zoom": out[.zoomButton]]
+        return DesignCore.value("window.trafficLightsOffsetsValid", request, else: false) ? out : [:]
     }
 
     /// Runs `body` as the lights' placement until a run finds every frame already in place (`body` returns true when it
