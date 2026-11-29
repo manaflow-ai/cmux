@@ -107,10 +107,15 @@ import UIKit
         // warm-up saw only the shapes of the few rows on screen (3 items on steps 1413be9b and
         // 2192cf41, too few to split over frames). The test sends the prefetch a scroll would, for
         // the rows below the screen: their layouts come back on the main queue and join the queue.
-        for _ in 0..<100 where controller.hasPendingWork { await pause(0.02) }
+        // First the 120 rows must be in the table: the store's change reaches the list on a later
+        // turn, so right after replaceAll the table still shows none and nothing is pending
+        // (856f03d0: the prefetch went out over zero rows, and the warm-up drew 3 items again).
+        func rows() -> Int { (1..<max(1, feed.numberOfSections)).reduce(0) { $0 + feed.numberOfRows(inSection: $1) } }
+        for _ in 0..<200 where rows() == 0 || controller.hasPendingWork { await pause(0.02) }
         let below = (1..<max(1, feed.numberOfSections)).flatMap { section in
             (0..<min(80, feed.numberOfRows(inSection: section))).map { IndexPath(row: $0, section: section) }
         }
+        #expect(below.count > 20, "the rows to prefetch were not in the table: \(rows()) rows")
         feed.prefetchDataSource?.tableView(feed, prefetchRowsAt: below)
         let deadline = Date().addingTimeInterval(8)
         // Until the warm-up has been idle a while: nothing queued, no snapshot, layout batch or
