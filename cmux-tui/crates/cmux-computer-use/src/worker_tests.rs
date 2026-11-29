@@ -284,7 +284,13 @@ fn an_agents_actions_reach_the_host_as_activity_and_its_turn_end_ends_it() {
     let (mut w, mut r) = agent(&h.socket());
     call(&mut w, 1, "click", json!({"window_id": "1", "element_id": "e1", "observe": false}));
     assert_eq!(recv(&mut r)["result"]["is_error"], false);
-    let line = h.recv_activity();
+    // A look may come first, before the call names its app: the line that names it.
+    let line = loop {
+        let line = h.recv_activity();
+        if line["app"].is_object() {
+            break line;
+        }
+    };
     assert_eq!(line["session"], "s", "{line}");
     assert_eq!(line["label"], "Claude Code");
     assert!(line["app"]["id"].as_str().is_some_and(|id| !id.is_empty()), "{line}");
@@ -342,7 +348,8 @@ fn stop_and_resume_answer_when_asked_and_the_activity_says_stopped() {
     let answer = h.recv();
     assert_eq!(answer["id"], 7);
     assert_eq!(answer["result"], json!({"session": "s", "stopped": true, "changed": true}));
-    assert_eq!(h.recv_activity()["stopped"], true);
+    // The stopped line was written before the answer.
+    assert!(h.activity.iter().any(|l| l["stopped"] == true), "{:?}", h.activity);
     h.send(json!({"type": "session", "action": "resume", "session": "s", "id": 8}));
     assert_eq!(h.recv()["result"]["stopped"], false);
     h.send(json!({"type": "session", "action": "pause", "session": "s", "id": 9}));
