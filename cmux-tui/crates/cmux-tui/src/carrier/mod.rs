@@ -47,6 +47,12 @@
 //!   `local-socket` to `/run/cmux-rd/desktop.sock`. The daemon opens it only
 //!   for the machine owner's grant (`vmk: "owner"`); its refusal is
 //!   `error_code` `service_refused`.
+//! - While the machine is paused, the session sends nothing until the
+//!   caller does: an idle session (nothing sent for 10 s,
+//!   `CMUX_CARRIER_IDLE_LOOK_MS` overrides it) reads the machine's state with
+//!   the read that wakes nothing before each heartbeat or redial, and holds
+//!   both while it reads `paused` or `pausing`. The caller's next byte goes
+//!   out as before and wakes the machine ([`sleep_gate`]).
 //! - `--service acpmux` carries the machine's acpmux: newline JSON-RPC
 //!   (`initialize`, `session/new`, `session/prompt`, `_acpmux/attach`, ...)
 //!   on stdin and stdout, one message per line both ways, through
@@ -146,11 +152,14 @@
 mod adopt;
 mod answer;
 mod client;
+mod connect_stats;
 mod contract;
 pub(crate) mod drill;
 pub(crate) mod drill_dial;
 pub(crate) mod fault;
+mod first_byte;
 mod held;
+mod net_kind;
 mod noise_key;
 mod progress;
 mod rd_link;
@@ -160,6 +169,7 @@ mod serve;
 mod serve_machine;
 mod serve_policy;
 mod serve_quiet;
+mod sleep_gate;
 mod source;
 mod ssh;
 mod state_root;
@@ -573,6 +583,9 @@ pub(crate) fn run(args: &[String]) -> i32 {
     if args.first().is_some_and(|verb| verb == "capabilities") {
         return capabilities(args);
     }
+    if args.first().is_some_and(|verb| verb == "connect-stats") {
+        return connect_stats::run(args);
+    }
     let Some(args) = parse(args) else {
         return usage(
             "usage: cmux carrier dial --machine vm_… [--service mux|desktop|acpmux] [--deadline-ms N] [--cloud-api URL] [--cloud-token-file PATH] [--team team_…] [--answer-fd N] [--wg-hub PATH]",
@@ -596,6 +609,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
         let connect_log = route_log::default_path();
         let phases_log = connect_log.clone();
         let deadline = tokio::time::Instant::now() + args.deadline;
+        let dial_started = std::time::Instant::now();
         // Progress lines go out before the reply line, so only for a caller
         // that asked for them (`CMUX_CARRIER_PROGRESS=1`).
         let progress = std::env::var(progress::ENV).is_ok_and(|v| v == "1").then(|| {
@@ -685,15 +699,27 @@ pub(crate) fn run(args: &[String]) -> i32 {
         });
         let client::Dialed { connection, multiplexer, mux, rd_link, .. } = dialed;
         let mut code = 0;
+        // The first byte the machine sends back ends the Mac's end-to-end connect (RFD 0223 row 2).
+        let stdout = {
+            let machine = args.machine.clone();
+            let service = match args.service {
+                DialService::Mux => "mux",
+                DialService::Desktop => "desktop",
+                DialService::Acpmux => "acpmux",
+            };
+            let first_log = route_log::default_path();
+            first_byte::FirstByte::new(tokio::io::stdout(), dial_started, move |elapsed| {
+                if let Some(path) = &first_log {
+                    route_log::append(path, &first_byte::line(&machine, service, elapsed));
+                }
+            })
+        };
         let _ = match opened {
             Some(stream) if args.service == DialService::Acpmux => {
                 mux.close().await;
-                let pumped = cmux_remote::acpmux_bridge::pump_lines(
-                    stream,
-                    tokio::io::stdin(),
-                    tokio::io::stdout(),
-                )
-                .await;
+                let pumped =
+                    cmux_remote::acpmux_bridge::pump_lines(stream, tokio::io::stdin(), stdout)
+                        .await;
                 if let Err(error) = &pumped {
                     code = ACPMUX_STREAM_LOST;
                     let detail = contract::detail_code(&error.to_string())
@@ -717,7 +743,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
                         rd_link::bridge(
                             stream,
                             tokio::io::stdin(),
-                            tokio::io::stdout(),
+                            stdout,
                             link.stun,
                             link.turn,
                             move |note| {
@@ -732,16 +758,12 @@ pub(crate) fn run(args: &[String]) -> i32 {
                         .await
                     }
                     None => {
-                        cmux_remote::bridge::bridge_raw_stream(
-                            stream,
-                            tokio::io::stdin(),
-                            tokio::io::stdout(),
-                        )
-                        .await
+                        cmux_remote::bridge::bridge_raw_stream(stream, tokio::io::stdin(), stdout)
+                            .await
                     }
                 }
             }
-            None => mux.bridge(tokio::io::stdin(), tokio::io::stdout()).await,
+            None => mux.bridge(tokio::io::stdin(), stdout).await,
         };
         multiplexer.shutdown().await;
         let _ = connection.close().await;

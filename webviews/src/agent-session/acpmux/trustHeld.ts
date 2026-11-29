@@ -23,6 +23,7 @@ import type { ComposerAttachment } from "./attachments";
 import type { SendGesture } from "./heldPrompt";
 import { attachedImages } from "./direct";
 import type { QueueEdit, QueuedPrompt } from "./model";
+import type { StartingSend } from "./startingSends";
 
 export type TrustHeldPrompt = {
   /// Its prompt id, kept when it goes (its gesture ticket names it).
@@ -39,6 +40,8 @@ export type TrustHeldPrompt = {
   /// reserves no ticket (a ticket ends with the connection the wake replaces) and goes with the
   /// send's gesture once the chat is back.
   waking?: true;
+  /// When it was sent (Date.now()): a waking prompt's transcript row shows it (startingSends.ts).
+  at?: number;
 };
 
 /// Whether `entry` was sent in the chat shown: its session, or for a new chat (no session yet) its
@@ -96,6 +99,24 @@ export function heldQueueRows(
     });
 }
 
+/// The held prompts of the chat shown that wait for its Cloud machine, as transcript rows draw them
+/// (startingSends.ts `withWakingPrompts`).
+export function wakingStartingSends(
+  held: readonly TrustHeldPrompt[],
+  chat: string | undefined,
+  cwd: string | undefined,
+): StartingSend[] {
+  return held
+    .filter((entry) => entry.waking && sentIn(entry, chat, cwd))
+    .map((entry) => ({
+      id: entry.id,
+      text: entry.text,
+      attachments: entry.attachments,
+      at: entry.at ?? 0,
+      sentIn: { chat: entry.chat, visit: 0 },
+    }));
+}
+
 /// `held` with `edit` made to its prompt `id`: new text, and the images the edit kept.
 export function editHeld(held: readonly TrustHeldPrompt[], id: string, edit: QueueEdit): TrustHeldPrompt[] {
   if (edit.op !== "update") return [...held];
@@ -118,6 +139,7 @@ export function useTrustHeldPrompts({
   putBack,
   refusedForTrust,
   keptElsewhere,
+  resent,
 }: {
   /// The chat shown: its session, undefined for a new chat before its start.
   chat: string | undefined;
@@ -137,10 +159,17 @@ export function useTrustHeldPrompts({
   refusedForTrust(error: unknown): boolean;
   /// Whether a refused prompt stays in the chat (its failed row with Retry): it is not given back.
   keptElsewhere?(error: unknown): boolean;
+  /// A send a dropped connection lost before acpmux answered (lostPrompt.ts): the host's journal
+  /// sends it again, under its own promptId, on the next connection. Settles with the session it
+  /// showed in once it did (it counts as taken, and the flush goes on), or undefined when it never
+  /// shows, or the failure was no loss: only then is it given back. Without this, a lost prompt and
+  /// every one behind it went back into the composer joined while acpmux ran it from the journal,
+  /// and the composer's copy was sent again (Leo, 2026-11-25: "that message got split up and queued").
+  resent?(error: unknown): Promise<string | undefined>;
 }) {
   const [held, setHeld] = useState<TrustHeldPrompt[]>([]);
-  const latest = useRef({ send, putBack, refusedForTrust, keptElsewhere });
-  latest.current = { send, putBack, refusedForTrust, keptElsewhere };
+  const latest = useRef({ send, putBack, refusedForTrust, keptElsewhere, resent });
+  latest.current = { send, putBack, refusedForTrust, keptElsewhere, resent };
   // What a flush reads before each prompt: a prompt removed or edited meanwhile, another chat
   // shown, or the folder held again counts.
   const now = useRef({ held, chat, cwd, holds });
@@ -177,7 +206,13 @@ export function useTrustHeldPrompts({
         if (chat === undefined) starting.current = true;
         going.current = entry;
         try {
-          const started = await latest.current.send(entry);
+          const started = await latest.current.send(entry).catch(async (error: unknown) => {
+            // Lost on a dropped connection: it waits, first in line, for the host's resend, as the
+            // composer's own send does (PaneComposer `resentAfterLoss`). None behind it goes first.
+            const shownIn = await latest.current.resent?.(error);
+            if (shownIn === undefined) throw error;
+            return entry.chat ?? shownIn;
+          });
           going.current = undefined;
           if (released.current.has(entry.id)) break;
           // A new chat's other prompts in that folder follow it into the session its start made,
@@ -270,7 +305,7 @@ export function useTrustHeldPrompts({
         text,
         attachments,
         ticket,
-        ...(waking ? { waking: true as const } : {}),
+        ...(waking ? { waking: true as const, at: Date.now() } : {}),
       };
       now.current = { ...now.current, held: [...now.current.held, entry] };
       setHeld((list) => [...list, entry]);
@@ -287,6 +322,8 @@ export function useTrustHeldPrompts({
     [held],
   );
   return {
+    /// Every held prompt, the same list until one comes, goes or changes (`wakingStartingSends` reads it).
+    all: held,
     /// The shown chat's held prompts, for the composer's queue.
     rows,
     /// A new chat's held prompts' text, in order, for the host's copy of the tab's new chat.

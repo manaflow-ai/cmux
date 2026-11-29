@@ -43,6 +43,13 @@ import Testing
         #expect(json["token"] == nil)
     }
 
+    /// Settings > Customize "Sharper Text from Linux Machines" (`remoteDesktop.sharpLinuxText`): the hello
+    /// offers `video.sharp_text` only when it is on, so a Linux OpenH264 host codes in screen usage only then.
+    @Test func theHelloOffersSharpTextOnlyWhenAsked() {
+        #expect(!RemoteRdHello.cloudDesktop(install: "test").caps.contains("video.sharp_text"))
+        #expect(RemoteRdHello.cloudDesktop(install: "test", sharpText: true).caps.contains("video.sharp_text"))
+    }
+
     @Test(arguments: [false, true]) func theTransportSendsATokenlessHelloAndTheMode(control: Bool) async throws {
         let carrier = RecordingCarrier()
         let transport = try #require(RemoteRdStreamTransport(carrier: carrier, hello: RemoteRdHello.cloudDesktop(install: "test"),
@@ -75,12 +82,6 @@ import Testing
         #expect(throws: ActionFailure(message: CloudStrings.desktopUnavailable(session.machine.title))) {
             try CloudHandlers.openDesktop(session, context, viewer: "web")
         }
-    }
-
-    /// The phone is never offered a Cloud desktop: it has no carrier route to one yet.
-    @Test func thePhoneIsOfferedNoCloudDesktop() async {
-        let services = MachineIconTests.services()
-        #expect(await services.phoneCloudLinks().desktops == false)
     }
 
     /// Open Desktop has only the carrier viewer: a classic machine (no carrier route), or a cmux-next one

@@ -196,11 +196,11 @@ fn folder_value(folder: &Folder, home: &Path, named: bool) -> Result<Value> {
     })
 }
 
-/// Why a checkout with no `origin` does not move over the hub: the target makes the folder
+/// Why a checkout with no owner/name `origin` does not move over the hub: the target makes the folder
 /// itself from a remote, and the git bundle that carries such a checkout goes over ssh only.
 fn no_origin_over_the_hub(top: &str) -> String {
     format!(
-        "{top} has no origin, and a checkout with no remote does not move through the team hub \
+        "{top} has no owner/name origin, and such a checkout does not move through the team hub \
          yet: add a remote and push, or pass --cwd to a folder the target already has"
     )
 }
@@ -214,9 +214,13 @@ async fn steps(
     host: &str,
     o: &mut Row,
 ) -> Result<()> {
+    // The steps before the freeze's clock starts (`Moving::run`): a person waits through them
+    // too, so the receipt names each (`prepSteps`) and the whole move (`totalMs`) on this clock.
+    let prep = PrepClock::start();
     let id = resolve_id(src, key).await?;
     o.session_id = id.clone();
     let info = src.request(method::MUX_INFO, json!({"sessionId": id})).await?;
+    let resolve_ms = prep.ms();
     o.name = info.get("name").and_then(Value::as_str).unwrap_or(&id).to_owned();
     // The hub's pull (`hub/transfer_pull.rs`) does not carry `--as` to the target: refused
     // before the freeze rather than landed on the old name.
@@ -226,7 +230,9 @@ async fn steps(
     if info.get("peer").is_some_and(|p| !p.is_null()) {
         bail!("it runs on {}, not here: move it from there", field(&info, "peer"));
     }
-    if let Some(why) = plan::refusal(&info, args.interrupt || args.after_turn) {
+    // A running turn moves with the chat, as over ssh (`session_move.rs` `begin_waiting`): the
+    // begin stops it between tool calls and its continuation runs on the target.
+    if let Some(why) = plan::refusal(&info, hub_running_ok(args)) {
         bail!("{why}");
     }
     let cwd = PathBuf::from(info.get("cwd").and_then(Value::as_str).unwrap_or_default());
@@ -241,6 +247,7 @@ async fn steps(
     let home_text = home.to_string_lossy().into_owned();
     let leave_dirty = args.leave_dirty;
     let checkout = checkout_unless_named(&cwd, args, &Source::Here).await?;
+    let checkout_ms = prep.ms();
     // Planned with this machine's home standing for the target's: a plain folder goes as its
     // path under the home folder, which the target joins to its own.
     let planned = plan::plan_folder(
@@ -269,7 +276,10 @@ async fn steps(
     // Pre-copied when the target takes a stage over the hub: the freeze then carries only the
     // log's tail. A target that lost the stage refuses the move as unstaged: made again in full.
     let staged = precopy(src, &id, daemon).await;
-    let moving = Moving { src, id: &id, args, home: &home, home_text: &home_text, cwd: &cwd };
+    let precopy_ms = prep.ms();
+    let lane = super::lane_of(&o.name);
+    let lane = lane.as_deref();
+    let moving = Moving { src, id: &id, lane, args, home: &home, home_text: &home_text, cwd: &cwd };
     let (sent, answer, timing) = match moving.run(daemon, host, staged.as_ref()).await {
         Err(e) if staged.is_some() && refused_as(&e, "transfer.unstaged") => {
             moving.run(daemon, host, None).await?
@@ -292,7 +302,22 @@ async fn steps(
     )
     .await?;
     let commit_ms = elapsed_ms(timing.started);
-    o.timings = Some(timing.value(commit_ms));
+    let mut timings = timing.value(commit_ms);
+    // The freeze ended; the move ends once the target's heartbeat lists the chat, so `HOST/NAME`
+    // resolves the moment this returns (a target that listed it before answering says no
+    // `listPending`). A failed ask leaves the next timed heartbeat to list it.
+    if moved.get("listPending") == Some(&Value::Bool(true)) {
+        let ask = json!({"listed": field(&sent, "transferId"), "daemonId": daemon});
+        let listed = src.request("_acpmux/transfer_hub", ask).await;
+        if let Some(out) = timings.as_object_mut() {
+            out.insert("listedAfterMs".into(), json!(elapsed_ms(timing.started)));
+            if let Some(ms) = listed.as_ref().ok().and_then(|l| l.get("listedMs")) {
+                out.insert("listedMs".into(), ms.clone());
+            }
+        }
+    }
+    prep.finish(&mut timings, [resolve_ms, checkout_ms, precopy_ms], staged.is_some());
+    o.timings = Some(timings);
     o.moved = true;
     o.cwd = moved["cwd"].as_str().map(str::to_owned);
     o.there = moved["sessionId"].as_str().map(str::to_owned);
@@ -304,6 +329,8 @@ async fn steps(
 struct Moving<'a> {
     src: &'a Client,
     id: &'a str,
+    /// The chat's lane, its pushes name ([`super::lane_of`]).
+    lane: Option<&'a str>,
     args: &'a MoveArgs,
     home: &'a Path,
     home_text: &'a str,
@@ -317,10 +344,48 @@ fn elapsed_ms(start: std::time::Instant) -> u64 {
     start.elapsed().as_millis().try_into().unwrap_or(u64::MAX)
 }
 
+/// The clock over a hub move's whole `steps`, from resolving the chat to the target listing it.
+struct PrepClock(std::time::Instant);
+
+impl PrepClock {
+    fn start() -> Self {
+        Self(std::time::Instant::now())
+    }
+
+    fn ms(&self) -> u64 {
+        elapsed_ms(self.0)
+    }
+
+    /// Adds `prepSteps` (each step's own ms: `resolve` the chat and read it, `checkout` its
+    /// folder, `precopy` its history to the target), `staged`, and `totalMs` (the whole move,
+    /// prep included) to TIMINGS. The 2026-11-29 00:52Z round-trip probe's moves took 2987 ms
+    /// and 5850 ms against freezes of 807 ms and 2121 ms, and no field named the rest.
+    fn finish(&self, timings: &mut Value, [resolve, checkout, precopy]: [u64; 3], staged: bool) {
+        let total = self.ms();
+        if let Some(out) = timings.as_object_mut() {
+            out.insert(
+                "prepSteps".into(),
+                json!({"resolve": resolve,
+                       "checkout": checkout.saturating_sub(resolve),
+                       "precopy": precopy.saturating_sub(checkout)}),
+            );
+            out.insert("prepMs".into(), json!(precopy));
+            out.insert("staged".into(), json!(staged));
+            out.insert("totalMs".into(), json!(total));
+        }
+    }
+}
+
 struct Timing {
     started: std::time::Instant,
     begin_ms: u64,
+    /// The source's begin answered: the chat frozen and its manifest (the log's tail) made.
+    begun_ms: u64,
+    /// The move's body made (the folder planned, a worktree's branch pushed) and sent.
+    sent_ms: u64,
     answer_ms: u64,
+    /// The begin cut a running turn whose continuation moved with the chat (`continues`).
+    carried: bool,
     target: Value,
 }
 
@@ -328,12 +393,24 @@ impl Timing {
     fn value(&self, commit_ms: u64) -> Value {
         let mut value = json!({
             "beginMs": self.begin_ms,
+            "begunMs": self.begun_ms,
+            "sentMs": self.sent_ms,
             "answerMs": self.answer_ms,
             "commitMs": commit_ms,
             "freezeMs": commit_ms.saturating_sub(self.begin_ms),
+            "carriedRunningTurn": self.carried,
         });
         if let (Some(out), Some(target)) = (value.as_object_mut(), self.target.as_object()) {
-            for key in ["dialMs", "pagesMs", "finishMs"] {
+            for key in [
+                "dialMs",
+                "pages",
+                "pageBytes",
+                "pagesMs",
+                "finishMs",
+                "finishSteps",
+                "listedMs",
+                "via",
+            ] {
                 if let Some(value) = target.get(key) {
                     out.insert(key.to_owned(), value.clone());
                 }
@@ -370,7 +447,7 @@ impl Moving<'_> {
         host: &str,
         staged: Option<&Staged>,
     ) -> Result<(Value, Value, Timing)> {
-        let Moving { src, id, args, home, home_text, cwd } = *self;
+        let Moving { src, id, lane, args, home, home_text, cwd } = *self;
         let (id, leave_dirty) = (id.to_owned(), args.leave_dirty);
         let started = std::time::Instant::now();
         let started_at = crate::store::now_ms();
@@ -382,11 +459,17 @@ impl Moving<'_> {
         // (`begin_staged`).
         let turn_bound = args.after_turn.then_some(args.turn_timeout);
         let src_end = &mut MoveEnd::new("source", src, None);
-        let begun = t::begin_staged(src_end, &id, Some(to), running, staged, turn_bound).await?;
+        let begun = if args.interrupt || args.after_turn {
+            t::begin_staged(src_end, &id, Some(to), running, staged, turn_bound).await?
+        } else {
+            t::begin_move_live(src_end, &id, Some(to), t::TOOL_WAIT, staged).await?
+        };
+        let carried = begun.begin.get("continues").is_some_and(|c| !c.is_null());
+        let begun_ms = elapsed_ms(started);
         let made = async {
             // Read again now that the chat is frozen: it may have changed before the freeze.
             let checkout = checkout_unless_named(cwd, args, &Source::Here).await?;
-            let folder = plan::plan_folder(
+            let mut folder = plan::plan_folder(
                 cwd,
                 home,
                 checkout.as_ref(),
@@ -395,22 +478,45 @@ impl Moving<'_> {
                 args.cwd.as_deref(),
             )
             .map_err(|e| anyhow!(e))?;
+            // The target lists the chat on the mesh after this commits (`listAfter`): the
+            // freeze holds no hub round trip for its address book.
             let mut sent = json!({"sessionId": id, "transferId": begun.transfer_id,
                                   "epoch": begun.epoch, "manifest": begun.begin,
                                   "folder": folder_value(&folder, home, args.cwd.is_some())?,
-                                  "host": host});
+                                  "host": host, "listAfter": true});
             if let Some(stage_id) = &begun.stage_id {
                 sent.set("stageId", json!(stage_id));
             }
-            if let (Folder::Worktree { branch, dirty, .. }, Some(c)) = (&folder, &checkout) {
-                let commit = tokio::task::spawn_blocking({
-                    let (top, branch) = (c.top.clone(), branch.clone());
-                    move || push_branch(&top, &branch)
+            // No files and no uncommitted changes go over the hub: only a clean checkout is the
+            // chat's own folder there, which its namespace manifest rebinds to.
+            if plan::same_folder(&folder, args.cwd.is_some(), false, false) {
+                sent.set("sameFolder", json!(true));
+            }
+            if let (Folder::Worktree { branch, dirty, .. }, Some(c)) = (&mut folder, &checkout) {
+                let (dest, commit) = tokio::task::spawn_blocking({
+                    let (top, dest, lane) =
+                        (c.top.clone(), format!("refs/heads/{branch}"), lane.map(str::to_owned));
+                    let prefix = branch_prefix();
+                    move || {
+                        push_or_prefixed(&dest, prefix.as_deref(), |to| {
+                            push_branch(&top, to, lane.as_deref())
+                        })
+                    }
                 })
                 .await??;
+                // Origin took it only under ACPMUX_MOVE_BRANCH_PREFIX: the target checks that out.
+                if let Some(lane_branch) =
+                    dest.strip_prefix("refs/heads/").filter(|b| *b != branch.as_str())
+                {
+                    sent.set("pushedAs", json!(lane_branch));
+                    *branch = lane_branch.to_owned();
+                }
+                let branch = branch.clone();
+                let dirty = *dirty;
+                sent.set("folder", folder_value(&folder, home, args.cwd.is_some())?);
                 sent.set("branch", json!(branch));
                 sent.set("commit", json!(commit));
-                if *dirty {
+                if dirty {
                     sent.set("uncommittedLeftOn", json!(crate::pairing::machine_name()));
                 }
             }
@@ -424,6 +530,7 @@ impl Moving<'_> {
                 return Err(e);
             }
         };
+        let sent_ms = elapsed_ms(started);
         match src.request("_acpmux/transfer_hub", sent.clone()).await {
             Ok(answer) => {
                 let answer_ms = elapsed_ms(started);
@@ -439,7 +546,19 @@ impl Moving<'_> {
                     // beginning is the only honest lower bound in that case. Do not report the
                     // target answer as the freeze boundary.
                     .unwrap_or(0);
-                Ok((sent, answer, Timing { started, begin_ms, answer_ms, target: target_timings }))
+                Ok((
+                    sent,
+                    answer,
+                    Timing {
+                        started,
+                        begin_ms,
+                        begun_ms,
+                        sent_ms,
+                        answer_ms,
+                        carried,
+                        target: target_timings,
+                    },
+                ))
             }
             Err(e) => {
                 let data =
@@ -456,6 +575,13 @@ impl Moving<'_> {
     }
 }
 
+/// Whether a hub move takes a running turn along: always for a real move (the begin stops it
+/// between tool calls, `--after-turn` waits for it, `--interrupt` stops it now), as the ssh
+/// route does; a dry run only reports it.
+fn hub_running_ok(args: &MoveArgs) -> bool {
+    args.interrupt || args.after_turn || !args.dry_run
+}
+
 /// `v[k]` without the indexing lint: Null when absent.
 fn field<'a>(v: &'a Value, k: &str) -> &'a Value {
     v.get(k).unwrap_or(&Value::Null)
@@ -464,6 +590,56 @@ fn field<'a>(v: &'a Value, k: &str) -> &'a Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn args(interrupt: bool, after_turn: bool, dry_run: bool) -> MoveArgs {
+        MoveArgs {
+            sessions: vec![],
+            host: "vm-b".into(),
+            all_idle: false,
+            interrupt,
+            after_turn,
+            turn_timeout: std::time::Duration::from_secs(60),
+            leave_dirty: false,
+            carry_changes: false,
+            cwd: None,
+            dry_run,
+            resume_there: false,
+            from: None,
+            slow_ok: false,
+            from_snapshot: false,
+            as_harness: None,
+        }
+    }
+
+    /// Leo: "any chat moves Mac↔Cloud and back in one action, keeping its live state". A hub move
+    /// of a chat mid-turn takes the turn along, as an ssh move does, instead of refusing it.
+    #[test]
+    fn a_hub_move_takes_a_running_turn_along() {
+        let running = json!({"status": "running", "turn": {"id": "t1"}});
+        assert_eq!(plan::refusal(&running, hub_running_ok(&args(false, false, false))), None);
+        assert_eq!(plan::refusal(&running, hub_running_ok(&args(true, false, false))), None);
+        assert_eq!(plan::refusal(&running, hub_running_ok(&args(false, true, false))), None);
+        // A dry run only reports the running turn, as over ssh.
+        assert!(plan::refusal(&running, hub_running_ok(&args(false, false, true))).is_some());
+    }
+
+    #[test]
+    fn a_hub_move_says_whether_it_carried_the_running_turn() {
+        let timing = |carried| Timing {
+            started: std::time::Instant::now(),
+            begin_ms: 10,
+            begun_ms: 20,
+            sent_ms: 30,
+            answer_ms: 50,
+            carried,
+            target: json!({"via": "circuit"}),
+        };
+        let carried = timing(true).value(80);
+        assert_eq!(carried["carriedRunningTurn"], true);
+        assert_eq!(carried["freezeMs"], 70);
+        assert_eq!(carried["via"], "circuit");
+        assert_eq!(timing(false).value(80)["carriedRunningTurn"], false);
+    }
 
     #[test]
     fn a_hub_move_names_its_folder_as_the_target_can_make_it() {
@@ -485,5 +661,17 @@ mod tests {
             folder_value(&tree, home, false).unwrap(),
             json!({"repo": "o/n", "url": "https://github.com/o/n.git", "branch": "lane/x", "subdir": "sub"})
         );
+    }
+
+    #[test]
+    fn a_hub_move_receipt_names_each_prep_step_and_the_whole_move() {
+        let prep = PrepClock::start();
+        let mut timings = json!({"freezeMs": 807});
+        prep.finish(&mut timings, [120, 150, 1900], true);
+        assert_eq!(timings["prepSteps"], json!({"resolve": 120, "checkout": 30, "precopy": 1750}));
+        assert_eq!(timings["prepMs"], json!(1900));
+        assert_eq!(timings["staged"], json!(true));
+        assert_eq!(timings["freezeMs"], json!(807));
+        assert!(timings["totalMs"].as_u64().is_some());
     }
 }

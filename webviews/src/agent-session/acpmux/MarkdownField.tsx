@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { KeyHint } from "../../ui/KeyHint";
 import { useUnsettledHeight } from "./conversation/unsettledHeights";
 import { PASTE_FILE_CHARS } from "./pastedText";
 import { escapeDefinitions, insertReplyQuote } from "./quoteReply";
 import { pasteIsOnlyFileNames } from "./attachments";
+import { htmlText, pastedPlainText } from "./pasteText";
 import { isPasteAsPlainTextKey, PLAIN_PASTE_MS } from "./composer/pastedChips";
 import { htmlHasBlocks, htmlMarkdown, looksLikeMarkdown } from "./richClipboard";
 import { COMPOSER_READY_EVENT } from "./composerFocus";
@@ -24,21 +26,31 @@ import {
   selectionParts,
   sliceHoldsInline,
   wholeSelected,
-  withTextMarksEscaped,
+  INLINE_REMOVE,
+  onlyInline,
 } from "./composer/inlineNode";
 import { inlineCaretPlugin } from "./composer/inlineCaret";
-import { flashThumbOnLength, followActionsWidth } from "./composerScrollLane";
+import { followActionsWidth, flashThumbOnLength } from "./composerScrollLane";
 import { followTextCenter } from "./composerTextCenter";
 import { caretInView } from "./composer/caretInView";
+import { frameCaretScroll } from "./composer/frameCaretScroll";
 import { fieldGrowth } from "./composer/fieldGrowth";
 import { commandEdit, setSlashNames, slashTokensPlugin, slashTriggerAt } from "./composer/slashTokens";
+import {
+  emojiEdit,
+  emojiTextBefore,
+  emojiTriggerAt,
+  mentionTriggerAt,
+  type MentionTrigger,
+} from "./composer/emojiTokens";
+import type { EmojiTrigger } from "./emojiShortcodes";
 import { deeplinkTokensPlugin } from "./composer/deeplinkTokens";
 import { spacedAfterDeeplink } from "./composer/deeplinks";
 import { deeplinkTitlesPlugin, type DeeplinkTitles } from "./composer/deeplinkTitles";
 import { mentionChipsPlugin } from "./composer/mentionChips";
 import { CMUX_LINK_ICONS, knownCmuxLink, subscribeCmuxLinks } from "./chips/cmuxLinkResolve";
 import { iconMaskUrl } from "./icons/iconMask";
-import { TOOL_MENTIONS, toolOfHref } from "./toolMentions";
+import { toolOfHref, TOOL_MENTIONS } from "./toolMentions";
 import { subscribeLanguage, translate } from "./i18n";
 import { subscribeIconFamily } from "./icons/iconPack";
 import { cmuxLinkLook } from "./chips/cmuxLinkLook.experiment";
@@ -69,12 +81,13 @@ import { baseKeymap, chainCommands, lift, selectAll } from "@milkdown/kit/prose/
 import { closeHistory, redo, redoDepth, undo, undoDepth } from "@milkdown/kit/prose/history";
 import { keymap } from "@milkdown/kit/prose/keymap";
 import { splitListItem } from "@milkdown/kit/prose/schema-list";
-import { type EditorState, Plugin, Selection, TextSelection } from "@milkdown/kit/prose/state";
+import { EditorState, Plugin, Selection, TextSelection, type Transaction } from "@milkdown/kit/prose/state";
 import { Fragment, type Node as ProseNode, Slice } from "@milkdown/kit/prose/model";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import type { RemarkParser } from "@milkdown/kit/transformer";
-import { $prose, replaceAll } from "@milkdown/kit/utils";
+import { $prose } from "@milkdown/kit/utils";
 import { FADE_BAND_PX } from "./markdownFieldModel";
+import { blockwiseMarkdown } from "./blockwiseMarkdown";
 import { draftFoot } from "./draftFoot.experiment";
 import { focusRoute } from "../../ui/focusRoute";
 
@@ -190,6 +203,17 @@ export type MarkdownFieldHandle = {
   /// (composer/slashTokens.ts), the text around it
   /// kept, as one undoable edit; false when there is no such word or no editor yet.
   insertCommand(name: string, insert?: string): boolean;
+  /// The caret's line up to the caret as it shows (composer/emojiTokens.ts `emojiTextBefore`: code
+  /// and attachments masked); undefined with a selection, in code, or before the editor is made.
+  textBeforeCaret(): string | undefined;
+  /// Writes `insert` over the `back` characters before the caret as its own undo step, the caret
+  /// after it (and after one space with `space`, the text's own or an added one); false with a
+  /// selection or no editor yet.
+  replaceBeforeCaret(back: number, insert: string, space?: boolean): boolean;
+  /// Types `typed` at the caret as a key would (its own undo step), then writes `insert` over it
+  /// and the `back` characters before it as the next step: ⌘Z gives back what was typed, `typed`
+  /// too (the `:` that closed a `:shortcode:`). False with a selection or no editor yet.
+  typeThenReplace(typed: string, back: number, insert: string): boolean;
   /// The `@word` the caret is in, read in the caret's own text block (any paragraph, list item or
   /// quote): the letters typed between its `@` and the caret. Undefined: none (a selection, code).
   mentionWord(): string | undefined;
@@ -243,6 +267,9 @@ export type MarkdownFieldProps = {
   /// attachment stays their text. Read when a value's tokens become nodes (the editor made, a value
   /// set from outside, `type`); unset, every token-shaped run is taken for an attachment.
   isInlineAttachment?(id: string): boolean;
+  /// The placed attachments' nodes are hidden (Settings' strip view): Backspace and Delete pass over
+  /// them (composer/inlineNode.ts hiddenDelete), so a key never takes out a picture it cannot see.
+  inlineHidden?: boolean;
   /// A copy or cut of the selection (Cmd-C, Cmd-X, the menu's): its runs of text and its placed
   /// attachments in order, its text as the field copies it, and whether it holds the whole draft.
   /// True when the surface wrote the pasteboard itself; the field then takes a cut's selection out.
@@ -264,6 +291,13 @@ export type MarkdownFieldProps = {
   slashNames?: SlashNames;
   /// The `/word` the caret ends, as it changes (undefined: none), for the `/` menu.
   onSlash?(trigger: SlashTrigger | undefined): void;
+  /// The `:shortcode` or emoticon the caret ends, on any line, as it changes (undefined: none), for
+  /// the emoji menu (composer/emojiTokens.ts).
+  onEmoji?(trigger: EmojiTrigger | undefined): void;
+  /// The `@word` the caret ends, on any line, as it changes (undefined: none), for the @ menu.
+  onMention?(trigger: MentionTrigger | undefined): void;
+  /// A paste's text before it goes in (the composer writes its `:shortcode:`s as emoji).
+  transformPaste?(text: string): string;
   /// Shift-Enter adds a line (default true).
   multiline?: boolean;
   /// Commands keep literal characters: no Markdown input rules or formatting shortcuts.
@@ -318,18 +352,40 @@ function sameMarkdownFieldProps(previous: MarkdownFieldProps, next: MarkdownFiel
     previous.onUnplacedQuotes === next.onUnplacedQuotes &&
     previous.onInlineViews === next.onInlineViews &&
     previous.isInlineAttachment === next.isInlineAttachment &&
+    previous.inlineHidden === next.inlineHidden &&
     previous.onCopy === next.onCopy &&
     previous.onWholeSelection === next.onWholeSelection &&
     previous.onPasteFirst === next.onPasteFirst &&
     previous.plugins === next.plugins &&
     previous.slashNames === next.slashNames &&
     previous.onSlash === next.onSlash &&
+    previous.onEmoji === next.onEmoji &&
+    previous.onMention === next.onMention &&
+    previous.transformPaste === next.transformPaste &&
     sameMarkdownFieldAttributes(previous.attributes, next.attributes)
   );
 }
 
 /// No command words: a field with no `/` commands colours nothing.
 const NO_SLASH_NAMES: SlashNames = { leading: new Set(), anywhere: new Set() };
+
+/** `tr` with only the part of its document that differs from `next` replaced by `next`'s, so a
+ * selection outside that part maps through unchanged (a whole-document replace moved it to the end). */
+export function replaceChanged(tr: Transaction, next: ProseNode): Transaction {
+  const { doc } = tr;
+  const start = doc.content.findDiffStart(next.content);
+  if (start === null) return tr;
+  const end = doc.content.findDiffEnd(next.content);
+  if (!end) return tr;
+  let { a, b } = end;
+  // A repeated run makes the two ends cross: move both ends past the start.
+  const overlap = start - Math.min(a, b);
+  if (overlap > 0) {
+    a += overlap;
+    b += overlap;
+  }
+  return tr.replace(start, a, next.slice(start, b));
+}
 
 /** Markdown without the serializer's trailing newline, and empty for an empty document.
  * Milkdown writes an empty paragraph as `<br />`; empty lines a prompt starts or ends with
@@ -356,34 +412,6 @@ const withoutBreakPlaceholders = (text: string) =>
     .replace(/\n\n<br \/>(?=\n\n)/g, "")
     .replace(/^<br \/>\n\n/, "\n")
     .replace(/\n\n<br \/>\n?$/, "\n");
-
-const BLOCK_TAG = /^(P|DIV|LI|PRE|BLOCKQUOTE|H[1-6]|UL|OL|TABLE|TR|SECTION|ARTICLE|HEADER|FOOTER)$/;
-
-/** HTML pasted with no plain text, as its text: each `<br>` and block (a `<p>`) ends a line. */
-function htmlText(html: string): string {
-  const template = document.createElement("template");
-  template.innerHTML = html;
-  let out = "";
-  const walk = (node: Node) => {
-    if (node.nodeType === Node.TEXT_NODE) {
-      out += (node.textContent ?? "").replace(/\s+/g, " ");
-      return;
-    }
-    if (node.nodeType !== Node.ELEMENT_NODE) return;
-    const tag = (node as Element).tagName;
-    if (tag === "BR") {
-      out += "\n";
-      return;
-    }
-    if (tag === "STYLE" || tag === "SCRIPT" || tag === "META" || tag === "TITLE") return;
-    const block = BLOCK_TAG.test(tag);
-    if (block && out && !out.endsWith("\n")) out += "\n";
-    for (const child of node.childNodes) walk(child);
-    if (block) out += "\n";
-  };
-  for (const child of template.content.childNodes) walk(child);
-  return out.replace(/[ \t]+\n/g, "\n").replace(/^\n+|\n+$/g, "");
-}
 
 /** Plain text as the field shows it: one paragraph whose newlines are line breaks, a blank line
  * two of them. A paste is never parsed as markdown or HTML, so its lines and characters stay. */
@@ -449,10 +477,18 @@ type PasteStep = { event: Event | undefined; timer: ReturnType<typeof setTimeout
  * and joins that removal's step, so one undo brings the chip back. */
 function beginPasteStep(view: EditorView, step: PasteStep, event: Event, joins: { current: boolean }) {
   if (step.event === event) return;
-  if (step.event) endPasteStep(view, step);
+  if (joins.current) {
+    // The chip just taken out for this paste stays in its step, even when this paste starts inside
+    // another's (the same block pasted again opens its chip: `pasteText`'s own event inside the
+    // person's). Ending the outer step here split them, so ⌘Z took the text out and left the chip
+    // gone (composer-paste-again.test.tsx).
+    joins.current = false;
+    clearTimeout(step.timer);
+  } else {
+    if (step.event) endPasteStep(view, step);
+    endUndoStep(view);
+  }
   step.event = event;
-  if (joins.current) joins.current = false;
-  else endUndoStep(view);
   step.timer = setTimeout(() => endPasteStep(view, step), 0);
 }
 
@@ -520,166 +556,6 @@ const COMMIT_RETURN_MS = 500;
 /** Return or keypad Enter, also when an input method reports its key as "Process". */
 const isReturnKey = (event: KeyboardEvent) =>
   event.key === "Enter" || event.code === "Enter" || event.code === "NumpadEnter";
-/// The top-level blocks a prompt's markdown is written block by block from: each writes the same
-/// markdown alone as it does in the document, and the document joins them with one blank line.
-/// A list does not (two lists in a row are written apart), so a document with one is written whole.
-const BLOCKWISE = new Set(["paragraph", "heading", "code_block"]);
-const EMPTY_PARAGRAPH = "<br />";
-/// Each block's markdown, kept by node, apart for a field with placed attachments (their text is
-/// escaped): ProseMirror keeps every block an edit did not touch, so a key writes its own block.
-const blockMarkdown = { plain: new WeakMap<ProseNode, string>(), inline: new WeakMap<ProseNode, string>() };
-
-/// A pasted prompt is one paragraph whose lines are hard breaks, so its lines are kept too: each run
-/// between breaks, kept by its first node with the nodes it was written from.
-const lineMarkdown = { plain: new WeakMap<ProseNode, LineKept>(), inline: new WeakMap<ProseNode, LineKept>() };
-type LineKept = { nodes: ProseNode[]; before?: ProseNode; after?: ProseNode; markdown: string };
-/// What each kind of hard break writes between two lines, by its attributes.
-const breakMarkdown = { plain: new Map<string, string>(), inline: new Map<string, string>() };
-/// Stands in for the text beyond a line's breaks while the line is written alone. Escaping reads
-/// only the characters next to the break, which the break itself writes, so the line writes the same.
-const OUTSIDE = "\uE000";
-
-/** The document's markdown as Milkdown's serializer writes it, from each block's kept markdown
- * when every block allows it, and in a paragraph from each line's. A key into a 200,000-character
- * prompt then writes one line, not the whole prompt (Leo, 2026-11-04: interaction cost stays
- * constant as sessions grow). */
-// perf-hot: 2ms composer-draft-typing
-export function blockwiseMarkdown(doc: ProseNode, serialize: (doc: ProseNode) => string, inline: boolean): string {
-  const write = (node: ProseNode) => serialize(inline ? withTextMarksEscaped(node) : node);
-  // The serializer drops an empty paragraph at the end, which alone would write as `<br />`.
-  const last = doc.lastChild;
-  let blockwise = doc.childCount > 0 && !(last?.type.name === "paragraph" && !last.content.size);
-  doc.forEach((block) => {
-    // A paragraph that ends in a hard break writes its last newline as the break's own.
-    if (!BLOCKWISE.has(block.type.name) || block.lastChild?.type.name === "hardbreak") blockwise = false;
-  });
-  if (!blockwise) return write(doc);
-  if (doc.childCount === 1) {
-    const plain = plainLine(doc.child(0));
-    if (plain !== undefined) return `${plain}\n`;
-    const lines = linewiseMarkdown(doc, doc.child(0), write, inline);
-    return lines === undefined ? write(doc) : `${lines}\n`;
-  }
-  const kept = inline ? blockMarkdown.inline : blockMarkdown.plain;
-  const parts: string[] = [];
-  doc.forEach((block) => {
-    let markdown = kept.get(block);
-    if (markdown === undefined) {
-      // Alone, an empty paragraph writes nothing; in a document, Milkdown writes it as `<br />`.
-      markdown =
-        !block.content.size && block.type.name === "paragraph"
-          ? EMPTY_PARAGRAPH
-          : (plainLine(block) ??
-            linewiseMarkdown(doc, block, write, inline) ??
-            write(doc.copy(Fragment.from(block))).replace(/\n+$/, ""));
-      kept.set(block, markdown);
-    }
-    parts.push(markdown);
-  });
-  return `${parts.join("\n\n")}\n`;
-}
-
-/// Text the serializer writes unchanged: letters, digits and the punctuation it never escapes
-/// mid-line, starting and ending with a letter, digit or that punctuation, never a space.
-const PLAIN_LINE = /^[A-Za-z0-9,'?!](?:[A-Za-z0-9 ,'?!.]*[A-Za-z0-9,'?!.])?$/;
-/// What would make the serializer escape a `.` in such text: a list number at the start (`1.`),
-/// or an autolink literal's `www.` (GFM escapes the dot after a `w` that a word character follows).
-const ESCAPED_DOT = /^\d+\.|[Ww]\.[\w.-]/;
-
-/** One paragraph of plain prose, unmarked, as its text: what the serializer writes for it, without
- * running the serializer, which every key into such a prompt ran (Milkdown's whole remark pipeline
- * for one line; composer-typing bench --profile). Undefined for anything else. */
-function plainLine(paragraph: ProseNode): string | undefined {
-  if (paragraph.type.name !== "paragraph" || !paragraph.childCount) return undefined;
-  let text = "";
-  for (let at = 0; at < paragraph.childCount; at += 1) {
-    const child = paragraph.child(at);
-    if (!child.isText || child.marks.length) return undefined;
-    text += child.text!;
-  }
-  return PLAIN_LINE.test(text) && !ESCAPED_DOT.test(text) ? text : undefined;
-}
-
-/** A paragraph with hard breaks, written line by line from each line's kept markdown, or undefined
- * when it has none or a break carries marks (a mark across a break is written around both lines). */
-function linewiseMarkdown(
-  doc: ProseNode,
-  paragraph: ProseNode,
-  write: (node: ProseNode) => string,
-  inline: boolean,
-): string | undefined {
-  if (paragraph.type.name !== "paragraph") return undefined;
-  const lines: ProseNode[][] = [[]];
-  const breaks: ProseNode[] = [];
-  let plain = true;
-  paragraph.forEach((child) => {
-    if (child.type.name !== "hardbreak") return void lines.at(-1)!.push(child);
-    if (child.marks.length) plain = false;
-    breaks.push(child);
-    lines.push([]);
-  });
-  // A break that ends the paragraph is written apart from its lines, so that paragraph is written whole.
-  if (!breaks.length || !plain || !lines.at(-1)!.length) return undefined;
-  const kept = inline ? lineMarkdown.inline : lineMarkdown.plain;
-  const outside = paragraph.type.schema.text(OUTSIDE);
-  const writeParagraph = (nodes: ProseNode[]) =>
-    write(doc.copy(Fragment.from(paragraph.copy(Fragment.fromArray(nodes)))));
-  const separators = inline ? breakMarkdown.inline : breakMarkdown.plain;
-  const separator = (hardbreak: ProseNode) => {
-    const key = JSON.stringify(hardbreak.attrs);
-    let written = separators.get(key);
-    if (written === undefined) {
-      written = writeParagraph([outside, hardbreak, outside]);
-      written =
-        written.startsWith(OUTSIDE) && written.endsWith(`${OUTSIDE}\n`)
-          ? written.slice(OUTSIDE.length, -OUTSIDE.length - 1)
-          : "";
-      separators.set(key, written);
-    }
-    return written;
-  };
-  let markdown = "";
-  for (let at = 0; at < lines.length; at += 1) {
-    const nodes = lines[at]!;
-    // The breaks around a line are part of what it was written from: a paragraph's edges escape apart.
-    const before = at > 0 ? breaks[at - 1]! : undefined;
-    const after = at < breaks.length ? breaks[at]! : undefined;
-    // An empty line (two breaks in a row) is kept by the break after it, which no other line keys.
-    const key = nodes[0] ?? after;
-    const known = key && kept.get(key);
-    let line: string;
-    if (
-      known &&
-      known.before === before &&
-      known.after === after &&
-      known.nodes.length === nodes.length &&
-      known.nodes.every((node, i) => node === nodes[i])
-    )
-      line = known.markdown;
-    else {
-      const prefix = before ? `${OUTSIDE}${separator(before)}` : "";
-      const suffix = `${after ? `${separator(after)}${OUTSIDE}` : ""}\n`;
-      const written = writeParagraph([
-        ...(before ? [outside, before] : []),
-        ...nodes,
-        ...(after ? [after, outside] : []),
-      ]);
-      // Anything but the breaks written around the line means it did not write apart.
-      if (
-        (before && !separator(before)) ||
-        (after && !separator(after)) ||
-        !written.startsWith(prefix) ||
-        !written.endsWith(suffix) ||
-        written.length < prefix.length + suffix.length
-      )
-        return undefined;
-      line = written.slice(prefix.length, written.length - suffix.length);
-      if (key) kept.set(key, { nodes, before, after, markdown: line });
-    }
-    markdown += at > 0 ? `${separator(breaks[at - 1]!)}${line}` : line;
-  }
-  return markdown;
-}
 
 /** The document as the prompt's markdown, keeping the spaces typed at its end and the empty reply
  * paragraph needed on restore. A field with placed attachments writes the person's own text shaped
@@ -870,12 +746,16 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
     onUnplacedQuotes,
     onInlineViews,
     isInlineAttachment,
+    inlineHidden,
     onCopy,
     onWholeSelection,
     onPasteFirst,
     plugins = [],
     slashNames,
     onSlash,
+    onEmoji,
+    onMention,
+    transformPaste,
     multiline = true,
     literal = false,
     plainInput = false,
@@ -914,6 +794,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
     // normally provides these is removed with formatting shortcuts in plain mode.
     "Mod-a": selectAll,
     "Shift-Enter": (state, dispatch, editorView) => !lines.current || baseKeymap.Enter!(state, dispatch, editorView),
+    "Alt-Enter": (state, dispatch, editorView) => !lines.current || baseKeymap.Enter!(state, dispatch, editorView),
     "Mod-z": undo,
     "Shift-Mod-z": redo,
     "Mod-y": redo,
@@ -965,10 +846,14 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
     onUnplacedQuotes,
     onInlineViews,
     isInlineAttachment,
+    inlineHidden,
     onCopy,
     onWholeSelection,
     onPasteFirst,
     onSlash,
+    onEmoji,
+    onMention,
+    transformPaste,
   });
   latest.current = {
     onChange,
@@ -983,10 +868,14 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
     onUnplacedQuotes,
     onInlineViews,
     isInlineAttachment,
+    inlineHidden,
     onCopy,
     onWholeSelection,
     onPasteFirst,
     onSlash,
+    onEmoji,
+    onMention,
+    transformPaste,
   };
   const slashNamesNow = useRef(slashNames);
   slashNamesNow.current = slashNames;
@@ -995,12 +884,42 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
   const slashTold = useRef<SlashTrigger | undefined>(undefined);
   /// Tells `onSlash` the `/word` at the caret. Not while an input method composes: its text is not
   /// typed yet (a candidate may still replace it); `compositionend` tells it.
+  /// The emoji token last told to `onEmoji`.
+  const emojiTold = useRef<EmojiTrigger | undefined>(undefined);
+  /// Tells `onEmoji` the emoji token at the caret, on any line; not while an input method composes.
+  const tellEmoji = (state: EditorState) => {
+    const tell = latest.current.onEmoji;
+    if (!tell || composing.current) return;
+    const next = emojiTriggerAt(state);
+    const told = emojiTold.current;
+    if (next?.start === told?.start && next?.token === told?.token) return;
+    emojiTold.current = next;
+    tell(next);
+  };
+  /// The `@word` last told to `onMention`.
+  const mentionTold = useRef<MentionTrigger | undefined>(undefined);
+  /// Tells `onMention` the `@word` at the caret, on any line; not while an input method composes.
+  const tellMention = (state: EditorState) => {
+    const tell = latest.current.onMention;
+    if (!tell || composing.current) return;
+    const next = mentionTriggerAt(state);
+    const told = mentionTold.current;
+    if (next?.start === told?.start && next?.query === told?.query) return;
+    mentionTold.current = next;
+    tell(next);
+  };
   const tellSlash = (state: EditorState) => {
     const tell = latest.current.onSlash;
     if (!tell || composing.current) return;
     const next = slashTriggerAt(state);
     const told = slashTold.current;
-    if (next?.query === told?.query && next?.length === told?.length && next?.leading === told?.leading) return;
+    if (
+      next?.query === told?.query &&
+      next?.length === told?.length &&
+      next?.leading === told?.leading &&
+      next?.mark === told?.mark
+    )
+      return;
     slashTold.current = next;
     tell(next);
   };
@@ -1013,8 +932,18 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
   const refocus = useRef<{ doc: ProseNode; selection: Selection; until: number; owner?: string } | null>(null);
   const owner = useRef(selectionKey);
   owner.current = selectionKey;
+  // The `selectionKey` whose draft the document last took from outside.
+  const drawnFor = useRef(selectionKey);
   const surfacePlugins = useRef(plugins);
   const lines = useRef(multiline);
+  /// Shift-Return and Option-Return: the caret at the start of a new line (a new list item inside a
+  /// list, a new paragraph in a quote), scrolled into view. Without `multiline`, the key does nothing.
+  const newLine = useCallback((state: EditorState, dispatch?: EditorView["dispatch"], editorView?: EditorView) => {
+    if (!lines.current) return true;
+    const item = state.schema.nodes.list_item;
+    const enter = baseKeymap.Enter!;
+    return chainCommands(...(item ? [splitListItem(item), enter] : [enter]))(state, dispatch, editorView);
+  }, []);
   const empty = useRef<HTMLSpanElement>(null);
   // The field's text as plain lines until the editor is made (markdownField.css `.acpmux-md-standin`):
   // the field has the editor's height from its first frame, so the composer around it does not grow
@@ -1030,9 +959,11 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
   const applyAttributes = () => {
     const dom = view.current?.dom;
     if (!dom) return;
+    // Each write is a mutation WebKit lays out again, even of the same value; this runs on every render.
     for (const [name, attribute] of Object.entries(attrs.current ?? {}))
-      if (attribute === undefined) dom.removeAttribute(name);
-      else dom.setAttribute(name, attribute);
+      if (attribute === undefined) {
+        if (dom.hasAttribute(name)) dom.removeAttribute(name);
+      } else if (dom.getAttribute(name) !== attribute) dom.setAttribute(name, attribute);
   };
   // Written only when it changes: each write is an attribute mutation, and this runs on every edit.
   // A draft of blank lines (Shift+Enter in an empty prompt) is not empty: the placeholder stayed on
@@ -1045,6 +976,8 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
     if (empty.current && empty.current.hidden !== hide) empty.current.hidden = hide;
   };
 
+  /// A paste's text as the surface writes it (the composer's `:shortcode:`s as emoji).
+  const pasted = (text: string) => latest.current.transformPaste?.(text) ?? text;
   /// Asks the surface about typed or pasted text first; true when it consumed it.
   const beforeInput = (editorView: EditorView, text: string, paste = false) =>
     latest.current.onBeforeInput?.(text, {
@@ -1074,6 +1007,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
       inlineViews.current.delete(id);
       tellInlineViews();
     },
+    hidden: () => latest.current.inlineHidden === true,
   });
   const inlineKnown = (id: string) => latest.current.isInlineAttachment?.(id) ?? true;
   // Whether this field's editor was made with placed attachments (`placesInline` in `mount`).
@@ -1083,6 +1017,12 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
   const copied = (editorView: EditorView, event: ClipboardEvent, cut: boolean) => {
     const surface = latest.current.onCopy;
     const { state } = editorView;
+    // The strip view's hidden nodes are not the person's text: a selection of only them copies and
+    // cuts nothing (composer/inlineNode.ts onlyInline).
+    if (latest.current.inlineHidden && !state.selection.empty && onlyInline(state.selection.content())) {
+      event.preventDefault();
+      return true;
+    }
     if (!surface || state.selection.empty) return false;
     const copy = {
       parts: inlineOn.current ? selectionParts(state) : [],
@@ -1153,6 +1093,9 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
       // Set from a passed-on Return the field took until its key comes up: the paragraph an input
       // method may still insert for that key is the same Return, not a second one.
       let returnTaken = false;
+      // Whether a Return key is down: a paragraph input with no key behind it (Dictation's "new
+      // paragraph", a voice tool typing a message) is a line in the draft, never a send that splits it.
+      let returnKeyDown = false;
       // Whether the selection held the whole draft at the last update (`onWholeSelection`).
       let wholeNow = false;
       // A paste that ends the draft shows the field's whole end, its bottom inset too: the caret
@@ -1198,6 +1141,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                   endPasteStep(_view, pasteStep.current);
                   joinsStep.current = false;
                   returnTaken = false;
+                  returnKeyDown = isReturnKey(event);
                   // A caret the browser moved on its own (an arrow key ProseMirror leaves to it) reaches
                   // the editor's state only at the next selectionchange, a task later. A key that
                   // comes first saw the old selection: after ArrowRight collapsed a selected New Tab
@@ -1243,6 +1187,29 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                     returnInput();
                     return true;
                   }
+                  // Shift-Return or Option-Return right after an input method committed: ProseMirror's
+                  // WebKit guard drops any key within 500 ms of compositionend (its keydown returns before
+                  // the keymaps), so the browser broke the line itself and `beforeinput` sent the prompt.
+                  // The keymaps run here instead, and the guard is spent, as ProseMirror spends it on
+                  // the key it drops.
+                  if (
+                    isReturnKey(event) &&
+                    (event.shiftKey || event.altKey) &&
+                    !event.metaKey &&
+                    !event.ctrlKey &&
+                    !isImeKeyEvent(event) &&
+                    !composing.current &&
+                    !_view.composing &&
+                    event.timeStamp - compositionEndedAt <= COMMIT_RETURN_MS
+                  ) {
+                    // ProseMirror's own guard (prosemirror-view `inOrNearComposition`), spent as it spends it.
+                    const guard = (_view as unknown as { input?: { compositionEndedAt?: number } }).input;
+                    if (guard) guard.compositionEndedAt = -2e8;
+                    compositionEndedAt = -Infinity;
+                    event.preventDefault();
+                    _view.someProp("handleKeyDown", (handle) => handle(_view, event));
+                    return true;
+                  }
                   const submit = latest.current.onSubmit;
                   if (submit && event.key === "Enter" && !event.shiftKey && !event.altKey && !isImeKeyEvent(event)) {
                     event.preventDefault();
@@ -1274,12 +1241,32 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                     return true;
                   }
                   event.preventDefault();
+                  // A line break the browser makes is Shift-Return's (or Option-Return's) that no keymap
+                  // took: a new line, never a send.
+                  if (input.inputType === "insertLineBreak") {
+                    returnTaken = false;
+                    newLine(_view.state, _view.dispatch, _view);
+                    return true;
+                  }
                   if (returnTaken) returnTaken = false;
-                  else returnInput();
+                  else if (returnKeyDown || !lines.current) returnInput();
+                  else {
+                    // No Return key behind it: the input adds the line Shift-Return would, so a
+                    // dictated message with paragraphs stays one draft (Leo: "wait that message got
+                    // split up and queued").
+                    const item = _view.state.schema.nodes.list_item;
+                    const enter = baseKeymap.Enter!;
+                    chainCommands(...(item ? [splitListItem(item), enter] : [enter]))(
+                      _view.state,
+                      _view.dispatch,
+                      _view,
+                    );
+                  }
                   return true;
                 },
                 keyup: () => {
                   returnTaken = false;
+                  returnKeyDown = false;
                   return false;
                 },
                 compositionstart: () => {
@@ -1292,6 +1279,8 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                   composing.current = false;
                   latest.current.onCompositionChange?.(false);
                   tellSlash(_view.state);
+                  tellEmoji(_view.state);
+                  tellMention(_view.state);
                   return false;
                 },
                 // A paste that carries images (files, or a data: <img> in its HTML: Chrome's Copy Image
@@ -1370,7 +1359,9 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                   // Text past what a prompt carries goes to the surface whole, before anything reads
                   // or parses it (ProseMirror would lay out every line of it first): the composer
                   // attaches it as a file (pastedText.ts PASTE_FILE_CHARS).
-                  const whole = data.getData("text/plain");
+                  // With files beside it WebKit withholds the plain text: the HTML's is the paste's
+                  // (pasteText.ts, issue 59851).
+                  const whole = pastedPlainText(data);
                   // A surface without a file intake (Home Channels) takes it as before.
                   if (whole.length > PASTE_FILE_CHARS && !data.files.length && beforeInput(editorView, whole, true)) {
                     event.preventDefault();
@@ -1391,7 +1382,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                       ? withoutMarkdownImages(lifted.text)
                       : lifted.text;
                   if (!plain.trim() || beforeInput(editorView, plain, true)) return true;
-                  insertPasted(editorView, plain);
+                  insertPasted(editorView, pasted(plain));
                   showPastedEnd(editorView.state);
                   return true;
                 },
@@ -1432,7 +1423,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                   // The surface sees the text as copied first (a huge paste is the composer's chip).
                   if (beforeInput(editorView, data?.getData("text/plain") || markdown, true)) return true;
                   const pastedFrom = editorView.state.selection.from;
-                  if (insertMarkdown(editorView, markdown)) {
+                  if (insertMarkdown(editorView, pasted(markdown))) {
                     spaceAfterPastedLink(editorView, pastedFrom);
                     showPastedEnd(editorView.state);
                     return true;
@@ -1444,7 +1435,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                   const plain = text ? withoutBreakPlaceholders(text) : html ? htmlText(html) : "";
                   if (plain) {
                     if (beforeInput(editorView, plain, true)) return true;
-                    insertPasted(editorView, plain);
+                    insertPasted(editorView, pasted(plain));
                     showPastedEnd(editorView.state);
                     return true;
                   }
@@ -1475,6 +1466,8 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
             view: () => ({
               update: (next, previous) => {
                 tellSlash(next.state);
+                tellEmoji(next.state);
+                tellMention(next.state);
                 const whole = wholeSelected(next.state);
                 if (whole !== wholeNow) {
                   wholeNow = whole;
@@ -1577,7 +1570,18 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
               // focus, as a selectionchange that a busy page (an inbound message drawing) takes well
               // past 100 ms to deliver (Leo 2026-10-21, after another agent's steer). The person's own
               // move there comes with a key or a click, which drop the saved selection first.
-              if (docChanged || !caretAtStart(state)) return null;
+              if (docChanged) {
+                // The draft changed while the field was away (a value from outside: a draft synced
+                // in, a command written): the kept selection follows the edit, so the focus that
+                // brings the keyboard back puts it back in the new text, not WebKit's caret at the
+                // front (Leo: "did we fix the cursor going to the front").
+                if (!transactions[0]?.before.eq(saved.doc)) return null;
+                let selection = saved.selection;
+                for (const tr of transactions) selection = selection.map(tr.doc, tr.mapping);
+                refocus.current = { ...saved, doc: state.doc, selection };
+                return null;
+              }
+              if (!caretAtStart(state)) return null;
             } else if (docChanged) {
               refocus.current = null;
               return null;
@@ -1606,12 +1610,10 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
               return false;
             return lift(state, dispatch);
           },
-          "Shift-Enter": (state, dispatch, editorView) => {
-            if (!lines.current) return true;
-            const item = state.schema.nodes.list_item;
-            const enter = baseKeymap.Enter!;
-            return chainCommands(...(item ? [splitListItem(item), enter] : [enter]))(state, dispatch, editorView);
-          },
+          "Shift-Enter": newLine,
+          // Option-Return is a new line too, as in Claude desktop and every chat composer; unbound, the
+          // browser's own paragraph reached `beforeinput` as a Return and sent the prompt.
+          "Alt-Enter": newLine,
         }),
       );
       void Editor.make()
@@ -1642,6 +1644,8 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
         .use(keepCaret)
         // A rewrap with no edit (the actions' width, a resize) keeps the caret in view too.
         .use($prose(() => caretInView(FADE_BAND_PX)))
+        // A typed key's caret scroll lays the field out in the key's frame, not in its task.
+        .use($prose(() => frameCaretScroll()))
         // The field's height moves to its text's on one motion; a value from outside lands at once.
         .use($prose(() => fieldGrowth(() => applyingValue.current)))
         .use(blockKeys)
@@ -1673,12 +1677,19 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
           if (known.current || known.current !== madeFrom) setDocument(known.current, false);
           showPlaceholder(known.current);
           // In the task the editor's lines went in, so no frame draws both or neither.
-          if (standIn.current) standIn.current.hidden = true;
+          // It never shows again, so it keeps no copy of the draft: a hidden second copy of the
+          // prompt's text is one more node for the page's own text search and find to match.
+          if (standIn.current) {
+            standIn.current.hidden = true;
+            standIn.current.textContent = "";
+          }
           everMade.current = true;
           setMade(true);
           applyAttributes();
           for (const quote of pendingQuotes.current.splice(0)) insertReplyQuote(made, view.current, quote);
           tellSlash(view.current.state);
+          tellEmoji(view.current.state);
+          tellMention(view.current.state);
           if (pendingFocus.current) focusRoute(view.current, "system", "the editor is ready: its pending focus");
           latest.current.onReady?.();
           window.dispatchEvent(new window.Event(COMPOSER_READY_EVENT));
@@ -1695,7 +1706,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
         richPlugins.current = [];
       };
     },
-    [configureLiteral],
+    [configureLiteral, newLine],
   );
 
   /// Replaces the document with `markdown`. Parsing drops the spaces at its end ("/review "),
@@ -1715,16 +1726,28 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
     // (composer/inlineNode.ts placeTokensIn): undo and redo bring back nodes, and token text typed
     // or pasted is never read so. The editor's first document (`undoable` false) is not an edit to
     // undo: undo would bring back the tokens it was made with as text.
-    if (inlineOn.current)
-      editor.current?.action((ctx) => {
-        const parsed = ctx.get(parserCtx)(markdown);
-        const current = ctx.get(editorViewCtx);
-        if (!parsed) return;
-        const { tr, doc } = current.state;
-        tr.replace(0, doc.content.size, new Slice(parsed.content, 0, 0));
-        current.dispatch(placeTokensIn(tr, inlineKnown).setMeta("addToHistory", undoable));
-      });
-    else editor.current?.action(replaceAll(markdown));
+    editor.current?.action((ctx) => {
+      const parsed = ctx.get(parserCtx)(markdown);
+      const current = ctx.get(editorViewCtx);
+      if (!parsed) return;
+      // Only the span that differs is replaced, so the caret and selection outside it stay where the
+      // person left them. Replacing the whole document put the caret at the end, and a value written
+      // while the web view had given the keyboard away left WebKit's caret at the front on return
+      // (Leo: "did we fix the cursor going to the front/general composer fixes yet!?").
+      // The first document, and another chat's draft (the `selectionKey` moved) even with the same text,
+      // are new documents: the caret goes to their end, as a draft opens.
+      const sameChat = drawnFor.current === owner.current;
+      drawnFor.current = owner.current;
+      // The value's tokens become nodes before the compare, so placed attachments compare as nodes.
+      const next = inlineOn.current ? placeTokensIn(EditorState.create({ doc: parsed }).tr, inlineKnown).doc : parsed;
+      const tr =
+        sameChat && undoable
+          ? replaceChanged(current.state.tr, next)
+          : current.state.tr.replace(0, current.state.doc.content.size, new Slice(next.content, 0, 0));
+      // A value from outside is not the person removing a placed attachment (composer/inlineNode.ts INLINE_REMOVE).
+      if (inlineOn.current) tr.setMeta(INLINE_REMOVE, true);
+      if (tr.docChanged) current.dispatch(tr.setMeta("addToHistory", undoable));
+    });
     const current = view.current;
     if (!current) return;
     const tail = /[ \t]+$/.exec(markdown)?.[0];
@@ -1959,6 +1982,26 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
           current.dispatch(closeHistory(current.state.tr));
           return true;
         },
+        textBeforeCaret: () => (view.current ? emojiTextBefore(view.current.state) : undefined),
+        replaceBeforeCaret: (back, insert, space = false) => {
+          const current = view.current;
+          const tr = current && emojiEdit(current.state, back, insert, space);
+          if (!current || !tr) return false;
+          refocus.current = null;
+          current.dispatch(tr);
+          current.dispatch(closeHistory(current.state.tr));
+          return true;
+        },
+        typeThenReplace: (typed, back, insert) => {
+          const current = view.current;
+          if (!current || !current.state.selection.empty) return false;
+          refocus.current = null;
+          current.dispatch(current.state.tr.insertText(typed).scrollIntoView());
+          const tr = emojiEdit(current.state, back + typed.length, insert, false);
+          if (tr) current.dispatch(tr);
+          current.dispatch(closeHistory(current.state.tr));
+          return true;
+        },
         mentionWord: () => (view.current ? mentionAround(view.current.state)?.query : undefined),
         insertMention: (text) => {
           const current = view.current;
@@ -2041,7 +2084,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
         aria-hidden="true"
       >
         {placeholderKey ? <span className="acpmux-md-placeholder-text">{placeholder}</span> : placeholder}
-        {placeholderKey && <kbd className="acpmux-md-placeholder-key">{placeholderKey}</kbd>}
+        {placeholderKey && <KeyHint keys={placeholderKey} />}
       </span>
       <div ref={standIn} className="acpmux-md-standin" aria-hidden="true" />
       <div ref={mount} className="acpmux-md-root" />

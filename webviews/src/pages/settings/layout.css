@@ -430,6 +430,21 @@
   color: var(--accent-text);
 }
 
+/* A Channels build's PR count: a link-styled toggle that opens the build's list of PRs below. */
+.channel-prs-toggle {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+}
+
+.channel-prs {
+  list-style: none;
+  margin: var(--ds-space-1) 0 0;
+  padding: 0;
+  white-space: normal;
+}
+
 /* A Channels build row's Switch: one per row, shown only while the pointer or focus is on the row,
    and kept while its switch runs, so the track reads as a list, not a column of buttons. */
 .channel-build .channel-switch {
@@ -1257,6 +1272,12 @@
   box-shadow: inset var(--cmux-row-focus-bar, 0px) 0 0 var(--cmux-accent, currentColor);
 }
 
+/* A result's crumb: its page, muted, then its category (findings G6). */
+.result-section-page,
+.result-section-crumb {
+  color: var(--muted-text);
+}
+
 /* Beta chips (appearance.settingsBetaChips, off by default; betaChips.ts): a compact accent-tinted
    chip beside an experimental row's title and the Experimental sidebar entry. Off, none is drawn. */
 .beta-chip {
@@ -1315,6 +1336,18 @@
   font-size: var(--text-caption);
   color: var(--muted-text);
   font-variant-numeric: tabular-nums;
+}
+
+/* The head's trailing end: Turn All Off (while any opt-in switch is on), then the count. */
+.checklist-head-trailing {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--ds-space-2);
+}
+
+.link-button.checklist-turn-off {
+  min-height: 0;
+  font-size: var(--text-caption);
 }
 
 .checklist-toggle-all {

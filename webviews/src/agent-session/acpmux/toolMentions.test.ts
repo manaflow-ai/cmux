@@ -5,6 +5,8 @@ import sharedCases from "../../../../cmux-tui/crates/acpmux/src/tool_mention_cas
 import { returnPicks, slashMatches, slashTrigger, type SlashCommand } from "./slashCommands";
 import { withToolCommands } from "./composer/extensionCommands";
 import {
+  isToolCommand,
+  slashMenuCommands,
   toolMentionContext,
   toolMentionsFor,
   toolMentionsIn,
@@ -76,6 +78,36 @@ test("the / and $ menus list both tools as cmux's own rows, and a pick writes th
   expect(names("then $brow")).toEqual(["browser-use"]);
   expect(names("costs $5")).toEqual([]);
   expect(toolMentionsIn("open it with $computer-use")).toEqual(["computer-use"]);
+});
+
+test("the New Tab tells the built-in tool rows from an extension's command of the same name", () => {
+  const [computerUse, browserUse] = toolSlashCommands((key) => key);
+  expect(isToolCommand(computerUse!)).toBe(true);
+  expect(isToolCommand(browserUse!)).toBe(true);
+  // An extension's command with the same name and text names its extension: it stays in `/`.
+  expect(isToolCommand({ ...browserUse!, extension: "Local" })).toBe(false);
+  expect(isToolCommand({ name: "computer-use", description: "", source: "skill" })).toBe(false);
+  // The cmux plugin's skills behind the two tools: `@` names them, so `/` leaves them out.
+  expect(isToolCommand({ name: "cmux:cmux-browser", description: "", source: "skill" })).toBe(true);
+  expect(isToolCommand({ name: "cmux:cmux-computer-use", description: "", source: "agent" })).toBe(true);
+  expect(isToolCommand({ name: "cmux:cmux-customization", description: "", source: "skill" })).toBe(false);
+});
+
+test("a chat's `/` menu lists as the New Tab's: no tool rows, the skills first, A to Z", () => {
+  const tools = toolSlashCommands((key) => key);
+  const skill = (name: string): SlashCommand => ({ name, description: "", source: "skill" });
+  const model: SlashCommand = { name: "model", description: "", source: "cmux" };
+  const compact: SlashCommand = { name: "compact", description: "", source: "agent" };
+  const listed = [model, skill("prime"), ...tools, compact, skill("cmux:cmux-browser"), skill("$apple-design")];
+  expect(slashMenuCommands(listed).map((command) => command.name)).toEqual([
+    "$apple-design",
+    "prime",
+    "model",
+    "compact",
+  ]);
+  // `/comp` finds compact only: computer use waits for `@`.
+  const trigger = slashTrigger("/comp", 0)!;
+  expect(slashMatches(slashMenuCommands(listed), trigger).map((match) => match.command.name)).toEqual(["compact"]);
 });
 
 test("the draft's badges: each tool word's range and href, and the tool each href names", () => {
