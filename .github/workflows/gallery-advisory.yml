@@ -101,7 +101,7 @@ jobs:
     # concurrency group and can cancel a synchronize run, so it must mark stale
     # too. stale() writes nothing when the section already shows this head.
     if: ${{ vars.CI_QUOTA_HOLD != '1' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && (github.event.action != 'edited' || github.event.changes.body && (contains(github.event.pull_request.body, 'allery:') || contains(github.event.changes.body.from, 'allery:') || contains(github.event.pull_request.body, 'isual-change:') || contains(github.event.changes.body.from, 'isual-change:'))) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_PR_CONTROL_SKIP_FLEET != '1' && 'cmux-gcp-pr-control-jit-x64' || contains(fromJSON('["blacksmith-2vcpu-ubuntu-2404","blacksmith-4vcpu-ubuntu-2404"]'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }} # ephemeral-required: trusted pull-request-write token
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: trusted pull-request-write token
     continue-on-error: true
     timeout-minutes: 5
     permissions:
@@ -226,15 +226,26 @@ jobs:
           bun-version: "1.4.4"
           no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
 
-      - name: Restore pinned Node 24.22.1 from the CI cache bucket
+      # setup-node reads node-version-file from the workspace, whose root is another commit
+      # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
+      - name: Check out the Node pins
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .build/node-pin
+          sparse-checkout: /.node-version*
+          sparse-checkout-cone-mode: false
+
+      - name: Restore pinned Node from the CI cache bucket
         shell: bash
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .build/node-pin/.node-version)" || true
 
       - name: Setup Node
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "24.22.1"
+          node-version-file: .build/node-pin/.node-version
 
       # This job checks out the pull request head, which has no copy of the action until it
       # merges a base that does; a missing cache must not cost the receipt.
@@ -269,11 +280,11 @@ jobs:
           else
             origin_url=$(git remote get-url origin)
             git init -q --bare "$RUNNER_TEMP/history"
-            git -C "$RUNNER_TEMP/history" fetch -q --no-tags --filter=tree:0 "$origin_url" \
+            git -C "$RUNNER_TEMP/history" fetch --no-recurse-submodules -q --no-tags --filter=tree:0 "$origin_url" \
               "$HEAD_SHA" "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
             base_sha=$(git -C "$RUNNER_TEMP/history" merge-base "origin/$BASE_REF" "$HEAD_SHA")
           fi
-          git fetch -q --no-tags --depth=1 --filter=blob:none origin "$base_sha"
+          git fetch --no-recurse-submodules -q --no-tags --depth=1 --filter=blob:none origin "$base_sha"
           git diff --name-only "$base_sha" HEAD > "$RUNNER_TEMP/changed.txt"
 
           cd webviews
@@ -550,6 +561,7 @@ jobs:
         working-directory: cmux-tui
         run: |
           set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           timeout 900 cargo build --locked --release -p cmux-shotdiff --bin cmux-shotdiff
           mkdir -p "$RUNNER_TEMP/baseline"
           python3 ../scripts/ci/visual_baseline.py measure --review "$RUNNER_TEMP/receipt/gallery-review.json" \
@@ -574,13 +586,14 @@ jobs:
     # Not on a cancelled run: a newer push cancelled it, and its mark-stale
     # line must stand until the newer capture lands.
     if: ${{ !cancelled() && needs.capture.result != 'skipped' && github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_PR_CONTROL_SKIP_FLEET != '1' && 'cmux-gcp-pr-control-jit-x64' || contains(fromJSON('["blacksmith-2vcpu-ubuntu-2404","blacksmith-4vcpu-ubuntu-2404"]'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }} # ephemeral-required: trusted pull-request-write token
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: trusted pull-request-write token
     continue-on-error: true
     # 10: the baseline post waits out a rate limit (scripts/ci/visual_baseline.py POST_ROUNDS).
     timeout-minutes: 10
     # gh_budget_wait.sh waits 3600 s by default; a job this short is killed mid-sleep and reads as a cancelled red
     # (cmux#39287's comment job, 2026-11-29). tests/test_ci_gh_wait_within_job_timeout.py checks every such job.
     env:
+      GH_HTTP_DEADLINE_S: "540"  # gh_http gives up loudly before timeout-minutes
       GH_BUDGET_WAIT_MAX_SECONDS: '300'
     permissions:
       contents: read

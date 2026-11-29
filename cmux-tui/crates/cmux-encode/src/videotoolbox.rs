@@ -274,6 +274,29 @@ fn power_efficiency(env: Option<&str>) -> Option<bool> {
     }
 }
 
+/// How many throwaway frames `CMUX_RD_VT_KEEPWARM` asks [`VideoToolbox::prepare`] to encode:
+/// `1` the default warm-up, a number that many (capped), anything else (or unset) none.
+fn keepwarm_frames(env: Option<&str>) -> u32 {
+    match env.map(str::trim) {
+        Some("1") => KEEPWARM_FRAMES,
+        Some(n) => n.parse::<u32>().map_or(0, |n| n.min(KEEPWARM_MAX_FRAMES)),
+        None => 0,
+    }
+}
+
+/// The idle threshold `CMUX_RD_VT_REWARM_IDLE_MS` asks [`H264Encoder::rewarm_if_idle`] to keep
+/// (ms, 1 to [`REWARM_IDLE_MAX_MS`]); anything else (or unset) none, which leaves it off.
+fn rewarm_idle_ms(env: Option<&str>) -> Option<u32> {
+    env.and_then(|v| v.trim().parse::<u32>().ok())
+        .filter(|ms| (1..=REWARM_IDLE_MAX_MS).contains(ms))
+}
+
+const REWARM_IDLE_MAX_MS: u32 = 10_000;
+
+/// The warm-up's length: the r12 pair runs settled about 10 frames after a keyframe.
+const KEEPWARM_FRAMES: u32 = 12;
+const KEEPWARM_MAX_FRAMES: u32 = 60;
+
 fn guard_enabled(env: Option<&str>) -> bool {
     env.map(str::trim) != Some("off")
 }
@@ -361,6 +384,16 @@ pub struct VideoToolbox {
     session_low_latency: bool,
     /// Why the last frame was an IDR nobody asked for (see [`H264Encoder::idr_cause`]).
     idr_cause: Option<&'static str>,
+    /// The warm-up in [`VideoToolbox::prepare`] encoded frames nobody saw: the next real frame
+    /// is an IDR, so the viewer's stream starts on a keyframe as before.
+    idr_after_warmup: bool,
+    /// Re-warm after an idle gap (`CMUX_RD_VT_REWARM_IDLE_MS`): the threshold, `None` off.
+    rewarm_idle: Option<std::time::Duration>,
+    /// When the last frame was encoded and its pts, for [`H264Encoder::rewarm_if_idle`].
+    last_encode: Option<(std::time::Instant, i64)>,
+    /// The last frame came from `pixel_buffer` (the I420 path), so a repeat of it is the same
+    /// picture; a surface frame's picture is not kept, so it is not repeated.
+    last_from_pixel_buffer: bool,
 }
 
 // SAFETY: the session and buffer are used from one thread at a time (the media loop).
@@ -703,6 +736,11 @@ impl VideoToolbox {
             applied_min_qp: NO_MIN_QP,
             last_guarded_pts: None,
             session_low_latency: true,
+            idr_after_warmup: false,
+            rewarm_idle: rewarm_idle_ms(std::env::var("CMUX_RD_VT_REWARM_IDLE_MS").ok().as_deref())
+                .map(|ms| std::time::Duration::from_millis(u64::from(ms))),
+            last_encode: None,
+            last_from_pixel_buffer: false,
         };
         this.apply_bitrate(this.kbps);
         Ok(this)
@@ -753,7 +791,32 @@ impl VideoToolbox {
         self.ensure_session(self.width, self.height)?;
         // SAFETY: preparing our live session; it has no frame in flight.
         let _ = unsafe { VTCompressionSessionPrepareToEncodeFrames(self.session) };
+        self.warm_up(keepwarm_frames(std::env::var("CMUX_RD_VT_KEEPWARM").ok().as_deref()));
         Ok(())
+    }
+
+    /// Keep-warm, for a measurement only (`CMUX_RD_VT_KEEPWARM`): encodes `frames` throwaway
+    /// frames, a keyframe and the frames after it, before the viewer's first frame, and drops
+    /// their output. The r12 pair runs' encode tail is the ~10 frames after a keyframe (10-11 ms
+    /// against 6-7 ms); this pays that settling during the handshake instead of on the first key
+    /// presses. The next real frame is an IDR. It moves the settling off the presses, it does not
+    /// remove it: a keyframe the viewer asks for mid-stream still settles.
+    fn warm_up(&mut self, frames: u32) {
+        if frames == 0 {
+            return;
+        }
+        let interval_us = 1_000_000 / i64::from(self.fps.max(1));
+        let pb = self.pixel_buffer;
+        let mut scratch = Vec::new();
+        for i in 0..frames {
+            // Before any capture time (µs since boot), so the real frames' pts stay increasing.
+            let pts = i64::from(i) * interval_us;
+            if self.encode_buffer_at(pb, i == 0, pts, &mut scratch).is_err() {
+                break;
+            }
+        }
+        self.ltr_token = None;
+        self.idr_after_warmup = true;
     }
 
     /// Encodes captured surfaces scaled down to `size` (the resolution ladder's picture,
@@ -1033,7 +1096,29 @@ impl H264Encoder for VideoToolbox {
         self.fill(pic)?;
         let pb = self.pixel_buffer;
         self.idr_cause = (resized && !force_idr).then_some("resize");
-        self.encode_buffer(pb, force_idr || resized, pts, out)
+        let r = self.encode_buffer(pb, force_idr || resized, pts, out);
+        self.last_from_pixel_buffer = true;
+        r
+    }
+
+    /// The idle-gap tail (r12k: 3024x1964 at a 150 ms gap, p95 47 ms unset, 24 ms with the
+    /// keep-warm, against 14 ms back to back) is the encoder idling between presses. This keeps
+    /// it from idling: while no picture comes, a repeat of the last picture every threshold, no
+    /// damage, so it is a small P-frame the caller sends. The press then lands on an encoder that
+    /// encoded within the threshold.
+    fn rewarm_if_idle(&mut self, out: &mut Vec<u8>) -> Res<bool> {
+        let (Some(idle), Some((at, pts))) = (self.rewarm_idle, self.last_encode) else {
+            return Ok(false);
+        };
+        if !self.last_from_pixel_buffer || at.elapsed() < idle {
+            return Ok(false);
+        }
+        // Just after the last frame, so the next real frame's pts stays increasing.
+        let pb = self.pixel_buffer;
+        self.changed_next = Some(0);
+        self.encode_buffer(pb, false, pts + 1, out)?;
+        self.idr_cause = None;
+        Ok(!out.is_empty())
     }
 
     fn set_bitrate(&mut self, kbps: u32) {
@@ -1082,6 +1167,11 @@ impl VideoToolbox {
         self.ltr_token = None;
         if let Ok(mut o) = self.out.lock() {
             *o = Output::default();
+        }
+        // The first real frame after a keep-warm warm-up is the viewer's keyframe.
+        if std::mem::take(&mut self.idr_after_warmup) && !force_idr {
+            self.idr_cause = Some("warmup");
+            return self.encode_buffer(pixel_buffer, true, pts, out);
         }
         // Ultra's keyframe: this frame alone with a high floor, then back. VideoToolbox does not
         // hold an IDR to DataRateLimits (the fleet sweep's 1080p keyframes ran 2.4 MB on text and
@@ -1134,6 +1224,9 @@ impl VideoToolbox {
             self.apply_min_qp(floor);
         }
         let result = self.encode_buffer_at(pixel_buffer, force_idr, pts, out);
+        if result.is_ok() {
+            self.last_encode = Some((std::time::Instant::now(), pts));
+        }
         if refine {
             self.apply_bitrate(self.kbps);
         }

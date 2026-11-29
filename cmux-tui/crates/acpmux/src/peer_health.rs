@@ -96,6 +96,9 @@ pub(crate) fn trim(v: Value) -> Value {
         "network",
         // AutoCloud enrollment: the placer's enrolled tier (`autocloud_enroll.rs`).
         "autoCloud",
+        // Which harness a start from another machine cannot sign in with here: the pick leaves
+        // the host out of such a start (`placement::claude_signin_refusal`).
+        "signIn",
     ] {
         if let Some(x) = v.get(key).filter(|x| !x.is_null()) {
             out.insert(key.to_owned(), x.clone());

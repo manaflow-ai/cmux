@@ -1475,6 +1475,89 @@ def rig_paths(root):
     return root, os.path.join(root, "bin"), os.path.join(root, "state")
 
 
+def peer_relay_target(to):
+    """The viewer half's peer-serve URL a relay may forward to: http://IPv4:port on a private address."""
+    m = re.fullmatch(r"http://(\d{1,3}(?:\.\d{1,3}){3}):(\d{1,5})/?", to or "")
+    if not m or not 0 < int(m.group(2)) < 65536:
+        raise ValueError(f"peer_relay: to= is http://IPv4:port, not {to!r}")
+    ip = ipaddress.ip_address(m.group(1))
+    if not (ip.is_private or ip.is_loopback):
+        raise ValueError(f"peer_relay: {ip} is not a LAN address")
+    return f"http://{ip}:{int(m.group(2))}"
+
+
+def start_peer_relay(procs, state, to):
+    """Start `peer-relay` as the rig's child, so its LAN socket carries the launcher app's Local Network
+    grant (the step's own python gets EHOSTUNREACH under macOS Local Network privacy: 2026-11-29, a pair host
+    half "SSVP peer ... [Errno 65] No route to host" while the viewer half served). Reply with its port."""
+    target = peer_relay_target(to)
+    port_file = os.path.join(state, "relay.port")
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(port_file)
+    log = open(os.path.join(state, "relay.log"), "w")
+    procs["peer_relay"] = p = subprocess.Popen(
+        [sys.executable, "-I", os.path.abspath(__file__), "peer-relay", "--to", target, "--port-file", port_file],
+        stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+    log.close()
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        with contextlib.suppress(OSError, ValueError):
+            return {"ok": True, "port": int(open(port_file).read()), "to": target,
+                    "localnet": localnet_probe(target.split("//")[1].split(":")[0])}
+        if p.poll() is not None:
+            break
+        time.sleep(0.05)
+    return {"ok": False, "error": "peer-relay did not start: " + open(os.path.join(state, "relay.log")).read()[-400:]}
+
+
+def cmd_peer_relay(args):
+    """Forward POST /run and /done on 127.0.0.1 to the viewer half's peer-serve (--to), from this process: the
+    rig starts it inside CmuxScreenEvalLauncher.app so the LAN dial has that app's Local Network grant. An
+    upstream connect error answers 502 with its text (PeerRemote retries it; the pair script counts Errno 65)."""
+    import http.server
+    import urllib.error
+    import urllib.request
+    target = peer_relay_target(args.to)
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def reply(self, code, data, ctype="application/json"):
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_POST(self):
+            if self.path not in ("/run", "/done"):
+                self.reply(404, b"{}")
+                return
+            body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            timeout = 40.0
+            with contextlib.suppress(ValueError, TypeError, AttributeError):
+                timeout = float(json.loads(body or b"{}").get("timeout") or 120) + 30
+            headers = {k: self.headers[k] for k in ("X-Eval-Token", "Content-Type") if self.headers.get(k)}
+            req = urllib.request.Request(target + self.path, data=body, method="POST", headers=headers)
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    self.reply(resp.status, resp.read(), resp.headers.get("Content-Type") or "application/json")
+            except urllib.error.HTTPError as e:
+                self.reply(e.code, e.read() or b"{}")
+            except OSError as e:
+                self.reply(502, json.dumps({"relay": f"{target}: {e!r}"}).encode())
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    tmp = args.port_file + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(str(server.server_address[1]))
+    os.replace(tmp, args.port_file)
+    print(f"peer-relay: 127.0.0.1:{server.server_address[1]} -> {target}", flush=True)
+    server.serve_forever()
+
+
 def cmd_rig(args):
     root, bindir, state = rig_paths(args.root)
     os.makedirs(state, exist_ok=True)
@@ -1528,6 +1611,9 @@ def cmd_rig(args):
                 reply["pid"] = os.getpid()
             elif cmd == "localnet":
                 reply["localnet"] = localnet_probe(req.get("to") if isinstance(req.get("to"), str) else None)
+            elif cmd == "peer_relay":
+                stop("peer_relay")
+                reply = start_peer_relay(procs, state, req.get("to"))
             elif cmd == "marker":
                 stop("marker")
                 flags = [x for x in req.get("flags", []) if x in MARKER_FLAGS]
@@ -2506,7 +2592,13 @@ class PeerRemote(SpoolRemote):
                     res = json.loads(resp.read())
                 break
             except urllib.error.HTTPError as e:
-                raise RuntimeError(f"{self.name}: peer refused {cmd[:80]}: HTTP {e.code}") from None
+                if e.code != 502:
+                    raise RuntimeError(f"{self.name}: peer refused {cmd[:80]}: HTTP {e.code}") from None
+                # peer-relay could not reach the viewer half: the connection, like OSError below
+                err = e.read().decode(errors="replace")[-300:]
+                if attempt == 3:
+                    raise RuntimeError(f"{self.name}: peer via {self.url} unreachable: {err}") from None
+                time.sleep(2 * (attempt + 1))
             except OSError as e:  # the connection, not the command: it never ran
                 if attempt == 3:
                     raise RuntimeError(f"{self.name}: peer at {self.url} unreachable: {e!r}") from None
@@ -4140,6 +4232,10 @@ def build_parser():
                     default=int(os.environ.get("CMUX_PEER_FIRST_CONTACT_S") or 600),
                     help="exit 3 when no accepted request arrives in this many seconds (0: off)")
     ps.set_defaults(fn=cmd_peer_serve)
+    pr = sub.add_parser("peer-relay", help="the rig's child: forward /run and /done on 127.0.0.1 to peer-serve")
+    pr.add_argument("--to", required=True, help="http://VIEWER_LAN_IP:PORT")
+    pr.add_argument("--port-file", required=True)
+    pr.set_defaults(fn=cmd_peer_relay)
     ln = sub.add_parser("localnet-probe", help="whether this process may send UDP to a LAN address (JSON)")
     ln.add_argument("--to", help="the LAN address (default: the gateway)")
     ln.set_defaults(fn=cmd_localnet_probe)

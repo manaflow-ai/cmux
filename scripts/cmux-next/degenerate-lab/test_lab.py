@@ -182,6 +182,51 @@ class Jobs(unittest.TestCase):
             self.assertTrue((t / "out" / "summary.md").exists())
 
 
+
+done_today = load("done_today")
+
+
+class DoneToday(unittest.TestCase):
+    KEY = "cmux-next-degenerate-lab-2026-11-28"
+
+    def art(self, **kw):
+        a = {"name": self.KEY, "expired": False, "workflow_run": {"head_branch": "nightly-next"}}
+        a.update(kw)
+        return a
+
+    def test_tonights_nightly_artifact_counts(self):
+        self.assertTrue(done_today.done({"artifacts": [self.art()]}, self.KEY))
+
+    def test_another_day_branch_or_expired_does_not(self):
+        for a in (self.art(name="cmux-next-degenerate-lab-2026-11-27"), self.art(workflow_run={"head_branch": "lane/x"}),
+                  self.art(expired=True)):
+            self.assertFalse(done_today.done({"artifacts": [a]}, self.KEY), a)
+        self.assertFalse(done_today.done({}, self.KEY))
+
+    def test_cli_reads_a_bad_listing_as_not_done(self):
+        r = subprocess.run([sys.executable, "-I", str(HERE / "done_today.py"), self.KEY], input="not json",
+                           capture_output=True, text=True, check=True)
+        self.assertEqual(r.stdout.strip(), "false")
+
+    def test_marking_run_is_the_newest_nightly_marker(self):
+        listing = {"artifacts": [
+            self.art(created_at="2026-11-29T00:50:00Z", workflow_run={"head_branch": "nightly-next", "id": 1}),
+            self.art(created_at="2026-11-29T02:24:00Z", workflow_run={"head_branch": "nightly-next", "id": 2}),
+            self.art(created_at="2026-11-29T03:00:00Z", workflow_run={"head_branch": "lane/x", "id": 3}),
+            self.art(created_at="2026-11-29T03:00:00Z", expired=True, workflow_run={"head_branch": "nightly-next", "id": 4}),
+        ]}
+        self.assertEqual(done_today.marking_run(listing, self.KEY), 2)
+        self.assertIsNone(done_today.marking_run({"artifacts": [self.art()]}, self.KEY))
+
+    def test_cli_run_id(self):
+        listing = json.dumps({"artifacts": [self.art(workflow_run={"head_branch": "nightly-next", "id": 46207768846})]})
+        cmd = [sys.executable, "-I", str(HERE / "done_today.py"), self.KEY, "--run-id"]
+        r = subprocess.run(cmd, input=listing, capture_output=True, text=True, check=True)
+        self.assertEqual(r.stdout.strip(), "46207768846")
+        r = subprocess.run(cmd, input="not json", capture_output=True, text=True, check=True)
+        self.assertEqual(r.stdout.strip(), "")
+
+
 class PrivateTmp(unittest.TestCase):
     """The TMPDIR the store takes: a workspace under another user's home moves it to /tmp (run 46117643851)."""
 

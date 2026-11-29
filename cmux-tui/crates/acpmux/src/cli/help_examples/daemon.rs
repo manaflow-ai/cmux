@@ -59,6 +59,29 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "daemon expect-relaunch",
+        &[
+            (
+                "Before an update quits the app: wait up to 60 s for it to relaunch",
+                "acpmux daemon expect-relaunch",
+            ),
+            (
+                "Wait up to two minutes, with a reason for the log",
+                "acpmux daemon expect-relaunch --within 120 --reason 'a nightly update'",
+            ),
+        ],
+    ),
+    (
+        "daemon lifecycle",
+        &[
+            (
+                "List the chats a lifecycle pass would take, and why the rest stay",
+                "acpmux daemon lifecycle --dry-run",
+            ),
+            ("Run one lifecycle pass now", "acpmux daemon lifecycle"),
+        ],
+    ),
+    (
         "daemon transcript-offload",
         &[
             ("What a pass would copy and remove", "acpmux daemon transcript-offload --dry-run"),
@@ -67,6 +90,29 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
                 "acpmux daemon transcript-offload --older-than-days 30",
             ),
             ("Bring every transcript back", "acpmux daemon transcript-offload --restore-all"),
+        ],
+    ),
+    (
+        "daemon expect-relaunch",
+        &[
+            (
+                "Before an update quits the app: wait up to 60 s for it",
+                "acpmux daemon expect-relaunch",
+            ),
+            (
+                "Wait up to two minutes, with a reason for the log",
+                "acpmux daemon expect-relaunch --within 120 --reason 'nightly update'",
+            ),
+        ],
+    ),
+    (
+        "daemon lifecycle",
+        &[
+            ("Run one lifecycle pass now", "acpmux daemon lifecycle"),
+            (
+                "List the chats a pass would take, and why the rest stay",
+                "acpmux daemon lifecycle --dry-run",
+            ),
         ],
     ),
     (
