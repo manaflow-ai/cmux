@@ -2,10 +2,11 @@
 //! Each op takes a JSON object and answers one; keys are camelCase.
 
 use crate::demand;
-use crate::paste;
-use crate::quality::{self, Quality, Rect};
-use crate::session;
-use crate::wire::{self, ScreenHostMessage, ScreenInput, SourceState};
+use crate::geometry::Size;
+use crate::stream::paste;
+use crate::stream::quality::{self, Quality, Rect};
+use crate::stream::session;
+use crate::stream::wire::{self, PasteImageOutcome, ScreenHostMessage, ScreenInput, SourceState};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::Deserialize;
@@ -229,8 +230,8 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
         }
         "fit" => {
             let r: FitRequest = parse(request)?;
-            let (width, height) = demand::fit(r.width, r.height, r.cap);
-            json!({ "width": width, "height": height })
+            let size = demand::fit(Size { w: r.width, h: r.height }, r.cap);
+            json!({ "width": size.w, "height": size.h })
         }
         "rung" => {
             #[derive(Deserialize)]
@@ -269,6 +270,17 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
                 .map(|q| json!({ "id": q.as_str(), "title": q.title() }))
                 .collect();
             json!({ "qualities": list })
+        }
+        "paste_image" => {
+            #[derive(Deserialize)]
+            struct PasteImageRequest {
+                outcome: String,
+                #[serde(default)]
+                id: Option<String>,
+            }
+            let r: PasteImageRequest = parse(request)?;
+            let outcome = PasteImageOutcome::parse(&r.outcome).ok_or(OpError::Invalid)?;
+            json!({ "text": ScreenHostMessage::paste_image(outcome, r.id).encode() })
         }
         "encoding_name" => {
             #[derive(Deserialize)]
