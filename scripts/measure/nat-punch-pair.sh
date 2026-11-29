@@ -94,7 +94,8 @@ pair() {
   local t0; t0=$(python3 -I -c 'import time; print(int(time.time()) + 3)')
   side() { S ip netns exec "$1" env PUNCH_PAIR="$2 $6 $n $t0 $3 $7" "$bin" --ignored --exact \
     "$test" --nocapture --test-threads 1 >"$5.log" 2>&1 || true
-    grep '^{"role"' "$5.log" | sed "s/^{/{\"class\":\"$4\",/" >"$5" || true; }
+    # -o: the first row shares its line with libtest's "test NAME ... ".
+    grep -o '{"role":[^}]*}' "$5.log" | sed "s/^{/{\"class\":\"$4\",/" >"$5" || true; }
   side "$2" dial "$3" "$1" "$work/d" "$6" "$7" & side "$4" answer "$5" "$1" "$work/a" "$6" "$7" &
   wait
   # A side that printed fewer rows than punches ran wrong (the test missing, a panic, a namespace): stop with its

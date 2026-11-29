@@ -690,10 +690,15 @@ async fn punch_pair_side() {
                 end => (end, how),
             }
         } else {
-            let o = opened.await;
-            match o {
-                Some((t, _)) => (Some(t), "connect"),
-                None => (serving.await.ok().flatten(), "accepted"),
+            // Whichever comes first, as the carrier does: its own connect, or the listener's
+            // responder end, which serve_offer hands to Incoming at once, never after the window.
+            let mut serving = serving;
+            tokio::select! {
+                o = opened => match o {
+                    Some((t, _)) => (Some(t), "connect"),
+                    None => ((&mut serving).await.ok().flatten(), "accepted"),
+                },
+                Ok(Some(t)) = &mut serving => (Some(t), "accepted"),
             }
         };
         let met = match end {
