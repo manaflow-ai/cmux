@@ -78,6 +78,23 @@ struct CloudUnknownMachineConfirmTests {
         #expect(services.machines.session("vm-old") == nil)
     }
 
+    /// The CLI's `cloud exec` believes "gone" only from the Cloud record: the refusal carries what the record said.
+    @Test func aRecordConfirmedRefusalCarriesTheRecordStatusToTheCLI() async {
+        // The control socket answers a coded failure with its code and `details` in the error's data.
+        let reads: [(String, @MainActor (String) async throws -> CloudMachine)] = [
+            ("not_found", { _ in throw Self.notFound }),
+            ("destroyed", { id in CloudMachine(id: id, status: .destroyed, displayName: "Old VM") }),
+        ]
+        for (status, read) in reads {
+            let services = MachineIconTests.services()
+            services.cloud.confirm.recordReader = read
+            let failure = await Self.run(services, id: "vm-said").failure
+            #expect(failure?.refusal == .notFound && failure?.code == "not_found", "\(status): still not_found")
+            #expect(failure?.message == CloudStrings.unknownMachine("vm-said"))
+            #expect(failure?.details == ["confirmed_by": "cloud_api", "record_status": status])
+        }
+    }
+
     @Test func anUnreadRecordIsNotCalledUnknown() async {
         let services = MachineIconTests.services()
         services.cloud.confirm.recordReader = { _ in throw Transient() }
