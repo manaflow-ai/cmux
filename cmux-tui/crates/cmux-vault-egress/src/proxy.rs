@@ -164,7 +164,11 @@ async fn connect(
     let Some((host, port)) = target(&req) else {
         return Ok(status(StatusCode::BAD_REQUEST, "invalid CONNECT target\n"));
     };
-    let intercept = dns_name(&host) && (config.policy)().intercepts(&host, port);
+    // A held host is intercepted even while the policy has no credential for it: a blind tunnel
+    // would carry the agent's unfilled placeholder to the hub, which answers 401 (lane VMs
+    // 2026-11-29 02:08Z). Intercepted, the request waits for the credential ([`Hold`]).
+    let intercept =
+        dns_name(&host) && ((config.policy)().intercepts(&host, port) || config.holds(&host, port));
     // A held host unreachable now is still accepted: its requests wait for it ([`Hold`]).
     let held = intercept && config.holds(&host, port);
     let upstream = match open(&config.resolver, &host, port, intercept).await {
