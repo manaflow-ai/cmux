@@ -416,6 +416,61 @@ final class FeedShiftProbe {
         return against
     }
 
+    // MARK: Stacks: who moved the list while it looked at rest
+
+    /// Stacks of what moved the list at rest, newest last: each offset set that is not the list's own
+    /// correction, and each content height change made outside the list's controller (a layout the
+    /// table did on its own). At most `stackCap` of each, so the first ones of a run are kept. They go
+    /// to the list's trace (its accessibility value) after `stackMarker`, which the UI test attaches.
+    private var offsetStacks: [String] = []
+    private var sizeStacks: [String] = []
+    private static let stackCap = 12
+    static let stackMarker = "\n--- stacks\n"
+
+    /// The stacks for the list's trace ("" when none).
+    var stackText: String {
+        let all = offsetStacks + sizeStacks
+        return all.isEmpty ? "" : Self.stackMarker + all.joined(separator: "\n")
+    }
+
+    /// The table's offset was set (`FeedCollectionView.contentOffset`).
+    func offsetSet(from old: CGFloat, to new: CGFloat, in table: UITableView) {
+        guard measuring, !isCorrecting, abs(new - old) > 0.5, !table.isTracking, !table.isDecelerating,
+              offsetStacks.count < Self.stackCap else { return }
+        guard let frames = stackFrames() else { return }
+        offsetStacks.append(stackLine(String(format: "offset %+.1f to %.1f", new - old, new), frames))
+        publishStacks()
+    }
+
+    /// The table's content height changed (`FeedCollectionView.contentSize`).
+    func sizeSet(from old: CGFloat, to new: CGFloat, in table: UITableView) {
+        guard measuring, abs(new - old) > 0.5, !table.isTracking, !table.isDecelerating,
+              sizeStacks.count < Self.stackCap, let frames = stackFrames(),
+              !frames.contains(where: { $0.contains("FeedListController") }) else { return }
+        sizeStacks.append(stackLine(String(format: "size %+.1f to %.1f", new - old, new), frames))
+        publishStacks()
+    }
+
+    /// This thread's stack below the probe and the table's setter: "module symbol" per frame.
+    private func stackFrames() -> [String]? {
+        let frames = Thread.callStackSymbols.dropFirst(3).prefix(30).map { line -> String in
+            // "N  Module  0xADDR  symbol + offset"
+            let parts = line.split(separator: " ", omittingEmptySubsequences: true)
+            return parts.count > 3 ? "\(parts[1]) \(parts[3...].joined(separator: " "))" : line
+        }
+        return frames.isEmpty ? nil : Array(frames)
+    }
+
+    private func stackLine(_ what: String, _ frames: [String]) -> String {
+        String(format: "%.2f ", CACurrentMediaTime() - startedAt) + what + " | " + frames.joined(separator: " | ")
+    }
+
+    private func publishStacks() {
+        guard let table else { return }
+        let trace = (table.accessibilityValue ?? "").components(separatedBy: Self.stackMarker).first ?? ""
+        table.accessibilityValue = trace + stackText
+    }
+
     private func note(_ line: String) {
         notes.append(String(format: "%.2f ", CACurrentMediaTime() - startedAt) + line)
         if notes.count > 30 { notes.removeFirst(notes.count - 30) }

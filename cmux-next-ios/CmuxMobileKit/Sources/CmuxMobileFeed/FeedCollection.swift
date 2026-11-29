@@ -127,6 +127,17 @@ final class FeedCollectionView: UITableView {
         super.layoutSubviews()
         #endif
     }
+
+    #if DEBUG
+    // The shift probe's stacks: who set the offset or the content height while the list was at rest.
+    override var contentOffset: CGPoint {
+        didSet { FeedShiftProbe.shared.offsetSet(from: oldValue.y, to: contentOffset.y, in: self) }
+    }
+
+    override var contentSize: CGSize {
+        didSet { FeedShiftProbe.shared.sizeSet(from: oldValue.height, to: contentSize.height, in: self) }
+    }
+    #endif
 }
 
 @MainActor
@@ -1318,7 +1329,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         #if DEBUG
         jumpTrace.append(String(format: "%.2f ", CACurrentMediaTime()) + line())
         if jumpTrace.count > 40 { jumpTrace.removeFirst(jumpTrace.count - 40) }
-        collectionView?.accessibilityValue = jumpTrace.joined(separator: "\n")
+        // The shift probe's stacks stay after the trace (FeedArrivalShiftUITests attaches both).
+        collectionView?.accessibilityValue = jumpTrace.joined(separator: "\n") + FeedShiftProbe.shared.stackText
         #endif
     }
 
