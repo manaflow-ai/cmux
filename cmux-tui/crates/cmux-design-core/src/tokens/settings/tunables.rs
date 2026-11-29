@@ -536,8 +536,12 @@ impl MetricTunable {
 /// `CardMaterial.defaultMinimumOpacity`.
 pub const CARD_DEFAULT_MINIMUM_OPACITY: f64 = 0.9;
 
-/// `ChromeTunables.points(...)`'s fixed numbers: `(name, section, label, help, default, range, step)`.
-pub const CHROME_POINTS: [(&str, &str, &str, &str, f64, (f64, f64), f64); 10] = [
+/// One `ChromeTunables.points(...)` row: `(name, section, label, help, default, range, step)`.
+pub type ChromePoint =
+    (&'static str, &'static str, &'static str, &'static str, f64, (f64, f64), f64);
+
+/// `ChromeTunables.points(...)`'s fixed numbers.
+pub const CHROME_POINTS: [ChromePoint; 10] = [
     ("space1", "shape", "Space 1", "Smallest grid step.", 2.0, (0.0, 8.0), 0.5),
     ("space2", "shape", "Space 2", "Grid step 2.", 4.0, (0.0, 12.0), 0.5),
     ("space3", "shape", "Space 3", "Grid step 3.", 6.0, (0.0, 16.0), 0.5),
