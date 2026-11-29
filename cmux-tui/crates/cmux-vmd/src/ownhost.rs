@@ -422,7 +422,7 @@ impl OwnHost {
         let slot = Slot { n: slot };
         crate::net::apply_edge(&slot).await?;
         let host = Arc::downgrade(&self.host);
-        let alive: Arc<dyn Fn(&str, u16) -> bool + Send + Sync> = Arc::new(move |vm, n| {
+        let alive: edge::Alive = Arc::new(move |vm, n| {
             host.upgrade().is_some_and(|h| h.get(vm).is_ok_and(|m| m.slot == n))
         });
         edge.listen(vm, &slot, alive).await

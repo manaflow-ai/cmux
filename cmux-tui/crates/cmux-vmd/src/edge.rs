@@ -45,6 +45,12 @@ use cmux_vault_egress::Authority;
 
 use crate::net::{GATEWAY_IP, Slot};
 
+/// Whether VM `vm` still holds slot `n`: a listener stops serving once it does not.
+pub type Alive = Arc<dyn Fn(&str, u16) -> bool + Send + Sync>;
+
+/// One guest connection's kept upstream: the authority it dials and its sender.
+type Upstream = Arc<tokio::sync::Mutex<Option<(String, SendRequest<Incoming>)>>>;
+
 /// The host-side port each VM's edge listener takes on its slot's veth address.
 pub const EDGE_PORT: u16 = 15443;
 /// The guest port that reaches the proxy (on the gateway address).
@@ -296,7 +302,7 @@ pub fn load_or_make_ca(dir: &Path) -> Result<Authority> {
         match Authority::from_kept_named(CA_NAME, &key, &cert) {
             Ok(ca) => return Ok(ca),
             Err(why) => {
-                eprintln!("cmux-vmd: edge CA not reused ({}); making a new one", why.code())
+                eprintln!("cmux-vmd: edge CA not reused ({}); making a new one", why.code());
             }
         }
     }
@@ -474,12 +480,7 @@ impl Edge {
 
     /// Start `vm`'s listener on `slot` (replacing any listener the slot had). `alive` says whether
     /// the VM still holds the slot; once it does not, the listener ends.
-    pub async fn listen(
-        self: &Arc<Self>,
-        vm: &str,
-        slot: &Slot,
-        alive: Arc<dyn Fn(&str, u16) -> bool + Send + Sync>,
-    ) -> Result<()> {
+    pub async fn listen(self: &Arc<Self>, vm: &str, slot: &Slot, alive: Alive) -> Result<()> {
         let addr: Ipv4Addr = slot.host_ip().parse()?;
         if let Some((_, old)) =
             self.listeners.lock().unwrap_or_else(|p| p.into_inner()).remove(&slot.n)
@@ -498,13 +499,7 @@ impl Edge {
         Ok(())
     }
 
-    async fn accept(
-        self: Arc<Self>,
-        vm: String,
-        slot: Slot,
-        listener: TcpListener,
-        alive: Arc<dyn Fn(&str, u16) -> bool + Send + Sync>,
-    ) {
+    async fn accept(self: Arc<Self>, vm: String, slot: Slot, listener: TcpListener, alive: Alive) {
         let permits = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
         loop {
             let (tcp, peer) = match listener.accept().await {
@@ -549,8 +544,7 @@ impl Edge {
         let Ok(Ok(tls)) = tokio::time::timeout(TLS_TIMEOUT, start.into_stream(config)).await else {
             return;
         };
-        let upstream: Arc<tokio::sync::Mutex<Option<(String, SendRequest<Incoming>)>>> =
-            Arc::default();
+        let upstream: Upstream = Arc::default();
         let edge = Arc::clone(&self);
         let service = service_fn(move |req| {
             let (edge, vm, sni, upstream) =
