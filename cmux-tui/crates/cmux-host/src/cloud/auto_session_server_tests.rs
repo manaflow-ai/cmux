@@ -262,10 +262,10 @@ fn a_pause_answers_the_held_wait_and_sends_no_wait_until_the_resume() {
     let (fake, gate) = gated();
     let made = fake.clone();
     server.bound(MACHINE, move || Ok(client(made.clone())));
-    // An idle client from a renewal, and a wait held at the store.
-    assert_eq!(ask(&path, &lease())["ok"], true);
+    // A wait held at the store, and an idle client from a renewal made meanwhile.
     let waiting = send_line(&path, &Call::assignments(25_000).to_line());
     gate.entered.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(ask(&path, &lease())["ok"], true);
     let before = PAUSINGS.load(std::sync::atomic::Ordering::SeqCst);
     let started = Instant::now();
     let told = read_reply(send_line(&path, &pausing_line()));
