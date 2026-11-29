@@ -105,9 +105,9 @@ enum BrowserSystemCaptureStatus: Equatable, Sendable {
 
     func requestDevice(_ capture: BrowserSystemCapture) async -> Bool {
         switch capture {
-        case .camera: await AVCaptureDevice.requestAccess(for: .video)
-        case .microphone: await AVCaptureDevice.requestAccess(for: .audio)
-        case .screenRecording: requestScreenRecording()
+        case .camera: return await AVCaptureDevice.requestAccess(for: .video)
+        case .microphone: return await AVCaptureDevice.requestAccess(for: .audio)
+        case .screenRecording: return requestScreenRecording()
         }
     }
 
