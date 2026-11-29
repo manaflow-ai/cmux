@@ -95,14 +95,30 @@ permissions:
 concurrency:
   # A pull request's newer head supersedes its build (pr-router.yml cancels its run too). A push is never held
   # as a whole run: its stages wait in the job-level groups below, so a run's journey never holds the next build.
-  group: cmux-machine-channel-${{ github.event_name == 'push' && format('run-{0}', github.run_id) || github.ref }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
+  group: cmux-machine-channel-${{ github.event_name == 'push' && format('run-{0}', github.run_id) || github.ref }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}${{ github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) && format('-{0}-{1}', github.event.label.name, github.event.pull_request.head.sha) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # CI_POSTMERGE_BATCH (cmuxterm-hq RFD 0200's post-merge row, hq#40428; off unless the repo variable is 'on'):
+  # the channel's build runs on the first feat-cmux-next push of each CI_POSTMERGE_BATCH_MINUTES window (default 30),
+  # not on every push, so merge-to-channel latency grows by up to the window (goal cloud-fix-to-machine; Leo's call).
+  # Unset or any other value: this job is skipped and plan runs exactly as before.
+  postmerge-batch:
+    if: ${{ vars.CI_POSTMERGE_BATCH == 'on' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' }}
+    permissions:
+      actions: read
+    uses: ./.github/workflows/base-coalesce.yml
+    with:
+      key: cmux-machine-channel-postmerge-batch
+      hold_minutes: ${{ fromJSON(vars.CI_POSTMERGE_BATCH_MINUTES || '30') }}
+      run_direct_pushes: true
+
   plan:
     name: does the machine channel need this commit
     # A pull request's router already answered (inputs.build): no runner here.
-    if: ${{ github.repository == 'manaflow-ai/cmux' && (inputs.build || '') == '' }}
+    needs: [postmerge-batch]
+    # !cancelled(): a skipped postmerge-batch (the flag off, a pull request) still runs the plan.
+    if: ${{ !cancelled() && needs.postmerge-batch.outputs.run != 'false' && github.repository == 'manaflow-ai/cmux' && (inputs.build || '') == '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     # A merge waits here for its head's build still running (PR_HEAD_FAST_LANE, at most 25 min).
     timeout-minutes: 30
@@ -183,7 +199,7 @@ jobs:
           print(json.loads(base64.b64decode(json.load(sys.stdin)["payload"]))["commit"])' 2>/dev/null)" || chan=""
           build=true
           if [[ "$chan" =~ ^[0-9a-f]{40}$ && "$chan" != "$GITHUB_SHA" ]]; then
-            scripts/ci/timeout.sh 60 git fetch --no-tags --depth=200 origin "$chan" >/dev/null 2>&1 || true
+            scripts/ci/timeout.sh 60 git fetch --no-recurse-submodules --no-tags --depth=200 origin "$chan" >/dev/null 2>&1 || true
             if git merge-base --is-ancestor "$GITHUB_SHA" "$chan" 2>/dev/null; then
               echo "::notice title=machine channel is ahead::the channel names $chan, a later commit"
               build=false
@@ -385,7 +401,7 @@ jobs:
     # R2 credentials and the channel signing key.
     environment:
       name: artifacts
-      deployment: false
+      deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
     name: point the Cloud machine channel at this commit's x86_64 Linux build
     needs: [plan, build-x86_64, twin-x86_64]
     # One channel writer of this workflow at a time on a push (both points share it); a pull request's run is already one group of its own.
@@ -484,7 +500,7 @@ jobs:
     # R2 credentials and the channel signing key.
     environment:
       name: artifacts
-      deployment: false
+      deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
     name: point the Cloud machine channel at this commit's Linux builds
     needs: [plan, build-x86_64, build-aarch64, point-x86_64, twin-linux]
     # One channel writer of this workflow at a time on a push (both points share it); a pull request's run is already one group of its own.

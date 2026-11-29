@@ -306,7 +306,7 @@ impl Hub {
         eligible: &impl Fn() -> bool,
     ) -> Option<(u64, bool)> {
         let seen = session.last_active.load(Ordering::SeqCst);
-        let census = self.idle_census(child.pid, sidecars).await;
+        let census = self.idle_census(child.pid, sidecars, false).await;
         if !matches!(census, super::idle_census::Census::Clear) {
             self.note_refusal(session, &census);
             return None;
