@@ -349,8 +349,9 @@ fn dispatch_resource_request(
                         .take(limit)
                         .cloned()
                         .map(|mut row| {
-                            let delivery = row["id"]
-                                .as_str()
+                            let delivery = row
+                                .get("id")
+                                .and_then(Value::as_str)
                                 .and_then(|id| NotificationPublicId::parse(id).ok())
                                 .and_then(|id| mux.notification_post(&id))
                                 .and_then(|post| post.delivery);
