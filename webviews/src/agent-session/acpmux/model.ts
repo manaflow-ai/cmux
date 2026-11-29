@@ -2243,6 +2243,16 @@ function openThoughtBody(text: string, width: number): number {
   return height;
 }
 
+/// A notice's row (rows/NoticeRow.tsx, conversation.css `.cv-notice`): the one-line row, and for a long text (an
+/// error's reason) its 20px lines with the row's air around them, so the reason is never cut off.
+function noticeHeight(text: string, width: number): number {
+  const line = toolRowHeight();
+  if (!text) return line;
+  if (openedPrepared.size > 256) openedPrepared.clear();
+  const lines = textHeight(text, Math.max(80, width), openedPrepared, undefined, 20 * chromeScale);
+  return Math.max(line, lines + line - 22 * chromeScale);
+}
+
 /// A shell call the reader opened (`useRowDisclosure`, ToolRow.tsx): the fold's gap over its Shell
 /// card (ShellBlock.tsx, conversation.css `.cv-shell`): 4px above and 8px below it, 12px of padding,
 /// the 20px "Shell" label, the command's 18px lines 8px under it (8px and the rule below them), the
@@ -3753,6 +3763,8 @@ function measuredRowHeight(
   if (row.incoming?.kind === "hidden") return finish(0);
   // A finished step of only quiet thoughts draws nothing (conversation/ThoughtRow.tsx).
   if (onlyQuietThoughts(row)) return finish(0);
+  // A notice is one `.cv-tools` line (rows/NoticeRow.tsx), never Markdown: it wraps a long text on 20px lines.
+  if (row.kind === "notice") return finish(noticeHeight(row.text ?? "", width));
   if (!row.text) return fallbackRowHeight(row, width, beforeFooter, lastTurn, actions, sessionId);
   // A prompt with only attachments in its recorded parts draws them in the strip and no bubble
   // (UserBubble.tsx `inlineAttachmentOnly`), so its text is never measured as a bubble's.

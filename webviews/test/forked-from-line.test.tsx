@@ -10,7 +10,7 @@ import { translatorFor } from "../src/agent-session/acpmux/i18n";
 import { ForkedFromLine, forkedFromParts } from "../src/agent-session/acpmux/conversation/ForkedFromLine";
 import { NoticeRow } from "../src/agent-session/acpmux/rows/NoticeRow";
 import { SubsessionContext, SubsessionStore } from "../src/agent-session/acpmux/subagents/subsessions";
-import { type AcpmuxRow, gridMark, isStatusRow } from "../src/agent-session/acpmux/model";
+import { type AcpmuxRow, gridMark, isStatusRow, layoutConversation } from "../src/agent-session/acpmux/model";
 import { MARK_STATUS, transcriptGap } from "../src/agent-session/acpmux/transcriptGrid";
 
 const t = translatorFor("en");
@@ -133,4 +133,19 @@ test("a fork's notice lines draw as one-line rows, flush under the reply's foote
   expect(transcriptGap(gridMark(footer, undefined), gridMark(forked, footer))).toBe(0);
   expect(transcriptGap(gridMark(forked, footer), gridMark(note, forked))).toBe(0);
   expect(gridMark(note, forked)).toBe(MARK_STATUS);
+});
+
+// Review: the model measured a notice as Markdown (22.75 for a short one, hundreds of pixels for a long one)
+// where the row draws one 32px line, or a long text's 20px lines with the row's air.
+test("the layout gives a notice its drawn row's height: one line, or a long text's lines", () => {
+  const short = { id: "n1", version: 1, at: 0, kind: "notice", text: t("notice.forkFromTranscript") } as AcpmuxRow;
+  const long = {
+    ...short,
+    id: "n2",
+    text: `Could not start the fork: ${"the harness refused the resume. ".repeat(12)}`,
+  };
+  const [one, wrapped] = layoutConversation([short, long], 520).heights;
+  expect(one).toBe(32);
+  expect(wrapped).toBeGreaterThan(32);
+  expect((wrapped! - 10) % 20).toBe(0);
 });
