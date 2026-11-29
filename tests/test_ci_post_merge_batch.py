@@ -2125,17 +2125,10 @@ class PerTestRedTest(unittest.TestCase):
 
     def test_an_unreadable_log_is_none(self) -> None:
         failed = lambda argv, **kw: subprocess.CompletedProcess(argv, 1, b"", b"HTTP 410")
-        with mock.patch.object(pmb, "read_tokens", return_value=[""]), \
-                mock.patch.dict(os.environ, {"CMUX_GLAEDA_GH": ""}):
+        with mock.patch.object(pmb, "read_tokens", return_value=[""]):
             self.assertIsNone(pmb.job_log("o/r", 7, run=failed))
             ok = lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "test result: ok".encode(), b"")
             self.assertEqual(pmb.job_log("o/r", 7, run=ok), "test result: ok")
-
-    def test_a_log_glaeda_gh_kept_costs_no_read(self) -> None:
-        unread = lambda argv, **kw: self.fail(f"read GitHub: {argv}")
-        with mock.patch.object(pmb.glaeda_log_module(), "cached_job_log", return_value="kept log") as kept:
-            self.assertEqual(pmb.job_log("o/r", 7, run=unread), "kept log")
-        kept.assert_called_once_with("o/r", 7)
 
 
 if __name__ == "__main__":

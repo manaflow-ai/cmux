@@ -1045,10 +1045,7 @@ class NothingAfterTheBound(unittest.TestCase):
     100 ms start delay returned 204 against a 50 ms bound. The call now runs on the caller's thread against
     one deadline taken before the name lookup: nothing is sent after it, and no answer past it succeeds."""
 
-    # 0.5 s, not 0.1: on a loaded checks runner (base tier 46236632701; a loaded lane VM too) starting the
-    # lookup thread and resolving 127.0.0.1 took over 0.1 s, so an answer inside the bound timed out. Every case
-    # is relative to BOUND, so each still separates "ended at the bound" from "waited out the slow part".
-    BOUND = 0.5
+    BOUND = 0.1
     ANSWER = b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n"
 
     def serve(self) -> TricklingServer:

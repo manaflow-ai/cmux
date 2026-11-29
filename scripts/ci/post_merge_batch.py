@@ -585,27 +585,8 @@ def test_reds():
     return _TEST_REDS
 
 
-_GLAEDA_LOG = None
-
-
-def glaeda_log_module():
-    """scripts/ci/glaeda_log.py, this host's glaeda-gh job-log cache, loaded by path as test_reds is."""
-    global _GLAEDA_LOG
-    if _GLAEDA_LOG is None:
-        spec = importlib.util.spec_from_file_location("glaeda_log", Path(__file__).with_name("glaeda_log.py"))
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        _GLAEDA_LOG = module
-    return _GLAEDA_LOG
-
-
 def job_log(repo: str, job_id: int, run=subprocess.run) -> str | None:
-    """A finished job's log (plain text, not JSON, so not gh_api), or None when no token can read it. A log this
-    host's glaeda-gh kept costs no API read (glaeda_log.cached_job_log: None in CI, where no glaeda-gh is)."""
-    glaeda_log = glaeda_log_module()
-    kept = glaeda_log.cached_job_log(repo, job_id)
-    if kept is not None:
-        return kept
+    """A finished job's log (plain text, not JSON, so not gh_api), or None when no token can read it."""
     for token in read_tokens():
         env = {**os.environ, "GH_TOKEN": token} if token else None
         out = run(["gh", "api", f"repos/{repo}/actions/jobs/{job_id}/logs"], capture_output=True, env=env)

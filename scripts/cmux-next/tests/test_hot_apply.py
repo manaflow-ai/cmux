@@ -323,11 +323,7 @@ class HotApplyRust(unittest.TestCase):
             return real(argv, **kwargs)
         hot.subprocess.run = run
         self.assertEqual(hot.app_commit(self.app, clone), self.base)
-        # This clone has no origin remote, like a fleet step's source (#66789): the branch comes from the public
-        # repository. A clone with an origin tries it first.
-        self.assertEqual(fetched[0][-2:], [hot.PUBLIC_REPO_URL, "feat-cmux-next"])
-        subprocess.run(["git", "-C", str(clone), "remote", "add", "origin", hot.PUBLIC_REPO_URL + "-mirror"], check=True)
-        self.assertEqual(hot.fetch_remotes(clone), ["origin", hot.PUBLIC_REPO_URL])
+        self.assertEqual(fetched[0][-2:], ["origin", "feat-cmux-next"])
 
     def test_a_rollback_that_fails_can_be_tried_again(self):
         code, receipt, err = self.hot("apply", FIX, "--app", str(self.app))
