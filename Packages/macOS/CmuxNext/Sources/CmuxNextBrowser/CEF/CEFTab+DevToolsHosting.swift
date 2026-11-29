@@ -112,6 +112,13 @@ extension CEFTab {
     /// or nil when the page shows as a plain rectangle. The page window's mask shows the page only
     /// inside it, so a window snapshot paints the page's image only there too: a page scrolled
     /// under Home's docked column stays under it in the image, as on screen.
+    /// Whether the page's pixels show in the window's own layer tree now (``CEFLayerHosting/page``, detached or
+    /// attached): a layer clip over the pane cuts them. False while the page draws in its child window (hosting off,
+    /// refused, or not asked for yet).
+    public var pageDrawsInHostLayer: Bool {
+        host.visibleTab === self && host.hostView.superview === container && host.hostView.layerHosting.page != nil
+    }
+
     public var pageWindowClip: CGPath? {
         guard host.visibleTab === self, host.hostView.superview === container else { return nil }
         return host.hostView.pageClipInWindow
