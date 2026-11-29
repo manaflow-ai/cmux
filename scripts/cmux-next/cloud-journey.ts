@@ -1846,7 +1846,9 @@ export async function runEnsureBench(args: { api: Api; journey: Journey; backend
 export async function failedTurnWhy(exec: Exec, session: string, last: string): Promise<string> {
   const h = await exec(`${GUEST}"$c" acp tail ${shq(session)} 2>&1 | grep -E '"kind":"turn_error"' | tail -1`, 45_000).catch(() => null);
   const why = /"error":"((?:[^"\\]|\\.)*)"/.exec(h?.stdout ?? "")?.[1] ?? "";
-  return (why || last).slice(-300);
+  if (why || last.trim()) return (why || last).slice(-300);
+  // No turn_error and no message: run 46204103686 recorded only "acp wait exit 1: ". Name what the session did record.
+  return `no turn_error recorded; ${await sessionTailFacts(exec, session)}`;
 }
 
 /** A cold claim has no warm receipt, so it uses the same credential transfer after bind. */
@@ -7513,7 +7515,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         if (!session) throw new Error(`started with no session: ${JSON.stringify(reply).slice(0, 200)}`);
         J.firstText.mark("session_ready");
         started = true;
-        return { value: null, detail: `${outcome.detail}; no cwd or model credential on the start` };
+        const split = reservedChat.phaseLine();
+        return { value: null, detail: `${outcome.detail}; no cwd or model credential on the start${split ? `; ${split}` : ""}` };
       }).catch(() => undefined);
       if (!started) {
         reservedChat?.stop();
@@ -7580,7 +7583,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           const reply = memoryCodeword ? await chat.startAttached(agent) : await chat.start(agent);
           const outcome = appStartDetail(reply);
           if (!outcome.ok) throw new Error(outcome.detail);
-          return { value: String(reply?.data?.session ?? ""), detail: outcome.detail };
+          const split = chat.phaseLine();
+          return { value: String(reply?.data?.session ?? ""), detail: split ? `${outcome.detail}; ${split}` : outcome.detail };
         }).catch(() => null);
         if (!memoryCodeword) {
           for (const step of ["send chat", "reply"]) J.skip(step, "--start-via app: the cell judges the app's start");
