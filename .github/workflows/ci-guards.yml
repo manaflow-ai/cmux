@@ -101,6 +101,10 @@ jobs:
         if: ${{ matrix.group == 'preflight' }}
         run: python3 tests/test_build_graph_health.py
 
+      - name: Stopping the fuzz app ends the shells it left in its sandbox
+        if: ${{ matrix.group == 'preflight' }}
+        run: python3 tests/test_fuzz_app_stop_ends_shells.py
+
       - name: Validate CMUX workload profile contract
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_workload_profiles.py
