@@ -1453,12 +1453,16 @@ class KnownVerdictTest(unittest.TestCase):
 
     def test_earlier_verdicts_are_read_instead_of_probed_again(self) -> None:
         # e failed (this run); c passed and d failed earlier: d is the culprit with no new probe.
-        # It is confirmed before any revert: CONFIRM_RUNS more runs at d and at its parent c, all at once.
+        # It is confirmed before any revert: CONFIRM_RUNS more runs at d and at its parent c, staged: the first pair now.
         sent, out = self.judge({"c": "success", "d": "failure"})
+        self.assertEqual(sorted((p.confirm, p.sha, p.good, p.bad) for p in sent),
+                         sorted([("red-1", "d" * 40, "c" * 40, "d" * 40), ("green-1", "c" * 40, "c" * 40, "d" * 40)]))
+        self.assertEqual(out["culprit"], "")
+        with mock.patch.dict(pmb.os.environ, {pmb.CONFIRM_STAGED_ENV: "0"}):
+            sent, out = self.judge({"c": "success", "d": "failure"})  # off: the whole round at once, as before
         self.assertEqual(sorted((p.confirm, p.sha, p.good, p.bad) for p in sent),
                          sorted((f"{side}-{n}", sha * 40, "c" * 40, "d" * 40) for n in range(1, pmb.CONFIRM_RUNS + 1)
                                 for side, sha in (("red", "d"), ("green", "c"))))
-        self.assertEqual(out["culprit"], "")
 
     def test_an_earlier_probe_without_verdict_is_probed_again(self) -> None:
         sent, _ = self.judge({"c": "cancelled"})
@@ -1529,6 +1533,26 @@ class FlakeAwareConfirmTest(unittest.TestCase):
         _, out = self.judge("green-2", "success", {"red-1": ("failure", done), "green-1": ("", "in_progress"), "red-2": ("failure", done)})
         self.assertEqual(out["culprit"], "")
 
+    def test_a_staged_round_starts_its_later_runs_only_once_the_first_pair_agrees(self) -> None:
+        done = "completed"
+        # The first pair disagrees (the parent failed too): a flake, and red-2/green-2 never start.
+        sent, out = self.judge("green-1", "failure", {"red-1": ("failure", done)}, run_id=95)
+        self.assertEqual((sent, out["culprit"]), ([], ""))
+        # The first pair agrees, the rest not started: the newest judge starts red-2 and green-2, no revert yet.
+        sent, out = self.judge("green-1", "success", {"red-1": ("failure", done)}, run_id=95)
+        self.assertEqual((sorted(p.confirm for p in sent), out["culprit"]), (["green-2", "red-2"], ""))
+        self.assertEqual({p.confirm: p.sha for p in sent}, {"red-2": self.culprit, "green-2": self.parent})
+        # Still running first pair: wait, nothing starts.
+        sent, out = self.judge("red-1", "failure", {"green-1": ("", "in_progress")}, run_id=70)
+        self.assertEqual((sent, out["culprit"]), ([], ""))
+        # One later run started, the other missing: the missing one starts once the started ones agree.
+        sent, out = self.judge("green-2", "success", {"red-1": ("failure", done), "green-1": ("success", done)})
+        self.assertEqual(([p.confirm for p in sent], out["culprit"]), (["red-2"], ""))
+        # Off: a missing run is waited on, as before.
+        with mock.patch.dict(pmb.os.environ, {pmb.CONFIRM_STAGED_ENV: "0"}):
+            sent, out = self.judge("green-1", "success", {"red-1": ("failure", done)}, run_id=95)
+        self.assertEqual((sent, out["culprit"]), ([], ""))
+
     def test_a_confirm_run_with_no_verdict_runs_again(self) -> None:
         sent, out = self.judge("red-1", "cancelled", {})
         self.assertEqual([(p.confirm, p.sha, p.tries) for p in sent], [("red-1", self.culprit, 1)])
@@ -1582,6 +1606,19 @@ class EarlierConfirmRoundTest(unittest.TestCase):
                          {"red-1": ("failure", done), "green-1": ("success", done), "red-2": ("failure", done), "green-2": ("", "in_progress")},
                          {"red-1": ("failure", done), "green-1": ("success", done), "red-2": ("failure", done), "green-2": ("cancelled", done)}):
             runs, jobs_of = self.runs(verdicts)
+            with mock.patch.dict(pmb.os.environ, {pmb.CONFIRM_STAGED_ENV: "0"}):
+                self.assertIsNone(pmb.earlier_confirm_round(self.round_(), runs, jobs_of))
+        # Staged: the missing green-2 is a later run still to start, so the agreeing rest asks for it ("more").
+        runs, jobs_of = self.runs({"red-1": ("failure", done), "green-1": ("success", done), "red-2": ("failure", done)})
+        self.assertEqual(pmb.earlier_confirm_round(self.round_(), runs, jobs_of)[0], "more")
+
+    def test_a_staged_round_that_stopped_at_its_first_pair_is_read(self) -> None:
+        done = "completed"
+        runs, jobs_of = self.runs({"red-1": ("failure", done), "green-1": ("failure", done)})
+        self.assertEqual(pmb.earlier_confirm_round(self.round_(), runs, jobs_of)[0], "flake")
+        runs, jobs_of = self.runs({"red-1": ("failure", done), "green-1": ("success", done)})
+        self.assertEqual(pmb.earlier_confirm_round(self.round_(), runs, jobs_of)[0], "more")
+        with mock.patch.dict(pmb.os.environ, {pmb.CONFIRM_STAGED_ENV: "0"}):
             self.assertIsNone(pmb.earlier_confirm_round(self.round_(), runs, jobs_of))
 
     def test_the_off_switch_renders_the_round_again(self) -> None:
@@ -1593,6 +1630,7 @@ class EarlierConfirmRoundTest(unittest.TestCase):
     def test_the_workflow_passes_the_off_switch_to_the_judge(self) -> None:
         text = (pmb.ROOT / ".github" / "workflows" / "cmux-next-post-merge.yml").read_text()
         self.assertIn("POST_MERGE_CONFIRM_REUSE: ${{ vars.POST_MERGE_CONFIRM_REUSE }}", text)
+        self.assertIn("POST_MERGE_CONFIRM_STAGED: ${{ vars.POST_MERGE_CONFIRM_STAGED }}", text)
 
 
 class SkippedProbeTest(unittest.TestCase):
