@@ -129,7 +129,10 @@ pub async fn target(daemon: &Path, args: &Value) -> Result<TcpStream, Refusal> {
     let Some(machine) = machine(args)? else { return connect(port).await };
     let local = machine_port(daemon, machine, port).await?;
     TcpStream::connect(SocketAddr::new(Ipv4Addr::LOCALHOST.into(), local)).await.map_err(|_| {
-        Refusal::new("unavailable", format!("Nothing is listening on port {port} on Cloud machine {machine}."))
+        Refusal::new(
+            "unavailable",
+            format!("Nothing is listening on port {port} on Cloud machine {machine}."),
+        )
     })
 }
 
@@ -207,7 +210,10 @@ mod tests {
     #[test]
     fn a_machine_is_an_id_or_absent() {
         assert_eq!(machine(&serde_json::json!({"port": 3000})).unwrap(), None);
-        assert_eq!(machine(&serde_json::json!({"port": 3000, "machine": "m_ab-12"})).unwrap(), Some("m_ab-12"));
+        assert_eq!(
+            machine(&serde_json::json!({"port": 3000, "machine": "m_ab-12"})).unwrap(),
+            Some("m_ab-12")
+        );
         for bad in [
             serde_json::json!({"machine": ""}),
             serde_json::json!({"machine": 7}),
@@ -248,10 +254,17 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(refused.code, "unavailable");
-        assert!(refused.message.contains("no such machine") && refused.message.contains("m1"), "{}", refused.message);
+        assert!(
+            refused.reason.contains("no such machine") && refused.reason.contains("m1"),
+            "{}",
+            refused.reason
+        );
         let down = serde_json::json!({"data": {"value": {"localPort": 49152, "state": "down", "reason": "link lost"}}});
-        assert!(forwarded_port(&down, "m1", 3000).unwrap_err().message.contains("link lost"));
-        assert_eq!(forwarded_port(&serde_json::json!({"data": {}}), "m1", 3000).unwrap_err().code, "unavailable");
+        assert!(forwarded_port(&down, "m1", 3000).unwrap_err().reason.contains("link lost"));
+        assert_eq!(
+            forwarded_port(&serde_json::json!({"data": {}}), "m1", 3000).unwrap_err().code,
+            "unavailable"
+        );
     }
 
     /// A tab for a Cloud machine's port reaches the port the Mac's daemon names, not the
@@ -270,7 +283,8 @@ mod tests {
             let (read, mut write) = stream.into_split();
             let mut line = String::new();
             BufReader::new(read).read_line(&mut line).await.unwrap();
-            let reply = serde_json::json!({"id": FORWARD_ID, "data": {"value": {"localPort": local, "state": "up"}}});
+            let reply =
+                serde_json::json!({"id": FORWARD_ID, "data": {"value": {"localPort": local, "state": "up"}}});
             write.write_all(format!("{reply}\n").as_bytes()).await.unwrap();
             serde_json::from_str::<Value>(&line).unwrap()
         });
