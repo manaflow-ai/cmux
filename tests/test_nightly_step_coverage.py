@@ -488,6 +488,21 @@ class NightlyStepCoverageTests(unittest.TestCase):
         problems = coverage_problems(load_workflows(), registry, ci_steps.load().steps)
         self.assertEqual(problems, [], f"fix {REGISTRY.relative_to(ROOT)}:\n" + "\n".join(problems))
 
+    def test_no_key_is_given_twice(self) -> None:
+        # json.loads keeps the last of two equal keys, so a second "<job>": {...} block silently dropped the first
+        # block's entries and the nightly ran steps nothing mapped (2026-11-29: decide, nightly-next-variant-from-r2,
+        # nightly-next-hedge-verdict, close-nightly-failure-issue). Leo, 2026-11-29: "if it stops the nightly it
+        # should've stoped the merge".
+        repeated = []
+
+        def pairs(items):
+            keys = [key for key, _ in items]
+            repeated.extend(sorted({key for key in keys if keys.count(key) > 1}))
+            return dict(items)
+
+        json.loads(REGISTRY.read_text(encoding="utf-8"), object_pairs_hook=pairs)
+        self.assertEqual(repeated, [], f"{REGISTRY.relative_to(ROOT)} names these keys twice; merge the blocks")
+
     def test_the_publishing_job_is_named(self) -> None:
         gates = json.loads(REGISTRY.read_text(encoding="utf-8")).get("gates") or {}
         self.assertTrue(gating_steps(load_workflows(), gates), "the registry's gates name nightly.yml's publishing "
