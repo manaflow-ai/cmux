@@ -11,6 +11,6 @@ description = "The screen stream's protocol and policy, without WebRTC: the view
 workspace = true
 
 [dependencies]
+cmux-rd-screen = { path = "../cmux-rd-screen" }
 serde = { workspace = true }
 serde_json = { workspace = true }
-base64 = { workspace = true }
