@@ -2,7 +2,9 @@ name: Cloud probe team grant
 
 # Gives cmuxterm-hq's production probe team `paused-claim-probe` (team_0f8b004051872de73537) the operator Cloud plan
 # grant cmuxVmPlan "pro" on its Stack team record, so cmux-platform answers its cloud.machine.create with a machine
-# instead of cloud.plan.required (scripts/ci/cloud_probe_team_grant.py; it refuses every other team and project).
+# instead of cloud.plan.required; and the same grant to the Cloud MVP NIGHTLY readback's shared team
+# (team_fc1af64d783e7b20d058), whose Runs On and AutoCloud need an active plan
+# (scripts/ci/cloud_probe_team_grant.py; it refuses every other team and project).
 # It runs once when a change to it lands on main (a lane cannot dispatch it), and on dispatch; a rerun writes nothing.
 
 on:
