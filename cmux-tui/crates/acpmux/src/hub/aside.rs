@@ -58,7 +58,7 @@ impl Hub {
             .filter(|e| !e.msg.get("params").is_some_and(crate::subagents::is_subagents))
             .filter_map(|e| e.msg.pointer("/params/update/content/text").and_then(Value::as_str))
             .collect();
-        let agent_sid = aside.meta().agent_session_id;
+        let agent_sid = aside.read_meta(|m| m.agent_session_id.clone());
         if let Err(e) = self.kill(&aside, true).await {
             tracing::warn!(session = %aside.id, "side question cleanup: {e}");
         }

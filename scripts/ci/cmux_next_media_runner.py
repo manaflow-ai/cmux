@@ -198,11 +198,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.gui_only and not args.idle_now:
         parser.error("--gui-only needs --idle-now")
     skip = None if args.force_mac else scope_reason(read_paths(args.paths_file))
+    pr_xcode_app, drift = pr_runner_pool.routable_xcode_app(os.environ.get("PR_XCODE_APP"),
+                                                            os.environ.get("OWNED_SLOTS"))
+    if drift:
+        print(f"::warning title={pr_runner_pool.PR_XCODE_VARIABLE}::{drift}", file=sys.stderr)
     if args.idle_now:
         label, reason = pick_idle(
             same_repo=args.same_repo == "true",
             owned=os.environ.get("POOL_OWNED"),
-            pr_xcode_app=os.environ.get("PR_XCODE_APP"),
+            pr_xcode_app=pr_xcode_app,
             runners=read_runners(os.environ.get("ROUTE_TOKEN", ""), os.environ.get("GITHUB_REPOSITORY", "")),
             gui_only=args.gui_only,
         )
@@ -213,7 +217,7 @@ def main(argv: list[str] | None = None) -> int:
             same_repo=args.same_repo == "true",
             owned=os.environ.get("POOL_OWNED"),
             owned_slots=os.environ.get("OWNED_SLOTS"),
-            pr_xcode_app=os.environ.get("PR_XCODE_APP"),
+            pr_xcode_app=pr_xcode_app,
             runners=census(os.environ),
         )
     lines = [f"runs_on={label}", f"reason={reason}"]
