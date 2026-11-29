@@ -35,11 +35,13 @@ struct PaneResizeGestureListener {
 extension ScreenContentView {
     func resizeGestureMoved() {
         // A hidden or parked screen steps no frames, so a drag there could not land; its pages lay out as before.
-        guard window != nil, !isHiddenOrHasHiddenAncestor, !isParkedOrHasParkedAncestor else { return }
+        guard let window, !isHiddenOrHasHiddenAncestor, !isParkedOrHasParkedAncestor else { return }
         if resizeGesture == .idle {
             paneFrameNotices.hold(displayedHosts)
+            // The window's listed followers inside the displayed panes (``PaneResizeGestureFollowers``): no other view is read.
             var examined = 0
-            resizeGestureListeners = displayedHosts.flatMap { $0.content.paneResizeGestureFollowers(examined: &examined) }
+            resizeGestureListeners = (PaneResizeGestureFollowers.listed(in: window)?
+                .followers(under: displayedHosts.map(\.content), examined: &examined) ?? [])
                 .map { PaneResizeGestureListener(view: $0) }
             #if DEBUG
             context.resizeStartExamined = examined

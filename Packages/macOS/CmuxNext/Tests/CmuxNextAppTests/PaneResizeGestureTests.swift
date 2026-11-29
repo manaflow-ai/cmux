@@ -22,6 +22,11 @@ struct PaneResizeGestureTests {
         }
 
         func paneResizeGestureReleased() { releases += 1 }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            super.viewWillMove(toWindow: newWindow)
+            paneResizeGestureFollowerWillMove(toWindow: newWindow)
+        }
     }
 
     final class Panes: LayoutPaneContentProvider {
