@@ -159,7 +159,7 @@ jobs:
     # admitted by the mini's capacity ledger beside other steps), and this job
     # is a thin waiter on Linux that saves the returned archive to R2. Before,
     # a runner held a whole trusted Mac for each seed: 1804 Mac-minutes over
-    # 131 jobs on 2026-11-28, about 1200 of them on cmux7s and cmux15
+    # 131 jobs on 2026-11-28, about 1200 of them on the trusted pool
     # (2026-11-29, Leo: single-label runners must stop taking over entire
     # Macs; follow CI v2 / RFD 0030). The seed is not per-Mac state: admission
     # restores it from R2 by key (width, toolchain, canonical root), so any
