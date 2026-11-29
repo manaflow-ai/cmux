@@ -206,7 +206,37 @@ jobs:
       # This commit's GitHub API wait (scripts/ci/gh_budget_wait.sh): every later gh call, and
       # each github-script step that installs gh_budget_wait.cjs, waits through a rate limit or a
       # GitHub 5xx under the job's GH_BUDGET_WAIT_MAX_SECONDS, then fails loud.
+      # Leo's checkout-429 order: a nightly makes 0 github.com git fetches. The two checkouts below were the run's
+      # last two (run 46225451198). The host's cmux mirror holds the scheduled sha: the workspace borrows its objects
+      # with no network, and the API-wait files come from the same mirror. No ready mirror, a repair pending, a
+      # commit it lacks or any failure: the workspace is dropped and both checkouts run as before.
+      - name: Check out the revision under consideration from the host's git mirror
+        id: mirror
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          m=""
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            if { [ -e "$c/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$c/glaeda-verified" ] && [ ! -e "$c/glaeda-repair-pending" ]; }; then m="$c"; break; fi
+          done
+          if [ -z "$m" ]; then echo "no ready cmux mirror on this host"; exit 0; fi
+          if ! git --git-dir="$m" cat-file -e "$SHA^{commit}" 2>/dev/null; then echo "the host mirror lacks $SHA"; exit 0; fi
+          ws="$GITHUB_WORKSPACE"
+          trap 'rm -rf -- "$ws/.git" "$ws/.gh-budget-tooling"' ERR
+          find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          git init -q "$ws"
+          echo "$m/objects" > "$ws/.git/objects/info/alternates"
+          git -C "$ws" remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          git -C "$ws" -c advice.detachedHead=false checkout -q --detach "$SHA"
+          mkdir -p "$ws/.gh-budget-tooling"
+          git --git-dir="$m" archive "$SHA" scripts/ci/gh_budget_wait.sh scripts/ci/gh_budget_wait.cjs | tar -x -C "$ws/.gh-budget-tooling"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served $SHA from the host mirror (github.com git fetches this job: 0)"
       - name: Checkout the GitHub API wait
+        if: steps.mirror.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -224,6 +254,7 @@ jobs:
       # router CI uses, which reads the Xcode project and the package graph.
       # Only the paths are needed, so one revision of history is enough.
       - name: Check out the revision under consideration
+        if: steps.mirror.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -672,6 +703,10 @@ jobs:
                 [{data: 'variants', header: true}, variants.join(', ')],
               ])
               .write();
+      # A workspace that borrowed the mirror leaves no alternate behind: the next job on this runner checks out fresh.
+      - name: Drop the mirror-borrowing git store
+        if: always() && steps.mirror.outputs.served == 'true'
+        run: rm -rf "$GITHUB_WORKSPACE/.git"
 
   # Moves the protected branch `nightly-next` (the cmux-next NIGHTLY track,
   # which publishes from its own push run) to a feat-cmux-next commit. Runs

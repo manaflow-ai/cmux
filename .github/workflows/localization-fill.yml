@@ -120,7 +120,7 @@ jobs:
     name: Translate
     needs: gaps
     if: ${{ needs.gaps.outputs.rows != '' && needs.gaps.outputs.rows != '0' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_REPAIR_SKIP_FLEET != '1' && 'cmux-gcp-repair-jit-x64' || contains(fromJSON('["blacksmith-2vcpu-ubuntu-2404","blacksmith-4vcpu-ubuntu-2404","blacksmith-8vcpu-ubuntu-2404","cmux-gcp-secret-jit-x64"]'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }} # ephemeral-required: holds the Claude token; CI_TRUSTED_RUNNER picks the Blacksmith size
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-repair-jit-x64' }} # ephemeral-required: holds the Claude token; the one-job repair VM, reads no variable
     timeout-minutes: 30
     permissions:
       contents: read
@@ -158,7 +158,8 @@ jobs:
         run: |
           set -euo pipefail
           if [ -n "${CLAUDE_POOL_URL:-}" ]; then export ANTHROPIC_BASE_URL="$CLAUDE_POOL_URL" ANTHROPIC_AUTH_TOKEN=subrouter2; unset CLAUDE_CODE_OAUTH_TOKEN; fi
-          npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.284 >/dev/null
+          # A per-job prefix: the one-shot VMs' /opt/node is root-owned (EACCES on mkdir lib/node_modules).
+          export PATH="$RUNNER_TEMP/npm-global/bin:$PATH"; npm install --global --prefix "$RUNNER_TEMP/npm-global" --no-fund --no-audit @anthropic-ai/claude-code@2.1.284 >/dev/null
           schema='{"type":"object","properties":{"translations":{"type":"array","items":{"type":"object","properties":{"id":{"type":"integer"},"value":{},"localization":{"type":"object"}},"required":["id"]}}},"required":["translations"]}'
           mkdir -p "$RUNNER_TEMP/empty"
           rc=0

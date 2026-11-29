@@ -1626,7 +1626,9 @@ class ForkRunnerRoutingTests(unittest.TestCase):
                 )
 
                 with self.subTest(workflow=path.name, line=number):
-                    if "vars.LINUX_RUNNER" in line:
+                    # LINUX_RUNNER pickers are leaving (goal linux-pickers-gone); the overflow
+                    # variable that replaces them must keep the hosted fork branch too.
+                    if "vars.LINUX_RUNNER" in line or "vars.CI_OVERFLOW_LINUX" in line:
                         saw_linux += 1
                         self.assertTrue(
                             hosted_linux,
