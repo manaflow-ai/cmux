@@ -4,9 +4,15 @@
 //!
 //! ```text
 //! images/<name>/{vmlinux, rootfs.ext4, boot_args?}
-//! machines/<id>/{api.sock, v.sock, rootfs.ext4, console.log, meta.json}
-//! snapshots/<id>/{vmstate, mem, rootfs.ext4, meta.json}
+//! machines/<id>/{api.sock, v.sock, rootfs.ext4, base.ext4?, console.log, meta.json}
+//! snapshots/<id>/{vmstate, mem, rootfs.ext4, base.ext4?, meta.json}
 //! ```
+//!
+//! With [`Config::shared_base`] a machine's `base.ext4` is a hard link to its image's
+//! `rootfs.ext4`, attached read-only as the root device, and its `rootfs.ext4` is only a small
+//! writable layer the guest's `/sbin/cmux-overlay-init` mounts over it. Every guest of an image
+//! then reads one inode, so the host keeps one page-cache copy of the base instead of one per
+//! guest (reflink copies share disk blocks but not page cache).
 //!
 //! Firecracker runs in each machine's directory (inside its network namespace), so the drive and
 //! vsock paths baked into a snapshot are relative and every fork opens its own copies. Disks are
@@ -104,6 +110,13 @@ pub struct Config {
     /// Only a caller that drives the guest through this API should opt in: work the guest starts
     /// on its own (a background build, a model stream it holds) does not count as activity.
     pub idle_pause_seconds: u64,
+    /// Boot new machines on one read-only base per image (a hard link, so one page-cache copy
+    /// host-wide) with a per-machine writable overlay disk of `overlay_mib`, instead of a full
+    /// reflink copy of the image each. Needs an image with `/sbin/cmux-overlay-init`
+    /// (`scripts/cmux-vmd/host-artifacts.sh` installs it). Off by default.
+    pub shared_base: bool,
+    /// Size of each machine's writable overlay disk under `shared_base` (sparse).
+    pub overlay_mib: u64,
 }
 
 impl Default for Config {
@@ -122,6 +135,8 @@ impl Default for Config {
             pause_to_disk: false,
             evict_paused: true,
             idle_pause_seconds: 0,
+            shared_base: false,
+            overlay_mib: 16 * 1024,
         }
     }
 }
@@ -159,6 +174,10 @@ pub struct MachineMeta {
     /// `meta.json` from before the field. The longest-paused machines are written out first.
     #[serde(default)]
     pub state_since_ms: u64,
+    /// Booted on a hard-linked read-only `base.ext4` with `rootfs.ext4` as its writable overlay
+    /// ([`Config::shared_base`]).
+    #[serde(default)]
+    pub shared_base: bool,
 }
 
 /// Memory the budget counts for `machines`: every machine but those paused on disk.
@@ -213,6 +232,10 @@ pub struct SnapshotMeta {
     #[serde(default)]
     pub egress: Egress,
     pub created_unix_ms: u64,
+    /// The snapshot holds a hard link to its machine's read-only `base.ext4` beside its overlay
+    /// `rootfs.ext4`; forks link the same inode.
+    #[serde(default)]
+    pub shared_base: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -409,6 +432,51 @@ async fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     tokio::fs::rename(&tmp, path).await?;
     Ok(())
 }
+
+/// Hard-link a read-only base into a machine or snapshot directory: same inode, so one
+/// page-cache copy however many guests read it, and replacing the image later leaves it intact.
+async fn link_base(src: &Path, dst: &Path) -> Result<()> {
+    tokio::fs::hard_link(src, dst)
+        .await
+        .map_err(|e| anyhow!("link {} -> {}: {e}", src.display(), dst.display()).into())
+}
+
+/// The image's empty writable overlay disk, made once (sparse ext4) and reflink-copied per machine.
+async fn overlay_template(image_dir: &Path, mib: u64) -> Result<PathBuf> {
+    let path = image_dir.join(format!("overlay-{mib}.ext4"));
+    if path.exists() {
+        return Ok(path);
+    }
+    let tmp = image_dir.join(format!("overlay-{mib}.ext4.{}.tmp", std::process::id()));
+    let f = std::fs::File::create(&tmp)?;
+    f.set_len(mib * 1024 * 1024)?;
+    drop(f);
+    let mut c = cmux_process::Command::new("mkfs.ext4");
+    c.args(["-q", "-F", "-L", "cmux-overlay"]).arg(&tmp);
+    let out = cmd::output(c, None).await?;
+    if !out.status.success() {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(anyhow!("mkfs overlay: {}", String::from_utf8_lossy(&out.stderr).trim()).into());
+    }
+    tokio::fs::rename(&tmp, &path).await?;
+    Ok(path)
+}
+
+/// Firecracker drives for a cold boot: the whole disk, or a shared read-only base as root plus
+/// the machine's writable overlay as `/dev/vdb`.
+fn boot_drives(shared_base: bool) -> Vec<(&'static str, serde_json::Value)> {
+    if shared_base {
+        vec![
+            ("/drives/base", json!({"drive_id": "base", "path_on_host": "base.ext4", "is_root_device": true, "is_read_only": true})),
+            ("/drives/rootfs", json!({"drive_id": "rootfs", "path_on_host": "rootfs.ext4", "is_root_device": false, "is_read_only": false})),
+        ]
+    } else {
+        vec![("/drives/rootfs", json!({"drive_id": "rootfs", "path_on_host": "rootfs.ext4", "is_root_device": true, "is_read_only": false}))]
+    }
+}
+
+/// Kernel arguments that send a shared-base boot through the overlay init.
+const OVERLAY_BOOT_ARGS: &str = "init=/sbin/cmux-overlay-init cmux.overlay=/dev/vdb";
 
 async fn copy_disk(src: &Path, dst: &Path) -> Result<()> {
     let mut c = cmux_process::Command::new("cp");
@@ -824,7 +892,18 @@ impl Host {
         let (dir, slot) = self.prepare(&id, &egress).await?;
         let net_ms = ms(t_all);
         let t = Instant::now();
-        if let Err(e) = copy_disk(&image_dir.join("rootfs.ext4"), &dir.join("rootfs.ext4")).await {
+        let shared_base = self.cfg.shared_base;
+        let disk = async {
+            if shared_base {
+                link_base(&image_dir.join("rootfs.ext4"), &dir.join("base.ext4")).await?;
+                let overlay = overlay_template(&image_dir, self.cfg.overlay_mib).await?;
+                copy_disk(&overlay, &dir.join("rootfs.ext4")).await
+            } else {
+                copy_disk(&image_dir.join("rootfs.ext4"), &dir.join("rootfs.ext4")).await
+            }
+        }
+        .await;
+        if let Err(e) = disk {
             self.abandon(&dir, &slot, None).await;
             return Err(e);
         }
@@ -839,9 +918,10 @@ impl Host {
         let extra =
             tokio::fs::read_to_string(image_dir.join("boot_args")).await.unwrap_or_default();
         let boot_args = format!(
-            "console=ttyS0 reboot=k panic=1 pci=off quiet {} {}",
+            "console=ttyS0 reboot=k panic=1 pci=off quiet {} {} {}",
             net::guest_boot_args(&self.cfg.dns),
-            extra.trim()
+            extra.trim(),
+            if shared_base { OVERLAY_BOOT_ARGS } else { "" }
         );
         let t = Instant::now();
         let api = dir.join("api.sock");
@@ -849,9 +929,9 @@ impl Host {
             fc::call(&api, "PUT", "/boot-source", Some(&json!({
                 "kernel_image_path": image_dir.join("vmlinux"), "boot_args": boot_args.trim(),
             }))).await?;
-            fc::call(&api, "PUT", "/drives/rootfs", Some(&json!({
-                "drive_id": "rootfs", "path_on_host": "rootfs.ext4", "is_root_device": true, "is_read_only": false,
-            }))).await?;
+            for (path, body) in boot_drives(shared_base) {
+                fc::call(&api, "PUT", path, Some(&body)).await?;
+            }
             fc::call(&api, "PUT", "/machine-config", Some(&json!({"vcpu_count": vcpus, "mem_size_mib": mem_mib}))).await?;
             fc::call(&api, "PUT", "/network-interfaces/eth0", Some(&json!({"iface_id": "eth0", "host_dev_name": "tap0"}))).await?;
             fc::call(&api, "PUT", "/vsock", Some(&json!({"guest_cid": 3, "uds_path": "v.sock"}))).await?;
@@ -886,6 +966,7 @@ impl Host {
             created_unix_ms: now_ms(),
             on_disk: false,
             state_since_ms: now_ms(),
+            shared_base,
         };
         write_json(&dir.join("meta.json"), &meta).await?;
         self.lock_state().machines.insert(id, meta.clone());
@@ -1129,6 +1210,9 @@ impl Host {
             let snapshot_ms = ms(t);
             let t = Instant::now();
             copy_disk(&mdir.join("rootfs.ext4"), &sdir.join("rootfs.ext4")).await?;
+            if m.shared_base {
+                link_base(&mdir.join("base.ext4"), &sdir.join("base.ext4")).await?;
+            }
             Ok::<_, VmdError>((snapshot_ms, ms(t)))
         }
         .await;
@@ -1154,6 +1238,7 @@ impl Host {
             mem_mib: m.mem_mib,
             egress: m.egress,
             created_unix_ms: now_ms(),
+            shared_base: m.shared_base,
         };
         write_json(&sdir.join("meta.json"), &meta).await?;
         self.lock_state().snapshots.insert(sid, meta.clone());
@@ -1182,7 +1267,14 @@ impl Host {
         let (dir, slot) = self.prepare(&id, &egress).await?;
         let net_ms = ms(t_all);
         let t = Instant::now();
-        if let Err(e) = copy_disk(&sdir.join("rootfs.ext4"), &dir.join("rootfs.ext4")).await {
+        let disk = async {
+            if snap.shared_base {
+                link_base(&sdir.join("base.ext4"), &dir.join("base.ext4")).await?;
+            }
+            copy_disk(&sdir.join("rootfs.ext4"), &dir.join("rootfs.ext4")).await
+        }
+        .await;
+        if let Err(e) = disk {
             self.abandon(&dir, &slot, None).await;
             return Err(e);
         }
@@ -1250,6 +1342,7 @@ impl Host {
             created_unix_ms: now_ms(),
             on_disk: false,
             state_since_ms: now_ms(),
+            shared_base: snap.shared_base,
         };
         write_json(&dir.join("meta.json"), &meta).await?;
         self.lock_state().machines.insert(id, meta.clone());
