@@ -50,6 +50,7 @@ pub mod server;
 pub mod sidebar_group_drag;
 pub mod status_alerts;
 pub mod subagent_panes;
+pub mod tab_strip_drag;
 pub mod tabs;
 pub mod targets;
 pub mod update_idle;
