@@ -93,11 +93,11 @@ verdict_key_for() { # BASE: the key of the newest recorded verdict at or before 
   shas="$(git -C "$repo" rev-list --first-parent -n "$depth" "$base" 2>/dev/null)" || return 0
   [[ -n "$shas" ]] || return 0
   # One curl, its HEADs in parallel over one connection; the first sha in first-parent order that has one wins.
-  # The writer (cache-save on the cmux-linux runner) packs .tar.zst.
-  found="$(sed "s|.*|url = \"$url&.tar.zst\"|" <<<"$shas" \
+  # r2-cache.sh save packs .tar.zst where zstd is installed, else .tar.gz: ask for both.
+  found="$(sed -e "s|.*|url = \"$url&.tar.zst\"\nurl = \"$url&.tar.gz\"|" <<<"$shas" \
       | curl -sI --parallel --parallel-max 64 --connect-timeout 5 --max-time 20 -o /dev/null \
           -w '%{http_code} %{url_effective}\n' --config - 2>/dev/null \
-      | awk -v pre="$url" '$1 == 200 { sub(".*" pre, "", $2); sub("[.]tar[.]zst$", "", $2); print $2 }' \
+      | awk -v pre="$url" '$1 == 200 { sub(".*" pre, "", $2); sub("[.]tar[.](zst|gz)$", "", $2); print $2 }' \
       | grep -Fx -f - <(cat <<<"$shas") | head -n 1)"
   [[ -n "$found" ]] && echo "cmux-tui-clippy-verdict-v1-$found"
   return 0
