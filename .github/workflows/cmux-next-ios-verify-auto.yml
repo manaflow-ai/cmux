@@ -356,6 +356,15 @@ jobs:
             python3 -I -c 'import json, sys; r = json.load(open(sys.argv[1])); print("### cmux ios verify #%s at %s: %s" % (r["pr"], r["head_sha"][:12], r["verdict"]))' \
               "$RUNNER_TEMP/ios-verify-record.json" >> "$GITHUB_STEP_SUMMARY"
           fi
+          # 4 (STALE_TOOLING_EXIT): feat-cmux-next fixed the simulator tooling after this head forked, and the steps run
+          # the head's copy, so ios_verify.py refused before running anything (#65866). That is the PR's state, not a
+          # broken base: red here put this workflow on NOW as a base red (run 46237383819, PR #66797). Nothing is
+          # posted, cmux/ios-fast stays pending, and the next request at a head with the base merged in verifies it.
+          if [[ "$rc" == 4 ]]; then
+            echo "::warning title=cmux ios verify (auto)::#$PR at ${SHA:0:12} predates a feat-cmux-next fix to the simulator tooling; merge the base into the PR, nothing was verified or posted"
+            echo "### cmux ios verify #$PR at ${SHA:0:12}: base-merge first (stale simulator tooling); nothing verified, cmux/ios-fast stays pending" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           [[ "$rc" == 75 ]] && { echo "::error title=cmux ios verify (auto)::a step was still queued for a simulator worker at 60 min; no verdict, nothing posted, cmux/ios-fast stays pending"; exit 75; }
           [[ "$rc" -le 1 ]] || { echo "::error title=cmux ios verify (auto)::ios_verify.py exited $rc"; exit "$rc"; }
           [[ "$rc" == 0 && ! -s "$RUNNER_TEMP/ios-verify-record.json" ]] && echo "not iOS-affecting at the plan: no record needed" >> "$GITHUB_STEP_SUMMARY"
