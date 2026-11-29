@@ -126,16 +126,15 @@ def has_rest(code: str, open_at: int, close_at: int) -> bool:
     return False
 
 
-def struct_index(repo: Path, paths: list[str]) -> dict[str, tuple[bool, int, set[str]]]:
+def struct_index(repo: Path, paths: list[str], head: str | None = None) -> dict[str, tuple[bool, int, set[str]]]:
     """Each named-field struct defined outside test code in PATHS: name -> (every definition implements Default,
     the fewest named fields of any definition, the files that define it)."""
     index: dict[str, tuple[bool, int, set[str]]] = {}
     impls: set[str] = set()
     test_names: set[str] = set()
     for path in paths:
-        try:
-            text = (repo / path).read_text(errors="replace")
-        except OSError:
+        text = read_at(repo, head, path)
+        if text is None:
             continue
         if "struct" not in text:
             if "Default" in text:
@@ -298,7 +297,7 @@ def main(argv: list[str] | None = None) -> int:
         for lineno, line in enumerate(code.splitlines(), 1):
             if lineno in lines:
                 names.update(m.group(2) for m in LITERAL.finditer(line))
-    index = struct_index(repo, defining_files(repo, head, names)) if names else {}
+    index = struct_index(repo, defining_files(repo, head, names), head) if names else {}
     for path, (text, lines) in texts.items():
         rows += [(path, line, name, dflt) for line, name, dflt in findings(path, text, index, lines)]
     for path, line, name, dflt in rows:
