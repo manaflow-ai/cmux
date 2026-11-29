@@ -32,8 +32,12 @@ workspace only when the change touches a file its own packages read by literal p
 include_str! target): a Swift author never thinks of the Rust test that compares their file, and the post-merge
 batch found it only after the merge (#53827 changed DaemonLanePolicy.swift, which cmux-mobile-host's
 mirrors_the_swift_allowlist reads; base went red until #53860). `run` lints and tests one workspace:
-`cargo clippy --workspace --all-targets -- -D warnings`, then `cargo test --workspace`,
-with --locked when it tracks a Cargo.lock; both run, and either failing fails it.
+`cargo clippy --workspace --all-targets -- -D warnings`, then the tests, with --locked when it tracks a
+Cargo.lock; both run, and either failing fails it. With the pinned cargo-nextest on PATH (the workflow installs
+scripts/ci/install-nextest.sh's) the tests are `cargo nextest run --workspace`, every test binary at once, then
+`cargo test --workspace --doc` for the doctests nextest does not run; without it, `cargo test --workspace`.
+`cargo test` runs one test binary at a time: cmux-next-ios/rust spent 19.6 of its 23.9 min there, answer_latency
+(253 s) and roaming (130 s) each holding every other binary back (cmux#54206, job 141235613712, 2026-11-29).
 """
 
 from __future__ import annotations
@@ -614,6 +618,41 @@ def cargo_jobs(cores: int, cgroup_bytes: int | None, available_bytes: int | None
     return max(1, min(cores, min(budgets) // (GIB_PER_JOB * GIB)))
 
 
+def test_commands(locked: list[str], args: list[str], *, nextest: bool, doctests: bool) -> list[tuple[str, list[str]]]:
+    """The test commands of a workspace: nextest runs its test binaries side by side (cargo test runs them one at
+    a time), and `cargo test --doc` the doctests nextest skips, when it has a library to hold any."""
+    if not nextest:
+        return [("test", ["cargo", "test", *locked, "--workspace", *args])]
+    commands = [("test", ["cargo", "nextest", "run", *locked, "--workspace", "--no-tests=pass", *args])]
+    if doctests:
+        commands.append(("doctest", ["cargo", "test", *locked, "--workspace", "--doc", *args]))
+    return commands
+
+
+def has_nextest() -> bool:
+    """True when `cargo nextest` runs here (the workflow puts the pinned one on PATH; a local run may not have it)."""
+    try:
+        return subprocess.run(["cargo", "nextest", "--version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=60).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def has_lib(cwd: Path, locked: list[str]) -> bool:
+    """True unless cargo metadata says no workspace package has a library: `cargo test --doc` refuses a workspace
+    with none ("no library targets found"). An unreadable answer runs the doctests."""
+    try:
+        out = subprocess.run(["cargo", "metadata", *locked, "--no-deps", "--format-version", "1"], cwd=cwd,
+                             capture_output=True, text=True, timeout=300)
+        packages = json.loads(out.stdout)["packages"] if out.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError):
+        packages = None
+    if packages is None:
+        return True
+    lib_kinds = {"lib", "rlib", "dylib", "proc-macro"}
+    return any(lib_kinds & set(t.get("kind", [])) for pkg in packages for t in pkg.get("targets", []))
+
+
 def run(repo: Path, root: str) -> int:
     entry = next((entry for entry in load_list(repo) if entry.get("root") == root and entry.get("run") is True), None)
     if entry is None:
@@ -623,7 +662,7 @@ def run(repo: Path, root: str) -> int:
     args = list(entry.get("args", []))
     commands = [
         ("clippy", ["cargo", "clippy", *locked, "--workspace", "--all-targets", *args, "--", "-D", "warnings"]),
-        ("test", ["cargo", "test", *locked, "--workspace", *args]),
+        *test_commands(locked, args, nextest=has_nextest(), doctests=has_lib(repo / root, locked)),
     ]
     red = []
     # Tests that bind Unix sockets under TMPDIR need a path shorter than SUN_LEN.
@@ -642,7 +681,9 @@ def run(repo: Path, root: str) -> int:
         for name, command in commands:
             print(f"::group::{root}: {' '.join(command)}", flush=True)
             # From the workspace so rustup uses the nearest rust-toolchain.toml.
-            if name == "test" and test_jobs > 1:
+            # cargo test runs its binaries one after another, so a test_jobs entry builds them (`--no-run`) and runs
+            # them side by side here; nextest already does, and refuses cargo's --message-format values.
+            if name == "test" and test_jobs > 1 and command[:2] == ["cargo", "test"]:
                 rc, refusals, binaries = test_binaries(command, repo / root, env)
                 print("::endgroup::", flush=True)
                 if rc == 0:

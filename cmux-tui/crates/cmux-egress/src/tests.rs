@@ -144,7 +144,7 @@ fn the_proxy_is_picked_only_for_passing_hosts() {
     let site = "cmux_egress::tests";
     let url = |u: &str| reqwest::Url::parse(u).unwrap();
     let refused = gated_proxy(&url("https://refused-proxy-test.org/x"), site, &env).unwrap();
-    assert_eq!(refused.host_str(), Some(REFUSED_PROXY_HOST));
+    assert_eq!(refused.host_str(), Some("refused-proxy-test.org.egress-refused.cmux.invalid"));
     let picked = gated_proxy(&url("https://api.github.com/x"), site, &env).unwrap();
     assert_eq!(picked.as_str(), "http://proxy.corp-gate-test.org:3128/");
     let picked = gated_proxy(&url("http://api.github.com/x"), site, &env).unwrap();
@@ -155,7 +155,10 @@ fn the_proxy_is_picked_only_for_passing_hosts() {
     // NO_PROXY never sends a refused host direct.
     let star = test_env(&[("NO_PROXY", "*"), ("ALL_PROXY", "socks5://127.0.0.1:1080")]);
     let refused = gated_proxy(&url("https://refused-proxy-test.org/"), site, &star).unwrap();
-    assert_eq!(refused.host_str(), Some(REFUSED_PROXY_HOST));
+    assert_eq!(
+        refused_by_proxy(refused.host_str().unwrap()).as_deref(),
+        Some("refused-proxy-test.org")
+    );
 }
 
 #[tokio::test]
@@ -186,12 +189,13 @@ async fn a_proxied_client_never_sends_a_refused_request_to_the_proxy() {
         .unwrap();
     let err = client.get("https://refused-proxied-test.org/").send().await.unwrap_err();
     let mut source: Option<&(dyn Error + 'static)> = Some(&err);
-    let mut found = false;
+    let mut found = None;
     while let Some(e) = source {
-        found |= e.downcast_ref::<Refused>().is_some();
+        found = found.or_else(|| e.downcast_ref::<Refused>().map(|r| r.host.clone()));
         source = e.source();
     }
-    assert!(found, "{err:?}");
+    // The refusal names the refused host, not the proxy it was sent to (2026-11-29 walk 46235855544).
+    assert_eq!(found.as_deref(), Some("refused-proxied-test.org"), "{err:?}");
     assert_eq!(accepted.load(Ordering::SeqCst), 0);
     // A listed host does go to the proxy (which hangs up).
     let _ = client.get("https://api.github.com/").send().await;
@@ -276,5 +280,54 @@ fn a_bundled_binary_reads_its_app_bundle_id() {
     let loose = root.join("loose-cmux");
     std::fs::write(&loose, "").unwrap();
     assert_eq!(bundle_id_of_exe(&loose), None);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_refused_proxy_name_stands_for_its_host_and_nothing_else() {
+    assert_eq!(refused_by_proxy("x.org.egress-refused.cmux.invalid").as_deref(), Some("x.org"));
+    assert_eq!(refused_by_proxy(REFUSED_PROXY_HOST).as_deref(), Some(REFUSED_PROXY_HOST));
+    assert_eq!(refused_by_proxy("api.github.com"), None);
+    assert_eq!(refused_by_proxy("xegress-refused.cmux.invalid"), None);
+    let long = format!("{}.org", "a".repeat(240));
+    assert_eq!(refused_proxy(&long).unwrap().host_str(), Some(REFUSED_PROXY_HOST));
+}
+
+/// `mode_source_for` names the input `mode` reads: a mode word in `CMUX_EGRESS` first, then a
+/// debug build, then a NIGHTLY/DEV/staging bundle, else the release default.
+#[test]
+fn the_mode_source_follows_the_order_mode_reads() {
+    let root = std::env::temp_dir().join(format!("cmux-egress-source-{}", std::process::id()));
+    let plist = |app: &str, id: &str| {
+        let bin = root.join(app).join("Contents/Resources/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(
+            root.join(app).join("Contents/Info.plist"),
+            format!(
+                "<plist><dict><key>CFBundleIdentifier</key><string>{id}</string></dict></plist>"
+            ),
+        )
+        .unwrap();
+        let exe = bin.join("cmux");
+        std::fs::write(&exe, "").unwrap();
+        exe
+    };
+    let nightly = plist("cmux NIGHTLY.app", "com.cmuxterm.app.nightly");
+    let stable = plist("cmux.app", "com.cmuxterm.app");
+    assert_eq!(
+        mode_source_for(Some("enforce"), false, Some(&stable)),
+        ModeSource::Env("enforce".into())
+    );
+    assert_eq!(mode_source_for(Some("bogus"), true, None), ModeSource::Debug);
+    assert_eq!(
+        mode_source_for(None, false, Some(&nightly)),
+        ModeSource::Bundle("com.cmuxterm.app.nightly".into())
+    );
+    assert_eq!(
+        mode_source_for(None, false, Some(&stable)),
+        ModeSource::Default(Some("com.cmuxterm.app".into()))
+    );
+    assert_eq!(mode_source_for(None, false, None), ModeSource::Default(None));
+    assert_eq!(ModeSource::Bundle(String::new()).kind(), "bundle");
     std::fs::remove_dir_all(&root).unwrap();
 }
