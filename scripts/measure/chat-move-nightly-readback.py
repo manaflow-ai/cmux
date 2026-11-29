@@ -100,18 +100,60 @@ def payload(answer: dict) -> dict:
     return answer
 
 
-def start_chat(cli: str, env: dict, folder: str, out: Path) -> str:
-    words = ["chat", "--on", "here", "--cwd", folder, "--name", "chat-move-readback", "--json",
+CHAT_NAME = "chat-move-readback"
+FIRST_START_TIMEOUT_S = 240  # a slow create gets its own number instead of a retry that finds the name taken
+START_DEADLINE_S = 300
+
+
+def session_named(cli: str, env: dict, name: str, out: Path) -> str:
+    """The id of the copy's session called NAME, from its own `cmux agent list --json` (rows carry name)."""
+    code, answer, text = call(cli, env, ["agent", "list", "--limit", "500", "--json"], timeout=60)
+    (out / "start-lookup.json").write_text(text + "\n")
+    rows = []
+    for key in ("agents", "sessions", "items", "value", "result", "data"):
+        if isinstance(answer.get(key), list):
+            rows = answer[key]
+            break
+    for row in rows:
+        if isinstance(row, dict) and name in (row.get("name"), row.get("title")):
+            sid = row.get("session_id") or row.get("sessionId") or row.get("id")
+            if sid:
+                return str(sid)
+    return ""
+
+
+def attempt_line(receipt: dict) -> str:
+    """Each start attempt's time and exit, the first on its own so a slow create shows as its number."""
+    tries = receipt.get("start_attempts") or []
+    return ", ".join(f"attempt {a['attempt']} {a['ms']} ms exit {a['exit']}" for a in tries) or "no attempt"
+
+
+def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict) -> str:
+    """Start the journey's chat here. Every attempt is saved (start-N.json) and timed (receipt start_attempts)."""
+    words = ["chat", "--on", "here", "--cwd", folder, "--name", CHAT_NAME, "--json",
              "--mode", "bypassPermissions", "--prompt", "Reply with only the word ready."]
-    deadline = time.monotonic() + 180
-    last = ""
+    deadline = time.monotonic() + START_DEADLINE_S
+    attempts = receipt.setdefault("start_attempts", [])
+    last, n = "", 0
     while time.monotonic() < deadline:
-        code, answer, text = call(cli, env, words, timeout=120)
-        (out / "start.json").write_text(text + "\n")
+        n += 1
+        limit = FIRST_START_TIMEOUT_S if n == 1 else max(30.0, min(120.0, deadline - time.monotonic()))
+        t0 = time.monotonic()
+        code, answer, text = call(cli, env, words, timeout=limit)
+        took = round((time.monotonic() - t0) * 1000)
+        (out / f"start-{n}.json").write_text(text + "\n")
+        attempts.append({"attempt": n, "exit": code, "ms": took, "timeout_s": round(limit)})
         body = payload(answer)
         sid = body.get("session_id") or body.get("sessionId") or body.get("id")
         if code == 0 and sid:
             return str(sid)
+        if "is taken" in text:
+            # An earlier attempt timed out on our side while the copy went on to make the chat.
+            sid = session_named(cli, env, CHAT_NAME, out)
+            if sid:
+                first = attempts[0]
+                print(f"CMV start: attempt 1 timed out after {first['ms'] / 1000:.0f}s but created {sid}")
+                return sid
         last = text
         time.sleep(3)  # the copy's daemon may still be starting
     raise NoChat(last[-600:])
@@ -236,18 +278,18 @@ def main() -> int:
         print(f"CMV cli {vtext.splitlines()[0] if vtext else '?'}")
         t0 = time.monotonic()
         try:
-            sid = start_chat(cli, env, args.folder, out)
+            sid = start_chat(cli, env, args.folder, out, receipt)
         except NoChat as none:
             answered, health = app_health(cli, env, out)
             receipt["app_health"] = health
             if not answered:
                 raise Rig(f"no chat started on the copy: {none}; app health: {health}") from None
             # The copy's app answers on its socket, so the chat it could not start is the product's.
-            print(f"CMV FAIL start: no chat started on the copy: {none}; app health: {health}")
+            print(f"CMV FAIL start: no chat started on the copy: {none}; app health: {health}; {attempt_line(receipt)}")
             return finish(receipt, out, 1)
         receipt["session"] = sid
         receipt["start_ms"] = round((time.monotonic() - t0) * 1000)
-        print(f"CMV chat {sid} started here in {receipt['start_ms']} ms")
+        print(f"CMV chat {sid} started here in {receipt['start_ms']} ms; {attempt_line(receipt)}")
         status, read = read_place(cli, env, sid, "local")
         if not (status == "already" and read.get("from") == "local"):
             print(f"CMV FAIL start: the new chat does not read local ({status} {json.dumps(read)[:300]})")

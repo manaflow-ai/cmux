@@ -94,5 +94,32 @@ class NoChatVerdict(unittest.TestCase):
         self.assertIn("no app answered", receipt["app_health"])
 
 
+class TakenName(unittest.TestCase):
+    """Run 46223607912: attempt 1 timed out on our side, the copy made the chat, the retry found its name taken."""
+
+    def test_a_taken_name_is_the_chat_attempt_one_made(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        out = Path(tmp.name)
+        calls = []
+
+        def fake_call(cli, env, words, timeout=660):
+            calls.append((words[:2], timeout))
+            if words[:2] == ["agent", "list"]:
+                return 0, {"agents": [{"name": "other", "id": "s1"}, {"name": "chat-move-readback", "id": "s2"}]}, "{}"
+            if len([c for c in calls if c[0][0] == "chat"]) == 1:
+                return 124, {}, f"timed out after {timeout:.0f}s"
+            return 1, {}, '{"code":"chat.create_failed","message":"session name \\"chat-move-readback\\" is taken"}'
+
+        receipt = {}
+        with mock.patch.object(cmv, "call", fake_call), mock.patch.object(cmv.time, "sleep"), \
+                mock.patch("builtins.print"):
+            sid = cmv.start_chat("cmux", {}, "/f", out, receipt)
+        self.assertEqual(sid, "s2")
+        self.assertEqual(calls[0][1], cmv.FIRST_START_TIMEOUT_S)
+        self.assertEqual([a["attempt"] for a in receipt["start_attempts"]], [1, 2])
+        self.assertTrue((out / "start-1.json").is_file() and (out / "start-2.json").is_file())
+
+
 if __name__ == "__main__":
     unittest.main()
