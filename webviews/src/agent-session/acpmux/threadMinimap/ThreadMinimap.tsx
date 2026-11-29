@@ -50,6 +50,7 @@ import { experimentArm } from "../../../experiments/experiment";
 import { useExperimentSwitch } from "../../../experiments/switches";
 import { tickRanges } from "./tickWindow";
 import { drawTicksAfterPaint } from "./ticksFrame";
+import { showsChatSnapshot } from "../chatSnapshot/live";
 import { RailRows, tickRows, turnRows } from "./railRows";
 import { PromptHeads } from "../promptHeads";
 import { useThreadMinimapArm, setRailShow, useRailControl, useRailShow } from "../chatDisplay";
@@ -1479,8 +1480,11 @@ function ThreadMinimapView({
     // arrive, and each commit paid that layout here (bench/chat-fast-scroll.bench.ts rail_click_paint).
     // In the frame the page is laid out once by then and the write only moves the list; a commit that
     // moves the band again before that frame replaces the pending place, so the list moves once a frame.
-    // With no frames to wait for (a DOM test's environment), the commit places it.
-    if (typeof requestAnimationFrame !== "function") {
+    // With no frames to wait for (a DOM test's environment), the commit places it. Under a relaunch's
+    // chat copy (chatSnapshot/live.ts) the commit places it too: no frame of the live page shows, and
+    // the swap waits for the live rail to sit where the copy's does, so the frame's wait held the swap
+    // a frame on every relaunch (bench/first-load-after-restart.bench.ts).
+    if (typeof requestAnimationFrame !== "function" || showsChatSnapshot()) {
       place();
       return;
     }
@@ -1617,10 +1621,20 @@ function ThreadMinimapView({
   /// ticks with the transcript's newest message and the next about 200 more (bench/chat-open.bench.ts
   /// PROFILE=1), so the open waited on the rail. Until the frame after a chat's first commit, the list
   /// is one spacer as tall as every row, so the rail keeps its size and nothing moves when they come.
-  const [ticksFor, setTicksFor] = useState<{ sessionId?: string } | undefined>(undefined);
+  /// Under a relaunch's chat copy (chatSnapshot/live.ts) the live pane is not on screen, and the swap
+  /// waits for the live rail's ticks to match the copy's (swapDiff.ts `tick-first`): waiting a paint
+  /// for them there held the swap about 100 ms (bench/first-load-after-restart.bench.ts), so they draw
+  /// in that commit.
+  const [ticksFor, setTicksFor] = useState<{ sessionId?: string } | undefined>(() =>
+    showsChatSnapshot() ? { sessionId } : undefined,
+  );
   const ticksDrawn = ticksFor !== undefined && ticksFor.sessionId === sessionId;
   useEffect(() => {
     if (ticksDrawn) return;
+    if (showsChatSnapshot()) {
+      setTicksFor({ sessionId });
+      return;
+    }
     return drawTicksAfterPaint(() => setTicksFor({ sessionId }));
   }, [ticksDrawn, sessionId]);
   const drawnKey = ticksDrawn ? `drawn ${drawn.join(" ")}` : "none";
