@@ -306,8 +306,8 @@ pub(super) async fn connect_same_uid(
     let stream = tokio::net::UnixStream::connect(socket)
         .await
         .map_err(|_| InboundRefused::EntryUnavailable)?;
-    match stream.peer_cred() {
-        Ok(credentials) if credentials.uid() == uid => Ok(stream),
+    match cmux_unix_socket::peer_uid(&stream) {
+        Ok(peer_uid) if peer_uid == uid => Ok(stream),
         _ => Err(InboundRefused::Owner(OwnerRefused::WrongOwner)),
     }
 }
