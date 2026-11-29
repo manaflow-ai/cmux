@@ -82,10 +82,13 @@ fn names_sign_in(url: &str) -> bool {
     if host.contains('.') && SIGN_IN_HOST_LABELS.contains(&first_label) {
         return true;
     }
-    parsed.path_segments().is_some_and(|mut segments| {
-        segments.any(|segment| {
-            let segment = segment.to_ascii_lowercase();
-            SIGN_IN_SEGMENTS.contains(&segment.as_str())
+    // The first segment names a sign-in in any case (`/Login`); a later one
+    // only as a route does, in lower case (`/oauth/authorize`,
+    // `/v3/signin/...`), so an article titled `/wiki/Login` is no wall.
+    parsed.path_segments().is_some_and(|segments| {
+        segments.enumerate().any(|(index, segment)| {
+            let lower = segment.to_ascii_lowercase();
+            SIGN_IN_SEGMENTS.contains(&lower.as_str()) && (index == 0 || lower == segment)
         })
     })
 }
