@@ -11,82 +11,53 @@
 use super::views::{RowInputs, render_row};
 use super::*;
 
-/// One rendered form of a live session's row and the inputs it was rendered from: its bytes
-/// (a list page) or its value (a row a reply or a watcher's notice carries).
-struct Form<T> {
+/// One rendered form of a live session's row and the inputs it was rendered from.
+struct Form {
     inputs: RowInputs,
-    kept: T,
+    bytes: Arc<str>,
 }
 
 /// The list form and the full one (with tools).
-struct Entry<T> {
-    list: Option<Form<T>>,
-    full: Option<Form<T>>,
+#[derive(Default)]
+struct Entry {
+    list: Option<Form>,
+    full: Option<Form>,
 }
 
-impl<T> Default for Entry<T> {
-    fn default() -> Self {
-        Self { list: None, full: None }
-    }
-}
-
-impl<T> Entry<T> {
-    fn form_mut(&mut self, with_tools: bool) -> &mut Option<Form<T>> {
+impl Entry {
+    fn form_mut(&mut self, with_tools: bool) -> &mut Option<Form> {
         if with_tools { &mut self.full } else { &mut self.list }
     }
 }
 
-/// What is kept for `id` when it was rendered from `inputs`.
-fn current<T: Clone>(
-    entries: &mut HashMap<String, Entry<T>>,
-    id: &str,
-    with_tools: bool,
-    inputs: &RowInputs,
-) -> Option<T> {
-    let form = entries.get_mut(id)?.form_mut(with_tools).as_ref()?;
-    (form.inputs == *inputs).then(|| form.kept.clone())
-}
-
-fn store<T>(
-    entries: &mut HashMap<String, Entry<T>>,
-    id: &str,
-    with_tools: bool,
-    inputs: RowInputs,
-    kept: T,
-) {
-    let entry = match entries.get_mut(id) {
-        Some(entry) => entry,
-        None => entries.entry(id.to_owned()).or_default(),
-    };
-    *entry.form_mut(with_tools) = Some(Form { inputs, kept });
-}
-
-/// Every live session's last rendered rows: the list page's bytes, and the row value every
-/// other read takes (`Hub::summary_with_tools`: an attach, an info, a watcher's change row).
+/// Every live session's last rendered rows.
 #[derive(Default)]
 pub(crate) struct LiveRows {
-    entries: HashMap<String, Entry<Arc<str>>>,
-    values: HashMap<String, Entry<Arc<Value>>>,
+    entries: HashMap<String, Entry>,
 }
 
 impl LiveRows {
     #[cfg(test)]
     pub(super) fn contains_key(&self, id: &str) -> bool {
-        self.entries.contains_key(id) || self.values.contains_key(id)
+        self.entries.contains_key(id)
     }
 
     /// The bytes kept for session `id` when they were rendered from `inputs`.
     fn current(&mut self, id: &str, with_tools: bool, inputs: &RowInputs) -> Option<Arc<str>> {
-        current(&mut self.entries, id, with_tools, inputs)
+        let form = self.entries.get_mut(id)?.form_mut(with_tools).as_ref()?;
+        (form.inputs == *inputs).then(|| form.bytes.clone())
     }
 
     fn store(&mut self, id: &str, with_tools: bool, inputs: RowInputs, bytes: Arc<str>) {
-        store(&mut self.entries, id, with_tools, inputs, bytes);
+        let entry = match self.entries.get_mut(id) {
+            Some(entry) => entry,
+            None => self.entries.entry(id.to_owned()).or_default(),
+        };
+        *entry.form_mut(with_tools) = Some(Form { inputs, bytes });
     }
 
     pub(super) fn remove(&mut self, id: &str) {
         self.entries.remove(id);
-        self.values.remove(id);
     }
 }
 
@@ -113,45 +84,6 @@ impl Hub {
             cache.store(&session.id, with_tools, inputs, bytes.clone());
         }
         bytes
-    }
-
-    /// A live `session`'s row as a value ([`render_row`] of its inputs gathered now): a copy of
-    /// the one kept when the inputs equal the ones it was rendered from, else rendered and kept.
-    /// Every attach, info, and watcher's change row of a busy chat rendered the whole row anew
-    /// (`SessionSummary` to a value, its time breakdown, the lane and state), most of them from
-    /// the same inputs: 9.8% of the daemon at 25 stand-in Claude sessions (job 31dc7b10).
-    pub(super) fn live_row_value(
-        &self,
-        session: &Session,
-        with_tools: bool,
-        change_row: Option<u64>,
-    ) -> Value {
-        let inputs = self.row_inputs(session, with_tools, change_row);
-        let kept = {
-            let mut cache = self.live_row_cache.lock().unwrap_or_else(|e| e.into_inner());
-            current(&mut cache.values, &session.id, with_tools, &inputs)
-        };
-        if let Some(row) = kept {
-            return Value::clone(&row);
-        }
-        let row = render_row(&inputs);
-        // A row whose state reads the clock (a peer host past its grace) is never kept.
-        if super::session_state::host_unreachable(&row) {
-            return row;
-        }
-        let mut cache = self.live_row_cache.lock().unwrap_or_else(|e| e.into_inner());
-        // As `live_row_text`: recheck under the cache lock, so a row built while purge or close
-        // was dropping the entry is not kept where nothing removes it again.
-        if !session.purged.load(Ordering::SeqCst) && session.status() != SessionStatus::Closed {
-            store(&mut cache.values, &session.id, with_tools, inputs, Arc::new(row.clone()));
-        }
-        row
-    }
-
-    /// The row rendered from its inputs with no cache: what a kept row must equal (tests).
-    #[cfg(test)]
-    pub(super) fn uncached_row(&self, session: &Session, with_tools: bool) -> Value {
-        render_row(&self.row_inputs(session, with_tools, None))
     }
 
     pub(super) fn remove_live_row(&self, id: &str) {
