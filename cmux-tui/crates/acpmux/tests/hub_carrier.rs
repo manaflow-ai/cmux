@@ -3622,6 +3622,22 @@ async fn hub_carrier_health_is_link_age_and_a_one_round_trip_echo() {
     );
 }
 
+/// RFD 0060 move 4's reading: N echoes on one stream ride the one kept circuit, each its own
+/// round trip in order, and the path the circuit runs on is named.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hub_carrier_echo_rounds_run_on_one_stream_of_the_kept_circuit() {
+    let _ = HERMETIC;
+    let fixture = kept_fixture(Duration::ZERO, true, true).await;
+    let circuits = fixture.kept_circuits();
+    let rounds = within("50 echoes", fixture.a.echo_rounds(&fixture.b_key, 50)).await.unwrap();
+    assert_eq!(rounds.round_trips.len(), 50);
+    assert_eq!(fixture.kept_circuits(), circuits, "every echo rode the open circuit");
+    assert_eq!(fixture.plain_dials(), 0);
+    assert_eq!(rounds.paths, vec!["relay".to_owned()], "{rounds:?}");
+    let zero = within("a clamped echo", fixture.a.echo_rounds(&fixture.b_key, 0)).await.unwrap();
+    assert_eq!(zero.round_trips.len(), 1, "a count of 0 still runs one");
+}
+
 /// One cheap circuit per host pair: the acpmux peer link and its hub probe (two acpmux dials)
 /// ride the cheap kept circuit as streams, cmux-tui rides the bulk one, and no plain circuit
 /// opens.
