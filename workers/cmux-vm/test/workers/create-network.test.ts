@@ -1,7 +1,8 @@
 /** VM creation must keep network intent, permission checks and retries together. */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { bearer } from "../support/endpoints.ts";
 import { makeHarness, type HarnessOptions } from "../support/harness.ts";
+import { TAKEOVER_SETTLE_MS } from "../../src/upstream/live-create.ts";
 
 type Harness = Awaited<ReturnType<typeof makeHarness>>;
 const TENANT = "team_alpha";
@@ -291,5 +292,102 @@ describe("egress allowlist (red team: an injected command exfiltrates a secret)"
     const key = await networkKey(t);
     expect((await create(t, key, { initialNetwork: {} }, "allowlist-same-request")).status).toBe(201);
     expect((await create(t, key, { initialNetwork: allowlist }, "allowlist-same-request")).status).toBe(409);
+  });
+});
+
+describe("a create that takes over a VM after a cut send", () => {
+  const takeoverLines = async (run: () => Promise<void>) => {
+    const lines: Array<Record<string, unknown>> = [];
+    const spy = vi.spyOn(console, "error").mockImplementation((line: unknown) => {
+      if (typeof line !== "string" || !line.startsWith("{")) return;
+      const parsed: unknown = JSON.parse(line);
+      if (typeof parsed === "object" && parsed !== null && "event" in parsed && parsed.event === "vm_create_takeover") lines.push({ ...parsed });
+    });
+    try { await run(); } finally { spy.mockRestore(); }
+    return lines;
+  };
+
+  afterEach(() => { vi.restoreAllMocks(); });
+  const later = () => { const at = Date.now() + TAKEOVER_SETTLE_MS + 1000; vi.spyOn(Date, "now").mockReturnValue(at); };
+
+  it("keeps a ruleless VM its create may still be making, and deletes it once that create is past its time", async () => {
+    // Production run 46234525670 (vault-no-bypass-production): a create cut at 45 s while the provider still answered 202
+    // was taken over at its slug, the VM had no rule for its proxy name, and the agent's vault name never resolved
+    // (cause A). Deleting it at once would delete a create still in progress: it is kept until TAKEOVER_SETTLE_MS.
+    const t = await harness({ httpsProxyOrigins: [ORIGIN] });
+    const key = await networkKey(t);
+    t.upstream.faults.lostCreateResponses = 1;
+    t.upstream.faults.rulelessCreates = 1;
+    let first: Response | undefined;
+    const pending = await takeoverLines(async () => { first = await create(t, key, proxyBody(), "ruleless-takeover"); });
+    expect(first?.status).toBe(503);
+    expect(await first!.text()).toContain("vm-provider.createVmEdgeRulePending");
+    expect(t.upstream.callsTo("DELETE", /./)).toHaveLength(0);
+    expect(t.upstream.vms.size).toBe(1);
+    expect(pending).toEqual([expect.objectContaining({ via: "after_send", rulePresent: false, rules: 1, missing: 1, action: "deferred" })]);
+
+    later();
+    let response: Response | undefined;
+    const lines = await takeoverLines(async () => { response = await create(t, key, proxyBody(), "ruleless-takeover"); });
+    expect(response?.status).toBe(503);
+    const text = await response!.text();
+    expect(text).toContain("vm-provider.createVmEdgeRuleMissing");
+    expect(text).not.toContain(SECRET);
+    // Never resent under this key: the platform remakes it under a fresh one.
+    expect(t.upstream.callsTo("POST", /^\/v5\/vms$/)).toHaveLength(1);
+    expect(t.upstream.callsTo("DELETE", /^\/v5\/vms\/[^/]+$/)).toHaveLength(1);
+    expect(t.upstream.vms.size).toBe(0);
+    expect(t.resources.filter((row) => row.kind === "vm")).toHaveLength(0);
+    expect(lines).toEqual([expect.objectContaining({ via: "first_read", rulePresent: false, rules: 1, missing: 1, action: "discarded" })]);
+    expect(JSON.stringify([...pending, ...lines])).not.toContain(SECRET);
+  });
+
+  it("adopts a taken-over VM once its create finished with its rule", async () => {
+    const t = await harness({ httpsProxyOrigins: [ORIGIN] });
+    const key = await networkKey(t);
+    t.upstream.faults.lostCreateResponses = 1;
+    t.upstream.faults.rulelessCreates = 1;
+    expect((await create(t, key, proxyBody(), "late-rule")).status).toBe(503);
+    // The provider finishes the create: its rule now exists.
+    const vmId = [...t.upstream.vms.keys()][0]!;
+    t.upstream.tlsRules.set("tls-late", { id: "tls-late", action: "allow", protocol: "http", domain: HOSTNAME, source: { vmId } });
+    let status = 0;
+    const lines = await takeoverLines(async () => { status = (await create(t, key, proxyBody(), "late-rule")).status; });
+    expect(status).toBe(201);
+    expect(t.upstream.callsTo("DELETE", /./)).toHaveLength(0);
+    expect(t.upstream.callsTo("POST", /^\/v5\/vms$/)).toHaveLength(1);
+    expect(lines).toEqual([expect.objectContaining({ via: "first_read", rulePresent: true, action: "kept" })]);
+  });
+
+  it("keeps a taken-over VM that holds its rule, and says so", async () => {
+    const t = await harness({ httpsProxyOrigins: [ORIGIN] });
+    const key = await networkKey(t);
+    t.upstream.faults.lostCreateResponses = 1;
+    let status = 0;
+    const lines = await takeoverLines(async () => { status = (await create(t, key, proxyBody(), "ruled-takeover")).status; });
+    expect(status).toBe(201);
+    expect(t.upstream.vms.size).toBe(1);
+    expect(t.upstream.callsTo("DELETE", /./)).toHaveLength(0);
+    expect(lines).toEqual([expect.objectContaining({ via: "after_send", rulePresent: true, missing: 0, action: "kept" })]);
+  });
+
+  it("keeps a taken-over VM whose rule read failed: a probe that failed is not an answer", async () => {
+    const t = await harness({ httpsProxyOrigins: [ORIGIN] });
+    const key = await networkKey(t);
+    t.upstream.faults.lostCreateResponses = 1;
+    t.upstream.fail("listTlsRules", 500);
+    let status = 0;
+    const lines = await takeoverLines(async () => { status = (await create(t, key, proxyBody(), "unread-takeover")).status; });
+    expect(status).toBe(201);
+    expect(t.upstream.callsTo("DELETE", /./)).toHaveLength(0);
+    expect(lines).toEqual([expect.objectContaining({ via: "after_send", rulePresent: "unknown", action: "kept", readStatus: 500 })]);
+  });
+
+  it("checks nothing on a create it saw made", async () => {
+    const t = await harness({ httpsProxyOrigins: [ORIGIN] });
+    const key = await networkKey(t);
+    const lines = await takeoverLines(async () => { expect((await create(t, key, proxyBody())).status).toBe(201); });
+    expect(lines).toHaveLength(0);
+    expect(t.upstream.callsTo("GET", /^\/v5\/tls/)).toHaveLength(0);
   });
 });

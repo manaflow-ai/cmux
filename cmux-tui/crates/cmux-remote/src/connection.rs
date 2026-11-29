@@ -22,12 +22,14 @@ use crate::observability::{ClientConnectionSnapshot, ConnectionState};
 use crate::provider::{LinkGroup, LinkRequest, ProviderError, lane_bindings};
 use crate::session::{ReceivedFrame, ReliableSession, SessionError, SessionLimits};
 
+mod backoff;
 mod error;
 mod handshake;
 mod heartbeat;
 
+use backoff::jittered_delay;
 pub use error::ConnectionError;
-use error::{reconnectable_session_error, retryable_connection_error};
+use error::{failure_with_cause, reconnectable_session_error, retryable_connection_error};
 
 use handshake::{Established, establish_physical_links};
 pub(crate) use handshake::{LinkRejected, send_link_ready, send_link_rejection};
@@ -309,6 +311,12 @@ pub trait SleepGate: Send + Sync {
     /// Whether the machine is asleep now. A read that fails answers false:
     /// the link probes as it would without a gate.
     async fn asleep(&self) -> bool;
+    /// Whether the link reads the gate before every heartbeat and redial,
+    /// not only once idle for [`Self::look`]. A machine paused within one
+    /// look of the last send otherwise gets a probe before the first read.
+    fn read_while_busy(&self) -> bool {
+        false
+    }
 }
 
 /// Told how each attempt to reattach an established session's carrier (a
@@ -615,22 +623,6 @@ impl ClientConnection {
         let look = self.sleep_gate()?.look();
         let since = self.last_action.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         (since.elapsed() >= look).then_some(look)
-    }
-
-    /// Whether the link must send nothing now: it is idle and its gate says
-    /// the machine is asleep. Reads the gate (only when idle) and records the
-    /// answer as the quiet hold.
-    async fn hold_quiet(&self) -> bool {
-        let Some(gate) = self.sleep_gate() else { return false };
-        if self.idle_look().is_none() {
-            self.quiet.send_if_modified(|quiet| std::mem::replace(quiet, false));
-            return false;
-        }
-        let asleep = gate.asleep().await;
-        // An action while the read ran wins: its byte is the wake.
-        let asleep = asleep && self.idle_look().is_some();
-        self.quiet.send_if_modified(|quiet| std::mem::replace(quiet, asleep) != asleep);
-        asleep
     }
 
     /// Returns once the link may send: at once unless it holds quiet, else
@@ -1703,6 +1695,7 @@ impl ClientConnection {
         let mut attempt = 0_u32;
         let mut in_burst = 0_u32;
         let mut delay = policy.initial_delay;
+        let mut last_cause = None;
         let mut group = self.group.read().await.clone();
         // The path the link was on: a standby on the same one died with it.
         let failed_path =
@@ -1835,7 +1828,9 @@ impl ClientConnection {
             }
             report.ended(result.as_ref().map(|_| ()));
             // Every failed redial is the reason the link reports, a gone session too.
-            self.set_last_failure(result.as_ref().err().map(ToString::to_string));
+            self.set_last_failure(
+                result.as_ref().err().map(|e| failure_with_cause(e, &mut last_cause)),
+            );
             match result {
                 Ok(()) => {
                     if !self.closed.load(Ordering::Acquire) {
@@ -2096,18 +2091,6 @@ async fn wait_for_close(mut state: watch::Receiver<CloseState>) -> Result<(), Co
             .await
             .map_err(|_| ConnectionError::Protocol("connection shutdown state stopped".into()))?;
     }
-}
-
-fn jittered_delay(ceiling: Duration, full_jitter: bool) -> Duration {
-    if !full_jitter {
-        return ceiling;
-    }
-    let mut random = [0_u8; 8];
-    if getrandom::fill(&mut random).is_err() {
-        return ceiling;
-    }
-    let fraction = u64::from_be_bytes(random) as f64 / u64::MAX as f64;
-    ceiling.mul_f64(fraction)
 }
 
 /// What every handshake of one redial round carries ([`ClientConnection::begin_redial`]).

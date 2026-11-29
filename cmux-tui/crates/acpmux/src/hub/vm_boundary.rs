@@ -178,7 +178,7 @@ impl Hub {
         if !crate::no_panic::JsonExt::set(params, "sessionId", Value::String(session.id.clone())) {
             return Err(RpcError::invalid_params("params must be an object"));
         }
-        if !session.meta().vm_boundary {
+        if !session.read_meta(|m| m.vm_boundary) {
             return Ok(());
         }
         if crate::pairing::read_only_allows(m, params) {
@@ -199,7 +199,7 @@ impl Hub {
     /// Whether any session here is at its owner's VM boundary: what a caller
     /// that is not the owner may not shut down (`_acpmux/shutdown`).
     pub fn any_at_vm_boundary(&self) -> bool {
-        self.sessions().iter().any(|s| s.meta().vm_boundary)
+        self.sessions().iter().any(|s| s.read_meta(|m| m.vm_boundary))
     }
 
     /// Whether `meta`'s remote chain runs its Claude Code without the
