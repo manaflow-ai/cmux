@@ -264,6 +264,14 @@ export function MachineDetailView({
             </select>
           )}
         </dd>
+        {machine.host && (
+          <>
+            <dt>{t(L.fieldAddress)}</dt>
+            <dd>
+              <code className="cloud-machine-address">{machine.host}</code>
+            </dd>
+          </>
+        )}
         {machine.image && (
           <>
             <dt>{t(L.fieldImage)}</dt>

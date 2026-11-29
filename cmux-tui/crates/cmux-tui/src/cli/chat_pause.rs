@@ -160,11 +160,12 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     let read = ["session", "info", session.as_str(), "--fields", "autoSession", "--json"];
     let mut command = Command::new(&executable);
     command.arg0("cmux");
-    let answer =
-        match joined::run_acp(joined::acp_command(command, &read), &read, None, READ_DEADLINE) {
-            Ok(answer) => answer,
-            Err(error) => return Some(wire::print_local_error(&error, global.output, 1)),
-        };
+    let socket = super::agents::chat::app_acpmux(&global);
+    let command = joined::acp_command(command, &read, socket.as_deref());
+    let answer = match joined::run_acp(command, &read, None, READ_DEADLINE) {
+        Ok(answer) => answer,
+        Err(error) => return Some(wire::print_local_error(&error, global.output, 1)),
+    };
     let Some(row) = row_in(&answer) else {
         return Some(wire::print_local_error(
             &json!({"code":"acpmux.invalid_response","message":format!("cmux acp session info {session} named no autoSession (a daemon older than AutoCloud)"),"details":{"answer":answer},"retryable":false}),
