@@ -556,7 +556,7 @@ pub(super) fn claude_login_needs_restart(meta: &SessionMeta) -> bool {
 
 pub(super) fn claude_login_busy() -> RpcError {
     RpcError::invalid_params(
-        "Switching to this machine's Claude sign-in. Send again when it's done.",
+        "Switching to this machine's Claude sign-in. Resend after background work ends.",
     )
     .with_data(json!({"reason": "credentials.claude_login_busy"}))
 }

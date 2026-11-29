@@ -173,7 +173,7 @@ test("a Claude login switch that is waiting on work gives the send its own retry
     await pane.client.send("ship it").catch(() => undefined);
     const row = pane.rows().find((row) => row.kind === "user" && row.text === "ship it");
     expect(row?.error).toBe(
-      "Switching to this machine's Claude sign-in. Send again when it's done.",
+      "Switching to this machine's Claude sign-in. Resend after background work ends.",
     );
   } finally {
     pane.client.close?.();
