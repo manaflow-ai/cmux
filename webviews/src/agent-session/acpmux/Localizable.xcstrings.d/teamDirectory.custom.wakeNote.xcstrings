@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "teamDirectory.custom.wakeNote" : {
+      "comment" : "Agent pane: team directory note under the composer default: wake only where granted",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wake holds only where an agent's owner allows it; elsewhere it asks."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يسري التنبيه إلا حيث يسمح به مالك الوكيل؛ وفي غير ذلك يُطرح سؤال."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Buđenje vrijedi samo gdje ga vlasnik agenta dozvoli; drugdje se pita."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Væk gælder kun, hvor agentens ejer tillader det; ellers spørges der."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wecken gilt nur, wo der Besitzer des Agenten es erlaubt; sonst wird gefragt."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Despertar solo aplica donde el dueño del agente lo permite; en otros casos pregunta."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Réveiller ne s’applique que là où le propriétaire de l’agent l’autorise ; ailleurs, c’est une question."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sveglia vale solo dove il proprietario dell’agente lo consente; altrove chiede."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "起こすはエージェントの所有者が許可した場所でのみ有効で、それ以外では質問になります。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ការដាស់អនុវត្តតែកន្លែងដែលម្ចាស់ភ្នាក់ងារអនុញ្ញាត; កន្លែងផ្សេងទៀតវាសួរ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "깨우기는 에이전트 소유자가 허용한 곳에서만 적용되며, 그 외에는 질문합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vekking gjelder bare der agentens eier tillater det; ellers spørres det."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Budzenie działa tylko tam, gdzie zezwala właściciel agenta; gdzie indziej jest pytaniem."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Acordar só vale onde o dono do agente permite; nos outros casos, pergunta."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разбудить действует только там, где это разрешил владелец агента; в остальных случаях это вопрос."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "การปลุกใช้ได้เฉพาะที่เจ้าของเอเจนต์อนุญาต ที่อื่นจะเป็นการถาม"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uyandırma yalnızca ajanın sahibinin izin verdiği yerde geçerlidir; başka yerlerde sorar."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Розбудити діє лише там, де дозволив власник агента; деінде це запитання."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đánh thức chỉ áp dụng nơi chủ của tác tử cho phép; nơi khác sẽ là hỏi."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "唤醒仅在代理所有者允许的地方生效；其他地方改为询问。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "喚醒僅在代理擁有者允許之處生效；其他地方改為詢問。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

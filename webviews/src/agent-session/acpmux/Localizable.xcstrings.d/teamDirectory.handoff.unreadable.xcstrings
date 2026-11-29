@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "teamDirectory.handoff.unreadable" : {
+      "comment" : "Agent pane: team directory the mapped cmux thread is not readable by this person; the handoff grants nothing",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You can't read this thread. Opening it from Slack doesn't grant access."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يمكنك قراءة هذه السلسلة. فتحها من Slack لا يمنح صلاحية الوصول."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ne možete čitati ovu nit. Otvaranje iz Slacka ne daje pristup."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du kan ikke læse denne tråd. At åbne den fra Slack giver ikke adgang."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du kannst diesen Thread nicht lesen. Das Öffnen aus Slack gewährt keinen Zugriff."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No puedes leer este hilo. Abrirlo desde Slack no da acceso."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vous ne pouvez pas lire ce fil. L’ouvrir depuis Slack ne donne pas accès."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non puoi leggere questo thread. Aprirlo da Slack non concede l’accesso."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このスレッドは読めません。Slack から開いてもアクセス権は付与されません。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "អ្នកមិនអាចអានខ្សែសារនេះបានទេ។ ការបើកពី Slack មិនផ្ដល់សិទ្ធិចូលប្រើទេ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 스레드를 읽을 수 없습니다. Slack에서 열어도 접근 권한이 주어지지 않습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du kan ikke lese denne tråden. Å åpne den fra Slack gir ikke tilgang."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie możesz czytać tego wątku. Otwarcie go ze Slacka nie daje dostępu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Você não pode ler esta thread. Abri-la pelo Slack não dá acesso."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вы не можете читать эту ветку. Открытие из Slack не даёт доступа."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "คุณอ่านเธรดนี้ไม่ได้ การเปิดจาก Slack ไม่ได้ให้สิทธิ์เข้าถึง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu konuyu okuyamazsınız. Slack'ten açmak erişim vermez."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ви не можете читати цю гілку. Відкриття зі Slack не дає доступу."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bạn không đọc được chuỗi này. Mở từ Slack không cấp quyền truy cập."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你无法阅读此话题。从 Slack 打开不会授予访问权限。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你無法閱讀此討論串。從 Slack 開啟不會授予存取權。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
