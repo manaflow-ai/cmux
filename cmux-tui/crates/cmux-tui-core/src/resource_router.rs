@@ -1154,6 +1154,8 @@ pub(super) fn validation_error(message: &str, details: Value) -> ResourceError {
 #[cfg(test)]
 mod browser_after_tests;
 #[cfg(test)]
+mod terminal_after_tests;
+#[cfg(test)]
 mod browser_engine_tests;
 #[cfg(test)]
 mod closed_content_tests;
