@@ -103,6 +103,7 @@ fi
 echo "SSR recording $recording $(stat -f %z "$rec") bytes sha256 $(shasum -a 256 "$rec" | cut -c1-16)"
 
 "$side" make "$name" --from "$app" --label "cmux ssr" >"$out/side.log" 2>&1 || { echo "SSR side instance make failed"; exit 3; }
+eval "$("$side" cli-env "$name")"  # the copy's CLI at the copy, not the runner's acpmux
 "$side" launch "$name" --shown -- --skip-onboarding >>"$out/side.log" 2>&1 || { echo "SSR side instance launch failed"; exit 3; }
 sock="$("$side" socket "$name")"
 for _ in $(seq 1 90); do [[ -S "$sock" ]] && break; sleep 1; done
