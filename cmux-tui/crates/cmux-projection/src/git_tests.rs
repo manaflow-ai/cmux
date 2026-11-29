@@ -158,6 +158,7 @@ fn a_repack_retires_the_git_processes_holding_the_old_packs() {
     let blobs = GitBlobs::new(&git_dir, projection.sources);
     assert_eq!(blobs.read(readme, 0, 100).unwrap(), b"hello\n");
     assert_eq!(blobs.pooled(), 1);
+    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
     let pid = blobs.held.pool.lock().unwrap().free[0].cat.pid();
 
     // Before the next check is due, a busy process stays (nothing has changed yet).
