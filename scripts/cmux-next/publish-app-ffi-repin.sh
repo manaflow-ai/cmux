@@ -451,6 +451,16 @@ held_pr() {
     echo "#$number's head ${previous:0:12} conflicts with feat-cmux-next: moving it" >&2
     return 1
   fi
+  # A head far behind the tip is rebuilt at the tip on the newest release, not held. 2026-11-28: cmux#65686 sat at
+  # c55f0e5b, 53 commits behind feat-cmux-next, its fleet compile red on the drift, and the hold kept it while the
+  # app FFI pin fell 251 min behind (goal cloud-merge-to-live-5min, bound 120). A few commits behind still holds:
+  # moving a head on every base commit is the cancel loop the hold exists to stop. An unreadable count holds.
+  local behind
+  behind="$(git rev-list --count "$previous..$tip" 2>/dev/null)" || behind=""
+  if [[ "$behind" =~ ^[0-9]+$ ]] && (( behind >= ${REPIN_BEHIND_MAX:-20} )); then
+    echo "#$number's head ${previous:0:12} is $behind commits behind feat-cmux-next (max ${REPIN_BEHIND_MAX:-20}): moving it" >&2
+    return 1
+  fi
   age="$(read_api "repos/$GITHUB_REPOSITORY/commits/$previous" --jq '(now - (.commit.committer.date | fromdateiso8601)) / 60 | floor')" || return 2
   [[ "$age" =~ ^[0-9]+$ ]] || return 2
   if (( age >= hold_min )); then
