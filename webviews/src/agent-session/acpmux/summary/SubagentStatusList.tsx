@@ -9,13 +9,12 @@
 import { useContext, memo } from "react";
 import { useConnectionQuietKeys } from "../../../ui/lasting";
 
-import { formatDuration } from "../conversation/turns";
 import { AgentLine } from "../subagents/AgentLine";
 import { ResumeControl, type ResumeActions } from "../subagents/ResumeControl";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
 import { rowIconSize } from "../icons/iconSize";
-import { elapsed, SubagentHarnessContext, ticking, useNow } from "../subagents/subagentGroupModel";
+import { SubagentHarnessContext, subagentTime, ticking, useNow } from "../subagents/subagentGroupModel";
 import { type Subagent } from "../subagents/subagentFold";
 
 import { retrying, retryLabel, sessionRetry, sessionRetryKey } from "../subagents/retryState";
@@ -125,7 +124,7 @@ export function SubagentStatusList({
           status={status}
           state={subagentStateText(t, agent, waiting, connectionQuiet)}
           working={Boolean(retrying(agent))}
-          time={formatDuration(elapsed(agent, now))}
+          time={subagentTime(agent, now)}
           iconSize={ROW_ICON}
           depth={depth}
           current={agent.id === current}

@@ -291,6 +291,7 @@ const UPLOAD_PART_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(
 /// The `version` service's `capabilities` (PROTOCOL.md "Services").
 /// `localhost-forward-v1`: the `localhost` service (a phone's native browser tab
 /// reaches a port on this Mac's loopback).
+/// `localhost-hosts-v1`: the same service may target a private host named by the phone.
 /// `needs-you-v1`: the `needs-you` service (the Mac app's own open Feed requests, `needs_you.rs`).
 /// `appearance-v1`: the `appearance` and `appearance-wallpaper` services (the Mac's theme and
 /// wallpaper, `appearance.rs`).
@@ -307,10 +308,11 @@ const UPLOAD_PART_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(
 /// `bundle-v1`: the `bundle` service (attachment `put` and file `get` as sealed
 /// content-defined chunks, `bundle.rs`).
 /// The names are declared once in `cmux_mobile_link::names`.
-pub const CAPABILITIES: [&str; 15] = [
+pub const CAPABILITIES: [&str; 16] = [
     names::REMOVAL,
     names::FILE_PREVIEW,
     names::LOCALHOST_FORWARD,
+    names::LOCALHOST_HOSTS,
     names::CLOUD_DIRECTORY,
     names::CLOUD_ACPMUX,
     names::NEEDS_YOU,
@@ -549,6 +551,7 @@ async fn cloud_acpmux(
     served
 }
 
+#[cfg(test)]
 const MAX_CLOUD_NATIVE_LINE: usize = cmux_cloud_phone_acp::MAX_NATIVE_LINE;
 
 fn cloud_refusal(fault: cmux_cloud_phone_acp::Fault) -> Refusal {
@@ -770,6 +773,10 @@ async fn splice(
     let claims = terminal_folders.is_some();
     let _active = claims.then(crate::size_release::ActiveSplice::begin);
     let pending = Arc::new(crate::size_release::PendingReleases::default());
+    // The daemon lane: the phone's `list-personal` answers lose `sessions` (personal_trim.rs).
+    let personal_trim = matches!(policy, LinePolicy::Daemon(_))
+        .then(|| Arc::new(crate::personal_trim::PersonalTrim::default()));
+    let trim_replies = personal_trim.clone();
 
     let side_completion = Arc::new(crate::side_completion::SideCompletion::default());
     // Clear pending mutation authority before the service closes, even if its
@@ -809,6 +816,10 @@ async fn splice(
                     }
                     let line = completed.answer(line);
                     let Some(line) = reply_policy.reply(line) else { continue };
+                    let line = match &trim_replies {
+                        Some(trim) => trim.reply(line),
+                        None => line,
+                    };
                     let Some(line) = exposed_daemon_line(line, daemon_exposure.as_ref()) else { continue };
                     if let Some(viewport) = &mut viewport {
                         // Its own lines and this one, stamped when asked, in order.
@@ -943,6 +954,11 @@ async fn splice(
                 }
                 let (checked, verdict) = daemon_line_verdict(&policy, line, request_exposure.as_ref());
                 line = checked;
+                if let Some(trim) = &personal_trim
+                    && !matches!(verdict, Verdict::Refuse(_))
+                {
+                    trim.observe_request(&line);
+                }
                 // A hybrid attach's surface never syncs (its stream is not the PTY's bytes).
                 if let Some(marks) = &hybrid_marks
                     && !matches!(verdict, Verdict::Refuse(_))
@@ -3480,6 +3496,7 @@ mod tests {
                 "removal-v1",
                 "file-preview-v1",
                 "localhost-forward-v1",
+                "localhost-hosts-v1",
                 "cloud-directory-v1",
                 "cloud-acpmux-v1",
                 "needs-you-v1",
@@ -3504,6 +3521,7 @@ mod tests {
                 "removal-v1",
                 "file-preview-v1",
                 "localhost-forward-v1",
+                "localhost-hosts-v1",
                 "cloud-directory-v1",
                 "cloud-acpmux-v1",
                 "needs-you-v1",

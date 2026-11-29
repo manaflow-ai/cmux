@@ -5,14 +5,14 @@
 // frame with 2,000 rows. Chrome's model: a change repaints what it damages.
 //
 // When a snapshot differs from the one the pane drew only in that row's text (`textOnly`), the
-// pane keeps its snapshot and the row's newer value goes here; that one row reads it
-// (`useLiveStreamingRow`, in RowFrame) and redraws itself, so the transcript does not re-render
-// per chunk. Any other change goes through the pane as before and
+// pane keeps its snapshot and the row's newer value goes here; the transcript reads it
+// (`useStreamingRow`) and draws that one row. Any other change goes through the pane as before and
 // clears this store in the same turn, so the pane's own rows are the truth again. The store holds
 // one value; nothing else owns it.
-import { startTransition, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { startTransition, useLayoutEffect, useRef, useState } from "react";
 import type { AcpmuxRow } from "./model";
 import { keptPrefix } from "./conversation/prefixFlatMap";
+import { whenSettled } from "./paneSettle";
 
 /// The reply's raw row (the client's), how many chunks it is ahead of the row the pane drew, and
 /// that drawn row's text.
@@ -28,7 +28,9 @@ const listeners = new Set<() => void>();
 function publish(next: StreamingRow | undefined): void {
   if (current === next) return;
   current = next;
-  for (const listener of listeners) listener();
+  whenSettled("stream", () => {
+    for (const listener of listeners) listener();
+  });
 }
 
 export const streamingRow = {
@@ -113,40 +115,6 @@ export function streamedRow(row: AcpmuxRow, live: StreamingRow): AcpmuxRow {
   const version = Number(key.slice(at + 1));
   if (!Number.isFinite(version)) return row;
   return { ...row, quietKey: `${live.row.id}:${version + live.ahead}`, version: row.version + live.ahead };
-}
-
-/// The live line `line` as drawn now: its `quietKey` moved on with the reply's chunks drawn without the
-/// transcript (`streamedRow`). The same row while none is held. For the live line's pulse
-/// (conversation/liveLinePulse.ts), which hears each chunk without the transcript drawing for it.
-export function lineStreamedNow(line: AcpmuxRow): AcpmuxRow {
-  return current ? streamedRow(line, current) : line;
-}
-
-/// `row` as its own frame draws it: the streaming reply's newer text, read by the reply's row alone.
-/// Each chunk the pane draws without itself re-renders this one row, not the transcript (a transcript
-/// pass per chunk was the whole of a key's paint wait in WebKit while a reply streamed:
-/// bench/composer-typing.bench.ts L1, 25 ms p95 with the transcript drawing each chunk, 17 to 19 ms
-/// without, about 1,650 transcript renders a run against 45). The row grows as a running command's
-/// row does (liveToolOutput.ts `useLiveToolRow`): its height reaches the transcript through its
-/// observer. Only an assistant row of the pane's live transcript (`active`) listens.
-///
-/// Each chunk's draw is a transition, as before (`useStreamingRowCatchUp`): React renders it between
-/// keys, so a key waits for at most a slice of the row's render. A draw that lands after the pane's
-/// own redraw shows nothing stale: `streamedRow` keeps the row while its text is not `drawnText`.
-export function useLiveStreamingRow(row: AcpmuxRow, active: boolean): AcpmuxRow {
-  const listens = active && row.kind === "assistant";
-  const id = row.id;
-  const [live, setLive] = useState<StreamingRow | undefined>(() =>
-    listens && current?.row.id === id ? current : undefined,
-  );
-  useLayoutEffect(() => {
-    if (!listens) return;
-    const read = () => (current?.row.id === id ? current : undefined);
-    // A chunk that landed between the render and this effect.
-    setLive(read());
-    return streamingRow.subscribe(() => startTransition(() => setLive(read())));
-  }, [listens, id]);
-  return useMemo(() => (listens && live ? streamedRow(row, live) : row), [listens, live, row]);
 }
 
 /// `rows` with the streaming reply's newer text (`streamedRow`), the same array when there is none.

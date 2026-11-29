@@ -2,6 +2,7 @@
 
 use super::auto_resume::RefusedRules;
 use super::exit_reason::explains_exit;
+use super::inbox::Route;
 use super::transcript::REPLAY_CHARS;
 use super::*;
 use crate::close_why::{CloseActor, CloseRecord, CloseWhy};
@@ -13,38 +14,13 @@ use super::message_events::{
     name_kept_message, name_message, record_message_context,
 };
 
+mod agent_blocks;
 mod close;
 mod controls;
 mod finish;
 mod prompt_entry;
 
-/// What the agent of `session` is sent for `blocks`: model-sized copies of its large images
-/// (`model_copies.rs`), then [`acp_prompt_blocks`]. No copy is made, or kept, for a turn a remote
-/// device controls: it is read from this machine's disk as the prompt's sender, who was local.
-pub(super) async fn agent_blocks(
-    hub: &Hub,
-    session: &Session,
-    blocks: &[Value],
-) -> Result<Vec<Value>, RpcError> {
-    let web = || session.turn().is_some_and(|t| t.control == Control::Web);
-    if web() {
-        return acp_prompt_blocks(session, blocks);
-    }
-    let family = session.meta().family;
-    let copied = crate::model_copies::add(&session.id, family.as_deref(), blocks).await;
-    // Tests only: a Stop or a remote device comes while the copies are made.
-    #[cfg(test)]
-    {
-        let seam = hub.copy_seam.lock().unwrap_or_else(|e| e.into_inner()).take();
-        if let Some((arrived, release)) = seam {
-            let _ = arrived.send(());
-            let _ = release.await;
-        }
-    }
-    #[cfg(not(test))]
-    let _ = hub;
-    acp_prompt_blocks(session, if web() { blocks } else { &copied })
-}
+pub(super) use agent_blocks::agent_blocks;
 
 /// A prompt not written to its agent: a Stop came while its model-sized copies were made, or
 /// while its agent started.
@@ -99,7 +75,7 @@ pub(super) fn acp_prompt_blocks(
     session: &Session,
     blocks: &[Value],
 ) -> Result<Vec<Value>, RpcError> {
-    let is_claude = session.meta().family.as_deref() == Some("claude");
+    let is_claude = session.read_meta(|m| m.family.clone()).as_deref() == Some("claude");
     let mut out = Vec::with_capacity(blocks.len());
     for block in blocks {
         if block.get("type").and_then(Value::as_str) != Some("document") || is_claude {
@@ -114,7 +90,7 @@ pub(super) fn acp_prompt_blocks(
             )
             .collect();
         let safe_name = if safe_name.is_empty() { "document.pdf" } else { &safe_name };
-        let root = pdf_attachments_root(&session.meta().cwd);
+        let root = pdf_attachments_root(&session.read_meta(|m| m.cwd.clone()));
         // The chat's own folder, so deleting the chat deletes its PDFs (`remove_pdf_attachments`).
         let dir = pdf_attachments_dir(&root, &session.id).ok_or_else(|| {
             RpcError::internal("cannot create PDF attachment directory: bad session id")
@@ -545,8 +521,8 @@ impl Hub {
                 }
             }
         };
-        // Another agent's message goes into the chat's inbox, never a turn or a steer of its own
-        // (`inbox.rs`). It can be accepted even while startup holds the child lock.
+        // Another agent's message goes to the chat's inbox, never a turn or steer of its own
+        // (`inbox.rs`), accepted even while startup holds the child lock.
         let route = self.inbox_route(
             session,
             &prompt_id,
@@ -558,11 +534,11 @@ impl Hub {
             opts.agent.as_deref(),
             opts.inbox,
         );
-        // Held until this prompt ends: its turn, or its refusal (`inbox.rs`).
+        // Held until this prompt ends: its turn or refusal (`inbox.rs`).
         let first_work = match route {
-            super::inbox::Route::First(first) => Some(first),
-            super::inbox::Route::Plain => None,
-            super::inbox::Route::Inbox(agent, class) => {
+            Route::First(first) => Some(first),
+            Route::Plain => None,
+            Route::Inbox(agent, class, given) => {
                 admission.enter("inbox");
                 // The inbox's acceptance callback commits this delivery after its journal write.
                 return Box::pin(self.inbox_accept(
@@ -572,6 +548,7 @@ impl Hub {
                     &prompt_id,
                     &agent,
                     class,
+                    given,
                     opts.thread.as_deref(),
                     opts.provenance.as_ref(),
                     opts.human_authenticated,
@@ -969,6 +946,7 @@ impl Hub {
                 &prompt_id,
                 &turn_id,
                 client,
+                run.provenance.as_ref(),
             )
             .await
         {
@@ -1368,6 +1346,7 @@ impl Hub {
                 &prompt_id,
                 &turn_id,
                 client,
+                run.provenance.as_ref(),
             )
             .await
         {
@@ -1678,15 +1657,7 @@ impl Hub {
             } else {
                 None
             };
-            // A chat on a Cloud machine, or one a remote connection started, never falls over
-            // onto the local CodeRouter, nor names it in its error: the machine is signed in from
-            // the Mac (Leo, 2026-10-31: "STOP USING CODEROUTER").
-            if let Some(to) = &target
-                && self.no_coderouter_fallback(session, to).await
-            {
-                target = None;
-            }
-            // Its route cannot start (a local router that is down): the chat stays where it is
+            // Its route cannot start (a route whose key is missing): the chat stays where it is
             // rather than moving onto a profile every later turn fails on (`fallback_start.rs`).
             if let Some(to) = &target
                 && let Some(why) = Box::pin(self.route_refusal(&session.meta(), to)).await
@@ -1695,7 +1666,7 @@ impl Hub {
                 target = None;
             }
             if let Some(to) = target {
-                let from = session.meta().harness;
+                let from = session.read_meta(|m| m.harness.clone());
                 // Before the failover is logged: a /context answer the old agent sends from here
                 // on is not logged after it as the fallback's.
                 if let Some(old) = session.child.lock().await.as_ref() {
@@ -1744,6 +1715,7 @@ impl Hub {
                             &prompt_id,
                             &turn_id,
                             client,
+                            run.provenance.as_ref(),
                         )
                         .await
                     {
@@ -1798,7 +1770,7 @@ impl Hub {
                         }
                         // Its start read the chat ready: the turn runs on.
                         self.set_status(session, NotWaiting::Running);
-                        if let Some(sid2) = session.meta().agent_session_id {
+                        if let Some(sid2) = session.read_meta(|m| m.agent_session_id.clone()) {
                             // A Stop since this turn began: not written. That is one while its
                             // copies were made (as the first), and one while the chat had no
                             // agent between the two, which found none to cancel (`cancel.rs`).
@@ -1887,7 +1859,7 @@ impl Hub {
         if let Some((to, why)) = unstartable
             && let Err(e) = &result
         {
-            let from = session.meta().harness;
+            let from = session.read_meta(|m| m.harness.clone());
             self.append(
                 session,
                 "mux",
