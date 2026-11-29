@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "0c9892dff803564525d33566077f6f7c422265ebcda4d8b3c157bead851ee768";
+inline constexpr std::string_view kProtocolIrSha256 = "39484d96b58c468d721bb5bd72f1ee93e4f2103b239f9b7eca66f41a1ce1b78a";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -482,6 +482,7 @@ struct ListTerminalCommandsRequest;
 struct ListTerminalsRequest;
 struct ListWorkspaceGroupsRequest;
 struct ListWorkspacesRequest;
+struct LiveAutoRequest;
 struct MachineListeningTcpRequest;
 struct MachineUsageRequest;
 struct MarkWorkspacesProviderManagedRequest;
@@ -4041,6 +4042,12 @@ struct ListWorkspacesRequest {
     Field<std::uint64_t> limit{};
     Field<ListWorkspacesSince> since{};
     friend bool operator==(const ListWorkspacesRequest&, const ListWorkspacesRequest&) = default;
+};
+
+struct LiveAutoRequest {
+    std::string op{};
+    Field<std::string> worktree{};
+    friend bool operator==(const LiveAutoRequest&, const LiveAutoRequest&) = default;
 };
 
 enum class NotificationLevel {
@@ -9895,6 +9902,12 @@ template <>
 struct Codec<ListWorkspacesRequest> {
     static Result<Json> encode(const ListWorkspacesRequest& value);
     static Result<ListWorkspacesRequest> decode(const Json& value);
+};
+
+template <>
+struct Codec<LiveAutoRequest> {
+    static Result<Json> encode(const LiveAutoRequest& value);
+    static Result<LiveAutoRequest> decode(const Json& value);
 };
 
 template <>
