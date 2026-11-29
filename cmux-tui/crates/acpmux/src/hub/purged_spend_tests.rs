@@ -128,3 +128,18 @@ fn a_grown_file_drops_lines_older_than_two_days() {
     append(&path, &json!({"purgedAt": 0, "name": "old"})).unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap().lines().count(), 3);
 }
+
+#[test]
+fn keeping_a_purged_chats_spend_is_off_unless_turned_on() {
+    let on = json!({"agents": {"purgedSpend": {"enabled": true}}});
+    let off = json!({"agents": {"purgedSpend": {"enabled": false}}});
+    assert!(!enabled_in(None, None));
+    assert!(!enabled_in(Some(&json!({})), None));
+    assert!(!enabled_in(Some(&off), None));
+    assert!(enabled_in(Some(&on), None));
+    assert!(!enabled_in(Some(&on), Some("0")));
+    assert!(enabled_in(Some(&off), Some("1")));
+    assert!(enabled_in(None, Some(" yes ")));
+    assert!(!enabled_in(Some(&on), Some("off")));
+    assert!(enabled_in(Some(&on), Some("maybe")));
+}

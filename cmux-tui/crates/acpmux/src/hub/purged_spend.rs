@@ -4,8 +4,7 @@
 //! Why (2026-11-28): an ephemeral run (`acpmux run --ephemeral`, `acpmux exec`) is purged as its
 //! reply ends, and a purge takes the chat's row, its tracker and its cost-ledger buckets with it
 //! (`hub/ledger`). Whatever it spent was then in no count: `acpmux ls --all` no longer lists it,
-//! so leo-workspace `tools/usage_now.py` (HQ NOW's `token_efficiency`) neither metered it nor
-//! counted it unmetered. A machine's condition-trigger service starts one such run per decision
+//! so a reader of per-chat usage neither counted it nor knew it was missing. A machine's condition-trigger service starts one such run per decision
 //! (a Haiku call every five minutes per rule), and none of them was ever seen.
 //!
 //! The line is counts, not content: the chat's id, name, harness, model, tags, folder, when it
@@ -15,6 +14,9 @@
 //! is null when nothing could be read (no transcript found, or the usage pass did not free up
 //! within [`PASS_WAIT`]). Lines older than [`KEEP_MS`] go when the file passes
 //! [`COMPACT_BYTES`], so it stays small whatever the purge rate.
+//!
+//! Off unless [`SETTING`] is `true` (or [`ENV`] says on): a machine that counts every chat's spend
+//! across purges turns it on in its settings file; nobody else gets the file.
 
 use super::*;
 use std::io::Write;
@@ -27,6 +29,33 @@ pub(crate) const SCHEMA: &str = "acpmux.spend-of-purged.v1";
 pub(crate) const KEEP_MS: u64 = 2 * DAY_MS;
 /// Past this size an append first drops the lines older than [`KEEP_MS`].
 pub(crate) const COMPACT_BYTES: u64 = 1 << 20;
+/// The setting that turns keeping a purged chat's spend on: off unless `true`.
+pub(crate) const SETTING: &str = "agents.purgedSpend.enabled";
+/// The daemon's switch over [`SETTING`]: `1` (or `true`, `on`, `yes`) on, `0` (or `false`, `off`,
+/// `no`) off.
+pub(crate) const ENV: &str = "ACPMUX_PURGED_SPEND";
+
+/// Whether a purge keeps its spend, given the settings file (`doc`) and the daemon's [`ENV`].
+pub(crate) fn enabled_in(doc: Option<&serde_json::Value>, env: Option<&str>) -> bool {
+    match env.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("0" | "false" | "off" | "no") => return false,
+        Some("1" | "true" | "on" | "yes") => return true,
+        _ => {}
+    }
+    doc.and_then(|d| crate::user_settings::value(d, SETTING))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+}
+
+/// [`enabled_in`] now.
+pub(crate) fn enabled() -> bool {
+    let doc = match crate::user_settings::read() {
+        crate::user_settings::Settings::Parsed(doc) => Some(doc),
+        _ => None,
+    };
+    enabled_in(doc.as_ref(), std::env::var(ENV).ok().as_deref())
+}
+
 /// The most a purge waits for a usage pass under way: past it the line says `hours: null`.
 const PASS_WAIT: Duration = Duration::from_secs(5);
 
@@ -35,6 +64,9 @@ impl Hub {
     /// purge: a write that fails is logged, and a chat with no saved trackers (a memory store)
     /// writes nothing.
     pub(crate) async fn keep_purged_spend(&self, session: &Arc<Session>) {
+        if !tokio::task::spawn_blocking(enabled).await.unwrap_or(false) {
+            return;
+        }
         let Some(home) = self.usage_stats.saved.as_deref().and_then(Path::parent) else { return };
         let path = home.join(FILE);
         let m = session.meta();
