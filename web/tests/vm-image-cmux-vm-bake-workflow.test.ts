@@ -18,6 +18,9 @@ type Workflow = {
 const workflowText = readFileSync(new URL("../../.github/workflows/cloud-vm-image-bake.yml", import.meta.url), "utf8");
 // Bun's YAML parser; web/tests are typed by tests/bun-test.d.ts, which has no Bun global.
 const { YAML } = (globalThis as unknown as { Bun: { YAML: { parse(text: string): unknown } } }).Bun;
+const { spawnSync } = (globalThis as unknown as {
+  Bun: { spawnSync(cmd: string[], opts: { cwd: string }): { exitCode: number; stdout: { toString(): string }; stderr: { toString(): string } } };
+}).Bun;
 const workflow = YAML.parse(workflowText) as Workflow;
 const job = workflow.jobs.bake;
 const step = (name: string) => {
@@ -151,7 +154,7 @@ describe("cloud-vm-image-bake.yml", () => {
   // only the lock and the guest payload, regular files only; runner code stays the base's.
   describe("Take the PR's guest payload (pre-merge canary)", () => {
     const git = (cwd: string, ...args: string[]) => {
-      const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "init.defaultBranch=main", ...args], { cwd });
+      const r = spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "init.defaultBranch=main", ...args], { cwd });
       if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
       return r.stdout.toString().trim();
     };
@@ -224,7 +227,7 @@ describe("cloud-vm-image-bake.yml", () => {
     test("refuses a symlink in the payload", async () => {
       const { work, sha } = setup((head) => {
         rmSync(path.join(head, "images/cmux-vm/guest/clean.py"));
-        Bun.spawnSync(["ln", "-s", "/proc/self/environ", path.join(head, "images/cmux-vm/guest/clean.py")], { cwd: head });
+        spawnSync(["ln", "-s", "/proc/self/environ", path.join(head, "images/cmux-vm/guest/clean.py")], { cwd: head });
       });
       const r = await run(work, { HEAD_SHA: sha });
       expect(r.status).not.toBe(0);
