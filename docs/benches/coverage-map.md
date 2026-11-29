@@ -333,6 +333,7 @@ and gates nothing. The rest run in the perf cron's web UI suite or by hand.
 | `webviews/bench/edit-turns-stream.bench.ts` | streaming | no |
 | `webviews/bench/streaming-text-frames.bench.ts` | streaming | no |
 | `webviews/bench/live-turn-rows.bench.ts` | streaming | no |
+| `webviews/bench/live-sessions-cpu.bench.ts` | renderer CPU per live session and per open hidden page | no |
 | `webviews/bench/delta-renders.bench.ts` | streaming | no |
 | `webviews/bench/tool-call-burst.bench.ts` | streaming | no |
 | `webviews/bench/turn-end-fold-timing.bench.ts` | streaming | no |

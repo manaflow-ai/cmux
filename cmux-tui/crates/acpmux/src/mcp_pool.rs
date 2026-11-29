@@ -127,7 +127,7 @@ fn lookup(home: &Path, key: &str) -> Option<Spec> {
     (spec.key() == key).then_some(spec)
 }
 
-struct Pool {
+pub(crate) struct Pool {
     home: PathBuf,
     scope: cmux_scope::Scope,
     servers: tokio::sync::Mutex<HashMap<String, Arc<Shared>>>,
