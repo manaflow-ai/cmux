@@ -79,6 +79,37 @@ async fn a_pass_reads_the_chats_a_walk_of_every_session_reads() {
     assert_eq!(gone(&read), ["closed-old", "no-sid", "open-gemini"]);
 }
 
+/// A pass reuses each chat's launch env: it builds it once, and again when its chat changes.
+#[tokio::test]
+async fn a_pass_builds_each_chats_launch_env_once() {
+    // Every pass built every live chat's whole spawn profile (the hub host's DNS lookup on a
+    // joined machine): 50 chats every 5 s spun a lane host's daemon at 50-190% CPU.
+    let hub = Hub::new(Config::default(), Box::new(crate::store::MemoryStore::default()));
+    let now = crate::store::now_ms();
+    let mut sessions = Vec::new();
+    for n in 0..3 {
+        let live = meta(&format!("live-{n}"), "claude", Some("s"), "idle", now - n);
+        hub.store.save(&live).unwrap();
+        sessions.push(hub.insert_test_session(live));
+    }
+    for _ in 0..5 {
+        hub.usage_pass_due_for_test();
+        hub.refresh_usage_stats().await;
+    }
+    assert_eq!(hub.usage_passes_for_test(), (5, 3));
+    assert_eq!(hub.usage_launch_envs_for_test(), (3, 3), "once each over five passes");
+
+    // A chat moved to another folder builds its env again; one aged out is no longer kept.
+    hub.edit_test_meta(&sessions[0], |m| m.cwd = "/elsewhere".into());
+    hub.edit_test_meta(&sessions[1], |m| {
+        m.status = SessionStatus::Closed;
+        m.updated_at = now - 2 * DAY_MS;
+    });
+    hub.usage_pass_due_for_test();
+    hub.refresh_usage_stats().await;
+    assert_eq!(hub.usage_launch_envs_for_test(), (4, 2));
+}
+
 /// A whole pass runs over its candidates and reads each of them it should, once.
 #[tokio::test]
 async fn a_whole_pass_counts_the_chats_it_read() {
