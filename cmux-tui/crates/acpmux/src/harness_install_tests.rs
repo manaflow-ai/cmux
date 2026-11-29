@@ -35,3 +35,12 @@ async fn an_unknown_agent_runs_nothing() {
     assert!(install("aider", |_, _, _| steps += 1).await.is_err());
     assert_eq!(steps, 0);
 }
+
+#[test]
+fn every_hop_of_the_claude_installer_passes_the_egress_gate() {
+    // Walk 46235855544 (2026-11-29): `harness install claude` was refused on the redirect to
+    // downloads.claude.ai, which docs/privacy.md did not list.
+    for url in CLAUDE_INSTALLER_HOPS {
+        assert_eq!(cmux_egress::verdict(url), cmux_egress::Verdict::Listed, "{url}");
+    }
+}

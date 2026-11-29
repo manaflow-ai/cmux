@@ -499,9 +499,10 @@ impl Gate {
 
 impl Resolve for Gate {
     fn resolve(&self, name: Name) -> Resolving {
-        if name.as_str() == REFUSED_PROXY_HOST {
-            // The proxy [`gated_proxy`] picks for a refused request: refuse it here.
-            let refused = Refused { host: REFUSED_PROXY_HOST.to_owned(), site: self.site };
+        if let Some(host) = refused_by_proxy(name.as_str()) {
+            // The proxy [`gated_proxy`] picks for a refused request: refuse it here, naming
+            // the host that was refused, not the proxy.
+            let refused = Refused { host, site: self.site };
             return Box::pin(async move { Err(Box::new(refused) as Box<dyn Error + Send + Sync>) });
         }
         if let Err(refused) = check(name.as_str(), self.site) {
@@ -544,6 +545,28 @@ fn trusting_capture(builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
 /// The host of the proxy a refused request is sent to: [`Gate`] refuses it, so
 /// the request fails before a packet leaves even when another proxy is set.
 const REFUSED_PROXY_HOST: &str = "egress-refused.cmux.invalid";
+
+/// The proxy URL for a refused request to `host`: `HOST.`[`REFUSED_PROXY_HOST`], so the
+/// resolver's refusal names the host (2026-11-29: `harness install claude` read only
+/// "egress-refused.cmux.invalid is not a host", hiding the unlisted `downloads.claude.ai`);
+/// a name too long for that gets the bare proxy host.
+fn refused_proxy(host: &str) -> Option<reqwest::Url> {
+    reqwest::Url::parse(&format!("http://{host}.{REFUSED_PROXY_HOST}:9"))
+        .ok()
+        .filter(|url| url.host_str().is_some_and(|h| h.len() <= 253))
+        .or_else(|| reqwest::Url::parse(&format!("http://{REFUSED_PROXY_HOST}:9")).ok())
+}
+
+/// The refused host a [`refused_proxy`] name stands for, or None for any other name.
+fn refused_by_proxy(name: &str) -> Option<String> {
+    if name == REFUSED_PROXY_HOST {
+        return Some(REFUSED_PROXY_HOST.to_owned());
+    }
+    name.strip_suffix(REFUSED_PROXY_HOST)
+        .and_then(|rest| rest.strip_suffix('.'))
+        .filter(|host| !host.is_empty())
+        .map(str::to_owned)
+}
 
 /// Reads one environment variable (the process's, or a test's).
 type Env = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
@@ -590,7 +613,7 @@ fn no_proxy_covers(host: &str, env: &Env) -> bool {
 fn gated_proxy(url: &reqwest::Url, site: &'static str, env: &Env) -> Option<reqwest::Url> {
     let host = host_of(url.host_str()?);
     if check(&host, site).is_err() {
-        return reqwest::Url::parse(&format!("http://{REFUSED_PROXY_HOST}:9")).ok();
+        return refused_proxy(&host);
     }
     if no_proxy_covers(&host, env) {
         return None;
