@@ -15,9 +15,14 @@
 //! - Public text: a title, body or comment bound for a repo not known private is refused when it
 //!   names a readable agent link, a private word the caller sent (`leakWords`) or the calling
 //!   session's own id (`github_write_leaks.rs`, `github.write.leak`).
+//! - The cmux PR target: a `pr create` into cmux with no base goes to `feat-cmux-next`, and NEXT
+//!   work into `main` needs `--ack-cmux-main` (`github_write_pr_target.rs`,
+//!   `github.write.pr_target`).
 //! - The Mac broker's five-action boundary (`github_broker.rs`) is untouched: this is not it.
 
-use super::{Conn, Origin, conn_auth::ConnAuth, github_write_leaks, str_param};
+use super::{
+    Conn, Origin, conn_auth::ConnAuth, github_write_leaks, github_write_pr_target, str_param,
+};
 use crate::github_pool::{self, Class};
 use crate::hub::Hub;
 use crate::rpc::{RpcError, method};
@@ -127,13 +132,25 @@ async fn handle(hub: &Arc<Hub>, conn: &Arc<Conn>, params: &Value) -> Result<Valu
         }
         None => "local".to_owned(),
     };
-    let call = parse(params)?;
-    let guard = github_write_leaks::guard_of(params)?;
+    let mut call = parse(params)?;
+    let mut guard = github_write_leaks::guard_of(params)?;
     sessions.extend(session_ids(params));
+    if let Some(list) = github_write_leaks::private_list() {
+        let repo = match github_write_leaks::named_repo(&call.args) {
+            Some(r) => Some(r),
+            None => github_write_pr_target::repo_of(call.cwd.as_deref()).await,
+        };
+        guard.private = github_write_leaks::is_private(guard.private, repo.as_deref(), Some(&list));
+    }
     github_write_leaks::check(&call.args, call.cwd.as_deref(), &guard, &sessions)?;
+    let target = github_write_pr_target::check(&call.args, call.cwd.as_deref()).await?;
+    call.args = target.args;
     let class = github_pool::write_class_of(&call.args);
     github_pool::admit_write(&caller, class)?;
-    let (code, stdout, stderr) = run(&call).await?;
+    let (code, stdout, mut stderr) = run(&call).await?;
+    if let Some(warning) = target.warning {
+        stderr = format!("cmux-pr-target: warning: {warning}\n{stderr}");
+    }
     Ok(json!({
         "exitCode": code,
         "stdout": stdout,

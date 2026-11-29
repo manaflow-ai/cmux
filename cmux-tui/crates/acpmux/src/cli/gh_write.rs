@@ -110,5 +110,5 @@ pub async fn run(args: GhWriteArgs, json_out: bool) -> Result<()> {
 
 async fn client_request(params: Value) -> Result<Value> {
     let client = connect(true).await?;
-    Ok(client.request(method::MUX_GITHUB_WRITE, params).await?)
+    client.request(method::MUX_GITHUB_WRITE, params).await
 }
