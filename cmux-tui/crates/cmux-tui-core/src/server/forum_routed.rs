@@ -13,7 +13,7 @@
 //! development deployment), `CMUX_FORUM_TEAM` and `CMUX_FORUM_KEY` (an agent key; the app's
 //! sign-in credential is not wired yet). The key is never in an answer. Only the app's own
 //! process calls these (`origin_gate::app_process`), as for `feed.*`. Each call waits on the
-//! network on its own reply thread, bounded by [`CALL_TIMEOUT`].
+//! network on its own reply thread, bounded by [`crate::forum_owner::CALL_TIMEOUT`].
 
 use std::sync::Arc;
 
@@ -25,9 +25,7 @@ use super::feed_client_ops::Answer;
 use crate::resource::ResourceError;
 
 // The owner lives below `server` (crate::forum_owner), so `Mux` names no server type for it.
-pub(crate) use crate::forum_owner::{
-    AnyTransport, CALL_TIMEOUT, ForumOwner, KEY_ENV, TEAM_ENV, URL_ENV, failed,
-};
+use crate::forum_owner::{ForumOwner, failed};
 
 pub(super) const OWNER: &str = "forum.hosted";
 

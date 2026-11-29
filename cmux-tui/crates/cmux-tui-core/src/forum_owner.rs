@@ -8,7 +8,9 @@ use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use cmux_forum_hosted::{Credential, ForumClient, ForumError, Request, Response, Transport, TransportError};
+use cmux_forum_hosted::{
+    Credential, ForumClient, ForumError, Request, Response, Transport, TransportError,
+};
 use serde_json::json;
 
 use crate::resource::ResourceError;
@@ -18,6 +20,7 @@ pub(crate) const TEAM_ENV: &str = "CMUX_FORUM_TEAM";
 pub(crate) const KEY_ENV: &str = "CMUX_FORUM_KEY";
 /// Longest one op waits on the hosted forum, every request it makes included.
 pub(crate) const CALL_TIMEOUT: Duration = Duration::from_secs(15);
+
 type Sent<'a> = Pin<Box<dyn Future<Output = Result<Response, TransportError>> + Send + 'a>>;
 
 trait Erased: Send + Sync {
@@ -93,7 +96,7 @@ impl ForumOwner {
     }
 
     /// The forum at `url` for `team`, signing with the agent key `key`.
-    fn at(url: String, team: &str, key: &str) -> Self {
+    pub(crate) fn at(url: String, team: &str, key: &str) -> Self {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let Ok(headers) = cmux_build_space::headers() else {
             return Self { forum: Err("build_space"), runtime: OnceLock::new() };
