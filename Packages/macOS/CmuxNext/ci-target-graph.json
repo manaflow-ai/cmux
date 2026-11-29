@@ -760,7 +760,8 @@
       "kind": "test",
       "path": "Packages/macOS/CmuxNext/Tests/CmuxNextBrowserAutomationTests",
       "targets": [
-        "CmuxNextBrowserAutomation"
+        "CmuxNextBrowserAutomation",
+        "CmuxNextBrowserCore"
       ],
       "packages": [],
       "reads": []
@@ -1316,7 +1317,8 @@
         "cmux-tui/crates/cmux-config/tests/fixtures/backdrop-placement-cases.json",
         "plans/cmux-next/spec-proposals/visuals/design-tokens.json",
         "schemas/theme/orange-accent-allowlist.json",
-        "schemas/theme/theme-ink-vectors.json"
+        "schemas/theme/theme-ink-vectors.json",
+        "webviews/src/agent-session/acpmux/icons/computerUseTile.png"
       ]
     },
     "CmuxNextDesignTokens": {
