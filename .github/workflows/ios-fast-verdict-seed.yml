@@ -43,8 +43,8 @@ jobs:
           persist-credentials: false
           filter: blob:none
           sparse-checkout: |
-            /.gitmodules
             scripts/ci/ios_fast_dd_key.py
+            .gitmodules
           sparse-checkout-cone-mode: false
 
       # The newest seed of any Xcode or path, from its public pointer; no credential.
