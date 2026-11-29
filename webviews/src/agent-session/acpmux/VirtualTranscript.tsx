@@ -233,7 +233,7 @@ import { editableTarget, wheelScrollsDown } from "./conversation/wheelChain";
 import { heightLeftAbove, type NewerReserve, newerReserve, rowsReplaced } from "./conversation/newerReserve";
 import { OlderAhead } from "./conversation/olderAhead";
 import { type OlderReserve, olderReserve } from "./conversation/olderReserve";
-import { floorEnd, type HeldRoom, roomUnder } from "./conversation/roomUnder";
+import { floorEnd, type HeldRoom, roomUnder, type TailBase } from "./conversation/roomUnder";
 import { type ChatOpen, type ChatRows, drawnKey, happenedAfterOpen, openChat } from "./conversation/openBreakpoint";
 import { hasPromptTops, keepPromptTops, knownPromptTop } from "./conversation/transcriptHeights";
 import { pageDrawn } from "../../pages/shared/drawnAway";
@@ -1740,7 +1740,11 @@ function TranscriptView({
   /// The tray height the room under the last row was last given (`trayHold`), and the rows' height as of the last pass, which tells a pass whose rows grew.
   const foldBase = useRef(0);
   const rowsSeen = useRef(0);
-  /// A queued prompt left the bottom stack this frame: a sent one comes in as the latest row; a withdrawn one never does.
+  /// The running turn's tail as the last pass drew it, and the room held for what it gave back
+  /// (conversation/roomUnder.ts `tailHoldFor`).
+  const tailBase = useRef<TailBase | undefined>(undefined);
+  /// A queued prompt left the bottom stack this frame: a sent one is about to come in as the latest
+  /// row; a withdrawn one (deleted from the queue) never does.
   const queueLeft = useRef(false);
   const queuedIds = useRef(new Set<string>());
   /// Prompts whose cards left, which the room under the last row is kept for (`floor`).
@@ -4119,38 +4123,45 @@ function TranscriptView({
   const overlayDock = experimentArm(composerDockMotion) === "overlay";
   // Last pass's layout-effect values, read once per pass.
   const openedAtLatest = didOpenAtLatest.current;
-  // The room under the last row is one number with one owner (conversation/roomUnder.ts, model rule 9).
-  // Its terms: the stack's holds (`trayHold`, `cardHold`, `noticeHold`), the composer's `lifted`, the
-  // reader's `heldRoom`, the sent prompt's `floor`, and the collapse's `foldRoom`. A hold the stack
-  // keeps goes in the pass whose rows move (`rowsMoved`).
-  // Content end with the stack's full height as room, as the view would hold it unlifted. The last
-  // row's turn gap plus the rest gap's share (`dockRoom`) make the rest gap over the floating stack,
-  // kept however tall the stack grows. The permanent TRANSCRIPT_RUNWAY (removed after #23094) is gone:
-  // the pinned-bottom layout follows streaming growth before paint.
-  // Opening or folding in the running tray moves no row (Leo, 2026-11-01: "there's a
-  // layout shift when i expand it"): what opens lies over the transcript's foot and the room keeps
-  // what it was (`trayHold`, the tray's change since the room last took it). The room takes it once
-  // rows move anyway: the next pass whose rows grow gives it all (opened) or as far as they grew
-  // (folded), and Jump to latest or the reader's wheel past the end gives it at once (`takeRoom`,
-  // `giveTrayRoom`). A line joining or leaving the tray, or the tray coming or going, makes room;
-  // scrolled up the room is held anyway.
-  // Rows' own growth excludes room taken or given above for older history.
-  // While the running turn's live line is the last row, what the reader opens lies over at most half
-  // its rest gap and the rows make room for the rest at once, so the line stays in sight from send
-  // to reply (Leo, 2026-11-04: "why does it not display Thinking or anything here???", then "it
-  // appears and disappears????"). What folds still moves no row.
-  // The host's line above the composer moves no row (Leo, 2026-11-16: "it said something went wrong
-  // with a retry button just above the composer ... and then it layout shifted"): it lies within the
-  // newest row's rest gap over the stack (`restExtra`). A taller notice (Details open, app notice
-  // card) moves none either (Leo, 2026-11-22: "that message should not shift layout"); the room takes
-  // it only once rows move (`noticeHold`). Same at first draw: after a restart the saved copy drew
-  // without the line and the live page drew every row up by it (first-load-after-restart.bench.ts
-  // MODE=refused). Room a line leaves stays under the last row (a negative hold) until rows grow or
-  // Jump to latest gives it back (`takeRoom`).
-  // Another chat starts with none taken. Scrolled up the room is held anyway (`heldRoom`), and the
-  // base waits for the view to follow again.
-  // Over a floating stack the newest line rests the rest gap over it (`dockRoom`, model.ts
-  // `restRoom`); a turn footer's action row sits in the band under its reply, which comes first
+  // The room under the last row is one number with one owner (conversation/roomUnder.ts, model rule 9):
+  // the stack's holds (`trayHold`, `cardHold`, `noticeHold`), the composer's `lifted`, the reader's
+  // `heldRoom`, the sent prompt's `floor` and the collapse's `foldRoom` are its terms, and a hold the
+  // stack keeps goes in the pass whose rows move (`rowsMoved`). What each term is for:
+  // The content's end with all the stack's height as room, as the view would hold it unlifted.
+  // The last row's turn gap and the rest gap's share (`dockRoom`) make the rest gap over the
+  // floating stack, which the room keeps however tall the stack grows. The old permanent TRANSCRIPT_RUNWAY (removed after #23094) kept an extra blank
+  // band here; the pinned-bottom layout below already follows streaming growth before paint.
+  // What the reader opens or folds in the running tray moves no row (Leo, 2026-11-01: "there's a
+  // layout shift when i expand it"): what it opens lies over the transcript's foot, as a menu over
+  // the composer would, and the room under the last row keeps what it was (`trayHold`, the tray's
+  // change since the room last took it). The room takes it once the rows move anyway: the next pass
+  // whose rows grow (a reply streaming on, a send) gives it all (what opened) or as far as they grew
+  // (what folded, whose room the rows fill), and Jump to latest or the reader's wheel past the end
+  // gives it at once (`takeRoom`, `giveTrayRoom`). A line that joins the tray, and the tray coming,
+  // make room as before; a line that leaves on its own, and the tray going, keep their room under the
+  // last row until the rows move anyway, so a background command that ends and the next that runs move
+  // no row (issue 66758); scrolled up the room is held anyway.
+  // The rows' own growth: room taken or given above them for older history is none.
+  // Never over the running turn's live line, though: while it is the last row, what the reader opens
+  // lies over at most half the line's rest gap, and the rows make room for the rest at once, so the
+  // line stays in sight over the stack from the send to the reply (Leo, 2026-11-04: "why does it
+  // not display Thinking or anything here???", then "it appears and disappears????", the line under
+  // a tray he had opened). What folds still moves no row.
+  // The host's line above the composer moves no row either (Leo, 2026-11-16, after a restart: "it said
+  // something went wrong with a retry button just above the composer ... and then it layout shifted"):
+  // the line lies over the transcript's foot, within the rest gap the newest row keeps over the stack
+  // (`restExtra`), so a line covers no row. A taller notice (its Details open, an app notice card)
+  // moves no row either (Leo, 2026-11-22: "that message should not shift layout"): it lies over the
+  // newest row's foot too, and the room takes all of it only once the rows move anyway (`noticeHold`,
+  // the notice's height the room has not taken). So too at the chat's
+  // first draw: after a restart the chat's saved copy drew without the line, and the live page that took
+  // over with it as room drew every row up by it (first-load-after-restart.bench.ts MODE=refused). The
+  // room a line leaves when it goes stays under the last row (a negative hold) until the rows move anyway
+  // (they grew: a reply streaming on, a send) or Jump to latest gives it back (`takeRoom`).
+  // Another chat starts from none taken: the last chat's base is not this one's.
+  // Scrolled up the room is held anyway (`heldRoom`), and the base waits for the view to follow again.
+  // Over a floating stack the newest line rests the rest gap over it (`dockRoom`, model.ts `restRoom`);
+  // a turn footer's action row lies in the band under its reply, so that band comes first
   // (transcriptGrid.ts `restBand`). Docked in flow, the composer gap is the rows' own (`tailGap`).
   // A grown card draws rows up by at most what the offset can take back: the view keeps more than the
   // follow deadband to scroll, so scrolling up still leaves the latest row (and lift) in a
@@ -4236,6 +4247,8 @@ function TranscriptView({
       cardRest: cardRest.current,
       notice: noticeBase,
     },
+    running: working === true,
+    tailBase: tailBase.current,
   });
   const { room, lifted, lifting, lift, rowsHeight, rowsEnd, kept: readerKept } = under;
   rowsEndRef.current = rowsEnd;
@@ -5601,6 +5614,7 @@ function TranscriptView({
   // oxlint-disable-next-line react-hooks/exhaustive-deps -- runs after every commit on purpose (it stores what this pass gave the room); its one setState call is guarded by the compare with noticeBase.
   useLayoutEffect(() => {
     const next = under.next.bases;
+    tailBase.current = under.next.tail;
     foldBase.current = next.tray;
     cardBase.current = next.card;
     if (following || dockSpace <= 0) {
