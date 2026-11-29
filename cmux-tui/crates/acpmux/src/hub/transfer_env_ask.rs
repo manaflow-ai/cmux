@@ -28,19 +28,22 @@ impl Hub {
         manifest: &Value,
         as_harness: Option<&str>,
     ) -> Vec<String> {
-        let asked: Vec<String> = manifest["env"]
-            .as_array()
+        let asked: Vec<String> = manifest
+            .get("env")
+            .and_then(Value::as_array)
             .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect())
             .unwrap_or_default();
         if !on || asked.is_empty() {
             return Vec::new();
         }
-        let harness = as_harness.or(manifest["session"]["harness"].as_str()).unwrap_or_default();
+        let harness = as_harness
+            .or(manifest.pointer("/session/harness").and_then(Value::as_str))
+            .unwrap_or_default();
         // The chat as a start here would see it: its harness and preset. Its own session env and
         // store went unasked (`env_to_ask`); a folder only expands values, never adds a name.
         let Ok(meta) = serde_json::from_value::<crate::store::SessionMeta>(json!({
-            "schema": crate::store::META_SCHEMA, "id": manifest["sessionId"], "name": "move",
-            "harness": harness, "preset": manifest["preset"], "cwd": "/",
+            "schema": crate::store::META_SCHEMA, "id": manifest.get("sessionId"), "name": "move",
+            "harness": harness, "preset": manifest.get("preset"), "cwd": "/",
             "status": "idle", "createdAt": 0, "updatedAt": 0,
         })) else {
             return Vec::new();
@@ -77,10 +80,11 @@ impl Hub {
 /// The preflight-shaped manifest [`Hub::env_lacking_with`] reads, made from op `move`'s `envAsk`
 /// and the moved chat's manifest: None when the source sent no names.
 fn hub_ask(body: &Value, manifest: &Value) -> Option<Value> {
-    let ask = body.get("envAsk").filter(|a| a["names"].is_array())?;
-    Some(json!({"sessionId": manifest["sessionId"],
-                "session": {"harness": manifest["session"]["harness"]},
-                "env": ask["names"], "preset": ask["preset"]}))
+    let ask = body.get("envAsk")?;
+    let names = ask.get("names").filter(|n| n.is_array())?;
+    Some(json!({"sessionId": manifest.get("sessionId"),
+                "session": {"harness": manifest.pointer("/session/harness")},
+                "env": names, "preset": ask.get("preset")}))
 }
 
 #[cfg(test)]
