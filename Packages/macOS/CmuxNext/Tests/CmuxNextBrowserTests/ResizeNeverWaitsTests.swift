@@ -103,10 +103,10 @@ import Testing
 
     static func p50(_ xs: [Double]) -> Double { xs.sorted()[xs.count / 2] }
 
-    /// A divider drag over a stalled page keeps the step cadence it has with no page: the drag asks the page to hold
-    /// nothing (no fence, no pre-commit deadline), and no step waits for the page. Only the median step is compared:
-    /// one slow step of a run on a shared machine says nothing about the page, and the median gets half again and 3 ms.
-    @Test func aDividerDragOverAStalledPageStepsAsWithNoPage() {
+    /// A divider drag over a stalled page asks it to hold nothing: no fence, no pre-commit deadline, so no step can
+    /// wait for the page. The steps' times beside a rig with no page are printed, not judged: wall-clock time on a
+    /// shared machine says nothing about the page (review of 3b4cdacd); the fence and deadline counts are the pin.
+    @Test func aDividerDragOverAStalledPageAsksItToHoldNothing() {
         let none = Rig(withPage: false)
         defer { none.window.close() }
         let stalled = Rig(withPage: true)
@@ -123,9 +123,9 @@ import Testing
         none.hosting.paneResizeDrag(active: false)
         #expect(stalled.asks == 0, "40 divider steps asked the stalled page's window for a resize fence \(stalled.asks) times (\(stalled.ports) real ports)")
         #expect(stalled.page.fencesTaken == 0, "the stalled page was handed \(stalled.page.fencesTaken) fences")
-        #expect(stalled.page.deadlines.allSatisfy { $0 == 0 }, "the page was given pre-commit deadlines \(stalled.page.deadlines)")
+        #expect(stalled.page.deadlines.isEmpty, "the page was given pre-commit deadlines \(stalled.page.deadlines)")
         let (a, b) = (Self.p50(withoutPage), Self.p50(withPage))
-        #expect(b <= a * 1.5 + 3, "a step over the stalled page took \(b) ms at p50 against \(a) ms with no page")
+        print("divider drag over a stalled page: \(b) ms per step at p50, \(a) ms with no page (diagnostics only)")
     }
 
     /// The window's own live resize over a stalled page waits for nothing either. Its pane contents follow it as a
@@ -139,16 +139,17 @@ import Testing
         stalled.hosting.paneResizeDrag(active: false)
         stalled.hosting.windowLiveResize(active: false)
         #expect(stalled.asks == 0, "a live resize asked for a resize fence \(stalled.asks) times")
-        #expect(stalled.page.deadlines.allSatisfy { $0 == 0 }, "a live resize gave the page deadlines \(stalled.page.deadlines)")
+        #expect(stalled.page.deadlines.isEmpty, "a live resize gave the page deadlines \(stalled.page.deadlines)")
     }
 
-    /// The resize a pane commit gives a page that could join a fence (``CEFLayerHosting/paneCommitWillResize(_:)``, from
-    /// a zoom or a split's commit) opens no fence on the window either. That the commit itself waits for no page is
-    /// `CEFDeferredTabShowTests+NeverWaits`.
+    /// A pane commit (a zoom, a split) over a page whose fork can take a fence opens none on the window: the page asks
+    /// to join only when it may (`CEFTabContentView.commitWillResize`: `paneCommitWillResize(... && joinsResizeFence)`),
+    /// and it may not by default. That the commit itself waits for no page is `CEFDeferredTabShowTests+NeverWaits`.
     @Test func aPaneCommitOverAStalledPageAsksItToHoldNothing() {
         let stalled = Rig(withPage: true)
         defer { stalled.window.close() }
-        stalled.hosting.paneCommitWillResize(true)
+        #expect(!stalled.hosting.joinsResizeFence, "a page whose fork takes fences joins the window's by default")
+        stalled.hosting.paneCommitWillResize(stalled.hosting.joinsResizeFence) // what the page's commitWillResize asks
         _ = stalled.step(0)
         #expect(stalled.asks == 0, "a pane commit asked for a resize fence \(stalled.asks) times")
         #expect(stalled.page.fencesTaken == 0)

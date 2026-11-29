@@ -172,8 +172,8 @@ final class CEFLayerHosting {
     /// A person drags the view's pane in resize sync.
     var inPaneDrag: Bool { paneDragHolders > 0 }
     /// A layout change that shows in one commit (a split, a close, a zoom, an unzoom) resizes the view next
-    /// (``paneCommitWillResize(_:)``): the resize that shows it joins the window's fence. It stays to the end of the
-    /// turn of that resize, so each resize of the view in the commit's turn joins.
+    /// (``paneCommitWillResize(_:)``): with the fence on, the resize that shows it joins the window's fence. It stays
+    /// to the end of the turn of that resize, so each resize of the view in the commit's turn joins.
     private(set) var commitResizeOwed = false
     /// The end of the turn that took ``commitResizeOwed`` is asked for.
     private var commitResizeEnds = false
@@ -375,10 +375,10 @@ final class CEFLayerHosting {
     /// `browserResize.dragResize` at `resizeSync` (`CEFTabContentView.paneResizeGestureDidChange`), or with S5 on
     /// (`motion.frameOwner.pages`) a drag or a key resize's spring (`CEFTabContentView+PageSync`). Every frame of the
     /// drag and of its release's spring resizes the page window, so for that time every page over the view, hosted or
-    /// not, waits up to `dragResizeDeadlineMs` (capped at half the shortest display frame, ``CEFResizeSyncDeadline``,
-    /// so the app's frame still commits by its display link's target time) for its frame at the pane's new size, and
-    /// shows it in the same frame as its pane. After it a hosted page goes back to its pane deadline and a page
-    /// window to none. Below fork API 27 nothing reaches the fork: the page lays out live.
+    /// not, waits up to `dragResizeDeadlineMs` (capped at half the shortest display frame, ``CEFResizeSyncDeadline``)
+    /// for its frame at the pane's new size. That deadline is 0 by default (no resize waits, 2026-11-28): the page
+    /// trails its pane. After it a hosted page goes back to its pane deadline and a page window to none. Below fork API
+    /// 27 nothing reaches the fork: the page lays out live.
     ///
     /// Each tab container of the pane tells its own start and end (a parked container leaves early, the shown one
     /// lands), so the drag lasts until the last of them ended; an end with no start is ignored.

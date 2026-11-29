@@ -16,6 +16,8 @@ final class CEFCommitPageWait {
     /// after its change).
     static let releaseFrames = 8
 
+    /// The page's answer (done once the layout is noted, or the wait ended): what a test awaits.
+    var answerTask: Task<Void, Never>? { answer }
     /// Whether the page's layout at the size is still to be noted.
     private var measuring = true
     private var release: (@MainActor () -> Void)?
