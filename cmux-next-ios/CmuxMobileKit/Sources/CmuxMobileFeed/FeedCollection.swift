@@ -279,6 +279,10 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// The layout pass keeps the reader's row (``keepReader(during:)``). Off only in FeedReaderStaysTests,
     /// to show its case moves the reader without it.
     var keepsReaderInLayout = true
+    /// MUTANT (red branch feed15-r11-mutant only, never landed): breaks one keeping rule for the UI case
+    /// that guards it. noAnchor: no row is kept by an apply, header or resize, and the layout pass keeps
+    /// nothing. nextRow: a toggled row keeps the row after it, so it grows upward.
+    static let mutant = ProcessInfo.processInfo.environment["CMUX_FEED15_MUTANT"] ?? ""
     /// A prefetch is laying rows out off the main thread (tests wait for it).
     var isPrefetching: Bool { !prefetching.isEmpty }
 
@@ -1412,7 +1416,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             if applying { layoutInApplyCPU += spent } else { layoutCPU += spent }
         }
         #endif
-        guard let collectionView, keepsReaderInLayout else { return layout() }
+        guard let collectionView, keepsReaderInLayout, Self.mutant != "noAnchor" else { return layout() }
         let top = -collectionView.adjustedContentInset.top
         let before = collectionView.contentOffset.y
         // The list placed its rows since the last pass: the rows where it left them are what the reader
@@ -1485,7 +1489,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
 
     /// The first event row on screen and where it starts relative to the scroll offset.
     private func visibleAnchor(excluding: Set<String> = []) -> Anchor? {
-        guard let collectionView, let dataSource else { return nil }
+        guard let collectionView, let dataSource, Self.mutant != "noAnchor" else { return nil }
         let top = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
         let rows = (collectionView.indexPathsForVisibleRows ?? []).filter { $0.section == 1 }.sorted()
         for indexPath in rows {
@@ -1513,6 +1517,10 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// shrinks with its top above the screen (then nil: the row after it is kept).
     private func toggledRowAnchor(_ id: String) -> Anchor? {
         guard let collectionView, let indexPath = dataSource?.indexPath(for: id), let item = items[id] else { return nil }
+        if Self.mutant == "nextRow", indexPath.row + 1 < collectionView.numberOfRows(inSection: indexPath.section),
+           let next = dataSource?.itemIdentifier(for: IndexPath(row: indexPath.row + 1, section: indexPath.section)) {
+            return Anchor(id: next, delta: collectionView.rectForRow(at: IndexPath(row: indexPath.row + 1, section: indexPath.section)).minY - collectionView.contentOffset.y)
+        }
         let frame = collectionView.rectForRow(at: indexPath)
         let visibleTop = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
         let visibleBottom = collectionView.contentOffset.y + collectionView.bounds.height - collectionView.adjustedContentInset.bottom

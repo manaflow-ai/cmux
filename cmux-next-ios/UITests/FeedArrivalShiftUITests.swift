@@ -95,6 +95,9 @@ final class FeedArrivalShiftUITests: XCTestCase {
         if which == .restJustBelowTop { app.launchEnvironment["CMUX_MOBILE_FEED_SHIFT_PLACE"] = "12" }
         if which == .restAfterFling { app.launchEnvironment["CMUX_MOBILE_FEED_SHIFT_ARRIVE"] = "tail" }
         if which == .creepingFinger { app.launchEnvironment["CMUX_MOBILE_FEED_SHIFT_ARRIVE"] = "touch" }
+        // MUTANT (red branch only): the keeping rule each guard case exists for, broken.
+        if [.restOffTop, .headerOffTop, .fingerResting].contains(which) { app.launchEnvironment["CMUX_FEED15_MUTANT"] = "noAnchor" }
+        if which == .onScreenResize { app.launchEnvironment["CMUX_FEED15_MUTANT"] = "nextRow" }
         app.launchArguments += ["-cmux-mobile-tab", "feed", "-cmux-mobile-no-restore"]
         app.launch()
         defer { app.terminate() }
