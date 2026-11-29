@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46291951524",
+  "recorded_at": "2026-11-29T18:08:26Z",
+  "reason": "image inputs changed in eed47ab3096a68a29d60f29203445bd0bd451705..518abbc90b8a2b04f89f9a76a215a8cd1094a9f6; cmux-tui stays 0d98fc1abad8 (the Cloud machine channel serves it)",
+  "dry_run": false,
+  "cmux_tui": "0d98fc1abad800844a109b823f98eee48058ef50",
+  "fixes": [
+    {
+      "sha": "518abbc90b8a2b04f89f9a76a215a8cd1094a9f6",
+      "mergedAt": "2026-11-29T17:51:36Z",
+      "subject": "image roll graduated step: install graduated apt names from a locked closure by content (#68357)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-29T18:08:26Z",
+    "snapshot_id": "sh-ec079be3d5cc41b7b626aaa86ae10f69",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46291951524): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "f6f812f40a43b2c147e2f700a5d1713a20f7f60e",
+    "image": "cloud-native-auto-0d98fc1a-46291951524-1",
+    "revision": "ci-46291951524-1",
+    "at": "2026-11-29T18:08:26Z"
+  },
+  "rolled_back": false
+}
