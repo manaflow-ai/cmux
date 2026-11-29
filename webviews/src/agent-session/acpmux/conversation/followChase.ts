@@ -451,6 +451,11 @@ export function createFollowChase(arm: FollowMotionArm): FollowChase {
   /// painting its rows again (a `translate` on an unpromoted thread repainted every row each frame).
   const draw = () => {
     if (!thread) return;
+    // The live line held at the bottom moves against the thread in the same frame (pinnedLiveLine.ts).
+    // Drawn first: it reads the rows' boxes and the thread's animations, none of which the thread's
+    // translate changes, and after the thread's style write each read waited on a style recalc of
+    // its own ahead of the frame's (2.4 ms of a key's frame under a stream, bench/composer-typing).
+    drawPinned(thread, x);
     if (x === 0) {
       thread.style.removeProperty("translate");
       thread.style.removeProperty("will-change");
@@ -459,8 +464,6 @@ export function createFollowChase(arm: FollowMotionArm): FollowChase {
       thread.style.translate = `0 ${x}px`;
       drawnOff = true;
     }
-    // The live line held at the bottom moves against the thread in the same frame (pinnedLiveLine.ts).
-    drawPinned(thread, x);
   };
   const stop = () => {
     cancelRecheck();

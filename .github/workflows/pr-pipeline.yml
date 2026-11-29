@@ -82,10 +82,20 @@ on:
       # falls back to the repository routing token when it is unavailable.
       CMUX_BOT_APP_KEY:
         required: false
+      # The base-red decide's own App's pushed actions-read token (leo-workspace gh-app-roles.json push.actions_secrets).
+      # Optional: without it the decide reads with the run's token.
+      BASE_RED_READ_TOKEN:
+        required: false
 
 permissions: {}
 
 env:
+  # ci_steps.py CI_STEP_KEY_JOB_BLOCK: every ci/run job here keys pr-pipeline.yml by its own job block, as the post-merge
+  # batches do (cmux-next-pr-pipeline-{linux,ios,mac}-batch.yml). Keyed by the whole file's blob id, any edit to any job
+  # (34 in the 34 h to 11-28 20:48Z) moved every step's key, so a pull request's next head after a base merge re-ran
+  # every routed step it had already passed. Leo, 2026-11-21: "de facto, im asking for 99% fewer minutes of ci time,
+  # period." The variable at 0 turns it off for the batches and here at once.
+  CI_STEP_KEY_JOB_BLOCK: ${{ vars.CI_STEP_KEY_JOB_BLOCK || '1' }}
   # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
@@ -220,7 +230,8 @@ jobs:
         continue-on-error: true
         timeout-minutes: 2
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.BASE_RED_READ_TOKEN || github.token }}
+          GH_TOKEN_FALLBACK: ${{ secrets.BASE_RED_READ_TOKEN && github.token || '' }}
         run: |
           trap 'rm -rf .base-red-verdict' EXIT
           python3 -I scripts/ci/base_red_skip.py decide --workflow cmux-next-guards.yml --job "tooling-tests" \
@@ -247,7 +258,7 @@ jobs:
           # Leo, 2026-11-21: "de facto, im asking for 99% fewer minutes of ci time, period." A blocking step that went
           # red ends the launching of further steps (253 of 493 runs of this job were red 11-28 17-20Z, 3835 of 6006
           # runner-min). Off when the base is red in tooling-tests (a base red must not hide a head-only red behind
-          # it: every step runs) and with vars.CI_PR_PIPELINE_LINUX_FAIL_FAST == '0'.
+          # it: every step runs) and when vars.CI_PR_PIPELINE_LINUX_FAIL_FAST is set to 0.
           CI_RUN_FAIL_FAST: ${{ github.event_name == 'pull_request' && format('{0}', vars.CI_PR_PIPELINE_LINUX_FAIL_FAST) != '0' && steps.tooling-tests-base-red.outputs.base_red != 'true' && '1' || '0' }}
         run: |
           scope=()
@@ -289,7 +300,7 @@ jobs:
           name: web-test-junit-shard1-attempt${{ github.run_attempt }}
           path: ${{ runner.temp }}/web-test-junit/shard1/junit.xml
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 3
       - name: Upload the web test JUnit report (shard 2)
         if: ${{ failure() && !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -297,7 +308,7 @@ jobs:
           name: web-test-junit-shard2-attempt${{ github.run_attempt }}
           path: ${{ runner.temp }}/web-test-junit/shard2/junit.xml
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 3
       - name: Upload the web test JUnit report (shard 3)
         if: ${{ failure() && !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -305,7 +316,7 @@ jobs:
           name: web-test-junit-shard3-attempt${{ github.run_attempt }}
           path: ${{ runner.temp }}/web-test-junit/shard3/junit.xml
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 3
       - name: Upload the web test JUnit report (shard 4)
         if: ${{ failure() && !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -313,7 +324,7 @@ jobs:
           name: web-test-junit-shard4-attempt${{ github.run_attempt }}
           path: ${{ runner.temp }}/web-test-junit/shard4/junit.xml
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 3
 
   # The `web-browser` job: the browser suites (Playwright and real Chrome), on their own warm Linux VM so a
   # webview change never waits behind the linux job's guards, and a change that routes no browser step starts no
@@ -527,7 +538,7 @@ jobs:
           name: pr-receipt-web-browser-${{ steps.receipt.outputs.key }}
           path: ${{ runner.temp }}/pr-receipt/receipt.json
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 3
       # The real-daemon pane checks' measurements (the agent-pane-real-acpmux step writes $RUNNER_TEMP/agent-pane-real-acpmux).
       - name: Upload the agent pane measurements
         if: ${{ !cancelled() }}
@@ -849,6 +860,9 @@ jobs:
   # with it on a landing head, and left `cmux/ios-fast` pending at the head (cmux#57010, run 45957942340).
   # !cancelled(): in a called workflow the implicit success() also reads the caller's needs, and pr-router.yml's
   # pipeline needs fast-gates, which skips on a landing head (cmux#57755, router run 45952045688).
+  # vars.CI_IOS_FAST_AT_LAND=1 (unset: as before; read by pr-router.yml's route, which passes ios_fast_skip): a later
+  # push of a ready-to-land pull request skips this, and only the `labeled` event adding ready-to-land or full-ci runs
+  # it, as CI_PR_LINUX_AT_LAND does for linux (pr_router.py ios_fast_at_land).
   ios-fast-runner:
     name: ios fast verdict runner
     # Why: docs/ci/cmux-next-workflow-notes/2026-11-27-ios-fast-unset-switch.md
@@ -1047,6 +1061,8 @@ jobs:
     timeout-minutes: 40
     permissions:
       contents: read
+      # RFD 0051 route 9's Linux app build by OIDC on a Mac off the tailnet (ios_fast_verdict.sh, fleet_ios_build.py).
+      id-token: write
     outputs:
       verdict: ${{ steps.verdict.outputs.verdict }}
     env:
@@ -1097,14 +1113,25 @@ jobs:
       # once per input key on the feat-cmux-next push, under the fleet entry every iOS Mac job restores; this reads
       # it, then marks it as this job's copy (the stamp ios_fast_verdict.sh checks, the mark ios_link_ffi.sh checks),
       # so the build step reuses it. An owned Mac keeps its own warm copy and skips this. A miss builds, as before.
-      - name: CmuxMobileLinkFFI.xcframework key (hosted Mac)
+      # A self-hosted Mac that starts each job in a fresh workspace has no warm copy either: it asked the build fleet
+      # for the FFI on every run, 261-468 s of the 40 min before a cold app build that the limit then cancelled
+      # (jobs 141164860816, 141182027021, 2026-11-29). So the fleet entry is read by any Mac whose workspace holds no
+      # copy stamped with this tree's FFI key, not only a hosted one. Detector: tests/test_ci_ios_fast_cold_mac.py.
+      - name: CmuxMobileLinkFFI.xcframework key (no warm copy)
         id: xcf-key
         continue-on-error: true
         run: |
           set -euo pipefail
-          if [[ "${RUNNER_NAME:-}" == blacksmith* || "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
-            inputs="$(python3 scripts/ci/ios_link_ffi_key.py)"
+          inputs="$(python3 scripts/ci/ios_link_ffi_key.py)"
+          frameworks=cmux-next-ios/CmuxMobileKit/Frameworks
+          stamp="$(cat "$frameworks/.ios-fast-verdict-ffi" 2>/dev/null || true)"
+          mtime="$(python3 -I -c 'import os, sys; print(int(os.stat(sys.argv[1]).st_mtime))' "$frameworks/CmuxMobileLinkFFI.xcframework/Info.plist" 2>/dev/null || true)"
+          if [[ "${RUNNER_NAME:-}" == blacksmith* || "${RUNNER_ENVIRONMENT:-}" == github-hosted || -z "$mtime" || "$stamp" != "$inputs $mtime" ]]; then
             echo "fleet_key=cmux-next-ios-link-ffi-xcf-fleet-v1-${inputs}" >> "$GITHUB_OUTPUT"
+          fi
+          # The DerivedData seed is built at a hosted Mac's workspace path; only a hosted Mac restores it.
+          if [[ "${RUNNER_NAME:-}" == blacksmith* || "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
+            echo "hosted=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Restore the fleet-built CmuxMobileLinkFFI.xcframework
         id: xcf-fleet-restore
@@ -1137,7 +1164,7 @@ jobs:
       # builds cold, as before.
       - name: iOS fast DerivedData seed key (hosted Mac)
         id: dd-key
-        if: ${{ steps.xcf-key.outputs.fleet_key != '' }}
+        if: ${{ steps.xcf-key.outputs.hosted == 'true' }}
         continue-on-error: true
         run: python3 -I scripts/ci/ios_fast_dd_key.py --workspace "$GITHUB_WORKSPACE" >> "$GITHUB_OUTPUT"
       - name: Restore the seeded iOS fast DerivedData
@@ -1205,7 +1232,7 @@ jobs:
           name: ${{ needs.ios-fast-runner.outputs.reuse_key }}
           path: ${{ runner.temp }}/ci-job-pass
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 3
           overwrite: true
       # pr-router.yml's ios-fast-status posts this as `cmux/ios-fast`.
       - name: Record the verdict
@@ -1386,7 +1413,7 @@ jobs:
           name: cmux-next-fast-tier-receipt-${{ github.run_id }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cmux-next-fast-tier.json
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 3
 
   # The Mac fallback: a linux step that could not get its answer from the build fleet (the Swift canary with a
   # fail or no verdict) runs here on a Mac, and this run's verdict is the step's. Every run of this job is a
