@@ -281,7 +281,10 @@ impl Claim {
         let path = dir.join(format!("{key}.wait-{clean}"));
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
         let token = format!("{}:{nanos}", std::process::id());
-        let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+        // Its own name plus the token: never the poll state's temporary file, nor another claim's.
+        let mut tmp = path.clone().into_os_string();
+        tmp.push(format!(".tmp{}", token.replace(':', "-")));
+        let tmp = PathBuf::from(tmp);
         std::fs::write(&tmp, &token)?;
         std::fs::rename(&tmp, &path)?;
         Ok(Claim { path, token })
