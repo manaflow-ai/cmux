@@ -495,35 +495,18 @@ pub fn sri_sha512_hex(sri: &str) -> Option<String> {
 }
 
 fn base64_std(s: &str) -> Option<Vec<u8>> {
-    let val = |c: u8| -> Option<u32> {
-        Some(match c {
-            b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => return None,
-        } as u32)
-    };
-    let s = s.trim_end_matches('=').as_bytes();
-    let mut out = Vec::with_capacity(s.len() * 3 / 4);
-    let (mut acc, mut bits) = (0u32, 0u32);
-    for &c in s {
-        acc = (acc << 6) | val(c)?;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((acc >> bits) as u8);
-        }
-    }
-    Some(out)
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.decode(s).ok()
 }
 
 /// Where npm's own content cache (`~/.npm/_cacache`) keeps the bytes whose sha512 is `hex`:
 /// `content-v2/sha512/HH/HH/REST`. That cache is content-addressed by the same digest a lock
 /// states, so a machine that ran `npm ci` already holds every tarball its lock pins.
-pub fn npm_cacache_path(cacache: &std::path::Path, hex: &str) -> PathBuf {
-    cacache.join("content-v2/sha512").join(&hex[..2]).join(&hex[2..4]).join(&hex[4..])
+/// `None` when `hex` is too short to hold the two directory levels.
+pub fn npm_cacache_path(cacache: &std::path::Path, hex: &str) -> Option<PathBuf> {
+    let (a, rest) = hex.split_at_checked(2)?;
+    let (b, tail) = rest.split_at_checked(2)?;
+    (!tail.is_empty()).then(|| cacache.join("content-v2/sha512").join(a).join(b).join(tail))
 }
 
 /// The file name `npm pack` writes for a package: `@scope/name` 1.0.0 is `scope-name-1.0.0.tgz`.

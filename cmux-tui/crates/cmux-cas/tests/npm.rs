@@ -114,13 +114,13 @@ fn a_cached_npm_tarball_publishes_and_node_modules_becomes_refs() {
     let tarball = tgz(&[("package/index.js", &lib), ("package/package.json", &pkg_json)]);
     let work = tempfile::tempdir().unwrap();
     let cacache = work.path().join("_cacache");
-    let at = npm_cacache_path(&cacache, &hex512(&tarball));
+    let at = npm_cacache_path(&cacache, &hex512(&tarball)).unwrap();
     std::fs::create_dir_all(at.parent().unwrap()).unwrap();
     std::fs::write(&at, &tarball).unwrap();
     // A second, tampered entry in the cache under the wrong digest is refused, not published.
     let liar = tgz(&[("package/index.js", b"evil")]);
     let liar_pin = sri(b"what the lock says");
-    let liar_at = npm_cacache_path(&cacache, &sri_sha512_hex(&liar_pin).unwrap());
+    let liar_at = npm_cacache_path(&cacache, &sri_sha512_hex(&liar_pin).unwrap()).unwrap();
     std::fs::create_dir_all(liar_at.parent().unwrap()).unwrap();
     std::fs::write(&liar_at, &liar).unwrap();
     let lock = work.path().join("package-lock.json");

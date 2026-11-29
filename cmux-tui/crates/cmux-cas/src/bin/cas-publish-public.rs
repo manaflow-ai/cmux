@@ -136,10 +136,10 @@ fn run() -> Result<(), String> {
             for (n, v, hex) in pins {
                 let candidates = cacache
                     .iter()
-                    .map(|d| npm_cacache_path(d, &hex))
+                    .filter_map(|d| npm_cacache_path(d, &hex))
                     .chain(tarballs.iter().map(|d| d.join(npm_pack_name(&n, &v))));
                 let Some(tgz) = candidates.filter_map(|p| std::fs::read(p).ok()).next() else {
-                    missing += 1;
+                    missing = missing.saturating_add(1);
                     continue;
                 };
                 let source = Source {
@@ -152,12 +152,12 @@ fn run() -> Result<(), String> {
                 // they do under node_modules/NAME/.
                 match public.publish_archive(&source, &tgz, 1) {
                     Ok(p) => {
-                        published += 1;
-                        files += p.files;
-                        bytes += p.bytes;
+                        published = published.saturating_add(1);
+                        files = files.saturating_add(p.files);
+                        bytes = bytes.saturating_add(p.bytes);
                     }
                     Err(e) => {
-                        refused += 1;
+                        refused = refused.saturating_add(1);
                         eprintln!("refused {n}: {e}");
                     }
                 }
