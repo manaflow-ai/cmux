@@ -13,8 +13,9 @@ whose private-store writer, hashing and typed projection this reuses. On top of 
   only when its parsed log line names that id in every identity field of that kind (ID_KEYS) and names it at
   least once: a missing, duplicate, non-string or conflicting identity drops the event, before counting. A URL or
   search term never proves ownership.
-- `team_of:vm_...` first reads that machine's own lines and then reads the one team they name (TEAM_OF); none or
-  several refuse. A machine read's header lists its lines' team tags (`teams`).
+- `team_of:vm_...` first reads that machine's own lines and then reads the one team they name (TEAM_OF); when they
+  name none or several, the machine's own lines are the read (its header counts the teams in `team_of_teams`).
+  A machine read's header lists its lines' team tags (`teams`).
 - Needles are required and only refine the kept rows; the private header says only whether any row was kept.
 - A Worker console line keeps its fields only when its `msg` is exactly one of PLATFORM_MSGS, the constant msg
   literals of cmux-platform's src/server; ids print as `h:` plus a sha256 prefix.
@@ -1007,7 +1008,7 @@ def work_machine(j):
 VM_EVENTS = frozenset({"vm_create", "vm_create_admission_unavailable", "vm_start"})
 VM_EVENT_MS = ("preMs", "recoverMs", "verifyImageMs", "createMs", "recoverAfterMs", "resizeMs", "recordMs", "memberMs",
                "providerTotalMs", "totalMs", "admitWaitMs", "admitQueueMs", "admitRetryAfterMs", "admitInFlight",
-               "admitQueued", "readMs", "startMs", "ownMs", "gateMs", "rateMs", "ownReadMs")
+               "admitQueued", "readMs", "startMs", "ownMs", "gateMs", "rateMs", "ownReadMs", "dbConnectMs")
 # vm_start's fixed words: its route, and the VM's state before and after (workers/cmux-vm src/api.ts VmState).
 VM_START_ROUTES = ("start", "resume")
 VM_STATES = ("starting", "running", "pausing", "paused", "stopped", "unknown")
@@ -1370,11 +1371,23 @@ def line(e, counts=None):
     when = datetime.datetime.fromtimestamp(ts / 1000, datetime.timezone.utc).strftime("%H:%M:%S.%f")[:-4] + "Z" if ts else "?"
     rec = {"_ts": ts, "t": when}
     for k, v in (("kind", dig(e, "$metadata", "type") or dig(e, "$workers", "eventType")),
-                 ("outcome", dig(e, "$workers", "outcome")), ("entry", dig(e, "$workers", "entrypoint"))):
+                 ("outcome", dig(e, "$workers", "outcome"))):
         v = base.typed(TOKEN, v)
         if v is not None:
             rec[k] = v
+    # An entrypoint is a class name (CloudDO, CloudCore): TOKEN's lowercase rule dropped every Durable Object's.
+    entry = dig(e, "$workers", "entrypoint")
+    if isinstance(entry, str) and RPC_METHOD.fullmatch(entry) and not base.ID_LIKE.search(entry):
+        rec["entry"] = entry
     ev = dig(e, "$workers", "event")
+    # A Durable Object RPC call names its method here (a fetch has none): the window ranks CloudDO CPU by it.
+    rpc = dig(ev, "rpcMethod")
+    if isinstance(rpc, str) and RPC_METHOD.fullmatch(rpc) and not base.ID_LIKE.search(rpc):
+        rec["rpc"] = rpc
+    for k, field in (("_cpu", "cpuTimeMs"), ("_wall", "wallTimeMs")):
+        v = dig(e, "$workers", field)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < 10_000_000:
+            rec[k] = v
     req = dig(ev, "request")
     if isinstance(req, dict):
         if req.get("method") in base.METHODS:
@@ -1482,7 +1495,12 @@ def publish(events, needles, ident):
 
 WINDOW = "window"
 # The fields a window total groups by: no id, no time finer than a minute, no free text.
-TOTAL_KEYS = ("kind", "entry", "outcome", "method", "path", "status")
+TOTAL_KEYS = ("kind", "entry", "rpc", "outcome", "method", "path", "status")
+# Shapes ranked by summed CPU in a window read's header (minute and log dropped): staging CloudDO answered "Durable
+# Object is overloaded" and "exceeded its CPU time limit" in drill windows, and only per-shape CPU names the hot path.
+CPU_TOP = 40
+# A JS method name (camelCase, so TOKEN's lowercase rule would drop it); one that looks like an id is dropped.
+RPC_METHOD = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]{0,63}")
 
 
 def window_totals(events, needles):
@@ -1491,6 +1509,8 @@ def window_totals(events, needles):
         raise ValueError("needles: at least one search term is required")
     counts = {}
     totals = {}
+    cpu = {}
+    shapes = {}
     for e in events:
         rec = line(e, counts)
         when = rec.get("t", "?")
@@ -1510,7 +1530,23 @@ def window_totals(events, needles):
                           if PUBLIC_FIELDS.get(k) != ID and WORK_MACHINE_FIELDS.get(k) != ID}
         k = json.dumps(key, sort_keys=True)
         totals[k] = totals.get(k, 0) + 1
-    rows = [{**json.loads(k), "n": n} for k, n in sorted(totals.items())]
+        spent = cpu.setdefault(k, [0.0, 0.0, 0.0])
+        shape = json.dumps({x: key[x] for x in TOTAL_KEYS if x in key}, sort_keys=True)
+        ranked = shapes.setdefault(shape, [0, 0.0, 0.0, 0.0])
+        ranked[0] += 1
+        if "_cpu" in rec:
+            spent[0] += rec["_cpu"]
+            spent[2] = max(spent[2], rec["_cpu"])
+            ranked[1] += rec["_cpu"]
+            ranked[3] = max(ranked[3], rec["_cpu"])
+        if "_wall" in rec:
+            spent[1] += rec["_wall"]
+            ranked[2] += rec["_wall"]
+    rows = [{**json.loads(k), "n": n, "cpu_ms": round(cpu[k][0]), "wall_ms": round(cpu[k][1]),
+             "cpu_max_ms": round(cpu[k][2])} for k, n in sorted(totals.items())]
+    top = sorted(shapes.items(), key=lambda kv: -kv[1][1])[:CPU_TOP]
+    counts["cpu_by_shape"] = [{**json.loads(k), "n": v[0], "cpu_ms": round(v[1]), "wall_ms": round(v[2]),
+                               "cpu_max_ms": round(v[3])} for k, v in top]
     rows = [r for r in rows if base.matches(r, needles)]
     head = {"needles": [base.tag(n) for n in needles], "events_scanned": len(events), "kept_any": bool(rows),
             "rows_cut": len(rows) > MAX_ROWS, **counts}
@@ -1606,14 +1642,22 @@ def main():
     private_token = base.private_destination()
     token = sys.stdin.readline().strip()
     resolved = {}
+    fetched = None
     if resolve_from:
-        teams = machine_teams(fetch(token, service, frm, to, resolve_from)[0], resolve_from)
-        if len(teams) != 1:
-            # A count only: the public log never names an id.
-            sys.exit(f"id: the machine's own lines name {len(teams)} teams in this window, not one; read the vm itself")
-        ident = teams.pop()
-        resolved = {"team_of": base.tag(resolve_from)}
-    events, complete = fetch(token, service, frm, to, window_needle(needles) if kind == WINDOW else ident)
+        fetched = fetch(token, service, frm, to, resolve_from)
+        teams = machine_teams(fetched[0], resolve_from)
+        if len(teams) == 1:
+            ident, fetched = teams.pop(), None
+            resolved = {"team_of": base.tag(resolve_from)}
+        else:
+            # The machine's lines name no one team in this window: publish them as the vm read the old refusal told the
+            # caller to rerun by hand (run 46216484085, 2026-11-29, a 1-minute window named 0 teams and failed the run,
+            # which NOW then listed as a base red). The private header says how many teams were named.
+            ident, kind = resolve_from, "vm"
+            resolved = {"team_of": base.tag(resolve_from), "team_of_teams": len(teams)}
+            print(f"id: the machine's own lines name {len(teams)} teams in this window, not one; publishing the vm read",
+                  file=sys.stderr)
+    events, complete = fetched or fetch(token, service, frm, to, window_needle(needles) if kind == WINDOW else ident)
     head, rows = window_totals(events, needles) if kind == WINDOW else publish(events, needles, ident)
     pointer = base.private_upload(private_token, {
         "service": service, "id_kind": kind, "id": WINDOW if kind == WINDOW else base.tag(ident), **resolved,
