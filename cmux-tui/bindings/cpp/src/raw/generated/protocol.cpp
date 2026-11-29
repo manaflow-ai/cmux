@@ -31591,6 +31591,11 @@ Result<Json> Codec<NewFrontendBrowserTabRequest>::encode(const NewFrontendBrowse
         if (!encoded) return std::move(encoded).error();
         object.emplace("idempotency_key", std::move(encoded).value());
     }
+    if (!value.machine.is_absent()) {
+        auto encoded = encode_value(value.machine);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("machine", std::move(encoded).value());
+    }
     if (!value.owner.is_absent()) {
         auto encoded = encode_value(value.owner);
         if (!encoded) return std::move(encoded).error();
@@ -31699,6 +31704,16 @@ Result<NewFrontendBrowserTabRequest> Codec<NewFrontendBrowserTabRequest>::decode
             auto decoded = decode_value<std::string>(*field_idempotency_key);
             if (!decoded) return std::move(decoded).error();
             result.idempotency_key = Field<std::string>(std::move(decoded).value());
+        }
+    }
+    const Json* field_machine = value.find("machine");
+    if (field_machine) {
+        if (field_machine->is_null()) {
+            result.machine = Field<std::string>::null();
+        } else {
+            auto decoded = decode_value<std::string>(*field_machine);
+            if (!decoded) return std::move(decoded).error();
+            result.machine = Field<std::string>(std::move(decoded).value());
         }
     }
     const Json* field_owner = value.find("owner");
@@ -50488,7 +50503,8 @@ constexpr std::array<CommandFieldRequirement, 6> kCommand179FieldRequirements{{
     {"split", 0U, "conversation-tab-split-v1"},
     {"transaction", 0U, "conversation-tab-transaction-v1"},
 }};
-constexpr std::array<CommandFieldRequirement, 4> kCommand180FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 5> kCommand180FieldRequirements{{
+    {"machine", 0U, "frontend-browser-machine-v1"},
     {"place", 0U, "tab-create-place-v1"},
     {"split", 0U, "frontend-browser-tab-split-v1"},
     {"transaction", 0U, "tab-create-place-v1"},

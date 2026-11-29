@@ -1902,6 +1902,8 @@ export interface NewFrontendBrowserTabRequest extends CmuxRequestBase {
   "engine": string;
   "favicon_url"?: (string) | null;
   "idempotency_key"?: (string) | null;
+  /** The Cloud machine the tab shows (RFD 0089), listed back as the tab's extra.machine, so a phone forwards its localhost pages through that machine. */
+  "machine"?: (string) | null;
   "owner"?: (string) | null;
   "pane"?: (T.Id) | null;
   /** Where the tab goes in the strip of pane; it wins over after. Needs pane; refused with workspace or split. */

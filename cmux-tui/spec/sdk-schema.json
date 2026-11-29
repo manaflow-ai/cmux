@@ -21866,6 +21866,17 @@
       "capability": "frontend-browser-tab-workspace-v1",
       "description": "Instead of pane: the tab goes in this workspace's active pane, or is the first tab of an empty workspace (no terminal is made for it to replace). Refused with split."
      },
+     "machine": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "frontend-browser-machine-v1",
+      "description": "The Cloud machine the tab shows (RFD 0089), listed back as the tab's extra.machine, so a phone forwards its localhost pages through that machine."
+     },
      "title": {
       "type": {
        "kind": "scalar",

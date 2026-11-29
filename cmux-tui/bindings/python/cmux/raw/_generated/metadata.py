@@ -8,7 +8,7 @@ from typing import Mapping, Optional, Tuple
 
 SCHEMA_VERSION = 2
 MUX_PROTOCOL = 12
-IR_SHA256 = 'b4ce05d94d9c691c0cd1804e70e359550b231bca9565382a75c1c2196b92522a'
+IR_SHA256 = '489a3d58ca9401f08711e0bb9f7b2448a9b7c2a1487bc2918a3def5173a81e03'
 
 
 @dataclass(frozen=True)
@@ -2437,6 +2437,7 @@ COMMANDS = {
             'engine': CommandFieldMetadata(None, None),
             'favicon_url': CommandFieldMetadata(None, None),
             'idempotency_key': CommandFieldMetadata(None, None),
+            'machine': CommandFieldMetadata(None, 'frontend-browser-machine-v1'),
             'owner': CommandFieldMetadata(None, None),
             'pane': CommandFieldMetadata(None, None),
             'place': CommandFieldMetadata(None, 'tab-create-place-v1'),
