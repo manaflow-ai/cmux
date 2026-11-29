@@ -338,7 +338,7 @@ UNRESCUED_WORKFLOW_PATHS = {
         "attempt 1 and Blacksmith macOS 26 from attempt 2, so a stuck or refused leg ends at its 120-minute timeout "
         "and a person's re-run lands on Blacksmith",
     ".github/workflows/ios-sim-screenshot-loop.yml":
-        "feat-cmux-next only, informational (continue-on-error, not required): its loop job takes the owned side "
+        "feat-cmux-next only, informational (continue-on-error, not required): loop-fleet waits on the fleet; its in-runner loop job (a fork, no gateway, CI_IOS_SIM_LOOP_FLEET=0) takes the owned side "
         "label on attempt 1 while CI_PR_POOL_OWNED is 1 and MACOS_RUNNER_26 or Blacksmith macOS 26 on a re-run, so "
         "a stuck or refused job ends at its 180-minute timeout and the next push or a person's re-run moves it",
     ".github/workflows/cloud-rd-link-readback.yml":
