@@ -46,6 +46,7 @@ mod row_layout;
 mod row_spill;
 mod screen;
 mod share_approval;
+mod sidebar_document;
 mod simulation;
 mod tabs;
 mod task_composer;

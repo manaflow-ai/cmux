@@ -48,6 +48,7 @@ fn input(ids: &[&str]) -> ArrangementInput {
         rows: None,
         pins: None,
         groups: vec![],
+        document_rows: None,
     }
 }
 
@@ -89,6 +90,7 @@ fn older_mac_uses_the_daemon_order_and_flags() {
         rows: None,
         pins: None,
         groups: vec![],
+        document_rows: None,
     });
     assert_eq!(places.iter().map(|p| p.sidebar_index).collect::<Vec<_>>(), vec![0, 1, 2]);
     assert_eq!(places.iter().map(|p| p.is_pinned).collect::<Vec<_>>(), vec![false, false, true]);

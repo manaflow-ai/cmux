@@ -20,6 +20,7 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
+use crate::sidebar_document::{DocumentRow, apply_document};
 use crate::workspace_groups::{PhoneSidebarRow, PhoneWorkspaceGroup, workspace_group_slots};
 
 /// One pinned tile: its layout item id and its ref value (`<session>:<ws_…>`).
@@ -48,6 +49,11 @@ pub struct ArrangementInput {
     pub rows: Option<Vec<PhoneSidebarRow>>,
     pub pins: Option<Vec<ArrangementPin>>,
     pub groups: Vec<PhoneWorkspaceGroup>,
+    /// The Mac's sidebar document rows of this session (`sidebar_document`),
+    /// none from a Mac without the document. When present they are the order
+    /// and the groups, as the Mac draws them; `rows` and their group slots no
+    /// longer count (https://github.com/manaflow-ai/cmux/issues/68902).
+    pub document_rows: Option<Vec<DocumentRow>>,
 }
 
 /// Where one workspace (same index as the input) sits.
@@ -79,7 +85,7 @@ fn sorted_rows(rows: &[PhoneSidebarRow]) -> Vec<&PhoneSidebarRow> {
 /// groups, the place is the Mac's mixed order (`applyGroups` below).
 #[uniffi::export]
 pub fn workspace_arrangement_apply(input: ArrangementInput) -> Vec<ArrangementPlace> {
-    let ArrangementInput { workspaces, registry_id, legacy_pinned, rows, pins, groups } = input;
+    let ArrangementInput { workspaces, registry_id, legacy_pinned, rows, pins, groups, document_rows } = input;
     let legacy: HashSet<&str> = legacy_pinned.iter().map(String::as_str).collect();
     let mut pin_index: HashMap<&str, (i64, &str)> = HashMap::new();
     for (offset, pin) in pins.iter().flatten().enumerate() {
@@ -116,6 +122,15 @@ pub fn workspace_arrangement_apply(input: ArrangementInput) -> Vec<ArrangementPl
             ArrangementPlace { is_pinned, pin_index, pin_item_id, sidebar_index, group: None }
         })
         .collect();
+    if let Some(document_rows) = document_rows {
+        let resources: Vec<Option<&str>> = workspaces.iter().map(|w| w.resource_id.as_deref()).collect();
+        let known: HashSet<&str> = groups.iter().map(|g| g.id.as_str()).collect();
+        for (place, (index, group)) in out.iter_mut().zip(apply_document(&document_rows, &resources)) {
+            place.sidebar_index = index;
+            place.group = group.filter(|g| known.contains(g.as_str()));
+        }
+        return out;
+    }
     if let (Some(registry), Some(rows)) = (registry_id, rows)
         && !groups.is_empty()
     {
