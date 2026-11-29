@@ -213,7 +213,9 @@ table inet {TABLE} {{
   chain input {{
     type filter hook input priority 0; policy accept;
     iifname "vmdh*" ct state established,related accept
+    iifname "vmdh*" ip daddr 10.201.0.0/16 tcp dport {edge} accept
     iifname "vmdh*" drop
+    iifname != "lo" tcp dport {edge} drop
   }}
   chain postrouting {{
     type nat hook postrouting priority 100; policy accept;
@@ -221,7 +223,8 @@ table inet {TABLE} {{
     ip6 saddr fd01:cafe::/32 oifname != "vmdh*" masquerade
   }}
 }}
-"#
+"#,
+        edge = crate::edge::EDGE_PORT,
     )
 }
 
@@ -293,6 +296,20 @@ async fn ip_batch(script: &str, netns: Option<&str>, force: bool) -> Result<()> 
     Ok(())
 }
 
+/// The namespace's NAT: the guest leaves as the veth address, and its HTTPS to the gateway
+/// (172.16.0.1:443) goes to the host's TLS edge on the slot's host address (edge.rs), so the host
+/// answers the domains the VM's edge rules name.
+fn ns_nat(nif: &str, nip: &str, nip6: &str, hip: &str) -> String {
+    let edge = crate::edge::EDGE_PORT;
+    format!(
+        "table inet vmdns {{\n  chain pre {{\n    type nat hook prerouting priority -100; policy accept;\n    \
+         iifname \"tap0\" ip daddr {GATEWAY_IP} tcp dport 443 dnat ip to {hip}:{edge}\n  }}\n  \
+         chain post {{\n    type nat hook postrouting priority 100; policy accept;\n    \
+         oifname \"{nif}\" ip saddr {GUEST_IP} snat ip to {nip}\n    \
+         oifname \"{nif}\" ip6 saddr {GUEST_IP6} snat ip6 to {nip6}\n  }}\n}}\n"
+    )
+}
+
 /// Build `slot`'s namespace, veth pair, tap0 and NAT, then its egress policy.
 pub async fn setup(slot: &Slot, egress: &Egress) -> Result<()> {
     let (ns, hif, nif) = (slot.netns(), slot.host_if(), slot.ns_if());
@@ -319,11 +336,7 @@ pub async fn setup(slot: &Slot, egress: &Egress) -> Result<()> {
          addr add {GATEWAY_IP6}/64 dev tap0 nodad\n\
          link set tap0 up\n"
     );
-    let ns_nat = format!(
-        "table inet vmdns {{\n  chain post {{\n    type nat hook postrouting priority 100; policy accept;\n    \
-         oifname \"{nif}\" ip saddr {GUEST_IP} snat ip to {nip}\n    \
-         oifname \"{nif}\" ip6 saddr {GUEST_IP6} snat ip6 to {nip6}\n  }}\n}}\n"
-    );
+    let ns_nat = ns_nat(&nif, &nip, &nip6, &hip);
     let result = async {
         ip_batch(&host_side, None, false).await?;
         ip_batch(&ns_side, Some(&ns), false).await?;
@@ -408,6 +421,23 @@ mod tests {
         }
         assert!(v6.trim_end().ends_with("drop"), "{v6}");
         assert!(rules.ends_with("accept"), "{rules}");
+    }
+
+    #[test]
+    fn gateway_https_goes_to_the_edge_and_only_slots_reach_it() {
+        let s = Slot { n: 3 };
+        let nat = ns_nat(&s.ns_if(), &s.ns_ip(), &s.ns_ip6(), &s.host_ip());
+        assert!(
+            nat.contains(
+                "iifname \"tap0\" ip daddr 172.16.0.1 tcp dport 443 dnat ip to 10.201.0.13:17443"
+            ),
+            "{nat}"
+        );
+        assert!(nat.contains("snat ip to 10.201.0.14"), "{nat}");
+        let table = host_table();
+        let accept = table.find("tcp dport 17443 accept").unwrap();
+        assert!(accept < table.find("iifname \"vmdh*\" drop").unwrap(), "{table}");
+        assert!(table.contains("iifname != \"lo\" tcp dport 17443 drop"), "{table}");
     }
 
     #[test]

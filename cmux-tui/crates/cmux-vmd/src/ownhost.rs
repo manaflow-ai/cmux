@@ -2,7 +2,8 @@
 //! beside the daemon's own `/v1/machines` API on the same bearer token.
 //!
 //! ```text
-//! POST   /v1/vms                  {request_id, template_id, vcpus, mem_mib, disk_gib, name, tag}
+//! POST   /v1/vms                  {request_id, template_id, vcpus, mem_mib, disk_gib, name, tag,
+//!                                  edge_rules?: [EdgeTlsRule]}
 //! GET    /v1/vms?name=N | ?label=KEY:VALUE&offset=&limit=
 //! GET    /v1/vms/{id}
 //! DELETE /v1/vms/{id}             {request_id}
@@ -15,7 +16,13 @@
 //! PUT    /v1/templates/{name}     {snapshot_id}
 //! GET    /v1/templates
 //! DELETE /v1/templates/{name}
+//! PUT    /v1/vms/{id}/edge-rules/{domain}  {destination: {host, port}, headers}  (404: no such rule)
 //! ```
+//!
+//! `edge_rules` are cmux-platform's `EdgeTlsRule`s (action `allow`, destination port 443): the
+//! host answers each rule's domain for the guest and adds its headers upstream (edge.rs), so the
+//! headers (tokens) never enter the guest. The PUT replaces one rule's destination and headers in
+//! place, for a token refresh.
 //!
 //! A create forks the template's snapshot: `template_id@<vcpus>x<mem_mib>` first (a snapshot
 //! made at that size), then `template_id` when its snapshot has that size. A snapshot keeps the
@@ -42,6 +49,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::edge::{self, Edge, EdgeTlsRule};
 use crate::host::{
     CreateRequest, ExecRequest, Host, MachineMeta, RunState, SnapshotMeta, VmdError,
 };
@@ -90,6 +98,8 @@ pub struct OwnHost {
     host: Arc<Host>,
     dir: PathBuf,
     ledger: Mutex<Ledger>,
+    /// The TLS edge; `None` when it could not start (a create with edge rules is then refused).
+    edge: Option<Arc<Edge>>,
 }
 
 fn now_ms() -> u64 {
@@ -181,6 +191,8 @@ struct CreateBody {
     name: String,
     #[serde(default)]
     tag: BTreeMap<String, Value>,
+    #[serde(default)]
+    edge_rules: Vec<EdgeTlsRule>,
 }
 
 /// The fields a replay must match, in a fixed order (the tag map is sorted).
@@ -192,6 +204,10 @@ struct CreateKey<'a> {
     disk_gib: u32,
     name: &'a str,
     tag: &'a BTreeMap<String, String>,
+    /// sha256 of the edge rules (they carry tokens, so the ledger keeps only this); absent
+    /// without rules, so a ledger written before rules existed still replays.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    edge_rules: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -260,7 +276,14 @@ impl OwnHost {
             }
         }
         prune(&mut ledger.requests);
-        let own = Arc::new(Self { host, dir, ledger: Mutex::new(ledger) });
+        let edge = match start_edge(&host).await {
+            Ok(e) => Some(e),
+            Err(e) => {
+                eprintln!("cmux-vmd: TLS edge off, creates with edge rules are refused: {e:#}");
+                None
+            }
+        };
+        let own = Arc::new(Self { host, dir, ledger: Mutex::new(ledger), edge });
         own.compact()?;
         Ok(own)
     }
@@ -362,6 +385,45 @@ impl OwnHost {
     }
 }
 
+/// Open the edge's CA and rules under `<root>/edge` and serve it on [`edge::EDGE_PORT`]; each
+/// connection's VM is the one in the slot whose veth address it comes from.
+async fn start_edge(host: &Arc<Host>) -> anyhow::Result<Arc<Edge>> {
+    let e = Edge::open(host.config().root.join("edge"))?;
+    let listener = tokio::net::TcpListener::bind(edge::listen_addr()).await?;
+    let weak = Arc::downgrade(host);
+    let lookup: edge::PeerLookup = Arc::new(move |ip| {
+        let slot = edge::slot_of_peer(ip)?;
+        let host = weak.upgrade()?;
+        host.list().into_iter().find(|m| m.slot == slot).map(|m| m.id)
+    });
+    // The listener lives as long as the daemon.
+    tokio::spawn(Arc::clone(&e).serve(listener, lookup));
+    Ok(e)
+}
+
+/// Make the new VM use its edge rules: keep them, then point its domains at the gateway and
+/// trust the host CA in the guest. The guest gets the domains and the CA, never a header.
+async fn install_edge(own: &OwnHost, vm: &str, rules: Vec<edge::Rule>) -> Result<(), ApiError> {
+    let Some(e) = &own.edge else { return Err(bad("this host has no TLS edge")) };
+    let domains: Vec<String> = rules.iter().map(|r| r.domain.clone()).collect();
+    e.set(vm, rules).map_err(backend)?;
+    let req = ExecRequest {
+        program: "/bin/sh".into(),
+        args: vec!["-s".into()],
+        stdin: B64.encode(edge::guest_setup(&domains, e.ca_pem())),
+        timeout_ms: 30_000,
+        ..ExecRequest::default()
+    };
+    match own.host.exec(vm, req).await {
+        Ok((0, _, _)) => Ok(()),
+        Ok((code, _, stderr)) => Err(backend(anyhow::anyhow!(
+            "guest edge setup exited {code}: {}",
+            String::from_utf8_lossy(&stderr).trim()
+        ))),
+        Err(e) => Err(e.into()),
+    }
+}
+
 fn backend(e: anyhow::Error) -> ApiError {
     ApiError::from(VmdError::Backend(e))
 }
@@ -387,6 +449,7 @@ pub fn routes<S: Clone + Send + Sync + 'static>(own: Arc<OwnHost>) -> Router<S> 
         .route("/v1/vms/{id}/snapshot", post(snapshot))
         .route("/v1/vms/{id}/files", put(write_file))
         .route("/v1/vms/{id}/exec", post(exec))
+        .route("/v1/vms/{id}/edge-rules/{domain}", put(replace_edge_rule))
         .route("/v1/capacity", get(capacity))
         .route("/v1/templates", get(templates))
         .route("/v1/templates/{name}", put(put_template).delete(delete_template))
@@ -434,6 +497,10 @@ async fn create(State(own): St, Json(b): Json<CreateBody>) -> ApiResult {
         }
         tag.insert(k.clone(), v.to_owned());
     }
+    let rules = edge::check_rules(&b.edge_rules).map_err(|e| bad(format!("{e:#}")))?;
+    if !rules.is_empty() && own.edge.is_none() {
+        return Err(bad("this host has no TLS edge"));
+    }
     let key = digest(&CreateKey {
         template_id: &b.template_id,
         vcpus: b.vcpus,
@@ -441,6 +508,7 @@ async fn create(State(own): St, Json(b): Json<CreateBody>) -> ApiResult {
         disk_gib: b.disk_gib,
         name: &b.name,
         tag: &tag,
+        edge_rules: (!rules.is_empty()).then(|| digest(&rules)),
     });
     let _creating = {
         if let Some(r) = own.seen(&b.request_id, Verb::Create, &key)? {
@@ -490,6 +558,16 @@ async fn create(State(own): St, Json(b): Json<CreateBody>) -> ApiResult {
         ..CreateRequest::default()
     };
     let (m, _timing) = own.host.fork(&sid, req).await?;
+    if !rules.is_empty()
+        && let Err(e) = install_edge(&own, &m.id, rules).await
+    {
+        // Half a VM (no route to its tokens) is no VM: take it down, the retry starts clean.
+        if let Some(edge) = &own.edge {
+            edge.forget(&m.id);
+        }
+        let _ = own.host.delete(&m.id).await;
+        return Err(e);
+    }
     let r = Record {
         request_id: b.request_id,
         verb: Verb::Create,
@@ -622,6 +700,9 @@ async fn remove(State(own): St, Path(id): Path<String>, b: Option<Json<PowerBody
         Ok(()) | Err(VmdError::MachineNotFound) => {}
         Err(e) => return Err(e.into()),
     }
+    if let Some(e) = &own.edge {
+        e.forget(&id);
+    }
     let r = Record {
         request_id,
         verb: Verb::Delete,
@@ -705,6 +786,35 @@ async fn exec(State(own): St, Path(id): Path<String>, Json(b): Json<ExecBody>) -
         "stderr_b64": B64.encode(stderr),
     }))
     .into_response())
+}
+
+#[derive(Deserialize)]
+struct EdgeRuleBody {
+    destination: edge::Destination,
+    #[serde(default)]
+    headers: BTreeMap<String, String>,
+}
+
+/// Replace the VM's rule for `domain` (vmapi's PUT .../https-proxies/{hostname}): 404 when the VM
+/// has no rule for it.
+async fn replace_edge_rule(
+    State(own): St,
+    Path((id, domain)): Path<(String, String)>,
+    Json(b): Json<EdgeRuleBody>,
+) -> ApiResult {
+    own.host.get(&id).map_err(|_| not_found())?;
+    let rule =
+        edge::Rule::new(&domain, b.destination, b.headers).map_err(|e| bad(format!("{e:#}")))?;
+    let Some(e) = &own.edge else { return Err(bad("this host has no TLS edge")) };
+    if !e.replace(&id, rule).map_err(backend)? {
+        return Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "rule_not_found",
+            "no edge rule for that domain".into(),
+        ));
+    }
+    Ok(Json(json!({"vm_id": id, "domain": domain.to_ascii_lowercase(), "replaced": true}))
+        .into_response())
 }
 
 async fn capacity(State(own): St) -> ApiResult {
@@ -862,6 +972,7 @@ mod tests {
                 disk_gib: 10,
                 name: "n",
                 tag,
+                edge_rules: None,
             })
         };
         let mut b = BTreeMap::new();
