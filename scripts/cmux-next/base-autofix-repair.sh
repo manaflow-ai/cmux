@@ -97,4 +97,6 @@ if [[ "${CLIPPY:-}" == true && -n "${CLIPPY_CHANGED:-}" && -s "$CLIPPY_CHANGED" 
   "${CMUX_BASE_AUTOFIX_CLIPPY:-$here/autofix-clippy.sh}" --affected "$repo" <"$CLIPPY_CHANGED" \
     || echo "left: cargo clippy --fix failed (see the job log)"
 fi
-"$autofix" ${args[@]+"${args[@]}"} "$repo"
+# Each later cargo step gets 15 minutes too (base-autofix.sh cargo_step): run 46301641807's cold acpmux bless took 32.
+CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S="${CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S:-900}" \
+  "$autofix" ${args[@]+"${args[@]}"} "$repo"
