@@ -119,7 +119,7 @@ struct KernProcArgsLayout {
             guard index < bytes.count else { break }
             let start = index
             Self.skipString(in: bytes, index: &index)
-            guard start < index, entryPrefixes.map({ hasAnyPrefix($0, from: start, to: index) }) ?? true,
+            guard start < index, entryPrefixes.map({ mayMatch($0, from: start, to: index) }) ?? true,
                   let entry = String(bytes: bytes[start..<index], encoding: .utf8),
                   let equals = entry.firstIndex(of: "=") else {
                 continue
@@ -131,10 +131,23 @@ struct KernProcArgsLayout {
         return environment
     }
 
-    private func hasAnyPrefix(_ prefixes: [[UInt8]], from start: Int, to end: Int) -> Bool {
-        prefixes.contains { prefix in
+    /// A key with any non-ASCII byte is decoded too: Swift compares keys by
+    /// canonical equivalence and drops a leading BOM, so its bytes can differ
+    /// from a key it still equals.
+    private func mayMatch(_ prefixes: [[UInt8]], from start: Int, to end: Int) -> Bool {
+        let matchesBytes = prefixes.contains { prefix in
             end - start >= prefix.count && prefix.indices.allSatisfy { bytes[start + $0] == prefix[$0] }
         }
+        return matchesBytes || keyHasNonASCIIByte(from: start, to: end)
+    }
+
+    private func keyHasNonASCIIByte(from start: Int, to end: Int) -> Bool {
+        var index = start
+        while index < end, bytes[index] != UInt8(ascii: "=") {
+            if bytes[index] >= 0x80 { return true }
+            index += 1
+        }
+        return false
     }
 
     private static func skipString(in bytes: [UInt8], index: inout Int) {

@@ -25,6 +25,9 @@ struct CmuxScopeFromKernProcArgsTests {
         ("key without equals", blob(["node"], ["CMUX_WORKSPACE_ID", "CMUX_SURFACE_ID=\(surface)"])),
         ("combining mark after equals", blob(["node"], ["CMUX_WORKSPACE_ID=\u{301}\(workspace)"])),
         ("lowercase key is not cmux", blob(["node"], ["cmux_workspace_id=\(workspace)"])),
+        ("kelvin sign in the key", blob(["node"], ["CMUX_WOR\u{212A}SPACE_ID=\(workspace)"])),
+        ("kelvin key after a plain one", blob(["node"], ["CMUX_WORKSPACE_ID=\(workspace)", "CMUX_WOR\u{212A}SPACE_ID=\(tab)"])),
+        ("byte order mark before the key", blob([Array("node".utf8)], [[0xef, 0xbb, 0xbf] + Array("CMUX_SURFACE_ID=\(surface)".utf8)])),
         ("hook monitor argv", blob(["/Applications/cmux.app/Contents/Resources/bin/cmux", "hooks", "codex", "monitor", "--workspace", workspace, "--surface=\(surface)"], ["HOME=/Users/a"])),
         ("hook monitor argv, uppercase", blob(["CMUX", "Hooks", "CODEX", "monitor", "--panel", surface], [])),
         ("environment beats hook argv", blob(["cmux", "hooks", "codex", "monitor", "--workspace", workspace], ["CMUX_SURFACE_ID=\(surface)"])),
@@ -71,7 +74,8 @@ struct CmuxScopeFromKernProcArgsTests {
         "--panel", workspace, surface, "--workspace=\(tab)", "node", "",
         "CMUX_WORKSPACE_ID=\(workspace)", "CMUX_TAB_ID=\(tab)", "CMUX_SURFACE_ID=\(surface)",
         "CMUX_PANEL_ID=\(surface)", "CMUX_WORKSPACE_ID=", "CMUX_SURFACE_ID", "=CMUX", "PATH=/usr/bin",
-    ].map { Array($0.utf8) } + [[0xff], [0xc3], Array("CMUX_SURFACE_ID=".utf8) + [0xe2, 0x82]]
+        "CMUX_WOR\u{212A}SPACE_ID=\(tab)", "\u{212A}=x",
+    ].map { Array($0.utf8) } + [[0xff], [0xc3], Array("CMUX_SURFACE_ID=".utf8) + [0xe2, 0x82], [0xef, 0xbb, 0xbf] + Array("CMUX_PANEL_ID=\(surface)".utf8)]
 
     private static func generatedBuffer(using generator: inout SplitMix64) -> [UInt8] {
         let pick = { (generator: inout SplitMix64) -> [UInt8] in tokens[Int(generator.next() % UInt64(tokens.count))] }
