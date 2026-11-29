@@ -765,11 +765,13 @@ class OwnedPools(unittest.TestCase):
         self.assertIn("contains(fromJSON(env.CI_OWNED_HEAD_REPOS)", mint["if"])
         self.assertIn("teamleaderleo/cmux", yaml.safe_load((WORKFLOWS / "ci.yml").read_text()).get("env", {}).get("CI_OWNED_HEAD_REPOS", ""))
         self.assertIs(mint["continue-on-error"], True)
-        self.assertTrue(mint["uses"].startswith("actions/create-github-app-token@"))
+        # Minted on both Apps; the one with more budget left is spent (.github/actions/app-token-spread).
+        self.assertEqual(mint["uses"], "./.github/actions/app-token-spread")
         self.assertEqual(mint["with"]["permission-administration"], "read")
         # The minis are org runners (glaeda-minis), listed with the org permission.
         self.assertEqual(mint["with"]["permission-organization-self-hosted-runners"], "read")
-        self.assertEqual(mint["with"]["private-key"], "${{ secrets.GLAEDA_ROUTE_APP_KEY }}")
+        self.assertEqual(mint["with"]["route-private-key"], "${{ secrets.GLAEDA_ROUTE_APP_KEY }}")
+        self.assertEqual(mint["with"]["bot-private-key"], "${{ secrets.CMUX_BOT_APP_KEY }}")
         self.assertEqual(steps[ids.index("macos-pool")]["env"]["ROUTE_TOKEN"], BOTH_TOKENS_SPLIT)
         self.assert_repo_fallback_mint(steps, "read")
         late = yaml.safe_load((WORKFLOWS / "ci-macos.yml").read_text())
@@ -1219,6 +1221,16 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual(pool.slots("0", pin), {})
         self.assertEqual(pool.slots("true", pin), {})
         self.assertEqual(owned_choice(fleet(), owned_slots="40").runner, MINI)
+
+    def test_slot_problems_name_a_pin_no_slot_label_matches(self):
+        # 2026-11-28: the pin moved to 27.2 while every slot still named 26.6, so nothing routed.
+        raw = json.dumps({"glaeda-std-xcode-26.6": 60, "glaeda-gui-std-xcode-26.6": 10, "glaeda-ios-sim": 36})
+        problems = pool.slot_problems(raw, "/Applications/Xcode_27.2.app")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("only for Xcode 26.6", problems[0])
+        self.assertIn("pins Xcode 27.2", problems[0])
+        self.assertEqual(pool.slot_problems(raw, "/Applications/Xcode_26.6.app"), [])
+        self.assertEqual(pool.slot_problems(json.dumps({"glaeda-ios-sim": 36}), "/Applications/Xcode_27.2.app"), [])
 
     def test_slots_ignore_anything_malformed(self):
         self.assertEqual(pool.slots('{"%s": 11, "blacksmith-6vcpu-macos-26": 5, "glaeda-std-xcode-26.3": 0,'
@@ -4465,16 +4477,17 @@ class E2EQueueRounds(unittest.TestCase):
             self.assertFalse(pool.persistent(within.runner))
             self.assertEqual(within.runner, without.runner, pull_requests_since)
             self.assertIn("no owned pool within 2 queue round(s)", within.reason)
-        # A free 12vcpu machine still wins on the headroom rule, not the least expected wait.
+        # With the owned pools full the Blacksmith pick is 6vcpu: a free 12vcpu
+        # machine no longer takes E2E (12vcpu left E2E_POOLS on 2026-11-28).
         snap = backlog(small=0, large=0)
         snap["pools"][LARGE]["running"] = 4
         for label in (MINI, ROOT_MINI, self.LIGHT, self.ROOT_LIGHT):
             snap["pools"][label] = {"queued": 60, "running": 40, "committed": 99}
-        self.assertEqual(self.choice("2", 0, snap).runner, LARGE)
+        self.assertEqual(self.choice("2", 0, snap).runner, SMALL)
         # With owned pools off the reason names no owned pool.
         choice = e2e_pool.decide(e2e_pool.PoolLoad(snap, {}, 0), e2e_pool.settings("", "", "", PR_XCODE, "2"),
                                  now=NOW, owned_slots=self.SLOTS)
-        self.assertEqual(choice.runner, LARGE)
+        self.assertEqual(choice.runner, SMALL)
         self.assertNotIn("owned", choice.reason)
         # A stale snapshot's empty pick passes through.
         stale = self.snapshot()
@@ -4633,10 +4646,7 @@ class IOSWiring(unittest.TestCase):
         self.assertEqual(seed["runs-on"],
                          "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == "
                          "'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && "
-                         "'ubuntu-24.04' || contains(fromJSON('[\"blacksmith-4vcpu-ubuntu-2404\","
-                         "\"blacksmith-8vcpu-ubuntu-2404\",\"blacksmith-16vcpu-ubuntu-2404\",\"blacksmith-32vcpu-ubuntu-2404\"]'), "
-                         "vars.LINUX_RUNNER) "
-                         "&& vars.LINUX_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}")
+                         "'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}")
         self.assertEqual(seed["environment"], "${{ github.ref == 'refs/heads/main' && 'ci-cache-writer' || '' }}")
         self.assertEqual(seed["needs"], ["ios-simulator-build"])
         # As the step ran: only after a successful build, only on a main seed_cache run.
