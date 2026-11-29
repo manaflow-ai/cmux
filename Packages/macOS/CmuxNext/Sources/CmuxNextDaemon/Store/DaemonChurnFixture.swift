@@ -8,7 +8,8 @@ public import Foundation
 /// The call: `machines` adds that many fixture SSH machines, `flip` flips that many links in turn from fixture machine
 /// `from`, and `spans` answers the sidebar rows passes (`sidebar.pass`) and their main-thread ms since the last read.
 @MainActor
-public enum DaemonChurnFixture {
+public struct DaemonChurnFixture {
+    public init() {}
     /// Seeds `store` as fixture machine `index`: its tree, its handshake and a connected link.
     public static func seed(_ store: DaemonStore, index: Int) {
         let pane = PaneSnapshot(id: PaneID(rawValue: 1), tabs: [TabSnapshot(surface: SurfaceID(rawValue: 1), title: "zsh")])
