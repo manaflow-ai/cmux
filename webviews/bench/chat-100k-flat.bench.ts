@@ -470,6 +470,28 @@ try {
           localStorage.setItem("cmux.acpmux.railKeptScroll", "1");
         } catch {}
       });
+    // A hidden page's composer claim waits for its show (composerFocus.ts, off by default): BENCH_HIDDEN_CLAIM=0 measures
+    // without it (a rebuilt hidden chat then takes the keyboard back and blinks its caret, 2 main frames a second).
+    if (process.env.BENCH_HIDDEN_CLAIM !== "0")
+      await context.addInitScript(() => {
+        try {
+          localStorage.setItem("cmux.acpmux.hiddenComposerClaim", "1");
+        } catch {}
+      });
+    // BENCH_FOCUS_LOG=1: each focus a hidden document takes (a rebuilt one's composer kept the caret blinking), with
+    // the stack that took it, printed as `FOCUS` lines (bundle positions mapped back to source when PAINT built maps).
+    if (process.env.BENCH_FOCUS_LOG === "1")
+      await context.addInitScript(() => {
+        document.addEventListener(
+          "focusin",
+          (event) => {
+            if (!document.hidden) return;
+            const target = event.target as Element;
+            console.info(`bench.focus ${target.tagName} ${String(target.className).slice(0, 60)} ${new Error().stack}`);
+          },
+          true,
+        );
+      });
     if (WAKES)
       await context.addInitScript(() => {
         const wakes = { timers: 0, raf: 0, posts: 0, mutations: 0 };
@@ -537,6 +559,12 @@ try {
           if (text.startsWith("cmux.hiddenRebuildHeld ")) {
             const reason = text.split(" ")[1]!;
             held.set(reason, (held.get(reason) ?? 0) + 1);
+          }
+          if (text.startsWith("bench.focus ")) {
+            const mapped = text.replace(/\/assets\/([^/:\s)]+):(\d+):(\d+)/g, (all, file, line, column) =>
+              sources ? sources(file, Number(line) - 1, Number(column) - 1) : all,
+            );
+            console.log(`FOCUS ${index} ${mapped.replace(/\s+/g, " ").slice(0, 900)}`);
           }
           if (process.env.BENCH_LOG_ASKS)
             console.log(`PAGELOG ${Date.now()} ${index} ${message.type()}: ${text.slice(0, 200)}`);
@@ -1467,6 +1495,24 @@ try {
         );
       }
       if (rebuilds) console.log(`  ${name}: ${rebuilds} hidden page(s) rebuilt their document`);
+      // What each hidden page holds focus on after its idle windows: a focused field blinks its caret, a main frame each
+      // blink (the blur at the hide above), so a hidden page that took focus back (a rebuilt document) reads here.
+      if (count > 1) {
+        const focused: string[] = [];
+        for (const { page } of pages.slice(0, -1))
+          focused.push(
+            await page.evaluate(() => {
+              const a = document.activeElement;
+              return a && a !== document.body
+                ? `${a.tagName.toLowerCase()}${a.getAttribute("data-testid") ? `[${a.getAttribute("data-testid")}]` : ""}`
+                : "body";
+            }),
+          );
+        const off = focused.filter((f) => f !== "body");
+        console.log(
+          `  ${name}: hidden pages focused ${off.length} of ${focused.length}${off.length ? ` (${[...new Set(off)].join(", ")})` : ""}`,
+        );
+      }
       if (held.size)
         console.log(
           `  ${name}: hidden rebuild held: ${[...held].map(([reason, pages]) => `${reason} (${pages} page(s))`).join(", ")}`,
@@ -1596,6 +1642,7 @@ try {
     many.push([
       `grown_x${CHATS}`,
       await runLaunch(`grown_x${CHATS}`, small, CHATS, {
+        profile: PROFILE,
         grow: long.turns,
         match: emptyMany,
       }),

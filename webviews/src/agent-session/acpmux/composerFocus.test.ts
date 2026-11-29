@@ -3,7 +3,12 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import React from "react";
-import { ACTIVATION_SETTLE_MS, shouldBlurComposerOnPress, useComposerKeyboard } from "./composerFocus";
+import {
+  ACTIVATION_SETTLE_MS,
+  COMPOSER_READY_EVENT,
+  shouldBlurComposerOnPress,
+  useComposerKeyboard,
+} from "./composerFocus";
 import { settleReact } from "../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;
@@ -203,6 +208,51 @@ describe("composer click-away focus", () => {
       await settle();
     });
     expect(claims).toBe(1);
+  });
+});
+
+// A hidden page's open and composer-ready claims wait for its show (`cmux.acpmux.hiddenComposerClaim`): a hidden
+// rebuilt chat's focused composer blinked its caret, two main frames a second a page (chat-100k-flat grown_x20).
+describe("a hidden page's composer claim", () => {
+  async function claimsWhileHidden(flag: string | null) {
+    const container = installDom();
+    saved.set("localStorage", scope.localStorage);
+    scope.localStorage = { getItem: (key: string) => (key === "cmux.acpmux.hiddenComposerClaim" ? flag : null) };
+    let state = "hidden";
+    Object.defineProperty(dom!.window.document, "visibilityState", { configurable: true, get: () => state });
+    let claims = 0;
+    function Counting() {
+      useComposerKeyboard(() => {
+        claims += 1;
+        return true;
+      });
+      return React.createElement("div", { className: "acpmux-composer-box" });
+    }
+    await act(async () => {
+      root = createRoot(container);
+      root.render(React.createElement(Counting));
+    });
+    await act(async () => {
+      dom!.window.dispatchEvent(new dom!.window.Event(COMPOSER_READY_EVENT));
+      // fixed-wait: the first-paint claim is a frame callback with no event of its own.
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+    const hidden = claims;
+    await act(async () => {
+      state = "visible";
+      dom!.window.document.dispatchEvent(new dom!.window.Event("visibilitychange"));
+    });
+    return { hidden, shown: claims - hidden };
+  }
+
+  test("with the flag, a hidden page claims nothing until it is shown, then claims once", async () => {
+    expect(await claimsWhileHidden("1")).toEqual({ hidden: 0, shown: 1 });
+  });
+
+  test("without the flag (the default), a hidden page claims as before", async () => {
+    const { hidden, shown } = await claimsWhileHidden(null);
+    expect(hidden).toBeGreaterThan(0);
+    expect(shown).toBe(0);
   });
 });
 

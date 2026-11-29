@@ -110,6 +110,25 @@ export function idleForComposer(doc: Document): boolean {
   return element?.closest(".acpmux-composer-box") != null;
 }
 
+/// The open and composer-ready claims of a hidden page (a hidden chat whose document rebuilt itself,
+/// hiddenRebuild.ts, or that loaded behind another) wait for the page to be shown (goal chats-flat-at-any-length): a
+/// focused field keeps its caret blinking, a main frame each blink, about 2 a second per page, and 19 hidden grown chats
+/// that rebuilt kept the shared renderer's idle at 1.9 % against an empty set's 0.3 % (chat-100k-flat grown_x20). The
+/// claim it skipped runs on the page's next `visibilitychange` to visible, so the shown page takes an idle keyboard
+/// as it did. `waits` is the flag (`hiddenClaimWaits`); pure apart from reading `doc`.
+export function claimWaitsForShow(doc: Document, waits: boolean): boolean {
+  return waits && doc.visibilityState === "hidden";
+}
+
+/// Off unless `cmux.acpmux.hiddenComposerClaim` is "1" (a new behavior stays flagged until tried on a real phone).
+export function hiddenClaimWaits(): boolean {
+  try {
+    return globalThis.localStorage?.getItem("cmux.acpmux.hiddenComposerClaim") === "1";
+  } catch {
+    return false;
+  }
+}
+
 /// Installs the composer's claim on the keyboard. `focusComposer` focuses the prompt and
 /// returns false when no composer is shown. `page` is the shared page host's client (null on the
 /// old host): its `focusContent` command, sent each time the page's web view becomes first
@@ -118,8 +137,21 @@ export function useComposerKeyboard(focusComposer: () => boolean, page: PageClie
   const latest = useRef(focusComposer);
   latest.current = focusComposer;
   useEffect(() => {
+    // Behind `cmux.acpmux.hiddenComposerClaim` = "1" (off by default): a hidden page's open or composer-ready
+    // claim waits until the page is shown (`claimWaitsForShow`).
+    const waitsForShow = hiddenClaimWaits();
+    let claimOnShow = false;
     const claimIfIdle = () => {
+      if (claimWaitsForShow(document, waitsForShow)) {
+        claimOnShow = true;
+        return;
+      }
       if (idleForComposer(document)) latest.current();
+    };
+    const onVisibility = () => {
+      if (!claimOnShow || document.visibilityState !== "visible") return;
+      claimOnShow = false;
+      claimIfIdle();
     };
     let pressedAt = Number.NEGATIVE_INFINITY;
     let settling: ReturnType<typeof setTimeout> | undefined;
@@ -173,6 +205,7 @@ export function useComposerKeyboard(focusComposer: () => boolean, page: PageClie
     window.addEventListener("focus", claimOnActivation);
     window.addEventListener("blur", onWindowBlur);
     window.addEventListener(COMPOSER_READY_EVENT, claimIfIdle);
+    document.addEventListener("visibilitychange", onVisibility);
     document.addEventListener("keydown", onKey);
     document.addEventListener("pointerdown", onPress, true);
     let stopCommands: (() => void) | undefined;
@@ -196,6 +229,7 @@ export function useComposerKeyboard(focusComposer: () => boolean, page: PageClie
       window.removeEventListener("focus", claimOnActivation);
       window.removeEventListener("blur", onWindowBlur);
       window.removeEventListener(COMPOSER_READY_EVENT, claimIfIdle);
+      document.removeEventListener("visibilitychange", onVisibility);
       document.removeEventListener("keydown", onKey);
       document.removeEventListener("pointerdown", onPress, true);
     };
