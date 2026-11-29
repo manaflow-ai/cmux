@@ -586,8 +586,8 @@ pub use history_delete::HistoryDeleteRequest;
 pub(crate) use idle::SessionAtWork;
 pub(crate) use idle_census::LaunchServers;
 pub use idle_census::{Sidecar, StoredLaunch};
-pub(crate) use lane_reports::TAG as REPORTS_TO_TAG;
 pub(crate) use lane_reports::LINKS_FILE as LANE_LINKS_FILE;
+pub(crate) use lane_reports::TAG as REPORTS_TO_TAG;
 pub use list_guard::{RequestHold, RequestStage};
 pub(crate) use log_load::AdoptionReady;
 #[cfg(debug_assertions)]

@@ -85,7 +85,10 @@ impl Hub {
             }
         }
         if back > 0 {
-            tracing::info!(links = back, "lane links read back: these lanes report to their starters again");
+            tracing::info!(
+                links = back,
+                "lane links read back: these lanes report to their starters again"
+            );
         }
         // What did not come back is dropped from the file.
         self.lane_links_save();
@@ -106,7 +109,8 @@ impl Hub {
             return false;
         }
         self.lane_links(|links| {
-            if links.contains_key(&s.lane) || !self.lane_open(&s.parent) || !self.lane_open(&s.lane) {
+            if links.contains_key(&s.lane) || !self.lane_open(&s.parent) || !self.lane_open(&s.lane)
+            {
                 return false;
             }
             let link = Link { parent: s.parent.clone(), asked: s.asked, ..Link::default() };

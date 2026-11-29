@@ -389,7 +389,9 @@ pub(super) fn cli_outcome(
     match done {
         Err(e) => Err(CliError::Failed(format!("{e}"))),
         Ok(Err(e)) => Err(CliError::Failed(format!("{e}"))),
-        Ok(Ok(out)) if out.status.success() => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
+        Ok(Ok(out)) if out.status.success() => {
+            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        }
         Ok(Ok(out)) => {
             let err = String::from_utf8_lossy(&out.stderr);
             let why = err.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("").to_owned();
