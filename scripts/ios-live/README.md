@@ -10,8 +10,29 @@ scripts/ios-live/ios-live lease take          # any free slot; prints HOST/SLOT 
 scripts/ios-live/ios-live shot                # screenshot of your slot -> ./ios-live.png
 scripts/ios-live/ios-live swift               # your Swift edits, live, no rebuild or relaunch (~2 s)
 scripts/ios-live/ios-live swap                # anything else: warm rebuild + reinstall + relaunch
+scripts/ios-live/ios-live test test only=SUITE ui=UISUITE video   # a proof run on your slot's Mac, no fleet queue
 scripts/ios-live/ios-live lease release
 ```
+
+## test: proof runs with no fleet queue
+
+`ios-live test [--ref SHA] MODE ARG...` runs `scripts/ci/cmux-next-ios-sim.sh MODE ARG...` (MODE `test`, `shots` or
+`build`, with the step's own arguments) on the Mac of the slot you hold, in the slot's own test tree
+(`test-src/`, never the running app's checkout) with a DerivedData that stays warm between runs (`test-dd/`). The
+ref is `--ref`, else HEAD when it is pushed and clean, else the merge base plus your change as a patch. The run is
+detached on the host (one at a time per slot) and the client polls it, extends your lease while it runs, prints its
+SUMMARY.md and copies `evidence.zip` to `./artifacts/ios-live-test/ID/`. `cmux ios verify` runs its `test` shards
+this way by default (`--via auto`) and uses the fleet queue only when no slot is free. `lease drop` frees a slot
+whose app you never touched, without the rebuild at the base that `lease release` does.
+
+## Warm slots
+
+The supervisor (below) runs on every slot host from the first `lease take` there, and keeps the first
+`IOS_LIVE_WARM_SLOTS` (default 1) slots built at the tip of `feat-cmux-next`: a free slot that is not up, or whose
+base is behind the tip, is leased to `ios-live-warm`, rebuilt with `up` at nice 10, and its test tree is built once;
+one warm build per host, at most one start per `IOS_LIVE_WARM_EVERY` seconds (1800). `lease take` hands out a free
+built slot on any host before a cold one (a cold slot is an FFI and app build: over 15 min on a loaded host,
+2026-11-29). `IOS_LIVE_SUPERVISE=0` keeps both off.
 
 Run it from your cmux checkout. "Your change" is that checkout against its merge base with
 `origin/feat-cmux-next`: commits, staged, unstaged and untracked files under `cmux-next-ios/` and

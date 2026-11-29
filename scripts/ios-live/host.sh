@@ -135,6 +135,7 @@ slots_py() {  # take OWNER MIN | list: the per-slot leases, under each slot's ow
   python3 -I -c '
 import fcntl, json, os, sys, time
 base, n, sub, owner, minutes = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4], min(int(sys.argv[5]), 120)
+only_built = len(sys.argv) > 6 and sys.argv[6] == "built"
 def read(i):
     d = os.path.join(base, "slots", str(i), "lease"); os.makedirs(d, exist_ok=True)
     lock = open(os.path.join(d, "lock"), "w"); fcntl.flock(lock, fcntl.LOCK_EX)
@@ -152,11 +153,16 @@ if sub == "list":
         print("%d\t%s\t%s" % (i, base_sha or "not up", held))
     sys.exit(0)
 if not owner: sys.exit("ios-live: slot take needs an owner")
-# Your own slot first, so a second take renews it rather than holding two.
-for want_own in (True, False):
+def built(i):
+    try: return bool(json.load(open(os.path.join(base, "slots", str(i), "state.json"))).get("base"))
+    except Exception: return False
+# Your own slot first, so a second take renews it rather than holding two; then a free slot that is already
+# built (the warm keeper keeps one per host at the tip), so a swap is ~16 s, not a cold build; then any free slot.
+for pick in ("own", "built") if only_built else ("own", "built", "free"):
     for i in range(1, n + 1):
+        if pick == "built" and not built(i): continue
         lock, path, cur = read(i)
-        if (cur.get("owner") == owner) if want_own else not cur:
+        if (cur.get("owner") == owner) if pick == "own" else not cur:
             now = int(time.time())
             new = {"owner": owner, "since": cur.get("since", now), "until": now + 60 * minutes}
             json.dump(new, open(path + ".tmp", "w")); os.replace(path + ".tmp", path)
@@ -542,6 +548,40 @@ supervise_all() {
 sys.exit(0 if json.load(open(sys.argv[1])).get("until", 0) > time.time() else 1)' "$d/lease/owner.json" 2>/dev/null || continue
     (IOS_LIVE_PERSON="" IOS_LIVE_SLOT="$n" with_lock try "$d/lease/drive.lock" bash "$self" supervise-one) || true
   done
+  warm_tick
+}
+
+# warm_tick: keep the first IOS_LIVE_WARM_SLOTS (default 1) slots of this host built at the tip of feat-cmux-next, so
+# the next `lease take` gets a slot that swaps in ~16 s instead of a cold FFI and app build (15+ min on a loaded
+# host, 2026-11-29). A free slot that is not up, or whose base is behind the tip, is leased to ios-live-warm and
+# rebuilt with `up` at nice 10, then `test build` warms its test DerivedData; the lease goes back when it ends.
+# One warm build per host at a time, and at most one start per IOS_LIVE_WARM_EVERY seconds (default 1800).
+warm_tick() {
+  local want="${IOS_LIVE_WARM_SLOTS:-1}" every="${IOS_LIVE_WARM_EVERY:-1800}" stamp="$base_root/logs/warm.stamp" n d tip base
+  [[ "$want" =~ ^[0-9]+$ && "$want" -gt 0 ]] || return 0
+  # Only a host that serves slots (an agent took one here), never a person-only or test host.
+  [[ "${IOS_LIVE_SUPERVISE:-1}" != 0 && -d "$base_root/slots" ]] || return 0
+  [[ -f "$stamp" ]] && (( $(date +%s) - $(stat -f %m "$stamp") < every )) && return 0
+  lock_busy "$base_root/logs/warm.lock" && return 0
+  tip="$(git -C "$mirror" rev-parse -q --verify "refs/heads/$branch" 2>/dev/null || git ls-remote "$repo_url" "refs/heads/$branch" 2>/dev/null | cut -f1)"
+  [[ "$tip" =~ ^[0-9a-f]{40}$ ]] || return 0
+  for ((n = 1; n <= want && n <= slot_count; n++)); do
+    d="$base_root/slots/$n"
+    base="$(python3 -I -c 'import json,sys
+try: print(json.load(open(sys.argv[1])).get("base",""))
+except Exception: print("")' "$d/state.json")"
+    [[ "$base" == "$tip" ]] && continue
+    IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" bash "$self" lease take ios-live-warm 120 >/dev/null 2>&1 || continue
+    touch "$stamp"
+    python3 -I -c 'import os, sys
+if os.fork(): sys.exit(0)
+os.setsid()
+if os.fork(): sys.exit(0)
+fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+os.dup2(os.open(os.devnull, os.O_RDONLY), 0); os.dup2(fd, 1); os.dup2(fd, 2)
+os.execvp("bash", ["bash"] + sys.argv[2:])' "$base_root/logs/warm.log" "$self" _warm-one "$n" "$tip"
+    return 0
+  done
 }
 
 # The launchd agent runs a copy of this script that only supervise-install replaces, so an older
@@ -621,7 +661,27 @@ case "$cmd" in
     fi ;;
 
   slot-take)  # slot-take OWNER [MIN]: hold any free slot on this host (or renew yours); prints N, exit 3 when all are held
-    slots_py take "${1:?slot-take OWNER [MIN]}" "${2:-20}" ;;
+    # The supervisor (and its warm keeper) on every slot host, not only where a person slot was made. It is replaced
+    # only when the running copy has no warm keeper, so an older checkout's host.sh never takes it back.
+    # IOS_LIVE_SUPERVISE=0 (tests, a host someone watches by hand) leaves it alone.
+    if [[ "${IOS_LIVE_SUPERVISE:-1}" != 0 && "$(uname -s)" == Darwin ]] && ! grep -q '^warm_tick()' "$base_root/bin/supervise-host.sh" 2>/dev/null; then
+      (supervise_install) >&2 || true
+    fi
+    slots_py take "${1:?slot-take OWNER [MIN] [built]}" "${2:-20}" "${3:-}" ;;
+  _warm-one)  # _warm-one N TIP: slot N rebuilt at TIP and its test tree warmed, under the ios-live-warm lease (warm_tick)
+    n="${1:?}"; tip="${2:?}"
+    if [[ "${IOS_LIVE_LOCKED:-}" != "$base_root/logs/warm.lock" ]]; then with_lock try "$base_root/logs/warm.lock" bash "$self" _warm-one "$@"; fi
+    echo "$(date -u +%FT%TZ) warm slot $n at ${tip:0:12}: start"
+    t0=$(now_ms); rc=0
+    IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" nice -n 10 bash "$self" up ios-live-warm "$tip" >/dev/null 2>&1 || rc=$?
+    echo "$(date -u +%FT%TZ) warm slot $n: up exit $rc in $(( ($(now_ms) - t0) / 1000 )) s"
+    if [[ "$rc" == 0 ]]; then
+      t1=$(now_ms); rc2=0
+      id="$(IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" bash "$self" test-start ios-live-warm "$tip" build | tail -n 1)" || rc2=$?
+      while [[ "$rc2" == 0 && ! -f "$base_root/slots/$n/tests/$id/rc" ]]; do sleep 15; done
+      echo "$(date -u +%FT%TZ) warm slot $n: test tree build exit $(cat "$base_root/slots/$n/tests/$id/rc" 2>/dev/null || echo "$rc2") in $(( ($(now_ms) - t1) / 1000 )) s"
+    fi
+    IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" bash "$self" lease release ios-live-warm >/dev/null 2>&1 || true ;;
   slots)  # one line per slot: N, base, holder
     slots_py list "" 20 ;;
   erase)  # erase OWNER: a slot's device back to new (slimmed again), then booted. Only on purpose: nothing calls it for a person.

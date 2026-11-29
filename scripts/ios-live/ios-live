@@ -4,7 +4,7 @@
 #   ios-live status                  what runs: base, patch, owner, last timings; who holds the lease
 #   ios-live shot [OUT.png]          screenshot of the live sim (default ./ios-live.png)
 #   ios-live lease take [MIN]        become the one driver (default 20 min, at most 120); beat to extend
-#   ios-live lease beat|release|show
+#   ios-live lease beat|release|show|drop   (drop: free a slot whose app you never touched, no reset)
 #   ios-live swift                   your Swift edits, live in ~2 s: no build, no relaunch (lease)
 #   ios-live swap                    your whole change (anything): warm rebuild + relaunch (lease)
 #   ios-live up [REF]                rebuild at REF (default origin/feat-cmux-next), no patch (lease)
@@ -243,16 +243,21 @@ slot_take() {
   local minutes="${1:-20}" h n rc order=()
   [[ -n "$host" ]] && order+=("$host")
   for h in "${hosts[@]}"; do [[ "$h" == "$host" ]] || order+=("$h"); done
-  for h in "${order[@]}"; do
-    host="$h"; slot=""; rc=0
-    n="$(host_sh slot-take "$owner" "$minutes")" || rc=$?
-    n="$(tail -n 1 <<<"$n" | tr -d '[:space:]')"
-    if [[ "$rc" == 0 && "$n" =~ ^[0-9]+$ ]]; then
-      mkdir -p "$(dirname "$held_file")"
-      echo "$h $n" >"$held_file"
-      echo "$h/$n"; return 0
-    fi
-    [[ "$rc" == 3 ]] && echo "ios-live: $h: every slot is held" >&2 || echo "ios-live: $h did not answer (rc $rc)" >&2
+  # Two passes: a slot that is already built (warm: a swap in ~16 s) on any host, then any free slot.
+  local pass
+  for pass in built any; do
+    for h in "${order[@]}"; do
+      host="$h"; slot=""; rc=0
+      n="$(host_sh slot-take "$owner" "$minutes" "${pass/any/}")" || rc=$?
+      n="$(grep . <<<"$n" | tail -n 1 | tr -d '[:space:]')"
+      if [[ "$rc" == 0 && "$n" =~ ^[0-9]+$ ]]; then
+        mkdir -p "$(dirname "$held_file")"
+        echo "$h $n" >"$held_file"
+        echo "$h/$n"; return 0
+      fi
+      [[ "$pass" == built && "$rc" == 3 ]] && continue
+      [[ "$rc" == 3 ]] && echo "ios-live: $h: every slot is held" >&2 || echo "ios-live: $h did not answer (rc $rc)" >&2
+    done
   done
   die "no free slot on ${hosts[*]} (ios-live slots)"
 }
@@ -301,6 +306,8 @@ if [[ "$slot_mode" == 1 && -z "$person" ]]; then
       case "${1:-show}" in
         take) slot_take "${2:-20}"; exit ;;
         release) slot_release "${2:-}"; exit ;;
+        # drop: free the slot without putting it back at the base (for a run that never touched its app: test)
+        drop) need_slot; host_sh lease release "$owner" >/dev/null; rm -f "$held_file"; echo "dropped $host/$slot"; exit ;;
       esac ;;
     slots) list_slots; exit ;;
     ffi-sync|whoami|-h|--help|help) ;;
