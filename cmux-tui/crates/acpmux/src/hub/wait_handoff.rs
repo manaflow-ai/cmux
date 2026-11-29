@@ -86,9 +86,7 @@ fn tokenize(command: &str) -> Option<Vec<Tok>> {
                     continue;
                 }
                 flush(&mut word, &mut quoted, &mut toks);
-                if chars.next_if_eq(&'&').is_none() {
-                    return None;
-                }
+                chars.next_if_eq(&'&')?;
                 toks.push(Tok::Sep("&&"));
             }
             '|' => {

@@ -82,8 +82,6 @@ mod detached_spawn;
 #[cfg_attr(not(unix), allow(unused_imports))]
 pub(crate) use detached_spawn::STARTER_SESSION_MARKS;
 #[cfg(unix)]
-pub(crate) use detached_spawn::log_start_choice;
-#[cfg(unix)]
 use detached_spawn::{open_daemon_log, spawn_detached};
 mod notify;
 pub(crate) use crate::daemon_parts::first_run_listen;

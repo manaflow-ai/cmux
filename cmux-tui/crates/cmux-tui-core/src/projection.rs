@@ -516,10 +516,10 @@ fn serve_dial<R: Read, W: Write + Send + 'static, F: Write + Send + 'static>(
     let projected = match attach(first, &mut reader, roots) {
         Ok((projected, mut data)) => {
             // The Mac packs its answers (and writes binary lines) once it reads this.
-            if wants_wire(first) {
-                if let Some(object) = data.as_object_mut() {
-                    object.insert("wire".into(), json!(WIRE));
-                }
+            if wants_wire(first)
+                && let Some(object) = data.as_object_mut()
+            {
+                object.insert("wire".into(), json!(WIRE));
             }
             if send_line(&mut writer, &json!({"id": id, "ok": true, "data": data})).is_err() {
                 return;
@@ -950,7 +950,7 @@ fn free(cmd: &str, line: &WayBackLine, state: &Path) -> Result<Value, Refusal> {
         .or_else(|| table.get(&line.name).map(|projected| projected.at.clone()))
         .unwrap_or_default();
     // Detach gave up this path. Only the state directory still belongs to this projection.
-    let at = (!recorded_at.as_os_str().is_empty() && !record.is_some_and(|r| r.detached.is_some()))
+    let at = (!recorded_at.as_os_str().is_empty() && record.is_none_or(|r| r.detached.is_none()))
         .then_some(recorded_at.as_path());
     let why = if cmd == BROUGHT_BACK {
         let Some(mark) = line.mark.as_deref() else {
@@ -1408,10 +1408,10 @@ fn attach(
     let entries = manifest.len();
     // The upper layer and the cache: this daemon's own state, beside the folder roots, never in them.
     let projected = mount(&line, manifest, &state, &at, digest)?;
-    if let (Some(dir), Some(home)) = (state.parent(), std::env::var_os("HOME")) {
-        if let Err(error) = git_stat::keep(dir, Path::new(&home), &at) {
-            eprintln!("cmux-tui: projection {}: git settings: {error}", line.name);
-        }
+    if let (Some(dir), Some(home)) = (state.parent(), std::env::var_os("HOME"))
+        && let Err(error) = git_stat::keep(dir, Path::new(&home), &at)
+    {
+        eprintln!("cmux-tui: projection {}: git settings: {error}", line.name);
     }
     let data = json!({
         "at": at,

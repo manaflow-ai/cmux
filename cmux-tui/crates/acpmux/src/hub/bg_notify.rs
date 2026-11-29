@@ -76,7 +76,7 @@ impl Hub {
                 || r.subagent.is_some()
                 || r.exit_code != Some(0)
                 || r.command != record.command
-                || !r.ended_at.is_some_and(|at| at < end)
+                || r.ended_at.is_none_or(|at| at >= end)
             {
                 return false;
             }

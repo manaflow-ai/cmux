@@ -617,10 +617,10 @@ async fn team_send(daemon: &Arc<Client>, args: &Value) -> Value {
 async fn team_inbox(daemon: &Arc<Client>, args: &Value) -> Value {
     let unread_only = args.get("unreadOnly").and_then(Value::as_bool).unwrap_or(true);
     let mut params = json!({"unreadOnly": unread_only});
-    if let Some(before) = args.get("before").and_then(Value::as_u64) {
-        if let Some(object) = params.as_object_mut() {
-            object.insert("before".to_owned(), json!(before));
-        }
+    if let Some(before) = args.get("before").and_then(Value::as_u64)
+        && let Some(object) = params.as_object_mut()
+    {
+        object.insert("before".to_owned(), json!(before));
     }
     match daemon.request(method::MUX_TEAM_INBOX, params).await {
         Ok(result) => ok(team_result_text(&result), result),

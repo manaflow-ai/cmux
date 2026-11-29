@@ -53,6 +53,9 @@ use crate::apps::timer::{TimerId, Timers};
 use crate::mux::{Mux, MuxEvent};
 use crate::server::agent_transfer::state_file::{read_trusted, save};
 
+/// A new pending ask's chat: its session id and stored surface.
+type PendingChat = (String, u64);
+
 #[path = "agent_session_share_link.rs"]
 mod link;
 #[path = "agent_session_share_transfer.rs"]
@@ -1294,6 +1297,7 @@ impl LinkShares {
     /// attestation of a verified sign-in). Refused for an account already invited (`share.invited`:
     /// it joins by redeem) or removed (`share.kicked`), and past the bounds (`share.limit`). A
     /// declined account's ask answers as a pending one's and changes nothing.
+    #[cfg(test)]
     pub(super) fn request_access(
         &self,
         directory: Option<&Path>,
@@ -1309,7 +1313,7 @@ impl LinkShares {
         &self,
         directory: Option<&Path>,
         p: AccessAsk,
-    ) -> Result<(Value, Option<(String, u64)>), &'static str> {
+    ) -> Result<(Value, Option<PendingChat>), &'static str> {
         let Some(account) = p.account.as_deref() else { return Err("share.needs_sign_in") };
         let account = normal_account(account)?;
         if !valid_name(&p.name) {

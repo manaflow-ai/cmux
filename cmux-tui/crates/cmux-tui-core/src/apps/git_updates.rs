@@ -205,11 +205,7 @@ impl Supervisor {
             "new_scopes": new,
             "review": format!("cmux apps install {update_ref}"),
         });
-        Ok(Some(Offer {
-            installed_commit: current.commit.clone(),
-            dir: fetched.source.dir.clone(),
-            value,
-        }))
+        Ok(Some(Offer { installed_commit: current.commit.clone(), dir: fetched.source.dir, value }))
     }
 
     /// `apps.updates.list`: the offers of the last check (still against

@@ -1318,10 +1318,10 @@ pub(crate) fn remove_checked(
         )));
     }
     let text = std::fs::read_to_string(&path);
-    if let Some(revision) = revision {
-        if profiles::content_revision(text.as_ref().map_err(failed)?) != revision {
-            return Err(AdminError::Invalid("the endpoint changed while it was open".into()));
-        }
+    if let Some(revision) = revision
+        && profiles::content_revision(text.as_ref().map_err(failed)?) != revision
+    {
+        return Err(AdminError::Invalid("the endpoint changed while it was open".into()));
     }
     let text = text.unwrap_or_default();
     let dir = backup_dir(acpmux_home);

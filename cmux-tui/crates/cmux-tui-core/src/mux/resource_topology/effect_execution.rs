@@ -438,11 +438,14 @@ impl Mux {
                 self.effect_add_terminal_tab(
                     intent,
                     target,
-                    Some(effect_command(fields)?),
-                    optional_owned_string(fields, "cwd")?,
-                    optional_owned_string(fields, "name")?,
-                    effect_cell_size(fields)?,
-                    effect_on_exit(fields)?,
+                    TerminalEffectOptions {
+                        argv: Some(effect_command(fields)?),
+                        cwd: optional_owned_string(fields, "cwd")?,
+                        name: optional_owned_string(fields, "name")?,
+                        created_screen_name: None,
+                        size: effect_cell_size(fields)?,
+                        on_exit: effect_on_exit(fields)?,
+                    },
                     Default::default(),
                 )
                 .map(|created| created.path)
@@ -454,18 +457,21 @@ impl Mux {
                 // no strip to place it in.
                 anyhow::ensure!(
                     slots.pane.is_some()
-                        || !fields.contains_key(crate::mux::browser_tab_create::PUBLIC_AFTER_FIELD),
+                        || !fields.contains_key(browser_tab_create::PUBLIC_AFTER_FIELD),
                     "bad request: after names a tab of the pane the tab lands in, and this create has no pane"
                 );
                 match slots.pane {
                     Some(pane) => self.effect_add_terminal_tab(
                         intent,
                         pane,
-                        optional_effect_command(fields)?,
-                        optional_owned_string(fields, "cwd")?,
-                        optional_owned_string(fields, "name")?,
-                        effect_cell_size(fields)?,
-                        None,
+                        TerminalEffectOptions {
+                            argv: optional_effect_command(fields)?,
+                            cwd: optional_owned_string(fields, "cwd")?,
+                            name: optional_owned_string(fields, "name")?,
+                            created_screen_name: None,
+                            size: effect_cell_size(fields)?,
+                            on_exit: None,
+                        },
                         self.terminal_spot_after(fields, pane)?,
                     ),
                     None if slots.workspace.is_some() => self.effect_create_terminal_in_workspace(
@@ -503,7 +509,7 @@ impl Mux {
                 // workspace-wide create, which has no strip to place it in.
                 anyhow::ensure!(
                     slots.pane.is_some()
-                        || !fields.contains_key(crate::mux::browser_tab_create::PUBLIC_AFTER_FIELD),
+                        || !fields.contains_key(browser_tab_create::PUBLIC_AFTER_FIELD),
                     "bad request: after names a tab of the pane the tab lands in, and this create has no pane"
                 );
                 let identity = self.effect_browser_reservation(intent)?;

@@ -305,6 +305,9 @@ enum Judged {
     Replay { seen: Seen, size: (u16, u16), generation: Arc<str>, end: u64, gaps: u64 },
 }
 
+/// What [`capture_screen`] takes: what it saw, the screen size in cells, and the capture.
+type ScreenCapture = (Seen, (u16, u16), Capture);
+
 /// One terminal's capture under the parser lock: what it shows, and its
 /// snapshot replay when one is due.
 ///
@@ -321,7 +324,7 @@ fn capture_screen(
     full: bool,
     tail: bool,
     quitting: bool,
-) -> anyhow::Result<Option<(Seen, (u16, u16), Capture)>> {
+) -> anyhow::Result<Option<ScreenCapture>> {
     let judge = |digest: Option<u64>, size: (u16, u16), alternate: bool, upload: bool| {
         let Some(digest) = digest else {
             // No digest: the screen cannot be read now. It names no stored

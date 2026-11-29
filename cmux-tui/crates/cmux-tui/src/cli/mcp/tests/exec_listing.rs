@@ -30,9 +30,7 @@ fn start(server: &mut Server<Fake>) -> (Value, bool) {
     let lines: Vec<Value> =
         buffer.text().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
     let at = lines.iter().position(|m| m["id"] == 2).unwrap();
-    let changed = lines[at + 1..]
-        .iter()
-        .any(|m| m["method"] == "notifications/tools/list_changed");
+    let changed = lines[at + 1..].iter().any(|m| m["method"] == "notifications/tools/list_changed");
     (lines[at]["result"]["tools"].clone(), changed)
 }
 
@@ -117,8 +115,14 @@ fn only_an_initialized_client_that_relists_gets_a_stored_answer() {
     let dir = home.path().join("mcp-upstreams");
     start(&mut server(Fake::with_actions(), &dir));
     let codex = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"codex-mcp-client"}}}"#;
-    assert!(first_list_asks_the_app(&mut server(Fake::with_actions(), &dir), &[codex, START[1], START[2]]));
-    assert!(first_list_asks_the_app(&mut server(Fake::with_actions(), &dir), &[START[0], START[2]]));
+    assert!(first_list_asks_the_app(
+        &mut server(Fake::with_actions(), &dir),
+        &[codex, START[1], START[2]]
+    ));
+    assert!(first_list_asks_the_app(
+        &mut server(Fake::with_actions(), &dir),
+        &[START[0], START[2]]
+    ));
     assert!(!first_list_asks_the_app(&mut server(Fake::with_actions(), &dir), START));
 }
 

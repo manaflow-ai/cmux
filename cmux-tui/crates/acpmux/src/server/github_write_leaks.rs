@@ -225,7 +225,7 @@ fn read(path: &str, cwd: Option<&str>) -> Result<String, String> {
 fn refused(what: &[String]) -> RpcError {
     RpcError::new(
         -32003,
-        &format!(
+        format!(
             "this write would post {} to a repo not known private: take it out (or send private: true \
              when the repo is private)",
             what.join(", ")

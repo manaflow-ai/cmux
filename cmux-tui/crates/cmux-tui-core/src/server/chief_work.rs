@@ -476,10 +476,7 @@ fn plan(raw: &Value) -> Value {
     if total == 0 {
         return Value::Null;
     }
-    let source = match list.get_nonempty_str("source") {
-        Some(source @ ("agent" | "chief")) => source,
-        _ => "harness",
-    };
+    let source = list.get_nonempty_str("source").unwrap_or("harness");
     json!({"source": source, "done": done.min(total), "total": total,
         "current": list.get_nonempty_str("current"), "next": list.get_nonempty_str("next"),
         "updatedAt": list.get("updatedAt")})

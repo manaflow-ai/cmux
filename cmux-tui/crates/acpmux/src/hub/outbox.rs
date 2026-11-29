@@ -1069,7 +1069,7 @@ impl OutboxState {
                     use std::io::Write;
                     let appended = crate::store::open_private_append(&journal).and_then(|mut f| {
                         let start = f.metadata()?.len();
-                        let written = f.write_all(&lines).and_then(|()| {
+                        let written = f.write_all(lines).and_then(|()| {
                             #[cfg(test)]
                             crate::config::startup_seams::sync(&journal);
                             #[cfg(debug_assertions)]
@@ -1098,7 +1098,7 @@ impl OutboxState {
                 } else {
                     // A new journal: written whole and renamed in, its folder synced, so a power
                     // loss never drops the file a change was answered from.
-                    let fresh = [disk.header.as_slice(), &lines].concat();
+                    let fresh = [disk.header.as_slice(), lines].concat();
                     crate::config::write_atomic(&journal, &fresh)?;
                     disk.torn = false;
                     disk.written += disk.header.len() as u64;
@@ -1401,7 +1401,6 @@ fn projected_message(d: &Delivery) -> Option<&Value> {
 mod cap;
 #[path = "outbox_sweep.rs"]
 mod sweep;
-pub use cap::{MAX_SETTLED, MAX_SETTLED_RECEIPTS};
 
 #[cfg(test)]
 #[path = "outbox_model_tests.rs"]

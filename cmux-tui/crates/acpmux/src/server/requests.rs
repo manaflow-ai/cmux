@@ -4661,7 +4661,7 @@ async fn agent_credentials_update(
     if let Some(bindings) = params.get("withdrawBindings") {
         let invalid =
             || RpcError::invalid_params("withdrawBindings takes scoped connection bindings only");
-        if !params.as_object().is_some_and(|params| params.len() == 1) {
+        if params.as_object().is_none_or(|params| params.len() != 1) {
             return Err(invalid());
         }
         let bindings =

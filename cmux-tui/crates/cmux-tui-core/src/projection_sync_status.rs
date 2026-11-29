@@ -11,7 +11,7 @@ use std::sync::PoisonError;
 
 use serde_json::Value;
 
-use super::{Refusal, SYNC_STATUS, WayBackLine, projections};
+use super::{Refusal, WayBackLine, projections};
 
 /// [`SYNC_STATUS`] of projection `line.name`, mounted here.
 pub(super) fn answer(line: &WayBackLine) -> Result<Value, Refusal> {
