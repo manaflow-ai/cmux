@@ -170,6 +170,18 @@ const SHRINK_AT: usize = 2 * HELD_ENDED;
 /// The seqs of the log [`Hub::fold_processes`] reads back at a time.
 pub(in crate::hub) const FOLD_WINDOW: u64 = 1 << 16;
 
+/// Gives back what a whole-log read freed once the chat's log is past [`FOLD_WINDOW`], then hands
+/// on what it read. Each of an adoption's reads parses and saves the chat's checkpoint (2.47 MB at
+/// 1G) on its own blocking thread, so glibc kept what each freed in that thread's arena: a 1G
+/// restart held three such arenas (10.0, 7.5 and 4.0 MB, none at 1M), 1.21x the 1M chat's
+/// restart peak RSS. Given back as each read ends, the next read reuses those pages.
+pub(in crate::hub) fn trim<T>(session: &Session, read: T) -> T {
+    if session.seq.load(Ordering::SeqCst) > FOLD_WINDOW {
+        crate::heap_return::return_freed();
+    }
+    read
+}
+
 /// The ended processes a table dropped ([`ProcessTable::shrink`]): what tells a lookup, a fold or
 /// a list that the answer may be in them, so it reads the whole history back from the log. Leo,
 /// 2026-11-19: "we need to be able to have infinite chats, infinitely long chats". A 4 GB chat's
@@ -957,8 +969,10 @@ pub(super) fn daemon_process(session: &Session, view: &Value) -> Option<Process>
         harness: crate::web_modes::family_of(&session.meta()),
         command: text("command").unwrap_or("").to_owned(),
         description: text("description").map(str::to_owned),
-        cwd: text("cwd")
-            .map_or_else(|| session.meta().cwd.to_string_lossy().into_owned(), str::to_owned),
+        cwd: text("cwd").map_or_else(
+            || session.read_meta(|m| m.cwd.clone()).to_string_lossy().into_owned(),
+            str::to_owned,
+        ),
         started_at,
         // A runner that died without a word wrote no end: it is lost by the time this is read.
         ended_at: ended.then(|| view.get("endedAt").and_then(Value::as_u64).unwrap_or(now)),
@@ -1882,7 +1896,7 @@ impl Hub {
         if let Some(task) = daemon_task {
             return self.bg_kill(&session, &task).await;
         }
-        let harness = session.meta().harness;
+        let harness = session.read_meta(|m| m.harness.clone());
         let (claude, codex) = match self.config.read().await.profile(&harness) {
             Some(p) => (
                 p.kind == crate::config::HarnessKind::ClaudeStdio,
@@ -1917,7 +1931,7 @@ impl Hub {
             return Err(RpcError::invalid_params("Claude Code has not named this process's task"));
         }
         let inserted = self.process_table(&session).stopping.insert(id.to_owned());
-        let agent_session = session.meta().agent_session_id;
+        let agent_session = session.read_meta(|m| m.agent_session_id.clone());
         // Codex: the app-server's terminate (`codex_app_server/background.rs`),
         // on the thread that runs it (a subagent's session is its thread).
         let (stop, params, harness) = if codex {
@@ -1984,7 +1998,7 @@ impl Hub {
         let timeout = *self.background_timeout.lock().unwrap_or_else(|e| e.into_inner());
         // The translator drops the request's marks when this wait ends (`timeoutMs`).
         let params = json!({
-            "sessionId": session.meta().agent_session_id,
+            "sessionId": session.read_meta(|m| m.agent_session_id.clone()),
             "toolCallId": tool,
             "timeoutMs": u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
             "auto": auto,

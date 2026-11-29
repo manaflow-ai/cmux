@@ -432,7 +432,7 @@ impl Hub {
             self.park_rate_hold(session, turn, strikes, now);
             return true;
         }
-        let limits = session.meta().usage_limits;
+        let limits = session.read_meta(|m| m.usage_limits.clone());
         let reset = super::auto_resume::reset_hint::reset_at(error, limits.as_ref(), now);
         let until = reset.max(not_before).unwrap_or(now + MIN_HOLD_MS);
         self.hold_for_rate_limit(session, turn, until, false);
@@ -606,7 +606,7 @@ impl Hub {
             .or_else(|| self.spawned_by_session(session))
             .and_then(|p| self.resolve(&p).ok())
             .filter(|p| p.id != session.id);
-        let name = session.meta().name;
+        let name = session.read_meta(|m| m.name.clone());
         let Some(parent) = parent else {
             tracing::warn!(session = %session.id, strikes, "rate limit: parked, no session to tell");
             return;
