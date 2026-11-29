@@ -147,6 +147,7 @@ jobs:
             scripts/measure/remote-commands-timing.py
             scripts/measure/screen-share-ax-walk.swift
             scripts/cmux-next/app_launch_env.py
+            /.gitmodules
           sparse-checkout-cone-mode: false
 
       - name: Select Xcode
