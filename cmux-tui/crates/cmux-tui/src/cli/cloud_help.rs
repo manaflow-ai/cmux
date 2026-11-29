@@ -102,7 +102,7 @@ const GROUPS: &[Group] = &[
             ),
             verb(
                 "new-machine",
-                "[--size small|medium|large|xlarge] [--name NAME] [--persistent] [--repo OWNER/NAME[@REF]] [--environment ENV] [--machine-config FILE] [--bootstrap lane] [--bootstrap-script FILE]",
+                "[--size small|medium|large|xlarge|VCPUxGIB] [--name NAME] [--persistent] [--repo OWNER/NAME[@REF]] [--environment ENV] [--machine-config FILE] [--bootstrap lane] [--bootstrap-script FILE]",
                 "Create a machine; answers its machine_id",
                 "マシンを作成し、machine_id を返す",
             ),
@@ -713,8 +713,10 @@ claude は `claude setup-token` を実行し、トークンを表示せずに取
 pub(super) const START_CHAT_USAGE: &str = "\
 usage: cmux cloud start-chat [--prompt TEXT] [--agent AGENT] [--model MODEL]
                              [--effort EFFORT] [--mode MODE]
-                             [--cwd DIR | --from-folder PATH [--allow-large] | --no-folder]
+                             [--cwd DIR | --from-folder PATH [--allow-large] | --no-folder
+                              | --repo OWNER/NAME[@REF] [--ref REF]]
                              [--environment ENV]
+                             [--account ACCOUNT] [--connection CONNECTION]
                              [--provider gcp|own-host|freestyle]
                              [--name VM | --target vm:VM_ID]
                              [--chat-name NAME [--force]]
@@ -742,6 +744,10 @@ older name; both run the same start.
                      sets it; set before the first prompt
   --mode MODE        The permission mode it starts in (plan, acceptEdits, ...)
   --cwd DIR          A folder on the machine (default: a new one under ~/chats)
+  --repo OWNER/NAME  Clone it on the machine (~/chats/<chat>/NAME, with the
+                     machine's GitHub access) and start the chat there, before
+                     the prompt is sent; @REF or --ref REF checks out a branch,
+                     tag or commit
   --no-folder        The composer's No folder: a new folder of the chat's own
                      under ~/chats, nothing copied (also what no folder flag
                      means); not with --cwd or --from-folder
@@ -772,6 +778,7 @@ older name; both run the same start.
   --account ACCOUNT  Start and send only while the app is signed in to this
                      account (user:ID|team:ID or user:ID|personal), and only
                      to a machine its list shows
+  --connection ID    The local Cloud model connection used by the agent launch
   --wait             Wait for the turn to end and print the reply (no
                      prompt: the chat is ready, nothing to wait for)
   --timeout SECONDS  How long --wait waits (default 900)

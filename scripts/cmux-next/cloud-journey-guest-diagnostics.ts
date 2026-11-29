@@ -43,6 +43,33 @@ const output = (v: unknown): string | null => {
 };
 const parse = (s: string | null): Json => { try { return object(JSON.parse(s ?? "")); } catch { return {}; } };
 
+/**
+ * The step a failed update check stopped at, from the updater's own line
+ * (`state.last`, Outcome::line in cmux-host updater/role.rs and the reasons in
+ * updater/first_ready.rs). Only this fixed name is kept, never the line: it can
+ * carry paths and URLs. Without it a first-ready `on_image` says the guest stayed
+ * behind but not why (bench run 46260128612: image_behind, failed in 211 ms).
+ */
+export const UPDATE_FAILED_STEPS: [string, RegExp][] = [
+  ["disk-space", / bytes free; the update needs /],
+  ["download", /downloading |is \d+ bytes, not the channel's/],
+  ["channel-read", /the channel was not read in time/],
+  ["lock", /another update check runs/],
+  ["restart-gate", /the restart gate: /],
+  ["bound", /staged past the bound|armed the guard past the bound/],
+  ["profile", /building profile /],
+  ["record", /recording the update: /],
+  ["guard", /arming the guard: /],
+  ["flip", /flipping to profile /],
+];
+export function updateFailedStep(last: unknown): string | null {
+  if (typeof last !== "string") return null;
+  const at = last.indexOf("failed: ");
+  if (at < 0) return null;
+  const why = last.slice(at + "failed: ".length);
+  return UPDATE_FAILED_STEPS.find(([, re]) => re.test(why))?.[0] ?? "other";
+}
+
 /** Do not retain arbitrary argv, updater error text (state.last), environment, or unknown fields. */
 export function guestDiagnosticsFacts(raw: unknown) {
   const row = object(raw);
@@ -80,7 +107,7 @@ export function guestDiagnosticsFacts(raw: unknown) {
         typeof status.off === "string" && status.off.startsWith("/home/cmux/.cmux/bin/cmux-tui ") ? "work-link-replaced" : unavailable,
       current_generation: number(status.current), cmux_tui_sha256: hash(status.cmux_tui),
       applied_commit: hash(state.applied_commit), applied_committed_at: number(state.applied_committed_at),
-      last_at: number(state.last_at),
+      last_at: number(state.last_at), last_failed_step: updateFailedStep(state.last),
       look: { outcome: choice(look.outcome, codes), reason: choice(look.reason, reasons), at: number(look.at),
         seen_at: number(look.seen_at), waited: choice(look.waited, reasons.flatMap((r) => [`held:${r}`, `busy:${r}`])),
         swapped: swap(look.swapped), settled: swap(look.settled) },
