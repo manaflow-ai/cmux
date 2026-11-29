@@ -293,6 +293,7 @@ dependencies = [
  "cmux-pane-pictures",
  "cmux-process",
  "cmux-rd-ffi",
+ "cmux-screen-stream",
  "cmux-screenshots",
  "cmux-sdk-ffi",
  "cmux-sign-clone-sweep",
@@ -496,6 +497,9 @@ dependencies = [
 name = "cmux-design-core"
 version = "0.1.0"
 dependencies = [
+ "cmux-config",
+ "cmux-motion",
+ "cmux-theme-tokens",
  "serde",
  "serde_json",
 ]
@@ -800,6 +804,15 @@ dependencies = [
 name = "cmux-remote-browser"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cmux-screen-stream"
+version = "0.1.0"
+dependencies = [
+ "base64",
  "serde",
  "serde_json",
 ]

@@ -29,11 +29,12 @@ import Testing
         var operations: [BrowserPageOperation] { calls.withLock { $0 } }
     }
 
-    func install(allowsUnsafeCapture: Bool = false,
+    func install(allowsUnsafeCapture: Bool = false, allowsLoopbackCapture: Bool = false,
                  _ respond: @escaping @Sendable (BrowserPageOperation, Int) throws -> JSONValue) -> (ControlRouter, ScriptedEngine) {
         let router = ControlRouter(identity: testIdentity(), executor: RecordingExecutor(), configuration: .loadTolerant)
         let engine = ScriptedEngine(respond)
-        BrowserPageService(engine: engine, leases: BrowserTabLeases(), allowsUnsafeCapture: allowsUnsafeCapture).install(on: router)
+        BrowserPageService(engine: engine, leases: BrowserTabLeases(), allowsUnsafeCapture: allowsUnsafeCapture,
+                           allowsLoopbackCapture: allowsLoopbackCapture).install(on: router)
         var snapshot = ControlSnapshot.sample()
         let browser = ControlTabInfo(id: "tab_0123abcd", surface: "12", kind: "browser", title: "Example", url: "https://example.com/")
         snapshot.topology.workspaces[0].screens[0].panes[0].tabs.append(browser)
@@ -142,6 +143,34 @@ import Testing
         #expect(result.failure?.code == "unavailable")
         #expect(result.failure?.message == ControlStrings.text("control.error.personOnly", "Only a person in cmux can run this action"))
         #expect(engine.operations.isEmpty)
+    }
+
+    /// CI test builds (d-39f32830de) capture the gallery's loopback pages and nothing else: the page
+    /// engine's own URL decides, and a remote page is refused before any pixels are asked for.
+    @Test func aCITestBuildCapturesLoopbackPagesOnly() async throws {
+        for (url, allowed) in [("http://127.0.0.1:52011/gallery/index.html?id=a", true), ("http://localhost:8080/", true),
+                               ("http://[::1]:9000/", true), ("https://example.com/", false),
+                               ("http://127.0.0.1.example.com/", false), ("http://user:pw@127.0.0.1/", false),
+                               ("file:///etc/hosts", false), ("about:blank", false)] {
+            let (router, engine) = install(allowsLoopbackCapture: true) { operation, _ in
+                if case .state = operation { return ["url": .string(url), "title": "t"] }
+                return ["png_base64": "iVBO", "width": 800, "height": 600]
+            }
+            let result = await router.handle(ControlRequest(method: "browser.page.screenshot", params: ["tab": "tab_0123"]))
+            let shot = engine.operations.contains { if case .screenshot = $0 { true } else { false } }
+            #expect(shot == allowed, "\(url)")
+            #expect((result.failure?.code == "unavailable") == !allowed, "\(url)")
+        }
+    }
+
+    /// The switch a CI script turns on: both variables, in a debug build (tests are one).
+    @Test func ciTestCaptureNeedsTheOptInAndAnAutomationSocket() {
+        #if DEBUG
+        #expect(BrowserPageService.ciTestCaptureAllowed(in: ["CMUX_NEXT_CI_TEST_CAPTURE": "1", "CMUX_NEXT_SOCKET_MODE": "automation"]))
+        #endif
+        #expect(!BrowserPageService.ciTestCaptureAllowed(in: ["CMUX_NEXT_CI_TEST_CAPTURE": "1"]))
+        #expect(!BrowserPageService.ciTestCaptureAllowed(in: ["CMUX_NEXT_SOCKET_MODE": "automation"]))
+        #expect(!BrowserPageService.ciTestCaptureAllowed(in: [:]))
     }
 
     @Test func screenshotsTheViewportByDefaultAndTheWholePageOnRequest() async throws {
