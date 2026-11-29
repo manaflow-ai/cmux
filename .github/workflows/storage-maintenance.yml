@@ -147,6 +147,27 @@ jobs:
           REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
+          # The GitHub API reads come first, while the job's share of the hour is freshest: on a
+          # runner without the local git mirror the `git log -p` below took 14 minutes, and by then
+          # the shared GITHUB_TOKEN hour was spent (run 46240257631: core 0 left at 08:14Z, reset 08:55Z).
+          gh release view cmux-next-dev --repo "$REPOSITORY" --json targetCommitish --jq .targetCommitish \
+            > "$RUNNER_TEMP/release-target.txt"
+          # One "depth head" line per nightly or nightly-next build still on its release: the build
+          # number is the run id and attempt, and the resolver searched 50 commits.
+          # Classic nightlies download their bundled build's Linux SSH payloads at runtime too.
+          # Their resolver bundles the newest published cmux-tui commit in the head's history,
+          # which can lie far behind it, so they get the release tags' depth.
+          : > "$RUNNER_TEMP/nightly-heads.txt"
+          for release in nightly-next nightly; do
+            depth=64
+            if [ "$release" = nightly ]; then depth=500; fi
+            gh release view "$release" --repo "$REPOSITORY" --json assets --jq '.assets[].name' |
+              sed -nE 's/^cmux-nightly(-next)?-macos-[a-z0-9_]+-([0-9]{3,})\.dmg$/\2/p' | sort -u |
+              while read -r build; do
+                head_sha="$(gh api "repos/$REPOSITORY/actions/runs/$((build / 100))" --jq .head_sha)"
+                echo "$depth $head_sha"
+              done >> "$RUNNER_TEMP/nightly-heads.txt"
+          done
           # The repository is public: the blobless fetch and lazy blob reads need no token.
           git fetch --quiet --filter=blob:none origin \
             "+refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next" \
@@ -160,10 +181,9 @@ jobs:
             git log -p --format= origin/main origin/feat-cmux-next -- \
               scripts/cmux-next/cmux-tui.pin images/cmux-vm/inputs.lock.json web/services/vms/images/manifest.json
             git for-each-ref refs/tags --format='%(objectname) %(*objectname)'
-            gh release view cmux-next-dev --repo "$REPOSITORY" --json targetCommitish --jq .targetCommitish
+            cat "$RUNNER_TEMP/release-target.txt"
           } > "$RUNNER_TEMP/pins.txt"
-          # One window per tip (what the app resolvers pick) and per nightly or nightly-next build
-          # still on its release: the build number is the run id and attempt, and the resolver searched 50 commits.
+          # One window per tip (what the app resolvers pick) and per nightly or nightly-next build.
           {
             for tip in origin/main origin/feat-cmux-next origin/nightly-next; do
               git rev-list --max-count=5000 "$tip" | paste -sd' '
@@ -172,19 +192,9 @@ jobs:
             git for-each-ref 'refs/tags/v*' --format='%(objectname)' | while read -r tag; do
               git rev-list --max-count=500 "$tag" | paste -sd' '
             done
-            # Classic nightlies download their bundled build's Linux SSH payloads at runtime too.
-            # Their resolver bundles the newest published cmux-tui commit in the head's history,
-            # which can lie far behind it, so they get the release tags' depth.
-            for release in nightly-next nightly; do
-              depth=64
-              if [ "$release" = nightly ]; then depth=500; fi
-              gh release view "$release" --repo "$REPOSITORY" --json assets --jq '.assets[].name' |
-                sed -nE 's/^cmux-nightly(-next)?-macos-[a-z0-9_]+-([0-9]{3,})\.dmg$/\2/p' | sort -u |
-                while read -r build; do
-                  head_sha="$(gh api "repos/$REPOSITORY/actions/runs/$((build / 100))" --jq .head_sha)"
-                  git rev-list --max-count="$depth" "$head_sha" | paste -sd' '
-                done
-            done
+            while read -r depth head_sha; do
+              git rev-list --max-count="$depth" "$head_sha" | paste -sd' '
+            done < "$RUNNER_TEMP/nightly-heads.txt"
           } > "$RUNNER_TEMP/windows.txt"
           wc -l < "$RUNNER_TEMP/windows.txt"
 
