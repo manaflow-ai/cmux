@@ -2791,12 +2791,18 @@ def harness_parity_due(runs, now):
     for run in runs:
         if run.get("status") in ("queued", "in_progress", "waiting", "requested", "pending"):
             return False, f"harness parity run {run.get('id')} is {run.get('status')}"
-        if run.get("event") != "workflow_dispatch":
-            continue  # a push run (the workflow or its budgets changed) is not the day's gate
+        if not harness_parity_gated(run):
+            continue  # a push run (the workflow or its budgets changed), or a cancelled one, is not the day's gate
         created = parse_iso((run.get("created_at") or "")[:19] + "Z") if run.get("created_at") else None
         if created and hours_between(created, now) < FRAME_PACING_EVERY_HOURS:
             return False, f"harness parity ran {round(hours_between(created, now), 1)} h ago (run {run.get('id')})"
     return True, f"no harness parity run on feat-cmux-next for {FRAME_PACING_EVERY_HOURS} h"
+
+
+def harness_parity_gated(run):
+    """Whether `run` was a day's gate: a dispatch that finished, not one cancelled (a budgets push
+    replaces a pending dispatch in the workflow's concurrency group)."""
+    return run.get("event") == "workflow_dispatch" and run.get("status") == "completed" and run.get("conclusion") != "cancelled"
 
 
 def harness_parity_runs(repo):
@@ -4634,7 +4640,7 @@ def plan(o):
     else:
         try:
             hp_runs = harness_parity_runs(o.repo)
-            newest = max((r.get("created_at") or "" for r in hp_runs if r.get("event") == "workflow_dispatch"), default="")
+            newest = max((r.get("created_at") or "" for r in hp_runs if harness_parity_gated(r)), default="")
             if newest:
                 state["harness_parity_seen"] = newest[:19] + "Z"
             hp_due, hp_reason = harness_parity_due(hp_runs, t)

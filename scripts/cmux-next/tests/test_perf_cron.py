@@ -2799,6 +2799,12 @@ class HarnessParityTests(unittest.TestCase):
         self.assertTrue(cron.harness_parity_due([push, old], T0)[0])
         running = {"id": 4, "status": "queued", "event": "push", "created_at": cron.iso(at(-1))}
         self.assertFalse(cron.harness_parity_due([running], T0)[0])
+        # A dispatch a budgets push cancelled while it waited is not the day's gate.
+        cancelled = {"id": 5, "status": "completed", "conclusion": "cancelled", "event": "workflow_dispatch",
+                     "created_at": cron.iso(at(-1))}
+        self.assertTrue(cron.harness_parity_due([cancelled, old], T0)[0])
+        self.assertFalse(cron.harness_parity_gated(cancelled))
+        self.assertTrue(cron.harness_parity_gated(recent))
 
 
 class FramePacingTests(unittest.TestCase):

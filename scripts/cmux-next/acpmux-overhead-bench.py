@@ -173,9 +173,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         nonce = tool_turn_step(self.server, raw.decode("utf-8", "replace"), body)
         if nonce is not None:
             if self.tool_call(path, body, nonce):
-                with self.server.lock:
-                    self.server.tool_sent[nonce] = time.perf_counter()
                 return
+            with self.server.lock:
+                self.server.tool_sent.pop(nonce, None)  # no tool to call here: answered as usual
         if path.endswith("/messages"):
             return self.anthropic(body)
         if path.endswith("/responses"):
@@ -378,6 +378,9 @@ def tool_turn_step(server, text: str, body) -> str | None:
     with server.lock:
         if nonce in server.tool_sent:
             return None  # the call went out already (a retry, or a side request): answer "ok"
+        # Claimed here, under the lock that checked it, so a second request with the nonce gets
+        # "ok" and a result that comes back before the reply's last byte still finds its start.
+        server.tool_sent[nonce] = time.perf_counter()
     return nonce
 
 
@@ -453,7 +456,7 @@ class Lines:
                 if reply is not None:
                     try:
                         self.send(reply)
-                    except OSError:
+                    except (OSError, ValueError):
                         pass
             with self.lock:
                 self.items.append((t, msg))
@@ -573,7 +576,7 @@ def raw_claude(env, cwd, keep=None):
     t0 = time.perf_counter()
     argv = ["claude", "-p", "--model", MODELS["claude"], "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
             "--include-partial-messages", "--replay-user-messages", "--permission-prompt-tool", "stdio",
-            "--session-id", str(uuid.uuid4()), "--permission-mode", "default"]
+            "--session-id", str(uuid.uuid4()), "--dangerously-skip-permissions"]
     p = spawn(argv, env, cwd)
     io = Lines(p.stdout, p.stdin, approve=True)
     try:
@@ -654,7 +657,7 @@ def acp_turn(io, start, rid, session, text, first="agent_message_chunk"):
     tf, _, j = io.wait(lambda m: m.get("method") == "session/update"
                        and m.get("params", {}).get("sessionId") == session
                        and first in ("any", m["params"].get("update", {}).get("sessionUpdate")), start=start)
-    te, m, j = io.wait(lambda m: m.get("id") == rid, start=start)
+    te, m, j = io.wait(lambda m: m.get("id") == rid and "method" not in m, start=start)
     if "error" in m:
         raise RuntimeError(f"session/prompt: {m['error']}")
     return ts, tf, max(te, tf), j
@@ -706,10 +709,12 @@ def raw_antigravity(env, cwd, keep=None):
 
 def raw_gemini(env, cwd, keep=None):
     # Gemini CLI as acpmux's gemini profile runs it (harnesses/gemini.toml).
-    return raw_gemini_acp(["gemini", "--experimental-acp"], env, cwd, keep)
+    # No sign-in: acpmux sends Gemini CLI none (`acp_key_auth::authenticate_params`), which reads
+    # the key itself, and its `authenticate` writes settings.json.
+    return raw_gemini_acp(["gemini", "--experimental-acp"], env, cwd, keep, sign_in=False)
 
 
-def raw_gemini_acp(argv, env, cwd, keep=None):
+def raw_gemini_acp(argv, env, cwd, keep=None, sign_in=True):
     """A Gemini-API ACP agent (Antigravity, Gemini CLI) raw: initialize, the bench key's sign-in, session/new."""
     t0 = time.perf_counter()
     p = spawn(argv, env, cwd)
@@ -720,10 +725,11 @@ def raw_gemini_acp(argv, env, cwd, keep=None):
         io.wait(lambda m: m.get("id") == 1)
         # Antigravity answers session/new with "Authentication required" until a sign-in: the bench
         # key (GEMINI_API_KEY), as acpmux's start authenticates it.
-        io.send({"jsonrpc": "2.0", "id": 2, "method": "authenticate", "params": {"methodId": "gemini-api-key"}})
-        _, m, _ = io.wait(lambda m: m.get("id") == 2)
-        if "error" in m:
-            raise RuntimeError(f"authenticate: {m['error']}")
+        if sign_in:
+            io.send({"jsonrpc": "2.0", "id": 2, "method": "authenticate", "params": {"methodId": "gemini-api-key"}})
+            _, m, _ = io.wait(lambda m: m.get("id") == 2 and "method" not in m)
+            if "error" in m:
+                raise RuntimeError(f"authenticate: {m['error']}")
         io.send({"jsonrpc": "2.0", "id": 3, "method": "session/new", "params": {"cwd": cwd, "mcpServers": []}})
         t_ready, m, i = io.wait(lambda m: m.get("id") == 3)
         if "error" in m:
