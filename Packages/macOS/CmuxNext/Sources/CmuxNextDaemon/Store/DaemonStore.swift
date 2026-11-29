@@ -60,7 +60,7 @@ public final class DaemonStore: StateResourceQueries {
     @ObservationIgnored var savedOpenGroups: Set<TabGroupID> = []
     /// Sidebar flattening, recomputed only when order, membership, or groups change.
     public internal(set) var sidebarSections: [SidebarSection] = []
-    public internal(set) var connectionState: DaemonConnectionState = .connecting { didSet { dropGrace.note(oldValue, connectionState) } }
+    public internal(set) var connectionState: DaemonConnectionState = .connecting { didSet { dropGrace.note(oldValue, connectionState); noteConnected() } }
     public let dropGrace = DaemonDropGrace()
     /// Counts connection changes (connected, disconnected, shut down), so a
     /// reader can tell facts seen on an earlier connection from this one
@@ -70,6 +70,9 @@ public final class DaemonStore: StateResourceQueries {
     /// through a disconnect; replaced on every (re)connect, whose daemon may
     /// be a different generation or build with different capabilities.
     public internal(set) var identity: DaemonIdentity?
+    /// Whether ``connectionState`` is `.connected`, as one flag: a per-machine liveness read
+    /// (``DaemonService/isLive``) copies no ``DaemonIdentity`` (Settings' runner watch copied one per machine per pass).
+    public private(set) var isConnected = false
     public internal(set) var generation: DaemonGeneration?
     public internal(set) var registryID: String?
     public internal(set) var workspaceRevision: UInt64 = 0
@@ -492,6 +495,11 @@ public final class DaemonStore: StateResourceQueries {
     public func apply(agents: [AgentStatus]) {
         self.agents.seed(agents)
         for tab in tabsBySurface.values { tab.setAgent(self.agents.status(for: tab)) }
+    }
+
+    private func noteConnected() {
+        let connected = if case .connected = connectionState { true } else { false }
+        if isConnected != connected { isConnected = connected }
     }
 
     /// Records a completed handshake before its `.connected` event drains, so capability checks right after connect see this daemon.
