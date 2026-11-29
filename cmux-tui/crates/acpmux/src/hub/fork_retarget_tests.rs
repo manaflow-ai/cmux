@@ -32,8 +32,10 @@ fn hub() -> Arc<Hub> {
                                          "env": {"FAKE_NEW_MODE": "strict"}},
                         // A Codex-family fake (`Family::of_harness` reads the prefix) that has a mode
                         // that asks: real Codex has none (`web_modes::REFUSED_FAMILIES`), so a fork of
-                        // an asking chat onto it is refused before the credential is ever weighed.
-                        "codex-like": {"argv": ["python3", fake], "family": "codex-like",
+                        // an asking chat onto it is refused before the credential is ever weighed. Its
+                        // name is not `codex-…`: a profile named or running Codex stays refused
+                        // whatever family it declares (`web_modes::refused_families`).
+                        "fake-codex": {"argv": ["python3", fake], "family": "codex-like",
                                        "env": {"FAKE_NEW_MODE": "strict"}}},
                      "defaults": {"spawned": {"env": {"FAKE_MODEL_ARG": "${model}"}}},
                      "webAskingModes": {"fake": ["normal", "strict"],
@@ -269,7 +271,7 @@ async fn a_fork_carries_the_chats_cloud_credential_only_to_its_own_family() {
         .unwrap();
     assert_eq!(held(&claude), Some(credential), "a fork onto another Claude harness");
     let codex = hub
-        .fork_to(&parent, to("codex-like"), None, None, Default::default(), None, true)
+        .fork_to(&parent, to("fake-codex"), None, None, Default::default(), None, true)
         .await
         .unwrap();
     assert_eq!(held(&codex), None, "a Claude token never goes to a Codex fork");
