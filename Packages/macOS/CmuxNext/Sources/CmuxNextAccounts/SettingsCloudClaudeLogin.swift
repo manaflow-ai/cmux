@@ -1,6 +1,8 @@
 package import CmuxNextCloud
 package import CmuxNextDaemon
 package import CmuxNextPages
+import CmuxNextCompat
+import CmuxNextWakeups
 import Foundation
 import Observation
 
@@ -200,6 +202,8 @@ final class SettingsCloudClaudeCandidates {
     @ObservationIgnored private var listStale = true
     @ObservationIgnored private var scheduled = false
     @ObservationIgnored private var memo: (revision: Int, key: [String?], choice: Choice)?
+    @ObservationIgnored private let listTracking = SingleArmedTracking()
+    @ObservationIgnored private var entryTracking: [String: SingleArmedTracking] = [:]
     @ObservationIgnored private let ids: @MainActor () -> Set<String>
     @ObservationIgnored private let candidate: @MainActor (String) -> Candidate?
 
@@ -226,14 +230,16 @@ final class SettingsCloudClaudeCandidates {
         var changed = false
         if listStale {
             listStale = false
-            let now = withObservationTracking { ids() } onChange: { [weak self] in Task { @MainActor in self?.listChanged() } }
-            for id in listed.subtracting(now) { kept[id] = nil; stale.remove(id); changed = true }
+            let now = listTracking.track(shape: []) { ids() } onChange: { [weak self] in MainDelivery().later { self?.listChanged() } }
+            for id in listed.subtracting(now) { kept[id] = nil; entryTracking[id] = nil; stale.remove(id); changed = true }
             stale.formUnion(now.subtracting(listed))
             listed = now
         }
         for id in stale where listed.contains(id) {
             builds += 1
-            kept[id] = withObservationTracking { candidate(id) } onChange: { [weak self] in Task { @MainActor in self?.entryChanged(id) } }
+            let tracking = entryTracking[id] ?? SingleArmedTracking()
+            entryTracking[id] = tracking
+            kept[id] = tracking.track(shape: []) { candidate(id) } onChange: { [weak self] in MainDelivery().later { self?.entryChanged(id) } }
             changed = true
         }
         stale = []
@@ -246,7 +252,7 @@ final class SettingsCloudClaudeCandidates {
     private func scheduleIfStale() {
         guard !scheduled, listStale || !stale.isEmpty else { return }
         scheduled = true
-        // task-owner: one main-actor turn per batch of changes; it rebuilds what changed and ends.
-        Task { @MainActor [weak self] in self?.refresh() }
+        // One main-queue turn per batch of changes: it rebuilds what changed and ends.
+        MainDelivery().later { [weak self] in self?.refresh() }
     }
 }

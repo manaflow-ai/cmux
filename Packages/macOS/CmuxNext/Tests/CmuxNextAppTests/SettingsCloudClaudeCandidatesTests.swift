@@ -38,9 +38,9 @@ struct SettingsCloudClaudeCandidatesTests {
         }
     }
 
-    /// Waits (bounded) for the scheduled rebuild to move the revision past `revision`.
+    /// Waits (at most 2 s) for the rebuild scheduled on the main queue to move the revision past `revision`.
     private static func settle(_ candidates: SettingsCloudClaudeCandidates, past revision: Int) async {
-        for _ in 0..<200 where candidates.revision == revision { await Task.yield() }
+        for _ in 0..<400 where candidates.revision == revision { try? await Task.sleep(for: .milliseconds(5)) }
     }
 
     @Test func aPassAt650MachinesBuildsOnlyWhatChanged() async {
