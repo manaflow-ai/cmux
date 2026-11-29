@@ -157,6 +157,7 @@
     "cmux-tui.yml: Rust god-file check": "baseline 2026-11-04",
     "feature-flag-review-drift.yml: Open or update the review date issue": "baseline 2026-11-04",
     "fleet-compile-check.yml: Compile-check the app on the build fleet and post fleet/compile-check": "polls (tests/test_ci_no_github_token_polling.py): retry only: two status POSTs, each retried after 429/5xx/no answer or a rate-limit 403, at most 6 tries",
+    "fleet-test-compile.yml: Carry the previous head's verdict unless it was red": "test_compile_carry.py: the previous head's check runs (one page per 100) and its combined status, 2 to 4 reads, only on a push onto a ready-to-land pull request that touches Packages/** (about 14 an 80 min on 2026-11-29); no rate-limit sleep, an unread answer compiles",
     "gallery-advisory.yml: Update the PR's gallery section": "polls (tests/test_ci_no_github_token_polling.py): pr_status.py: a request is retried only after a rate limit or 5xx (at most 5 waits); the settle re-read after a write runs at most 4 rounds",
     "ios-app-store.yml: Publish the iOS source archive": "baseline 2026-11-04",
     "ios-app-store.yml: Resolve main": "baseline 2026-11-04",

@@ -148,7 +148,7 @@ jobs:
           CARRIED: ${{ steps.carry.outputs.carried }}
         run: |
           set -euo pipefail
-          if [[ "$CARRIED" == true ]]; then
+          if [[ "${CARRIED:-}" == true ]]; then
             echo "The previous head's test-compile verdict is carried: nothing to compile on this push."
             echo "The previous head's test-compile verdict was not red, so this push carries it (heavy-at-land): nothing compiles." >> "$GITHUB_STEP_SUMMARY"
             echo "needed=false" >> "$GITHUB_OUTPUT"
@@ -236,7 +236,7 @@ jobs:
         run: |
           set -uo pipefail
           if [[ "$NEEDED" != true ]]; then
-            if [[ "$CARRIED" == true ]]; then
+            if [[ "${CARRIED:-}" == true ]]; then
               echo "The previous head's test-compile verdict is carried: nothing to compile on this push."
             else
               echo "The change reaches no test target: nothing to compile."

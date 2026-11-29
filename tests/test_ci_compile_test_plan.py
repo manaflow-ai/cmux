@@ -446,7 +446,7 @@ class PullRequestRunsOnTheLandTierTests(unittest.TestCase):
         self.assertIn("|| word=compile", carry)
         self.assertIn("BEFORE: ${{ github.event.before }}", carry)
         self.assertLess(plan.index("id: carry"), plan.index("id: plan"))
-        self.assertIn('if [[ "$CARRIED" == true ]]; then', plan)
+        self.assertIn('if [[ "${CARRIED:-}" == true ]]; then', plan)
         self.assertIn("      checks: read", plan)
         self.assertIn("      statuses: read", plan)
         group = re.search(r"(?m)^  group: (.*)$", WORKFLOW.read_text()).group(1)
