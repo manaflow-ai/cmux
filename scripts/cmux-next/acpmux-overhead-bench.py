@@ -76,6 +76,8 @@ from __future__ import annotations
 import argparse
 import http.server
 import json
+import hashlib
+import hmac
 import os
 import re
 import shutil
@@ -853,8 +855,16 @@ class Daemon:
         self.sock_path = os.path.join(home, "acpmux.sock")
         denv = dict(env, ACPMUX_HOME=home, ACPMUX_SOCKET=self.sock_path, **(extra_env or {}))
         self.log = open(os.path.join(home, "daemon.log"), "wb")
-        self.p = subprocess.Popen([binary, "daemon", "run"], env=denv, stdout=self.log, stderr=self.log,
-                                  stdin=subprocess.DEVNULL)
+        # The person key, as the app gives it (hub/person.rs): a pooled Claude Code goes only to a
+        # chat the person made (lifecycle.rs `shaped`, host_level::made_for_a_person), so a bench
+        # connection that never proves it is the person never takes one.
+        self.key = os.urandom(32).hex()
+        rd, wr = os.pipe()
+        os.write(wr, (self.key + "\n").encode())
+        os.close(wr)
+        self.p = subprocess.Popen([binary, "daemon", "run", "--person-key-fd", str(rd)], env=denv,
+                                  stdout=self.log, stderr=self.log, stdin=subprocess.DEVNULL, pass_fds=(rd,))
+        os.close(rd)
         deadline = time.monotonic() + 30
         while not os.path.exists(self.sock_path):
             if self.p.poll() is not None or time.monotonic() > deadline:
@@ -865,6 +875,11 @@ class Daemon:
         self.s = s
         self.io = Lines(s.makefile("rb"), SockFile(s))
         self.next = 100
+        _, init = self.request("initialize", {"protocolVersion": 1})
+        ch = init["_meta"]["acpmux"]["personChallenge"]
+        msg = b"acpmux-person-v1\0unix\0" + ch["nonce"].encode() + b"\0" + ch["connection"].encode()
+        proof = hmac.new(bytes.fromhex(self.key), msg, hashlib.sha256).hexdigest()
+        self.request("_acpmux/person_prove", {"proof": proof}, timeout=30)
 
     def request(self, method, params, timeout=60.0):
         self.next += 1
@@ -1455,6 +1470,8 @@ def main():
             return (prewarm_main if args.mode == "prewarm" else hibernate_main)(args, daemon, scratch)
         finally:
             daemon.close()
+            if os.environ.get("BENCH_KEEP_LOG"):
+                shutil.copy(os.path.join(home, "daemon.log"), os.environ["BENCH_KEEP_LOG"])
             shutil.rmtree(scratch, ignore_errors=True)
     results = {}
     try:
