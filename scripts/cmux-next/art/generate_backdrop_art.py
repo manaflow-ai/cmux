@@ -143,7 +143,9 @@ def render_entries(works: list[dict]) -> str:
             f"focal: ({work['focal'][0]}, {work['focal'][1]}), "
             f"subject: ({', '.join(str(v) for v in work['subject'])}), tone: .{work['tone']}, palette: [{palette}], "
             f"quietLeft: {'true' if work['quiet'] == 'left' else 'false'}, tint: {work['tint']}, "
-            f"darkest: {hex_literal(work['darkest'])}, lightest: {hex_literal(work['lightest'])})"
+            f"darkest: {hex_literal(work['darkest'])}, lightest: {hex_literal(work['lightest'])}"
+            + (f", work: ({', '.join(str(v) for v in work['work'])})" if "work" in work else "")
+            + ")"
         )
     lines += ["        }", "    }", "}", ""]
     return "\n".join(lines)

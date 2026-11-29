@@ -33,6 +33,14 @@ public nonisolated struct BackdropArtEntry: Sendable {
     let tint: Double
     let darkest: UInt32
     let lightest: UInt32
+    /// The painting's clear part of a side-framed work, as fractions of the image from its top-left
+    /// corner (`work` in the manifest); the whole image for a work that fills it.
+    var work: (minX: Double, minY: Double, maxX: Double, maxY: Double) = (0, 0, 1, 1)
+
+    /// ``work`` as a unit rect, top-left origin (``BackdropWorkFill``).
+    var workRect: CGRect {
+        CGRect(x: work.minX, y: work.minY, width: work.maxX - work.minX, height: work.maxY - work.minY)
+    }
 
     /// The layout and tonal hints the backdrop renderer reads.
     var metadata: BackdropArtMetadata {
