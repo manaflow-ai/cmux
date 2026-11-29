@@ -302,7 +302,12 @@ pub(super) fn wanted(payload: &LivePayload, base: &str) -> Result<Vec<Wanted>, S
             if *name == "cmux-tui" {
                 return Err(format!("the live build has no cmux-tui for {TARGET}"));
             }
-            out.push(Wanted { file: (*file).to_owned(), binary: None, fetch_url: None, zst_size: None });
+            out.push(Wanted {
+                file: (*file).to_owned(),
+                binary: None,
+                fetch_url: None,
+                zst_size: None,
+            });
             continue;
         };
         let published = format!("{name}-{TARGET}");
@@ -503,7 +508,9 @@ pub(super) fn download_zst(url: &str, to: &Path, max: u64, binary: &Binary) -> R
 fn unpack_into(source: Box<dyn std::io::Read>, to: &Path, binary: &Binary) -> Result<(), String> {
     use std::io::Write as _;
     let mut decoder = zstd::stream::read::Decoder::new(source).map_err(|e| e.to_string())?;
-    let mut out = std::io::BufWriter::new(fs::File::create(to).map_err(|e| format!("{}: {e}", to.display()))?);
+    let mut out = std::io::BufWriter::new(
+        fs::File::create(to).map_err(|e| format!("{}: {e}", to.display()))?,
+    );
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; 1 << 20];
     let mut size = 0u64;
