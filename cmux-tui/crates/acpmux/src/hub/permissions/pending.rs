@@ -5,7 +5,9 @@ impl Hub {
     /// A daemon default change applies only to chats inheriting that policy.
     pub(crate) async fn approve_pending_default_tools(&self) {
         for session in self.sessions() {
-            if session.meta().permission_policy.is_none() && session.moving().is_none() {
+            if session.read_meta(|m| m.permission_policy.clone()).is_none()
+                && session.moving().is_none()
+            {
                 self.approve_pending_tools(&session).await;
             }
         }
