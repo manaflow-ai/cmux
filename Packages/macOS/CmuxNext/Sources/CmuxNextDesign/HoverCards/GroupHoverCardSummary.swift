@@ -1,6 +1,5 @@
 public import Foundation
 public import CmuxNextDesignTokens
-internal import CCmuxLayoutReducerFFI
 
 /// What a group's hover card says: its title and one block of lines per shown section, in the
 /// order `GroupHoverCardOptions` picks. The sidebar's group headers and the tab strip's group chips
@@ -41,13 +40,13 @@ public nonisolated struct GroupHoverCardSummary: Sendable, Hashable {
     ///   - now: The time ages are measured from.
     public static func make(title: String, kind: Kind, members: [GroupHoverCardMember],
                             options: GroupHoverCardOptions, now: Date) -> Self {
-        let request = Wire.Request(
-            members: members.map { Wire.Member(title: $0.title, activity: "\($0.activity)", unread: $0.unread,
+        let request = GroupHoverSummaryWire.Request(
+            members: members.map { GroupHoverSummaryWire.Member(title: $0.title, activity: "\($0.activity)", unread: $0.unread,
                                                last_activity: $0.lastActivity?.timeIntervalSinceReferenceDate,
                                                branch: $0.branch, ports: $0.ports) },
             sections: options.sections.map(\.rawValue), max_members: options.maxMembers,
             now: now.timeIntervalSinceReferenceDate)
-        guard let reply = Wire.call(request) else { return Self(title: title, blocks: []) }
+        guard let reply = GroupHoverSummaryWire.call(request) else { return Self(title: title, blocks: []) }
         let blocks = reply.blocks.compactMap { block -> Block? in
             guard let section = GroupHoverCardOptions.Section(rawValue: block.section) else { return nil }
             return Block(section: section, lines: block.lines.map { words($0, kind) }, tone: Tone(rawValue: block.tone) ?? .secondary)
@@ -56,7 +55,7 @@ public nonisolated struct GroupHoverCardSummary: Sendable, Hashable {
     }
 
     /// One Rust line in the app's localized words.
-    private static func words(_ line: Wire.Line, _ kind: Kind) -> String {
+    private static func words(_ line: GroupHoverSummaryWire.Line, _ kind: Kind) -> String {
         let count = line.count ?? 0
         let listed = (line.listed ?? "") + ((line.more ?? 0) > 0 ? " " + GroupHoverCardStrings.more(line.more ?? 0) : "")
         switch line.line {
@@ -89,41 +88,4 @@ public nonisolated struct GroupHoverCardSummary: Sendable, Hashable {
         formatter.allowedUnits = [.weekOfMonth, .day, .hour, .minute]
         return formatter
     }()
-}
-
-/// The wire of the `group_hover_summary` op of `cmux_layout_reducer_json` (the Rust structs' field names).
-private nonisolated enum Wire {
-    struct Member: Encodable {
-        var title: String, activity: String, unread: Int, last_activity: Double?, branch: String?, ports: String?
-    }
-    struct Request: Encodable { var members: [Member], sections: [String], max_members: Int, now: Double }
-    struct Part: Decodable { var kind: String; var count: Int }
-    struct Line: Decodable {
-        var line: String, parts: [Part]?, count: Int?, title: String?, age_seconds: Double?, just_now: Bool?
-        var listed: String?, more: Int?
-    }
-    struct Block: Decodable { var section: String; var tone: String; var lines: [Line] }
-    struct Reply: Decodable { var blocks: [Block] }
-
-    /// The op's reply, or nil when Rust refuses the request.
-    static func call(_ request: Request) -> Reply? {
-        guard let data = try? JSONEncoder().encode(request) else { return nil }
-        var capacity = 4096
-        for _ in 0..<2 {
-            var output = [UInt8](repeating: 0, count: capacity)
-            var length = 0
-            let code: Int32 = data.withUnsafeBytes { bytes in
-                "group_hover_summary".withCString { op in
-                    output.withUnsafeMutableBytes { out in
-                        cmux_layout_reducer_json(bytes.bindMemory(to: UInt8.self).baseAddress, data.count, op,
-                                                 out.bindMemory(to: UInt8.self).baseAddress, out.count, &length)
-                    }
-                }
-            }
-            if code == CMUX_LAYOUT_REDUCER_ERR_BUFFER, length > capacity { capacity = length; continue }
-            guard code == CMUX_LAYOUT_REDUCER_OK, length <= capacity else { return nil }
-            return try? JSONDecoder().decode(Reply.self, from: Data(output.prefix(length)))
-        }
-        return nil
-    }
 }
