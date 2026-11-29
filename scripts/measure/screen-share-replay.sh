@@ -132,16 +132,40 @@ sleep 2  # the new tab is on screen before frames are waited for
 diag() {
   echo "SSR diag console_user=$(stat -f %Su /dev/console 2>/dev/null) displays: $(system_profiler SPDisplaysDataType 2>/dev/null | grep -E 'Resolution|Display Type|Main Display|Online|Mirror|Connection' | tr -s ' ' | tr '\n' ';' | head -c 500)"
   echo "SSR diag power: $(pmset -g powerstate IODisplayWrangler 2>/dev/null | tr '\n' ' ' | head -c 200) assertions: $(pmset -g assertions 2>/dev/null | grep -E 'UserIsActive|PreventUserIdleDisplaySleep' | tr -s ' ' | tr '\n' ';' | head -c 200)"
+  # Is the display one macOS draws to: the wrangler's power state, the console session's flags, and whether
+  # the display is a virtual or dummy one (no connection type, no vendor), which present no frames.
+  echo "SSR diag display2: wrangler=$(ioreg -r -n IODisplayWrangler 2>/dev/null | grep -E 'CurrentPowerState|DevicePowerState|IOPowerManagement' | tr -s ' ' | tr '\n' ';' | head -c 200) console=$(ioreg -n Root -d1 2>/dev/null | grep -E 'kCGSSessionOnConsoleKey|CGSSessionScreenIsLocked|IOConsoleLocked' | tr -s ' ' | tr '\n' ';' | head -c 200) sp=$(system_profiler SPDisplaysDataType -json 2>/dev/null | python3 -c 'import json,sys
+try:
+    gpus=json.load(sys.stdin).get("SPDisplaysDataType", [])
+    print(json.dumps([{k: v for k, v in d.items() if k.startswith("spdisplays_") or k in ("_name",)} for g in gpus for d in g.get("spdisplays_ndrvs", [])], separators=(",", ":"))[:500])
+except Exception as e:
+    print("unreadable %r" % (e,))')"
   # Why a window with a window id still gets no present time from macOS: the session is locked or on the screen
   # saver, another app is in front, or AppKit says the window is occluded (debug.window_list `occluded`).
-  echo "SSR diag session: locked=$(ioreg -n Root -d1 -a 2>/dev/null | grep -A1 CGSSessionScreenIsLocked | tr -d ' \t\n' | head -c 80) screensaver=$(pgrep -x ScreenSaverEngine >/dev/null 2>&1 && echo yes || echo no) front=$(lsappinfo front 2>/dev/null | head -c 80)"
-  echo "SSR diag windows: $(run_cli rpc debug.window_list '{}' 2>&1 | python3 -c 'import json,sys
-t=sys.stdin.read()
+  echo "SSR diag session: locked=$(ioreg -n Root -d1 -a 2>/dev/null | grep -A1 CGSSessionScreenIsLocked | tr -d ' \t\n' | head -c 80) screensaver=$(pgrep -x ScreenSaverEngine >/dev/null 2>&1 && echo yes || echo no) front=$(lsappinfo info -only name "$(lsappinfo front 2>/dev/null)" 2>/dev/null | head -c 80)"
+  # The app socket speaks line-delimited JSON (the `cmux` CLI has no `rpc` verb), so ask it directly.
+  echo "SSR diag windows: $(python3 - "$sock" <<'PY' 2>&1
+import json, socket, sys
 try:
-    rows=json.loads(t).get("windows", [])
-    print(json.dumps([{k: r.get(k) for k in ("id","kind","visible","occluded","key","miniaturized","alpha","level")} for r in rows], separators=(",", ":"))[:900])
-except Exception:
-    print("unreadable: " + t[:300].replace(chr(10), " "))')"
+    c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    c.settimeout(20)
+    c.connect(sys.argv[1])
+    c.sendall((json.dumps({"id": 1, "method": "debug.window_list", "params": {}}) + "\n").encode())
+    buf = b""
+    while not buf.endswith(b"\n"):
+        chunk = c.recv(1 << 20)
+        if not chunk:
+            break
+        buf += chunk
+    r = json.loads(buf)
+    rows = (r.get("result") or r).get("windows", [])
+    print(json.dumps([{k: w.get(k) for k in ("id", "kind", "visible", "occluded", "key", "miniaturized", "alpha", "level")} for w in rows], separators=(",", ":"))[:900])
+    if not rows:
+        print("empty; raw reply: " + buf.decode("utf-8", "replace")[:300].replace(chr(10), " "))
+except Exception as e:
+    print("unreadable: %r" % (e,))
+PY
+)"
   run_cli app mac-screens --json 2>&1 | python3 -c 'import json,sys
 t=sys.stdin.read()
 try:
