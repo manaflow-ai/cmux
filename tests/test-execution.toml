@@ -2637,3 +2637,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ratelimit_waits_honor_deadline.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_repo_variables_apply.py"
+lane = "linux-guard"
