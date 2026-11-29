@@ -73,6 +73,16 @@ jobs:
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
 
+      # cargo's default -j on a whole Freestyle VM ran these into the 30 min timeout still compiling acpmux (12 jobs
+      # 11-28 18Z..23:41Z, job 141150505925; 8 min on a pool slot). One cargo job per 6 GiB, as cmux-tui-spec.yml.
+      - name: Cap cargo jobs at this runner's memory
+        shell: bash
+        run: |
+          s="$GITHUB_WORKSPACE/scripts/ci/cargo-mem-jobs.sh"
+          [[ -z "${CARGO_BUILD_JOBS:-}" && -f "$s" ]] || exit 0
+          jobs="$(bash "$s" 2>/dev/null || true)"
+          [[ -z "$jobs" ]] || { echo "CARGO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"; echo "CARGO_BUILD_JOBS=$jobs"; }
+
       # Keyed on the toolchain and the UTC day, not cmux-tui/Cargo.lock (24 changes in the 24 h to 2026-11-28
       # 02:30Z, each one a new entry in the 10 GB GitHub cache that evicts the rest): one save a day.
       - name: Day of the target-dir cache

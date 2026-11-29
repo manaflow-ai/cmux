@@ -13,9 +13,10 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/bin" "$tmp/cg/ci.slice/r2.service"
 printf '#!/bin/sh\necho "${FAKE_NPROC:-96}"\n' > "$tmp/bin/getconf"; chmod +x "$tmp/bin/getconf"
 echo "0::/ci.slice/r2.service" > "$tmp/proc-cgroup"
+printf 'MemTotal:       %d kB\n' $((512 * 1048576)) > "$tmp/meminfo"
 echo max > "$tmp/cg/memory.max"
 echo $((112 * 1073741824)) > "$tmp/cg/ci.slice/memory.max"
-export PATH="$tmp/bin:$PATH" CARGO_GROUPS_CGROUP_ROOT="$tmp/cg" CARGO_GROUPS_PROC_CGROUP="$tmp/proc-cgroup"
+export PATH="$tmp/bin:$PATH" CARGO_GROUPS_CGROUP_ROOT="$tmp/cg" CARGO_GROUPS_PROC_CGROUP="$tmp/proc-cgroup" CARGO_GROUPS_MEMINFO="$tmp/meminfo"
 unset CARGO_BUILD_JOBS || true
 check() { [[ "$2" == "$3" ]] || { echo "FAIL: $1: got '$2', want '$3'"; exit 1; }; }
 
@@ -33,6 +34,11 @@ check "memory to spare" "$(FAKE_NPROC=16 bash "$script" 2>/dev/null)" ""
 echo max > "$tmp/cg/ci.slice/r2.service/memory.max"; echo max > "$tmp/cg/ci.slice/memory.max"
 check "uncapped" "$(bash "$script" 2>/dev/null)" ""
 check "no cgroup file" "$(CARGO_GROUPS_PROC_CGROUP="$tmp/none" bash "$script" 2>/dev/null)" ""
+# 3b. No cgroup limit in a whole VM (a Freestyle runner): its MemTotal bounds it, 16 GiB on 8 cores: 2.
+printf 'MemTotal:       %d kB\n' $((16 * 1048576)) > "$tmp/meminfo-vm"
+check "VM, no cgroup limit" "$(CARGO_GROUPS_MEMINFO="$tmp/meminfo-vm" FAKE_NPROC=8 bash "$script" 2>/dev/null)" 2
+check "VM, no cgroup file" "$(CARGO_GROUPS_PROC_CGROUP="$tmp/none" CARGO_GROUPS_MEMINFO="$tmp/meminfo-vm" FAKE_NPROC=8 bash "$script" 2>/dev/null)" 2
+check "no meminfo either" "$(CARGO_GROUPS_PROC_CGROUP="$tmp/none" CARGO_GROUPS_MEMINFO="$tmp/none" bash "$script" 2>/dev/null)" ""
 # 4. A tiny cap still gives one job; a caller's CARGO_BUILD_JOBS wins.
 echo $((2 * 1073741824)) > "$tmp/cg/ci.slice/r2.service/memory.max"
 check "2 GiB" "$(bash "$script" 2>/dev/null)" 1
