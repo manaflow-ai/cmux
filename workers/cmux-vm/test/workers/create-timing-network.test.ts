@@ -284,6 +284,18 @@ describe("the vm_create and vm_start lines", () => {
     expect(lines[0]).not.toHaveProperty("failKind");
   });
 
+  // Staging 2026-11-29 06:25-06:28Z: 9 retries that found their cut create's VM failed after the provider call with
+  // failedStep "ServiceUnavailable" and nothing else, so no line said whether the grow, the fence or the write failed.
+  it("names the dependency of a 503 after the provider answered: the ownership write of a made VM", async () => {
+    const key = await h.addKey(TEAM, ["vm:write"]);
+    h.recordFault.before = 1;
+    const lines = await linesOf("vm_create", async () => { expect((await create(key, {}, "names-record-step")).status).toBe(503); });
+    expect(lines[0]).toMatchObject({ ok: false, failedStep: "database.ownership.record", failedStatus: null });
+    const retried = await linesOf("vm_create", async () => { expect((await create(key, {}, "names-record-step")).status).toBe(201); });
+    expect(retried[0]).toMatchObject({ ok: true, recovered: true });
+    expect(retried[0]).not.toHaveProperty("failedStep");
+  });
+
   it("says a create with no answer was cut, by a network error, and keeps that on the line of the VM it recovered", async () => {
     const key = await h.addKey(TEAM, ["vm:write"]);
     h.upstream.faults.lostCreateResponses = 1;
@@ -324,8 +336,40 @@ describe("the vm_create and vm_start lines", () => {
       // Where the rest of totalMs went: entry to proven ownership, and a budgeted key's running/spend check.
       for (const field of ["ownMs", "gateMs"]) expect(Number(line[field]), field).toBeGreaterThanOrEqual(0);
       expect(Number(line["totalMs"])).toBeGreaterThanOrEqual(Number(line["ownMs"]) + Number(line["gateMs"]) + Number(line["startMs"]));
+      // ownMs's two halves, which run at once: the rate spend and the ownership read; neither outlasts ownMs.
+      for (const field of ["rateMs", "ownReadMs"]) {
+        expect(Number(line[field]), field).toBeGreaterThanOrEqual(0);
+        expect(Number(line[field]), field).toBeLessThanOrEqual(Number(line["ownMs"]));
+      }
       expect(line).not.toHaveProperty("enteredAt");
     }
+  });
+
+  it("names a start's wait for a provider slot apart from the provider's start call", async () => {
+    await h.dispose();
+    const createAdmission = {
+      admit: async () => { await new Promise((resolve) => setTimeout(resolve, 40)); return { admitted: true as const, waitedMs: 40, inFlight: 1, queued: 0 }; },
+      release: async () => {},
+    };
+    await harness({ createAdmission });
+    const key = await h.addKey(TEAM, ["vm:write"]);
+    const vm = h.addVm(TEAM, "stopped");
+    const lines = await linesOf("vm_start", async () => {
+      expect((await h.request(`/v1/vms/${vm.vmId}/start`, bearer(key), { method: "POST" })).status).toBe(200);
+    });
+    expect(lines).toHaveLength(1);
+    expect(Number(lines[0]!["admitMs"])).toBeGreaterThanOrEqual(35);
+    expect(Number(lines[0]!["admitMs"])).toBeLessThanOrEqual(Number(lines[0]!["startMs"]));
+  });
+
+  it("names no slot wait where the environment has no provider queue", async () => {
+    const key = await h.addKey(TEAM, ["vm:write"]);
+    const vm = h.addVm(TEAM, "stopped");
+    const lines = await linesOf("vm_start", async () => {
+      expect((await h.request(`/v1/vms/${vm.vmId}/start`, bearer(key), { method: "POST" })).status).toBe(200);
+    });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).not.toHaveProperty("admitMs");
   });
 
   it("logs a start the provider refused, and nothing for a VM the caller does not own", async () => {

@@ -1,7 +1,7 @@
 public import AppKit
+import CmuxNextCompat
 public import CmuxNextDesign
 public import CmuxNextSettings
-import CmuxNextCompat
 import Observation
 import os
 import CmuxNextErrorJournal
@@ -612,11 +612,9 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     }
 
     /// Makes `webView` transparent: WebKit's opaque backing would hide the window's backdrop.
-    /// macOS has no public switch, so this uses `_setDrawsBackground:` through KVC, checked first.
+    /// macOS has no public switch, so this uses `_setDrawsBackground:` through checked KVC.
     static func clearBackground(of webView: WKWebView) {
-        if webView.responds(to: NSSelectorFromString("_setDrawsBackground:")) {
-            webView.setValue(false, forKey: "drawsBackground")
-        }
+        CheckedKVC.set("drawsBackground", to: false, on: webView)
         webView.underPageBackgroundColor = .clear
     }
 

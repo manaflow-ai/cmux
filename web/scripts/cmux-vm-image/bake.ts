@@ -26,7 +26,7 @@
  *   host supervisor and the Cloud agent role (bind, status reports, events) in
  *   the Rust binary from the store. /etc/cmux/host.json selects the Freestyle
  *   edge carrier; it holds no secret.
- * - Model-plane env and the coderouter CLI point at the VM edge alias; no
+ * - Model-plane env points at the VM edge alias; no
  *   login and no token in the image.
  * - The resolver is systemd-resolved with /etc/resolv.conf its stub (dns.ts), checked by
  *   /usr/local/sbin/cmux-dns-check, so Tailscale on a machine runs in resolved mode. cmux-dns-scope.path
@@ -242,11 +242,12 @@ export function tmpWritersCommand(dirs: readonly string[] = ["/tmp", "/var/tmp"]
     'printf \'%s\\n\' "$left" | while IFS= read -r p; do',
     '  echo "written after clean: $p $(stat -c \'owner=%U:%G mtime=%y\' -- "$p" 2>&1)"',
     '  if command -v fuser >/dev/null 2>&1; then fuser -v "$p" 2>&1 | sed \'s/^/  fuser: /\'; fi',
-    '  for fd in /proc/[0-9]*/fd/*; do',
-    '    t="$(readlink "$fd" 2>/dev/null)" || continue',
-    '    case "$t" in "$p"|"$p"/*) pid="${fd#/proc/}"; pid="${pid%%/*}"; [ "$pid" = "$$" ] || echo "  open by pid $pid: $(tr \'\\0\' \' \' < "/proc/$pid/cmdline" 2>/dev/null)";; esac',
+    // One find lists every fd's target and one grep picks the command lines that name the file:
+    // a readlink per fd and a tr per process took 12.7 s on a 2,100-process host (web batch 46202220997).
+    "  find /proc/[0-9]*/fd -mindepth 1 -maxdepth 1 -printf '%h %l\\n' 2>/dev/null | while IFS=' ' read -r d t; do",
+    '    case "$t" in "$p"|"$p"/*) pid="${d#/proc/}"; pid="${pid%%/*}"; [ "$pid" = "$$" ] || echo "  open by pid $pid: $(tr \'\\0\' \' \' < "/proc/$pid/cmdline" 2>/dev/null)";; esac',
     "  done | sort -u",
-    '  for c in /proc/[0-9]*/cmdline; do',
+    '  for c in $(grep -lF -- "$p" /proc/[0-9]*/cmdline 2>/dev/null); do',
     '    pid="${c#/proc/}"; pid="${pid%%/*}"; [ "$pid" = "$$" ] && continue',
     '    cmd="$(tr \'\\0\' \' \' < "$c" 2>/dev/null)" || continue',
     '    case "$cmd" in *"$p"*) echo "  named by pid $pid: $cmd";; esac',
@@ -619,11 +620,6 @@ export function agyUserEnvironment(): string {
   return `# cmux: the store pins agy (images/cmux-vm/inputs.lock.json); its own updater stays off. Managed, do not edit.\n${AGY_NO_SELF_UPDATE_ENV}=1\n`;
 }
 
-function coderouterProfileScript(): string {
-  // The CLI dials the same edge alias as the agents; the edge injects the route token.
-  return `# cmux: the coderouter CLI uses the VM edge alias; no login and no token on disk. Managed, do not edit.\nexport CODEROUTER_API_URL=${sq(`https://${vmEdgeAliasDomain()}`)}\n`;
-}
-
 /** The boot unit (`cmux host run`); `extraEnv` (agent tools) reaches every terminal it creates. */
 export function daemonUnit(extraEnv: Readonly<Record<string, string>> = {}): string {
   return hostUnit(daemonEnvLines(extraEnv), STORE_PATH);
@@ -887,7 +883,6 @@ async function installStore(ctx: Ctx): Promise<void> {
   await parallelSteps(bakedPrograms(lock).map((p) => () => installStoreProgram(L, vm, `store-${p.name}`, programInstallCommand(p))));
   await L.step(vm, "store-profile", `${profileCommand(lock)} && chown -R root:root /opt/cmux`);
   await writeGuestFile(vm, "/etc/profile.d/00-cmux-store.sh", storeProfileScript(), 0o644);
-  await writeGuestFile(vm, "/etc/profile.d/cmux-coderouter.sh", coderouterProfileScript(), 0o644);
   if (ctx.options.labsNpmHostCache) {
     await writeGuestFile(vm, NPM_HOST_CACHE_PROFILE, readFileSync(path.join(GUEST_DIR, "npm-host-cache.sh")), 0o644);
   }
@@ -1437,34 +1432,51 @@ export async function collectInventory(vm: Vm, L: StepLog, options: Pick<BakeOpt
   await L.step(vm, "inventory-tmp-clean", `rm -rf ${out} ${out}-syft`);
 }
 
-/** Every step of a full bake, from the provider base to the finalized tree (before the snapshot). */
+/**
+ * The phases of baseSteps, in order. A full bake runs all of them. A layered bake's system layer stops after
+ * configureRoles: the agents layer runs agent-tools and machine-health after it and the app layer runs the chief
+ * host, host config, daemon, model plane and finalize (overlaySteps), so a system snapshot is never a finished image.
+ * It once ran the whole recipe, and the agents layer's agent-tools-link then failed on that snapshot, whose desktop
+ * and daemon units were already running (rolls 46226656246, 46237335587, 46239711674, 46244589136).
+ */
+export function baseStepPlan(options: Pick<BakeOptions, "agentTools" | "teamVm" | "devTree" | "layered">): string[] {
+  const head = ["checkBase", "installApt", "installStore", "wireCmuxTui", "configureSystem", "installMetadataGuard", "configureSshd", ...(options.teamVm ? ["teamVmDirs"] : []), "configureRoles"];
+  if (options.layered) return head;
+  return [...head, ...(options.agentTools ? ["installAgentTools"] : []), "installGraduated", "prefillDepCaches", ...(options.devTree ? ["installDevTree"] : []), "installMachineHealth", "installChiefHost", "installHostConfig", "startDaemon", "writeModelPlane", "finalizeAndCollect"];
+}
+
+/** The system layer of a layered bake, or every step of a full bake, from the provider base (before the snapshot). */
 async function baseSteps(ctx: Ctx): Promise<void> {
-  const { options, L, result } = ctx;
-  await checkBase(ctx);
-  result.dfStart = (await L.step(ctx.vm, "df-start", "df -B1 --output=used / | tail -1")).trim();
-  await L.step(ctx.vm, "snapshot-clock", devboxSnapshotClockCommand);
-  await L.step(ctx.vm, "identity", devboxIdentityInstallCommand());
-  await L.step(ctx.vm, "work-user", devboxWorkUserSetupCommand());
-  result.npmStrip = await L.step(ctx.vm, "npm-strip", npmStripCommand(ctx.lock));
-  await installApt(ctx);
-  await installStore(ctx);
-  await wireCmuxTui(ctx);
-  await configureSystem(ctx);
-  await installMetadataGuard(ctx);
-  await configureSshd(ctx);
-  if (options.teamVm) ctx.result.teamFilesRoot = (await L.step(ctx.vm, "team-files-root", teamVmDirsCommand())).trim();
-  await configureRoles(ctx);
-  if (options.agentTools) await installAgentTools(ctx);
-  // A layered bake fills it in the agents layer (overlaySteps), not twice.
-  if (!options.layered) await installGraduated(ctx);
-  if (!options.layered) await prefillDepCaches(ctx);
-  if (options.devTree) await installDevTree(ctx);
-  await installMachineHealth(ctx);
-  await installChiefHost(ctx);
-  await installHostConfig(ctx);
-  await startDaemon(ctx);
-  await writeModelPlane(ctx);
-  await finalizeAndCollect(ctx);
+  const { options, L } = ctx;
+  const run: Record<string, () => Promise<unknown>> = {
+    checkBase: async () => {
+      await checkBase(ctx);
+      ctx.result.dfStart = (await L.step(ctx.vm, "df-start", "df -B1 --output=used / | tail -1")).trim();
+      await L.step(ctx.vm, "snapshot-clock", devboxSnapshotClockCommand);
+      await L.step(ctx.vm, "identity", devboxIdentityInstallCommand());
+      await L.step(ctx.vm, "work-user", devboxWorkUserSetupCommand());
+      ctx.result.npmStrip = await L.step(ctx.vm, "npm-strip", npmStripCommand(ctx.lock));
+    },
+    installApt: () => installApt(ctx),
+    installStore: () => installStore(ctx),
+    wireCmuxTui: () => wireCmuxTui(ctx),
+    configureSystem: () => configureSystem(ctx),
+    installMetadataGuard: () => installMetadataGuard(ctx),
+    configureSshd: () => configureSshd(ctx),
+    teamVmDirs: async () => { ctx.result.teamFilesRoot = (await L.step(ctx.vm, "team-files-root", teamVmDirsCommand())).trim(); },
+    configureRoles: () => configureRoles(ctx),
+    installAgentTools: () => installAgentTools(ctx),
+    installGraduated: () => installGraduated(ctx),
+    prefillDepCaches: () => prefillDepCaches(ctx),
+    installDevTree: () => installDevTree(ctx),
+    installMachineHealth: () => installMachineHealth(ctx),
+    installChiefHost: () => installChiefHost(ctx),
+    installHostConfig: () => installHostConfig(ctx),
+    startDaemon: () => startDaemon(ctx),
+    writeModelPlane: () => writeModelPlane(ctx),
+    finalizeAndCollect: () => finalizeAndCollect(ctx),
+  };
+  for (const phase of baseStepPlan(options)) await run[phase]();
 }
 
 /**
@@ -1483,6 +1495,7 @@ async function overlaySteps(ctx: Ctx, layer: "agents" | "app"): Promise<void> {
   if (layer === "agents") {
     await configureRoles(ctx);
     if (ctx.options.agentTools) await installAgentTools(ctx);
+    await installMachineHealth(ctx);
     await installGraduated(ctx);
     await prefillDepCaches(ctx);
     await L.step(vm, "agents-done", "rm -rf /tmp/cmux-dl && echo agents-layer-ok");
