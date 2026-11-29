@@ -4017,7 +4017,7 @@ jobs:
         run: echo "CMUX_TEST_REQUIRE_GUI=1" >> "$GITHUB_ENV"
 
       - name: Select Xcode
-        run: ./scripts/select-ci-xcode.sh
+        run: ./scripts/select-ci-xcode.sh && bash scripts/ci/job_deadline.sh --set 130
 
       # Why: note-49
       - name: Fingerprint this job's inputs
