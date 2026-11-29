@@ -5986,6 +5986,29 @@ class UnreadPartFirstTests(unittest.TestCase):
         order = cron.part_order(state, state["current"]["parts_todo"], at(26))
         self.assertEqual([p for p in order if cron.is_linux_part(p)][0], linux, "the unread Linux part runs first")
 
+    def test_an_unread_linux_part_the_side_ask_serves_keeps_the_mac_pass(self):
+        # 2026-11-29 18:17Z: web-ui-ladder-500 (cmux#68221) merged after tip e21b12629599, whose app had built at
+        # 13:46Z and whose 27 Mac parts waited for cmux20-bench; it ended them all, though the side ask (side_linux_pick)
+        # measures that Linux part at the newer tip, and NOW's hot_swap_mac_unfocused_pane_p95_ms went on unread.
+        linux = "web-ui-orchestrator"
+        self.assertTrue(cron.side_servable(linux))
+        supported = lambda sha: ALL if sha == self.NEW else [n for n in ALL if n != linux]
+        for side_route, gives_up in ((True, False), (False, True)):
+            state = cron.empty_state(T0)
+            cron.decide(state, T0, self.OLD, None, supported, None)
+            cur = state["current"]
+            cron.record_part(cur, "build", {"state": "done", "worker": cron.BENCH_WORKER}, "u", T0)
+            state["part_stored"] = {n: {"sha": self.OLD, "at": cron.iso(T0), "rows": 1}
+                                    for n in ALL if n not in ("build", linux)}
+            self.assertEqual(cron.unread_parts(state), [linux])
+            mac = [n for n in cur["parts_todo"] if not cron.is_linux_part(n)]
+            self.assertTrue(mac)
+            cron.decide(state, at(1), None, None, supported, None, newest=self.NEW, side_route=side_route)
+            cur = state["current"]
+            self.assertEqual("superseded" in cur, gives_up, side_route)
+            kept = [n for n in cur["parts_todo"] if not cron.is_linux_part(n)]
+            self.assertEqual(kept, [] if gives_up else mac, side_route)
+
 class LinuxControllerRouteTests(unittest.TestCase):
     """The Linux parts go to the build controller first (Leo, 2026-11-19, on Blacksmith: "stop ... relying on it"):
     the plan asks with a `perf cron request <sha> <part>` job, and a part whose requests go unanswered falls back to
@@ -6495,9 +6518,11 @@ class SideLinuxRequestTests(unittest.TestCase):
             state["part_stored"][part] = {"sha": self.TIP, "at": cron.iso(t), "rows": 1}
             asked.append(part)
         # The goal parts with no stored rows (fidelity, and orchestrator, settled, memory, god curve and infinite items,
-        # which carry feeds_goal since 11-29, and the 500-tab ladder, new on 11-29) go after every stored one.
+        # which carry feeds_goal since 11-29, the 500-tab ladder, new on 11-29, and chat-search, terminal-scroll,
+        # daemon-restart and coord-sim, tagged later that day) go after every stored one.
         unstored = {"web-ui-fidelity", "web-ui-orchestrator", "web-ui-settled", "web-ui-memory", "web-ui-god-curve",
-                    "infinite-items", "web-ui-ladder-500"}
+                    "infinite-items", "web-ui-ladder-500", "chat-search", "terminal-scroll", "daemon-restart",
+                    "coord-sim"}
         self.assertEqual(set(asked[4:]), unstored)
         # The shortest job first on a tie: web-ui-ladder's 55 minutes, web-ui-flat-grown's 65, then web-ui-flat's 90
         # (its paired streaming windows since cmux#67792 run past the 55 it had).
@@ -6540,12 +6565,40 @@ class SideLinuxRequestTests(unittest.TestCase):
                            ("web-ui-settled", "settled-page-ceiling"), ("web-ui-memory", "memory-per-chat"),
                            ("web-ui-god-curve", "god-chat-ratios"), ("infinite-items", "infinite-items-flat"),
                            ("web-ui-flat", "chats-flat-at-any-length"), ("web-ui-god", "god-chat-ratios"),
-                           ("web-ui-ladder", "sim-fidelity-flat-ladder")):
+                           ("web-ui-ladder", "sim-fidelity-flat-ladder"),
+                           # 2026-11-29: the same gap on four more parts. chat-search's rows are NOW's
+                           # chat_search_keystroke_p95_ms (goal chat-history-search); tip e21b12629's Mac pass held from
+                           # 11-28 22:11Z with 26 Mac parts yielded, so its 11-28 row (54.7 ms) held the goal after
+                           # cmux#65323 (18.0 ms p95 at feat-cmux-next 1254d28) merged at 06:19Z.
+                           ("chat-search", "chat-history-search"), ("terminal-scroll", "terminal-scroll-integrity"),
+                           ("daemon-restart", "restart-to-chat"), ("coord-sim", "sessions-2000-attached")):
             self.assertEqual(cron.side_goal(part), goal, part)
         state = self.state()
         state["part_stored"]["web-ui-orchestrator"] = {"sha": self.CDF, "at": "2026-11-28T03:33:15Z", "rows": 5}
         self.assertEqual(cron.side_linux_pick(state, self.TIP, self.NOW, True, True), "web-ui-orchestrator",
                          "the oldest goal rows go first")
+
+    # Linux parts whose rows no NOW goal reads. A new Linux part goes here or carries "goal"/"feeds_goal": a part a goal
+    # reads but untagged is never side-asked at a newer tip, and its row waits on the Mac pass of the measurement in
+    # flight (four such parts until 2026-11-29; see the test above).
+    LINUX_NO_GOAL = frozenset({
+        "diff-viewer", "web-ui", "web-ui-scale", "web-ui-growth", "web-ui-million", "web-ui-scroll-up",
+        "web-ui-typing", "web-ui-scroll", "web-ui-power-user", "chat-disk",
+        "cloud-claim"})
+
+    def test_every_linux_part_names_its_goal_or_is_listed_as_goalless(self):
+        untagged = {p["name"] for p in cron.PARTS if p.get("where") == "linux" and not cron.side_goal(p["name"])}
+        self.assertEqual(untagged - self.LINUX_NO_GOAL, set(),
+                         "tag it with feeds_goal (the NOW goal its rows feed) or add it to LINUX_NO_GOAL")
+        self.assertEqual(self.LINUX_NO_GOAL - untagged, set(), "a listed part now has a goal: drop it from the list")
+
+    def test_chat_search_is_side_asked_beside_a_mac_pass_holding_its_tip(self):
+        # As on 2026-11-29 (tip e21b12629): Linux parts done, only Mac parts left, a newer tip, chat-search's row the stalest.
+        state = self.state()
+        for name in list(state["part_stored"]):
+            state["part_stored"][name]["at"] = cron.iso(self.NOW - datetime.timedelta(hours=1))
+        state["part_stored"]["chat-search"] = {"sha": self.CDF, "at": "2026-11-28T03:33:15Z", "rows": 1}
+        self.assertEqual(cron.side_linux_pick(state, self.TIP, self.NOW, True, True), "chat-search")
 
     def test_a_side_ask_that_stored_nothing_goes_behind_the_other_goal_parts(self):
         # 2026-11-29 11:12Z-12:00Z: infinite-items was asked at each new tip (db67b3f1, ef7d72ea, 1d1452b9), the

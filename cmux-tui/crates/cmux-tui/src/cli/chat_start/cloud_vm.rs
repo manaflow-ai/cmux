@@ -1,45 +1,79 @@
-//! `--on cloud`'s pick among the person's Cloud VMs (moved from chat_start.rs as is).
+//! The Cloud VM a start's `--on vm` (`my_vm`) and `--on cloud` (`cloud_vm`) pick from the app's
+//! `cloud list-machines` answer (moved from chat_start.rs as is).
 
+use cmux::ChatTargetRefusal;
 use cmux_json::JsonGet as _;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::super::cloud_start_chat::Machine;
-use super::usable_vms;
+use super::{not_loaded, refusal, refused, retryable};
 
-/// The words of a VM title that mark a machine made for something other than chat: a fleet lease
-/// (`lease-…`), a probe, the Cloud dev loop's machine (`cloud-devloop`).
-const NOT_FOR_CHAT: &[&str] = &["lease", "probe", "devloop"];
+/// The VM statuses `--on vm` does not reuse: a VM that is failing or going away.
+const NOT_REUSED: &[&str] = &["failed", "deleting", "deleted", "destroyed"];
 
-/// Whether a VM titled `title` was made for something other than chat: one of its words (split
-/// at anything not a letter or digit, any case) is in [`NOT_FOR_CHAT`].
-fn made_for_other_than_chat(title: &str) -> bool {
-    title
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .any(|word| NOT_FOR_CHAT.iter().any(|other| word.eq_ignore_ascii_case(other)))
+/// `--on vm`, "my VM" (Leo's CLI walkthrough, 2026-11-07): the one VM
+/// of yours the app lists, a new one when you have none, or the one running VM of several. Several VMs and not
+/// one running is refused with their names, never guessed; a paused VM resumes when the chat
+/// starts on it (the app's `start-chat --target`).
+pub(super) fn my_vm(listed: &Value) -> Result<Machine, Value> {
+    let usable = usable_vms(listed)?;
+    let running: Vec<&Value> =
+        usable.iter().copied().filter(|row| row.get_str("status") == Some("running")).collect();
+    // A VM the app is still making (`creating`, not failed) is mine too: never start a second.
+    let making = listed
+        .get("creating")
+        .and_then(Value::as_array)
+        .is_some_and(|rows| rows.iter().any(|row| row.get_str("status") != Some("failed")));
+    let id = match (usable.as_slice(), running.as_slice()) {
+        ([], _) if making => {
+            return Err(retryable(refusal(
+                "chat_target.vm_starting",
+                "your Cloud VM is still being made".to_owned(),
+                "run this command again once `cmux vm ls` lists it",
+                json!({}),
+            )));
+        }
+        ([], _) => return Ok(Machine::New),
+        ([only], _) | (_, [only]) => only.get_str("machine_id"),
+        _ => None,
+    };
+    if let Some(id) = id {
+        return Ok(Machine::Target(id.to_owned()));
+    }
+    let names: Vec<&str> = usable
+        .iter()
+        .map(|row| row.get_str("title").or(row.get_str("machine_id")).unwrap_or(""))
+        .collect();
+    Err(refusal(
+        "chat_target.which_vm",
+        format!("you have {} Cloud VMs: {}", usable.len(), names.join(", ")),
+        "name one with --on vm:NAME (`cmux vm ls`), or use --on vm:new",
+        json!({"names": names}),
+    ))
+}
+
+/// The VMs `listed` (the app's `cloud list-machines` answer) has that a chat may reuse: not
+/// failing or going away. Refused when the list says signed out, or is not loaded yet.
+pub(super) fn usable_vms(listed: &Value) -> Result<Vec<&Value>, Value> {
+    if listed.pointer("/account/signed_in") == Some(&Value::Bool(false)) {
+        return Err(refused(&ChatTargetRefusal::SignedOut));
+    }
+    if let Some(error) = not_loaded(listed) {
+        return Err(error);
+    }
+    let rows = listed.get("machines").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    Ok(rows
+        .iter()
+        .filter(|row| !row.get_str("status").is_some_and(|status| NOT_REUSED.contains(&status)))
+        .collect())
 }
 
 /// `--on cloud`: cmux Cloud picks the place, so the person is never asked which VM (the help:
-/// "cmux Cloud runs it; where may change"; `--on vm` may still ask). Today it is the person's
-/// most recently used running chat VM: running, not made for something else
-/// ([`made_for_other_than_chat`]), made by the signed-in person when the list names them
-/// (`account.user`), latest `last_active_at` (else `created_at`) first, the machine id breaking a
-/// tie, so the same list always picks the same VM. None of those: a new VM.
+/// "cmux Cloud runs it; where may change"; `--on vm` may still ask). It is always a new VM, never
+/// one of the person's others (the user, 2026-11-29: "never reuse any machines"): an old paused one
+/// may run an image the carrier refuses, and its resume alone takes about a minute. The list is still
+/// read so a signed-out or not-yet-loaded app is refused, never answered with a new VM.
 pub(super) fn cloud_vm(listed: &Value) -> Result<Machine, Value> {
-    let me = listed.pointer("/account/user").and_then(Value::as_str);
-    let chosen = usable_vms(listed)?
-        .into_iter()
-        .filter(|row| row.get_str("status") == Some("running"))
-        .filter(|row| !made_for_other_than_chat(row.get_str("title").unwrap_or("")))
-        .filter(|row| me.is_none_or(|me| row.get_str("created_by") == Some(me)))
-        .filter_map(|row| row.get_str("machine_id").map(|id| (last_used(row), id)))
-        .max_by(|(left_at, left), (right_at, right)| {
-            left_at.cmp(right_at).then_with(|| right.cmp(left))
-        });
-    Ok(chosen.map_or(Machine::New, |(_, id)| Machine::Target(id.to_owned())))
-}
-
-/// When VM `row` was last used: its `last_active_at`, else its `created_at`. The list's times are
-/// one fixed form (`2026-11-10T23:56:32Z`), so their text sorts as they do.
-fn last_used(row: &Value) -> Option<&str> {
-    row.get_str("last_active_at").or_else(|| row.get_str("created_at"))
+    usable_vms(listed)?;
+    Ok(Machine::New)
 }
