@@ -10,7 +10,8 @@ name, which cmuxterm-hq's `screen_share_fast_receipt.py extract --format replay`
 
 The movie: `movie=PATH` replays that file (a recording the Screen Sharing toolbar's Record wrote); without
 it ffmpeg encodes 10 s of moving test pattern (testsrc2) at 1920x1080, 60 fps, H.264 through VideoToolbox,
-the codec and rate a share streams. Arguments are key=value: build=NUMBER, movie=PATH, frames=1-120.
+the codec and rate a share streams; on a Mac without ffmpeg, mac-screen-replay-movie.swift encodes the
+same shape with AVAssetWriter. Arguments are key=value: build=NUMBER, movie=PATH, frames=1-120.
 Everything it makes lives in one mktemp folder it removes at exit.
 """
 from __future__ import annotations
@@ -34,6 +35,7 @@ MARK = "MAC_SCREEN_REPLAY"
 TEST_MOVIE = "testsrc2-1920x1080-60fps-h264-10s.mp4"
 TEST_SIZE, TEST_FPS, TEST_SECONDS, TEST_BITRATE = "1920x1080", 60, 10, "20M"
 FFMPEG = ("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg")
+SWIFT_ENCODER = "scripts/measure/mac-screen-replay-movie.swift"  # when no ffmpeg answers
 
 
 def module(name: str, path: Path):
@@ -66,15 +68,36 @@ def ffmpeg_argv(ffmpeg: str, out: Path, encoder: str = "h264_videotoolbox") -> l
             "-movflags", "+faststart", str(out)]
 
 
+def swift_movie(work: Path, out: Path) -> str:
+    """Encode the test movie with AVAssetWriter (mac-screen-replay-movie.swift): '' when it wrote OUT, else why not.
+
+    Most fleet Macs have no ffmpeg: the tick's four 11-29 replays, each on a different Mac,
+    all ended "no ffmpeg on this Mac", so no run reached the viewer."""
+    enc = work / "movie-encoder"
+    build = subprocess.run(["xcrun", "swiftc", "-O", "-o", str(enc), str(ROOT / SWIFT_ENCODER)],
+                           capture_output=True, text=True, timeout=300)
+    if build.returncode:
+        return f"swiftc exited {build.returncode}: {(build.stderr or '').strip()[-160:]}"
+    width, height = TEST_SIZE.split("x")
+    got = subprocess.run([str(enc), str(out), width, height, str(TEST_FPS), str(TEST_SECONDS),
+                          str(int(TEST_BITRATE.rstrip("M")) * 1_000_000)], capture_output=True, text=True, timeout=300)
+    if got.returncode or not out.is_file():
+        return f"encoder exited {got.returncode}: {(got.stderr or '').strip()[-160:]}"
+    return ""
+
+
 def make_movie(work: Path) -> Path:
-    ffmpeg = shutil.which("ffmpeg") or next((p for p in FFMPEG if os.access(p, os.X_OK)), None)
-    if not ffmpeg:
-        raise RuntimeError("no ffmpeg on this Mac to encode the test movie (pass movie=PATH)")
     out = work / TEST_MOVIE
-    for encoder in ("h264_videotoolbox", "libx264"):
-        if subprocess.run(ffmpeg_argv(ffmpeg, out, encoder), capture_output=True, timeout=180).returncode == 0:
-            return out
-    raise RuntimeError("ffmpeg could not encode the test movie with h264_videotoolbox or libx264")
+    ffmpeg = shutil.which("ffmpeg") or next((p for p in FFMPEG if os.access(p, os.X_OK)), None)
+    if ffmpeg:
+        for encoder in ("h264_videotoolbox", "libx264"):
+            if subprocess.run(ffmpeg_argv(ffmpeg, out, encoder), capture_output=True, timeout=180).returncode == 0:
+                return out
+    why = swift_movie(work, out)
+    if not why:
+        return out
+    raise RuntimeError(("ffmpeg could not encode the test movie; " if ffmpeg else "no ffmpeg on this Mac; ") +
+                       f"AVAssetWriter fallback failed: {why} (pass movie=PATH)")
 
 
 def result_line(report: dict, selected: dict, movie: str) -> str:
@@ -158,6 +181,10 @@ def main() -> int:
             tab_id = None
         if not tab_id:
             raise RuntimeError(f"tab new-mac-screen gave no tab (exit {tab.returncode})")
+        # Select the tab before the replay: an automation open never selects it, and an unselected tab has no
+        # window (window_id null), so it decoded every frame and presented none (11-29 on three Macs:
+        # frames_presented 0, window_on_primary_display false). `tab <id> focus` selects it (cmux#66954).
+        subprocess.run([cli, "tab", str(tab_id), "focus"], env=cli_env, capture_output=True, text=True, timeout=30)
         replay = subprocess.run([cli, "app", "mac-screen-replay", "--tab", str(tab_id), "--path", str(movie),
                                  "--frames", args.get("frames", "120"), "--json"],
                                 env=cli_env, capture_output=True, text=True, timeout=200)
