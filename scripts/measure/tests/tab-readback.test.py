@@ -133,6 +133,48 @@ class ReadTest(unittest.TestCase):
         self.assertEqual(calls[1], ("click", {"pid": 1, "window_id": 7, "element_token": "s00000a01:9",
                                               "button": "right"}))
 
+    def test_the_reread_and_the_click_share_one_mcp_process(self):
+        # Step 7a5e152c (11-29): a fresh read did not help, since every `cua-driver call` was a new process and the
+        # driver keeps a snapshot only in the process that read it. This stand-in driver refuses any token that
+        # its own process did not hand out, as the real one did.
+        import os, sys, tempfile, textwrap
+        tmp = tempfile.mkdtemp()
+        fake = os.path.join(tmp, "cua-driver")
+        with open(fake, "w") as out:
+            out.write("#!" + sys.executable + " -I\n" + textwrap.dedent('''
+                import json, os, sys
+                snap = None
+                for line in sys.stdin:
+                    msg = json.loads(line)
+                    if "id" not in msg:
+                        continue
+                    res = {}
+                    if msg["method"] == "tools/call":
+                        name, args = msg["params"]["name"], msg["params"]["arguments"]
+                        if name == "get_window_state":
+                            snap = "s%d" % os.getpid()
+                            res = {"structuredContent": {"snapshot_id": snap, "tree_markdown":
+                                   \'- [15] AXRow (Mango, Pinned)\\n\'}}
+                        elif args.get("element_token") == "%s:15" % snap:
+                            res = {"structuredContent": {"clicked": True, "button": args.get("button")}}
+                        else:
+                            res = {"isError": True, "content": [{"type": "text", "text": "element_token is stale; "
+                                   "pid 1 has no current snapshot"}]}
+                    print(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": res}), flush=True)
+            '''))
+        os.chmod(fake, 0o755)
+        old_bin, rb.lkr.cua_binary = rb.lkr.cua_binary, lambda: fake
+        rb.SESSION[:] = []
+        try:
+            reply = rb.press(1, {"role": "AXRow", "label": "Mango, Pinned", "element_index": 15,
+                                 "element_token": "sOLD:15", "_window": 7, "_markdown": True}, "right")
+        finally:
+            rb.lkr.cua_binary = old_bin
+            if rb.SESSION and rb.SESSION[0]:
+                rb.SESSION[0].close()
+            rb.SESSION[:] = []
+        self.assertEqual(reply, {"clicked": True, "button": "right"})
+
     def test_a_snapshot_id_in_text_is_read(self):
         self.assertEqual(rb.snapshot_of({"content": [{"text": "snapshot_id: s0000beef\n- [1] AXRow"}]}),
                          "s0000beef")
