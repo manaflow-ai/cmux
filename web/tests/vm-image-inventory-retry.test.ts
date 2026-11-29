@@ -16,6 +16,7 @@ import {
   INVENTORY_TRIES,
   retriesInventory,
   collectWithRetries,
+  INVENTORY_GROW_WAIT_MS,
   INVENTORY_SHAPE,
   growForInventory,
 } from "../scripts/cmux-vm-image/inventory";
@@ -323,8 +324,42 @@ describe("image inventory grows its builder before the scan (rolls 46085354594, 
 
   test("more vCPU than the shape keeps its vCPU when only memory is short", async () => {
     const calls: unknown[] = [];
-    await growForInventory(fakeVm(calls), () => {}, async () => ({ cpu: 8, memoryMb: 3915, rootMb: 15955 }));
+    const shapes = [{ cpu: 8, memoryMb: 3915, rootMb: 15955 }, { cpu: 8, memoryMb: 8011, rootMb: 15955 }];
+    await growForInventory(fakeVm(calls), () => {}, async () => shapes.shift() as GuestShape);
     expect(calls).toEqual([{ cpu: 8, memory: 8192 }]);
+  });
+
+  // Roll 46230316940 read the guest once, straight after the call, saw 2 vCPU / 3915 MB and scanned past its 600 s
+  // budget; rolls 46216043066..46224219811 scanned on 2 vCPU with 4043..4811 MB of the 8192 asked for.
+  test("it waits for the guest to show the grown shape before the scan", async () => {
+    const calls: unknown[] = [];
+    const lines: string[] = [];
+    let clock = 0;
+    const shapes = [
+      { cpu: 2, memoryMb: 3915, rootMb: 15955 },
+      { cpu: 2, memoryMb: 3915, rootMb: 15955 },
+      { cpu: 2, memoryMb: 4811, rootMb: 15955 },
+      { cpu: 4, memoryMb: 8011, rootMb: 15955 },
+    ];
+    let reads = 0;
+    await growForInventory(fakeVm(calls), (l) => lines.push(l), async () => { reads++; return shapes.shift() as GuestShape; }, {
+      now: () => clock,
+      sleep: async (ms) => { clock += ms; },
+    });
+    expect(reads).toBe(4);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('-> {"cpu":4,"memoryMb":8011');
+  });
+
+  test("a guest that never shows the size is logged after the wait and the scan runs as it is", async () => {
+    const lines: string[] = [];
+    let clock = 0;
+    await growForInventory(fakeVm([]), (l) => lines.push(l), async () => ({ cpu: 2, memoryMb: 3915, rootMb: 15955 }), {
+      now: () => clock,
+      sleep: async (ms) => { clock += ms; },
+    });
+    expect(clock).toBe(INVENTORY_GROW_WAIT_MS);
+    expect(lines[0]).toStartWith("WARN inventory builder still");
   });
 
   test("a failed resize is logged and the scan runs at the size it has", async () => {
