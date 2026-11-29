@@ -62,9 +62,14 @@ jobs:
           # `wake-echo-quiet: relay` alone on a body line: a diagnostic run that closes cmux-tui's outbound 443 links
           # before each pause (probe.py quiet), to test whether a peer's packet on them is what wakes the machine.
           quiet=""; if printf '%s\n' "$PR_BODY" | tr -d '\r' | grep -qx 'wake-echo-quiet: relay'; then quiet="--wake-echo-quiet"; echo "wake-echo: quiet relay"; fi
+          # `wake-echo-provider: own-host` alone on a body line boots the machine on our own Firecracker hosts
+          # (cloud-journey.ts --machine-provider): staging's provider "paused" did not stop the guest (cmuxterm-hq#41054,
+          # run 46249026786: 0 of 8 holds held), so its wakes time a machine that never slept.
+          provider=$(printf '%s\n' "$PR_BODY" | tr -d '\r' | sed -n 's/^wake-echo-provider: *\([a-z][a-z0-9-]\{0,31\}\) *$/\1/p' | head -n 1)
+          provider_arg=""; if [ -n "$provider" ]; then provider_arg="--machine-provider $provider"; echo "wake-echo: provider ${provider}"; fi
           bun scripts/cmux-next/cloud-journey.ts --backend staging --out "$out" --model stub \
             --wake-cleanup-record "$out/created-machine.json" \
-            --cleanup-created-ids-only --wake-echo 50 --wake-echo-hold "$hold" --wake-echo-deadline "$deadline" $quiet
+            --cleanup-created-ids-only --wake-echo 50 --wake-echo-hold "$hold" --wake-echo-deadline "$deadline" $quiet $provider_arg
       - name: Delete this run's machine
         if: always()
         timeout-minutes: 6
