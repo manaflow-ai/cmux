@@ -152,7 +152,7 @@ class WorkflowShape(unittest.TestCase):
         doc = workflow()
         self.assertEqual(doc["name"], "cmux-next fast gates")
         self.assertEqual(list(doc["jobs"]), ["resolve", "fast-gates", "compile-route", "compile-swift",
-                                           "compile-swift-tests", "compile-rust", "cargo-locks",
+                                           "compile-swift-tests", "compile-rust", "compile-ios-rust", "cargo-locks",
                                            "panic-ratchet", "post", "fast-gates-fail-fast",
                                            "compile-swift-fail-fast", "compile-swift-tests-fail-fast",
                                            "compile-rust-fail-fast", "cargo-locks-fail-fast",
@@ -199,7 +199,7 @@ class WorkflowShape(unittest.TestCase):
                 # compile-swift waits on the build fleet's app-debug compile (--wait 1260, 21 min) and compile-rust
                 # runs cmux-tui-clippy-changed.py, the same clippy cmux-tui-spec.yml budgets 40 for (10-16 min warm).
                 limit = {"panic-ratchet": 40, "fast-gates": 25, "compile-swift": 25, "compile-swift-tests": 30,
-                         "compile-rust": 30}.get(key, 15)
+                         "compile-rust": 30, "compile-ios-rust": 30}.get(key, 15)
                 self.assertLessEqual(int(each["timeout-minutes"]), limit)
                 cells = workflow_jobs.runs_on_cells(each)
                 self.assertTrue(cells, f"{key}: no runs-on, or a matrix value nothing resolves")
@@ -774,7 +774,7 @@ class WorkflowShape(unittest.TestCase):
     def test_status_context_and_description(self):
         doc = workflow()
         poster = job(doc, "post")
-        self.assertEqual(poster["needs"], ["resolve", "fast-gates", "panic-ratchet", "compile-rust"])
+        self.assertEqual(poster["needs"], ["resolve", "fast-gates", "panic-ratchet", "compile-rust", "compile-ios-rust"])
         # A valid receipt posted the status itself; post judges only runs the gates ran (an audit included).
         self.assertIn("needs.resolve.outputs.receipt_valid != 'true' "
                       "|| needs.resolve.outputs.receipt_audit == 'true'", poster["if"])
@@ -783,9 +783,14 @@ class WorkflowShape(unittest.TestCase):
         # Fork pull requests have no write token: resolve says post=false, the gates still pass or fail.
         self.assertIn("needs.resolve.outputs.post == 'true'", poster["if"])
         self.assertIn('"$PR_REPO" == "$GITHUB_REPOSITORY"', step_named(job(doc, "resolve")["steps"], "Resolve")["run"])
-        # post checks nothing out and runs no repository code: one App token mint, then the post.
+        # post checks nothing out and runs no repository code: the job's deadline for rate-limit waits (#67214),
+        # one App token mint, then the post.
         self.assertEqual([s["name"] for s in poster["steps"]],
-                         ["Mint the status token", "Post the cmux-next/fast-gates status"])
+                         ["Record the job's deadline for rate-limit waits", "Mint the status token",
+                          "Post the cmux-next/fast-gates status"])
+        self.assertNotIn("uses", poster["steps"][0])
+        self.assertIn("JOB_END_EPOCH", poster["steps"][0]["run"])
+        poster = dict(poster, steps=poster["steps"][1:])
         mint = poster["steps"][0]
         self.assertTrue(mint["uses"].startswith("actions/create-github-app-token@"))
         self.assertEqual(mint["with"]["permission-statuses"], "write")
@@ -1043,7 +1048,9 @@ class WorkflowShape(unittest.TestCase):
         # Node never comes from GitHub's node-versions releases (setup-node's download): the tool cache or nodejs.org.
         node = step_named(steps, "Setup Node")
         self.assertNotIn("uses", node)
-        self.assertEqual(node["run"], "scripts/ci/ensure-setup-node.sh 24.22.1")
+        # The version comes from .node-version, the one file every setup-node step reads (#44131).
+        self.assertTrue(node["run"].startswith("scripts/ci/ensure-setup-node.sh "))
+        self.assertIn(".node-version", node["run"])
         self.assertLessEqual(int(node["timeout-minutes"]), 3)
 
     def test_a_warm_runner_skips_unpacking_the_bun_cache_archive(self):
