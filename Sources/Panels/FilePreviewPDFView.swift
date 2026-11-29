@@ -153,8 +153,9 @@ extension FilePreviewPanel {
         if let needle = pdfSearchState?.needle { highlightPDFMatches(needle) }
     }
 
-    // ponytail: synchronous whole-document search on the main actor (~30 ms for a 3-character
-    // needle on a dense 500-page PDF). Upgrade path: PDFDocument.beginFindString with incremental results.
+    // ponytail: synchronous whole-document search on the main actor. On a dense 500-page PDF the first
+    // search of a loaded document takes ~1 s (~45 ms after), and a 1-character needle ~1.2 s cold.
+    // Upgrade path: PDFDocument.beginFindString with incremental results.
     private func highlightPDFMatches(_ needle: String) {
         guard let pdfView = pdfFindView else { return }
         let matches = needle.isEmpty ? [] : pdfView.document?.findString(needle, withOptions: .caseInsensitive) ?? []
