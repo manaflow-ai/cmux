@@ -254,7 +254,10 @@ PARTS = [
     # acp.own.typing.to_work). A part with a goal goes first once due (part_order): 20th of 22 Mac parts, it was dropped by
     # every measurement that ended early, so the row went without a reading from 2026-11-17 to 2026-11-25.
     {"name": "chat-anim", "args": [*MEASURE, "--suite=budgets", "--only=acp,anim"],
-     "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "goal": "typing-latency"},
+     "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "goal": "typing-latency",
+     # The product code the goal's row times (goal_product_fixed): a fix there merged after the tip in flight, before
+     # the part ran, hands the Mac to the newer tip (cmux#65109, 2026-11-29, below).
+     "product": ["webviews/src/agent-session"]},
     # Tabs and terminals as they grow (Leo 2026-11-10: "opening/closing tabs was p important to lawrence ... we defo need
     # to encode and warn sometimes if those get slow"): tab switch at 2 and 30 tabs, 20 quick Cmd-W on terminal and chat
     # tabs, Cmd-T and Ctrl-` at 10 and 30 workspaces. Not timed yet: 25 minutes, as the other multi-bench parts.
@@ -1764,13 +1767,54 @@ def goal_harness_fixed(state, cur, newest, changed=None):
     return out
 
 
+PRODUCT_FIX_MARK = "has a product change to its goal's code"
+
+
+def last_tip_product_superseded(state):
+    """The newest finished tip measurement gave its Mac parts up for goal_product_fixed (pure): the tip after it, the
+    one with the fix, then runs its goal parts whatever lands after it, or a busy product path would hand every tip's
+    Mac over before the goal part ran."""
+    entry = next((e for e in reversed(state.get("history") or []) if isinstance(e, dict) and e.get("kind") == "tip"), None)
+    return bool(entry) and any(PRODUCT_FIX_MARK in str(v) for v in (entry.get("failed_why") or {}).values())
+
+
+def goal_product_fixed(state, cur, newest, changed=None):
+    """The goal parts (PARTS "goal" and "product") of the tip measurement in flight that have not run there yet, are
+    due (no stored rows, rows older than PART_STALE_HOURS at its start, or no goal row), and whose product code a
+    commit after it up to newest changed: the part would otherwise time the code from before the fix the goal waits
+    on. Empty unless it still has a Mac part to do, or when the tip before it already gave way for this
+    (last_tip_product_superseded).
+
+    2026-11-29: tip e21b12629599 (committed 2026-11-28 18:01Z) had 27 of 53 parts done when cmux#65109 (the typing
+    caret-scroll fix, 2c0e0a14, 714 commits later) merged at 02:14Z; chat-anim, which NOW's typing-latency reads, was
+    still to do at 16:00Z, so its next row would have timed the code without the fix and the goal waited a tip more."""
+    if not cur or cur.get("kind") != "tip" or not needs_mac(cur) or not newest or newest == cur.get("sha"):
+        return []
+    if last_tip_product_superseded(state):
+        return []
+    stored = state.get("part_stored") if isinstance(state.get("part_stored"), dict) else {}
+    t = parse_iso(cur.get("started_at")) if cur.get("started_at") else None
+    out = []
+    for name in cur.get("parts_todo") or []:
+        part = PART_BY_NAME.get(name, {})
+        if not (part.get("goal") and part.get("product")) or is_linux_part(name):
+            continue
+        e = stored.get(name)
+        at = parse_iso(e.get("at")) if isinstance(e, dict) else None
+        due = not at or not t or hours_between(at, t) > PART_STALE_HOURS or goal_rows_missing(state, name, e)
+        if due and (changed or harness_changed)(cur["sha"], newest, part["product"]):
+            out.append(name)
+    return out
+
+
 def wants_newest(state, cur, tip, tree_ready=lambda sha: True):
     """Whether the tick looks up newest, the newer measurable tip supersede_for_unread hands the Mac to (pure but for
     goal_harness_fixed's git diff). One predicate per supersede_for_unread branch that needs a newer tip: a part
     that never produced a reading and that the tip in flight predates (unread_missing), a tip whose app build failed
     (build_failed_tip), whose app crashed at launch (launch_dead_tip), whose Mac parts wait for a tree still
     unpublished (tree_waiting), or a goal part that stored no goal row with a harness the tip fixes
-    (goal_harness_fixed). A branch missing here never fires: newest stays None.
+    (goal_harness_fixed), or a goal part not run yet whose product code the newer tip fixes (goal_product_fixed). A
+    branch missing here never fires: newest stays None.
 
     2026-11-28: cmux#65310 added the launch-dead branch to supersede_for_unread but not to this gate; it fired on tip
     cdf458ee only because unread_missing (infinite-tabs) also held there, and a launch-dead tip with every part read
@@ -1779,7 +1823,7 @@ def wants_newest(state, cur, tip, tree_ready=lambda sha: True):
         return False
     return bool(unread_missing(state, cur) or build_failed_tip(cur) or launch_dead_tip(cur)
                 or (tree_waiting(cur) and not tree_ready(cur["sha"]))
-                or goal_harness_fixed(state, cur, tip))
+                or goal_harness_fixed(state, cur, tip) or goal_product_fixed(state, cur, tip))
 
 
 def supersede_for_unread(state, t, newest, supported_parts, changed=None):
@@ -1868,6 +1912,18 @@ def supersede_for_unread(state, t, newest, supported_parts, changed=None):
         # No hold: the goal's row is what the measurement is for, and it reads nothing until a tip with the fix runs
         # the part. Once per harness fix: the next tip has it (goal_harness_fixed).
         why = f"{', '.join(fixed)} stored no goal row with a harness {newest[:12]} fixes"
+        for name in [p for p in cur["parts_todo"] if not is_linux_part(p)]:
+            cur["parts"][name] = {"state": "superseded", "reason": why}
+            cur["parts_todo"].remove(name)
+        cur.pop("host_asked_since", None)
+        end_yield(cur, t)
+        cur["superseded"] = {"by": newest, "why": why, "at": iso(t)}
+        return why
+    product = [p for p in goal_product_fixed(state, cur, newest, changed) if p in supported_parts(newest)]
+    if product:
+        # No hold, as for a harness fix: the goal's row is what the measurement is for, and the part has not run, so
+        # nothing done is lost. Once in a row (last_tip_product_superseded).
+        why = f"{', '.join(product)} {PRODUCT_FIX_MARK} at {newest[:12]}"
         for name in [p for p in cur["parts_todo"] if not is_linux_part(p)]:
             cur["parts"][name] = {"state": "superseded", "reason": why}
             cur["parts_todo"].remove(name)
@@ -5987,6 +6043,13 @@ def side_linux_pick(state, tip, t, controller, has_script, supported=None):
         # Oldest rows first; a part that stored none (it may read no row at all) after those. On a tie the shortest
         # job first (linux_job_minutes: its run_seconds, or the default cap): one Linux pass stores every part's rows
         # at once, and in PARTS order web-ui-god's 145-minute job went ahead of the 40-55 minute goal parts.
+        # A part's last side ask counts as its age too, so an ask that stored nothing (yielded: no idle Linux worker,
+        # or failed) goes behind the other goal parts. 2026-11-29 11:12Z-12:00Z: infinite-items was asked at every new
+        # tip (tries start again per tip), yielded each time and kept its old rows, so it stayed oldest and
+        # web-ui-orchestrator (rows from 03:33Z, at a tip before its fix) was never asked.
+        last = parse_started(ask.get("asked_at"))
+        if last and (not at or last > at):
+            at = last
         key = (0, iso(at), linux_job_minutes(name)) if at else (1, "", linux_job_minutes(name))
         if best is None or key < best[0]:
             best = (key, name)
