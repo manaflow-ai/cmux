@@ -94,6 +94,7 @@ impl SplitRespawnRequest {
                     favicon_url: None,
                     profile_id: self.profile_id,
                     owner: None,
+                    machine: None,
                 };
                 record.validate()?;
                 Ok(crate::mux::SplitRespawn::Browser(record))

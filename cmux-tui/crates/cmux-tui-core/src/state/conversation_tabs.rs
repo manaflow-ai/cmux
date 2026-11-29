@@ -116,6 +116,7 @@ impl Mux {
                 favicon_url: None,
                 profile_id: None,
                 owner: None,
+                machine: None,
             };
             let id = browser_id.as_str().to_string();
             let key = key.map(|(origin, mutation_id)| ConversationTabKey {

@@ -115,6 +115,7 @@ pub(crate) fn create_presentation_schema(transaction: &Transaction<'_>) -> anyho
          );",
     )?;
     migrate_frontend_browser_add_owner(transaction)?;
+    migrate_frontend_browser_add_machine(transaction)?;
     migrate_workspace_presentation_add_pinned(transaction)?;
     migrate_workspace_presentation_add_marked_unread(transaction)?;
     workspace_notes::migrate_workspace_presentation_add_notes(transaction)?;
@@ -136,6 +137,22 @@ fn migrate_frontend_browser_add_owner(transaction: &Transaction<'_>) -> anyhow::
         .any(|column| column == "owner");
     if !has_owner {
         transaction.execute_batch("ALTER TABLE frontend_browser_tabs ADD COLUMN owner TEXT;")?;
+    }
+    Ok(())
+}
+
+/// Add the Cloud machine a frontend browser shows (RFD 0089,
+/// `frontend-browser-machine-v1`) to registries created before the column
+/// existed (a tab of this computer: NULL).
+fn migrate_frontend_browser_add_machine(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+    let has_machine = transaction
+        .prepare("PRAGMA table_info(frontend_browser_tabs)")?
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<Result<Vec<_>, _>>()?
+        .iter()
+        .any(|column| column == "machine");
+    if !has_machine {
+        transaction.execute_batch("ALTER TABLE frontend_browser_tabs ADD COLUMN machine TEXT;")?;
     }
     Ok(())
 }
@@ -592,6 +609,12 @@ pub struct FrontendBrowserRecord {
     /// CLI. `None` for records from builds without owners.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
+    /// The Cloud machine whose pages the tab shows (RFD 0089,
+    /// `frontend-browser-machine-v1`): its `localhost` URLs are that
+    /// machine's, so a phone forwards them through `cloud.port.forward
+    /// {machine}`. `None` for a tab of this computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
 }
 
 impl FrontendBrowserRecord {
@@ -618,8 +641,25 @@ impl FrontendBrowserRecord {
         if let Some(owner) = &self.owner {
             crate::state::window_record_store::validate_key("owner", owner)?;
         }
+        if let Some(machine) = &self.machine {
+            validate_frontend_browser_machine(machine)?;
+        }
         Ok(())
     }
+}
+
+/// A Cloud machine id, as hostd's `cloud.port.forward` accepts it: 1-128
+/// ASCII letters, digits, `-` or `_`.
+pub fn validate_frontend_browser_machine(value: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !value.is_empty()
+            && value.len() <= 128
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'),
+        "bad request: machine must be 1-128 ASCII letters, digits, '-' or '_'"
+    );
+    Ok(())
 }
 
 pub fn validate_frontend_browser_url(label: &str, value: &str) -> anyhow::Result<()> {
@@ -667,7 +707,8 @@ fn read_frontend_browser(
 ) -> anyhow::Result<Option<FrontendBrowserRecord>> {
     Ok(connection
         .query_row(
-            "SELECT engine, url, title, favicon_url, profile_id, owner FROM frontend_browser_tabs
+            "SELECT engine, url, title, favicon_url, profile_id, owner, machine
+             FROM frontend_browser_tabs
              WHERE browser_id = ?1",
             [browser_id],
             |row| {
@@ -678,6 +719,7 @@ fn read_frontend_browser(
                     favicon_url: row.get(3)?,
                     profile_id: row.get(4)?,
                     owner: row.get(5)?,
+                    machine: row.get(6)?,
                 })
             },
         )
@@ -1215,8 +1257,8 @@ impl WorkspaceRegistry {
         anyhow::ensure!(!exists, "browser {browser_id} already exists");
         tx.execute(
             "INSERT INTO frontend_browser_tabs(
-               browser_id, engine, url, title, favicon_url, profile_id, owner
-             ) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+               browser_id, engine, url, title, favicon_url, profile_id, owner, machine
+             ) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 browser_id,
                 record.engine,
@@ -1224,7 +1266,8 @@ impl WorkspaceRegistry {
                 record.title,
                 record.favicon_url,
                 record.profile_id,
-                record.owner
+                record.owner,
+                record.machine
             ],
         )?;
         append_presentation_record(

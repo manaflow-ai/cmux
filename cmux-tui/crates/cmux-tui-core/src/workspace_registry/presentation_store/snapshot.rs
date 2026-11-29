@@ -71,7 +71,8 @@ impl WorkspaceRegistry {
         {
             let db = self.connection.get();
             let mut statement = db.prepare(
-                "SELECT f.browser_id, f.engine, f.url, f.title, f.favicon_url, f.profile_id, f.owner
+                "SELECT f.browser_id, f.engine, f.url, f.title, f.favicon_url, f.profile_id, f.owner,
+                        f.machine
                  FROM frontend_browser_tabs AS f
                  WHERE NOT EXISTS (
                    SELECT 1 FROM resource_browsers AS b
@@ -88,6 +89,7 @@ impl WorkspaceRegistry {
                         favicon_url: row.get(4)?,
                         profile_id: row.get(5)?,
                         owner: row.get(6)?,
+                        machine: row.get(7)?,
                     },
                 ))
             })?;

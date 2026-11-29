@@ -482,6 +482,7 @@ pub(super) fn advertised_capabilities(
         WINDOW_RECORDS_CAPABILITY,
         TERMINAL_STATE_CAPABILITY,
         FRONTEND_BROWSER_OWNER_CAPABILITY,
+        FRONTEND_BROWSER_MACHINE_CAPABILITY,
         crate::state::frontend_browser_keys::FRONTEND_BROWSER_TAB_KEYS_CAPABILITY,
         crate::launch_credential::LAUNCH_CREDENTIAL_CAPABILITY,
         crate::state::home_store::WORKSPACE_KIND_CAPABILITY,
