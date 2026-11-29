@@ -911,8 +911,11 @@ mod tests {
         };
         let command = harness_command("codex", &codex, &std::env::temp_dir(), None, None).unwrap();
         let args: Vec<_> = command.as_std().get_args().map(|arg| arg.to_string_lossy()).collect();
-        assert_eq!(args[0], "app-server");
-        assert!(args.iter().any(|arg| arg.contains("backend-api/codex")));
+        // The provider's `-c` overrides go before the subcommand (`hoist_subcommand_config`,
+        // cmux#48354), so `app-server` follows them.
+        let sub = args.iter().position(|arg| arg == "app-server").expect("app-server");
+        assert!(args[..sub].chunks(2).all(|pair| pair[0] == "-c" && pair.len() == 2), "{args:?}");
+        assert!(args[..sub].iter().any(|arg| arg.contains("backend-api/codex")), "{args:?}");
         assert!(args.iter().all(|arg| !arg.contains("fixture-chatgpt-token")));
         let env: std::collections::BTreeMap<_, _> =
             explicit_env(command.as_std()).into_iter().collect();
