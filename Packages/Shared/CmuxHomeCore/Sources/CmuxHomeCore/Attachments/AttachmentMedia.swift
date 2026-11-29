@@ -326,7 +326,7 @@ enum AttachmentMedia {
 
 #if canImport(AVFoundation)
 
-    struct Movie: @unchecked Sendable { // the poster CGImage is immutable
+    struct Movie {
         var width: Int?
         var height: Int?
         var durationMs: Int?
@@ -358,7 +358,7 @@ enum AttachmentMedia {
     }
 
 #else
-    struct Movie: Sendable {
+    struct Movie {
         var width: Int?
         var height: Int?
         var durationMs: Int?
@@ -443,7 +443,7 @@ enum AttachmentMedia {
         // into the cache, not after: the chip waits for the longer of the two, not their sum
         // (a dropped 30 s screen recording, user 2026-11-29).
         let readsMovie = mime.hasPrefix("video/") || mime.hasPrefix("audio/")
-        async let early = movieFacts(readsMovie ? fileURL : nil)
+        async let early = movieFacts(readsMovie ? fileURL : nil, poster: mime.hasPrefix("video/"))
         let (hash, cached, byteCount) = try ingest(fileURL: fileURL, root: root)
         let movie = await early
         return try await describe(cached: cached, hash: hash, byteCount: byteCount, name: name, mimeType: mime, root: root,
@@ -962,17 +962,39 @@ enum AttachmentMedia {
     static func movieWithoutLocation(_ url: URL, mimeType: String, name: String, root: URL) async throws -> URL? { nil }
 #endif
 
-    /// Media facts are best effort: a file whose media cannot be read still
-    /// sends, without a size, duration or poster.
-    /// A movie's facts, best effort (nil: none asked or unreadable).
-    private static func movieFacts(_ url: URL?) async -> Movie? {
-        guard let url else { return nil }
-        return try? await inspectMovie(url)
+    /// A movie's size, duration and poster (JPEG under the owner's cap), as plain values: what
+    /// `describe` keeps, read off any task.
+    struct MovieFacts: Sendable {
+        var width: Int?
+        var height: Int?
+        var durationMs: Int?
+        var posterJPEG: Data?
     }
 
+    /// A movie's facts, best effort (nil: none asked or unreadable). `poster`: make the poster JPEG too.
+    private static func movieFacts(_ url: URL?, poster: Bool = true) async -> MovieFacts? {
+        guard let url, let movie = try? await inspectMovie(url) else { return nil }
+        var facts = MovieFacts(width: movie.width, height: movie.height, durationMs: movie.durationMs)
+        #if canImport(AVFoundation) && canImport(ImageIO)
+        // A poster over the owner's cap is dropped: the video still sends.
+        if poster, let image = movie.poster, let data = try? jpeg(image), data.count <= HomeAttachmentPolicy.posterMaxBytes {
+            facts.posterJPEG = data
+        }
+        #endif
+        return facts
+    }
+
+    /// The facts already read, else those of `url`.
+    private static func readMovie(_ early: MovieFacts?, _ url: URL, poster: Bool) async -> MovieFacts? {
+        if let early { return early }
+        return await movieFacts(url, poster: poster)
+    }
+
+    /// Media facts are best effort: a file whose media cannot be read still
+    /// sends, without a size, duration or poster.
     /// `movie`: the movie facts already read (from the source, beside the hash); nil reads them from `cached`.
     private static func describe(cached: URL, hash: String, byteCount: Int, name: String, mimeType: String,
-                                 root: URL, movie early: Movie? = nil) async throws -> LocalAttachment {
+                                 root: URL, movie early: MovieFacts? = nil) async throws -> LocalAttachment {
         var ref = AttachmentRef(hash: hash, name: name, mimeType: mimeType, byteCount: byteCount)
         var posterURL: URL?
         var previewURL: URL?
@@ -985,19 +1007,15 @@ enum AttachmentMedia {
                 previewURL = url
             }
         } else if mimeType.hasPrefix("video/") || mimeType.hasPrefix("audio/"),
-                  let movie = early ?? (try? await inspectMovie(cached)) {
+                  let movie = await readMovie(early, cached, poster: mimeType.hasPrefix("video/")) {
             ref.width = movie.width
             ref.height = movie.height
             ref.durationMs = movie.durationMs
-            #if canImport(AVFoundation) && canImport(ImageIO)
-            // A poster over the owner's cap is dropped: the video still sends.
-            if mimeType.hasPrefix("video/"), let poster = movie.poster, let posterData = try? jpeg(poster),
-               posterData.count <= HomeAttachmentPolicy.posterMaxBytes {
+            if mimeType.hasPrefix("video/"), let posterData = movie.posterJPEG {
                 let (posterHash, url) = try ingest(data: posterData, fileExtension: "jpg", root: root)
                 ref.poster = AttachmentPoster(hash: posterHash, mimeType: "image/jpeg", byteCount: posterData.count)
                 posterURL = url
             }
-            #endif
         }
         return LocalAttachment(ref: HomeAttachmentPolicy.normalized(ref), fileURL: cached, posterURL: posterURL,
                                previewURL: previewURL)
