@@ -25,7 +25,7 @@ def key(attempt="1"):
 def dispatch(jobs, out=(0, RECEIPT + "\n"), env=None, detaches=True, step=STEP):
     seen = []
 
-    def stream(cmd, tag):
+    def stream(cmd, tag, env=None):
         seen.append(cmd)
         return out
     env = {"IOS_VERIFY_DETACH": "1", "IOS_VERIFY_QUEUE_TIMEOUT_S": "3600"} if env is None else env
