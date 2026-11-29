@@ -439,3 +439,56 @@ async fn a_peer_reads_a_preview_masked_even_where_the_cut_splits_a_secret() {
     }
     hub.shutdown_all().await;
 }
+
+/// Any read of a cold-archived chat brings its log back (a large one: seconds of decode, hash
+/// and sync), from whichever task asked: an append, a history page, a scan. On the daemon's
+/// multi-thread runtime that work hands the worker's other tasks to another thread first, so a
+/// runtime with one worker keeps running them meanwhile (RFD 0124 R2).
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn a_read_that_brings_a_chat_back_holds_no_runtime_worker() {
+    use crate::store::REHYDRATE_PAUSES;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let root = Root(std::env::temp_dir().join(format!("acpmux-cold-hub-{}", uuid::Uuid::now_v7())));
+    let old = format!("old-{}", uuid::Uuid::now_v7());
+    let mut cfg = Config::default();
+    cfg.store.mode = StoreMode::Local;
+    {
+        let store = crate::store::open(&cfg.store, &root.0).unwrap();
+        chat(&*store, &old, 2, 2);
+        store.flush().unwrap();
+    }
+    let (_, hub) = open(&root.0);
+    hub.cold_archive_request(hub.resolve(&old).unwrap(), true).await.unwrap();
+    assert!(hub.store.is_cold(&old), "the chat is archived");
+
+    // A task that counts every 5 ms it gets to run, and a pause that stands in a large
+    // archive's decode, counting how often that task ran meanwhile.
+    let ticks = Arc::new(AtomicU64::new(0));
+    let t = ticks.clone();
+    let ticker = tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            t.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    let ran = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (t, r) = (ticks.clone(), ran.clone());
+    let pause = move || {
+        let before = t.load(Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        r.lock().unwrap().push(t.load(Ordering::SeqCst) - before);
+    };
+    REHYDRATE_PAUSES.lock().unwrap().insert(old.clone(), Arc::new(pause));
+    // The read runs as a task on the one worker; the test's own body is not a worker.
+    let (h, id) = (hub.clone(), old.clone());
+    let read = tokio::spawn(async move { h.events(&id, 0, 100).map(|e| e.len()) }).await;
+    REHYDRATE_PAUSES.lock().unwrap().remove(&old);
+    ticker.abort();
+    assert_eq!(read.unwrap().unwrap(), 4, "the read found the chat's records");
+    let ran = ran.lock().unwrap().clone();
+    assert!(!ran.is_empty(), "the read brought the cold chat back");
+    assert!(
+        ran.iter().all(|&n| n > 0),
+        "the runtime ran no task while a cold chat came back: {ran:?}"
+    );
+}
