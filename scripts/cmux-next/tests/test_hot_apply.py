@@ -2408,6 +2408,10 @@ class AppCommitOnAShallowSource(unittest.TestCase):
         self.assertEqual(git(self.clone, "rev-parse", "--is-shallow-repository"), "true")
         # GitHub 403s the office IP: the origin is unreachable.
         git(self.clone, "remote", "set-url", "origin", str(self.tmp / "unreachable"))
+        # Nor is the public repository: no test reaches GitHub.
+        patcher = mock.patch.dict(os.environ, {"CMUX_PUBLIC_REPO_URL": str(self.tmp / "unreachable-public")})
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.app = self.tmp / "cmux NIGHTLY.app"
         (self.app / "Contents/Resources/bin").mkdir(parents=True)
         with open(self.app / "Contents/Info.plist", "wb") as handle:
@@ -2444,6 +2448,14 @@ class AppCommitOnAShallowSource(unittest.TestCase):
         subprocess.run(["git", "-C", str(self.clone), "remote", "set-url", "origin",
                         f"file://{self.tmp / 'upstream'}"], check=True)
         found = self.hot.resolve_app_commit(self.app, self.clone)
+        self.assertEqual((found["commit"], found["via"]), (self.nightly, "fetch"))
+
+    def test_a_source_with_no_origin_fetches_the_branch_from_the_public_repository(self):
+        """Step cf62c1fe (2026-11-29): the look's source had no origin remote, `fetch origin` failed, and the
+        look died on "UPL cannot fetch 90570a1"."""
+        subprocess.run(["git", "-C", str(self.clone), "remote", "remove", "origin"], check=True)
+        with mock.patch.dict(os.environ, {"CMUX_PUBLIC_REPO_URL": f"file://{self.tmp / 'upstream'}"}):
+            found = self.hot.resolve_app_commit(self.app, self.clone)
         self.assertEqual((found["commit"], found["via"]), (self.nightly, "fetch"))
 
     def test_the_cli_prints_it_for_shell_callers(self):
