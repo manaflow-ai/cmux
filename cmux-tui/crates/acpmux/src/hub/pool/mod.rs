@@ -52,6 +52,7 @@ pub(crate) mod policy;
 mod reaper;
 mod reserved;
 mod spare;
+mod spare_guard;
 mod start;
 pub(crate) use breaker::status_line as breaker_status_line;
 use held::{TapSlot, holding_inbound, holding_tap};
@@ -127,6 +128,9 @@ pub(crate) struct PoolState {
     /// A spare a person request wanted was refused (pool off, over the RSS cap, no spec): the
     /// next person request tries again only after this.
     spare_presence_retry_at: StdMutex<Option<std::time::Instant>>,
+    /// Holds spares the RSS cap ended, refuses spares that would not fit, and rate limits the
+    /// spare starts the daemon makes on its own (`spare_guard.rs`).
+    spare_guard: StdMutex<spare_guard::SpareGuard>,
     /// The one budget every background start spends (`breaker.rs`).
     breaker: StdMutex<breaker::StartBreaker>,
 }
@@ -155,6 +159,7 @@ impl PoolState {
             spare_presence_busy: AtomicBool::new(false),
             breaker: StdMutex::new(breaker::StartBreaker::default()),
             spare_presence_retry_at: StdMutex::new(None),
+            spare_guard: StdMutex::new(Default::default()),
         }
     }
 }
@@ -267,7 +272,9 @@ pub struct PrewarmRequest {
 /// The parts of a coming `session/new` a hint names beyond its harness and folder: the model it
 /// pins (`_meta.acpmux.model`), its workspace (`_meta.acpmux.workspaceId`) and the owner's Cloud
 /// credential (`_meta.acpmux.credentials`, this machine's own socket only). Hints carrying
-/// API keys or Claude setup tokens are declined. Other credentialed entries only live as long as the hint.
+/// API keys or Claude tokens are declined unless the credential names its owner's connection
+/// binding, which a withdrawal reaches (`pool_withdraw_bindings`); endpoint credentials always
+/// are. Other credentialed entries only live as long as the hint.
 #[derive(Debug, Clone, Default)]
 pub struct PrewarmShape {
     pub model: Option<String>,
@@ -553,6 +560,7 @@ impl Hub {
             ),
             model,
             effort,
+            binding: credential.and_then(|c| c.connection()).map(str::to_owned),
         };
         Ok(PoolSpec { key, spawn, draft: draft.clone(), answer })
     }
@@ -663,11 +671,16 @@ impl Hub {
         if req.release {
             return Ok(self.pool_release(req).await);
         }
-        // Cloud opt-out and Disconnect reach bound sessions. Keep these hints out of the pool.
+        // Cloud opt-out and Disconnect reach bound sessions and, by the key's `binding`, the
+        // entries warmed for them (`pool_withdraw_bindings`). A key or token with no binding has
+        // nothing for a withdrawal to reach, and an endpoint credential is checked at launch:
+        // both stay out of the pool, as Gemini and Grok credentials do.
         if req.shape.credential.as_ref().is_some_and(|credential| {
+            let secret =
+                credential.key_provider().is_some() || credential.uses_claude_subscription_token();
             matches!(credential.family(), CredentialFamily::Gemini | CredentialFamily::Grok)
-                || credential.key_provider().is_some()
-                || credential.uses_claude_subscription_token()
+                || credential.check_launch_destination().is_err()
+                || (secret && credential.connection().is_none())
         }) {
             return Ok(json!({"accepted": false}));
         }
@@ -706,13 +719,13 @@ impl Hub {
             let spec = hub.pool_spec_in(harness, preset, cwd, None, &shape).await?;
             if trust_gate && let Some(paths) = hub.trust_gate() {
                 let folder = spec.draft.cwd.to_string_lossy().into_owned();
-                let family =
-                    spec.draft.family.clone().unwrap_or_else(|| spec.draft.harness.clone());
-                if !hub.folder_trusted_cwd(paths, folder, family, trust_web).await {
-                    return Err(RpcError::invalid_params(
-                        "trust.pending: answer the trust question for the folder first",
-                    )
-                    .with_data(json!({"reason": "trust.pending"})));
+                // Claude for a claude-stdio launcher (cmux#66062); the refusal names the folder.
+                let family = hub.session_trust_family(&spec.draft).await;
+                if !hub.folder_trusted_cwd(paths, folder.clone(), family, trust_web).await {
+                    return Err(RpcError::invalid_params(format!(
+                        "trust.pending: answer the trust question for the folder first ({folder})"
+                    ))
+                    .with_data(json!({"reason": "trust.pending", "cwd": folder})));
                 }
             }
             let key = spec.key.clone();
@@ -851,8 +864,9 @@ impl Hub {
             tokio::task::spawn_blocking(move || pids.into_iter().map(|p| (p, probe(p))).collect())
                 .await
                 .unwrap_or_default();
-        let evicted = {
+        let (evicted, held) = {
             let mut pool = lock(&self.pool.pool);
+            let mut guard = lock(&self.pool.spare_guard);
             for p in pool.ready_mut() {
                 if let Some(rss) = measured.get(&p.record.host_pid) {
                     p.rss = *rss;
@@ -866,17 +880,29 @@ impl Hub {
             let evicted = pool.enforce_cap(cap, |p| p.rss);
             // A session over the cap on its own would only start again.
             let mut oversize = lock(&self.pool.oversize);
-            for v in &evicted {
+            let mut held = Vec::new();
+            for (v, spare) in &evicted {
                 if v.rss > cap {
                     oversize.insert(v.key.clone());
                 }
+                // Ended by the cap, a spare is held as if it idled out: nothing starts it again
+                // on its own until the person uses its harness again (`spare_guard.rs`).
+                if *spare && guard.evicted_by_cap(&v.key.harness) {
+                    held.push(v.key.harness.clone());
+                }
             }
-            evicted
+            (evicted.into_iter().map(|(v, _)| v).collect::<Vec<_>>(), held)
         };
         if !evicted.is_empty() {
             tracing::info!(
                 count = evicted.len(),
                 "session pool over its RSS cap; oldest entries end"
+            );
+        }
+        for harness in held {
+            tracing::info!(
+                %harness,
+                "the RSS cap ended this spare; it starts again when the person uses the harness"
             );
         }
         self.pool_end_unused(evicted);
@@ -1288,6 +1314,26 @@ impl Hub {
                 Err(e) => tracing::debug!("last-used harness not poolable: {}", e.message),
             }
         });
+    }
+
+    /// The owner withdrew these connection bindings (`agent/credentials.update`): every entry
+    /// warmed with one ends, ready or warming, and so does one a `session/new` claimed but has
+    /// not taken. A hint still in its debounce is superseded, so it never starts with a binding
+    /// withdrawn meanwhile (another pending hint only starts cold).
+    pub(crate) fn pool_withdraw_bindings(&self, bindings: &std::collections::BTreeSet<&str>) {
+        if bindings.is_empty() {
+            return;
+        }
+        let bound = |key: &PoolKey| key.binding.as_deref().is_some_and(|b| bindings.contains(b));
+        self.pool.hint_gen.fetch_add(1, Ordering::SeqCst);
+        let mut ended = lock(&self.pool.pool).remove_keys(bound);
+        {
+            let mut claimed = lock(&self.pool.claimed);
+            let ids: Vec<String> =
+                claimed.iter().filter(|(_, p)| bound(&p.key)).map(|(id, _)| id.clone()).collect();
+            ended.extend(ids.iter().filter_map(|id| claimed.remove(id)));
+        }
+        self.pool_discard(ended);
     }
 
     /// Config reload: every entry ends; none started under the old catalog

@@ -226,10 +226,13 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
             guard let display = content.value.displays.first(where: { $0.displayID == displayID }) else {
                 throw Failure(description: "ScreenCaptureKit lists no display \(displayID) for this process (\(content.value.displays.count) listed)")
             }
-            // Every on-screen window of this app on that display: page child windows and panels show as on screen.
+            // Every window of this app, on screen now or ordered out: a floating panel (the palette) is ordered out
+            // until its shortcut, and the filter is fixed at start, so an on-screen-only list never showed the
+            // palette (capture 636297df, 2026-11-29: Cmd-P opened and closed it, the movie was idle throughout).
+            // The display filter shows each listed window whenever it is on that display.
             // Never a window only the person may see (CaptureExcludedWindows: the join consent ask).
             let excluded = CaptureExcludedWindows().windowIDs
-            let own = content.value.windows.filter { $0.isOnScreen && $0.frame.intersects(display.frame) && !excluded.contains($0.windowID) }
+            let own = content.value.windows.filter { ($0.isOnScreen ? $0.frame.intersects(display.frame) : true) && !excluded.contains($0.windowID) }
             filter = SCContentFilter(display: display, including: own.isEmpty ? [target] : own)
         } else {
             filter = SCContentFilter(desktopIndependentWindow: target)

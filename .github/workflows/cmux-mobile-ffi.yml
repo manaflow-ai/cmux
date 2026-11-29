@@ -395,6 +395,21 @@ jobs:
           print("CmuxMobileFFI-Package" if "CmuxMobileFFI-Package" in schemes else "CmuxMobileFFI")
           ')"
           echo "simulator $udid, scheme $scheme"
+          # Boot the iPhone before xcodebuild does, three tries: CoreSimulator on a busy host can
+          # drop the boot ("Unable to boot the Simulator ... SimLaunchHostService: Connection
+          # invalid", exit 65 in 18 s), and xcodebuild never tries a second time. Between tries
+          # the device is shut down so the next boot starts clean.
+          booted=0
+          for try in 1 2 3; do
+            if xcrun simctl bootstatus "$udid" -b >/dev/null 2>&1; then booted=1; break; fi
+            echo "::warning::simulator $udid did not boot (try $try of 3); shutting it down and trying again"
+            xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true
+            sleep $((try * 5))
+          done
+          if [[ "$booted" != 1 ]]; then
+            echo "::error::simulator $udid did not boot in 3 tries; the host's CoreSimulator is unwell" >&2
+            exit 1
+          fi
           xcodebuild test -scheme "$scheme" -destination "id=$udid" \
             -derivedDataPath "${CMUX_DERIVED_DATA_SLOT:-$RUNNER_TEMP}/dd-sim" CODE_SIGNING_ALLOWED=NO
 
@@ -570,7 +585,8 @@ jobs:
     # The branch tip only (no `ref` input): the tag names the commit this run is for.
     if: ${{ !cancelled() && needs.apple.result == 'success' && github.ref == 'refs/heads/feat-cmux-next' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && inputs.ref == '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
-    timeout-minutes: 15
+    # The dispatch waits out a spent repository token budget (below), which resets hourly.
+    timeout-minutes: 75
     permissions:
       actions: write
     steps:
@@ -580,20 +596,42 @@ jobs:
           GH_REPO: ${{ github.repository }}
           SOURCE: ${{ needs.apple.outputs.source }}
           CHECKSUM: ${{ needs.apple.outputs.checksum }}
+          # How long to wait for the budget's reset; the job's timeout is above it.
+          WAIT_BUDGET_S: "3900"
         shell: bash
         run: |
           set -euo pipefail
-          # A shared-installation rate limit (HTTP 403/429, run 46197324033) is
-          # transient, and a base run cannot be rerun from a lane: retry it.
-          for attempt in 1 2 3 4 5 6; do
+          # GITHUB_TOKEN shares one per-repository installation budget with every other workflow. When it is spent,
+          # the dispatch answers "HTTP 403: API rate limit exceeded for installation" until the hourly reset: run
+          # 46208919101 retried for 7.5 min on a fixed back-off, gave up 30 min before the reset, and no release was
+          # published for 1e463023. So a refusal for the rate limit waits for the reset that `GET /rate_limit` names
+          # (it does not count against the limit, and a refused request spends nothing), within WAIT_BUDGET_S.
+          # Any other failure stays red at once. scripts/ci/ensure-gh-attestation.sh's gh_waiting_out_rate_limit
+          # is the same wait for steps that check the repository out (this job does not).
+          started=$(date +%s)
+          attempt=0
+          while :; do
+            attempt=$((attempt + 1))
             if out=$(gh workflow run cmux-mobile-ffi-release.yml --ref feat-cmux-next \
               -f run_id="$GITHUB_RUN_ID" -f source="$SOURCE" -f checksum="$CHECKSUM" 2>&1); then
               break
             fi
             echo "$out" >&2
-            if [ "$attempt" = 6 ] || ! grep -qE 'HTTP (403|429|5[0-9][0-9])|rate limit' <<<"$out"; then
+            if ! grep -qiE 'HTTP (403|429|5[0-9][0-9])|rate limit' <<<"$out"; then
               exit 1
             fi
-            sleep $((attempt * 30))
+            now=$(date +%s)
+            reset=$(gh api rate_limit --jq '.resources.core.reset' 2>/dev/null || true)
+            if [[ "$reset" =~ ^[0-9]+$ && "$reset" -gt "$now" ]] && grep -qiE 'rate limit' <<<"$out"; then
+              wait=$((reset - now + 5))
+            else
+              wait=$(( attempt * 30 > 300 ? 300 : attempt * 30 ))
+            fi
+            if (( now + wait - started > WAIT_BUDGET_S )); then
+              echo "::error::the dispatch stayed refused (attempt $attempt); the next try is ${wait}s away, past the ${WAIT_BUDGET_S}s wait" >&2
+              exit 1
+            fi
+            echo "::notice::the dispatch was refused (attempt $attempt); trying again in ${wait}s" >&2
+            sleep "$wait"
           done
-          echo "dispatched cmux-mobile-ffi-release.yml for ${SOURCE:0:12} (checksum $CHECKSUM)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "dispatched cmux-mobile-ffi-release.yml for ${SOURCE:0:12} (checksum $CHECKSUM), attempt $attempt" | tee -a "$GITHUB_STEP_SUMMARY"
