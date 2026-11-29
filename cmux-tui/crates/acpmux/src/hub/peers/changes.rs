@@ -39,7 +39,7 @@ pub(in crate::hub) struct SessionChange {
     /// with it (`earlier` on the wire, `server/session_patch.rs` `EARLIER_KINDS`) (`kind`,
     /// `seq`), in the order they came: announced with this row, never built or put in the table
     /// themselves.
-    earlier: Vec<(String, u64)>,
+    pub(in crate::hub) earlier: Vec<(String, u64)>,
 }
 
 impl SessionChange {
