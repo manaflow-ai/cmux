@@ -31,7 +31,10 @@ import type { TypingLoadOptions } from "./typingLoadDebug";
 // automation and captures. `acpLog` and `acpLogExport` read the pane's ACP
 // wire log (wire.ts), which is always kept.
 
-export type FlingOptions = { nominal_ms?: number; wait?: boolean };
+/// `distance_px` caps how far the fling travels from the bottom (default: to the top of what is loaded), so two
+/// chats of different lengths fling at the same speed: one flung bottom-to-top in the same seconds moves as many
+/// viewports a frame as it is long, and its frames measure the speed, not the chat.
+export type FlingOptions = { nominal_ms?: number; wait?: boolean; distance_px?: number };
 
 export type AcpmuxDebug = {
   /// Replaces the transcript with `count` synthetic rows, with the worked turn of
@@ -57,6 +60,8 @@ export type AcpmuxDebug = {
   tickWatch(options?: { stop?: boolean; nominal_ms?: number }): Record<string, unknown>;
   agentLatency(): Record<string, unknown>;
   typingStats(): Record<string, unknown>;
+  /// How many typing samples are held now (cheap: no copy), so a bench can wait for its last key's sample.
+  typingKeys(): number;
   /** Clears the typing samples; with `draft` N, first types N characters at the prompt's end, so the measured
    *  keys go into a long prompt (one paragraph of words; `chars` is what the prompt then holds). */
   resetTyping(draft?: number): Promise<Record<string, unknown>>;
@@ -321,7 +326,9 @@ export function createAcpmuxDebug(
             : Math.max(1, median(warmup.slice(1).map((time, index) => time - warmup[index])));
         scroller.scrollTop = scroller.scrollHeight;
         const from = scroller.scrollTop;
-        geometry = { distance: from, viewport: scroller.clientHeight };
+        const cap = options.distance_px;
+        const distance = cap !== undefined && cap > 0 ? Math.min(from, cap) : from;
+        geometry = { distance, viewport: scroller.clientHeight };
         acpmuxPerf.resetFrames();
         await new Promise<void>((resolve) => {
           let start: number | undefined;
@@ -330,7 +337,7 @@ export function createAcpmuxDebug(
             start ??= now;
             timestamps.push(now);
             const progress = Math.min(1, (now - start) / duration);
-            scroller.scrollTop = from * (1 - progress);
+            scroller.scrollTop = from - distance * progress;
             announceScroll(scroller);
             acpmuxPerf.markFrame(
               now,
@@ -382,6 +389,10 @@ export function createAcpmuxDebug(
         epoch_clock_error_ms: Date.now() - (performance.timeOrigin + performance.now()),
         native_posts: takeNativePosts(),
       };
+    },
+
+    typingKeys() {
+      return acpmuxPerf.typing.length;
     },
 
     async resetTyping(draft = 0) {

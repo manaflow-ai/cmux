@@ -899,15 +899,27 @@ pub(in crate::cli) fn acp_json(
         .map_err(|e| error("acpmux.unreachable", &format!("cannot find cmux: {e}"), true))?;
     let mut command = Command::new(exe);
     command.arg0("cmux");
-    run_acp(acp_command(command, words), words, stdin, limit)
+    run_acp(acp_command(command, words, None), words, stdin, limit)
 }
 
 /// `command` (this binary, in production) as `… acp WORDS`, with no cmux credential in its
 /// environment: an acpmux daemon `cmux acp` auto-starts, and the harnesses it runs, would keep
 /// them for their lifetime ([`crate::devices::CREDENTIAL_ENV`], the list every `cmux` child
 /// is started without).
-pub(in crate::cli) fn acp_command(mut command: Command, words: &[&str]) -> Command {
+///
+/// `socket` is the acpmux it reaches: a chat verb passes the app's own (`chat::app_acpmux`), as
+/// `chat new` reaches it. Without it, `cmux acp` derives a home from `$HOME`; under a HOME that is
+/// not the app's (a CI step's, a copy of the app's) that is another acpmux, which `session place`
+/// then starts and fails to (`Permission denied`), and the chat the app shows is never moved.
+pub(in crate::cli) fn acp_command(
+    mut command: Command,
+    words: &[&str],
+    socket: Option<&std::path::Path>,
+) -> Command {
     command.arg("acp").args(words);
+    if let Some(socket) = socket {
+        command.env("ACPMUX_SOCKET", socket);
+    }
     for name in crate::devices::CREDENTIAL_ENV {
         command.env_remove(name);
     }
