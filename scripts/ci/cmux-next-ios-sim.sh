@@ -195,6 +195,12 @@
 #           -cmux-mobile-web-pane) against the rig Mac's acpmux; passes when the
 #           page loads, acpmux answers its connection and the pane draws its
 #           composer (screens/web-pane.png, the times in SUMMARY.md).
+#           terminal (in place of the theme, upload, attach and restart legs): the
+#           phone driving the paired Mac's real terminal (DEBUG live-terminal demo,
+#           composer typed by AXe, key bar ^C): echo round trip, a 5000-line burst,
+#           less on the alternate screen, Ctrl-C, output printed while the phone is
+#           gone shown after its relaunch, input after it; each step checked on the
+#           phone's screen rows and on the Mac (the iOS E2E workflow's mac-ios-e2e).
 #   open-live [runs=N]   (also `pair-e2e open-live=N`, `shots open-live=N`)
 #           pair-e2e, then one Claude chat on the paired Mac and N (5-20, default 5)
 #           launches of the phone into it (CMUX_MOBILE_OPEN_URL=cmux://tab/ID): launch
@@ -465,13 +471,14 @@ if [[ "$mode" == pair-e2e && $# -gt 1 ]]; then
         pair_upload+=(--upload-wait "$n") ;;
       upload-random) pair_upload+=(--upload-random) ;;
       webpane|webpane=1) pair_upload+=(--web-pane) ;;
+      terminal) pair_upload+=(--terminal) ;;
       upload-relay) pair_upload+=(--upload-relay-only) ;;
       upload-block-udp) pair_upload+=(--upload-block-udp) ;;
       reconnect-drops=*)
         n="${word#reconnect-drops=}"
         [[ "$n" =~ ^[1-9][0-9]{0,2}(,[1-9][0-9]{0,2}){0,3}$ ]] || { echo "cmux-next-ios-sim.sh: reconnect-drops= wants up to 4 comma-separated seconds (1-999), got '$n'" >&2; exit 2; }
         pair_upload+=(--reconnect-drops "$n") ;;
-      *) echo "cmux-next-ios-sim.sh: pair-e2e takes upload-mb=N, upload-wait=S, upload-random, upload-relay, upload-block-udp, reconnect-drops=S,S and webpane, got '$word'" >&2; exit 2 ;;
+      *) echo "cmux-next-ios-sim.sh: pair-e2e takes upload-mb=N, upload-wait=S, upload-random, upload-relay, upload-block-udp, reconnect-drops=S,S, webpane and terminal, got '$word'" >&2; exit 2 ;;
     esac
   done
 fi
