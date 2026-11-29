@@ -65,8 +65,9 @@ use std::time::Instant;
 
 /// First-attach announcement payload: (transport, name, kind).
 pub(super) type ClientAnnouncement = (String, Option<String>, Option<String>);
-/// Size-report update payload: (changed, name, kind, previous size).
-pub(crate) type ClientSizeUpdate = (bool, Option<String>, Option<String>, Option<(u16, u16)>);
+// The size-report payload lives with the sizing state below `server`, so `Mux` names no server
+// type for it.
+pub(crate) use crate::mux::ClientSizeUpdate;
 pub(super) const RETIRED_VIEW_LEASE_CAPACITY: usize = 1024;
 
 #[derive(Clone, Copy)]

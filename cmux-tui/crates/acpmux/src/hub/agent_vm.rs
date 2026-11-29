@@ -83,7 +83,7 @@ pub(crate) fn registry_agent_vm(name: &str, url: &str) -> bool {
 }
 
 /// The fleet registry as read now, for a caller that asks about many peers at once.
-pub(crate) fn registry_now() -> Option<Value> {
+pub(crate) fn registry_now() -> Option<std::sync::Arc<Value>> {
     let (source, set) = super::admission::registry_source();
     if source.as_os_str().is_empty() {
         return None;

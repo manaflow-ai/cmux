@@ -340,10 +340,12 @@ export const withCommit = (response: Response, env: Pick<Env, "COMMIT_SHA">): Re
 /** The operator read of the provider create queue (handlers/create-queue-read.ts); platform-wide service keys only. */
 const readCreateQueue = (request: Request, env: Env): Promise<Response> => {
   const namespace = env.TENANT_LIMITS;
+  const queue = () => namespace.get(namespace.idFromName(PROVIDER_CREATE_QUEUE_NAME));
   return handleCreateQueueRead(request, {
     serviceKeys: parseServiceKeys(env.CMUX_VM_SERVICE_KEYS).keys,
     settings: parseCreateAdmission(env.PROVIDER_CREATE_CONCURRENCY, env.PROVIDER_CREATE_QUEUE_WAIT_MS),
-    read: () => namespace.get(namespace.idFromName(PROVIDER_CREATE_QUEUE_NAME)).readCreateQueue(),
+    read: () => queue().readCreateQueue(),
+    addresses: () => queue().addressCensus(),
     now: () => Date.now(),
   });
 };
