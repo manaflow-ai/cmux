@@ -368,19 +368,28 @@ pub(crate) async fn build_ready<T, E>(
     explicit: impl Fn(&T) -> Vec<(String, Option<String>)>,
     refuse: impl Fn(String) -> E,
 ) -> Result<T, E> {
+    build_ready_async(plan, || std::future::ready(build()), explicit, refuse).await
+}
+
+pub(crate) async fn build_ready_async<T, E, F: std::future::Future<Output = Result<T, E>>>(
+    plan: &mut ChildEnv<'_>,
+    mut build: impl FnMut() -> F,
+    explicit: impl Fn(&T) -> Vec<(String, Option<String>)>,
+    refuse: impl Fn(String) -> E,
+) -> Result<T, E> {
     let deadline = tokio::time::Instant::now() + TIMEOUT;
     // Twice at most: a build that failed on a missing reference has no plan
     // until the reference is here.
     for _ in 0..2 {
         let reads = READS.load(Ordering::SeqCst);
-        let built = build();
+        let built = build().await;
         plan.explicit = built.as_ref().ok().map(&explicit);
         let waited = await_child_env(plan, deadline).await.map_err(&refuse)?;
         if !waited && READS.load(Ordering::SeqCst) == reads {
             return built;
         }
     }
-    build()
+    build().await
 }
 
 /// `build_ready` from synchronous code (a sign-in check on a blocking
@@ -1080,9 +1089,9 @@ fn extra_prefix(key: &str) -> bool {
 
 /// Login keys the daemon itself reads (routing and installation discovery), passed to a child only
 /// when the allow-list passes them.
-const INTERNAL: [&str; 5] = [
+const INTERNAL: [&str; 4] = [
+    // The daemon's own routing and install keys (the CodeRouter route key is gone).
     "SUBROUTER_URL",
-    "ACPMUX_CODEROUTER_CLAUDE_ROUTE",
     "BUN_INSTALL_GLOBAL_DIR",
     "BUN_INSTALL_BIN",
     "XDG_CONFIG_HOME",
