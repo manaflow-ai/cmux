@@ -41,7 +41,10 @@ env:
 jobs:
   drop-gate:
     name: screen share recovers after 10 s and 60 s drops
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    # A pool runner, never Freestyle: `cmux-has-netem` is on every pool VM and on no fsr-* VM, whose 6.1 kernel has no
+    # sch_netem (docs/ci/cmux-next-workflow-notes.md#note-206). On bare cmux-linux, runs 46199228282 and 46208978674
+    # started on fsr-* VMs and failed at `tc qdisc replace ... netem` (exit 2) before any drop; the pool runs passed.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-has-netem"]') }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
