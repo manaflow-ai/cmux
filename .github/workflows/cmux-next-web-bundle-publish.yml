@@ -59,6 +59,8 @@ on:
       - "web/services/upstreamError.ts"
       - "Resources/markdown-viewer/viewer-navigation.js"
       - "clients/ts/cloud/src/generated.ts"
+      # The upstream-error vocabulary the failure card reads (failureCopy.ts, #62023).
+      - "web/services/upstreamError.ts"
       - "config/vite-plus/**"
       - "schemas/sync-motion/**"
       - "schemas/agent-pane/**"
