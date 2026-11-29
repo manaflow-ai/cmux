@@ -226,6 +226,9 @@ impl VisitStore {
         if !summed {
             transaction.execute_batch(URL_STATS_BUILD_SQL)?;
         }
+        // Rows an older daemon's write left stale: sum them here, once, so a profile only read
+        // after this open answers `summaries` by the last-visit index, not the in-place sum.
+        settle_url_stats(&transaction)?;
         if !indexed {
             // A log from before the index: index the text it has; `fill_search` below writes the
             // rest through the update trigger.
@@ -295,14 +298,21 @@ impl VisitStore {
     /// Sets the title of `url`'s newest visit (titles arrive after the load).
     /// Returns the number of visits changed (0 or 1): a page that announces the title it already
     /// has changes none and writes nothing.
+    /// Opens its own transaction (as every write here does), so it errors inside a caller's.
     pub fn update_title(&self, url: &str, title: &str) -> Result<usize, HistoryError> {
-        Ok(self.connection.execute(
+        let transaction = self.connection.unchecked_transaction()?;
+        let changed = transaction.execute(
             "UPDATE visits SET title = ?1, search = ?3 WHERE id = \
              (SELECT id FROM visits WHERE url = ?2 AND actor = 'person' \
               ORDER BY visit_time_ms DESC, id DESC LIMIT 1) \
              AND title IS NOT ?1",
             params![title, url, search_text(url, Some(title))],
-        )?)
+        )?;
+        if changed > 0 {
+            settle_url_stats(&transaction)?;
+        }
+        transaction.commit()?;
+        Ok(changed)
     }
 
     /// Visits newest first. Every folded token of `text` must appear in the
@@ -356,21 +366,18 @@ impl VisitStore {
     }
 
     /// One row per URL the person visited (agent visits are left out), most recent first:
-    /// `limit` rows of `url_stats` by its last-visit index, after summing its stale URLs again.
+    /// `limit` rows of `url_stats` by its last-visit index ([`URL_STATS_PAGE_SQL`]). Read-only:
+    /// rows a write left stale are summed in the query ([`URL_STATS_READ_SQL`]), not written back.
     /// The whole-log scan it replaced read every visit on each profile open (41 ms at 100k).
     pub fn summaries(&self, limit: usize) -> Result<Vec<VisitSummary>, HistoryError> {
-        if self
+        // Stale rows are rare (only an older daemon's write leaves one past its commit), and the
+        // read that sums them in place sorts the whole page: one partial-index probe picks.
+        let stale = self
             .connection
             .prepare_cached("SELECT 1 FROM url_stats WHERE stale LIMIT 1")?
-            .exists([])?
-        {
-            let transaction = self.connection.unchecked_transaction()?;
-            transaction.execute_batch(URL_STATS_RESUM_SQL)?;
-            transaction.commit()?;
-        }
-        let mut statement = self.connection.prepare_cached(
-            "SELECT url, title, visits, last_ms FROM url_stats ORDER BY last_ms DESC, url DESC LIMIT ?1",
-        )?;
+            .exists([])?;
+        let sql = if stale { URL_STATS_READ_SQL } else { URL_STATS_PAGE_SQL };
+        let mut statement = self.connection.prepare_cached(sql)?;
         let rows =
             statement.query_map(params![i64::try_from(limit).unwrap_or(i64::MAX)], |row| {
                 Ok(VisitSummary {
@@ -445,6 +452,7 @@ impl VisitStore {
             &format!("DELETE FROM visits WHERE {condition}"),
             params_from_iter(all.iter()),
         )?;
+        settle_url_stats(&transaction)?;
         transaction.commit()?;
         Ok(removed)
     }
@@ -542,6 +550,7 @@ impl VisitStore {
                 removed += delete.execute(params![id])?;
             }
         }
+        settle_url_stats(&transaction)?;
         transaction.commit()?;
         Ok(removed)
     }
@@ -575,6 +584,7 @@ impl VisitStore {
     }
 
     /// [`VisitStore::prune`] with explicit limits (tests use small ones).
+    /// Opens its own transaction (as every write here does), so it errors inside a caller's.
     pub fn prune_to(
         &self,
         now_ms: i64,
@@ -582,17 +592,21 @@ impl VisitStore {
         max_visits: usize,
     ) -> Result<usize, HistoryError> {
         let cutoff = now_ms.saturating_sub(retention_ms);
+        let transaction = self.connection.unchecked_transaction()?;
         // A backup never outlives normal history (ff, 2026-10-06).
-        self.connection
+        transaction
             .execute("DELETE FROM removed_visits WHERE visit_time_ms < ?1", params![cutoff])?;
-        let mut removed = self
-            .connection
-            .execute("DELETE FROM visits WHERE visit_time_ms < ?1", params![cutoff])?;
-        removed += self.connection.execute(
+        let mut removed =
+            transaction.execute("DELETE FROM visits WHERE visit_time_ms < ?1", params![cutoff])?;
+        removed += transaction.execute(
             "DELETE FROM visits WHERE id IN \
              (SELECT id FROM visits ORDER BY visit_time_ms DESC, id DESC LIMIT -1 OFFSET ?1)",
             params![i64::try_from(max_visits).unwrap_or(i64::MAX)],
         )?;
+        if removed > 0 {
+            settle_url_stats(&transaction)?;
+        }
+        transaction.commit()?;
         Ok(removed)
     }
 
@@ -883,8 +897,8 @@ fn move_aside(path: &Path) -> Result<(), HistoryError> {
 #[path = "visits_search.rs"]
 mod search;
 use search::{
-    INDEX_DRIVE_CAP, URL_STATS_BUILD_SQL, URL_STATS_RESUM_SQL, URL_STATS_SQL, VISITS_FTS_SQL,
-    VISITS_TAIL_SQL, VISITS_VOCAB_SQL,
+    INDEX_DRIVE_CAP, URL_STATS_BUILD_SQL, URL_STATS_PAGE_SQL, URL_STATS_READ_SQL, URL_STATS_SQL,
+    VISITS_FTS_SQL, VISITS_TAIL_SQL, VISITS_VOCAB_SQL, settle_url_stats,
 };
 
 #[cfg(test)]
