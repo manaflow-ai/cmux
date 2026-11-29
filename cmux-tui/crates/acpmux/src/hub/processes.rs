@@ -170,6 +170,18 @@ const SHRINK_AT: usize = 2 * HELD_ENDED;
 /// The seqs of the log [`Hub::fold_processes`] reads back at a time.
 pub(in crate::hub) const FOLD_WINDOW: u64 = 1 << 16;
 
+/// Gives back what a whole-log read freed once the chat's log is past [`FOLD_WINDOW`], then hands
+/// on what it read. Each of an adoption's reads parses and saves the chat's checkpoint (2.47 MB at
+/// 1G) on its own blocking thread, so glibc kept what each freed in that thread's arena: a 1G
+/// restart held three such arenas (10.0, 7.5 and 4.0 MB, none at 1M), 1.21x the 1M chat's
+/// restart peak RSS. Given back as each read ends, the next read reuses those pages.
+pub(in crate::hub) fn trim<T>(session: &Session, read: T) -> T {
+    if session.seq.load(Ordering::SeqCst) > FOLD_WINDOW {
+        crate::heap_return::return_freed();
+    }
+    read
+}
+
 /// The ended processes a table dropped ([`ProcessTable::shrink`]): what tells a lookup, a fold or
 /// a list that the answer may be in them, so it reads the whole history back from the log. Leo,
 /// 2026-11-19: "we need to be able to have infinite chats, infinitely long chats". A 4 GB chat's

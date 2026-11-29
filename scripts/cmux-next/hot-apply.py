@@ -901,7 +901,13 @@ def pins_daemon(repo: Path, commit: str, *, whole_app: bool = False) -> list[str
     daemon = sorted(set(files.get("daemon", [])))
     uncarried = []
     if whole_app:
-        uncarried = [path for kind in ("swift-live", "rebuild", "web-live") for path in files.get(kind, [])]
+        uncarried = [path for kind in ("swift-live", "rebuild") for path in files.get(kind, [])]
+        # webviews/ reaches a running NIGHTLY on the web update channel (plans/cmux-next/web-ota.md), so it
+        # floors the list only when its native interface moved (web-abi.json): such a bundle waits for an app.
+        # Web outside webviews/ has no channel and still floors it.
+        web = files.get("web-live", [])
+        web_abi_moved = WEB_ABI_PATH in web or abi_at(repo, parent) != abi_at(repo, commit)
+        uncarried.extend(path for path in web if web_abi_moved or not under(path, ["webviews"]))
         # Cargo.lock can classify as no-app even though a helper build consumes it. Include the
         # complete diff for matching explicit helper inputs, while leaving unrelated no-app files
         # out of the floor.
