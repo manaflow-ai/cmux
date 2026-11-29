@@ -47,6 +47,31 @@ struct AgentPaneCloudSetUpTests {
         #expect(Self.code(await other.needsConnectionReply("not routed", setup: CloudSetup())) == "cloud_start_failed")
     }
 
+    /// cmux#66059: the start's read of this Mac's connections came back unread on a loaded Mac, so the start went on
+    /// carrying no connection; its new machine gave the agent no model route and the start ended with "aren't routed
+    /// through the Cloud service" while `claude-token` served Claude. The planner reads once more, and a start that still
+    /// reached its machine with no connection runs again on the one that serves it now.
+    @Test func anUnreadConnectionReadIsReadAgainAndAServedAgentRunsOnItsConnection() async throws {
+        final class Reads { var count = 0 }
+        let reads = Reads()
+        let token = CloudSetup.Connection(id: "claude-token", families: ["claude"], kind: "claude-token")
+        let setup = CloudSetup(read: {
+            reads.count += 1
+            return reads.count == 1 ? .init(personal: nil, organization: nil) : .init(personal: [token], organization: [])
+        })
+        let start = try #require(AgentPaneCloudStart(params: ["task": "whats in this folder", "key": UUID().uuidString, "home": true, "harness": "claude"]))
+        let readiness = await setup.plannerReadiness(for: start)
+        #expect(readiness.choice.connectionID == "claude-token")
+        #expect(reads.count == 2)
+        // Served now: the start runs again on it; nothing served, unread, or a machine's own login: it does not.
+        #expect(await start.servedNow(setup: setup))
+        #expect(!(await start.servedNow(setup: CloudSetup(read: { .init(personal: [], organization: []) }))))
+        #expect(!(await start.servedNow(setup: CloudSetup())))
+        var held = start
+        held.usesMachineLogin = true
+        #expect(!(await held.servedNow(setup: setup)))
+    }
+
     @Test func aSetUpClickKeepsItsClickForTheStartOnceAConnectionServes() async {
         let model = AgentPaneModel(host: NoHost(), sessionId: nil)
         var starts: [AgentPaneCloudStart] = []

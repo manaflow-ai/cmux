@@ -188,6 +188,13 @@ def has_agent_account(environ=os.environ, home: str | None = None) -> bool:
 UNSIGNED_EXIT = 3  # main(): a pair-e2e would go unsigned; nothing ran and nothing is posted
 
 
+QUEUED_EXIT = 75  # main(): a step was still queued at IOS_VERIFY_QUEUE_TIMEOUT_S; it keeps its place, nothing is posted
+# cmux-ci run exits 75 when --queue-timeout passes before the step leaves the queue. Over 12 h to 01:24Z 11-29, 39
+# auto runs held a mac-gateway runner to the 150 min job timeout waiting on the simulator class (p90 queue wait
+# 273-295 min), 4657 runner-minutes; no run that verified anything took over 60 min. A queued step is no verdict:
+# a failing record would turn the cmux/ios-fast gate red for a head nothing judged, so the gate stays pending.
+
+
 STALE_TOOLING_EXIT = 4  # main(): --no-merge-base on a head older than a fix to the simulator tooling it would run
 # The simulator steps run at --ref HEAD (cmux-ci run takes one ref), so cmux-next-ios-sim.sh and the pair harness are
 # the head's copies even when this loop is the base's (cmux-next-ios-verify-auto.yml). cmux#62242 at 964d43e3 forked
@@ -294,6 +301,13 @@ def run_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "1",
     return run
 
 
+def queue_timeout(environ=os.environ) -> int | None:
+    """Seconds a step may wait in the fleet queue (IOS_VERIFY_QUEUE_TIMEOUT_S); unset or not a positive int: no
+    bound, the client waits as it always did."""
+    raw = (environ.get("IOS_VERIFY_QUEUE_TIMEOUT_S") or "").strip()
+    return int(raw) if raw.isdigit() and int(raw) > 0 else None
+
+
 def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "1") -> dict:
     cmd = ["cmux-ci", "run", "--class", "simulator", "--script", SIM_SCRIPT, "--ref", head,
            "--key", step_key(step, head, pr, strict, attempt),
@@ -314,11 +328,15 @@ def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "
               "~/.secrets/cmuxterm-dev.env (CMUX_UITEST_STACK_EMAIL/_PASSWORD)", file=sys.stderr, flush=True)
     for a in step["args"]:
         cmd += ["--arg", a]
+    wait = queue_timeout()
+    if wait:
+        cmd += ["--queue-timeout", str(wait)]
     t0 = time.monotonic()
     code, text = stream(cmd, step["name"])
     m = BROKER_ID.search(text) or STEP_ID.search(text)
     return {"name": step["name"], "mode": step["mode"], "worker": step["worker"], "args": step["args"],
-            "step": m.group(1) if m else None, "result": "pass" if code == 0 else "fail",
+            "step": m.group(1) if m else None,
+            "result": "pass" if code == 0 else "queued" if wait and code == QUEUED_EXIT else "fail",
             "exit": code, "seconds": round(time.monotonic() - t0), "tail": text.strip()[-400:]}
 
 
@@ -789,6 +807,12 @@ def main(argv: list[str] | None = None) -> int:
             futs += [pool.submit(run_script, s) for s in selection["scripts"]]
             runs = [f.result() for f in futs]
         runs += delegated(selection)
+        queued = [r["name"] for r in runs if r.get("result") == "queued"]
+        if queued:
+            print(f"ios verify: {', '.join(queued)} still queued for a simulator worker after {queue_timeout()} s; the "
+                  "step keeps its place and a rerun at this head picks it up by its key. No verdict, nothing posted: "
+                  "cmux/ios-fast stays pending", file=sys.stderr, flush=True)
+            return QUEUED_EXIT
         shots, video = [], None
         for r in runs:
             if r.get("step") and r["mode"] == "test":

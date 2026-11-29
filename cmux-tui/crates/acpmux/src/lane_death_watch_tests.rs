@@ -180,6 +180,78 @@ fn many_machines_down_at_once_are_one_outage_not_many_deaths() {
     assert_eq!(w.outage_began(), None);
 }
 
+/// cosmic-gray 2026-11-28 23:06Z: a daemon that started after one wedged for 14 h loaded
+/// every peer's rows `unreachable` with a `lastSeen` hours old, and its first pass, before
+/// the links were back, told 19 lanes on answering machines dead. A machine is down for a
+/// daemon from when it started; one still down a grace later is told.
+#[test]
+fn a_restart_does_not_read_its_cached_rows_as_dead_machines() {
+    let away = json!({"name": "lane-a", "status": "unreachable", "lastSeen": NOW - 14 * 60 * MIN,
+                      "tags": {"spawnedBy": "coord"}});
+    let failed = json!({"name": "lane-b", "status": "failed", "updatedAt": NOW - 60 * MIN,
+                        "tags": {"spawnedBy": "coord"}});
+    let mut w = Watch::default().born_at(NOW - MIN);
+    let rows = |w: &mut Watch, at: u64| {
+        w.pass([("k", "vm-1", &away), ("k2", "vm-2", &failed)], at, GRACE_MS, |_| true, |_| false)
+    };
+    // A minute after the start: the agent that failed is told, the machine is not yet.
+    let n = rows(&mut w, NOW);
+    assert_eq!(n.iter().map(|n| n.key.as_str()).collect::<Vec<_>>(), ["k2"]);
+    w.told(&n[0]);
+    assert!(rows(&mut w, NOW + 8 * MIN).is_empty());
+    // Still down a grace after the start: a dead machine, with its real `lastSeen`.
+    let n = rows(&mut w, NOW + 9 * MIN);
+    assert_eq!(n.len(), 1);
+    assert_eq!(n[0].dead.since_ms, NOW - 14 * 60 * MIN);
+    assert!(n[0].dead.host_down);
+    // A watch with no start set reads `lastSeen` as before.
+    assert_eq!(
+        Watch::default().pass([("k", "vm-1", &away)], NOW, GRACE_MS, |_| true, |_| false).len(),
+        1
+    );
+}
+
+/// hetzner-2 2026-11-28 02:28Z to 07:57Z: two `disconnected` lanes whose `updatedAt` moved
+/// were told to their starter every minute (649 notices). A row that stays dead is one death,
+/// told once and counted once; it lives again and dies again for a second.
+#[test]
+fn a_dead_row_whose_time_moves_is_one_death() {
+    let dead = |at: u64| {
+        json!({"name": "lane-a", "status": "disconnected", "updatedAt": at,
+               "tags": {"spawnedBy": "coord"}})
+    };
+    let alive = json!({"name": "lane-a", "status": "idle", "tags": {"spawnedBy": "coord"}});
+    let mut w = Watch::new(MAX_DEATHS);
+    let n = w.pass([("k", "vm-1", &dead(NOW))], NOW, GRACE_MS, |_| true, |_| false);
+    assert_eq!(n.len(), 1);
+    w.told(&n[0]);
+    for i in 1..10u64 {
+        let at = NOW + i * MIN;
+        let again = w.pass([("k", "vm-1", &dead(at))], at, GRACE_MS, |_| true, |_| false);
+        assert!(again.is_empty(), "pass {i}: {again:?}");
+    }
+    // Not yet told: the retry carries the first `since`, so its prompt id is the same.
+    let mut w2 = Watch::new(MAX_DEATHS);
+    let first = w2.pass([("k", "vm-1", &dead(NOW))], NOW, GRACE_MS, |_| true, |_| false);
+    let retry =
+        w2.pass([("k", "vm-1", &dead(NOW + MIN))], NOW + MIN, GRACE_MS, |_| true, |_| false);
+    assert_eq!(first[0].prompt_id(), retry[0].prompt_id());
+    assert_eq!(retry[0].deaths, 1, "one death, not one a move");
+    // Alive, then dead again: the second death is told.
+    assert!(
+        w.pass([("k", "vm-1", &alive)], NOW + 11 * MIN, GRACE_MS, |_| true, |_| false).is_empty()
+    );
+    let n = w.pass(
+        [("k", "vm-1", &dead(NOW + 12 * MIN))],
+        NOW + 12 * MIN,
+        GRACE_MS,
+        |_| true,
+        |_| false,
+    );
+    assert_eq!(n.len(), 1);
+    assert_eq!(n[0].deaths, 2);
+}
+
 #[test]
 fn a_machine_down_within_the_grace_asks_it_to_start() {
     let dead =
