@@ -643,14 +643,20 @@ async fn punch_pair_side() {
         let _guard = nonce
             .map(|n| punches.claim_nonce(n, if dial { Claim::Dial(tx) } else { Claim::Answer }));
         // The listener: claimed, a dial's connection goes to its punch and an answer's is the
-        // responder's; legacy, every accepted connection is the responder's.
-        let serving = {
-            let punches = punches.clone();
+        // responder's; legacy, every accepted connection is the responder's. As the carrier's
+        // listener hands each to Incoming, it keeps accepting: every responder end goes to `ends`.
+        let (ends_tx, mut ends) =
+            tokio::sync::mpsc::unbounded_channel::<(TcpStream, &'static str)>();
+        {
+            let (punches, ends_tx) = (punches.clone(), ends_tx.clone());
             tokio::spawn(async move {
                 while let Ok(Ok((mut tcp, _))) =
                     tokio::time::timeout(Duration::from_secs(5), listener.accept()).await
                 {
-                    let Some(n) = nonce else { return Some(tcp) };
+                    let Some(n) = nonce else {
+                        let _ = ends_tx.send((tcp, "accepted"));
+                        continue;
+                    };
                     if preamble_accepted(&tcp).await != Some(n) {
                         continue;
                     }
@@ -661,80 +667,88 @@ async fn punch_pair_side() {
                     match claimed {
                         Claimed::Dial(tx) => {
                             let _ = tx.send((tcp, toward_any()));
-                            return None;
                         }
-                        Claimed::Answer => return Some(tcp),
+                        Claimed::Answer => {
+                            let _ = ends_tx.send((tcp, "accepted"));
+                        }
                     }
                 }
-                None
-            })
-        };
+            });
+        }
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_secs_f64();
         tokio::time::sleep(Duration::from_secs_f64((start - now).max(0.0))).await;
         let opened = open_toward(port, &toward, PUNCH_WINDOW, nonce);
-        // Dial: the initiator's end is its own connect or, claimed, the far side's handed over.
-        // Answer: its own connect or the listener's responder end.
-        let (end, how) = if dial {
+        // Dial: the initiator's end is its own connect or, claimed, the far side's handed over,
+        // as `punch` picks it. Answer: as serve_offer and the listener do, every end it gets
+        // (its own connect and each accepted one) is a responder; the punch met when the
+        // initiator's end is one of them.
+        let (met, how) = if dial {
+            drop(ends_tx);
             let (end, how) = tokio::select! {
                 o = opened => (o.map(|(t, _)| t), "connect"),
                 h = &mut rx, if claim => (h.ok().map(|(t, _)| t), "handed"),
             };
-            match end {
+            let (end, how) = match end {
                 None if claim && how == "connect" => {
                     let late = tokio::time::timeout(Duration::from_secs(1), &mut rx).await;
                     (late.ok().and_then(|h| h.ok()).map(|(t, _)| t), "handed")
                 }
                 end => (end, how),
-            }
-        } else {
-            // Whichever comes first, as the carrier does: its own connect, or the listener's
-            // responder end, which serve_offer hands to Incoming at once, never after the window.
-            // `serving` may finish with no stream first (select then disables its branch), so it
-            // is polled again only while unfinished: a JoinHandle panics when polled after it.
-            let mut serving = Some(serving);
-            let mut opened = Box::pin(opened);
-            loop {
-                tokio::select! {
-                    o = &mut opened => break match o {
-                        Some((t, _)) => (Some(t), "connect"),
-                        None => match serving.take() {
-                            Some(s) => (s.await.ok().flatten(), "accepted"),
-                            None => (None, "accepted"),
-                        },
-                    },
-                    r = async { serving.as_mut().unwrap().await }, if serving.is_some() => {
-                        serving = None;
-                        if let Ok(Some(t)) = r {
-                            break (Some(t), "accepted");
-                        }
-                    }
+            };
+            let met = match end {
+                Some(mut t) => {
+                    let _ = t.write_all(b"init").await;
+                    let mut b = [0u8; 4];
+                    matches!(
+                        tokio::time::timeout(Duration::from_secs(3), t.read_exact(&mut b)).await,
+                        Ok(Ok(_))
+                    ) && &b == b"resp"
                 }
-            }
-        };
-        let met = match end {
-            Some(mut t) if dial => {
-                let _ = t.write_all(b"init").await;
+                None => false,
+            };
+            (met, how)
+        } else {
+            drop(opened);
+            let toward = toward.clone();
+            tokio::spawn(async move {
+                if let Some((t, _)) = open_toward(port, &toward, PUNCH_WINDOW, nonce).await {
+                    let _ = ends_tx.send((t, "connect"));
+                }
+            });
+            let mut responders = tokio::task::JoinSet::new();
+            let until = tokio::time::Instant::now() + PUNCH_WINDOW + Duration::from_secs(4);
+            let respond = |mut t: TcpStream, how: &'static str| async move {
                 let mut b = [0u8; 4];
-                matches!(
-                    tokio::time::timeout(Duration::from_secs(3), t.read_exact(&mut b)).await,
-                    Ok(Ok(_))
-                ) && &b == b"resp"
-            }
-            Some(mut t) => {
-                let mut b = [0u8; 4];
-                let ok = matches!(
-                    tokio::time::timeout(Duration::from_secs(3), t.read_exact(&mut b)).await,
-                    Ok(Ok(_))
-                ) && &b == b"init";
+                let ok =
+                    matches!(tokio::time::timeout_at(until, t.read_exact(&mut b)).await, Ok(Ok(_)))
+                        && &b == b"init";
                 if ok {
                     let _ = t.write_all(b"resp").await;
                 }
-                ok
+                ok.then_some(how)
+            };
+            let mut met = None;
+            loop {
+                tokio::select! {
+                    e = ends.recv() => match e {
+                        Some((t, how)) => { responders.spawn(respond(t, how)); }
+                        None => break,
+                    },
+                    Some(Ok(Some(how))) = responders.join_next() => { met = Some(how); break; }
+                    _ = tokio::time::sleep_until(until) => break,
+                }
             }
-            None => false,
+            while met.is_none() {
+                match responders.join_next().await {
+                    Some(Ok(Some(how))) => met = Some(how),
+                    Some(_) => {}
+                    None => break,
+                }
+            }
+            (met.is_some(), met.unwrap_or("none"))
         };
         println!(
             "{{\"role\":\"{role}\",\"mode\":\"{mode}\",\"run\":{run},\"how\":\"{how}\",\"met\":{met}}}"
