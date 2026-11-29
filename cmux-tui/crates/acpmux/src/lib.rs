@@ -45,9 +45,13 @@ pub mod author;
 /// Auto mode: a chat keeps running in the Cloud when the laptop goes away (`auto_session/`).
 pub mod auto_session;
 pub mod autocloud_enroll;
+/// One budget and background priority for the agent CLIs the daemon starts unasked.
+pub mod background_cli;
 pub mod beads;
 pub mod bg_hook;
 pub mod bg_run;
+#[cfg(unix)]
+pub mod bg_supervisor;
 #[path = "cli/bounded_child.rs"]
 pub(crate) mod bounded_child;
 pub mod build_info;
@@ -72,6 +76,7 @@ pub mod claude_token;
 pub mod cli;
 pub mod cli_caller;
 pub mod client;
+pub(crate) mod client_deadline;
 pub mod clock;
 pub(crate) mod clock_text;
 pub mod close_why;
@@ -202,13 +207,13 @@ pub mod heap_profile;
 pub mod heap_return;
 pub mod heap_sample;
 pub mod heavy_precheck;
+pub(crate) mod heavy_tool_env;
 pub(crate) mod home_fs;
 #[cfg(test)]
 mod home_writers_by_path_tests;
 pub(crate) mod host_fingerprint;
 pub mod host_load;
 pub mod host_load_watch;
-pub mod host_overload;
 pub mod host_pressure;
 pub mod hosted_mcp;
 pub mod hub;
@@ -312,6 +317,7 @@ pub mod peer;
 pub mod peer_kept_tokens;
 pub mod peer_last_good;
 pub mod peer_link;
+pub(crate) mod state_read_cache;
 // How good a peer's link is (`quality` in `_acpmux/peers`), and RTT-scaled liveness waits.
 pub mod peer_link_quality;
 pub mod perf_trace;
@@ -449,6 +455,7 @@ pub mod sr2_priority;
 pub mod ssh_config_hosts;
 pub(crate) mod ssh_forward;
 pub(crate) mod ssh_forward_owners;
+pub(crate) mod ssh_master_sockets;
 pub mod start_refusals;
 pub mod stash;
 pub mod stats;
@@ -498,6 +505,7 @@ pub mod turn_attestation;
 pub(crate) mod turn_errors;
 pub(crate) mod uniichat_endpoint;
 pub(crate) mod unread_records;
+pub(crate) mod update_caller;
 pub mod update_inventory;
 pub mod usage_insights;
 pub mod usage_stats;
@@ -512,6 +520,7 @@ pub mod workflow_reply;
 pub mod workflow_runs;
 pub mod worktree_sessions;
 pub mod wrap_up_suggestion;
+pub mod write_behind;
 pub mod write_journal;
 pub mod ws_auth;
 pub mod xhost_audit;

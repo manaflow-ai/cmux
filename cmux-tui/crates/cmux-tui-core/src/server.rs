@@ -140,14 +140,11 @@ mod agent_cli_job;
 #[cfg(unix)]
 mod agent_inventory;
 #[cfg(unix)]
-mod agent_session_attach;
-pub(crate) use agent_session_attach::ENDPOINT_HARNESS_CAPABILITIES;
+pub(crate) mod agent_session_attach;
 #[cfg(unix)]
 mod machine_chats;
 #[cfg(unix)]
 mod mobile_chat;
-#[cfg(unix)]
-pub(crate) use agent_session_attach::agent_session_link::chat_marks::ChatMarkError;
 #[cfg(unix)]
 pub use agent_session_attach::{
     AGENT_SESSION_ATTACH_CAPABILITY, AGENT_SESSION_FOLDERS_CAPABILITY,
@@ -177,14 +174,10 @@ mod command_args;
 #[cfg(unix)]
 mod fs_wire;
 mod input_qos;
-#[cfg(unix)]
-mod projection_away;
-#[cfg(all(test, target_os = "macos"))]
-pub(crate) use input_qos::current_thread_qos as current_input_thread_qos;
-pub(crate) use input_qos::raise_this_thread as raise_input_thread_qos;
 mod line_connection;
 mod line_value;
-pub(crate) mod tree_reply_flight;
+#[cfg(unix)]
+mod projection_away;
 pub(crate) mod tree_reply_text;
 use command_args::{
     parse_direction, parse_split_dir, parse_zoom_mode, present_nullable, workspace_mutation,
@@ -211,6 +204,7 @@ mod browser_host_command;
 mod browser_profiles;
 pub(crate) mod clipboard_read;
 mod close_tabs_command;
+use close_tabs_command::batch_close_terminals_json;
 mod cloud_attachments;
 mod cloud_conversations;
 pub mod cloud_host_replica;
@@ -348,7 +342,10 @@ pub use attach_output_coalesce::ATTACH_OUTPUT_COALESCE_CAPABILITY;
 mod terminal_snapshot;
 use terminal_snapshot::{attach_overflow_json, handle_attach_send_error, report_attach_overflow};
 mod capabilities;
-pub use capabilities::{build_capabilities, static_capabilities};
+pub use capabilities::{
+    TAB_CREATE_BROWSER_AFTER_CAPABILITY, TAB_CREATE_TERMINAL_AFTER_CAPABILITY, build_capabilities,
+    static_capabilities,
+};
 mod daemon_build;
 #[cfg(test)]
 use crate::socket_path::default_socket_path_in_runtime_dir;
@@ -1038,6 +1035,8 @@ enum Command {
     /// connections only; read-only: it saves nothing (`cmux gc` saves the
     /// unowned-host sightings).
     ProcessCensus,
+    /// `cmux live auto` (live_auto.rs). Trusted local connections only.
+    LiveAuto(crate::live_auto::Params),
     /// `terminal-command-history-v1`, trusted local only (server/command_history.rs).
     SetTerminalCommandHistory(command_history::SetParams),
     ListTerminalCommands(command_history::ListParams),
@@ -2796,21 +2795,6 @@ fn resolve_tab_refs(mux: &Mux, refs: &[TabRef]) -> anyhow::Result<Vec<SurfaceId>
 /// Upper bound on one `close-tabs` request; larger sets split into several.
 const MAX_CLOSE_TABS_SURFACES: usize = 4096;
 
-fn batch_close_terminals_json(outcome: &crate::mux::BatchCloseOutcome) -> Value {
-    Value::Array(
-        outcome
-            .terminals()
-            .into_iter()
-            .map(|terminal| {
-                json!({
-                    "terminal_id": terminal.terminal_id,
-                    "terminal_incarnation": terminal.terminal_incarnation,
-                })
-            })
-            .collect(),
-    )
-}
-
 /// A client transaction id: opaque, 1-128 printable ASCII characters.
 fn validate_client_transaction(transaction: Option<&str>) -> anyhow::Result<()> {
     if let Some(transaction) = transaction {
@@ -3148,10 +3132,12 @@ use journal_stream::run_session_journal_stream;
 use session_event_stream::run_session_event_stream;
 
 mod git_lane;
+mod hooks;
+pub(crate) use hooks::hooks;
 mod resource_waits;
 use resource_waits::start_resource_wait;
 mod resource_clients;
-pub(crate) use resource_clients::public_client_id;
+pub(crate) use crate::client_public_id::public_client_id;
 use resource_clients::{
     browser_cells_for_pixels, browser_pixels_for_cells, prepare_resource_client_detach,
     resource_browser_surface, resource_browser_viewer_release, resource_browser_viewer_resize,

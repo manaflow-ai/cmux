@@ -39,10 +39,16 @@ The gates, each the same invocation as its push-time job:
   protocol skew   scripts/ci/protocol_skew_check.py --base BASE --head MERGE: the merge's chat page, relay and
                   decoders against the base's and the shipped nightly's, both directions; fails on a refusal
                   that would stop a chat from opening (cmux#46563) and on a new decoder that refuses unknown fields
+  db expand/contract scripts/ci/db_expand_contract.py --base BASE --head MERGE: a new web/db or workers/cmux-vm
+                  migration declares `-- phase: expand|contract`; expand holds only additions, contract ships without
+                  the code change, and openapi.json drops only what the base already marked deprecated
   entry logs      scripts/ci/entry_logs.py check --base BASE --head MERGE: a frozen append-only log
                   (ENTRY_LOGS) grows only as one new file per entry in its directory, so two PRs never conflict on it
   huge files      scripts/ci/check_huge_files.py check --base BASE --head MERGE: no Swift or Rust source file in NOW's
                   code_shape scope newly over 100,000 bytes, and none already over it grows (`list` is the burn-down)
+  test struct literals  scripts/ci/check_test_struct_literals.py check --base BASE --head MERGE: a Rust test literal
+                  the PR adds names every field of a struct from another file only with `..Default::default()` or a
+                  `// struct-literal-ok` comment (green alone, red together: E0063 when another PR adds a field)
   palette coverage  scripts/ci/palette_coverage_gate.py --base BASE: scripts/cmux-next/palette-coverage.py on the merge;
                   fails only on a CLI, menu or right-click action without a palette entry that BASE does not miss
   settings catalog keys  scripts/ci/settings_catalog_keys.py --root MERGE --base-rev BASE: a settings schema text key
@@ -144,7 +150,7 @@ def web_needed(repo: Path, base: str, merge: str) -> bool:
 # first (11 of the gate's 13 checks; typecheck and the bundle matrix are the gate's own). 2026-11-28: web lint 220 s
 # beside webviews checks 280 s on the same runner, the same scripts twice. The post-merge workflow keeps the full run.
 WEB_LINT_RUNS = ("check:effect-cleanup", "check:browser-lanes", "check:fixed-waits", "check:whole-list-rows",
-                 "check:design-tokens", "check:ui-review", "check:catalog-keys", "check:catalog-unused",
+                 "check:unbounded-list-maps", "check:design-tokens", "check:ui-review", "check:catalog-keys", "check:catalog-unused",
                  "check:popup-hover-reveals", "check:surface-bypass", "check:status-outside-dot")
 
 
@@ -167,12 +173,14 @@ def web_lint_runs_webviews(repo: Path, base: str, merge: str) -> bool:
 # base merge's webviews type check is this gate's or no one's: cmux#49052 merged at 01:27Z on 2026-11-22 (66beef47)
 # on webview checks run 12 h earlier, before #48989 moved the code its new `foldsPrompt` read sat in, and the merged
 # tree's `Cannot find name 'foldsPrompt'` failed 13 of 23 Nightly runs (cmuxterm-hq#19108). About 1-2 minutes.
-CHECK_INPUTS = re.compile(r"^webviews/|\.xcstrings$|^cmux-tui/crates/acpmux/spec/")
+# schemas/: the generated-block drift checks' sources (fast_gate_webviews_checks.py GENERATED_DRIFT), so a schema
+# edit without its regeneration fails here too.
+CHECK_INPUTS = re.compile(r"^webviews/|\.xcstrings$|^cmux-tui/crates/acpmux/spec/|^schemas/")
 
 
 def checks_needed(repo: Path, event: str, base: str, merge: str) -> bool:
     """Whether the webviews checks gate runs: on a dispatch, or a pull request that changes one of their inputs
-    (CHECK_INPUTS: webviews/, a string catalog, the acpmux protocol spec)."""
+    (CHECK_INPUTS: webviews/, a string catalog, the acpmux protocol spec, schemas/)."""
     if event == "workflow_dispatch":
         return True
     changed = git(repo, "diff", "--name-only", base, merge).stdout.split()
@@ -507,10 +515,19 @@ def gates(repo: Path, base: str, merge: str, base_tree: Path, web: bool,
         ("webviews checks", [py, "scripts/ci/fast_gate_webviews_checks.py", "--base", base] if checks else None),
         # Every pull request: a page-only change can refuse an older relay as surely as a relay change (cmux#46563).
         ("protocol skew", [py, "scripts/ci/protocol_skew_check.py", "--base", base, "--head", merge]),
+        # Every pull request, git objects only: web/db and workers/cmux-vm migrations declare expand or contract, and a
+        # drop, rename or removed API field ships a release after the code that stopped using it (RFD draft
+        # persisted-format-migrations, Goal 3; the backend/db/migrations rule).
+        ("db expand/contract", [py, "-I", "scripts/ci/db_expand_contract.py", "--base", base, "--head", merge]),
         # Every pull request, git objects only: a frozen append-only log grows only as files in its entry directory.
         ("entry logs", [py, "-I", "scripts/ci/entry_logs.py", "check", "--base", base, "--head", merge]),
         # Every pull request, git objects only: no Swift or Rust source file newly over 100,000 bytes, none over it grows.
         ("huge files", [py, "-I", "scripts/ci/check_huge_files.py", "check", "--base", base, "--head", merge]),
+        # Every pull request, Rust text only: a new test literal names every field of another file's struct only with a
+        # `..Default::default()` rest or a `// struct-literal-ok` comment; a field another pull request adds then breaks
+        # no test target (E0063 base reds 2026-11-27 cmux#63023, 2026-11-28 cmux#65161).
+        ("test struct literals", [py, "-I", "scripts/ci/check_test_struct_literals.py", "--repo", str(repo), "check",
+                                  "--base", base, "--head", merge]),
         # Every pull request, git objects only: a change adds no outbound site outside the egress gate, compared
         # with its own base, so a red base cannot excuse it (the guard group's egress step is skipped on most pull
         # requests and excuses a step the base fails too; ten sites reached feat-cmux-next that way, 11-24..26).
@@ -843,6 +860,39 @@ def run(args: argparse.Namespace) -> int:
     return 0
 
 
+# Which compile jobs a change needs, from its changed paths: the same patterns as the workflow's compile-route job
+# (tests/test_cmux_next_fast_gates.py holds the two equal). A dispatch (a merger's fresh gate on the pull request merged
+# with the current tip, the run whose verdict lands it) routes here, in resolve, so the merged tree is compiled before
+# the status says success. Before, the dispatch ran no compile at all: cmux#67401 (ChatName private re-export) landed
+# at 11:48Z on 2026-11-29 and cmux-tui stopped compiling on feat-cmux-next. Leo, 2026-11-29: "this is lint level shit
+# you would've seen block scompiles and thereforeshouldnt merge".
+SWIFT_COMPILE_PATHS = r"^Packages/macOS/.+(\.swift|/Package\.resolved)$"
+RUST_COMPILE_PATHS = (r"^cmux-tui/.+\.rs$|^cmux-tui/(.+/)?Cargo\.(toml|lock)$"
+                      r"|^cmux-tui/(rust-toolchain\.toml|clippy\.toml|\.cargo/config\.toml)$|^\.cargo/config\.toml$")
+
+
+def compile_route(paths: list[str] | None) -> dict[str, str]:
+    """{"swift", "rust"}: "true" when a path needs that compile. PATHS None (the file list could not be read) routes
+    both on: a compile that runs for nothing costs a warm-cache minute, one skipped lands a tree that does not build."""
+    if paths is None:
+        return {"swift": "true", "rust": "true"}
+    return {name: "true" if any(re.search(rx, p) for p in paths) else "false"
+            for name, rx in (("swift", SWIFT_COMPILE_PATHS), ("rust", RUST_COMPILE_PATHS))}
+
+
+def route_compile(args: argparse.Namespace) -> int:
+    paths = None
+    if args.changed and args.changed.is_file():
+        rows = [line.rstrip("\n").split("\t") for line in args.changed.read_text(encoding="utf-8").splitlines()]
+        # `git diff --name-status` lines (STATUS<TAB>PATH) or bare paths; an empty list could not be read either.
+        paths = [row[-1] for row in rows if row and row[-1]] or None
+    out = compile_route(paths)
+    log("compile route: " + " ".join(f"{k}={v}" for k, v in out.items())
+        + ("" if paths is not None else " (no file list: both compiles run)"))
+    write_outputs(args.output, out)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -866,7 +916,12 @@ def main(argv: list[str] | None = None) -> int:
     gate.add_argument("--repo", type=Path, default=Path.cwd())
     gate.add_argument("--budget-seconds", type=int,
                       help="stop a gate still running this long after the run began, and report it stalled")
+    route = sub.add_parser("compile-route", help="which compiles (swift, rust) CHANGED's paths need; write swift, rust")
+    route.add_argument("--changed", type=Path, help="changed paths, one per line (git diff --name-status or bare)")
+    route.add_argument("--output", type=Path, help="append key=value lines here (GITHUB_OUTPUT)")
     args = parser.parse_args(argv)
+    if args.command == "compile-route":
+        return route_compile(args)
     return prepare(args) if args.command == "prepare" else run(args)
 
 

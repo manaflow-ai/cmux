@@ -10,7 +10,8 @@ name, which cmuxterm-hq's `screen_share_fast_receipt.py extract --format replay`
 
 The movie: `movie=PATH` replays that file (a recording the Screen Sharing toolbar's Record wrote); without
 it ffmpeg encodes 10 s of moving test pattern (testsrc2) at 1920x1080, 60 fps, H.264 through VideoToolbox,
-the codec and rate a share streams. Arguments are key=value: build=NUMBER, movie=PATH, frames=1-120.
+the codec and rate a share streams; on a Mac with no ffmpeg, scripts/measure/screen-share-test-movie.swift
+(AVFoundation, built with the Mac's own swiftc) writes the same size, rate, codec and bitrate. Arguments are key=value: build=NUMBER, movie=PATH, frames=1-120.
 Everything it makes lives in one mktemp folder it removes at exit.
 """
 from __future__ import annotations
@@ -34,6 +35,9 @@ MARK = "MAC_SCREEN_REPLAY"
 TEST_MOVIE = "testsrc2-1920x1080-60fps-h264-10s.mp4"
 TEST_SIZE, TEST_FPS, TEST_SECONDS, TEST_BITRATE = "1920x1080", 60, 10, "20M"
 FFMPEG = ("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg")
+# The movie with no ffmpeg: the same size, rate, codec and bitrate, drawn and encoded by AVFoundation.
+SWIFT_MOVIE = ROOT / "scripts/measure/screen-share-test-movie.swift"
+SWIFT_TEST_MOVIE = "cgpattern-1920x1080-60fps-h264-10s.mp4"
 
 
 def module(name: str, path: Path):
@@ -66,10 +70,30 @@ def ffmpeg_argv(ffmpeg: str, out: Path, encoder: str = "h264_videotoolbox") -> l
             "-movflags", "+faststart", str(out)]
 
 
+def swift_movie_argvs(work: Path, out: Path) -> list[list[str]]:
+    """Build the AVFoundation encoder with the Mac's swiftc, then run it: the size, rate and length of the ffmpeg movie."""
+    tool = work / "screen-share-test-movie"
+    width, height = TEST_SIZE.split("x")
+    return [["xcrun", "swiftc", "-O", str(SWIFT_MOVIE), "-o", str(tool)],
+            [str(tool), str(out), width, height, str(TEST_FPS), str(TEST_SECONDS)]]
+
+
+def make_swift_movie(work: Path) -> Path:
+    out = work / SWIFT_TEST_MOVIE
+    for argv in swift_movie_argvs(work, out):
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=300)
+        if done.returncode != 0:
+            tail = (done.stderr or done.stdout).strip().splitlines()[-1:] or ["no output"]
+            raise RuntimeError(f"no ffmpeg on this Mac, and the AVFoundation test movie failed: {tail[0]} (pass movie=PATH)")
+    if not out.is_file():
+        raise RuntimeError("no ffmpeg on this Mac, and the AVFoundation test movie wrote no file (pass movie=PATH)")
+    return out
+
+
 def make_movie(work: Path) -> Path:
     ffmpeg = shutil.which("ffmpeg") or next((p for p in FFMPEG if os.access(p, os.X_OK)), None)
     if not ffmpeg:
-        raise RuntimeError("no ffmpeg on this Mac to encode the test movie (pass movie=PATH)")
+        return make_swift_movie(work)
     out = work / TEST_MOVIE
     for encoder in ("h264_videotoolbox", "libx264"):
         if subprocess.run(ffmpeg_argv(ffmpeg, out, encoder), capture_output=True, timeout=180).returncode == 0:
@@ -158,6 +182,10 @@ def main() -> int:
             tab_id = None
         if not tab_id:
             raise RuntimeError(f"tab new-mac-screen gave no tab (exit {tab.returncode})")
+        # Select the tab before the replay: an automation open never selects it, and an unselected tab has no
+        # window (window_id null), so it decoded every frame and presented none (11-29 on three Macs:
+        # frames_presented 0, window_on_primary_display false). `tab <id> focus` selects it (as cmux#66954 did).
+        subprocess.run([cli, "tab", str(tab_id), "focus"], env=cli_env, capture_output=True, text=True, timeout=30)
         replay = subprocess.run([cli, "app", "mac-screen-replay", "--tab", str(tab_id), "--path", str(movie),
                                  "--frames", args.get("frames", "120"), "--json"],
                                 env=cli_env, capture_output=True, text=True, timeout=200)
