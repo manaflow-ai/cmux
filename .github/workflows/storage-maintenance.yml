@@ -109,7 +109,8 @@ jobs:
       group: r2-binaries-prune
       cancel-in-progress: false
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
-    timeout-minutes: 75
+    # The pins step may wait up to an hour for a rate-limit reset; the prune keeps its own time after it.
+    timeout-minutes: 120
     environment: artifacts
     permissions:
       contents: read
@@ -144,6 +145,10 @@ jobs:
       - name: Trunk commits, pins and windows
         env:
           GH_TOKEN: ${{ github.token }}
+          # Run 46240257631 (2026-11-29 07:59Z): the repository's GITHUB_TOKEN hour read 5000 used, 0 left, reset
+          # 08:55:30Z; the job's 900 s cap ran out at 08:14 and `gh release view` failed, so the day's prune did
+          # not run. This job runs once a day and a reset is at most an hour away: wait it out.
+          GH_BUDGET_WAIT_MAX_SECONDS: "3600"
           REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
