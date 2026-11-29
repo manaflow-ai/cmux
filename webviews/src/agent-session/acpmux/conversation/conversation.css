@@ -7434,6 +7434,17 @@ a.cv-sha:focus-visible {
   }
 }
 
+/* ENTRANCE-HOLD (entranceClock.ts `ENTRANCE_HELD_ATTR`). An entering row mounts paused at its first
+ * keyframe and RowFrame lets it play after its first frame renders, so WebKit's clock, which starts at
+ * the commit, does not spend the fade before anything is drawn. A mark, not `getAnimations`: that read
+ * resolved the whole page's styles in the mounting commit, 11 ms of a 64 ms streamed commit typed
+ * into. `!important`: the entrance rules set the `animation` shorthand, play-state included, at
+ * higher specificity. "subtree" holds a sent prompt's pop on its presentation wrapper too. */
+.acpmux-row[data-entrance-held],
+.acpmux-row[data-entrance-held="subtree"] * {
+  animation-play-state: paused !important;
+}
+
 /* SEND-POP (Leo 2026-11-22: "dang it's CUTE and so much NICER FEELING than just a jarring instant
  * send"; "it does a little pop and settle"). A prompt the reader sends still lands at once: its room,
  * the thread and the thinking row are in place in the frame the composer empties (the send step stays

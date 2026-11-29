@@ -20,6 +20,8 @@
 // finished by pageReveal.ts (finishPageAnimations finishes paused ones too), and an unmount cancels
 // the frame or posted task.
 
+import { pageAway } from "../../shared/pageReveal";
+
 /// The entrance keyframes a generic row's own animation plays (conversation.css).
 /// A sent prompt's pop (conversation.css SEND-POP) plays on its presentation wrapper, inside the row.
 const ENTRANCES = new Set([
@@ -87,6 +89,59 @@ export function holdEntranceForFirstFrame(
       .filter((animation) => animation.playState === "running" && isEntrance(animation)),
     frames,
   );
+}
+
+/// The mark a transcript row mounts with while its entrance waits for its first frame (conversation.css
+/// ENTRANCE-HOLD): `animation-play-state: paused` on the row, and with `subtree` on its descendants
+/// (a sent prompt's pop is on its presentation wrapper). The same hold as `holdEntranceForFirstFrame`,
+/// with no read: `getAnimations` resolved the page's styles in the commit that mounts the row, after
+/// React's writes, and the clock set back to zero dirtied them again. That was a whole forced restyle
+/// per entering row, 11 ms of a 64 ms streamed commit typed into (composer-typing --profile, stream).
+export const ENTRANCE_HELD_ATTR = "data-entrance-held";
+
+/// Lets the row an `ENTRANCE_HELD_ATTR` mark holds play from a task after the next frame renders: an
+/// animation paused from its first style resolution starts at zero and plays from there once the mark
+/// goes. Called in the layout effect of the commit that mounts the row. Returns the cancel; an unmount
+/// takes the row and its mark away with it. The mark going resumes a style-paused animation, and one a
+/// page hide finished (pageReveal.ts) would play again from its start, so a release while the user is
+/// away finishes the row's entrances after the mark goes: the only case that reads animations.
+export function releaseEntranceAfterFirstFrame(row: Element, frames: Frames | undefined = windowFrames()): () => void {
+  if (!row.hasAttribute(ENTRANCE_HELD_ATTR)) return () => {};
+  const release = () => {
+    row.removeAttribute(ENTRANCE_HELD_ATTR);
+    if (pageAway(row.ownerDocument ?? undefined)) finishEntrances(row);
+  };
+  if (!frames) {
+    release();
+    return () => {};
+  }
+  let cancelPosted: (() => void) | undefined;
+  let handle: number | undefined = frames.request(() => {
+    handle = undefined;
+    cancelPosted = frames.post(() => {
+      cancelPosted = undefined;
+      release();
+    });
+  });
+  return () => {
+    if (handle !== undefined) frames.cancel(handle);
+    handle = undefined;
+    cancelPosted?.();
+    cancelPosted = undefined;
+  };
+}
+
+/// Finishes the finite entrances on `row` and its descendants (a page away sees none of them).
+function finishEntrances(row: Element): void {
+  if (typeof row.getAnimations !== "function") return;
+  for (const animation of row.getAnimations({ subtree: true })) {
+    if (animation.playState === "finished" || !isEntrance(animation)) continue;
+    try {
+      animation.finish();
+    } catch {
+      // One that cannot finish keeps its course.
+    }
+  }
 }
 
 /// Holds `animations` at time zero through the next frame's rendering and plays them from a task that

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { holdEntranceForFirstFrame } from "./entranceClock";
+import { ENTRANCE_HELD_ATTR, holdEntranceForFirstFrame, releaseEntranceAfterFirstFrame } from "./entranceClock";
 
 type Fake = {
   animationName?: string;
@@ -137,5 +137,63 @@ describe("holdEntranceForFirstFrame", () => {
     holdEntranceForFirstFrame(sent, clock);
     expect(pop.playState).toBe("running");
     expect(clock.queued.size).toBe(0);
+  });
+});
+
+function markedRow(visibility: DocumentVisibilityState, animations: Fake[] = []) {
+  const attrs = new Map<string, string>([[ENTRANCE_HELD_ATTR, ""]]);
+  let reads = 0;
+  const doc = { visibilityState: visibility, addEventListener: () => {} } as unknown as Document;
+  const element = {
+    ownerDocument: doc,
+    hasAttribute: (name: string) => attrs.has(name),
+    removeAttribute: (name: string) => void attrs.delete(name),
+    getAnimations: () => {
+      reads += 1;
+      return animations;
+    },
+  } as unknown as Element;
+  return { element, attrs, reads: () => reads };
+}
+
+describe("releaseEntranceAfterFirstFrame", () => {
+  test("lets the mark go after the frame renders, with no read of the row's animations", () => {
+    const marked = markedRow("visible");
+    const clock = frames();
+    releaseEntranceAfterFirstFrame(marked.element, clock);
+    clock.flush();
+    expect(marked.attrs.has(ENTRANCE_HELD_ATTR)).toBe(true);
+    clock.paint();
+    expect(marked.attrs.has(ENTRANCE_HELD_ATTR)).toBe(false);
+    expect(marked.reads()).toBe(0);
+  });
+
+  test("the cancel drops the frame and the posted task", () => {
+    const marked = markedRow("visible");
+    const clock = frames();
+    const cancel = releaseEntranceAfterFirstFrame(marked.element, clock);
+    clock.flush();
+    cancel();
+    clock.paint();
+    expect(clock.posted.size).toBe(0);
+    expect(marked.attrs.has(ENTRANCE_HELD_ATTR)).toBe(true);
+  });
+
+  test("a row with no mark has nothing to release", () => {
+    const marked = markedRow("visible");
+    marked.attrs.clear();
+    const clock = frames();
+    releaseEntranceAfterFirstFrame(marked.element, clock);
+    expect(clock.queued.size).toBe(0);
+  });
+
+  test("a release while the page is away finishes the entrance instead of replaying it", () => {
+    const fade = fake("cv-enter-fade");
+    let finished = 0;
+    const finishing = Object.assign(fade, { finish: () => void (finished += 1) });
+    const marked = markedRow("hidden", [finishing]);
+    releaseEntranceAfterFirstFrame(marked.element, undefined);
+    expect(marked.attrs.has(ENTRANCE_HELD_ATTR)).toBe(false);
+    expect(finished).toBe(1);
   });
 });

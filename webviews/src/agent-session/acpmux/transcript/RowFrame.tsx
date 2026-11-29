@@ -10,7 +10,7 @@ import React, {
 import { LOAD_FADE_CLASS } from "../../shared/loadFade";
 import { rowFrameStyle } from "../conversation/settledRowSkip";
 import { sendPopEnabled } from "../chatDisplay";
-import { holdEntranceForFirstFrame } from "../conversation/entranceClock";
+import { ENTRANCE_HELD_ATTR, releaseEntranceAfterFirstFrame } from "../conversation/entranceClock";
 import { markRecapEntrance } from "../conversation/turnEndFold";
 import { NEXT_STEP } from "../conversation/turns";
 import { type AcpmuxRow, type StatusEdge, rowFrameKey, isLineRow, SINCE_DIVIDER } from "../model";
@@ -272,6 +272,11 @@ export const RowFrame = React.memo(function RowFrame({
     entering &&
     (row.kind === "assistant" ||
       (row.kind === "user" && row.incoming?.kind !== "hidden" && row.incoming?.kind !== "notice"));
+  // Which entrance waits for its first frame: a generic row's own, or a sent prompt's pop with its
+  // presentation wrapper (Pop In Sent Prompts); other messages keep their own send clock.
+  const [entranceHold] = useState<"row" | "subtree" | undefined>(() =>
+    !entering ? undefined : !messageEntering ? "row" : row.kind === "user" && sendPopEnabled() ? "subtree" : undefined,
+  );
   const [olderFade] = useState(older);
   const [loadFading] = useState(loadFade);
   // The height a skipped row is placed at, from its first mount; once it renders the browser keeps
@@ -358,15 +363,13 @@ export const RowFrame = React.memo(function RowFrame({
   // starts its clock here, and a busy main thread drew the row only after its fade had ended, whole
   // at once (conversation/entranceClock.ts). A sent prompt's pop (conversation.css SEND-POP, when
   // Pop In Sent Prompts is on) waits for its first frame the same way; other messages keep their own send clock.
+  // The row mounts with the hold's mark (conversation.css ENTRANCE-HOLD) and lets it go here, with no
+  // read of its animations in this commit.
   const holdEntranceOnMount = useEffectEvent(() => {
-    if (!entering || !ref.current) return undefined;
-    if (messageEntering)
-      return row.kind === "user" && sendPopEnabled()
-        ? holdEntranceForFirstFrame(ref.current, undefined, true)
-        : undefined;
+    if (!entranceHold || !ref.current) return undefined;
     // Only the recap card has an entrance to mark: no other entering row reads the DOM for it.
-    if (row.kind === NEXT_STEP) markRecapEntrance(ref.current);
-    return holdEntranceForFirstFrame(ref.current);
+    if (!messageEntering && row.kind === NEXT_STEP) markRecapEntrance(ref.current);
+    return releaseEntranceAfterFirstFrame(ref.current);
   });
   useLayoutEffect(() => holdEntranceOnMount(), []);
   const olderFadeOnMount = useEffectEvent(() => {
@@ -452,6 +455,7 @@ export const RowFrame = React.memo(function RowFrame({
       data-row-card={row.ended ? "true" : undefined}
       data-opens-turn={opensTurn ? "true" : undefined}
       data-send-thinking={sendThinking ? "true" : undefined}
+      {...{ [ENTRANCE_HELD_ATTR]: entranceHold === "subtree" ? "subtree" : entranceHold ? "" : undefined }}
       className={`acpmux-row acpmux-${kind}${isLineRow(row) ? " acpmux-row--line" : ""}${isRunPart(row) ? " acpmux-row--run-part" : ""}${row.below ? " acpmux-row--below" : ""}${joinsPrevious ? " acpmux-row--after-step" : ""}${joinsNext ? " acpmux-row--before-step" : ""}${beforeFooter ? " acpmux-row--before-footer" : ""}${beforeIndicator ? " acpmux-row--before-indicator" : ""}${beforeOwnMessage ? " acpmux-row--before-own-message" : ""}${replyActions ? " acpmux-row--reply-room" : ""}${status ? ` acpmux-row--${status}` : ""}${lastFooter ? " acpmux-row--last-footer" : ""}${finalFooter ? " acpmux-row--final-footer" : ""}${continuationFooter ? " acpmux-row--continuation-footer" : ""}${lastTurn ? " acpmux-row--last-turn" : ""}${messageEntering ? " acpmux-row--message-enter" : entering ? " acpmux-row--enter" : ""}${olderFade ? " acpmux-row--older" : ""}${loadFading ? ` ${LOAD_FADE_CLASS}` : ""}`}
       data-transcript-active={active ? "true" : undefined}
       data-transcript-selected={selected ? "true" : undefined}
