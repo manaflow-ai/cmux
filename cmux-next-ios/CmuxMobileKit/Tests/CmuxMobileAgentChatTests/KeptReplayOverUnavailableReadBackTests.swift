@@ -66,6 +66,8 @@ import UIKit
             try? Data("state=\(player.state) steps=\(player.recording.steps.count) at=\(Date())\n".utf8)
                 .write(to: url.appendingPathComponent("state.txt"))
         }
+        if let stillPNG = still.uiImage?.pngData() { Attachment.record(stillPNG, named: "replay-kept-over-unavailable-still.png") }
+        Attachment.record("state=\(player.state) steps=\(player.recording.steps.count)", named: "replay-state.txt")
         let png = try #require(image.pngData())
         Attachment.record(png, named: "replay-kept-over-unavailable.png")
         if let dir = ProcessInfo.processInfo.environment["CMUX_VISUAL_OUT"], !dir.isEmpty {
