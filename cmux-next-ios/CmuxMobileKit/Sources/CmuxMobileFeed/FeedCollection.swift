@@ -177,11 +177,11 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private(set) var collectionView: FeedCollectionView?
     private var dataSource: FeedTableDataSource?
     private let layouts = FeedRowLayoutCache<FeedRowLayout>()
-    private var states: [String: FeedRowState] = [:]
-    private var items: [String: FeedItem] = [:]
+    private var states: [String: FeedRowState] = [:] { didSet { walkInputs &+= 1 } }
+    private var items: [String: FeedItem] = [:] { didSet { walkInputs &+= 1 } }
     /// The events as the list shows them (the applied snapshot's order).
     private var shownOrder: [String] = []
-    private var shownKeys: [String: FeedRowKey] = [:]
+    private var shownKeys: [String: FeedRowKey] = [:] { didSet { walkInputs &+= 1 } }
     /// `shownOrder` as a set, rebuilt only when the order changes.
     private var shownSet: Set<String> = []
     /// Each shown row's height (its shown layout's), so a commit reads no layout it did not change.
@@ -189,11 +189,19 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// How many of the first shown rows are the pinned group (open asks, the whole Feed only).
     private var shownPinned = 0
     /// The latest events from the store, applied once per run-loop turn.
-    private var pending: [FeedItem]?
+    private var pending: [FeedItem]? { didSet { walkInputs &+= 1 } }
+    /// Changes whenever anything applyPending's walk of the events reads changes (the events, the
+    /// rows' state, the shown rows' keys): a walk made at the same count, width and text size is still
+    /// true, and the apply after a background layout batch reuses it (``lastWalk``).
+    private var walkInputs = 0
+    /// The last walk: each event's key and the events shown unchanged, and what it was made from.
+    private var lastWalk: (inputs: Int, width: Int, textSize: String, keys: [(String, FeedRowKey)], unchanged: Set<String>)?
+    /// The walk whose missing layouts a background batch has since stored (all of them).
+    private var walkLaidOut: Int?
     /// The store's events as last given (before stacking): a fold line's tap stacks them again.
     private var latest: [FeedItem] = []
     /// The stacks among `latest` (`FeedStacks`): each fold line by its row id, and the stacks' newest events.
-    private var folds: [String: FeedFold] = [:]
+    private var folds: [String: FeedFold] = [:] { didSet { walkInputs &+= 1 } }
     private var stackHeads: Set<String> = []
     /// The next commit is a fold line's toggle: its rows come and go with the table's own row animation.
     private var animatesNextCommit = false
@@ -568,9 +576,10 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         for item in next {
             guard case .question(let question) = item.kind else { continue }
             if question.isPending {
-                if var state = states[item.id]?.question {
+                if let was = states[item.id]?.question {
+                    var state = was
                     state.update(question)
-                    states[item.id, default: FeedRowState()].question = state
+                    if state != was { states[item.id, default: FeedRowState()].question = state }
                 } else if let draft = QuestionDraftStore.shared.draft(for: question.id) {
                     states[item.id, default: FeedRowState()].question = draft.restore(into: question)
                 }
@@ -583,13 +592,24 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // compare, no cache lookup (a live change touches one row; the store republishes all 300).
         var unchanged = Set<String>()
         let widthKey = Int(width.rounded()), size = textSize
-        let keys: [(String, FeedRowKey)] = next.map { item in
-            if !relayingOut, let shown = shownKeys[item.id], let old = items[item.id], shown.width == widthKey, shown.textSize == size,
-               shown.state == state(for: item.id), old == item {
-                unchanged.insert(item.id)
-                return (item.id, shown)
+        let keys: [(String, FeedRowKey)]
+        let reused: Bool
+        if !relayingOut, let walk = lastWalk, walk.inputs == walkInputs, walk.width == widthKey, walk.textSize == size {
+            // The apply after a background batch: nothing the walk read has changed since.
+            keys = walk.keys
+            unchanged = walk.unchanged
+            reused = true
+        } else {
+            keys = next.map { item in
+                if !relayingOut, let shown = shownKeys[item.id], let old = items[item.id], shown.width == widthKey, shown.textSize == size,
+                   shown.state == state(for: item.id), old == item {
+                    unchanged.insert(item.id)
+                    return (item.id, shown)
+                }
+                return (item.id, key(for: item))
             }
-            return (item.id, key(for: item))
+            reused = false
+            lastWalk = relayingOut ? nil : (walkInputs, widthKey, size, keys, unchanged)
         }
         if relayingOut {
             // A width or text size change: the rows on screen are laid out again here, once, and
@@ -608,7 +628,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // walk of `keys` as before: a changed row before the first row on screen is above it, and only
         // the changed rows are laid out, never the unchanged rows above.
         // A first load shows at once: the table asks the heights of the rows it shows, and those are laid out then.
-        if !shownOrder.isEmpty {
+        // A batch has stored every layout this walk missed: nothing to look up again.
+        if !shownOrder.isEmpty, !(reused && walkLaidOut == walkInputs) {
             let near = nearIDs(next)
             // Changed rows before the first row on screen are above it, when that row stays in the list
             // (else none is known to be above the reader: a filter switch lays out what is near, as before).
@@ -621,7 +642,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
                 if near.contains(id) { missing.append(key) } else if !passedFirst, firstOnScreen != nil { above.append(key) }
             }
             if passedFirst { missing += above }
-            if !missing.isEmpty { computeInBackground(missing); return }
+            if !missing.isEmpty { computeInBackground(missing, walk: walkInputs); return }
         }
         commit(next, keys: keys, unchanged: unchanged)
     }
@@ -653,7 +674,9 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         return near
     }
 
-    private func computeInBackground(_ keys: [FeedRowKey]) {
+    /// `walk`: the walk the keys came from (``walkInputs``); if nothing it read changed by the time
+    /// the layouts come back, they are all stored and the apply reuses the walk.
+    private func computeInBackground(_ keys: [FeedRowKey], walk: Int) {
         guard !batchInFlight else { return }
         batchInFlight = true
         rowsLaidOut += keys.count
@@ -667,10 +690,16 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
                     let cpu0 = Self.threadCPU()
                     #endif
                     self.batchInFlight = false
-                    // A layout for a key that changed meanwhile is dropped (a newer one is or will be cached).
-                    let current = Dictionary((self.pending ?? []).map { ($0.id, self.key(for: $0)) }, uniquingKeysWith: { first, _ in first })
-                    for layout in built where current[layout.key.item.id].map({ $0 == layout.key }) ?? true {
-                        self.layouts.store(layout, for: layout.key)
+                    if self.walkInputs == walk {
+                        // Nothing changed meanwhile: every layout is for a key the walk still holds.
+                        for layout in built { self.layouts.store(layout, for: layout.key) }
+                        self.walkLaidOut = walk
+                    } else {
+                        // A layout for a key that changed meanwhile is dropped (a newer one is or will be cached).
+                        let current = Dictionary((self.pending ?? []).map { ($0.id, self.key(for: $0)) }, uniquingKeysWith: { first, _ in first })
+                        for layout in built where current[layout.key.item.id].map({ $0 == layout.key }) ?? true {
+                            self.layouts.store(layout, for: layout.key)
+                        }
                     }
                     #if DEBUG
                     // applyPending counts its own time.
@@ -692,6 +721,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         defer { FeedCellTiming.log("commit n=\(next.count)", t0) }
         #endif
         guard let dataSource, let collectionView else { return }
+        lastWalk = nil
+        walkLaidOut = nil
         #if DEBUG
         ListApplyProbe.shared.applied("feed")
         lastCommitAt = CACurrentMediaTime()
