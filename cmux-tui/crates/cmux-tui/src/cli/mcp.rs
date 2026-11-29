@@ -294,6 +294,15 @@ pub(super) trait Backend {
     fn focus(&self) -> Result<Option<Value>, CallFailure> {
         Ok(None)
     }
+    /// A Cloud chat's own-place call (`cloud_host_call.rs`, cmux#66086), carried to the app that
+    /// shows the chat: its answer, or `None` to run it here as before.
+    fn host_call(
+        &self,
+        _operation: &str,
+        _params: &Map<String, Value>,
+    ) -> Option<Result<Value, CallFailure>> {
+        None
+    }
     /// The terminal this server's client runs in (`CMUX_TUI_TERMINAL_ID`),
     /// for placing it without an app (placement.rs `daemon_caller`).
     fn caller_terminal(&self) -> Option<String> {
@@ -443,6 +452,29 @@ impl Backend for LiveBackend {
 
     fn identity(&self) -> Result<Option<Value>, CallFailure> {
         placement::app_identity(&self.global)
+    }
+
+    #[cfg(unix)]
+    fn host_call(
+        &self,
+        operation: &str,
+        params: &Map<String, Value>,
+    ) -> Option<Result<Value, CallFailure>> {
+        use super::cloud_host_call::{Answer, carried_session, carry, forwarded};
+        let params = forwarded(operation, params)?;
+        // An app that answers `system.identify` owns this daemon and places the chat itself.
+        if self.caller_terminal().is_some() || self.identity().is_ok() {
+            return None;
+        }
+        let session = carried_session(|key| std::env::var(key).ok(), false)?;
+        let (socket, derived) = super::wire::resolve_socket_with_origin(&self.global).ok()?;
+        match carry(&socket, derived, &session, operation, params) {
+            Answer::NoApp => None,
+            Answer::Done(value) => Some(Ok(value)),
+            Answer::Refused(error) => {
+                Some(Err(CallFailure { kind: FailureKind::Rejected, error, idempotency_key: None }))
+            }
+        }
     }
 
     fn resource_sender(&self) -> Option<live_file::Sender> {
@@ -1625,6 +1657,18 @@ impl<B: Backend> Server<B> {
                     ));
                 }
             }
+        }
+        // A Cloud chat's own workspace or tab is the app's that shows the chat (cmux#66086).
+        if super::cloud_host_call::FORWARDED.contains(&tool.wire)
+            && let Ok(planned) = tool.plan(&arguments)
+            && planned.session.is_none()
+            && let Some(params) = planned.plan.params.as_object()
+            && let Some(answer) = self.backend.host_call(tool.wire, params)
+        {
+            return match answer {
+                Ok(value) => success(value, tool.mutation),
+                Err(failure) => failure_result(failure),
+            };
         }
         let (arguments, mut call) = match self.plan_v2(tool, &arguments) {
             Ok(planned) => planned,
