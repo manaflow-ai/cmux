@@ -230,7 +230,7 @@ jobs:
       pull-requests: read
       actions: read
     concurrency:
-      group: cmux-ios-verify-auto-verify-${{ inputs.pr }}
+      group: cmux-ios-verify-auto-verify-${{ inputs.pr || github.event.pull_request.number }}
       cancel-in-progress: true
     steps:
       - name: Check the pull request
