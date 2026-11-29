@@ -25,6 +25,7 @@ let package = Package(
         // Every host's scenes in one app: a sidebar of each screen and panel in its named states, window-size
         // presets, light/dark (docs/cmux-next/ui-gallery.md). gallery.sh builds it and swaps it in on each save.
         .executable(name: "cmux-ui-gallery", targets: ["UiGallery"]),
+        .executable(name: "cmux-ui-palette", targets: ["UiPaletteHost"]),
     ],
     dependencies: [
         .package(path: "../../Packages/macOS/CmuxNext"),
@@ -177,6 +178,14 @@ let package = Package(
                 "UiShellShootKit",
             ],
             path: "Sources/UiAccountsScenes"
+        ),
+        .executableTarget(
+            name: "UiPaletteHost",
+            dependencies: [
+                .product(name: "CmuxNextUiPaletteModules", package: "CmuxNext"),
+                "UiShellShootKit",
+            ],
+            path: "Sources/UiPaletteHost"
         ),
         .executableTarget(name: "UiLayerSourceWatcher", path: "Sources/UiLayerSourceWatcher"),
         .testTarget(name: "UiLayerHostTests", dependencies: ["UiLayerHost", "UiShellScenes", "UiShellShootKit"]),
