@@ -55,6 +55,7 @@ use super::cloud_start_chat::{self, Machine};
 use super::{GlobalArgs, OutputMode, UsageError};
 use cmux_cloud_start_core::machine_repo::Repo;
 
+mod brief;
 mod local_repo;
 
 /// This command's flags that take the next word as their value.
@@ -74,6 +75,11 @@ const TAKES_VALUE: &[&str] = &[
     "--timeout",
     "--attach",
     "--environment",
+    "--brief",
+    "--done-merged",
+    "--done-in-nightly",
+    "--done-readback",
+    "--account",
 ];
 
 /// `--wait` and `--no-wait` take no value in `cmux chat …` and `cloud start-chat` (unlike
@@ -116,110 +122,12 @@ const CATALOG_TIMEOUT: Duration = Duration::from_secs(10);
 const LIST_DEVICES: &str = "run `cmux machine list` for your devices and their ids";
 const LIST_VMS: &str = "run `cmux vm ls` for your VMs, or use --on vm:new";
 
-pub(super) const USAGE: &str = "\
-usage: cmux chat [--on TARGET] [--environment ENV] [--harness HARNESS] [--model MODEL]
-                 [--effort EFFORT] [--mode MODE]
-                 [--cwd DIR | --from-folder DIR | --no-folder] [--repo URL] [--name NAME]
-                 [--attach FILE]... [-w] [--timeout DURATION] [--json] [[--prompt] TEXT]
+/// `--account` and `--make-room` refused for a chat that does not start a Cloud machine.
+const CLOUD_START_ONLY: &str = "--account and --make-room pick and make room for a Cloud machine: \
+     use them with --on cloud, vm, vm:new, vm:new:NAME or vm:ID|NAME";
 
-Starts an agent chat, right here (or in Cloud when this machine is busy) unless --on
-names another target:
-
-  --on auto          This machine when it has room, else a new Cloud VM when you are
-                     signed in and Cloud is on (the default)
-  --on here          This machine, as a tab in the cmux app
-  --on cloud         Today the same as --on vm: your one VM, the one running VM of
-                     several, or a new one when you have none; several and none
-                     running is refused with their names
-  --on vm            Your Cloud VM, or a new one when you have none
-  --on vm:new        A new Cloud VM
-  --on vm:ID|NAME    Your Cloud VM with that id or name (`cmux vm ls`)
-  --on DEVICE        A connected device by its id or name (`cmux machine list`);
-                     it must be yours, running, and run agent chats. A machine
-                     New Agent Chat lists by name (one you added) works too;
-                     the chat shows here, and runs in a folder it picks unless
-                     --cwd names one there (no --wait, --repo or --from-folder)
-  --on MACHINE       A machine you joined (`cmux machine add`), by its name, or
-  --on joined:ID     by its id; acpmux starts the chat there, no ssh needed.
-                     A machine acpmux reaches (`acpmux machine add HOST`, listed by
-                     `cmux machine list`) is a MACHINE too, by its name.
-                     The answer's session_id is HOST/NAME: `cmux chat send HOST/NAME TEXT`,
-                     `cmux chat wait HOST/NAME`
-  CMUX_ON=TARGET names the target when --on is absent.
-  On a Pro, Max or Team plan a Cloud chat (--on cloud, vm, vm:new or vm:ID, with a
-  prompt and none of --cwd, --from-folder, --no-folder, --environment, --wait,
-  --timeout or --timings) starts here at once while its machine starts, then
-  moves there between turns (log: the hybrid-start folder beside cmux's
-  sessions). --attach joins them only with CMUX_HYBRID_ATTACH=1: the files stay
-  here, so that chat's first turn runs here whole and it moves once it ends. CMUX_HYBRID_START=1 turns that on whatever the plan,
-  CMUX_HYBRID_START=0 off; with neither, cloud.autoCloud set to true in
-  cmux-next.json turns it on. `cmux cloud hybrid-status --json` says which.
-  `cmux config set on TARGET` saves a default target (the chat.on setting),
-  used when neither --on nor CMUX_ON names one; `cmux config reset on` clears it.
-
-  --environment ENV  The Cloud environment (its env_ id or its name) a Cloud chat's
-                     new machine boots in, with --on cloud or --on vm:new; without
-                     it, Auto, as in the app's composer
-
-  --harness HARNESS  claude (default), codex, ... (--agent is its old name)
-  --attach FILE      A file the first prompt carries; repeat for more (a chat here).
-                     Any type and size: small files go inline, larger ones are uploaded
-                     to the chat first. A missing or unreadable file starts nothing
-                     and exits non-zero (attach.not_found, not_a_file, unreadable)
-  --model MODEL      The agent's model (here or on a Cloud machine)
-  --effort EFFORT    Its thinking effort: low, medium, high, xhigh, max (what the
-                     harness offers), as the composer's effort picker sets it
-  --mode MODE        The permission mode it starts in (plan, acceptEdits, ...);
-                     the agent's acpmux decides whether it may
-  --cwd DIR          The chat's folder (absolute); for a Cloud chat, a folder on the VM
-  --from-folder DIR  A Cloud chat in a copy of DIR, a folder on this Mac (`.` is this
-                     one): copied as New Cloud chat copies it, .env files, keys and
-                     credentials left out and named. Without it a Cloud chat starts in a
-                     new empty folder on the VM
-  --no-folder        A Cloud chat with no folder, as the composer's No folder: a new
-                     folder of its own on the VM (~/chats/<chat>), nothing copied;
-                     not with --cwd, --from-folder or --repo  --repo URL         A chat here in a clone of URL: OWNER/NAME on GitHub or any https
-                     git URL (GitLab's too), @REF for a branch, tag or commit. Cloned
-                     with your git into ~/cmux/repos/HOST/OWNER/NAME, or --cwd DIR;
-                     a clone of it already there is used as it is
-  --name NAME        The chat's name (a chat here)
-  --prompt TEXT      A first prompt (`-` reads it from stdin); a Cloud chat needs one
-  --allow-large      Copy --from-folder even past 20 GB or 500,000 files (a Cloud chat)
-  -w, --wait         Wait for the chat's turn to end and print the reply
-  --timings          Where a Cloud chat's start went, as a table on stderr
-                     (--json always has it as stages)
-  --timeout DURATION How long --wait waits: 30s, 5m, 1h (a bare number is seconds;
-                     default 15m, at most 4h)
-
-EXAMPLES
-  cmux chat 'Summarize README.md'
-  cmux chat -w 'Summarize README.md'
-  cmux chat send -w 'Now the tests'          (the next prompt to that chat)
-  cmux chat --prompt 'Summarize README.md' --wait --json
-  cmux chat --repo https://gitlab.com/group/project --prompt 'Summarize README.md'
-  cmux chat --on studio-mac 'Run the tests'
-  cmux chat --on vm:new --prompt 'Summarize README.md' --wait --json
-  cmux chat --on vm:new --from-folder . --prompt 'Run the tests' --wait
-  cmux chat --on cloud --environment staging-db --prompt 'Run the migrations' --wait
-  cmux chat --on cloud --no-folder --harness codex --effort high --prompt 'What is 1+1?' -w
-  cmux chat --on cloud --from-folder . --model claude-sonnet-5-5 --effort max -p 'Run the tests'
-  cmux agents chat new --on cloud --harness claude --effort low -- 'What is 1+1?'
-                                            (the same start, by agents chat new's name)
-  cmux chat --on vm:dev --cwd /home/cmux/work --prompt 'Run the tests' --json
-
-With --wait the answer has session_id, workspace_id, tab_id and reply, here
-and in Cloud; on another machine (--on MACHINE), session_id and reply. The chat goes on with cmux chat send TEXT --wait, cmux chat wait
-last and cmux chat read last: without a SESSION they mean the last chat this
-terminal started or sent to (`cmux chat send --help`).
-Another folder or repository for a Cloud chat: cmux chat cd SESSION DIR|--repo REPO
-(`cmux chat cd --help`).
-A refused target exits 1 and says what to run next (chat_target.unknown_device,
-ambiguous_device, unknown_vm, which_vm, vm_starting, not_permitted, unavailable,
-signed_out, revoked, no_route).
-Exit codes: 0 ok, 1 refused or the turn failed, 2 bad arguments or the agent
-waits on a permission (chat.permission_waiting), 3 --timeout passed
-(chat.wait_timeout; its details.answer has timed_out: true).
-";
+/// `cmux chat --help` (chat_start/usage.txt).
+pub(super) const USAGE: &str = include_str!("chat_start/usage.txt");
 
 /// A parsed `cmux chat …` start.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -252,8 +160,27 @@ pub(super) struct Start {
     pub timeout: Option<String>,
     /// `--allow-large`: a Cloud chat's `--from-folder` copied even past the copy's limits.
     pub allow_large: bool,
+    /// `--force`: a Cloud chat's `--name` another chat on its machine holds takes the first free
+    /// `NAME-2` to `NAME-9` (`cloud start-chat --force`) instead of refusing the start.
+    pub force: bool,
     /// `--timings`: a Cloud chat's `stages` as a table on stderr (`cloud start-chat --timings`).
     pub timings: bool,
+    /// `--dry-run`: the plan printed, nothing started (dry_run.rs).
+    pub dry_run: bool,
+    /// `--brief FILE`: the first prompt, read from FILE when the chat starts (brief.rs).
+    pub brief: Option<String>,
+    /// `--done-merged|--done-in-nightly|--done-readback`: the typed done-when the first prompt
+    /// ends with (brief.rs).
+    pub done: brief::DoneWhen,
+    /// `--no-focus`: a Cloud chat's tab opens without taking focus (`cloud start-chat
+    /// --no-focus`); a chat here never takes focus.
+    pub no_focus: bool,
+    /// `--account user:ID|team:ID`: a Cloud chat starts only in that account (`cloud start-chat
+    /// --account`).
+    pub account: Option<String>,
+    /// `--make-room`: a Cloud chat at the machine limit pauses an idle machine of yours first
+    /// (`cloud start-chat --make-room`).
+    pub make_room: bool,
 }
 
 // Parsed once per `cmux chat` run and matched at once: the size of `Run` costs nothing, and a
@@ -355,7 +282,14 @@ pub(super) fn parse_with(
         wait: false,
         timeout: None,
         allow_large: false,
+        force: false,
         timings: false,
+        dry_run: false,
+        brief: None,
+        done: brief::DoneWhen::default(),
+        no_focus: false,
+        account: None,
+        make_room: false,
     };
     let mut index = 0;
     while let Some(word) = words.get(index).map(String::as_str) {
@@ -413,6 +347,7 @@ pub(super) fn parse_with(
             }
             "--mode" => start.mode = Some(cloud_start_chat::setting_word("--mode", &value()?)?),
             "--no-folder" => start.no_folder = true,
+            "--force" => start.force = true,
             "--cwd" => start.cwd = Some(value()?),
             "--from-folder" => {
                 if start.from_folder.is_some() {
@@ -440,6 +375,29 @@ pub(super) fn parse_with(
             "--no-wait" => start.wait = false,
             "--allow-large" => start.allow_large = true,
             "--timings" => start.timings = true,
+            "--dry-run" => start.dry_run = true,
+            "--no-focus" => start.no_focus = true,
+            "--make-room" => start.make_room = true,
+            "--account" => {
+                let account = value()?.trim().to_owned();
+                if account.is_empty() {
+                    return Err(UsageError::new("--account needs user:ID or team:ID"));
+                }
+                start.account = Some(account);
+            }
+            "--brief" => {
+                if start.brief.is_some() {
+                    return Err(UsageError::new("give --brief once"));
+                }
+                start.brief = Some(value()?);
+            }
+            "--done-merged" | "--done-in-nightly" | "--done-readback" => {
+                let text = brief::clause(&value()?)
+                    .ok_or_else(|| UsageError::new(format!("{flag} needs a value")))?;
+                if let Some(slot) = start.done.slot(flag) {
+                    *slot = Some(text);
+                }
+            }
             _ => return Err(UsageError::new(format!("unexpected argument {word:?}"))),
         }
         index += 1;
@@ -601,6 +559,19 @@ where
     if let Some(vm) = on.strip_prefix("vm:") {
         if vm == "new" {
             return Ok(Route::Cloud(Machine::New));
+        }
+        // `vm:new:NAME`: the VM with that name, made when none has it (`cloud start-chat --name`).
+        if let Some(name) = vm.strip_prefix("new:") {
+            let name = name.trim();
+            if name.is_empty() {
+                return Err(refusal(
+                    "chat_target.unknown_vm",
+                    "--on vm:new: needs a name".to_owned(),
+                    "use --on vm:new, or --on vm:new:NAME",
+                    json!({}),
+                ));
+            }
+            return Ok(Route::Cloud(Machine::Named(name.to_owned())));
         }
         let vm = super::vm_words::bare_id(vm);
         let listed = (reads.cloud_machines)()?;
@@ -956,6 +927,9 @@ where
 }
 
 fn run(global: &GlobalArgs, mut start: Start) -> i32 {
+    if let Err(error) = brief::settle(&mut start, brief::read_file, read_stdin) {
+        return usage_failure(&error, global.output);
+    }
     // `--on auto` asks by name for what a start naming no target gets (auto_place.rs).
     if start.on.as_deref().is_some_and(|on| on.trim().eq_ignore_ascii_case(auto_place::AUTO)) {
         start.on = None;
@@ -995,6 +969,9 @@ fn run(global: &GlobalArgs, mut start: Start) -> i32 {
     if start.no_folder && !matches!(route, Route::Cloud(_)) {
         return usage_failure(&UsageError::new(NO_FOLDER_CLOUD_ONLY), global.output);
     }
+    if (start.account.is_some() || start.make_room) && !matches!(route, Route::Cloud(_)) {
+        return usage_failure(&UsageError::new(CLOUD_START_ONLY), global.output);
+    }
     if matches!(route, Route::Cloud(_))
         && start.from_folder.is_none()
         && start.cwd.is_none()
@@ -1004,6 +981,8 @@ fn run(global: &GlobalArgs, mut start: Start) -> i32 {
         eprintln!("{EMPTY_CLOUD_FOLDER}");
     }
     let start = match route {
+        // A dry run clones nothing; it reports where the clone would go (dry_run.rs).
+        Route::Here if start.dry_run => start,
         // Every other argument is checked before anything is cloned.
         // So are the files `--attach` names: the start below refuses the same ones.
         Route::Here
@@ -1033,6 +1012,9 @@ fn run(global: &GlobalArgs, mut start: Start) -> i32 {
         }
         Route::Joined(_) => start,
     };
+    if start.dry_run {
+        return dry_run::run(global, &start, &route);
+    }
     match route {
         Route::Here => match here_wait(&start) {
             // `--wait`: start, wait for the turn and print the reply (agents/turn.rs).
@@ -1117,28 +1099,31 @@ const REPO_HERE_ONLY: &str = "--repo starts a chat here in a clone; a Cloud chat
 /// `--repo`, `start` as it is. `--cwd` with `--repo` names where the clone goes.
 fn in_repo(mut start: Start, output: OutputMode) -> Result<Start, Failure> {
     let Some(repo) = start.repo.clone() else { return Ok(start) };
-    let dir = match &start.cwd {
-        Some(cwd) if std::path::Path::new(cwd).is_absolute() => std::path::PathBuf::from(cwd),
-        Some(cwd) => {
-            return Err(Failure::Usage(UsageError::new(format!(
-                "--cwd {cwd}: give the clone's folder as an absolute path"
-            ))));
-        }
-        None => {
-            let Some(home) = std::env::var_os("HOME").filter(|home| !home.is_empty()) else {
-                return Err(Failure::Usage(UsageError::new(
-                    "--repo clones into ~/cmux/repos, but HOME is not set; give --cwd DIR",
-                )));
-            };
-            local_repo::default_dir(std::path::Path::new(&home), &repo)
-        }
-    };
+    let dir = repo_dir(&start, &repo).map_err(Failure::Usage)?;
     if output == OutputMode::Human {
         eprintln!("cmux: {} in {}", repo.display(), dir.display());
     }
     local_repo::ensure(&repo.url(), repo.r#ref.as_deref(), &dir).map_err(Failure::Repo)?;
     start.cwd = Some(dir.to_string_lossy().into_owned());
     Ok(start)
+}
+
+/// The folder `repo`'s clone goes in: `--cwd` (absolute), else ~/cmux/repos/HOST/OWNER/NAME.
+fn repo_dir(start: &Start, repo: &Repo) -> Result<std::path::PathBuf, UsageError> {
+    match &start.cwd {
+        Some(cwd) if std::path::Path::new(cwd).is_absolute() => Ok(std::path::PathBuf::from(cwd)),
+        Some(cwd) => Err(UsageError::new(format!(
+            "--cwd {cwd}: give the clone's folder as an absolute path"
+        ))),
+        None => {
+            let Some(home) = std::env::var_os("HOME").filter(|home| !home.is_empty()) else {
+                return Err(UsageError::new(
+                    "--repo clones into ~/cmux/repos, but HOME is not set; give --cwd DIR",
+                ));
+            };
+            Ok(local_repo::default_dir(std::path::Path::new(&home), repo))
+        }
+    }
 }
 
 /// Where `start` runs. An environment makes the chat's machine, so `--on cloud --environment`
@@ -1320,6 +1305,12 @@ pub(super) fn new_args(start: &Start) -> Result<Vec<String>, UsageError> {
 
 /// [`new_args`] with `prompt` as the prompt's text.
 fn new_words(start: &Start, prompt: Option<String>) -> Result<Vec<String>, UsageError> {
+    if start.force {
+        return Err(UsageError::new(
+            "--force is a Cloud chat's: a name another chat on its VM holds takes NAME-2 to NAME-9 \
+             there; a chat here is started with --name as it is",
+        ));
+    }
     let mut words = Vec::new();
     for (flag, value) in [
         ("--harness", &start.agent),
@@ -1343,10 +1334,9 @@ fn new_words(start: &Start, prompt: Option<String>) -> Result<Vec<String>, Usage
 
 /// The `cloud start-chat` words for this start on `machine`.
 pub(super) fn cloud_words(start: &Start, machine: &Machine) -> Result<Vec<String>, UsageError> {
-    if start.name.is_some() {
+    if start.force && start.name.is_none() {
         return Err(UsageError::new(
-            "--name names a chat here; a Cloud chat takes --harness, --model, --effort, \
-             --mode, --cwd, --from-folder, --no-folder and --prompt",
+            "--force takes a chat name another chat holds: give --name NAME",
         ));
     }
     // Refused, never dropped: a Cloud chat's first prompt is text only (`cloud start-chat`).
@@ -1375,10 +1365,17 @@ pub(super) fn cloud_words(start: &Start, machine: &Machine) -> Result<Vec<String
         ("--from-folder", &start.from_folder),
         ("--environment", &start.environment),
         ("--timeout", &start.timeout),
+        ("--account", &start.account),
     ] {
         if let Some(value) = value {
             words.extend([flag.to_owned(), value.clone()]);
         }
+    }
+    if start.no_focus {
+        words.push("--no-focus".to_owned());
+    }
+    if start.make_room {
+        words.push("--make-room".to_owned());
     }
     if start.wait {
         words.push("--wait".to_owned());
@@ -1391,6 +1388,13 @@ pub(super) fn cloud_words(start: &Start, machine: &Machine) -> Result<Vec<String
     }
     if start.no_folder {
         words.push("--no-folder".to_owned());
+    }
+    // The chat's name, apart from the machine's (`--on vm:NAME` is `--name` there).
+    if let Some(name) = &start.name {
+        words.extend(["--chat-name".to_owned(), name.clone()]);
+    }
+    if start.force {
+        words.push("--force".to_owned());
     }
     Ok(words)
 }
@@ -1409,6 +1413,7 @@ fn usage_failure(error: &UsageError, output: OutputMode) -> i32 {
 }
 
 mod auto_place;
+mod dry_run;
 pub(super) mod hybrid_start;
 pub(super) mod joined;
 

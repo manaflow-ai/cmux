@@ -6,9 +6,13 @@ daemon starts) runs twice per round, with computerUse.whileLocked off and on (cm
 cmux-tui/crates/cmux-computer-use/src/locked.rs). Each run reads status, lists the windows, takes
 TextEdit's window screenshot and types a marker into it in the background, and the document is read
 back through Accessibility (lockprobe ax-text). Expected: unlocked, both land; locked, off answers
-mac_locked and types nothing, on lands the marker.
+mac_locked and types nothing, on lands the marker. A locked Mac's Accessibility tree is empty, so a
+locked round's markers are read back later: `readback` runs after round D (off the console, where
+Accessibility answers) and checks each locked round's on marker is in the document and its off one
+is not. Each run also clicks a point of the window in the background, recorded only (no verdict).
 
   python3 -I engine.py DIR PHASE TEXTEDIT_PID     (DIR holds cmux-rd and lockprobe; JSON lines on stdout)
+  python3 -I engine.py DIR readback TEXTEDIT_PID  (after the last round)
 
 Python 3.9 (the image's Command Line Tools).
 """
@@ -181,6 +185,9 @@ def run(setting, while_locked):
         row(setting=setting, cmd="type_text", ok=ok, error=code, text=marker.strip(),
             note="landed=%s %s" % (landed, json.dumps(body)[:160] if not ok else ""))
         got["type"] = (ok, code, landed)
+        # A point click in the background, after the keys (it moves the caret only): recorded only.
+        ok, code, body = outcome(w.call("click", {"window_id": wid, "x": 200, "y": 200, "delivery": "background"}))
+        row(setting=setting, cmd="click", ok=ok, error=code, note="" if ok else json.dumps(body)[:160])
     except Exception as e:  # a dead worker is a result too
         row(setting=setting, cmd="error", ok=False, error=str(e)[:200])
     finally:
@@ -188,15 +195,33 @@ def run(setting, while_locked):
     return got
 
 
+def readback():
+    """After the last round: each locked round's on marker is in the document, its off one is not."""
+    path = os.path.join(D, "engine-locked-phases")
+    phases = [p for p in open(path).read().split() if p] if os.path.exists(path) else []
+    text = ax_text()
+    for ph in phases:
+        on, off = "eng-on-" + ph, "eng-off-" + ph
+        want = on in text and off not in text
+        print(json.dumps({"phase": ph, "cmd": "engine-verdict-landed", "ok": want, "note": "%s (expected: %s in the "
+                          "document after round D, %s not); on_landed=%s off_landed=%s" % (
+                              "PASS" if want else "FAIL", on, off, on in text, off in text)}), flush=True)
+
+
 def main():
+    if PHASE == "readback":
+        return readback()
     off = run("off", False)
     on = run("on", True)
     locked = bool(off.get("screen_locked") or on.get("screen_locked"))
     t_off = off.get("type") or (False, None, False)
     t_on = on.get("type") or (False, None, False)
     if locked:
-        want = t_off[1] == "mac_locked" and not t_off[2] and t_on[0] and t_on[2]
-        what = "locked: off refused mac_locked and typed nothing, on typed and the text landed"
+        # Landing is read back after round D (readback): Accessibility is empty while locked.
+        want = t_off[1] == "mac_locked" and not t_off[2] and t_on[0]
+        what = "locked: off refused mac_locked and typed nothing, on typed (landing: readback)"
+        with open(os.path.join(D, "engine-locked-phases"), "a") as f:
+            f.write(PHASE + "\n")
     else:
         want = bool(t_off[0] and t_off[2] and t_on[0] and t_on[2])
         what = "unlocked: off and on both typed and landed"

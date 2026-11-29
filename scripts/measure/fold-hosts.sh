@@ -83,7 +83,10 @@ for label in base head; do
   install -m 755 "$target/tui/release/cmux-tui" "$bin/cmux"
   install -m 755 "$target/tui/release/cmux-tui-host" "$bin/cmux-tui-host"
   install -m 755 "$target/detector/release/cmux-agent-screen-detection" "$bin/cmux-agent-screen-detection"
-  install -m 755 "$target/cloud/release/cmux-cloud" "$bin/cmux-cloud"
+  # The bundle's name for the Cloud server: cmux-cloud-plugin when that commit's cmux runs it (CMUX-938), else cmux-cloud.
+  cloud=cmux-cloud
+  [[ " $("$root/scripts/cmux-next/link-folded-hosts.sh" --list "$bin/cmux" | tr '\n' ' ') " == *" cmux-cloud-plugin "* ]] && cloud=cmux-cloud-plugin
+  install -m 755 "$target/cloud/release/cmux-cloud" "$bin/$cloud"
   for file in "$bin"/*; do strip --strip-unneeded "$file"; done
   # The names this commit's cmux runs by argv[0] become links, as in the bundle (only those built here).
   folded=()

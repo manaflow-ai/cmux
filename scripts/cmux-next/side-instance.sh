@@ -308,7 +308,8 @@ park_start() {
   done
   if [[ ! -s "$ready" ]]; then
     echo "side-instance: the park display was not ready: $(tail -c 300 "$dir/park.log" 2>/dev/null)" >&2
-    pkill -f "$park/Contents/MacOS/park-display --pid-file $dir/pid" 2>/dev/null || true
+    # No kill by name: park-display ends itself when it cannot get a screen (10 s, park-display.m), and the
+    # memo below stops later starts from opening another until the Mac restarts.
     [[ -n "$boot" ]] && { mkdir -p "$root/.park-display"; echo "$park $boot" >"$memo"; }
     return 1
   fi

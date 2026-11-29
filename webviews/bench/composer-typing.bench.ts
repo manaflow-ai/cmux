@@ -104,6 +104,9 @@ const FRAMES = argv.includes("--frames");
 const PHASES = argv.includes("--phases");
 /// --layout-watch: keep the layout watcher on, as perf alone would (off by default: it ships off).
 const LAYOUT_WATCH = argv.includes("--layout-watch");
+/// --tail-ms N: with --frames, keep the trace N ms past the last key, so the commit a stream's end lands (its turn end,
+/// which falls just after the keys in stream mode) is traced, named and, with --profile, sliced too. Default 0.
+const TAIL_MS = Number(flag("--tail-ms") ?? 0);
 /// With --probe FILE: a script the page runs before its own code, for a question no flag answers yet; after the keys,
 /// whatever its `window.__probe()` returns prints as one `PROBE` JSON line. The pane builds unminified, so the
 /// probe's stacks and function names read as source.
@@ -254,6 +257,29 @@ function printProfileSlice(label: string, profile: CpuProfile, task: { start: nu
   const ms = ((task.end - task.start) / 1000).toFixed(1);
   console.log(`LONG-PROFILE ${label} ${ms}ms task, inclusive:\n${top(inclusive, 45)}`);
   console.log(`LONG-PROFILE ${label} ${ms}ms task, self:\n${top(self, 20)}`);
+}
+
+/// The profile's runs of samples with no idle between them, `minMs` or longer: a long task read from the CPU profile
+/// alone, in its own clock, with no trace to map from.
+function profileBusyRuns(profile: CpuProfile, minMs: number): { start: number; end: number }[] {
+  const byId = new Map(profile.nodes.map((node) => [node.id, node]));
+  const runs: { start: number; end: number }[] = [];
+  let at = profile.startTime;
+  let start: number | undefined;
+  let end = 0;
+  profile.samples.forEach((id, index) => {
+    at += profile.timeDeltas[index] ?? 0;
+    const idle = byId.get(id)?.callFrame.functionName === "(idle)";
+    if (!idle) {
+      start ??= at;
+      end = at + (profile.timeDeltas[index + 1] ?? 0);
+    } else if (start !== undefined) {
+      if (end - start >= minMs * 1000) runs.push({ start, end });
+      start = undefined;
+    }
+  });
+  if (start !== undefined && end - start >= minMs * 1000) runs.push({ start, end });
+  return runs;
 }
 
 /// Per key, ms: each function's inclusive time (once per sample however deep it recurses) and self time.
@@ -526,7 +552,11 @@ async function measure(
     const typedEvents = TRACE
       ? await traceWindow(browser, page, typeKeys)
       : FRAMES
-        ? ((frameEvents = await traceFrames(browser, page, typeKeys)), undefined)
+        ? ((frameEvents = await traceFrames(browser, page, async () => {
+            await typeKeys();
+            if (TAIL_MS > 0) await page.waitForTimeout(TAIL_MS);
+          })),
+          undefined)
         : (await typeKeys(), undefined);
     const typedMs = performance.now() - typedAt;
     const frameWork = (await page.evaluate(() => (window as any).__frameWork.stop())) as number[];
@@ -566,10 +596,19 @@ async function measure(
       );
     }
     if (frameEvents) {
-      const { longTasks } = reportFrames(`${mode}-typing ${rows}rows`, frameEvents, mapUrl);
+      const { longTasks } = reportFrames(`${mode}-typing ${rows}rows`, frameEvents, mapUrl, TAIL_MS);
       // --profile --frames: each long task's own samples, the functions it spent its time in (inclusive and self).
       if (cpuProfile) for (const task of longTasks) printProfileSlice(`${mode} ${rows}rows`, cpuProfile, task);
     }
+    // --profile alone, or a long task the trace's window missed (a stream's turn end past the trace's buffer): the
+    // profile's own busy runs of 50 ms or more, each sliced the same way (`LONG-PROFILE ... busy-run`).
+    if (cpuProfile)
+      for (const run of profileBusyRuns(cpuProfile, 50))
+        printProfileSlice(
+          `${mode} ${rows}rows busy-run +${Math.round((run.start - cpuProfile.startTime) / 1000)}ms`,
+          cpuProfile,
+          run,
+        );
     if (TRACE && mode === "stream") {
       let run: Record<string, any> = {};
       const events = await traceWindow(browser, page, async () => {

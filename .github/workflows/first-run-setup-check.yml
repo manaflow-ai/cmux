@@ -61,6 +61,7 @@ jobs:
           fetch-depth: 1
           sparse-checkout: |
             scripts/ci/fleet_compile_result.py
+            .gitmodules
             scripts/ci/fleet_client_fetch.py
           sparse-checkout-cone-mode: false
       - name: Read the head's app from the build fleet

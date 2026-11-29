@@ -39,6 +39,10 @@ mod env_ask;
 /// receive before the finish reads it, and no receive of it starts after.
 static RECEIVES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// How long a finish waits for its receipt's journal sync (`Hub::receipt_durable`) before it fails
+/// the move, which the source then keeps: as long as a seq's sync waits (`sync_log_through`).
+const RECEIPT_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
 fn recovery_owner(root: &Path, agent_id: &str, outer_id: &str) -> bool {
     if !super::transfer::is_plain_id(agent_id) || !super::transfer::is_plain_id(outer_id) {
         return false;
@@ -172,7 +176,7 @@ impl Hub {
         if session.status() != SessionStatus::Closed {
             return false;
         }
-        if session.meta().moved_to.is_some() {
+        if session.read_meta(|m| m.moved_to.clone()).is_some() {
             return true;
         }
         // A move only begun is not: a stopped chat is closed for its whole move.
@@ -691,6 +695,28 @@ impl Hub {
         wrote.map_err(|e| RpcError::internal(format!("transfer: {e}")))
     }
 
+    /// The finish's `transferred_in` receipt, and the import before it, durable before the finish
+    /// answers: the source withdraws its copy once it does. A journaled store's lines are durable
+    /// once their records are (a replay writes a lost log line again), and a new chat's folder once
+    /// its entry in `sessions/` is synced: the outbound gate's durable watch passes both, at the
+    /// journal's next group sync, which this asks for at once. Not `flush_session`, whose syncs of
+    /// the log, its folders and `session.json`, the log's under the store's writer lock, were the
+    /// finish's longest step under the freeze on a busy disk (super-highway 2026-11-29 07:41Z
+    /// window: receipt p95 530 ms of a 1744 ms freeze). A store that journals nothing flushes.
+    async fn receipt_durable(&self, id: &str) -> anyhow::Result<()> {
+        let (Some(durability), Some(lsn)) = (self.store.durability(), self.store.appended_lsn())
+        else {
+            return self.store.flush_session(id);
+        };
+        (durability.ask)(lsn);
+        let mut durable = durability.durable;
+        match tokio::time::timeout(RECEIPT_WAIT, durable.wait_for(|at| *at >= lsn)).await {
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(_)) => anyhow::bail!("the event journal's writer ended"),
+            Err(_) => anyhow::bail!("the event journal did not sync within {RECEIPT_WAIT:?}"),
+        }
+    }
+
     /// Imports the received chat and runs its queue here.
     pub(super) async fn transfer_finish(
         self: &Arc<Self>,
@@ -711,6 +737,10 @@ impl Hub {
         steps.step("lock");
         let dir = receive_dir(text("receiveId").unwrap_or(""))?;
         let (manifest, files) = receive_manifest(&dir)?;
+        // Only names a start here lacks, by the finish's `envAsk` (step 10,
+        // `transfer_secrets.rs`): a name this daemon does not lack, or no `envAsk`, is not set.
+        let offered = self.offers_lacking(offered, params, &manifest).await;
+        let secrets_set: Vec<String> = offered.names().map(str::to_owned).collect();
         let incoming_epoch = manifest_epoch(&manifest)?;
         let incoming_floor = incoming_epoch.unwrap_or(0);
         require_epoch(incoming_floor, parse_epoch(params.get("epoch"))?)?;
@@ -798,7 +828,8 @@ impl Hub {
         steps.step("fence");
         let mut replace_native = false;
         if let Some(g) = &guard {
-            let replaceable = old.as_ref().and_then(|o| o.meta().agent_session_id);
+            let replaceable =
+                old.as_ref().and_then(|o| o.read_meta(|m| m.agent_session_id.clone()));
             let (meta, replace) =
                 self.guard_session(&bundle, g, text("cwd"), &from, replaceable.as_deref()).await?;
             replace_native = replace;
@@ -815,29 +846,26 @@ impl Hub {
         // reads as no record, so it records anew (`session_manifest.rs`).
         let same_folder = params.get("sameFolder") == Some(&Value::Bool(true))
             && guard.as_ref().is_none_or(|g| g.owner);
-        if guard.is_none() || same_folder {
-            let path = bundle.join("session.json");
-            let edited = std::fs::read(&path).map_err(anyhow::Error::from).and_then(|raw| {
-                let mut meta: Value = serde_json::from_slice(&raw)?;
-                // A guarded receive set its folder already (`guard_session`).
-                if guard.is_none()
-                    && let Some(cwd) = text("cwd")
-                {
-                    meta.set("cwd", json!(cwd));
-                }
-                if same_folder && let Some(cwd) = meta["cwd"].as_str().map(str::to_owned) {
-                    crate::session_manifest::rebind(&mut meta, &cwd);
-                }
-                Ok(crate::home_fs::write(&path, serde_json::to_vec_pretty(&meta)?)?)
-            });
-            edited.map_err(|e| RpcError::internal(format!("transfer: {e}")))?;
-        }
-        // Its agent memory follows it (`memory_follow.rs`): after the guard, which clears the
-        // env a bundle brings, the move's own answer says whether the chat had memory.
+        // One read and one write of session.json for every edit here: each write is a
+        // durable replace (a sync), and two of them sat in the freeze.
         {
             let path = bundle.join("session.json");
             let edited = std::fs::read(&path).map_err(anyhow::Error::from).and_then(|raw| {
                 let mut meta: Value = serde_json::from_slice(&raw)?;
+                if guard.is_none() || same_folder {
+                    // A guarded receive set its folder already (`guard_session`).
+                    if guard.is_none()
+                        && let Some(cwd) = text("cwd")
+                    {
+                        meta.set("cwd", json!(cwd));
+                    }
+                    if same_folder && let Some(cwd) = meta["cwd"].as_str().map(str::to_owned) {
+                        crate::session_manifest::rebind(&mut meta, &cwd);
+                    }
+                }
+                // Its agent memory follows it (`memory_follow.rs`): after the guard, which
+                // clears the env a bundle brings, the move's own answer says whether the chat
+                // had memory.
                 crate::memory_follow::apply_to_meta(&mut meta, &manifest);
                 Ok(crate::home_fs::write(&path, serde_json::to_vec_pretty(&meta)?)?)
             });
@@ -846,7 +874,7 @@ impl Hub {
         steps.step("meta_edits");
         if let Some(old) = old.as_ref() {
             if let Some(g) = &guard
-                && g.folder(&old.meta().cwd.to_string_lossy()).await.is_none()
+                && g.folder(&old.read_meta(|m| m.cwd.clone()).to_string_lossy()).await.is_none()
             {
                 return Err(transfer_error(
                     "exists",
@@ -922,10 +950,13 @@ impl Hub {
                     None,
                 );
                 let stored = appended
-                    && self.store.flush_session(&session.id).map(|()| true).unwrap_or_else(|error| {
-                        tracing::warn!(session = %session.id, "sync transferred_in receipt: {error:#}");
-                        false
-                    });
+                    && match self.receipt_durable(&session.id).await {
+                        Ok(()) => true,
+                        Err(error) => {
+                            tracing::warn!(session = %session.id, "sync transferred_in receipt: {error:#}");
+                            false
+                        }
+                    };
                 if !stored {
                     if source_store_backup.is_none() {
                         self.recover_staged_replacements();
@@ -989,7 +1020,7 @@ impl Hub {
             self.append(&session, "mux", "transfer_guarded", g.to_value());
         }
         // Its queue (back since the import) runs here now; the source withdraws it on commit.
-        self.resume_queues();
+        self.resume_queue_of(&session);
         steps.step("queues");
         let _ = crate::home_fs::remove_dir_all(&dir);
         steps.step("cleanup");
@@ -1000,6 +1031,9 @@ impl Hub {
             split.set("importSteps", import);
         }
         summary.set("finishSteps", split);
+        if !secrets_set.is_empty() {
+            summary.set(super::transfer_secrets::SET_FIELD, json!(secrets_set));
+        }
         planted.keep();
         Ok(summary)
     }

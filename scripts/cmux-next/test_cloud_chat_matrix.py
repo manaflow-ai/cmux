@@ -232,7 +232,8 @@ class GrantTests(unittest.TestCase):
             matrix.parse_args(["--cli", "/bin/true", "--out", "/tmp/x", "--cache-claude-login"])
         with patch.dict("os.environ", {"CLAUDE_CODE_OAUTH_TOKEN": "not-a-login"}), self.assertRaises(SystemExit):
             matrix.parse_args([*self.APP, "--cache-claude-login"])
-        with patch.dict("os.environ", {"CLAUDE_CODE_OAUTH_TOKEN": token}):
+        with patch.dict("os.environ", {"CLAUDE_CODE_OAUTH_TOKEN": token}), \
+                patch.object(matrix.claude_login_cache, "probe", return_value=("ok", "HTTP 200")):
             m = matrix.Matrix(matrix.parse_args([*self.APP, "--grant-claude-login", "--cache-claude-login",
                                                  "--login", "pass"]))
         # No CLI call inherits the token; it goes to `cloud secret set` on stdin only.
