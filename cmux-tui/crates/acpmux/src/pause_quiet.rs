@@ -103,6 +103,18 @@ pub(crate) async fn awake() {
     let _ = quiet.wait_for(|quiet| !*quiet).await;
 }
 
+/// Waits out a pause: true once the machine is awake (at once when not quiet), false when
+/// `ended` ends first (a loop stopping).
+pub(crate) async fn awake_or(ended: impl std::future::Future<Output = ()>) -> bool {
+    if !quiet() {
+        return true;
+    }
+    tokio::select! {
+        () = awake() => true,
+        () = ended => false,
+    }
+}
+
 /// Whether the quiet goes on after one wait planned as `planned` that took `mono` on the
 /// monotonic clock and `wall` on the wall clock, `held` since [`enter`].
 pub(crate) fn still_quiet(
