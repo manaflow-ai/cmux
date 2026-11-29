@@ -234,6 +234,7 @@ impl Peer {
         let waited = login.wait(self, &mut child).await;
         if waited.is_ok() && self.master_path().is_some_and(|m| m.exists()) {
             // `-f` exits once the master is up; reap it without holding the stream on it.
+            // timeout: a reap, not a bound: the master is already up and kill_on_drop ends a child that lingers.
             let _ = tokio::time::timeout(Duration::from_secs(1), child.wait()).await;
             return Some(None);
         }
