@@ -108,7 +108,7 @@ class IosFastVerdictSeed(unittest.TestCase):
         import subprocess
         import tempfile
         run = by_name(self.fast, "Replay the seed's input times")["run"]
-        branch = run.split("\n          else\n", 1)[1].split("\n          fi\n", 1)[0]
+        branch = run.split("\nelse\n", 1)[1].split("\nfi\n", 1)[0]  # the key-mismatch branch
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             mods = root / "kit/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules"
