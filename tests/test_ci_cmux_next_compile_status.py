@@ -287,15 +287,16 @@ class StatusMapping(unittest.TestCase):
 
     def test_the_whole_wait_fits_the_step_and_the_token_hour(self):
         step = main_step(job())
-        self.assertIn("timeout \"$left\" curl", step["run"])
-        self.assertIn("WAIT_SECONDS:-2400", step["run"])
-        # The deadline starts before the pending post, and the terminal post (waits of at most POST_BUDGET, then
-        # one try of at most 40 s) fits after it: 40 min + 640 s, inside the step's 56, the job's 58 and the token's 60.
         run = step["run"]
+        # Every bound goes through the portable wrapper (#68328), so read the numbers from the script, not a copy.
+        self.assertIn('timeout.sh "$left" curl', run)
+        wait = int(re.search(r"WAIT_SECONDS:-(\d+)", run).group(1))
+        post_budget = int(re.search(r"\$\{POST_BUDGET:-(\d+)\}", run).group(1))
+        per_try = int(re.search(r"timeout\.sh (\d+) curl -sS --connect-timeout", run).group(1))
+        # The deadline starts before the pending post, and the terminal post (waits of at most POST_BUDGET, then
+        # one try of at most per_try s) fits after it, inside the step's, the job's and the token's 60 minutes.
         self.assertLess(run.index("deadline=$((SECONDS"), run.index("post pending"))
-        self.assertIn("timeout 40 curl -sS", run)
-        self.assertIn("${POST_BUDGET:-600}", run)
-        self.assertLessEqual(2400 + 600 + 40, step["timeout-minutes"] * 60 - 300)
+        self.assertLessEqual(wait + post_budget + per_try, step["timeout-minutes"] * 60 - 300)
         self.assertLessEqual(step["timeout-minutes"], job()["timeout-minutes"])
         self.assertLess(job()["timeout-minutes"], 60)
 
