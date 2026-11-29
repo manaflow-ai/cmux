@@ -61,15 +61,16 @@ pub(super) fn start_for_creator(person: bool) -> u8 {
 /// start the person makes (the app, `cmux cloud start-chat`, the phone) arrives from the cmux
 /// daemon over the unix socket, which proves no person, tagged `interactive`
 /// (cmux-tui-core `person_priority_tags`); it was `not_person` and started cold, about 2.5 s
-/// before Claude's first byte. The tag already sets the gateway class with this same trust
-/// (`subrouter_priority::asked_tag`). A lane's `acpmux new` is an agent's create, never a
-/// script's, so the lanes the sr2 audit counted still start cold.
+/// before Claude's first byte. The tag already sets the gateway class with this same trust.
+/// An agent's create (`acpmux new` from another agent) never counts here, so agent-made chats
+/// still start cold and keep their prompt suggestions off.
 pub(super) fn pool_serves_person(
     created_by: Option<&crate::store::CreatedBy>,
     person: bool,
     priority: Option<&str>,
 ) -> bool {
     made_for_a_person(created_by, person)
+        // fleet-only-ok: every Cloud chat user's start sends this tag (not fleet tooling).
         || (priority == Some(crate::subrouter_priority::INTERACTIVE)
             && created_by.is_none_or(|c| c.kind == crate::store::CreatorKind::Script))
 }
