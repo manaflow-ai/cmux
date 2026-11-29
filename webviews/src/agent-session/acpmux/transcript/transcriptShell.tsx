@@ -4,7 +4,7 @@ import { ThreadMinimap } from "../threadMinimap/ThreadMinimap";
 import { transcriptFadeReach, type RowsChange } from "../threadMinimap/model";
 import { fadesBelow } from "../conversation/scrollAnchor";
 import { RetryTargetContext } from "../conversation/turnActions";
-import { type FindReveal, type ChatFind } from "../conversation/chatFind";
+import { type ChatFind, type FindReveal } from "../conversation/chatFind";
 import { ChatFindBar } from "../conversation/ChatFindBar";
 import { LiveLinePulseContext } from "../conversation/liveLinePulse";
 import { type RunDisclosure } from "../conversation/transcriptDisclosureModel";
@@ -19,7 +19,7 @@ import { SHOWN_SCROLLER_ATTRIBUTE } from "../../../scrollers";
 import { WEB_SWAP_KEPT_SCROLL } from "../../../pages/shared/webSwap";
 import { FOLLOW_BOTTOM_DEADBAND_PX } from "../virtualTranscriptModel";
 import { standInElements } from "./rowFrames";
-import { JumpUp } from "./JumpButtons";
+import { type JumpUpBadge } from "../jumpPair.experiment";
 import { LIVE_STEP_VARS } from "./liveStepVars";
 import {
   ChatMinimapMemo,
@@ -59,7 +59,6 @@ export type TranscriptShellDeps = {
   renderFollowing: boolean;
   below: number;
   jumpButton: boolean;
-  behind: boolean;
   dockSpace: number;
   corner: React.ReactNode | undefined;
   dockHoles: string;
@@ -104,10 +103,10 @@ export type TranscriptShellDeps = {
   sinceRow: AcpmuxRow | undefined;
   clearTop: number;
   sinceIndex: number;
-  jumpUp: boolean;
-  upShown: boolean;
-  jumpBackHeld: boolean;
-  pressUp: () => void;
+  /// The jump control is shown, whichever way it points (jumpControl.ts).
+  jumpVisible: boolean;
+  /// Set while the control points up at the first unseen row (JumpButtons.tsx `JumpToLatest`).
+  up: { badge: JumpUpBadge; turns: number } | undefined;
   working: boolean;
   onJumpLatest: (focused: boolean) => void;
   needsYou: TranscriptNeedsYou | undefined;
@@ -134,7 +133,6 @@ export function drawTranscriptShell({
   renderFollowing,
   below,
   jumpButton,
-  behind,
   dockSpace,
   corner,
   dockHoles,
@@ -177,10 +175,8 @@ export function drawTranscriptShell({
   sinceRow,
   clearTop,
   sinceIndex,
-  jumpUp,
-  upShown,
-  jumpBackHeld,
-  pressUp,
+  jumpVisible,
+  up,
   working,
   onJumpLatest,
   needsYou,
@@ -219,7 +215,7 @@ export function drawTranscriptShell({
             data-fade-bottom={fadesBelow(renderFollowing, below) || undefined}
             // Jump to latest stands in that band: the fade reaches past it, so rows (a date line) pass
             // out of sight behind it instead of reading through its glass.
-            data-jump-shown={(jumpButton && behind) || undefined}
+            data-jump-shown={jumpVisible || undefined}
             // Under the bottom stack: rows there stay out of sight (conversation.css), and focus or Find
             // scroll a row into view above it.
             data-docked={dockSpace > 0 || undefined}
@@ -365,12 +361,12 @@ export function drawTranscriptShell({
               />
             </div>
           )}
-          {jumpUp && <JumpUp shown={upShown} back={jumpBackHeld} onJump={() => pressUp()} lift={dockSpace} />}
           {jumpButton && (
             <JumpToLatestMemo
               // The pill also shows at the latest message while the chats this chat started wait: it cycles to them.
-              shown={behind || (needsYou?.elsewhere ?? 0) > 0}
+              shown={jumpVisible}
               working={working}
+              up={up}
               onJump={onJumpLatest}
               lift={dockSpace}
               needsYou={needsYou}
