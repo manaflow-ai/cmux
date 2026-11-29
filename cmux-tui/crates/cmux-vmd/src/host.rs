@@ -328,6 +328,10 @@ struct State {
     last_active: HashMap<String, Instant>,
     /// Guest calls in flight per machine; idle pause never pauses a machine with one.
     inflight: HashMap<String, u32>,
+    /// Forks reading each snapshot right now; the collector leaves those alone.
+    snap_readers: HashMap<String, usize>,
+    /// What the last collection did, for `GET /v1/host`.
+    gc_last: serde_json::Value,
 }
 
 /// The label that sets one machine's idle-pause window in seconds (0 or unparseable: the host's).
@@ -353,10 +357,6 @@ impl Drop for InFlight<'_> {
         }
         st.last_active.insert(self.id.clone(), Instant::now());
     }
-    /// Forks reading each snapshot right now; the collector leaves those alone.
-    snap_readers: HashMap<String, usize>,
-    /// What the last collection did, for `GET /v1/host`.
-    gc_last: serde_json::Value,
 }
 
 /// A fork reading snapshot `sid`; the collector skips it until this drops.
@@ -1119,11 +1119,12 @@ impl Host {
         if m.state == RunState::Paused && (m.on_disk || !to_disk) {
             return Err(VmdError::InvalidState { operation: "pause", state: "paused" });
         }
-        self.pause_locked(id).await
+        self.pause_locked(id, to_disk).await
     }
 
-    /// Pause a running machine; the caller holds its machine lock.
-    async fn pause_locked(&self, id: &str) -> Result<serde_json::Value> {
+    /// Pause a machine, writing it out when `to_disk`; the caller holds its machine lock.
+    async fn pause_locked(&self, id: &str, to_disk: bool) -> Result<serde_json::Value> {
+        let m = self.machine(id)?;
         if to_disk {
             return self.write_out(id, &m).await;
         }
@@ -1247,11 +1248,22 @@ impl Host {
         self.resume_locked(id).await
     }
 
-    /// Resume a paused machine and step its clock; the caller holds its machine lock.
+    /// Resume a paused machine (from memory, or from disk when it was written out) and mark it
+    /// active, so the idle sweep counts from now; the caller holds its machine lock.
     async fn resume_locked(&self, id: &str) -> Result<serde_json::Value> {
-        if m.on_disk {
-            return self.resume_from_disk(id, &m).await;
+        let m = self.machine(id)?;
+        let resumed = if m.on_disk {
+            self.resume_from_disk(id, &m).await
+        } else {
+            self.resume_in_memory(id).await
+        };
+        if resumed.is_ok() {
+            self.lock_state().last_active.insert(id.to_owned(), Instant::now());
         }
+        resumed
+    }
+
+    async fn resume_in_memory(&self, id: &str) -> Result<serde_json::Value> {
         let t = Instant::now();
         fc::call(
             &self.machine_dir(id).join("api.sock"),
@@ -1262,7 +1274,6 @@ impl Host {
         .await?;
         let resume_ms = ms(t);
         self.set_state(id, RunState::Running).await?;
-        self.lock_state().last_active.insert(id.to_owned(), Instant::now());
         let clock = sync_clock(&self.machine_dir(id).join("v.sock")).await;
         Ok(json!({"resume_ms": resume_ms, "clock": clock}))
     }
@@ -1622,7 +1633,8 @@ impl Host {
             if !still {
                 continue;
             }
-            match self.pause_locked(&id).await {
+            // Follows --pause-to-disk: an idle machine gives back its RAM there, not only its CPU.
+            match self.pause_locked(&id, self.cfg.pause_to_disk).await {
                 Ok(t) => {
                     eprintln!("cmux-vmd: paused idle {id}: {t}");
                     paused.push(id);
@@ -2018,6 +2030,10 @@ mod tests {
             state,
             from_snapshot: None,
             created_unix_ms: now_ms(),
+            on_disk: false,
+            state_since_ms: now_ms(),
+            dirty_base: false,
+            own_mem: false,
         };
         host.lock_state().machines.insert(id.clone(), meta);
         FakeMachine { host, id, fc_calls, root }

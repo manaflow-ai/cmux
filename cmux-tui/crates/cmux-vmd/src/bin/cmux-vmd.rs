@@ -57,7 +57,7 @@ async fn main() -> Result<()> {
             "--idle-pause-seconds" => cfg.idle_pause_seconds = value.parse()?,
             // Snapshots no fork read for this long are deleted (unless a template names one).
             "--snapshot-ttl-secs" => {
-                cfg.snapshot_ttl = Some(std::time::Duration::from_secs(value.parse()?))
+                cfg.snapshot_ttl = Some(std::time::Duration::from_secs(value.parse()?));
             }
             // Past this much on disk, unheld snapshots go least recently used first.
             "--disk-budget-gib" => cfg.disk_budget_bytes = value.parse::<u64>()? << 30,
