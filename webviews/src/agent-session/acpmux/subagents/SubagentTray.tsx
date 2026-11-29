@@ -1044,8 +1044,9 @@ export const SubagentTray = memo(function SubagentTray({
               {(!kindsHead || deck) && (
                 // Held at least PHASE_DWELL_MS, as the step is: twenty subagents joining in a burst is one
                 // change of words, not twenty (Leo, 2026-11-22: "huge churn in numbers"; feel-composer-hat.test.ts).
-                // A fold or unfold is the reader's own change: keyed by it, the words change at once.
-                <Dwelt key={open ? "open" : "folded"} value={headText} dwellMs={PHASE_DWELL_MS}>
+                // A fold or unfold is the reader's own change: keyed by it, the words change at once. The
+                // key names the words too, apart from the "+N more" count's Dwelt beside it.
+                <Dwelt key={open ? "open:words" : "folded:words"} value={headText} dwellMs={PHASE_DWELL_MS}>
                   {(text) => (
                     <Tick className="acpmux-summary-text acpmux-running-tray__title" text={text} steadyCounts slide />
                   )}
