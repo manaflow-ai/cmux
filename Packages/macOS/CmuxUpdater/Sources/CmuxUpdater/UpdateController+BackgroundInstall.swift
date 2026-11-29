@@ -174,10 +174,18 @@ extension UpdateController {
     }
 
     /// Downloads the update that waits for the user; it then stages like a background download.
-    public func acceptAvailableUpdate() {
+    /// `byPerson`: the person asked for it (a click, a command). Without one (downloads came on, a
+    /// pulled build's replacement) an update whose install needs an administrator's password keeps
+    /// waiting for a click: Sparkle's password dialog holds the main thread with nobody to answer it
+    /// (``UpdateInstallAuthorization``).
+    public func acceptAvailableUpdate(byPerson: Bool) {
         guard case .updateAvailable(let available) = model.state, !available.reply.isConsumed else { return }
         if driver.refusesBuild?(available.appcastItem.versionString) == true {
             log.append("not downloading \(available.appcastItem.versionString): the host refuses it")
+            return
+        }
+        if !byPerson, driver.installNeedsPassword() {
+            log.append("not downloading \(available.appcastItem.versionString) by itself: installing it needs an administrator's password; it waits for a click")
             return
         }
         driver.acceptInBackground(available)
