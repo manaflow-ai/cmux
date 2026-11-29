@@ -8,11 +8,15 @@ public struct ActionFailure: Error, Hashable, CustomStringConvertible {
     /// A navigation or focus move with no target (R136): no notice for a
     /// keyboard or menu run; callers still get the message.
     public var isQuiet = false
+    /// More for a capturing caller, beside the message: the control error's `data` (a failed Cloud start's facts of the
+    /// machine it deleted, `machine_route_report`). Never shown to a person; empty for most refusals.
+    public var details: [String: String] = [:]
 
-    public init(message: String, isNotFound: Bool = false, isQuiet: Bool = false) {
+    public init(message: String, isNotFound: Bool = false, isQuiet: Bool = false, details: [String: String] = [:]) {
         self.message = message
         self.isNotFound = isNotFound
         self.isQuiet = isQuiet
+        self.details = details
     }
 
     /// The cmux-tui daemon does not serve `capability`.

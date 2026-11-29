@@ -80,6 +80,39 @@ struct CloudStartSessionTests {
         #expect(gone?.message.contains("machine:vm-chat-1") == false)
     }
 
+    /// Production 2026-11-29 13:31Z (cmuxterm-hq run 46263726369): a new machine refused for its model route was deleted
+    /// before anything read it. Its facts are read first, ride the failure's details, and the delete still runs after.
+    @Test func aFailedStartReadsItsMachinesFactsBeforeTheDelete() async throws {
+        let services = Self.fixture().services
+        let start = CloudStartSession(services: services)
+        var order: [String] = []
+        func run(made: Bool, delete: @escaping @MainActor () async throws -> Void = {}) async -> ActionFailure? {
+            do {
+                _ = try await start.releasing(made: made, name: "chat-1", id: "vm-chat-1", account: services.cloud.account,
+                                              facts: { order.append("facts"); return ["machine_image_stamp": "vm-ee9fd501"] },
+                                              delete: { order.append("delete"); try await delete() }) { () async throws -> Int in throw ActionFailure(message: "route refused") }
+                return nil
+            } catch { return error as? ActionFailure }
+        }
+        let refused = await run(made: true)
+        #expect(order == ["facts", "delete"], "\(order)")
+        #expect(refused?.details["machine_image_stamp"] == "vm-ee9fd501" && refused?.message == "route refused", "\(String(describing: refused))")
+        order = []
+        let kept = await run(made: true) { throw ActionFailure(message: "delete refused") }
+        #expect(order == ["facts", "delete"] && kept?.details["machine_image_stamp"] == "vm-ee9fd501", "\(order)")
+        order = []
+        _ = await run(made: false)
+        #expect(order.isEmpty, "a machine the start found is neither read nor deleted: \(order)")
+    }
+
+    /// The facts command's output: its stamps and the route report's line, and what was not there named.
+    @Test func aMachinesFactsAreReadOffItsOutput() {
+        let facts = CloudMachineRoute.facts(in: "image-stamp=vm-ee9fd501\nbake-instance-id=\ncmux-tui-version=cmux-tui 6e5f123e\n{\"ok\":false,\"agents\":{}}\n")
+        #expect(facts == ["machine_image_stamp": "vm-ee9fd501", "machine_cmux_tui_version": "cmux-tui 6e5f123e", "machine_route_report": "{\"ok\":false,\"agents\":{}}"], "\(facts)")
+        #expect(CloudMachineRoute.facts(in: "image-stamp=x\n")["machine_facts_unread"] != nil)
+        #expect(CloudMachineRoute.factsCommand(route: "ROUTE").hasSuffix("ROUTE"))
+    }
+
     /// A deleted machine's steps are cut at the first sentence naming it, in any language's punctuation.
     @Test func aDeletedMachinesStepsAreCut() throws {
         let deleted = { (message: String) in CloudStartSessionStrings.newMachineDeleted("chat-1", id: "vm-1", after: message) }
