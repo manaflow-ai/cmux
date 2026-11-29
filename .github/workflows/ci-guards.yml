@@ -241,6 +241,7 @@ jobs:
           python3 tests/test_ci_ios_fast_verdict.py
           python3 tests/test_ci_ios_fast_dispatch.py
           python3 tests/test_ios_app_build_agreement.py
+          python3 tests/test_ci_ios_verify_detach.py
           python3 tests/test_ci_ios_verify_queue_park.py
           python3 tests/test_ci_mobile_old_phones.py
           python3 tests/test_indexnow_notification.py
@@ -461,6 +462,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cloud_mvp_readback_keychain.py
 
+      - name: Validate the fleet client fetch and that every checkout of its action carries it
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_fleet_client_fetch.py
+
       - name: Validate motion frames dispatch
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_motion_frames_dispatch.py
@@ -500,6 +505,10 @@ jobs:
       - name: Validate the layout reducer test reuses a warm target dir
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_layout_reducer_warm_target.py
+
+      - name: Validate the ios fast verdict reuses the fleet FFI on a cold Mac and fails fast with no simulator
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_ios_fast_cold_mac.py
 
       - name: Validate the cmux machine channel lane
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -1372,6 +1381,7 @@ jobs:
         # GitHub read is asked again after a refusal that can change (gh_http.py).
         run: |
           python3 tests/test_ci_no_github_token_polling.py
+          python3 tests/test_ci_no_github_token_own_run_reads.py
           python3 tests/test_ci_no_bare_urlopen.py
           python3 tests/test_ci_gh_http.py
 
