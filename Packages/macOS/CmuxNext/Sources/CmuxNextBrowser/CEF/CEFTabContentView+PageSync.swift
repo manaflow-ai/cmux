@@ -1,6 +1,6 @@
 import AppKit
 
-/// Why a tab container's page windows wait for their frame at each new pane size (``CEFTabContentView/pageSyncReasons``).
+/// Why a tab container's page windows follow each pane size, waiting for none (``CEFTabContentView/pageSyncReasons``).
 nonisolated enum CEFPageSyncReason: Hashable, Sendable {
     /// A person drags a divider or edge of the pane.
     case drag
@@ -24,7 +24,7 @@ nonisolated enum CEFPageSyncReason: Hashable, Sendable {
 ///
 /// A drag and a key resize can overlap (a key press during a drag): the shares last while either runs and end with the last.
 extension CEFTabContentView {
-    /// A resize for `reason` began: the page windows over this pane wait for their frame at each size until it ends.
+    /// A resize for `reason` began: the page windows over this pane follow each size, waiting for none, until it ends.
     func beginPageSync(_ reason: CEFPageSyncReason) {
         pageSyncReasons.insert(reason)
         startSyncedDrag()

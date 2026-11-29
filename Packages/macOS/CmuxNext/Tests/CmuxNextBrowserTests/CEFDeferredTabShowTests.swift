@@ -281,10 +281,10 @@ import Testing
         #expect(ready == 1, "the zoom waits for the page to lay out at the zoomed size")
         #expect(page.commitWaitTicks == nil, "the page asks its zoom to wait for it")
 
-        // The page's ask runs once this test yields; the answer given now stays for it.
-        answers.answer(true)
+        answers.answer(true) // the page's ask runs once this test yields; the answer given now stays for it
         await page.commitWait?.answerTask?.value // the wait's own answer, noted (review of 3b4cdacd: no spin)
         #expect(answers.asked == [CGSize(width: 880 * scale, height: 300 * scale)], "the page was not asked for its layout at the zoomed size")
+        #expect(CEFHostView.trackerStats.commitWaitsAnswered == before.commitWaitsAnswered + 1, "an answered layout is not counted (review of e1dc35ce)")
         #expect(CEFHostView.trackerStats.commitWaitsAtBound == before.commitWaitsAtBound, "an answered layout is counted at its bound")
 
         // The frame tick shows the zoom: the container takes the size the page already has.
