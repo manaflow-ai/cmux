@@ -66,6 +66,10 @@ on:
       - "docs/ci/health-report.md"
       - "docs/privacy.md"
       - "docs/network-requirements.md"
+      - "docs/ci/cmux-next-workflow-notes.md"
+      - "docs/benches/coverage-map.md"
+      - "README.md"
+      - "README.ja.md"
       - "**/notices/**"
       - "vendor/stack-auth-swift-sdk-prerelease/README.cmux.md"
       - "cmux-tui/README.md"
@@ -1530,7 +1534,7 @@ jobs:
   egress-new-sites:
     needs: [coalesce, workflow-start-lint]
     name: egress gate (no new ungated outbound site)
-    if: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' && !cancelled() && needs.coalesce.outputs.run != 'false' && needs.workflow-start-lint.outputs.egress_sites != 'false' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' && !cancelled() && needs.coalesce.outputs.run != 'false' && (github.event_name != 'pull_request' || needs.workflow-start-lint.result == 'success' || needs.workflow-start-lint.result == 'skipped') && needs.workflow-start-lint.outputs.egress_sites != 'false' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 10
     permissions:
@@ -1739,6 +1743,10 @@ jobs:
             /scripts/ci/workflow_start_lint.py
             /.gitmodules
             /scripts/ci/spec_checks.py
+            /scripts/cmux-next/notices/check_ghostty_vt_notices.py
+            /scripts/cmux-next/notices/vt-link-graph.json
+            /cmux-tui/build-support/notices/ghostty/ghostty_vendored.py
+            /cmux-tui/crates/ghostty-vt-sys/build.rs
 
       - name: Does this change touch a workflow or the lint
         id: touched
@@ -1787,12 +1795,30 @@ jobs:
             [[ "$spec" == true ]] || echo "no cmux-tui spec, bindings or server file changed: spec-checks skips"
             echo "spec_checks=$spec" >> "$GITHUB_OUTPUT"
           fi
-          if git diff --name-only HEAD^1 HEAD | grep -qE '^(\.github/|scripts/ci/install-actionlint\.sh$|scripts/ci/workflow_start_lint\.py$)'; then
+          # static-checks' vt-link-graph step, on a pull request whose diff moves what it checks: the ghostty or
+          # ghostty-next gitlink, the build.rs that picks between them, the graph or the check. static-checks is Tier A
+          # (skipped on a pull request into feat-cmux-next), so #65567 moved the ghostty-next pin to dc2b9745 without
+          # regenerating the graph, and every nightly-next after it failed that step (run 46259745876, 2026-11-29).
+          # A push skips it here: static-checks runs it there.
+          vt='^(ghostty|ghostty-next|cmux-tui/crates/ghostty-vt-sys/build\.rs|scripts/cmux-next/notices/vt-link-graph\.json|scripts/cmux-next/notices/check_ghostty_vt_notices\.py|cmux-tui/build-support/notices/ghostty/ghostty_vendored\.py)$'
+          if [[ "$EVENT_NAME" != pull_request ]]; then
+            echo "vt_link_graph=false" >> "$GITHUB_OUTPUT"
+          elif ! changed=$(git diff --no-renames --name-only HEAD^1 HEAD) || grep -qE "$vt" <<<"$changed"; then
+            echo "vt_link_graph=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "vt_link_graph=false" >> "$GITHUB_OUTPUT"
+          fi
+          if git diff --name-only HEAD^1 HEAD | grep -E '^(\.github/|scripts/ci/install-actionlint\.sh$|scripts/ci/workflow_start_lint\.py$)' >/dev/null; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "no workflow and not the lint changed: nothing can stop a workflow starting"
             echo "run=false" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: vt-link-graph.json is for the libghostty-vt gitlink (a change that moves the pin)
+        if: steps.touched.outputs.vt_link_graph == 'true'
+        timeout-minutes: 2
+        run: python3 -I scripts/cmux-next/notices/check_ghostty_vt_notices.py --check-link-graph scripts/cmux-next/notices/vt-link-graph.json
 
       - name: Install actionlint
         if: steps.touched.outputs.run == 'true'
@@ -2477,6 +2503,11 @@ jobs:
         id: tt-ios-sim-create
         if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-ios-sim-create ')) }}
         run: python3 -I tests/test_ios_sim_create.py
+
+      - name: test ui= with no kit tests builds the app once, the UI tests' build-for-testing (ios_sim_one_build)
+        id: tt-ios-sim-one-build
+        if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-ios-sim-one-build ')) }}
+        run: python3 -I tests/test_ios_sim_one_build.py
 
       - name: Fast gates run side by side; only the two bun gates share a lane (cmux_next_fast_gates.py)
         id: tt-fast-gates-lanes

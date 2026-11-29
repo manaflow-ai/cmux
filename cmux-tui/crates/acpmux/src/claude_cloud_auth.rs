@@ -38,6 +38,43 @@ use crate::codex_cloud_auth::{Inputs, PLACEHOLDER_KEY};
 /// Persisted in the session env by the owner start RPC, separate from a profile's team preference.
 pub(crate) const REQUIRED_TEAM: &str = "ACPMUX_CLAUDE_TEAM_REQUIRED";
 
+/// The session env key naming a start's explicit Claude auth choice (`own` or `team`).
+pub(crate) const AUTH: &str = "CMUX_CLAUDE_AUTH";
+
+/// The session env a start's explicit Claude auth choice asks (`claudeMachineLogin` or
+/// `claudeTeamRoute` in its `_meta.acpmux`), checked as `session/new` checks it. One reader for
+/// `session/new` and `_acpmux/prewarm`, so a Cloud chat's warmed agent keys as its start does.
+pub(crate) fn requested_env(
+    meta: Option<&Value>,
+    credential: bool,
+) -> Result<BTreeMap<String, String>, crate::rpc::RpcError> {
+    use crate::rpc::RpcError;
+    let flag = |k: &str| meta.and_then(|m| m.get(k)) == Some(&Value::Bool(true));
+    let (own, team) = (flag("claudeMachineLogin"), flag("claudeTeamRoute"));
+    if (own || team) && credential {
+        return Err(RpcError::invalid_params(
+            "an explicit Claude auth choice cannot carry a delivered credential",
+        ));
+    }
+    if own && team {
+        return Err(RpcError::invalid_params("conflicting Claude auth choices"));
+    }
+    let mut env = BTreeMap::new();
+    if own {
+        env.insert(AUTH.to_owned(), "own".to_owned());
+    } else if team {
+        env.insert(AUTH.to_owned(), "team".to_owned());
+        env.insert(REQUIRED_TEAM.to_owned(), "1".to_owned());
+    }
+    Ok(env)
+}
+
+/// Whether a session env holds nothing beyond an explicit Claude auth choice
+/// ([`requested_env`]): such a start can take a pooled agent warmed with the same choice.
+pub(crate) fn only_auth_choice(env: &BTreeMap<String, String>) -> bool {
+    env.keys().all(|k| k == AUTH || k == REQUIRED_TEAM)
+}
+
 /// The model-plane pair to add to a Claude launch in team mode, or None (own mode, a pair already
 /// set, or not an owner Cloud image). `env` is the launch's effective env (`inputs.var` reads the
 /// same), `cwd` its project for project settings, and `resolves` answers whether the team
@@ -206,6 +243,33 @@ fn saved_sign_in(
     flag_helper || found.signed_in() || found.endpoint.is_some()
 }
 
+/// Whether a Claude session started on this machine from another one fails at create with
+/// `joined_model_plane::remote_no_sign_in` (`hub/spawn.rs` `claude_remote_joined`): a joined
+/// machine (`joined`) that is no owner Cloud image and not macOS (its keychain sign-in is never
+/// read), with no sign-in of its own in this daemon's env (`var`) or `home`. Host health publishes
+/// it (`signIn.claude.remote`), so the automatic pick leaves the host out of a Claude start
+/// (`placement::claude_signin_refusal`). `root`: the folder `etc/cmux` is read under.
+pub(crate) fn remote_sign_in_missing(
+    root: &Path,
+    home: &Path,
+    var: &(dyn Fn(&str) -> Option<String> + Sync),
+    joined: bool,
+) -> bool {
+    if cfg!(target_os = "macos") || !joined || crate::codex_cloud_auth::owner_cloud_image_at(root) {
+        return false;
+    }
+    let inputs = Inputs { root, home, var, broker: false };
+    let env = BTreeMap::from([("HOME".to_owned(), home.to_string_lossy().into_owned())]);
+    remote_joined_without_sign_in(&inputs, &env, None, home)
+}
+
+/// [`remote_sign_in_missing`] for this machine now: a few stats and the join record's read.
+pub(crate) fn remote_sign_in_missing_here() -> bool {
+    let home = dirs::home_dir().unwrap_or_default();
+    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    remote_sign_in_missing(Path::new("/"), &home, &var, crate::joined_model_plane::now().is_some())
+}
+
 /// Whether a remote-origin Claude launch (created over the WebSocket listener: a peer's
 /// `acpmux new --machine`, a remote device) on a joined machine has nothing to sign in with.
 /// Its sandbox reaches no loopback proxy, so the hub's route, which needs the egress proxy to
@@ -226,13 +290,20 @@ pub(crate) fn remote_joined_without_sign_in(
 /// no pair, key, managed credential or saved sign-in of its own. Launched anyway, it started
 /// with no `ANTHROPIC_BASE_URL` and the chat died on "Not logged in · Please run /login"
 /// (2026-11-29 06:33Z and 07:04Z); the start refuses with no route instead.
+/// A flag that could not be read (`Err`) refuses nothing here: the launch reports it itself.
 pub(crate) fn cloud_without_route(
     inputs: &Inputs<'_>,
     env: &BTreeMap<String, String>,
-    flag: Option<&Map<String, Value>>,
+    flag: &Result<Option<Map<String, Value>>, String>,
     cwd: &Path,
+    session: &str,
 ) -> bool {
-    without_sign_in(inputs, env, flag, cwd)
+    let Ok(flag) = flag else { return false };
+    let refuses = without_sign_in(inputs, env, flag.as_ref(), cwd);
+    if refuses {
+        tracing::warn!(%session, code = "claude.cloud.no_route", "claude on this Cloud machine has no model route and no sign-in of its own; refusing the start");
+    }
+    refuses
 }
 
 fn without_sign_in(
@@ -750,9 +821,12 @@ pub(crate) fn drop_plane_pair(
             continue;
         }
         let theirs = effective.get(key).filter(|v| !v.is_empty());
+        // The plane's value, or (a base URL) any URL on the plane's host, as a gateway-mode
+        // prime may write it with a path or a trailing slash.
         let plane_value = |v: &String| {
             v == planed
                 || (key == "ANTHROPIC_API_KEY" && v == crate::cloud_model_plane::PLACEHOLDER)
+                || (key == "ANTHROPIC_BASE_URL" && crate::cloud_model_plane::same_host(v, planed))
         };
         if theirs.is_none_or(plane_value) {
             unset.push(key.to_owned());
