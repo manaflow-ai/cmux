@@ -77,6 +77,9 @@ const onVm =
 /** Provider failures reading a VM: 404 means it is gone; anything else is ours. */
 const onRead = (error: UpstreamError): NotFound | ServiceUnavailable => (error.status === 404 ? vmNotFound() : unavailable(error));
 
+/** The 503's dependency name for a create the provider refused for room; read by the platform, so it never changes. */
+export const CAPACITY_FULL_DEPENDENCY = "vm-provider.capacityFull";
+
 /** Provider failures on a create. */
 const onCreate = (error: UpstreamError): BadRequest | Conflict | NotFound | QuotaExceeded | ServiceUnavailable => {
   // The key's ledger refused the create intent for good: a 503 here was retried by the platform until create_overdue
@@ -87,11 +90,13 @@ const onCreate = (error: UpstreamError): BadRequest | Conflict | NotFound | Quot
   // The provider create queue had no slot within the create's budget (limits/create-admission.ts): nothing was sent,
   // and the same key's retry is welcome. Named, so the platform's line says why instead of "(no response)".
   if (error.operation === CREATE_QUEUE_FULL) return unavailable(`vm-provider.${CREATE_QUEUE_FULL}`);
+  // The provider had no room (its start queue, its hosts or the team's network full) and made nothing: named in fixed
+  // words, so the platform can place the machine on another provider at once (src/server/cloud/vmapi/CloudProvider.ts).
+  if (error.kind === "capacity_overloaded") return unavailable(CAPACITY_FULL_DEPENDENCY);
   // The source snapshot expired upstream after it was recorded.
   if (error.status === 404) return snapshotNotFound();
   if (error.status === 400) return badRequest("The VM could not be created as asked (check its snapshot and sizes)");
   if (error.status === 409) return conflict("No capacity is available for a new VM right now; retry later");
-  if (error.kind === "capacity_overloaded") return unavailable(error);
   if (error.status === 429) return new QuotaExceeded({ message: "VM capacity is exhausted for now; retry later", retryAfterSeconds: 60, budget: "capacity" });
   return unavailable(error);
 };
