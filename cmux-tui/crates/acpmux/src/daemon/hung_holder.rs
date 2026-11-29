@@ -7,9 +7,12 @@
 //! Three parts:
 //! - Progress: the holder writes `daemon.beat` (its pid, its phase, the wall time) when it takes the
 //!   lock, when its socket is bound and at each start step ([`Phase::Starting`], [`step`]), then
-//!   every [`BEAT_EVERY`] from its own accept loop ([`Phase::Serving`]) while that loop is polled and accepts without failing. A
-//!   wedged runtime, an accept loop that never started, or one stuck on a failing `accept` (EMFILE)
-//!   stops the beat; a busy daemon does not.
+//!   from its own accept loop ([`Phase::Serving`]) as it accepts, at most every [`BEAT_EVERY`]
+//!   ([`AcceptBeat`]). A waiter's own dial is an accept, so a loop that is polled beats while a
+//!   waiter looks; a wedged runtime, an accept loop that never started, or one stuck on a failing
+//!   `accept` (EMFILE) writes none; a busy daemon still does. An idle daemon with no dial sets no
+//!   timer for it (it beat on a 2 s timer until 2026-11-28: with the home watch's wake for each
+//!   write, about 1.5 of an idle daemon's wakeups a second).
 //! - Replace: the one standing waiter ([`stand`]) replaces the holder only when both its own probes
 //!   of the socket have failed and the holder's beat is stale, for longer than the phase's bound
 //!   ([`stalled`]): [`SERVING_STALL`] once it served, [`STARTING_STALL`] before. A slow holder that
@@ -26,7 +29,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -45,7 +48,8 @@ pub(crate) const SERVING_STALL: Duration = Duration::from_secs(15);
 // timeout: hazard is a start hung between its bind and its accept loop; fallback is the replace.
 pub(crate) const STARTING_STALL: Duration = Duration::from_secs(120);
 
-/// How often a serving daemon's accept loop writes its beat (a rename of a few bytes, unsynced).
+/// How often at most a serving daemon's accept loop writes its beat, as it accepts ([`AcceptBeat`]:
+/// one write of a few bytes in place, unsynced).
 pub(crate) const BEAT_EVERY: Duration = Duration::from_secs(2);
 
 /// One probe of the holder's socket: connect, hello and `_acpmux/status`. A connect into a queue
@@ -151,9 +155,12 @@ pub(crate) fn arm(home: &Path) {
 }
 
 /// One startup step between the lock and the accept loop is done: a starting beat and a log line,
-/// so a holder is never silent while it starts.
-pub(crate) fn step(name: &str) {
+/// so a holder is never silent while it starts. Also a startup mark (`gauges.rs`): a restart that
+/// spent 1 s between "socket ready" and "requests ready" said nothing of which step held it
+/// (lab daemon-x0.02-idle, 2026-11-29).
+pub(crate) fn step(name: &'static str) {
     beat(Phase::Starting);
+    crate::gauges::global().mark(name);
     tracing::debug!("daemon start: {name} done");
 }
 
@@ -170,12 +177,38 @@ pub(crate) fn beat(phase: Phase) {
     }
 }
 
-/// The serve loop's tick: the runtime ran it (`runtime_stall.rs`), and the beat is written when
-/// the loop accepts (`accepting`: no window of failed accepts with none that worked).
-pub(crate) fn serve_tick(accepting: bool) {
-    crate::daemon::runtime_stall::serve_beat();
-    if accepting {
+/// The accept loop's beat: [`Phase::Serving`] when the loop starts, then at an accept at most
+/// every [`BEAT_EVERY`] (a waiter dials each probe; a busy daemon's accepts write no more).
+pub(crate) struct AcceptBeat {
+    last: Instant,
+}
+
+impl AcceptBeat {
+    /// The loop starts serving: its first beat.
+    pub(crate) fn start() -> Self {
         beat(Phase::Serving);
+        Self { last: Instant::now() }
+    }
+
+    /// The loop accepted a connection.
+    pub(crate) fn accepted(&mut self) {
+        if self.due(Instant::now()) {
+            beat(Phase::Serving);
+        }
+    }
+
+    /// Whether an accept at `now` writes a beat (and counts it as written).
+    pub(crate) fn due(&mut self, now: Instant) -> bool {
+        let due = now.saturating_duration_since(self.last) >= BEAT_EVERY;
+        if due {
+            self.last = now;
+        }
+        due
+    }
+
+    #[cfg(test)]
+    pub(crate) fn at(last: Instant) -> Self {
+        Self { last }
     }
 }
 
