@@ -65,12 +65,19 @@ fi
 status=0
 python3 -u scripts/cmux-next/relaunch-shift-bench.py --app "$app" --out "$out" ${bench_args[@]+"${bench_args[@]}"} 2>&1 | tee "$out/bench.log" || status=${PIPESTATUS[0]}
 tail -n 120 "$out/journey/journey.log" 2>/dev/null || true
+# The tagged build's DEV reaper log (DevBuildReaper.swift, in the app's TMPDIR): what it ended at each exit. The bench
+# launches with CMUX_DEV_KEEP_HELPERS=1, so it should be absent or empty; lines here mean terminals were ended.
+reaper_log="${TMPDIR:-/tmp}/cmux-dev-reaper-$tag.log"
+if [[ -s "$reaper_log" ]]; then
+  cp "$reaper_log" "$out/dev-reaper.log" || true
+  echo "RELAUNCH-SHIFT-REAPER $(wc -l < "$reaper_log") lines:"; tail -n 40 "$reaper_log"
+fi
 echo "RELAUNCH-SHIFT-TABLE-BEGIN"
 cat "$out/report.md" 2>/dev/null || tail -n 60 "$out/bench.log"
 echo "RELAUNCH-SHIFT-TABLE-END"
 grep -E "^PERCEIVED |^RELAUNCH-SHIFT |LAUNCH-SHIFT " "$out/bench.log" || true
 if [[ "$frames" == 1 ]]; then
-  (cd "$out" && tar -czf frames.tar.gz report.json report.md journey/launch-frames journey/launch-shift-*.json) || true
+  (cd "$out" && tar -czf frames.tar.gz report.json report.md journey/launch-frames journey/launch-shift-*.json $(ls dev-reaper.log journey/journey.log 2>/dev/null)) || true
   echo "RELAUNCH-SHIFT-FRAMES $(du -h "$out/frames.tar.gz" 2>/dev/null | cut -f1)"
 fi
 exit "$status"
