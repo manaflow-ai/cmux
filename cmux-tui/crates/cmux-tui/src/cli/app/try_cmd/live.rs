@@ -996,3 +996,18 @@ pub(super) fn undo_changes(app: &Path, receipt: &Value) -> Result<Vec<Change>, S
         })
         .collect()
 }
+
+/// The signed mac-live.json of `commit` under `base`.
+pub(super) fn read_live(commit: &str, base: &str) -> super::Live {
+    let url = format!("{base}{commit}/mac-live.json");
+    match get_small(&url, LIVE_MAX_BYTES) {
+        Ok(None) => super::Live::Missing,
+        Err(error) => super::Live::Refused(error),
+        Ok(Some(body)) => {
+            match verify(&body, &cmux_host::updater::channel::trusted_keys(), commit) {
+                Ok(payload) => super::Live::Found(Box::new(payload)),
+                Err(error) => super::Live::Refused(error),
+            }
+        }
+    }
+}

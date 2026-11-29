@@ -68,6 +68,7 @@ mod live;
 mod resolve;
 mod share;
 mod tip;
+use live::read_live;
 
 pub(crate) use daemon_updates::spawn as spawn_daemon_updates;
 
@@ -106,8 +107,7 @@ pub(crate) enum Command {
         dry_run: bool,
     },
     Status,
-    /// `cmux app try tip ...` (try_cmd/tip.rs): the leased pool of copies at tip, behind CMUX_APP_TRY_TIP=1.
-    Tip(tip::Action),
+    Tip(tip::Action), // `cmux app try tip ...` (try_cmd/tip.rs), behind CMUX_APP_TRY_TIP=1
     /// `cmux app try __swap SPEC`: the detached half of an in-place app try or undo (app_build.rs).
     Swap {
         spec: PathBuf,
@@ -703,20 +703,6 @@ fn app_commit(app: &Path) -> Option<String> {
     let commit = info.as_dictionary()?.get("CMUXCommit")?.as_string()?.trim().to_ascii_lowercase();
     ((7..=40).contains(&commit.len()) && commit.bytes().all(|b| b.is_ascii_hexdigit()))
         .then_some(commit)
-}
-
-fn read_live(commit: &str, base: &str) -> Live {
-    let url = format!("{base}{commit}/mac-live.json");
-    match live::get_small(&url, live::LIVE_MAX_BYTES) {
-        Ok(None) => Live::Missing,
-        Err(error) => Live::Refused(error),
-        Ok(Some(body)) => {
-            match live::verify(&body, &cmux_host::updater::channel::trusted_keys(), commit) {
-                Ok(payload) => Live::Found(Box::new(payload)),
-                Err(error) => Live::Refused(error),
-            }
-        }
-    }
 }
 
 fn read_builds(stream: Option<&mut std::os::unix::net::UnixStream>) -> Result<Value, String> {
