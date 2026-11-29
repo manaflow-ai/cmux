@@ -698,7 +698,7 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
         let fitStart = ResizeStepTimes.startIfLive(live)
         fitScreensToBounds()
         // Bench branch only: which root this is (a window has one per workspace it keeps).
-        ResizeStepTimes.recordLive("root_fit_screens", since: fitStart, detail: " root=\(UInt(bitPattern: ObjectIdentifier(self).hashValue) & 0xffff) live=\(isLive) hidden=\(isHiddenOrHasHiddenAncestor) parked=\(isParkedOrHasParkedAncestor) alpha=\(superview?.alphaValue ?? -1) w=\(Int(bounds.width)) h=\(Int(bounds.height)) screens=\(screenViews.count) super=\(superview.map { String(describing: type(of: $0)) } ?? \"none\")")
+        ResizeStepTimes.recordLive("root_fit_screens", since: fitStart, detail: stepLogIdentity())
         updateVisibility()
         if overlayPlane.syncFrame() { overlayIsStale = true }
         let syncStart = ResizeStepTimes.startIfLive(live)
@@ -719,6 +719,15 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
     /// frames, lends its overlay plane to the window and reports visible panes. A parked workspace
     /// stays in its window, hidden or parked (`WindowRootView.show`, ``ParkingContainer``), so that is
     /// what parks it, as leaving did.
+    /// Bench branch only: this root's identity and state on its `root_fit_screens` line.
+    private func stepLogIdentity() -> String {
+        let id = UInt(bitPattern: ObjectIdentifier(self).hashValue) & 0xffff
+        let owner = superview.map { String(describing: type(of: $0)) } ?? "none"
+        let alpha = superview?.alphaValue ?? -1
+        return " root=\(id) live=\(isLive) hidden=\(isHiddenOrHasHiddenAncestor) parked=\(isParkedOrHasParkedAncestor)"
+            + " alpha=\(alpha) w=\(Int(bounds.width)) h=\(Int(bounds.height)) screens=\(screenViews.count) super=\(owner)"
+    }
+
     public private(set) var isLive = false
 
     private var isShown: Bool { window != nil && !isHiddenOrHasHiddenAncestor && !isParkedOrHasParkedAncestor }
