@@ -23,8 +23,10 @@ import Testing
     }
 
     /// Aziz, 2026-11-29: the whole Feed lists every event in plain time order, newest first, open
-    /// asks included (no pinned Needs you group), and an ask that is answered stays where it is.
-    @Test func anOpenAskOlderThanOtherEventsSitsInTimeOrderAndAnsweringItMovesNothing() {
+    /// asks included (no pinned Needs you group), and an ask that is answered keeps its place in
+    /// that order. (The list's rows can still change around it: once answered, it no longer keeps
+    /// its own row, and FeedStacks may fold it with its chat's events into one stack.)
+    @Test func anOpenAskSitsAtItsTimeAndAnsweringItKeepsTheEventOrder() {
         let store = FeedStore(items: [
             Self.event("turn-new", ago: 1), Self.ask("p-old", ago: 43 * 60), Self.event("turn-mid", ago: 10),
             Self.event("terminal", ago: 20 * 60, kind: .needsInput), Self.event("turn-old", ago: 50 * 60),

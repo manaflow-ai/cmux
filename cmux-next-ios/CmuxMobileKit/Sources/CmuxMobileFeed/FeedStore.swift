@@ -369,10 +369,11 @@ public final class FeedStore {
             }
             guard !back.isEmpty else { continue }
             windowLimit = max(windowLimit, items.count + back.count)
-            // Below the rows shown, in the order they left: the rows on screen do not move.
-            var next = items
-            next.append(contentsOf: back)
-            setItems(next)
+            // At their time, a stable sort as `mergeHistory`'s: the window's own rows are newer
+            // than any page on disk and do not move, and an older row the window kept (an open
+            // ask, a reply on its way) goes below the page's newer events. Appended after it, the
+            // page put that ask above newer events until the next re-sort moved it under the reader.
+            setItems((items + back).sorted { $0.createdAt > $1.createdAt })
             return
         }
     }
@@ -399,8 +400,9 @@ public final class FeedStore {
     /// recomputed by every body that reads them.
     private func refreshDerived() {
         // In time order, newest first, as `items` is, for every filter: an open ask sits at its
-        // own time like any event, and one that closes stays where it is (Aziz, 2026-11-29: no
-        // pinned Needs you group; the Needs you chip and the tab's badge find the open ones).
+        // own time like any event, and one that closes keeps its place in that order (Aziz,
+        // 2026-11-29: no pinned Needs you group; the Needs you chip and the tab's badge find the
+        // open ones). Closed, it no longer keeps its own row: FeedStacks may fold it with its chat.
         let visible = items.filter {
             !$0.isDone && filter.matches($0) && !mutedWorkspaces.contains($0.workspaceID) && !isOnClosedTab($0)
         }

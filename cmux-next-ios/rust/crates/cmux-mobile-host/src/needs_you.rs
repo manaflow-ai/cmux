@@ -5,7 +5,8 @@
 //! it changes) and hostd:
 //!
 //! - serves that set on the `needs-you` service (one JSON object per change,
-//!   `{"items":[...]}`), so the phone's Feed pins each open request and drops it once it closes;
+//!   `{"items":[...]}`), so the phone's Feed lists each open request at its time as a Needs you
+//!   row and drops it once it closes;
 //! - pushes each request once (kind `question`, event id `feed-<id>`). Which ids were pushed is
 //!   kept on disk (`needs-you-pushed.json`), so an app or host restart, a reconnect or a re-sent
 //!   set never pushes one twice, and a request that closes and opens again is not new either.
@@ -84,7 +85,7 @@ pub fn sanitize(items: Vec<Request>) -> Vec<Request> {
 }
 
 /// The push for `request`: an ask (kind `question`, so every phone that wants asks gets it)
-/// with no options, which opens the Feed where it is pinned.
+/// with no options, which opens the Feed, where the request is a Needs you row.
 pub fn push_event(request: &Request) -> NotifyEvent {
     NotifyEvent {
         event_id: format!("{EVENT_PREFIX}{}", request.id).chars().take(64).collect(),

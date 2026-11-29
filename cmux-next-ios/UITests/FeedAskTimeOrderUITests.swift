@@ -1,10 +1,11 @@
 import XCTest
 
 /// The Feed's All view lists every event in time order, open asks included, and an ask that is
-/// answered moves no row (Aziz, 2026-11-29: no pinned Needs you group). Real touches on mock data:
-/// the question (1 minute old) is the newest event, then a reply (4 minutes), then an open
-/// permission (7 minutes). Declining the question leaves the rows in the same order. Before, the
-/// open permission was pinned above the newer reply, and the declined question dropped below it.
+/// answered keeps its place (Aziz, 2026-11-29: no pinned Needs you group). Real touches on mock
+/// data: the question (1 minute old) is the newest event, then a reply (4 minutes), then an open
+/// permission (7 minutes). Declining the question, which has no event of its own chat beside it
+/// to fold with, leaves the rows in the same order. Before, the open permission was pinned above
+/// the newer reply, and the declined question dropped below it.
 final class FeedAskTimeOrderUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false

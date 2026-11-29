@@ -988,10 +988,11 @@ permission requests, errors, PR events.
 - Time order, no pins: every filter lists its events newest first, open questions and permission
   requests (and terminal agents waiting for input) included, each at its own time (Aziz,
   2026-11-29: an open ask pinned above newer events read as out of order, with nothing saying
-  why). The Needs you chip lists only the open asks. An ask that closes stays where it is, and
-  its push leaves Notification Center (`NeedsYouNotices`). The open count is the Feed tab's badge;
-  no app icon badge (HIG Notifications: a badge counts unread notifications, and a badge set to
-  zero clears the app's notifications from Notification Center).
+  why). The Needs you chip lists only the open asks. An ask that closes keeps its place in time
+  (no longer keeping its own row, it can fold into its chat's stack), and its push leaves
+  Notification Center (`NeedsYouNotices`). The open count is the Feed tab's badge; no app icon
+  badge (HIG Notifications: a badge counts unread notifications, and a badge set to zero clears
+  the app's notifications from Notification Center).
 - Tab bar stays fully visible while the list scrolls (3.2).
 
 ### 8.2 Cell
