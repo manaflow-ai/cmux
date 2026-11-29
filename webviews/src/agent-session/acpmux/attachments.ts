@@ -949,9 +949,23 @@ export function dragHasFiles(transfer: DataTransfer | null): boolean {
   return Boolean(transfer && [...transfer.types].includes("Files"));
 }
 
+/// How long a file drag stays shown with no drag event: while a drag is over a page the engine sends
+/// it a `dragover` every few hundred ms even with the pointer still (HTML: every 350 ms ± 200 ms;
+/// AppKit's periodic dragging updates in WebKit), so a drag that sends none for this long is no
+/// longer over the page, whatever enter/leave pairs said.
+export const FILE_DRAG_QUIET_MS = 1000;
+
 /** Installs the document-level file-drop contract used by the composer. `onActiveChange` gets the
  *  drag event that changed it (none on a reset), so the drop overlay (composer/dropOverlayState.ts)
- *  can read what the drag holds and where the pointer is, and refuse it (`dropEffect`). */
+ *  can read what the drag holds and where the pointer is, and refuse it (`dropEffect`).
+ *
+ *  A drag is shown while it is over the page, which is derived from what the page still hears, not
+ *  from enter/leave pairs alone: a leave can go missing (the element that took the enter is removed
+ *  by a re-render under lag, or the drag leaves the window without one), and a pair count with one
+ *  missing leave kept the composer's ring lit after the drag was gone (Leo 2026-11-29: "due to lag
+ *  this composer light bar thing with attachments or whatever got super fucked it's just staying
+ *  now"). So the drag also ends when no drag event comes for FILE_DRAG_QUIET_MS, when a leave's point
+ *  is out of the page, and on any mouse event (the page gets none while a drag is over it). */
 export function installFileDropLifecycle(
   onDrop: (files: File[]) => void,
   onActiveChange: (active: boolean, event?: DragEvent) => void,
@@ -959,25 +973,46 @@ export function installFileDropLifecycle(
   view: Window = window,
 ): () => void {
   let depth = 0;
-  const reset = () => {
+  let active = false;
+  let quiet: ReturnType<typeof setTimeout> | undefined;
+  const stopQuiet = () => {
+    if (quiet !== undefined) view.clearTimeout(quiet);
+    quiet = undefined;
+  };
+  const end = (event?: DragEvent) => {
+    stopQuiet();
     depth = 0;
-    onActiveChange(false);
+    active = false;
+    onActiveChange(false, event);
+  };
+  const reset = () => end();
+  const seen = (event: DragEvent) => {
+    active = true;
+    stopQuiet();
+    quiet = view.setTimeout(reset, FILE_DRAG_QUIET_MS);
+    onActiveChange(true, event);
+  };
+  /// The point is outside the page: the drag left the window (a leave between elements is inside).
+  const outside = (event: DragEvent) => {
+    const { clientX: x, clientY: y } = event;
+    if (typeof x !== "number" || typeof y !== "number" || !view.innerWidth || !view.innerHeight) return false;
+    return x < 0 || y < 0 || x >= view.innerWidth || y >= view.innerHeight;
   };
   const enter = (event: DragEvent) => {
     if (!dragHasFiles(event.dataTransfer)) return;
     event.preventDefault();
     depth += 1;
-    onActiveChange(true, event);
+    seen(event);
   };
   const over = (event: DragEvent) => {
     if (!dragHasFiles(event.dataTransfer)) return;
     event.preventDefault();
-    onActiveChange(true, event);
+    seen(event);
   };
   const leave = (event: DragEvent) => {
     if (!dragHasFiles(event.dataTransfer)) return;
     depth = Math.max(0, depth - 1);
-    if (depth === 0) onActiveChange(false, event);
+    if (depth === 0 || outside(event)) end(event);
   };
   const drop = (event: DragEvent) => {
     if (!dragHasFiles(event.dataTransfer)) return;
@@ -986,18 +1021,27 @@ export function installFileDropLifecycle(
     reset();
     onDrop(files);
   };
+  // A mouse event means no drag is over the page now: one still shown lost its leave.
+  const pointer = () => {
+    if (active || depth > 0) reset();
+  };
   target.addEventListener("dragenter", enter);
   target.addEventListener("dragover", over);
   target.addEventListener("dragleave", leave);
   target.addEventListener("drop", drop);
   target.addEventListener("dragend", reset);
+  target.addEventListener("mousemove", pointer, true);
+  target.addEventListener("mousedown", pointer, true);
   view.addEventListener("blur", reset);
   return () => {
+    stopQuiet();
     target.removeEventListener("dragenter", enter);
     target.removeEventListener("dragover", over);
     target.removeEventListener("dragleave", leave);
     target.removeEventListener("drop", drop);
     target.removeEventListener("dragend", reset);
+    target.removeEventListener("mousemove", pointer, true);
+    target.removeEventListener("mousedown", pointer, true);
     view.removeEventListener("blur", reset);
   };
 }

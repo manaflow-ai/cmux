@@ -54,17 +54,35 @@ export function DropOverlay({
     if (radius && Number.parseFloat(radius) > 0) overlay.style.setProperty("--acpmux-drop-ring-radius", radius);
     else overlay.style.removeProperty("--acpmux-drop-ring-radius");
   }, [shown, landingTarget]);
-  // The landing ends on the ring's fade, never on a timer.
+  // The landing ends on the ring's fade: its end, or its cancel (a restyle under lag, a hidden
+  // window). An event can still go missing (the sheet remounted, the engine never ran the fade), and
+  // then the ring stayed lit for good after the files landed (Leo 2026-11-29: "it's just staying
+  // now"), so the fade's own length, past a grace, ends it too.
   useLayoutEffect(() => {
     const element = sheet.current;
     if (!landing || !element) return;
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      onLanded();
+    };
     const end = (event: Event) => {
-      if (event.target === element) onLanded();
+      if (event.target === element) finish();
     };
     element.addEventListener("animationend", end);
+    element.addEventListener("animationcancel", end);
+    const view = element.ownerDocument.defaultView;
+    const style = view?.getComputedStyle(element);
     // No animation runs (the app's animations off): nothing will end it, so it ends now.
-    if (element.ownerDocument.defaultView?.getComputedStyle(element).animationName === "none") onLanded();
-    return () => element.removeEventListener("animationend", end);
+    if (style?.animationName === "none") finish();
+    const backstop = view?.setTimeout(finish, landingBound(style));
+    return () => {
+      done = true;
+      if (backstop !== undefined) view?.clearTimeout(backstop);
+      element.removeEventListener("animationend", end);
+      element.removeEventListener("animationcancel", end);
+    };
   }, [landing, onLanded]);
   if (state.phase === "hidden") return null;
   const refused = state.phase === "refused";
@@ -99,6 +117,23 @@ export function DropOverlay({
     </div>
   );
   return container ? createPortal(overlay, container) : overlay;
+}
+
+/// Past this after its fade should have ended, a landing ends without the fade's event.
+export const LANDING_GRACE_MS = 400;
+
+/// When a landing ends at the latest: the sheet's longest animation (delay plus duration) and the
+/// grace; a style that names no length takes one second.
+export function landingBound(style: Pick<CSSStyleDeclaration, "animationDuration" | "animationDelay"> | undefined) {
+  const ms = (value: string) => {
+    const n = Number.parseFloat(value);
+    if (!Number.isFinite(n)) return 0;
+    return value.trim().endsWith("ms") ? n : n * 1000;
+  };
+  const durations = (style?.animationDuration ?? "").split(",").map(ms);
+  const delays = (style?.animationDelay ?? "").split(",").map(ms);
+  const longest = Math.max(0, ...durations.map((d, i) => d + Math.max(0, delays[i] ?? delays[0] ?? 0)));
+  return (longest > 0 ? longest : 1000) + LANDING_GRACE_MS;
 }
 
 /// The refusal's mark: a circle crossed out.

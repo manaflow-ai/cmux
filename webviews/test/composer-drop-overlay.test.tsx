@@ -14,11 +14,15 @@ import type { DropOverlayState } from "../src/agent-session/acpmux/composer/drop
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { installFileDropLifecycle } = await importWithDom(() => import("../src/agent-session/acpmux/attachments"));
+const { FILE_DRAG_QUIET_MS, installFileDropLifecycle } = await importWithDom(
+  () => import("../src/agent-session/acpmux/attachments"),
+);
 const { HIDDEN_DROP, landDropOverlay, stepDropOverlay, summarizeDrag } = await importWithDom(
   () => import("../src/agent-session/acpmux/composer/dropOverlayState"),
 );
-const { DropOverlay } = await importWithDom(() => import("../src/agent-session/acpmux/composer/DropOverlay"));
+const { DropOverlay, landingBound } = await importWithDom(
+  () => import("../src/agent-session/acpmux/composer/DropOverlay"),
+);
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -177,6 +181,68 @@ describe("the overlay through the pane's drop contract", () => {
   });
 });
 
+// Leo 2026-11-29 (ask-0b33149f26): "due to lag this composer light bar thing with attachments or
+// whatever got super fucked it's just staying now". The ring's state came from enter/leave pairs, and
+// a leave that never came (its element removed by a re-render under lag, or the drag leaving the
+// window without one) kept it lit for good. It now follows whether a drag is still over the page.
+describe("a drag whose leave goes missing does not stay lit", () => {
+  function run() {
+    let state: DropOverlayState = HIDDEN_DROP;
+    const doc = dom.window.document;
+    const remove = installFileDropLifecycle(
+      () => {},
+      (active, event) => {
+        state = stepDropOverlay(state, active, event, true, zone());
+      },
+      doc,
+      dom.window as unknown as Window,
+    );
+    // The drag enters the body, then a transcript row that a re-render then removes: that row's
+    // leave never comes, so the pair count stays one up after the drag left.
+    const row = doc.createElement("div");
+    doc.body.appendChild(row);
+    doc.body.dispatchEvent(dragEvent("dragenter", [photo]).event);
+    row.dispatchEvent(dragEvent("dragenter", [photo]).event);
+    row.dispatchEvent(dragEvent("dragover", [photo]).event);
+    row.remove();
+    return { remove, doc, current: () => state };
+  }
+
+  test("no drag event for a while: the drag is gone", async () => {
+    const { remove, doc, current } = run();
+    doc.body.dispatchEvent(dragEvent("dragleave", [photo]).event);
+    expect(current().phase).toBe("over");
+    await new Promise((resolve) => setTimeout(resolve, FILE_DRAG_QUIET_MS + 50));
+    expect(current().phase).toBe("hidden");
+    remove();
+  });
+
+  test("a drag that keeps moving stays lit past the quiet bound", async () => {
+    const { remove, doc, current } = run();
+    for (let i = 0; i < 3; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, FILE_DRAG_QUIET_MS / 2));
+      doc.body.dispatchEvent(dragEvent("dragover", [photo]).event);
+    }
+    expect(current().phase).toBe("over");
+    remove();
+  });
+
+  test("a leave out of the window ends it at once", () => {
+    const { remove, doc, current } = run();
+    doc.body.dispatchEvent(dragEvent("dragleave", [photo], { x: -4, y: 120 }).event);
+    expect(current().phase).toBe("hidden");
+    remove();
+  });
+
+  test("the mouse moving over the page ends it at once", () => {
+    const { remove, doc, current } = run();
+    doc.body.dispatchEvent(dragEvent("dragleave", [photo]).event);
+    doc.body.dispatchEvent(new dom.window.MouseEvent("mousemove", { bubbles: true, clientX: 50, clientY: 50 }));
+    expect(current().phase).toBe("hidden");
+    remove();
+  });
+});
+
 describe("the overlay drawn", () => {
   async function render(state: DropOverlayState, onLanded = () => {}, landingTarget?: () => Element | null) {
     const doc = dom.window.document;
@@ -285,5 +351,51 @@ describe("the overlay drawn", () => {
     expect(landed).toBe(1);
     await act(async () => root.unmount());
     style.remove();
+  });
+
+  test("a landing whose fade is cancelled ends", async () => {
+    let landed = 0;
+    const style = dom.window.document.createElement("style");
+    style.textContent = ".acpmux-drop-overlay[data-phase=landing] .acpmux-drop-sheet{animation-name:acpmux-drop-land}";
+    dom.window.document.head.appendChild(style);
+    const { doc, root } = await render(
+      { phase: "landing", summary: { count: 1, kind: "photos", refused: false } },
+      () => {
+        landed += 1;
+      },
+    );
+    await act(async () => {
+      doc
+        .querySelector(".acpmux-drop-sheet")!
+        .dispatchEvent(new dom.window.Event("animationcancel", { bubbles: true }));
+    });
+    expect(landed).toBe(1);
+    await act(async () => root.unmount());
+    style.remove();
+  });
+
+  test("a landing whose fade never reports ends once the fade's length has passed", async () => {
+    let landed = 0;
+    const style = dom.window.document.createElement("style");
+    style.textContent =
+      ".acpmux-drop-overlay[data-phase=landing] .acpmux-drop-sheet{animation-name:acpmux-drop-land;animation-duration:180ms}";
+    dom.window.document.head.appendChild(style);
+    const { root } = await render({ phase: "landing", summary: { count: 1, kind: "photos", refused: false } }, () => {
+      landed += 1;
+    });
+    expect(landed).toBe(0);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1000 + 450));
+    });
+    expect(landed).toBe(1);
+    await act(async () => root.unmount());
+    style.remove();
+  });
+
+  test("the landing's bound is its longest animation plus a grace", () => {
+    expect(landingBound({ animationDuration: "180ms", animationDelay: "0s" })).toBe(580);
+    expect(landingBound({ animationDuration: "0.12s, 0.24s", animationDelay: "0s, 0.1s" })).toBe(740);
+    expect(landingBound({ animationDuration: "", animationDelay: "" })).toBe(1400);
+    expect(landingBound(undefined)).toBe(1400);
   });
 });
