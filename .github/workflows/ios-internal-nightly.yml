@@ -368,13 +368,14 @@ jobs:
           if-no-files-found: error
           compression-level: 0  # the archive is already a ditto zip; deflating it again cost ~10 s
 
-      # The signer's wait learns from this marker that no archive is coming (it reads no job list).
+      # The signer's wait learns from this marker that no archive is coming (it reads no job list). A cancelled
+      # job posts it too, or the signer holds its Mac to the 90 min deadline.
       - name: Tell the signer no archive is coming
-        if: failure()
+        if: failure() || cancelled()
         run: echo "failed" > "$RUNNER_TEMP/archive-failed.txt"
 
       - name: Hand the failure to the signer
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: cnx-ios-internal-archive-failed-${{ github.run_id }}
@@ -491,11 +492,11 @@ jobs:
 
       # The signer's wait learns from this marker that no note is coming (it reads no job list).
       - name: Tell the signer no note is coming
-        if: failure()
+        if: failure() || cancelled()
         run: echo "failed" > "$RUNNER_TEMP/note-failed.txt"
 
       - name: Hand the failure to the signer
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: cnx-ios-internal-notes-failed-${{ github.run_id }}
