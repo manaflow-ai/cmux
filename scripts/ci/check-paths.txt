@@ -78,3 +78,6 @@ scripts/cmux-next/rust_panic_ratchet.py
 # tests/test_check_paths.py keeps every workflow here one a gate script names as a path.
 .github/workflows/cmux-next-crash-class.yml
 .github/workflows/cmux-next-fast-gates.yml
+scripts/ci/checks_pr_gate.py
+scripts/ci/cmux-next-pr-checks.txt
+scripts/ci/cmux-next-slow-checks.txt

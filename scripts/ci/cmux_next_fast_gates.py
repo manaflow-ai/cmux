@@ -51,6 +51,10 @@ The gates, each the same invocation as its push-time job:
                   `// struct-literal-ok` comment (green alone, red together: E0063 when another PR adds a field)
   palette coverage  scripts/ci/palette_coverage_gate.py --base BASE: scripts/cmux-next/palette-coverage.py on the merge;
                   fails only on a CLI, menu or right-click action without a palette entry that BASE does not miss
+  checks job      scripts/ci/checks_pr_gate.py --base BASE: the commands of cmux-next.yml's `checks` job (its pool,
+                  cmux-next-slow-checks.txt, and its plain steps, cmux-next-pr-checks.txt) on the merge, each skipped
+                  when its inputs are unchanged (check_pool_affected.py); the job itself runs on a pull request only
+                  with the full-ci label
   settings catalog keys  scripts/ci/settings_catalog_keys.py --root MERGE --base-rev BASE: a settings schema text key
                   missing from the catalog fails only when BASE does not already miss it (a base red is a note)
 
@@ -546,6 +550,12 @@ def gates(repo: Path, base: str, merge: str, base_tree: Path, web: bool,
         # with BASE from git objects (NOW's code_shape.palette_coverage read 4 for hours on 2026-11-28 because
         # nothing ran palette-coverage.py before a merge).
         ("palette coverage", [py, "-I", "scripts/ci/palette_coverage_gate.py", "--base", base, "--repo", str(repo)]),
+        # Every pull request, repo text only: the commands of cmux-next.yml's `checks` job (its background pool and its
+        # plain steps), each skipped when the change leaves its inputs as they were. That job runs on a pull request
+        # only with the full-ci label and coalesces on a push, so a change that broke one of its steps (concentric
+        # containers, state roots, app capability references, checks structure, companion workflows; base reds
+        # 2026-11-27..29) merged and reddened the base for hours. scripts/ci/checks_pr_gate.py.
+        ("checks job", [py, "-I", "scripts/ci/checks_pr_gate.py", "--base", base, "--repo", str(repo)]),
     ]
     if tier == "pr":
         if deferred is not None:
