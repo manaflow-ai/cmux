@@ -38,6 +38,8 @@ const BROWSER = process.env.BROWSER === "webkit" ? "webkit" : "chromium";
 /// STREAM=1: a reply streams into the chat's last turn through the mock daemon for the whole counted window
 /// (round trip, then a HOLD_MS still read while it goes on), as when Leo scrolls a chat whose agent is writing.
 const STREAM = process.env.STREAM === "1";
+/// TRACE=1: both passes print scrollTop, the distance from the end and the anchor row place per step.
+const TRACE = process.env.TRACE === "1";
 const HOLD_MS = Number(process.env.HOLD_MS ?? 3000);
 const webviews = path.resolve(import.meta.dir, "..");
 
@@ -185,6 +187,36 @@ const phaseCounts = (page: Page) =>
       ).__rt,
   );
 
+/// TRACE=1: the transcript's own scroll writes since the last take, by writer and px moved
+/// (conversation/scrollController.ts `__cmuxScrollTrace`).
+async function writesTake(page: Page, pass: string): Promise<void> {
+  const by = await page.evaluate(() => {
+    const log =
+      (globalThis as { __cmuxScrollTrace?: { writer: string; from: number; to: number }[] }).__cmuxScrollTrace ?? [];
+    const out: Record<string, { n: number; px: number }> = {};
+    for (const w of log.splice(0)) {
+      const e = (out[w.writer] ??= { n: 0, px: 0 });
+      e.n += 1;
+      e.px += w.to - w.from;
+    }
+    return out;
+  });
+  for (const [writer, e] of Object.entries(by)) console.log(`WRITES ${pass} ${writer} n=${e.n} px=${Math.round(e.px)}`);
+}
+
+/// TRACE=1: one line per wheel step: scrollTop, the distance from the end, and the anchor row's place.
+async function trace(page: Page, pass: string, i: number, anchor: string): Promise<void> {
+  const where = await page.evaluate(() => {
+    const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
+    return { top: scroller.scrollTop, height: scroller.scrollHeight, client: scroller.clientHeight };
+  });
+  const at = await rowTop(page, anchor);
+  console.log(
+    `TRACE ${pass} ${i} scrollTop=${Math.round(where.top)} height=${Math.round(where.height)}` +
+      ` fromEnd=${Math.round(where.height - where.client - where.top)} anchor=${at === null ? "unmounted" : Math.round(at)}`,
+  );
+}
+
 export async function roundTrip(
   options: { turns?: number; steps?: number; step?: number; light?: boolean } = {},
   releases: (() => unknown)[] = [],
@@ -230,15 +262,18 @@ export async function roundTrip(
     await settle(page, 300); // fixed-wait: the turn's first rows land below before the counted window.
   }
   const start = await anchor(page);
+  if (TRACE) await page.evaluate(() => ((globalThis as { __cmuxScrollTrace?: unknown[] }).__cmuxScrollTrace = []));
 
   await setPhase(page, "up");
   await renderCountsReset(page);
   for (let i = 0; i < steps; i += 1) {
     await page.mouse.wheel(0, -step);
     await settle(page);
+    if (TRACE) await trace(page, "up", i, start.id);
   }
   await settleScroll(page);
   const up = await renderCountsTake(page);
+  if (TRACE) await writesTake(page, "up");
   const top = await page.evaluate(() => document.querySelector(".acpmux-scroll")!.scrollTop);
 
   await setPhase(page, "down");
@@ -246,9 +281,11 @@ export async function roundTrip(
   for (let i = 0; i < steps; i += 1) {
     await page.mouse.wheel(0, step);
     await settle(page);
+    if (TRACE) await trace(page, "down", i, start.id);
   }
   await settleScroll(page);
   const down = await renderCountsTake(page);
+  if (TRACE) await writesTake(page, "down");
   const end = await anchor(page);
   const back = await rowTop(page, start.id);
   let hold: RenderCounts | undefined;
@@ -262,6 +299,7 @@ export async function roundTrip(
     const first = await deltasAt();
     await settle(page, HOLD_MS);
     hold = await renderCountsTake(page);
+    if (TRACE) await writesTake(page, "hold");
     deltas = (await deltasAt()) - first;
     const after = await rowTop(page, before.id);
     holdDrift = after === null ? null : Math.round((after - before.top) * 10) / 10;
@@ -306,6 +344,14 @@ if (import.meta.main) {
     );
     if (result.hold) {
       console.log(formatRenderCounts(`hold (${HOLD_MS} ms still while streaming)`, result.hold));
+      if (process.env.WHY === "1") {
+        const top = (m: Record<string, number>) =>
+          Object.entries(m)
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 120);
+        for (const [k, v] of top(result.hold.why)) console.log(`WHY ${v} ${k}`);
+        for (const [k, v] of top(result.hold.starts)) console.log(`START ${v} ${k.slice(0, 300)}`);
+      }
       console.log(
         `HOLD browser=${BROWSER} ms=${HOLD_MS} deltas=${result.deltas} renders=${result.hold.renders}` +
           ` renders_per_delta=${result.deltas ? Math.round((result.hold.renders / result.deltas) * 100) / 100 : "n/a"}` +
