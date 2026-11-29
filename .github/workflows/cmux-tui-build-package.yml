@@ -838,8 +838,8 @@ jobs:
           {
             echo "target-prefix=$prefix"
             echo "target-key=$prefix$inputs"
-            echo "registry-prefix=cmux-tui-cargo-registry-v1-"
-            echo "registry-key=cmux-tui-cargo-registry-v1-$inputs"
+            echo "registry-prefix=cmux-tui-cargo-registry-v2-"
+            echo "registry-key=cmux-tui-cargo-registry-v2-$inputs"
             echo "registry=${CARGO_HOME:-$HOME/.cargo}/registry"
             # The workspace delta on top of that entry, one per commit (scripts/ci/cargo-target-delta.sh).
             echo "ws-base=cmux-tui-cargo-ws-v1-$LEG-$workspace-"
@@ -960,7 +960,15 @@ jobs:
         run: |
           set -euo pipefail
           scripts/ci/cargo-target-delta.sh apply cmux-tui/target "$RUNNER_TEMP/cargo-delta" \
-            "$RUNNER_TEMP/cargo-delta.stamp" "${{ matrix.target }}" | tee -a "$GITHUB_STEP_SUMMARY"
+            "$RUNNER_TEMP/cargo-delta.stamp" "${{ matrix.target }}" | tee "$RUNNER_TEMP/cargo-delta.apply" >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/cargo-delta.apply"
+          # A stale delta rebuilds every workspace crate; say so where it is seen. The key's workspace hash
+          # is $GITHUB_WORKSPACE, and one label served two runner kinds (/home/runner on its own VMs,
+          # /home/runnerjit on one-shots): feat-cmux-next pushes kept the one-shots' entry fresh, and the
+          # nightly-next leg on an own VM restored a delta 1829 commits old (b360c5d9 under d3c9e57e; darwin leg
+          # of run 46244826765, 192 crates and 51 min of cargo groups, vs a 2880-file delta
+          # on the one-shot of run 46250265603). scripts/ci/cargo-delta-age.sh prints the age and warns past 6 h.
+          scripts/ci/cargo-delta-age.sh "$RUNNER_TEMP/cargo-delta.apply" "$GITHUB_WORKSPACE" | tee -a "$GITHUB_STEP_SUMMARY" || true
 
       # Warm start for the Cloud machine channel's legs (lto=thin): the previous build's whole
       # target dir and cargo registry on a Blacksmith sticky disk, one per target, and
@@ -1594,8 +1602,9 @@ jobs:
           # are named like the third-party http and digest, so that deleted them and a restore rebuilt 27 crates.
           cargo metadata --no-deps --format-version 1 --manifest-path cmux-tui/Cargo.toml > "$RUNNER_TEMP/cargo-metadata.json"
           python3 -I scripts/ci/cargo_target_strip.py cmux-tui/target --cargo-metadata "$RUNNER_TEMP/cargo-metadata.json"
-          # Extracted sources come back from the .crate files in registry/cache.
-          rm -rf "$REGISTRY/src"
+          # registry/src stays in the entry: re-extracted sources get fresh mtimes, so build scripts that
+          # watch them rerun and the restored third-party build rebuilt (job 141306839246: 77 min in cargo).
+          # v2 of the registry key: v1 entries were saved without src.
           du -sh cmux-tui/target "$REGISTRY" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Save the cargo build to R2
