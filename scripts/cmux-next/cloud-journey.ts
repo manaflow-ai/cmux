@@ -2585,9 +2585,12 @@ CMUX_FIRST_TEXT`;
  * (`_meta.acpmux.timing.requestAt` on the first call's usage_update, model_calls.rs), `first_token` its
  * `message_start` and `ttft` the two apart: the API's own wait. `retries` counts Claude Code's `system/api_retry`
  * before the first token (a refused call, its last status), and `cache_write`/`cache_read` the first call's prompt
- * tokens, the size the API reads before it answers. goal: "fix the largest stage of the 17 s" (shadow-leo).
+ * tokens, the size the API reads before it answers. `gap` is the longest quiet stretch on the log before the request
+ * goes out (the kinds on each side and where it starts), and `mcp` the MCP servers init names with their status: prod's
+ * first real split read init at +7.4 s with the agent's first line at +1.4 s, and nothing named the 6 s between.
+ * goal: "fix the largest stage of the 17 s" (shadow-leo).
  */
-export type FirstTurnSplit = { agent_first?: number; agent_init?: number; request?: number; first_token?: number; ttft?: number; first_text?: number; retries: number; retry_status?: string; cache_write?: number; cache_read?: number };
+export type FirstTurnSplit = { agent_first?: number; agent_init?: number; request?: number; first_token?: number; ttft?: number; first_text?: number; retries: number; retry_status?: string; cache_write?: number; cache_read?: number; gap?: { ms: number; after: string; before: string; at: number }; mcp?: string[] };
 
 export function firstTurnSplitCommand(session: string): string {
   return `timeout 60 "$c" acp tail ${shq(session)} --since 0 2>/dev/null | python3 -c ${shq(FIRST_TURN_SPLIT_PY)}`;
@@ -2597,6 +2600,8 @@ const FIRST_TURN_SPLIT_PY = [
   "import json, sys",
   "out = {'retries': 0}",
   "t0 = None",
+  "trail = []",
+  "req_at = None",
   "def put(k, at):",
   "    if t0 is not None and k not in out and isinstance(at, (int, float)):",
   "        out[k] = int(at - t0)",
@@ -2619,8 +2624,15 @@ const FIRST_TURN_SPLIT_PY = [
   "        break",
   "    if e.get('dir') == 'in':",
   "        put('agent_first', at)",
+  "    if 'first_token' not in out and isinstance(at, (int, float)) and len(trail) < 4000:",
+  "        trail.append((at, kind or '?'))",
   "    if kind == 'claude.system.init':",
   "        put('agent_init', at)",
+  "        im = e.get('msg') if isinstance(e.get('msg'), dict) else {}",
+  "        im = im.get('params') if isinstance(im.get('params'), dict) else im",
+  "        ms = im.get('mcp_servers')",
+  "        if isinstance(ms, list) and 'mcp' not in out:",
+  "            out['mcp'] = [str(x.get('name')) + ':' + str(x.get('status')) for x in ms if isinstance(x, dict)][:12]",
   "    if kind == 'claude.system.api_retry' and 'first_token' not in out:",
   "        out['retries'] += 1",
   "        m = e.get('msg') if isinstance(e.get('msg'), dict) else {}",
@@ -2644,10 +2656,15 @@ const FIRST_TURN_SPLIT_PY = [
   "            put('first_token', tm['firstTokenAt'])",
   "            if isinstance(tm.get('requestAt'), (int, float)):",
   "                put('request', tm['requestAt'])",
+  "                req_at = tm['requestAt']",
   "                out['ttft'] = int(tm['firstTokenAt'] - tm['requestAt'])",
   "            for k, f in (('cache_write', 'cachedWriteTokens'), ('cache_read', 'cachedReadTokens')):",
   "                if isinstance(u.get(f), (int, float)):",
   "                    out[k] = int(u[f])",
+  "pts = [(t0, 'turn_started')] + [x for x in trail if req_at is None or x[0] < req_at] + ([(req_at, 'request out')] if req_at is not None else []) if t0 is not None else []",
+  "for (a0, k0), (a1, k1) in zip(pts, pts[1:]):",
+  "    if 'gap' not in out or a1 - a0 > out['gap']['ms']:",
+  "        out['gap'] = {'ms': int(a1 - a0), 'after': k0, 'before': k1, 'at': int(a0 - t0)}",
   "print('@@split ' + json.dumps(out if t0 is not None else {'retries': 0, 'none': 'no turn_started'}))",
 ].join("\n");
 
@@ -2672,6 +2689,8 @@ export function describeFirstTurnSplit(s: FirstTurnSplit & { none?: string }): s
     ...(typeof s.ttft === "number" ? [`API wait ${s.ttft} ms`] : []),
     `${s.retries} retried call(s)${s.retry_status ? ` (last ${s.retry_status})` : ""}`,
     ...(typeof s.cache_write === "number" ? [`prompt ${s.cache_write} written + ${s.cache_read ?? 0} read from cache`] : []),
+    ...(s.gap ? [`longest quiet ${s.gap.ms} ms from +${s.gap.at} ms, after ${s.gap.after} until ${s.gap.before}`] : []),
+    ...(s.mcp ? [`MCP at init ${s.mcp.join(", ") || "none"}`] : []),
   ];
   return `from turn start: ${parts.join(", ") || "no marks"}; ${extra.join("; ")}`;
 }
@@ -2924,7 +2943,17 @@ export const JOURNAL_FIELD = `function field(name,   r) { if (match($0, "\\"" na
  * boot>` (the session host), `journal <ms since boot> <message>`, `wall <name> <epoch ms>` (a file's mtime) and
  * `clock <epoch ms> <boot's epoch ms>` each time the journal's wall clock moved against its boot clock. The pid and the
  * journal may need root: each tries `sudo -n` (journalctl run without root can exit 0 with nothing to show).
+ *
+ * And why acpmux stopped, if it did: `acpmux <epoch ms> <line>` for the last of acpmux's own stop, handover and update
+ * lines in its home's daemon.log (acpmux daemon.rs `stopping: ...`, take_over.rs `asking it to hand over`, exe_swap.rs
+ * `update: ...`). daemon.log, not the journal, since a daemon the session host or a CLI started detached logs only
+ * there, and acpmux.service's daemon copies each line there too (acpmux log_keep.rs). A claimed spare's session start
+ * refused with daemon.restarting (runs 46210854550, 46175571694) left only the host's lines, which cannot say what
+ * stopped acpmux.
  */
+/** The daemon.log lines that say why acpmux stopped or handed over (acpmux daemon.rs, take_over.rs, exe_swap.rs). */
+const ACPMUX_STOP_WORDS = /stopping|hand over|handed over|update: |SIGTERM/;
+
 export const GUEST_CARRIER_TIMELINE = [
   `echo "guest_now $(date +%s%3N) $(awk '{ printf "%.0f", $1 * 1000 }' /proc/uptime)"`,
   "for f in /var/lib/cmux/bound.json /var/lib/cmux/carrier.json /run/cmux/carrier-grant.json; do",
@@ -2939,6 +2968,12 @@ export const GUEST_CARRIER_TIMELINE = [
   `  | awk '${JOURNAL_FIELD} { rt = field("__REALTIME_TIMESTAMP"); mo = field("__MONOTONIC_TIMESTAMP"); if (rt == "" || mo == "") next; bw = (rt - mo) / 1000; if (!n || bw - last > 500 || last - bw > 500) { printf "clock %.0f %.0f\\n", rt / 1000, bw; last = bw; n++ } }'`,
   "{ sudo -n journalctl -b -u cmux-host.service -o json --no-pager -n 400 2>/dev/null || journalctl -b -u cmux-host.service -o json --no-pager -n 400 2>/dev/null; } \\",
   `  | awk '${JOURNAL_FIELD} { m = field("MESSAGE"); if (tolower(m) ~ /carrier|session host|relay|regist/) line[++n] = sprintf("journal %.0f %s", field("__MONOTONIC_TIMESTAMP") / 1000, m) } END { for (i = (n > 8 ? n - 7 : 1); i <= n; i++) print line[i] }'`,
+  'log="$HOME/.acpmux/daemon.log"; [ -r "$log" ] || log=$(ls -d /home/*/.acpmux/daemon.log 2>/dev/null | head -n 1)',
+  'if [ -n "$log" ]; then',
+  '  { tail -n 4000 "$log" 2>/dev/null || sudo -n tail -n 4000 "$log" 2>/dev/null; } | sed "s/\\x1b\\[[0-9;]*m//g" \\',
+  `    | grep -E '${ACPMUX_STOP_WORDS.source}' | tail -n 8 \\`,
+  '    | while read -r ts lvl msg; do ms=$(date -d "$ts" +%s%3N 2>/dev/null) && echo "acpmux $ms $msg"; done',
+  "fi",
   "true",
 ].join("\n");
 
@@ -2970,10 +3005,21 @@ export function guestTimelineFacts(stdout: string, answeredAt: number, before: n
     clock_step_ms: t.step,
     claimed_spare: t.claimedSpare,
     events: t.events.map((e) => {
+      if (e.name === "acpmux") return { event: `acpmux:${acpmuxKind(e.text ?? "")}`, ms: e.ms };
       const kind = e.text ? JOURNAL_KINDS.find((k) => e.text!.toLowerCase().includes(k)) ?? "other" : null;
       return { event: kind ? `journal:${kind.replace(" ", "_")}` : e.name, ms: e.ms };
     }),
   };
+}
+
+/** An acpmux daemon.log line's kind for probe.json, so its text (pids, paths) stays out. */
+function acpmuxKind(text: string): string {
+  if (/SIGTERM/.test(text)) return "sigterm";
+  if (/a client asked it to/.test(text)) return "client_shutdown";
+  if (/hand over|handed over/.test(text)) return "handover";
+  if (/^update: /.test(text)) return "update";
+  if (/stopping/.test(text)) return "stopping";
+  return "other";
 }
 
 /**
@@ -2992,6 +3038,7 @@ function readGuestTimeline(stdout: string, answeredAt: number, before: number, a
     else if (kind === "wall") events.push({ name: a, wall: Number(b) });
     else if (kind === "mono") events.push({ name: a, mono: Number(b) });
     else if (kind === "journal") events.push({ name: "journal", mono: Number(a), text: [b, ...rest].join(" ") });
+    else if (kind === "acpmux") events.push({ name: "acpmux", wall: Number(a), text: [b, ...rest].join(" ") });
   }
   const half = Math.round((after - before) / 2);
   if (!Number.isFinite(wallNow) || !Number.isFinite(upNow)) {
@@ -6690,7 +6737,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     }
     // The stub listens on the machine's loopback only; the harness's own settings point it there, after the login
     // copy (whose installer refuses a custom endpoint), so the forwarded login is sent nowhere but the stub:
-    // Claude Code's settings.json ANTHROPIC_BASE_URL, or a Codex model provider that uses the ChatGPT sign-in (CODEX_STUB_CONFIG).
+    // Claude Code's settings.json ANTHROPIC_BASE_URL (with a placeholder ANTHROPIC_API_KEY when no login was copied:
+    // since the launch stopped passing the plane's placeholder key, a keyless Claude took the edge, not the stub), or a Codex model provider that uses the ChatGPT sign-in (CODEX_STUB_CONFIG).
     const stubLog = "/home/cmux/.cmux/journey-model-stub.log";
     const setUpModelStub = async (machine: string, run: Exec): Promise<string | undefined> => {
       const file = "/home/cmux/.cmux/journey-model-stub.py";
@@ -6704,7 +6752,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       // Port 0: the stub binds a free port and writes it to the ready file.
       const point = provider === "codex"
         ? `python3 - "$port" <<'PY'\n${CODEX_STUB_CONFIG}\nPY`
-        : `python3 - "$port" <<'PY'\nimport json, pathlib, sys\np = pathlib.Path('/home/cmux/.claude/settings.json')\nc = json.loads(p.read_text()) if p.exists() else {}\nc.setdefault('env', {})['ANTHROPIC_BASE_URL'] = 'http://127.0.0.1:' + sys.argv[1]\np.write_text(json.dumps(c))\nd = pathlib.Path('/home/cmux/.config/cmux/agent-auth')\nd.mkdir(parents=True, exist_ok=True)\n(d / 'claude').write_text('own\\n')\nprint('stub-ready')\nPY`;
+        : `python3 - "$port" <<'PY'\nimport json, pathlib, sys\np = pathlib.Path('/home/cmux/.claude/settings.json')\nc = json.loads(p.read_text()) if p.exists() else {}\nc.setdefault('env', {})['ANTHROPIC_BASE_URL'] = 'http://127.0.0.1:' + sys.argv[1]\nif not pathlib.Path('/home/cmux/.claude/.credentials.json').exists(): c['env'].setdefault('ANTHROPIC_API_KEY', 'journey-stub')\np.write_text(json.dumps(c))\nd = pathlib.Path('/home/cmux/.config/cmux/agent-auth')\nd.mkdir(parents=True, exist_ok=True)\n(d / 'claude').write_text('own\\n')\nprint('stub-ready')\nPY`;
       const r = await run(
         `rm -f ${shq(stubLog)} ${shq(ready)} ${shq(pidFile)}; (nohup python3 ${shq(file)} --port 0 --script ${shq(script)} --nonce ${shq(nonce)} --log ${shq(stubLog)} --ready-file ${shq(ready)} >${shq(stubLog)}.out 2>&1 & echo $! >${shq(pidFile)}); ` +
           `for i in $(seq 50); do [ -s ${shq(ready)} ] && break; sleep 0.2; done; ` +
