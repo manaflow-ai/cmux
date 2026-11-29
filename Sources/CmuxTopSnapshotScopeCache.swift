@@ -71,11 +71,27 @@ extension CmuxTopProcessSnapshot {
         return scopeCacheKey(from: process) == expectedCacheKey
     }
 
+    /// Decodes only the four environment entries that can carry a scope, and
+    /// argv only when it could be the cmux CLI's hook form: nothing else in a
+    /// process's argv or environment changes its scope, and decoding all of it
+    /// cost more than the rest of the scope probe.
     static func cmuxScope(fromKernProcArgs bytes: [UInt8]) -> CmuxTopProcessScope? {
-        guard let process = processArgumentsAndEnvironment(fromKernProcArgs: bytes) else {
-            return nil
-        }
-        return cmuxScope(arguments: process.arguments, environment: process.environment)
+        guard let layout = KernProcArgsLayout(bytes) else { return nil }
+        let environment = layout.decodedEnvironment(entryPrefixes: cmuxScopeEnvironmentEntries)
+        let arguments = argumentsMayNameCmux(layout) ? layout.decodedArguments() : []
+        return cmuxScope(arguments: arguments, environment: environment)
+    }
+
+    private static let cmuxScopeEnvironmentEntries = ["CMUX_WORKSPACE_ID", "CMUX_TAB_ID", "CMUX_SURFACE_ID", "CMUX_PANEL_ID"]
+        .map { Array("\($0)=".utf8) }
+
+    /// The hook-monitor form needs the cmux CLI followed by three subcommands.
+    private static func argumentsMayNameCmux(_ layout: KernProcArgsLayout) -> Bool {
+        guard layout.argumentRanges.count >= 4,
+              let first = layout.argumentRanges.lazy.compactMap({
+            String(bytes: layout.bytes[$0], encoding: .utf8)
+        }).first else { return false }
+        return first.range(of: "cmux", options: .caseInsensitive) != nil
     }
 
     static func cmuxScope(arguments: [String], environment: [String: String]) -> CmuxTopProcessScope? {
