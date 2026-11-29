@@ -1596,6 +1596,7 @@ try {
     many.push([
       `grown_x${CHATS}`,
       await runLaunch(`grown_x${CHATS}`, small, CHATS, {
+        profile: PROFILE,
         grow: long.turns,
         match: emptyMany,
       }),
