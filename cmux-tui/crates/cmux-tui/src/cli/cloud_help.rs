@@ -717,6 +717,7 @@ usage: cmux cloud start-chat [--prompt TEXT] [--agent AGENT] [--model MODEL]
                              [--environment ENV]
                              [--provider gcp|own-host|freestyle]
                              [--name VM | --target vm:VM_ID]
+                             [--chat-name NAME [--force]]
                              [--wait] [--timeout SECONDS] [--make-room]
                              [--no-focus] [--json]
 
@@ -758,6 +759,12 @@ older name; both run the same start.
                      One that doesn't connect or start its agent within
                      90 s is deleted and the chat starts on a fresh one,
                      once
+  --chat-name NAME   The chat's own name (its row in every list, `cmux chat
+                     send NAME`), apart from the VM's --name; set before the
+                     first prompt. A name another chat on the VM holds is
+                     refused (chat.name_taken) and the new chat archived
+  --force            With --chat-name: take the first free NAME-2 to NAME-9
+                     instead; the answer's chat_name says which
   --environment ENV  Boot the new machine in this Cloud environment (its
                      env_ id or its name); not with --target
   --provider NAME    Use gcp, own-host or freestyle for a new machine; omitted keeps
@@ -924,9 +931,9 @@ pub(super) fn overview(japanese: bool) -> String {
         "\nCHAT REPOSITORIES (use --socket for the Cloud machine)\n  repo list --session CHAT [--query NAME]\n  repo add --session CHAT --repo NAME [--ref REF]\n  repo wait-github --session CHAT [--timeout-ms N]\n  repo attached --session CHAT\n  repo local\n  repo sync --repos-json JSON [--recent-json JSON] [--install-url URL] [--complete true|false]\n"
     });
     text.push_str(if japanese {
-        "\nチェック\n  preflight [--agent claude|codex] [--json]  Cloud チャットを今開始できるか、できない理由\n\nクリーンアップ\n  pause-all                                管理する全マシンを一時停止し、自動再開を停止\n  keep-machine --target vm:VM_ID [--off]       自動で削除されないよう保持\n  archive-machine --target vm:VM_ID --yes      一時停止中のマシンをアーカイブして削除 (--yes)\n"
+        "\nチェック\n  preflight [--agent claude|codex] [--json]  Cloud チャットを今開始できるか、できない理由\n  usage [--json]                           今期の使用量 (vCPU・メモリ・ストレージ) と起動中のマシン\n\nクリーンアップ\n  pause-all                                管理する全マシンを一時停止し、自動再開を停止\n  keep-machine --target vm:VM_ID [--off]       自動で削除されないよう保持\n  archive-machine --target vm:VM_ID --yes      一時停止中のマシンをアーカイブして削除 (--yes)\n"
     } else {
-        "\nCHECKS\n  preflight [--agent claude|codex] [--json]  Would a Cloud chat start now, and if not, why\n\nCLEANUP\n  pause-all                                Pause all managed machines; hold automatic wakes\n  keep-machine --target vm:VM_ID [--off]       Keep a machine from automatic deletion\n  archive-machine --target vm:VM_ID --yes      Archive a paused machine's disk, then delete it (--yes)\n"
+        "\nCHECKS\n  preflight [--agent claude|codex] [--json]  Would a Cloud chat start now, and if not, why\n  usage [--json]                           This period's usage (vCPU, memory, storage) and machines awake now\n\nCLEANUP\n  pause-all                                Pause all managed machines; hold automatic wakes\n  keep-machine --target vm:VM_ID [--off]       Keep a machine from automatic deletion\n  archive-machine --target vm:VM_ID --yes      Archive a paused machine's disk, then delete it (--yes)\n"
     });
     text.push('\n');
     text.push_str(if japanese { OUTRO_JA } else { OUTRO_EN });
@@ -952,6 +959,9 @@ pub(super) fn verb_help(name: &str, japanese: bool) -> Option<String> {
     }
     if name == KEEP {
         return Some(KEEP_USAGE.to_owned());
+    }
+    if name == "usage" {
+        return Some(super::vm_usage::USAGE.to_owned());
     }
     if name == "pause-all" {
         return Some(PAUSE_ALL_USAGE.to_owned());

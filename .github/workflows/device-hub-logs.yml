@@ -35,8 +35,7 @@ permissions:
   contents: read
 
 concurrency:
-  # A dispatch is its own target (its window); the registering push is keyed on its sha, never cancelled
-  # (tests/test_ci_workflow_concurrency.py).
+  # The registration push keys on its sha (tests/test_ci_workflow_concurrency.py); each dispatch reads its own window.
   group: device-hub-logs-${{ github.event_name == 'push' && github.sha || github.run_id }}
   cancel-in-progress: false
 

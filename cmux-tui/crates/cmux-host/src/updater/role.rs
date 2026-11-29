@@ -55,7 +55,7 @@ const INTERVAL: Duration = Duration::from_secs(15);
 /// again this soon, so it goes within about 20 s of the machine going idle,
 /// not up to a minute after. The busy look is local (acpmux and the session
 /// host's admin channel) and runs only while an update waits.
-pub(super) const BUSY_RETRY: Duration = Duration::from_secs(15);
+pub(crate) const BUSY_RETRY: Duration = Duration::from_secs(15);
 /// At most this much is added to each wait, a fresh draw each time
 /// ([`next_look`]), so machines that started together (spares restored from
 /// one snapshot, a fleet that restarted into one update) do not look in step.
@@ -248,6 +248,19 @@ fn hold_connects_at(paths: &Paths, now: u64, kind: HoldKind) -> bool {
     }
 }
 
+/// [`super::gate::hold_pause_wake`] at `now` (wall ms); a hold the gate can't record is kept
+/// in this process, as [`hold_connects_at`] keeps one.
+fn hold_pause_wake_at(paths: &Paths, now: u64) -> bool {
+    match super::gate::hold_pause_wake(paths, now) {
+        Ok(go) => go,
+        Err(e) => {
+            log(&format!("the pause-wake hold was not recorded ({e}); this process holds it"));
+            unrecorded_hold(now, HoldKind::Resume);
+            false
+        }
+    }
+}
+
 /// Keeps a hold of `kind` from `now` the gate failed to record.
 fn unrecorded_hold(now: u64, kind: HoldKind) {
     let event = Event::HoldNotRecorded { kind, now_ms: now };
@@ -372,8 +385,10 @@ fn hold_if_paused_past(
         return false;
     }
     // A stop is the machine's own wake (as a resume is): a person's link takes its own connect hold.
-    hold_connects_at(paths, now.1, HoldKind::Resume);
-    log("the machine was stopped (a pause or restore): no flip during the connect hold");
+    // Its hold is the pause-wake one: a paused machine that woke (a packet) is still paused for
+    // its person, and a flip in that wake restarts its agent (gate::PAUSE_WAKE_HOLD).
+    hold_pause_wake_at(paths, now.1);
+    log("the machine was stopped (a pause or restore): no flip during the pause-wake hold");
     true
 }
 

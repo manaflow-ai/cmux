@@ -21,8 +21,8 @@ on:
 permissions: {}
 
 concurrency:
-  # Each tip push's run is its own group: the next push (whose run the window skips) must not cancel it. Keyed on the
-  # pushed sha, not the run id, so a second run of one tip waits for the first (tests/test_ci_workflow_concurrency.py).
+  # Each tip push's run is its own group, keyed on the pushed sha (a re-push of one sha queues behind its run): the
+  # next push (whose run the window skips) must not cancel it (tests/test_ci_workflow_concurrency.py).
   group: cmux-next-ios-gestures-tip-${{ github.sha }}
   cancel-in-progress: false
 

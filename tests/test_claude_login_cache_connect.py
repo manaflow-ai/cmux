@@ -79,6 +79,15 @@ class PoolTests(unittest.TestCase):
         self.assertEqual(claude_login_cache.candidates({claude_login_cache.TOKEN_ENV: TOKEN}), [TOKEN])
         self.assertEqual(claude_login_cache.token_from(env), self.SPENT)
 
+    def test_the_journey_login_comes_after_the_pool_and_before_the_shared_login(self):
+        # Proof run 46252005432's prod job (cmux-next-cloud-journey) had no pool, only the shared login, spent (429).
+        env = {claude_login_cache.JOURNEY_TOKEN_ENV: self.FRESH, claude_login_cache.TOKEN_ENV: TOKEN}
+        self.assertEqual(claude_login_cache.candidates(env), [self.FRESH, TOKEN])
+        env[claude_login_cache.POOL_ENV] = self.SPENT
+        self.assertEqual(claude_login_cache.candidates(env), [self.SPENT, self.FRESH, TOKEN])
+        answers = {self.SPENT: ("spent", "HTTP 429"), self.FRESH: ("ok", "HTTP 200"), TOKEN: ("spent", "HTTP 429")}
+        self.assertEqual(claude_login_cache.pick(env, ask=answers.__getitem__)[0], self.FRESH)
+
     def test_pick_skips_a_spent_login_and_names_slots_never_tokens(self):
         env = {claude_login_cache.POOL_ENV: self.SPENT, claude_login_cache.TOKEN_ENV: self.FRESH}
         answers = {self.SPENT: ("spent", "HTTP 429 unified=rejected"), self.FRESH: ("ok", "HTTP 200")}
