@@ -4411,8 +4411,10 @@ def stand_in_outputs(tip, error):
     part's job summary and artifact, and nothing is saved: the report sees the RATE_LIMITED mark and leaves the last
     trusted state alone. The Mac parts need the state (the measurement in flight, the host that built the app) and wait."""
     parts = stand_in_parts(tip)
+    # Their own run as any tick's (linux_run_key), never collected: nothing is saved this tick.
+    key = linux_run_key(tip, os.environ.get("GITHUB_RUN_ID") or "local") if parts else ""
     return {"action": "part" if parts else "none", "sha": tip if parts else "", "part": "",
-            "linux_matrix": linux_matrix(parts), "linux_request": "", "side_sha": "", "side_request": "",
+            "linux_matrix": linux_matrix(parts), "linux_key": key, "linux_request": "", "side_sha": "", "side_request": "",
             "mac_parts": "", "worker": "",
             "frame_pacing": "false", "rate_limited": "true",
             "reason": (f"GitHub rate limit ({error}); the state was not read, so the tip's {len(parts)} Linux parts "
@@ -4581,12 +4583,29 @@ def plan(o):
         state["current"].setdefault("measure_version", tip_version)
     if measurement_id(state.get("current")) != loaded_id:
         clear_parts(o.dir)  # a dropped or replaced measurement's part files must never be read as the new one's
-    linux_request, waiting, runners = "", [], []
+    linux_request, waiting, runners, flying, collect = "", [], [], set(), None
+    if state.get("current") and state["current"].get("linux_runs"):
+        # The Linux runs in flight (their own runs, their own group): the oldest completed one is collected now.
+        try:
+            collect, dropped = linux_runs_poll(state["current"], linux_runs_of(o.repo), o.repo, t)
+        except (urllib.error.URLError, TimeoutError, ValueError) as error:
+            collect, dropped = None, []
+            print(f"perf-cron: the Linux runs in flight were not read ({error!r}); the next tick reads them")
+        for key in dropped:
+            print(f"perf-cron: Linux run {key}: not completed by its deadline; its parts are picked again")
+        if collect:
+            print(f"perf-cron: Linux run {collect['key']} (run {collect['run_id']}, {collect['job']}): storing "
+                  f"{', '.join(collect['parts'])}")
+        flying = linux_in_flight(state["current"])
     if d.get("linux_parts") and state.get("current"):
         cur = state["current"]
-        starved = linux_starved(state, d["linux_parts"], t)
-        runners, linux_request, waiting = linux_picks(cur, d["linux_parts"], t, bool(getattr(o, "linux_controller", False)),
+        order = [p for p in d["linux_parts"] if p not in flying and not (collect and p in collect["parts"])]
+        starved = linux_starved(state, order, t)
+        runners, linux_request, waiting = linux_picks(cur, order, t, bool(getattr(o, "linux_controller", False)),
                                                       commit_has(d["sha"], LINUX_SCRIPT), starved)
+        for part in sorted(flying & set(d["linux_parts"])):
+            print(f"perf-cron: Linux part {part}: its Linux run is in flight")
+        waiting = waiting + sorted(flying & set(d["linux_parts"]))
         for part in sorted(starved & set(runners)):
             print(f"perf-cron: Linux part {part}: no rows stored for {LINUX_STARVED_HOURS} h; on the runner, not asked of "
                   "the controller")
@@ -4625,8 +4644,17 @@ def plan(o):
         if requested and state.get("current"):
             # What this file asks the part to measure with: its rows carry it (a later tick may run a newer file).
             state["current"].setdefault("configs", {})[requested] = part_config(requested)
+    linux_key = ""
+    if runners and cur and d.get("sha"):
+        # The runner parts run in their own run (linux_key): this tick's run, and the cron group, end without them.
+        linux_key = linux_run_key(d["sha"], str(getattr(o, "run_id", "") or "local"))
+        cur.setdefault("linux_runs", {})[linux_key] = {"sha": d["sha"], "parts": list(runners), "at": iso(t)}
     out = {"action": d["action"], "sha": d.get("sha", ""), "part": d.get("part", ""),
-           "linux_matrix": linux_matrix(runners), "linux_request": linux_request, "side_sha": tip if side_request else "", "side_request": side_request,
+           "linux_matrix": linux_matrix(runners), "linux_key": linux_key,
+           "linux_collect": str(collect["run_id"]) if collect else "",
+           "linux_collect_parts": " ".join(collect["parts"]) if collect else "",
+           "linux_collect_job": collect["job"] if collect else "",
+           "linux_request": linux_request, "side_sha": tip if side_request else "", "side_request": side_request,
            "mac_parts": " ".join(mac_parts) if len(mac_parts) > 1 else "",
            "worker": d.get("worker", ""), "reason": d["reason"], "stale_hours": round(stale_hours(state, t), 1),
            "not_measuring": state.get("not_measuring") or ""}
@@ -5889,6 +5917,90 @@ def linux_picks(cur, order, t, controller, has_script, starved=()):
     return runners, request, waiting
 
 
+# The Linux parts' own run. A tick's runner parts run in a run of this same workflow dispatched with linux_key (the
+# report job's "Start the Linux parts' run"), in its own concurrency group cmux-next-perf-cron-linux-<key>, and no
+# longer as a job of the tick. Before 2026-11-29 the linux job held the tick's run, and with it the one group
+# cmux-next-perf-cron, for as long as it waited for a perf VM and ran: 22:11Z-00:40Z, 01:52Z-03:33Z and 06:22Z-08:47Z
+# on 2026-11-28/29, 9.8 h of 24 h with no tick and so no Mac request (chat_snappy_* stale with hq#40566 merged). The
+# plan keeps each such run in cur['linux_runs'][key] = {sha, parts, at, minutes}: its parts are in flight, no tick
+# runs them again, and only a tick (the cron group, the one state writer) collects the run's results once it is
+# completed (linux_runs_poll), so no state update is lost and no part runs twice.
+LINUX_RUN_TITLE = "cmux-next perf cron Linux "  # + key: the run-name of a run with linux_key (the workflow's run-name)
+# A Linux run waits for its perf VM before its job's cap starts: run 46195404242 queued 22:12Z-00:27Z (2 h 15 min). A
+# run not completed by its parts' longest job cap plus this is dropped, and its parts are picked again.
+LINUX_RUN_QUEUE_HOURS = 3
+LINUX_RUN_PAGE = 50  # workflow_dispatch runs of the workflow read per tick (ticks, result runs and Linux runs)
+
+
+def linux_run_key(sha, run_id):
+    """The key of a tick's Linux run (pure): the measured commit and the tick's run id, unique per tick."""
+    return f"{sha[:12]}-{run_id}"
+
+
+def linux_in_flight(cur):
+    """The parts of the Linux runs in flight for measurement CUR (pure)."""
+    runs = cur.get("linux_runs") if isinstance(cur, dict) and isinstance(cur.get("linux_runs"), dict) else {}
+    return {p for r in runs.values() if isinstance(r, dict) for p in (r.get("parts") or []) if isinstance(p, str)}
+
+
+def linux_run_untrusted(run, repo):
+    """Why a run titled as a Linux run cannot carry its parts' results, or None (pure): as untrusted_state_artifact, a
+    workflow_dispatch run of STATE_WORKFLOW on STATE_BRANCH of REPO itself."""
+    full = (run.get("repository") or {}).get("full_name")
+    if full != repo or (run.get("head_repository") or {}).get("full_name") != repo:
+        return f"run {run.get('id')} is from another repository"
+    if run.get("head_branch") != STATE_BRANCH:
+        return f"run {run.get('id')} is on {run.get('head_branch')!r}, not {STATE_BRANCH}"
+    if (run.get("path") or "").split("@")[0] != STATE_WORKFLOW:
+        return f"run {run.get('id')} is {run.get('path') or 'an unknown workflow'}, not {STATE_WORKFLOW}"
+    if run.get("event") != "workflow_dispatch":
+        return f"run {run.get('id')} was started by {run.get('event')!r}"
+    return None
+
+
+def linux_run_job(conclusion):
+    """The linux job result missing_result reads for a completed Linux run's CONCLUSION (pure)."""
+    return conclusion if conclusion in ("success", "failure", "cancelled") else "failure"
+
+
+def linux_runs_poll(cur, runs, repo, t):
+    """Fold the workflow's recent runs RUNS into CUR's Linux runs in flight (cur['linux_runs']): returns (collect,
+    dropped). collect is the oldest completed one, {key, run_id, parts, job}, popped from the state: this tick's report
+    stores its parts (one run a tick; a second waits for the next tick). dropped: the keys past their deadline (their
+    parts' longest job cap plus LINUX_RUN_QUEUE_HOURS) with no completed run, popped so a later tick picks their parts
+    again. A run that fails linux_run_untrusted is ignored."""
+    flying = cur.get("linux_runs") if isinstance(cur.get("linux_runs"), dict) else {}
+    by_title = {}
+    for run in runs:
+        title = run.get("display_title") or ""
+        if title.startswith(LINUX_RUN_TITLE) and not linux_run_untrusted(run, repo):
+            by_title.setdefault(title[len(LINUX_RUN_TITLE):], run)  # newest first: the newest of a key
+    collect, dropped = None, []
+    for key in sorted(flying, key=lambda k: str((flying[k] or {}).get("at") or "") if isinstance(flying[k], dict) else ""):
+        entry = flying[key] if isinstance(flying[key], dict) else {}
+        run = by_title.get(key)
+        if run and run.get("status") == "completed":
+            if collect is None:
+                collect = {"key": key, "run_id": run["id"], "parts": list(entry.get("parts") or []),
+                           "job": linux_run_job(run.get("conclusion"))}
+                flying.pop(key)
+            continue
+        at = parse_started(entry.get("at"))
+        cap = max([linux_job_minutes(p) for p in entry.get("parts") or [] if p in PART_BY_NAME] or [0])
+        if not at or (t - at).total_seconds() > cap * 60 + LINUX_RUN_QUEUE_HOURS * 3600:
+            flying.pop(key)
+            dropped.append(key)
+    if not flying:
+        cur.pop("linux_runs", None)
+    return collect, dropped
+
+
+def linux_runs_of(repo):
+    """The workflow's newest workflow_dispatch runs on STATE_BRANCH (one call)."""
+    return gh_request(f"/repos/{repo}/actions/workflows/{os.path.basename(STATE_WORKFLOW)}/runs?branch={STATE_BRANCH}"
+                      f"&event=workflow_dispatch&per_page={LINUX_RUN_PAGE}").get("workflow_runs", [])
+
+
 def commit_has(sha, path):
     """Whether commit SHA has PATH (the clone the plan runs in)."""
     return bool(sha) and has_path(sha, path)
@@ -6262,6 +6374,8 @@ def main(argv=None):
     s.add_argument("--tip", default="HEAD")
     s.add_argument("--yield-mode", default="queued", choices=["queued", "running"])
     s.add_argument("--no-mac", action="store_true", help="no route for the Mac parts: plan only the Linux part")
+    s.add_argument("--run-id", default=os.environ.get("GITHUB_RUN_ID", ""),
+                   help="this tick's run id: the key of the Linux run it starts (linux_run_key)")
     s.add_argument("--linux-controller", action="store_true",
                    help="ask the build controller for the Linux part first (vars.CMUX_NEXT_PERF_CRON_LINUX_CONTROLLER=1)")
     s.add_argument("--controller", action="store_true",

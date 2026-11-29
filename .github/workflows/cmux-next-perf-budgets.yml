@@ -1,4 +1,7 @@
 name: cmux-next perf cron
+# A Linux run (linux_key set, below) is named apart: the dispatcher (cmux-next-perf-cron-dispatch.yml) and the plan
+# (perf-cron.py LINUX_RUN_TITLE) tell it from a tick by this title.
+run-name: ${{ inputs.linux_key != '' && format('cmux-next perf cron Linux {0}', inputs.linux_key) || 'cmux-next perf cron' }}
 
 # The perf measurement of feat-cmux-next, off every push, pull request and nightly path (Lawrence
 # 2026-10-23: "I don't want a CI gate for now that slows down pushes/nightlies, but we can have one
@@ -93,11 +96,27 @@ on:
         description: "set by the build controller (perf_cron.go): a Mac part's result; the run stores it and plans nothing"
         required: false
         default: ""
+      linux_key:
+        description: "set by a tick (perf-cron.py linux_run_key): run only the Linux parts linux_matrix at linux_sha, in their own concurrency group"
+        required: false
+        default: ""
+      linux_sha:
+        description: "the commit the Linux run measures (with linux_key)"
+        required: false
+        default: ""
+      linux_matrix:
+        description: "the Linux run's [{part, minutes}] (perf-cron.py linux_matrix; with linux_key)"
+        required: false
+        default: ""
 
 permissions: {}
 
+# One tick at a time: the cron group serializes every state write (the report job is the one writer). A Linux run
+# (linux_key) takes its own group: before 2026-11-29 the Linux parts ran as a job of the tick and held this group for as
+# long as they waited for a perf VM and ran (22:11Z-00:40Z, 01:52Z-03:33Z, 06:22Z-08:47Z on 2026-11-28/29: 9.8 h of
+# 24 h with no tick, so no Mac request). The next tick reads the Linux run's results (perf-cron.py linux_runs_poll).
 concurrency:
-  group: cmux-next-perf-cron
+  group: ${{ inputs.linux_key != '' && format('cmux-next-perf-cron-linux-{0}', inputs.linux_key) || 'cmux-next-perf-cron' }}
   cancel-in-progress: false
 
 env:
@@ -330,7 +349,7 @@ jobs:
       name: ci-routing-agent
       deployment: false
     name: perf cron plan
-    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && inputs.tip_sha == '' }}
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && inputs.tip_sha == '' && inputs.linux_key == '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     permissions:
       actions: read
@@ -341,8 +360,14 @@ jobs:
       action: ${{ steps.plan.outputs.action }}
       sha: ${{ steps.plan.outputs.sha }}
       part: ${{ steps.plan.outputs.part }}
-      # [{part, minutes}]: the linux job's matrix, one runner per Linux part still to do (perf-cron.py linux_matrix).
+      # [{part, minutes}]: the Linux run's matrix, one runner per Linux part still to do (perf-cron.py linux_matrix),
+      # started by the linux-run job as its own run, key linux_key, which the state keeps in flight.
       linux_matrix: ${{ steps.plan.outputs.linux_matrix }}
+      linux_key: ${{ steps.plan.outputs.linux_key }}
+      # A completed Linux run this tick's report stores: its run id, its parts, and its conclusion as the linux job's.
+      linux_collect: ${{ steps.plan.outputs.linux_collect }}
+      linux_collect_parts: ${{ steps.plan.outputs.linux_collect_parts }}
+      linux_collect_job: ${{ steps.plan.outputs.linux_collect_job }}
       # The Linux part asked of the build controller instead (vars.CMUX_NEXT_PERF_CRON_LINUX_CONTROLLER=1): the
       # linux-request job's name is the request; a part joins linux_matrix only after its requests went unanswered.
       linux_request: ${{ steps.plan.outputs.linux_request }}
@@ -360,13 +385,6 @@ jobs:
       job_minutes: ${{ steps.plan.outputs.job_minutes }}
       frame_pacing: ${{ steps.plan.outputs.frame_pacing }}
       harness_parity: ${{ steps.plan.outputs.harness_parity }}
-      # The one place the Linux parts' runner label is computed: every linux leg runs on it, and its rows carry it as
-      # their host (rows are compared only within one runner class). A part measures the machine it runs on, so it
-      # takes a one-job VM of one machine type (cmuxterm-hq runner_pool.py PERF_JIT_LABEL: n2d-standard-8, on-demand,
-      # never a persistent pool runner), not cmux-linux: a pool VM runs four slots of whatever CI is queued, and run
-      # 45901305500's parts there read the bench's calibration canary at 102-191 ms across measurements against 55-58 ms
-      # on blacksmith-8vcpu. vars.CMUX_NEXT_PERF_CRON_LINUX_RUNNER names another label without a code change.
-      linux_runner: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CMUX_NEXT_PERF_CRON_LINUX_RUNNER || 'cmux-gcp-perf-jit-x64' }} # owned-pool-unfit: a bench needs its VM to itself
     steps:
       # The branch tip with the trees of its recent commits (the cmux-tui tree key of each candidate)
       # and no blobs beyond the scripts.
@@ -599,11 +617,39 @@ jobs:
             echo "Asked the build controller for goal Linux part \`$PART\` at the newer tip \`${SHA:0:12}\`, beside"
             echo "the Mac pass in flight; its result starts a new run of this workflow."; } >> "$GITHUB_STEP_SUMMARY"
 
+  # A tick's Linux parts start as their own run of this workflow (linux_key: its own concurrency group), so this run
+  # and the cron group end in minutes instead of waiting for a perf VM and the parts (perf-cron.py linux_runs_poll).
+  linux-run:
+    name: perf cron start the Linux run
+    needs: plan
+    if: ${{ needs.plan.outputs.linux_key != '' && needs.plan.outputs.linux_matrix != '' && needs.plan.outputs.linux_matrix != '[]' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    permissions:
+      actions: write
+    timeout-minutes: 5
+    steps:
+      - name: Dispatch the Linux run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: ${{ needs.plan.outputs.linux_key }}
+          SHA: ${{ needs.plan.outputs.sha }}
+          MATRIX: ${{ needs.plan.outputs.linux_matrix }}
+        run: |
+          set -euo pipefail
+          gh workflow run cmux-next-perf-budgets.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next \
+            -f linux_key="$KEY" -f linux_sha="$SHA" -f linux_matrix="$MATRIX"
+          echo "Started the Linux run $KEY at ${SHA:0:12}: $(jq -r '[.[].part] | join(", ")' <<<"$MATRIX")." >> "$GITHUB_STEP_SUMMARY"
+
   linux:
     name: perf cron part (Linux) ${{ matrix.part }}
-    needs: plan
-    if: ${{ needs.plan.outputs.action == 'part' && needs.plan.outputs.linux_matrix != '' && needs.plan.outputs.linux_matrix != '[]' }}
-    runs-on: ${{ needs.plan.outputs.linux_runner }}
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && inputs.linux_key != '' && inputs.linux_sha != '' && inputs.linux_matrix != '' && inputs.linux_matrix != '[]' }}
+    # The Linux parts' runner label (here and RUNNER_CLASS, the same expression): every linux leg runs on it, and its rows carry it as
+    # their host (rows are compared only within one runner class). A part measures the machine it runs on, so it
+    # takes a one-job VM of one machine type (cmuxterm-hq runner_pool.py PERF_JIT_LABEL: n2d-standard-8, on-demand,
+    # never a persistent pool runner), not cmux-linux: a pool VM runs four slots of whatever CI is queued, and run
+    # 45901305500's parts there read the bench's calibration canary at 102-191 ms across measurements against 55-58 ms
+    # on blacksmith-8vcpu. vars.CMUX_NEXT_PERF_CRON_LINUX_RUNNER names another label without a code change.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CMUX_NEXT_PERF_CRON_LINUX_RUNNER || 'cmux-gcp-perf-jit-x64' }} # owned-pool-unfit: a bench needs its VM to itself
     permissions:
       contents: read
       # The cloud-claim part lists the production Cloud journey's runs and downloads their probe.json artifacts.
@@ -612,14 +658,14 @@ jobs:
       # Every Linux part still to do at once, one runner each; one that fails leaves the others running.
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.plan.outputs.linux_matrix) }}
+        include: ${{ fromJSON(inputs.linux_matrix) }}
     # The part's setup and each of its benches' caps (perf-cron.py linux_job_minutes): a job GitHub kills leaves no
     # result.
     timeout-minutes: ${{ matrix.minutes }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: ${{ needs.plan.outputs.sha }}
+          ref: ${{ inputs.linux_sha }}
           persist-credentials: false
           submodules: false
 
@@ -659,10 +705,10 @@ jobs:
         continue-on-error: true
         env:
           PART: ${{ matrix.part }}
-          SHA: ${{ needs.plan.outputs.sha }}
+          SHA: ${{ inputs.linux_sha }}
           # The runner class this job runs on (this leg's runs-on): the Linux rows' host, so a row is compared only with
           # values of the same class.
-          RUNNER_CLASS: ${{ needs.plan.outputs.linux_runner }}
+          RUNNER_CLASS: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CMUX_NEXT_PERF_CRON_LINUX_RUNNER || 'cmux-gcp-perf-jit-x64' }}
           # The cloud-claim part reads the production Cloud journey's probe.json artifacts (actions: read); no other
           # part gets a token.
           GH_TOKEN: ${{ matrix.part == 'cloud-claim' && github.token || '' }}
@@ -688,12 +734,28 @@ jobs:
           retention-days: 1
           if-no-files-found: ignore
 
+  # The Linux run's parts are stored by the next tick: start one now instead of at the dispatcher's next slot. It
+  # queues behind a tick in progress (the cron group).
+  linux-wake:
+    name: perf cron wake the next tick
+    needs: linux
+    if: ${{ always() && github.repository == 'manaflow-ai/cmux' && inputs.linux_key != '' }}
+    runs-on: cmux-linux
+    permissions:
+      actions: write
+    timeout-minutes: 5
+    steps:
+      - name: Dispatch a tick
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run cmux-next-perf-budgets.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next
+
   report:
     environment:
       name: ci-routing-agent
       deployment: false
     name: perf cron report
-    needs: [plan, measure, linux]
+    needs: [plan, measure, linux-run]
     if: ${{ !cancelled() && needs.plan.result == 'success' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     permissions:
@@ -739,16 +801,19 @@ jobs:
           PERF_RESULT: ${{ inputs.perf_result }}
         run: python3 -I scripts/cmux-next/perf-cron.py fetch-result --each --result "$PERF_RESULT" --out "$RUNNER_TEMP/perf-cron-result"
 
-      # Each part's artifact into its own directory, perf-cron-linux/perf-cron-linux-<run id>-<part>; a part whose
-      # runner uploaded nothing has none, and the report fails it with why.
+      # The completed Linux run the plan collected (perf-cron.py linux_runs_poll): each part's artifact into its own
+      # directory, perf-cron-linux/perf-cron-linux-<its run id>-<part>; a part whose runner uploaded nothing has none,
+      # and the report fails it with why.
       - name: Download the Linux parts' results
         id: linux-download
-        if: ${{ needs.linux.result != 'skipped' }}
+        if: ${{ needs.plan.outputs.linux_collect != '' }}
         continue-on-error: true
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          pattern: perf-cron-linux-${{ github.run_id }}-*
+          pattern: perf-cron-linux-${{ needs.plan.outputs.linux_collect }}-*
           path: ${{ runner.temp }}/perf-cron-linux
+          run-id: ${{ needs.plan.outputs.linux_collect }}
+          github-token: ${{ github.token }}
 
       - name: Store the part, compare, keep the regression issue
         id: report
@@ -758,8 +823,9 @@ jobs:
           PERF_CRON_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           PART: ${{ needs.measure.result != 'skipped' && needs.plan.outputs.part || '' }}
           RESULT_PARTS: ${{ needs.plan.outputs.action == 'result' && needs.plan.outputs.result_parts || '' }}
-          LINUX_MATRIX: ${{ needs.linux.result != 'skipped' && needs.plan.outputs.linux_matrix || '[]' }}
-          LINUX_JOB: ${{ needs.linux.result }}
+          LINUX_RUN: ${{ needs.plan.outputs.linux_collect }}
+          LINUX_PARTS: ${{ needs.plan.outputs.linux_collect_parts }}
+          LINUX_JOB: ${{ needs.plan.outputs.linux_collect_job }}
           # Not success: a part with no result directory counts one attempt, not a failure (the download flaked).
           LINUX_DOWNLOAD: ${{ steps.linux-download.outcome }}
           FINISH: ${{ needs.plan.outputs.action == 'finish' && '--finish' || '' }}
@@ -770,9 +836,9 @@ jobs:
           [ -z "$PART" ] || results+=(--result "$PART=$RUNNER_TEMP/perf-cron-part")
           # The controller's result, or a batch's results in the order they ran (perf-cron.py result_plan).
           for part in $RESULT_PARTS; do results+=(--result "$part=$RUNNER_TEMP/perf-cron-result/$part"); done
-          while IFS= read -r linux_part; do
-            [ -z "$linux_part" ] || results+=(--result "$linux_part=$RUNNER_TEMP/perf-cron-linux/perf-cron-linux-$GITHUB_RUN_ID-$linux_part")
-          done < <(jq -r '.[].part' <<<"$LINUX_MATRIX")
+          for linux_part in $LINUX_PARTS; do
+            results+=(--result "$linux_part=$RUNNER_TEMP/perf-cron-linux/perf-cron-linux-$LINUX_RUN-$linux_part")
+          done
           # shellcheck disable=SC2086 # FINISH is one flag or empty
           python3 -I scripts/cmux-next/perf-cron.py report --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/perf-cron" \
             ${results[@]+"${results[@]}"} --run-url "$RUN_URL" --linux-job "$LINUX_JOB" \

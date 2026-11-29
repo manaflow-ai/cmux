@@ -5060,7 +5060,9 @@ class LinuxMatrixTests(unittest.TestCase):
         """Every leg runs on, and its rows carry as host, the plan's linux_runner (the one cmux-linux label)."""
         wf = open(os.path.join(HERE, "..", "..", "..", ".github", "workflows", "cmux-next-perf-budgets.yml")).read()
         self.assertFalse(any(p.get("runner") for p in cron.PARTS))
-        self.assertEqual(wf.count("needs.plan.outputs.linux_runner }}"), 2, "runs-on and RUNNER_CLASS")
+        label = "vars.CMUX_NEXT_PERF_CRON_LINUX_RUNNER || 'cmux-gcp-perf-jit-x64' }}"
+        self.assertEqual(wf.count(label), 2, "runs-on and RUNNER_CLASS of the Linux run's job")
+        self.assertNotIn("needs.plan.outputs.linux_runner", wf, "the Linux parts no longer run in the tick's run")
 
     def test_linux_class_changed_is_per_part(self):
         old, new = "blacksmith-4vcpu-ubuntu-2404", "blacksmith-16vcpu-ubuntu-2404"
@@ -6147,6 +6149,133 @@ class LinuxControllerRouteTests(unittest.TestCase):
         self.assertIn("linux_request: ${{ steps.plan.outputs.linux_request }}", text)
         self.assertIn("CMUX_NEXT_PERF_CRON_LINUX_CONTROLLER", text)
         self.assertIn("--linux-controller", text)
+
+
+class LinuxRunTests(unittest.TestCase):
+    """The Linux parts run as their own run (linux_key, its own concurrency group): a tick no longer holds the cron
+    group while they wait for a perf VM and run (2026-11-28/29: 9.8 h of 24 h with no tick)."""
+    SHA = "c" * 40
+    REPO = "manaflow-ai/cmux"
+    WF = os.path.join(HERE, "..", "..", "..", ".github", "workflows", "cmux-next-perf-budgets.yml")
+
+    def gh_run(self, run_id, key, status="completed", conclusion="success", **over):
+        r = {"id": run_id, "display_title": cron.LINUX_RUN_TITLE + key, "status": status, "conclusion": conclusion,
+             "repository": {"full_name": self.REPO}, "head_repository": {"full_name": self.REPO},
+             "head_branch": cron.STATE_BRANCH, "path": cron.STATE_WORKFLOW, "event": "workflow_dispatch"}
+        r.update(over)
+        return r
+
+    def cur(self, runs):
+        cur = cron.new_measurement(self.SHA, "tip", ["web-ui", "infinite-items", "diff-viewer"], T0)
+        cur["linux_runs"] = runs
+        return cur
+
+    def test_parts_in_flight_are_not_picked_again(self):
+        key = cron.linux_run_key(self.SHA, "1")
+        cur = self.cur({key: {"sha": self.SHA, "parts": ["web-ui", "infinite-items"], "at": cron.iso(T0)}})
+        self.assertEqual(cron.linux_in_flight(cur), {"web-ui", "infinite-items"})
+        self.assertEqual(cron.linux_in_flight({}), set())
+
+    def test_a_completed_run_is_collected_once_and_leaves_the_state(self):
+        k1, k2 = cron.linux_run_key(self.SHA, "1"), cron.linux_run_key(self.SHA, "2")
+        cur = self.cur({k1: {"sha": self.SHA, "parts": ["web-ui"], "at": cron.iso(T0)},
+                        k2: {"sha": self.SHA, "parts": ["diff-viewer"], "at": cron.iso(T0 + datetime.timedelta(minutes=20))}})
+        runs = [self.gh_run(12, k2, conclusion="failure"), self.gh_run(11, k1)]
+        t = T0 + datetime.timedelta(minutes=90)
+        collect, dropped = cron.linux_runs_poll(cur, runs, self.REPO, t)
+        self.assertEqual(collect, {"key": k1, "run_id": 11, "parts": ["web-ui"], "job": "success"}, "oldest first")
+        self.assertEqual(dropped, [])
+        self.assertEqual(list(cur["linux_runs"]), [k2], "one run a tick; the second waits")
+        collect, _ = cron.linux_runs_poll(cur, runs, self.REPO, t)
+        self.assertEqual((collect["run_id"], collect["job"]), (12, "failure"))
+        self.assertNotIn("linux_runs", cur)
+        self.assertEqual(cron.linux_runs_poll(cur, runs, self.REPO, t), (None, []), "never collected twice")
+
+    def test_a_running_run_stays_in_flight_until_its_deadline(self):
+        key = cron.linux_run_key(self.SHA, "1")
+        cur = self.cur({key: {"sha": self.SHA, "parts": ["infinite-items"], "at": cron.iso(T0)}})
+        runs = [self.gh_run(11, key, status="queued", conclusion=None)]
+        deadline = cron.linux_job_minutes("infinite-items") * 60 + cron.LINUX_RUN_QUEUE_HOURS * 3600
+        self.assertEqual(cron.linux_runs_poll(cur, runs, self.REPO, T0 + datetime.timedelta(seconds=deadline - 60)),
+                         (None, []))
+        self.assertIn(key, cur["linux_runs"])
+        self.assertEqual(cron.linux_runs_poll(cur, [], self.REPO, T0 + datetime.timedelta(seconds=deadline + 60)),
+                         (None, [key]), "a run never started (a failed dispatch) ends at its deadline too")
+        self.assertNotIn("linux_runs", cur)
+
+    def test_a_run_of_another_workflow_branch_event_or_repository_is_not_read(self):
+        key = cron.linux_run_key(self.SHA, "1")
+        for over in ({"head_branch": "main"}, {"path": ".github/workflows/other.yml"}, {"event": "pull_request"},
+                     {"head_repository": {"full_name": "fork/cmux"}}, {"repository": {"full_name": "fork/cmux"}}):
+            cur = self.cur({key: {"sha": self.SHA, "parts": ["web-ui"], "at": cron.iso(T0)}})
+            collect, _ = cron.linux_runs_poll(cur, [self.gh_run(11, key, **over)], self.REPO, T0 + datetime.timedelta(minutes=5))
+            self.assertIsNone(collect, over)
+            self.assertIn(key, cur["linux_runs"], over)
+
+    def test_conclusions_map_to_the_linux_job_result(self):
+        self.assertEqual([cron.linux_run_job(c) for c in ("success", "failure", "cancelled", "timed_out", None)],
+                         ["success", "failure", "cancelled", "failure", "failure"])
+
+    def plan(self, d, t, decision, runs=()):
+        out = os.path.join(d, f"plan-{t:%H%M%S}.out")
+        o = argparse.Namespace(dir=d, output=out, tip="feat-cmux-next", repo=self.REPO, no_mac=True, yield_mode="",
+                               controller=False, linux_controller=False, perf_result="", run_id="777")
+        branch = mock.Mock()
+        branch.verified.return_value = []
+        with mock.patch.object(cron, "now_utc", return_value=t), \
+                mock.patch.object(cron, "git", return_value=self.SHA), \
+                mock.patch.object(cron, "measure_version", return_value=7), \
+                mock.patch.object(cron, "commit_on_branch", return_value=branch), \
+                mock.patch.object(cron, "sanitize_state", return_value=[]), \
+                mock.patch.object(cron, "not_measuring_reason", return_value=""), \
+                mock.patch.object(cron, "drop_dead_measurement", return_value=None), \
+                mock.patch.object(cron, "harness_parity_runs", return_value=[]), \
+                mock.patch.object(cron, "commit_has", return_value=True), \
+                mock.patch.object(cron, "linux_runs_of", return_value=list(runs)), \
+                mock.patch.object(cron, "decide", return_value=dict(decision)):
+            cron.plan(o)
+        with open(out) as f:
+            plan = dict(line.split("=", 1) for line in f.read().splitlines())
+        with open(os.path.join(d, "state.json")) as f:
+            return plan, json.load(f)
+
+    def test_a_tick_starts_a_linux_run_and_the_next_collects_it_without_running_its_parts_again(self):
+        d = tempfile.mkdtemp()
+        state = cron.empty_state(T0)
+        state["current"] = cron.new_measurement(self.SHA, "tip", ["web-ui", "diff-viewer"], T0)
+        with open(os.path.join(d, "state.json"), "w") as f:
+            json.dump(state, f)
+        decision = {"action": "part", "sha": self.SHA, "kind": "tip", "part": "", "linux_parts": ["web-ui", "diff-viewer"],
+                    "worker": "", "reason": "tip measurement"}
+        plan, after = self.plan(d, T0, decision)
+        key = cron.linux_run_key(self.SHA, "777")
+        self.assertEqual(plan["linux_key"], key)
+        self.assertEqual([leg["part"] for leg in json.loads(plan["linux_matrix"])], ["web-ui", "diff-viewer"])
+        self.assertEqual(after["current"]["linux_runs"][key]["parts"], ["web-ui", "diff-viewer"])
+        self.assertTrue(after.get("dirty"), "the report saves the run in flight")
+        # 20 minutes on, the run still queues for its VM: the tick plans no Linux part and starts no second run.
+        plan, after = self.plan(d, T0 + datetime.timedelta(minutes=20), decision,
+                                [self.gh_run(900, key, status="queued", conclusion=None)])
+        self.assertEqual((plan["linux_key"], json.loads(plan["linux_matrix"]), plan["linux_collect"]), ("", [], ""))
+        self.assertIn(key, after["current"]["linux_runs"])
+        # Completed: this tick's report stores its parts from run 900; nothing new runs them.
+        plan, after = self.plan(d, T0 + datetime.timedelta(minutes=90), decision, [self.gh_run(900, key)])
+        self.assertEqual((plan["linux_collect"], plan["linux_collect_parts"], plan["linux_collect_job"]),
+                         ("900", "web-ui diff-viewer", "success"))
+        self.assertEqual((plan["linux_key"], json.loads(plan["linux_matrix"])), ("", []))
+        self.assertNotIn("linux_runs", after["current"])
+
+    def test_the_workflow_runs_linux_parts_in_their_own_group(self):
+        with open(self.WF) as f:
+            wf = f.read()
+        self.assertIn("format('cmux-next-perf-cron-linux-{0}', inputs.linux_key) || 'cmux-next-perf-cron'", wf)
+        self.assertIn("format('cmux-next perf cron Linux {0}', inputs.linux_key)", wf)
+        self.assertEqual(cron.LINUX_RUN_TITLE, "cmux-next perf cron Linux ")
+        self.assertIn("inputs.tip_sha == '' && inputs.linux_key == ''", wf, "a Linux run plans nothing")
+        self.assertIn("needs: [plan, measure, linux-run]", wf, "the report waits for the dispatch, not the parts")
+        self.assertIn("include: ${{ fromJSON(inputs.linux_matrix) }}", wf)
+        self.assertIn("run-id: ${{ needs.plan.outputs.linux_collect }}", wf)
+        self.assertIn("perf-cron-linux-$LINUX_RUN-$linux_part", wf)
 
 
 class BatchTests(unittest.TestCase):
