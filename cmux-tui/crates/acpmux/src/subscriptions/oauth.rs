@@ -158,8 +158,8 @@ impl OAuth {
         if let Some(client) = self.http.get() {
             return Ok(client);
         }
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        let client = Client::builder()
+        // Through the egress gate: the sign-in hosts are fixed provider endpoints in hosts.txt.
+        let client = crate::happy_dial::http_client()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(20))
             .build()
