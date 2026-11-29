@@ -215,6 +215,7 @@ actions, including doctor refusal and terminal MCP denial.
 | `split-ab.sh` | A split-spring A/B (base vs head, any suite) in one step on any measure Mac, rounds interleaved on the same host; per-arm medians and the head - base delta (`split_ab_summary.py`). Use it instead of pinning both arms to cmux20-bench. | goal instant-splits | 2026-11-28 | active |
 | `diff-page-frames.sh` | A large diff tab at two commits: code view open, Plain English first paint, rAF scroll frame times, a clip (`diff-page-frames.py`). | cmux#46299 | 2026-11-20 | active |
 | `transcript-fling.sh` | The React transcript against the native Metal one (RFD 0121), interleaved in one bench app on a 120 Hz virtual display, 3,000 rows: fling frame-interval p50/p95/max, late frames, late textures (`scripts/ci/frame-pacing/transcript_fling.py`). | RFD 0121 | 2026-11-28 | active |
+| `webviews-bench-120hz.sh` | Any `webviews/bench/*.bench.ts` in headed Chrome on a 120 Hz virtual main display (`BENCH_HEADED=1`), so its frames-over-8.33 ms and missed-120 Hz rows read a 120 Hz display, not the headless shell's 60 Hz. | c-4b52dfb1d9 | 2026-11-29 | active |
 | `perf-10x-drag.sh` | Pane and divider drags at 120 Hz, plus daemon cost per drag value. | perf-10x | 2026-10-22 | active |
 | `perf-10x-drag-daemon.py` | Daemon-side cost of one drag value. | perf-10x | 2026-11-13 | active |
 | `pane-motion-films.sh` | One movie per pane act, for a person to look at (judges nothing). | - | 2026-11-15 | active |
