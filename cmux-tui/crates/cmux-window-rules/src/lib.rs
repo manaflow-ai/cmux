@@ -71,6 +71,9 @@
 //!   last tab closed: it closes; its terminal was lost: it gets a new one).
 //! - [`update_idle`]: whether Update When Idle installs a staged app update
 //!   now, or why it waits (input, a running turn, an unsent draft).
+//! - [`sidebar_group_drag`]: a dragged sidebar group's drop rules (the
+//!   top-level blocks of the list, the slot a card's centre takes and which
+//!   slots accept it, the card's height, where a group from another window lands).
 //! - [`naming`]: the names a workspace takes (from a moved tab, its front
 //!   tab while no one named it, Name from Activity's prompt and reply).
 //! - [`onboarding_steps`]: the onboarding window's Computer Use step (which
@@ -115,6 +118,7 @@ pub mod restore;
 pub mod right_column;
 pub mod screen_share;
 pub mod server;
+pub mod sidebar_group_drag;
 pub mod subagent_panes;
 pub mod tabs;
 pub mod targets;
