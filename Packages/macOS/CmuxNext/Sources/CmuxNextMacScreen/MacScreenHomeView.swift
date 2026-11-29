@@ -110,12 +110,16 @@ final class MacScreenHomeView: MacScreenThemedView {
         if abs(columnWidth.constant - target) > 0.5 { columnWidth.constant = target }
         // Wrapping labels learn their width from one pass and report their height to the next.
         for _ in 0..<4 {
-            column.layoutSubtreeIfNeeded()
+            // From the document down, so the column's own frame is solved too (its height is read below).
+            document.layoutSubtreeIfNeeded()
             var changed = false
             for case let label as MacScreenText in views(under: column) where label.fitLines() { changed = true }
             if !changed { break }
         }
-        let height = max(scroll.contentSize.height, ceil(column.fittingSize.height) + 72)
+        // The loop above solved the column in the window's engine: its frame is its fitted height. `fittingSize`
+        // solved the whole page a second time on every pass, 3.5 s of main thread in CoreAutoLayout on
+        // cosmic-gray (cmuxterm-hq#40967, hang-watch 1a578a5de1).
+        let height = max(scroll.contentSize.height, ceil(column.frame.height) + 72)
         let size = NSSize(width: width, height: height)
         if document.frame.size != size { document.setFrameSize(size) }
     }
