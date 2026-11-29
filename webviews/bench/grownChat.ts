@@ -12,12 +12,22 @@ import type { ServerWebSocket } from "bun";
 import { PAPERCUT_CHAT, papercutEvents } from "../test/support/papercutChat";
 import { newestPage } from "./daemonPage";
 
-export type Rec = { sessionId: string; seq: number; at: number; dir: string; kind: string; msg: Record<string, unknown> };
+export type Rec = {
+  sessionId: string;
+  seq: number;
+  at: number;
+  dir: string;
+  kind: string;
+  msg: Record<string, unknown>;
+};
 
 const webviews = path.resolve(import.meta.dir, "..");
 
 /// Builds the pane once and serves it; `stop` removes the build.
-export async function servePane(): Promise<{ origin: string; stop: () => void }> {
+export async function servePane(): Promise<{
+  origin: string;
+  stop: () => void;
+}> {
   const out = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), "grown-chat-pane-"));
   const { build } = await import("vite");
   await build({
@@ -54,7 +64,12 @@ export function grownChatDaemon() {
   const id = PAPERCUT_CHAT;
   const seed = papercutEvents({ turns: 1, running: false });
   const records = seed.events as Rec[];
-  const session: Record<string, unknown> = { ...seed.session, sessionId: id, title: "Grown chat", status: "ready" };
+  const session: Record<string, unknown> = {
+    ...seed.session,
+    sessionId: id,
+    title: "Grown chat",
+    status: "ready",
+  };
   let socket: ServerWebSocket<undefined> | undefined;
   let dropped = 0;
   const lastSeq = () => records.at(-1)?.seq ?? 0;
@@ -65,13 +80,26 @@ export function grownChatDaemon() {
   const answer = (ws: ServerWebSocket<undefined>, method: string, params: Record<string, unknown>): unknown => {
     switch (method) {
       case "initialize":
-        return { protocolVersion: 1, _meta: { acpmux: { origin: "local", extensions: [], operations: [] } } };
+        return {
+          protocolVersion: 1,
+          _meta: {
+            acpmux: { origin: "local", extensions: [], operations: [] },
+          },
+        };
       case "_acpmux/watch":
         return { sessions: [summary()] };
       case "_acpmux/attach": {
         socket = ws;
-        const { page, hasMore } = newestPage(records, { limit: Number(params.limit ?? 400), maxBytes: params.maxBytes });
-        return { session: summary(), lastSeq: lastSeq(), events: page, hasMore };
+        const { page, hasMore } = newestPage(records, {
+          limit: Number(params.limit ?? 400),
+          maxBytes: params.maxBytes,
+        });
+        return {
+          session: summary(),
+          lastSeq: lastSeq(),
+          events: page,
+          hasMore,
+        };
       }
       case "_acpmux/events": {
         if (params.promptIndex === true) {
@@ -101,12 +129,19 @@ export function grownChatDaemon() {
     },
     websocket: {
       message(ws, raw) {
-        const message = JSON.parse(String(raw)) as { id?: number; method: string; params?: Record<string, unknown> };
+        const message = JSON.parse(String(raw)) as {
+          id?: number;
+          method: string;
+          params?: Record<string, unknown>;
+        };
         if (message.id === undefined) return;
         const began = performance.now();
         const result = answer(ws, message.method, message.params ?? {});
         const seen = asked.get(message.method) ?? { n: 0, ms: 0 };
-        asked.set(message.method, { n: seen.n + 1, ms: seen.ms + performance.now() - began });
+        asked.set(message.method, {
+          n: seen.n + 1,
+          ms: seen.ms + performance.now() - began,
+        });
         ws.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
       },
     },
@@ -115,13 +150,25 @@ export function grownChatDaemon() {
     if (socket?.send(JSON.stringify({ jsonrpc: "2.0", method, params })) === 0) dropped += 1;
   };
   const emit = (dir: string, kind: string, msg: Record<string, unknown>) => {
-    const record: Rec = { sessionId: id, seq: lastSeq() + 1, at: Date.now(), dir, kind, msg };
+    const record: Rec = {
+      sessionId: id,
+      seq: lastSeq() + 1,
+      at: Date.now(),
+      dir,
+      kind,
+      msg,
+    };
     records.push(record);
     notify("_acpmux/event", record);
   };
   const setStatus = (status: string) => {
     session.status = status;
-    notify("_acpmux/session_changed", { sessionId: id, session: summary(), kind: "status", seq: lastSeq() });
+    notify("_acpmux/session_changed", {
+      sessionId: id,
+      session: summary(),
+      kind: "status",
+      seq: lastSeq(),
+    });
   };
   const backpressured = () => (socket?.getBufferedAmount() ?? 0) > 1 << 20;
   let streams = 0;
@@ -144,7 +191,10 @@ export function grownChatDaemon() {
           "in",
           "agent_message_chunk",
           update("agent_message_chunk", {
-            content: { type: "text", text: `Grown answer ${turn}: the checks on the merged head are green.` },
+            content: {
+              type: "text",
+              text: `Grown answer ${turn}: the checks on the merged head are green.`,
+            },
           }),
         );
         emit("mux", "turn_result", { status: "completed" });
@@ -173,7 +223,10 @@ export function grownChatDaemon() {
           "agent_message_chunk",
           update("agent_message_chunk", {
             messageId: `stream-${streams}`,
-            content: { type: "text", text: chunks === 1 ? `${marker} ` : `word ${chunks} of the reply. ` },
+            content: {
+              type: "text",
+              text: chunks === 1 ? `${marker} ` : `word ${chunks} of the reply. `,
+            },
           }),
         );
       }, 1000 / tps);

@@ -101,7 +101,10 @@ async function stopFrames(page: Page) {
     const probe = (window as any).__felt;
     probe.stop();
     probe.observer?.disconnect();
-    return { frames: probe.frames as [number, number, number][], loaf: probe.loaf as number[] };
+    return {
+      frames: probe.frames as [number, number, number][],
+      loaf: probe.loaf as number[],
+    };
   })) as { frames: [number, number, number][]; loaf: number[] };
   // The first read's frame began before the wheel did; its work is the probe's own start.
   const work = frames.slice(1).map(([, ms]) => ms);
@@ -163,19 +166,23 @@ async function scroll(page: Page) {
 /// Defines, in the page, whether the transcript viewport shows the end of the row holding `marker`.
 function defineShows() {
   (window as any).__feltShows = (marker: string) => {
-  const scroller = document.querySelector<HTMLElement>(".acpmux-scroll");
-  if (!scroller) return false;
-  const view = scroller.getBoundingClientRect();
-  return [...scroller.querySelectorAll<HTMLElement>(".acpmux-row")].some((row) => {
-    if (!(row.textContent ?? "").includes(marker)) return false;
-    const box = row.getBoundingClientRect();
-    return box.height > 0 && box.bottom > view.top && box.bottom <= view.bottom + 2;
-  });
+    const scroller = document.querySelector<HTMLElement>(".acpmux-scroll");
+    if (!scroller) return false;
+    const view = scroller.getBoundingClientRect();
+    return [...scroller.querySelectorAll<HTMLElement>(".acpmux-row")].some((row) => {
+      if (!(row.textContent ?? "").includes(marker)) return false;
+      const box = row.getBoundingClientRect();
+      return box.height > 0 && box.bottom > view.top && box.bottom <= view.bottom + 2;
+    });
   };
 }
 
 async function jumps(page: Page, marker: () => string) {
-  const samples: { how: "click" | "end"; ms: number | null; moved: number | null }[] = [];
+  const samples: {
+    how: "click" | "end";
+    ms: number | null;
+    moved: number | null;
+  }[] = [];
   const box = (await page.locator(".acpmux-scroll").first().boundingBox())!;
   for (let jump = 0; jump < JUMPS; jump++) {
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -184,7 +191,8 @@ async function jumps(page: Page, marker: () => string) {
     // fixed-wait: the history the wheel reached pages in and the Jump to latest button shows.
     await page.waitForTimeout(800);
     const target = marker();
-    if (await page.evaluate((m) => (window as any).__feltShows(m), target)) console.log(`  jump ${jump}: ${target} still shown after the wheel up`);
+    if (await page.evaluate((m) => (window as any).__feltShows(m), target))
+      console.log(`  jump ${jump}: ${target} still shown after the wheel up`);
     let how: "click" | "end" = jump % 2 === 0 ? "click" : "end";
     const button = page.locator(".acpmux-jump-latest:not(.acpmux-jump-up)").first();
     const at = how === "click" ? await button.boundingBox().catch(() => null) : null;
@@ -195,7 +203,9 @@ async function jumps(page: Page, marker: () => string) {
     await page.evaluate(
       ({ target, timeout }) => {
         const visible = (window as any).__feltShows as (m: string) => boolean;
-        const probe = window as unknown as { __jump: { ms: number | null; moved: number | null } | null };
+        const probe = window as unknown as {
+          __jump: { ms: number | null; moved: number | null } | null;
+        };
         probe.__jump = null;
         const begin = (event: Event) => {
           removeEventListener("pointerdown", begin, true);
@@ -232,12 +242,18 @@ async function jumps(page: Page, marker: () => string) {
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
       await page.keyboard.press("End");
     }
-    await page.waitForFunction(() => (window as any).__jump, null, { timeout: JUMP_TIMEOUT_MS + 5000 });
+    await page.waitForFunction(() => (window as any).__jump, null, {
+      timeout: JUMP_TIMEOUT_MS + 5000,
+    });
     const { ms, moved } = (await page.evaluate(() => (window as any).__jump)) as {
       ms: number | null;
       moved: number | null;
     };
-    samples.push({ how, ms: ms === null ? null : r2(ms), moved: moved === null ? null : r2(moved) });
+    samples.push({
+      how,
+      ms: ms === null ? null : r2(ms),
+      moved: moved === null ? null : r2(moved),
+    });
     // fixed-wait: the jump's settle finishes before the next one.
     await page.waitForTimeout(300);
   }
@@ -254,7 +270,10 @@ async function jumps(page: Page, marker: () => string) {
   };
 }
 
-type Measured = { scroll: Awaited<ReturnType<typeof scroll>>; jump: Awaited<ReturnType<typeof jumps>> };
+type Measured = {
+  scroll: Awaited<ReturnType<typeof scroll>>;
+  jump: Awaited<ReturnType<typeof jumps>>;
+};
 
 const pane = await servePane();
 const results: Record<string, unknown>[] = [];
@@ -263,9 +282,14 @@ try {
   for (const rows of SIZES) {
     const daemon = grownChatDaemon();
     const turns = Math.floor(rows / 2);
-    const browser = await chromium.launch({ headless: true, args: ["--process-per-site"] });
+    const browser = await chromium.launch({
+      headless: true,
+      args: ["--process-per-site"],
+    });
     try {
-      const context = await browser.newContext({ viewport: { width: 1200, height: 800 } });
+      const context = await browser.newContext({
+        viewport: { width: 1200, height: 800 },
+      });
       const page = await context.newPage();
       let crashed = false;
       page.on("crash", () => (crashed = true));
@@ -304,7 +328,12 @@ try {
         clearInterval(progress);
       }
       if (!grown) {
-        perfRow({ name: `chat_felt.scroll.${rows}.not_loaded`, p95: 1, unit: "launches", target: 0 });
+        perfRow({
+          name: `chat_felt.scroll.${rows}.not_loaded`,
+          p95: 1,
+          unit: "launches",
+          target: 0,
+        });
         results.push({ rows, loaded: false });
         continue;
       }
@@ -338,20 +367,74 @@ try {
             (ref === measured ? " (base)" : `; x base: work p99 ${workRatio}, jump p95 ${jumpRatio}`),
         );
         const row = `chat_felt.scroll.${rows}.${state}`;
-        perfRow({ name: `${row}_frame_work_p99`, p50: scrolled.work_p50, p95: scrolled.work_p99, target: BUDGET_MS });
-        perfRow({ name: `${row}_over_budget_frames`, p95: scrolled.over_budget, unit: "frames", target: 0 });
+        perfRow({
+          name: `${row}_frame_work_p99`,
+          p50: scrolled.work_p50,
+          p95: scrolled.work_p99,
+          target: BUDGET_MS,
+        });
+        perfRow({
+          name: `${row}_over_budget_frames`,
+          p95: scrolled.over_budget,
+          unit: "frames",
+          target: 0,
+        });
         perfRow({ name: `${row}_gap_p99`, p95: scrolled.gap_p99 });
-        perfRow({ name: `${row}_late_frames`, p95: scrolled.late, unit: "frames", target: 0 });
-        perfRow({ name: `${row}_long_frames`, p95: scrolled.loaf, unit: "frames", target: 0 });
-        perfRow({ name: `${row}_jump_bottom`, p50: jumped.p50, p95: jumped.p95, target: TARGET_MS.response });
-        perfRow({ name: `${row}_jump_first_move`, p50: jumped.moved_p50, p95: jumped.moved_p95, target: TARGET_MS.response });
-        perfRow({ name: `${row}_frame_main_p99`, p50: scrolled.main_p50, p95: scrolled.main_p99, target: BUDGET_MS });
-        perfRow({ name: `${row}_jump_missed`, p95: jumped.missed, unit: "jumps", target: 0 });
+        perfRow({
+          name: `${row}_late_frames`,
+          p95: scrolled.late,
+          unit: "frames",
+          target: 0,
+        });
+        perfRow({
+          name: `${row}_long_frames`,
+          p95: scrolled.loaf,
+          unit: "frames",
+          target: 0,
+        });
+        perfRow({
+          name: `${row}_jump_bottom`,
+          p50: jumped.p50,
+          p95: jumped.p95,
+          target: TARGET_MS.response,
+        });
+        perfRow({
+          name: `${row}_jump_first_move`,
+          p50: jumped.moved_p50,
+          p95: jumped.moved_p95,
+          target: TARGET_MS.response,
+        });
+        perfRow({
+          name: `${row}_frame_main_p99`,
+          p50: scrolled.main_p50,
+          p95: scrolled.main_p99,
+          target: BUDGET_MS,
+        });
+        perfRow({
+          name: `${row}_jump_missed`,
+          p95: jumped.missed,
+          unit: "jumps",
+          target: 0,
+        });
         if (ref !== measured) {
-          perfRow({ name: `${row}_frame_work_p99_ratio`, p95: workRatio, unit: "x" });
-          perfRow({ name: `${row}_jump_bottom_ratio`, p95: jumpRatio, unit: "x" });
+          perfRow({
+            name: `${row}_frame_work_p99_ratio`,
+            p95: workRatio,
+            unit: "x",
+          });
+          perfRow({
+            name: `${row}_jump_bottom_ratio`,
+            p95: jumpRatio,
+            unit: "x",
+          });
         }
-        results.push({ rows, state, grow_s: Math.round(growS), scroll: scrolled, jump: jumped });
+        results.push({
+          rows,
+          state,
+          grow_s: Math.round(growS),
+          scroll: scrolled,
+          jump: jumped,
+        });
         // fixed-wait: the streamed turn's end settles before the next state.
         await page.waitForTimeout(2000);
       }
