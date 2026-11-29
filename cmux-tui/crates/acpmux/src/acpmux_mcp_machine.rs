@@ -45,7 +45,7 @@ pub(super) fn tools() -> Vec<Value> {
                     "path": {"type": "string", "description": "The file (write, edits)."},
                     "text": {"type": "string", "description": "Write: the file's whole new text."},
                     "edits": {"type": "array", "items": {"type": "object", "properties": {"old": {"type": "string"}, "new": {"type": "string"}}, "required": ["old", "new"]}, "description": "Edit: each old string, found once, becomes new."},
-                    "expect_sha256": {"type": "string", "description": "The file's sha256 from machine_read: required with edits, optional with text."},
+                    "expect_sha256": {"type": "string", "description": "Its sha256 from machine_read: required with edits, optional with text."},
                     "patch": {"type": "string", "description": "A unified diff, applied under cwd."},
                     "cwd": {"type": "string", "description": "Patch: the folder its paths are relative to."}
                 },
@@ -60,7 +60,7 @@ pub(super) fn tools() -> Vec<Value> {
                 "properties": {
                     "machine": machine,
                     "command": {"type": "string", "description": "A shell command line, run by /bin/sh -c."},
-                    "argv": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "Instead of command: the program and its arguments, run with no shell."},
+                    "argv": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "Instead of command: program and arguments, no shell."},
                     "cwd": {"type": "string", "description": "Its folder, absolute, in that machine's home (not home itself) or a temp folder. Default: its work folder."},
                     "timeout_ms": {"type": "integer", "minimum": 1}
                 },

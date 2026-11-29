@@ -30,7 +30,7 @@ pub(super) fn tool() -> Value {
             "type": "object",
             "properties": {
                 "vcpu": {"type": "integer", "minimum": 1, "description": "Total vCPUs wanted."},
-                "mem_gib": {"type": "integer", "minimum": 1, "description": "Total memory GiB (default 2 per vCPU)."},
+                "mem_gib": {"type": "integer", "minimum": 1, "description": "Memory GiB (default 2 per vCPU)."},
                 "fanout": {"type": "integer", "minimum": 1, "maximum": 64, "description": "Split over this many machines."},
                 "kind": {"type": "string", "enum": ["linux", "mac", "gpu"]},
                 "for": {"type": "string", "description": "What it is for."},

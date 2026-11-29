@@ -26,7 +26,7 @@ pub(super) fn tools() -> Vec<Value> {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "objective": {"type": "string", "description": "What to get done, in one sentence (\"Make the webviews test suite pass on feat-cmux-next\")."},
+                    "objective": {"type": "string", "description": "What to get done, in a sentence (\"Make the webviews tests pass on feat-cmux-next\")."},
                     "doneWhen": {"type": "string", "description": "How anyone can check it is done, concretely (\"bun test in webviews exits 0\", \"PR 123 is merged\")."},
                     "tokenBudget": {"type": "integer", "minimum": 1, "description": "Stop once the goal's turns spent this many tokens (where the harness reports usage)."},
                     "timeBudgetMinutes": {"type": "integer", "minimum": 1, "description": "Stop this many minutes after goal_set."}
@@ -41,7 +41,7 @@ pub(super) fn tools() -> Vec<Value> {
                 "type": "object",
                 "properties": {
                     "status": {"type": "string", "enum": ["running", "blocked", "complete"]},
-                    "note": {"type": "string", "description": "One line: the evidence for complete, what you need for blocked, or where things stand."}
+                    "note": {"type": "string", "description": "One line: the evidence (complete), what you need (blocked), or where things stand."}
                 },
                 "required": ["status"]
             }

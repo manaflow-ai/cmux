@@ -177,7 +177,7 @@ fn base_tools() -> Value {
     let mut all = json!([
         {
             "name": "inbox_read",
-            "description": "List inbox threads with unread counts. Pass thread to read its messages newest first and mark them read. Notices arrive at the next tool step and can wait.",
+            "description": "Inbox threads with unread counts; thread reads one's messages newest first and marks them read. Notices arrive at the next tool step and can wait.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -202,12 +202,12 @@ fn base_tools() -> Value {
         },
         {
             "name": "ls",
-            "description": "List the agent sessions on this machine and its peers, one line each: name, state and title, newest first. Closed sessions only with status closed; stops at limit and says how many more match.",
+            "description": "List the agent sessions here and on peers, one line each: name, state and title, newest first. Closed ones only with status closed; stops at limit and says how many more match.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "status": {"type": "string", "description": "Only sessions in this state: running, ready, idle, waiting, disconnected or closed."},
-                    "query": {"type": "string", "description": "Only sessions whose name, title or peer contains this text (any case)."},
+                    "query": {"type": "string", "description": "Only sessions whose name, title or peer has this text (any case)."},
                     "limit": {"type": "integer", "minimum": 1, "maximum": LS_MAX_LIMIT, "description": "Most sessions to list (default 50)."},
                     "detail": {"type": "boolean", "description": "Also each session's folder and last update."}
                 }
@@ -215,7 +215,7 @@ fn base_tools() -> Value {
         },
         {
             "name": "last",
-            "description": "Read another session's last replies, newest last: what a lane said after your message.",
+            "description": "Another session's last replies, newest last: what a lane said after your message.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -236,7 +236,7 @@ fn base_tools() -> Value {
         },
         {
             "name": "machine_info",
-            "description": "What this machine can do: identity, repository, background work, ports and previews, browser/display support, the verify command, and secret names with status (never values). Missing capabilities name the next step.",
+            "description": "What this machine can do: identity, repo, background work, ports and previews, browser/display support, the verify command, and secret names with status (never values). Missing ones name the next step.",
             "inputSchema": {
                 "type": "object",
                 "properties": {}
@@ -244,7 +244,7 @@ fn base_tools() -> Value {
         },
         {
             "name": "team_send",
-            "description": "Send an information message to a teammate's agent or a team role. Addresses are team-scoped (for example @lawrence/coordinator or @team/reviewer). The receipt says how the hub resolved it; a normal message never starts work.",
+            "description": "Send an information message to a teammate's agent or a team role. Addresses are team-scoped (e.g. @lawrence/coordinator or @team/reviewer). The receipt says how the hub resolved it; a normal message never starts work.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -256,18 +256,18 @@ fn base_tools() -> Value {
         },
         {
             "name": "team_inbox",
-            "description": "List durable messages addressed to this agent's team address. Messages are information by default and are delivered when the agent reaches its next turn boundary.",
+            "description": "List durable messages to this agent's team address: information by default, delivered at its next turn boundary.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "unreadOnly": {"type": "boolean", "description": "Only messages that have not been read or acknowledged (default true)."},
-                    "before": {"type": "integer", "minimum": 0, "description": "Continue from a previous response's next cursor."}
+                    "unreadOnly": {"type": "boolean", "description": "Only unread, unacknowledged messages (default true)."},
+                    "before": {"type": "integer", "minimum": 0, "description": "A previous answer's next cursor."}
                 }
             }
         },
         {
             "name": "team_ack",
-            "description": "Acknowledge a team message after reading it. The acknowledgement is recorded by the team hub.",
+            "description": "Acknowledge a team message after reading it; the team hub records it.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -286,7 +286,7 @@ fn base_tools() -> Value {
                     "to": {"type": "string", "description": "The address, @member/agent (open, read)."},
                     "ttlSeconds": {"type": "integer", "minimum": 60, "maximum": 604800, "description": "How long the listen stays open (open)."},
                     "id": {"type": "string", "description": "The listen id, lsn_... (close)."},
-                    "before": {"type": "integer", "minimum": 0, "description": "Continue from a previous read's next cursor (read)."}
+                    "before": {"type": "integer", "minimum": 0, "description": "A previous read's next cursor (read)."}
                 },
                 "required": ["op"]
             }

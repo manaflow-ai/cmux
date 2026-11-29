@@ -20,11 +20,11 @@ pub(super) fn tools() -> Vec<Value> {
     vec![
         json!({
             "name": "watch_add",
-            "description": "Wake a chat once, with one message, when one of these sessions ends a turn, asks for permission or closes: learn a worker is done or blocked without polling. Or, with at or every and a prompt (no sessions), wake it with that prompt at a time. Watches and owed wakes survive restarts. Returns the watch id.",
+            "description": "Wake a chat once, with one message, when one of these sessions ends a turn, asks permission or closes: learn a worker is done or blocked without polling. Or, with at or every and a prompt (no sessions), at a time. Watches and owed wakes survive restarts. Returns the watch id.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "sessions": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "The sessions to watch: names, ids or host/name."},
+                    "sessions": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "Names, ids or host/name."},
                     "to": {"type": "string", "description": "The session to wake (default: this chat)."},
                     "until": {"type": "array", "items": {"type": "string", "enum": ["ready", "permission", "done", "closed"]}, "description": "States that wake it (default ready and permission)."},
                     "match": {"type": "string", "description": "Only a turn whose transcript has this text (e.g. BLOCKER) wakes it; never one that ended before the watch."},

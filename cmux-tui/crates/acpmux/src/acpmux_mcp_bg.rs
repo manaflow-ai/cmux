@@ -39,8 +39,8 @@ pub(super) const TOOLS: [&str; 5] = ["bg_start", "bg_list", "bg_output", "bg_sto
 
 pub(super) fn tools() -> Vec<Value> {
     let id =
-        json!({"type": "string", "description": "The task's id, as bg_start or bg_list gave it."});
-    let description = json!({"type": "string", "description": "A few words on what this call is for; titles the call."});
+        json!({"type": "string", "description": "The task id bg_start or bg_list gave."});
+    let description = json!({"type": "string", "description": "A few words on this call; titles it."});
     vec![
         json!({"name": "bg_start", "description": "Start a background command that survives hibernation and restarts. Returns its task id at once, not the command you sent (bg_list and bg_output read it back). Read it with bg_output.",
             "inputSchema": {"type": "object", "properties": {
@@ -64,9 +64,9 @@ pub(super) fn tools() -> Vec<Value> {
                 "required": ["id"]}}),
         json!({"name": "bg_stop", "description": "Stop a background task you started: SIGTERM to all its processes, SIGKILL to any left after 5 s; returns once it ended. Another caller's task is refused, naming who started it.",
             "inputSchema": {"type": "object", "properties": {"id": id, "description": description,
-                "force_other_owner": {"type": "boolean", "description": "Stop another caller's task: only when its owner asked or is gone, never as cleanup."}},
+                "force_other_owner": {"type": "boolean", "description": "Another caller's task: only if its owner asked or is gone, never as cleanup."}},
                 "required": ["id"]}}),
-        json!({"name": "run_wait", "description": "Wait in the background for a GitHub Actions run or a PR's checks (one shared poller; needs gh) and get one message when done: passed, or failed naming the jobs. Returns a task id at once. With id (bg-...) and timeoutSeconds instead, blocks until that task ends (max 1800 s) and answers as bg_output.",
+        json!({"name": "run_wait", "description": "Wait in the background for a GitHub Actions run or a PR's checks (one shared poller; needs gh); one message when done: passed, or failed naming the jobs. Returns a task id at once. With id (bg-...) and timeoutSeconds instead, blocks until that task ends (max 1800 s), answering as bg_output.",
             "inputSchema": {"type": "object", "properties": {
                 "repo": {"type": "string", "description": "OWNER/REPO."},
                 "id": {"type": "string", "description": "Instead of repo: a task id (bg-...)."},

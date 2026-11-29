@@ -37,9 +37,9 @@ pub(super) fn tools() -> Vec<Value> {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "sessions": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": MAX_SESSIONS, "description": "The sessions: names, ids or host/name (as ls lists them)."},
-                    "all": {"type": "boolean", "description": "Wait for every one, not just the first (default false)."},
-                    "timeoutSeconds": {"type": "integer", "minimum": 1, "maximum": MAX_WAIT_SECS, "description": "Give up after this many seconds (default and most: 50)."}
+                    "sessions": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": MAX_SESSIONS, "description": "Names, ids or host/name (as ls lists them)."},
+                    "all": {"type": "boolean", "description": "Wait for every one, not the first."},
+                    "timeoutSeconds": {"type": "integer", "minimum": 1, "maximum": MAX_WAIT_SECS, "description": "Give up after this long (default and most: 50)."}
                 },
                 "required": ["sessions"]
             }
@@ -50,7 +50,7 @@ pub(super) fn tools() -> Vec<Value> {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string", "description": "The session: its name, id or host/name (as ls lists them)."}
+                    "name": {"type": "string", "description": "Its name, id or host/name (as ls lists them)."}
                 },
                 "required": ["name"]
             }

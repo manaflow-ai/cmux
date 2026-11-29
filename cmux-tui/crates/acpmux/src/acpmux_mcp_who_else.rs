@@ -44,15 +44,15 @@ PR lists.";
 pub(super) fn tool() -> Value {
     json!({
         "name": NAME,
-        "description": format!("Find live or recent sessions here and on peers by file, worktree, branch or topic. Defaults to your recent edits. Up to {BRIEF_SESSIONS} rows and {MAX_CHARS} characters. Use detail: true if omitted counts show a match you need."),
+        "description": format!("Find live or recent sessions here and on peers by file, worktree, branch or topic (default: your recent edits). Up to {BRIEF_SESSIONS} rows and {MAX_CHARS} characters. detail: true if omitted counts hide a match you need."),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "files": {"type": "array", "items": {"type": "string"}, "description": "Paths, absolute or relative to this chat's folder."},
                 "topic": {"type": "string", "description": "Words a session's name, title or prompt should share."},
                 "since": {"type": "string", "description": "How far back a touch counts: 30m, 6h, 2d (default 1d)."},
-                "detail": {"type": "boolean", "description": "Return every row and field whole (default false)."},
-                "description": {"type": "string", "description": "A few words on why you look, shown as this call's title."}
+                "detail": {"type": "boolean", "description": "Every row and field whole."},
+                "description": {"type": "string", "description": "A few words on why; titles the call."}
             }
         }
     })
