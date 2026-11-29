@@ -179,7 +179,7 @@ export function usePickerCatalog(
   // token in an orchestrator chat) re-joined the whole catalog (buildPickerCatalog, ~20 ms/s in
   // bench/orchestrator-16.bench.ts). Keyed by what it says, the join runs when the session changes.
   const sessionKey = session ? JSON.stringify(session) : "";
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- sessionKey names what the session says.
   const stableSession = useMemo(() => session, [sessionKey]);
   const picker = useMemo(
     () =>

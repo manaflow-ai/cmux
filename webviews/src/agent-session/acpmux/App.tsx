@@ -1457,8 +1457,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// Prompts sent while the pane has no link to acpmux (offlineSends.ts): each shows at once as its
   /// pending row, is kept on disk, and goes once, in order, when the link is back.
   const [offlineSends] = useState(() => new OfflineSends(nativeUnsentPrompts(callNative)));
+  // A stable subscribe: a new one each render made React resubscribe on every streamed commit.
+  const subscribeOffline = useCallback((listener: () => void) => offlineSends.subscribe(listener), [offlineSends]);
   const offlineVersion = useSyncExternalStore(
-    (listener) => offlineSends.subscribe(listener),
+    subscribeOffline,
     () => offlineSends.version,
     () => offlineSends.version,
   );

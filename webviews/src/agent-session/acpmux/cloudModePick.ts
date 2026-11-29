@@ -11,6 +11,13 @@ type Pick = { harness: string | undefined; mode: string };
 
 let held: Pick | undefined;
 const listeners = new Set<() => void>();
+/// One subscribe for every render: a new one each render made React resubscribe on every commit.
+function subscribeListeners(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
 
 function emit() {
   for (const listener of listeners) listener();
@@ -42,13 +49,7 @@ export function clearCloudModePick(): void {
 }
 
 export function useCloudModePick(): Pick | undefined {
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    () => held,
-  );
+  return useSyncExternalStore(subscribeListeners, () => held);
 }
 
 /** What a Cloud send says about its agent for a chat the composer shows on `harness`: the harness
