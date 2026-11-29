@@ -4102,6 +4102,7 @@ jobs:
         env:
           WARM_TARGET: ${{ runner.environment == 'self-hosted' && github.event_name != 'pull_request' && '1' || '' }}
         run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           if [ -n "$WARM_TARGET" ]; then
             # shellcheck disable=SC1091
             source ../scripts/ci/fleet-rust-cache.sh

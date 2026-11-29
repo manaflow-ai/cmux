@@ -66,7 +66,8 @@ def fetch_jobs(api: str, repo: str, run_id: str, token: str) -> list[dict]:
     # gh_http asks again on a passing refusal (rate limit, 5xx) inside a minute; wait() retries past that.
     status, body, _headers = gh_http.request(req, 20, max_bytes=8 << 20, budget_s=60)
     if status != 200:
-        raise ValueError(f"jobs list answered HTTP {status}")
+        from github_refusal import refusal  # noqa: PLC0415 - only a refusal needs it
+        raise ValueError(f"jobs list answered HTTP {status} ({refusal(body, _headers)})")
     return json.loads(body).get("jobs", [])
 
 
