@@ -144,8 +144,6 @@ jobs:
         /scripts/select-ci-xcode.sh
         /scripts/ci/xcode-pins.txt
         /scripts/ci/ios_internal_builder.py
-        /scripts/ci/fleet-compilation-cache.sh
-        /scripts/ci/lib/fleet-cache-fallback.sh
         /scripts/cmux-next/check-app-store-rules.py
         /cmux-next-ios/
         !/cmux-next-ios/verify/**
@@ -320,8 +318,6 @@ jobs:
         timeout-minutes: 40
         env:
           CMUX_INTERNAL_SPARSE_ARCHIVE: '1'
-          # Xcode's compilation cache (testflight-build.sh): the fleet CAS on a fleet Mac. IOS_INTERNAL_COMPILATION_CACHE=0 turns it off.
-          CMUX_MOBILE_COMPILATION_CACHE: ${{ vars.IOS_INTERNAL_COMPILATION_CACHE == '0' && '0' || '1' }}
           MARKETING: ${{ steps.stamp.outputs.marketing }}
           BUILD_NUMBER: ${{ steps.stamp.outputs.build_number }}
         run: |

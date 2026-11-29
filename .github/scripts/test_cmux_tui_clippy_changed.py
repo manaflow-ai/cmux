@@ -221,7 +221,9 @@ class ClippyChangedTests(unittest.TestCase):
 
     def run_check(self, *args: str, fail: str | None = None, env_extra: dict | None = None) -> subprocess.CompletedProcess[str]:
         self.write_metadata()
-        env = {**self.env, **(env_extra or {})}
+        # The job's time budget is the workflow's, not the fixture's: a test that wants one passes it in env_extra.
+        env = {key: value for key, value in self.env.items() if key not in ("CLIPPY_JOB_STARTED", "CLIPPY_JOB_MINUTES")}
+        env.update(env_extra or {})
         if fail:
             env["FAIL_PACKAGE"] = fail
         return subprocess.run(
@@ -315,10 +317,15 @@ class ClippyChangedTests(unittest.TestCase):
             # 141020758253: lint done 16.5 min in, after a 15.5-min run: 23.5 min left, ~33 min needed.
             self.assertFalse(MODULE.autofix_fits(15.5 * 60, now=1000 + 16.5 * 60))
             self.assertTrue(MODULE.autofix_fits(2 * 60, now=1000 + 5 * 60))
+            # Without the budget (a local run) it always fits. Cleared here, not assumed: the workflow's
+            # "Start the time budget" step sets both for the job, so in CI the outer env has them
+            # (batch-tick job 141410214263 failed this assert, which skipped clippy and its R2 save).
+            for key in env:
+                os.environ.pop(key, None)
+            self.assertTrue(MODULE.autofix_fits(10 ** 6))
         finally:
             for key, value in old.items():
                 os.environ.pop(key, None) if value is None else os.environ.__setitem__(key, value)
-        self.assertTrue(MODULE.autofix_fits(10 ** 6))
 
     def test_autofixed_ok_is_strict_on_an_autofix_head(self) -> None:
         self.write("cmux-tui/crates/b/src/lib.rs", "pub fn changed() {}\n")
