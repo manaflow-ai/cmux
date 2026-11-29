@@ -524,6 +524,9 @@ pub enum ProviderEvent {
     Unknown,
 }
 
+const KNOWN_EVENTS: [&str; 4] =
+    ["snapshot_changed", "connection_closed", "connection_progress", "notice"];
+
 /// `{"event": NAME, "params": ...}`; a NAME this build doesn't know reads as [`ProviderEvent::Unknown`]
 /// whatever its params (`#[serde(other)]` takes only a variant with no content).
 impl<'de> Deserialize<'de> for ProviderEvent {
@@ -536,32 +539,32 @@ impl<'de> Deserialize<'de> for ProviderEvent {
             ConnectionProgress(ConnectionProgressEvent),
             Notice(ProviderNotice),
         }
+        /// Any other name; its params are skipped unread.
         #[derive(Deserialize)]
-        struct Raw {
+        struct Other {
             event: String,
-            #[serde(default)]
-            params: Option<serde_json::Value>,
+            #[serde(default, rename = "params")]
+            _params: serde::de::IgnoredAny,
         }
-        let raw = Raw::deserialize(deserializer)?;
-        if !matches!(
-            raw.event.as_str(),
-            "snapshot_changed" | "connection_closed" | "connection_progress" | "notice"
-        ) {
-            return Ok(Self::Unknown);
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Frame {
+            Known(Known),
+            Other(Other),
         }
-        let mut frame = serde_json::Map::new();
-        frame.insert("event".into(), serde_json::Value::String(raw.event));
-        if let Some(params) = raw.params {
-            frame.insert("params".into(), params);
-        }
-        Ok(
-            match Known::deserialize(serde_json::Value::Object(frame)).map_err(D::Error::custom)? {
-                Known::SnapshotChanged(event) => Self::SnapshotChanged(event),
-                Known::ConnectionClosed(event) => Self::ConnectionClosed(event),
-                Known::ConnectionProgress(event) => Self::ConnectionProgress(event),
-                Known::Notice(event) => Self::Notice(event),
-            },
-        )
+        Ok(match Frame::deserialize(deserializer)? {
+            Frame::Known(Known::SnapshotChanged(event)) => Self::SnapshotChanged(event),
+            Frame::Known(Known::ConnectionClosed(event)) => Self::ConnectionClosed(event),
+            Frame::Known(Known::ConnectionProgress(event)) => Self::ConnectionProgress(event),
+            Frame::Known(Known::Notice(event)) => Self::Notice(event),
+            // A known name whose params don't read is a broken frame, not a newer event.
+            Frame::Other(Other { event, .. }) if KNOWN_EVENTS.contains(&event.as_str()) => {
+                return Err(D::Error::custom(format!(
+                    "invalid params for provider event `{event}`"
+                )));
+            }
+            Frame::Other(_) => Self::Unknown,
+        })
     }
 }
 

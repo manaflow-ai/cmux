@@ -1024,6 +1024,10 @@ fn a_newer_providers_event_reads_as_unknown() {
     let event: ProviderEvent =
         serde_json::from_value(json!({"event": "future_thing", "params": {"x": 1}})).unwrap();
     assert_eq!(event, ProviderEvent::Unknown);
+    let broken = serde_json::from_value::<ProviderEvent>(
+        json!({"event": "snapshot_changed", "params": {"revision": "x"}}),
+    );
+    assert!(broken.is_err(), "a known event with bad params stays an error");
     let event: ProviderEvent =
         serde_json::from_value(json!({"event": "snapshot_changed", "params": {"revision": 3}}))
             .unwrap();
