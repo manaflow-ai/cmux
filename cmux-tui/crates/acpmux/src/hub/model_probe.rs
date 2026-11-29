@@ -250,6 +250,8 @@ impl Hub {
             handles.push(tokio::spawn(async move {
                 // Probes spawn agents: wait for the login environment.
                 hub.wait_startup().await;
+                // A list the daemon already serves waits for its first use (bounded).
+                hub.wait_kept_list_probe(&name, wait).await;
                 // Nobody waits on it: one of `BACKGROUND_PROBE_SLOTS` (its 60 s bound starts then).
                 let _slot = background_probe_slot(&BACKGROUND_PROBES, wait).await;
                 // Resolved here, once, so neither this probe nor a later
@@ -284,6 +286,36 @@ impl Hub {
                 let _ = h.await;
             }
         }
+    }
+
+    /// A background probe of a list this daemon already serves (kept on disk from an earlier run,
+    /// or probed already) waits until the model list is first read (`models_catalog`: a picker,
+    /// a completion) or `KEPT_LIST_PROBE_DEFER` after startup, whichever is first. A fresh Cloud
+    /// VM's daemon started two `opencode acp` probes at once in its first 25 s, at 75 to 88% of a
+    /// core each, while the machine's first commands ran; the kept lists were served all along.
+    /// A missing list, and a probe someone waits on (`refresh_models`), start at once.
+    pub(super) async fn wait_kept_list_probe(&self, name: &str, wait: bool) {
+        if wait || self.model_lists.acp_freshness(name) == Freshness::Missing {
+            return;
+        }
+        let mut open = self.kept_list_probes.subscribe();
+        let _ = open.wait_for(|open| *open).await;
+    }
+
+    /// The model list was read, or the startup bound passed: kept lists' probes may start.
+    pub(super) fn open_kept_list_probes(&self) {
+        self.kept_list_probes.send_if_modified(|open| !std::mem::replace(open, true));
+    }
+
+    /// Startup is done: open kept lists' probes after `after` at the latest.
+    pub(super) fn open_kept_list_probes_after(self: &Arc<Self>, after: std::time::Duration) {
+        let hub = Arc::downgrade(self);
+        self.scope.spawn_until_cancelled("kept-list-probes-open", async move {
+            tokio::time::sleep(after).await;
+            if let Some(hub) = hub.upgrade() {
+                hub.open_kept_list_probes();
+            }
+        });
     }
 
     pub(super) async fn probe_one(
@@ -453,6 +485,10 @@ impl Drop for EndGroupOnDrop {
 /// 2026-11-28: 18 of 20 machines grew from it before any work). A person's refresh waits on its
 /// probes and takes no slot.
 pub(super) const BACKGROUND_PROBE_SLOTS: usize = 2;
+
+/// The longest a kept list's background probe waits after startup for the list's first read
+/// (`wait_kept_list_probe`).
+pub(super) const KEPT_LIST_PROBE_DEFER: std::time::Duration = std::time::Duration::from_secs(60);
 
 pub(super) static BACKGROUND_PROBES: tokio::sync::Semaphore =
     tokio::sync::Semaphore::const_new(BACKGROUND_PROBE_SLOTS);

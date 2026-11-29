@@ -23,7 +23,37 @@ use crate::mesh::{AddressBook, BookSession, MeshHub, valid_role};
 use crate::rpc::RpcError;
 
 /// How long the send waits for the hub's address book before it queues the message unchecked.
-const BOOK_WAIT: Duration = Duration::from_secs(3);
+/// It was 3 s: a hub that holds requests (the duress bench's `hubslow` leg) made every send to a
+/// host only the hub reaches wait all of it (CLI `send --no-wait` p50 3018 ms, p99 3317 ms, the
+/// socket send 3004 ms), where the book is a check and queuing unchecked is its fallback.
+const BOOK_WAIT: Duration = Duration::from_millis(300);
+
+/// After a read of the book did not answer within [`BOOK_WAIT`] (or failed), how long sends skip
+/// it and queue unchecked at once: a hub that held one read holds the next, so only the first
+/// send of a slow stretch pays the wait.
+const BOOK_QUIET: Duration = Duration::from_secs(10);
+
+/// One bounded read of the hub's address book for a send's check, or why there is none (said in
+/// the send's `recipientNote`). Skipped while [`BOOK_QUIET`] runs after one that did not answer.
+pub(crate) async fn read_book(hub: &Hub, mesh: &Arc<dyn MeshHub>) -> Result<AddressBook, String> {
+    let now = tokio::time::Instant::now();
+    if let Some(until) = *hub.outbox.book_quiet_until.lock().unwrap_or_else(|e| e.into_inner())
+        && now < until
+    {
+        return Err("the mesh hub's address book did not answer a moment ago".into());
+    }
+    let read = match tokio::time::timeout(BOOK_WAIT, mesh.sessions()).await {
+        Ok(Ok(book)) => Ok(book),
+        Ok(Err(e)) => Err(format!("the mesh hub's address book: {e}")),
+        Err(_) => Err(format!(
+            "the mesh hub's address book did not answer within {} ms",
+            BOOK_WAIT.as_millis()
+        )),
+    };
+    *hub.outbox.book_quiet_until.lock().unwrap_or_else(|e| e.into_inner()) =
+        read.is_err().then(|| tokio::time::Instant::now() + BOOK_QUIET);
+    read
+}
 
 /// What the check found for a send's target.
 #[derive(Debug, PartialEq)]
@@ -44,16 +74,41 @@ pub(crate) async fn route(
     request: &mut Value,
     mut target: String,
 ) -> Result<(String, Option<String>), RpcError> {
+    // An agent link (`cmux://agent/<harness>/<session>`, a PR footer's web link) names a session
+    // by id, never a host: split at its first `/` it was posted to host `cmux:` and refused by
+    // the hub as unknown after every attempt. It is read as the session it names, here or on
+    // the hub's book, and refused in the call when nothing has it.
+    if let Some(link) = link_in(&target) {
+        let asked = target.clone();
+        let link = link.map_err(|e| refusal(&asked, format!("not a usable agent link: {e}")))?;
+        target = link_target(hub, &link).await.map_err(|text| refusal(&asked, text))?;
+        request["sessionId"] = json!(target);
+    }
     if let Some(found) = hub.successor_for(&target) {
         target = found?;
         request["sessionId"] = json!(target);
     }
+    // A closed chat here that moved away keeps one hop of where it went (`movedTo`); a chat that
+    // moved on from there keeps its id, and the hub's book lists where it is now. Followed from
+    // the old hop, the send failed `no_session` on the second attempt.
+    if let Some(id) = moved_away_here(hub, &target)
+        && let Some(mesh) = hub.mesh.get()
+        && let Ok(book) = read_book(hub, &mesh).await
+        && let Some(key) = qualified(&book, &id)
+    {
+        target = key;
+        request["sessionId"] = json!(target);
+    }
     let mut unchecked = None;
-    if hub.peer_down_for(&target).is_some()
+    // A peer that is down, or a host only the hub reaches: the book says now whether the name
+    // lives there, moved to a session that took it over, or is no session at all. Unchecked, a
+    // dead name was queued (exit 0), refused by the hub as unknown on each attempt, and its
+    // sender heard only from the dead letter minutes later.
+    if (hub.peer_down_for(&target).is_some() || hub.mesh_only_host(&target))
         && hub.resolve(&target).is_err()
         && let Some(mesh) = hub.mesh.get()
     {
-        match check(&mesh, &target).await {
+        match check(hub, &mesh, &target).await {
             Check::Successor(key) => {
                 target = key;
                 request["sessionId"] = json!(target);
@@ -65,7 +120,7 @@ pub(crate) async fn route(
         && !valid_role(&target)
         && hub.resolve(&target).is_err()
         && let Some(mesh) = hub.mesh.get()
-        && let Ok(Ok(book)) = tokio::time::timeout(BOOK_WAIT, mesh.sessions()).await
+        && let Ok(book) = read_book(hub, &mesh).await
     {
         match bare_id(&book, &target) {
             Check::Successor(key) => {
@@ -81,8 +136,8 @@ pub(crate) async fn route(
 
 /// A bare session id no session here holds, against one read of the hub's book: `HOST/ID` when
 /// exactly one live session there has it, refused when none does and nothing took it over (the
-/// hub routes only a qualified address, so the outbox would accept it, exit 0, and fail it with
-/// `mesh.unknown_recipient` after all its attempts: a lost message nobody saw), else as it was.
+/// outbox would accept it, exit 0, and fail it with `mesh.unknown_recipient` after all its
+/// attempts: a lost message nobody saw), else as it was.
 /// Only an id: a bare name may be a role or a peer's own short name this check does not see.
 pub(crate) fn bare_id(book: &AddressBook, target: &str) -> Check {
     if let Some(key) = qualified(book, target) {
@@ -109,9 +164,10 @@ fn looks_like_session_id(s: &str) -> bool {
 }
 
 /// A bare session id no session here holds, as `HOST/ID` when exactly one live session on the
-/// hub's book has that id. The hub routes only a qualified address: a send to the bare id was
-/// queued, accepted (exit 0) and then failed in the outbox with `mesh.unknown_recipient` after
-/// all its attempts, so a scripted wake to a peer's session by its id never arrived.
+/// hub's book has that id. A bare id once went to the hub as a name, which the hub matches only
+/// against names: a send to it was queued, accepted (exit 0) and then failed in the outbox with
+/// `mesh.unknown_recipient` after all its attempts. It now goes as the id
+/// (`mesh_send::recipient`), so a book that does not answer in time no longer loses it.
 pub(crate) fn qualified(book: &AddressBook, target: &str) -> Option<String> {
     let mut found = book.sessions.iter().filter(|s| s.session_id == target);
     match (found.next(), found.next()) {
@@ -135,20 +191,11 @@ pub(crate) fn note(status: &mut Value, asked: &str, sent_to: &str, unchecked: Op
 
 /// The check for `target`, a session on a peer that is down (`Hub::peer_down_for`) or a role
 /// address, with the mesh relay on.
-pub(crate) async fn check(mesh: &Arc<dyn MeshHub>, target: &str) -> Check {
-    let book = match tokio::time::timeout(BOOK_WAIT, mesh.sessions()).await {
-        Ok(Ok(book)) => book,
-        Ok(Err(e)) => {
-            return Check::Queue(Some(format!("not checked: the mesh hub's address book: {e}")));
-        }
-        Err(_) => {
-            return Check::Queue(Some(format!(
-                "not checked: the mesh hub's address book did not answer within {} s",
-                BOOK_WAIT.as_secs()
-            )));
-        }
-    };
-    in_book(&book, target)
+pub(crate) async fn check(hub: &Hub, mesh: &Arc<dyn MeshHub>, target: &str) -> Check {
+    match read_book(hub, mesh).await {
+        Ok(book) => in_book(&book, target),
+        Err(why) => Check::Queue(Some(format!("not checked: {why}"))),
+    }
 }
 
 /// [`check`] against one read of the book.
@@ -205,6 +252,79 @@ pub(crate) fn in_book(book: &AddressBook, target: &str) -> Check {
         "not checked: {target}'s host is down and the mesh hub lists no session that took it over; \
          it is kept and tried again, and its sender is told if it fails"
     )))
+}
+
+/// The id of the closed chat here `target` names when it moved to another machine, else None.
+fn moved_away_here(hub: &Hub, target: &str) -> Option<String> {
+    let s = hub.resolve(target).ok()?;
+    s.read_meta(|m| {
+        let host = m.moved_to.as_ref()?.get("host")?.as_str()?;
+        (m.status == crate::store::SessionStatus::Closed && !host.is_empty()).then(|| s.id.clone())
+    })
+}
+
+/// The agent link `target` is, when the whole of it is one: None for a session name or address.
+fn link_in(target: &str) -> Option<Result<crate::agent_link::AgentLink, String>> {
+    let t = target.trim();
+    let is_link = t.starts_with("cmux://agent")
+        || t.starts_with("https://cmux.com/")
+        || t.starts_with("https://www.cmux.com/");
+    if !is_link {
+        return None;
+    }
+    Some(crate::agent_link::find(t).unwrap_or_else(|| Err(format!("{t} is no agent link"))))
+}
+
+/// The key a send to `link` goes to: the session here whose id or harness id it names, else
+/// `HOST/ID` of the one live session on the hub's book that has it. An error names why not.
+async fn link_target(
+    hub: &Arc<Hub>,
+    link: &crate::agent_link::AgentLink,
+) -> Result<String, String> {
+    if let Some(id) = hub.live_session_by_any_id(&link.session) {
+        return Ok(id);
+    }
+    let Some(mesh) = hub.mesh.get() else {
+        return Err(format!(
+            "no session: {} (the link's session is not on this machine and the mesh relay is off)",
+            link.session
+        ));
+    };
+    match read_book(hub, &mesh).await {
+        Ok(book) => by_link(&book, link),
+        Err(why) => Err(format!("not sent: {} is not on this machine and {why}", link.session)),
+    }
+}
+
+/// [`link_target`] against one read of the book: the one session whose id or harness session id
+/// is the link's (on the link's host when it names one).
+pub(crate) fn by_link(
+    book: &AddressBook,
+    link: &crate::agent_link::AgentLink,
+) -> Result<String, String> {
+    let id = link.session.as_str();
+    let found: Vec<&BookSession> = book
+        .sessions
+        .iter()
+        .filter(|s| s.session_id == id || s.agent_session_id.as_deref() == Some(id))
+        .filter(|s| link.host.as_deref().is_none_or(|h| s.host == h))
+        .collect();
+    match found.as_slice() {
+        [one] => Ok(format!("{}/{}", one.host, one.session_id)),
+        [] => Err(format!(
+            "no session: {id} (no session here or on the mesh hub's address book has the link's \
+             session id; it may have closed)"
+        )),
+        many => {
+            let mut keys: Vec<String> =
+                many.iter().map(|s| format!("{}/{}", s.host, s.session_id)).collect();
+            keys.sort();
+            Err(format!(
+                "no single session: {id} (several have it: {}; send to one)",
+                keys.join(", ")
+            ))
+        }
+    }
 }
 
 fn key_of(s: &BookSession) -> String {
