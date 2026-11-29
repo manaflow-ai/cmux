@@ -75,9 +75,9 @@
 
 use crate::panic_free::JsonFields;
 use std::collections::HashMap;
-use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, RwLock, Weak};
+use std::path::{Component, Path};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
@@ -95,6 +95,10 @@ use super::agent_session_attach::{close_chat_shares, export_transferred_chat_sha
 use super::remote_relay::gate::COMMAND_PARAMS;
 use super::responses::send_response_with_details;
 use super::{MessageWriter, Response, SurfaceId};
+pub use crate::agent_transfer_state::AgentTransferHost;
+use crate::agent_transfer_state::{
+    AgentTransfers, BundleFiles, Move, Moved, Prefix, Receive, Settled,
+};
 use crate::mux::Mux;
 use crate::resource::TabPublicId;
 use crate::state::conversation_tabs_store::ConversationTabRecord;
@@ -146,7 +150,10 @@ pub const SHARE_MANIFEST_FIELD: &str = TRANSFER_FIELD;
 /// one its `identify` does not list, so an older machine image takes the chat without it
 /// instead of refusing the whole move (`cmux link agent move`).
 pub const AGENT_TRANSFER_BUNDLE_FILE_CAPABILITIES: &[&str] =
-    &["transfer-composers-v1", "transfer-images-v1"];
+    &["transfer-composers-v1", "transfer-images-v1", AGENT_TRANSFER_UPLOADS_CAPABILITY];
+/// The chat's uploads ride the move bundle (acpmux `TRANSFER_UPLOADS`); named so the native
+/// owner's list names it without indexing the slice above.
+pub const AGENT_TRANSFER_UPLOADS_CAPABILITY: &str = "transfer-uploads-v1";
 /// Tail first, history after (`agent_transfer/history_later.rs`): the prepare, stage and
 /// history verbs, `prepare_id` on a begin and `stage_id` on a receive.
 pub const AGENT_TRANSFER_HISTORY_LATER_CAPABILITY: &str = "agent-transfer-history-later-v1";
@@ -192,78 +199,6 @@ const THREAD_STACK_BYTES: usize = 256 * 1024;
 /// Frame params refused on every verb (the guard is the daemon's own).
 const FORBIDDEN_PARAMS: &[&str] =
     &["guard", "roots", "control", "env", "mcpServers", "sessionId", "session_id", "preset"];
-
-/// What machine this daemon takes chats on, as the binary reads it at start
-/// (never from a request).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AgentTransferHost {
-    /// A cmux Cloud host (the `fs-v1` test): chats arrive under
-    /// `$HOME/work`, controlled by the peer that sent them.
-    pub cloud: bool,
-    /// This user's home.
-    pub home: PathBuf,
-}
-
-/// The host and the receives and moves running through this daemon.
-#[derive(Default)]
-pub(crate) struct AgentTransfers {
-    host: RwLock<Option<AgentTransferHost>>,
-    receives: Mutex<HashMap<String, Receive>>,
-    /// Receives a finish ended: only a receive-abort still names them.
-    settled: Mutex<HashMap<String, Settled>>,
-    moves: Mutex<HashMap<String, Move>>,
-    /// Serialize source RPCs and share settlement for a chat. In particular, an abort must
-    /// release its snapshot before a following begin can reserve a new one.
-    source_operations: Mutex<HashMap<String, Weak<Mutex<()>>>>,
-    /// Chats a finish here landed (`landed.rs`).
-    landed: landed::Landed,
-    /// Receives a receive-abort may still name after a restart (`askable.rs`).
-    askable: askable::Askable,
-    calls: AtomicUsize,
-    /// Update Everything's agent CLI updates (`agent_update.rs`).
-    updates: agent_update::AgentUpdates,
-    /// Tail-first moves' prepares, stages and owed histories (`history_later.rs`).
-    history_later: history_later::HistoryLater,
-}
-
-/// A guarded receive: what its finish uses.
-struct Receive {
-    cwd: String,
-    /// The move and chat its manifest names (what a forget drops).
-    moved: Moved,
-    epoch: u64,
-    touched: Instant,
-    /// A finish of it is running: whether the chat lands is not known yet.
-    finishing: bool,
-}
-
-/// A receive its finish ended (it landed, or it never can).
-struct Settled {
-    moved: Moved,
-    touched: Instant,
-}
-
-/// A move's id and its chat's session id, from a receive's manifest.
-#[derive(Clone)]
-struct Moved {
-    transfer_id: String,
-    session_id: String,
-}
-
-/// A move's listed bundle paths, each with the scrubbed bytes served for it
-/// (none: read from acpmux).
-type BundleFiles = HashMap<String, Option<Arc<Vec<u8>>>>;
-
-/// A move out begun through this daemon.
-struct Move {
-    /// Every bundle path its begin manifest listed, with the scrubbed bytes
-    /// served for `manifest.json` and `session.json`.
-    files: BundleFiles,
-    epoch: u64,
-    touched: Instant,
-    /// Set after begin freezes the source. A prepared prefix leaves its chat running.
-    moving_session: Option<String>,
-}
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
@@ -640,9 +575,7 @@ impl Refusal {
             Self::UnknownTransfer => "no such move on this daemon",
             Self::Unguarded => "acpmux did not apply the receive guard",
             Self::SharesUnsupported => "update the move client to move a shared chat",
-            Self::Busy => {
-                "another move operation for this chat is still running; retry when it answers"
-            }
+            Self::Busy => "another move operation for this chat is still running",
             Self::Limit => "too many chat moves at once",
             Self::Timeout => "acpmux did not answer in time",
             Self::Refused => "acpmux refused the request",
@@ -829,7 +762,7 @@ enum Prepared {
         checks_shares: bool,
         begin_token: Option<String>,
         /// The prepare it begins from, with its id.
-        prefix: Option<(String, history_later::Prefix)>,
+        prefix: Option<(String, Prefix)>,
     },
     Read {
         transfer_id: String,

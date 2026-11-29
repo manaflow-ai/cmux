@@ -490,6 +490,14 @@ impl Mux {
             ResourceOperation::TabCreateBrowser => {
                 let slots = self.effect_slots(&path)?;
                 let size = effect_browser_cell_size(self, fields)?;
+                // `after` names a tab of the pane the tab lands in; a pane-less
+                // request has its pane filled before here, so this refuses only a
+                // workspace-wide create, which has no strip to place it in.
+                anyhow::ensure!(
+                    slots.pane.is_some()
+                        || !fields.contains_key(crate::mux::browser_tab_create::PUBLIC_AFTER_FIELD),
+                    "bad request: after names a tab of the pane the tab lands in, and this create has no pane"
+                );
                 let identity = self.effect_browser_reservation(intent)?;
                 let surface = match slots.pane {
                     Some(pane) => self.new_browser_tab_for_effect(fields, pane, size, identity)?,
@@ -1019,7 +1027,7 @@ impl Mux {
                 stamp_pane_focus(self, &mut state, pane_id);
             }
             Self::reindex_screen_after_growth(&mut state, workspace, screen_index, &old_splits);
-            let entity = crate::server::tree_entity_json(
+            let entity = crate::tree_wire::tree_entity_json(
                 &state,
                 &notifications,
                 TreeDeltaKind::PaneAdded,

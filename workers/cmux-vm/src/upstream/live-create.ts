@@ -1,12 +1,12 @@
 /** Recovery is confined to an intent's exact unique slug, authorized by its retained create proof. */
-import { Effect, Either, Option, Redacted, Schema } from "effect";
+import { Effect, Either, Fiber, Option, Redacted, Schema } from "effect";
 import { UpstreamId } from "../lib/ids.ts";
 import { logTimedEvent, timedPhase, type TimedPhases } from "../lib/timing.ts";
-import { PROVIDER_CREATE_BUDGET_MS, type CreateAdmissionClient } from "../limits/create-admission.ts";
+import { CREATE_DEADLINE_MARGIN_MS, PROVIDER_CREATE_ANSWER_WAIT_MS, PROVIDER_CREATE_BUDGET_MS, type CreateAdmissionClient } from "../limits/create-admission.ts";
 import { upstreamIdOf } from "../proofs/tenant-owns-resource.ts";
 import { vmImageEvidenceOf } from "../proofs/vm-image.ts";
 import { initialNetworkBody } from "./initial-network.ts";
-import { makeUpstreamHttp } from "./live-http.ts";
+import { makeUpstreamHttp, type CallTrail } from "./live-http.ts";
 import { CREATE_QUEUE_FULL, resourceFloorsReached, UpstreamError, UpstreamVm, type SizeRequest, type UpstreamClientService } from "./client.ts";
 import type { UpstreamConfig } from "./live.ts";
 import { pendingVmCreationEvidenceOf, cancellingVmCreationEvidenceOf, type VmCreationEvidence } from "../proofs/vm-creation.ts";
@@ -85,10 +85,10 @@ const providerTimings = (answer: unknown): { readonly providerTotalMs?: number; 
  * budget, or no slot came within it) fails the create before anything is sent. A queue that cannot be reached does
  * not stop creates: the create is sent as it was before the queue existed, and the line says so.
  */
-export const admitSend = (admission: CreateAdmissionClient | undefined, holder: string, phases: TimedPhases | undefined, background: boolean, tenant?: string, deadlineAt?: number): Effect.Effect<Effect.Effect<void>, UpstreamError> => {
+export const admitSend = (admission: CreateAdmissionClient | undefined, holder: string, phases: TimedPhases | undefined, background: boolean, tenant?: string, deadlineAt?: number, takes?: "create" | "spare" | "start"): Effect.Effect<Effect.Effect<void>, UpstreamError> => {
   if (admission === undefined) return Effect.succeed(Effect.void);
   if (background && phases !== undefined) phases["admitBackground"] = true;
-  return timedPhase(phases, "admitWaitMs", Effect.tryPromise(() => admission.admit(holder, background, tenant, deadlineAt))).pipe(
+  return timedPhase(phases, "admitWaitMs", Effect.tryPromise(() => admission.admit(holder, background, tenant, deadlineAt, takes))).pipe(
     Effect.matchEffect({
       onFailure: () => logTimedEvent("vm_create_admission_unavailable", { vmId: holder }).pipe(Effect.flatMap(() => Effect.fail(new UpstreamError({ operation: CREATE_QUEUE_FULL, status: null })))),
       onSuccess: (outcome) => {
@@ -109,8 +109,9 @@ export const admitSend = (admission: CreateAdmissionClient | undefined, holder: 
 };
 
 /**
- * How long a provider create may hold its create slot (limits/create-admission.ts), its background polls included:
- * past this, the create is given up as unanswered and its slot goes to the next create. PATCH, not a fix at the
+ * How long a provider create may hold its create slot (limits/create-admission.ts), and how long its POST may go
+ * unanswered: past this, a create with no answer at all is given up and its slot goes to the next create. A create the
+ * provider accepted (202) keeps being polled past it, up to createAnswerBy, without its slot. PATCH, not a fix at the
  * cause: the cause is the provider holding some creates before it starts them.
  *
  * Staging 2026-11-27 (ask-6b8661d57a), 3 or fewer in flight:
@@ -128,6 +129,17 @@ export const admitSend = (admission: CreateAdmissionClient | undefined, holder: 
  * create given up here, so a later "recovered" under the same key counts a held create the provider did make.
  */
 export const CREATE_SEND_TIMEOUT_MS = PROVIDER_CREATE_BUDGET_MS;
+
+/**
+ * Until when a create the provider accepted (202) is polled for its answer: PROVIDER_CREATE_ANSWER_WAIT_MS after the
+ * send, held under the caller's deadline by CREATE_DEADLINE_MARGIN_MS, and never sooner than the slot's 45 s (the cut
+ * before this change). Production 2026-11-29 06:25-06:39Z (cmuxterm-hq#40301): 37 of 81 vm_create rows were
+ * failedStep createVm with sendStatus 202, lastPollStatus 202, 7-12 polls and createMs 43-45 s: accepted creates still
+ * in progress, cut at CREATE_SEND_TIMEOUT_MS and answered 503; 9 ok creates were such VMs found on a retry. Polling
+ * them longer sends nothing new: the provider keeps working on an accepted create whether we poll it or not.
+ */
+export const createAnswerBy = (sentAt: number, deadlineAt: number | undefined): number =>
+  Math.max(sentAt + PROVIDER_CREATE_BUDGET_MS, Math.min(sentAt + PROVIDER_CREATE_ANSWER_WAIT_MS, deadlineAt === undefined || !Number.isFinite(deadlineAt) ? Number.POSITIVE_INFINITY : deadlineAt - CREATE_DEADLINE_MARGIN_MS));
 /** A create the provider is still working on after this long answers 202 and is polled, within the send timeout. */
 export const CREATE_BACKGROUND_AFTER_SECS = 20;
 
@@ -281,23 +293,44 @@ export const makeDurableCreate = (config: UpstreamConfig, baseImageFor: (size: S
     if (phases !== undefined) phases["recovered"] = Option.isSome(existing);
     const created = Option.isSome(existing) ? existing.value : yield* Effect.gen(function* () {
       if (Either.isLeft(imageVerdict)) return yield* Effect.fail(imageVerdict.left);
-      // A provider create slot (limits/create-admission.ts) is taken before the send begins, so a refusal sent
-      // nothing and the same key's retry starts clean, like a failed image read above.
-      const release = yield* admitSend(config.createAdmission, spec.cmuxId, phases, spec.background === true || caller.value.agent !== undefined || caller.value.maxRunSeconds !== undefined, caller.value.tenantId, spec.deadlineAt);
+      // Every check that can refuse this send runs before the provider create slot (limits/create-admission.ts) is
+      // taken: a retry the send fence would refuse never holds a slot a person's create is waiting for. PATCH, not
+      // the root fix: the slots fill because the provider holds creates to the 45 s cut (CREATE_SEND_TIMEOUT_MS).
+      yield* journal.checkSend();
+      // The slot is taken before the send begins, so a refusal sent nothing and the same key's retry starts clean,
+      // like a failed image read above. beginSend still decides in the ledger's transaction (a race since checkSend).
+      const release = yield* admitSend(config.createAdmission, spec.cmuxId, phases, spec.background === true || caller.value.agent !== undefined || caller.value.maxRunSeconds !== undefined, caller.value.tenantId, spec.deadlineAt, spec.background === true ? "spare" : "create");
       const token = yield* journal.beginSend().pipe(Effect.onError(() => release));
       // Staging, 2026-11-27 05:51-06:01Z: in a burst of creates the provider held POST /v5/vms past the 120 s cut, 13
       // creates failed at createMs 120000 with no VM yet under the slug to recover, and the caller's retries ran a
       // journey's create past its 300 s bound. As a background request it answers 202 after 60 s and the stored
       // answer (the VM) is polled, so a slow create is still one create with its answer. A create with no answer at all
-      // in CREATE_SEND_TIMEOUT_MS, polls included, gives its slot back (see that constant).
-      return yield* timedPhase(phases, "createMs", http.json("createVm", "POST", "/v5/vms", sent, { timeoutMs: CREATE_SEND_TIMEOUT_MS, backgroundUntil: Date.now() + CREATE_SEND_TIMEOUT_MS, backgroundAfterSecs: CREATE_BACKGROUND_AFTER_SECS }).pipe(
+      // in CREATE_SEND_TIMEOUT_MS gives its slot back (see that constant). One the provider accepted (202) gives its
+      // slot back at the same 45 s but is polled on until createAnswerBy: a slow create answers once, not 503.
+      // What the provider answered, on the vm_create line however the create ends (CallTrail: statuses and ms only).
+      const trail: CallTrail = {};
+      const keepTrail = Effect.sync(() => { if (phases !== undefined) phases["send"] = { ...trail }; });
+      // The slot goes back at PROVIDER_CREATE_BUDGET_MS even while an accepted create is still polled, or when the call
+      // ends, whichever is first: once, and a release begun by the timer is not cut by the call's own end. The send
+      // runs uninterruptible and a fork inherits that, so the sleep is made interruptible or every create waits 45 s.
+      let given = false;
+      const giveBack = Effect.suspend(() => { if (given) return Effect.void; given = true; return release; });
+      const slotTimer = yield* Effect.fork(Effect.interruptible(Effect.sleep(PROVIDER_CREATE_BUDGET_MS)).pipe(Effect.zipRight(Effect.uninterruptible(giveBack))));
+      const sentAt = Date.now();
+      return yield* timedPhase(phases, "createMs", http.json("createVm", "POST", "/v5/vms", sent, { timeoutMs: CREATE_SEND_TIMEOUT_MS, backgroundUntil: createAnswerBy(sentAt, spec.deadlineAt), backgroundAfterSecs: CREATE_BACKGROUND_AFTER_SECS, trail }).pipe(
+        Effect.ensuring(keepTrail),
         Effect.tap(keep),
         Effect.tap((body) => Effect.sync(() => { if (phases !== undefined) Object.assign(phases, providerTimings(body)); })),
         Effect.flatMap(decode), Effect.flatMap(checkedSent),
       )).pipe(
-        Effect.ensuring(release),
+        Effect.ensuring(Fiber.interrupt(slotTimer).pipe(Effect.zipRight(giveBack))),
         // A rejection counts only once the exact slug also answers 404: a 409 may mean the slug already exists.
-        Effect.tapError((error) => Effect.sync(() => { if (phases !== undefined && error.status === null) phases["createCut"] = true; })),
+        Effect.tapError((error) => Effect.sync(() => {
+          if (phases === undefined) return;
+          if (error.status === null) phases["createCut"] = true;
+          phases["failStatus"] = error.status ?? "none";
+          if (error.kind !== undefined) phases["failKind"] = error.kind;
+        })),
         Effect.catchAll((error) => timedPhase(phases, "recoverAfterMs", recover).pipe(Effect.flatMap((found) => Option.isSome(found)
           ? Effect.sync(() => { if (phases !== undefined) phases["recovered"] = true; return found.value; })
           : definitelyRejected(error.status) ? journal.rejected(token).pipe(Effect.zipRight(Effect.fail(error))) : Effect.fail(error)))),
