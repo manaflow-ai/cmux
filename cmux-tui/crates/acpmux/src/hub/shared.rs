@@ -19,15 +19,60 @@ pub struct Shared<T>(std::sync::Mutex<Slot<T>>);
 struct Slot<T> {
     /// The value while a connection still sends it, held or not.
     seen: std::sync::Weak<T>,
-    /// The value kept for the connections still owed the record (counted in [`HELD`]).
-    held: Option<Arc<T>>,
+    /// The value kept for the connections still owed the record, with its weight (counted in
+    /// [`HELD`] and [`HELD_BYTES`]).
+    held: Option<(Arc<T>, usize)>,
 }
 
 impl<T> Slot<T> {
     fn release(&mut self) {
-        if self.held.take().is_some() {
+        if let Some((_, bytes)) = self.held.take() {
             HELD.fetch_sub(1, Ordering::AcqRel);
+            HELD_BYTES.fetch_sub(bytes, Ordering::AcqRel);
         }
+    }
+}
+
+/// About how many bytes a shared value keeps alive, for [`HOLD_MAX_BYTES`] and
+/// [`MAX_HELD_BYTES`]. A weight past `cap` may stop counting there.
+pub trait Weigh {
+    fn weight(&self, cap: usize) -> usize;
+}
+
+impl Weigh for String {
+    fn weight(&self, _cap: usize) -> usize {
+        self.len()
+    }
+}
+
+impl Weigh for serde_json::Value {
+    /// The bytes of its strings and keys plus a few for each other node, stopping once past
+    /// `cap`, so a huge tool output costs no full walk.
+    fn weight(&self, cap: usize) -> usize {
+        use serde_json::Value;
+        let mut total = 0usize;
+        let mut stack = vec![self];
+        while let Some(value) = stack.pop() {
+            total += match value {
+                Value::String(text) => text.len() + 2,
+                Value::Array(items) => {
+                    stack.extend(items.iter());
+                    2
+                }
+                Value::Object(map) => {
+                    for (key, item) in map {
+                        total += key.len() + 4;
+                        stack.push(item);
+                    }
+                    2
+                }
+                _ => 8,
+            };
+            if total > cap {
+                break;
+            }
+        }
+        total
     }
 }
 
@@ -39,13 +84,17 @@ impl<T> Slot<T> {
 /// last one takes it (`server::fanout`) or the event is dropped.
 pub(crate) const MAX_HELD: usize = 256;
 
-static HELD: AtomicUsize = AtomicUsize::new(0);
+/// The largest value held for later connections: a bigger one (a large tool output, up to a
+/// 31 MiB frame) is built again by each connection, as before cmux#65589's hold, so a connection
+/// that lags or closes before it takes the record keeps no big copy alive (review of the hold).
+pub(crate) const HOLD_MAX_BYTES: usize = 64 * 1024;
 
-/// Values held now, over every record (a gauge for the tests).
-#[cfg(test)]
-pub(crate) fn held_shares() -> usize {
-    HELD.load(Ordering::Acquire)
-}
+/// The most bytes held over every record: at most [`MAX_HELD`] values of at most
+/// [`HOLD_MAX_BYTES`] each would be 16 MiB, and this keeps it there whatever the two are set to.
+pub(crate) const MAX_HELD_BYTES: usize = 16 * 1024 * 1024;
+
+static HELD: AtomicUsize = AtomicUsize::new(0);
+static HELD_BYTES: AtomicUsize = AtomicUsize::new(0);
 
 impl<T> Default for Shared<T> {
     fn default() -> Self {
@@ -66,7 +115,7 @@ impl<T> std::fmt::Debug for Shared<T> {
     }
 }
 
-impl<T> Shared<T> {
+impl<T: Weigh> Shared<T> {
     /// The value a connection is still sending, else `build`'s, which the next one shares. None
     /// (`build` has none: a gone session, a line too large for one frame) is not kept.
     pub(crate) fn get_or_build(&self, build: impl FnOnce() -> Option<T>) -> Option<Arc<T>> {
@@ -74,8 +123,8 @@ impl<T> Shared<T> {
     }
 
     /// As [`Shared::get_or_build`], and the value is kept for the `owed` connections yet to take
-    /// the record (`FanoutClock::owed`, this one included) when two or more are and [`MAX_HELD`]
-    /// allows.
+    /// the record (`FanoutClock::owed`, this one included) when two or more are, it weighs at most
+    /// [`HOLD_MAX_BYTES`], and [`MAX_HELD`] and [`MAX_HELD_BYTES`] allow.
     pub(crate) fn get_or_build_for(
         &self,
         owed: usize,
@@ -89,10 +138,16 @@ impl<T> Shared<T> {
         slot.seen = Arc::downgrade(&value);
         // `seen` upgraded to nothing, so nothing is held: a new hold takes a slot or none.
         if owed > 1 {
-            if HELD.fetch_add(1, Ordering::AcqRel) < MAX_HELD {
-                slot.held = Some(value.clone());
-            } else {
-                HELD.fetch_sub(1, Ordering::AcqRel);
+            let bytes = value.weight(HOLD_MAX_BYTES);
+            if bytes <= HOLD_MAX_BYTES {
+                let count = HELD.fetch_add(1, Ordering::AcqRel);
+                let total = HELD_BYTES.fetch_add(bytes, Ordering::AcqRel);
+                if count < MAX_HELD && total + bytes <= MAX_HELD_BYTES {
+                    slot.held = Some((value.clone(), bytes));
+                } else {
+                    HELD.fetch_sub(1, Ordering::AcqRel);
+                    HELD_BYTES.fetch_sub(bytes, Ordering::AcqRel);
+                }
             }
         }
         Some(value)
