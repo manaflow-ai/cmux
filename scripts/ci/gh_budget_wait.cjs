@@ -46,17 +46,13 @@ function header(error, name) {
 }
 
 // The API call log (scripts/ci/api_call_log/env.sh) names bash, gh, curl and Python calls, but a
-// github-script step runs none of them, so its octokit calls went unnamed. While env.sh's window is
-// open (the same hours: keep LOG_WINDOWS equal to env.sh's, tests/gh_budget_wait_cjs_test.cjs
-// checks), each request this client sends writes one `gh-call` line in sitecustomize.py's format:
-// time, workflow, job, X-RateLimit-Resource/Used/Remaining/Reset, then
-// "METHOD /folded/path STATUS [js tok=FP]". FP is 8 hex digits of the token's SHA-256, never the token.
-const LOG_WINDOWS = [[0, 2026112300], [2026112812, 2026112820], [2026112906, 2026112914], [2026112915, 2026113003]];
-
-function logWindowOpen(date = new Date()) {
-  const p = (n) => String(n).padStart(2, '0');
-  const hour = Number(`${date.getUTCFullYear()}${p(date.getUTCMonth() + 1)}${p(date.getUTCDate())}${p(date.getUTCHours())}`);
-  return LOG_WINDOWS.some(([from, to]) => hour >= from && hour < to);
+// github-script step runs none of them, so its octokit calls went unnamed. Like env.sh, which stays on
+// (#67375) unless the repository variable API_CALL_LOG is `off`, each request this client sends writes
+// one `gh-call` line in sitecustomize.py's format: time, workflow, job,
+// X-RateLimit-Resource/Used/Remaining/Reset, then "METHOD /folded/path STATUS [js tok=FP]".
+// FP is 8 hex digits of the token's SHA-256, never the token.
+function logOn(env = process.env) {
+  return String(env.API_CALL_LOG || '').toLowerCase() !== 'off';
 }
 
 function fingerprint(token) {
@@ -83,9 +79,15 @@ function stamp(date = new Date()) {
   return date.toISOString().replace(/\.\d{3}Z$/, 'Z');
 }
 
-function callLine({ env, method, url, status, headers = {}, tok, date }) {
+// octokit hands the hook a route template (`/repos/{owner}/{repo}/pulls/{pull_number}`) plus its
+// values; fill them in first, so github-script lines fold to the same path as gh's, curl's and Python's.
+function expandRoute(url, options = {}) {
+  return String(url || '').replace(/\{([a-z_]+)\}/g, (whole, name) => (options[name] === undefined ? whole : encodeURIComponent(String(options[name]))));
+}
+
+function callLine({ env, method, url, status, headers = {}, tok, date, options }) {
   const h = (name) => headers[name] ?? headers[name.toLowerCase()] ?? '';
-  const path = foldPath(url);
+  const path = foldPath(options ? expandRoute(url, options) : url);
   const meth = path === '/graphql' ? 'GRAPHQL' : String(method || '').toUpperCase();
   return ['gh-call', stamp(date), env.GITHUB_WORKFLOW || '', env.GITHUB_JOB || '',
     h('x-ratelimit-resource'), h('x-ratelimit-used'), h('x-ratelimit-remaining'), h('x-ratelimit-reset'),
@@ -172,7 +174,7 @@ function install({ github, core, env = process.env, sleep, now, spare, random = 
   // the hour from 03:55:26Z spent 2,659 calls in 5 minutes and was dry at 12.2 (run 46219794657).
   const spread = intEnv(env, 'GH_BUDGET_WAIT_SPREAD_SECONDS', 300);
   const book = ledger(env, maxTotal);
-  const named = logOpen === undefined ? logWindowOpen() : logOpen;
+  const named = logOpen === undefined ? logOn(env) : logOpen;
   const line = write || ((text) => process.stdout.write(`${text}\n`));
   // github-script's own token is its github-token input (default: the job's GITHUB_TOKEN).
   const tok = fingerprint(env['INPUT_GITHUB-TOKEN'] || env.GITHUB_TOKEN);
@@ -187,10 +189,10 @@ function install({ github, core, env = process.env, sleep, now, spare, random = 
     for (;;) {
       try {
         const answer = await request(options);
-        if (named) emit(callLine({ env, method: options.method, url: options.url, status: answer && answer.status, headers: (answer && answer.headers) || {}, tok }));
+        if (named) emit(callLine({ env, method: options.method, url: options.url, status: answer && answer.status, headers: (answer && answer.headers) || {}, tok, options }));
         return answer;
       } catch (error) {
-        if (named) emit(callLine({ env, method: options.method, url: options.url, status: error && error.status, headers: (error && error.response && error.response.headers) || {}, tok }));
+        if (named) emit(callLine({ env, method: options.method, url: options.url, status: error && error.status, headers: (error && error.response && error.response.headers) || {}, tok, options }));
         const kind = classify(error);
         if (kind === 'rate') emit(refusedLine({ env, method: options.method, url: options.url, error, tok }));
         if (!kind) throw error;
@@ -252,4 +254,4 @@ function install({ github, core, env = process.env, sleep, now, spare, random = 
   return github;
 }
 
-module.exports = { install, classify, rateLimitWait, logWindowOpen, callLine, refusedLine, foldPath, LOG_WINDOWS };
+module.exports = { install, classify, rateLimitWait, logOn, callLine, refusedLine, foldPath, expandRoute };

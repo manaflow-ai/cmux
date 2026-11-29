@@ -1831,6 +1831,11 @@ path = "tests/test_ci_pr_media_privacy.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_owned_label_checkouts_use_mirror.py"
+lane = "manual"
+reason = "No new CI tests (Lawrence 2026-10-23). Checks that every actions/checkout on an owned runner label is served from the host's git mirror first, or is listed as pending with a reason; run python3 tests/test_owned_label_checkouts_use_mirror.py yourself after adding or changing a checkout on those labels (under a second, no build)."
+
+[[test]]
 path = "tests/test_install_axe_ci.py"
 lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23). Pins scripts/install-axe-ci.sh (the sha256 refusal) and ios-e2e.yml's and iroh-release-gate.yml's use of it instead of the Homebrew tap; run python3 tests/test_install_axe_ci.py yourself after changing any of them (under a second, no build)."
@@ -2636,4 +2641,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ratelimit_waits_honor_deadline.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_fast_checks_mtime_restore.py"
 lane = "linux-guard"

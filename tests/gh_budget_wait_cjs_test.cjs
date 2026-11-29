@@ -7,7 +7,7 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { install, classify, logWindowOpen, callLine, LOG_WINDOWS } = require('../scripts/ci/gh_budget_wait.cjs');
+const { install, classify, logOn, callLine, expandRoute } = require('../scripts/ci/gh_budget_wait.cjs');
 
 function httpError(status, message, headers = {}) {
   const error = new Error(message);
@@ -271,14 +271,18 @@ test('a 404 is not a refusal', async () => {
   h.cleanup();
 });
 
-test('the log window is env.sh\'s, hour for hour', () => {
-  const envSh = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'ci', 'api_call_log', 'env.sh'), 'utf8');
-  const pairs = [...envSh.matchAll(/\[ "\$hour" -ge (\d{10}) \] && \[ "\$hour" -lt (\d{10}) \]/g)].map((m) => [Number(m[1]), Number(m[2])]);
-  const first = envSh.match(/\[ "\$hour" -lt (\d{10}) \] \|\|/);
-  assert.ok(first, 'env.sh has no first window');
-  assert.deepStrictEqual(LOG_WINDOWS, [[0, Number(first[1])], ...pairs]);
-  assert.strictEqual(logWindowOpen(new Date('2026-11-29T10:30:00Z')), true);
-  assert.strictEqual(logWindowOpen(new Date('2026-11-29T14:00:00Z')), false);
+test('the log is on unless API_CALL_LOG is off, as env.sh is', () => {
+  assert.strictEqual(logOn({}), true);
+  assert.strictEqual(logOn({ API_CALL_LOG: '' }), true);
+  assert.strictEqual(logOn({ API_CALL_LOG: 'off' }), false);
+  assert.strictEqual(logOn({ API_CALL_LOG: 'OFF' }), false);
+});
+
+test('octokit route templates are filled in before folding', () => {
+  assert.strictEqual(expandRoute('/repos/{owner}/{repo}/pulls/{pull_number}', { owner: 'manaflow-ai', repo: 'cmux', pull_number: 67594 }), '/repos/manaflow-ai/cmux/pulls/67594');
+  assert.strictEqual(expandRoute('/repos/{owner}/{repo}', { owner: 'a' }), '/repos/a/{repo}');
+  const line = callLine({ env: {}, method: 'GET', url: '/repos/{owner}/{repo}/pulls/{pull_number}', status: 200, tok: 'abcd1234', options: { owner: 'manaflow-ai', repo: 'cmux', pull_number: 7 } });
+  assert.ok(line.endsWith('GET /repos/manaflow-ai/cmux/pulls/{n} 200 [js tok=abcd1234]'), line);
 });
 
 (async () => {

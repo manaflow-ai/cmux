@@ -46,8 +46,8 @@ permissions:
   contents: read
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && { h="$(date -u +%Y%m%d%H)"; [ "$h" -ge 2026112915 ] && [ "$h" -lt 2026113003 ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/9797ed7f205b6dd40189ec29c2e1f784981db409/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   # A small picker starts on Blacksmith 2 vCPU, never GitHub-hosted (Leo,
@@ -295,21 +295,46 @@ jobs:
       # file's blob and mtime as of the end of the last finished run; a file whose blob still matches gets that
       # mtime back, any other file keeps its new one, so cargo rebuilds exactly what changed. The record is
       # dropped before the command runs and written again only when it finishes, without files it modified,
-      # so a cancelled or edited run never leaves a stale pair. vars.CMUX_FAST_CHECKS_MTIME_RESTORE=0 turns it off.
+      # so a cancelled or edited run never leaves a stale pair. The record also holds a digest of the target dir's
+      # fingerprints, and a target that changed since (a build the record never saw) restores nothing: a restored
+      # mtime older than that build made cargo keep it, so run 46273103785 compiled acpmux against a cmux-journal
+      # without seal_compacted. Both steps run for every command, since a script can run cargo without naming it. vars.CMUX_FAST_CHECKS_MTIME_RESTORE=0 turns it off.
       - name: Restore source mtimes for cargo
-        if: contains(inputs.command, 'cargo') && (vars.CMUX_FAST_CHECKS_MTIME_RESTORE || '1') != '0'
+        if: (vars.CMUX_FAST_CHECKS_MTIME_RESTORE || '1') != '0'
         continue-on-error: true
         env:
           MTIME_RECORD: ${{ runner.temp }}/fast-checks-cache/source-mtimes.json
+          RUNNER_TEMP: ${{ runner.temp }}
         run: |
           python3 - <<'PY'
-          import json, os, pathlib, subprocess
+          import hashlib, json, os, pathlib, subprocess
           record = pathlib.Path(os.environ['MTIME_RECORD'])
+          def target_state():
+              # Every cargo build rewrites its crates' fingerprint files, so this changes whenever anything built
+              # into the target dir, whichever step or command did it.
+              target = pathlib.Path(os.environ.get('CARGO_TARGET_DIR') or pathlib.Path(os.environ['RUNNER_TEMP'], 'fast-checks-cache', 'target'))
+              digest = hashlib.sha256()
+              for pattern in ('*/.fingerprint', '*/*/.fingerprint', '*/*/*/.fingerprint'):
+                  for top in sorted(target.glob(pattern)):
+                      for root, dirs, files in os.walk(top):
+                          dirs.sort()
+                          for name in sorted(files):
+                              path = os.path.join(root, name)
+                              try:
+                                  st = os.lstat(path)
+                              except OSError:
+                                  continue
+                              digest.update(f'{os.path.relpath(path, target)}\0{st.st_mtime_ns}\0{st.st_size}\n'.encode())
+              return digest.hexdigest()
           try:
-              old = json.loads(record.read_text())
+              saved = json.loads(record.read_text())
           except (OSError, ValueError):
-              old = {}
+              saved = {}
           record.unlink(missing_ok=True)
+          old = saved.get('files') if isinstance(saved, dict) else None
+          if not isinstance(old, dict) or saved.get('target') != target_state():
+              print('the target dir changed since the last record (or there is none): restoring no mtime')
+              old = {}
           out = subprocess.run(['git', 'ls-files', '-s', '-z'], capture_output=True, check=True).stdout
           restored = total = 0
           for entry in out.split(b'\0'):
@@ -640,14 +665,32 @@ jobs:
 
       # The other half of "Restore source mtimes for cargo": record each tracked file the command left unmodified.
       - name: Record source mtimes for cargo
-        if: (success() || failure()) && contains(inputs.command, 'cargo') && (vars.CMUX_FAST_CHECKS_MTIME_RESTORE || '1') != '0'
+        if: (success() || failure()) && (vars.CMUX_FAST_CHECKS_MTIME_RESTORE || '1') != '0'
         continue-on-error: true
         env:
           MTIME_RECORD: ${{ runner.temp }}/fast-checks-cache/source-mtimes.json
+          RUNNER_TEMP: ${{ runner.temp }}
         run: |
           python3 - <<'PY'
-          import json, os, pathlib, subprocess
+          import hashlib, json, os, pathlib, subprocess
           record = pathlib.Path(os.environ['MTIME_RECORD'])
+          def target_state():
+              # Every cargo build rewrites its crates' fingerprint files, so this changes whenever anything built
+              # into the target dir, whichever step or command did it.
+              target = pathlib.Path(os.environ.get('CARGO_TARGET_DIR') or pathlib.Path(os.environ['RUNNER_TEMP'], 'fast-checks-cache', 'target'))
+              digest = hashlib.sha256()
+              for pattern in ('*/.fingerprint', '*/*/.fingerprint', '*/*/*/.fingerprint'):
+                  for top in sorted(target.glob(pattern)):
+                      for root, dirs, files in os.walk(top):
+                          dirs.sort()
+                          for name in sorted(files):
+                              path = os.path.join(root, name)
+                              try:
+                                  st = os.lstat(path)
+                              except OSError:
+                                  continue
+                              digest.update(f'{os.path.relpath(path, target)}\0{st.st_mtime_ns}\0{st.st_size}\n'.encode())
+              return digest.hexdigest()
           changed = subprocess.run(['git', 'diff', '--name-only', '-z', 'HEAD'], capture_output=True, check=True).stdout
           changed = {os.fsdecode(p) for p in changed.split(b'\0') if p}
           out = subprocess.run(['git', 'ls-files', '-s', '-z'], capture_output=True, check=True).stdout
@@ -665,7 +708,7 @@ jobs:
               except OSError:
                   pass
           part = record.with_suffix('.part')
-          part.write_text(json.dumps(keep))
+          part.write_text(json.dumps({'files': keep, 'target': target_state()}))
           part.replace(record)
           print(f'recorded {len(keep)} tracked file mtimes ({len(changed)} modified files left out)')
           PY
