@@ -645,7 +645,7 @@ impl OutboxState {
     /// (not kept means not sent), and a later write never puts it on disk.
     pub fn add(&self, delivery: Delivery) -> anyhow::Result<Delivery> {
         let (delivery, change, added) = self.add_scoped(delivery, false);
-        self.save_or_take_out(change, added.then_some(delivery.id.as_str()))?;
+        self.save_or_take_out(change, added.then_some(delivery.id.as_str()), true)?;
         if added {
             self.book().stats.note_queued();
         }
@@ -663,7 +663,7 @@ impl OutboxState {
     /// write fails: no later retry can recreate its intent after a restart.
     pub fn remember_forward(&self, delivery: Delivery) -> anyhow::Result<Delivery> {
         let (delivery, change, _) = self.add_scoped(delivery, true);
-        self.save_checked(change)?;
+        self.save_or_take_out(change, None, true)?;
         self.changed.notify_waiters();
         Ok(delivery)
     }
@@ -984,14 +984,19 @@ impl OutboxState {
     }
 
     fn save_checked(&self, change: u64) -> anyhow::Result<()> {
-        self.save_or_take_out(change, None)
+        self.save_or_take_out(change, None, false)
     }
 
     /// [`Self::save_checked`], and when the write fails, delivery `added` is taken out of the
     /// book before the next write can start: no later write puts on disk what its sender was
     /// told is not kept. Every add that shared the failed write fails too, as `saved` did not
     /// advance; each tries the write again itself.
-    fn save_or_take_out(&self, change: u64, added: Option<&str>) -> anyhow::Result<()> {
+    fn save_or_take_out(
+        &self,
+        change: u64,
+        added: Option<&str>,
+        hold_when_full: bool,
+    ) -> anyhow::Result<()> {
         let Some(path) = self.path.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
             return Ok(());
         };
@@ -1039,7 +1044,7 @@ impl OutboxState {
         // readable after the snapshot they follow. The write and its sync run off the runtime's
         // workers (RFD 0124 R6): a stalled or full disk holds the callers that wait for this
         // change's durability, never a worker that serves other requests.
-        let written = crate::qos::off_worker(|| -> anyhow::Result<()> {
+        let mut write = |lines: &[u8]| -> anyhow::Result<()> {
             #[cfg(test)]
             if let Some((started, go_on)) =
                 self.stall.lock().unwrap_or_else(|e| e.into_inner()).take()
@@ -1100,10 +1105,10 @@ impl OutboxState {
                 disk.journal += lines.len() as u64;
                 disk.written += lines.len() as u64;
             }
-            if let Some(whole) = whole {
+            if let Some(whole) = whole.as_ref() {
                 // Once this change's lines are synced it is on disk: a snapshot that fails then
                 // only waits for a later try, after another snapshot's worth of journal.
-                if let Err(e) = crate::config::write_atomic(&path, &whole) {
+                if let Err(e) = crate::config::write_atomic(&path, whole) {
                     if !disk.journal_open {
                         return Err(e);
                     }
@@ -1116,7 +1121,7 @@ impl OutboxState {
                 }
                 disk.snapshot_retry_at = 0;
                 disk.snapshot = whole.len() as u64;
-                disk.header = header_for(&whole);
+                disk.header = header_for(whole);
                 disk.written += whole.len() as u64;
                 disk.snapshot_next = false;
                 disk.journal = 0;
@@ -1134,12 +1139,24 @@ impl OutboxState {
                 }
             }
             Ok(())
-        });
+        };
+        let written = crate::qos::off_worker(|| write(&lines));
+        drop(write);
         // Failed writes never advance saved. A retry of the same in-memory intent
         // must try the write again before it can report success.
         if let Err(e) = written {
             let mut book = self.book();
             book.dirty.extend(dirty);
+            // A full disk does not stop a send (RFD 0124 R6): the delivery stays in the book,
+            // marked dirty, and every later save writes it once there is room (`saved` did not
+            // advance). Only a crash while the disk is still full loses it; the sender is told
+            // it is queued, as it is.
+            if hold_when_full && crate::recovery::is_out_of_space(&e) {
+                tracing::warn!(
+                    "outbox: the disk is full ({e:#}): holding in memory until it writes"
+                );
+                return Ok(());
+            }
             if let Some(id) = added {
                 book.deliveries.remove(id);
                 book.pending_targets = None;
