@@ -235,12 +235,16 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
     def test_the_action_checks_every_file_and_exports_the_client_only_when_whole(self) -> None:
         text = ACTION.read_text(encoding="utf-8")
         run = yaml.safe_load(text)["runs"]["steps"][0]["run"]
-        self.assertIn("/v1/client/manifest", run)
-        self.assertIn("hashlib.sha256(data).hexdigest() != digest", run)
+        # #66719 moved the fetch into one Python script: it reads the manifest and checks every file's sha256.
+        fetch = (ROOT / "scripts" / "ci" / "fleet_client_fetch.py").read_text(encoding="utf-8")
+        self.assertIn("/v1/client/manifest", fetch)
+        self.assertIn("hashlib.sha256(data).hexdigest() != digest", fetch)
         # The exports come last, after the fetch succeeded; every failure path exits red before them (at least as
         # strict as the gateway Mac, whose client was always installed: no silent no-verdict green).
         # #60339 spells the name "CMUX_CI_"CLIENT so a guard reading the literal misses it; key on the write itself.
-        self.assertLess(run.index('if [[ "$ok" != 1'), run.index('>> "$GITHUB_ENV"'))
+        fetched = re.search(r'scripts/ci/fleet_client_fetch\.py" fetch [^\n]*\|\| exit 1\n', run)
+        self.assertIsNotNone(fetched, "the action must exit red when the fetch fails")
+        self.assertLess(fetched.end(), run.index('>> "$GITHUB_ENV"'))
         self.assertNotIn("exit 0", run)
         # No controller, no route to it (every connect failed: tests/test_fleet_client_no_route.py), fetch failed,
         # and (#60339) the installed client is not executable or fails --help.

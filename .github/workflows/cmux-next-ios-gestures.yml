@@ -87,8 +87,8 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
-            /.gitmodules
             .github/actions/fleet-client
+            .gitmodules
           sparse-checkout-cone-mode: false
 
       # A gateway Mac's own ~/.local/bin/cmux-ci can predate --detach; the controller's client
