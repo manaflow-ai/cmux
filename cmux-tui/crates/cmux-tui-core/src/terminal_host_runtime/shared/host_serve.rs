@@ -116,21 +116,30 @@ pub(crate) fn authenticate_client(
         anyhow::bail!("terminal-host capability denied");
     }
     if constant_time_equal(hello.token.as_bytes(), host.owner_token.as_bytes()) {
-        if hello.role != ClientRole::Admin
-            || !owner_rights_allowed(hello.requested_rights)
-            || hello.min_version > PROTOCOL_VERSION
-            || hello.max_version < PROTOCOL_VERSION
-        {
+        if hello.role != ClientRole::Admin || !owner_rights_allowed(hello.requested_rights) {
             anyhow::bail!("terminal-host owner capability denied");
         }
+        // The newest version both sides speak (RFD 0224). A daemon rolled back to the build before
+        // this host's one still adopts it, and one with no version in common gets the typed
+        // `version.incompatible` error, logged here. The wire stays a close without a HostHello
+        // (`host_refusal`), which is the refusal every older daemon already reads.
+        let selected_version = crate::terminal_host::negotiate_version(
+            hello.min_version,
+            hello.max_version,
+            crate::terminal_host_protocol::served_versions(),
+        )?;
         return Ok(HostHello {
-            selected_version: PROTOCOL_VERSION,
+            selected_version,
             granted_rights: hello.requested_rights,
             terminal_id: host.terminal_id,
             incarnation: host.incarnation,
         });
     }
-    Ok(host.capabilities.accept(hello, PROTOCOL_VERSION..=PROTOCOL_VERSION, host.incarnation)?)
+    Ok(host.capabilities.accept(
+        hello,
+        crate::terminal_host_protocol::served_versions(),
+        host.incarnation,
+    )?)
 }
 
 pub(crate) fn mint_renderer_capability(
@@ -161,8 +170,10 @@ pub(crate) fn send_snapshot_resync(
     host: &HostShared,
     stream: &mut HostStream,
     smart_renderer: bool,
+    version: u16,
 ) {
     let mut resync = Frame::new(MessageKind::ResyncRequired, Vec::new());
+    resync.version = version;
     resync.sequence = if smart_renderer {
         host.smart.applied_cursor.load(Ordering::Acquire)
     } else {
@@ -197,7 +208,7 @@ pub(crate) fn serve_client_with_snapshot_timeout(
                 | FLAG_SHELL_ACTIVITY)
             != 0
         || (hello_frame.flags & FLAG_TERMINAL_METADATA != 0
-            && hello_frame.version != PROTOCOL_VERSION)
+            && hello_frame.version < TERMINAL_METADATA_PROTOCOL_VERSION)
         || (hello_frame.flags & FLAG_PROGRAM_STATUS != 0
             && hello_frame.flags & FLAG_TERMINAL_METADATA == 0)
         || (hello_frame.flags & FLAG_SHELL_ACTIVITY != 0
@@ -227,8 +238,8 @@ pub(crate) fn serve_client_with_snapshot_timeout(
     let smart_renderer = selected_version >= SMART_RENDERER_PROTOCOL_VERSION
         && hello_frame.flags & FLAG_SMART_RENDERER != 0
         && matches!(hello.role, ClientRole::Renderer | ClientRole::Admin);
-    let terminal_metadata =
-        selected_version == PROTOCOL_VERSION && hello_frame.flags & FLAG_TERMINAL_METADATA != 0;
+    let terminal_metadata = selected_version >= TERMINAL_METADATA_PROTOCOL_VERSION
+        && hello_frame.flags & FLAG_TERMINAL_METADATA != 0;
     let program_status_negotiated =
         terminal_metadata && hello_frame.flags & FLAG_PROGRAM_STATUS != 0;
     let shell_activity_negotiated =
@@ -236,7 +247,9 @@ pub(crate) fn serve_client_with_snapshot_timeout(
     let viewer_size_priority = hello_frame.flags & FLAG_VIEWER_SIZE_PRIORITY != 0
         && hello.role == ClientRole::Renderer
         && granted_rights.contains(CapabilityRights::RESIZE);
+    // Every frame to this client carries the version it negotiated: an older build checks it.
     let mut hello_response = Frame::new(MessageKind::HostHello, response.encode());
+    hello_response.version = selected_version;
     if viewer_size_acks {
         hello_response.flags |= FLAG_VIEWER_SIZE_ACKS;
     }
@@ -291,13 +304,13 @@ pub(crate) fn serve_client_with_snapshot_timeout(
         let (mut viewer_sizes, size, cell_pixels, mut term) = loop {
             let remaining = snapshot_deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                send_snapshot_resync(&host, &mut stream, smart_renderer);
+                send_snapshot_resync(&host, &mut stream, smart_renderer, selected_version);
                 anyhow::bail!("terminal snapshot geometry did not stabilize before timeout");
             }
             let term = match host.terminal_at_snapshot_boundary(remaining) {
                 Ok(term) => term,
                 Err(error) => {
-                    send_snapshot_resync(&host, &mut stream, smart_renderer);
+                    send_snapshot_resync(&host, &mut stream, smart_renderer, selected_version);
                     return Err(error);
                 }
             };
@@ -310,7 +323,7 @@ pub(crate) fn serve_client_with_snapshot_timeout(
                 }
                 Err(TryLockError::Poisoned(_)) => {
                     drop(term);
-                    send_snapshot_resync(&host, &mut stream, smart_renderer);
+                    send_snapshot_resync(&host, &mut stream, smart_renderer, selected_version);
                     anyhow::bail!("terminal snapshot viewer-size state is poisoned");
                 }
             };
@@ -325,7 +338,7 @@ pub(crate) fn serve_client_with_snapshot_timeout(
                 Err(TryLockError::Poisoned(_)) => {
                     drop(viewer_sizes);
                     drop(term);
-                    send_snapshot_resync(&host, &mut stream, smart_renderer);
+                    send_snapshot_resync(&host, &mut stream, smart_renderer, selected_version);
                     anyhow::bail!("terminal snapshot size state is poisoned");
                 }
             };
@@ -342,7 +355,7 @@ pub(crate) fn serve_client_with_snapshot_timeout(
                     drop(size);
                     drop(viewer_sizes);
                     drop(term);
-                    send_snapshot_resync(&host, &mut stream, smart_renderer);
+                    send_snapshot_resync(&host, &mut stream, smart_renderer, selected_version);
                     anyhow::bail!("terminal snapshot cell-pixel state is poisoned");
                 }
             };
@@ -418,6 +431,7 @@ pub(crate) fn serve_client_with_snapshot_timeout(
     let mut client_setup = ClientSetupRollback::new(host.clone(), client);
     if let Some(gap) = replay_gap {
         let mut frame = Frame::new(MessageKind::ResyncRequired, gap.encode());
+        frame.version = selected_version;
         frame.sequence = snapshot_sequence;
         let _ = write_frame(&mut stream, &frame);
         return Ok(());
@@ -436,14 +450,17 @@ pub(crate) fn serve_client_with_snapshot_timeout(
         MessageKind::Snapshot,
         encode_snapshot_for_version(&snapshot, selected_version, include_terminal_metadata)?,
     );
+    snapshot_frame.version = selected_version;
     snapshot_frame.sequence = snapshot_sequence;
     write_frame(&mut stream, &snapshot_frame)?;
     let mut colors_frame =
         Frame::new(MessageKind::Colors, encode_terminal_color_overrides(&colors));
+    colors_frame.version = selected_version;
     colors_frame.sequence = snapshot_sequence;
     write_frame(&mut stream, &colors_frame)?;
     if smart_renderer {
         let mut ready = Frame::new(MessageKind::Ready, Vec::new());
+        ready.version = selected_version;
         ready.sequence = snapshot_sequence;
         write_frame(&mut stream, &ready)?;
     }
@@ -691,7 +708,7 @@ pub(crate) fn serve_client_with_snapshot_timeout(
     })?;
     client_setup.disarm();
 
-    write_queued_frames(&mut stream, &receiver, &tap);
+    write_queued_frames_at_version(&mut stream, &receiver, &tap, selected_version);
     host.remove_client(client);
     Ok(())
 }
@@ -708,6 +725,17 @@ pub(crate) fn write_queued_frames(
     stream: &mut HostStream,
     receiver: &std::sync::mpsc::Receiver<Arc<Frame>>,
     tap: &HostTap,
+) {
+    write_queued_frames_at_version(stream, receiver, tap, PROTOCOL_VERSION);
+}
+
+/// [`write_queued_frames`] with each header at the client's negotiated `version` (the queued
+/// frames are shared by every client, so the version is set at write time).
+pub(crate) fn write_queued_frames_at_version(
+    stream: &mut HostStream,
+    receiver: &std::sync::mpsc::Receiver<Arc<Frame>>,
+    tap: &HostTap,
+    version: u16,
 ) {
     let mut batch: Vec<Arc<Frame>> = Vec::new();
     while let Ok(first) = receiver.recv() {
@@ -731,7 +759,7 @@ pub(crate) fn write_queued_frames(
                 next = receiver.try_recv().ok();
             }
         }
-        let written = batch.is_empty() || write_frames(stream, &batch).is_ok();
+        let written = batch.is_empty() || write_frames_at_version(stream, &batch, version).is_ok();
         for frame in batch.drain(..) {
             tap.release(&frame);
         }

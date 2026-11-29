@@ -5,8 +5,8 @@ import type { ReactNode } from "react";
 import { cx } from "../../ui/cx";
 import { Icon } from "./icons/Icon";
 
-/** The chevron alone, for a control that lays out its own label (it still sits --ui-disclosure-gap after it). */
-export function DisclosureChevron({ className }: { className?: string }) {
+/** The pair's chevron (it sits --ui-disclosure-gap after the label). */
+function FaceChevron({ className }: { className?: string }) {
   return (
     <span className={cx("ui-disclosure-chevron", className)} aria-hidden="true">
       <Icon name="disclosure.expanded" row size={12} />
@@ -29,7 +29,7 @@ export function DisclosureFace({
   return (
     <span className={cx("ui-disclosure-face", className)}>
       <span className={cx("ui-disclosure-face__label", labelClassName)}>{children}</span>
-      <DisclosureChevron className={chevronClassName} />
+      <FaceChevron className={chevronClassName} />
     </span>
   );
 }

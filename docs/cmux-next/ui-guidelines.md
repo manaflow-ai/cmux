@@ -28,9 +28,9 @@ thing you click is, and how fast it moves. The numbers live in `webviews/src/ui/
   pictured.
 - **After a chip's box** (a sender's link chip ending a line, a pill with a fill): the chevron's ink stands
   at least 8 px (`--grid-gap`) from the chip's edge; the chip's padding is not room.
-- **Draw it with the shared pair.** Web: `<DisclosureFace>{label}</DisclosureFace>` or
-  `<DisclosureChevron />` after words a control lays out itself
-  (`webviews/src/agent-session/acpmux/DisclosureFace.tsx`). Swift: place the chevron
+- **Draw it with the shared pair.** Web: `<DisclosureFace>{label}</DisclosureFace>`
+  (`webviews/src/agent-session/acpmux/DisclosureFace.tsx`); a control that lays out its own label puts
+  the `.ui-disclosure-chevron` class (`ui/ghost.css`) on its chevron. Swift: place the chevron
   `LayoutGrid.chevronGap` after the label's frame, more if the label's own padding would put its ink
   nearer than the floor (`ChiefTeleportChip.afterLabel`).
 - **Never a text "⌄".** A font's chevron glyph sits on the baseline with the fallback font's side

@@ -187,11 +187,15 @@ run > "$tmp/out" 2>&1 || fail "a graph the tip already holds failed the run: $(c
 
 # 6. The Mac settings exports held by a settings move are never made here (they need a Mac): the
 #    graph lands from the repair on the tip, the exports stay as the tip has them, and the run
-#    fails so the next run's Mac job makes them.
+#    passes with a warning, writing them to CMUX_BASE_AUTOFIX_LEFT: the workflow then uploads no
+#    own-exports marker, so the next run's "since" covers them and its Mac job makes them. Failing for
+#    them made every run of 2026-11-28 red (46176330727), though nothing was refused.
 setup
 first_repair settings
 lane_commit "lane edits a setting and the manifest" "$setting" "setting v2" "$manifest" "manifest v2"
-if run > "$tmp/out" 2>&1; then fail "a run that held the settings exports passed: $(cat "$tmp/out")"; fi
+run CMUX_BASE_AUTOFIX_LEFT="$tmp/left" > "$tmp/out" 2>&1 || fail "a run that left the settings exports to the next run failed: $(cat "$tmp/out")"
+grep -qxF "$schema" "$tmp/left" || fail "the left list does not name the held settings export: $(cat "$tmp/left")"
+grep -q '::warning' "$tmp/out" || fail "a run that left files to the next run did not warn: $(cat "$tmp/out")"
 [[ "$(remote_show "$graph")" == "graph for manifest v2" ]] || fail "the graph was not made again on the tip: $(remote_show "$graph")"
 [[ "$(remote_show "$schema")" == "schema old" ]] || fail "settings exports whose inputs moved landed: $(remote_show "$schema")"
 grep -q "$schema" "$tmp/out" || fail "the run does not name the held settings export: $(cat "$tmp/out")"
@@ -201,7 +205,9 @@ setup
 first_repair settings
 (cd "$tmp/bot" && git checkout -q HEAD^ -- "$graph" && git commit -q --amend --no-edit)
 lane_commit "lane edits a setting" "$setting" "setting v2"
-if run > "$tmp/out" 2>&1; then fail "a run that held the settings exports passed: $(cat "$tmp/out")"; fi
+rm -f "$tmp/left"
+run CMUX_BASE_AUTOFIX_LEFT="$tmp/left" > "$tmp/out" 2>&1 || fail "a run that left only the settings exports failed: $(cat "$tmp/out")"
+grep -qxF "$schema" "$tmp/left" || fail "the left list does not name the held settings export: $(cat "$tmp/left" 2>/dev/null)"
 [[ ! -s "$tmp/again" ]] || fail "the repair was made again although only the Mac exports waited"
 
 # 7b. A push that never got through (the branch moved under every attempt) is no hold: nothing of
@@ -231,13 +237,15 @@ rm -f "$tmp/remote.git/hooks/pre-receive"
 [[ "$(remote_show "$schema")" == "schema old" ]] || fail "the settings exports landed: $(remote_show "$schema")"
 
 # 7c. A held Chief inspector page comes only from the webviews formatting job's patch, which a round
-#     on the tip does not apply: it waits for the next run and the run fails.
+#     on the tip does not apply: it waits for the next run (left), and the run passes.
 setup
 inspector=Native/OptChat/optchat-chief/inspector/index.html
 (cd "$tmp/bot" && mkdir -p "$(dirname "$inspector")" && echo "page new" > "$inspector" && git add -A \
   && git commit -q -m "chore(next): base autofix at ${base:0:12}")
 lane_commit "lane rebuilds the page" "$inspector" "page lane"
-if run > "$tmp/out" 2>&1; then fail "a held inspector page passed the run: $(cat "$tmp/out")"; fi
+rm -f "$tmp/left"
+run CMUX_BASE_AUTOFIX_LEFT="$tmp/left" > "$tmp/out" 2>&1 || fail "a held inspector page failed the run: $(cat "$tmp/out")"
+grep -qxF "$inspector" "$tmp/left" || fail "the left list does not name the held page: $(cat "$tmp/left" 2>/dev/null)"
 [[ "$(remote_show "$inspector")" == "page lane" ]] || fail "the lane's page was overwritten"
 grep -q "$inspector" "$tmp/out" || fail "the run does not name the held page: $(cat "$tmp/out")"
 
@@ -329,6 +337,11 @@ out="$(env GRAPH=false FMT=true CLIPPY=true CLIPPY_CHANGED="$tmp/changed.txt" FA
 grep -qF 'printf '"'"'%s\n'"'"' "$changed" > "$RUNNER_TEMP/changed.txt"' "$workflow" \
   || fail "the autofix job's Changed areas step does not save the changed paths"
 
+# autofix-clippy.sh itself, with a fake cargo: fixes that break a crate's tests (a test-only import deleted)
+# are applied again without unused_imports. It starts cargo (cargo-locks.py), so it runs here, in this
+# whole-tree test, not as a pool command of its own.
+bash "$here/autofix-clippy.test.sh" || fail "autofix-clippy.test.sh failed"
+
 # 9. Swift the repair rewrote (the namespace lint's rewrites) never goes straight onto the branch: this
 #    job cannot compile the app, and 8f33d7030473 pushed a rewrite that broke its Release compile on
 #    every later push. The rest of the repair lands; the Swift goes to a proposal branch, on the
@@ -375,6 +388,30 @@ if run > "$tmp/out" 2>&1; then fail "a refused proposal push ended green: $(cat 
 [[ "$(remote_show "$graph")" == "graph for manifest v1" ]] || fail "the graph beside a refused proposal did not land: $(cat "$tmp/out")"
 [[ "$(remote_show "$setting")" == "setting v1" ]] || fail "a refused Swift rewrite was pushed onto the branch"
 grep -qF "$setting" "$tmp/out" || fail "the failed run does not name the rewrite it left out: $(cat "$tmp/out")"
+# GitHub refuses a push to base-autofix-sources that brings new commits touching workflow files with it
+# (run 46206767346: "Unable to determine if workflow can be created or updated due to timeout"). The
+# proposal is pushed as the base (no new commit) and then its one commit, so it still lands.
+setup
+cat > "$tmp/remote.git/hooks/pre-receive" <<'HOOK'
+#!/usr/bin/env bash
+while read -r old new ref; do
+  [[ "$ref" == refs/heads/base-autofix-sources && "$new" != 0000000000000000000000000000000000000000 ]] || continue
+  for c in $(git rev-list "$new" --not --all); do
+    git diff-tree --no-commit-id --name-only -r "$c" | grep -q '^\.github/workflows/' \
+      && { echo "Unable to determine if workflow can be created or updated due to timeout" >&2; exit 1; }
+  done
+  [[ "$(git rev-list --count "$new" --not --all)" -le 1 ]] || { echo "too many new commits for $ref" >&2; exit 1; }
+done
+exit 0
+HOOK
+chmod +x "$tmp/remote.git/hooks/pre-receive"
+(cd "$tmp/bot" && echo "setting rewritten" > "$setting" \
+  && git commit -q -am "chore(next): base autofix at ${base:0:12}" -m "- namespace rewrite in $setting")
+run > "$tmp/out" 2>&1 || fail "a proposal on the base was refused: $(cat "$tmp/out")"
+[[ "$(git -C "$tmp/remote.git" show "base-autofix-sources:$setting")" == "setting rewritten" ]] \
+  || fail "the Swift rewrite did not reach base-autofix-sources: $(cat "$tmp/out")"
+[[ "$(git -C "$tmp/remote.git" rev-parse base-autofix-sources^)" == "$(remote_tip)" ]] \
+  || fail "the proposal is not one commit on the base"
 # The uniffi bindings (scripts/ios-ffi-bindings.sh) are generator output, no rewrite: they land on the branch.
 setup
 ffi=cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift
