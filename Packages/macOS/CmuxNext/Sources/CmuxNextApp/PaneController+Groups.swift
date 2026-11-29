@@ -14,10 +14,14 @@ extension PaneController {
     /// The v2 tab group operations apply (state resources and public ids).
     var usesStateGroups: Bool { daemon.store.servesStateResources && pane.resourceID != nil }
 
+    /// `command`'s daemon label and whether it takes the v2 path (Rust's `pane_intents_group_command`).
+    func groupPlan(_ command: PaneIntentRules.GroupCommand) -> (label: String, v2: Bool) {
+        PaneIntentRules.groupCommand(command, stateGroups: usesStateGroups)
+    }
+
     func handleGroup(_ intent: TabStripIntent) {
         let handle = pane.handle
         let paneResource = pane.resourceID
-        let v2 = usesStateGroups
         switch intent {
         case .toggleGroupCollapsed(let id):
             let group = TabGroupID_(id)
@@ -29,26 +33,28 @@ extension PaneController {
                 selected: stripModel.selectedID) {
                 select(next)
             }
-            groupCommand("update-tab-group", intent: .setTabGroupCollapsed(group, collapsed: collapsed)) { connection, transaction in
+            let (label, v2) = groupPlan(.collapse)
+            groupCommand(label, intent: .setTabGroupCollapsed(group, collapsed: collapsed)) { connection, transaction in
                 if v2 { return try await connection.state.updateTabGroup(group.rawValue, collapsed: collapsed) }
                 _ = try await connection.updateTabGroup(group, collapsed: collapsed, transaction: transaction)
             }
         case .moveGroup(let id, let to):
             let group = TabGroupID_(id)
-            groupCommand("move-tab-group") { connection, transaction in
+            let (label, v2) = groupPlan(.move)
+            groupCommand(label) { connection, transaction in
                 if v2 { return try await connection.state.moveTabGroup(group.rawValue, toPane: paneResource, index: to) }
                 _ = try await connection.moveTabGroup(group, to: handle, index: to, transaction: transaction)
             }
         case .addToGroup(let tabID, let id, let index):
             guard let tab = tab(tabID) else { return }
             let index = index.map { StripOrder.groupIndex($0, moving: tabID, group: id, in: self) }
-            groupCommand("add-tabs-to-group", groupWrites.add([tab], to: TabGroupID_(id), index: index))
+            groupCommand(groupPlan(.add).label, groupWrites.add([tab], to: TabGroupID_(id), index: index))
         case .removeFromGroup(let tabID, _):
             guard let tab = tab(tabID) else { return }
-            groupCommand("remove-tabs-from-group", groupWrites.remove([tab]))
+            groupCommand(groupPlan(.remove).label, groupWrites.remove([tab]))
         case .createGroup(let item, let tabs):
             // Writes stay on the token path until the daemon takes `#RRGGBB` for tab groups (cx-wqn5).
-            groupCommand("create-tab-group", groupWrites.create(tabs.compactMap { tab($0) }, name: item.name, color: item.colorToken.rawValue))
+            groupCommand(groupPlan(.create).label, groupWrites.create(tabs.compactMap { tab($0) }, name: item.name, color: item.colorToken.rawValue))
         case .group(let command):
             run(command)
         default:
@@ -59,15 +65,17 @@ extension PaneController {
     /// Runs a group command from the editor bubble, a menu, or the palette.
     func run(_ command: TabGroupCommand) {
         let group = TabGroupID_(command.groupID)
-        let v2 = usesStateGroups, id = group.rawValue
+        let id = group.rawValue
         switch command {
         case .rename(_, let name):
-            groupCommand("update-tab-group") { c, t in
+            let (label, v2) = groupPlan(.rename)
+            groupCommand(label) { c, t in
                 if v2 { return try await c.state.updateTabGroup(id, name: name) }
                 _ = try await c.updateTabGroup(group, name: name, transaction: t)
             }
         case .setColor(_, let tint):
-            groupCommand("update-tab-group") { c, t in
+            let (label, v2) = groupPlan(.setColor)
+            groupCommand(label) { c, t in
                 if v2 { return try await c.state.updateTabGroup(id, color: tint.wire) }
                 _ = try await c.updateTabGroup(group, color: .set(tint.wire), transaction: t)
             }
@@ -77,12 +85,14 @@ extension PaneController {
                 _ = services.registry.perform($0, invocation: $1)
             }
         case .ungroup:
-            groupCommand("ungroup-tab-group") { c, t in
+            let (label, v2) = groupPlan(.ungroup)
+            groupCommand(label) { c, t in
                 if v2 { return try await c.state.ungroupTabGroup(id) }
                 _ = try await c.ungroupTabGroup(group, transaction: t)
             }
         case .close:
-            groupCommand("close-tab-group") { c, t in
+            let (label, v2) = groupPlan(.close)
+            groupCommand(label) { c, t in
                 if v2 { return try await c.state.closeTabGroup(id) }
                 _ = try await c.closeTabGroup(group, transaction: t)
             }
@@ -91,22 +101,21 @@ extension PaneController {
             // workspace (the raw daemon move left it at the daemon's place, cx-caoh).
             services.registry.perform("tabGroup.moveToNewWindow", invocation: ActionInvocation(target: ActionTargetRef(kind: .tabGroup, id: id)))
         case .save:
-            groupCommand("save-tab-group") { c, _ in _ = try await c.saveTabGroup(group) }
+            groupCommand(groupPlan(.save).label) { c, _ in _ = try await c.saveTabGroup(group) }
         case .unsave:
             let saved = daemon.store.savedTabGroups.first { $0.openGroup == group }?.id
             guard let saved else { return }
-            groupCommand("unsave-tab-group") { c, _ in try await c.unsaveTabGroup(saved) }
+            groupCommand(groupPlan(.unsave).label) { c, _ in try await c.unsaveTabGroup(saved) }
         }
     }
 
     /// After a drag moved `tab` into this pane: joins `group` (or leaves its
     /// group when nil) if membership differs. Needs tab-groups-v1.
     func syncGroupMembership(of tab: TabModel, to group: String?) {
-        guard tab.tabGroup?.rawValue != group, daemon.supports(DaemonCapability.tabGroups.rawValue) else { return }
-        if let group {
-            groupCommand("add-tabs-to-group", groupWrites.add([tab], to: CmuxNextDaemon.TabGroupID(rawValue: group)))
-        } else {
-            groupCommand("remove-tabs-from-group", groupWrites.remove([tab]))
+        switch PaneIntentRules.groupMembership(current: tab.tabGroup?.rawValue, target: group, tabGroups: daemon.supports(DaemonCapability.tabGroups.rawValue)) {
+        case .keep: return
+        case .join: if let group { groupCommand(groupPlan(.add).label, groupWrites.add([tab], to: CmuxNextDaemon.TabGroupID(rawValue: group))) }
+        case .leave: groupCommand(groupPlan(.remove).label, groupWrites.remove([tab]))
         }
     }
 
