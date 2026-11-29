@@ -557,9 +557,10 @@ async fn connect(socket: &std::path::Path) -> Result<tokio::net::UnixStream, Str
     // Only this user's daemon (as every CLI connection checks).
     // SAFETY: geteuid has no preconditions.
     let own = unsafe { libc::geteuid() };
-    let peer = stream.peer_cred().map_err(|error| connect_failed(error.to_string()))?;
-    if peer.uid() != own && peer.uid() != 0 {
-        return Err(connect_failed(format!("the socket belongs to uid {}", peer.uid())));
+    let peer =
+        cmux_unix_socket::peer_uid(&stream).map_err(|error| connect_failed(error.to_string()))?;
+    if peer != own && peer != 0 {
+        return Err(connect_failed(format!("the socket belongs to uid {peer}")));
     }
     Ok(stream)
 }

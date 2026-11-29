@@ -217,7 +217,7 @@ pub async fn serve(listener: UnixListener, parking: Arc<Parking<TcpStream>>, idl
 fn same_user(conn: &UnixStream) -> bool {
     // SAFETY: getuid has no preconditions.
     let me = unsafe { libc::getuid() };
-    conn.peer_cred().is_ok_and(|cred| cred.uid() == me)
+    cmux_unix_socket::peer_uid(conn).is_ok_and(|uid| uid == me)
 }
 
 /// One held-pipe stream: its header, then the pipe it opens or resumes.
