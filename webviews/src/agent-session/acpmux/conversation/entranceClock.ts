@@ -89,6 +89,41 @@ export function holdEntranceForFirstFrame(
   );
 }
 
+/// The mark a transcript row mounts with while its entrance waits for its first frame (conversation.css
+/// ENTRANCE-HOLD): `animation-play-state: paused` on the row, and with `subtree` on its descendants
+/// (a sent prompt's pop is on its presentation wrapper). The same hold as `holdEntranceForFirstFrame`,
+/// with no read: `getAnimations` resolved the page's styles in the commit that mounts the row, after
+/// React's writes, and the clock set back to zero dirtied them again. That was a whole forced restyle
+/// per entering row, 11 ms of a 64 ms streamed commit typed into (composer-typing --profile, stream).
+export const ENTRANCE_HELD_ATTR = "data-entrance-held";
+
+/// Lets the row an `ENTRANCE_HELD_ATTR` mark holds play from a task after the next frame renders: an
+/// animation paused from its first style resolution starts at zero and plays from there once the mark
+/// goes. Called in the layout effect of the commit that mounts the row. Returns the cancel; an unmount
+/// takes the row and its mark away with it. A page hidden first has its held animations finished by
+/// pageReveal.ts, and the mark going leaves a finished animation finished (CSS play-state never rewinds).
+export function releaseEntranceAfterFirstFrame(row: Element, frames: Frames | undefined = windowFrames()): () => void {
+  if (!row.hasAttribute(ENTRANCE_HELD_ATTR)) return () => {};
+  if (!frames) {
+    row.removeAttribute(ENTRANCE_HELD_ATTR);
+    return () => {};
+  }
+  let cancelPosted: (() => void) | undefined;
+  let handle: number | undefined = frames.request(() => {
+    handle = undefined;
+    cancelPosted = frames.post(() => {
+      cancelPosted = undefined;
+      row.removeAttribute(ENTRANCE_HELD_ATTR);
+    });
+  });
+  return () => {
+    if (handle !== undefined) frames.cancel(handle);
+    handle = undefined;
+    cancelPosted?.();
+    cancelPosted = undefined;
+  };
+}
+
 /// Holds `animations` at time zero through the next frame's rendering and plays them from a task that
 /// frame posts (the new chat's entrance, newChatEntrance.ts, holds its own Web Animations here). One
 /// still paused when the task runs plays; one a page hide finished stays finished. Returns the cancel,
