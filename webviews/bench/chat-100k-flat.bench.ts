@@ -470,6 +470,39 @@ try {
           localStorage.setItem("cmux.acpmux.railKeptScroll", "1");
         } catch {}
       });
+    // A hidden page's composer claim waits for its show (composerFocus.ts, off by default): BENCH_HIDDEN_CLAIM=0 measures
+    // without it (a rebuilt hidden chat then takes the keyboard back and blinks its caret, 2 main frames a second).
+    if (process.env.BENCH_HIDDEN_CLAIM !== "0")
+      await context.addInitScript(() => {
+        try {
+          localStorage.setItem("cmux.acpmux.hiddenComposerClaim", "1");
+        } catch {}
+      });
+    // BENCH_CSS=RULES: a style sheet each page takes before its first paint (an experiment on what the pages draw).
+    if (process.env.BENCH_CSS)
+      await context.addInitScript((css: string) => {
+        const add = () => {
+          const style = document.createElement("style");
+          style.textContent = css;
+          document.head.append(style);
+        };
+        if (document.head) add();
+        else document.addEventListener("DOMContentLoaded", add, { once: true });
+      }, process.env.BENCH_CSS);
+    // BENCH_FOCUS_LOG=1: each focus a hidden document takes (a rebuilt one's composer kept the caret blinking), with
+    // the stack that took it, printed as `FOCUS` lines (bundle positions mapped back to source when PAINT built maps).
+    if (process.env.BENCH_FOCUS_LOG === "1")
+      await context.addInitScript(() => {
+        document.addEventListener(
+          "focusin",
+          (event) => {
+            if (!document.hidden) return;
+            const target = event.target as Element;
+            console.info(`bench.focus ${target.tagName} ${String(target.className).slice(0, 60)} ${new Error().stack}`);
+          },
+          true,
+        );
+      });
     if (WAKES)
       await context.addInitScript(() => {
         const wakes = { timers: 0, raf: 0, posts: 0, mutations: 0 };
@@ -537,6 +570,12 @@ try {
           if (text.startsWith("cmux.hiddenRebuildHeld ")) {
             const reason = text.split(" ")[1]!;
             held.set(reason, (held.get(reason) ?? 0) + 1);
+          }
+          if (text.startsWith("bench.focus ")) {
+            const mapped = text.replace(/\/assets\/([^/:\s)]+):(\d+):(\d+)/g, (all, file, line, column) =>
+              sources ? sources(file, Number(line) - 1, Number(column) - 1) : all,
+            );
+            console.log(`FOCUS ${index} ${mapped.replace(/\s+/g, " ").slice(0, 900)}`);
           }
           if (process.env.BENCH_LOG_ASKS)
             console.log(`PAGELOG ${Date.now()} ${index} ${message.type()}: ${text.slice(0, 200)}`);
@@ -1205,6 +1244,17 @@ try {
       const shownCdp = pages.at(-1)!.cdp;
       const streamWindows: number[] = [];
       let sent = 0;
+      // The shown page's commit batches while it streams (MutationObserver callbacks, one per batch of DOM writes): a
+      // page the renderer's shared main thread starves applies more chunks a batch, so it commits fewer and reads less CPU.
+      await pages.at(-1)!.page.evaluate(() => {
+        const w = globalThis as unknown as { benchBatches: number };
+        w.benchBatches = 0;
+        new MutationObserver(() => w.benchBatches++).observe(document.body, {
+          childList: true,
+          subtree: true,
+          characterData: true,
+        });
+      });
       for (let round = 0; round < REPEAT; round++) {
         if (runGrow === 0) {
           emit(shown, "mux", "user_message", {
@@ -1257,6 +1307,12 @@ try {
         }
       }
       const streamPct = median(streamWindows);
+      const batches = await pages
+        .at(-1)!
+        .page.evaluate(() => (globalThis as unknown as { benchBatches: number }).benchBatches);
+      console.log(
+        `  ${name}: shown page committed ${batches} DOM batches over ${REPEAT} streaming windows (${sent} chunks)`,
+      );
       console.log(
         `  ${name}: idle windows ${idleWindows.map((v) => v.toFixed(2)).join(", ")}; streaming ${streamWindows.map((v) => v.toFixed(2)).join(", ")}`,
       );
@@ -1467,6 +1523,24 @@ try {
         );
       }
       if (rebuilds) console.log(`  ${name}: ${rebuilds} hidden page(s) rebuilt their document`);
+      // What each hidden page holds focus on after its idle windows: a focused field blinks its caret, a main frame each
+      // blink (the blur at the hide above), so a hidden page that took focus back (a rebuilt document) reads here.
+      if (count > 1) {
+        const focused: string[] = [];
+        for (const { page } of pages.slice(0, -1))
+          focused.push(
+            await page.evaluate(() => {
+              const a = document.activeElement;
+              return a && a !== document.body
+                ? `${a.tagName.toLowerCase()}${a.getAttribute("data-testid") ? `[${a.getAttribute("data-testid")}]` : ""}`
+                : "body";
+            }),
+          );
+        const off = focused.filter((f) => f !== "body");
+        console.log(
+          `  ${name}: hidden pages focused ${off.length} of ${focused.length}${off.length ? ` (${[...new Set(off)].join(", ")})` : ""}`,
+        );
+      }
       if (held.size)
         console.log(
           `  ${name}: hidden rebuild held: ${[...held].map(([reason, pages]) => `${reason} (${pages} page(s))`).join(", ")}`,
@@ -1582,7 +1656,11 @@ try {
   // chosen: alternating long and empty windows in one launch (a launch is one renderer and V8 isolate, so the two
   // would share a heap and its collections), or a floor on the xN denominator (empty xN idles at 1.7-3.3 %, so a
   // floor that steadied the ratio would sit on the values it compares and hide a real difference).
-  const emptyMany = CASES === "running" ? undefined : await runLaunch(`empty_x${CHATS}`, small, CHATS);
+  // PROFILE_EMPTY=1: profile empty xN too, so its streaming window reads beside the grown one's.
+  const emptyMany =
+    CASES === "running"
+      ? undefined
+      : await runLaunch(`empty_x${CHATS}`, small, CHATS, process.env.PROFILE_EMPTY === "1" ? { profile: PROFILE } : {});
   const many: [string, Launch][] = [];
   if (emptyMany && CASES !== "grown-many")
     many.push([
