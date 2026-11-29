@@ -238,6 +238,32 @@ fn a_frame_goes_to_the_app_server_then_shows_and_goes_live() {
     assert_eq!(forwarded[0]["t"], "state");
 }
 
+/// Leo, 2026-11-29: "damn weren't we migrating more shit off the main thread we'd better keep hill climbing that". A
+/// frame whose record equals the last one shown is forwarded to the Cloud server but not sent to the app again (the
+/// app decodes and applies each record on its main thread); a changed record still is.
+#[test]
+fn an_unchanged_record_is_forwarded_but_not_shown_again() {
+    let f = Fixture::new(Duration::from_secs(30));
+    f.server.plan(Conn::Hold(vec![
+        state(A, "running", "5"),
+        state(A, "running", "5"),
+        state(A, "paused", "6"),
+    ]));
+    f.watch(&[A]);
+    assert_eq!(f.kinds(2), ["record", "live"]);
+    let next = f.event();
+    assert_eq!(
+        (next["kind"].as_str(), next["record"]["status"].as_str()),
+        (Some("record"), Some("paused"))
+    );
+    f.quiet();
+    assert_eq!(
+        f.host.forwarded.lock().unwrap().len(),
+        3,
+        "every frame still reaches the Cloud server"
+    );
+}
+
 #[test]
 fn a_frame_nobody_took_shows_but_stays_on_reads() {
     let f = Fixture::new(Duration::from_secs(30));
