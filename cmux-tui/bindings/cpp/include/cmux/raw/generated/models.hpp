@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "b4ce05d94d9c691c0cd1804e70e359550b231bca9565382a75c1c2196b92522a";
+inline constexpr std::string_view kProtocolIrSha256 = "4ed1866a5f463ca91186e11da1b55b9f83a9393b81f8e6fceb70caaa89245822";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -45,6 +45,7 @@ struct CellPixelSurface;
 struct ChiefWorkAgent;
 struct ChiefWorkTask;
 struct ClientInfo;
+struct ClientJoin;
 struct ClientSize;
 enum class ClientTransport;
 enum class CloseReason;
@@ -1661,6 +1662,15 @@ struct ClientFocusResult {
     friend bool operator==(const ClientFocusResult&, const ClientFocusResult&) = default;
 };
 
+struct ClientJoin {
+    std::optional<std::uint32_t> api_revision{};
+    std::optional<std::string> install{};
+    std::vector<std::string> unknown_capabilities{};
+    std::uint64_t unknown_capabilities_dropped{};
+    std::optional<std::string> version{};
+    friend bool operator==(const ClientJoin&, const ClientJoin&) = default;
+};
+
 struct ClientSize {
     std::optional<std::uint16_t> cols{};
     std::optional<std::uint16_t> rows{};
@@ -1680,6 +1690,7 @@ struct ClientInfo {
     std::optional<std::vector<std::string>> capabilities{};
     std::uint64_t client{};
     std::uint64_t connected_seconds{};
+    std::optional<ClientJoin> join{};
     std::optional<std::string> kind{};
     std::optional<std::string> name{};
     bool self{};
@@ -7275,6 +7286,12 @@ template <>
 struct Codec<ClientInfo> {
     static Result<Json> encode(const ClientInfo& value);
     static Result<ClientInfo> decode(const Json& value);
+};
+
+template <>
+struct Codec<ClientJoin> {
+    static Result<Json> encode(const ClientJoin& value);
+    static Result<ClientJoin> decode(const Json& value);
 };
 
 template <>
