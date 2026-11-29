@@ -2828,6 +2828,10 @@ export const isStatusRow = (row: AcpmuxRow | undefined) =>
 /// row, hidden bookkeeping included, and rowLayoutLinearity.test.ts counts those reads.
 const isIncomingLine = (kind: string | undefined) => kind === "message" || kind === "notice";
 const isStatusKind = (row: AcpmuxRow) =>
+  // A notice ("Forked from <chat>", a fork's start failing) is one quiet `.cv-tools` line (rows/NoticeRow.tsx):
+  // flush under a reply's footer row and beside the other lines, as "Background task finished" is. As a block it
+  // stood 24 from both neighbours and two fork notices stood a block apart (Lucas, 2026-11-28).
+  row.kind === "notice" ||
   row.kind === "backgroundTask" ||
   row.kind === SUBAGENT_DONE ||
   row.kind === SUBAGENT_STARTED ||

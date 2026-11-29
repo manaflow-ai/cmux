@@ -10,6 +10,8 @@ import { translatorFor } from "../src/agent-session/acpmux/i18n";
 import { ForkedFromLine, forkedFromParts } from "../src/agent-session/acpmux/conversation/ForkedFromLine";
 import { NoticeRow } from "../src/agent-session/acpmux/rows/NoticeRow";
 import { SubsessionContext, SubsessionStore } from "../src/agent-session/acpmux/subagents/subsessions";
+import { type AcpmuxRow, gridMark, isStatusRow } from "../src/agent-session/acpmux/model";
+import { MARK_STATUS, transcriptGap } from "../src/agent-session/acpmux/transcriptGrid";
 
 const t = translatorFor("en");
 const scope = globalThis as Record<string, unknown>;
@@ -101,4 +103,34 @@ test("without a way to open chats, or once the parent is gone, the line stays pl
     </SubsessionContext.Provider>,
   );
   expect(gone.querySelector("button")).toBeNull();
+});
+
+// A fork's notice lines are one-line rows on the shared row metric, spaced as "Background task finished" is
+// (Lucas, 2026-11-28: they drew 11px muted text, a block gap from the reply's footer and from each other).
+test("a fork's notice lines draw as one-line rows, flush under the reply's footer and under each other", async () => {
+  const forked = { id: "forked-from-9", version: 1, at: 0, kind: "notice", text: TEXT };
+  const note = { id: "fork-note-9", version: 1, at: 0, kind: "notice", text: t("notice.forkFromTranscript") };
+  for (const row of [forked, { ...forked, forkedFrom: { parentId: "parent-id", chat: CHAT } }, note]) {
+    const container = await render(
+      <SubsessionContext.Provider value={{ store: new SubsessionStore(), open: noop, openSender: noop }}>
+        <NoticeRow row={row} onToggleActivity={noop} expanded={false} />
+      </SubsessionContext.Provider>,
+    );
+    expect(container.querySelector(".cv-tools > .cv-tool > .cv-tool__text")?.textContent).toBe(row.text);
+    expect(container.querySelector(".acpmux-muted")).toBeNull();
+    await act(async () => root!.unmount());
+    root = undefined;
+  }
+  const footer = {
+    id: "sum",
+    version: 1,
+    at: 0,
+    kind: "turnSummary",
+    status: "completed",
+    text: "Herb farro salad.",
+  } as AcpmuxRow;
+  expect(isStatusRow(forked)).toBe(true);
+  expect(transcriptGap(gridMark(footer, undefined), gridMark(forked, footer))).toBe(0);
+  expect(transcriptGap(gridMark(forked, footer), gridMark(note, forked))).toBe(0);
+  expect(gridMark(note, forked)).toBe(MARK_STATUS);
 });
