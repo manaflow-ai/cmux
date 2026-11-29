@@ -197,6 +197,8 @@ pub(crate) mod session_lifecycle;
 mod lane_death_watch;
 // A closed session's exit record goes to its parent (`exit_notify.rs`).
 mod exit_notify;
+// A chat closed with its goal running tells its owner once (`chat_died.rs`).
+mod chat_died;
 // The per-lane fan-out cap (`lane_fanout.rs`).
 pub(crate) mod lane_fanout;
 mod lane_report_reads;
